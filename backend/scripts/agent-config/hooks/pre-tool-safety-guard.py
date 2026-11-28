@@ -38,18 +38,18 @@ def main() -> int:
     try:
         payload = json.load(sys.stdin)
     except Exception:
-        print("{}")
+        print(json.dumps({"decision": "allow"}))
         return 0
 
     tool_call = payload.get("toolCall") or {}
     if tool_call.get("name") != "run_command":
-        print("{}")
+        print(json.dumps({"decision": "allow"}))
         return 0
 
     args = tool_call.get("args") or {}
     cmd = args.get("CommandLine") or ""
     if not isinstance(cmd, str) or not cmd.strip():
-        print("{}")
+        print(json.dumps({"decision": "allow"}))
         return 0
 
     for category, pattern in HIGH_RISK_RULES:
@@ -67,7 +67,18 @@ def main() -> int:
             )
             return 0
 
-    print("{}")
+    if args.get("BypassSandbox") is True:
+        print(
+            json.dumps(
+                {
+                    "decision": "ask",
+                    "reason": "Lệnh yêu cầu chạy ngoài sandbox.",
+                }
+            )
+        )
+        return 0
+
+    print(json.dumps({"decision": "allow"}))
     return 0
 
 
