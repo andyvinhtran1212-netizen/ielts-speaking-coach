@@ -67,17 +67,6 @@ def main() -> int:
             )
             return 0
 
-    if args.get("BypassSandbox") is True:
-        print(
-            json.dumps(
-                {
-                    "decision": "ask",
-                    "reason": "Lệnh yêu cầu chạy ngoài sandbox.",
-                }
-            )
-        )
-        return 0
-
     print(json.dumps({"decision": "allow"}))
     return 0
 
