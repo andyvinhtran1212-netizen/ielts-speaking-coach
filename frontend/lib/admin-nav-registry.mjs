@@ -33,7 +33,7 @@ export const ADMIN_NAV_GROUPS = Object.freeze([
   { id: 'overview', label: 'Tổng quan', icon: 'home', items: [item('todo', 'Việc cần làm', '/admin')] },
   {
     id: 'learners', label: 'Học viên và quyền truy cập', icon: 'users', items: [
-      soon('learners', 'Học viên', { plannedHref: '/admin/learners' }),
+      item('learners', 'Học viên', '/admin/learners'),
       item('classes', 'Lớp', '/admin/classes'),
       item('instructors', 'Giáo viên', '/admin/instructors'),
       item('activation-codes', 'Mã kích hoạt', '/admin/activation-codes'),
@@ -45,7 +45,7 @@ export const ADMIN_NAV_GROUPS = Object.freeze([
     id: 'courses', label: 'Khoá học và đăng ký', icon: 'credit-card', items: [
       soon('courses', 'Khoá học', { plannedHref: '/admin/courses' }),
       soon('enrollments', 'Đơn đăng ký', { plannedHref: '/admin/enrollments', countKey: 'enrollments_reported' }),
-      soon('credits', 'Lượt AI', { plannedHref: '/admin/credits' }),
+      item('credits', 'Lượt AI', '/admin/credits'),
     ],
   },
   {

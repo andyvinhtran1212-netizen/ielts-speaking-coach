@@ -168,6 +168,10 @@ const nextConfig: NextConfig = {
       { source: '/flashcards', destination: '/vocabulary/flashcards', permanent: false },
       { source: '/flashcard-study', destination: '/vocabulary/flashcards/study', permanent: false },
       { source: '/d1-exercise', destination: '/vocabulary/fill-in', permanent: false },
+      { source: '/my-class', destination: '/course/assigned', permanent: false },
+      { source: '/course-exercises', destination: '/course/exercises', permanent: false },
+      { source: '/advanced-vocabulary', destination: '/course/vocabulary', permanent: false },
+      { source: '/grammar-lessons/assigned', destination: '/course/grammar-lesson', permanent: false },
     ];
   },
 
