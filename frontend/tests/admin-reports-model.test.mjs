@@ -65,7 +65,9 @@ describe('report URL state', () => {
     // #2576 made /admin/learners live on staging; unbuilt/planned routes stay null.
     assert.equal(liveAdminHref('/admin/learners'), '/admin/learners');
     assert.equal(liveAdminHref('/admin/speaking/grading'), null);
-    assert.equal(liveAdminHref('/tests'), null);
+    // #2743 made /tests live on staging; redirect and unbuilt/planned routes stay null.
+    assert.equal(liveAdminHref('/tests'), '/tests');
+    assert.equal(liveAdminHref('/exam'), null);
   });
 });
 
