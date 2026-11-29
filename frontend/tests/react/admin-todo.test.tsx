@@ -70,7 +70,8 @@ describe('AdminTodo', () => {
     expect(screen.getByRole('link', { name: 'Giao bài…' }).getAttribute('href')).toBe('/admin/classes/c1?tab=homework');
     expect(screen.queryByRole('link', { name: 'Xem kết quả bài giao' })).toBeNull();
     expect(screen.getByText('Không học 7 ngày')).toBeTruthy();
-    expect(screen.queryByRole('link', { name: 'Mở hồ sơ' })).toBeNull();
+    // #2587 made /admin/learners/[ref] live on staging, so attention learners link directly.
+    expect(screen.getByRole('link', { name: 'Mở hồ sơ' }).getAttribute('href')).toBe('/admin/learners/u1');
     expect(screen.getByText('82%')).toBeTruthy();
     expect(screen.getByText('4 học viên')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Gửi nhắc/ })).toBeNull();
