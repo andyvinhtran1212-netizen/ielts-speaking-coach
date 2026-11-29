@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  QUEUE_ROWS, lessonText, liveHref, normalizeAttention, summaryText, visibleRows, waitedText,
+  QUEUE_ROWS, extractInactiveDays, inactiveTileCopy, lessonText, liveHref, normalizeAttention, summaryText, visibleRows, waitedText,
 } from '../lib/admin-todo-model.mjs';
 
 const ok = (count, extra = {}) => ({ count, oldest_at: null, overdue: false, error: false, unavailable: false, ...extra });
@@ -87,4 +87,20 @@ test('links only to live pages; text helpers', () => {
   assert.equal(waitedText(null, now), null);
   assert.equal(lessonText({ no: 4, date: '2026-11-23', startsAt: '19:30:00' }, now), 'Buổi 4 · hôm nay, Thứ Hai 23/11, 19:30');
   assert.equal(lessonText({ no: null, date: '2026-11-25', startsAt: null }, now), 'Thứ Tư 25/11');
+});
+
+test('inactive-learners tile copy follows configured inactive_days without promising 7 days or entitlement', () => {
+  assert.equal(extractInactiveDays({ items: [{ key: 'late_streak_count', value: 2 }, { key: 'inactive_days', value: 14 }] }), 14);
+  assert.equal(extractInactiveDays({ items: [{ key: 'inactive_days', value: null }] }), null);
+  assert.equal(normalizeAttention(body({}, { ops_week: { on_time_rate: null, inactive_learners: 2, inactive_days: 21, review_wait_median_hours: null } }))?.ops.inactiveDays, 21);
+
+  const custom = inactiveTileCopy(14);
+  assert.match(custom.label, /14 ngày/);
+  assert.doesNotMatch(custom.label, /Còn quyền|7 ngày/);
+  assert.match(custom.note, /không lọc theo quyền còn lại/);
+  assert.doesNotMatch(custom.note, /7 ngày|phiên học/);
+
+  const fallback = inactiveTileCopy(null);
+  assert.doesNotMatch(fallback.label, /Còn quyền|7 ngày/);
+  assert.match(fallback.note, /không lọc theo quyền còn lại/);
 });

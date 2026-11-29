@@ -1,7 +1,8 @@
 'use client';
 
 // Việc cần làm (ADMINIA-0074 FR-090…093; sheet AdminViecCanLam; G09-T18 part B).
-// One read of GET /admin/attention (G09-T06). Each queue row has its own
+// Reads GET /admin/attention (G09-T06) and, best-effort, GET /admin/settings/thresholds
+// for the configured inactive_days threshold. Each queue row has its own
 // state: a failed source turns only that row into a warning with "chưa có"
 // and its own reload; a count is never replaced by 0. Links appear only for
 // pages that are live.
@@ -9,7 +10,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   dayText,
+  extractInactiveDays,
   hoursText,
+  inactiveTileCopy,
   lessonText,
   liveHref,
   normalizeAttention,
@@ -24,7 +27,7 @@ import {
 } from '@/lib/admin-todo-model.mjs';
 import { getBrowserJson } from '@/lib/browser-api';
 
-type Load = { kind: 'loading' } | { kind: 'error'; at: Date } | { kind: 'ready'; data: Attention; at: Date };
+type Load = { kind: 'loading' } | { kind: 'error'; at: Date } | { kind: 'ready'; data: Attention; inactiveDays: number | null; at: Date };
 
 async function readAttention(signal: AbortSignal): Promise<Attention | null> {
   return normalizeAttention(await getBrowserJson('/admin/attention', undefined, signal));
@@ -50,10 +53,19 @@ export function AdminTodo() {
     fullRequest.current = request;
     setRowBusy({});
     try {
-      const data = await readAttention(request.signal);
+      const [rawAttention, rawThresholds] = await Promise.all([
+        getBrowserJson('/admin/attention', undefined, request.signal),
+        getBrowserJson('/admin/settings/thresholds', undefined, request.signal).catch(() => null),
+      ]);
       if (request.signal.aborted) return;
-      if (data) setLoad({ kind: 'ready', data, at: new Date() });
-      else { console.warn('[admin-todo] foreign shape'); setLoad({ kind: 'error', at: new Date() }); }
+      const data = normalizeAttention(rawAttention);
+      if (data) {
+        const inactiveDays = data.thresholdsFailed ? null : (data.ops.inactiveDays ?? extractInactiveDays(rawThresholds));
+        setLoad({ kind: 'ready', data, inactiveDays, at: new Date() });
+      } else {
+        console.warn('[admin-todo] foreign shape');
+        setLoad({ kind: 'error', at: new Date() });
+      }
     } catch (caught) {
       if (request.signal.aborted) return;
       console.warn('[admin-todo] load failed', caught);
@@ -128,7 +140,7 @@ export function AdminTodo() {
           <QueueTable data={load.data} at={load.at} tried={rowTried} busy={rowBusy} onReload={reloadRow} now={now} />
           <ClassesWeek data={load.data} now={now} />
           <AttentionLearners data={load.data} />
-          <OpsWeek data={load.data} />
+          <OpsWeek data={load.data} inactiveDays={load.inactiveDays} />
           <p className="todo-foot">
             Công tắc chọn model AI không nằm ở trang này
             {liveHref('/admin/ai-models') ? <>: vào <a href="/admin/ai-models">Hệ thống › AI và mô hình</a>.</> : '.'}
@@ -315,8 +327,9 @@ function AttentionLearners({ data }: { data: Attention }) {
   );
 }
 
-function OpsWeek({ data }: { data: Attention }) {
+function OpsWeek({ data, inactiveDays }: { data: Attention; inactiveDays: number | null }) {
   const { ops } = data;
+  const inactiveCopy = inactiveTileCopy(inactiveDays);
   const lowest = ops.lowestCohortId ? liveHref(`/admin/classes/${encodeURIComponent(ops.lowestCohortId)}`) : null;
   const queue = liveHref('/admin/writing/queue');
   const reports = liveHref('/admin/reports?tab=hoat-dong');
@@ -334,9 +347,9 @@ function OpsWeek({ data }: { data: Attention }) {
           {lowest ? <a href={lowest}>Mở lớp có tỉ lệ thấp nhất ›</a> : null}
         </div>
         <div className="todo-tile">
-          <p className="todo-tile-label">Còn quyền nhưng không hoạt động 7 ngày</p>
+          <p className="todo-tile-label">{inactiveCopy.label}</p>
           <p className={ops.inactiveLearners == null ? 'todo-tile-value is-missing' : 'todo-tile-value'}>{ops.inactiveLearners == null ? 'chưa có' : `${ops.inactiveLearners.toLocaleString('vi-VN')} học viên`}</p>
-          <p className="todo-tile-note">không có phiên học nào trong 7 ngày</p>
+          <p className="todo-tile-note">{inactiveCopy.note}</p>
         </div>
         <div className="todo-tile">
           <p className="todo-tile-label">Trung vị thời gian chờ duyệt</p>

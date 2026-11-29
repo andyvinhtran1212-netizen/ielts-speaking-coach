@@ -32,6 +32,7 @@ export function liveHref(href) {
 
 const record = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
 const count = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : null);
+const positiveInt = (v) => (Number.isSafeInteger(v) && v >= 1 ? v : null);
 const text = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 const when = (v) => (typeof v === 'string' && Number.isFinite(Date.parse(v)) ? v : null);
 
@@ -103,6 +104,7 @@ export function normalizeAttention(raw) {
       onTimeRate: rate && typeof rate.value === 'number' && rate.value >= 0 && rate.value <= 1 ? rate.value : null,
       lowestCohortId: rate ? text(rate.lowest_cohort_id) : null,
       inactiveLearners: count(ops.inactive_learners),
+      inactiveDays: positiveInt(ops.inactive_days) ?? positiveInt(record(body.thresholds)?.inactive_days),
       reviewWaitHours: typeof ops.review_wait_median_hours === 'number' && ops.review_wait_median_hours >= 0 ? ops.review_wait_median_hours : null,
     },
     thresholdsFailed: failed.includes('thresholds'),
@@ -170,4 +172,27 @@ export function percentText(value) {
 
 export function hoursText(value) {
   return value.toLocaleString('vi-VN', { maximumFractionDigits: 1 });
+}
+
+/** Extract `inactive_days` from `GET /admin/settings/thresholds` payload. */
+export function extractInactiveDays(raw) {
+  const body = record(raw);
+  const items = Array.isArray(body?.items) ? body.items : null;
+  if (!items) return null;
+  const match = items.find((item) => record(item)?.key === 'inactive_days');
+  return positiveInt(record(match)?.value);
+}
+
+/** Copy for the inactive-learners tile matching backend `staff_attention.inactive_learners()`. */
+export function inactiveTileCopy(inactiveDays) {
+  if (positiveInt(inactiveDays) != null) {
+    return {
+      label: `Chưa hoạt động từ ${inactiveDays} ngày`,
+      note: 'mọi tài khoản hồ sơ chưa lưu trữ, tính từ lần hoạt động gần nhất (không lọc theo quyền còn lại)',
+    };
+  }
+  return {
+    label: 'Học viên chưa hoạt động theo ngưỡng',
+    note: 'mọi tài khoản hồ sơ chưa lưu trữ chạm ngưỡng Không hoạt động (không lọc theo quyền còn lại)',
+  };
 }

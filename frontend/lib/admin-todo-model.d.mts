@@ -20,7 +20,7 @@ export type Attention = {
   queues: Record<QueueKey, QueueState>;
   classes: ClassWeek[] | null;
   learners: AttentionLearner[] | null;
-  ops: { onTimeRate: number | null; lowestCohortId: string | null; inactiveLearners: number | null; reviewWaitHours: number | null };
+  ops: { onTimeRate: number | null; lowestCohortId: string | null; inactiveLearners: number | null; inactiveDays: number | null; reviewWaitHours: number | null };
   thresholdsFailed: boolean;
   attentionPartial: boolean;
   generatedAt: string | null;
@@ -37,3 +37,5 @@ export function waitedText(oldestAt: string | null, now?: Date): string | null;
 export function lessonText(lesson: Lesson, now?: Date): string;
 export function percentText(value: number): string;
 export function hoursText(value: number): string;
+export function extractInactiveDays(raw: unknown): number | null;
+export function inactiveTileCopy(inactiveDays: number | null | undefined): { label: string; note: string };

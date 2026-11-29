@@ -87,9 +87,15 @@ describe('AdminTodo', () => {
   });
 
   it('a failed source turns only its row into a warning, and Tải lại dòng này replaces that row', async () => {
-    api.getWith
-      .mockResolvedValueOnce(body({ regrade_new: ok(null, { error: true }), feedback_open: ok(2), incident_groups_open: ok(null, { unavailable: true }) }))
-      .mockResolvedValueOnce(body({ regrade_new: ok(6), feedback_open: ok(99) }));
+    let attentionCalls = 0;
+    api.getWith.mockImplementation(async (path: string) => {
+      if (path === '/admin/settings/thresholds') return { items: [] };
+      attentionCalls += 1;
+      if (attentionCalls === 1) {
+        return body({ regrade_new: ok(null, { error: true }), feedback_open: ok(2), incident_groups_open: ok(null, { unavailable: true }) });
+      }
+      return body({ regrade_new: ok(6), feedback_open: ok(99) });
+    });
     render(<AdminTodo />);
     await screen.findByText(/1 loại việc đang chờ, 1 nguồn chưa tải được/);
     const failed = row(/Yêu cầu chấm lại/);
@@ -131,13 +137,20 @@ describe('AdminTodo', () => {
   });
 
   it('a failed read or a foreign shape is an error with Tải lại, and retry fills the page', async () => {
-    api.getWith.mockRejectedValueOnce(new Error('503')).mockResolvedValueOnce({ queues: [] }).mockResolvedValueOnce(body());
+    let attentionCalls = 0;
+    api.getWith.mockImplementation(async (path: string) => {
+      if (path === '/admin/settings/thresholds') return { items: [] };
+      attentionCalls += 1;
+      if (attentionCalls === 1) throw new Error('503');
+      if (attentionCalls === 2) return { queues: [] };
+      return body();
+    });
     render(<AdminTodo />);
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('Chưa tải được việc cần làm');
     expect(screen.queryByRole('table')).toBeNull();
     fireEvent.click(within(alert).getByRole('button', { name: 'Tải lại' }));
-    await waitFor(() => expect(api.getWith).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(attentionCalls).toBe(2));
     expect((await screen.findByRole('alert')).textContent).toContain('Chưa tải được');
     fireEvent.click(screen.getByRole('button', { name: 'Tải lại' }));
     await screen.findByText('Không còn việc nào đang chờ', { selector: 'p' });
@@ -146,27 +159,36 @@ describe('AdminTodo', () => {
 
   it('lets the browser transport use its admin 401 redirect and drops the previous counts', async () => {
     // The default authenticated transport redirects and returns null on 401.
-    api.getWith.mockResolvedValueOnce(body({ regrade_new: ok(5) })).mockResolvedValueOnce(null);
+    let attentionCalls = 0;
+    api.getWith.mockImplementation(async (path: string) => {
+      if (path === '/admin/settings/thresholds') return { items: [] };
+      attentionCalls += 1;
+      return attentionCalls === 1 ? body({ regrade_new: ok(5) }) : null;
+    });
     render(<AdminTodo />);
     await screen.findByRole('rowheader', { name: 'Yêu cầu chấm lại' });
     fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
     expect((await screen.findByRole('alert')).textContent).toContain('Chưa tải được việc cần làm');
-    expect(api.getWith).toHaveBeenLastCalledWith('/admin/attention', undefined, { signal: expect.any(AbortSignal) });
+    expect(api.getWith).toHaveBeenCalledWith('/admin/attention', undefined, { signal: expect.any(AbortSignal) });
     expect(screen.queryByRole('table')).toBeNull();
   });
 
   it('a row retry that comes back after a full Làm mới is dropped', async () => {
     let stale: (v: unknown) => void = () => {};
     let full: (v: unknown) => void = () => {};
-    api.getWith
-      .mockResolvedValueOnce(body({ regrade_new: ok(null, { error: true }) }))
-      .mockReturnValueOnce(new Promise((r) => { stale = r; }))
-      .mockReturnValueOnce(new Promise((r) => { full = r; }));
+    const attentionSignals: AbortSignal[] = [];
+    api.getWith.mockImplementation((path: string, _q?: unknown, opts?: { signal?: AbortSignal }) => {
+      if (path === '/admin/settings/thresholds') return Promise.resolve({ items: [] });
+      if (opts?.signal) attentionSignals.push(opts.signal);
+      if (attentionSignals.length === 1) return Promise.resolve(body({ regrade_new: ok(null, { error: true }) }));
+      if (attentionSignals.length === 2) return new Promise((r) => { stale = r; });
+      return new Promise((r) => { full = r; });
+    });
     render(<AdminTodo />);
     await screen.findByRole('button', { name: 'Tải lại dòng này' });
     fireEvent.click(screen.getByRole('button', { name: 'Tải lại dòng này' }));
     fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
-    expect(api.getWith.mock.calls[1][2].signal.aborted).toBe(true);
+    expect(attentionSignals[1].aborted).toBe(true);
     full(body({ regrade_new: ok(7) }));
     await waitFor(() => expect(row(/^Yêu cầu chấm lại$/).textContent).toContain('7'));
     stale(body({ regrade_new: ok(1) }));
@@ -178,10 +200,14 @@ describe('AdminTodo', () => {
   it('a row retry that fails again keeps the warning; the next one fills the row', async () => {
     let older: (v: unknown) => void = () => {};
     let newer: (v: unknown) => void = () => {};
-    api.getWith
-      .mockResolvedValueOnce(body({ regrade_new: ok(null, { error: true }) }))
-      .mockReturnValueOnce(new Promise((r) => { older = r; }))
-      .mockReturnValueOnce(new Promise((r) => { newer = r; }));
+    let attentionCalls = 0;
+    api.getWith.mockImplementation((path: string) => {
+      if (path === '/admin/settings/thresholds') return Promise.resolve({ items: [] });
+      attentionCalls += 1;
+      if (attentionCalls === 1) return Promise.resolve(body({ regrade_new: ok(null, { error: true }) }));
+      if (attentionCalls === 2) return new Promise((r) => { older = r; });
+      return new Promise((r) => { newer = r; });
+    });
     render(<AdminTodo />);
     const button = await screen.findByRole('button', { name: 'Tải lại dòng này' });
     fireEvent.click(button);
@@ -196,10 +222,16 @@ describe('AdminTodo', () => {
 
   it('only the newest read fills the page', async () => {
     let first: (v: unknown) => void = () => {};
-    api.getWith.mockReturnValueOnce(new Promise((r) => { first = r; })).mockResolvedValueOnce(body({ regrade_new: ok(5) }));
+    const attentionSignals: AbortSignal[] = [];
+    api.getWith.mockImplementation((path: string, _q?: unknown, opts?: { signal?: AbortSignal }) => {
+      if (path === '/admin/settings/thresholds') return Promise.resolve({ items: [] });
+      if (opts?.signal) attentionSignals.push(opts.signal);
+      if (attentionSignals.length === 1) return new Promise((r) => { first = r; });
+      return Promise.resolve(body({ regrade_new: ok(5) }));
+    });
     render(<AdminTodo />);
     fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
-    expect(api.getWith.mock.calls[0][2].signal.aborted).toBe(true);
+    expect(attentionSignals[0].aborted).toBe(true);
     await waitFor(() => expect(row(/^Yêu cầu chấm lại$/).textContent).toContain('5'));
     first(body({ regrade_new: ok(1) }));
     await new Promise((r) => setTimeout(r, 0));
@@ -209,11 +241,15 @@ describe('AdminTodo', () => {
   it('aborts the prior account’s full read and row retry when the admin gate changes account', async () => {
     let finishFull: (value: unknown) => void = () => {};
     let finishRow: (value: unknown) => void = () => {};
-    api.getWith
-      .mockResolvedValueOnce(body({ regrade_new: ok(null, { error: true }), feedback_open: ok(3) }))
-      .mockReturnValueOnce(new Promise((resolve) => { finishFull = resolve; }))
-      .mockReturnValueOnce(new Promise((resolve) => { finishRow = resolve; }))
-      .mockResolvedValueOnce(body({ feedback_open: ok(8) }));
+    const attentionSignals: AbortSignal[] = [];
+    api.getWith.mockImplementation((path: string, _q?: unknown, opts?: { signal?: AbortSignal }) => {
+      if (path === '/admin/settings/thresholds') return Promise.resolve({ items: [] });
+      if (opts?.signal) attentionSignals.push(opts.signal);
+      if (attentionSignals.length === 1) return Promise.resolve(body({ regrade_new: ok(null, { error: true }), feedback_open: ok(3) }));
+      if (attentionSignals.length === 2) return new Promise((resolve) => { finishFull = resolve; });
+      if (attentionSignals.length === 3) return new Promise((resolve) => { finishRow = resolve; });
+      return Promise.resolve(body({ feedback_open: ok(8) }));
+    });
     const view = <AdminAccessGate><AdminTodo /></AdminAccessGate>;
     const { rerender } = render(view);
     await screen.findByRole('button', { name: 'Tải lại dòng này' });
@@ -224,8 +260,8 @@ describe('AdminTodo', () => {
     auth.id = 'admin-b';
     rerender(<AdminAccessGate><AdminTodo /></AdminAccessGate>);
     expect(screen.queryByRole('table')).toBeNull();
-    expect(api.getWith.mock.calls[1][2].signal.aborted).toBe(true);
-    expect(api.getWith.mock.calls[2][2].signal.aborted).toBe(true);
+    expect(attentionSignals[1].aborted).toBe(true);
+    expect(attentionSignals[2].aborted).toBe(true);
     await screen.findByRole('rowheader', { name: 'Phản hồi' });
     await act(async () => {
       finishFull(body({ feedback_open: ok(99) }));
@@ -233,6 +269,45 @@ describe('AdminTodo', () => {
     });
     expect(row(/^Phản hồi$/).textContent).toContain('8');
     expect(row(/^Yêu cầu chấm lại$/).textContent).toContain('Không có');
+  });
+
+  it('inactive-learners tile uses configured non-default inactive_days and never promises remaining entitlement or fixed 7 days', async () => {
+    api.getWith.mockImplementation(async (path: string) => {
+      if (path === '/admin/settings/thresholds') {
+        return { items: [{ key: 'inactive_days', value: 14 }] };
+      }
+      return body({}, {
+        attention_learners: [{
+          ref: 'u-no-entitlement',
+          name: 'Trần Bình',
+          cohort: null,
+          reasons: [{ code: 'inactive', text: 'không hoạt động 14 ngày' }],
+        }],
+        ops_week: { on_time_rate: { value: 0.82, lowest_cohort_id: 'c1' }, inactive_learners: 2, review_wait_median_hours: 5.5 },
+      });
+    });
+    render(<AdminTodo />);
+    await screen.findByText('Chưa hoạt động từ 14 ngày');
+    expect(screen.getByText('2 học viên')).toBeTruthy();
+    expect(screen.getByRole('rowheader', { name: 'Trần Bình' })).toBeTruthy();
+    expect(screen.getByText('không hoạt động 14 ngày')).toBeTruthy();
+    const tile = screen.getByText('Chưa hoạt động từ 14 ngày').closest('.todo-tile')!;
+    expect(tile.textContent).toContain('không lọc theo quyền còn lại');
+    expect(tile.textContent).not.toContain('Còn quyền');
+    expect(tile.textContent).not.toContain('7 ngày');
+
+    cleanup();
+    api.getWith.mockImplementation(async (path: string) => {
+      if (path === '/admin/settings/thresholds') throw new Error('503');
+      return body({}, { ops_week: { on_time_rate: null, inactive_learners: 1, review_wait_median_hours: null } });
+    });
+    render(<AdminTodo />);
+    const fallbackLabel = await screen.findByText('Học viên chưa hoạt động theo ngưỡng');
+    const fallbackTile = fallbackLabel.closest('.todo-tile')!;
+    expect(fallbackTile.textContent).toContain('1 học viên');
+    expect(fallbackTile.textContent).toContain('không lọc theo quyền còn lại');
+    expect(fallbackTile.textContent).not.toContain('Còn quyền');
+    expect(fallbackTile.textContent).not.toContain('7 ngày');
   });
 
   it('shows a partial-load warning and hides calm empty text when attention_learners failed partially', async () => {
