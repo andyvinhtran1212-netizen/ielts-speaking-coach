@@ -10,7 +10,12 @@ import tempfile
 def install(root: Path) -> None:
     shared = root / "backend/scripts/agent-config"
     entries = [
+        (".agents/agents", shared / "agents", "link"),
+        (".agents/rules", shared / "rules", "link"),
         (".agents/skills", shared / "skills", "link"),
+        (".agents/hooks", shared / "hooks", "link"),
+        (".agents/hooks.json", shared / "hooks.json", "copy"),
+        (".agents/mcp_config.json", shared / "mcp_config.json", "copy"),
         (".claude/skills", shared / "skills", "link"),
         (".claude/launch.json", shared / "launch.json", "copy"),
         ("frontend/CLAUDE.md", shared / "frontend-claude.md", "copy"),
