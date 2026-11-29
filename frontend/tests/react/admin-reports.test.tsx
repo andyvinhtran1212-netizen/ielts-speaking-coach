@@ -113,6 +113,56 @@ describe('AdminReports', () => {
     expect(screen.getByRole('region', { name: 'Ngân sách AI tháng này' }).textContent).toContain('chưa có');
   });
 
+  it('Chi phí AI surfaces a partial-data warning when writing_lookup_failed is true even with truncated false', async () => {
+    nav.search = 'tab=chi-phi-ai&range=30';
+    api.getWith.mockResolvedValue({
+      ...usage,
+      meta: { ...usage.meta, truncated: false, writing_lookup_failed: true },
+    });
+    render(<AdminReports />);
+    await settle();
+    const note = screen.getByRole('note');
+    expect(note.textContent).toContain('Không đọc được log Writing lịch sử');
+    expect(note.textContent).not.toContain('chạm giới hạn đọc');
+  });
+
+  it('Chi phí AI omits US$ / lượt (UI and CSV) for mixed-pricing and entirely-unpriced services', async () => {
+    nav.search = 'tab=chi-phi-ai&range=30';
+    api.getWith.mockResolvedValue({
+      overall: {
+        calls: 9,
+        priced_calls: 3,
+        unpriced_calls: 6,
+        failed_calls: 0,
+        cost_usd: 0.6,
+        by_service: {
+          gemini: { calls: 5, priced_calls: 3, unpriced_calls: 2, cost_usd: 0.6 },
+          whisper: { calls: 4, priced_calls: 0, unpriced_calls: 4, cost_usd: 0 },
+        },
+      },
+      per_user: [],
+      meta: { query_limit: 10000, returned_rows: 9, total_matching_rows: 9, truncated: false },
+    });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    render(<AdminReports />);
+    await settle();
+    const geminiRow = screen.getByRole('rowheader', { name: 'Gemini' }).closest('tr')!;
+    const whisperRow = screen.getByRole('rowheader', { name: 'Whisper' }).closest('tr')!;
+    expect(geminiRow.querySelectorAll('td')[2].textContent).toBe('không có dữ liệu');
+    expect(whisperRow.querySelectorAll('td')[2].textContent).toBe('không có dữ liệu');
+    expect(whisperRow.textContent).not.toContain('0,0000');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xuất CSV' }));
+    expect(click).toHaveBeenCalledTimes(1);
+    const text = await new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.readAsText(blobs[0]);
+    });
+    expect(text).toContain('Gemini,5,0.60,,100.0');
+    expect(text).toContain('Whisper,4,0.00,,0.0');
+  });
+
   it('a failed source breaks only its tab: error with Tải lại, no number, and a retry reads again', async () => {
     nav.search = 'tab=chi-phi-ai';
     api.getWith.mockRejectedValueOnce(new Error('503'));

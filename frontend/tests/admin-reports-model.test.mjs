@@ -153,9 +153,34 @@ describe('Chi phí AI', () => {
     ]);
   });
 
-  it('a capped read marks totals as minimums; a foreign shape is null', () => {
-    assert.equal(aiCostReport(usage({ meta: { query_limit: 10, returned_rows: 10, truncated: true } })).truncated, true);
+  it('a capped read marks totals as minimums; writing_lookup_failed propagates even when truncated is false; foreign shape is null', () => {
+    const capped = aiCostReport(usage({ meta: { query_limit: 10, returned_rows: 10, truncated: true } }));
+    assert.equal(capped.truncated, true);
+    assert.equal(capped.writingLookupFailed, false);
+    const lookupFailed = aiCostReport(usage({ meta: { query_limit: 10000, returned_rows: 10, total_matching_rows: 10, truncated: false, writing_lookup_failed: true } }));
+    assert.equal(lookupFailed.truncated, false);
+    assert.equal(lookupFailed.writingLookupFailed, true);
     assert.equal(aiCostReport({ overall: {} }), null);
+  });
+
+  it('never divides cost by total calls for mixed-pricing or entirely-unpriced services', () => {
+    const out = aiCostReport(usage({
+      overall: {
+        calls: 9,
+        priced_calls: 3,
+        unpriced_calls: 6,
+        failed_calls: 0,
+        legacy_repriced_calls: 0,
+        cost_usd: 0.6,
+        by_service: {
+          gemini: { calls: 5, priced_calls: 3, unpriced_calls: 2, cost_usd: 0.6 },
+          whisper: { calls: 4, priced_calls: 0, unpriced_calls: 4, cost_usd: 0 },
+        },
+      },
+    }));
+    const rows = Object.fromEntries(out.tables[0].rows.map((r) => [r[0], r]));
+    assert.deepEqual(rows.Gemini, ['Gemini', 5, 0.6, null, 1]);
+    assert.deepEqual(rows.Whisper, ['Whisper', 4, 0, null, 0]);
   });
 });
 

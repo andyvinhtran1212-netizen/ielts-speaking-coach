@@ -276,7 +276,7 @@ export function aiCostReport(raw) {
   const services = {
     id: 'services',
     title: 'Hình 7 · Chi phí AI theo dịch vụ',
-    caption: 'Tổng trong khoảng đã chọn. US$ / lượt chỉ tính khi dịch vụ có lượt gọi.',
+    caption: 'Tổng trong khoảng đã chọn. US$ / lượt chỉ tính khi dịch vụ có lượt gọi và mọi lượt gọi đều đã có đơn giá.',
     source: 'Nguồn: nhật ký lượt gọi AI (/admin/ai-usage).',
     columns: [
       { label: 'Dịch vụ', kind: 'text' },
@@ -285,9 +285,17 @@ export function aiCostReport(raw) {
       { label: 'US$ / lượt', kind: 'usd4' },
       { label: 'Tỉ trọng', kind: 'pct' },
     ],
-    rows: serviceRows(o.services).map(([name, s]) => [
-      serviceLabel(name), s.calls, s.cost, s.calls > 0 ? s.cost / s.calls : null, share(s.cost, o.cost),
-    ]),
+    rows: serviceRows(o.services).map(([name, s]) => {
+      const hasUnpriced = (s.unpricedCalls ?? 0) > 0 || (s.pricedCalls != null && s.pricedCalls === 0)
+        || (s.unpricedCalls == null && o.calls > 0 && o.pricedCalls === 0);
+      const avgCost = s.calls > 0 && !hasUnpriced ? s.cost / s.calls : null;
+      return [serviceLabel(name), s.calls, s.cost, avgCost, share(s.cost, o.cost)];
+    }),
   };
-  return { truncated: data.meta.truncated, tiles, tables: services.rows.length ? [services] : [] };
+  return {
+    truncated: data.meta.truncated,
+    writingLookupFailed: data.meta.writingLookupFailed,
+    tiles,
+    tables: services.rows.length ? [services] : [],
+  };
 }

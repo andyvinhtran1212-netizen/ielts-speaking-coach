@@ -35,4 +35,9 @@ export function csvFileName(tab: string, range: number, now?: Date): string;
 export function activityReport(raw: unknown, range: number): { tiles: ReportTile[]; tables: ReportTable[]; cohortsReason: string } | null;
 export function trafficReport(raw: unknown, range: number, now?: Date):
   { status: 'complete' | 'partial' | 'unavailable'; partial: boolean; tiles: ReportTile[]; tables: ReportTable[] } | null;
-export function aiCostReport(raw: unknown): { truncated: boolean; tiles: ReportTile[]; tables: ReportTable[] } | null;
+export function aiCostReport(raw: unknown): {
+  truncated: boolean;
+  writingLookupFailed: boolean;
+  tiles: ReportTile[];
+  tables: ReportTable[];
+} | null;
