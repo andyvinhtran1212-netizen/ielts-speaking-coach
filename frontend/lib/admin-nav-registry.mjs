@@ -33,7 +33,7 @@ export const ADMIN_NAV_GROUPS = Object.freeze([
   { id: 'overview', label: 'Tổng quan', icon: 'home', items: [item('todo', 'Việc cần làm', '/admin')] },
   {
     id: 'learners', label: 'Học viên và quyền truy cập', icon: 'users', items: [
-      soon('learners', 'Học viên', { plannedHref: '/admin/learners' }),
+      item('learners', 'Học viên', '/admin/learners'),
       item('classes', 'Lớp', '/admin/classes'),
       item('instructors', 'Giáo viên', '/admin/instructors'),
       item('activation-codes', 'Mã kích hoạt', '/admin/activation-codes'),
@@ -45,7 +45,7 @@ export const ADMIN_NAV_GROUPS = Object.freeze([
     id: 'courses', label: 'Khoá học và đăng ký', icon: 'credit-card', items: [
       soon('courses', 'Khoá học', { plannedHref: '/admin/courses' }),
       soon('enrollments', 'Đơn đăng ký', { plannedHref: '/admin/enrollments', countKey: 'enrollments_reported' }),
-      soon('credits', 'Lượt AI', { plannedHref: '/admin/credits' }),
+      item('credits', 'Lượt AI', '/admin/credits'),
     ],
   },
   {
@@ -69,15 +69,15 @@ export const ADMIN_NAV_GROUPS = Object.freeze([
   { id: 'mock', label: 'Thi thử', icon: 'timer', items: [item('mock-tests', 'Kỳ thi', '/admin/mock-tests')] },
   {
     id: 'reports', label: 'Báo cáo', icon: 'chart', items: [
-      soon('activity', 'Hoạt động học viên', { plannedHref: '/admin/reports?tab=hoat-dong' }),
-      soon('traffic', 'Lưu lượng', { plannedHref: '/admin/reports?tab=luu-luong' }),
-      soon('ai-cost', 'Chi phí AI', { plannedHref: '/admin/reports?tab=chi-phi-ai' }),
-      soon('quality', 'Chất lượng nội dung', { plannedHref: '/admin/reports?tab=chat-luong' }),
+      item('activity', 'Hoạt động học viên', '/admin/reports?tab=hoat-dong'),
+      item('traffic', 'Lưu lượng', '/admin/reports?tab=luu-luong'),
+      item('ai-cost', 'Chi phí AI', '/admin/reports?tab=chi-phi-ai'),
+      item('quality', 'Chất lượng nội dung', '/admin/reports?tab=chat-luong'),
     ],
   },
   {
     id: 'system', label: 'Hệ thống', icon: 'settings', items: [
-      soon('incidents', 'Hộp thư sự cố', { plannedHref: '/admin/incidents', countKey: 'incident_groups_open' }),
+      item('incidents', 'Hộp thư sự cố', '/admin/incidents', { countKey: 'incident_groups_open' }),
       item('ai-models', 'AI và mô hình', '/admin/ai-models'),
       item('mfa', 'Bảo mật', '/admin/mfa'),
       item('qa-tools', 'Công cụ QA', '/admin/qa-tools'),
@@ -188,6 +188,7 @@ export const ADMIN_ROUTES = Object.freeze([
   r('/admin/library', 'nav', 'content', 'library'),
   r('/admin/reports', 'nav', 'reports', 'activity'),
   r('/admin/incidents', 'nav', 'system', 'incidents'),
+  r('/admin/incidents/[source]/[fingerprint]', 'context', 'system', 'incidents'),
   r('/admin/ai-models', 'nav', 'system', 'ai-models'),
   r('/admin/qa-tools', 'nav', 'system', 'qa-tools'),
   r('/admin/settings', 'nav', 'system', 'settings'),
