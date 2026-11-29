@@ -62,7 +62,10 @@ describe('report URL state', () => {
 
   it('links only to live pages', () => {
     assert.equal(liveAdminHref('/admin/usage'), '/admin/usage');
-    assert.equal(liveAdminHref('/admin/learners'), null);
+    // #2576 made /admin/learners live on staging; unbuilt/planned routes stay null.
+    assert.equal(liveAdminHref('/admin/learners'), '/admin/learners');
+    assert.equal(liveAdminHref('/admin/speaking/grading'), null);
+    assert.equal(liveAdminHref('/tests'), null);
   });
 });
 
