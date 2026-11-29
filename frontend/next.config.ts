@@ -76,6 +76,9 @@ const nextConfig: NextConfig = {
     // PC-J597: Sentry tags, from the same resolution as runtime-config.js.
     AVER_SENTRY_ENVIRONMENT: resolveRuntimeOrigins(process.env).environment || 'development',
     AVER_SENTRY_RELEASE: process.env.VERCEL_GIT_COMMIT_SHA || '',
+    // PUBLICSITE-0059 FR-029: the public course pages. Off unless the build sets
+    // AVER_PUBLIC_COMMERCE=1; lib/public-commerce.mjs is its only reader.
+    AVER_PUBLIC_COMMERCE: process.env.AVER_PUBLIC_COMMERCE === '1' ? '1' : '0',
   },
 
   async rewrites() {
@@ -166,6 +169,9 @@ const nextConfig: NextConfig = {
       { source: '/flashcard-study', destination: '/vocabulary/flashcards/study', permanent: false },
       { source: '/d1-exercise', destination: '/vocabulary/fill-in', permanent: false },
       { source: '/my-class', destination: '/course/assigned', permanent: false },
+      { source: '/course-exercises', destination: '/course/exercises', permanent: false },
+      { source: '/advanced-vocabulary', destination: '/course/vocabulary', permanent: false },
+      { source: '/grammar-lessons/assigned', destination: '/course/grammar-lesson', permanent: false },
     ];
   },
 
