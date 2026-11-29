@@ -190,6 +190,7 @@ to `/`; the historical source file is not a separately served marketing page.
 | Page | Audience | Purpose · operation |
 |---|---|---|
 | `/course/assigned` | student | My Class workspace for class activity and assigned work. Old `/my-class` 307s to `/course/assigned` (LEARNERNAV-0062). |
+| `/course/class` | student | Class sessions and materials (LEARNERCORE-0063 T30c, behind `learner_v2`; flag off replaces to `/course/assigned`): class picker, Vietnam-time session labels, sanitized session notes, link-only materials, and homework by `lesson_id` from `/api/class/me` + `/api/student/assigned` with per-block degradation. |
 | `/course/exercises` | student | Session-based course exercises; opens the learner exercise/answer/review flow. Old `/course-exercises` 307s here (LEARNERNAV-0062). |
 
 ### 4.8 Admin — landing + dashboards
