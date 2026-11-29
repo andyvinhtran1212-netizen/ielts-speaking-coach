@@ -1,12 +1,15 @@
 import 'client-only';
 
 import type {
+  ApiDeleteJson,
+  ApiDeletePath,
   ApiGetJson,
   ApiGetPath,
   ApiPatchJson,
   ApiPatchPath,
   ApiPostJson,
   ApiPostPath,
+  ApiPostSuccessJson,
 } from '@/lib/openapi-contract';
 import { searchParamsSuffix } from '@/lib/search-params.mjs';
 
@@ -46,11 +49,15 @@ export function getBrowserJsonAt<Path extends ApiGetPath>(
   _contractPath: Path,
   endpoint: string,
   signal?: AbortSignal,
+  { noRedirect = false }: { noRedirect?: boolean } = {},
 ): Promise<ApiGetJson<Path>> {
+  const opts = signal || noRedirect
+    ? { ...(signal ? { signal } : {}), ...(noRedirect ? { noRedirect: true } : {}) }
+    : undefined;
   return window.api.getWith<ApiGetJson<Path>>(
     endpoint,
     undefined,
-    signal ? { signal } : undefined,
+    opts,
   );
 }
 
@@ -68,6 +75,39 @@ export function patchBrowserJsonAt<Path extends ApiPatchPath>(
   _contractPath: Path,
   endpoint: string,
   body: unknown = {},
+  options?: { noRedirect?: boolean },
 ): Promise<ApiPatchJson<Path>> {
+  if (options?.noRedirect) {
+    return window.api.patchWith<ApiPatchJson<Path>>(endpoint, body, undefined, options);
+  }
   return window.api.patch<ApiPatchJson<Path>>(endpoint, body);
+}
+
+/**
+ * POST with the transport options (`noRedirect` for public pages). The type
+ * accepts a 201/202 answer, which `ApiPostJson` (200 only) would make `never`.
+ */
+export function postBrowserJsonAtWith<Path extends ApiPostPath>(
+  _contractPath: Path,
+  endpoint: string,
+  body: unknown = {},
+  { noRedirect = false, signal }: { noRedirect?: boolean; signal?: AbortSignal } = {},
+): Promise<ApiPostSuccessJson<Path>> {
+  const opts = signal || noRedirect ? { signal, noRedirect } : undefined;
+  return window.api.postWith<ApiPostSuccessJson<Path>>(endpoint, body, undefined, opts);
+}
+
+/** Typed DELETE. `rejectUnauthorized` rejects a 401 after the usual login redirect. */
+export function deleteBrowserJsonAt<Path extends ApiDeletePath>(
+  _contractPath: Path,
+  endpoint: string,
+  body?: unknown,
+  { noRedirect = false, rejectUnauthorized = false, signal }: {
+    noRedirect?: boolean; rejectUnauthorized?: boolean; signal?: AbortSignal;
+  } = {},
+): Promise<ApiDeleteJson<Path>> {
+  const opts = signal || noRedirect || rejectUnauthorized
+    ? { signal, noRedirect, ...(rejectUnauthorized ? { rejectUnauthorized } : {}) }
+    : undefined;
+  return window.api.deleteWith<ApiDeleteJson<Path>>(endpoint, body, undefined, opts);
 }

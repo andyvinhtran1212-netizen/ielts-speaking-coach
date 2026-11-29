@@ -76,6 +76,9 @@ const nextConfig: NextConfig = {
     // PC-J597: Sentry tags, from the same resolution as runtime-config.js.
     AVER_SENTRY_ENVIRONMENT: resolveRuntimeOrigins(process.env).environment || 'development',
     AVER_SENTRY_RELEASE: process.env.VERCEL_GIT_COMMIT_SHA || '',
+    // PUBLICSITE-0059 FR-029: the public course pages. Off unless the build sets
+    // AVER_PUBLIC_COMMERCE=1; lib/public-commerce.mjs is its only reader.
+    AVER_PUBLIC_COMMERCE: process.env.AVER_PUBLIC_COMMERCE === '1' ? '1' : '0',
   },
 
   async rewrites() {
@@ -157,7 +160,8 @@ const nextConfig: NextConfig = {
       { source: '/writing', destination: '/writing/dashboard', permanent: false },
       // The review route needs a routeId + session from a report; the bare
       // prefix goes back to the checkup, whose report links each review route.
-      { source: '/grammar-checkup/review', destination: '/grammar-checkup', permanent: false },
+      { source: '/grammar-checkup/review', destination: '/course/grammar-checkup', permanent: false },
+      { source: '/course/grammar-checkup/review', destination: '/course/grammar-checkup', permanent: false },
       // C-05 / U-09: there is no separate sign-up page; /login is the sign-up
       // entry (the landing's "Đăng ký" links there). Temporary, as above.
       { source: '/signup', destination: '/login', permanent: false },
@@ -165,6 +169,15 @@ const nextConfig: NextConfig = {
       { source: '/flashcards', destination: '/vocabulary/flashcards', permanent: false },
       { source: '/flashcard-study', destination: '/vocabulary/flashcards/study', permanent: false },
       { source: '/d1-exercise', destination: '/vocabulary/fill-in', permanent: false },
+      { source: '/my-class', destination: '/course/assigned', permanent: false },
+      { source: '/course-exercises', destination: '/course/exercises', permanent: false },
+      { source: '/advanced-vocabulary', destination: '/course/vocabulary', permanent: false },
+      { source: '/grammar-lessons/assigned', destination: '/course/grammar-lesson', permanent: false },
+      { source: '/grammar-checkup', destination: '/course/grammar-checkup', permanent: false },
+      { source: '/grammar-checkup/review/:routeId', destination: '/course/grammar-checkup/review/:routeId', permanent: false },
+      { source: '/full-test', destination: '/tests', permanent: false },
+      // /exam (trình làm đề tự chọn cũ) về Thi thử: đã quyết 18/11 (00 mục 2 điểm 22).
+      { source: '/exam', destination: '/tests', permanent: false },
     ];
   },
 

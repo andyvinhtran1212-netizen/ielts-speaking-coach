@@ -172,15 +172,18 @@ and stashes. Verify the final working-tree status and report any retained work.
 ## Maintaining agent files
 
 `AGENTS.md` owns shared rules; `CLAUDE.md` provides project context;
+`GEMINI.md` provides Gemini/Antigravity orchestration notes;
 `frontend/AGENTS.md` owns frontend-specific guidance. Keep those roles distinct.
-Shared skills and templates live in `backend/scripts/agent-config/`. The legacy local
-paths `.agents/`, `.claude/` and `frontend/CLAUDE.md` remain ignored and are
-never adopted as tracked files, so checkout/pull preserves local customizations.
+Shared agents, rules, skills, hooks, MCP config, and templates live in
+`backend/scripts/agent-config/`. The legacy local paths `.agents/`, `.claude/`
+and `frontend/CLAUDE.md` remain ignored and are never adopted as tracked files,
+so checkout/pull preserves local customizations.
 
 Run `python3 backend/scripts/agent-config/install.py` explicitly from a prepared checkout.
 It first moves every displaced target into a unique ignored
-`.agent-config-backups/install-*/` directory, then links both skills directories
-to the shared source and copies the launcher/frontend guide. It preserves
+`.agent-config-backups/install-*/` directory, then links `.agents/{agents,rules,skills,hooks}`
+and `.claude/skills` to the shared source and copies `hooks.json`, `mcp_config.json`,
+and the launcher/frontend guide. It preserves
 unrelated settings and does nothing on an unchanged repeat run. Inspect backed
 up differences before reapplying personal customizations. To restore a prior
 file, move its saved copy back to the original path after removing only the

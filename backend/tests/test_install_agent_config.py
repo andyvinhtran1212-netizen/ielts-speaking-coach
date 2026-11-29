@@ -47,7 +47,12 @@ def test_checkout_then_install_preserves_all_ignored_customizations(tmp_path):
     git(root, "checkout", "-q", parent)
 
     originals = {
+        ".agents/agents/personal.md": "personal agent",
+        ".agents/rules/personal.md": "personal rule",
         ".agents/skills/personal/SKILL.md": "personal Codex skill",
+        ".agents/hooks/personal.py": "# personal hook",
+        ".agents/hooks.json": '{"personal": true}',
+        ".agents/mcp_config.json": '{"mcpServers": {"local": {}}}',
         ".claude/skills/personal/SKILL.md": "personal Claude skill",
         ".claude/launch.json": '{"custom": true}',
         "frontend/CLAUDE.md": "personal frontend instructions",
@@ -68,7 +73,12 @@ def test_checkout_then_install_preserves_all_ignored_customizations(tmp_path):
     for relative, content in originals.items():
         path = root / relative if relative.endswith("settings.local.json") else backups[0] / relative
         assert path.read_text() == content
+    assert (root / ".agents/agents").resolve() == root / "backend/scripts/agent-config/agents"
+    assert (root / ".agents/rules").resolve() == root / "backend/scripts/agent-config/rules"
     assert (root / ".agents/skills").resolve() == root / "backend/scripts/agent-config/skills"
+    assert (root / ".agents/hooks").resolve() == root / "backend/scripts/agent-config/hooks"
+    assert (root / ".agents/hooks.json").read_bytes() == (SHARED / "hooks.json").read_bytes()
+    assert (root / ".agents/mcp_config.json").read_bytes() == (SHARED / "mcp_config.json").read_bytes()
     assert (root / ".claude/skills").resolve() == root / "backend/scripts/agent-config/skills"
     assert (root / ".claude/launch.json").read_bytes() == (SHARED / "launch.json").read_bytes()
     assert (root / "frontend/CLAUDE.md").read_bytes() == (SHARED / "frontend-claude.md").read_bytes()

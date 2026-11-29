@@ -1,6 +1,7 @@
 // The five learner sections (UIBASE-0056 FR-007, KhungTrang §1): fixed order,
 // never a sixth. `id` is the `section` of lib/route-registry.mjs; the current
 // one is derived from the pathname, never passed by a page.
+import { publicCommerceEnabled } from '@/lib/public-commerce.mjs';
 import { routeFor } from '@/lib/route-registry.mjs';
 
 import type { IconName } from '../icon/icon-set';
@@ -16,7 +17,13 @@ export type LearnerSectionId = 'home' | 'course' | 'practice' | 'tests' | 'libra
  */
 type PlannedLink = { href: string; today: string | null };
 
+// PUBLICSITE-0059 FR-029: /courses and /courses/<slug> are `live` in the
+// registry but answer 404 while the build flag AVER_PUBLIC_COMMERCE is off,
+// so a page that links to them through liveHref hides the link until then.
+const COURSE_ROUTE = /^\/courses(?:\/|$)/;
+
 export function isLiveRoute(href: string): boolean {
+  if (COURSE_ROUTE.test(href) && !publicCommerceEnabled()) return false;
   return routeFor(href)?.status === 'live';
 }
 
@@ -35,9 +42,9 @@ function resolve<T extends PlannedLink>(links: readonly T[]): (Omit<T, 'today'> 
 
 const NAV_PLAN: readonly (PlannedLink & { id: LearnerSectionId; label: string; icon: IconName })[] = [
   { id: 'home', label: 'Hôm nay', href: '/home', today: null, icon: 'home' },
-  { id: 'course', label: 'Lộ trình', href: '/course', today: '/my-class', icon: 'route' },
+  { id: 'course', label: 'Lộ trình', href: '/course', today: null, icon: 'route' },
   { id: 'practice', label: 'Luyện tập', href: '/practice', today: '/speaking', icon: 'pencil' },
-  { id: 'tests', label: 'Thi thử', href: '/tests', today: '/full-test', icon: 'timer' },
+  { id: 'tests', label: 'Thi thử', href: '/tests', today: null, icon: 'timer' },
   { id: 'library', label: 'Thư viện', href: '/library', today: null, icon: 'books' },
 ];
 

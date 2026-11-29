@@ -14,9 +14,10 @@ adds four fields per row so the page never derives them in the browser:
 - ``group``: overdue | todo | awaiting_review | returned (FR-096, plan.md).
 - ``action``: start | resume | review_submitted | result | self_practice | none
   (FR-097), matching the target the current /my-class page opens.
-- ``self_practice_available``: always false in T30a. T30b adds
-  ``class_self_practice.paper_open_for_self_practice`` and the route behind
-  "Tự luyện bài này"; until then the button stays hidden (tasks.md T30a).
+- ``self_practice_available``: an unsubmitted row that no longer accepts, of a
+  self-practice skill, whose paper is open to public self-practice right now
+  (``class_self_practice.paper_open_for_self_practice``, T30b). Writing stays
+  false until G08 ships its self-practice prompt bank.
 
 Read-only except for the ledger reconcile ``_visible_assignments`` performs
 for the caller's own items (FR-103 exception, HOLD patch approved 23/11).
@@ -26,7 +27,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from services.class_assignment_service import is_accepting_submissions
 from services import student_today
@@ -129,16 +130,26 @@ def action_for(row: Dict[str, Any], accepting: bool, self_practice: bool) -> str
     return "none"
 
 
-def _self_practice_open_ids(rows: List[Dict[str, Any]]) -> Set[str]:
-    """Item ids whose paper is open for public self-practice right now. T30b
-    replaces this with `class_self_practice.paper_open_for_self_practice`
-    (one read for the whole list); T30a ships the button hidden."""
-    return set()
+def _self_practice_open_ids(rows: List[Dict[str, Any]], user_id: Optional[str] = None,
+                            now: Optional[datetime] = None) -> Set[str]:
+    """Item ids whose paper is open for public self-practice right now (T30b,
+    `class_self_practice.paper_open_for_self_practice`, one read per skill for
+    the whole list). A failed read hides the button rather than failing the
+    page: the route re-checks at call time anyway."""
+    from database import supabase_admin
+    from services.class_self_practice import paper_open_for_self_practice
+    try:
+        return paper_open_for_self_practice(supabase_admin, rows, user_id, now=now)
+    except Exception as exc:
+        logger.warning("[student-assigned] self-practice paper read failed: %s", exc)
+        return set()
 
 
 def decorate(rows: List[Dict[str, Any]], now: datetime,
-             open_ids: Callable[[List[Dict[str, Any]]], Set[str]] = _self_practice_open_ids,
+             open_ids: Optional[Callable[[List[Dict[str, Any]]], Set[str]]] = None,
+             user_id: Optional[str] = None,
              ) -> List[Dict[str, Any]]:
+    open_ids = open_ids or (lambda candidates: _self_practice_open_ids(candidates, user_id, now))
     candidates: List[Dict[str, Any]] = []
     flags: List[Tuple[Dict[str, Any], bool]] = []
     for row in rows:
@@ -161,6 +172,57 @@ def decorate(rows: List[Dict[str, Any]], now: datetime,
     return out
 
 
+_LESSON_CHUNK = 200
+
+
+def _lesson_links(rows: List[Dict[str, Any]]) -> Tuple[Dict[str, Optional[str]], bool]:
+    """FR-123 (amendment 6, T30c): `{assignment_id: lesson_id}` from the
+    `class_assignments.lesson_id` column (mig 177), for the class rows already
+    in the list and the caller's own classes only. Writing gives live in
+    `writing_assignments`, which has no lesson column, so they are skipped
+    (always null). `content_config.lesson_id` (a grammar lesson code) is never
+    read here. Returns `(links, ok)`; a failed read is `({}, False)`."""
+    ids: List[str] = []
+    cohorts: Set[str] = set()
+    for row in rows:
+        assignment = row.get("assignment") or {}
+        if _skill(row) == "writing" or not assignment.get("id"):
+            continue
+        ids.append(str(assignment["id"]))
+        if assignment.get("cohort_id"):
+            cohorts.add(str(assignment["cohort_id"]))
+    ids = list(dict.fromkeys(ids))
+    if not ids or not cohorts:
+        return {}, True
+    from database import supabase_admin
+    links: Dict[str, Optional[str]] = {}
+    try:
+        for start in range(0, len(ids), _LESSON_CHUNK):
+            chunk = ids[start:start + _LESSON_CHUNK]
+            data = (
+                supabase_admin.table("class_assignments").select("id, lesson_id")
+                .in_("id", chunk).in_("cohort_id", sorted(cohorts)).execute().data
+            ) or []
+            for r in data:
+                lesson = r.get("lesson_id")
+                links[str(r.get("id"))] = str(lesson) if lesson else None
+    except Exception as exc:
+        logger.warning("[student-assigned] lesson link read failed: %s", exc)
+        return {}, False
+    return links, True
+
+
+def with_lesson_ids(items: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], bool]:
+    """Adds `lesson_id` (str | None) to every row; `ok` is False when the read failed."""
+    links, ok = _lesson_links(items)
+    out = []
+    for row in items:
+        assignment = row.get("assignment") or {}
+        lesson = None if _skill(row) == "writing" else links.get(str(assignment.get("id") or ""))
+        out.append({**row, "lesson_id": lesson})
+    return out, ok
+
+
 def get_assigned(user_id: str, account_name: str, now: datetime) -> Dict[str, Any]:
     """The whole payload. A failed list read lands in `degraded` (the page says
     the list could not be read) rather than an empty "no work" answer."""
@@ -170,10 +232,14 @@ def get_assigned(user_id: str, account_name: str, now: datetime) -> Dict[str, An
         has_class, rows, stale = student_today._visible_assignments_for(
             user_id, account_name, now, reconcile_student_only=True,
         )
-        items = decorate(rows, now)
+        items = decorate(rows, now, user_id=user_id)
     except Exception as exc:
         logger.warning("[student-assigned] list read failed user=%s: %s", user_id, exc)
         degraded.append("items")
+    else:
+        items, links_ok = with_lesson_ids(items)
+        if not links_ok:
+            degraded.append("lesson_links")
     return {
         "has_class": has_class,
         "items": items,

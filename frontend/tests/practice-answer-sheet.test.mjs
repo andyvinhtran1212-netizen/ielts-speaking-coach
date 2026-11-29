@@ -14,6 +14,8 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { PRACTICE_ROOM_OFF } from './practice-room-off.mjs';
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const JS = readFileSync(join(HERE, '..', 'public', 'js', 'practice.js'), 'utf8');
 const HTML = readFileSync(join(HERE, '..', 'public', 'pages', 'practice.html'), 'utf8');
@@ -29,7 +31,7 @@ assert.ok(completionStart !== -1 && completionEnd > completionStart, 'completion
 const COMPLETION = JS.slice(completionStart, completionEnd);
 
 /** Chạy THẬT _renderSheet với DOM giả. */
-function render(slots, session) {
+function render(slots, session, bars = { '.practice-context-bar': 52 }) {
   const start = JS.indexOf('  var _SHEET_LABEL = {');
   const end = JS.indexOf('  function _sheetListen(');
   assert.ok(start !== -1 && end > start, 'render block not found');
@@ -46,8 +48,7 @@ function render(slots, session) {
   // Thanh tiến độ phải dính DƯỚI thanh ngữ cảnh, nên bộ khung phải dựng được cả
   // hai: một thanh có chiều cao thật, và khối #state-sheet để nhận số đo.
   nodes['state-sheet'] = { style: { _p: {}, setProperty(k, v) { this._p[k] = v; } } };
-  const bar = { offsetHeight: 52 };
-  const document = { querySelector: (sel) => (sel === '.practice-context-bar' ? bar : null) };
+  const document = { querySelector: (sel) => (sel in bars ? { offsetHeight: bars[sel] } : null) };
 
   const $ = (id) => nodes[id];
   const _esc = (s) => String(s == null ? '' : s);
@@ -181,6 +182,7 @@ describe('nút nộp', () => {
       '_singleSessionResultUrl', '_navigateTo', `
       var _sheetSubmitting = false;
       var _playerGeneration = 1, _playerActive = true, _sessionId = 'session-1';
+      ${PRACTICE_ROOM_OFF}
       ${COMPLETION}
       ${JS.slice(start, end)}
       return _sheetSubmit;
@@ -213,6 +215,7 @@ describe('nút nộp', () => {
       '_singleSessionResultUrl', '_navigateTo', `
       var _sheetSubmitting = false;
       var _playerGeneration = 1, _playerActive = true, _sessionId = 'session-1';
+      ${PRACTICE_ROOM_OFF}
       ${COMPLETION}
       ${JS.slice(start, end)}
       return _sheetSubmit;
@@ -330,6 +333,7 @@ async function recordTake(startState, {
   const body = `
     var MIN_RECORD_SEC = ${minimums[1]};
     function _resetRecorder() { _recordedBlob = null; }
+    ${PRACTICE_ROOM_OFF}
     ${JS.slice(from, to)}
     return { toggle: _sheetToggleRec, onRecorded: _sheetOnRecorded,
       retry: _sheetRetrySubmission, recordedBlob: () => _recordedBlob,
@@ -483,7 +487,7 @@ describe('lưu hỏng thì nói ra', () => {
     const toggle = new Function(
       '_sheet', '_renderSheet', 'startRecording', 'stopRecording',
       '_getNativeRecorder', '_analyser', '_playerGeneration', '_playerActive',
-      JS.slice(from, to) + ' return _sheetToggleRec;',
+      PRACTICE_ROOM_OFF + JS.slice(from, to) + ' return _sheetToggleRec;',
     )(
       sheet, () => {}, async () => false, () => {},
       () => null, null, 1, true,
@@ -605,7 +609,8 @@ describe('đường HỎNG — chỗ dễ mất bài của học viên nhất', 
     // — nó hạ một bài đã lưu xuống 'chưa làm'. Nay ghim BẤT BIẾN: nhớ trạng
     // thái cũ rồi trả lại đúng nó.
     const i = CODE.indexOf('function _sheetToggleRec');
-    const body = CODE.slice(i, i + 1200);
+    // 1400: the room's read-only guard (R149) adds a line at the top.
+    const body = CODE.slice(i, i + 1400);
     assert.match(body, /var prevState = s\.state;/, 'phải nhớ trạng thái cũ');
     assert.match(body, /s\.state = prevState;/, 'và trả lại đúng nó');
     assert.ok(!/s\.band === null/.test(body),
@@ -741,6 +746,14 @@ describe('phiếu làm bài — CSS thật sự tới được trang', () => {
       // Bộ khung dựng thanh cao 52px; hằng số trong CSS/JS nào khác cũng sẽ lệch.
       assert.equal(p(4)[VAR[1]], '52px', 'bài ≥4 câu: meter hiện, phải có số đo');
       assert.equal(p(2)[VAR[1]], undefined, 'bài 2 câu: meter ẩn, không cần đo');
+    });
+
+    test('phòng thi (EXAMSPEAK-0072): đo thanh FocusShell khi không có thanh ngữ cảnh', () => {
+      const slots = Array.from({ length: 4 }, () => S('idle'));
+      const room = render(slots, undefined, { '[data-speaking-room-root] header': 64 })['state-sheet'].style._p;
+      assert.equal(room[VAR[1]], '64px', 'meter phải dính dưới thanh của phòng thi');
+      const none = render(slots, undefined, {})['state-sheet'].style._p;
+      assert.equal(none[VAR[1]], undefined, 'chưa có thanh nào (phòng thi đang tải): để CSS lui về 0px');
     });
   });
 

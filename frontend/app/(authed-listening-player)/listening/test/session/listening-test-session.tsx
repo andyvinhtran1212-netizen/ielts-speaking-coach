@@ -31,6 +31,7 @@ import { MockPostTestCapture } from '@/components/mock-post-test-capture';
 import { useAttemptReviewFlags } from '@/lib/use-attempt-review-flags';
 import { AttemptReviewFlagStatus } from '@/components/attempt-review-flag-status';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
+import { useMockEmbedAnswers } from '@/lib/use-mock-embed-answers';
 
 type ListeningPhase = 'loading' | 'error' | 'prestart' | 'inprogress' | 'submitting' | 'capture' | 'results' | 'sealed';
 type AnswerMap = Map<number, string>;
@@ -835,6 +836,17 @@ export function ListeningTestSession() {
   }, [audioError, retryAudio]);
 
   const allQuestions = useMemo(() => listeningQuestions(testData), [testData]);
+  const mockQuestionNumbers = useMemo(
+    () => allQuestions.map((row: any) => Number(row.question.q_num)),
+    [allQuestions],
+  );
+  useMockEmbedAnswers({
+    enabled: Boolean(params?.mockEmbed),
+    section: 'listening',
+    active: ['inprogress', 'submitting'].includes(phase),
+    questionNumbers: mockQuestionNumbers,
+    answers,
+  });
   const total = allQuestions.length;
   const sections = testData?.sections || [];
   const unsavedFailed = [...saveStates.values()].filter((state) => state === 'failed').length;

@@ -22,11 +22,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from datetime import datetime, timezone
 from urllib.parse import quote
 from typing import Any, Dict, Literal, Optional, Union
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Response
 from pydantic import BaseModel
 
 from database import supabase_admin
@@ -35,14 +36,18 @@ from services.quiz_service import (
     bank_has_writing,
     course_assignment_action_with_session_truth,
     course_start_archive_refused,
+    course_item_handins,
     reconcile_course_items,
 )
 from services.class_assignment_service import (
     _ID_CHUNK,
+    _at,
     assignment_timer_state,
     is_accepting_submissions,
     is_assignment_open,
+    item_submission_patch,
     reconcile_test_attempts,
+    test_attempt_handins,
 )
 from services.active_player_lifecycle import is_resume_active
 from services.cohort_assignment_service import parse_deadline
@@ -490,9 +495,47 @@ def _visible_writing_gives(student_id: str, cohort_ids: list[str],
     ], stale
 
 
+def _project_handed_in_items(items: list, assignments: list, course_ids: list, student_id: str) -> tuple[list, bool]:
+    """Reflect accepted hand-ins on the caller's rows without repairing the ledger."""
+    pending = [row for row in items if not row.get("submitted_at")]
+    if not pending:
+        return items, False
+
+    projected: dict[str, dict] = {}
+    stale = False
+    try:
+        for item_id, hit in test_attempt_handins(supabase_admin, assignments, pending).items():
+            when = _at(hit["when"])
+            if when is None:
+                continue
+            attempt = hit["attempt"]
+            projected[item_id] = item_submission_patch(
+                artifact_kind=hit["artifact_kind"], artifact_id=attempt["id"],
+                score=attempt.get("band_estimate"), now=when,
+            )
+    except Exception as exc:
+        stale = True
+        logger.warning("[class] read-only test hand-ins unavailable: %s", exc)
+
+    try:
+        course_handins, course_stale = course_item_handins(
+            supabase_admin, course_ids, pending, student_id=student_id,
+        )
+        projected.update(course_handins)
+        stale = stale or course_stale
+    except Exception as exc:
+        stale = True
+        logger.warning("[class] read-only course hand-ins unavailable: %s", exc)
+    return [
+        {**row, **projected[row["id"]]} if row["id"] in projected and not row.get("submitted_at") else row
+        for row in items
+    ], stale
+
+
 def _visible_assignments(student: Dict[str, Any], now: datetime,
                          cohort_ids: list[str] | None = None, *,
-                         reconcile_student_only: bool = False) -> tuple[list, bool]:
+                         reconcile_student_only: bool = False,
+                         read_only: bool = False) -> tuple[list, bool]:
     """This student's assignments — outstanding in full, history capped.
 
     Shared by /my-assignments and /me so the two can never disagree about what
@@ -504,7 +547,7 @@ def _visible_assignments(student: Dict[str, Any], now: datetime,
     ahead of one old unsubmitted one. A student must never be shown "nothing to
     do" while an unanswered task exists.
     """
-    if reconcile_student_only and not student.get("id"):
+    if (reconcile_student_only or read_only) and not student.get("id"):
         raise ValueError("Student ID required for scoped ledger reconciliation")
     cohort_ids = cohort_ids if cohort_ids is not None else (
         [str(student["cohort_id"])] if student.get("cohort_id") else [])
@@ -606,32 +649,35 @@ def _visible_assignments(student: Dict[str, Any], now: datetime,
     stale = False
     # The new assigned route repairs only the authenticated student's ledger.
     # Existing callers keep their original repair scope.
-    repair_scope = {"student_id": student["id"]} if reconcile_student_only else {}
     course_repair_ids = [
         aid for aid, row in by_id.items() if row.get("skill") == "course"
     ]
-    for what, fn in (
-        ("test-attempts", lambda: reconcile_test_attempts(
-            supabase_admin, list(by_id.values()), **repair_scope)),
-        # Bài tập theo buổi cũng vậy, và còn nặng hơn: `end_session` ghi sổ
-        # best-effort nên một lượt hỏng ở chặng CUỐI để bài nằm mãi ở "Cần nộp"
-        # cho tới khi giáo viên tình cờ mở bảng. Em ấy thì thấy bài mình vừa
-        # làm xong vẫn đang nợ.
-        ("course", lambda: reconcile_course_items(supabase_admin, course_repair_ids,
-                                                  **repair_scope)),
-    ):
+    if read_only:
+        items, stale = _project_handed_in_items(items, list(by_id.values()), course_repair_ids, student["id"])
+    else:
+        repair_scope = {"student_id": student["id"]} if reconcile_student_only else {}
+        for what, fn in (
+            ("test-attempts", lambda: reconcile_test_attempts(
+                supabase_admin, list(by_id.values()), **repair_scope)),
+            # Bài tập theo buổi cũng vậy, và còn nặng hơn: `end_session` ghi sổ
+            # best-effort nên một lượt hỏng ở chặng CUỐI để bài nằm mãi ở "Cần nộp"
+            # cho tới khi giáo viên tình cờ mở bảng. Em ấy thì thấy bài mình vừa
+            # làm xong vẫn đang nợ.
+            ("course", lambda: reconcile_course_items(supabase_admin, course_repair_ids,
+                                                      **repair_scope)),
+        ):
+            try:
+                fn()
+            except Exception as exc:
+                stale = True
+                logger.warning("[class] reconcile skipped (%s): %s", what, exc)
+        # Đọc lại SAU cả hai bộ, và ngoài khối bắt lỗi của chúng: một bộ hỏng vẫn
+        # phải lấy được kết quả của bộ kia.
         try:
-            fn()
+            items = _reread_items(student["id"], [i["id"] for i in items]) or items
         except Exception as exc:
             stale = True
-            logger.warning("[class] reconcile skipped (%s): %s", what, exc)
-    # Đọc lại SAU cả hai bộ, và ngoài khối bắt lỗi của chúng: một bộ hỏng vẫn
-    # phải lấy được kết quả của bộ kia.
-    try:
-        items = _reread_items(student["id"], [i["id"] for i in items]) or items
-    except Exception as exc:
-        stale = True
-        logger.warning("[class] reread items failed: %s", exc)
+            logger.warning("[class] reread items failed: %s", exc)
 
     # MỘT chỗ nhớ cho cả lượt gọi: trang lớp hỏi cùng một bank cho nhiều mục,
     # và một lượt đọc là đủ cho cả trang.
@@ -697,6 +743,64 @@ async def my_assignments(authorization: str | None = Header(default=None)):
     except Exception as exc:
         logger.error("[class] my assignments failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi tải bài tập. Vui lòng thử lại.") from None
+
+
+class SelfPracticeSessionParams(BaseModel):
+    mode: str
+    part: int
+    topic: str
+
+
+class SelfPracticeLaunch(BaseModel):
+    href: Optional[str] = None
+    session_params: Optional[SelfPracticeSessionParams] = None
+
+
+class SelfPracticeResponse(BaseModel):
+    skill: Literal["speaking", "listening", "reading"]
+    launch: SelfPracticeLaunch
+
+
+@router.post(
+    "/assignments/{item_id}/self-practice",
+    response_model=SelfPracticeResponse,
+    response_model_exclude_none=True,
+)
+async def self_practice_assignment(
+    item_id: str,
+    response: Response,
+    authorization: str | None = Header(default=None),
+):
+    """"Tự luyện bài này" for a closed assignment (LEARNERCORE-0063 FR-100).
+
+    Returns the public self-practice launch for the same paper; writes nothing
+    (no item state, no ledger). 404 not the caller's / not visible / no longer
+    in the class, 409 ``assignment_still_open`` or ``homework_attempt_in_progress``
+    (a resumable homework attempt on the paper would be resumed instead),
+    422 ``self_practice_unsupported``
+    (vocab, grammar, course, Writing before G08) or
+    ``self_practice_paper_unavailable`` (the paper is not open to public
+    self-practice now; the assignment's own access is never borrowed).
+    """
+    from services import class_self_practice
+    from services.student_service import account_display_name
+
+    auth_user = await get_supabase_user(authorization)
+    headers = {"Cache-Control": "private, no-store"}
+    response.headers.update(headers)
+    student = await asyncio.to_thread(
+        _student_for_user, auth_user["id"], account_display_name(auth_user))
+    if not student:
+        raise HTTPException(404, "Không tìm thấy hồ sơ học viên", headers=headers)
+    try:
+        return await asyncio.to_thread(
+            class_self_practice.self_practice, supabase_admin,
+            student=student, item_id=item_id, now=datetime.now(timezone.utc),
+            user_id=str(auth_user["id"]),
+        )
+    except class_self_practice.SelfPracticeError as exc:
+        detail = exc.message if exc.status == 404 else {"error": exc.code, "message": exc.message}
+        raise HTTPException(exc.status, detail, headers=headers) from None
 
 
 @router.post(
@@ -1144,6 +1248,17 @@ async def my_class(
                     "course_id": None, "course": None}
                    for cohort_id in cohort_ids]
 
+    # LEARNERCORE-0063 FR-120 (OQ17): teacher and weekly schedule from mig 441.
+    # A failed read empties both fields and says so through `class_meta`; it
+    # never reads as "this class has no teacher".
+    meta, meta_ok = await asyncio.to_thread(_class_meta_for, [row.get("id") for row in cohorts])
+    for row in cohorts:
+        instructor, schedule = meta.get(str(row.get("id") or ""), (None, []))
+        row["instructor"] = instructor
+        row["weekly_schedule"] = schedule
+    if not meta_ok:
+        degraded.append("class_meta")
+
     cohort_names = {str(row["id"]): row.get("name") for row in cohorts if row.get("id")}
 
     lessons: list = []
@@ -1201,6 +1316,57 @@ async def my_class(
     if degraded:
         result["degraded"] = degraded
     return result
+
+
+_START_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+
+
+def _schedule_slots(value) -> list[Dict[str, Any]]:
+    """`weekly_schedule` as `[{dow, start}]`; null or any malformed slot → []."""
+    if not isinstance(value, list):
+        return []
+    slots = []
+    for slot in value:
+        if not isinstance(slot, dict):
+            return []
+        dow, start = slot.get("dow"), slot.get("start")
+        if (not isinstance(dow, int) or isinstance(dow, bool) or not 1 <= dow <= 7
+                or not isinstance(start, str) or not _START_RE.match(start)):
+            return []
+        slots.append({"dow": dow, "start": start})
+    return slots
+
+
+def _class_meta_for(cohort_ids: list) -> tuple[Dict[str, tuple], bool]:
+    """FR-120: `{cohort_id: (instructor | None, weekly_schedule)}` and whether
+    the read worked. One `cohorts` read for the classes already in the
+    response, one `users` read for their teachers. Only `display_name` is
+    shown to a learner (never the teacher's email); an empty name is null."""
+    ids = [str(c) for c in cohort_ids if c]
+    if not ids:
+        return {}, True
+    try:
+        rows = (
+            supabase_admin.table("cohorts").select("id, instructor_id, weekly_schedule")
+            .in_("id", ids).execute().data
+        ) or []
+        teacher_ids = list({str(r["instructor_id"]) for r in rows if r.get("instructor_id")})
+        names: Dict[str, str] = {}
+        if teacher_ids:
+            users = (
+                supabase_admin.table("users").select("id, display_name")
+                .in_("id", teacher_ids).execute().data
+            ) or []
+            names = {str(u["id"]): (u.get("display_name") or "").strip() for u in users}
+    except Exception as exc:
+        logger.warning("[class] class meta read failed: %s", exc)
+        return {}, False
+    out: Dict[str, tuple] = {}
+    for row in rows:
+        name = names.get(str(row.get("instructor_id") or ""), "")
+        out[str(row.get("id"))] = ({"name": name} if name else None,
+                                   _schedule_slots(row.get("weekly_schedule")))
+    return out, True
 
 
 def _progress_summary(assignments: list) -> Dict[str, Any]:
