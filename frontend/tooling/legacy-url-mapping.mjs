@@ -32,6 +32,8 @@ const EXACT_REPLACEMENTS = Object.freeze({
   '/pages/flashcard-study.html': '/vocabulary/flashcards/study',
   // LEARNERNAV-0062 đợt 2: trang điền từ nằm dưới /vocabulary.
   '/pages/d1-exercise.html': '/vocabulary/fill-in',
+  // LEARNERNAV-0062 đợt 8: bài lớp giao nằm dưới Lộ trình.
+  '/pages/my-class.html': '/course/assigned',
 });
 
 const NESTED_LEGACY_FAMILY = /^\/pages\/(grammar|listening|reading)-(.+)\.html$/;
@@ -66,7 +68,7 @@ export function replacementOwner(nextPath) {
       || route === '/exercises'
       || route === '/quiz' || route.startsWith('/quiz/')) return 'vocabulary';
   if (route === '/exam') return 'exam-platform';
-  if (route === '/course-exercises') return 'course-exercises';
+  if (route === '/course/exercises') return 'course-exercises';
   if (route === '/speaking' || route.startsWith('/speaking/')
       || route === '/practice/session' || route === '/result') return 'speaking';
   return 'learner-platform';
