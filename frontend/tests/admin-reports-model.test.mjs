@@ -132,8 +132,12 @@ describe('Lưu lượng', () => {
 
 const usage = (extra = {}) => ({
   overall: {
-    calls: 10, priced_calls: 8, unpriced_calls: 2, failed_calls: 1, legacy_repriced_calls: 0, cost_usd: 1.5,
-    by_service: { gemini: { calls: 2, cost_usd: 0.3 }, claude: { calls: 8, cost_usd: 1.2 }, whisper: { calls: 0, cost_usd: 0 } },
+    calls: 10, priced_calls: 10, unpriced_calls: 0, failed_calls: 0, legacy_repriced_calls: 0, cost_usd: 1.5,
+    by_service: {
+      gemini: { calls: 2, priced_calls: 2, unpriced_calls: 0, cost_usd: 0.3 },
+      claude: { calls: 8, priced_calls: 8, unpriced_calls: 0, cost_usd: 1.2 },
+      whisper: { calls: 0, priced_calls: 0, unpriced_calls: 0, cost_usd: 0 },
+    },
   },
   per_user: [],
   meta: { query_limit: 10000, returned_rows: 10, total_matching_rows: 10, truncated: false },
@@ -142,14 +146,20 @@ const usage = (extra = {}) => ({
 
 describe('Chi phí AI', () => {
   it('cost, calls, unpriced and failed calls, and a service table without 0/0', () => {
-    const out = aiCostReport(usage());
+    const out = aiCostReport(usage({
+      overall: {
+        ...usage().overall,
+        unpriced_calls: 2,
+        failed_calls: 1,
+      },
+    }));
     assert.deepEqual(out.tiles.map((t) => [t.id, t.value]), [['cost', 1.5], ['calls', 10], ['unpriced', 2], ['failed', 1]]);
     assert.match(out.tiles[0].note, /không gồm lượt gọi chưa có chi phí đơn vị/);
     const round = (v) => (v == null ? v : Math.round(v * 1e6) / 1e6);
     assert.deepEqual(out.tables[0].rows.map((r) => r.map((c) => (typeof c === 'number' ? round(c) : c))), [
-      ['Claude', 8, 1.2, 0.15, 0.8],
-      ['Gemini', 2, 0.3, 0.15, 0.2],
-      ['Whisper', 0, 0, null, 0],
+      ['Claude', 8, 1.2, 0.15, 0.8, 'Đủ (8/8)'],
+      ['Gemini', 2, 0.3, 0.15, 0.2, 'Đủ (2/2)'],
+      ['Whisper', 0, 0, null, 0, 'Không có lượt gọi'],
     ]);
   });
 
@@ -163,24 +173,40 @@ describe('Chi phí AI', () => {
     assert.equal(aiCostReport({ overall: {} }), null);
   });
 
-  it('never divides cost by total calls for mixed-pricing or entirely-unpriced services', () => {
+  it('guards US$ / lượt and cost across mixed-pricing, all-unpriced, priced+failed, missing counters, and zero calls', () => {
     const out = aiCostReport(usage({
       overall: {
-        calls: 9,
-        priced_calls: 3,
+        calls: 17,
+        priced_calls: 4,
         unpriced_calls: 6,
-        failed_calls: 0,
+        failed_calls: 3,
         legacy_repriced_calls: 0,
-        cost_usd: 0.6,
+        cost_usd: 1.8,
         by_service: {
           gemini: { calls: 5, priced_calls: 3, unpriced_calls: 2, cost_usd: 0.6 },
           whisper: { calls: 4, priced_calls: 0, unpriced_calls: 4, cost_usd: 0 },
+          claude: { calls: 4, priced_calls: 1, unpriced_calls: 0, cost_usd: 0.6 },
+          tts: { calls: 4, cost_usd: 0.6 },
+          elevenlabs: { calls: 0, priced_calls: 0, unpriced_calls: 0, cost_usd: 0 },
         },
       },
     }));
-    const rows = Object.fromEntries(out.tables[0].rows.map((r) => [r[0], r]));
-    assert.deepEqual(rows.Gemini, ['Gemini', 5, 0.6, null, 1]);
-    assert.deepEqual(rows.Whisper, ['Whisper', 4, 0, null, 0]);
+    const round = (v) => (v == null ? v : Math.round(v * 1e6) / 1e6);
+    const rows = Object.fromEntries(out.tables[0].rows.map((r) => [r[0], r.map((c) => (typeof c === 'number' ? round(c) : c))]));
+    assert.deepEqual(rows.Gemini, ['Gemini', 5, 0.6, null, 0.333333, 'Chưa đủ (3/5 lượt có giá)']);
+    assert.deepEqual(rows.Whisper, ['Whisper', 4, null, null, null, 'Chưa có đơn giá (0/4 lượt)']);
+    assert.deepEqual(rows.Claude, ['Claude', 4, 0.6, null, 0.333333, 'Chưa đủ (1/4 lượt có giá)']);
+    assert.deepEqual(rows.TTS, ['TTS', 4, 0.6, null, 0.333333, 'Không rõ số lượt có đơn giá']);
+    assert.deepEqual(rows.ElevenLabs, ['ElevenLabs', 0, 0, null, 0, 'Không có lượt gọi']);
+
+    const allUnpriced = aiCostReport(usage({
+      overall: {
+        calls: 4, priced_calls: 0, unpriced_calls: 4, failed_calls: 0, cost_usd: 0,
+        by_service: { whisper: { calls: 4, priced_calls: 0, unpriced_calls: 4, cost_usd: 0 } },
+      },
+    }));
+    assert.equal(allUnpriced.tiles.find((t) => t.id === 'cost').value, null);
+    assert.deepEqual(allUnpriced.tables[0].rows[0], ['Whisper', 4, null, null, null, 'Chưa có đơn giá (0/4 lượt)']);
   });
 });
 

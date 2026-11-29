@@ -258,9 +258,11 @@ export function aiCostReport(raw) {
   const data = normalizeAiUsagePayload(raw);
   if (!data) return null;
   const o = data.overall;
+  const allOverallUnpriced = o.calls > 0 && (o.pricedCalls === 0 || (o.pricedCalls == null && o.cost === 0));
   const tiles = [
     {
-      id: 'cost', label: 'Chi phí trong kỳ', value: o.cost, kind: 'usd', atLeast: data.meta.truncated,
+      id: 'cost', label: 'Chi phí trong kỳ', value: allOverallUnpriced ? null : o.cost, kind: 'usd', atLeast: data.meta.truncated,
+      reason: allOverallUnpriced ? 'chưa có lượt gọi nào có đơn giá' : null,
       note: o.unpricedCalls ? 'không gồm lượt gọi chưa có chi phí đơn vị' : 'từ chi phí đơn vị đã khai',
     },
     { id: 'calls', label: 'Lượt gọi AI', value: o.calls, kind: 'count', atLeast: data.meta.truncated, note: 'mọi dịch vụ' },
@@ -276,20 +278,28 @@ export function aiCostReport(raw) {
   const services = {
     id: 'services',
     title: 'Hình 7 · Chi phí AI theo dịch vụ',
-    caption: 'Tổng trong khoảng đã chọn. US$ / lượt chỉ tính khi dịch vụ có lượt gọi và mọi lượt gọi đều đã có đơn giá.',
+    caption: 'Tổng trong khoảng đã chọn. US$ / lượt chỉ tính khi mọi lượt gọi của dịch vụ đều đã có đơn giá.',
     source: 'Nguồn: nhật ký lượt gọi AI (/admin/ai-usage).',
     columns: [
       { label: 'Dịch vụ', kind: 'text' },
       { label: 'Lượt gọi', kind: 'count' },
-      { label: 'Chi phí US$', kind: 'usd' },
+      { label: 'Chi phí đã có đơn giá (US$)', kind: 'usd' },
       { label: 'US$ / lượt', kind: 'usd4' },
       { label: 'Tỉ trọng', kind: 'pct' },
+      { label: 'Độ phủ đơn giá', kind: 'text' },
     ],
     rows: serviceRows(o.services).map(([name, s]) => {
-      const hasUnpriced = (s.unpricedCalls ?? 0) > 0 || (s.pricedCalls != null && s.pricedCalls === 0)
-        || (s.unpricedCalls == null && o.calls > 0 && o.pricedCalls === 0);
-      const avgCost = s.calls > 0 && !hasUnpriced ? s.cost / s.calls : null;
-      return [serviceLabel(name), s.calls, s.cost, avgCost, share(s.cost, o.cost)];
+      const noPriced = s.calls > 0 && (s.pricedCalls === 0 || (s.pricedCalls == null && s.cost === 0));
+      const serviceCost = noPriced ? null : s.cost;
+      const avgCost = s.pricedCalls != null && s.calls > 0 && s.pricedCalls === s.calls ? s.cost / s.calls : null;
+      let coverage = 'Không có lượt gọi';
+      if (s.calls > 0) {
+        if (s.pricedCalls == null) coverage = 'Không rõ số lượt có đơn giá';
+        else if (s.pricedCalls === s.calls) coverage = `Đủ (${s.pricedCalls}/${s.calls})`;
+        else if (s.pricedCalls === 0) coverage = `Chưa có đơn giá (0/${s.calls} lượt)`;
+        else coverage = `Chưa đủ (${s.pricedCalls}/${s.calls} lượt có giá)`;
+      }
+      return [serviceLabel(name), s.calls, serviceCost, avgCost, share(serviceCost, o.cost), coverage];
     }),
   };
   return {

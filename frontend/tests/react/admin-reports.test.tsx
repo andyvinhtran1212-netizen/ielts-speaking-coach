@@ -27,7 +27,13 @@ const overview = (extra: Record<string, unknown> = {}) => ({
   recent_activity: [], generated_at: '2026-11-23T03:00:00Z', partial_failures: [], ...extra,
 });
 const usage = {
-  overall: { calls: 10, priced_calls: 8, unpriced_calls: 2, failed_calls: 1, cost_usd: 1.5, by_service: { claude: { calls: 8, cost_usd: 1.2 }, gemini: { calls: 2, cost_usd: 0.3 } } },
+  overall: {
+    calls: 10, priced_calls: 8, unpriced_calls: 2, failed_calls: 1, cost_usd: 1.5,
+    by_service: {
+      claude: { calls: 8, priced_calls: 8, unpriced_calls: 0, cost_usd: 1.2 },
+      gemini: { calls: 2, priced_calls: 2, unpriced_calls: 0, cost_usd: 0.3 },
+    },
+  },
   per_user: [],
   meta: { query_limit: 10000, returned_rows: 10, total_matching_rows: 10, truncated: false },
 };
@@ -126,31 +132,43 @@ describe('AdminReports', () => {
     expect(note.textContent).not.toContain('chạm giới hạn đọc');
   });
 
-  it('Chi phí AI omits US$ / lượt (UI and CSV) for mixed-pricing and entirely-unpriced services', async () => {
+  it('Chi phí AI omits US$ / lượt (UI and CSV) for mixed, priced+failed, missing-counter, and unpriced services, and marks incomplete coverage', async () => {
     nav.search = 'tab=chi-phi-ai&range=30';
     api.getWith.mockResolvedValue({
       overall: {
-        calls: 9,
-        priced_calls: 3,
+        calls: 17,
+        priced_calls: 4,
         unpriced_calls: 6,
-        failed_calls: 0,
-        cost_usd: 0.6,
+        failed_calls: 3,
+        cost_usd: 1.8,
         by_service: {
+          claude: { calls: 4, priced_calls: 1, unpriced_calls: 0, cost_usd: 0.6 },
           gemini: { calls: 5, priced_calls: 3, unpriced_calls: 2, cost_usd: 0.6 },
           whisper: { calls: 4, priced_calls: 0, unpriced_calls: 4, cost_usd: 0 },
+          tts: { calls: 4, cost_usd: 0.6 },
         },
       },
       per_user: [],
-      meta: { query_limit: 10000, returned_rows: 9, total_matching_rows: 9, truncated: false },
+      meta: { query_limit: 10000, returned_rows: 17, total_matching_rows: 17, truncated: false },
     });
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     render(<AdminReports />);
     await settle();
-    const geminiRow = screen.getByRole('rowheader', { name: 'Gemini' }).closest('tr')!;
-    const whisperRow = screen.getByRole('rowheader', { name: 'Whisper' }).closest('tr')!;
-    expect(geminiRow.querySelectorAll('td')[2].textContent).toBe('không có dữ liệu');
-    expect(whisperRow.querySelectorAll('td')[2].textContent).toBe('không có dữ liệu');
-    expect(whisperRow.textContent).not.toContain('0,0000');
+    const claudeCells = screen.getByRole('rowheader', { name: 'Claude' }).closest('tr')!.querySelectorAll('td');
+    const geminiCells = screen.getByRole('rowheader', { name: 'Gemini' }).closest('tr')!.querySelectorAll('td');
+    const whisperCells = screen.getByRole('rowheader', { name: 'Whisper' }).closest('tr')!.querySelectorAll('td');
+    const ttsCells = screen.getByRole('rowheader', { name: 'TTS' }).closest('tr')!.querySelectorAll('td');
+
+    expect(claudeCells[2].textContent).toBe('không có dữ liệu');
+    expect(claudeCells[4].textContent).toBe('Chưa đủ (1/4 lượt có giá)');
+    expect(geminiCells[2].textContent).toBe('không có dữ liệu');
+    expect(geminiCells[4].textContent).toBe('Chưa đủ (3/5 lượt có giá)');
+    expect(whisperCells[1].textContent).toBe('không có dữ liệu');
+    expect(whisperCells[2].textContent).toBe('không có dữ liệu');
+    expect(whisperCells[3].textContent).toBe('không có dữ liệu');
+    expect(whisperCells[4].textContent).toBe('Chưa có đơn giá (0/4 lượt)');
+    expect(ttsCells[2].textContent).toBe('không có dữ liệu');
+    expect(ttsCells[4].textContent).toBe('Không rõ số lượt có đơn giá');
 
     fireEvent.click(screen.getByRole('button', { name: 'Xuất CSV' }));
     expect(click).toHaveBeenCalledTimes(1);
@@ -159,8 +177,10 @@ describe('AdminReports', () => {
       reader.onload = () => resolve(String(reader.result));
       reader.readAsText(blobs[0]);
     });
-    expect(text).toContain('Gemini,5,0.60,,100.0');
-    expect(text).toContain('Whisper,4,0.00,,0.0');
+    expect(text).toContain('Claude,4,0.60,,33.3,Chưa đủ (1/4 lượt có giá)');
+    expect(text).toContain('Gemini,5,0.60,,33.3,Chưa đủ (3/5 lượt có giá)');
+    expect(text).toContain('Whisper,4,,,,Chưa có đơn giá (0/4 lượt)');
+    expect(text).toContain('TTS,4,0.60,,33.3,Không rõ số lượt có đơn giá');
   });
 
   it('a failed source breaks only its tab: error with Tải lại, no number, and a retry reads again', async () => {
