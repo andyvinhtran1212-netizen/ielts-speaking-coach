@@ -257,7 +257,8 @@ Before claiming a fix is complete:
 ## Parallel work
 
 If explicitly asked to use multiple agents/subagents:
-- Assign one owner, scope and definition of done to each PR or dependency chain. Escalate difficult trade-offs to the coordinating agent with evidence and a recommendation.
+- Assign one owner, scope of work (SOW), and definition of done (DoD) to each PR or dependency chain. Escalate difficult trade-offs to the orchestrating advisor with evidence and a recommendation; escalate user-gated decisions via a concise Decision Brief.
+- Canonical team roles (`planner`, `implementer`, `verifier` using Codex `gpt-6.2-sol` medium effort, `motion-designer`), rules, hooks, and skills live under `backend/scripts/agent-config/` (installed via `install.py`). Gemini/Antigravity notes live in `GEMINI.md`.
 - Use the team and model assignments in the current handoff.
 - Split work by domain: backend / frontend / content / migrations
 - Avoid overlapping edits to the same file
