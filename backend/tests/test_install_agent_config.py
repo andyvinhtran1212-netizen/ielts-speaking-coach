@@ -1,5 +1,6 @@
 """Checkout and explicit migration must retain previously ignored agent files."""
 
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,30 @@ def run_install(root, *, check=True):
         [sys.executable, str(root / "backend/scripts/agent-config/install.py")],
         cwd=root, capture_output=True, text=True, check=check,
     )
+
+
+def snapshot_tree(root: Path) -> dict[str, tuple[str, object]]:
+    snap: dict[str, tuple[str, object]] = {}
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            snap[rel] = ("symlink", os.readlink(path))
+        elif path.is_dir():
+            snap[rel] = ("dir", None)
+        else:
+            snap[rel] = ("file", path.read_bytes())
+    return snap
+
+
+def load_installer(root: Path):
+    spec = importlib.util.spec_from_file_location(
+        "agent_config_install",
+        root / "backend/scripts/agent-config/install.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
 
 
 def test_checkout_then_install_preserves_all_ignored_customizations(tmp_path):
@@ -187,10 +212,13 @@ def test_install_preserves_and_executes_both_custom_and_shared_hooks(tmp_path):
         "conflicting_group",
         "invalid_json",
         "non_dict_json",
+        "nan_json",
+        "duplicate_key_json",
         "conflicting_script",
         "external_hooks_symlink",
         "symlinked_hooks_json",
         "non_dir_hooks",
+        "non_dir_frontend_parent",
     ],
 )
 def test_install_refuses_hook_conflicts_without_mutating_workspace(tmp_path, case):
@@ -203,27 +231,28 @@ def test_install_refuses_hook_conflicts_without_mutating_workspace(tmp_path, cas
     hooks_dir = root / ".agents/hooks"
     hooks_json = root / ".agents/hooks.json"
     expected_json_text = '{"custom": true}\n'
-    expected_script_text = None
     external_dir = tmp_path / "external-hooks"
     external_json = tmp_path / "external-hooks.json"
 
     if case == "conflicting_group":
         hooks_dir.mkdir(parents=True)
-        expected_json_text = json.dumps({"safety-guard": {"PreToolUse": []}})
-        hooks_json.write_text(expected_json_text)
+        hooks_json.write_text(json.dumps({"safety-guard": {"PreToolUse": []}}))
     elif case == "invalid_json":
         hooks_dir.mkdir(parents=True)
-        expected_json_text = "{invalid json"
-        hooks_json.write_text(expected_json_text)
+        hooks_json.write_text("{invalid json")
     elif case == "non_dict_json":
         hooks_dir.mkdir(parents=True)
-        expected_json_text = '["not-an-object"]'
-        hooks_json.write_text(expected_json_text)
+        hooks_json.write_text('["not-an-object"]')
+    elif case == "nan_json":
+        hooks_dir.mkdir(parents=True)
+        hooks_json.write_text('{"threshold": NaN}')
+    elif case == "duplicate_key_json":
+        hooks_dir.mkdir(parents=True)
+        hooks_json.write_text('{"custom": 1, "custom": 2}')
     elif case == "conflicting_script":
         hooks_dir.mkdir(parents=True)
         hooks_json.write_text(expected_json_text)
-        expected_script_text = "# conflicting local script\n"
-        (hooks_dir / "pre-tool-safety-guard.py").write_text(expected_script_text)
+        (hooks_dir / "pre-tool-safety-guard.py").write_text("# conflicting local script\n")
     elif case == "external_hooks_symlink":
         external_dir.mkdir()
         (external_dir / "custom.py").write_text("# external hook\n")
@@ -236,35 +265,46 @@ def test_install_refuses_hook_conflicts_without_mutating_workspace(tmp_path, cas
     elif case == "non_dir_hooks":
         hooks_dir.write_text("not a directory")
         hooks_json.write_text(expected_json_text)
+    elif case == "non_dir_frontend_parent":
+        hooks_dir.mkdir(parents=True)
+        hooks_json.write_text(expected_json_text)
+        (root / "frontend").write_text("regular file blocking frontend/CLAUDE.md")
 
+    before = snapshot_tree(root)
     result = run_install(root, check=False)
     assert result.returncode != 0
     assert "ValueError" in result.stderr
-    assert (root / ".agents/skills/sentinel").read_text() == "keep original"
+    assert snapshot_tree(root) == before
     assert not (root / ".agent-config-backups").exists()
-
     if case == "symlinked_hooks_json":
-        assert hooks_json.is_symlink()
-        assert os.readlink(hooks_json) == str(external_json)
         assert external_json.read_text() == expected_json_text
-    else:
-        assert not hooks_json.is_symlink()
-        assert hooks_json.read_text() == expected_json_text
-
     if case == "external_hooks_symlink":
-        assert hooks_dir.is_symlink()
-        assert os.readlink(hooks_dir) == str(external_dir)
         assert (external_dir / "custom.py").read_text() == "# external hook\n"
-    elif case == "non_dir_hooks":
-        assert hooks_dir.is_file()
-        assert hooks_dir.read_text() == "not a directory"
-    elif case == "conflicting_script":
-        assert not hooks_dir.is_symlink()
-        assert (hooks_dir / "pre-tool-safety-guard.py").read_text() == expected_script_text
-        assert not (hooks_dir / "session-start-memory.py").exists()
-    else:
-        assert not hooks_dir.is_symlink()
-        assert list(hooks_dir.iterdir()) == []
+
+
+def test_atomic_hooks_json_replace_failure_leaves_original_intact(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    root.mkdir()
+    seed_shared(root)
+    (root / ".agents/hooks").mkdir(parents=True)
+    original = '{"custom": true}\n'
+    hooks_json = root / ".agents/hooks.json"
+    hooks_json.write_text(original, encoding="utf-8")
+
+    installer = load_installer(root)
+    real_replace = os.replace
+
+    def fail_on_hooks_json(src, dst):
+        if Path(dst) == hooks_json:
+            raise OSError("simulated atomic replace failure")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(installer.os, "replace", fail_on_hooks_json)
+    with pytest.raises(OSError, match="simulated atomic replace failure"):
+        installer.install(root)
+
+    assert hooks_json.read_text(encoding="utf-8") == original
+    assert [p.name for p in (root / ".agents").iterdir() if ".tmp-" in p.name] == []
 
 
 def test_install_skips_backup_dir_when_no_existing_target_is_displaced(tmp_path):

@@ -8,12 +8,78 @@ import shutil
 import tempfile
 
 
-def _plan_standard_entry(root: Path, relative: str, source: Path, mode: str) -> dict | None:
+def _no_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    obj: dict[str, object] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"Duplicate JSON key: {key}")
+        obj[key] = value
+    return obj
+
+
+def _reject_json_constant(token: str) -> object:
+    raise ValueError(f"Invalid JSON constant: {token}")
+
+
+def _parse_strict_json_object(path: Path, label: str) -> dict[str, object]:
+    try:
+        parsed = json.loads(
+            path.read_text(encoding="utf-8"),
+            object_pairs_hook=_no_duplicate_keys,
+            parse_constant=_reject_json_constant,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        raise ValueError(f"Invalid JSON in {label} {path}: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError(f"Refusing non-object JSON in {label}: {path}")
+    return parsed
+
+
+def _check_source_type(source: Path, expected: str) -> None:
     if not source.exists():
         raise FileNotFoundError(source)
+    if expected == "dir" and not source.is_dir():
+        raise ValueError(f"Expected directory source, got {source}")
+    if expected == "file" and not source.is_file():
+        raise ValueError(f"Expected file source, got {source}")
+
+
+def _check_target_parent(root: Path, target: Path) -> None:
+    cur = root
+    for part in target.parent.relative_to(root).parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise ValueError(f"Refusing symlinked target parent: {cur}")
+        if cur.exists() and not cur.is_dir():
+            raise ValueError(f"Refusing non-directory target parent: {cur}")
+
+
+def _atomic_write_bytes(target: Path, data: bytes, mode: int | None = None) -> None:
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=target.parent,
+            prefix=f".{target.name}.tmp-",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if mode is not None:
+            os.chmod(tmp_path, mode)
+        os.replace(tmp_path, target)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+
+
+def _plan_standard_entry(root: Path, relative: str, source: Path, mode: str) -> dict | None:
+    _check_source_type(source, "dir" if mode == "link" else "file")
     target = root / relative
-    if target.parent.is_symlink():
-        raise ValueError(f"Refusing symlinked target parent: {target.parent}")
+    _check_target_parent(root, target)
     link = os.path.relpath(source, target.parent)
     if mode == "link" and target.is_symlink() and os.readlink(target) == link:
         return None
@@ -31,28 +97,19 @@ def _plan_standard_entry(root: Path, relative: str, source: Path, mode: str) -> 
 
 
 def _plan_hooks_json(root: Path, source: Path) -> dict | None:
-    if not source.exists():
-        raise FileNotFoundError(source)
+    _check_source_type(source, "file")
     relative = ".agents/hooks.json"
     target = root / relative
-    if target.parent.is_symlink():
-        raise ValueError(f"Refusing symlinked target parent: {target.parent}")
+    _check_target_parent(root, target)
     if target.is_symlink():
         raise ValueError(f"Refusing symlinked hooks config: {target}")
 
-    shared_hooks = json.loads(source.read_text(encoding="utf-8"))
-    if not isinstance(shared_hooks, dict):
-        raise ValueError(f"Refusing non-object shared hooks config: {source}")
+    shared_hooks = _parse_strict_json_object(source, "shared hooks config")
 
     if target.exists():
         if not target.is_file():
             raise ValueError(f"Refusing non-file hooks config: {target}")
-        try:
-            existing = json.loads(target.read_text(encoding="utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ValueError(f"Invalid JSON in hooks config {target}: {exc}") from exc
-        if not isinstance(existing, dict):
-            raise ValueError(f"Refusing non-object JSON in hooks config: {target}")
+        existing = _parse_strict_json_object(target, "hooks config")
 
         conflicts = [
             group_name
@@ -75,6 +132,7 @@ def _plan_hooks_json(root: Path, source: Path) -> dict | None:
             "relative": relative,
             "target": target,
             "content": merged,
+            "mode": target.stat().st_mode & 0o777,
             "backup": True,
         }
 
@@ -88,11 +146,9 @@ def _plan_hooks_json(root: Path, source: Path) -> dict | None:
 
 
 def _plan_hooks_dir(root: Path, source: Path) -> list[dict]:
-    if not source.exists():
-        raise FileNotFoundError(source)
+    _check_source_type(source, "dir")
     target = root / ".agents/hooks"
-    if target.parent.is_symlink():
-        raise ValueError(f"Refusing symlinked target parent: {target.parent}")
+    _check_target_parent(root, target)
 
     dir_link = os.path.relpath(source, target.parent)
     if target.is_symlink():
@@ -170,6 +226,8 @@ def install(root: Path) -> None:
     backup_root = root / ".agent-config-backups"
     if backup_root.is_symlink():
         raise ValueError(f"Refusing symlinked backup directory: {backup_root}")
+    if backup_root.exists() and not backup_root.is_dir():
+        raise ValueError(f"Refusing non-directory backup directory: {backup_root}")
 
     if any(action["backup"] for action in pending):
         backup_root.mkdir(exist_ok=True)
@@ -197,9 +255,10 @@ def install(root: Path) -> None:
         elif kind == "link_file":
             target.symlink_to(action["link"], target_is_directory=False)
         elif kind == "merge_json":
-            target.write_text(action["content"], encoding="utf-8")
+            _atomic_write_bytes(target, action["content"].encode("utf-8"), action["mode"])
         else:
-            shutil.copy2(action["source"], target)
+            source = action["source"]
+            _atomic_write_bytes(target, source.read_bytes(), source.stat().st_mode & 0o777)
         print(f"Installed {action['relative']}")
 
 
