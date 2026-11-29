@@ -276,7 +276,7 @@ def test_install_skips_backup_dir_when_no_existing_target_is_displaced(tmp_path)
 
     run_install(root)
     assert not (root / ".agent-config-backups").exists()
-    assert (root / ".agents/hooks/personal.py").read_text() == "# personal hook"
+    assert (root / ".agents/hooks/personal.py").read_text() == "# personal hook\n"
     assert (root / ".agents/hooks/pre-tool-safety-guard.py").is_symlink()
     assert (root / ".agents/hooks.json").read_bytes() == (SHARED / "hooks.json").read_bytes()
 
