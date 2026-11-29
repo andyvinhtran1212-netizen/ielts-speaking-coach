@@ -277,6 +277,7 @@ function ClassesWeek({ data, now }: { data: Attention; now: Date }) {
 
 function AttentionLearners({ data }: { data: Attention }) {
   const list = data.learners;
+  const partial = data.attentionPartial;
   return (
     <section className="todo-block" aria-labelledby="todo-attention">
       <div className="todo-block-head">
@@ -284,7 +285,10 @@ function AttentionLearners({ data }: { data: Attention }) {
       </div>
       <p className="todo-muted">Một học viên nhiều lý do thì hiện một dòng, ghi đủ lý do. Tối đa 8 người, xếp theo số lý do rồi theo tên.</p>
       {list == null ? <Missing title="chưa đọc được danh sách cần chú ý. Bấm Làm mới để thử lại." /> : null}
-      {list && !list.length ? <p className="todo-muted">Tuần này không có học viên nào cần chú ý.</p> : null}
+      {list != null && partial ? (
+        <p className="todo-warning" role="note">Chưa đọc được đủ nguồn cần chú ý. Danh sách dưới đây có thể chưa đầy đủ. Bấm Làm mới để thử lại.</p>
+      ) : null}
+      {list && !list.length && !partial ? <p className="todo-muted">Tuần này không có học viên nào cần chú ý.</p> : null}
       {list && list.length ? (
         <div className="todo-table-wrap">
           <table className="todo-table">

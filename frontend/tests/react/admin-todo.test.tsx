@@ -235,6 +235,14 @@ describe('AdminTodo', () => {
     expect(row(/^Yêu cầu chấm lại$/).textContent).toContain('Không có');
   });
 
+  it('shows a partial-load warning and hides calm empty text when attention_learners failed partially', async () => {
+    api.getWith.mockResolvedValue(body({}, { attention_learners: [], sources_failed: ['attention_learners.assignments'] }));
+    render(<AdminTodo />);
+    const note = await screen.findByRole('note');
+    expect(note.textContent).toContain('Chưa đọc được đủ nguồn cần chú ý');
+    expect(screen.queryByText('Tuần này không có học viên nào cần chú ý.')).toBeNull();
+  });
+
   it('loads admin-todo-next.css in the overview layout only when ADMIN_FRAME_V2=1', () => {
     const prev = process.env.ADMIN_FRAME_V2;
     try {

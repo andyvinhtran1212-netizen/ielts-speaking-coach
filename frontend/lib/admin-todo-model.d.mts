@@ -22,6 +22,7 @@ export type Attention = {
   learners: AttentionLearner[] | null;
   ops: { onTimeRate: number | null; lowestCohortId: string | null; inactiveLearners: number | null; reviewWaitHours: number | null };
   thresholdsFailed: boolean;
+  attentionPartial: boolean;
   generatedAt: string | null;
 };
 

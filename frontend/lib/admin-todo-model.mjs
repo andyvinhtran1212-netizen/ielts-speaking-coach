@@ -106,6 +106,7 @@ export function normalizeAttention(raw) {
       reviewWaitHours: typeof ops.review_wait_median_hours === 'number' && ops.review_wait_median_hours >= 0 ? ops.review_wait_median_hours : null,
     },
     thresholdsFailed: failed.includes('thresholds'),
+    attentionPartial: failed.some((s) => s === 'attention_learners' || s.startsWith('attention_learners.')),
     generatedAt: when(body.generated_at),
   };
 }
