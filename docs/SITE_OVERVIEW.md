@@ -200,6 +200,7 @@ to `/`; the historical source file is not a separately served marketing page.
 | `/admin` | admin | Admin Overview (pedagogical: students, skills, errors — `/admin/*` + `admin_overview.py`). |
 | `/admin/dashboard/reading-attempts` | admin | Native Reading-attempts dashboard — frozen snapshot, truthful partial/unavailable states, auth + anonymous (approximate), band/skill/time, per-test, recent (`GET /admin/dashboard/reading-attempts`). The old HTML URL now redirects to this native owner. |
 | `/admin/foot-traffic` · `/admin/usage` | admin | Visitor foot-traffic analytics + canonical per-user/access-code session and logged AI-cost rollups. |
+| `/admin/reports` | admin | Reports (`ADMIN_FRAME_V2`-gated, G09-T41): read-only four-tab operations reports (Hoạt động học viên, Lưu lượng, Chi phí AI, Chất lượng nội dung) over existing admin APIs with range filter and CSV export. |
 | `/admin/incidents` | admin | Incident inbox in the new admin frame. Filter groups by source and open a group to inspect its reports. |
 | `/admin/incidents/[source]/[fingerprint]` | admin | Inspect one incident group and resolve, ignore, or reopen it. The result shows how many reports were updated. |
 | `/admin/error-logs` | admin | Error-report inbox (`/admin/error-logs`). |
