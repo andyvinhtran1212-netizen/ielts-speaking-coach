@@ -29,6 +29,7 @@ import { formatReadingPassage } from '@/lib/reading-passage-presentation.mjs';
 import { numberedBlankPattern, plainDiagramPrompt } from '@/lib/numbered-blank.mjs';
 import { examResultNextStepTitle, examResultOutcomes } from '@/lib/exam-result-outcomes.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
+import { useMockEmbedAnswers } from '@/lib/use-mock-embed-answers';
 
 type AnswerMap = Map<number, string>;
 type SaveState = Map<number, 'pending' | 'retrying' | 'failed'>;
@@ -1111,6 +1112,14 @@ export function ReadingExamSession() {
   const passages = test?.passages || [];
   const currentPassage = passages.find((passage) => Number(passage.passage_order || 1) === currentPart) || passages[0] || null;
   const questions = (test?.questions || []).filter((question) => Number(question.passage_order || 1) === currentPart);
+  const mockQuestionNumbers = useMemo(() => (test?.questions || []).map((question) => Number(question.q_num)), [test?.questions]);
+  useMockEmbedAnswers({
+    enabled: Boolean(params?.mockEmbed),
+    section: 'reading',
+    active: ['inprogress', 'submitting'].includes(phase),
+    questionNumbers: mockQuestionNumbers,
+    answers,
+  });
   const questionRuns = readingDisplayQuestionRuns(questions) as Question[][];
   const unsavedFailed = [...saveStates.values()].filter((state) => state === 'failed').length;
   const unsavedRetrying = [...saveStates.values()].filter((state) => state === 'retrying').length;

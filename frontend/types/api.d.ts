@@ -3726,6 +3726,30 @@ export interface paths {
         patch: operations["patch_thresholds_admin_settings_thresholds_patch"];
         trace?: never;
     };
+    "/admin/settings/learner-starters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Learner Starters
+         * @description The starter paper of each skill (LEARNERCORE-0063 FR-126); a teacher reads only.
+         */
+        get: operations["get_learner_starters_admin_settings_learner_starters_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Learner Starters
+         * @description Set or clear starters; each paper must be open to public self-practice now.
+         */
+        patch: operations["patch_learner_starters_admin_settings_learner_starters_patch"];
+        trace?: never;
+    };
     "/admin/settings/log": {
         parameters: {
             query?: never;
@@ -14756,7 +14780,8 @@ export interface paths {
          *     is the class-ledger reconcile inside `_visible_assignments` (FR-078 exception,
          *     amendment 3, #2484). Each part runs in its own worker; a failing part lands
          *     in `degraded`. 404 while `learner_v2` is off for the caller, before any
-         *     read or reconcile runs.
+         *     read or reconcile runs. The optional resume view for Practice (FR-079)
+         *     reads only resumable work and performs no ledger reconcile.
          */
         get: operations["today_api_student_today_get"];
         put?: never;
@@ -14855,6 +14880,30 @@ export interface paths {
          *     is 422 (FastAPI validates the Literal).
          */
         get: operations["skill_hub_api_student_skill_hub_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/student/tests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Tests
+         * @description Thi thử page payload (LEARNERCORE-0063 amendment 1, FR-080..FR-085).
+         *
+         *     Read-only. `cursor` is the opaque `results_next_cursor` of the previous
+         *     page; a "Xem thêm" page carries only `results` (and `credits`). An
+         *     unreleased mock sitting never carries a score (HOLD FR-082).
+         */
+        get: operations["tests_api_student_tests_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -15153,6 +15202,19 @@ export interface components {
             /** Unactivated Count */
             unactivated_count?: number | null;
         };
+        /** AdminCourseCreditBalance */
+        AdminCourseCreditBalance: {
+            /** Balance */
+            balance: number;
+            /** Usable From */
+            usable_from: string | null;
+            /** Usable Until */
+            usable_until: string | null;
+            /** Carry Balance */
+            carry_balance: number;
+            /** Carry Expires At */
+            carry_expires_at: string | null;
+        };
         /** AdminCourseListOut */
         AdminCourseListOut: {
             /** Courses */
@@ -15186,6 +15248,60 @@ export interface components {
             updated_at: string;
             /** Kind */
             kind?: ("class" | "online") | null;
+        };
+        /** AdminCreditActor */
+        AdminCreditActor: {
+            /** Id */
+            id: string;
+            /** Email */
+            email: string | null;
+            /** Display Name */
+            display_name: string | null;
+        };
+        /** AdminCreditAdjustResponse */
+        AdminCreditAdjustResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "adjusted" | "replay";
+            /** Balance */
+            balance: number | null;
+        };
+        /** AdminCreditLedgerRow */
+        AdminCreditLedgerRow: {
+            /** At */
+            at: string | null;
+            /** Delta */
+            delta: number;
+            /** Reason */
+            reason: string | null;
+            /** Balance After */
+            balance_after: number;
+            /** Course Code */
+            course_code: string | null;
+            /** Feature */
+            feature: string | null;
+            /** Label Vi */
+            label_vi: string;
+            /** Note */
+            note: string | null;
+            /** Entitlement Id */
+            entitlement_id: string | null;
+            actor: components["schemas"]["AdminCreditActor"] | null;
+        };
+        /** AdminCreditTotals */
+        AdminCreditTotals: {
+            /** Total */
+            total: number;
+            by_kind: components["schemas"]["AdminCreditsByKind"];
+        };
+        /** AdminCreditsByKind */
+        AdminCreditsByKind: {
+            /** Online */
+            online: number;
+            /** Class */
+            class: number;
         };
         /** AdminDictationReportDetailResponse */
         AdminDictationReportDetailResponse: {
@@ -15297,6 +15413,23 @@ export interface components {
             email: string | null;
             /** Display Name */
             display_name: string | null;
+        };
+        /** AdminEntitlementEvent */
+        AdminEntitlementEvent: {
+            /** Entitlement Id */
+            entitlement_id: string;
+            /** Action */
+            action: string | null;
+            /** Actor Id */
+            actor_id: string | null;
+            /** Actor Kind */
+            actor_kind: string | null;
+            before: components["schemas"]["JsonValue"];
+            after: components["schemas"]["JsonValue"];
+            /** Reason */
+            reason: string | null;
+            /** At */
+            at: string | null;
         };
         /** AdminErrorOverviewOut */
         AdminErrorOverviewOut: {
@@ -16046,6 +16179,50 @@ export interface components {
             /** Showing Test Data */
             showing_test_data: boolean;
         };
+        /** AdminUserAccessItem */
+        AdminUserAccessItem: {
+            /** Entitlement Id */
+            entitlement_id: string | null;
+            /** Course Code */
+            course_code: string | null;
+            /** Product Slug */
+            product_slug: string | null;
+            /** Title */
+            title: string | null;
+            /** Short Title */
+            short_title: string | null;
+            /** Kind */
+            kind: string | null;
+            /** Source */
+            source: string | null;
+            /** State */
+            state: string;
+            /** Starts At */
+            starts_at: string | null;
+            /** Expires At */
+            expires_at: string | null;
+            /** Days Left */
+            days_left: number | null;
+            /** Review Mode */
+            review_mode: string | null;
+            /** Can Renew */
+            can_renew: boolean;
+            /** Renew Order Code */
+            renew_order_code: string | null;
+            credits: components["schemas"]["AdminCourseCreditBalance"] | null;
+        };
+        /** AdminUserAccessResponse */
+        AdminUserAccessResponse: {
+            /** Items */
+            items: components["schemas"]["AdminUserAccessItem"][];
+            credits: components["schemas"]["AdminCreditTotals"];
+            /** Content Visible Until */
+            content_visible_until: string | null;
+            /** Content Days After Expiry */
+            content_days_after_expiry: number | null;
+            /** Events */
+            events: components["schemas"]["AdminEntitlementEvent"][];
+        };
         /** AdminUserCodeSummaryOut */
         AdminUserCodeSummaryOut: {
             /** Codes */
@@ -16073,6 +16250,15 @@ export interface components {
             is_active?: boolean | null;
             /** Created At */
             created_at?: string | null;
+        };
+        /** AdminUserCreditsResponse */
+        AdminUserCreditsResponse: {
+            /** Balance */
+            balance: number;
+            /** Items */
+            items: components["schemas"]["AdminCreditLedgerRow"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /** AdminUserDirectoryRowOut */
         AdminUserDirectoryRowOut: {
@@ -16589,6 +16775,35 @@ export interface components {
         AssignStudentRequest: {
             /** Student Id */
             student_id: string;
+        };
+        /** AssignedExamRow */
+        AssignedExamRow: {
+            /** Exam Id */
+            exam_id: string;
+            /** Title */
+            title: string;
+            /** Mode */
+            mode?: ("live" | "self_paced") | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "upcoming" | "open" | "submitted" | "released" | "closed_missed";
+            /** Opens At */
+            opens_at?: string | null;
+            /** Closes At */
+            closes_at?: string | null;
+            /** Skills */
+            skills?: ("listening" | "reading" | "writing" | "speaking")[] | null;
+            /** Total Minutes */
+            total_minutes?: number | null;
+            /**
+             * Has Sitting In Progress
+             * @default false
+             */
+            has_sitting_in_progress: boolean;
+            /** Href */
+            href: string;
         };
         /**
          * AssignmentPatch
@@ -19750,6 +19965,11 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** ExamCredits */
+        ExamCredits: {
+            /** Total */
+            total: number;
+        };
         /** ExamPatch */
         ExamPatch: {
             /** Title */
@@ -19800,6 +20020,34 @@ export interface components {
             draft_state?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** ExamResultRow */
+        ExamResultRow: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "listening_full" | "listening_mini" | "reading_full" | "reading_mini" | "speaking_full" | "writing_full" | "mock";
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Submitted At */
+            submitted_at: string;
+            /** State */
+            state?: ("submitted" | "grading" | "reviewing" | "released") | null;
+            /** Band */
+            band?: number | null;
+            /** Correct */
+            correct?: number | null;
+            /** Total */
+            total?: number | null;
+            /** Pending Skills */
+            pending_skills?: ("listening" | "reading" | "writing" | "speaking")[] | null;
+            /** Overall */
+            overall?: number | null;
+            /** Href */
+            href: string;
         };
         /** ExamScheduleResponse */
         ExamScheduleResponse: {
@@ -21271,6 +21519,7 @@ export interface components {
             /** Translation Available */
             translation_available: boolean;
         };
+        JsonValue: unknown;
         /** KpRef */
         KpRef: {
             /** Type */
@@ -25660,6 +25909,23 @@ export interface components {
             uses_credit: boolean;
             /** Href */
             href: string;
+            session_params?: components["schemas"]["SkillHubStarterSession"] | null;
+        };
+        /**
+         * SkillHubStarterSession
+         * @description Speaking: the body for POST /sessions; the hub opens the session
+         *     itself because a topic has no deep link (fallback: ``href``).
+         */
+        SkillHubStarterSession: {
+            /**
+             * Mode
+             * @constant
+             */
+            mode: "practice";
+            /** Part */
+            part: number;
+            /** Topic */
+            topic: string;
         };
         /** SkillHubSuggestion */
         SkillHubSuggestion: {
@@ -26441,6 +26707,43 @@ export interface components {
              */
             size: number;
         };
+        /** StarterChange */
+        StarterChange: {
+            /** Skill */
+            skill: string;
+            /** Value */
+            value: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** StarterItem */
+        StarterItem: {
+            /**
+             * Skill
+             * @enum {string}
+             */
+            skill: "speaking" | "writing" | "listening" | "reading";
+            /** Value */
+            value: {
+                [key: string]: string;
+            } | null;
+            /** Title */
+            title: string | null;
+            /** Available */
+            available: boolean | null;
+        };
+        /** StarterList */
+        StarterList: {
+            /** Items */
+            items: components["schemas"]["StarterItem"][];
+        };
+        /** StarterUpdate */
+        StarterUpdate: {
+            /** Changes */
+            changes: components["schemas"]["StarterChange"][];
+            /** Reason */
+            reason: string;
+        };
         /** StatusBody */
         StatusBody: {
             /** Status */
@@ -26505,6 +26808,8 @@ export interface components {
             accepting: boolean;
             /** Self Practice Available */
             self_practice_available: boolean;
+            /** Lesson Id */
+            lesson_id?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -26524,7 +26829,7 @@ export interface components {
              */
             homework_stale: boolean;
             /** Degraded */
-            degraded?: ("items" | "repractice")[];
+            degraded?: ("items" | "repractice" | "lesson_links")[];
         };
         /** StudentCourseResponse */
         StudentCourseResponse: {
@@ -26637,6 +26942,18 @@ export interface components {
             /** Degraded */
             degraded?: ("credits" | "resume" | "suggestions" | "catalog" | "history")[];
         };
+        /** StudentTestsResponse */
+        StudentTestsResponse: {
+            /** Assigned Exams */
+            assigned_exams?: components["schemas"]["AssignedExamRow"][];
+            /** Results */
+            results?: components["schemas"]["ExamResultRow"][];
+            /** Results Next Cursor */
+            results_next_cursor?: string | null;
+            credits?: components["schemas"]["ExamCredits"] | null;
+            /** Degraded */
+            degraded?: ("assigned_exams" | "results" | "credits")[];
+        };
         /** StudentTodayResponse */
         StudentTodayResponse: {
             student: components["schemas"]["TodayStudent"];
@@ -26701,6 +27018,13 @@ export interface components {
             }[];
             /** Degraded */
             degraded?: string[];
+        };
+        /** StudentTodayResumeResponse */
+        StudentTodayResumeResponse: {
+            /** Resume */
+            resume: components["schemas"]["TodayResumeItem"][];
+            /** Degraded */
+            degraded: "resume"[];
         };
         /** StudyAnswer */
         StudyAnswer: {
@@ -32182,7 +32506,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdminUserAccessResponse"];
                 };
             };
             /** @description Validation Error */
@@ -32218,7 +32542,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdminUserCreditsResponse"];
                 };
             };
             /** @description Validation Error */
@@ -32371,7 +32695,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdminCreditAdjustResponse"];
                 };
             };
             /** @description Not an active admin, `mfa_required` (FR-012), or `step_up_required` under ADMIN_STEP_UP_ENFORCE (FR-020; `reason: new_factor_cooloff` for a factor under 24 hours old) */
@@ -34597,6 +34921,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ThresholdList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_learner_starters_admin_settings_learner_starters_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StarterList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_learner_starters_admin_settings_learner_starters_patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StarterUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StarterList"];
                 };
             };
             /** @description Validation Error */
@@ -53975,7 +54365,9 @@ export interface operations {
     };
     today_api_student_today_get: {
         parameters: {
-            query?: never;
+            query?: {
+                view?: "resume" | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -53990,7 +54382,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StudentTodayResponse"];
+                    "application/json": components["schemas"]["StudentTodayResponse"] | components["schemas"]["StudentTodayResumeResponse"];
                 };
             };
             /** @description Validation Error */
@@ -54119,6 +54511,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StudentSkillHubResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    tests_api_student_tests_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentTestsResponse"];
                 };
             };
             /** @description Validation Error */

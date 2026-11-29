@@ -180,9 +180,7 @@ jobs:
               - 'frontend/public/css/ds.css'
               - 'frontend/public/js/vocab-modules/**'
               - 'frontend/app/(authed-vocab-exam)/**'
-              - 'frontend/app/(authed)/grammar-checkup/**'
-              - 'frontend/app/(authed)/course-exercises/**'
-              - 'frontend/app/(authed)/grammar-lessons/**'
+              - 'frontend/app/(authed)/course/**'
               - 'frontend/app/next-probe/**'
               - 'frontend/app/(spike)/**'
               - 'frontend/lib/quiz-player-model.mjs'
@@ -190,15 +188,12 @@ jobs:
               - 'frontend/tooling/verify-error-states-flow.mjs'
               - 'frontend/app/(authed-advanced-vocab)/**'
               - 'frontend/tooling/verify-learner-route-auth-boot-flow.mjs'
-              - 'frontend/app/(authed-exam)/**'
               - 'frontend/lib/exam-player-model.mjs'
               - 'frontend/public/pages/exam.html'
               - 'frontend/public/js/exam-player.js'
               - 'frontend/public/js/kp-stepper.js'
               - 'frontend/public/css/exam-player-next.css'
-              - 'frontend/tests/exam-player-next-behavior.test.mjs'
               - 'frontend/tests/exam-player-next-model.test.mjs'
-              - 'frontend/tooling/verify-exam-flow.mjs'
               - 'frontend/app/(authed-full-test)/**'
               - 'frontend/app/(authed-mock-exam)/**'
               - 'frontend/lib/mock-exam-model.mjs'
@@ -878,7 +873,7 @@ jobs:
 
       - name: Nộp ảnh thư viện component khi lỗi
         if: ${{ failure() && steps.ui_library_artifact_guard.outcome == 'success' && env.RUN_BROWSER == 'true' }}
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: ui-library-visual-${{ github.run_id }}-${{ github.run_attempt }}
           path: frontend/test-results/visual
@@ -934,10 +929,6 @@ jobs:
           ADMIN_GRAMMAR_BROWSER_EVIDENCE: /tmp/admin-grammar-revision-browser.json
         run: node tooling/verify-admin-grammar-revision-flow.mjs "http://localhost:$TEST_PORT"
 
-      - name: Kiểm luồng Exam player native
-        if: env.RUN_BROWSER == 'true'
-        run: node tooling/verify-exam-flow.mjs "http://localhost:$TEST_PORT"
-
       # `/mock-exam` điều phối clock chung, iframe L/R và Writing autosave.
       # Parity tĩnh chỉ thấy nhánh thiếu identity; fixture này khóa create
       # reconciliation, retake assignment, flush order và final-submit lost ACK.
@@ -985,7 +976,7 @@ jobs:
         if: env.RUN_BROWSER == 'true'
         run: node tooling/verify-next-responsive-flow.mjs "http://localhost:$TEST_PORT"
 
-      # PC-J13 (U-16/BL-01/BL-08/BL-13): /quiz, /mock-exam, /grammar-lessons/assigned
+      # PC-J13 (U-16/BL-01/BL-08/BL-13): /quiz, /mock-exam, /course/grammar-lesson
       # thiếu tham số phải giải thích + chỉ có nút quay lại; 404 của trang debug
       # mang title chung; /grammar-checkup theo tài khoản đổi ở tab khác; modal
       # kích hoạt trên /login có Đăng xuất.
@@ -1698,7 +1689,7 @@ jobs:
 
       - name: Nộp log server khi lỗi
         if: ${{ failure() && steps.native_log_artifact_guard.outcome == 'success' && env.RUN_BROWSER == 'true' }}
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: next-native-browser-log-${{ github.run_id }}
           path: |
@@ -1765,7 +1756,7 @@ jobs:
 
       - name: Nộp ảnh và trace khi lỗi
         if: ${{ failure() && steps.reading_native_artifact_guard.outcome == 'success' }}
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: reading-native-layout-${{ github.run_id }}-${{ github.run_attempt }}
           path: frontend/test-results

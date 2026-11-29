@@ -81,7 +81,7 @@ describe('/result — native React ownership', () => {
     assert.doesNotMatch(BEHAVIOR, /\/pages\/practice\.html/);
     assert.match(BEHAVIOR, /Bấm lại sẽ kiểm tra cùng một yêu cầu, không tạo trùng/);
     assert.match(BEHAVIOR, /if \(view\.mode === 'test_full'\) return/);
-    assert.match(BEHAVIOR, /view\.mode === 'test_full'[\s\S]*href="\/full-test"[\s\S]*Làm lại Full Test/);
+    assert.match(BEHAVIOR, /view\.mode === 'test_full'[\s\S]*href="\/tests"[\s\S]*Làm lại Full Test/);
   });
 
   test('request-key change remounts ResultContent and clears media/accordion state', () => {
@@ -93,7 +93,7 @@ describe('/result — coexistence entry points', () => {
   test('Next player chooses native result and legacy player keeps rollback URL', () => {
     assert.match(PRACTICE, /function _singleSessionResultUrl\(sessionId\)/);
     assert.match(PRACTICE, /_getNativeView\(\) \? '\/result' : '\/pages\/result\.html'/);
-    assert.equal((PRACTICE.match(/_singleSessionResultUrl\(sessionId\)/g) || []).length, 3);
+    assert.equal((PRACTICE.match(/_singleSessionResultUrl\(sessionId\)/g) || []).length, 4);
     assert.match(PRACTICE, /_singleSessionResultUrl\(_sessionId\)/);
   });
 

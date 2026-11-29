@@ -187,7 +187,7 @@ describe('Listening review native model', () => {
     assert.deepEqual(listeningReviewBackTarget(hostile), { href: '/listening/tests', label: '← Bài thi Listening' });
     assert.equal(listeningReviewBackTarget(listeningReviewParams('?attempt_id=a&from=mock&sitting=s%2F1')).href, '/mock/result?sitting=s%2F1');
     assert.deepEqual(listeningReviewBackTarget(listeningReviewParams('?attempt_id=a&from=my-class')), {
-      href: '/my-class', label: '← Lớp học của tôi',
+      href: '/course/assigned', label: '← Lớp học của tôi',
     });
     assert.deepEqual(listeningReviewBackTarget(listeningReviewParams('?attempt_id=a&from=admin')), {
       href: '/admin/classes', label: '← Quản lý lớp',
@@ -259,7 +259,8 @@ describe('Listening review native controller contract', () => {
   });
 
   test('defaults to wrong answers, but palette jumps reveal filtered cards', () => {
-    assert.match(CLIENT, /setFilter\(normalized\.preview \? 'all' : \(wrong \? 'wrong' : 'all'\)\)/);
+    // Old tree unchanged; the new tree (LEARNERCORE-0063 FR-105) opens on ?only=wrong.
+    assert.match(CLIENT, /setFilter\(normalized\.preview \? 'all'\s*: v2 \? \(onlyWrongFromSearch\(window\.location\.search\) \? 'wrong' : 'all'\)\s*: \(wrong \? 'wrong' : 'all'\)\)/);
     assert.match(CLIENT, /review\.filter\(\(item: any\) => listeningReviewMatchesFilter\(item, 'wrong'\)\)\.length/);
     assert.match(CLIENT, /if \(filter !== 'all' && !listeningReviewMatchesFilter\(item, filter\)\) setFilter\('all'\)/);
     assert.match(CLIENT, /\.filter\(\(item: any\) => listeningReviewMatchesFilter\(item, filter\)\)/);

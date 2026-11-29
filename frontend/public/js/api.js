@@ -137,6 +137,49 @@
     else loc.href = target;
   }
 
+  async function _displacedDetail(response) {
+    try {
+      var body = await response.clone().json();
+      var d = body && body.detail;
+      return d && typeof d === 'object' && d.error_code === 'session_displaced' ? d : null;
+    } catch (_) { return null; }
+  }
+
+  // Several calls can be refused at once: one announcement per page.
+  var _displacedAnnounced = false;
+  function _announceDisplaced(detail) {
+    if (_displacedAnnounced) return;
+    _displacedAnnounced = true;
+    var claimed = false;
+    var at = typeof detail.displaced_at === 'string' ? detail.displaced_at : null;
+    try {
+      claimed = !window.dispatchEvent(new CustomEvent('aver:session-displaced', {
+        cancelable: true,
+        detail: { displacedAt: at },
+      }));
+    } catch (_) { claimed = false; }
+    if (claimed) return;
+    var loc = window.location;
+    if (typeof loc.replace === 'function') loc.replace('/login?notice=displaced');
+    else loc.href = '/login?notice=displaced';
+  }
+
+  // ACCOUNTDATA-0100 FR-003 (ui-states.md): while a deletion is pending every
+  // learner route but a few answers 403 `account_deletion_pending`. /account
+  // shows the notice with "Huỷ yêu cầu xoá", so go there once per page. On
+  // /account itself nothing moves: the page reads the request status first.
+  var _deletionPendingRedirected = false;
+  function _toDeletionPending() {
+    if (_deletionPendingRedirected) return;
+    var loc = window.location;
+    if (!loc || loc.pathname === '/account') return;
+    _deletionPendingRedirected = true;
+    try {
+      if (typeof loc.replace === 'function') loc.replace('/account');
+      else loc.href = '/account';
+    } catch (_) {}
+  }
+
   function _announceInactive() {
     try { window.dispatchEvent(new CustomEvent('aver:account-inactive')); } catch (_) {}
   }
@@ -200,9 +243,18 @@
       body = versionedSessionBody;
     }
 
-    var token = (opts && opts.keepalive && _lastToken !== null)
-      ? _lastToken
-      : await _getAuthToken();
+    var token;
+    if (opts && opts.assertSessionOwner) {
+      // Bind owner and credential to one snapshot, immediately before dispatch.
+      var sessionResult = _sb ? await _sb.auth.getSession() : null;
+      var session = sessionResult && sessionResult.data.session;
+      opts.assertSessionOwner(session && session.access_token && session.user ? session.user.id : null);
+      token = session.access_token;
+    } else {
+      token = (opts && opts.keepalive && _lastToken !== null)
+        ? _lastToken
+        : await _getAuthToken();
+    }
     var headers = /** @type {Record<string, string>} */ ({});
 
     // ADR-012 §2 — correlation id browser → FastAPI (middleware echoes it;
@@ -258,7 +310,27 @@
     // a redirect to the login page. opts.noRedirect lets those calls fall
     // through to the throw path below. The default (authed) behaviour is
     // unchanged: bounce to login on 401.
-    if (response.status === 401 && !(opts && opts.noRedirect)) {
+    // A settled fetch can still reach this code after a view has cancelled it.
+    var signal = opts && opts.signal;
+    if (response.status === 401 && !(opts && opts.noRedirect) && !(signal && signal.aborted)) {
+      // ENROLL-0060 G05-T20 (FR-052): another device took this learner's
+      // session. Mirrors lib/auth/session-claim.mjs (SESSION_DISPLACED_EVENT /
+      // DISPLACED_LOGIN_PATH). The AuthProvider claims the event, keeps the
+      // page's drafts, signs out locally and goes to the 8c notice; unclaimed
+      // (a page without the provider) → straight to that notice.
+      var displaced = await _displacedDetail(response);
+      // Re-check after awaiting the 401 body so a cancellation fired while
+      // parsing cannot announce session_displaced or redirect.
+      if (signal && signal.aborted) {
+        if (signal.reason !== undefined) throw signal.reason;
+        var abortErr = new Error('Aborted');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
+      if (displaced) {
+        _announceDisplaced(displaced);
+        return null;
+      }
       // The canonical login entry lives at the site root (/login). The
       // previous _appRoot+'login.html' build
       // resolved correctly for /pages/X.html but broke for any deeper
@@ -307,6 +379,7 @@
       if (response.status === 403 && !(opts && opts.noRedirect)) {
         if (code === 'mfa_required') _toAdminMfa();
         else if (detail === 'Tài khoản chưa được kích hoạt') _announceInactive();
+        else if (isObj && detail.error_code === 'account_deletion_pending') _toDeletionPending();
         else if (code === 'step_up_required' && fields.reason !== 'new_factor_cooloff'
                  && !(opts && (opts.keepalive || opts._stepUpResent))) {
           // FR-020: the server refused before any change, so after a fresh
