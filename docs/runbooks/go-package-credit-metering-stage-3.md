@@ -143,18 +143,23 @@ Kỳ vọng sau áp: Q2 không còn NULL cho sáu nhóm bảng áp; Q3 `relrowse
 
 Cơ chế dưới đây dùng **đúng helper có khóa của runner** (`apply_migration_locked.sql`: khóa tư vấn phiên hai số `pg_advisory_lock(173204, 1)`, kiểm lại sổ dưới khóa, chạy file, ghi sổ) nhưng gọi **từng file một theo danh sách cố định**, sau khi kiểm hash và dòng chính sách từng file. Danh sách có 383 và 384 liên tiếp ở đầu; vòng lặp dừng ở lỗi đầu tiên, nên không có trạng thái "384 chạy mà 383 chưa có" do bỏ sót, và 383 + 384 cùng một lượt khi cả hai chưa có.
 
-Trên Mac mini (không dùng MacBook Pro), trong checkout `/Volumes/Kingston SSD/Code/ielts-speaking-coach`. URL staging lấy từ `~/.aver-private/staging_db_url`, không in ra.
+Ba lệnh **độc lập**, chạy theo thứ tự, mỗi lệnh trong một subshell `( … )` có `set -euo pipefail` nên lỗi của bất kỳ phép đọc nào dừng cả lệnh (không làm chết terminal). Lệnh 1 không chạm DB. Lệnh 2 chỉ đọc. Lệnh 3 là lệnh ghi duy nhất; nó chỉ chạy được với danh sách "còn thiếu" đã ghi trong Go cuối.
+
+Trên Mac mini (không dùng MacBook Pro), trong checkout `/Volumes/Kingston SSD/Code/ielts-speaking-coach`. URL staging lấy từ `~/.aver-private/staging_db_url`, không in ra, không đưa vào log.
+
+**Lệnh 1: chuẩn bị (không đọc, không ghi DB).** Điền `SHA` từ dòng Go.
 
 ```bash
-hostname                                   # phải là Mac mini; khác thì dừng
+SHA="<SHA ghi trong dòng Go>"
+(
+set -euo pipefail
+test "$(hostname)" != "" && echo "máy: $(hostname)"   # phải là Mac mini; khác thì dừng, đừng chạy tiếp
 cd "/Volumes/Kingston SSD/Code/ielts-speaking-coach"
-SHA="<SHA ghi trong dòng Go>"; STAGING_REF="<mã dự án staging ghi trong dòng Go>"
-git fetch origin staging && git checkout --detach "$SHA"
+git fetch origin staging
+git checkout --detach "$SHA"
 test "$(git rev-parse HEAD)" = "$SHA" || { echo "SHA lệch"; exit 1; }
 
-# 1) Danh sách cố định: file + SHA-256 (khớp mục 6)
-LIST=~/.aver-private/stage3.list
-cat > "$LIST" <<'EOF'
+cat > ~/.aver-private/stage3.list <<'EOF'
 383_course_commerce_core.sql a2cdfde8511203696a68842244ba7f7ce5a9872ee49a63b13d86a1612087586b
 384_credit_ledger_enrollment_rpcs.sql f4adf36f05957b7f7a9afc757055bb9765f7fb443b4f9282fd65d5a5bd884413
 385_credit_lifecycle.sql 9bd8b0b3e3ad1290c35d041584d9486ca9f421211c05b4508cf03201762b3408
@@ -162,40 +167,99 @@ cat > "$LIST" <<'EOF'
 503_credit_attempt_settle.sql 67e9cfe6d28ced8b2a49727bf8ddd299878642cce490814b52cbe328d0719861
 511_access_code_one_live_grant_per_course.sql 34e97143b7831223ab37ecd0ce1f56ab2657f68d2f9208e4576bc95ae7416380
 EOF
-# kiểm hash và dòng forward-policy (phải là pending_feature) của từng file; sai thì dừng
+
+# Hàm kiểm đích dùng chung cho lệnh 2 và 3. Từ chối URL không nhận diện được TRƯỚC khi in bất kỳ giá trị nào
+# trích từ URL; chỉ in mã dự án (không phải bí mật) sau khi nó khớp STAGING_REF do người vận hành nhập từ Go.
+cat > ~/.aver-private/stage3-lib.sh <<'EOF'
+stage3_check_target() {
+  local u="$STAGING_DB_URL" ref="" re1 re2
+  re1='^postgres(ql)?://postgres\.([a-z0-9]{20})(:[^@/]*)?@[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9_]+(\?.*)?$'
+  re2='^postgres(ql)?://postgres(:[^@/]*)?@db\.([a-z0-9]{20})\.supabase\.co(:[0-9]+)?/[A-Za-z0-9_]+(\?.*)?$'
+  if [[ "$u" =~ $re1 ]]; then ref="${BASH_REMATCH[2]}"
+  elif [[ "$u" =~ $re2 ]]; then ref="${BASH_REMATCH[3]}"
+  else echo "TỪ CHỐI: URL đích không nhận diện được"; return 1; fi
+  [ "$ref" != "huwsmtubwulikhlmcirx" ] || { echo "TỪ CHỐI: đây là production"; return 1; }
+  [ -n "${STAGING_REF:-}" ] && [ "$ref" = "$STAGING_REF" ] || { echo "TỪ CHỐI: đích lệch mã staging trong Go"; return 1; }
+  echo "đích đã xác nhận: $ref"
+}
+EOF
+
+# Hash và dòng forward-policy (phải là pending_feature) của từng file; sai thì dừng
 while read -r f h; do
   [ "$(shasum -a 256 "backend/migrations/$f" | cut -d' ' -f1)" = "$h" ] || { echo "HASH LỆCH: $f"; exit 1; }
   awk -F '\t' -v f="$f" '$1==f && $2=="pending_feature" {ok=1; print f, "->", $3} END{exit ok?0:1}' backend/migrations/forward-policy.tsv \
     || { echo "POLICY không phải pending_feature: $f"; exit 1; }
-done < "$LIST"
+done < ~/.aver-private/stage3.list
 
-# 2) Xác minh đúng đích: không phải production, và đúng mã staging ghi trong Go
-export STAGING_DB_URL="$(cat ~/.aver-private/staging_db_url)"
-case "$STAGING_DB_URL" in *huwsmtubwulikhlmcirx*) echo "TỪ CHỐI: đây là production"; exit 1;; esac
-U="$(printf '%s' "$STAGING_DB_URL" | sed -E 's#^[a-z0-9+]+://([^:@/]+)[:@/].*#\1#')"; echo "mã dự án đích: ${U#postgres.}"
-[ "${U#postgres.}" = "$STAGING_REF" ] || { echo "ĐÍCH LỆCH mã staging trong Go"; exit 1; }
+# Tách các câu SQL chỉ đọc (mục 4) từ chính tài liệu này tại $SHA
+awk -v F='\140\140\140' 'index($0,F"sql")==1{f=1;next} index($0,F)==1{f=0} f' docs/runbooks/go-package-credit-metering-stage-3.md > ~/.aver-private/stage3-readback.sql
+test -s ~/.aver-private/stage3-readback.sql
+echo "LỆNH 1 XONG"
+)
+```
 
-# 3) Xem trước CHỈ ĐỌC (không CREATE TABLE, không khóa): sổ hiện tại + Q2–Q6 ở mục 4
-psql "$STAGING_DB_URL" -X -q -v ON_ERROR_STOP=1 -At <<'SQL' | tee ~/.aver-private/stage3-before.txt
-BEGIN READ ONLY;
-SELECT filename FROM public._schema_migrations WHERE filename IN ('383_course_commerce_core.sql','384_credit_ledger_enrollment_rpcs.sql','385_credit_lifecycle.sql','387_class_credit_conversion.sql','503_credit_attempt_settle.sql','511_access_code_one_live_grant_per_course.sql') ORDER BY 1;
-ROLLBACK;
-SQL
-# Sổ phải đã tồn tại (nếu không, lệnh trên lỗi và dừng). File nào đã có trong sổ sẽ được helper bỏ qua;
-# so danh sách này với "kỳ vọng" trong lời duyệt gói. Lệch (ví dụ 385 đã có mà gói nói chưa) thì dừng.
+**Lệnh 2: đọc chỉ đọc (không ghi, không `CREATE TABLE`, không khóa).** `EXPECT_MISSING` là mốc đã duyệt trong gói (lấy từ Go bước 1): các file mà gói nói chưa có trong sổ. Mốc kỳ vọng hiện tại, theo ghi chép của đội và **cần xác nhận**: `385 387 503 511`. Lệnh so kết quả thật với mốc **bằng lệnh** và thoát khác 0 nếu lệch, lỗi, hoặc thiếu kết quả.
 
-# 4) Áp thật: CHỈ sau dòng Go cuối. Từng file qua helper có khóa, theo thứ tự danh sách, dừng ở lỗi đầu tiên.
+```bash
+STAGING_REF="<mã dự án staging ghi trong dòng Go>"; EXPECT_MISSING="385 387 503 511"
+(
+set -euo pipefail
+. ~/.aver-private/stage3-lib.sh
+STAGING_DB_URL="$(cat ~/.aver-private/staging_db_url)"
+stage3_check_target                                  # từ chối trước khi in bất kỳ giá trị nào từ URL
+# Sổ phải tồn tại: lỗi psql dừng ngay; không có `tee`, không có ống dẫn nuốt lỗi
+ledger="$(psql "$STAGING_DB_URL" -X -q -v ON_ERROR_STOP=1 -At -c "BEGIN READ ONLY;" -c "SELECT filename FROM public._schema_migrations;" -c "ROLLBACK;")"
+missing=""
 while read -r f h; do
+  n="${f%%_*}"
+  if printf '%s\n' "$ledger" | grep -qxF "$f"; then :; else missing="$missing $n"; fi
+done < ~/.aver-private/stage3.list
+missing="$(echo $missing)"                            # chuẩn hóa khoảng trắng
+echo "còn thiếu trong sổ: ${missing:-<không>}"
+[ "$missing" = "$EXPECT_MISSING" ] || { echo "LỆCH mốc đã duyệt ($EXPECT_MISSING): dừng, gửi gói đã sửa"; exit 1; }
+# Ảnh chụp Q1–Q6 trước (chỉ đọc); lỗi thì dừng; ghi file chỉ sau khi psql thành công
+snap="$({ echo "BEGIN READ ONLY;"; cat ~/.aver-private/stage3-readback.sql; echo "ROLLBACK;"; } | psql "$STAGING_DB_URL" -X -q -v ON_ERROR_STOP=1 -At)"
+printf '%s\n' "$snap" > ~/.aver-private/stage3-before.txt
+echo "LỆNH 2 XONG: khớp mốc, ảnh chụp trước đã lưu"
+)
+```
+
+**Lệnh 3: áp (lệnh ghi duy nhất).** Chỉ chạy sau dòng Go cuối. `MISSING` phải đúng bằng danh sách "còn thiếu" ghi trong Go cuối; lệnh tự đọc lại sổ (chỉ đọc, có kiểm lỗi) và **dừng trước khi ghi** nếu danh sách thật khác `MISSING`. Vòng áp chỉ đi qua các file trong `MISSING`, theo thứ tự `stage3.list`, từng file qua helper có khóa; dừng ở lỗi đầu tiên.
+
+```bash
+SHA="<SHA ghi trong dòng Go>"; STAGING_REF="<mã dự án staging ghi trong dòng Go>"; MISSING="<danh sách còn thiếu trong Go cuối, ví dụ 385 387 503 511>"
+(
+set -euo pipefail
+. ~/.aver-private/stage3-lib.sh
+cd "/Volumes/Kingston SSD/Code/ielts-speaking-coach"
+test "$(git rev-parse HEAD)" = "$SHA" || { echo "SHA lệch; chạy lại lệnh 1"; exit 1; }
+STAGING_DB_URL="$(cat ~/.aver-private/staging_db_url)"
+stage3_check_target
+ledger="$(psql "$STAGING_DB_URL" -X -q -v ON_ERROR_STOP=1 -At -c "BEGIN READ ONLY;" -c "SELECT filename FROM public._schema_migrations;" -c "ROLLBACK;")"
+missing=""
+while read -r f h; do
+  n="${f%%_*}"
+  if printf '%s\n' "$ledger" | grep -qxF "$f"; then :; else missing="$missing $n"; fi
+done < ~/.aver-private/stage3.list
+missing="$(echo $missing)"
+[ "$missing" = "$(echo $MISSING)" ] || { echo "DANH SÁCH THẬT ($missing) KHÁC Go ($MISSING): dừng, chưa ghi gì"; exit 1; }
+# Áp từng file trong MISSING theo thứ tự danh sách; hash kiểm lại ngay trước khi chạy
+while read -r f h; do
+  n="${f%%_*}"
+  case " $MISSING " in *" $n "*) ;; *) continue;; esac
   [ "$(shasum -a 256 "backend/migrations/$f" | cut -d' ' -f1)" = "$h" ] || { echo "HASH LỆCH: $f"; exit 1; }
   psql "$STAGING_DB_URL" -X -v ON_ERROR_STOP=1 -q \
     -v MIGRATION_NAME="$f" -v MIGRATION_PATH="$PWD/backend/migrations/$f" \
-    -v BASELINE=0 -v DRY_RUN=0 -f backend/scripts/apply_migration_locked.sql || { echo "LỖI ở $f: dừng"; exit 1; }
-done < "$LIST"
-
-# 5) Q1–Q6 sau (mục 4); so với stage3-before.txt
+    -v BASELINE=0 -v DRY_RUN=0 -f backend/scripts/apply_migration_locked.sql
+  echo "đã áp: $f"
+done < ~/.aver-private/stage3.list
+echo "LỆNH 3 XONG"
+)
 ```
 
-Chỉ sáu file trong `$LIST` được chạy; bất kỳ file nào khác (kể cả file mới chưa áp ở `staging`) không được chạm. Không bật cờ nào: `credit_metering`, `enrollment_orders`, `single_session_learners`, `retention_by_entitlement`, `pron_sample_window` giữ tắt.
+Sau lệnh 3, chạy lại bước đọc của lệnh 2 (bỏ phần so mốc) để lấy ảnh chụp sau và so với `stage3-before.txt` theo kỳ vọng mục 4.
+
+Chỉ các file trong `MISSING` được chạm; bất kỳ file nào khác (kể cả file mới chưa áp ở staging) không bao giờ chạy. Không bật cờ nào: `credit_metering`, `enrollment_orders`, `single_session_learners`, `retention_by_entitlement`, `pron_sample_window` giữ tắt.
 
 ## 6. Hash của gói (SHA-256, tại `46c3f6b0`)
 
@@ -266,13 +330,13 @@ Gói này theo quy tắc "một gói, một Go" (`docs/STAGING_FIRST_RELEASE_FLO
 1. Duyệt gói và các lệnh đọc chỉ đọc ở mục 4 (chưa áp gì):
 
 ```
-duyệt gói chặng 3 thương mại SHA <S>: đọc chỉ đọc Q1–Q6 trên staging
+duyệt gói chặng 3 thương mại SHA <S> staging <STAGING_REF>: chạy lệnh 1 và lệnh 2 (chỉ đọc) mục 5, mốc còn thiếu <385 387 503 511>
 ```
 
 2. Sau khi operator ghi kết quả Q1–Q6, so với gói và không lệch, Go cuối:
 
 ```
-Go chặng 3 thương mại SHA <S> staging <STAGING_REF>: áp đúng 383 384 385 387 503 511 (hash mục 6, từng file qua apply_migration_locked.sql, không dùng apply_migrations.sh), file nào đã có trong sổ thì bỏ qua; không bật cờ
+Go chặng 3 thương mại SHA <S> staging <STAGING_REF>: áp đúng <DANH SÁCH CÒN THIẾU, ví dụ 385 387 503 511> trong bộ 383 384 385 387 503 511 (hash mục 6, lệnh 3 mục 5, không dùng apply_migrations.sh); không bật cờ
 ```
 
-`<S>` là SHA staging và `<STAGING_REF>` là mã dự án staging, coordinator điền lúc gửi, sau khi kiểm hash như mục 5 và thấy khớp mục 6. Mã dự án staging không có trong repo; lệnh áp từ chối chạy nếu mã đích lệch hoặc là production.
+`<S>` là SHA staging và `<STAGING_REF>` là mã dự án staging, coordinator điền lúc gửi, sau khi lệnh 1 (kiểm hash) thấy khớp mục 6. Mã dự án staging không có trong repo; lệnh áp từ chối chạy nếu mã đích lệch hoặc là production.
