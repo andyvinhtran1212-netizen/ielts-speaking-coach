@@ -257,7 +257,22 @@ echo "LỆNH 3 XONG"
 )
 ```
 
-Sau lệnh 3, chạy lại bước đọc của lệnh 2 (bỏ phần so mốc) để lấy ảnh chụp sau và so với `stage3-before.txt` theo kỳ vọng mục 4.
+**Lệnh 4: ảnh chụp sau (chỉ đọc, sau lệnh 3).** Ghi vào tệp **riêng** `stage3-after.txt`, không động tới `stage3-before.txt`; rồi so hai tệp bằng `diff`. Khác biệt phải đúng kỳ vọng mục 4 (hàng cũ ở Q6 không đổi).
+
+```bash
+STAGING_REF="<mã dự án staging ghi trong dòng Go>"
+(
+set -euo pipefail
+. ~/.aver-private/stage3-lib.sh
+STAGING_DB_URL="$(cat ~/.aver-private/staging_db_url)"
+stage3_check_target
+test -s ~/.aver-private/stage3-before.txt || { echo "thiếu stage3-before.txt: dừng"; exit 1; }
+snap="$({ echo "BEGIN READ ONLY;"; cat ~/.aver-private/stage3-readback.sql; echo "ROLLBACK;"; } | psql "$STAGING_DB_URL" -X -q -v ON_ERROR_STOP=1 -At)"
+printf '%s\n' "$snap" > ~/.aver-private/stage3-after.txt
+diff ~/.aver-private/stage3-before.txt ~/.aver-private/stage3-after.txt || true   # diff khác 0 là bình thường; đối chiếu với mục 4
+echo "LỆNH 4 XONG"
+)
+```
 
 Chỉ các file trong `MISSING` được chạm; bất kỳ file nào khác (kể cả file mới chưa áp ở staging) không bao giờ chạy. Không bật cờ nào: `credit_metering`, `enrollment_orders`, `single_session_learners`, `retention_by_entitlement`, `pron_sample_window` giữ tắt.
 
