@@ -504,6 +504,11 @@ export function ListeningTestSession() {
   // LISTENLEASE-0105: the guarded save's token and state (FR-004 to FR-006).
   const leaseRef = useRef<{ guarded: boolean; token: string | null; ttl: number; lost: boolean }>({ guarded: false, token: null, ttl: 60, lost: false });
   const ackedSeedRef = useRef<Map<number, string> | null>(null);
+  // `pending`: the tab guard has not yet made this tab the writer, so no lease was taken (FR-003).
+  const leaseStateRef = useRef<'idle' | 'pending' | 'ready' | 'failed'>('idle');
+  const leaseReadyRef = useRef<{ promise: Promise<void>; resolve: () => void }>({ promise: Promise.resolve(), resolve: () => {} });
+  const leaseBusyRef = useRef(false);
+  const leaseRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const divergencesRef = useRef<Divergence[]>([]);
   const [divergences, setDivergences] = useState<Divergence[]>([]);
   const [leaseLost, setLeaseLost] = useState(false);
@@ -670,6 +675,7 @@ export function ListeningTestSession() {
     if (!token) {
       // Legacy attempt (FR-001): the unguarded replay of EXAMLISTENT-0070 FR-014.
       leaseRef.current = { guarded: false, token: null, ttl, lost: false };
+      ackedSeedRef.current = new Map(restored);
       const plan = planLocalCopyReplay(copy, {
         open: true, answers: Object.fromEntries([...restored].map(([q, value]) => [String(q), { value }])),
       });
@@ -677,7 +683,6 @@ export function ListeningTestSession() {
       const resend = plan.resend.filter((entry) => typeof entry.value === 'string') as Array<{ q: string; value: string }>;
       replayRef.current = resend.map(({ q, value }) => ({ q, value, server: restored.get(Number(q)) || '' }));
       for (const { q, value } of resend) { if (value) restored.set(Number(q), value); else restored.delete(Number(q)); }
-      ackedSeedRef.current = null;
       return;
     }
     leaseRef.current = { guarded: true, token, ttl, lost: false };
@@ -775,7 +780,12 @@ export function ListeningTestSession() {
   }, [attempt, markLeaseLost, renewLease, setDivergenceList, user?.id]);
 
   const saveAnswerInRoom = useCallback((qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
-    const request = leaseRef.current.guarded ? saveGuarded(qNum, value, options) : saveAnswer(qNum, value, options);
+    const request = (async () => {
+      if (leaseStateRef.current === 'pending') await leaseReadyRef.current.promise;
+      // The lease could not be taken (network): a retriable failure, never an unguarded write.
+      if (leaseStateRef.current === 'failed') throw new TypeError('write-lease-unavailable');
+      return leaseRef.current.guarded ? saveGuarded(qNum, value, options) : saveAnswer(qNum, value, options);
+    })();
     if (!request || !attempt) return request;
     return request.then((reply: any) => {
       if (value) ackedRef.current.set(qNum, value); else ackedRef.current.delete(qNum);
@@ -849,10 +859,18 @@ export function ListeningTestSession() {
       if (!nextAttempt.mock_sitting_id || (params?.sittingId && nextAttempt.mock_sitting_id !== params.sittingId)) throw new Error('Unable to confirm your Listening test session.');
     } else if (attach) await attachMockAttempt(nextAttempt.attempt_id);
     const offset = await resolveAudioOffset(nextAttempt, nextTest);
+    // FR-003: the lease is taken only once the tab guard has made this tab the writer.
+    if (leaseRetryRef.current) { clearTimeout(leaseRetryRef.current); leaseRetryRef.current = null; }
+    leaseRef.current = { guarded: false, token: null, ttl: 60, lost: false };
+    ackedSeedRef.current = null; setLeaseLost(false); setDivergenceList([]);
     if ((examRoom || nextAttempt.write_guarded) && !params?.adminPreview) {
-      await acquireLease(nextAttempt, restored);
-      if (leaseRef.current.guarded) { nextAttempt = { ...nextAttempt, write_guarded: true }; setExamRoom(true); }
-    }
+      leaseStateRef.current = 'pending';
+      leaseReadyRef.current.resolve();
+      let resolve: () => void = () => {};
+      const promise = new Promise<void>((done) => { resolve = done; });
+      leaseReadyRef.current = { promise, resolve };
+      if (nextAttempt.write_guarded) setExamRoom(true);
+    } else leaseStateRef.current = 'idle';
     answersRef.current = restored;
     setAnswers(new Map(restored)); setAttempt(nextAttempt); setResumeAvailable(false);
     setResumeOffset(Number.isFinite(offset) ? Math.max(0, Number(offset)) : null);
@@ -864,7 +882,7 @@ export function ListeningTestSession() {
     // inside the iframe on the learner's behalf.
     setAudioPromptOpen(!!nextTest && !isPracticeListeningTest(nextTest));
     setPhase('inprogress');
-  }, [acquireLease, attachMockAttempt, examRoom, params?.adminPreview, params?.sittingId, resolveAudioOffset, testData]);
+  }, [attachMockAttempt, examRoom, params?.adminPreview, params?.sittingId, resolveAudioOffset, setDivergenceList, testData]);
 
   const resume = useCallback(() => {
     if (!attempt) return;
@@ -1301,23 +1319,29 @@ export function ListeningTestSession() {
 
   // FR-005: "Use this tab" takes the lease back and replays this tab's unsaved
   // answers against what the server holds now.
-  const takeOverLease = useCallback(async () => {
-    if (!attempt || leaseTaking) return;
-    setLeaseTaking(true);
+  const applyLease = useCallback(async (initial: boolean) => {
+    if (!attempt || leaseBusyRef.current) return;
+    leaseBusyRef.current = true; setLeaseTaking(true);
     try {
-      const restored: AnswerMap = new Map();
-      await acquireLease(attempt, restored, new Map(answersRef.current));
+      const restored: AnswerMap = new Map(initial ? answersRef.current : []);
+      await acquireLease(attempt, restored, initial ? undefined : new Map(answersRef.current));
       answersRef.current = restored; setAnswers(new Map(restored));
       ackedRef.current = new Map(ackedSeedRef.current || restored);
       coordinatorRef.current?.seed?.(restored);
       for (const { q, value } of replayRef.current) coordinatorRef.current?.update(Number(q), value);
       replayRef.current = [];
+      leaseStateRef.current = 'ready'; leaseReadyRef.current.resolve();
       setRoomNotice('');
     } catch (caught: any) {
       if (caught?.status === 401) setRoomSession('expired');
-      else setRoomNotice('Unable to switch to this tab. Check your connection and try again.');
-    } finally { setLeaseTaking(false); }
-  }, [acquireLease, attempt, leaseTaking]);
+      if (initial) {
+        // Saves wait with a retriable failure; take the lease again shortly.
+        leaseStateRef.current = 'failed'; leaseReadyRef.current.resolve();
+        leaseRetryRef.current = setTimeout(() => { leaseRetryRef.current = null; leaseStateRef.current = 'pending'; leaseReadyRef.current = (() => { let resolve: () => void = () => {}; const promise = new Promise<void>((done) => { resolve = done; }); return { promise, resolve }; })(); void applyLease(true); }, 3000);
+      } else setRoomNotice('Unable to switch to this tab. Check your connection and try again.');
+    } finally { leaseBusyRef.current = false; setLeaseTaking(false); }
+  }, [acquireLease, attempt]);
+  const takeOverLease = useCallback(() => applyLease(false), [applyLease]);
 
   const resolveLeaseChoice = useCallback((q: number, choice: 'mine' | 'stored') => {
     const open = divergencesRef.current.find((item) => item.q === q);
@@ -1347,10 +1371,15 @@ export function ListeningTestSession() {
     setAnswers(new Map(restored));
     coordinatorRef.current?.seed?.(restored);
   }, [attempt, params, resumePath]);
+  // FR-005: both values stay in the local copy while a choice is open or the tab is read-only.
+  useEffect(() => {
+    if (divergences.length || leaseLost) saveRoomLocalCopy();
+  }, [divergences, leaseLost, saveRoomLocalCopy]);
   const onRoomWriteRight = useCallback((canWrite: boolean) => {
     canWriteRef.current = canWrite;
-    if (!canWrite) { audioRef.current?.pause(); setPlaying(false); }
-  }, []);
+    if (!canWrite) { audioRef.current?.pause(); setPlaying(false); return; }
+    if (leaseStateRef.current === 'pending') void applyLease(true);
+  }, [applyLease]);
 
   useEffect(() => {
     const audio = audioRef.current;

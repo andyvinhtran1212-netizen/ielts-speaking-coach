@@ -46,6 +46,8 @@ beforeEach(() => {
     post: vi.fn(async () => ({ renderer_affinity: 'next' })),
     postWith: vi.fn(async (path: string) => {
       if (path.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+      // LISTENLEASE-0105: a legacy attempt has no write lease.
+      if (path.endsWith('/write-lease')) throw Object.assign(new Error('Not found'), { status: 404 });
       submits += 1;
       // No HTTP status: the POST was cut off while the browser stayed online.
       if (submits <= submitFails) throw new TypeError('Failed to fetch');

@@ -1,0 +1,126 @@
+// LISTENLEASE-0105 client half: the guarded Listening room.
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+
+import { writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
+import { ListeningTestSession } from '@/app/(authed-listening-player)/listening/test/session/listening-test-session';
+
+vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => ({ status: 'signed-in', user: { id: 'learner-a', email: 'learner@example.test' } }) }));
+vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
+
+const listening = { id: 'paper-a', title: 'Room Listening', test_type: 'mini', audio_url: 'https://fixture.test/audio.wav',
+  sections: [{ section_num: 1, title: 'Part 1', exercises: [{ id: 'exercise-a', exercise_type: 'dictation_gap_fill', payload: {
+    questions: [{ q_num: 1, prompt: 'Prompt 1' }],
+    template: { heading: 'Notes', groups: [{ heading: 'Items', items: [{ q_num: 1, prefix: 'Item 1' }] }] },
+  } }] }],
+};
+let storedAnswer = '';
+const attempt = () => ({ attempt_id: 'attempt-a', started_at: new Date().toISOString(), answers: storedAnswer ? [{ q_num: 1, user_answer: storedAnswer }] : [], renderer_affinity: 'next', attempt_purpose: 'practice', write_guarded: true });
+let api: Record<string, ReturnType<typeof vi.fn>>;
+
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
+
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  localStorage.clear(); sessionStorage.clear(); storedAnswer = '';
+  // The flag is OFF: a guarded attempt still opens in the room (FR-009).
+  (window as any).__AVER_RUNTIME_CONFIG__ = { environment: 'staging', examRoomSurfaces: [] };
+  Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+  api = {
+    getWith: vi.fn(async (path: string) => path.includes('/in-progress') ? { attempt: attempt() }
+      : path.endsWith('/review-flags') ? { attempt_id: 'attempt-a', protocol: 'question-cas-v1', review_flags: [] }
+        : { attempt_id: 'attempt-a', status: 'in_progress' }),
+    get: vi.fn(async (path: string) => path.includes('/in-progress') ? { attempt: attempt() } : listening),
+    post: vi.fn(async () => ({ renderer_affinity: 'next' })),
+    postWith: vi.fn(async (path: string) => {
+      if (path.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+      if (path.endsWith('/write-lease')) return { lease_token: 'tok-1', expires_in_seconds: 60 };
+      return {};
+    }),
+    patchWith: vi.fn(async () => ({ attempt_id: 'attempt-a' })),
+    putWith: vi.fn(async () => ({ ok: true })),
+  };
+  Object.defineProperty(window, 'api', { configurable: true, value: api });
+  Object.defineProperty(window, 'MockHook', { configurable: true, value: undefined });
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); delete (window as any).__AVER_RUNTIME_CONFIG__; window.history.replaceState(null, '', '/'); });
+
+async function openRoom() {
+  window.history.replaceState(null, '', '/listening/test/session?id=paper-a');
+  render(<ListeningTestSession />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+  const input = await screen.findByLabelText('Answer 1');
+  // The tab lock answers first; until then the room ignores typing.
+  await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+  return input;
+}
+
+it('FR-009/FR-005: a guarded attempt opens in the room and saves with the token and base', async () => {
+  const input = await openRoom();
+  expect(api.postWith.mock.calls.some(([path]) => String(path).endsWith('/write-lease'))).toBe(true);
+  fireEvent.change(input, { target: { value: 'cat' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalled());
+  const body = api.patchWith.mock.calls[0][1];
+  expect(body).toMatchObject({ q_num: 1, user_answer: 'cat', base_value: null, lease_token: 'tok-1' });
+});
+
+it('FR-005: a conflict with a different stored answer opens the chooser and sends nothing more', async () => {
+  const input = await openRoom();
+  api.patchWith.mockRejectedValue(Object.assign(new Error('conflict'), { status: 409, detail: { reason: 'answer_conflict', stored_value: 'dog' } }));
+  fireEvent.change(input, { target: { value: 'cat' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  const keep = await screen.findByRole('button', { name: 'Keep mine' });
+  expect(screen.getByRole('button', { name: 'Use saved answer' })).toBeTruthy();
+  const calls = api.patchWith.mock.calls.length;
+  api.patchWith.mockResolvedValue({ attempt_id: 'attempt-a' });
+  fireEvent.click(keep);
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  await waitFor(() => expect(api.patchWith.mock.calls.length).toBeGreaterThan(calls));
+  const body = api.patchWith.mock.calls.at(-1)![1];
+  expect(body).toMatchObject({ user_answer: 'cat', base_value: 'dog', lease_token: 'tok-1' });
+});
+
+it('FR-005: lease_lost makes the tab read-only until "Use this tab"', async () => {
+  const input = await openRoom();
+  api.patchWith.mockRejectedValue(Object.assign(new Error('lost'), { status: 409, detail: { reason: 'lease_lost' } }));
+  fireEvent.change(input, { target: { value: 'cat' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  expect(await screen.findByRole('button', { name: 'Use this tab' })).toBeTruthy();
+});
+
+it('FR-007: the volume slider sets the audio element volume', async () => {
+  await openRoom();
+  const slider = await screen.findByLabelText('Volume');
+  fireEvent.change(slider, { target: { value: '0.4' } });
+  const audio = document.querySelector('audio') as HTMLAudioElement;
+  expect(audio.volume).toBeCloseTo(0.4);
+});
+
+async function openWithCopy(answers: Record<string, { value: string; baseValue: string | null }>) {
+  writeLocalCopy(window.localStorage, { surface: 'listening', ownerKey: 'learner-a', attemptKey: 'attempt-a', answers, expiresAt: Date.now() + 3600_000 });
+  return openRoom();
+}
+
+it('FR-004: a pending answer whose base differs from the stored one goes to the chooser and is not sent', async () => {
+  storedAnswer = 'dog';
+  await openWithCopy({ '1': { value: 'cat', baseValue: 'bird' } });
+  expect(await screen.findByRole('button', { name: 'Keep mine' })).toBeTruthy();
+  expect(api.patchWith).not.toHaveBeenCalled();
+  expect((screen.getByLabelText('Answer 1') as HTMLInputElement).value).toBe('cat');
+});
+
+it('FR-004: a pending answer whose base equals the stored one is sent with that base', async () => {
+  storedAnswer = 'dog';
+  await openWithCopy({ '1': { value: 'cat', baseValue: 'dog' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalled());
+  expect(api.patchWith.mock.calls[0][1]).toMatchObject({ user_answer: 'cat', base_value: 'dog', lease_token: 'tok-1' });
+  expect(screen.queryByRole('button', { name: 'Keep mine' })).toBeNull();
+});

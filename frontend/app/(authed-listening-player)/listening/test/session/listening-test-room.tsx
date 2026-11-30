@@ -240,8 +240,8 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
         <strong>Question {d.q}</strong>
         <div>This tab: <q>{d.pending || '(blank)'}</q> · Saved: <q>{d.stored || '(blank)'}</q></div>
         <div className="listening-next-actions">
-          <button className="ft-control-btn" type="button" onClick={() => lease!.onResolve(d.q, 'mine')}>Keep mine</button>
-          <button className="ft-control-btn ghost" type="button" onClick={() => lease!.onResolve(d.q, 'stored')}>Use saved answer</button>
+          <button className="ft-control-btn" type="button" disabled={lease!.lost} onClick={() => lease!.onResolve(d.q, 'mine')}>Keep mine</button>
+          <button className="ft-control-btn ghost" type="button" disabled={lease!.lost} onClick={() => lease!.onResolve(d.q, 'stored')}>Use saved answer</button>
         </div>
       </li>)}</ul>
     </section> : null}
