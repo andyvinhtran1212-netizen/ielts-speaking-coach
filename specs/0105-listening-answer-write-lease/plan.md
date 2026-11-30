@@ -4,7 +4,7 @@
 
 - `backend/routers/listening/attempts.py`: extend the save route with optional `base_value` and `lease_token`; add lease take and renew routes; end the lease in submit and abandon.
 - One new database function for compare-and-set (same single-statement shape as `fn_upsert_listening_answer`, migration 161) and nullable lease columns on `listening_test_attempts`.
-- Frontend: `listening-test-session.tsx` (boot replay, writer acquisition, save with `base_value` and token), `frontend/lib/exam-room/tab-guard.mjs` hook-up only, `listening-test-room.tsx` (volume slider).
+- Frontend: `listening-test-session.tsx` (boot replay, writer acquisition, save with `base_value` and token), `frontend/lib/exam-room/tab-guard.mjs` hook-up only, `listening-test-room.tsx` (volume slider); the attempt read gains `write_guarded` for FR-009.
 
 ## Data and contracts
 

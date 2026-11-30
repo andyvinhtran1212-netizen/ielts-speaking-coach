@@ -14,6 +14,7 @@ All checks are planned for implementation. Runtime acceptance will be recorded o
 | FR-006 | Existing 0070 FR-010 sealed-receipt tests unchanged and passing; submit with a lost lease succeeds. | PENDING |
 | FR-007 | React test with flag on: slider changes `HTMLAudioElement.volume`, `paused` and `currentTime` unchanged, test and practice policies; keyboard operation. | PENDING |
 | FR-008 | Log assertion: no answer text, base value or token in operational logs or frame events. | PENDING |
+| FR-009 | React test: a resume payload with `write_guarded: true` draws the guard-aware room with the page-load flag off, and a payload without it follows the flag. Browser journey on staging following the runbook: take a lease, turn the server setting off, then also turn the client flag off, reload the in-progress attempt, save and submit; saved answers and the unsynced local copy are intact. | PENDING |
 
 ## Contract evidence
 
@@ -29,6 +30,7 @@ All checks are planned for implementation. Runtime acceptance will be recorded o
 
 ## Rollback evidence
 
+- Browser acceptance (Mac mini, Browser 1): switch the setting off per the rollout runbook, reload the attempt in progress, save and submit; saved answers and the local copy remain.
 - Before any backend revert, record the count of in-progress guarded attempts (target 0) and that the client no longer takes leases.
 
 ## Release evidence

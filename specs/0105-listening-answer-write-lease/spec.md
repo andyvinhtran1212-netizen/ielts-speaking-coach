@@ -46,6 +46,7 @@ The P1 root cause is on the server, not only in the browser. `PATCH /tests/attem
 - **FR-006:** (submit and sealed mock) Submit keeps its current rules and recovery. A lease token is not required to submit, and a lost lease never blocks the sealed-receipt retry of 0070 FR-010.
 - **FR-007:** (volume) With the flag on, a volume slider is connected to the surface's audio element next to the shared player. Changing it sets `HTMLAudioElement.volume` and does not pause, seek or restart the recording, and it works in test and practice policies. It has a visible label and keyboard operation.
 - **FR-008:** (observability and privacy) Logs record attempt ID, question number, outcome (`ok`, `answer_conflict`, `lease_lost`, `lease_taken`) and nothing about the answer text, `base_value` or token. The frame's events carry no answer content.
+- **FR-009:** (guarded attempts always open in the guard-aware room) The attempt read used by Resume reports `write_guarded: true` for a guarded attempt. For such an attempt the client always draws the guard-aware flag-on room, whatever the page-load room flag says, so a reload after the flag is turned off never falls back to the old player, which cannot hold a lease. Attempts that are not guarded follow the flag as today.
 
 ## Acceptance scenarios
 
