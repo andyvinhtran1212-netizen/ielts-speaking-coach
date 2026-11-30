@@ -102,6 +102,9 @@ BEGIN
         -- and rolls the statement back, so no code or grant is left behind.
         -- Only when the caller has none: a stricter bound already in force (e.g. the
         -- 3s of fn_activation_serialize, 359) must not be loosened by this trigger.
+        -- set_config(..., true) is transaction-scoped: the bound stays for the rest of
+        -- the transaction that fired the trigger, on the redemption path as well as the
+        -- admin one (advisor decision, H37).
         IF current_setting('lock_timeout') = '0' THEN
             PERFORM set_config('lock_timeout', '5s', true);
         END IF;
