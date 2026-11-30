@@ -1,14 +1,14 @@
 ---
 id: EXAMREAD-0067
 title: Reading full tests and mini tests run in the shared exam room behind a flag, with the same requests, answers and results as today
-status: draft
+status: approved
 risk: high
 owner: product
 ---
 
 # Reading full test và mini test chạy trong khung phòng thi chung
 
-Status: **draft**. Soạn ngày 23/11/2026 theo nhiệm vụ G08-T06 của
+Status: **approved** (anh Andy, 30/11/2026 14:12 giờ VN; nguyên văn trong [`approval-decision.md`](approval-decision.md)). Trước đó là **draft**. Soạn ngày 23/11/2026 theo nhiệm vụ G08-T06 của
 `docs/proposals/commercialization-2026-11/GOI-08-phong-thi-va-trinh-luyen.md`
 (spec S1; số 0067 theo sổ `01-KE-HOACH-TONG.md` mục 6, đã kiểm còn trống). Chưa
 dòng mã nào chạy theo spec này. Chỉ anh Andy duyệt. Khi anh duyệt, câu trả lời
