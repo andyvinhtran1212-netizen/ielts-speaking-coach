@@ -155,3 +155,48 @@ it('FR-003/FR-009 (Repo Guard): 404 from take-lease is not "legacy" for an attem
   await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
   expect(api.patchWith).not.toHaveBeenCalled();
 });
+
+it('Codex P1: text typed while the lease request is in flight is kept and saved, not replaced by the snapshot', async () => {
+  let release: () => void = () => {};
+  api.postWith.mockImplementation(async (path: string) => {
+    if (path.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+    if (path.endsWith('/write-lease')) { await new Promise<void>((r) => { release = r; }); return { lease_token: 'tok-1', expires_in_seconds: 60 }; }
+    return {};
+  });
+  window.history.replaceState(null, '', '/listening/test/session?id=paper-a');
+  render(<ListeningTestSession />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+  const input = await screen.findByLabelText('Answer 1');
+  await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+  fireEvent.change(input, { target: { value: 'typed-early' } });
+  await act(async () => { release(); await vi.advanceTimersByTimeAsync(1500); });
+  expect((screen.getByLabelText('Answer 1') as HTMLInputElement).value).toBe('typed-early');
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalled());
+  expect(api.patchWith.mock.calls.at(-1)![1]).toMatchObject({ user_answer: 'typed-early', lease_token: 'tok-1' });
+});
+
+it('Codex P1: an open chooser keeps the original base in the copy, so a reload shows it again and sends nothing', async () => {
+  storedAnswer = 'dog';
+  await openWithCopy({ '1': { value: 'cat', baseValue: 'bird' } });
+  expect(await screen.findByRole('button', { name: 'Keep mine' })).toBeTruthy();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  const key = Object.keys(window.localStorage).find((k) => k.includes('local-copy'))!;
+  expect(JSON.parse(window.localStorage.getItem(key)!).answers['1'].baseValue).toBe('bird');
+  cleanup();
+  window.history.replaceState(null, '', '/listening/test/session?id=paper-a');
+  render(<ListeningTestSession />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+  expect(await screen.findByRole('button', { name: 'Keep mine' })).toBeTruthy();
+  expect(api.patchWith).not.toHaveBeenCalled();
+});
+
+it('Codex P2: an intentional blank conflicting with a stored answer is shown as blank and "Keep mine" sends blank', async () => {
+  storedAnswer = 'dog';
+  await openWithCopy({ '1': { value: '', baseValue: 'bird' } });
+  const keep = await screen.findByRole('button', { name: 'Keep mine' });
+  expect((screen.getByLabelText('Answer 1') as HTMLInputElement).value).toBe('');
+  fireEvent.click(keep);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalled());
+  expect(api.patchWith.mock.calls.at(-1)![1]).toMatchObject({ user_answer: '', base_value: 'dog' });
+});

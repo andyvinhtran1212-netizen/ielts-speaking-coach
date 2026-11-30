@@ -510,6 +510,8 @@ export function ListeningTestSession() {
   const leaseBusyRef = useRef(false);
   const leaseRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const divergencesRef = useRef<Divergence[]>([]);
+  // The base each open divergence's local-copy entry was typed against (undefined = unknown); never the stored value.
+  const divergenceBaseRef = useRef<Map<number, string | null | undefined>>(new Map());
   const [divergences, setDivergences] = useState<Divergence[]>([]);
   const [leaseLost, setLeaseLost] = useState(false);
   const [leaseTaking, setLeaseTaking] = useState(false);
@@ -712,7 +714,12 @@ export function ListeningTestSession() {
     const shown = new Map(stored);
     for (const item of plan.send) { if (item.value) shown.set(item.q, item.value); else shown.delete(item.q); }
     let list = divergencesRef.current;
-    for (const item of plan.diverged) { if (item.pending) shown.set(item.q, item.pending); list = addDivergence(list, item); }
+    for (const item of plan.diverged) {
+      if (item.pending) shown.set(item.q, item.pending); else shown.delete(item.q);
+      const entry = pending[String(item.q)];
+      divergenceBaseRef.current.set(item.q, entry && 'baseValue' in entry ? (entry.baseValue ?? null) : undefined);
+      list = addDivergence(list, item);
+    }
     setDivergenceList(list);
     replayRef.current = plan.send.map(({ q, value, base }) => ({ q: String(q), value, server: base ?? '' }));
     ackedSeedRef.current = new Map(stored);
@@ -775,6 +782,7 @@ export function ListeningTestSession() {
         if (verdict.kind === 'conflict') {
           // Only a blank stored value may be overwritten without asking.
           if (conflictIsHarmless(verdict.stored)) { ackedRef.current.delete(qNum); continue; }
+          if (!divergenceBaseRef.current.has(qNum)) divergenceBaseRef.current.set(qNum, body.base_value ?? null);
           setDivergenceList(addDivergence(divergencesRef.current, { q: qNum, stored: verdict.stored ?? null, pending: value }));
           throw caught;
         }
@@ -1278,17 +1286,24 @@ export function ListeningTestSession() {
   const saveRoomLocalCopy = useCallback(() => {
     if (!roomScope || !attempt) return false;
     void coordinatorRef.current?.flush?.({ keepalive: true });
-    const entries: Record<string, { value: string; baseValue: string | null }> = {};
-    const keys = new Set<number>([...answersRef.current.keys(), ...ackedRef.current.keys()]);
+    const entries: Record<string, { value: string; baseValue?: string | null }> = {};
+    const keys = new Set<number>([...answersRef.current.keys(), ...ackedRef.current.keys(), ...divergenceBaseRef.current.keys()]);
     for (const q of keys) {
       const value = answersRef.current.get(q) || '';
+      if (divergenceBaseRef.current.has(q)) {
+        // An open choice keeps the base the text was typed against, so a reload
+        // finds the same divergence again instead of a "safe" send (FR-005).
+        const original = divergenceBaseRef.current.get(q);
+        entries[String(q)] = original === undefined ? { value } : { value, baseValue: original };
+        continue;
+      }
       const base = ackedRef.current.get(q) ?? null;
       if (value !== (base ?? '')) entries[String(q)] = { value, baseValue: base };
     }
     if (!Object.keys(entries).length) return true;
     const started = Date.parse(attempt.started_at);
     const expiresAt = localCopyExpiry({ deadline: Number.isFinite(started) ? started + ROOM_RESUME_WINDOW_MS : null });
-    return writeLocalCopy(roomStorage(), { ...roomScope, answers: entries, expiresAt });
+    return writeLocalCopy(roomStorage(), { ...roomScope, answers: entries as any, expiresAt });
   }, [attempt, roomScope]);
 
   const selfSelected = !!attempt && !params?.classItem && !params?.sittingId && !params?.adminPreview && !params?.mockEmbed
@@ -1329,12 +1344,22 @@ export function ListeningTestSession() {
     if (!attempt || leaseBusyRef.current) return;
     leaseBusyRef.current = true; setLeaseTaking(true);
     try {
+      const startSnapshot = new Map(answersRef.current);
       const restored: AnswerMap = new Map(initial ? answersRef.current : []);
-      await acquireLease(attempt, restored, initial ? undefined : new Map(answersRef.current));
+      await acquireLease(attempt, restored, initial ? undefined : startSnapshot);
+      // Text typed while the lease and the read-back were in flight is the
+      // learner's newest version: it is merged over the canonical snapshot.
+      const edited: Array<[number, string]> = [];
+      for (const q of new Set([...startSnapshot.keys(), ...answersRef.current.keys()])) {
+        const now = answersRef.current.get(q) || '';
+        if (now !== (startSnapshot.get(q) || '')) edited.push([q, now]);
+      }
+      for (const [q, value] of edited) { if (value) restored.set(q, value); else restored.delete(q); }
       answersRef.current = restored; setAnswers(new Map(restored));
       ackedRef.current = new Map(ackedSeedRef.current || restored);
       coordinatorRef.current?.seed?.(restored);
       for (const { q, value } of replayRef.current) coordinatorRef.current?.update(Number(q), value);
+      for (const [q, value] of edited) coordinatorRef.current?.update(q, value);
       replayRef.current = [];
       leaseStateRef.current = 'ready'; leaseReadyRef.current.resolve();
       setRoomNotice('');
@@ -1356,6 +1381,7 @@ export function ListeningTestSession() {
     const mine = answersRef.current.get(q) ?? open.pending;
     const action = resolveDivergence({ ...open, pending: mine }, choice);
     setDivergenceList(removeDivergence(divergencesRef.current, q));
+    divergenceBaseRef.current.delete(q);
     if (open.stored) ackedRef.current.set(q, open.stored); else ackedRef.current.delete(q);
     if (action.action === 'discard') {
       const next = new Map(answersRef.current);
