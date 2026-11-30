@@ -374,3 +374,26 @@ it('Codex round 7 P1: a submit while the lease request is still in flight sends 
   expect(await screen.findByText(/Still confirming your saved answers/)).toBeTruthy();
   await act(async () => { release(); await vi.advanceTimersByTimeAsync(300); });
 });
+
+it('Codex round 8 P1: abandoning while the lease request is in flight sends nothing and keeps the local copy', async () => {
+  let release: () => void = () => {};
+  api.postWith.mockImplementation(async (path: string) => {
+    if (path.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+    if (path.endsWith('/write-lease')) { await new Promise<void>((r) => { release = r; }); return { lease_token: 'tok-1', expires_in_seconds: 60 }; }
+    return {};
+  });
+  writeLocalCopy(window.localStorage, { surface: 'listening', ownerKey: 'learner-a', attemptKey: 'attempt-a', answers: { '1': { value: 'cat', baseValue: null } }, expiresAt: Date.now() + 3600_000 });
+  window.history.replaceState(null, '', '/listening/test/session?id=paper-a');
+  render(<ListeningTestSession />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+  await screen.findByLabelText('Answer 1');
+  await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+  fireEvent.click(screen.getByRole('button', { name: 'Abandon test' }));
+  const dialog = await screen.findByRole('alertdialog');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Abandon test' }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+  expect(api.postWith.mock.calls.some(([path]) => String(path).endsWith('/abandon'))).toBe(false);
+  expect(Object.keys(window.localStorage).some((k) => k.includes('local-copy'))).toBe(true);
+  expect(await screen.findByText(/Still confirming your saved answers/)).toBeTruthy();
+  await act(async () => { release(); await vi.advanceTimersByTimeAsync(300); });
+});

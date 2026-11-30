@@ -1365,13 +1365,14 @@ export function ListeningTestSession() {
   // FR-012: "Abandon test" for a learner's own self-selected attempt (route of G08-T23).
   const abandonRoom = useCallback(async () => {
     if (!attempt) return;
-    if (leaseUnsettled()) { setRoomNotice(LEASE_UNSETTLED_MESSAGE); return; }
+    // A refused abandon must reject: the shell drops the attempt's local copy on every resolved call.
+    if (leaseUnsettled()) { setRoomNotice(LEASE_UNSETTLED_MESSAGE); throw new Error('abandon-blocked'); }
     const id = encodeURIComponent(attempt.attempt_id);
     try {
       await window.api.postWith(`/api/listening/tests/attempts/${id}/abandon`, leaseRef.current.token ? leaseBody(leaseRef.current.token) : undefined, {}, { noRedirect: true });
     } catch (caught: any) {
       if (caught?.status === 401) { setRoomSession('expired'); throw caught; }
-      if (classifyLeaseError(caught).kind === 'lost') { markLeaseLost(); setRoomNotice('Another tab is editing this test. Select “Use this tab” before abandoning.'); return; }
+      if (classifyLeaseError(caught).kind === 'lost') { markLeaseLost(); setRoomNotice('Another tab is editing this test. Select “Use this tab” before abandoning.'); throw caught; }
       const reason = String(caught?.detail?.reason || '');
       if (caught?.status === 409 && reason === 'already_submitted') {
         window.location.assign(listeningReviewHref(attempt.attempt_id, params?.from || null));
@@ -1382,7 +1383,7 @@ export function ListeningTestSession() {
         setRoomSubmit({ outcome: 'expired', message: ROOM_ABANDON_MESSAGES.resume_expired });
         return;
       }
-      if (caught?.status === 409) { setRoomNotice(ROOM_ABANDON_MESSAGES[reason] || ROOM_ABANDON_MESSAGES.attempt_changed); return; }
+      if (caught?.status === 409) { setRoomNotice(ROOM_ABANDON_MESSAGES[reason] || ROOM_ABANDON_MESSAGES.attempt_changed); throw caught; }
       setRoomNotice('Unable to abandon the test. Check your connection and try again.');
       throw caught;
     }
