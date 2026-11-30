@@ -75,7 +75,7 @@ async def patch_access_code(
     # product code change (a class-only edit can break "class product needs a class").
     product_keys = {"product_id", "grant_days", "grant_credits"} & set_fields
     cur = []
-    if product_keys or "cohort_id" in set_fields:
+    if product_keys or "cohort_id" in set_fields or "permissions" in set_fields:
         cur = (supabase_admin.table("access_codes")
                .select("is_used, used_by, cohort_id, product_id, grant_days, grant_credits, grants_role")
                .eq("id", code_id).limit(1).execute().data) or []
@@ -96,6 +96,10 @@ async def patch_access_code(
             update[k] = eff[k]
         if grant:
             update["permissions"] = grant["permissions"]
+    # A product code never carries permissions, used or not (Codex P2): the
+    # permission list would open skills outside the product's features and window.
+    if "permissions" in set_fields and cur and update.get("product_id", cur[0].get("product_id")):
+        update["permissions"] = []
 
     # If either code_type or cohort_id was touched, re-validate the combo.
     # We need the effective post-update values, so fall back to current row

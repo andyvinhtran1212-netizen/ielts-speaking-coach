@@ -340,3 +340,20 @@ def test_generate_rejects_an_instructor_code_with_a_product_via_the_shared_check
     with pytest.raises(HTTPException) as e:
         admin_common.resolve_product_code_grant(PRODUCT, None, 5, COHORT, "instructor")
     assert e.value.status_code == 422
+
+
+def test_permission_only_patch_of_a_product_code_stores_empty_permissions(monkeypatch):
+    """Codex P2: used or unused, a product code never keeps a permission list."""
+    for used in (False, True):
+        db = _patch_world(monkeypatch, _unused(is_used=used, used_by=USER if used else None))
+        _run(access_code_admin.patch_access_code(
+            CODE_ID, admin_common.PatchCodeRequest(permissions=["all"]), "Bearer x"))
+        update = [w[2] for w in db.writes if w[1] == "update"][0]
+        assert update == {"permissions": []}
+
+
+def test_permission_only_patch_of_a_legacy_code_is_unchanged(monkeypatch):
+    db = _patch_world(monkeypatch, _unused(product_id=None, grant_credits=None, cohort_id=None, code_type="mass"))
+    _run(access_code_admin.patch_access_code(
+        CODE_ID, admin_common.PatchCodeRequest(permissions=["practice_single"]), "Bearer x"))
+    assert [w[2] for w in db.writes if w[1] == "update"] == [{"permissions": ["practice_single"]}]
