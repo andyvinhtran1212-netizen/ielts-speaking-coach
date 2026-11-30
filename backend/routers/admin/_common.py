@@ -217,6 +217,10 @@ class GenerateCodesRequest(BaseModel):
     # (email verified against the token, not the body). NULL = ordinary code.
     grants_role:    str | None      = Field(default=None, description="null | 'instructor' (mã promote vai trò)")
     intended_email: str | None      = Field(default=None, description="email ràng buộc (BẮT BUỘC khi grants_role='instructor')")
+    # COURSEACCESS-0055 FR-006..010 (G04-T06) — a code that carries a product.
+    product_id:     str | None      = Field(default=None, description="UUID course_products (class/repractice); null = mã cũ")
+    grant_days:     int | None      = Field(default=None, ge=1, le=3650, description="Số ngày truy cập (null = theo sản phẩm)")
+    grant_credits:  int | None      = Field(default=None, ge=0, le=100000, description="Số lượt chấm cấp kèm mã (bắt buộc khi có product_id)")
 
 
 class PatchCodeRequest(BaseModel):
@@ -228,6 +232,46 @@ class PatchCodeRequest(BaseModel):
     code_type:     str | None       = None
     cohort_id:     str | None       = None
     notes:         str | None       = None
+    # COURSEACCESS-0055 (G04-T06) — only while the code is still unused.
+    product_id:    str | None       = None
+    grant_days:    int | None       = Field(default=None, ge=1, le=3650)
+    grant_credits: int | None       = Field(default=None, ge=0, le=100000)
+
+
+def resolve_product_code_grant(product_id: str | None, grant_days: int | None,
+                               grant_credits: int | None, cohort_id: str | None,
+                               grants_role: str | None = None) -> dict:
+    """COURSEACCESS-0055 FR-006/FR-010 (G04-T06): validate the product terms of an
+    admin-made code and return the columns to write. No ``product_id`` → ``{}``
+    (a legacy code), and then the grant fields must be empty. With one:
+    ``grant_credits`` is required (0 allowed), an ``online`` product is refused,
+    a ``class`` product needs the class (``cohort_id``), and ``permissions`` is
+    forced to ``[]`` (the product, not the permission list, opens the course)."""
+    if not product_id:
+        if grant_days is not None or grant_credits is not None:
+            raise HTTPException(422, "grant_days và grant_credits chỉ dùng cho mã có product_id.")
+        return {}
+    if grants_role:
+        raise HTTPException(422, "Mã vai trò (instructor) không kèm sản phẩm.")
+    try:
+        rows = (supabase_admin.table("course_products").select("id, kind, archived_at")
+                .eq("id", str(product_id)).limit(1).execute().data) or []
+    except Exception as exc:
+        logger.error("[admin] load code product failed: %s", exc, exc_info=True)
+        raise HTTPException(500, "Không kiểm tra được sản phẩm của mã. Vui lòng thử lại.") from None
+    if not rows:
+        raise HTTPException(422, "Sản phẩm không tồn tại.")
+    product = rows[0]
+    if product.get("archived_at"):
+        raise HTTPException(422, "Sản phẩm đã lưu trữ, không gắn vào mã mới được.")
+    if product.get("kind") not in ("class", "repractice"):
+        raise HTTPException(422, "Mã kích hoạt không mở khoá online: chỉ gắn sản phẩm lớp hoặc luyện lại.")
+    if grant_credits is None:
+        raise HTTPException(422, "Mã có sản phẩm bắt buộc có grant_credits (0 được phép).")
+    if product.get("kind") == "class" and not cohort_id:
+        raise HTTPException(422, "Mã của sản phẩm lớp bắt buộc gắn một lớp (cohort_id).")
+    return {"product_id": str(product_id), "grant_days": grant_days,
+            "grant_credits": grant_credits, "permissions": []}
 
 
 _VALID_CODE_TYPES = ("mass", "direct", "staff")

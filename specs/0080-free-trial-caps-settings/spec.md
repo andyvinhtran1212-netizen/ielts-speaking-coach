@@ -1,14 +1,14 @@
 ---
 id: TRIALCAP-0080
 title: Free trial grading stops at configurable per-person, per-day and site-wide daily cost caps that admins change and pause from Settings with an audit log
-status: draft
+status: approved
 risk: high
 owner: product
 ---
 
 # Free trial grading stops at configurable per-person, per-day and site-wide daily cost caps that admins change and pause from Settings with an audit log
 
-Status: **draft** — soạn ngày 18/11/2026 cho nhiệm vụ `G11-T02` (đợt A, thương mại hoá 2026-11), từ `docs/proposals/commercialization-2026-11/GOI-11-bo-sung-quyet-dinh-20261117.md` và `00-QUY-UOC-CHUNG.md` mục 2 (bản trên `staging` sau PR #2331). Chưa dòng mã nào chạy theo spec này; mọi hợp đồng kỹ thuật là đề xuất đã kiểm trên giấy (BAN-GIAO mục 7). Chỉ anh Andy duyệt; khi duyệt, câu trả lời ghi vào `approval-decision.md` cùng thư mục, nguyên văn kèm thời điểm, và `status` đổi sang `approved`. Số spec lấy từ sổ cấp số ở `01-KE-HOACH-TONG.md` mục 6; migration 471 (phụ thuộc 371 của 0047 và 440 của G09) trong dải GOI-11 (470–479).
+Status: **approved** (anh Andy, 30/11/2026 14:12 giờ VN; nguyên văn trong [`approval-decision.md`](approval-decision.md)). Trước đó là **draft** — soạn ngày 18/11/2026 cho nhiệm vụ `G11-T02` (đợt A, thương mại hoá 2026-11), từ `docs/proposals/commercialization-2026-11/GOI-11-bo-sung-quyet-dinh-20261117.md` và `00-QUY-UOC-CHUNG.md` mục 2 (bản trên `staging` sau PR #2331). Chưa dòng mã nào chạy theo spec này; mọi hợp đồng kỹ thuật là đề xuất đã kiểm trên giấy (BAN-GIAO mục 7). Chỉ anh Andy duyệt; khi duyệt, câu trả lời ghi vào `approval-decision.md` cùng thư mục, nguyên văn kèm thời điểm, và `status` đổi sang `approved`. Số spec lấy từ sổ cấp số ở `01-KE-HOACH-TONG.md` mục 6; migration 471 (phụ thuộc 371 của 0047 và 440 của G09) trong dải GOI-11 (470–479).
 
 ## Tóm tắt (tiếng Việt)
 

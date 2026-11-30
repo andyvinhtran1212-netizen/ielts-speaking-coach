@@ -32,6 +32,7 @@ from routers.admin import (  # noqa: E402 — defined above this block in the pa
 from ._common import (  # noqa: E402
     PatchCodeRequest,
     _validate_code_type_combo,
+    resolve_product_code_grant,
 )
 from .users_stats import (  # noqa: E402
     _refuse_archived_cohort,
@@ -67,6 +68,40 @@ async def patch_access_code(
     if "code_type" in set_fields: update["code_type"] = body.code_type
     if "cohort_id" in set_fields: update["cohort_id"] = body.cohort_id
     if "notes"     in set_fields: update["notes"]     = body.notes
+
+    # COURSEACCESS-0055 (G04-T06): product terms are editable only while the code
+    # is unused (migration 383 freezes them afterwards). Validate the merged result.
+    # The merged final state is validated whenever the terms OR the class of a
+    # product code change (a class-only edit can break "class product needs a class").
+    product_keys = {"product_id", "grant_days", "grant_credits"} & set_fields
+    cur = []
+    if product_keys or "cohort_id" in set_fields or "permissions" in set_fields:
+        cur = (await asyncio.to_thread(
+            lambda: supabase_admin.table("access_codes")
+            .select("is_used, used_by, cohort_id, product_id, grant_days, grant_credits, grants_role")
+            .eq("id", code_id).limit(1).execute().data)) or []
+        if not cur:
+            raise HTTPException(404, "Access code không tồn tại")
+    used = bool(cur and (cur[0].get("is_used") or cur[0].get("used_by")))
+    if product_keys and used:
+        raise HTTPException(409, {"code": "code_used",
+                                  "message": "Mã đã dùng: không đổi sản phẩm hay số lượt được."})
+    # A used code keeps its existing class edits (a notes-only edit may resend the class).
+    if product_keys or (cur and cur[0].get("product_id") and not used):
+        eff = {k: (getattr(body, k) if k in set_fields else cur[0].get(k))
+               for k in ("product_id", "grant_days", "grant_credits")}
+        eff_cohort = update["cohort_id"] if "cohort_id" in set_fields else cur[0].get("cohort_id")
+        grant = await asyncio.to_thread(
+            resolve_product_code_grant, eff["product_id"], eff["grant_days"],
+            eff["grant_credits"], eff_cohort, cur[0].get("grants_role"))
+        for k in product_keys:
+            update[k] = eff[k]
+        if grant:
+            update["permissions"] = grant["permissions"]
+    # A product code never carries permissions, used or not (Codex P2): the
+    # permission list would open skills outside the product's features and window.
+    if "permissions" in set_fields and cur and update.get("product_id", cur[0].get("product_id")):
+        update["permissions"] = []
 
     # If either code_type or cohort_id was touched, re-validate the combo.
     # We need the effective post-update values, so fall back to current row
@@ -568,7 +603,7 @@ def _assign_user_to_code(code_id: str, user_id: str, admin_id: str | None, reaso
 def _issue_code_and_assign(*, user_id: str, admin_id: str | None, reason: str | None,
                            code_type: str = "direct", cohort_id: str | None = None,
                            permissions: list | None = None, session_limit=None,
-                           expires_at=None) -> dict:
+                           expires_at=None, product_grant: dict | None = None) -> dict:
     """Create a fresh access code (claimed by user_id) + an active assignment with
     audit. Returns the new code row. Sets is_used/used_by/used_at AT ISSUANCE (the
     code's initial state) — this is the first write, not a mutation of a used code."""
@@ -585,6 +620,10 @@ def _issue_code_and_assign(*, user_id: str, admin_id: str | None, reason: str | 
         row["session_limit"] = session_limit
     if expires_at is not None:
         row["expires_at"] = expires_at
+    if product_grant:
+        # FR-006: the insert of a used product code grants the entitlement and the
+        # credits in the same statement (trigger of migration 383).
+        row.update(product_grant)
     res, code = insert_one_with_unique_code(lambda: supabase_admin.table("access_codes"), row)
     new_code = (res.data or [{**row, "code": code}])[0]
     _assign_user_to_code(new_code["id"], user_id, admin_id, reason)
@@ -662,13 +701,20 @@ async def reassign_code(code_id: str, body: ReassignRequest,
         raise HTTPException(400, "Người nhận trùng với người hiện tại.")
 
     code = (
-        supabase_admin.table("access_codes").select("id, code, permissions, is_revoked")
+        supabase_admin.table("access_codes").select("id, code, permissions, is_revoked, product_id")
         .eq("id", code_id).limit(1).execute().data
     ) or []
     if not code:
         raise HTTPException(404, "Mã không tồn tại")
     if code[0].get("is_revoked"):
         raise HTTPException(400, "Mã đã bị thu hồi")
+    if code[0].get("product_id"):
+        # F3 (G04-T01 review): the entitlement and credits of a product code belong
+        # to ``used_by``; moving only the assignment would leave the new holder
+        # without them (and ``used_by`` is immutable). Issue a new code instead.
+        raise HTTPException(409, {"error_code": "product_code_not_reassignable",
+                                  "message": "Mã kèm khoá và lượt không chuyển cho người khác được. "
+                                             "Hãy thu hồi và cấp mã mới."})
 
     existing = (
         supabase_admin.table("user_code_assignments").select("id")
@@ -724,6 +770,14 @@ async def refill_code(code_id: str, body: RefillRequest,
     target = body.to_user_id or src.get("used_by")
     if not target:
         raise HTTPException(400, "Không xác định được người dùng để cấp mã mới.")
+    # COURSEACCESS-0055 G04-T06: a refill mirrors type/permissions only; it would
+    # mint a legacy code (empty permissions fall back to ["all"]) with no product
+    # or credits. Refuse until a product-aware refill contract exists.
+    if src.get("product_id"):
+        raise HTTPException(409, {
+            "error_code": "product_code_not_refillable",
+            "message": "Mã gắn sản phẩm không dùng được chức năng cấp lại. Hãy tạo mã mới với sản phẩm.",
+        })
     # CLASSARCHIVE-0030 W6: a refill mints a new code into the source's class.
     await _refuse_archived_cohort(src.get("cohort_id"), context="refill code")
 
@@ -756,6 +810,10 @@ class GenerateAndAssignRequest(BaseModel):
     expires_at:    str | None = Field(default=None, description="Ngày hết hạn ISO 8601 (null = không hết hạn)")
     code_type:     str        = Field(default="mass", description='"mass" | "direct" | "staff"')
     cohort_id:     str | None = Field(default=None, description="UUID lớp (bắt buộc khi code_type='direct')")
+    # COURSEACCESS-0055 FR-006..010 (G04-T06)
+    product_id:    str | None = Field(default=None, description="UUID course_products (class/repractice)")
+    grant_days:    int | None = Field(default=None, ge=1, le=3650)
+    grant_credits: int | None = Field(default=None, ge=0, le=100000)
 
 
 @router.post("/access-codes/generate-and-assign")
@@ -779,6 +837,9 @@ async def generate_and_assign_code(
     except ValueError as e:
         raise HTTPException(400, str(e))
     _validate_code_type_combo(body.code_type, body.cohort_id)
+    product_grant = await asyncio.to_thread(
+        resolve_product_code_grant,
+        body.product_id, body.grant_days, body.grant_credits, body.cohort_id)
 
     # Target must be a real user row.
     target = (
@@ -786,6 +847,18 @@ async def generate_and_assign_code(
     ) or []
     if not target:
         raise HTTPException(404, "Không tìm thấy người dùng")
+
+    if product_grant:
+        # FR-009 for the admin path too: no second entitlement for a course the
+        # learner already holds (only live ``entitlements`` rows count).
+        from services import entitlements as _entitlements
+        products = await asyncio.to_thread(
+            _entitlements.fetch_products, [product_grant["product_id"]])
+        product = products.get(product_grant["product_id"])
+        if product and await asyncio.to_thread(
+                _entitlements.has_course_entitlement, body.user_id, product["course_id"]):
+            raise HTTPException(409, {"error_code": "already_has_course",
+                                      "message": "Người này đã có khoá này."})
 
     # STUDENTARCHIVE-0029: resolve the class bridge's roster row BEFORE minting.
     # An archived profile cannot rejoin a class (migration 326 guard), so refuse
@@ -803,12 +876,27 @@ async def generate_and_assign_code(
         # CLASSARCHIVE-0030 W6, after the 0029 check (student_archived first).
         await _refuse_archived_cohort(body.cohort_id, context="generate-and-assign")
 
-    new_code = _issue_code_and_assign(
-        user_id=body.user_id, admin_id=actor, reason="admin tạo + gán trực tiếp",
-        code_type=body.code_type, cohort_id=body.cohort_id,
-        permissions=body.permissions, session_limit=body.session_limit,
-        expires_at=body.expires_at,
-    )
+    try:
+        new_code = _issue_code_and_assign(
+            user_id=body.user_id, admin_id=actor, reason="admin tạo + gán trực tiếp",
+            code_type=body.code_type, cohort_id=body.cohort_id,
+            permissions=product_grant.get("permissions", body.permissions),
+            session_limit=body.session_limit, expires_at=body.expires_at,
+            product_grant=product_grant,
+        )
+    except Exception as exc:
+        # Migration 511 (FR-009): the grant trigger refused under the learner's lock
+        # because another code of the same course landed first; no code was created.
+        if product_grant and "already_has_course" in str(exc):
+            raise HTTPException(409, {"error_code": "already_has_course",
+                                      "message": "Người này đã có khoá này."}) from None
+        # A deadlock or lock timeout against a concurrent grant of the same learner is
+        # retryable: PostgreSQL rolled the statement back, so no code was created.
+        if product_grant and ("40P01" in str(exc) or "55P03" in str(exc)):
+            raise HTTPException(503, {"error_code": "grant_conflict",
+                                      "message": "Có thao tác cấp quyền khác đang chạy cho người này. Thử lại sau vài giây."},
+                                headers={"Retry-After": "2"}) from None
+        raise
 
     _activate_with_issued_code(body.user_id, new_code)
 
@@ -833,6 +921,8 @@ async def generate_and_assign_code(
                "session_limit": new_code.get("session_limit"),
                "code_type":     body.code_type,
                "cohort_id":     body.cohort_id,
+               "product_id":    new_code.get("product_id"),
+               "grant_credits": new_code.get("grant_credits"),
                "via":           "generate-and-assign"},
     )
     return {"ok": True, "user_id": body.user_id,
