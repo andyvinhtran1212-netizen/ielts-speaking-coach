@@ -24,6 +24,19 @@ def test_table_matches_spec_fr015():
     assert all(r.source_url.startswith("https://") for r in mr.RETIREMENTS.values())
 
 
+def test_dated_snapshots_have_their_own_dates():
+    for m in ("gpt-4o-mini-tts-2025-03-20", "gpt-4o-mini-tts-2025-12-15"):
+        assert mr.RETIREMENTS[m].retires_on == date(2027, 1, 6)
+    assert mr.RETIREMENTS["gpt-4o-mini-transcribe-2025-12-15"].retires_on == date(2027, 2, 26)
+    old = "gpt-4o-mini-transcribe-2025-03-20"
+    assert mr.RETIREMENTS[old].retires_on == date(2027, 1, 20)
+    assert not mr.is_retired(old, date(2027, 1, 19))
+    assert mr.is_retired(old, date(2027, 1, 20))
+    # the two transcribe snapshots must not share a date
+    assert not mr.is_retired("gpt-4o-mini-transcribe-2025-12-15", date(2027, 1, 20))
+    assert mr.is_retired("gpt-4o-mini-tts-2025-12-15", date(2027, 1, 6))
+
+
 def test_before_window_is_ok_and_silent(caplog):
     caplog.set_level(logging.WARNING)
     st = mr.guard_model("tts-1", date(2026, 11, 30))

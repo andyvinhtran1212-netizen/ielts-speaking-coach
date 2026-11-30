@@ -14,8 +14,8 @@ Behaviour (spec FR-015):
   ``config_invalid`` + 502).
 * A model that is not in the table is never blocked or warned about.
 
-Dates come from https://developers.openai.com/api/docs/deprecations, read
-2026-11-10 (see specs/0051-openai-tts-stt-deprecation/spec.md, "Problem"):
+Dates come from https://developers.openai.com/api/docs/deprecations ("Upcoming deprecations" table, re-read 2026-11-30; first read
+2026-11-10, see specs/0051-openai-tts-stt-deprecation/spec.md, "Problem"):
 section "2026-10-01: Text-to-speech models" and section
 "2026-08-26: Transcription models".  Re-check that page before changing a row.
 """
@@ -34,6 +34,8 @@ _DEPRECATIONS_URL = "https://developers.openai.com/api/docs/deprecations"
 
 _TTS_RETIRES = date(2027, 1, 6)
 _STT_RETIRES = date(2027, 2, 26)
+# Dated snapshot with its own earlier shutdown (replacement: the 2025-12-15 snapshot).
+_MINI_TRANSCRIBE_0320_RETIRES = date(2027, 1, 20)
 
 
 @dataclass(frozen=True)
@@ -67,11 +69,22 @@ def _rows(models: tuple[str, ...], retires_on: date, replacement: str) -> dict[s
 
 
 RETIREMENTS: dict[str, Retirement] = {
-    **_rows(("tts-1", "tts-1-hd", "gpt-4o-mini-tts"), _TTS_RETIRES, "gpt-realtime-2.1-mini"),
     **_rows(
-        ("whisper-1", "gpt-4o-transcribe", "gpt-4o-mini-transcribe", "gpt-4o-transcribe-diarize"),
+        ("tts-1", "tts-1-hd", "gpt-4o-mini-tts",
+         "gpt-4o-mini-tts-2025-03-20", "gpt-4o-mini-tts-2025-12-15"),
+        _TTS_RETIRES,
+        "gpt-realtime-2.1-mini",
+    ),
+    **_rows(
+        ("whisper-1", "gpt-4o-transcribe", "gpt-4o-mini-transcribe",
+         "gpt-4o-mini-transcribe-2025-12-15", "gpt-4o-transcribe-diarize"),
         _STT_RETIRES,
         "gpt-transcribe",
+    ),
+    **_rows(
+        ("gpt-4o-mini-transcribe-2025-03-20",),
+        _MINI_TRANSCRIBE_0320_RETIRES,
+        "gpt-4o-mini-transcribe-2025-12-15",
     ),
 }
 
