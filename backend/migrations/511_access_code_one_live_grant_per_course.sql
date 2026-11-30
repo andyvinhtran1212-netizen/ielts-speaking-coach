@@ -96,6 +96,11 @@ BEGIN
     -- another live entitlement of the same course.
     IF NOT EXISTS (SELECT 1 FROM public.entitlements
                     WHERE source = 'access_code' AND source_ref = NEW.id AND user_id = NEW.used_by) THEN
+        -- Bound the wait for the learner's lock (repo convention: 5s). It lives in
+        -- the function because the admin INSERT goes through PostgREST and cannot
+        -- SET LOCAL itself; 55P03 is retryable (the API answers 503 grant_conflict)
+        -- and rolls the statement back, so no code or grant is left behind.
+        PERFORM set_config('lock_timeout', '5s', true);
         PERFORM public.fn_credit_lock_user(NEW.used_by);
         -- The clock is read AFTER the lock is held, never statement_timestamp():
         -- statements may start in the opposite order to the order in which they
@@ -153,7 +158,7 @@ DECLARE
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = v_fn AND prosecdef
                       AND proconfig = ARRAY['search_path=pg_catalog, pg_temp']
-                      AND prosrc LIKE '%already_has_course%') THEN
+                      AND prosrc LIKE '%already_has_course%' AND prosrc LIKE '%lock_timeout%') THEN
         RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '511 postcondition: definer/search_path/body';
     END IF;
     IF EXISTS (SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
