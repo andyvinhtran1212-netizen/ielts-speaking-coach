@@ -65,6 +65,8 @@ function roomStorage(): Storage | null {
   try { return window.localStorage; } catch { return null; }
 }
 const ROOM_RESUME_WINDOW_MS = 24 * 60 * 60 * 1000;
+const LEASE_UNSETTLED_MESSAGE = 'Still confirming your saved answers. Keep this page open; try again in a moment.';
+
 const ROOM_ABANDON_MESSAGES: Record<string, string> = {
   not_self_selected: 'This attempt belongs to an assignment or a test session and cannot be abandoned.',
   resume_expired: 'This attempt has expired and can no longer be changed.',
@@ -948,6 +950,11 @@ export function ListeningTestSession() {
     + (leaseRef.current.lost ? 1 : 0)
     + (leaseStateRef.current === 'pending' || leaseStateRef.current === 'failed' ? 1 : 0), []);
 
+  // One gate for every way out (submit, its retries, abandon): while the lease and the canonical
+  // read-back are unsettled the recovered on-device answers have not been compared or replayed,
+  // so the coordinator may look empty and a finish would drop them with the local copy.
+  const leaseUnsettled = useCallback(() => leaseStateRef.current === 'pending' || leaseStateRef.current === 'failed', []);
+
   const updateAnswer = useCallback((qNum: number, value: string) => {
     if (collectionFrozenRef.current) return;
     // FR-004: no edit before the write lease and the canonical read-back are settled.
@@ -1213,6 +1220,9 @@ export function ListeningTestSession() {
   // `listeningSubmitOutcome` asks for; never the full-page error.
   const runRoomSubmit = useCallback(async (autoRetries: number): Promise<void> => {
     if (!attempt) return;
+    if (leaseUnsettled()) {
+      setSubmitBlocked(LEASE_UNSETTLED_MESSAGE); setRoomSubmit({ outcome: 'idle', message: null }); setPhase('inprogress'); return;
+    }
     clearRoomRetry();
     const generation = submitGeneration.current;
     const sittingId = attempt.mock_sitting_id || params?.sittingId;
@@ -1292,11 +1302,12 @@ export function ListeningTestSession() {
       }
     };
     schedule(autoRetries, state.waitFor);
-  }, [attempt, clearRoomRetry, finishRoomSubmit, markLeaseLost, params?.sittingId, roomScope, user?.id]);
+  }, [attempt, clearRoomRetry, finishRoomSubmit, leaseUnsettled, markLeaseLost, params?.sittingId, roomScope, user?.id]);
 
   const submitRoom = useCallback(async () => {
     if (!attempt || ['submitting', 'results', 'sealed'].includes(phase)) return;
     setSubmitBlocked('');
+    if (leaseUnsettled()) { setSubmitBlocked(LEASE_UNSETTLED_MESSAGE); return; }
     if (leaseRef.current.lost) { setSubmitBlocked('Another tab is editing this test. Select “Use this tab” before submitting.'); return; }
     if (divergencesRef.current.length) { setSubmitBlocked('Choose which answer to keep for each highlighted question before submitting.'); return; }
     // An idle tab may hold an expired token: renew first (a replaced token ends the attempt's write right).
@@ -1313,7 +1324,7 @@ export function ListeningTestSession() {
       await drillPlayback.current().catch(() => {});
     }
     await runRoomSubmit(0);
-  }, [attempt, drillPlayback, flagApi.flush, phase, renewLease, runRoomSubmit, testData?.skill_drill_homework]);
+  }, [attempt, drillPlayback, flagApi.flush, leaseUnsettled, phase, renewLease, runRoomSubmit, testData?.skill_drill_homework]);
 
   const retryRoomSubmit = useCallback(() => { void runRoomSubmit(0); }, [runRoomSubmit]);
 
@@ -1354,6 +1365,7 @@ export function ListeningTestSession() {
   // FR-012: "Abandon test" for a learner's own self-selected attempt (route of G08-T23).
   const abandonRoom = useCallback(async () => {
     if (!attempt) return;
+    if (leaseUnsettled()) { setRoomNotice(LEASE_UNSETTLED_MESSAGE); return; }
     const id = encodeURIComponent(attempt.attempt_id);
     try {
       await window.api.postWith(`/api/listening/tests/attempts/${id}/abandon`, leaseRef.current.token ? leaseBody(leaseRef.current.token) : undefined, {}, { noRedirect: true });
@@ -1379,7 +1391,7 @@ export function ListeningTestSession() {
     audioRef.current?.pause();
     if (roomScope) clearLocalCopy(roomStorage(), roomScope);
     window.location.assign(backHref);
-  }, [attempt, backHref, markLeaseLost, params?.from, roomScope]);
+  }, [attempt, backHref, leaseUnsettled, markLeaseLost, params?.from, roomScope]);
 
   // FR-005: "Use this tab" takes the lease back and replays this tab's unsaved
   // answers against what the server holds now.

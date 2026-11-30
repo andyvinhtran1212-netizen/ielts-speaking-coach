@@ -39,6 +39,8 @@ beforeEach(() => {
   api = {
     getWith: vi.fn(async (path: string) => {
       if (path.endsWith('/review-flags')) return { attempt_id: 'attempt-a', protocol: 'question-cas-v1', review_flags: [] };
+      // LISTENLEASE-0105: the lease read-back re-reads the resume payload of the same attempt.
+      if (path.includes('/in-progress')) return { attempt: attempt() };
       // The re-read: the attempt is still open, so the room submits again.
       return { attempt_id: 'attempt-a', status: 'in_progress' };
     }),

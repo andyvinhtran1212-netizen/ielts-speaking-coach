@@ -1,5 +1,5 @@
 // LISTENLEASE-0105 client half: the guarded Listening room.
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
@@ -351,4 +351,26 @@ it('Repo Guard 43a25a10: a conflict that answers after the learner cleared the i
   fireEvent.click(keep);
   await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
   await waitFor(() => expect(api.patchWith.mock.calls.at(-1)![1]).toMatchObject({ user_answer: '', base_value: 'dog' }));
+});
+
+it('Codex round 7 P1: a submit while the lease request is still in flight sends nothing and keeps the local copy', async () => {
+  let release: () => void = () => {};
+  api.postWith.mockImplementation(async (path: string) => {
+    if (path.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+    if (path.endsWith('/write-lease')) { await new Promise<void>((r) => { release = r; }); return { lease_token: 'tok-1', expires_in_seconds: 60 }; }
+    return {};
+  });
+  window.history.replaceState(null, '', '/listening/test/session?id=paper-a');
+  render(<ListeningTestSession />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+  await screen.findByLabelText('Answer 1');
+  await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+  const open = screen.getAllByRole('button', { name: 'Submit answers' })[0] as HTMLButtonElement;
+  fireEvent.click(open);
+  const dialog = await screen.findByRole('alertdialog');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Submit answers' }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+  expect(api.postWith.mock.calls.some(([path]) => String(path).endsWith('/submit'))).toBe(false);
+  expect(await screen.findByText(/Still confirming your saved answers/)).toBeTruthy();
+  await act(async () => { release(); await vi.advanceTimersByTimeAsync(300); });
 });
