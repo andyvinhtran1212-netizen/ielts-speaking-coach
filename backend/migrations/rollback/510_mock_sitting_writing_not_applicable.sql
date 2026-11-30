@@ -7,10 +7,16 @@
 -- the compatible readers, stop the action (revert only the route/UI), and fix
 -- forward. Dropping is allowed only while no sitting has been marked, or under
 -- a separately reviewed, data-preserving plan that has been approved.
+-- The table is locked FIRST and the lock is held to COMMIT, so a mark that is
+-- still in flight (it holds a row lock on the sitting) finishes before the
+-- "no mark" check runs, and no new mark can start between the check and the
+-- DROP COLUMN. Run it only after the route/UI stopped accepting new requests.
 -- Needs the same typed approval as the forward apply.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL search_path = pg_catalog, pg_temp;
+
+LOCK TABLE public.mock_exam_sittings IN ACCESS EXCLUSIVE MODE;
 
 DO $$
 BEGIN

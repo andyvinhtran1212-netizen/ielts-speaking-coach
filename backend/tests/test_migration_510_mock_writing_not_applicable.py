@@ -312,3 +312,40 @@ def test_rollback_refuses_once_a_sitting_is_marked_and_works_before(schema):
     assert psql(f"SELECT count(*) FROM information_schema.columns WHERE table_schema='{schema}' "
                 f"AND column_name LIKE 'writing_not_applicable_%'") == "0"
     assert psql(f"SELECT to_regprocedure('{schema}.{FN}(uuid,uuid,text)') IS NULL") == "t"
+
+
+def test_rollback_waits_for_an_in_flight_mark_and_then_refuses(schema):
+    """The rollback must lock the table before it looks for marks, so a mark that
+    is still in flight is either finished (and seen) or blocked, never dropped."""
+    asyncpg = pytest.importorskip("asyncpg")
+    sid = _sitting(schema, _exam(schema))
+    rb = _localise(ROLLBACK, schema)
+
+    async def race():
+        a = await asyncpg.connect(DB)
+        b = await asyncpg.connect(DB)
+        try:
+            tx = a.transaction()
+            await tx.start()
+            marked = await a.fetchval(
+                f"SELECT {schema}.{FN}($1::uuid, $2::uuid, 'a')", sid, str(uuid4()))
+            assert json.loads(marked) == {"outcome": "marked"}
+            rolling = asyncio.ensure_future(b.execute(rb))
+            await asyncio.sleep(0.5)
+            assert not rolling.done()        # waits for the in-flight mark
+            await tx.commit()
+            with pytest.raises(Exception, match="rollback_510_refused"):
+                await rolling
+        finally:
+            await a.close(); await b.close()
+
+    asyncio.run(race())
+    assert _mark(schema, sid)                # the committed mark survived
+    assert psql(f"SELECT count(*) FROM information_schema.columns WHERE table_schema='{schema}' "
+                f"AND column_name LIKE 'writing_not_applicable_%'") == "3"
+    assert psql(f"SELECT to_regprocedure('{schema}.{FN}(uuid,uuid,text)') IS NOT NULL") == "t"
+
+
+def test_rollback_locks_the_table_before_checking_for_marks():
+    lock = ROLLBACK.index("LOCK TABLE public.mock_exam_sittings IN ACCESS EXCLUSIVE MODE")
+    assert lock < ROLLBACK.index("rollback_510_refused") < ROLLBACK.index("ALTER TABLE public.mock_exam_sittings")

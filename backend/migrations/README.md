@@ -132,6 +132,11 @@ checks eligibility and writes the mark in one transaction (sitting row `FOR UPDA
 so a visible mark is always a verified one. SECURITY DEFINER, EXECUTE for service_role only; no table
 privilege change, no default, no backfill. Apply before the code that calls it. The rollback REFUSES once any
 sitting is marked (the reviewer reads the mark to drop Writing from the required skills): fix forward then.
+The rollback locks `mock_exam_sittings` (ACCESS EXCLUSIVE) before it checks for marks and holds the lock to
+COMMIT, so an in-flight mark finishes first or waits; stop the route/UI first. Evidence (real PostgreSQL 16,
+`tests/test_migration_510_mock_writing_not_applicable.py`): `test_function_is_service_role_only` (EXECUTE
+true for service_role, false for anon and authenticated), the concurrency tests, and
+`test_rollback_waits_for_an_in_flight_mark_and_then_refuses`.
 `394` is `pending_feature course_open_alerts` (ENROLL-0060 T22, G05 band 390–399,
 plan 5.7): `course_open_alerts` (one row per product and lower(email), single-use
 unsubscribe token) and the counter `course_open_alert_attempts` (per account
