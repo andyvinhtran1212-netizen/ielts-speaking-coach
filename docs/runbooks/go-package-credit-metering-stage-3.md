@@ -69,18 +69,19 @@ Nhóm tương thích: **trước mã** = áp trước khi bật mã, mã cũ ch�
 
 ### 511 `511_access_code_one_live_grant_per_course.sql` — một khóa học một quyền còn hiệu lực cho mã kích hoạt
 1. **Làm gì:** thay thân `fn_access_code_entitlement_sync` (của 383): trước khi cấp, lấy khóa lượt của người học và từ chối `already_has_course` khi họ đã có entitlement còn hiệu lực khác của cùng khóa. Không chạm bảng hay dòng.
-2. **Rủi ro:** đổi trigger đường kích hoạt mã (nơi 383 từng gây lỗi); mã bị từ chối giữ nguyên chưa dùng, API trả 409. Hồ sơ forward-policy ghi **cần SA đọc trước khi áp**.
+2. **Rủi ro:** đổi trigger đường kích hoạt mã (nơi 383 từng gây lỗi); mã bị từ chối giữ nguyên chưa dùng, API trả 409. Forward-policy ghi **cần SA đọc trước khi áp**; SA PASS đã có trên #2768 (mục 8).
 3. **SQL đọc:** Q1, Q5 (marker `already_has_course` trong thân hàm).
 4. **Rollback:** `rollback/511_access_code_one_live_grant_per_course.sql`; trả lại thân của 383. **Không chạy chỉ vì rollback ứng dụng:** chỉ chạy khi đã kiểm chứng việc phát hành và việc đổi mã sản phẩm đều bị chặn (điều kiện đầu file rollback), nếu không thì giữ 511.
 5. **Nhóm:** `access_code_one_live_grant`.
 6. **Tương thích:** gắn backend (API đã chặn trường hợp tuần tự bằng 409; 511 chặn trường hợp song song).
 
-## 3. Trạng thái thật (chỉ dùng số liệu đã có)
+## 3. Trạng thái thật
 
-- **Sổ `_schema_migrations` staging đọc 30/11 (W1):** có 440, 441, 442, 451, 452; **không có 445–448**. **Không có số liệu về 383, 384, 385, 387, 503, 511** trong báo cáo đó.
-- `register.tsv` ghi cả sáu file là `present` (file tồn tại), không nói đã áp ở đâu. Ghi chép cũ của nhóm (23/11, sổ tay G04-T11) cho rằng 383 và 384 đã áp trên staging; ghi chép này **chưa kiểm lại bằng đọc DB** và được coi là chưa kiểm chứng. Ghi chép của đội (23–30/11) cho 385 và 503 chưa áp, 511 mới viết (30/11) và chưa áp ở đâu.
+- **Sổ `_schema_migrations` staging đọc chỉ đọc 30/11 (W1):** có 440, 441, 442, 451, 452; **không có 445–448**. Báo cáo W1 **không có số liệu về 383, 384, 385, 387, 503, 511**.
+- **Số liệu bổ sung từ ghi chép của đội (coordinator, 30/11, chưa đọc lại từ DB trong gói này):** staging đã áp 383 và 384 (cùng 400, 401, 420, 440, 441, 442, 451, 452, 388, 389, 502, 509, 510); **chưa áp** 385, 445, 503. 387 và 511 chưa được nêu là đã áp (511 mới viết 30/11, file chưa áp ở đâu). **Mọi dòng này cần đọc lại để xác nhận** bằng Q1 trong phiên chỉ đọc; kết quả Q1 quyết định `DRY_RUN` ở mục 5.
+- `register.tsv` ghi cả sáu file là `present` (file tồn tại), không nói đã áp ở đâu.
 - **Production:** không có số liệu trong gói; không khẳng định gì.
-- Việc cần làm trước Go: một phiên đọc **chỉ đọc** trên staging chạy Q1–Q6 (cần anh Andy duyệt gói; phần đọc nằm trong lời duyệt gói theo quy tắc "một gói một Go"). Kết quả Q1 quyết định `DRY_RUN` phải liệt kê file nào (mục 5).
+- Việc cần làm trước Go: một phiên đọc **chỉ đọc** trên staging chạy Q1–Q6 (phần đọc nằm trong lời duyệt gói theo quy tắc "một gói một Go").
 
 ## 4. SQL chỉ đọc (chưa chạy)
 
@@ -188,7 +189,7 @@ Chỉ rollback khi chính migration làm hỏng dữ liệu hoặc quyền (ví 
 
 - Trạng thái thật của 383, 384, 385, 387, 503, 511 trên staging và production: chưa có số liệu (mục 3).
 - Gói chưa được chạy lại trên PG sạch trong thread này; bằng chứng áp/rollback hiện có là bộ test PG17 của CI cho từng file (không chạy lại ở đây).
-- 511 cần SA đọc trước khi áp (forward-policy dòng 82); gói này chưa có SA PASS.
+- 511: SA PASS đã có trên #2768, head `ad9eaf29fd` ([comment SA](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2768#issuecomment-7271747868), reviewer độc lập Opus 5.5 effort medium; #2768 đã merge). Hash `511_access_code_one_live_grant_per_course.sql` và `rollback/511_…` tại `ad9eaf29fd` **trùng từng ký tự** với bản trong mục 6 (kiểm bằng `git show ad9eaf29fd:… | sha256sum`). SA này chỉ nói về 511; 383, 384, 385, 387 và 503 chưa có SA PASS trong gói này.
 - Việc bật `credit_metering` **không** thuộc gói này: sau khi áp, bật cờ cần một lời duyệt riêng, và các điều kiện khác của plan 5.4 (dữ liệu sản phẩm Q11, thư Resend khi bật `enrollment_orders`) không đổi.
 
 ## 9. Dòng Go mẫu (copy)
