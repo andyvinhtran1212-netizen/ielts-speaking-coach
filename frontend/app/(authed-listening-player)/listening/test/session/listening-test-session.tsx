@@ -28,6 +28,10 @@ import {
   normalizeListeningResume,
   normalizeListeningTest,
 } from '@/lib/listening-test-controller.mjs';
+import {
+  addDivergence, classifyLeaseError, conflictIsHarmless, guardedSaveBody, leaseBody, planLeaseReplay,
+  removeDivergence, renewIntervalMs, resolveDivergence,
+} from '@/lib/listening-write-lease.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { MockPostTestCapture } from '@/components/mock-post-test-capture';
 import { useAttemptReviewFlags } from '@/lib/use-attempt-review-flags';
@@ -45,7 +49,8 @@ import { ListeningTestRoom, type ListeningRoomSubmit } from './listening-test-ro
 type ListeningPhase = 'loading' | 'error' | 'prestart' | 'inprogress' | 'submitting' | 'capture' | 'results' | 'sealed';
 type AnswerMap = Map<number, string>;
 type SaveMap = Map<number, 'pending' | 'retrying' | 'failed'>;
-type Attempt = { attempt_id: string; started_at: string; answers?: any[]; renderer_affinity?: 'legacy' | 'next' | null; attempt_purpose?: string | null; mock_sitting_id?: string | null };
+type Attempt = { attempt_id: string; started_at: string; answers?: any[]; renderer_affinity?: 'legacy' | 'next' | null; attempt_purpose?: string | null; mock_sitting_id?: string | null; write_guarded?: boolean };
+type Divergence = { q: number; stored: string | null; pending: string };
 type ListeningTest = any;
 
 function withQuery(path: string, pairs: Array<[string, string | null]>) {
@@ -496,6 +501,14 @@ export function ListeningTestSession() {
   const replayRef = useRef<Array<{ q: string; value: string; server: string }>>([]);
   const ackedForRef = useRef<string | null>(null);
   const canWriteRef = useRef(true);
+  // LISTENLEASE-0105: the guarded save's token and state (FR-004 to FR-006).
+  const leaseRef = useRef<{ guarded: boolean; token: string | null; ttl: number; lost: boolean }>({ guarded: false, token: null, ttl: 60, lost: false });
+  const ackedSeedRef = useRef<Map<number, string> | null>(null);
+  const divergencesRef = useRef<Divergence[]>([]);
+  const [divergences, setDivergences] = useState<Divergence[]>([]);
+  const [leaseLost, setLeaseLost] = useState(false);
+  const [leaseTaking, setLeaseTaking] = useState(false);
+  const [volume, setVolume] = useState(1);
   const roomRetryRef = useRef<{ timer?: ReturnType<typeof setTimeout>; online?: () => void }>({});
   const drillPlayback = useListeningDrillPlayback(
     testData?.skill_drill_homework ? attempt?.attempt_id : undefined,
@@ -588,21 +601,10 @@ export function ListeningTestSession() {
       const ownedAttempt = { ...normalizedAttempt, renderer_affinity: affinity };
       const restored = listeningAnswersFromRows(ownedAttempt.answers);
       replayRef.current = [];
-      if (examRoom && user?.id) {
-        // FR-014: re-send an answer from the on-device copy only while the server
-        // still holds the value it last acked for it (compared by value).
-        const storage = roomStorage();
-        clearForeignLocalCopies(storage, user.id);
-        const scope = { surface: 'listening', ownerKey: user.id, attemptKey: ownedAttempt.attempt_id };
-        const plan = planLocalCopyReplay(readLocalCopy(storage, scope), {
-          open: true, answers: Object.fromEntries([...restored].map(([q, value]) => [String(q), { value }])),
-        });
-        if (plan.drop.length) removeAckedFromCopy(storage, { ...scope, entries: plan.drop });
-        // Listening answers are strings; anything else in a copy is not ours to send.
-        const resend = plan.resend.filter((entry) => typeof entry.value === 'string') as Array<{ q: string; value: string }>;
-        replayRef.current = resend.map(({ q, value }) => ({ q, value, server: restored.get(Number(q)) || '' }));
-        for (const { q, value } of resend) { if (value) restored.set(Number(q), value); else restored.delete(Number(q)); }
-      }
+      // FR-009: a guarded attempt always opens in the guard-aware room, flag or not.
+      if (ownedAttempt.write_guarded && !examRoom) setExamRoom(true);
+      // The on-device copy is replayed once, when the write lease is taken
+      // (`acquireLease`, on Resume / Start): the canonical answers are read again then.
       answersRef.current = restored;
       setAnswers(new Map(restored));
       setAttempt(ownedAttempt);
@@ -635,6 +637,97 @@ export function ListeningTestSession() {
     void bootWithRecovery();
   }, [bootWithRecovery, params, status, user?.id]);
 
+  // ---- LISTENLEASE-0105: write lease --------------------------------------
+  const setDivergenceList = useCallback((next: Divergence[]) => {
+    divergencesRef.current = next; setDivergences(next);
+  }, []);
+  const markLeaseLost = useCallback(() => {
+    leaseRef.current.lost = true; leaseRef.current.token = null;
+    canWriteRef.current = false;
+    audioRef.current?.pause(); setPlaying(false);
+    setLeaseLost(true);
+  }, []);
+  const leaseRequest = useCallback((attemptId: string, suffix = '', body?: unknown) => window.api.postWith(
+    `/api/listening/tests/attempts/${encodeURIComponent(attemptId)}/write-lease${suffix}`, body ?? {}, {}, { noRedirect: true },
+  ), []);
+
+  // Takes the lease (404 = a legacy attempt, the old replay applies) and replays
+  // what this device holds against the answers the server holds now.
+  const acquireLease = useCallback(async (target: Attempt, restored: AnswerMap, inMemory?: AnswerMap) => {
+    if (!user?.id || params?.adminPreview) return;
+    const storage = roomStorage();
+    const scope = { surface: 'listening', ownerKey: user.id, attemptKey: target.attempt_id };
+    clearForeignLocalCopies(storage, user.id);
+    let token: string | null = null; let ttl = 60;
+    try {
+      const taken: any = await leaseRequest(target.attempt_id);
+      token = typeof taken?.lease_token === 'string' ? taken.lease_token : null;
+      ttl = Number(taken?.expires_in_seconds) || 60;
+    } catch (caught: any) {
+      if (caught?.status !== 404) throw caught;
+    }
+    const copy: any = readLocalCopy(storage, scope);
+    if (!token) {
+      // Legacy attempt (FR-001): the unguarded replay of EXAMLISTENT-0070 FR-014.
+      leaseRef.current = { guarded: false, token: null, ttl, lost: false };
+      const plan = planLocalCopyReplay(copy, {
+        open: true, answers: Object.fromEntries([...restored].map(([q, value]) => [String(q), { value }])),
+      });
+      if (plan.drop.length) removeAckedFromCopy(storage, { ...scope, entries: plan.drop });
+      const resend = plan.resend.filter((entry) => typeof entry.value === 'string') as Array<{ q: string; value: string }>;
+      replayRef.current = resend.map(({ q, value }) => ({ q, value, server: restored.get(Number(q)) || '' }));
+      for (const { q, value } of resend) { if (value) restored.set(Number(q), value); else restored.delete(Number(q)); }
+      ackedSeedRef.current = null;
+      return;
+    }
+    leaseRef.current = { guarded: true, token, ttl, lost: false };
+    canWriteRef.current = true; setLeaseLost(false);
+    // The canonical answers, read after the lease was taken (FR-004).
+    const payload = await window.api.getWith<any>(resumePath(params), {}, { noRedirect: true });
+    const canonical = normalizeListeningResume(payload);
+    const stored = listeningAnswersFromRows(canonical?.attempt_id === target.attempt_id ? canonical.answers : target.answers);
+    const pending: Record<string, { value: string; baseValue?: string | null }> = {};
+    for (const [q, entry] of Object.entries<any>(copy?.answers || {})) {
+      if (typeof entry?.value === 'string') pending[q] = 'baseValue' in entry ? { value: entry.value, baseValue: entry.baseValue } : { value: entry.value };
+    }
+    if (inMemory) {
+      for (const [q, value] of inMemory) {
+        const base = ackedRef.current.get(q) ?? null;
+        if (value !== (base ?? '')) pending[String(q)] = { value, baseValue: base };
+      }
+    }
+    const plan = planLeaseReplay(pending, stored);
+    if (plan.drop.length) removeAckedFromCopy(storage, { ...scope, entries: plan.drop });
+    const shown = new Map(stored);
+    for (const item of plan.send) { if (item.value) shown.set(item.q, item.value); else shown.delete(item.q); }
+    let list = divergencesRef.current;
+    for (const item of plan.diverged) { if (item.pending) shown.set(item.q, item.pending); list = addDivergence(list, item); }
+    setDivergenceList(list);
+    replayRef.current = plan.send.map(({ q, value, base }) => ({ q: String(q), value, server: base ?? '' }));
+    ackedSeedRef.current = new Map(stored);
+    restored.clear(); for (const [q, value] of shown) restored.set(q, value);
+  }, [leaseRequest, params, resumePath, setDivergenceList, user?.id]);
+
+  const renewLease = useCallback(async () => {
+    const lease = leaseRef.current;
+    if (!attempt || !lease.guarded || !lease.token || lease.lost) return;
+    try {
+      const reply: any = await leaseRequest(attempt.attempt_id, '/renew', { lease_token: lease.token });
+      lease.ttl = Number(reply?.expires_in_seconds) || lease.ttl;
+    } catch (caught: any) {
+      const kind = classifyLeaseError(caught).kind;
+      if (kind === 'lost' || kind === 'closed') markLeaseLost();
+      else if (caught?.status === 401) setRoomSession('expired');
+      else if (kind !== 'transient') throw caught;
+    }
+  }, [attempt, leaseRequest, markLeaseLost]);
+
+  useEffect(() => {
+    if (!attempt || !leaseRef.current.guarded || leaseLost || phase === 'results' || phase === 'sealed') return undefined;
+    const timer = setInterval(() => { void renewLease().catch(() => {}); }, renewIntervalMs(leaseRef.current.ttl));
+    return () => clearInterval(timer);
+  }, [attempt, leaseLost, phase, renewLease]);
+
   const saveAnswer = useCallback(async (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
     if (!attempt) return null;
     const path = `/api/listening/tests/attempts/${encodeURIComponent(attempt.attempt_id)}/answers`;
@@ -649,8 +742,40 @@ export function ListeningTestSession() {
 
   // EXAMLISTENT-0070 FR-009/FR-014 (flag on only): the same save; its ack
   // branch records the acked value and "Saved at", a 401 opens "Sign in again".
+  const saveGuarded = useCallback(async (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
+    if (!attempt) return null;
+    const path = `/api/listening/tests/attempts/${encodeURIComponent(attempt.attempt_id)}/answers`;
+    for (let round = 0; round < 4; round += 1) {
+      const lease = leaseRef.current;
+      if (lease.lost || !lease.token) throw Object.assign(new Error('lease_lost'), { status: 409, detail: { reason: 'lease_lost' } });
+      // A question with an open choice is never sent until the learner chooses (FR-005).
+      if (divergencesRef.current.some((item) => item.q === qNum)) throw Object.assign(new Error('answer_conflict'), { status: 409, detail: { reason: 'answer_conflict' } });
+      const body = guardedSaveBody({ qNum, value, base: ackedRef.current.get(qNum) ?? null, token: lease.token });
+      try {
+        return await coreOperationRequest({
+          accountId: user?.id, method: 'PATCH', path, input: body, slot: String(qNum),
+          acknowledged: (reply: any) => reply?.attempt_id === attempt.attempt_id,
+        }, (headers: Record<string, string>) => window.api.patchWith(
+          path, body, headers, { keepalive: !!options.keepalive, signal: options.signal, noRedirect: true },
+        ));
+      } catch (caught: any) {
+        const verdict = classifyLeaseError(caught);
+        if (verdict.kind === 'expired') { await renewLease(); continue; }
+        if (verdict.kind === 'conflict') {
+          // Only a blank stored value may be overwritten without asking.
+          if (conflictIsHarmless(verdict.stored)) { ackedRef.current.delete(qNum); continue; }
+          setDivergenceList(addDivergence(divergencesRef.current, { q: qNum, stored: verdict.stored ?? null, pending: value }));
+          throw caught;
+        }
+        if (verdict.kind === 'lost') markLeaseLost();
+        throw caught;
+      }
+    }
+    throw Object.assign(new Error('lease_unsettled'), { status: 409, detail: { reason: 'lease_expired' } });
+  }, [attempt, markLeaseLost, renewLease, setDivergenceList, user?.id]);
+
   const saveAnswerInRoom = useCallback((qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
-    const request = saveAnswer(qNum, value, options);
+    const request = leaseRef.current.guarded ? saveGuarded(qNum, value, options) : saveAnswer(qNum, value, options);
     if (!request || !attempt) return request;
     return request.then((reply: any) => {
       if (value) ackedRef.current.set(qNum, value); else ackedRef.current.delete(qNum);
@@ -661,7 +786,7 @@ export function ListeningTestSession() {
       if (caught?.status === 401) setRoomSession('expired');
       throw caught;
     });
-  }, [attempt, saveAnswer, user?.id]);
+  }, [attempt, saveAnswer, saveGuarded, user?.id]);
 
   useEffect(() => {
     coordinatorRef.current?.dispose?.();
@@ -671,8 +796,8 @@ export function ListeningTestSession() {
     if (examRoom && ackedForRef.current !== attempt.attempt_id) {
       // FR-014 `baseValue`: what the server holds for this attempt right now.
       ackedForRef.current = attempt.attempt_id;
-      const acked = new Map(answersRef.current);
-      for (const { q, server } of replayRef.current) { if (server) acked.set(Number(q), server); else acked.delete(Number(q)); }
+      const acked = ackedSeedRef.current ? new Map(ackedSeedRef.current) : new Map(answersRef.current);
+      if (!ackedSeedRef.current) for (const { q, server } of replayRef.current) { if (server) acked.set(Number(q), server); else acked.delete(Number(q)); }
       ackedRef.current = acked;
       for (const { q, value } of replayRef.current) coordinator.update(Number(q), value);
       replayRef.current = [];
@@ -724,6 +849,10 @@ export function ListeningTestSession() {
       if (!nextAttempt.mock_sitting_id || (params?.sittingId && nextAttempt.mock_sitting_id !== params.sittingId)) throw new Error('Unable to confirm your Listening test session.');
     } else if (attach) await attachMockAttempt(nextAttempt.attempt_id);
     const offset = await resolveAudioOffset(nextAttempt, nextTest);
+    if ((examRoom || nextAttempt.write_guarded) && !params?.adminPreview) {
+      await acquireLease(nextAttempt, restored);
+      if (leaseRef.current.guarded) { nextAttempt = { ...nextAttempt, write_guarded: true }; setExamRoom(true); }
+    }
     answersRef.current = restored;
     setAnswers(new Map(restored)); setAttempt(nextAttempt); setResumeAvailable(false);
     setResumeOffset(Number.isFinite(offset) ? Math.max(0, Number(offset)) : null);
@@ -735,7 +864,7 @@ export function ListeningTestSession() {
     // inside the iframe on the learner's behalf.
     setAudioPromptOpen(!!nextTest && !isPracticeListeningTest(nextTest));
     setPhase('inprogress');
-  }, [attachMockAttempt, params?.sittingId, resolveAudioOffset, testData]);
+  }, [acquireLease, attachMockAttempt, examRoom, params?.adminPreview, params?.sittingId, resolveAudioOffset, testData]);
 
   const resume = useCallback(() => {
     if (!attempt) return;
@@ -836,7 +965,7 @@ export function ListeningTestSession() {
         : (coordinatorRef.current?.snapshot?.().size ?? saveStates.size);
       if (event.source) {
         (event.source as WindowProxy).postMessage(
-          { type: 'mock-flushed', section: 'listening', unsaved },
+          { type: 'mock-flushed', section: 'listening', unsaved, leaseToken: leaseRef.current.token },
           window.location.origin,
         );
       }
@@ -1026,9 +1155,13 @@ export function ListeningTestSession() {
         accountId: user?.id, method: 'POST', path,
         input: [...answersRef.current].sort(([a], [b]) => a - b),
         acknowledged: (r: any) => listeningSubmitOutcome({ attemptId: attempt.attempt_id, sittingId, reply: r }).next === 'results',
-      }, (headers: Record<string, string>) => window.api.postWith(path, {}, headers, { noRedirect: true }));
+      }, (headers: Record<string, string>) => window.api.postWith(path, leaseBody(leaseRef.current.token), headers, { noRedirect: true }));
     } catch (caught) { error = caught; }
     if (generation !== submitGeneration.current) return;
+    // FR-006: another tab holds the write lease; this tab only reads now.
+    if (error && classifyLeaseError(error).kind === 'lost') {
+      markLeaseLost(); setRoomSubmit({ outcome: 'idle', message: null }); setPhase('inprogress'); return;
+    }
     const online = typeof navigator === 'undefined' ? true : navigator.onLine;
     let state = listeningSubmitOutcome({ attemptId: attempt.attempt_id, sittingId, reply, error, autoRetries, online });
     const reread = async () => {
@@ -1088,11 +1221,13 @@ export function ListeningTestSession() {
       }
     };
     schedule(autoRetries, state.waitFor);
-  }, [attempt, clearRoomRetry, finishRoomSubmit, params?.sittingId, roomScope, user?.id]);
+  }, [attempt, clearRoomRetry, finishRoomSubmit, markLeaseLost, params?.sittingId, roomScope, user?.id]);
 
   const submitRoom = useCallback(async () => {
     if (!attempt || ['submitting', 'results', 'sealed'].includes(phase)) return;
     setSubmitBlocked('');
+    if (leaseRef.current.lost) { setSubmitBlocked('Another tab is editing this test. Select “Use this tab” before submitting.'); return; }
+    if (divergencesRef.current.length) { setSubmitBlocked('Choose which answer to keep for each highlighted question before submitting.'); return; }
     const [clean] = await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
     if (!clean) {
       setSubmitBlocked('Some answers have not been saved. Check your connection, select “Retry”, then submit again to avoid losing answers.');
@@ -1139,9 +1274,10 @@ export function ListeningTestSession() {
     if (!attempt) return;
     const id = encodeURIComponent(attempt.attempt_id);
     try {
-      await window.api.postWith(`/api/listening/tests/attempts/${id}/abandon`, undefined, {}, { noRedirect: true });
+      await window.api.postWith(`/api/listening/tests/attempts/${id}/abandon`, leaseRef.current.token ? leaseBody(leaseRef.current.token) : undefined, {}, { noRedirect: true });
     } catch (caught: any) {
       if (caught?.status === 401) { setRoomSession('expired'); throw caught; }
+      if (classifyLeaseError(caught).kind === 'lost') { markLeaseLost(); setRoomNotice('Another tab is editing this test. Select “Use this tab” before abandoning.'); return; }
       const reason = String(caught?.detail?.reason || '');
       if (caught?.status === 409 && reason === 'already_submitted') {
         window.location.assign(listeningReviewHref(attempt.attempt_id, params?.from || null));
@@ -1161,7 +1297,43 @@ export function ListeningTestSession() {
     audioRef.current?.pause();
     if (roomScope) clearLocalCopy(roomStorage(), roomScope);
     window.location.assign(backHref);
-  }, [attempt, backHref, params?.from, roomScope]);
+  }, [attempt, backHref, markLeaseLost, params?.from, roomScope]);
+
+  // FR-005: "Use this tab" takes the lease back and replays this tab's unsaved
+  // answers against what the server holds now.
+  const takeOverLease = useCallback(async () => {
+    if (!attempt || leaseTaking) return;
+    setLeaseTaking(true);
+    try {
+      const restored: AnswerMap = new Map();
+      await acquireLease(attempt, restored, new Map(answersRef.current));
+      answersRef.current = restored; setAnswers(new Map(restored));
+      ackedRef.current = new Map(ackedSeedRef.current || restored);
+      coordinatorRef.current?.seed?.(restored);
+      for (const { q, value } of replayRef.current) coordinatorRef.current?.update(Number(q), value);
+      replayRef.current = [];
+      setRoomNotice('');
+    } catch (caught: any) {
+      if (caught?.status === 401) setRoomSession('expired');
+      else setRoomNotice('Unable to switch to this tab. Check your connection and try again.');
+    } finally { setLeaseTaking(false); }
+  }, [acquireLease, attempt, leaseTaking]);
+
+  const resolveLeaseChoice = useCallback((q: number, choice: 'mine' | 'stored') => {
+    const open = divergencesRef.current.find((item) => item.q === q);
+    if (!open) return;
+    const mine = answersRef.current.get(q) ?? open.pending;
+    const action = resolveDivergence({ ...open, pending: mine }, choice);
+    setDivergenceList(removeDivergence(divergencesRef.current, q));
+    if (open.stored) ackedRef.current.set(q, open.stored); else ackedRef.current.delete(q);
+    if (action.action === 'discard') {
+      const next = new Map(answersRef.current);
+      if (action.value) next.set(q, action.value); else next.delete(q);
+      answersRef.current = next; setAnswers(next);
+      if (user?.id && attempt) removeAckedFromCopy(roomStorage(), { surface: 'listening', ownerKey: user.id, attemptKey: attempt.attempt_id, entries: [{ q, value: mine }] });
+    }
+    coordinatorRef.current?.update(q, action.value);
+  }, [attempt, setDivergenceList, user?.id]);
 
   // FR-015: a read-only tab reloads the canonical answers and stays silent.
   const reloadRoomFromServer = useCallback(async () => {
@@ -1179,6 +1351,11 @@ export function ListeningTestSession() {
     canWriteRef.current = canWrite;
     if (!canWrite) { audioRef.current?.pause(); setPlaying(false); }
   }, []);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (audio) audio.volume = Math.min(1, Math.max(0, volume));
+  }, [volume, audioReloadKey, testData?.audio_url, phase, examRoom]);
 
   if (phase === 'results' && testData) return <ResultView result={result} attempt={attempt} test={testData} from={params?.from || null} sittingId={params?.sittingId || null} classItem={params?.classItem} />;
   if (phase === 'capture' && result) return <MockPostTestCapture
@@ -1255,7 +1432,10 @@ export function ListeningTestSession() {
         onPause: () => { if (policy === 'practice') { audioRef.current?.pause(); setPlaying(false); } },
         onSeek: (seconds: number) => { if (policy === 'practice' && audioRef.current) { audioRef.current.currentTime = seconds; setCurrentTime(seconds); } },
         onRetry: () => { void retryAudio(); },
+        volume,
+        onVolume: setVolume,
       }}
+      lease={{ lost: leaseLost, taking: leaseTaking, divergences, onTakeOver: () => { void takeOverLease(); }, onResolve: resolveLeaseChoice }}
       submit={{ outcome: roomSubmit.outcome, message: roomSubmit.message, onSubmit: submitRoom, onRetry: retryRoomSubmit }}
       renderSection={(sectionNum: number) => <div onFocusCapture={(event) => {
         const target = (event.target as HTMLElement).closest<HTMLElement>('[data-q-num]');

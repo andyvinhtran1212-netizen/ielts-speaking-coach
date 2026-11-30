@@ -34,6 +34,18 @@ export type ListeningRoomAudio = {
   onPause(): void;
   onSeek(seconds: number): void;
   onRetry(): void;
+  /** FR-007: the learner's own volume, 0..1; never touches the recording or its position. */
+  volume: number;
+  onVolume(volume: number): void;
+};
+
+/** LISTENLEASE-0105 FR-004/FR-005: the guarded save's read-only notice and the chooser. */
+export type ListeningRoomLease = {
+  lost: boolean;
+  taking: boolean;
+  divergences: Array<{ q: number; stored: string | null; pending: string }>;
+  onTakeOver(): void;
+  onResolve(q: number, choice: 'mine' | 'stored'): void;
 };
 
 export type ListeningRoomSubmit = {
@@ -83,6 +95,7 @@ export type ListeningTestRoomProps = {
   saveLocalCopy(): boolean;
   reloadFromServer(): Promise<unknown>;
   onWriteRightChange(canWrite: boolean): void;
+  lease?: ListeningRoomLease;
 };
 
 const RULES_FULL = 'The recording plays once. You cannot rewind or restart it.';
@@ -127,7 +140,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     sectionNums, activeSection, questionsBySection, answers, saveStates, lastSavedAt, currentQuestion,
     reviewQuestions, flagsReady, resumeAvailable, admissionRequired, savedAnswerCount, submitBlocked,
     session, audio, submit, renderSection, onStartFresh, onResume, onReload, onJump, onToggleFlag,
-    onRetrySaves, flush, abandon, saveLocalCopy, reloadFromServer, onWriteRightChange,
+    onRetrySaves, flush, abandon, saveLocalCopy, reloadFromServer, onWriteRightChange, lease,
   } = props;
   const [confirmNewOpen, setConfirmNewOpen] = useState(false);
 
@@ -180,7 +193,10 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
   const outcome = submit.outcome === 'abandoned' || submit.outcome === 'expired' ? 'idle' : submit.outcome;
   const terminal = submit.outcome === 'abandoned' || submit.outcome === 'expired';
   const unsavedList = [...saveStates.keys()].sort((a, b) => a - b);
+  const divergences = lease?.divergences ?? [];
   const disabledReason = adminPreview ? 'Preview only: answers are not submitted.'
+    : lease?.lost ? 'Another tab is editing this test. Select “Use this tab” first.'
+      : divergences.length ? `Choose which answer to keep for question${divergences.length > 1 ? 's' : ''} ${divergences.map((d) => d.q).join(', ')} first.`
     : unsavedList.length && submitBlocked ? `Questions ${unsavedList.join(', ')} are not saved yet. Select “Retry”, then submit again.`
       : undefined;
 
@@ -202,8 +218,33 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
       />
       {audio.needsGesture ? <p className="listening-next-audio-hint">When you press Play, the recording starts immediately. You cannot pause, rewind or play it again.</p> : null}
       {audio.error ? <div className="ft-audio-error" role="alert"><span>{audio.error}</span><button className="ft-control-btn ghost" type="button" onClick={audio.onRetry} disabled={audio.retrying}>{audio.retrying ? 'Reloading…' : 'Reload audio'}</button></div> : null}
+      <label className="listening-next-volume">
+        <span>Volume</span>
+        <input
+          type="range" min={0} max={1} step={0.05}
+          value={audio.volume}
+          aria-label="Volume"
+          aria-valuetext={`${Math.round(audio.volume * 100)}%`}
+          onChange={(event) => audio.onVolume(Number(event.target.value))}
+        />
+      </label>
       {audio.element}
     </section>
+    {lease?.lost ? <section className="error-banner" role="alert" data-lease-lost>
+      <p>This test is open for editing in another tab or window, so this tab is read-only. Your answers here are kept on this device.</p>
+      <div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={lease.onTakeOver} disabled={lease.taking}>{lease.taking ? 'Switching…' : 'Use this tab'}</button></div>
+    </section> : null}
+    {divergences.length ? <section className="error-banner" role="alert" data-lease-chooser>
+      <p>{divergences.length > 1 ? 'These answers' : 'This answer'} changed in another tab. Choose which to keep; nothing is overwritten until you do.</p>
+      <ul>{divergences.map((d) => <li key={d.q}>
+        <strong>Question {d.q}</strong>
+        <div>This tab: <q>{d.pending || '(blank)'}</q> · Saved: <q>{d.stored || '(blank)'}</q></div>
+        <div className="listening-next-actions">
+          <button className="ft-control-btn" type="button" onClick={() => lease!.onResolve(d.q, 'mine')}>Keep mine</button>
+          <button className="ft-control-btn ghost" type="button" onClick={() => lease!.onResolve(d.q, 'stored')}>Use saved answer</button>
+        </div>
+      </li>)}</ul>
+    </section> : null}
     <div className="ielts-test-paper" id="listening-paper">{renderSection(activeSection)}</div>
     {submitBlocked ? <p className="ft-nothing-saved" role="alert">{submitBlocked}{unsavedList.length ? <button className="ft-unsaved-retry" type="button" onClick={onRetrySaves}>Retry</button> : null}</p> : null}
   </div>;
@@ -236,7 +277,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     exit={{
       href: backHref,
       flush,
-      losesWork: () => saveStates.size > 0,
+      losesWork: () => saveStates.size > 0 || divergences.length > 0 || !!lease?.lost,
       // FR-011: the full test says it in the leave box (CR #2557 F3).
       note: isFullTest ? AWAY_NOTE : undefined,
       abandon: abandon ? { onAbandon: abandon } : undefined,

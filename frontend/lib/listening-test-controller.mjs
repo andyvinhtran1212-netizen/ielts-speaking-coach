@@ -187,6 +187,8 @@ export function normalizeListeningResume(payload) {
     started_at: requiredText(attempt.started_at, 'invalid-listening-start-time'),
     answers: Array.isArray(attempt.answers) ? attempt.answers : [],
     renderer_affinity: rendererAffinity,
+    // LISTENLEASE-0105 FR-009: a guarded attempt must always open in the guard-aware room.
+    write_guarded: attempt.write_guarded === true,
     ...('attempt_purpose' in attempt ? { attempt_purpose: attempt.attempt_purpose } : {}),
     ...('mock_sitting_id' in attempt ? { mock_sitting_id: attempt.mock_sitting_id } : {}),
     ...('paper_revision' in attempt ? { paper_revision: attempt.paper_revision } : {}),
