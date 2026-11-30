@@ -44,11 +44,31 @@ test('copy of unknown base is never applied on its own', () => {
   assert.equal(decideRecovery({ serverText: '', copy: noBase }).action, 'ask');
 });
 
-test('empty copy never replaces the server draft', () => {
-  const d = decideRecovery({ serverText: 'keep me', copy: copy('', 'keep me') });
-  assert.equal(d.action, 'use-server');
-  assert.equal(d.text, 'keep me');
-  assert.equal(d.reason, 'empty-copy');
+test('empty copy is a valid edit: server unchanged since base → use the empty copy and upload it', () => {
+  const d = decideRecovery({ serverText: 'learner deleted all of this offline', copy: copy('', 'learner deleted all of this offline') });
+  assert.equal(d.action, 'use-local');
+  assert.equal(d.text, '');
+  assert.equal(d.upload, true);
+  assert.equal(d.clearCopy, false);
+});
+
+test('empty copy: server changed since base, or base unknown → ask, never silently restore or overwrite', () => {
+  const changed = decideRecovery({ serverText: 'written on phone', copy: copy('', 'older text') });
+  assert.equal(changed.action, 'ask');
+  assert.deepEqual(changed.local, { text: '', wordCount: 0, savedAt: 1000 });
+  assert.equal(changed.server.text, 'written on phone');
+  assert.equal(decideRecovery({ serverText: 'server text', copy: { text: '', savedAt: 1 } }).action, 'ask');
+  assert.equal(decideRecovery({ serverText: 'server text', copy: copy('', null) }).action, 'ask');
+});
+
+test('empty copy equal to an empty server draft: same text, copy removed', () => {
+  assert.equal(decideRecovery({ serverText: '', copy: copy('', '') }).reason, 'same-text');
+  assert.equal(decideRecovery({ serverText: null, copy: copy('', 'x') }).reason, 'same-text');
+});
+
+test('applyChoice with an empty local copy uploads the empty text', () => {
+  const ask = decideRecovery({ serverText: 'S', copy: copy('', 'base') });
+  assert.deepEqual(applyChoice(ask, 'local'), { text: '', upload: true, clearCopy: false });
 });
 
 test('missing, corrupt or wrong-typed copy: server draft, as today', () => {

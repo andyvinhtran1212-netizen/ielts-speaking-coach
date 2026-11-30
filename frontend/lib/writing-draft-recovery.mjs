@@ -77,10 +77,10 @@ export function decideRecovery({ receipt = null, readOnly = false, serverText = 
   if (readOnly) return { action: 'use-server', text: server, clearCopy: false, reason: 'read-only' };
   // 4a. No usable copy: the server draft, as today.
   if (!isUsableCopy(copy)) return { action: 'use-server', text: server, clearCopy: false, reason: 'no-copy' };
-  // 4b. Same text, or an empty copy (nothing to lose): the server draft; a
-  // same-text copy is redundant and can go.
+  // 4b. Same text: the server draft; the copy is redundant and can go.
+  // An empty copy is a valid edit (the learner may have deleted everything
+  // offline), so it goes through the same comparison below, not a shortcut.
   if (copy.text === server) return { action: 'use-server', text: server, clearCopy: true, reason: 'same-text' };
-  if (copy.text === '') return { action: 'use-server', text: server, clearCopy: true, reason: 'empty-copy' };
   // 2. Server unchanged since this device last knew it: use the copy, no question.
   if (typeof copy.baseText === 'string' && copy.baseText === server) {
     return { action: 'use-local', text: copy.text, upload: true, clearCopy: false, reason: 'server-unchanged' };
