@@ -123,6 +123,28 @@ export function readingRemainingSeconds(startedAt, limitMinutes, now = Date.now(
   return Math.max(0, limit - Math.max(0, Math.floor((now - started) / 1000)));
 }
 
+/**
+ * EXAMREAD-0067 FR-015: what a tab shows after it takes the write right back.
+ * `pending` holds the answers this tab has queued but the server has not acked.
+ * A pending answer is kept (and stays queued) only while the server still holds
+ * the value it was typed over (`base`); if another tab changed it meanwhile, the
+ * server's value wins and the queued write is discarded, never sent over it.
+ * @param {{ server: Map<number, string>, base: Map<number, string>, pending: Iterable<number>, local: Map<number, string> }} input
+ * @returns {{ answers: Map<number, string>, keep: number[], discard: number[] }}
+ */
+export function reconcileReadingReload({ server, base, pending, local }) {
+  const answers = new Map(server);
+  const keep = [];
+  const discard = [];
+  for (const qNum of pending) {
+    if ((server.get(qNum) ?? '') !== (base.get(qNum) ?? '')) { discard.push(qNum); continue; }
+    keep.push(qNum);
+    const mine = local.get(qNum);
+    if (mine) answers.set(qNum, mine); else answers.delete(qNum);
+  }
+  return { answers, keep, discard };
+}
+
 export function consecutiveReadingQuestionRuns(questions) {
   const runs = [];
   for (const question of Array.isArray(questions) ? questions : []) {
@@ -410,6 +432,16 @@ export function createReadingSaveCoordinator({
     }
   }
 
+  /** Drops a queued answer without sending it (another tab changed the question). */
+  function discard(qNum) {
+    const normalizedQ = Number(qNum);
+    cancelTimer(debounceTimers, normalizedQ);
+    cancelTimer(retryTimers, normalizedQ);
+    generations.set(normalizedQ, (generations.get(normalizedQ) || 0) + 1);
+    values.delete(normalizedQ);
+    status(normalizedQ, null);
+  }
+
   function seed(seedValues) {
     values.clear();
     for (const [qNum, value] of seedValues || []) values.set(Number(qNum), String(value ?? ''));
@@ -429,7 +461,7 @@ export function createReadingSaveCoordinator({
     listeners.clear();
   }
 
-  return { update, flush, retryFailed, seed, subscribe, snapshot, dispose };
+  return { update, flush, retryFailed, seed, discard, subscribe, snapshot, dispose };
 }
 
 function positiveInteger(value, fallback) {

@@ -20,6 +20,7 @@ import {
   readingQuestionInstruction,
   readingRemainingSeconds,
   readingReviewHref,
+  reconcileReadingReload,
 } from '../lib/reading-exam-controller.mjs';
 import { CORE_PLAYER_AFFINITY_POLICY } from '../lib/core-player-affinity.mjs';
 
@@ -223,6 +224,46 @@ describe('native Reading exam controller', () => {
     resolvers.find((item) => item.value === 'old').resolve({ ok: true });
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(coordinator.snapshot().get(1), 'failed');
+    coordinator.dispose();
+  });
+
+  test('a queued answer survives a reload and is retried with the learner\'s value, not the server\'s (EXAMREAD-0067 FR-015)', async () => {
+    const writes = [];
+    let failing = true;
+    const coordinator = createReadingSaveCoordinator({
+      save: async (qNum, value) => { writes.push([qNum, value]); if (failing) throw Object.assign(new Error('bad'), { status: 422 }); },
+      debounceMs: 0, retryDelays: [], setTimer: (cb) => { setImmediate(cb); return 1; }, clearTimer: () => {},
+    });
+    coordinator.update(1, 'mine');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(coordinator.snapshot().get(1), 'failed');
+    // What the player does on regaining the write right: reconcile, never re-seed.
+    const { answers, keep, discard } = reconcileReadingReload({
+      server: new Map([[1, 'Smith']]), base: new Map([[1, 'Smith']]), pending: coordinator.snapshot().keys(), local: new Map([[1, 'mine']]),
+    });
+    assert.equal(answers.get(1), 'mine');
+    assert.deepEqual([keep, discard], [[1], []]);
+    failing = false;
+    coordinator.retryFailed();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(writes.at(-1), [1, 'mine']);
+    assert.equal(coordinator.snapshot().size, 0);
+    coordinator.dispose();
+  });
+
+  test('a queued answer is dropped, not sent, when another tab changed the question meanwhile', async () => {
+    const writes = [];
+    const coordinator = createReadingSaveCoordinator({ save: async (qNum, value) => writes.push([qNum, value]), debounceMs: 60_000 });
+    coordinator.update(2, 'mine');
+    const { answers, keep, discard } = reconcileReadingReload({
+      server: new Map([[2, 'theirs']]), base: new Map([[2, 'old']]), pending: coordinator.snapshot().keys(), local: new Map([[2, 'mine']]),
+    });
+    assert.equal(answers.get(2), 'theirs');
+    assert.deepEqual([keep, discard], [[], [2]]);
+    for (const qNum of discard) coordinator.discard(qNum);
+    assert.equal(coordinator.snapshot().size, 0);
+    await coordinator.flush();
+    assert.deepEqual(writes, []);
     coordinator.dispose();
   });
 

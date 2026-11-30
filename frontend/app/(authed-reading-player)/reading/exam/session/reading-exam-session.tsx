@@ -18,6 +18,7 @@ import {
   readingPlayerQuery,
   readingQuestionInstruction,
   readingRemainingSeconds,
+  reconcileReadingReload,
   readingReviewHref,
 } from '@/lib/reading-exam-controller.mjs';
 import { corePlayerUrl } from '@/lib/core-player-affinity.mjs';
@@ -1207,16 +1208,15 @@ export function ReadingExamSession() {
     const fresh = (normalizeReadingBoot(payload, params.testId) as { inProgress: (Attempt & { answers: any[] }) | null }).inProgress;
     if (!fresh || fresh.attempt_id !== attempt.attempt_id) return;
     const server = answersFromRows(fresh.answers);
+    const unsaved = coordinatorRef.current?.snapshot?.() as Map<number, unknown> | undefined;
+    // Queued answers stay queued (the coordinator is not re-seeded); one that another tab changed meanwhile loses to the server.
+    const { answers: next, discard } = reconcileReadingReload({
+      server, base: serverAnswersRef.current, pending: unsaved?.keys() ?? [], local: answersRef.current,
+    });
+    for (const qNum of discard) coordinatorRef.current?.discard?.(qNum);
     serverAnswersRef.current = server;
-    const unsaved = coordinatorRef.current?.snapshot?.() as Map<number, string> | undefined;
-    const next = new Map(server);
-    for (const qNum of unsaved?.keys() ?? []) {
-      const mine = answersRef.current.get(qNum);
-      if (mine) next.set(qNum, mine); else next.delete(qNum);
-    }
     answersRef.current = next;
     setAnswers(next);
-    coordinatorRef.current?.seed?.(server);
   }, [anonHeaders, attempt, params, passwordHeaders]);
 
   // FR-014: after sign-in again, the device copy is compared with the server by value (planLocalCopyReplay).
