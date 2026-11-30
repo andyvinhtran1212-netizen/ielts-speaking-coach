@@ -151,3 +151,4 @@
   .mrr-report-shell { padding: 0; }
   .mrr-report-card { border: 0; box-shadow: none; }
 }
+.mrr-na-btn { display: block; margin-top: 6px; padding: 4px 10px; font-size: 12px; white-space: normal; text-align: left; }
