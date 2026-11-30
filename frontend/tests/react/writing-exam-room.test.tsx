@@ -1,0 +1,165 @@
+// EXAMWRITE-0068 T002: the Writing exam room with the real controller and a
+// fake API. Covers FR-002, FR-004, FR-005, FR-007..FR-010: no window.confirm,
+// the short-essay box before the submit box, one submit, recovery question,
+// and the close box that never promises a copy it could not read back.
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { createWritingRoomController, type RoomHost } from '@/app/(authed-writing)/writing/dashboard/writing-exam-room-controller';
+import { WritingExamRoom } from '@/app/(authed-writing)/writing/dashboard/writing-exam-room';
+import { writeWritingCopy } from '@/lib/writing-exam-room-model.mjs';
+
+const A = 'asg-1';
+const ACCOUNT = 'user-1';
+const base = (text: string, timer: Record<string, unknown> = { is_timed: false }) => ({
+  assignment: { id: A, name: 'Bài thử', writing_prompts: { task_type: 'task2', title: 'Đề', prompt_text: 'Viết.' } },
+  draft: { draft_text: text, updated_at: '2026-11-30T08:00:00Z' },
+  timer,
+});
+
+let api: { patchWith: ReturnType<typeof vi.fn>; postWith: ReturnType<typeof vi.fn>; getWith: ReturnType<typeof vi.fn> };
+let notices: string[];
+
+function setup(opts: { server?: string; storage?: Storage | null; data?: any } = {}) {
+  const host: RoomHost = {
+    api, accountId: ACCOUNT, isDead: () => false,
+    preflight: async () => ({ kind: 'ready', data: opts.data ?? base(opts.server ?? ''), timer: null }),
+    reconcile: async () => null,
+    refreshLists: async () => {},
+    pageNotice: (_k, m) => { notices.push(m); },
+    runSpellCheck: async () => [],
+    storage: () => (opts.storage === undefined ? window.localStorage : opts.storage),
+  };
+  const controller = createWritingRoomController(host, A, () => {});
+  render(<WritingExamRoom controller={controller} />);
+  controller.start();
+  return controller;
+}
+const area = () => screen.getByRole('textbox') as HTMLTextAreaElement;
+// The frame's one-tab guard grants the write right a moment after mount.
+const writable = async () => { await screen.findByRole('textbox'); await waitFor(() => expect(area().readOnly).toBe(false)); };
+
+beforeEach(() => {
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+  notices = [];
+  api = {
+    patchWith: vi.fn(async () => ({ assignment_id: A })),
+    postWith: vi.fn(async () => ({ assignment_id: A, status: 'submitted' })),
+    getWith: vi.fn(async () => ({})),
+  };
+  (window as any).WritingSubmitReceipt = {
+    read: () => null,
+    begin: (_a: string, _b: string, text: string) => ({ essayText: text, requestId: '11111111-1111-4111-8111-111111111111' }),
+    normalizeAck: (raw: any) => (raw && raw.assignment_id === A ? { isFlagged: false } : null),
+    remove: () => {},
+  };
+  vi.spyOn(window, 'confirm').mockImplementation(() => { throw new Error('confirm() must not be used'); });
+  vi.spyOn(window, 'alert').mockImplementation(() => { throw new Error('alert() must not be used'); });
+  // jsdom has no <dialog> modal API.
+  HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
+});
+afterEach(() => cleanup());
+
+it('FR-004 / FR-002: counter uses the open Task target and keeps the legacy ids', async () => {
+  setup();
+  await writable();
+  expect(document.getElementById('modal-essay-textarea')).toBe(area());
+  expect(screen.getByText('0 từ · cần ít nhất 250')).toBeTruthy();
+  expect(screen.getByText('Cảnh báo')).toBeTruthy();
+  fireEvent.change(area(), { target: { value: 'one two three' } });
+  expect(screen.getByText('3 từ · cần ít nhất 250')).toBeTruthy();
+});
+
+it('FR-005: short essay → short box → submit box → exactly one submit, no confirm()', async () => {
+  setup();
+  await writable();
+  fireEvent.change(area(), { target: { value: 'a short essay of seven words' } });
+  fireEvent.click(document.getElementById('modal-btn-submit')!);
+  const keepWriting = await screen.findByRole('button', { name: 'Viết tiếp' });
+  expect(screen.getByRole('dialog', { name: /Nộp chấm khi bài mới có 6 từ\?/ })).toBeTruthy();
+  fireEvent.click(keepWriting);
+  expect(api.postWith).not.toHaveBeenCalled();
+  fireEvent.click(document.getElementById('modal-btn-submit')!);
+  fireEvent.click(await screen.findByRole('button', { name: 'Vẫn nộp chấm' }));
+  expect(screen.getByText('Sau khi nộp bạn không sửa được bài.')).toBeTruthy();
+  expect(api.postWith).not.toHaveBeenCalled();
+  fireEvent.click(document.querySelector('[data-exam-room-submit-confirm]')!);
+  await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(1));
+  const [path, body] = api.postWith.mock.calls[0];
+  expect(path).toBe('/api/writing/my-assignments/asg-1/submit');
+  expect(body.essay_text).toBe('a short essay of seven words');
+  expect(api.postWith.mock.calls[0][3]).toEqual({ noRedirect: true });
+});
+
+it('FR-005: a long enough essay skips the short box', async () => {
+  setup();
+  await writable();
+  fireEvent.change(area(), { target: { value: Array.from({ length: 250 }, (_, i) => `w${i}`).join(' ') } });
+  fireEvent.click(document.getElementById('modal-btn-submit')!);
+  await screen.findByText('Sau khi nộp bạn không sửa được bài.');
+  expect(screen.queryByRole('button', { name: 'Viết tiếp' })).toBeNull();
+});
+
+it('FR-009: the server text moved on → asks, and keeps both until a choice', async () => {
+  const storage = window.localStorage;
+  expect(writeWritingCopy(storage, { ownerKey: ACCOUNT, assignmentId: A, text: 'local words here', baseText: 'old server' })).toBe(true);
+  setup({ server: 'newer server text' });
+  expect(await screen.findByText('Viết tiếp bản nháp còn trên máy này?')).toBeTruthy();
+  expect(api.patchWith).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Dùng bản trên máy này' }));
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+  expect(api.patchWith.mock.calls[0][1]).toEqual({ draft_text: 'local words here' });
+  expect(area().value).toBe('local words here');
+});
+
+it('FR-009: server unchanged since the copy → copy is used without asking and uploaded', async () => {
+  writeWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A, text: 'typed offline', baseText: 'base' });
+  setup({ server: 'base' });
+  await waitFor(() => expect(area().value).toBe('typed offline'));
+  expect(screen.queryByText('Viết tiếp bản nháp còn trên máy này?')).toBeNull();
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+});
+
+it('FR-010: saved → closes at once; unsaved with a readable copy → keep button; unwritable copy → only stay', async () => {
+  api.patchWith.mockRejectedValue(Object.assign(new Error('net'), { status: 500 }));
+  const c = setup();
+  await writable();
+  fireEvent.change(area(), { target: { value: 'unsaved words' } });
+  fireEvent.click(document.getElementById('modal-close')!);
+  // The PATCH retries with backoff; the close flow waits for it, so drive it to the box.
+  await waitFor(() => expect(screen.queryByText('Bài còn phần chưa lưu')).toBeTruthy(), { timeout: 20000 });
+  expect(screen.getByRole('button', { name: 'Đóng, giữ bản trên máy này' })).toBeTruthy();
+  expect(screen.getByText('Bản trên máy này chỉ mở lại được trên trình duyệt này.')).toBeTruthy();
+  c.dispose();
+}, 30000);
+
+it('FR-010: no copy could be written → no keep button, says what is lost', async () => {
+  api.patchWith.mockRejectedValue(Object.assign(new Error('net'), { status: 500 }));
+  const c = setup({ storage: null });
+  await writable();
+  fireEvent.change(area(), { target: { value: 'unsaved words' } });
+  fireEvent.click(document.getElementById('modal-close')!);
+  await waitFor(() => expect(screen.queryByText('Bài còn phần chưa lưu')).toBeTruthy(), { timeout: 20000 });
+  expect(screen.queryByRole('button', { name: 'Đóng, giữ bản trên máy này' })).toBeNull();
+  expect(screen.getByText(/chưa được lưu ở đâu cả/)).toBeTruthy();
+  expect(screen.getAllByRole('button', { name: 'Thử lưu lại' }).length).toBeGreaterThan(0);
+  c.dispose();
+}, 30000);
+
+it('FR-007: typing during a running save sends only one PATCH at a time', async () => {
+  const releases: Array<() => void> = [];
+  api.patchWith.mockImplementation(() => new Promise((resolve) => { releases.push(() => resolve({ assignment_id: A })); }));
+  const c = setup();
+  await writable();
+  fireEvent.change(area(), { target: { value: 'one' } });
+  act(() => c.saveNow());
+  fireEvent.change(area(), { target: { value: 'one two' } });
+  act(() => c.saveNow());
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+  await act(async () => { releases[0](); });
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(2));
+  expect(api.patchWith.mock.calls[1][1]).toEqual({ draft_text: 'one two' });
+  await act(async () => { releases[1](); });
+});

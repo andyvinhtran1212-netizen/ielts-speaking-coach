@@ -1,0 +1,18 @@
+/* EXAMWRITE-0068 T002: Writing room layout. Only var(--av2-*), no hex. */
+.overlay { position: fixed; inset: 0; z-index: 50; overflow-y: auto; background: var(--av2-bg, var(--av2-surface)); color: var(--av2-text, inherit); display: flex; flex-direction: column; }
+.head { display: flex; align-items: center; justify-content: space-between; gap: var(--av2-space-7); padding: var(--av2-space-7) var(--av2-space-7) 0; }
+.headTitle { margin: 0; font-size: 1.125rem; }
+.pane { display: flex; flex-direction: column; gap: var(--av2-space-6); padding: var(--av2-space-7); min-width: 0; }
+.prompt { white-space: pre-line; margin: 0; }
+.chart { max-width: 100%; height: auto; }
+.textarea { width: 100%; min-height: 24rem; box-sizing: border-box; padding: var(--av2-space-6); border: 1px solid var(--av2-line, currentColor); border-radius: var(--av2-radius); background: var(--av2-surface); color: inherit; font: inherit; line-height: 1.6; resize: vertical; }
+.textarea[readonly] { opacity: .85; }
+.counter { display: flex; align-items: baseline; gap: var(--av2-space-4); font-variant-numeric: tabular-nums; }
+.counterWarn { border-inline-start: 3px solid var(--av2-mark); padding-inline-start: var(--av2-space-5); }
+.counterLabel { color: var(--av2-mark); font-weight: 600; }
+.footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--av2-space-6); }
+.actions { display: flex; flex-wrap: wrap; gap: var(--av2-space-5); }
+.timer { font-variant-numeric: tabular-nums; font-weight: 600; }
+.spellList { margin: 0; padding-inline-start: var(--av2-space-9); max-height: 40vh; overflow-y: auto; }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 767px) { .textarea { min-height: 16rem; } .actions { width: 100%; } .actions > * { flex: 1 1 0; } }

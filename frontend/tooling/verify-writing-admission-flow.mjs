@@ -84,6 +84,8 @@ async function fixture(browser, options = {}) {
       if (url.pathname === '/js/runtime-config.js') return route.fulfill({ contentType: 'application/javascript',
         body: 'window.__AVER_RUNTIME_CONFIG__=Object.freeze(' + JSON.stringify({ apiBase: API,
           writingAdmissionEnabled: state.enabled, coreOperationCorrelationEnabled: false,
+          // WF_EXAM_ROOM=writing: same scenarios on the exam-room branch (EXAMWRITE-0068).
+          ...(process.env.WF_EXAM_ROOM ? { environment: 'test', examRoomSurfaces: process.env.WF_EXAM_ROOM.split(',').map(x => x.trim()).filter(Boolean) } : {}),
           supabaseUrl: 'https://writingfixture.supabase.co', supabaseAnonKey: 'fixture-only' }) + ');' });
       // Only the static Writing page/assets may reach this local server. No API proxy.
       if (method === 'GET' && (url.pathname === '/writing/dashboard'
@@ -215,7 +217,12 @@ async function fixture(browser, options = {}) {
     await page.locator('#submit-modal').waitFor({ state: 'hidden' });
   };
   const editor = () => page.locator('#modal-essay-textarea').waitFor({ state: 'visible' });
-  return { context, page, state, ready, notice, editor, secondReady, releaseSecond };
+  // After an automatic submit the legacy modal closes. The exam-room branch (WF_EXAM_ROOM)
+  // keeps its outcome panel "Bài của bạn đã được lưu và nộp." on screen instead (EXAMWRITE-0068 ui-states).
+  const settled = () => process.env.WF_EXAM_ROOM
+    ? page.getByText('Bài của bạn đã được lưu và nộp.').first().waitFor()
+    : page.locator('#submit-modal').waitFor({ state: 'hidden' });
+  return { context, page, state, ready, notice, editor, settled, secondReady, releaseSecond };
 }
 
 const browser = await launch();
@@ -322,7 +329,7 @@ try {
     await f.ready();
     const submitted = f.page.waitForResponse(response => new URL(response.url()).pathname === PATH + '/submit');
     await f.page.locator(button).click(); await submitted;
-    await f.page.locator('#submit-modal').waitFor({ state: 'hidden' });
+    await f.settled();
     assert.equal(f.state.submissions.length, 1);
     assert.equal(f.state.submissions[0].essay_text, DRAFT);
   });

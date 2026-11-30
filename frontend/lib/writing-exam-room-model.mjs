@@ -1,0 +1,240 @@
+// @ts-check
+// EXAMWRITE-0068 T002 (FR-004, FR-007, FR-008, FR-015): pure helpers for the
+// Writing exam-room branch. No DOM, no network, no timers of their own beyond
+// the ones the caller injects, so each rule is covered by `node --test`.
+
+import { localCopyKey, UNTIMED_TTL_MS } from './exam-room/local-copy.mjs';
+
+/** FR-004: the word minimum of the Task open in the editor (never the assignment type). @param {unknown} taskType */
+export function wordTargetFor(taskType) {
+  return taskType === 'task2' ? 250 : 150;
+}
+
+/** FR-015: `words_bucket` of the short-essay event. @param {number} words */
+export function wordsBucket(words) {
+  if (words < 100) return '0-99';
+  if (words < 150) return '100-149';
+  return '150-249';
+}
+
+/**
+ * FR-004: counter text and whether it warns. A "warning" is words, not only a
+ * colour (ui-states.md "Bộ đếm từ").
+ * @param {{ words: number, target: number }} args
+ */
+export function wordCounterModel({ words, target }) {
+  const warn = words < target;
+  return { text: `${words} từ · cần ít nhất ${target}`, warn, label: warn ? 'Cảnh báo' : null };
+}
+
+/** FR-006: the room reads the status, never the Vietnamese message. @param {unknown} err */
+export function isExpiredError(err) {
+  return Number(/** @type {any} */ (err)?.status) === 410;
+}
+
+/** @param {unknown} err */
+export function errorStatus(err) {
+  const value = Number(/** @type {any} */ (err)?.status);
+  return Number.isFinite(value) ? value : null;
+}
+
+/** "HH:MM" in the learner's clock, or null. @param {number | string | Date | null | undefined} at */
+export function clockLabel(at) {
+  if (at == null) return null;
+  const d = at instanceof Date ? at : new Date(at);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/**
+ * FR-007: at most one `PATCH /draft` in flight. A request that arrives while
+ * one is running is queued (only one waiter is kept) and, when the running one
+ * finishes, sends the newest text of the box. Today the ack compares only the
+ * assignment id, so two overlapping saves could resolve out of order and leave
+ * `baseText` older than what the server holds; one at a time rules that out.
+ *
+ * `ackedText` is the exact `draft_text` the server last acked (or the text read
+ * when the assignment opened); it is the `baseText` of the local copy.
+ *
+ * @typedef {'idle' | 'saving' | 'retrying' | 'failed'} SavePhase
+ * @typedef {{ phase: SavePhase, ackedText: string | null, ackedAt: number | null, attempts: number }} SaveQueueState
+ * @param {{
+ *   send: (text: string) => Promise<unknown>,
+ *   getText: () => string,
+ *   onChange?: (state: SaveQueueState) => void,
+ *   onAck?: (text: string, at: number) => void,
+ *   onFatal?: (err: unknown) => void,
+ *   isFatal?: (err: unknown) => boolean,
+ *   now?: () => number,
+ *   setTimer?: (fn: () => void, ms: number) => unknown,
+ *   clearTimer?: (id: unknown) => void,
+ *   delays?: number[],
+ *   initialAcked?: string | null,
+ * }} options
+ */
+export function createSaveQueue(options) {
+  const {
+    send, getText, onChange = () => {}, onAck = () => {}, onFatal = () => {},
+    isFatal = () => false, now = () => Date.now(),
+    setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (id) => clearTimeout(/** @type {any} */ (id)),
+    delays = [2000, 4000, 8000],
+  } = options;
+  /** @type {SaveQueueState} */
+  let state = { phase: 'idle', ackedText: options.initialAcked ?? null, ackedAt: null, attempts: 0 };
+  let inFlight = false;
+  let waiting = false;
+  let stopped = false;
+  /** @type {unknown} */
+  let retryTimer = null;
+  /** @type {Array<() => void>} */
+  let idleWaiters = [];
+
+  const publish = (/** @type {Partial<SaveQueueState>} */ patch) => {
+    state = { ...state, ...patch };
+    onChange(state);
+  };
+  const settleIdle = () => {
+    if (inFlight || waiting || retryTimer != null) return;
+    const list = idleWaiters;
+    idleWaiters = [];
+    list.forEach((fn) => fn());
+  };
+
+  async function run() {
+    if (stopped) return;
+    inFlight = true;
+    waiting = false;
+    const text = getText();
+    publish({ phase: state.attempts > 0 ? 'retrying' : 'saving' });
+    try {
+      await send(text);
+      const at = now();
+      inFlight = false;
+      publish({ phase: 'idle', ackedText: text, ackedAt: at, attempts: 0 });
+      onAck(text, at);
+      if (waiting) { void run(); return; }
+    } catch (err) {
+      inFlight = false;
+      if (stopped) return;
+      if (isFatal(err)) {
+        waiting = false;
+        publish({ phase: 'failed' });
+        onFatal(err);
+      } else if (state.attempts < delays.length) {
+        const delay = delays[state.attempts];
+        publish({ phase: 'retrying', attempts: state.attempts + 1 });
+        retryTimer = setTimer(() => { retryTimer = null; void run(); }, delay);
+      } else {
+        waiting = false;
+        publish({ phase: 'failed' });
+      }
+    }
+    settleIdle();
+  }
+
+  return {
+    get state() { return state; },
+    /** The server text known right now (read when the assignment opens, or after a reload). */
+    /** @param {string} text */
+    setAcked(text) { state = { ...state, ackedText: text }; },
+    /** True when the box holds text the server has not acked. */
+    isDirty() { return getText() !== state.ackedText; },
+    /** Ask for a save: runs now, or queues one behind the running request. */
+    request() {
+      if (stopped) return;
+      if (inFlight) { waiting = true; return; }
+      if (retryTimer != null) { clearTimer(retryTimer); retryTimer = null; }
+      void run();
+    },
+    /** "Thử lưu lại": a fresh round of automatic retries. */
+    retryNow() {
+      if (retryTimer != null) { clearTimer(retryTimer); retryTimer = null; }
+      publish({ attempts: 0 });
+      this.request();
+    },
+    /** Resolves once nothing is running, queued or waiting to retry. */
+    whenIdle() {
+      if (!inFlight && !waiting && retryTimer == null) return Promise.resolve();
+      return new Promise((resolve) => { idleWaiters.push(() => resolve(undefined)); });
+    },
+    stop() {
+      stopped = true;
+      if (retryTimer != null) { clearTimer(retryTimer); retryTimer = null; }
+      const list = idleWaiters;
+      idleWaiters = [];
+      list.forEach((fn) => fn());
+    },
+  };
+}
+
+/**
+ * FR-008: the Writing copy kept on this device. One record per account and
+ * assignment under the shared exam-room key (so the frame's clean-up by key
+ * covers it). It is written and read here, never through the multi-answer
+ * helpers of local-copy.mjs, because it holds one text, not answers.
+ * @typedef {{ ownerKey: string, assignmentId: string }} WritingCopyScope
+ */
+
+/** @param {WritingCopyScope} scope */
+export function writingCopyKey({ ownerKey, assignmentId }) {
+  return localCopyKey({ surface: 'writing', ownerKey, attemptKey: assignmentId });
+}
+
+/**
+ * Writes the copy and reads it back. True only when the stored record holds
+ * exactly `text` (the "kept" test of FR-008; a failed write or a different
+ * text is "not kept").
+ * @param {Storage | null | undefined} storage
+ * @param {WritingCopyScope & { text: string, baseText: string | null, baseSavedAt?: string | null, now?: number }} input
+ */
+export function writeWritingCopy(storage, { ownerKey, assignmentId, text, baseText, baseSavedAt = null, now = Date.now() }) {
+  if (!storage || !ownerKey || !assignmentId || typeof text !== 'string') return false;
+  try {
+    const trimmed = text.trim();
+    const record = {
+      v: 1, surface: 'writing', ownerKey, attemptKey: assignmentId,
+      text, wordCount: trimmed ? trimmed.split(/\s+/).length : 0,
+      savedAt: now, expiresAt: now + UNTIMED_TTL_MS, baseText, baseSavedAt,
+    };
+    const key = writingCopyKey({ ownerKey, assignmentId });
+    storage.setItem(key, JSON.stringify(record));
+    const back = JSON.parse(storage.getItem(key) || 'null');
+    return Boolean(back) && back.text === text;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The stored record as it is, or null. Validity (owner, assignment, expiry)
+ * is decided by `isUsableCopy` in writing-draft-recovery.mjs, the last guard.
+ * @param {Storage | null | undefined} storage
+ * @param {WritingCopyScope} scope
+ */
+export function readWritingCopy(storage, scope) {
+  if (!storage || !scope.ownerKey || !scope.assignmentId) return null;
+  try {
+    const raw = storage.getItem(writingCopyKey(scope));
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** @param {Storage | null | undefined} storage @param {WritingCopyScope} scope */
+export function removeWritingCopy(storage, scope) {
+  if (!storage || !scope.ownerKey || !scope.assignmentId) return;
+  try { storage.removeItem(writingCopyKey(scope)); } catch { /* storage denied: nothing to remove */ }
+}
+
+/**
+ * FR-006: how a submit attempt ended, and what the learner sees next.
+ * `confirmed` only on a matching ack or a reconciled request. Everything else
+ * is `unconfirmed` until the third failed retry, then `unconfirmed_manual`.
+ * @param {{ acknowledged: boolean, retries: number, maxRetries?: number }} args
+ * @returns {'confirmed' | 'unconfirmed' | 'unconfirmed_manual'}
+ */
+export function submitOutcomeAfter({ acknowledged, retries, maxRetries = 3 }) {
+  if (acknowledged) return 'confirmed';
+  return retries >= maxRetries ? 'unconfirmed_manual' : 'unconfirmed';
+}

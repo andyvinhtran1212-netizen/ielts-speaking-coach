@@ -1,0 +1,507 @@
+// EXAMWRITE-0068 T002 (G08-T09): state and I/O of the Writing exam-room branch.
+// writing-behavior.tsx forks to this once, when an assignment opens, behind
+// examRoomEnabled('writing') (FR-001). The React room (writing-exam-room.tsx)
+// only draws this snapshot. The requests, their order and the receipt contract
+// are the ones the legacy editor sends today; what changes is the layer around
+// them: one PATCH at a time (FR-007), a device copy (FR-008/009), 410 by status
+// (FR-006) and `noRedirect` on every call (FR-011).
+import { coreOperationHeaders, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
+import {
+  applyChoice, countWords, decideRecovery, verifyLocalCopy,
+  type RecoveryDecision,
+} from '@/lib/writing-draft-recovery.mjs';
+import {
+  clockLabel, createSaveQueue, errorStatus, isExpiredError, readWritingCopy, removeWritingCopy,
+  submitOutcomeAfter, wordTargetFor, writeWritingCopy, wordsBucket,
+} from '@/lib/writing-exam-room-model.mjs';
+
+type Any = Record<string, any>;
+const NO_REDIRECT = { noRedirect: true };
+const PASTE_BLOCK_THRESHOLD = 200;
+const PASTE_LOG_THRESHOLD = 50;
+const COPY_COALESCE_MS = 1000;
+const AUTOSAVE_MS = 3000;
+const SYNC_MS = 30000;
+const SUBMIT_RETRY_MS = 5000;
+
+export type RoomSubmitOutcome = 'idle' | 'submitting' | 'confirmed' | 'unconfirmed' | 'unconfirmed_manual';
+export type RoomSaveView = 'idle' | 'saving' | 'saved' | 'retrying' | 'failed';
+export type RoomNotice = { kind: 'warning' | 'error' | 'success'; text: string } | null;
+export type CloseResult =
+  | { kind: 'closed' }
+  | { kind: 'unsaved'; copyKept: boolean; lastSavedLabel: string | null };
+
+export interface RoomSnapshot {
+  phase: 'loading' | 'ready' | 'closed';
+  assignmentId: string;
+  ownerKey: string;
+  readOnly: boolean;
+  title: string;
+  meta: string;
+  promptTitle: string;
+  promptText: string;
+  promptImageUrl: string;
+  promptImageFailed: boolean;
+  instructions: string;
+  taskType: string;
+  target: number;
+  text: string;
+  timed: boolean;
+  totalMinutes: number | null;
+  remainingSeconds: number | null;
+  locked: boolean;
+  save: RoomSaveView;
+  lastSavedAt: number | null;
+  outcome: RoomSubmitOutcome;
+  session: 'active' | 'expired';
+  canWrite: boolean;
+  recovery: Extract<RecoveryDecision, { action: 'ask' }> | null;
+  notice: RoomNotice;
+  online: boolean;
+  allowSoftCheck: boolean;
+}
+
+/** What writing-behavior.tsx lends the room: the legacy open sequence and list refresh. */
+export interface RoomHost {
+  api: any;
+  accountId: string;
+  isDead(): boolean;
+  /** Same request order as the legacy open; shows its own notice and resolves 'done' when nothing opens. */
+  preflight(assignmentId: string): Promise<{ kind: 'ready'; data: Any; timer: Any | null } | { kind: 'archived'; data: Any } | { kind: 'done' }>;
+  reconcile(receipt: Any): Promise<Any | null>;
+  refreshLists(): Promise<void>;
+  pageNotice(kind: 'success' | 'warning' | 'error', message: string): void;
+  runSpellCheck(text: string): Promise<Any[]>;
+  storage(): Storage | null;
+  now?(): number;
+}
+
+const TASK_LABELS: Record<string, string> = {
+  task1_academic: 'Task 1 (Academic)', task1_general: 'Task 1 (General)', task2: 'Task 2',
+};
+
+function pathFor(assignmentId: string, tail: string) {
+  return '/api/writing/my-assignments/' + encodeURIComponent(assignmentId) + tail;
+}
+
+export function createWritingRoomController(host: RoomHost, assignmentId: string, onClosed: () => void) {
+  const now = () => (host.now ? host.now() : Date.now());
+  let snap: RoomSnapshot = {
+    phase: 'loading', assignmentId, ownerKey: host.accountId, readOnly: false, title: 'Làm bài', meta: '',
+    promptTitle: '', promptText: '', promptImageUrl: '', promptImageFailed: false, instructions: '',
+    taskType: '', target: 150, text: '', timed: false, totalMinutes: null, remainingSeconds: null,
+    locked: false, save: 'idle', lastSavedAt: null, outcome: 'idle', session: 'active',
+    canWrite: false, recovery: null, notice: null, online: typeof navigator === 'undefined' || navigator.onLine !== false,
+    allowSoftCheck: false,
+  };
+  const listeners = new Set<() => void>();
+  const publish = (patch: Partial<RoomSnapshot>) => {
+    snap = { ...snap, ...patch };
+    listeners.forEach((fn) => fn());
+  };
+  const scope = { ownerKey: host.accountId, assignmentId };
+  let text = '';
+  let closed = false;
+  let expiring = false;
+  // The frame's one-tab guard (FR-013) grants the right a moment after mount; until then nothing is sent.
+  let writeRight = false;
+  let wantSave = false;
+  let wantSubmit = false;
+  let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
+  let copyTimer: ReturnType<typeof setTimeout> | null = null;
+  let tickTimer: ReturnType<typeof setInterval> | null = null;
+  let submitRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  let submitRetries = 0;
+  let submitting = false;
+  let lastSync = 0;
+  let baseSavedAt: string | null = null;
+  const live = () => !closed && !host.isDead();
+
+  const helper = () => (window as any).WritingSubmitReceipt;
+
+  // ---- save queue (FR-007) ----------------------------------------------
+  const queue = createSaveQueue({
+    getText: () => text,
+    isFatal: (err) => [401, 403, 409, 410].includes(errorStatus(err) ?? 0),
+    send: async (value: string) => {
+      if (!writeRight) throw Object.assign(new Error('read-only'), { status: 403 });
+      const path = pathFor(assignmentId, '/draft');
+      const body = { draft_text: value };
+      // Success is the 2xx, as in the legacy editor: `acknowledged` only settles the correlation id.
+      await coreOperationRequest({
+        accountId: host.accountId, method: 'PATCH', path, input: body,
+        acknowledged: (r: any) => r?.assignment_id === assignmentId,
+      }, (headers: Record<string, string>) => host.api.patchWith(path, body, headers, NO_REDIRECT));
+      baseSavedAt = clockLabel(now());
+    },
+    onChange: (s) => {
+      if (!live()) return;
+      const save: RoomSaveView = s.phase === 'idle' ? (s.ackedAt != null ? 'saved' : 'idle') : s.phase;
+      publish({ save, lastSavedAt: s.ackedAt ?? snap.lastSavedAt });
+    },
+    onAck: (acked) => {
+      // FR-008: the copy goes only when the server acked exactly the text in the box.
+      if (acked === text) removeWritingCopy(host.storage(), scope);
+    },
+    onFatal: (err) => {
+      if (!live()) return;
+      const status = errorStatus(err);
+      if (status === 401) { markSessionExpired(); return; }
+      if (isExpiredError(err)) { void expire(); return; }
+      publish({ notice: { kind: 'error', text: status === 409
+        ? 'Bài đã đổi trạng thái hoặc đã được nộp ở nơi khác. Tải lại trang để xem bản mới nhất.'
+        : 'Chưa lưu được bản nháp. Bài của bạn vẫn còn trong ô viết; hãy thử lưu lại.' } });
+    },
+  });
+
+  /** A save asked for before this tab may write waits for the grant instead of failing. */
+  function requestSave() {
+    if (!writeRight) { wantSave = true; return; }
+    queue.request();
+  }
+
+  function markSessionExpired() {
+    flushCopy();
+    publish({ session: 'expired' });
+  }
+
+  // ---- device copy (FR-008) ---------------------------------------------
+  function writeCopyNow(): boolean {
+    return writeWritingCopy(host.storage(), {
+      ...scope, text, baseText: queue.state.ackedText, baseSavedAt, now: now(),
+    });
+  }
+  /** Writes at once and reads back; true only when the copy holds exactly the box (or the server does). */
+  function flushCopy(): { kept: boolean; via: string } {
+    if (copyTimer) { clearTimeout(copyTimer); copyTimer = null; }
+    if (snap.readOnly) return { kept: false, via: 'none' };
+    if (queue.state.ackedText !== text) writeCopyNow();
+    const result = verifyLocalCopy({
+      inputText: text, ackedText: queue.state.ackedText,
+      readBack: readWritingCopy(host.storage(), scope), scope: { ...scope, now: now() },
+    });
+    return result;
+  }
+  function scheduleCopy() {
+    if (copyTimer) return;
+    copyTimer = setTimeout(() => { copyTimer = null; if (live() && queue.state.ackedText !== text) writeCopyNow(); }, COPY_COALESCE_MS);
+  }
+
+  // ---- open (FR-009) ----------------------------------------------------
+  function applyAssignment(data: Any, timerOverride: Any | null, readOnly: boolean) {
+    const assignment = data.assignment || {};
+    const prompt = assignment.writing_prompts || {};
+    const draft = data.draft || {};
+    const timer = timerOverride || data.timer || {};
+    const imageUrl = prompt.prompt_image_url || '';
+    const timed = Boolean(!readOnly && timer.is_timed && timer.time_limit_minutes);
+    const created = assignment.created_at ? new Date(assignment.created_at) : null;
+    const date = created && !Number.isNaN(created.getTime())
+      ? created.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
+    publish({
+      readOnly,
+      title: assignment.name || prompt.title || 'Làm bài',
+      meta: (TASK_LABELS[prompt.task_type] || prompt.task_type || '—') + (date ? ' · ' + date : ''),
+      promptTitle: prompt.title || '', promptText: prompt.prompt_text || '',
+      promptImageUrl: imageUrl, promptImageFailed: !imageUrl && prompt.prompt_image_lookup_failed === true,
+      instructions: assignment.instructions || '', taskType: prompt.task_type || '',
+      target: wordTargetFor(prompt.task_type), allowSoftCheck: Boolean(assignment.allow_soft_check),
+      timed, totalMinutes: timed ? Number(timer.time_limit_minutes) : null,
+      remainingSeconds: timed && typeof timer.time_remaining_seconds === 'number' ? Math.max(0, timer.time_remaining_seconds) : null,
+    });
+    return { serverText: typeof draft.draft_text === 'string' ? draft.draft_text : '', serverSavedAt: draft.updated_at ?? null, timer };
+  }
+
+  async function open() {
+    const result = await host.preflight(assignmentId);
+    if (!live()) return;
+    if (result.kind === 'done') { finish(false); return; }
+    const readOnly = result.kind === 'archived';
+    const { serverText, serverSavedAt, timer } = applyAssignment(result.data, result.kind === 'ready' ? result.timer : null, readOnly);
+    const receipt = readOnly ? null : helper()?.read(host.accountId, assignmentId);
+    const decision = decideRecovery({
+      receipt, readOnly, serverText, serverSavedAt,
+      copy: readOnly ? null : readWritingCopy(host.storage(), scope), scope: { ...scope, now: now() },
+    });
+    let start = serverText;
+    let upload = false;
+    let recovery: RoomSnapshot['recovery'] = null;
+    if (decision.action === 'receipt') start = receipt.essayText;
+    else if (decision.action === 'use-server') { if (decision.clearCopy) removeWritingCopy(host.storage(), scope); }
+    else if (decision.action === 'use-local') { start = decision.text; upload = decision.upload; }
+    else if (decision.action === 'ask') { recovery = decision; start = serverText; }
+    text = start;
+    // The server text read now is the base the copy compares against; a receipt or copy restores ABOVE it.
+    queueBase(serverText);
+    publish({ phase: 'ready', text, recovery });
+    if (readOnly) return;
+    startTimerLoop(timer);
+    if (timer.is_timed && timer.time_limit_minutes && timer.is_expired) { void expire(); return; }
+    if (upload) requestSave();
+  }
+
+  function queueBase(serverText: string) {
+    queue.setAcked(serverText);
+  }
+
+  // ---- timer (FR-003, FR-006) -------------------------------------------
+  function startTimerLoop(timer: Any) {
+    if (!(timer.is_timed && timer.time_limit_minutes) || typeof timer.time_remaining_seconds !== 'number') return;
+    let remaining = Math.max(0, timer.time_remaining_seconds);
+    lastSync = now();
+    tickTimer = setInterval(() => {
+      if (!live() || expiring) return;
+      remaining = Math.max(0, remaining - 1);
+      publish({ remainingSeconds: remaining });
+      if (remaining > 0 && now() - lastSync > SYNC_MS) {
+        lastSync = now();
+        void syncTimer().then((r) => { if (r != null && Math.abs(r - remaining) > 10) { remaining = r; publish({ remainingSeconds: r }); } });
+      }
+    }, 1000);
+  }
+  async function syncTimer(): Promise<number | null> {
+    try {
+      const fresh: Any = await host.api.getWith(pathFor(assignmentId, '/timer'), undefined, NO_REDIRECT);
+      if (!live()) return null;
+      if (fresh?.is_expired) { void expire(); return 0; }
+      return typeof fresh?.time_remaining_seconds === 'number' ? fresh.time_remaining_seconds : null;
+    } catch (err) {
+      if (errorStatus(err) === 401 && live()) markSessionExpired();
+      return null;
+    }
+  }
+
+  // ---- submit (FR-005, FR-006) -------------------------------------------
+  async function expire() {
+    if (expiring || closed || snap.readOnly) return;
+    expiring = true;
+    if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
+    if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null; }
+    publish({ locked: true, remainingSeconds: 0 });
+    await runSubmit(true);
+  }
+
+  async function runSubmit(auto: boolean) {
+    if (!live() || submitting || snap.readOnly) return;
+    // The auto-submit of an expired timer can arrive before the one-tab guard grants the right: it waits, never drops.
+    if (!writeRight) { if (auto) wantSubmit = true; return; }
+    if (!auto && !snap.online) return;
+    submitting = true;
+    if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null; }
+    const submitted = text;
+    const receipt = helper().begin(host.accountId, assignmentId, submitted);
+    publish({ outcome: 'submitting', locked: true, notice: receipt.essayText !== submitted
+      ? { kind: 'warning', text: 'Đang có một lần nộp chưa xác nhận với nội dung trước đó. Hệ thống sẽ đối chiếu lần đó trước.' } : null });
+    const finishWith = async (kind: 'success' | 'warning', message: string, closeRoom: boolean) => {
+      helper().remove(host.accountId, assignmentId);
+      removeWritingCopy(host.storage(), scope);
+      queue.stop();
+      host.pageNotice(kind, message);
+      if (closeRoom) finish(true);
+      else publish({ outcome: 'confirmed' });
+      await host.refreshLists();
+    };
+    try {
+      const raw = await host.api.postWith(
+        pathFor(assignmentId, '/submit'),
+        { essay_text: receipt.essayText, request_id: receipt.requestId },
+        coreOperationHeaders(receipt.requestId), NO_REDIRECT,
+      );
+      if (closed || host.isDead()) return;
+      const ack = helper().normalizeAck(raw, assignmentId);
+      if (!ack) throw new Error('Phản hồi nộp bài không khớp assignment.');
+      submitting = false;
+      if (ack.isFlagged) {
+        await finishWith('warning', (ack.message || 'Bài đã nộp nhưng không được chấm.') + ' Nếu bạn nghĩ đây là lỗi, vui lòng liên hệ giảng viên.', !snap.timed);
+      } else {
+        await finishWith('success', auto && snap.timed ? 'Bài của bạn đã được lưu và nộp.' : 'Đã gửi bài thành công! Giảng viên sẽ duyệt và trả bài trong 24–48 tiếng.', !snap.timed);
+      }
+    } catch (err) {
+      submitting = false;
+      if (closed || host.isDead()) return;
+      let ack: Any | null = null;
+      try { ack = await host.reconcile(receipt); } catch { /* ambiguous: stays unconfirmed */ }
+      if (closed || host.isDead()) return;
+      const status = errorStatus(err);
+      if (ack) {
+        await finishWith('success', 'Đã đối chiếu: bài viết của bạn đã được nộp thành công.', !snap.timed);
+      } else if (status === 409) {
+        helper().remove(host.accountId, assignmentId);
+        host.pageNotice('warning', 'Bài đã đổi trạng thái hoặc được nộp ở tab khác. Danh sách đã được đồng bộ lại.');
+        finish(true);
+        await host.refreshLists();
+      } else if (status === 401) {
+        markSessionExpired();
+        scheduleSubmitRetry(auto, submitOutcomeAfter({ acknowledged: false, retries: submitRetries }));
+      } else if (status !== null && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+        helper().remove(host.accountId, assignmentId);
+        const text402 = status === 402 ? 'Bạn đã hết lượt chấm. Bài và bản nháp của bạn vẫn được giữ.' : null;
+        publish({
+          outcome: auto ? 'unconfirmed_manual' : 'idle', locked: auto,
+          notice: { kind: 'error', text: text402 ?? 'Chưa nộp được bài: ' + (((err as any)?.message) || 'yêu cầu bị từ chối') },
+        });
+      } else if (auto) {
+        scheduleSubmitRetry(true, submitOutcomeAfter({ acknowledged: false, retries: submitRetries }));
+      } else {
+        publish({ outcome: 'idle', locked: false, notice: { kind: 'warning',
+          text: 'Chưa nhận được xác nhận nộp bài. Nội dung đã được giữ lại; bạn có thể thử lại an toàn hoặc tải lại để đối chiếu.' } });
+      }
+    }
+  }
+
+  function scheduleSubmitRetry(auto: boolean, outcome: RoomSubmitOutcome) {
+    if (!auto) { publish({ outcome: 'idle', locked: false }); return; }
+    publish({ outcome });
+    if (outcome !== 'unconfirmed') return;
+    submitRetries += 1;
+    if (submitRetryTimer) clearTimeout(submitRetryTimer);
+    submitRetryTimer = setTimeout(() => { submitRetryTimer = null; if (live()) void runSubmit(true); }, SUBMIT_RETRY_MS);
+  }
+
+  // ---- public API -------------------------------------------------------
+  /** `clearUrl`: the learner closed or the work ended (FR-010). A failed open keeps `assignment_id`, so a reload can recover (as the legacy editor does). */
+  function finish(clearUrl: boolean) {
+    if (closed) return;
+    closed = true;
+    queue.stop();
+    [autosaveTimer, copyTimer, submitRetryTimer].forEach((t) => { if (t) clearTimeout(t); });
+    if (tickTimer) clearInterval(tickTimer);
+    window.removeEventListener('online', onOnline);
+    window.removeEventListener('offline', onOffline);
+    window.removeEventListener('pagehide', onPageHide);
+    try {
+      const url = new URL(window.location.href);
+      if (clearUrl && url.searchParams.has('assignment_id')) {
+        url.searchParams.delete('assignment_id');
+        window.history.replaceState(window.history.state, '', url.pathname + (url.search || '') + url.hash);
+      }
+    } catch { /* URL left as it was */ }
+    publish({ phase: 'closed' });
+    onClosed();
+  }
+
+  const onOnline = () => {
+    publish({ online: true });
+    if (queue.isDirty() && writeRight) queue.retryNow();
+    if (submitRetries > 0 && snap.outcome !== 'confirmed' && !submitting && snap.locked && live()) {
+      if (submitRetries < 3 || snap.outcome === 'unconfirmed') void runSubmit(true);
+    }
+  };
+  const onOffline = () => publish({ online: false });
+  const onPageHide = () => { flushCopy(); };
+  window.addEventListener('online', onOnline);
+  window.addEventListener('offline', onOffline);
+  window.addEventListener('pagehide', onPageHide);
+
+  return {
+    subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
+    getSnapshot: () => snap,
+    start: () => { void open().catch((err) => {
+      if (!live()) return;
+      host.pageNotice('error', 'Không tải được bài: ' + (((err as any)?.message) || 'không xác định'));
+      finish(false);
+    }); },
+    isDirty: () => queue.isDirty(),
+    getText: () => text,
+    lastSavedLabel: () => clockLabel(snap.lastSavedAt),
+    flushCopy: () => flushCopy().kept,
+    flush: async (): Promise<{ secured: boolean; unsaved: number }> => {
+      if (!snap.readOnly && queue.isDirty() && writeRight && snap.session === 'active') { queue.request(); await queue.whenIdle(); }
+      const dirty = queue.isDirty();
+      const kept = dirty ? flushCopy().kept : true;
+      return { secured: !dirty || kept, unsaved: dirty ? 1 : 0 };
+    },
+    setWriteRight(canWrite: boolean) {
+      writeRight = canWrite;
+      if (!live()) return;
+      publish({ canWrite });
+      if (canWrite && wantSubmit && !snap.readOnly) { wantSubmit = false; void runSubmit(true); return; }
+      if (canWrite && wantSave && !snap.readOnly) { wantSave = false; queue.request(); }
+    },
+    async reloadFromServer() {
+      if (!live()) return;
+      try {
+        const data: Any = await host.api.getWith(pathFor(assignmentId, ''), undefined, NO_REDIRECT);
+        const server = typeof data?.draft?.draft_text === 'string' ? data.draft.draft_text : '';
+        if (!queue.isDirty() && server !== text) { text = server; queueBase(server); publish({ text }); }
+      } catch (err) { if (errorStatus(err) === 401) markSessionExpired(); }
+    },
+    setText(value: string) {
+      if (snap.readOnly || snap.locked || !writeRight || closed) return;
+      text = value;
+      publish({ text: value, notice: snap.notice?.kind === 'error' ? null : snap.notice });
+      scheduleCopy();
+      if (autosaveTimer) clearTimeout(autosaveTimer);
+      autosaveTimer = setTimeout(() => { autosaveTimer = null; if (live()) requestSave(); }, AUTOSAVE_MS);
+    },
+    saveNow() {
+      if (snap.readOnly || snap.locked || !writeRight) return;
+      if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null; }
+      if (!writeRight) { wantSave = true; return; }
+      queue.retryNow();
+    },
+    chooseRecovery(choice: 'local' | 'server') {
+      const decision = snap.recovery;
+      if (!decision) return;
+      const applied = applyChoice(decision, choice);
+      text = applied.text;
+      if (applied.clearCopy) removeWritingCopy(host.storage(), scope);
+      publish({ text, recovery: null });
+      if (applied.upload) requestSave();
+    },
+    async onPaste(length: number): Promise<'blocked' | 'allowed'> {
+      const blocked = length > PASTE_BLOCK_THRESHOLD;
+      if (blocked) publish({ notice: { kind: 'warning', text: 'Không dán được đoạn dài ' + length + ' ký tự. Bạn hãy tự gõ bài.' } });
+      if ((blocked || length > PASTE_LOG_THRESHOLD) && writeRight) {
+        void host.api.postWith(pathFor(assignmentId, '/paste-log'), { char_count: length, blocked }, undefined, NO_REDIRECT)
+          .catch(() => undefined);
+      }
+      return blocked ? 'blocked' : 'allowed';
+    },
+    /** FR-005 step 1 and 2: which box comes next. */
+    async beforeSubmit(skipSpell = false): Promise<{ next: 'spell'; issues: Any[] } | { next: 'short'; words: number } | { next: 'confirm' }> {
+      const words = countWords(text);
+      if (!skipSpell && snap.allowSoftCheck) {
+        let issues: Any[] = [];
+        try { issues = await host.runSpellCheck(text); } catch { issues = []; }
+        if (issues.length) return { next: 'spell', issues };
+      }
+      if (words < snap.target) return { next: 'short', words };
+      return { next: 'confirm' };
+    },
+    shortEssayBucket: () => wordsBucket(countWords(text)),
+    submit: () => runSubmit(false),
+    retrySubmit() { submitRetries = 0; void runSubmit(true); },
+    async retryImage() {
+      try {
+        const fresh: Any = await host.api.getWith(pathFor(assignmentId, ''), undefined, NO_REDIRECT);
+        const prompt = fresh?.assignment?.writing_prompts || {};
+        if (live()) publish({ promptImageUrl: prompt.prompt_image_url || '', promptImageFailed: !prompt.prompt_image_url && prompt.prompt_image_lookup_failed === true });
+      } catch { /* the failure line stays */ }
+    },
+    dismissNotice() { publish({ notice: null }); },
+    /** FR-010. */
+    async requestClose(): Promise<CloseResult> {
+      if (snap.readOnly || closed) { finish(true); return { kind: 'closed' }; }
+      if (queue.isDirty() && writeRight && snap.session === 'active') { queue.request(); await queue.whenIdle(); }
+      if (!queue.isDirty()) {
+        const label = clockLabel(snap.lastSavedAt);
+        if (label) host.pageNotice('success', 'Đã lưu lúc ' + label + '.');
+        finish(true);
+        return { kind: 'closed' };
+      }
+      const kept = flushCopy().kept;
+      return { kind: 'unsaved', copyKept: kept, lastSavedLabel: clockLabel(snap.lastSavedAt) };
+    },
+    /** Only offered when the read-back matched (FR-010). */
+    closeKeepingCopy(): boolean {
+      if (!flushCopy().kept) return false;
+      finish(true);
+      return true;
+    },
+    expire,
+    dispose() { finish(false); },
+  };
+}
+
+export type WritingRoomController = ReturnType<typeof createWritingRoomController>;

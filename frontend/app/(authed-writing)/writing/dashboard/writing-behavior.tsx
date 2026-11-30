@@ -31,7 +31,12 @@
 // window.WC?.escapeHtml, window.lucide được cung cấp bởi các script mà layout
 // nạp. Không import, không gọi initSupabase() — AuthedShell đã làm rồi.
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useRef, useState, createElement, type ComponentType } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+
+import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
+import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { createWritingRoomController, type RoomHost, type WritingRoomController } from './writing-exam-room-controller';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { coreOperationHeaders, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
@@ -65,6 +70,8 @@ type ModalState = {
   openGeneration: number;
   workspaceReady: boolean;
   admission: ReturnType<typeof createWritingAdmissionController> | null;
+  /** EXAMWRITE-0068: the exam-room editor while one is open (flag on); null otherwise. */
+  room: { controller: WritingRoomController; root: Root; host: HTMLElement } | null;
 };
 
 type PageState = {
@@ -106,7 +113,7 @@ function createModalState(page: PageState): ModalState {
     page,
     assignmentId: null, accountId: null, autoSaveTimer: null,
     countdownInterval: null, allowSoftCheck: false, returnFocus: null,
-    dead: false, openGeneration: 0, workspaceReady: false, admission: null,
+    dead: false, openGeneration: 0, workspaceReady: false, admission: null, room: null,
   };
 }
 
@@ -1384,6 +1391,7 @@ async function submitFromModal(ms: ModalState, force: boolean) {
 }
 
 function closeModal(ms: ModalState) {
+  if (ms.room) { closeExamRoom(ms); }
   ms.openGeneration = (ms.openGeneration || 0) + 1;
   ms.workspaceReady = false;
   ms.admission?.dispose();
@@ -1406,7 +1414,8 @@ function closeModal(ms: ModalState) {
   if (returnFocus?.isConnected) returnFocus.focus();
 }
 
-function trapSubmitModalFocus(ev: KeyboardEvent) {
+function trapSubmitModalFocus(ev: KeyboardEvent, ms: ModalState) {
+  if (ms.room) return;
   if (ev.key !== 'Tab') return;
   const modal = $('submit-modal');
   if (!modal || modal.classList.contains('hidden')) return;
@@ -1578,6 +1587,153 @@ function writingAdmissionController(ms: ModalState, api: any) {
   return ms.admission;
 }
 
+
+// ---- EXAMWRITE-0068 T002: exam-room branch (flag `writing`) ----------------
+// Same request order as the legacy open below: pending-receipt reconcile,
+// archived preview, renderer-affinity, start (or admission), detail read. Only
+// the layer that draws and saves differs (writing-exam-room-controller.ts).
+// Built on first use, so a page with the flag off never evaluates or downloads any of it.
+let writingRoomLazy: ComponentType<{ controller: WritingRoomController }> | null = null;
+function writingRoom() {
+  writingRoomLazy ||= lazyLegacyRoom<{ controller: WritingRoomController }>(
+    async () => (await import('./writing-exam-room')).WritingExamRoom as ComponentType<{ controller: WritingRoomController }>,
+  );
+  return writingRoomLazy;
+}
+
+function retireLegacyEditorIds() {
+  const legacy = $('submit-modal');
+  if (!legacy || legacy.dataset.examRoomRetired) return;
+  legacy.dataset.examRoomRetired = '1';
+  // Keep the ids test and write flows know (FR-002) for the room alone.
+  legacy.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
+  legacy.removeAttribute('id');
+}
+
+function closeExamRoom(ms: ModalState) {
+  const room = ms.room;
+  if (!room) return;
+  ms.room = null;
+  ms.assignmentId = null;
+  ms.openGeneration += 1;
+  ms.workspaceReady = false;
+  ms.admission?.dispose();
+  ms.admission = null;
+  try { room.controller.dispose(); } catch { /* already closed */ }
+  room.root.unmount();
+  room.host.remove();
+  const returnFocus = ms.returnFocus;
+  ms.returnFocus = null;
+  if (returnFocus?.isConnected) returnFocus.focus();
+}
+
+async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalState, allowCreateAdmission: boolean) {
+  const accountId = ms.accountId;
+  if (!accountId) return;
+  if (ms.room) closeExamRoom(ms);
+  if (ms.assignmentId !== assignmentId) { ms.admission?.dispose(); ms.admission = null; }
+  ms.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  ms.assignmentId = assignmentId;
+  ms.workspaceReady = false;
+  ms.dead = false;
+  hideSubmissionNotice();
+  const openGeneration = ++ms.openGeneration;
+  const isCurrent = () => ms.accountId === accountId && ms.assignmentId === assignmentId && !ms.dead && ms.openGeneration === openGeneration;
+  const refreshLists = async () => { await Promise.all([loadAssignments(api, ms), loadEssays(api, ms)]); };
+
+  const host: RoomHost = {
+    api, accountId,
+    isDead: () => !isCurrent(),
+    pageNotice: showSubmissionNotice,
+    refreshLists,
+    reconcile: (receipt) => reconcileSubmission(receipt, api),
+    runSpellCheck,
+    storage: () => { try { return window.localStorage; } catch { return null; } },
+    preflight: async (id) => {
+      try {
+        const pending = (window as any).WritingSubmitReceipt?.read(accountId, id);
+        if (pending) {
+          const ack = await reconcileSubmission(pending, api);
+          if (!isCurrent()) return { kind: 'done' };
+          if (ack) {
+            showSubmissionNotice('success', 'Đã đối chiếu: bài viết của bạn đã được nộp thành công.');
+            await refreshLists();
+            return { kind: 'done' };
+          }
+        }
+        if (listedAsArchived(id)) {
+          const preview = await api.getWith('/api/writing/my-assignments/' + encodeURIComponent(id), undefined, { noRedirect: true });
+          if (!isCurrent()) return { kind: 'done' };
+          if (preview?.assignment?.class_archived === true && preview.assignment.archive_finish_allowed !== true) {
+            return { kind: 'archived', data: preview };
+          }
+        }
+        const admission = shouldUseWritingAdmission({
+          enabled: win.__AVER_RUNTIME_CONFIG__?.writingAdmissionEnabled === true,
+          getStorage: () => window.sessionStorage, accountId, assignmentId: id,
+        });
+        const claim = await api.postWith('/api/writing/my-assignments/' + encodeURIComponent(id) + '/renderer-affinity',
+          { renderer_affinity: 'next' }, undefined, { noRedirect: true });
+        if (!isCurrent()) return { kind: 'done' };
+        const affinity = claim && claim.renderer_affinity;
+        if (affinity !== 'next') {
+          if (admission) {
+            throw Object.assign(new Error('Phiên làm bài không thuộc trình soạn hiện tại. Mã yêu cầu được giữ; chưa chuyển sang cách bắt đầu khác.'), { writingAdmission: true });
+          }
+          if (affinity !== 'legacy') throw new Error('Phiên làm bài không có renderer hợp lệ.');
+          window.location.replace(writingAssignmentHref(id, affinity));
+          return { kind: 'done' };
+        }
+        const startPath = '/api/writing/my-assignments/' + encodeURIComponent(id) + '/start';
+        const startResult = admission
+          ? await writingAdmissionController(ms, api).enter(accountId, id, { allowCreate: allowCreateAdmission })
+          : await coreOperationRequest({
+            accountId, method: 'POST', path: startPath, input: {},
+            acknowledged: (reply: any) => reply?.started === true && !!reply?.timer,
+          }, (headers: Record<string, string>) => api.postWith(startPath, {}, headers, { noRedirect: true }));
+        if (!isCurrent()) return { kind: 'done' };
+        if (admission && ['submitted', 'graded', 'delivered'].includes(startResult?.timer?.status)) {
+          showSubmissionNotice('success', 'Bài đã được nộp. Danh sách đã được đồng bộ lại; không mở lại trình soạn bài.');
+          await refreshLists();
+          return { kind: 'done' };
+        }
+        const data = await api.getWith('/api/writing/my-assignments/' + encodeURIComponent(id), undefined, { noRedirect: true });
+        if (!isCurrent()) return { kind: 'done' };
+        ms.workspaceReady = true;
+        return { kind: 'ready', data, timer: startResult ? startResult.timer : null };
+      } catch (err: any) {
+        if (!isCurrent()) return { kind: 'done' };
+        if (err?.writingAdmission) {
+          showSubmissionNotice('warning', err.message);
+        } else if (err?.detail?.code === 'cohort_archived') {
+          showSubmissionNotice('warning', err.detail.message || 'Lớp đã lưu trữ — bài này không nhận bài nộp mới. Bài và bản nháp của bạn vẫn được giữ.');
+          await refreshLists();
+        } else if (statusCode(err) === 409) {
+          (window as any).WritingSubmitReceipt?.remove(accountId, id);
+          showSubmissionNotice('warning', 'Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.');
+          await refreshLists();
+        } else {
+          showSubmissionNotice('error', 'Không tải được bài: ' + ((err && err.message) || 'không xác định'));
+        }
+        return { kind: 'done' };
+      }
+    },
+  };
+
+  retireLegacyEditorIds();
+  const mount = document.createElement('div');
+  mount.dataset.writingExamRoomRoot = '';
+  document.body.appendChild(mount);
+  const root = createRoot(mount);
+  const controller = createWritingRoomController(host, assignmentId, () => {
+    // The room closed itself (saved + closed, submitted, nothing to open).
+    if (ms.room?.controller === controller) closeExamRoom(ms);
+  });
+  ms.room = { controller, root, host: mount };
+  root.render(createElement(Suspense, { fallback: null }, createElement(writingRoom(), { controller })));
+  controller.start();
+}
+
 async function openSubmitModal(
   assignmentId: string,
   win: any,
@@ -1585,6 +1741,8 @@ async function openSubmitModal(
   ms: ModalState,
   allowCreateAdmission = true,
 ) {
+  // EXAMWRITE-0068 FR-001: the single fork. Flag off → everything below, unchanged.
+  if (examRoomEnabled('writing')) return openExamRoom(assignmentId, win, api, ms, allowCreateAdmission);
   if (ms.assignmentId !== assignmentId) {
     ms.admission?.dispose();
     ms.admission = null;
@@ -2087,13 +2245,13 @@ export function WritingBehavior() {
       on(tipModalBackdrop, 'click', nav.close);
       on(document, 'keydown', (ev: KeyboardEvent) => {
         if (nav.keydown(ev)) return;
-        trapSubmitModalFocus(ev);
+        trapSubmitModalFocus(ev, ms);
         if (ev.key === 'Escape' && !$('spell-panel')?.classList.contains('hidden')) {
           hideSpellPanel();
           textarea?.focus();
           return;
         }
-        if (ev.key === 'Escape' && !$('submit-modal')?.classList.contains('hidden')) {
+        if (ev.key === 'Escape' && !ms.room && !$('submit-modal')?.classList.contains('hidden')) {
           if (textarea?.value) saveDraft(ms);
           closeModal(ms);
         }
