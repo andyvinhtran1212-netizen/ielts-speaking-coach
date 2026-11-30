@@ -4,7 +4,7 @@
 
 - `backend/routers/listening/attempts.py`: extend the save route with optional `base_value` and `lease_token`; add lease take and renew routes; end the lease in submit and abandon.
 - One new database function for compare-and-set (same single-statement shape as `fn_upsert_listening_answer`, migration 161) and nullable lease columns on `listening_test_attempts`.
-- Frontend: `listening-test-session.tsx` (boot replay, writer acquisition, save with `base_value` and token), `frontend/lib/exam-room/tab-guard.mjs` hook-up only, `listening-test-room.tsx` (volume slider); the attempt read gains `write_guarded` for FR-009.
+- Frontend: `mock-exam-runner.tsx` and its `mock-flush` bridge (parent sends the child's token with the first embedded submit); `listening-test-session.tsx` (boot replay, writer acquisition, save with `base_value` and token), `frontend/lib/exam-room/tab-guard.mjs` hook-up only, `listening-test-room.tsx` (volume slider); the attempt read gains `write_guarded` for FR-009.
 
 ## Data and contracts
 
@@ -23,3 +23,8 @@
 ## Verification strategy
 
 - Backend route tests for each FR with real concurrent writes; client model tests for the replay plan; React tests for Resume and conflict flows; flag-on browser journey (T003 of 0070 / #2738) extended with Resume-before-replay and two tabs. See [verification](verification.md).
+
+## Caller audit (all callers of the shared Listening save/submit routes)
+
+- Guarded attempts can only be created by the exam-room Listening test child (`listening-test-session.tsx`) taking a lease. Its first-submit callers are the child itself and, for an embedded mock, the parent `mock-exam-runner.tsx` (in scope, FR-006).
+- Other callers never take a lease, so their attempts stay legacy and unchanged: `programme-form-runner.tsx`, `practice-run-player.tsx`, `listening-practice-run.js`, `exercise-book/http-api.ts`, Black Eye, and the flag-off `listening-test-player.js`. A cached flag-off page used on a guarded attempt is the guard-unaware case of FR-005.
