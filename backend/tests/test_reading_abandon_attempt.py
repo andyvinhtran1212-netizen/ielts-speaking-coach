@@ -265,3 +265,31 @@ def test_submit_deadline_passed_uses_submits_comparison():
     assert rs._submit_deadline_passed({**at(LIMIT_S + grace + 99), "sitting_id": "s"}, test, now=now) is False
     assert rs._submit_deadline_passed({"sitting_id": None}, test, now=now) is False  # no started_at
     assert rs._submit_deadline_passed(at(LIMIT_S + grace + 1), {}, now=now) is False  # no limit
+
+
+def test_published_test_select_carries_test_type_for_the_full_test_gate(monkeypatch):
+    """EXAMREAD-0067 FR-004: the test payload exposes the server's `test_type`."""
+    seen = {}
+
+    class Chain:
+        def select(self, cols, **_k):
+            seen["cols"] = cols
+            return self
+
+        def eq(self, *_a):
+            return self
+
+        def limit(self, *_a):
+            return self
+
+        def execute(self):
+            return type("R", (), {"data": [{"id": TEST, "test_type": "full"}]})()
+
+    class Client:
+        def table(self, name):
+            assert name == "reading_tests"
+            return Chain()
+
+    monkeypatch.setattr(rs, "supabase_admin", Client())
+    assert rs._fetch_published_test("cam-r1")["test_type"] == "full"
+    assert "test_type" in seen["cols"].split(",")
