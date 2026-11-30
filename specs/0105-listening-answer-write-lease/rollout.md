@@ -12,7 +12,7 @@
 
 ## Production
 
-- Migration, promotion and turning the flag on each need Andy's typed approval. The flag stays off until the staging journeys pass.
+- Migration, promotion, turning `LISTENING_WRITE_GUARD_ENABLED` on and turning the client flag `examRoomSurfaces: ['listening']` on each need Andy's typed approval. The flag stays off until the staging journeys pass.
 
 ## Rollback and repair
 
