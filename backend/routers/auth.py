@@ -834,6 +834,36 @@ async def activate_account(
     if _is_expired(access_code_row.get("expires_at"), datetime.now(timezone.utc)):
         raise HTTPException(status_code=400, detail=_GENERIC)
 
+    # ── Step 1a (COURSEACCESS-0055 FR-009, G04-T06): a product code for a course
+    # the user already holds ──────────────────────────────────────────────────
+    # Only a live ``entitlements`` row counts (has_course_entitlement), never the
+    # access derived from a legacy-code class: a member of such a class must be
+    # able to redeem the new code that carries credits for the very same course.
+    # Refuses BEFORE fn_activation_serialize, so the code stays unused. A failed
+    # read fails closed (503) with the code unspent. Legacy codes (no product_id)
+    # skip this whole block (FR-008).
+    if access_code_row.get("product_id"):
+        from services import entitlements as _entitlements  # local — avoid cycle
+        try:
+            product = (await asyncio.to_thread(
+                _entitlements.fetch_products, [access_code_row["product_id"]]
+            )).get(str(access_code_row["product_id"]))
+            if product is None:
+                raise LookupError("code product missing")
+            already_has_course = await asyncio.to_thread(
+                _entitlements.has_course_entitlement, user_id, product["course_id"]
+            )
+        except Exception as e:
+            raise safe_error(e, status_code=503, error_code="activation_unavailable",
+                             message=unused_message, context="activation product pre-check",
+                             ref=request_id) from None
+        if already_has_course:
+            raise HTTPException(status_code=409, detail={
+                "error_code": "already_has_course",
+                "message": "Bạn đã có khoá này. Mã chưa được sử dụng.",
+                "ref": request_id,
+            })
+
     # ── Step 1b (W-2): instructor-promote gate (Option B, email-bound) ───────
     # Evaluate BEFORE activating/consuming so a mismatch fails CLOSED (HARD-403)
     # WITHOUT marking the code used — the code stays valid for the intended GV.
