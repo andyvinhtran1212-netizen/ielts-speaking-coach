@@ -768,6 +768,14 @@ async def refill_code(code_id: str, body: RefillRequest,
     target = body.to_user_id or src.get("used_by")
     if not target:
         raise HTTPException(400, "Không xác định được người dùng để cấp mã mới.")
+    # COURSEACCESS-0055 G04-T06: a refill mirrors type/permissions only; it would
+    # mint a legacy code (empty permissions fall back to ["all"]) with no product
+    # or credits. Refuse until a product-aware refill contract exists.
+    if src.get("product_id"):
+        raise HTTPException(409, {
+            "error_code": "product_code_not_refillable",
+            "message": "Mã gắn sản phẩm không dùng được chức năng cấp lại. Hãy tạo mã mới với sản phẩm.",
+        })
     # CLASSARCHIVE-0030 W6: a refill mints a new code into the source's class.
     await _refuse_archived_cohort(src.get("cohort_id"), context="refill code")
 

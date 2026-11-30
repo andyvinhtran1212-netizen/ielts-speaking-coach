@@ -257,6 +257,26 @@ def test_reassign_of_a_product_code_is_409_and_touches_nothing(monkeypatch):
     assert db.writes == []
 
 
+def test_refill_of_a_product_code_is_409_and_creates_nothing(monkeypatch):
+    db = FakeDB(access_codes=[{"id": CODE_ID, "code": "C", "permissions": [], "is_revoked": False,
+                               "used_by": USER, "code_type": "direct", "cohort_id": None,
+                               "product_id": PRODUCT}])
+
+    async def admin(_auth): return {"id": "admin-1"}
+    monkeypatch.setattr(access_code_admin, "require_admin", admin)
+    monkeypatch.setattr(access_code_admin, "supabase_admin", db)
+
+    def boom(*_a, **_k):
+        raise AssertionError("a refill of a product code must not issue a legacy code")
+    monkeypatch.setattr(access_code_admin, "_issue_code_and_assign", boom)
+    body = access_code_admin.RefillRequest(reason="x" * 12)
+    with pytest.raises(HTTPException) as e:
+        _run(access_code_admin.refill_code(CODE_ID, body, "Bearer x"))
+    assert e.value.status_code == 409
+    assert e.value.detail["error_code"] == "product_code_not_refillable"
+    assert db.writes == []
+
+
 def test_patch_cannot_change_terms_of_a_used_code(monkeypatch):
     db = FakeDB(access_codes=[{"id": CODE_ID, "is_used": True, "used_by": USER, "cohort_id": None,
                                "product_id": PRODUCT, "grant_days": None, "grant_credits": 8}])
