@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { createWritingRoomController, type RoomHost } from '@/app/(authed-writing)/writing/dashboard/writing-exam-room-controller';
 import { WritingExamRoom } from '@/app/(authed-writing)/writing/dashboard/writing-exam-room';
-import { writeWritingCopy } from '@/lib/writing-exam-room-model.mjs';
+import { readWritingCopy, writeWritingCopy } from '@/lib/writing-exam-room-model.mjs';
 
 const A = 'asg-1';
 const ACCOUNT = 'user-1';
@@ -112,6 +112,21 @@ it('FR-009: the server text moved on → asks, and keeps both until a choice', a
   await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
   expect(api.patchWith.mock.calls[0][1]).toEqual({ draft_text: 'local words here' });
   expect(area().value).toBe('local words here');
+});
+
+it('FR-006/FR-009: timer expired while two different texts wait for a choice → nothing submitted or deleted until the pick, then the pick is submitted', async () => {
+  const copy = { ownerKey: ACCOUNT, assignmentId: A };
+  expect(writeWritingCopy(window.localStorage, { ...copy, text: 'local words here', baseText: 'old server' })).toBe(true);
+  const expired = { is_timed: true, time_limit_minutes: 40, time_remaining_seconds: 0, is_expired: true };
+  api.postWith.mockResolvedValue({ assignment_id: A, essay_id: 'e1', status: 'submitted' });
+  setup({ data: base('newer server text', expired) });
+  expect(await screen.findByText('Đã hết giờ. Bạn chọn bản nào thì bản đó được nộp ngay.')).toBeTruthy();
+  await new Promise((r) => setTimeout(r, 50));
+  expect(api.postWith).not.toHaveBeenCalled();
+  expect(readWritingCopy(window.localStorage, copy)?.text).toBe('local words here');
+  fireEvent.click(screen.getByRole('button', { name: 'Dùng bản trên máy này' }));
+  await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(1));
+  expect(api.postWith.mock.calls[0][1].essay_text).toBe('local words here');
 });
 
 it('FR-009: server unchanged since the copy → copy is used without asking and uploaded', async () => {

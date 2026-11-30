@@ -103,6 +103,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
   let text = '';
   let closed = false;
   let expiring = false;
+  let submitAfterChoice = false;
   // The frame's one-tab guard (FR-013) grants the right a moment after mount; until then nothing is sent.
   let writeRight = false;
   let wantSave = false;
@@ -278,6 +279,9 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
     if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null; }
     publish({ locked: true, remainingSeconds: 0 });
+    // Two different texts and the learner has not chosen: nothing is submitted or deleted
+    // until they pick one (the box stays), then the pick is submitted at once.
+    if (snap.recovery) { submitAfterChoice = true; return; }
     await runSubmit(true);
   }
 
@@ -447,6 +451,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       text = applied.text;
       if (applied.clearCopy) removeWritingCopy(host.storage(), scope);
       publish({ text, recovery: null });
+      if (submitAfterChoice) { submitAfterChoice = false; void runSubmit(true); return; }
       if (applied.upload) requestSave();
     },
     async onPaste(length: number): Promise<'blocked' | 'allowed'> {

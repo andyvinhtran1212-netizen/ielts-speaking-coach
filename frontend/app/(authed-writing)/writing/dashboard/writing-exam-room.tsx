@@ -217,6 +217,7 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
         open={Boolean(s.recovery)} onClose={() => {}} dismissible={false} title="Viết tiếp bản nháp còn trên máy này?"
         actions={<><Button onClick={() => controller.chooseRecovery('local')}>Dùng bản trên máy này</Button><Button variant="secondary" onClick={() => controller.chooseRecovery('server')}>{`Dùng bản đã lưu lúc ${clockLabel(s.recovery?.server.savedAt) ?? '—'}`}</Button></>}
       >
+        {s.recovery && s.locked ? <p>Đã hết giờ. Bạn chọn bản nào thì bản đó được nộp ngay.</p> : null}
         {s.recovery ? (
           <>
             <p>Bản trên máy này: {s.recovery.local.wordCount} từ{clockLabel(s.recovery.local.savedAt) ? `, lúc ${clockLabel(s.recovery.local.savedAt)}` : ''}.</p>
