@@ -18,10 +18,63 @@ from fastapi import FastAPI
 
 from routers import admin_mock_exams as proctor
 from test_mock_exam_workflow import (  # noqa: F401  (fixtures)
-    FakeSupabase, _now_iso_for_test, _seed_exam, fake_db, svc, wf,
+    FakeSupabase, _RpcResult, _now_iso_for_test, _seed_exam, svc, wf,
 )
 
 NOW = "2026-11-26T01:00:00+00:00"
+
+
+
+class MarkingDB(FakeSupabase):
+    """FakeSupabase + a model of fn_mark_sitting_writing_not_applicable (mig 510).
+
+    The SQL function is the authority and is proven on real PostgreSQL in
+    test_migration_510_mock_writing_not_applicable.py; this model applies the
+    SAME eligibility (the service's pure writing_na_ineligibility, which the
+    roster also uses) atomically under the fake's lock so the service-level
+    behaviour can be pinned without a database.
+    """
+
+    def rpc(self, name, params):
+        if name != "fn_mark_sitting_writing_not_applicable":
+            return super().rpc(name, params)
+        from services import mock_exam_service as svc
+        self.rpc_calls.append((name, dict(params)))
+        with self.lock:
+            sid = params["p_sitting_id"]
+            row = next((r for r in self.tables.get("mock_exam_sittings", [])
+                        if r["id"] == sid), None)
+            if row is None:
+                return _RpcResult({"outcome": "not_found"})
+            if row.get("writing_not_applicable_at"):
+                return _RpcResult({"outcome": "already_marked"})
+            exam = next((e for e in self.tables.get("mock_exams", [])
+                         if e["id"] == row["mock_exam_id"]), None)
+            statuses = {}
+            for sec, table in (("listening", "listening_test_attempts"),
+                               ("reading", "reading_test_attempts")):
+                a = next((x for x in self.tables.get(table, [])
+                          if x["id"] == row.get(f"{sec}_attempt_id")), None)
+                statuses[sec] = a.get("status") if a else None
+            why = svc.writing_na_ineligibility(row, exam, statuses)
+            if why:
+                code = next((k for k, v in svc._WRITING_NA_REFUSALS.items() if v == why),
+                            "bad_status")
+                return _RpcResult({"outcome": "refused", "reason": code})
+            row["writing_not_applicable_at"] = NOW
+            row["writing_not_applicable_by"] = params["p_admin_id"]
+            row["writing_not_applicable_reason"] = params["p_reason"].strip()
+            return _RpcResult({"outcome": "marked"})
+
+
+@pytest.fixture
+def fake_db(monkeypatch):
+    fake = MarkingDB()
+    monkeypatch.setattr("services.mock_exam_service.supabase_admin", fake)
+    monkeypatch.setattr("services.mock_review_workflow.supabase_admin", fake)
+    monkeypatch.setattr("services.essay_service.supabase_admin", fake)
+    monkeypatch.setattr("services.mock_exam_assignment_service.supabase_admin", fake)
+    return fake
 
 
 def _closed_exam(fake, **kw):
@@ -176,26 +229,25 @@ def test_unknown_sitting_is_not_found(fake_db, svc):
         svc.mark_writing_not_applicable(str(uuid4()), "admin-1", "r")
 
 
-def test_room_reopened_during_write_undoes_the_mark(fake_db, svc, monkeypatch):
+def test_unknown_database_answer_is_never_treated_as_success(fake_db, svc, monkeypatch):
     exam = _closed_exam(fake_db)
     s = _sitting(fake_db, exam)
-    real = svc.get_published_exam_by_id
-    calls = {"n": 0}
-
-    def flip(exam_id):
-        calls["n"] += 1
-        row = real(exam_id)
-        if calls["n"] >= 2 and row:        # the post-write recheck
-            row = dict(row, is_open=True)
-        return row
-
-    monkeypatch.setattr(svc, "get_published_exam_by_id", flip)
-    with pytest.raises(svc.SittingConflictError):
+    monkeypatch.setattr(fake_db, "rpc", lambda *_a, **_k: _RpcResult({"outcome": "weird"}))
+    with pytest.raises(svc.MockExamError):
         svc.mark_writing_not_applicable(s["id"], "admin-1", "r")
-    row = _row(fake_db, s["id"])
-    assert row["writing_not_applicable_at"] is None
-    assert row["writing_not_applicable_by"] is None
     assert not fake_db.rows("mock_exam_reviews")
+    assert _row(fake_db, s["id"])["status"] == "lrw_in_progress"
+
+
+@pytest.mark.parametrize("status", ["all_submitted", "under_review", "released"])
+def test_marked_sitting_keeps_lr_only_after_review_and_release(fake_db, svc, wf, status):
+    exam = _closed_exam(fake_db)
+    s = _sitting(fake_db, exam, status=status, writing_not_applicable_at=NOW,
+                 writing_not_applicable_by="admin-1", writing_not_applicable_reason="r")
+    row = _row(fake_db, s["id"])
+    assert wf.required_skills_for_sitting(s["id"]) == ["listening", "reading"]
+    assert svc.writing_task_states(row, set()) == []
+    assert svc.sitting_skills(row) == ["listening", "reading"]
 
 
 def test_marked_sitting_cannot_submit_writing(fake_db, svc):

@@ -126,10 +126,12 @@ content_config->>'give_request_id') WHERE skill='course'`, so two simultaneous c
 gives with the same request id create one assignment (the loser replays its receipt).
 No data or privilege change; the rollback drops the index. 503–507 are held by open PRs.
 `510` is `pending_feature mock_writing_na` (owner hotfix, MOCKLRONLY-0104): three nullable
-`mock_exam_sittings` columns `writing_not_applicable_at/_by/_reason`, the audit stamp of the
-admin action that finalizes a closed sequential mock sitting that took no Writing. No default,
-no backfill, no privilege change. Apply before the code that selects them; the rollback drops
-the three columns (revert the code first, export the stamps first).
+`mock_exam_sittings` columns `writing_not_applicable_at/_by/_reason` plus
+`fn_mark_sitting_writing_not_applicable(uuid, uuid, text)`, the only writer of those columns. The function
+checks eligibility and writes the mark in one transaction (sitting row `FOR UPDATE`, exam row `FOR SHARE`),
+so a visible mark is always a verified one. SECURITY DEFINER, EXECUTE for service_role only; no table
+privilege change, no default, no backfill. Apply before the code that calls it. The rollback REFUSES once any
+sitting is marked (the reviewer reads the mark to drop Writing from the required skills): fix forward then.
 `394` is `pending_feature course_open_alerts` (ENROLL-0060 T22, G05 band 390–399,
 plan 5.7): `course_open_alerts` (one row per product and lower(email), single-use
 unsubscribe token) and the counter `course_open_alert_attempts` (per account
