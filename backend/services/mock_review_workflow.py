@@ -223,7 +223,7 @@ def _required_skills(sitting_id: UUID | str) -> tuple:
     when the exam defines a speaking component (mirrors the sitting-side
     reconciliation)."""
     s = supabase_admin.table("mock_exam_sittings").select(
-        "mock_exam_id, assigned_skills",
+        "mock_exam_id, assigned_skills, writing_not_applicable_at",
     ).eq("id", str(sitting_id)).limit(1).execute()
     if not s.data:
         return _SKILLS
@@ -236,7 +236,10 @@ def _required_skills(sitting_id: UUID | str) -> tuple:
     return _required_skills_for(e.data[0], sitting)
 
 
-_REQUIRED_SKILLS_EXAM_COLS = "exam_mode, speaking_topic_set, listening_test_id, reading_test_id"
+_REQUIRED_SKILLS_EXAM_COLS = (
+    "exam_mode, speaking_topic_set, listening_test_id, reading_test_id, "
+    "is_open, writing_started_at"
+)
 
 
 def _required_skills_for(exam: dict, sitting: dict) -> tuple:
@@ -250,10 +253,15 @@ def _required_skills_for(exam: dict, sitting: dict) -> tuple:
     # which would make the retake result impossible to save/release.
     if sitting.get("assigned_skills") is not None or mock_exam_service.is_retake(exam):
         assigned = set(sitting.get("assigned_skills") or [])
-        return tuple(s for s in _SKILLS if s in assigned)   # order-stable
-    skills = tuple(mock_exam_service._configured_sections(exam))  # ('listening'?, 'reading'?, 'writing')
-    if exam.get("speaking_topic_set"):
-        skills = skills + ("speaking",)
+        skills = tuple(s for s in _SKILLS if s in assigned)   # order-stable
+    else:
+        skills = tuple(mock_exam_service._configured_sections(exam))  # ('listening'?, 'reading'?, 'writing')
+        if exam.get("speaking_topic_set"):
+            skills = skills + ("speaking",)
+    if sitting.get("writing_not_applicable_at"):
+        # MOCKLRONLY-0104: this sitting alone took no Writing — the reviewer
+        # bands only what was set; every other sitting keeps Writing required.
+        skills = tuple(s for s in skills if s != "writing")
     return skills
 
 
@@ -1273,10 +1281,12 @@ def roster(mock_exam_id: str) -> list[dict]:
     the admin's. Includes still-in-progress sittings (no review row yet →
     review_id=None, not clickable into detail). Excludes voided sittings.
     Batched attempt/review lookups avoid N+1. Ordered by student name."""
+    from services import mock_exam_service  # local import avoids import-order coupling
     sittings = supabase_admin.table("mock_exam_sittings").select(
         "id, user_id, status, listening_attempt_id, reading_attempt_id, "
         "writing_submission, essay_task1_id, essay_task2_id, speaking_session_ids, "
-        "needs_retest, assigned_skills",
+        "needs_retest, assigned_skills, writing_not_applicable_at, "
+        "listening_submitted_at, reading_submitted_at, writing_submitted_at",
     ).eq("mock_exam_id", str(mock_exam_id)).neq("status", "void").execute().data or []
     if not sittings:
         return []
@@ -1292,7 +1302,7 @@ def roster(mock_exam_id: str) -> list[dict]:
         if not ids:
             return {}
         rows = supabase_admin.table(table).select(
-            "id, score, band_estimate, grading_details",
+            "id, status, score, band_estimate, grading_details",
         ).in_("id", ids).execute().data or []
         return {r["id"]: r for r in rows}
 
@@ -1345,8 +1355,19 @@ def roster(mock_exam_id: str) -> list[dict]:
         ws = s.get("writing_submission") or {}
         rv = review_by_sitting.get(s["id"]) or {}
         _wb = _writing_band(rv)
+        _marked = bool(s.get("writing_not_applicable_at"))
+        _na_eligible = False
+        if not _marked and not rv.get("id") and exam:
+            _la = l_by_id.get(s.get("listening_attempt_id")) or {}
+            _ra = r_by_id.get(s.get("reading_attempt_id")) or {}
+            _na_eligible = mock_exam_service.writing_na_ineligibility(
+                s, exam,
+                {"listening": _la.get("status"), "reading": _ra.get("status")},
+            ) is None
         out.append({
             "sitting_id":     s["id"],
+            "writing_not_applicable": _marked,
+            "writing_na_eligible":    _na_eligible,
             "review_id":      rv.get("id"),
             "student_name":   names.get(s.get("user_id"), "—"),
             "sitting_status": s.get("status"),
