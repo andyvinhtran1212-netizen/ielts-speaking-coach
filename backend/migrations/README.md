@@ -22,7 +22,8 @@ and must not be "filled in" by tooling:
 Take the next number after the highest `present` or `reserved` row in
 [`register.tsv`](register.tsv), add your row (`reserved`, owner = your PR or
 task ID) in the same PR as the file, and change it to `present` when the file
-lands. Do **not** assume the sequence is dense. As of 2026-11-26 the highest is `509`
+lands. Do **not** assume the sequence is dense. As of 2026-11-30 the highest is `512`
+(LISTENLEASE-0105 Listening answer write lease; 510 and 511 are held by 0104 and #2768); before it `509`
 (course-give idempotency hotfix, #2693/#2694); `505` is COURSEACCESS-0055 FR-048
 (retention purge RPC, G04-T10b) and `503` is COURSEACCESS-0055 G04-T07
 per-attempt credit settlement (Andy 2026-11-23); 504, 506 and 507 are reserved; before them `502`
@@ -33,7 +34,7 @@ band 501+ of the commercialization register); 381 and 382 are reserved for FU-22
 (383, 384, 385, 387, 388, 389 and 502 present; 386 abandoned; Andy,
 2026-11-20, `specs/0055-course-access-credits-enrollment/approval-decision.md`),
 504 is reserved for #2600 and 505 for COURSEACCESS-0055 G04-T10b,
-so the next new migration is `510`. The free numbers below 501 (bands 401–499
+so the next new migration is `513`. The free numbers below 501 (bands 401–499
 and 500) are assigned only by the Leader from the commercialization register;
 the PR that takes one adds its row.
 `383` is `pending_feature course_commerce` (COURSEACCESS-0055 T001, spec label

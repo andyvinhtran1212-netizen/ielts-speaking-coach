@@ -68,9 +68,47 @@ from .admin_audit import _sign_programme_visual_url
 
 
 class TestAttemptAnswerPatchRequest(BaseModel):
+    """One answer save. ``base_value`` and ``lease_token`` (LISTENLEASE-0105)
+    are read only for an attempt in guarded mode; a legacy attempt ignores them
+    entirely. ``base_value`` is the value the client last saw stored for this
+    question (``null`` = no answer); whether it was sent is told apart from
+    ``null`` by ``model_fields_set``."""
     model_config = ConfigDict(extra="forbid")
     q_num:       int
     user_answer: str
+    base_value:  str | None = None
+    lease_token: str | None = None
+
+
+class ListeningWriteLeaseTakeResponse(BaseModel):
+    """LISTENLEASE-0105 FR-002/FR-003: the opaque token of the tab that now
+    holds the write right, and how long it stays valid while idle."""
+    model_config = ConfigDict(extra="forbid")
+    lease_token: str
+    expires_in_seconds: int
+
+
+class ListeningWriteLeaseRenewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    lease_token: str
+
+
+class ListeningWriteLeaseRenewResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expires_in_seconds: int
+
+
+class ListeningAttemptSubmitRequest(BaseModel):
+    """Optional body of the first submit. ``lease_token`` is required only for
+    an attempt in guarded mode (LISTENLEASE-0105 FR-006); a legacy attempt and a
+    receipt retry send nothing."""
+    model_config = ConfigDict(extra="forbid")
+    lease_token: str | None = None
+
+
+class ListeningAttemptAbandonRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    lease_token: str | None = None
 
 
 class PracticeCheckRequest(BaseModel):

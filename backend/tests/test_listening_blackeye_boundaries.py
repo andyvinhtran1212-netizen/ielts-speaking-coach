@@ -30,6 +30,8 @@ SIDES = [
     ("post", "renderer-affinity", {"renderer_affinity": "next"}, 503),
     ("post", "playback-started", {"playback_claim_id": "00000000-0000-0000-0000-000000000001"}, 503),
     ("post", "abandon", None, 409),
+    ("post", "write-lease", None, 404),
+    ("post", "write-lease/renew", {"lease_token": "00000000-0000-0000-0000-000000000009"}, 404),
     ("post", "post-test-capture", {"items": []}, 422),
     ("post", "items/1/events", {"event_id": "00000000-0000-0000-0000-000000000002", "event_name": "correction_result_seen"}, 422),
 ]
@@ -332,6 +334,8 @@ POST /api/listening/tests/attempts/{attempt_id}/playback-started
 POST /api/listening/tests/attempts/{attempt_id}/questions/{q_num}/reveal
 POST /api/listening/tests/attempts/{attempt_id}/renderer-affinity
 POST /api/listening/tests/attempts/{attempt_id}/submit
+POST /api/listening/tests/attempts/{attempt_id}/write-lease
+POST /api/listening/tests/attempts/{attempt_id}/write-lease/renew
 POST /api/listening/tests/dictation/attempts/{attempt_id}/renderer-affinity
 POST /api/listening/tests/dictation/attempts/{attempt_id}/sentences/{sentence_idx}
 POST /api/listening/tests/{test_id}/attempts
