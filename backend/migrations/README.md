@@ -22,7 +22,7 @@ and must not be "filled in" by tooling:
 Take the next number after the highest `present` or `reserved` row in
 [`register.tsv`](register.tsv), add your row (`reserved`, owner = your PR or
 task ID) in the same PR as the file, and change it to `present` when the file
-lands. Do **not** assume the sequence is dense. As of 2026-11-26 the highest is `511`
+lands. Do **not** assume the sequence is dense. As of 2026-11-30 the highest is `511`
 (`511` is COURSEACCESS-0055 G04-T06, one live access-code grant per course; course-give idempotency hotfix is `509`, #2693/#2694; `510` stays held for spec 0104); `505` is COURSEACCESS-0055 FR-048
 (retention purge RPC, G04-T10b) and `503` is COURSEACCESS-0055 G04-T07
 per-attempt credit settlement (Andy 2026-11-23); 504, 506 and 507 are reserved; before them `502`
