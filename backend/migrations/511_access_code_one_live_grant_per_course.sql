@@ -22,6 +22,11 @@
 -- (fn_activation_serialize returns activation_error; the API answers 409), and
 -- no credit is written.
 --
+-- Time: both sides of "live" and the start of the new grant use clock_timestamp()
+-- read after the lock is held (not statement_timestamp()), and a client-stamped
+-- used_at is clamped to that clock, so a grant committed by the lock's previous
+-- holder always counts as started, whatever order the statements began in.
+--
 -- Lock order note: fn_activation_serialize (359) holds the user row FOR UPDATE,
 -- then this advisory lock; an admin grant holds the advisory lock, then its
 -- entitlement INSERT takes KEY SHARE on the same user row. Two such calls for one
@@ -62,6 +67,7 @@ DECLARE
     v_product public.course_products%ROWTYPE;
     v_days integer;
     v_starts timestamptz;
+    v_now timestamptz;
     v_entitlement uuid;
     v_revoked boolean := coalesce(NEW.is_revoked, false) OR NOT coalesce(NEW.is_active, true);
 BEGIN
@@ -88,17 +94,26 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM public.entitlements
                     WHERE source = 'access_code' AND source_ref = NEW.id AND user_id = NEW.used_by) THEN
         PERFORM public.fn_credit_lock_user(NEW.used_by);
+        -- The clock is read AFTER the lock is held, never statement_timestamp():
+        -- statements may start in the opposite order to the order in which they
+        -- take the lock, and the grant just committed by the other transaction
+        -- starts at a time later than this statement's start.
+        v_now := clock_timestamp();
         IF EXISTS (SELECT 1 FROM public.entitlements e
                     WHERE e.user_id = NEW.used_by AND e.course_id = v_product.course_id
                       AND e.status = 'active'
-                      AND e.starts_at <= statement_timestamp()
-                      AND (e.expires_at IS NULL OR e.expires_at > statement_timestamp())) THEN
+                      AND e.starts_at <= v_now
+                      AND (e.expires_at IS NULL OR e.expires_at > v_now)) THEN
             RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'already_has_course';
         END IF;
     END IF;
 
     v_days := coalesce(NEW.grant_days, v_product.access_days);
-    v_starts := coalesce(NEW.used_at, statement_timestamp());
+    -- A code is never used in the future: clamp a client-stamped used_at (the admin
+    -- generate-and-assign path sends the app clock) to the database clock taken
+    -- after the lock, so this grant is already "started" for the next one's check.
+    v_now := coalesce(v_now, clock_timestamp());
+    v_starts := least(coalesce(NEW.used_at, v_now), v_now);
     INSERT INTO public.entitlements (user_id, product_id, course_id, source, source_ref,
                                      starts_at, expires_at)
     VALUES (NEW.used_by, v_product.id, v_product.course_id, 'access_code', NEW.id, v_starts,

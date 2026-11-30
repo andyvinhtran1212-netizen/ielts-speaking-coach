@@ -423,3 +423,28 @@ def test_generate_and_assign_maps_the_trigger_refusal_to_409(monkeypatch):
     with pytest.raises(HTTPException) as e:
         _run(access_code_admin.generate_and_assign_code(body, "Bearer x"))
     assert e.value.status_code == 409 and e.value.detail["error_code"] == "already_has_course"
+
+
+@pytest.mark.parametrize("sqlstate", ["40P01", "55P03"])
+def test_generate_and_assign_reports_a_grant_deadlock_or_lock_timeout_as_retryable(monkeypatch, sqlstate):
+    db = FakeDB(users=[{"id": USER}], course_products=[{"id": PRODUCT, "kind": "class", "archived_at": None}])
+
+    async def admin(_auth): return {"id": "admin-1"}
+    monkeypatch.setattr(access_code_admin, "require_admin", admin)
+    monkeypatch.setattr(access_code_admin, "supabase_admin", db)
+    monkeypatch.setattr(admin_common, "supabase_admin", db)
+    monkeypatch.setattr(ent, "fetch_products", lambda _ids: {PRODUCT: {"id": PRODUCT, "course_id": COURSE}})
+    monkeypatch.setattr(ent, "has_course_entitlement", lambda *_a, **_k: False)
+
+    async def not_archived(*_a, **_k): return None
+    monkeypatch.setattr(access_code_admin, "_refuse_archived_cohort", not_archived)
+
+    def deadlock(**_kw):
+        raise RuntimeError("{'message': 'deadlock detected', 'code': '%s'}" % sqlstate)
+    monkeypatch.setattr(access_code_admin, "_issue_code_and_assign", deadlock)
+    body = access_code_admin.GenerateAndAssignRequest(user_id=USER, code_type="direct", cohort_id=COHORT,
+                                                     product_id=PRODUCT, grant_credits=5)
+    with pytest.raises(HTTPException) as e:
+        _run(access_code_admin.generate_and_assign_code(body, "Bearer x"))
+    assert e.value.status_code == 503 and e.value.detail["error_code"] == "grant_conflict"
+    assert e.value.headers == {"Retry-After": "2"}

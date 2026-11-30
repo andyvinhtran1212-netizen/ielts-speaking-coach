@@ -876,6 +876,12 @@ async def generate_and_assign_code(
         if product_grant and "already_has_course" in str(exc):
             raise HTTPException(409, {"error_code": "already_has_course",
                                       "message": "Người này đã có khoá này."}) from None
+        # A deadlock or lock timeout against a concurrent grant of the same learner is
+        # retryable: PostgreSQL rolled the statement back, so no code was created.
+        if product_grant and ("40P01" in str(exc) or "55P03" in str(exc)):
+            raise HTTPException(503, {"error_code": "grant_conflict",
+                                      "message": "Có thao tác cấp quyền khác đang chạy cho người này. Thử lại sau vài giây."},
+                                headers={"Retry-After": "2"}) from None
         raise
 
     _activate_with_issued_code(body.user_id, new_code)

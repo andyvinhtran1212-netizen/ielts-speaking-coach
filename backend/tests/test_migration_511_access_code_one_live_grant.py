@@ -51,8 +51,11 @@ def test_guard_order_lock_then_check_then_grant_and_only_for_a_first_grant():
     assert own < lock < check < grant < ledger
     # "Live" is has_course_entitlement's test: active, started, not expired.
     live = function[lock:check]
-    assert "e.status = 'active'" in live and "e.starts_at <= statement_timestamp()" in live
-    assert "e.expires_at IS NULL OR e.expires_at > statement_timestamp()" in live
+    assert "e.status = 'active'" in live and "e.starts_at <= v_now" in live
+    assert "e.expires_at IS NULL OR e.expires_at > v_now" in live
+    # The clock is read after the lock, and statement_timestamp() is not used for the check.
+    assert live.index("fn_credit_lock_user") < live.index("v_now := clock_timestamp()")
+    assert "statement_timestamp()" not in _body(FORWARD).split("AS $$", 1)[1]
 
 
 def test_everything_but_the_guard_is_the_383_body():
@@ -65,7 +68,12 @@ def test_everything_but_the_guard_is_the_383_body():
         return sql[start:sql.index("$$;", start)]
     guard = re.search(r"    -- FR-009, under the learner's lock.*?(?=    v_days := )", function(FORWARD), re.S).group(0)
     assert "fn_credit_lock_user" in guard and "already_has_course" in guard
-    assert squash(function(FORWARD).replace(guard, "")) == squash(function(M383))
+    body = function(FORWARD).replace(guard, "")
+    # Two more deltas, both about the clock: v_now, and used_at clamped to it.
+    body = body.replace("    v_now timestamptz;\n", "")
+    clamp = re.search(r"    -- A code is never used in the future.*?v_starts := least\(coalesce\(NEW.used_at, v_now\), v_now\);", body, re.S).group(0)
+    body = body.replace(clamp, "    v_starts := coalesce(NEW.used_at, statement_timestamp());")
+    assert squash(body) == squash(function(M383))
 
 
 def test_register_policy_readme_and_rollback():
@@ -270,3 +278,49 @@ async def test_rollback_restores_the_383_behaviour_and_keeps_every_row(pg):
     with pytest.raises(asyncpg.RaiseError, match="already_has_course"):
         await pg.code(third, credits=1, used_by=user)
     assert await pg.counts(user) == (2, 12)                     # nothing was deleted either way
+
+
+@pytest.mark.asyncio
+async def test_statement_start_order_opposite_to_lock_order_still_refuses(pg):
+    """Repo Guard HOLD (round 2): B's statement starts first but gets the learner lock second.
+
+    A's entitlement starts at A's (later) statement time. A check against B's
+    ``statement_timestamp()`` would call that grant "not started yet" and let B
+    grant too; the guard must read the clock after it holds the lock.
+    """
+    user = await pg.user()
+    first, second = await pg.class_products()
+    code_a, code_b = await pg.code(first, credits=5), await pg.code(second, credits=7)
+    con_a, con_b = await pg.connect(), await pg.connect()
+    # B's statement starts now, sleeps one second, and only then reaches its row.
+    task_b = asyncio.create_task(con_b.execute(
+        "WITH wait AS (SELECT pg_sleep(1)) "
+        "UPDATE access_codes SET is_used = true, used_by = $2, used_at = clock_timestamp() "
+        "FROM wait WHERE id = $1", code_b, user))
+    await asyncio.sleep(0.3)
+    await pg.use(code_a, user, con=con_a)       # A starts later, takes the lock first, commits
+    assert not task_b.done()
+    with pytest.raises(asyncpg.RaiseError, match="already_has_course"):
+        await task_b
+    assert await pg.counts(user) == (1, 5)
+    assert await pg.con.fetchval("SELECT is_used FROM access_codes WHERE id = $1", code_b) is False
+
+
+@pytest.mark.asyncio
+async def test_a_client_clock_ahead_of_the_database_does_not_hide_the_grant(pg):
+    """generate-and-assign stamps used_at from the app clock; the entitlement must not start in the DB's future."""
+    user = await pg.user()
+    first, second = await pg.class_products()
+    ahead = _ahead(1)
+    await pg.con.execute(
+        "INSERT INTO access_codes (code, product_id, grant_credits, is_used, used_by, used_at) "
+        "VALUES ('AHEAD0000001', $1, 5, true, $2, $3)", first, user, ahead)
+    starts = await pg.con.fetchval("SELECT starts_at FROM entitlements WHERE user_id = $1", user)
+    assert starts <= await pg.con.fetchval("SELECT clock_timestamp()")
+    with pytest.raises(asyncpg.RaiseError, match="already_has_course"):
+        await pg.code(second, credits=7, used_by=user)
+    # A genuinely future-dated entitlement of another source still does not block a grant.
+    other = await pg.user()
+    await pg.entitlement(other, first, starts=_ahead(30), days=30)
+    await pg.code(second, credits=1, used_by=other)
+    assert (await pg.counts(other))[0] == 2
