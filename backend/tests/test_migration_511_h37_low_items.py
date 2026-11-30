@@ -5,10 +5,12 @@ L1 PATCH error_code, L2 missing-product pre-check, L3 lock_timeout in the grant,
 L4 describe_code_grant inputs, L5 rollback postcondition (PostgreSQL parts run with TEST_PG_URL).
 """
 import asyncio
+import os
 import re
 
 import asyncpg
 import pytest
+import pytest_asyncio
 from fastapi import HTTPException
 
 import test_access_code_product_t06 as t06
@@ -104,6 +106,29 @@ def test_l5_the_rollback_postcondition_checks_search_path_execute_and_trigger():
 
 
 # PostgreSQL ─────────────────────────────────────────────────────────────────
+@pytest_asyncio.fixture(autouse=True)
+async def _supabase_roles_with_their_real_attributes():
+    """Repo Guard HOLD on #2780: the shared 511 fixture runs a bare ``CREATE ROLE
+    service_role``. Roles are cluster-wide and survive the test, so when this file ran
+    first on a clean cluster the role existed WITHOUT BYPASSRLS and every later test
+    that only creates a missing role (class_action_log, account_erasure_job) failed.
+    Create them here, before that fixture, with the attributes Supabase gives them, so
+    the result no longer depends on test order. Only when TEST_PG_URL is configured."""
+    if not os.environ.get("TEST_PG_URL"):
+        yield
+        return
+    con = await asyncpg.connect(m511.m384._url())
+    try:
+        await con.execute("""DO $$ BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role NOLOGIN BYPASSRLS; END IF;
+        END $$""")
+    finally:
+        await con.close()
+    yield
+
+
 @pytest.mark.asyncio
 async def test_l3_a_grant_stuck_behind_the_learner_lock_fails_with_55P03_and_leaves_nothing(pg):  # noqa: F811
     user = await pg.user()
