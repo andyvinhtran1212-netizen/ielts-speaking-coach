@@ -50,23 +50,23 @@ Repo ứng dụng: `andyvinhtran1212-netizen/ielts-speaking-coach`. Bare repo ch
 
 ---
 
-## 4. Toàn cảnh hàng đợi PR đang mở (26 PR ngày 30/11/2026)
+## 4. Toàn cảnh hàng đợi PR đang mở (22 PR ngày 30/11/2026, sau khi đóng 7 PR theo lệnh Andy)
 
-### A. 16 PR sản phẩm (đều đang HOLD / `[HOÃN]` / WIP hoặc chờ điều kiện riêng)
+### A. 14 PR sản phẩm (đều đang HOLD / `[HOÃN]` / WIP hoặc chờ điều kiện riêng)
 
 | Nhóm | PR | Nhánh / Head SHA | Trạng thái & Điều kiện mở khóa |
 |---|---|---|---|
 | **Speaking QA HOLD (1)** | `#2709` | `24f0bc47` | Ready, `CLEAN`. Giữ **HOLD `7234921905`** chờ QA trực tiếp trên staging khi phiên thật sự hết hạn lúc chờ gửi audio. |
-| **Admin mig 446 / `[HOÃN]` (5)** | `#2595` | `98f4124e` | Ready, `CLEAN`. Giữ **HOLD rollout `7208833141`** + migration `446`. Kéo theo Drafts `#2612` (`427ffca9`), `#2631` (`5a16ca74`), `#2661` (`76219712`, cờ `ADMIN_FRAME_V2`), và `#2666` (`b293cf41`, `[HOÃN]`). |
+| **Admin mig 446 (4)** | `#2595` | `98f4124e` | Ready, `CLEAN`. Giữ **HOLD rollout `7208833141`** + migration `446`. Kéo theo Drafts `#2612` (`427ffca9`), `#2631` (`5a16ca74`), `#2661` (`76219712`, cờ `ADMIN_FRAME_V2`); `#2666` đã đóng 30/11. |
 | **Listening CAS hoãn theo A3 (4)** | `#2733` | `0cfd7181` | `DIRTY`. Hoãn theo quyết định A3 (`7250955859`) chờ tách spec CAS backend. Kéo theo Draft `#2738` (`a05f8402`) và 2 Draft cũ `#2557` (`3e381bfb`), `#2584` (`4e6fbe54`). |
 | **VietQR HOLD theo A3 (2)** | `#2746` | `e2359d43` | Draft, `CLEAN`. Giữ **HOLD** theo A3 chờ hoàn thiện màn thanh toán `G05-T12`; Draft gốc `#2486` (`1192beff`) giữ mở đến khi `#2746` merge. |
 | **Writing R119 HOLD (3)** | `#2729` | `1a7eb0da` | Draft, `BLOCKED`. Giữ **HOLD `7237605325`** (bản `50492eec` & `#2590` `5bec8a88` giữ mở làm cha cũ). |
-| **Mock mig 510 WIP (1)** | `#2717` | `3ba0ea45` | Draft, `DIRTY`, `[WIP, paused]`. Đã có bản sửa rollback `510` ở `Aver-worktrees/aver-2717-rollback`, chờ chốt đồng bộ nhánh. |
 
-### B. 10 PR Dependabot mới (mở sau promote `#2750`)
+### B. 6 PR Dependabot mới (mở sau promote `#2750`)
 
 - **6 PR nhắm `staging`:** `#2753` (`actions/setup-node`), `#2754` (`actions/download-artifact`), `#2755` (`@playwright/test`), `#2756` (`tailwindcss`), `#2757` (`lucide`), `#2758` (`backend-requirements`, 24 package).
-- **4 PR nhắm `main`:** `#2759` (`glob` & `@sentry/nextjs`), `#2760` (`source-map-js`), `#2761` (`minimatch` & `@sentry/nextjs`), `#2762` (`pytest`).
+- `#2759`–`#2763` (nhắm thẳng `main`) đã đóng 30/11 theo lệnh Andy; bản cập nhật gom vào lô nhắm `staging`.
+- `#2666` và `#2717` đã đóng 30/11 theo lệnh Andy (giữ nhánh). `#2717` còn bản sửa rollback `510` ở `Aver-worktrees/aver-2717-rollback`, mở lại bằng phiếu mới sau khi spec 0104 được duyệt.
 - *(9 PR Dependabot cũ `#2683`–`#2691` đã được đóng trong Wave 3 cùng `#2622`, `#2596`, `#2589`; chuỗi 7 PR học viên `#2635` → `#2628` → `#2636` → `#2621` → `#2602` → `#2588` → `#2570` và `#2616` đã đóng trong Wave 4–5, giữ nguyên toàn bộ nhánh.)*
 
 ---
@@ -76,6 +76,6 @@ Repo ứng dụng: `andyvinhtran1212-netizen/ielts-speaking-coach`. Bare repo ch
 1. **Merge PR cập nhật bộ nhớ chung này** (`codex/shared-memory-20261130` → `staging`) sau khi Andy duyệt & CI đạt, rồi đồng bộ lại liên kết trong `AVER-TIEN-DO` nếu cần.
 2. **Giám sát production 48–72 giờ & smoke nghiệm thu** (khi Andy duyệt phạm vi tài khoản thử/tài khoản tổng hợp trên `main@612ba080`).
 3. **Đợt bảo trì & xử lý tiếp theo (cần duyệt riêng từng nhóm):**
-   - Rà soát & phân loại 10 PR Dependabot mới (`#2753`–`#2762`).
+   - Rà soát & phân loại 6 PR Dependabot nhắm `staging` (`#2753`–`#2758`).
    - Kiểm tra QA trực tiếp `#2709` trên staging (`7234921905`) và mở follow-up PR cho nhánh `_advanceTestMode` của `#2721`.
    - Tách spec CAS backend cho Listening (`#2733`/`#2738`) và hoàn tất màn thanh toán `G05-T12` trước khi mở `#2746`.
