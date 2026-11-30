@@ -431,3 +431,48 @@ def test_write_guarded_read_reports_true_only_for_a_guarded_attempt(monkeypatch)
     assert attempts_mod._attempt_write_guarded(ATT) is True
     db.row.pop("write_guard_at")
     assert attempts_mod._attempt_write_guarded(ATT) is False
+
+
+# Repo Guard HOLD at c4c2a07: a legacy settle must be bound to "not guarded" at write time.
+def _guard_after_read(db, monkeypatch):
+    """Another tab takes a lease AFTER the route read the attempt as legacy."""
+    original = attempts_mod._legacy_bound
+
+    def read_then_takeover(attempt):
+        bound = original(attempt)
+        db.row.update(write_guard_at="2026-11-30T00:00:00+00:00", write_lease_token=TOKEN,
+                      write_lease_expires_at=FUTURE)
+        return bound
+    monkeypatch.setattr(attempts_mod, "_legacy_bound", read_then_takeover)
+
+
+def test_legacy_submit_cannot_settle_an_attempt_that_became_guarded_after_the_read(wire, monkeypatch):
+    db = wire(_attempt(write_guard_at=None))                 # a database with 512, attempt still legacy
+    _guard_after_read(db, monkeypatch)
+    assert _reason(_error(lambda: _submit(body=False))) == "lease_required"
+    assert db.row["status"] == "in_progress"
+    assert any(("null", "write_guard_at", None) in call for call in db.finalize_calls)
+
+
+def test_legacy_submit_without_migration_512_binds_nothing(wire):
+    db = wire(_attempt())                                    # no write_guard_at column at all
+    _submit(body=False)
+    assert db.row["status"] == "submitted"
+    assert all(not any(f[1] == "write_guard_at" for f in call) for call in db.finalize_calls)
+
+
+def test_deadline_collect_and_receipt_retry_stay_apart_from_the_legacy_bound(wire, monkeypatch):
+    db = wire(_guarded(sitting_id="sit-1"))
+    monkeypatch.setattr(attempts_mod, "_mock_sealed", lambda _a: True)
+    monkeypatch.setattr(attempts_mod, "_mock_section_deadline_passed", lambda _a: True)
+    _submit(body=False)                                       # guarded + deadline: settles, no guard filter
+    assert db.row["status"] == "submitted"
+    assert all(not any(f[1] == "write_guard_at" for f in call) for call in db.finalize_calls)
+
+
+def test_legacy_abandon_cannot_close_an_attempt_that_became_guarded_after_the_read(wire, monkeypatch):
+    monkeypatch.setattr(attempts_mod, "record_explicit_exam_abandonment", AsyncMock())
+    db = wire(_attempt(write_guard_at=None))
+    _guard_after_read(db, monkeypatch)
+    assert _reason(_error(lambda: _abandon(body=False))) == "lease_required"
+    assert db.row["status"] == "in_progress"

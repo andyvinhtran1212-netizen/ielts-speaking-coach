@@ -74,6 +74,12 @@ BEGIN
 END;
 $$;
 
+-- Time rule for the three functions below: PostgreSQL's now() is fixed at the
+-- start of the TRANSACTION, so a call that waited on the attempt row lock would
+-- judge expiry (and promise a TTL) from before the wait. Each function takes
+-- the row lock FIRST, then reads clock_timestamp() once (v_now) and uses that
+-- one instant for every check and for the new expiry.
+
 -- Take (or re-take) the write lease. p_allow_new = the admission setting:
 -- when false an attempt that is not yet guarded stays legacy (NULL result).
 CREATE OR REPLACE FUNCTION public.fn_listening_take_write_lease(
@@ -83,22 +89,31 @@ RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
-DECLARE v_token uuid; v_expires timestamptz; v_ttl integer;
+DECLARE
+    v_status text; v_resume timestamptz; v_guard timestamptz;
+    v_token uuid; v_expires timestamptz; v_ttl integer; v_now timestamptz;
 BEGIN
     v_ttl := GREATEST(5, LEAST(COALESCE(p_ttl_seconds, 60), 600));
-    UPDATE public.listening_test_attempts a
-       SET write_guard_at = COALESCE(a.write_guard_at, now()),
-           write_lease_token = gen_random_uuid(),
-           write_lease_expires_at = now() + make_interval(secs => v_ttl)
+    SELECT a.status, a.resume_expires_at, a.write_guard_at
+      INTO v_status, v_resume, v_guard
+      FROM public.listening_test_attempts a
      WHERE a.id = p_attempt_id AND a.user_id = p_user_id
-       AND a.status = 'in_progress'
-       AND a.resume_expires_at > now()
-       AND (a.write_guard_at IS NOT NULL OR COALESCE(p_allow_new, false))
-    RETURNING a.write_lease_token, a.write_lease_expires_at
-         INTO v_token, v_expires;
-    IF v_token IS NULL THEN
+       FOR UPDATE;
+    IF NOT FOUND THEN
         RETURN NULL;
     END IF;
+    v_now := clock_timestamp();
+    IF v_status IS DISTINCT FROM 'in_progress' OR v_resume IS NULL OR v_resume <= v_now
+       OR (v_guard IS NULL AND NOT COALESCE(p_allow_new, false)) THEN
+        RETURN NULL;
+    END IF;
+    v_token := gen_random_uuid();
+    v_expires := v_now + make_interval(secs => v_ttl);
+    UPDATE public.listening_test_attempts a
+       SET write_guard_at = COALESCE(a.write_guard_at, v_now),
+           write_lease_token = v_token,
+           write_lease_expires_at = v_expires
+     WHERE a.id = p_attempt_id;
     RETURN jsonb_build_object('lease_token', v_token, 'expires_at', v_expires);
 END;
 $$;
@@ -113,20 +128,31 @@ RETURNS timestamptz
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
-DECLARE v_expires timestamptz; v_ttl integer;
+DECLARE
+    v_status text; v_resume timestamptz; v_guard timestamptz; v_token uuid;
+    v_expires timestamptz; v_ttl integer; v_now timestamptz;
 BEGIN
     IF p_token IS NULL THEN
         RETURN NULL;
     END IF;
     v_ttl := GREATEST(5, LEAST(COALESCE(p_ttl_seconds, 60), 600));
-    UPDATE public.listening_test_attempts a
-       SET write_lease_expires_at = now() + make_interval(secs => v_ttl)
+    SELECT a.status, a.resume_expires_at, a.write_guard_at, a.write_lease_token
+      INTO v_status, v_resume, v_guard, v_token
+      FROM public.listening_test_attempts a
      WHERE a.id = p_attempt_id AND a.user_id = p_user_id
-       AND a.status = 'in_progress'
-       AND a.resume_expires_at > now()
-       AND a.write_guard_at IS NOT NULL
-       AND a.write_lease_token = p_token
-    RETURNING a.write_lease_expires_at INTO v_expires;
+       FOR UPDATE;
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+    v_now := clock_timestamp();
+    IF v_status IS DISTINCT FROM 'in_progress' OR v_resume IS NULL OR v_resume <= v_now
+       OR v_guard IS NULL OR v_token IS DISTINCT FROM p_token THEN
+        RETURN NULL;
+    END IF;
+    v_expires := v_now + make_interval(secs => v_ttl);
+    UPDATE public.listening_test_attempts a
+       SET write_lease_expires_at = v_expires
+     WHERE a.id = p_attempt_id;
     RETURN v_expires;
 END;
 $$;
@@ -148,7 +174,7 @@ AS $$
 DECLARE
     v_status text; v_resume timestamptz; v_guard timestamptz;
     v_token uuid; v_lease_exp timestamptz; v_answers jsonb;
-    v_stored text; v_has boolean; v_count integer; v_ttl integer;
+    v_stored text; v_has boolean; v_count integer; v_ttl integer; v_now timestamptz;
 BEGIN
     v_ttl := GREATEST(5, LEAST(COALESCE(p_ttl_seconds, 60), 600));
     SELECT a.status, a.resume_expires_at, a.write_guard_at,
@@ -160,7 +186,8 @@ BEGIN
     IF NOT FOUND THEN
         RETURN jsonb_build_object('ok', false, 'reason', 'not_found');
     END IF;
-    IF v_status IS DISTINCT FROM 'in_progress' OR v_resume IS NULL OR v_resume <= now() THEN
+    v_now := clock_timestamp();      -- after the lock: the instant every check below uses
+    IF v_status IS DISTINCT FROM 'in_progress' OR v_resume IS NULL OR v_resume <= v_now THEN
         RETURN jsonb_build_object('ok', false, 'reason', 'not_open');
     END IF;
     IF v_guard IS NULL THEN
@@ -172,7 +199,7 @@ BEGIN
     IF v_token IS DISTINCT FROM p_token THEN
         RETURN jsonb_build_object('ok', false, 'reason', 'lease_lost');
     END IF;
-    IF v_lease_exp IS NULL OR v_lease_exp <= now() THEN
+    IF v_lease_exp IS NULL OR v_lease_exp <= v_now THEN
         RETURN jsonb_build_object('ok', false, 'reason', 'lease_expired');
     END IF;
 
@@ -189,7 +216,7 @@ BEGIN
     -- nothing, still count as an accepted call that extends the lease.
     IF v_has AND v_stored IS NOT DISTINCT FROM COALESCE(p_user_answer, '') THEN
         UPDATE public.listening_test_attempts a
-           SET write_lease_expires_at = now() + make_interval(secs => v_ttl)
+           SET write_lease_expires_at = v_now + make_interval(secs => v_ttl)
          WHERE a.id = p_attempt_id;
         RETURN jsonb_build_object('ok', true, 'applied', false,
             'answer_count', jsonb_array_length(COALESCE(v_answers, '[]'::jsonb)));
@@ -200,7 +227,7 @@ BEGIN
     END IF;
 
     UPDATE public.listening_test_attempts a
-       SET write_lease_expires_at = now() + make_interval(secs => v_ttl),
+       SET write_lease_expires_at = v_now + make_interval(secs => v_ttl),
            answers = (
            SELECT COALESCE(jsonb_agg(s.x ORDER BY
                CASE WHEN s.x->>'q_num' ~ '^[0-9]+$'
@@ -211,7 +238,7 @@ BEGIN
                  UNION ALL
                  SELECT jsonb_build_object('q_num', p_q_num,
                      'user_answer', COALESCE(p_user_answer, ''),
-                     'answered_at', to_jsonb(now()))
+                     'answered_at', to_jsonb(v_now))
              ) s
        )
      WHERE a.id = p_attempt_id

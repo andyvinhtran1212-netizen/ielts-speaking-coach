@@ -866,6 +866,23 @@ def _require_current_lease_token(attempt: dict, token: str | None) -> None:
         raise _lease_conflict("lease_lost")
 
 
+def _legacy_bound(attempt: dict) -> bool:
+    """The attempt was read as NOT guarded on a database that has migration 512
+    (the row carries the column). The settling UPDATE of such an attempt must
+    still require it to be unguarded at write time, or a takeover between the
+    read and the write would let a legacy settle drop answers another tab holds.
+    Without 512 the column is absent: nothing to bind, nothing can be guarded."""
+    return "write_guard_at" in attempt and not attempt.get("write_guard_at")
+
+
+def _raise_if_became_guarded(fresh: dict) -> None:
+    """A legacy-bound settling UPDATE missed on a still-open attempt that is
+    now guarded: another tab took a lease after the read. The caller sent no
+    token (it believed the attempt legacy), so say so."""
+    if _attempt_is_guarded(fresh) and fresh.get("status") == "in_progress":
+        raise _lease_conflict("lease_required")
+
+
 def _lease_end_columns(guarded: bool) -> dict:
     """Submit and abandon end the lease: the token and its expiry are cleared in
     the same UPDATE that settles the status. Legacy attempts write nothing new."""
@@ -1651,6 +1668,7 @@ async def submit_listening_test_attempt(
     # one. A legacy attempt is untouched (no token, no extra column written).
     lease_bind: str | None = None
     guarded_submit = _attempt_is_guarded(attempt)
+    legacy_bound = _legacy_bound(attempt)
     if guarded_submit and not _mock_section_deadline_passed(attempt):
         lease_bind = _parse_lease_token(body.lease_token if body else None, strict=True)
         _require_current_lease_token(attempt, lease_bind)
@@ -1712,12 +1730,16 @@ async def submit_listening_test_attempt(
         )
         if lease_bind is not None:
             finalized = finalized.eq("write_lease_token", lease_bind)
+        elif legacy_bound:
+            finalized = finalized.is_("write_guard_at", "null")
         finalized = finalized.execute()
         if not finalized.data:
             fresh = _fetch_attempt_or_404(attempt_id, user["id"])
             if fresh.get("status") == "in_progress":
                 require_resume_active(fresh)
                 _raise_if_lease_replaced(fresh, lease_bind)
+                if legacy_bound:
+                    _raise_if_became_guarded(fresh)
             raise HTTPException(409, "Attempt đã thay đổi; hãy tải lại trạng thái.")
         return {
             "attempt_id": attempt_id,
@@ -1756,12 +1778,16 @@ async def submit_listening_test_attempt(
     )
     if lease_bind is not None:
         finalized = finalized.eq("write_lease_token", lease_bind)
+    elif legacy_bound:
+        finalized = finalized.is_("write_guard_at", "null")
     finalized = finalized.execute()
     if not finalized.data:
         fresh = _fetch_attempt_or_404(attempt_id, user["id"])
         if fresh.get("status") == "in_progress":
             require_resume_active(fresh)
             _raise_if_lease_replaced(fresh, lease_bind)
+            if legacy_bound:
+                _raise_if_became_guarded(fresh)
         raise HTTPException(409, "Attempt đã thay đổi; hãy tải lại trạng thái.")
 
     note_persisted_exam_result(finalized.data[0], expected_questions=answer_key)
@@ -1864,8 +1890,11 @@ def _abandon_listening_attempt(
         .is_("class_assignment_item_id", "null")
         .gt("resume_expires_at", now_iso)
     )
+    legacy_bound = (not guarded) and _legacy_bound(attempt)
     if bind is not None:
         query = query.eq("write_lease_token", bind)
+    elif legacy_bound:
+        query = query.is_("write_guard_at", "null")
     closed = query.execute().data or []
     body = {"attempt_id": attempt_id, "status": "abandoned"}
     if closed:
@@ -1881,6 +1910,8 @@ def _abandon_listening_attempt(
     if status == "in_progress" and not is_resume_active(fresh):
         raise _abandon_conflict("resume_expired")
     _raise_if_lease_replaced(fresh, bind)
+    if legacy_bound and _attempt_is_guarded(fresh) and status == "in_progress":
+        raise _abandon_conflict("lease_required")
     raise _abandon_conflict("attempt_changed")
 
 

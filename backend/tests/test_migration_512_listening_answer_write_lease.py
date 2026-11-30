@@ -266,6 +266,105 @@ def test_two_concurrent_saves_with_the_same_base_yield_exactly_one_success(schem
     assert winner in {"from-a", "from-b"}
 
 
+def test_rollback_holds_the_table_so_a_lease_taken_during_the_check_is_not_dropped(schema):
+    asyncpg = pytest.importorskip("asyncpg")
+    user = uuid4()
+    att = _attempt(schema, user)
+    rollback = ("SET listening.lease_admission_stopped = 'on'; " + _in_schema(ROLLBACK, schema))
+
+    async def race():
+        a = await asyncpg.connect(DB)
+        try:
+            tx = a.transaction()
+            await tx.start()
+            # A lease take is in flight (row lock held, not committed) when the rollback starts.
+            await a.fetchval(f"SELECT {schema}.fn_listening_take_write_lease($1, $2, 60, true)",
+                             uuid_(att), uuid_(user))
+            loop = asyncio.get_running_loop()
+            rolled = loop.run_in_executor(None, lambda: _try(rollback))
+            await asyncio.sleep(0.6)
+            assert not rolled.done()                          # waits for the table lock
+            await tx.commit()
+            return await rolled
+        finally:
+            await a.close()
+
+    outcome = asyncio.run(race())
+    assert "rollback_512_guarded_attempts_in_progress" in outcome   # the check sees the committed lease
+    assert psql("SELECT count(*) FROM information_schema.columns "
+                f"WHERE table_schema='{schema}' AND column_name='write_guard_at'") == "1"
+
+
+def _try(sql):
+    try:
+        psql(sql)
+        return "rolled back"
+    except RuntimeError as exc:
+        return str(exc)
+
+
+def test_a_save_that_waited_on_the_row_lock_past_the_lease_expiry_is_refused(schema):
+    asyncpg = pytest.importorskip("asyncpg")
+    user = uuid4()
+    att = _attempt(schema, user)
+    token = _take(schema, att, user)["lease_token"]
+    psql(f"UPDATE {schema}.listening_test_attempts SET write_lease_expires_at = now() + interval '1500 milliseconds' WHERE id='{att}'")
+
+    async def race():
+        a = await asyncpg.connect(DB)
+        b = await asyncpg.connect(DB)
+        try:
+            tx = a.transaction()
+            await tx.start()
+            await a.fetchval(f"SELECT 1 FROM {schema}.listening_test_attempts WHERE id=$1 FOR UPDATE", uuid_(att))
+            save = asyncio.ensure_future(b.fetchval(
+                f"SELECT {schema}.fn_upsert_listening_answer_cas($1, $2, 1, 'late', NULL, $3, 60)",
+                uuid_(att), uuid_(user), uuid_(token)))
+            await asyncio.sleep(2.2)                          # the lease expires while B waits
+            assert not save.done()
+            await tx.commit()
+            return json.loads(await save)
+        finally:
+            await a.close()
+            await b.close()
+
+    assert asyncio.run(race())["reason"] == "lease_expired"
+    assert _answers(schema, att) == []
+
+
+def test_take_and_renew_promise_the_full_ttl_from_after_the_lock(schema):
+    asyncpg = pytest.importorskip("asyncpg")
+    user = uuid4()
+    att = _attempt(schema, user)
+    old = _take(schema, att, user)["lease_token"]
+
+    async def hold_then(call_sql, *args):
+        a = await asyncpg.connect(DB)
+        b = await asyncpg.connect(DB)
+        try:
+            tx = a.transaction()
+            await tx.start()
+            await a.fetchval(f"SELECT 1 FROM {schema}.listening_test_attempts WHERE id=$1 FOR UPDATE", uuid_(att))
+            task = asyncio.ensure_future(b.fetchval(call_sql, *args))
+            await asyncio.sleep(2.0)
+            await tx.commit()
+            await task
+        finally:
+            await a.close()
+            await b.close()
+
+    asyncio.run(hold_then(f"SELECT {schema}.fn_listening_renew_write_lease($1, $2, $3, 10)",
+                          uuid_(att), uuid_(user), uuid_(old)))
+    remaining = float(psql(f"SELECT extract(epoch FROM write_lease_expires_at - clock_timestamp()) "
+                           f"FROM {schema}.listening_test_attempts WHERE id='{att}'"))
+    assert remaining > 9.0, remaining                          # a transaction-start clock would give ~8
+    asyncio.run(hold_then(f"SELECT {schema}.fn_listening_take_write_lease($1, $2, 10, true)",
+                          uuid_(att), uuid_(user)))
+    remaining = float(psql(f"SELECT extract(epoch FROM write_lease_expires_at - clock_timestamp()) "
+                           f"FROM {schema}.listening_test_attempts WHERE id='{att}'"))
+    assert remaining > 9.0, remaining
+
+
 def uuid_(value):
     from uuid import UUID
     return UUID(str(value))
@@ -276,10 +375,13 @@ def test_rollback_refuses_while_a_guarded_attempt_is_in_progress_then_restores(s
     att = _attempt(schema, user)
     _take(schema, att, user)
     rollback = _in_schema(ROLLBACK, schema)
+    confirmed = "SET listening.lease_admission_stopped = 'on'; " + rollback.replace("BEGIN;", "BEGIN; ", 1)
+    with pytest.raises(RuntimeError, match="rollback_512_admission_not_confirmed_stopped"):
+        psql(rollback)                                         # the operator did not confirm
     with pytest.raises(RuntimeError, match="rollback_512_guarded_attempts_in_progress"):
-        psql(rollback)
+        psql(confirmed)
     psql(f"UPDATE {schema}.listening_test_attempts SET status='submitted' WHERE id='{att}'")
-    psql(rollback)
+    psql(confirmed)
     assert psql(f"SELECT to_regprocedure('{schema}.fn_upsert_listening_answer_cas(uuid, uuid, integer, text, text, uuid, integer)') IS NULL") == "t"
     assert psql("SELECT count(*) FROM information_schema.columns "
                 f"WHERE table_schema='{schema}' AND column_name LIKE 'write_%'") == "0"

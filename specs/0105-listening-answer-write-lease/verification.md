@@ -36,6 +36,11 @@ Server-side evidence is recorded below (PR1, migration 512 drafted and not appli
 | 9 Another tab tries to end the attempt | submit and abandon refused with `lease_required` or `lease_lost` and the attempt stays open (`test_guarded_first_submit_needs_the_current_token`, `test_abandoning_a_guarded_attempt_needs_the_token_and_ends_the_lease`, `test_a_takeover_between_the_check_and_the_settle_is_lease_lost`) | Journey |
 | 10 Embedded mock first submit | receipt retry tokenless (`test_receipt_retry_after_a_settled_sealed_submit_needs_no_token`), deadline exception timed mock only (`test_timed_mock_deadline_collect_settles_without_a_token`, `test_the_deadline_exception_never_applies_to_a_standalone_test_or_open_clock`) | Parent and bridge tests, journey |
 
+## Time and legacy-settle evidence
+
+- Expiry and the new lease deadline are judged from `clock_timestamp()` read after the row lock, not from the transaction start (PostgreSQL tests: a save that waited on the lock past the expiry is refused as `lease_expired`; take and renew promise the full TTL after a wait).
+- The settling UPDATE of a first submit or abandon on an attempt read as unguarded is bound to `write_guard_at IS NULL` on a database with migration 512; a takeover between the read and the write answers 409 `lease_required` and changes nothing (route tests). The timed-mock deadline collect and the settled-receipt retry stay outside this binding.
+
 ## Contract evidence
 
 - Generated OpenAPI and `frontend/types/api.d.ts` match the new request fields and 409 bodies (regenerated in PR1 with the pinned generator; CI drift check). Old clients (no new fields) get the previous responses.
@@ -49,6 +54,8 @@ Server-side evidence is recorded below (PR1, migration 512 drafted and not appli
 - Flag-on journeys on the Mac mini in Browser 1 for every scenario with a client column in the map above (1–4 and 6–10), including 360 px, keyboard and both themes.
 
 ## Rollback evidence
+
+- PostgreSQL tests (`test_migration_512_listening_answer_write_lease.py`): the rollback refuses without the admission confirmation and while a guarded attempt is in progress, waits for an in-flight lease take on the table lock and then refuses, and restores the legacy function once drained.
 
 - Browser acceptance (Mac mini, Browser 1): switch the setting off per the rollout runbook, reload the attempt in progress, save and submit; saved answers and the local copy remain.
 - Before any backend revert, record the count of in-progress guarded attempts (target 0) and that the client no longer takes leases.

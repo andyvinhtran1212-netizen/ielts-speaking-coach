@@ -1,6 +1,6 @@
 -- Rollback of 512_listening_answer_write_lease.sql (LISTENLEASE-0105).
--- Run ONLY after the client no longer takes leases and no in-progress guarded
--- attempt remains (rollout.md stage 3). The guard below refuses otherwise,
+-- Run ONLY after the client no longer takes leases, admission is stopped and no
+-- in-progress guarded attempt remains (rollout.md stage 3). The guard below refuses otherwise,
 -- because dropping the columns would silently turn a protected attempt back
 -- into last-write-wins. Restores the mig 224 body of fn_upsert_listening_answer.
 -- Needs the same typed approval as the forward apply. Remove the ledger row
@@ -9,11 +9,22 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL search_path = pg_catalog, pg_temp;
 
+-- Hold the table from the check to the end of the rollback, so a lease taken
+-- or a save landing after the check cannot be caught by the column drop.
+LOCK TABLE public.listening_test_attempts IN ACCESS EXCLUSIVE MODE;
+
+-- The operator confirms that admission of new leases is already stopped
+-- (LISTENING_WRITE_GUARD_ENABLED off and the client no longer takes leases):
+--   PGOPTIONS="-c listening.lease_admission_stopped=on" ...
+-- The database cannot see the application setting, so it asks for the word.
 DO $$
 BEGIN
+    IF COALESCE(current_setting('listening.lease_admission_stopped', true), '') <> 'on' THEN
+        RAISE EXCEPTION 'rollback_512_admission_not_confirmed_stopped';
+    END IF;
     IF EXISTS (SELECT 1 FROM public.listening_test_attempts
                 WHERE write_guard_at IS NOT NULL AND status = 'in_progress'
-                  AND resume_expires_at > now()) THEN
+                  AND resume_expires_at > clock_timestamp()) THEN
         RAISE EXCEPTION 'rollback_512_guarded_attempts_in_progress';
     END IF;
 END;
