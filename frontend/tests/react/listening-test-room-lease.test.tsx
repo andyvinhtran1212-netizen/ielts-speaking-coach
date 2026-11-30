@@ -124,3 +124,34 @@ it('FR-004: a pending answer whose base equals the stored one is sent with that 
   expect(api.patchWith.mock.calls[0][1]).toMatchObject({ user_answer: 'cat', base_value: 'dog', lease_token: 'tok-1' });
   expect(screen.queryByRole('button', { name: 'Keep mine' })).toBeNull();
 });
+
+it('FR-004 (Repo Guard): a read-back of another attempt is never used; the copy is kept and nothing is sent', async () => {
+  storedAnswer = 'dog';
+  let calls = 0;
+  const original = api.getWith.getMockImplementation()!;
+  api.getWith.mockImplementation(async (path: string, ...rest: unknown[]) => {
+    if (path.includes('/in-progress')) {
+      calls += 1;
+      // The first read is the boot; every later one (after the lease) names another attempt.
+      if (calls > 1) return { attempt: { ...attempt(), attempt_id: 'attempt-other', answers: [] } };
+    }
+    return (original as any)(path, ...rest);
+  });
+  await openWithCopy({ '1': { value: 'cat', baseValue: 'dog' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(api.patchWith).not.toHaveBeenCalled();
+  const raw = window.localStorage.getItem(Object.keys(window.localStorage).find((k) => k.includes('local-copy')) || '');
+  expect(raw).toContain('cat');
+  expect(await screen.findByText(/Unable to confirm your saved answers/)).toBeTruthy();
+});
+
+it('FR-003/FR-009 (Repo Guard): 404 from take-lease is not "legacy" for an attempt the server marked guarded', async () => {
+  api.postWith.mockImplementation(async (path: string) => {
+    if (path.endsWith('/write-lease')) throw Object.assign(new Error('Not found'), { status: 404 });
+    return path.endsWith('/renderer-affinity') ? { renderer_affinity: 'next' } : {};
+  });
+  const input = await openRoom();
+  fireEvent.change(input, { target: { value: 'cat' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(api.patchWith).not.toHaveBeenCalled();
+});

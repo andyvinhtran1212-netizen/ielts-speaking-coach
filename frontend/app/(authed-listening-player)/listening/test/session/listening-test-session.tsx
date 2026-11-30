@@ -663,18 +663,28 @@ export function ListeningTestSession() {
     const storage = roomStorage();
     const scope = { surface: 'listening', ownerKey: user.id, attemptKey: target.attempt_id };
     clearForeignLocalCopies(storage, user.id);
-    let token: string | null = null; let ttl = 60;
+    let token: string | null = null; let ttl = 60; let notFound = false;
     try {
       const taken: any = await leaseRequest(target.attempt_id);
       token = typeof taken?.lease_token === 'string' ? taken.lease_token : null;
       ttl = Number(taken?.expires_in_seconds) || 60;
     } catch (caught: any) {
       if (caught?.status !== 404) throw caught;
+      notFound = true;
     }
+    // FR-004: only a fresh read of exactly this attempt is the canonical answer set.
+    // An empty or foreign reply is never replayed against and never deletes the copy.
+    const payload = await window.api.getWith<any>(resumePath(params), {}, { noRedirect: true });
+    const canonical = normalizeListeningResume(payload);
+    if (!canonical || canonical.attempt_id !== target.attempt_id) throw new Error('lease-readback-unverified');
+    // 404 is "legacy" only for an attempt the server never marked guarded.
+    if ((notFound || !token) && (target.write_guarded || canonical.write_guarded)) throw new Error('lease-unavailable-for-guarded-attempt');
+    const stored = listeningAnswersFromRows(canonical.answers);
     const copy: any = readLocalCopy(storage, scope);
     if (!token) {
       // Legacy attempt (FR-001): the unguarded replay of EXAMLISTENT-0070 FR-014.
       leaseRef.current = { guarded: false, token: null, ttl, lost: false };
+      restored.clear(); for (const [q, value] of stored) restored.set(q, value);
       ackedSeedRef.current = new Map(restored);
       const plan = planLocalCopyReplay(copy, {
         open: true, answers: Object.fromEntries([...restored].map(([q, value]) => [String(q), { value }])),
@@ -687,10 +697,6 @@ export function ListeningTestSession() {
     }
     leaseRef.current = { guarded: true, token, ttl, lost: false };
     canWriteRef.current = true; setLeaseLost(false);
-    // The canonical answers, read after the lease was taken (FR-004).
-    const payload = await window.api.getWith<any>(resumePath(params), {}, { noRedirect: true });
-    const canonical = normalizeListeningResume(payload);
-    const stored = listeningAnswersFromRows(canonical?.attempt_id === target.attempt_id ? canonical.answers : target.answers);
     const pending: Record<string, { value: string; baseValue?: string | null }> = {};
     for (const [q, entry] of Object.entries<any>(copy?.answers || {})) {
       if (typeof entry?.value === 'string') pending[q] = 'baseValue' in entry ? { value: entry.value, baseValue: entry.baseValue } : { value: entry.value };
@@ -1336,6 +1342,7 @@ export function ListeningTestSession() {
       if (caught?.status === 401) setRoomSession('expired');
       if (initial) {
         // Saves wait with a retriable failure; take the lease again shortly.
+        setRoomNotice('Unable to confirm your saved answers yet. Your answers are kept on this device; reload the page if this persists.');
         leaseStateRef.current = 'failed'; leaseReadyRef.current.resolve();
         leaseRetryRef.current = setTimeout(() => { leaseRetryRef.current = null; leaseStateRef.current = 'pending'; leaseReadyRef.current = (() => { let resolve: () => void = () => {}; const promise = new Promise<void>((done) => { resolve = done; }); return { promise, resolve }; })(); void applyLease(true); }, 3000);
       } else setRoomNotice('Unable to switch to this tab. Check your connection and try again.');
