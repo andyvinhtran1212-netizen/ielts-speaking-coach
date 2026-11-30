@@ -1,0 +1,24 @@
+# Implementation plan after approval
+
+## Architecture impact
+
+- `backend/routers/listening/attempts.py`: extend the save route with optional `base_value` and `lease_token`; add lease take and renew routes; end the lease in submit and abandon.
+- One new database function for compare-and-set (same single-statement shape as `fn_upsert_listening_answer`, migration 161) and nullable lease columns on `listening_test_attempts`.
+- Frontend: `listening-test-session.tsx` (boot replay, writer acquisition, save with `base_value` and token), `frontend/lib/exam-room/tab-guard.mjs` hook-up only, `listening-test-room.tsx` (volume slider).
+
+## Data and contracts
+
+- Save request gains optional `base_value` and `lease_token`; 200 body is unchanged. New 409 bodies `{reason: "answer_conflict", stored_value}` and `{reason: "lease_lost"}`. Both routes get concrete OpenAPI schemas and the frontend types are regenerated from them.
+- New migration (number assigned by the coordinator, not applied without Andy's typed approval): nullable `write_lease_token`, `write_lease_expires_at`; new function `fn_upsert_listening_answer_cas`. Rollback: stop sending the new fields, then drop the function and columns.
+
+## UI and interaction
+
+- Conflict chooser and notices as in [UI states](ui-states.md). No new screens.
+
+## Rollout and rollback
+
+- See [rollout](rollout.md).
+
+## Verification strategy
+
+- Backend route tests for each FR with real concurrent writes; client model tests for the replay plan; React tests for Resume and conflict flows; flag-on browser journey (T003 of 0070 / #2738) extended with Resume-before-replay and two tabs. See [verification](verification.md).
