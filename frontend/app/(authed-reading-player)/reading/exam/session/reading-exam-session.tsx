@@ -717,8 +717,11 @@ export function ReadingExamSession() {
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
   const [ask, setAsk] = useState<ReadingAskItem[]>([]);
   const passwordTriedRef = useRef(false);
-  const canWriteRef = useRef(true);
-  const [canWrite, setCanWrite] = useState(true);
+  // The frame's one-writing-tab lock starts as "not yet": nothing is typed, replayed or submitted until it says so.
+  // Admin preview and the mock embed have no lock (FR-016, FR-017).
+  const canWriteRef = useRef(false);
+  const [canWrite, setCanWrite] = useState(false);
+  const guardedRef = useRef(false);
   const submittingRef = useRef(false);
   const replayedRef = useRef<string | null>(null);
   const serverAnswersRef = useRef<AnswerMap>(new Map());
@@ -739,6 +742,9 @@ export function ReadingExamSession() {
   useDialogFocus({ open: helpOpen, onClose: () => setHelpOpen(false), dialogRef: helpDialogRef, initialFocusRef: helpCloseRef });
 
   useEffect(() => { answersRef.current = answers; }, [answers]);
+  const guarded = roomOn && !params?.adminPreview && !params?.mockEmbed;
+  guardedRef.current = guarded;
+  const writeAllowed = !guarded || canWrite;
 
   useEffect(() => {
     try {
@@ -1073,7 +1079,7 @@ export function ReadingExamSession() {
   }, [params?.mockEmbed, phase, resume, resumeAvailable, startFresh]);
 
   const updateAnswer = useCallback((qNum: number, value: string) => {
-    if (collectionFrozenRef.current || !canWriteRef.current) return;
+    if (collectionFrozenRef.current || (guardedRef.current && !canWriteRef.current)) return;
     setCurrentQuestion(qNum);
     const next = new Map(answersRef.current);
     if (value) next.set(qNum, value); else next.delete(qNum);
@@ -1134,7 +1140,8 @@ export function ReadingExamSession() {
     && Date.now() > Date.parse(attempt.started_at) + (attempt.time_limit_minutes + 5) * 60_000, [attempt]);
 
   const submitRoom = useCallback(async (auto: boolean) => {
-    if (!attempt || submittingRef.current || phase === 'results' || phase === 'sealed') return;
+    // A tab that may not write must not submit its stale copy of the answers (it would overlay the writer's newer ones).
+    if (!attempt || submittingRef.current || phase === 'results' || phase === 'sealed' || (guardedRef.current && !canWriteRef.current)) return;
     submittingRef.current = true;
     if (auto) setSubmitOutcome('submitting');
     try {
@@ -1221,7 +1228,7 @@ export function ReadingExamSession() {
 
   // FR-014: after sign-in again, the device copy is compared with the server by value (planLocalCopyReplay).
   useEffect(() => {
-    if (!roomOn || !canWrite || phase !== 'inprogress' || !attempt || !copyScope || params?.adminPreview || replayedRef.current === attempt.attempt_id) return;
+    if (!roomOn || !writeAllowed || phase !== 'inprogress' || !attempt || !copyScope || params?.adminPreview || replayedRef.current === attempt.attempt_id) return;
     replayedRef.current = attempt.attempt_id;
     const storage = deviceStorage();
     const copy = readLocalCopy(storage, copyScope);
@@ -1232,7 +1239,7 @@ export function ReadingExamSession() {
     for (const item of plan.resend) updateAnswer(Number(item.q), String(item.value ?? ''));
     setAsk(plan.ask.map((item: any) => ({ qNum: Number(item.q), local: String(item.local ?? ''), saved: String(item.server ?? '') })));
     if (plan.drop.length) removeAckedFromCopy(storage, { ...copyScope, entries: plan.drop });
-  }, [attempt, canWrite, copyScope, deviceStorage, params?.adminPreview, phase, roomOn, updateAnswer]);
+  }, [attempt, copyScope, deviceStorage, params?.adminPreview, phase, roomOn, updateAnswer, writeAllowed]);
 
   const onWriteRightChange = useCallback((next: boolean) => { canWriteRef.current = next; setCanWrite(next); }, []);
 
@@ -1272,7 +1279,8 @@ export function ReadingExamSession() {
     const tick = () => {
       const next = readingRemainingSeconds(attempt.started_at, attempt.time_limit_minutes);
       setRemaining(next);
-      if (next === 0 && !autoSubmittedRef.current) {
+      // A read-only tab waits: it submits only if it is promoted to writer after the time ran out.
+      if (next === 0 && !autoSubmittedRef.current && writeAllowed) {
         autoSubmittedRef.current = true;
         if (roomOn) void submitRoom(true); else void submit();
       }
@@ -1280,7 +1288,7 @@ export function ReadingExamSession() {
     tick();
     const interval = window.setInterval(tick, 1000);
     return () => window.clearInterval(interval);
-  }, [attempt, params?.mockEmbed, phase, roomOn, submit, submitRoom]);
+  }, [attempt, params?.mockEmbed, phase, roomOn, submit, submitRoom, writeAllowed]);
 
   const passages = test?.passages || [];
   const currentPassage = passages.find((passage) => Number(passage.passage_order || 1) === currentPart) || passages[0] || null;

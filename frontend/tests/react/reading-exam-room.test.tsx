@@ -4,7 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import { ReadingExamSession } from '@/app/(authed-reading-player)/reading/exam/session/reading-exam-session';
 import { READING_OVERDUE_COPY } from '@/app/(authed-reading-player)/reading/exam/session/reading-exam-room';
-import { localCopyKey } from '@/lib/exam-room/local-copy.mjs';
+import { localCopyKey, writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
 
 vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: 'signed-in', user: { id: 'learner-1', email: 'learner@example.com' } }),
@@ -172,5 +172,26 @@ describe('flag on: in progress', () => {
       const key = localCopyKey({ surface: 'reading', ownerKey: 'learner-1', attemptKey: 'attempt-1' });
       await waitFor(() => expect(JSON.parse(localStorage.getItem(key) || 'null')?.answers?.['1']).toMatchObject({ value: 'Jones', baseValue: 'Smith' }));
     } finally { vi.useRealTimers(); }
+  });
+  it('replays an on-device copy only once the write right is granted, then PATCHes it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      writeLocalCopy(localStorage, {
+        surface: 'reading', ownerKey: 'learner-1', attemptKey: 'attempt-1',
+        answers: { 1: { value: 'Mine', baseValue: 'Smith' } }, expiresAt: Date.now() + 3_600_000,
+      });
+      await enter();
+      await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+      await waitFor(() => expect(api.patchWith).toHaveBeenCalled());
+      expect(api.patchWith.mock.calls[0][1]).toEqual({ q_num: 1, user_answer: 'Mine' });
+      expect((screen.getByLabelText('Answer 1') as HTMLInputElement).value).toBe('Mine');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('submits an attempt whose time already ran out once this tab is the writer', async () => {
+    setup({ boot: () => ({ test: test(), in_progress: attempt({ started_at: new Date(Date.now() - 2 * 3600_000).toISOString() }) }) });
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(api.postWith.mock.calls.some(([url]) => String(url).endsWith('/submit'))).toBe(true));
   });
 });
