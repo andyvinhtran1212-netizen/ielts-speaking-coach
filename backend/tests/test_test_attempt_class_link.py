@@ -37,6 +37,7 @@ class _Table:
     def limit(self, *_a): return self
     @property
     def not_(self): return self
+    def gt(self, *_a): return self
     def is_(self, *_a): self._rows = []; return self
     def order(self, *_a, **_k): return self
     def update(self, _p): return self

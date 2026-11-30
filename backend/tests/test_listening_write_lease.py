@@ -516,12 +516,25 @@ def test_start_over_leaves_a_guarded_attempt_open_and_creates_nothing(monkeypatc
     from test_core_exam_abandonment_observation import setup
     world = setup(monkeypatch, "listening", enabled=False)
     world.old["write_guard_at"] = "2026-11-30T00:00:00+00:00"
+    world.old["resume_expires_at"] = FUTURE
     before = len(world.db.rows)
     exc = _error(lambda: _start_over(world))
     assert _reason(exc) == "attempt_guarded"
     assert world.old["status"] == "in_progress"                 # still open, answers still savable
     assert len(world.db.rows) == before                          # no replacement inserted
     assert world.other["status"] == world.other_test["status"] == "in_progress"
+
+
+def test_start_over_is_allowed_when_the_guarded_attempt_is_past_its_resume_expiry(monkeypatch):
+    from test_core_exam_abandonment_observation import setup
+    world = setup(monkeypatch, "listening", enabled=False)
+    world.old["write_guard_at"] = "2026-11-30T00:00:00+00:00"
+    world.old["resume_expires_at"] = PAST
+    world.old["answers"] = [{"q_num": 1, "user_answer": "kept"}]
+    reply = _start_over(world)
+    assert reply["attempt_id"] != world.old["id"]                # a replacement was created
+    assert world.old["status"] == "in_progress"                  # expired row untouched, not closed here
+    assert world.old["write_guard_at"] and world.old["answers"] == [{"q_num": 1, "user_answer": "kept"}]
 
 
 def test_start_over_of_a_legacy_attempt_is_unchanged(monkeypatch):
@@ -543,6 +556,7 @@ def test_start_over_cannot_close_an_attempt_that_became_guarded_after_the_check(
         out = original(scope)
         if not calls:                                            # a tab takes a lease right after the first check
             world.old["write_guard_at"] = "2026-11-30T00:00:00+00:00"
+            world.old["resume_expires_at"] = FUTURE
         calls.append(1)
         return out
     monkeypatch.setattr(attempts_mod, "_open_guarded_attempts", probe_then_takeover)

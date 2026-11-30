@@ -81,6 +81,9 @@ class _Table:
     def is_(self, *_args, **_kwargs):
         return self
 
+    def gt(self, *_args, **_kwargs):
+        return self
+
     def order(self, *_args, **_kwargs):
         return self
 

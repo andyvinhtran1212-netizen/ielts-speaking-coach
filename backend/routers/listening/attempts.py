@@ -896,11 +896,15 @@ def _raise_if_became_guarded(fresh: dict) -> None:
 
 def _open_guarded_attempts(scope) -> tuple[bool, list]:
     """(column known, open guarded attempts) inside ``scope`` (the start-over
-    scope). A database without migration 512 has no column: ``(False, [])``,
+    scope). Only attempts still inside their resume window count: an expired one
+    can no longer be saved, submitted or abandoned, so it must not block a new
+    start (it is left untouched, its answers unchanged). A database without migration 512 has no column: ``(False, [])``,
     nothing can be guarded and the start-over is unchanged."""
     try:
         rows = (scope(supabase_admin.table("listening_test_attempts").select("id"))
-                .not_.is_("write_guard_at", "null").execute().data or [])
+                .not_.is_("write_guard_at", "null")
+                .gt("resume_expires_at", datetime.now(timezone.utc).isoformat())
+                .execute().data or [])
     except APIError as exc:
         if "write_guard_at" in str(exc):
             return False, []

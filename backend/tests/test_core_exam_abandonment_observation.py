@@ -34,6 +34,9 @@ class Query:
         negate, self._negate = self._negate, False
         self.predicates.append(lambda row: (row.get(key) is None) != negate)
         return self
+    def gt(self, key, value):
+        self.predicates.append(lambda row: row.get(key) is not None and str(row.get(key)) > str(value))
+        return self
     def limit(self, _value): return self
     def order(self, *_args, **_kwargs): return self
     def update(self, payload): self.action, self.payload = "update", payload; return self
