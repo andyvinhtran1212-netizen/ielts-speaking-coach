@@ -247,6 +247,9 @@ BEGIN
 END;
 $$;
 
+-- The legacy save is replaced above, so restate its 224 grants: service_role only.
+REVOKE ALL ON FUNCTION public.fn_upsert_listening_answer(uuid, integer, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.fn_upsert_listening_answer(uuid, integer, text) TO service_role;
 REVOKE ALL ON FUNCTION public.fn_listening_take_write_lease(uuid, uuid, integer, boolean) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.fn_listening_renew_write_lease(uuid, uuid, uuid, integer) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.fn_upsert_listening_answer_cas(uuid, uuid, integer, text, text, uuid, integer) FROM PUBLIC, anon, authenticated;
