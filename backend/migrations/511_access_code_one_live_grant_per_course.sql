@@ -100,7 +100,11 @@ BEGIN
         -- the function because the admin INSERT goes through PostgREST and cannot
         -- SET LOCAL itself; 55P03 is retryable (the API answers 503 grant_conflict)
         -- and rolls the statement back, so no code or grant is left behind.
-        PERFORM set_config('lock_timeout', '5s', true);
+        -- Only when the caller has none: a stricter bound already in force (e.g. the
+        -- 3s of fn_activation_serialize, 359) must not be loosened by this trigger.
+        IF current_setting('lock_timeout') = '0' THEN
+            PERFORM set_config('lock_timeout', '5s', true);
+        END IF;
         PERFORM public.fn_credit_lock_user(NEW.used_by);
         -- The clock is read AFTER the lock is held, never statement_timestamp():
         -- statements may start in the opposite order to the order in which they
