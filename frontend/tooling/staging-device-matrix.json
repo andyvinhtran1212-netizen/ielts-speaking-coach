@@ -7,24 +7,24 @@
       "project": "staging-core-chromium",
       "scope": "full-staging-suite-except-device-matrix-spec",
       "engine": "chromium",
-      "browser_version": "148.0.7778.96",
-      "browser_revision": "1223",
+      "browser_version": "159.0.8154.6",
+      "browser_revision": "1255",
       "device": "Desktop Chrome"
     },
     {
       "project": "matrix-chromium-148-desktop",
       "scope": "device-matrix-spec",
       "engine": "chromium",
-      "browser_version": "148.0.7778.96",
-      "browser_revision": "1223",
+      "browser_version": "159.0.8154.6",
+      "browser_revision": "1255",
       "device": "Desktop Chrome"
     },
     {
       "project": "matrix-webkit-26.4-desktop",
       "scope": "device-matrix-spec",
       "engine": "webkit",
-      "browser_version": "26.4",
-      "browser_revision": "2287",
+      "browser_version": "27.2",
+      "browser_revision": "2388",
       "device": "Desktop Safari emulation",
       "evidence_class": "synthetic-webkit-not-real-safari"
     },
@@ -32,8 +32,8 @@
       "project": "matrix-webkit-26.4-iphone13",
       "scope": "device-matrix-spec",
       "engine": "webkit",
-      "browser_version": "26.4",
-      "browser_revision": "2287",
+      "browser_version": "27.2",
+      "browser_revision": "2388",
       "device": "iPhone 13 emulation",
       "evidence_class": "synthetic-webkit-not-real-ios"
     }
