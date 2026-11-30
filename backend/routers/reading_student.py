@@ -707,7 +707,7 @@ def _fetch_published_test(test_id: str) -> dict:
                 # None — the gate silently passed everything through
                 # (Codex review, PR #862).
                 "total_questions,band_target,status,updated_at,metadata,exam_only,"
-                "is_public,public_practice_enabled")
+                "is_public,public_practice_enabled,test_type")
         .eq("test_id", test_id)
         .eq("status", "published")
         .limit(1)
@@ -889,6 +889,25 @@ def _stamp_diagram_image_urls(questions: list[dict]) -> None:
             q["payload"] = payload
 
 
+def _submit_deadline_passed(attempt: dict, test: dict, *, now: datetime | None = None) -> bool:
+    """True when `submit` would refuse the attempt as expired: the same
+    ``elapsed > time_limit + _SUBMIT_GRACE_SECONDS`` comparison, skipped for
+    mock-sitting attempts (the sitting's own timer governs). A missing or
+    unparseable ``started_at`` or time limit is reported as not passed; `submit`
+    itself still fails closed on those."""
+    if attempt.get("sitting_id"):
+        return False
+    try:
+        started = datetime.fromisoformat(str(attempt["started_at"]).replace("Z", "+00:00"))
+        limit_seconds = int(test["time_limit_minutes"]) * 60
+    except (KeyError, TypeError, ValueError):
+        return False
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    elapsed = int(((now or datetime.now(timezone.utc)) - started).total_seconds())
+    return elapsed > limit_seconds + _SUBMIT_GRACE_SECONDS
+
+
 def _fetch_in_progress_payload(
     user_id: str | None,
     test_id: str,
@@ -973,6 +992,9 @@ def _fetch_in_progress_payload(
         "time_limit_minutes": test["time_limit_minutes"],
         "renderer_affinity":  row.get("renderer_affinity"),
         "resume_expires_at":  row.get("resume_expires_at"),
+        # EXAMREAD-0067 FR-005: the server decides, with the exact comparison
+        # `submit` applies, whether this attempt can still be handed in.
+        "submit_deadline_passed": _submit_deadline_passed(row, test),
     }
 
 
@@ -1941,6 +1963,121 @@ async def review_reading_test_attempt(
         my_flagged_q_nums, supabase_admin, attempt_id=attempt_id,
         user_id=user["id"] if user else None, anon_id=anon_id)
     return review
+
+
+# ── EXAMREAD-0067 FR-012 — abandon a self-selected attempt ────────────
+
+
+def _abandon_conflict(reason: str) -> HTTPException:
+    return HTTPException(409, {"reason": reason}, headers={"Cache-Control": "private, no-store"})
+
+
+def _abandon_reading_attempt_sync(attempt_id: str, user_id: str) -> tuple[dict, list]:
+    """Sync body, runs under the learner and attempt locks.
+
+    The conditional UPDATE is the only thing that changes the status. Every
+    condition is in it (owner, ``in_progress``, no sitting or class item,
+    resume window, still inside ``time_limit``), with ``now`` taken right before
+    it, so a racing `submit` (whose finalize also needs ``in_progress``) and an
+    abandon cannot both write. A miss is re-read to say why.
+
+    Returns the response body and the rows the UPDATE acknowledged (empty on a
+    repeat), for the evidence receipt.
+    """
+    attempt = _fetch_attempt_owned(attempt_id, {"id": user_id}, None)
+    from services.mock_paper_policy import load_marking_snapshot
+    snapshot = load_marking_snapshot(supabase_admin, "reading", attempt)
+    if snapshot is not None:
+        test_row = snapshot["paper_row"]
+    else:
+        test_res = (
+            supabase_admin.table("reading_tests").select("id,time_limit_minutes")
+            .eq("id", attempt["test_id"]).limit(1).execute()
+        )
+        if not test_res.data:
+            raise HTTPException(500, "Test row cho attempt này đã biến mất.")
+        test_row = test_res.data[0]
+    limit_seconds = int(test_row["time_limit_minutes"]) * 60
+    now = datetime.now(timezone.utc)
+    closed = (
+        supabase_admin.table("reading_test_attempts")
+        .update({"status": "abandoned", "updated_at": now.isoformat()})
+        .eq("id", attempt_id)
+        .eq("user_id", user_id)
+        .eq("status", "in_progress")
+        .is_("sitting_id", "null")
+        .is_("class_assignment_item_id", "null")
+        .gt("resume_expires_at", now.isoformat())
+        .gt("started_at", datetime.fromtimestamp(now.timestamp() - limit_seconds, timezone.utc).isoformat())
+        .execute().data or []
+    )
+    body = {"attempt_id": attempt_id, "status": "abandoned"}
+    if closed:
+        return body, closed
+    res = (
+        supabase_admin.table("reading_test_attempts").select("*")
+        .eq("id", attempt_id).eq("user_id", user_id).limit(1).execute()
+    )
+    if not res.data:
+        raise HTTPException(404, "Attempt not found")
+    fresh = res.data[0]
+    status = fresh.get("status")
+    if status == "abandoned":
+        return body, []
+    if status == "submitted":
+        raise _abandon_conflict("already_submitted")
+    if fresh.get("sitting_id") or fresh.get("class_assignment_item_id"):
+        raise _abandon_conflict("not_self_selected")
+    if status == "in_progress":
+        if not is_resume_active(fresh):
+            raise _abandon_conflict("resume_expired")
+        # Inside the resume window but the UPDATE still missed: its own time
+        # condition is what failed (past time_limit; the timed-out auto-submit
+        # has priority). A malformed started_at fails closed the same way.
+        try:
+            started = datetime.fromisoformat(str(fresh["started_at"]).replace("Z", "+00:00"))
+            if started.tzinfo is None:
+                started = started.replace(tzinfo=timezone.utc)
+            expired = (datetime.now(timezone.utc) - started).total_seconds() >= limit_seconds
+        except (KeyError, TypeError, ValueError):
+            expired = True
+        if expired:
+            raise _abandon_conflict("time_expired")
+    raise _abandon_conflict("attempt_changed")
+
+
+@router.post("/test/attempts/{attempt_id}/abandon")
+async def abandon_reading_test_attempt(
+    attempt_id: UUID,
+    authorization: str | None = Header(default=None),
+):
+    """EXAMREAD-0067 FR-012: abandon a self-selected Reading test.
+
+    Bearer only (a share-link guest has no Bearer: 401). 200
+    ``{attempt_id, status: "abandoned"}``, also when repeated. 404 when the
+    attempt is not the caller's. 409 ``{"reason": ...}``: ``already_submitted``,
+    ``not_self_selected`` (class item, mock sitting), ``resume_expired``,
+    ``time_expired`` (past ``time_limit``: the auto-submit has priority).
+    An abandoned attempt has no result.
+    """
+    user = await _require_auth(authorization)
+    attempt_key = str(attempt_id)
+    try:
+        keys = await _attempt_write_keys(attempt_key, user, None)
+    except HTTPException as exc:
+        if exc.status_code == 403:  # someone else's attempt: do not confirm it exists
+            raise HTTPException(404, "Attempt not found") from exc
+        raise
+    result, closed = await _learner_write(keys, _abandon_reading_attempt_sync, attempt_key, user["id"])
+    if len(closed) == 1:
+        # Receipt only for the one row this request's UPDATE changed.
+        from services.core_attempt_observation import record_explicit_exam_abandonment
+        await record_explicit_exam_abandonment(
+            closed, surface="reading_exam", attempt_id=attempt_key,
+            test_id=str(closed[0].get("test_id")), user_id=user["id"],
+        )
+    from starlette.responses import JSONResponse
+    return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
 
 
 # ── Sprint 20.6 — resilience: in-progress lookup + auto-save PATCH ────
