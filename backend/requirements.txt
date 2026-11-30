@@ -10,13 +10,13 @@ httpcore==1.0.9
 python-dotenv==1.2.4
 # OpenAPI drift is byte-compared in CI. Pin the schema producer so a new
 # Pydantic minor cannot change JSON Schema without a reviewed repository diff.
-pydantic==2.14.4
-pydantic-settings==2.16.3
+pydantic==2.12.5
+pydantic-settings==2.6.1
 # Multipart boundary/header DoS fixes; validate upload contracts before deploy.
 python-multipart==0.0.34
-supabase==2.34.1
-postgrest==2.34.1
-storage3==2.34.1
+supabase==2.28.3
+postgrest==2.28.3
+storage3==2.28.3
 
 anthropic==0.39.0
 google-generativeai==0.8.6
