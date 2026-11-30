@@ -722,6 +722,7 @@ export function ReadingExamSession() {
   const canWriteRef = useRef(false);
   const [canWrite, setCanWrite] = useState(false);
   const guardedRef = useRef(false);
+  const secureCopyRef = useRef<(() => boolean) | null>(null);
   const submittingRef = useRef(false);
   const replayedRef = useRef<string | null>(null);
   const serverAnswersRef = useRef<AnswerMap>(new Map());
@@ -953,6 +954,12 @@ export function ReadingExamSession() {
   /** Exam-room branch only: the same request, plus what the frame needs to know about the result (FR-014). */
   const saveAnswerRoom = useCallback(async (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
     if (!attempt) return null;
+    // FR-015: a tab that gave up the write right sends nothing (no retry, no hidden-tab flush) and keeps
+    // the answer in the device copy; it is sent again after the right comes back and the page was reloaded.
+    if (guardedRef.current && !canWriteRef.current) {
+      secureCopyRef.current?.();
+      throw Object.assign(new Error('This tab no longer holds the write right.'), { status: 423 });
+    }
     let reply: any;
     try {
       reply = await saveAnswer(qNum, value, options);
@@ -1204,6 +1211,14 @@ export function ReadingExamSession() {
       ...copyScope, answers: answersToKeep, expiresAt: localCopyExpiry({ deadline: Number.isFinite(deadline) ? deadline : null }),
     });
   }, [attempt, copyScope, deviceStorage]);
+
+  secureCopyRef.current = secureCopy;
+
+  // FR-015: answers that failed while this tab was read-only are retried once it is the writer again
+  // (the frame reads the attempt from the server first, `reloadFromServer`).
+  useEffect(() => {
+    if (roomOn && canWrite) coordinatorRef.current?.retryFailed?.();
+  }, [canWrite, roomOn]);
 
   /** FR-015: the attempt is read again from the server once this tab holds the write right. */
   const reloadFromServer = useCallback(async () => {
