@@ -22,7 +22,8 @@ and must not be "filled in" by tooling:
 Take the next number after the highest `present` or `reserved` row in
 [`register.tsv`](register.tsv), add your row (`reserved`, owner = your PR or
 task ID) in the same PR as the file, and change it to `present` when the file
-lands. Do **not** assume the sequence is dense. As of 2026-11-26 the highest is `509`
+lands. Do **not** assume the sequence is dense. As of 2026-11-30 the highest is `510`
+(MOCKLRONLY-0104 mock sitting Writing-not-applicable hotfix); before it `509`
 (course-give idempotency hotfix, #2693/#2694); `505` is COURSEACCESS-0055 FR-048
 (retention purge RPC, G04-T10b) and `503` is COURSEACCESS-0055 G04-T07
 per-attempt credit settlement (Andy 2026-11-23); 504, 506 and 507 are reserved; before them `502`
@@ -33,7 +34,7 @@ band 501+ of the commercialization register); 381 and 382 are reserved for FU-22
 (383, 384, 385, 387, 388, 389 and 502 present; 386 abandoned; Andy,
 2026-11-20, `specs/0055-course-access-credits-enrollment/approval-decision.md`),
 504 is reserved for #2600 and 505 for COURSEACCESS-0055 G04-T10b,
-so the next new migration is `510`. The free numbers below 501 (bands 401–499
+so the next new migration is `511`. The free numbers below 501 (bands 401–499
 and 500) are assigned only by the Leader from the commercialization register;
 the PR that takes one adds its row.
 `383` is `pending_feature course_commerce` (COURSEACCESS-0055 T001, spec label
@@ -124,6 +125,11 @@ one partial unique index `uq_course_give_request` on `class_assignments (cohort_
 content_config->>'give_request_id') WHERE skill='course'`, so two simultaneous course
 gives with the same request id create one assignment (the loser replays its receipt).
 No data or privilege change; the rollback drops the index. 503–507 are held by open PRs.
+`510` is `pending_feature mock_writing_na` (owner hotfix, MOCKLRONLY-0104): three nullable
+`mock_exam_sittings` columns `writing_not_applicable_at/_by/_reason`, the audit stamp of the
+admin action that finalizes a closed sequential mock sitting that took no Writing. No default,
+no backfill, no privilege change. Apply before the code that selects them; the rollback drops
+the three columns (revert the code first, export the stamps first).
 `394` is `pending_feature course_open_alerts` (ENROLL-0060 T22, G05 band 390–399,
 plan 5.7): `course_open_alerts` (one row per product and lower(email), single-use
 unsubscribe token) and the counter `course_open_alert_attempts` (per account

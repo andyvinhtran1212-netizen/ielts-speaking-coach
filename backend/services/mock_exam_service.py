@@ -730,8 +730,14 @@ def _sitting_sections(sitting: dict, exam: dict) -> list[str]:
     """
     if sitting.get("assigned_skills") is not None or is_retake(exam):
         assigned = set(sitting.get("assigned_skills") or [])
-        return [s for s in _LRW_ORDER if s in assigned]
-    return _configured_sections(exam)
+        sections = [s for s in _LRW_ORDER if s in assigned]
+    else:
+        sections = _configured_sections(exam)
+    if sitting.get("writing_not_applicable_at"):
+        # MOCKLRONLY-0104: an admin recorded that THIS sitting took no Writing.
+        # Only this sitting changes; the exam and its siblings keep Writing.
+        sections = [s for s in sections if s != "writing"]
+    return sections
 
 
 def _speaking_required(sitting: dict, exam: dict) -> bool:
@@ -745,6 +751,8 @@ def _require_assigned_skill(sitting: dict, skill: str) -> None:
     assigned = sitting.get("assigned_skills")
     if assigned is not None and skill not in assigned:
         raise SittingConflictError(f"Bạn không được gán phần {skill}.")
+    if skill == "writing" and sitting.get("writing_not_applicable_at"):
+        raise SittingConflictError("Lượt thi này không có phần Writing.")
 
 
 def retake_time_remaining_seconds(sitting: dict, exam: dict, section: str) -> Optional[int]:
@@ -1447,7 +1455,9 @@ def submit_writing(
         update[_SUBMITTED_COL["writing"]] = now
     resp = supabase_admin.table("mock_exam_sittings").update(update).eq(
         "id", str(sitting_id),
-    ).eq("status", "lrw_in_progress").is_("writing_submitted_at", "null").execute()
+    ).eq("status", "lrw_in_progress").is_("writing_submitted_at", "null").is_(
+        "writing_not_applicable_at", "null",
+    ).execute()
     if not resp.data:
         raise SittingConflictError(
             "Phần Writing vừa được thu — bản nháp gửi sau không được ghi đè."
@@ -1673,6 +1683,8 @@ def sitting_skills(sitting: dict, final_bands: Optional[dict] = None) -> Optiona
             ran.add("writing")
         if exam.get("speaking_topic_set"):
             ran.add("speaking")
+    if sitting.get("writing_not_applicable_at"):
+        ran.discard("writing")   # MOCKLRONLY-0104: never set for this sitting
     return [s for s in _BAND_SKILLS if s in ran or fb.get(s) is not None]
 
 
@@ -1790,6 +1802,9 @@ def writing_task_states(sitting: dict, delivered: set) -> list:
     # branch without paying its two queries.
     assigned = sitting.get("assigned_skills") or []
     if assigned and "writing" not in assigned:
+        return []
+    if sitting.get("writing_not_applicable_at"):
+        # MOCKLRONLY-0104: Writing was never set for this sitting — no gap cards.
         return []
 
     ws = sitting.get("writing_submission") or {}
@@ -2982,6 +2997,146 @@ def void_sitting(sitting_id: str, admin_id: str, reason: str = "") -> dict:
         logger.exception("[mock-exam] void: review cancel failed sitting=%s", sitting_id)
     logger.info("[mock-exam] sitting=%s VOIDED by admin=%s", sitting_id, admin_id)
     return voided
+
+
+# ── MOCKLRONLY-0104: Writing not applicable (per-sitting, admin-recorded) ──
+
+_WRITING_NA_STATUSES = ("lrw_in_progress", "lrw_submitted")
+
+
+def _sitting_has_writing_text(sitting: dict) -> bool:
+    ws = sitting.get("writing_submission") or {}
+    if not isinstance(ws, dict):
+        return bool(ws)
+    return any(
+        str((ws.get(t) or {}).get("text") or "").strip() for t in ("task1", "task2")
+    )
+
+
+def writing_na_ineligibility(
+    sitting: dict, exam: Optional[dict], attempt_status: Optional[dict] = None,
+) -> Optional[str]:
+    """Why this sitting may NOT be marked "Writing not applicable" — None when
+    it may. Pure, so the route and the roster apply ONE rule (FR-002/FR-004).
+
+    `attempt_status` maps "listening"/"reading" to the linked attempt's status
+    (None / missing = no readable attempt). Callers that only need a cheap
+    pre-check may pass None: the attempt rule is then skipped and the route's own
+    call (which loads the statuses) stays the authority.
+    """
+    if not exam:
+        return "Không tìm thấy đề thi của lượt này."
+    if is_retake(exam):
+        return "Đề test lại giữ nguyên kỹ năng được gán."
+    if exam.get("is_open"):
+        return "Phòng thi vẫn đang mở."
+    if exam.get("writing_started_at"):
+        return "Phần Writing của kỳ thi đã được mở."
+    if sitting.get("status") not in _WRITING_NA_STATUSES:
+        return "Trạng thái lượt thi không cho phép chốt."
+    if (sitting.get("writing_submitted_at") or sitting.get("essay_task1_id")
+            or sitting.get("essay_task2_id") or _sitting_has_writing_text(sitting)):
+        return "Lượt thi đã có bài Writing."
+    configured = [s for s in ("listening", "reading") if s in _configured_sections(exam)]
+    if not configured:
+        return "Đề thi không có phần Listening hoặc Reading nào được cấu hình."
+    for sec in configured:
+        if not sitting.get(_SUBMITTED_COL[sec]):
+            return f"Phần {sec} chưa được nộp."
+        if attempt_status is not None and attempt_status.get(sec) != "submitted":
+            return f"Bài {sec} chưa có lượt làm đã nộp."
+    return None
+
+
+def _linked_attempt_statuses(sitting: dict) -> dict:
+    out: dict = {}
+    for sec in ("listening", "reading"):
+        link_col, table, _test_col = _SECTION_ATTEMPT[sec]
+        aid = sitting.get(link_col)
+        if not aid:
+            out[sec] = None
+            continue
+        r = supabase_admin.table(table).select("status").eq(
+            "id", str(aid),
+        ).limit(1).execute().data
+        out[sec] = (r[0].get("status") if r else None)
+    return out
+
+
+def mark_writing_not_applicable(sitting_id: str, admin_id: str, reason: str) -> dict:
+    """Record, on ONE eligible sequential sitting, that Writing does not apply,
+    then reconcile it so its review is queued (MOCKLRONLY-0104).
+
+    First decision wins: the actor, server time and reason are written once and
+    preserved by every retry. A retry (already marked) skips eligibility and only
+    re-runs the idempotent reconcile, which recovers an interrupted
+    all_submitted/review step. Never releases anything.
+    """
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValueError("Cần ghi lý do.")
+    sitting = get_sitting(sitting_id)
+    if not sitting:
+        raise NotFoundError(f"Sitting {sitting_id} không tồn tại.")
+
+    already = bool(sitting.get("writing_not_applicable_at"))
+    if not already:
+        exam = get_published_exam_by_id(sitting["mock_exam_id"])
+        why = writing_na_ineligibility(sitting, exam, _linked_attempt_statuses(sitting))
+        if why:
+            raise SittingConflictError(why)
+        stamp = _now_iso()
+        # The write re-asserts every sitting-side condition: a concurrent Writing
+        # submit, a status change or a competing mark leaves no row to update.
+        resp = supabase_admin.table("mock_exam_sittings").update({
+            "writing_not_applicable_at": stamp,
+            "writing_not_applicable_by": str(admin_id),
+            "writing_not_applicable_reason": reason,
+        }).eq("id", str(sitting_id)).in_(
+            "status", list(_WRITING_NA_STATUSES),
+        ).is_("writing_not_applicable_at", "null").is_(
+            "writing_submitted_at", "null",
+        ).is_("essay_task1_id", "null").is_("essay_task2_id", "null").execute()
+        if not resp.data:
+            fresh = get_sitting(sitting_id) or {}
+            if not fresh.get("writing_not_applicable_at"):
+                raise SittingConflictError(
+                    "Lượt thi vừa thay đổi — tải lại trang rồi thử lại.")
+            # Lost the race to an identical confirmation: it owns the audit.
+            already = True
+        else:
+            # The exam row (room / Writing start) and the Writing text live
+            # outside the predicate above; re-read both and undo our own mark if
+            # either changed meanwhile.
+            fresh_exam = get_published_exam_by_id(sitting["mock_exam_id"]) or {}
+            fresh_s = get_sitting(sitting_id) or {}
+            if (fresh_exam.get("is_open") or fresh_exam.get("writing_started_at")
+                    or _sitting_has_writing_text(fresh_s)
+                    or fresh_s.get("writing_submitted_at")):
+                supabase_admin.table("mock_exam_sittings").update({
+                    "writing_not_applicable_at": None,
+                    "writing_not_applicable_by": None,
+                    "writing_not_applicable_reason": None,
+                }).eq("id", str(sitting_id)).eq(
+                    "writing_not_applicable_at", stamp,
+                ).eq("writing_not_applicable_by", str(admin_id)).execute()
+                raise SittingConflictError(
+                    "Phòng thi hoặc bài Writing vừa thay đổi — không chốt được.")
+            logger.info("[mock-exam] sitting=%s writing_not_applicable by admin=%s",
+                        sitting_id, admin_id)
+
+    final = _reconcile_terminal(sitting_id) or (get_sitting(sitting_id) or {})
+    from services import mock_review_workflow  # local import avoids cycle
+    review = mock_review_workflow.get_review_for_sitting(sitting_id) or {}
+    current = get_sitting(sitting_id) or final
+    return {
+        "sitting_id": str(sitting_id),
+        "status": current.get("status"),
+        "writing_not_applicable": True,
+        "writing_not_applicable_at": current.get("writing_not_applicable_at"),
+        "review_id": review.get("id"),
+        "already_marked": already,
+    }
 
 
 def set_sitting_retest(
