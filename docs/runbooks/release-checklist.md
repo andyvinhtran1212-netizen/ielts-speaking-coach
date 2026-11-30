@@ -6,7 +6,12 @@ full commit SHAs, deployment IDs and check URLs. Vinh is the release approver;
 the operator owns execution and evidence.
 
 **Every production step, including reads, smoke tests, rollback and use of a
-production backup, is marked “cần anh Vinh duyệt”.** Record explicit approval
+production backup, is marked “cần anh Vinh duyệt”.** Since 30/11/2026 these
+approvals are batched: the approved package covers the read-only pre-checks it
+lists, and the final "Go" covers apply, merge and post-deploy checks as one
+sequence (see "Promotion gates" in the
+[staging-first flow](../STAGING_FIRST_RELEASE_FLOW.md)). A step outside the
+package still needs its own approval. Record explicit approval
 for the named environment, SHA, SQL and actions before execution. This document
 does not grant production access or authorize a release. Never print tokens,
 passwords, connection strings, activation codes, signed URLs or learner data.
@@ -49,9 +54,9 @@ The procedure below is usable without that local file.
 - [ ] Fetch `origin/staging` and `origin/main`; review the complete promotion
   diff and migration dependencies. Normal work reaches `staging` through its
   own PR. Production receives only a PR from repository `staging` to `main`.
-- [ ] Agree the freeze window and operator. Pause merges/pushes to `staging`
-  through promotion and smoke. Record `S`; if staging moves, stop, review the
-  new diff and repeat exact-SHA verification before proceeding.
+- [ ] Agree the window and operator. Cut `release/<S>` and record `S`. The
+  promotion is pinned to `S`; `staging` is not frozen and keeps taking its
+  daily lots. Work merged after `S` waits for the next cut.
 - [ ] Reconcile staging's ledger with the files at `S` and the forward policy.
   Apply approved pending migrations under the advisory lock before dependent
   staging code, then deploy immediately for coupled changes. Preserve feature
@@ -235,7 +240,7 @@ breaks learner activation. The safe order is **apply, then deploy immediately**.
   against current main, plus affected journey evidence on `M`. If a new main
   release appears, stop attributing its result to this release. Record historical
   failures separately from current failures. Close the release and lift the
-  admin/staging freeze only after the required checks pass; record pending
+  admin freeze only after the required checks pass; record pending
   acceptance honestly. Add durable spec/evidence updates through a later staging PR.
 
 ## 4. Rollback and compensating migration policy
