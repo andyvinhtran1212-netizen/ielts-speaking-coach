@@ -505,3 +505,62 @@ def test_legacy_submit_ignores_a_wrongly_typed_token(wire):
     db = wire(_attempt())
     _submit_raw({"x": 1})
     assert db.row["status"] == "submitted"
+
+
+# Repo Guard HOLD at 2ade686: the start-over path must not close a guarded attempt either.
+def _start_over(world):
+    return asyncio.run(world.invoke())
+
+
+def test_start_over_leaves_a_guarded_attempt_open_and_creates_nothing(monkeypatch):
+    from test_core_exam_abandonment_observation import setup
+    world = setup(monkeypatch, "listening", enabled=False)
+    world.old["write_guard_at"] = "2026-11-30T00:00:00+00:00"
+    before = len(world.db.rows)
+    exc = _error(lambda: _start_over(world))
+    assert _reason(exc) == "attempt_guarded"
+    assert world.old["status"] == "in_progress"                 # still open, answers still savable
+    assert len(world.db.rows) == before                          # no replacement inserted
+    assert world.other["status"] == world.other_test["status"] == "in_progress"
+
+
+def test_start_over_of_a_legacy_attempt_is_unchanged(monkeypatch):
+    from test_core_exam_abandonment_observation import setup
+    world = setup(monkeypatch, "listening", enabled=False)
+    world.old["write_guard_at"] = None                           # database with 512, attempt legacy
+    reply = _start_over(world)
+    assert world.old["status"] == "abandoned" and reply["attempt_id"] != world.old["id"]
+
+
+def test_start_over_cannot_close_an_attempt_that_became_guarded_after_the_check(monkeypatch):
+    from test_core_exam_abandonment_observation import setup
+    world = setup(monkeypatch, "listening", enabled=False)
+    world.old["write_guard_at"] = None
+    original = attempts_mod._open_guarded_attempts
+    calls = []
+
+    def probe_then_takeover(scope):
+        out = original(scope)
+        if not calls:                                            # a tab takes a lease right after the first check
+            world.old["write_guard_at"] = "2026-11-30T00:00:00+00:00"
+        calls.append(1)
+        return out
+    monkeypatch.setattr(attempts_mod, "_open_guarded_attempts", probe_then_takeover)
+    assert _reason(_error(lambda: _start_over(world))) == "attempt_guarded"
+    assert world.old["status"] == "in_progress"                  # the bulk UPDATE required "not guarded"
+
+
+def test_guarded_probe_tolerates_a_database_without_the_column_and_nothing_else(monkeypatch):
+    from postgrest.exceptions import APIError
+
+    class Boom:
+        def __init__(self, message):
+            self.message = message
+
+        def table(self, _n):
+            raise APIError({"message": self.message, "code": "42703"})
+    monkeypatch.setattr(attempts_mod, "supabase_admin", Boom("column listening_test_attempts.write_guard_at does not exist"))
+    assert attempts_mod._open_guarded_attempts(lambda q: q) == (False, [])
+    monkeypatch.setattr(attempts_mod, "supabase_admin", Boom("connection reset"))
+    with pytest.raises(APIError):
+        attempts_mod._open_guarded_attempts(lambda q: q)

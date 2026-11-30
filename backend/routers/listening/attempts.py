@@ -535,24 +535,32 @@ async def start_listening_test_attempt(
         }
 
     # Abandon any open attempts for this (user, test).
-    abandon_query = (
-        supabase_admin.table("listening_test_attempts")
-        .update({"status": "abandoned"})
-        .eq("user_id", user["id"])
-        .eq("test_id", test_id)
-        .eq("status", "in_progress")
-    )
-    if standalone:
-        abandon_query = (
-            abandon_query
-            .is_("class_assignment_item_id", "null")
-            .is_("sitting_id", "null")
-        )
-    if test_row.get("test_type") == "drill":
-        abandon_query = (abandon_query.eq("class_assignment_item_id", class_item) if class_item
-                         else abandon_query.is_("class_assignment_item_id", "null"))
-        abandon_query = abandon_query.is_("sitting_id", "null")
+    def _open_scope(query):
+        query = query.eq("user_id", user["id"]).eq("test_id", test_id).eq("status", "in_progress")
+        if standalone:
+            query = query.is_("class_assignment_item_id", "null").is_("sitting_id", "null")
+        if test_row.get("test_type") == "drill":
+            query = (query.eq("class_assignment_item_id", class_item) if class_item
+                     else query.is_("class_assignment_item_id", "null"))
+            query = query.is_("sitting_id", "null")
+        return query
+
+    # LISTENLEASE-0105 FR-006: starting over closes the open attempt, which a
+    # tab without the lease must not do to a guarded one (its pending answers
+    # would become unsavable). Only abandon with the token ends a guarded
+    # attempt, so refuse here and leave it open; legacy attempts restart as
+    # before. The bulk UPDATE below also requires "not guarded" so an attempt
+    # that becomes guarded after this check is left alone too.
+    column_known, guarded_open = _open_guarded_attempts(_open_scope)
+    if guarded_open:
+        raise _lease_conflict("attempt_guarded")
+    abandon_query = _open_scope(
+        supabase_admin.table("listening_test_attempts").update({"status": "abandoned"}))
+    if column_known:
+        abandon_query = abandon_query.is_("write_guard_at", "null")
     abandoned_result = abandon_query.execute()
+    if column_known and _open_guarded_attempts(_open_scope)[1]:
+        raise _lease_conflict("attempt_guarded")
     note_abandoned_exam_attempts(abandoned_result, test_id=test_id, user_id=user["id"])
 
     attempt_id = str(uuid.uuid4())
@@ -884,6 +892,20 @@ def _raise_if_became_guarded(fresh: dict) -> None:
     token (it believed the attempt legacy), so say so."""
     if _attempt_is_guarded(fresh) and fresh.get("status") == "in_progress":
         raise _lease_conflict("lease_required")
+
+
+def _open_guarded_attempts(scope) -> tuple[bool, list]:
+    """(column known, open guarded attempts) inside ``scope`` (the start-over
+    scope). A database without migration 512 has no column: ``(False, [])``,
+    nothing can be guarded and the start-over is unchanged."""
+    try:
+        rows = (scope(supabase_admin.table("listening_test_attempts").select("id"))
+                .not_.is_("write_guard_at", "null").execute().data or [])
+    except APIError as exc:
+        if "write_guard_at" in str(exc):
+            return False, []
+        raise
+    return True, rows
 
 
 def _lease_end_columns(guarded: bool) -> dict:

@@ -74,6 +74,13 @@ class _Table:
     def limit(self, *_args, **_kwargs):
         return self
 
+    @property
+    def not_(self):
+        return self
+
+    def is_(self, *_args, **_kwargs):
+        return self
+
     def order(self, *_args, **_kwargs):
         return self
 

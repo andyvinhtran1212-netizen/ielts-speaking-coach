@@ -26,6 +26,7 @@
 
 ## Caller audit (all callers of the shared Listening save/submit routes)
 
+- Start-over: `POST /tests/{test_id}/attempts` closes a user's earlier open attempts of the same scope in one bulk UPDATE. If any open attempt in that scope is guarded it answers 409 `attempt_guarded` and abandons nothing (the owner submits or abandons it with the token); the bulk UPDATE is bound to `write_guard_at IS NULL` and re-probed after, so a lease taken in between is never closed. A database without 512 is unchanged.
 - Server routes: `POST /tests/attempts/{id}/write-lease`, `POST /tests/attempts/{id}/write-lease/renew`, the `PATCH .../answers` guarded branch, and the token on `submit` and `abandon`. Take-lease and renew deny Black Eye and practice (Luyện nhanh) attempts. Server-side mock collection (`mock_exam_service._grade_and_finalize_listening`) settles with the service role and never needs a token.
 - Guarded attempts can only be created by the exam-room Listening test child (`listening-test-session.tsx`) taking a lease. Its first-submit callers are the child itself and, for an embedded mock, the parent `mock-exam-runner.tsx` (in scope, FR-006).
 - Other callers never take a lease, so their attempts stay legacy and unchanged: `programme-form-runner.tsx`, `practice-run-player.tsx`, `listening-practice-run.js`, `exercise-book/http-api.ts`, Black Eye, and the flag-off `listening-test-player.js`. A cached flag-off page used on a guarded attempt is the guard-unaware case of FR-005.

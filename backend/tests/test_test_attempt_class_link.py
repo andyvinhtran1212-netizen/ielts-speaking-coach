@@ -35,6 +35,9 @@ class _Table:
         self._rows = [r for r in self._rows if str(r.get(f)) == str(v)]
         return self
     def limit(self, *_a): return self
+    @property
+    def not_(self): return self
+    def is_(self, *_a): self._rows = []; return self
     def order(self, *_a, **_k): return self
     def update(self, _p): return self
 
