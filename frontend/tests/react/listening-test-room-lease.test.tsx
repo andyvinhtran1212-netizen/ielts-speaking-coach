@@ -301,3 +301,21 @@ it('Repo Guard: a conflict that appears during the mock flush gives the page bac
     document.body.inert = false;
   }
 });
+
+it('Codex P2: edits and blanks made while a choice is open update the pending text and the copy; "Keep mine" sends the latest', async () => {
+  storedAnswer = 'dog';
+  await openWithCopy({ '1': { value: 'cat', baseValue: 'bird' } });
+  const keep = await screen.findByRole('button', { name: 'Keep mine' });
+  const input = screen.getByLabelText('Answer 1') as HTMLInputElement;
+  fireEvent.change(input, { target: { value: 'cats' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  const key = Object.keys(window.localStorage).find((k) => k.includes('local-copy'))!;
+  expect(JSON.parse(window.localStorage.getItem(key)!).answers['1']).toMatchObject({ value: 'cats', baseValue: 'bird' });
+  expect(api.patchWith).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: '' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  fireEvent.click(keep);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalled());
+  expect(api.patchWith.mock.calls.at(-1)![1]).toMatchObject({ user_answer: '', base_value: 'dog' });
+});

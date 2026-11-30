@@ -951,8 +951,13 @@ export function ListeningTestSession() {
     const next = new Map(answersRef.current);
     if (value) next.set(qNum, value); else next.delete(qNum);
     answersRef.current = next; setAnswers(next); setCurrentQuestion(qNum); setSubmitBlocked('');
+    // An open choice follows the learner's newest text (blank included); nothing is sent until they choose.
+    if (divergencesRef.current.some((item) => item.q === qNum)) {
+      setDivergenceList(divergencesRef.current.map((item) => (item.q === qNum ? { ...item, pending: value } : item)));
+      return;
+    }
     coordinatorRef.current?.update(qNum, value);
-  }, []);
+  }, [setDivergenceList]);
 
   const submit = useCallback(async () => {
     if (!attempt || ['submitting', 'results', 'sealed'].includes(phase)) return;
@@ -1407,7 +1412,7 @@ export function ListeningTestSession() {
   const resolveLeaseChoice = useCallback((q: number, choice: 'mine' | 'stored') => {
     const open = divergencesRef.current.find((item) => item.q === q);
     if (!open) return;
-    const mine = answersRef.current.get(q) ?? open.pending;
+    const mine = open.pending;
     const action = resolveDivergence({ ...open, pending: mine }, choice);
     setDivergenceList(removeDivergence(divergencesRef.current, q));
     divergenceBaseRef.current.delete(q);
