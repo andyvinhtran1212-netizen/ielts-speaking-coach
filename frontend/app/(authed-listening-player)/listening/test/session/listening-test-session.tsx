@@ -1367,12 +1367,15 @@ export function ListeningTestSession() {
       if (caught?.status === 401) setRoomSession('expired');
       if (initial) {
         // Saves wait with a retriable failure; take the lease again shortly.
-        setRoomNotice('Unable to confirm your saved answers yet. Your answers are kept on this device; reload the page if this persists.');
+        // Only claim a device copy when the write was read back; never advise a reload.
+        const typed = [...answersRef.current].some(([q, v]) => v !== (ackedRef.current.get(q) ?? ''));
+        const kept = typed ? saveRoomLocalCopy() : true;
+        setRoomNotice(`Unable to confirm your saved answers yet. Keep this page open; we are trying again.${typed ? (kept ? ' Your typed answers are also stored on this device.' : ' Your typed answers could not be stored on this device, so do not close this page.') : ''}`);
         leaseStateRef.current = 'failed'; leaseReadyRef.current.resolve();
         leaseRetryRef.current = setTimeout(() => { leaseRetryRef.current = null; leaseStateRef.current = 'pending'; leaseReadyRef.current = (() => { let resolve: () => void = () => {}; const promise = new Promise<void>((done) => { resolve = done; }); return { promise, resolve }; })(); void applyLease(true); }, 3000);
       } else setRoomNotice('Unable to switch to this tab. Check your connection and try again.');
     } finally { leaseBusyRef.current = false; setLeaseTaking(false); }
-  }, [acquireLease, attempt]);
+  }, [acquireLease, attempt, saveRoomLocalCopy]);
   const takeOverLease = useCallback(() => applyLease(false), [applyLease]);
 
   const resolveLeaseChoice = useCallback((q: number, choice: 'mine' | 'stored') => {
@@ -1512,7 +1515,17 @@ export function ListeningTestSession() {
       onReload={() => { void bootWithRecovery(); }}
       onJump={jumpToQuestion}
       onToggleFlag={toggleFlag}
-      onRetrySaves={() => { setRoomNotice(''); coordinatorRef.current?.retryFailed?.(); }}
+      onRetrySaves={() => {
+        setRoomNotice('');
+        if (leaseStateRef.current === 'failed') {
+          if (leaseRetryRef.current) { clearTimeout(leaseRetryRef.current); leaseRetryRef.current = null; }
+          leaseStateRef.current = 'pending';
+          let resolve: () => void = () => {};
+          leaseReadyRef.current = { promise: new Promise<void>((done) => { resolve = done; }), resolve };
+          void applyLease(true);
+        }
+        coordinatorRef.current?.retryFailed?.();
+      }}
       flush={roomFlush}
       abandon={selfSelected ? abandonRoom : undefined}
       saveLocalCopy={saveRoomLocalCopy}

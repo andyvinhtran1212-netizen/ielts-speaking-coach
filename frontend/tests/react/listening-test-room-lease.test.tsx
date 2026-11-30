@@ -200,3 +200,25 @@ it('Codex P2: an intentional blank conflicting with a stored answer is shown as 
   await waitFor(() => expect(api.patchWith).toHaveBeenCalled());
   expect(api.patchWith.mock.calls.at(-1)![1]).toMatchObject({ user_answer: '', base_value: 'dog' });
 });
+
+it('Repo Guard: when the lease read-back fails, the notice never advises a reload and claims a device copy only if it was verified', async () => {
+  storedAnswer = 'dog';
+  const original = api.getWith.getMockImplementation()!;
+  api.getWith.mockImplementation(async (path: string, ...rest: unknown[]) => {
+    if (path.includes('/in-progress') && api.getWith.mock.calls.filter(([p]) => String(p).includes('/in-progress')).length > 1) throw new TypeError('offline');
+    return (original as any)(path, ...rest);
+  });
+  window.history.replaceState(null, '', '/listening/test/session?id=paper-a');
+  render(<ListeningTestSession />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+  const input = await screen.findByLabelText('Answer 1');
+  // Storage that refuses writes: the copy cannot be verified.
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+  fireEvent.change(input, { target: { value: 'typed' } });
+  // The first read-back failed before typing; the automatic retry (3 s) fails again with typed text pending.
+  await act(async () => { await vi.advanceTimersByTimeAsync(3600); });
+  const notice = await screen.findByText(/Unable to confirm your saved answers/);
+  expect(notice.textContent).not.toMatch(/reload/i);
+  expect(notice.textContent).not.toMatch(/also stored on this device/);
+  expect(notice.textContent).toMatch(/could not be stored on this device/);
+});
