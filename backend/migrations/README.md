@@ -23,7 +23,7 @@ Take the next number after the highest `present` or `reserved` row in
 [`register.tsv`](register.tsv), add your row (`reserved`, owner = your PR or
 task ID) in the same PR as the file, and change it to `present` when the file
 lands. Do **not** assume the sequence is dense. As of 2026-11-30 the highest is `511`
-(`511` is COURSEACCESS-0055 G04-T06, one live access-code grant per course; course-give idempotency hotfix is `509`, #2693/#2694; `510` stays held for spec 0104); `505` is COURSEACCESS-0055 FR-048
+(`511` is COURSEACCESS-0055 G04-T06, one live access-code grant per course; `510` is MOCKLRONLY-0104, the mock sitting Writing-not-applicable hotfix; course-give idempotency hotfix is `509`, #2693/#2694); `505` is COURSEACCESS-0055 FR-048
 (retention purge RPC, G04-T10b) and `503` is COURSEACCESS-0055 G04-T07
 per-attempt credit settlement (Andy 2026-11-23); 504, 506 and 507 are reserved; before them `502`
 (COURSEACCESS-0055 G04-T13 pronunciation sample; before it `501`, GRAMMARAUDIT-0019
@@ -134,6 +134,18 @@ one partial unique index `uq_course_give_request` on `class_assignments (cohort_
 content_config->>'give_request_id') WHERE skill='course'`, so two simultaneous course
 gives with the same request id create one assignment (the loser replays its receipt).
 No data or privilege change; the rollback drops the index. 503–507 are held by open PRs.
+`510` is `pending_feature mock_writing_na` (owner hotfix, MOCKLRONLY-0104): three nullable
+`mock_exam_sittings` columns `writing_not_applicable_at/_by/_reason` plus
+`fn_mark_sitting_writing_not_applicable(uuid, uuid, text)`, the only writer of those columns. The function
+checks eligibility and writes the mark in one transaction (sitting row `FOR UPDATE`, exam row `FOR SHARE`),
+so a visible mark is always a verified one. SECURITY DEFINER, EXECUTE for service_role only; no table
+privilege change, no default, no backfill. Apply before the code that calls it. The rollback REFUSES once any
+sitting is marked (the reviewer reads the mark to drop Writing from the required skills): fix forward then.
+The rollback locks `mock_exam_sittings` (ACCESS EXCLUSIVE) before it checks for marks and holds the lock to
+COMMIT, so an in-flight mark finishes first or waits; stop the route/UI first. Evidence (real PostgreSQL 16,
+`tests/test_migration_510_mock_writing_not_applicable.py`): `test_function_is_service_role_only` (EXECUTE
+true for service_role, false for anon and authenticated), the concurrency tests, and
+`test_rollback_waits_for_an_in_flight_mark_and_then_refuses`.
 `394` is `pending_feature course_open_alerts` (ENROLL-0060 T22, G05 band 390–399,
 plan 5.7): `course_open_alerts` (one row per product and lower(email), single-use
 unsubscribe token) and the counter `course_open_alert_attempts` (per account
