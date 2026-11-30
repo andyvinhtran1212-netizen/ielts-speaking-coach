@@ -3082,6 +3082,11 @@ def mark_writing_not_applicable(sitting_id: str, admin_id: str, reason: str) -> 
     reason = (reason or "").strip()
     if not reason:
         raise ValueError("Cần ghi lý do.")
+    try:
+        sitting_id = str(UUID(str(sitting_id)))
+    except ValueError:
+        # A non-UUID path value is never echoed and never reaches the database.
+        raise NotFoundError("Sitting không tồn tại.") from None
     result = supabase_admin.rpc("fn_mark_sitting_writing_not_applicable", {
         "p_sitting_id": str(sitting_id),
         "p_admin_id":   str(admin_id),

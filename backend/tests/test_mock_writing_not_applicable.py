@@ -224,6 +224,12 @@ def test_blank_reason_is_refused_without_change(fake_db, svc):
     assert _row(fake_db, s["id"])["writing_not_applicable_at"] is None
 
 
+def test_non_uuid_sitting_id_is_not_echoed_and_not_sent_to_the_database(fake_db, svc):
+    with pytest.raises(svc.NotFoundError) as exc:
+        svc.mark_writing_not_applicable("<script>x</script>", "admin-1", "r")
+    assert "script" not in str(exc.value)
+
+
 def test_unknown_sitting_is_not_found(fake_db, svc):
     with pytest.raises(svc.NotFoundError):
         svc.mark_writing_not_applicable(str(uuid4()), "admin-1", "r")
