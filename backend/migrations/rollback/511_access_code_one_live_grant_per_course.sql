@@ -2,7 +2,17 @@
 -- FR-009, G04-T06). Restores the 383 body of fn_access_code_entitlement_sync, so
 -- a code is again deduplicated per code only. Touches no table or row: every
 -- entitlement and ledger line written meanwhile stays. The API pre-check still
--- answers 409 for the sequential case.
+-- answers 409 for the sequential case, but two concurrent codes of one course can
+-- both be granted again.
+--
+-- WHEN NOT TO RUN THIS: rolling the application back is NOT a control. The
+-- pre-PR staging build still calls the shared activation RPC, and once 383 is
+-- installed its trigger grants for any already-issued product code that gets
+-- redeemed. Run this file only with evidence that BOTH (a) issuing new
+-- product-backed codes and (b) redeeming already-issued product-backed codes,
+-- including requests already in flight, are actually blocked (verified, not
+-- assumed). Without such a verified block, keep 511 in place when the app rolls
+-- back.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL search_path = pg_catalog, pg_temp;

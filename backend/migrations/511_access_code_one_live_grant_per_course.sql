@@ -42,6 +42,9 @@
 -- Rollback: rollback/511_access_code_one_live_grant_per_course.sql restores the
 -- 383 body (the API then still answers 409 from its pre-check, without the
 -- concurrency guarantee). Entitlements and ledger rows are never touched.
+-- Rolling the app back does not make the rollback safe (an older build still
+-- redeems through the shared RPC and 383's trigger still grants); see the header
+-- of the rollback file for the evidence required before running it.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL search_path = pg_catalog, pg_temp;

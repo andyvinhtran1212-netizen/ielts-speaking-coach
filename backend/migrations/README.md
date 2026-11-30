@@ -82,7 +82,11 @@ G04-T06), a group of its own, applied only after 383 and 384: it replaces the bo
 383's `fn_access_code_entitlement_sync` so that a code's first grant takes the
 learner's credit lock and refuses (`already_has_course`, code left unused) when the
 learner holds another live entitlement of the same course. No table or column. The
-rollback restores the 383 body and keeps every row.
+rollback restores the 383 body and keeps every row, but reopens the concurrent-grant
+race: do not run it on an app rollback alone (an older build still redeems through the
+shared RPC and 383's trigger still grants); run it only with verified proof that new
+issue and redemption of already-issued product codes, in-flight requests included, are
+blocked, otherwise keep 511.
 `388` is `pending_feature single_session` (COURSEACCESS-0055 T009, spec label
 "384"): backend-only `learner_active_sessions` (one row per learner account: the
 Supabase Auth `session_id` in use, the session the last claim displaced, and a
