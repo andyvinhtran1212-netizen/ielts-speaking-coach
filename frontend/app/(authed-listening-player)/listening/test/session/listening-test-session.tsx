@@ -788,8 +788,9 @@ export function ListeningTestSession() {
           if (!divergenceBaseRef.current.has(qNum)) divergenceBaseRef.current.set(qNum, body.base_value ?? null);
           // The learner may have typed on while this request was in flight: the choice
           // carries the text the input shows now (a cleared input stays blank), not the request's.
-          const shown = answersRef.current.get(qNum);
-          setDivergenceList(addDivergence(divergencesRef.current, { q: qNum, stored: verdict.stored ?? null, pending: shown === undefined ? value : shown }));
+          // updateAnswer() drops the key of a blank input, so a missing key means "cleared".
+          const shown = answersRef.current.get(qNum) ?? '';
+          setDivergenceList(addDivergence(divergencesRef.current, { q: qNum, stored: verdict.stored ?? null, pending: shown }));
           throw caught;
         }
         if (verdict.kind === 'lost') markLeaseLost();
