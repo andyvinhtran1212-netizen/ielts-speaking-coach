@@ -156,6 +156,7 @@ draft -> approved -> implementing -> verified -> shipped
 | SCOREPAIR-0102 | Every Writing essay a teacher returns keeps an immutable record of the original AI bands and the bands the teacher released | approved | high | [spec](0102-writing-score-pairs/spec.md) |
 | REGIVE-0103 | A teacher can give a class a course lesson bank it already received, and a retried give still creates it once | approved | high | [spec](0103-course-bank-regive/spec.md) |
 | MOCKLRONLY-0104 | Admins can finish review of a closed sequential mock when Writing was never offered | approved | high | [spec](0104-mock-writing-not-applicable/spec.md) |
+| LISTENLEASE-0105 | A resumed Listening test keeps every recovered answer and the recording volume control | approved | high | [spec](0105-listening-answer-write-lease/spec.md) |
 
 Progress and remaining acceptance are reconciled in [the implementation status ledger](IMPLEMENTATION_STATUS.md). A deployed application does not by itself close a feature acceptance gate.
 

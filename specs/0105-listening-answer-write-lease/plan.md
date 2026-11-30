@@ -1,0 +1,30 @@
+# Implementation plan after approval
+
+## Architecture impact
+
+- `backend/routers/listening/attempts.py`: extend the save route with optional `base_value` and `lease_token`; add lease take and renew routes; end the lease in submit and abandon.
+- One new database function for compare-and-set (same single-statement shape as `fn_upsert_listening_answer`, migration 161) and nullable lease columns on `listening_test_attempts`.
+- Frontend: `mock-exam-runner.tsx` and its `mock-flush` bridge (parent sends the child's token with the first embedded submit); `listening-test-session.tsx` (boot replay, writer acquisition, save with `base_value` and token), `frontend/lib/exam-room/tab-guard.mjs` hook-up only, `listening-test-room.tsx` (volume slider); the attempt read gains `write_guarded` for FR-009.
+
+## Data and contracts
+
+- Submit and abandon requests of a guarded attempt carry the lease token (409 `lease_required` / `lease_lost` when missing or replaced); receipt retries after a settled submit stay read-only and tokenless. Legacy attempts are unchanged.
+- Save request gains optional `base_value` and `lease_token`; 200 body is unchanged. The attempt read used by Resume gains `write_guarded` (boolean) in its OpenAPI response schema, and `listening-test-session.tsx` uses it to pick the room at page load. New 409 bodies `{reason: "answer_conflict", stored_value}` and `{reason: "lease_lost"}`. Both routes get concrete OpenAPI schemas and the frontend types are regenerated from them.
+- New migration (number assigned by the coordinator, not applied without Andy's typed approval): nullable `write_guard_at` (marks guarded mode), `write_lease_token`, `write_lease_expires_at`; new function `fn_upsert_listening_answer_cas`. Rollback: stop admission of new guarded attempts, let guarded attempts drain, then drop the function and columns (see rollout).
+
+## UI and interaction
+
+- Conflict chooser and notices as in [UI states](ui-states.md). No new screens.
+
+## Rollout and rollback
+
+- See [rollout](rollout.md).
+
+## Verification strategy
+
+- Backend route tests for each FR with real concurrent writes; client model tests for the replay plan; React tests for Resume and conflict flows; flag-on browser journey (T003 of 0070 / #2738) extended with Resume-before-replay and two tabs. See [verification](verification.md).
+
+## Caller audit (all callers of the shared Listening save/submit routes)
+
+- Guarded attempts can only be created by the exam-room Listening test child (`listening-test-session.tsx`) taking a lease. Its first-submit callers are the child itself and, for an embedded mock, the parent `mock-exam-runner.tsx` (in scope, FR-006).
+- Other callers never take a lease, so their attempts stay legacy and unchanged: `programme-form-runner.tsx`, `practice-run-player.tsx`, `listening-practice-run.js`, `exercise-book/http-api.ts`, Black Eye, and the flag-off `listening-test-player.js`. A cached flag-off page used on a guarded attempt is the guard-unaware case of FR-005.
