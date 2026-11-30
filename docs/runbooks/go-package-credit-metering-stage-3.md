@@ -3,7 +3,7 @@
 Soạn 30/11/2026 theo phiếu H03. **Tài liệu này chỉ chuẩn bị.** Nó không áp migration, không đọc hay ghi cơ sở dữ liệu, không đổi cờ hay biến môi trường, không sửa mã. Mọi câu SQL bên dưới ghi "chưa chạy".
 
 - Nền soạn: `origin/staging` @ `46c3f6b0` (hash dưới đây còn đúng chừng nào file migration không đổi; kiểm lại bằng mục 5 trước khi gửi Go).
-- Môi trường đích: **staging**. Production không nằm trong gói; lên production chỉ qua bản promote được duyệt (`docs/STAGING_FIRST_RELEASE_FLOW.md`, "Owner approvals: one package, one Go").
+- Môi trường đích: **staging**. Production không nằm trong gói; lên production chỉ qua bản promote được duyệt (quy tắc "một gói, một Go" đề xuất ở #2765, chưa merge tại thời điểm viết; gói này áp dụng theo tinh thần đó và không thay thế mục sẽ có trong `docs/STAGING_FIRST_RELEASE_FLOW.md`).
 - Spec nguồn: COURSEACCESS-0055 (T001 → 383, T002 → 384, T011 → 385, T013 → 387, T007 → 503, FR-009 → 511); `backend/migrations/register.tsv`, `backend/migrations/forward-policy.tsv`.
 
 ## 1. Thứ tự và phụ thuộc
@@ -153,7 +153,7 @@ Trên Mac mini (không dùng MacBook Pro), trong checkout `/Volumes/Kingston SSD
 SHA="<SHA ghi trong dòng Go>"
 (
 set -euo pipefail
-test "$(hostname)" != "" && echo "máy: $(hostname)"   # phải là Mac mini; khác thì dừng, đừng chạy tiếp
+case "$(scutil --get ComputerName)" in *"Mac mini"*) echo "máy: Mac mini";; *) echo "KHÔNG phải Mac mini: dừng"; exit 1;; esac
 cd "/Volumes/Kingston SSD/Code/ielts-speaking-coach"
 git fetch origin staging
 git checkout --detach "$SHA"
@@ -212,7 +212,7 @@ ledger="$(psql "$STAGING_DB_URL" -X -q -v ON_ERROR_STOP=1 -At -c "BEGIN READ ONL
 missing=""
 while read -r f h; do
   n="${f%%_*}"
-  if printf '%s\n' "$ledger" | grep -qxF "$f"; then :; else missing="$missing $n"; fi
+  if grep -qxF "$f" <<<"$ledger"; then :; else missing="$missing $n"; fi
 done < ~/.aver-private/stage3.list
 missing="$(echo $missing)"                            # chuẩn hóa khoảng trắng
 echo "còn thiếu trong sổ: ${missing:-<không>}"
@@ -239,7 +239,7 @@ ledger="$(psql "$STAGING_DB_URL" -X -q -v ON_ERROR_STOP=1 -At -c "BEGIN READ ONL
 missing=""
 while read -r f h; do
   n="${f%%_*}"
-  if printf '%s\n' "$ledger" | grep -qxF "$f"; then :; else missing="$missing $n"; fi
+  if grep -qxF "$f" <<<"$ledger"; then :; else missing="$missing $n"; fi
 done < ~/.aver-private/stage3.list
 missing="$(echo $missing)"
 [ "$missing" = "$(echo $MISSING)" ] || { echo "DANH SÁCH THẬT ($missing) KHÁC Go ($MISSING): dừng, chưa ghi gì"; exit 1; }
@@ -250,7 +250,7 @@ while read -r f h; do
   [ "$(shasum -a 256 "backend/migrations/$f" | cut -d' ' -f1)" = "$h" ] || { echo "HASH LỆCH: $f"; exit 1; }
   psql "$STAGING_DB_URL" -X -v ON_ERROR_STOP=1 -q \
     -v MIGRATION_NAME="$f" -v MIGRATION_PATH="$PWD/backend/migrations/$f" \
-    -v BASELINE=0 -v DRY_RUN=0 -f backend/scripts/apply_migration_locked.sql
+    -v BASELINE=0 -v DRY_RUN=0 -f backend/scripts/apply_migration_locked.sql </dev/null
   echo "đã áp: $f"
 done < ~/.aver-private/stage3.list
 echo "LỆNH 3 XONG"
@@ -302,7 +302,9 @@ Chỉ rollback khi chính migration làm hỏng dữ liệu hoặc quyền (ví 
 **Khóa và sổ.** Script rollback không tự lấy khóa và không tự sửa sổ. Khóa của runner là **khóa tư vấn phiên hai số `(173204, 1)`** (`apply_migration_locked.sql`); khóa một số `173204` là không gian khác và **không** chặn runner. Người chạy dùng **một phiên `psql` duy nhất** từ trước khi rollback đến sau khi xác minh và đối soát sổ; nếu phiên chết thì khóa tự nhả và sổ chưa bị đụng. Chỉ xóa dòng sổ khi rollback đã chạy thành công **và** kiểm hậu điều kiện bên dưới đã đạt; với `ON_ERROR_STOP`, lỗi ở bất kỳ bước nào dừng script trước lệnh xóa.
 
 ```bash
-# ví dụ cho một file (đổi tên file, hash rollback ở mục 6 phải khớp, và khối kiểm theo bảng bên dưới)
+# ví dụ cho một file; chạy trong subshell sau khi đặt STAGING_REF và nạp stage3-lib.sh như lệnh 2:
+#   . ~/.aver-private/stage3-lib.sh; STAGING_DB_URL="$(cat ~/.aver-private/staging_db_url)"; stage3_check_target
+# (đổi tên file, hash rollback ở mục 6 phải khớp, và khối kiểm theo bảng bên dưới)
 RB=503_credit_attempt_settle.sql
 [ "$(shasum -a 256 backend/migrations/rollback/$RB | cut -d' ' -f1)" = "<hash rollback mục 6>" ] || exit 1
 psql "$STAGING_DB_URL" -X -q -v ON_ERROR_STOP=1 -v RB="$RB" -v RBPATH="$PWD/backend/migrations/rollback/$RB" <<SQL
@@ -340,7 +342,7 @@ Sau xóa sổ chạy Q1–Q6 và so với ảnh chụp trước. File không có
 
 ## 9. Dòng Go mẫu (copy)
 
-Gói này theo quy tắc "một gói, một Go" (`docs/STAGING_FIRST_RELEASE_FLOW.md`). Hai dòng, theo thứ tự:
+Gói này theo quy tắc "một gói, một Go" (đề xuất ở #2765, chưa merge tại thời điểm viết; nó viết cho promote production nên khung giờ áp không bắt buộc ở đây vì đích là staging). Hai dòng, theo thứ tự:
 
 1. Duyệt gói và các lệnh đọc chỉ đọc ở mục 4 (chưa áp gì):
 
@@ -354,4 +356,4 @@ duyệt gói chặng 3 thương mại SHA <S> staging <STAGING_REF>: chạy lệ
 Go chặng 3 thương mại SHA <S> staging <STAGING_REF>: áp đúng <DANH SÁCH CÒN THIẾU, ví dụ 385 387 503 511> trong bộ 383 384 385 387 503 511 (hash mục 6, lệnh 3 mục 5, không dùng apply_migrations.sh); không bật cờ
 ```
 
-`<S>` là SHA staging và `<STAGING_REF>` là mã dự án staging, coordinator điền lúc gửi, sau khi lệnh 1 (kiểm hash) thấy khớp mục 6. Mã dự án staging không có trong repo; lệnh áp từ chối chạy nếu mã đích lệch hoặc là production.
+`<S>` là SHA staging và `<STAGING_REF>` là mã dự án staging, coordinator điền lúc gửi, sau khi người gửi đã kiểm hash của chính SHA đó khớp mục 6 (lệnh 1 được chạy lại ở máy Mac mini với SHA này, trước lệnh 2 và 3). Mã dự án staging không có trong repo; lệnh áp từ chối chạy nếu mã đích lệch hoặc là production.
