@@ -22086,7 +22086,7 @@ export interface components {
         /** ListeningAttemptAbandonRequest */
         ListeningAttemptAbandonRequest: {
             /** Lease Token */
-            lease_token?: string | null;
+            lease_token?: unknown;
         };
         /**
          * ListeningAttemptAbandonResponse
@@ -22253,7 +22253,7 @@ export interface components {
          */
         ListeningAttemptSubmitRequest: {
             /** Lease Token */
-            lease_token?: string | null;
+            lease_token?: unknown;
         };
         /** ListeningContentListItem */
         ListeningContentListItem: {
@@ -27208,9 +27208,9 @@ export interface components {
             /** User Answer */
             user_answer: string;
             /** Base Value */
-            base_value?: string | null;
+            base_value?: unknown;
             /** Lease Token */
-            lease_token?: string | null;
+            lease_token?: unknown;
         };
         /** TestAudioAssembleRequest */
         TestAudioAssembleRequest: {

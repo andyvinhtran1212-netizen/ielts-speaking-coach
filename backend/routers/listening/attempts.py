@@ -821,13 +821,16 @@ def _attempt_is_guarded(attempt: dict) -> bool:
     return bool(attempt.get("write_guard_at"))
 
 
-def _parse_lease_token(value: str | None, *, strict: bool) -> str | None:
-    """The token as a canonical UUID string. A malformed value is a 422 only
-    where the attempt is guarded (strict); elsewhere it is simply not used."""
+def _parse_lease_token(value: Any, *, strict: bool) -> str | None:
+    """The token as a canonical UUID string. A malformed value (wrong type or
+    not a UUID) is a 422 only where the attempt is guarded (strict); elsewhere
+    it is simply not used."""
     if value is None:
         return None
     try:
-        return str(uuid.UUID(str(value)))
+        if not isinstance(value, str):
+            raise TypeError("lease_token must be a string")
+        return str(uuid.UUID(value))
     except (ValueError, AttributeError, TypeError):
         if strict:
             raise HTTPException(422, "lease_token không hợp lệ.")
@@ -934,8 +937,11 @@ def _raise_not_open(attempt_id: str, user_id: str) -> None:
 
 def _save_guarded_answer(attempt_id: str, attempt: dict, body: TestAttemptAnswerPatchRequest) -> dict:
     token = _parse_lease_token(body.lease_token, strict=True)
-    if token is not None and "base_value" not in body.model_fields_set:
-        raise HTTPException(422, "base_value là bắt buộc khi lưu có lease_token.")
+    if token is not None:
+        if "base_value" not in body.model_fields_set:
+            raise HTTPException(422, "base_value là bắt buộc khi lưu có lease_token.")
+        if body.base_value is not None and not isinstance(body.base_value, str):
+            raise HTTPException(422, "base_value phải là chuỗi hoặc null.")
     res = supabase_admin.rpc("fn_upsert_listening_answer_cas", {
         "p_attempt_id":  attempt_id,
         "p_user_id":     str(attempt.get("user_id")),

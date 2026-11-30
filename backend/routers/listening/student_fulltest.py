@@ -76,8 +76,11 @@ class TestAttemptAnswerPatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     q_num:       int
     user_answer: str
-    base_value:  str | None = None
-    lease_token: str | None = None
+    # Typed Any on purpose: a legacy attempt must ignore these fields entirely
+    # (no validation, no 422, FR-001), so the type check happens in the guarded
+    # branch of the route, never at the request boundary.
+    base_value:  Any = None
+    lease_token: Any = None
 
 
 class ListeningWriteLeaseTakeResponse(BaseModel):
@@ -103,12 +106,12 @@ class ListeningAttemptSubmitRequest(BaseModel):
     an attempt in guarded mode (LISTENLEASE-0105 FR-006); a legacy attempt and a
     receipt retry send nothing."""
     model_config = ConfigDict(extra="forbid")
-    lease_token: str | None = None
+    lease_token: Any = None      # checked only for a guarded attempt (FR-001)
 
 
 class ListeningAttemptAbandonRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    lease_token: str | None = None
+    lease_token: Any = None      # checked only for a guarded attempt (FR-001)
 
 
 class PracticeCheckRequest(BaseModel):

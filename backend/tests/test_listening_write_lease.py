@@ -476,3 +476,32 @@ def test_legacy_abandon_cannot_close_an_attempt_that_became_guarded_after_the_re
     _guard_after_read(db, monkeypatch)
     assert _reason(_error(lambda: _abandon(body=False))) == "lease_required"
     assert db.row["status"] == "in_progress"
+
+
+# Codex P2 at c4c2a07: malformed new fields are ignored for a legacy attempt, at the request boundary too.
+@pytest.mark.parametrize("fields", [{"base_value": 123}, {"lease_token": {}}, {"lease_token": 7, "base_value": ["x"]}])
+def test_legacy_attempt_ignores_wrongly_typed_new_fields_with_no_422(wire, fields):
+    # The request models accept any JSON for the new fields (no boundary 422).
+    listening.TestAttemptAnswerPatchRequest(q_num=1, user_answer="a", **fields)
+    wire(_attempt())
+    assert _save(**fields)["answer_count"] == 1
+    listening.ListeningAttemptSubmitRequest(lease_token=fields.get("lease_token", 5))
+    listening.ListeningAttemptAbandonRequest(lease_token=fields.get("lease_token", 5))
+
+
+def test_guarded_attempt_rejects_wrongly_typed_new_fields_with_422(wire):
+    wire(_guarded())
+    assert _error(lambda: _save(lease_token=TOKEN, base_value=123)).status_code == 422
+    assert _error(lambda: _save(lease_token={}, base_value="alpha")).status_code == 422
+    assert _error(lambda: _submit_raw({})).status_code == 422                  # submit token of the wrong type
+
+
+def _submit_raw(token):
+    payload = listening.ListeningAttemptSubmitRequest(lease_token=token)
+    return asyncio.run(listening.submit_listening_test_attempt(ATT, payload, authorization="Bearer t"))
+
+
+def test_legacy_submit_ignores_a_wrongly_typed_token(wire):
+    db = wire(_attempt())
+    _submit_raw({"x": 1})
+    assert db.row["status"] == "submitted"
