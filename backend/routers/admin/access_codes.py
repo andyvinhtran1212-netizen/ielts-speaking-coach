@@ -81,9 +81,7 @@ async def generate_access_codes(
 
     # COURSEACCESS-0055 FR-006/FR-010 (G04-T06): product terms of the code.
     product_grant = resolve_product_code_grant(
-        body.product_id, body.grant_days, body.grant_credits, body.cohort_id)
-    if product_grant and (grants_role is not None):
-        raise HTTPException(422, "Mã vai trò (instructor) không kèm sản phẩm.")
+        body.product_id, body.grant_days, body.grant_credits, body.cohort_id, grants_role)
 
     row_base: dict = {
         "is_used": False,

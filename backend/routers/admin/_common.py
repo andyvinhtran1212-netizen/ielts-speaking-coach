@@ -239,7 +239,8 @@ class PatchCodeRequest(BaseModel):
 
 
 def resolve_product_code_grant(product_id: str | None, grant_days: int | None,
-                               grant_credits: int | None, cohort_id: str | None) -> dict:
+                               grant_credits: int | None, cohort_id: str | None,
+                               grants_role: str | None = None) -> dict:
     """COURSEACCESS-0055 FR-006/FR-010 (G04-T06): validate the product terms of an
     admin-made code and return the columns to write. No ``product_id`` → ``{}``
     (a legacy code), and then the grant fields must be empty. With one:
@@ -250,6 +251,8 @@ def resolve_product_code_grant(product_id: str | None, grant_days: int | None,
         if grant_days is not None or grant_credits is not None:
             raise HTTPException(422, "grant_days và grant_credits chỉ dùng cho mã có product_id.")
         return {}
+    if grants_role:
+        raise HTTPException(422, "Mã vai trò (instructor) không kèm sản phẩm.")
     try:
         rows = (supabase_admin.table("course_products").select("id, kind, archived_at")
                 .eq("id", str(product_id)).limit(1).execute().data) or []

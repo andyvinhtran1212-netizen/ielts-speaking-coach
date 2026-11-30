@@ -283,3 +283,60 @@ def test_patch_unused_code_validates_merged_terms_and_clears_permissions(monkeyp
     _run(access_code_admin.patch_access_code(CODE_ID, admin_common.PatchCodeRequest(grant_credits=12), "Bearer x"))
     update = [w for w in db.writes if w[0] == "access_codes" and w[1] == "update"][0][2]
     assert update["grant_credits"] == 12 and update["permissions"] == []
+
+
+# ── HOLD round 1, item 2: one validation over the final state of an unused code ─
+
+def _patch_world(monkeypatch, code, products=None):
+    db = FakeDB(access_codes=[code],
+                course_products=products or [{"id": PRODUCT, "kind": "class", "archived_at": None}])
+
+    async def admin(_auth): return {"id": "admin-1"}
+    monkeypatch.setattr(access_code_admin, "require_admin", admin)
+    monkeypatch.setattr(access_code_admin, "supabase_admin", db)
+    monkeypatch.setattr(admin_common, "supabase_admin", db)
+    monkeypatch.setattr(access_code_admin, "_audit_entitlement", lambda *a, **k: None)
+    return db
+
+
+def _unused(**kw):
+    return {"id": CODE_ID, "is_used": False, "used_by": None, "cohort_id": COHORT, "product_id": PRODUCT,
+            "grant_days": None, "grant_credits": 8, "grants_role": None, "code_type": "direct", **kw}
+
+
+def test_patch_cannot_attach_a_product_to_an_instructor_code(monkeypatch):
+    db = _patch_world(monkeypatch, _unused(product_id=None, grant_credits=None, grants_role="instructor"))
+    with pytest.raises(HTTPException) as e:
+        _run(access_code_admin.patch_access_code(
+            CODE_ID, admin_common.PatchCodeRequest(product_id=PRODUCT, grant_credits=5), "Bearer x"))
+    assert e.value.status_code == 422 and db.writes == []
+
+
+def test_class_only_edit_cannot_strip_the_class_of_an_unused_class_product_code(monkeypatch):
+    db = _patch_world(monkeypatch, _unused(code_type="mass"))
+    with pytest.raises(HTTPException) as e:
+        _run(access_code_admin.patch_access_code(
+            CODE_ID, admin_common.PatchCodeRequest(cohort_id=None), "Bearer x"))
+    assert e.value.status_code == 422 and db.writes == []
+
+
+def test_class_only_edit_of_a_legacy_code_is_untouched(monkeypatch):
+    db = _patch_world(monkeypatch, _unused(product_id=None, grant_credits=None, code_type="mass", cohort_id=None))
+    _run(access_code_admin.patch_access_code(
+        CODE_ID, admin_common.PatchCodeRequest(notes="x"), "Bearer x"))
+    assert [w[2] for w in db.writes if w[1] == "update"] == [{"notes": "x"}]
+
+
+def test_used_product_code_keeps_a_notes_edit_that_resends_the_class(monkeypatch):
+    db = _patch_world(monkeypatch, _unused(is_used=True, used_by=USER))
+    _run(access_code_admin.patch_access_code(
+        CODE_ID, admin_common.PatchCodeRequest(cohort_id=COHORT, notes="n"), "Bearer x"))
+    update = [w[2] for w in db.writes if w[1] == "update"][0]
+    assert update == {"cohort_id": COHORT, "notes": "n"}
+
+
+def test_generate_rejects_an_instructor_code_with_a_product_via_the_shared_check(monkeypatch):
+    _admin_db(monkeypatch)
+    with pytest.raises(HTTPException) as e:
+        admin_common.resolve_product_code_grant(PRODUCT, None, 5, COHORT, "instructor")
+    assert e.value.status_code == 422

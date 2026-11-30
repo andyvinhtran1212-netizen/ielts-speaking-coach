@@ -71,21 +71,27 @@ async def patch_access_code(
 
     # COURSEACCESS-0055 (G04-T06): product terms are editable only while the code
     # is unused (migration 383 freezes them afterwards). Validate the merged result.
+    # The merged final state is validated whenever the terms OR the class of a
+    # product code change (a class-only edit can break "class product needs a class").
     product_keys = {"product_id", "grant_days", "grant_credits"} & set_fields
-    if product_keys:
+    cur = []
+    if product_keys or "cohort_id" in set_fields:
         cur = (supabase_admin.table("access_codes")
-               .select("is_used, used_by, cohort_id, product_id, grant_days, grant_credits")
+               .select("is_used, used_by, cohort_id, product_id, grant_days, grant_credits, grants_role")
                .eq("id", code_id).limit(1).execute().data) or []
         if not cur:
             raise HTTPException(404, "Access code không tồn tại")
-        if cur[0].get("is_used") or cur[0].get("used_by"):
-            raise HTTPException(409, {"code": "code_used",
-                                      "message": "Mã đã dùng: không đổi sản phẩm hay số lượt được."})
+    used = bool(cur and (cur[0].get("is_used") or cur[0].get("used_by")))
+    if product_keys and used:
+        raise HTTPException(409, {"code": "code_used",
+                                  "message": "Mã đã dùng: không đổi sản phẩm hay số lượt được."})
+    # A used code keeps its existing class edits (a notes-only edit may resend the class).
+    if product_keys or (cur and cur[0].get("product_id") and not used):
         eff = {k: (getattr(body, k) if k in set_fields else cur[0].get(k))
                for k in ("product_id", "grant_days", "grant_credits")}
         eff_cohort = update["cohort_id"] if "cohort_id" in set_fields else cur[0].get("cohort_id")
         grant = resolve_product_code_grant(eff["product_id"], eff["grant_days"],
-                                           eff["grant_credits"], eff_cohort)
+                                           eff["grant_credits"], eff_cohort, cur[0].get("grants_role"))
         for k in product_keys:
             update[k] = eff[k]
         if grant:
