@@ -31,7 +31,7 @@ See [Report-Only nonce policy](#report-only-nonce-policy-sec-csp-nonce-step-1).
 | `img-src` | `'self' data: blob: https:` | same (this also covers the toolbar's `vercel.live` / `vercel.com` images) |
 | `media-src` | `'self' blob: https:` | same |
 | `connect-src` | `'self'`, the production API, the production Supabase project | `'self'`, the staging API, the staging Supabase project, `https://vercel.live`, `wss://ws-us3.pusher.com` |
-| `frame-src` | not set (falls back to `default-src 'self'`); `/library/speaking/:slug`: `'self' https://www.youtube-nocookie.com` | `'self' https://vercel.live`; that route adds `https://www.youtube-nocookie.com` |
+| `frame-src` | `'self' https://www.youtube-nocookie.com` (COURSELESSON-0064 T19a: course lesson video; all builds) | `'self' https://www.youtube-nocookie.com https://vercel.live` |
 
 `'unsafe-eval'` is added only under `next dev` (`NODE_ENV=development`).
 
@@ -94,7 +94,8 @@ only, `next.config.ts` `headers()` sends `youtubeEmbedPolicy(baseline)`:
   `https://www.youtube.com/s/player/` (the player scripts it adds; a path
   ending in `/` matches everything under it);
 - `frame-src` is `'self' https://www.youtube-nocookie.com` (plus the toolbar
-  sources on non-production builds). `https://www.youtube.com` is never a frame
+  sources on non-production builds); since T19a that is already the baseline
+  for every route, so this rule only adds the two script sources. `https://www.youtube.com` is never a frame
   source, so a cookie-setting embed cannot load.
 
 Every other directive is the baseline, `frame-ancestors` stays `'none'`, and the
@@ -105,6 +106,19 @@ Self-hosted video needs no change (`media-src` already allows `https:`).
 Test: `post-migration-security-headers.test.mjs`. Rollback: remove the
 `SPEAKING_VIDEO_ROUTE` rule; the page then shows its "Không mở được video từ
 YouTube" state with a "Xem trên YouTube" link and an untimed transcript.
+
+## Course lesson video: frame-src baseline (COURSELESSON-0064 T19a)
+
+Security change, one origin. The course lesson page (T19b) embeds a YouTube
+video in privacy-enhanced mode. `buildContentSecurityPolicy` now always emits
+`frame-src 'self' https://www.youtube-nocookie.com`, joined with the Vercel
+toolbar frame source on non-production builds, in every environment. The nonce
+policies (Report-Only and enforced) derive from the baseline, so they carry it
+too. `script-src` is unchanged: no YouTube script source is in the baseline, and
+the IFrame API stays allowed on `/library/speaking/:slug` only. `www.youtube.com`
+is never a frame source. Test: `post-migration-security-headers.test.mjs`
+(`T19a`), plus the literal production baseline in `csp-nonce-enforce.test.mjs`.
+Rollback: revert the commit; embeds are blocked again, other pages are unaffected.
 
 ## Vercel Toolbar (BL-07)
 

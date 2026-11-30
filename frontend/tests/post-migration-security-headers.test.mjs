@@ -54,7 +54,7 @@ test('production connect-src is exactly self, the production API and the product
   const serialized = buildContentSecurityPolicy(PRODUCTION_BUILD);
   assert.doesNotMatch(serialized, /vercel\.live|pusher\.com|assets\.vercel\.com/);
   assert.doesNotMatch(serialized, /unsafe-eval/);
-  assert.equal(policy['frame-src'], undefined);
+  assert.deepEqual(policy['frame-src'], ["'self'", 'https://www.youtube-nocookie.com']);
 });
 
 test('staging connect-src is the staging API + Supabase plus the Vercel toolbar, never production', () => {
@@ -70,7 +70,7 @@ test('staging connect-src is the staging API + Supabase plus the Vercel toolbar,
   assert.doesNotMatch(serialized, /ielts-speaking-coach-production|huwsmtubwulikhlmcirx/);
   assert.ok(policy['script-src'].includes('https://vercel.live'));
   assert.ok(policy['style-src'].includes('https://vercel.live'));
-  assert.deepEqual(policy['frame-src'], ["'self'", 'https://vercel.live']);
+  assert.deepEqual(policy['frame-src'], ["'self'", 'https://www.youtube-nocookie.com', 'https://vercel.live']);
   assert.ok(policy['font-src'].includes('https://assets.vercel.com'));
   // The toolbar's image hosts are already covered by img-src https:.
   assert.ok(policy['img-src'].includes('https:'));
@@ -198,14 +198,14 @@ test('LIBRARY-0061 T013: only the Speaking question page may load the YouTube IF
     // Only the API loader and the player scripts, never the whole youtube.com origin.
     assert.deepEqual(after['script-src'], [...before['script-src'], 'https://www.youtube.com/iframe_api', 'https://www.youtube.com/s/player/']);
     assert.ok(!after['script-src'].includes('https://www.youtube.com'));
-    assert.deepEqual(after['frame-src'], [...(before['frame-src'] ?? ["'self'"]), 'https://www.youtube-nocookie.com']);
+    assert.deepEqual(after['frame-src'], before['frame-src']);
     // Nothing else changes: no youtube.com frame, no connect/img/media change, still not frameable.
     for (const name of Object.keys(before)) {
       if (name !== 'script-src' && name !== 'frame-src') assert.deepEqual(after[name], before[name], name);
     }
     assert.doesNotMatch(speaking, /frame-src[^;]*https:\/\/www\.youtube\.com/);
     assert.equal(youtubeEmbedPolicy(speaking), speaking);
-    assert.doesNotMatch(base, /youtube/);
+    assert.doesNotMatch(base, /youtube\.com\/(iframe_api|s\/player)/);
   }
   assert.equal(SPEAKING_VIDEO_ROUTE, '/library/speaking/:slug');
   // Wired after the '/:path*' baseline (last match wins), for that one route only.
@@ -214,6 +214,17 @@ test('LIBRARY-0061 T013: only the Speaking question page may load the YouTube IF
   assert.ok(baseline >= 0 && speakingRule > baseline);
   assert.match(CONFIG, /SPEAKING_VIDEO_POLICY = youtubeEmbedPolicy\(CONTENT_SECURITY_POLICY\)/);
   assert.equal((CONFIG.match(/youtubeEmbedPolicy\(/g) ?? []).length, 1);
+});
+
+test('COURSELESSON-0064 T19a: every build frames youtube-nocookie only; script-src is unchanged', () => {
+  for (const env of [PRODUCTION_BUILD, STAGING_BUILD, {}]) {
+    const policy = directives(buildContentSecurityPolicy(env));
+    assert.ok(policy['frame-src'].includes("'self'"));
+    assert.ok(policy['frame-src'].includes('https://www.youtube-nocookie.com'));
+    assert.ok(!policy['frame-src'].some((s) => /^https:\/\/(www\.)?youtube\.com/.test(s)));
+    assert.ok(!policy['script-src'].some((s) => /youtube/.test(s)));
+    assert.deepEqual(policy['frame-ancestors'], ["'none'"]);
+  }
 });
 
 test('mutable stable-name css and js always revalidate after a deploy', () => {
