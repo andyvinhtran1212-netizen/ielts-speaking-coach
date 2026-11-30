@@ -28,7 +28,7 @@ merge the same feature independently into both branches.
 6. Once exact-SHA staging evidence is green for a commit `S`, push
    `release/<S>` and open one PR with that head and base `main` (see "Pinned
    release cut"). `staging` may move past `S`; the PR stays on `S`. A PR with
-   head `staging` is still accepted by the gate, but only while `staging` has
+   head `staging` and base `main` is still accepted by the gate, but only while `staging` has
    not moved, so the pinned cut is the normal path. The required **Staging
    promotion gate** rejects any other source branch, a head that is not the
    pinned commit, skipped E2E or missing/failed integrated checks.
