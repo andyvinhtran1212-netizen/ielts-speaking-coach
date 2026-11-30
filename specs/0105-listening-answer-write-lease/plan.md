@@ -8,6 +8,7 @@
 
 ## Data and contracts
 
+- Submit and abandon requests of a guarded attempt carry the lease token (409 `lease_required` / `lease_lost` when missing or replaced); receipt retries after a settled submit stay read-only and tokenless. Legacy attempts are unchanged.
 - Save request gains optional `base_value` and `lease_token`; 200 body is unchanged. The attempt read used by Resume gains `write_guarded` (boolean) in its OpenAPI response schema, and `listening-test-session.tsx` uses it to pick the room at page load. New 409 bodies `{reason: "answer_conflict", stored_value}` and `{reason: "lease_lost"}`. Both routes get concrete OpenAPI schemas and the frontend types are regenerated from them.
 - New migration (number assigned by the coordinator, not applied without Andy's typed approval): nullable `write_guard_at` (marks guarded mode), `write_lease_token`, `write_lease_expires_at`; new function `fn_upsert_listening_answer_cas`. Rollback: stop admission of new guarded attempts, let guarded attempts drain, then drop the function and columns (see rollout).
 
