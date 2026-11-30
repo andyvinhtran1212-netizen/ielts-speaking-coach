@@ -241,6 +241,8 @@ SELECT pg_advisory_unlock(173204, 1);
 SQL
 ```
 
+Kiểm khóa có hiệu lực (làm một lần trước rollback đầu tiên): trong khi phiên rollback đang giữ `pg_advisory_lock(173204, 1)`, từ một phiên `psql` thứ hai chạy `SELECT pg_try_advisory_lock(173204, 1);` phải trả `f`. Nếu trả `t` thì dừng (khóa sai không gian), nhả khóa vừa lấy bằng `SELECT pg_advisory_unlock(173204, 1);` và báo.
+
 | Rollback | Hậu điều kiện phải đạt trước khi xóa dòng sổ |
 | --- | --- |
 | 511 | thân `fn_access_code_entitlement_sync` **không còn** chuỗi `already_has_course` |
