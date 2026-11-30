@@ -16,7 +16,10 @@
 
 ## Rollback and repair
 
-- Turn the flag off, revert the client, then revert the backend routes. Drop the new function and columns only after nothing sends the new fields. Saved answers are unaffected because the stored shape does not change.
+- Stage 1, stop admission: turn `LISTENING_WRITE_GUARD_ENABLED` off and the client flag off. New attempts stay legacy; attempts already guarded keep full protection and finish normally.
+- Stage 2, drain: wait until no in-progress guarded attempt remains (submitted, abandoned or past resume expiry), confirmed by a count query run with Andy's approval.
+- Stage 3, only after the count is 0: revert the client, then the backend routes, and drop the function and columns last. Saved answers are unaffected because the stored shape does not change.
+- If a guarded attempt must be released early, that is a separate repair decision by Andy, never part of the setting.
 
 ## Observability
 

@@ -8,7 +8,7 @@ All checks are planned for implementation. Runtime acceptance will be recorded o
 | --- | --- | --- |
 | FR-001 | Route tests: matching base writes; mismatched base returns 409 with the stored value and writes nothing; null base on an unanswered question; two concurrent writes with the same base yield exactly one success; a legacy attempt (never took a lease) answers token-less and base-less requests identically to today. | PENDING |
 | FR-002 | Route tests: take lease, second take invalidates the first, on a guarded attempt a save with an old token, an expired token or no token returns 409 `lease_lost`, `lease_expired` or `lease_required` and writes nothing, even with the old tab still open; a save and a takeover fired concurrently give exactly one winner and a consistent stored value; a legacy attempt is untouched; token never present in logs or responses beyond the take call. | PENDING |
-| FR-003 | Expiry decided by server time, renewal on accepted save and renew call, renew refused after takeover, take after expiry, lease ended by submit and abandon, one-way switch to guarded mode, and rollback with `LISTENING_WRITE_GUARD_ENABLED` off (take returns 404, guarded attempts treated as legacy, no answer changes). | PENDING |
+| FR-003 | Expiry decided by server time, renewal on accepted save and renew call, renew refused after takeover, take after expiry, lease ended by submit and abandon, one-way switch to guarded mode, and rollback with in-progress attempts: turn `LISTENING_WRITE_GUARD_ENABLED` off, then on again, while a guarded and a legacy attempt are being edited. New take-lease on a legacy attempt returns 404 while off; the guarded attempt still rejects an old tab's save, still accepts the owner's save, renew and re-take, and keeps its saved answers and unsynced local copy across both toggles; the legacy attempt stays legacy; submit and the sealed-mock retry are unchanged. | PENDING |
 | FR-004 | Client model test of the replay plan with a read-time divergence and a matching base; React test: restore a local copy, press Resume before the debounced PATCH, assert the saved answer and the submitted result and that the local copy is cleared only after acks. | PENDING |
 | FR-005 | React tests for the single chooser from both entry points (divergence at Resume and 409 at save): keep stored, keep mine, explicit discard, and reload before choosing keeps both values and reopens the chooser; `lease_lost`, `lease_required` and failed renew make the tab read-only; submit of other answers still works. | PENDING |
 | FR-006 | Existing 0070 FR-010 sealed-receipt tests unchanged and passing; submit with a lost lease succeeds. | PENDING |
@@ -26,6 +26,10 @@ All checks are planned for implementation. Runtime acceptance will be recorded o
 ## UI evidence
 
 - Flag-on journeys on the Mac mini in Browser 1 for Scenarios 1–4, including 360 px, keyboard and both themes.
+
+## Rollback evidence
+
+- Before any backend revert, record the count of in-progress guarded attempts (target 0) and that the client no longer takes leases.
 
 ## Release evidence
 
