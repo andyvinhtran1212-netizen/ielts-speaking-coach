@@ -551,7 +551,7 @@ async def start_listening_test_attempt(
     # attempt, so refuse here and leave it open; legacy attempts restart as
     # before. The bulk UPDATE below also requires "not guarded" so an attempt
     # that becomes guarded after this check is left alone too.
-    column_known, guarded_open = _open_guarded_attempts(_open_scope)
+    column_known, guarded_open = await asyncio.to_thread(_open_guarded_attempts, _open_scope)
     if guarded_open:
         raise _lease_conflict("attempt_guarded")
     abandon_query = _open_scope(
@@ -559,7 +559,7 @@ async def start_listening_test_attempt(
     if column_known:
         abandon_query = abandon_query.is_("write_guard_at", "null")
     abandoned_result = abandon_query.execute()
-    if column_known and _open_guarded_attempts(_open_scope)[1]:
+    if column_known and (await asyncio.to_thread(_open_guarded_attempts, _open_scope))[1]:
         raise _lease_conflict("attempt_guarded")
     note_abandoned_exam_attempts(abandoned_result, test_id=test_id, user_id=user["id"])
 
@@ -1008,7 +1008,7 @@ async def take_listening_write_lease(
     can always re-take. A new token replaces any earlier one."""
     attempt_id = str(attempt_id)
     user = await _require_auth(authorization)
-    attempt = _fetch_attempt_or_404(attempt_id, user["id"])
+    attempt = await asyncio.to_thread(_fetch_attempt_or_404, attempt_id, user["id"])
     bind_owned_attempt(attempt)
     not_found = HTTPException(404, "Attempt not found", headers={"Cache-Control": "private, no-store"})
     if await run_in_threadpool(blackeye.attempt_is_blackeye, supabase_admin, attempt):
@@ -1023,16 +1023,16 @@ async def take_listening_write_lease(
     await asyncio.to_thread(
         require_class_attempt_accepts_work, supabase_admin, attempt, surface="listening")
     if ((attempt.get("scoring_policy") or "diagnostic") == "diagnostic"
-            and _attempt_test_type(attempt) == "practice"):
+            and await asyncio.to_thread(_attempt_test_type, attempt) == "practice"):
         raise not_found     # a Luyện nhanh run never saves through PATCH
     ttl = _lease_ttl_seconds()
-    res = supabase_admin.rpc("fn_listening_take_write_lease", {
+    res = await asyncio.to_thread(lambda: supabase_admin.rpc("fn_listening_take_write_lease", {
         "p_attempt_id": attempt_id, "p_user_id": str(user["id"]),
         "p_ttl_seconds": ttl, "p_allow_new": admission,
-    }).execute()
+    }).execute())
     out = res.data
     if not out:
-        fresh = _fetch_attempt_or_404(attempt_id, user["id"])
+        fresh = await asyncio.to_thread(_fetch_attempt_or_404, attempt_id, user["id"])
         if fresh.get("status") == "in_progress":
             require_resume_active(fresh)
         raise HTTPException(
@@ -1061,7 +1061,7 @@ async def renew_listening_write_lease(
     renews: 409 ``lease_lost``."""
     attempt_id = str(attempt_id)
     user = await _require_auth(authorization)
-    attempt = _fetch_attempt_or_404(attempt_id, user["id"])
+    attempt = await asyncio.to_thread(_fetch_attempt_or_404, attempt_id, user["id"])
     bind_owned_attempt(attempt)
     if await run_in_threadpool(blackeye.attempt_is_blackeye, supabase_admin, attempt):
         raise HTTPException(404, "Attempt not found", headers={"Cache-Control": "private, no-store"})
@@ -1072,12 +1072,12 @@ async def renew_listening_write_lease(
         raise HTTPException(404, "Attempt not found", headers={"Cache-Control": "private, no-store"})
     token = _parse_lease_token(body.lease_token, strict=True)
     ttl = _lease_ttl_seconds()
-    res = supabase_admin.rpc("fn_listening_renew_write_lease", {
+    res = await asyncio.to_thread(lambda: supabase_admin.rpc("fn_listening_renew_write_lease", {
         "p_attempt_id": attempt_id, "p_user_id": str(user["id"]),
         "p_token": token, "p_ttl_seconds": ttl,
-    }).execute()
+    }).execute())
     if not res.data:
-        fresh = _fetch_attempt_or_404(attempt_id, user["id"])
+        fresh = await asyncio.to_thread(_fetch_attempt_or_404, attempt_id, user["id"])
         if fresh.get("status") == "in_progress":
             require_resume_active(fresh)
         else:
@@ -1143,7 +1143,8 @@ async def patch_listening_test_attempt_answer(
         recorded = False
         if out.get("applied"):
             from services import mock_correction_service
-            recorded = mock_correction_service.record_answer_commit(
+            recorded = await asyncio.to_thread(
+                mock_correction_service.record_answer_commit,
                 "listening", attempt_id, attempt.get("user_id"), body.q_num,
                 body.user_answer or "",
             )
@@ -1163,7 +1164,7 @@ async def patch_listening_test_attempt_answer(
         # LISTENLEASE-0105: the legacy function refuses an attempt that became
         # guarded after the read above (its write is NULL, nothing stored): a
         # guard-unaware writer must not overwrite, so say lease_required.
-        fresh = _fetch_attempt_or_404(attempt_id, user["id"])
+        fresh = await asyncio.to_thread(_fetch_attempt_or_404, attempt_id, user["id"])
         if (_attempt_is_guarded(fresh) and fresh.get("status") == "in_progress"
                 and is_resume_active(fresh)):
             raise _lease_conflict("lease_required")
@@ -1697,7 +1698,7 @@ async def submit_listening_test_attempt(
     lease_bind: str | None = None
     guarded_submit = _attempt_is_guarded(attempt)
     legacy_bound = _legacy_bound(attempt)
-    if guarded_submit and not _mock_section_deadline_passed(attempt):
+    if guarded_submit and not await asyncio.to_thread(_mock_section_deadline_passed, attempt):
         lease_bind = _parse_lease_token(body.lease_token if body else None, strict=True)
         _require_current_lease_token(attempt, lease_bind)
     graded_answers = attempt.get("answers") or []

@@ -247,9 +247,9 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.fn_listening_take_write_lease(uuid, uuid, integer, boolean) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.fn_listening_renew_write_lease(uuid, uuid, uuid, integer) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.fn_upsert_listening_answer_cas(uuid, uuid, integer, text, text, uuid, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.fn_listening_take_write_lease(uuid, uuid, integer, boolean) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.fn_listening_renew_write_lease(uuid, uuid, uuid, integer) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.fn_upsert_listening_answer_cas(uuid, uuid, integer, text, text, uuid, integer) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.fn_listening_take_write_lease(uuid, uuid, integer, boolean) TO service_role;
 GRANT EXECUTE ON FUNCTION public.fn_listening_renew_write_lease(uuid, uuid, uuid, integer) TO service_role;
 GRANT EXECUTE ON FUNCTION public.fn_upsert_listening_answer_cas(uuid, uuid, integer, text, text, uuid, integer) TO service_role;
