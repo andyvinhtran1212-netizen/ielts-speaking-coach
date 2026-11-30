@@ -1011,6 +1011,17 @@ export function ListeningTestSession() {
       document.body.inert = true;
       let clean = false;
       try { clean = !!await coordinatorRef.current?.flush?.(); } catch {}
+      // The flush itself may have opened a choice or lost the lease: re-check, and give the
+      // page back so the learner can choose or take the lease again (FR-005).
+      const after = leaseBlockers();
+      if (after > 0) {
+        collectionFrozenRef.current = false; document.body.inert = false;
+        (event.source as WindowProxy | null)?.postMessage(
+          { type: 'mock-flushed', section: 'listening', unsaved: Math.max(1, after + (clean ? 0 : (coordinatorRef.current?.snapshot?.().size ?? 0))), leaseToken: leaseRef.current.token },
+          window.location.origin,
+        );
+        return;
+      }
       const unsaved = clean
         ? 0
         : (coordinatorRef.current?.snapshot?.().size ?? saveStates.size);

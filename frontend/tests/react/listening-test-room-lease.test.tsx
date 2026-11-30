@@ -275,3 +275,29 @@ it('Codex P1: the lease is renewed on a timer once taken, and before submit', as
   await act(async () => { await vi.advanceTimersByTimeAsync(21_000); });
   expect(renews()).toBeGreaterThan(0);
 });
+
+it('Repo Guard: a conflict that appears during the mock flush gives the page back and reports unsaved', async () => {
+  storedAnswer = 'dog';
+  window.history.replaceState(null, '', '/listening/test/session?id=paper-a&mock_embed=1');
+  const posted: any[] = [];
+  const parent = { postMessage: (data: unknown) => posted.push(data) } as unknown as Window;
+  Object.defineProperty(window, 'parent', { configurable: true, value: parent });
+  try {
+    render(<ListeningTestSession />);
+    const input = await screen.findByLabelText('Answer 1', {}, { timeout: 3000 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    api.patchWith.mockRejectedValue(Object.assign(new Error('conflict'), { status: 409, detail: { reason: 'answer_conflict', stored_value: 'bird' } }));
+    fireEvent.change(input, { target: { value: 'cat' } });
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'mock-flush' }, origin: window.location.origin, source: parent }));
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    const reply = posted.find((m) => m?.type === 'mock-flushed');
+    expect(reply.unsaved).toBeGreaterThan(0);
+    expect(document.body.inert).not.toBe(true);
+    expect(await screen.findByRole('button', { name: 'Keep mine' })).toBeTruthy();
+  } finally {
+    Object.defineProperty(window, 'parent', { configurable: true, value: window });
+    document.body.inert = false;
+  }
+});
