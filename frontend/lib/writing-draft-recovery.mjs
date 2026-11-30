@@ -17,7 +17,8 @@
 /**
  * `baseText` is the `draft_text` the last `PATCH /draft` acked (or the server
  * text read when the assignment was opened). `baseSavedAt` is display only.
- * @typedef {{ text: string, savedAt?: number | string | null, baseText?: string | null, baseSavedAt?: string | null, wordCount?: number }} WritingLocalCopy
+ * @typedef {{ text: string, ownerKey: string, attemptKey: string, expiresAt: number, savedAt?: number | string | null, baseText?: string | null, baseSavedAt?: string | null, wordCount?: number }} WritingLocalCopy
+ * @typedef {{ ownerKey: string, assignmentId: string, now: number }} CopyScope the signed-in account, the open assignment and the current time (passed in, so the module stays pure)
  * @typedef {{ text: string, wordCount: number, savedAt: number | string | null }} DraftSide
  * @typedef {{ action: 'receipt' } | { action: 'use-server', text: string, clearCopy: boolean, reason: string } | { action: 'use-local', text: string, upload: true, clearCopy: false, reason: string } | { action: 'ask', local: DraftSide, server: DraftSide }} RecoveryDecision
  */
@@ -29,16 +30,25 @@ export function countWords(text) {
 }
 
 /**
- * A stored record is usable only if `text` is a string and `baseText`, when
- * present, is a string or null. Anything else (corrupt JSON shape, older or
- * foreign record) is treated as no copy.
+ * A stored record is usable only if it belongs to this account and this
+ * assignment, has not expired, `text` is a string and `baseText`, when
+ * present, is a string or null. Anything else (corrupt shape, another
+ * account's or another assignment's record, an expired leftover, a missing
+ * scope) is treated as no copy: this is the last guard before a copy is
+ * uploaded, so it fails closed (FR-008: another account's work is not read,
+ * not restored, not sent; copies expire after 7 days).
  * @param {unknown} copy
+ * @param {CopyScope | null | undefined} scope
  * @returns {copy is WritingLocalCopy}
  */
-export function isUsableCopy(copy) {
+export function isUsableCopy(copy, scope) {
+  if (!scope || !scope.ownerKey || !scope.assignmentId || typeof scope.now !== 'number') return false;
   if (!copy || typeof copy !== 'object') return false;
   const c = /** @type {Record<string, unknown>} */ (copy);
   if (typeof c.text !== 'string') return false;
+  if (c.ownerKey !== scope.ownerKey) return false;
+  if (c.attemptKey !== scope.assignmentId) return false;
+  if (typeof c.expiresAt !== 'number' || !(scope.now < c.expiresAt)) return false;
   if ('baseText' in c && c.baseText !== null && c.baseText !== undefined && typeof c.baseText !== 'string') return false;
   return true;
 }
@@ -49,12 +59,12 @@ export function isUsableCopy(copy) {
  * same length), or the server already acked exactly that text. A failed write,
  * a missing read-back or a different text is "not kept": the caller must not
  * offer any button that promises a kept copy.
- * @param {{ inputText: string, readBack?: unknown, ackedText?: string | null }} args
+ * @param {{ inputText: string, readBack?: unknown, ackedText?: string | null, scope?: CopyScope | null }} args
  */
-export function verifyLocalCopy({ inputText, readBack = null, ackedText = null }) {
+export function verifyLocalCopy({ inputText, readBack = null, ackedText = null, scope = null }) {
   if (typeof inputText !== 'string') return { kept: false, via: 'none' };
   if (typeof ackedText === 'string' && ackedText === inputText) return { kept: true, via: 'server' };
-  if (isUsableCopy(readBack) && readBack.text === inputText) return { kept: true, via: 'local' };
+  if (isUsableCopy(readBack, scope) && readBack.text === inputText) return { kept: true, via: 'local' };
   return { kept: false, via: 'none' };
 }
 
@@ -66,17 +76,18 @@ export function verifyLocalCopy({ inputText, readBack = null, ackedText = null }
  *   serverText?: string | null,
  *   serverSavedAt?: number | string | null,
  *   copy?: unknown,
+ *   scope?: CopyScope | null,
  * }} args
  * @returns {RecoveryDecision}
  */
-export function decideRecovery({ receipt = null, readOnly = false, serverText = '', serverSavedAt = null, copy = null }) {
+export function decideRecovery({ receipt = null, readOnly = false, serverText = '', serverSavedAt = null, copy = null, scope = null }) {
   const server = typeof serverText === 'string' ? serverText : '';
   // 1. An unconfirmed submit receipt keeps its existing behaviour: it wins.
   if (receipt) return { action: 'receipt' };
   // Archived (read-only) work never asks and never uses the copy; leave it alone.
   if (readOnly) return { action: 'use-server', text: server, clearCopy: false, reason: 'read-only' };
   // 4a. No usable copy: the server draft, as today.
-  if (!isUsableCopy(copy)) return { action: 'use-server', text: server, clearCopy: false, reason: 'no-copy' };
+  if (!isUsableCopy(copy, scope)) return { action: 'use-server', text: server, clearCopy: false, reason: 'no-copy' };
   // 4b. Same text: the server draft; the copy is redundant and can go.
   // An empty copy is a valid edit (the learner may have deleted everything
   // offline), so it goes through the same comparison below, not a shortcut.
