@@ -175,7 +175,8 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
   /** Writes at once and reads back; true only when the copy holds exactly the box (or the server does). */
   function flushCopy(): { kept: boolean; via: string } {
     if (copyTimer) { clearTimeout(copyTimer); copyTimer = null; }
-    if (snap.readOnly) return { kept: false, via: 'none' };
+    // Before the assignment is read the box is empty and the copy is the only trace: never touch it.
+    if (snap.readOnly || snap.phase !== 'ready') return { kept: false, via: 'none' };
     if (queue.state.ackedText !== text) writeCopyNow();
     const result = verifyLocalCopy({
       inputText: text, ackedText: queue.state.ackedText,
@@ -286,7 +287,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
   }
 
   async function runSubmit(auto: boolean) {
-    if (!live() || submitting || snap.readOnly) return;
+    if (!live() || submitting || snap.readOnly || snap.outcome === 'confirmed') return;
     // The auto-submit of an expired timer can arrive before the one-tab guard grants the right: it waits, never drops.
     if (!writeRight) { if (auto) wantSubmit = true; return; }
     if (!auto && !snap.online) return;
@@ -300,6 +301,9 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       helper().remove(host.accountId, assignmentId);
       removeWritingCopy(host.storage(), scope);
       queue.stop();
+      // Confirmed work is final: the countdown must not fire a second submit at zero.
+      expiring = true;
+      if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
       host.pageNotice(kind, message);
       if (closeRoom) finish(true);
       else publish({ outcome: 'confirmed' });
@@ -487,7 +491,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     dismissNotice() { publish({ notice: null }); },
     /** FR-010. */
     async requestClose(): Promise<CloseResult> {
-      if (snap.readOnly || closed) { finish(true); return { kind: 'closed' }; }
+      if (snap.readOnly || closed || snap.phase === 'loading') { finish(true); return { kind: 'closed' }; }
       if (queue.isDirty() && writeRight && snap.session === 'active') { queue.request(); await queue.whenIdle(); }
       if (!queue.isDirty()) {
         const label = clockLabel(snap.lastSavedAt);

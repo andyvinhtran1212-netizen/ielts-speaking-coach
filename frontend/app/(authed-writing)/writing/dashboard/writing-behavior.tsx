@@ -305,12 +305,13 @@ function isDefinitiveSubmitRejection(err: any): boolean {
   return status !== null && status >= 400 && status < 500 && status !== 408 && status !== 429;
 }
 
-async function reconcileSubmission(receipt: any, api: any): Promise<any | null> {
+async function reconcileSubmission(receipt: any, api: any, requestOptions: Record<string, unknown> = {}): Promise<any | null> {
   const helper = (window as any).WritingSubmitReceipt;
   try {
     const raw = await getWithTimeout(api,
       '/api/writing/my-assignments/' + encodeURIComponent(receipt.assignmentId) +
-      '/submission?request_id=' + encodeURIComponent(receipt.requestId)
+      '/submission?request_id=' + encodeURIComponent(receipt.requestId),
+      { requestOptions }
     );
     const ack = helper?.normalizeAck(raw, receipt.assignmentId);
     if (!ack) throw new Error('Biên nhận nộp bài không khớp assignment.');
@@ -1646,14 +1647,14 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
     isDead: () => !isCurrent(),
     pageNotice: showSubmissionNotice,
     refreshLists,
-    reconcile: (receipt) => reconcileSubmission(receipt, api),
+    reconcile: (receipt) => reconcileSubmission(receipt, api, { noRedirect: true }),
     runSpellCheck,
     storage: () => { try { return window.localStorage; } catch { return null; } },
     preflight: async (id) => {
       try {
         const pending = (window as any).WritingSubmitReceipt?.read(accountId, id);
         if (pending) {
-          const ack = await reconcileSubmission(pending, api);
+          const ack = await reconcileSubmission(pending, api, { noRedirect: true });
           if (!isCurrent()) return { kind: 'done' };
           if (ack) {
             showSubmissionNotice('success', 'Đã đối chiếu: bài viết của bạn đã được nộp thành công.');

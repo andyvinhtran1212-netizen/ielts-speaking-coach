@@ -19,11 +19,12 @@ const base = (text: string, timer: Record<string, unknown> = { is_timed: false }
 
 let api: { patchWith: ReturnType<typeof vi.fn>; postWith: ReturnType<typeof vi.fn>; getWith: ReturnType<typeof vi.fn> };
 let notices: string[];
+const rooms: Array<{ dispose: () => void }> = [];
 
-function setup(opts: { server?: string; storage?: Storage | null; data?: any } = {}) {
+function setup(opts: { server?: string; storage?: Storage | null; data?: any; gate?: Promise<unknown> } = {}) {
   const host: RoomHost = {
     api, accountId: ACCOUNT, isDead: () => false,
-    preflight: async () => ({ kind: 'ready', data: opts.data ?? base(opts.server ?? ''), timer: null }),
+    preflight: async () => { await opts.gate; return ({ kind: 'ready', data: opts.data ?? base(opts.server ?? ''), timer: null }); },
     reconcile: async () => null,
     refreshLists: async () => {},
     pageNotice: (_k, m) => { notices.push(m); },
@@ -33,6 +34,7 @@ function setup(opts: { server?: string; storage?: Storage | null; data?: any } =
   const controller = createWritingRoomController(host, A, () => {});
   render(<WritingExamRoom controller={controller} />);
   controller.start();
+  rooms.push(controller);
   return controller;
 }
 const area = () => screen.getByRole('textbox') as HTMLTextAreaElement;
@@ -60,7 +62,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
   HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
 });
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); rooms.splice(0).forEach((room) => room.dispose()); });
 
 it('FR-004 / FR-002: counter uses the open Task target and keeps the legacy ids', async () => {
   setup();
@@ -127,6 +129,31 @@ it('FR-006/FR-009: timer expired while two different texts wait for a choice →
   fireEvent.click(screen.getByRole('button', { name: 'Dùng bản trên máy này' }));
   await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(1));
   expect(api.postWith.mock.calls[0][1].essay_text).toBe('local words here');
+});
+
+it('FR-008: closing or reloading while the assignment is still loading leaves the device copy untouched', async () => {
+  const copy = { ownerKey: ACCOUNT, assignmentId: A };
+  expect(writeWritingCopy(window.localStorage, { ...copy, text: 'unsaved local essay', baseText: 'base' })).toBe(true);
+  let release: () => void = () => {};
+  const controller = setup({ server: 'base', gate: new Promise<void>((r) => { release = r; }) });
+  window.dispatchEvent(new Event('pagehide'));
+  expect(controller.flushCopy()).toBe(false);
+  expect(readWritingCopy(window.localStorage, copy)?.text).toBe('unsaved local essay');
+  expect(await controller.requestClose()).toEqual({ kind: 'closed' });
+  expect(readWritingCopy(window.localStorage, copy)?.text).toBe('unsaved local essay');
+  release();
+});
+
+it('FR-006: a confirmed timed submit is final; the countdown reaching zero sends no second POST', async () => {
+  const timed = { is_timed: true, time_limit_minutes: 40, time_remaining_seconds: 2, is_expired: false };
+  api.postWith.mockResolvedValue({ assignment_id: A, essay_id: 'e1', status: 'submitted' });
+  const controller = setup({ data: base('x', timed) });
+  await writable();
+  fireEvent.change(area(), { target: { value: Array.from({ length: 250 }, (_, i) => `w${i}`).join(' ') } });
+  await controller.submit();
+  await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(1));
+  await new Promise((r) => setTimeout(r, 3200));
+  expect(api.postWith).toHaveBeenCalledTimes(1);
 });
 
 it('FR-009: server unchanged since the copy → copy is used without asking and uploaded', async () => {
