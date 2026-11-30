@@ -786,7 +786,10 @@ export function ListeningTestSession() {
           // Only a blank stored value may be overwritten without asking.
           if (conflictIsHarmless(verdict.stored)) { ackedRef.current.delete(qNum); continue; }
           if (!divergenceBaseRef.current.has(qNum)) divergenceBaseRef.current.set(qNum, body.base_value ?? null);
-          setDivergenceList(addDivergence(divergencesRef.current, { q: qNum, stored: verdict.stored ?? null, pending: value }));
+          // The learner may have typed on while this request was in flight: the choice
+          // carries the text the input shows now (a cleared input stays blank), not the request's.
+          const shown = answersRef.current.get(qNum);
+          setDivergenceList(addDivergence(divergencesRef.current, { q: qNum, stored: verdict.stored ?? null, pending: shown === undefined ? value : shown }));
           throw caught;
         }
         if (verdict.kind === 'lost') markLeaseLost();

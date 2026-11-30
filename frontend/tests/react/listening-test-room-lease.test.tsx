@@ -319,3 +319,20 @@ it('Codex P2: edits and blanks made while a choice is open update the pending te
   await waitFor(() => expect(api.patchWith).toHaveBeenCalled());
   expect(api.patchWith.mock.calls.at(-1)![1]).toMatchObject({ user_answer: '', base_value: 'dog' });
 });
+
+it('Codex round 6 P1: a conflict that answers after the learner typed on opens the choice with the newest text', async () => {
+  const input = await openRoom();
+  let reject!: (error: unknown) => void;
+  api.patchWith.mockImplementationOnce(() => new Promise((_, no) => { reject = no; }));
+  fireEvent.change(input, { target: { value: 'cat' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalled());
+  fireEvent.change(input, { target: { value: 'kitten' } });
+  await act(async () => { reject(Object.assign(new Error('conflict'), { status: 409, detail: { reason: 'answer_conflict', stored_value: 'dog' } })); });
+  const keep = await screen.findByRole('button', { name: 'Keep mine' });
+  expect((screen.getByLabelText('Answer 1') as HTMLInputElement).value).toBe('kitten');
+  api.patchWith.mockResolvedValue({ attempt_id: 'attempt-a' });
+  fireEvent.click(keep);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  await waitFor(() => expect(api.patchWith.mock.calls.at(-1)![1]).toMatchObject({ user_answer: 'kitten', base_value: 'dog' }));
+});
