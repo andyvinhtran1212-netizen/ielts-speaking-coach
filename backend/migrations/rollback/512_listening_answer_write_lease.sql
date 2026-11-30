@@ -66,7 +66,7 @@ DROP FUNCTION IF EXISTS public.fn_listening_take_write_lease(uuid, uuid, integer
 
 ALTER TABLE public.listening_test_attempts
     DROP COLUMN IF EXISTS write_lease_expires_at,
-    DROP COLUMN IF EXISTS write_lease_token,
+    DROP COLUMN IF EXISTS write_lease_token_sha256,
     DROP COLUMN IF EXISTS write_guard_at;
 
 DO $$

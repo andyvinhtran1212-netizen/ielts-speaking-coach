@@ -6,7 +6,7 @@
 -- browser, where it cannot be atomic. This migration adds the server side:
 --
 --   * three NULLABLE columns on listening_test_attempts: write_guard_at marks
---     an attempt as guarded (set once, by take-lease), write_lease_token and
+--     an attempt as guarded (set once, by take-lease), write_lease_token_sha256 and
 --     write_lease_expires_at hold the current lease;
 --   * fn_listening_take_write_lease / fn_listening_renew_write_lease /
 --     fn_upsert_listening_answer_cas: every check and the write run inside one
@@ -34,13 +34,13 @@ SET LOCAL search_path = pg_catalog, pg_temp;
 
 ALTER TABLE public.listening_test_attempts
     ADD COLUMN IF NOT EXISTS write_guard_at timestamptz,
-    ADD COLUMN IF NOT EXISTS write_lease_token uuid,
+    ADD COLUMN IF NOT EXISTS write_lease_token_sha256 text,
     ADD COLUMN IF NOT EXISTS write_lease_expires_at timestamptz;
 
 COMMENT ON COLUMN public.listening_test_attempts.write_guard_at IS
 'LISTENLEASE-0105: set once when the owner first takes a write lease; the attempt is then in guarded mode until it is submitted or abandoned. NULL = legacy last-write-wins.';
-COMMENT ON COLUMN public.listening_test_attempts.write_lease_token IS
-'LISTENLEASE-0105: opaque random token of the tab that last took the write lease. Never logged.';
+COMMENT ON COLUMN public.listening_test_attempts.write_lease_token_sha256 IS
+'LISTENLEASE-0105: lowercase hex SHA-256 of the random token of the tab that last took the write lease. The raw token exists only in the take-lease response and is never stored, so a reader of this row (owner policy, SELECT grant) learns nothing usable. Never logged.';
 
 -- Legacy save: unchanged except that a guarded attempt is refused (NULL).
 CREATE OR REPLACE FUNCTION public.fn_upsert_listening_answer(
@@ -111,7 +111,7 @@ BEGIN
     v_expires := v_now + make_interval(secs => v_ttl);
     UPDATE public.listening_test_attempts a
        SET write_guard_at = COALESCE(a.write_guard_at, v_now),
-           write_lease_token = v_token,
+           write_lease_token_sha256 = encode(sha256(convert_to(v_token::text, 'UTF8')), 'hex'),
            write_lease_expires_at = v_expires
      WHERE a.id = p_attempt_id;
     RETURN jsonb_build_object('lease_token', v_token, 'expires_at', v_expires);
@@ -129,14 +129,14 @@ LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 DECLARE
-    v_status text; v_resume timestamptz; v_guard timestamptz; v_token uuid;
+    v_status text; v_resume timestamptz; v_guard timestamptz; v_token text;
     v_expires timestamptz; v_ttl integer; v_now timestamptz;
 BEGIN
     IF p_token IS NULL THEN
         RETURN NULL;
     END IF;
     v_ttl := GREATEST(5, LEAST(COALESCE(p_ttl_seconds, 60), 600));
-    SELECT a.status, a.resume_expires_at, a.write_guard_at, a.write_lease_token
+    SELECT a.status, a.resume_expires_at, a.write_guard_at, a.write_lease_token_sha256
       INTO v_status, v_resume, v_guard, v_token
       FROM public.listening_test_attempts a
      WHERE a.id = p_attempt_id AND a.user_id = p_user_id
@@ -146,7 +146,7 @@ BEGIN
     END IF;
     v_now := clock_timestamp();
     IF v_status IS DISTINCT FROM 'in_progress' OR v_resume IS NULL OR v_resume <= v_now
-       OR v_guard IS NULL OR v_token IS DISTINCT FROM p_token THEN
+       OR v_guard IS NULL OR v_token IS DISTINCT FROM encode(sha256(convert_to(p_token::text, 'UTF8')), 'hex') THEN
         RETURN NULL;
     END IF;
     v_expires := v_now + make_interval(secs => v_ttl);
@@ -173,12 +173,12 @@ SET search_path = public, pg_temp
 AS $$
 DECLARE
     v_status text; v_resume timestamptz; v_guard timestamptz;
-    v_token uuid; v_lease_exp timestamptz; v_answers jsonb;
+    v_token text; v_lease_exp timestamptz; v_answers jsonb;
     v_stored text; v_has boolean; v_count integer; v_ttl integer; v_now timestamptz;
 BEGIN
     v_ttl := GREATEST(5, LEAST(COALESCE(p_ttl_seconds, 60), 600));
     SELECT a.status, a.resume_expires_at, a.write_guard_at,
-           a.write_lease_token, a.write_lease_expires_at, a.answers
+           a.write_lease_token_sha256, a.write_lease_expires_at, a.answers
       INTO v_status, v_resume, v_guard, v_token, v_lease_exp, v_answers
       FROM public.listening_test_attempts a
      WHERE a.id = p_attempt_id AND a.user_id = p_user_id
@@ -196,7 +196,7 @@ BEGIN
     IF p_token IS NULL THEN
         RETURN jsonb_build_object('ok', false, 'reason', 'lease_required');
     END IF;
-    IF v_token IS DISTINCT FROM p_token THEN
+    IF v_token IS DISTINCT FROM encode(sha256(convert_to(p_token::text, 'UTF8')), 'hex') THEN
         RETURN jsonb_build_object('ok', false, 'reason', 'lease_lost');
     END IF;
     IF v_lease_exp IS NULL OR v_lease_exp <= v_now THEN

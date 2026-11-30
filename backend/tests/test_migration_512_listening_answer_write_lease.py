@@ -121,6 +121,11 @@ def test_admission_setting_and_ownership(schema):
     assert _take(schema, att, other) is None                       # not the owner
     first = _take(schema, att, user)
     assert first["lease_token"]
+    # The owner can read their own attempt row, so the column must not hold the
+    # credential: it holds the hex SHA-256 of the token the tab received.
+    stored = psql(f"SELECT write_lease_token_sha256 FROM {schema}.listening_test_attempts WHERE id='{att}'")
+    assert stored != first["lease_token"] and first["lease_token"] not in stored
+    assert stored == psql(f"SELECT encode(sha256(convert_to('{first['lease_token']}', 'UTF8')), 'hex')")
     # Off never removes protection: an already guarded attempt can still re-take.
     second = _take(schema, att, user, allow=False)
     assert second["lease_token"] != first["lease_token"]

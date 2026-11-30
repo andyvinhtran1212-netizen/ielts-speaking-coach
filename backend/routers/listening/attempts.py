@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from services.listening_test_grader import score_fields as listening_score_fields
 import asyncio
+import hashlib
 import json
 import time
 import uuid
@@ -845,6 +846,12 @@ def _parse_lease_token(value: Any, *, strict: bool) -> str | None:
         return None
 
 
+def _lease_digest(token: str) -> str:
+    """What the column stores: hex SHA-256 of the canonical token text. The raw
+    token is never stored, because the owner can read their own attempt row."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
 def _log_lease(attempt_id: str, q_num: int | None, outcome: str) -> None:
     # FR-008: attempt, question and outcome only. Never the answer text,
     # base_value or the token.
@@ -873,7 +880,7 @@ def _require_current_lease_token(attempt: dict, token: str | None) -> None:
     stored one. Expired but not replaced is accepted (expiry is not takeover)."""
     if token is None:
         raise _lease_conflict("lease_required")
-    if str(attempt.get("write_lease_token") or "") != token:
+    if str(attempt.get("write_lease_token_sha256") or "") != _lease_digest(token):
         raise _lease_conflict("lease_lost")
 
 
@@ -915,7 +922,7 @@ def _open_guarded_attempts(scope) -> tuple[bool, list]:
 def _lease_end_columns(guarded: bool) -> dict:
     """Submit and abandon end the lease: the token and its expiry are cleared in
     the same UPDATE that settles the status. Legacy attempts write nothing new."""
-    return {"write_lease_token": None, "write_lease_expires_at": None} if guarded else {}
+    return {"write_lease_token_sha256": None, "write_lease_expires_at": None} if guarded else {}
 
 
 def _raise_if_lease_replaced(fresh: dict, token: str | None) -> None:
@@ -923,7 +930,7 @@ def _raise_if_lease_replaced(fresh: dict, token: str | None) -> None:
     attempt: say it was the lease (another tab took it) rather than a generic
     change, so the client shows the other-tab notice and keeps its answers."""
     if token is not None and _attempt_is_guarded(fresh) \
-            and str(fresh.get("write_lease_token") or "") != token:
+            and str(fresh.get("write_lease_token_sha256") or "") != _lease_digest(token):
         raise _lease_conflict("lease_lost")
 
 
@@ -1762,7 +1769,7 @@ async def submit_listening_test_attempt(
             .gt("resume_expires_at", now_iso)
         )
         if lease_bind is not None:
-            finalized = finalized.eq("write_lease_token", lease_bind)
+            finalized = finalized.eq("write_lease_token_sha256", _lease_digest(lease_bind))
         elif legacy_bound:
             finalized = finalized.is_("write_guard_at", "null")
         finalized = finalized.execute()
@@ -1810,7 +1817,7 @@ async def submit_listening_test_attempt(
         .gt("resume_expires_at", now_iso)
     )
     if lease_bind is not None:
-        finalized = finalized.eq("write_lease_token", lease_bind)
+        finalized = finalized.eq("write_lease_token_sha256", _lease_digest(lease_bind))
     elif legacy_bound:
         finalized = finalized.is_("write_guard_at", "null")
     finalized = finalized.execute()
@@ -1925,7 +1932,7 @@ def _abandon_listening_attempt(
     )
     legacy_bound = (not guarded) and _legacy_bound(attempt)
     if bind is not None:
-        query = query.eq("write_lease_token", bind)
+        query = query.eq("write_lease_token_sha256", _lease_digest(bind))
     elif legacy_bound:
         query = query.is_("write_guard_at", "null")
     closed = query.execute().data or []

@@ -39,6 +39,7 @@ Server-side evidence is recorded below (PR1, migration 512 drafted and not appli
 ## Time and legacy-settle evidence
 
 - Expiry and the new lease deadline are judged from `clock_timestamp()` read after the row lock, not from the transaction start (PostgreSQL tests: a save that waited on the lock past the expiry is refused as `lease_expired`; take and renew promise the full TTL after a wait).
+- Token read boundary: the lease token is stored only as a SHA-256 digest (route test `test_take_lease_with_admission_on_guards_the_attempt_and_returns_an_opaque_token`, real-PostgreSQL `test_admission_setting_and_ownership`); submit, abandon and save compare by digest.
 - Start-over (`POST /tests/{test_id}/attempts`) refuses with 409 `attempt_guarded` while an open attempt in its scope is guarded and abandons nothing; a lease taken between probe and UPDATE is not closed (atomic `write_guard_at IS NULL` bound and re-probe); legacy start-over and a database without 512 are unchanged (an expired guarded attempt does not block a new start and keeps its answers; 5 tests in `backend/tests/test_listening_write_lease.py`, existing start-over tests).
 - The settling UPDATE of a first submit or abandon on an attempt read as unguarded is bound to `write_guard_at IS NULL` on a database with migration 512; a takeover between the read and the write answers 409 `lease_required` and changes nothing (route tests). The timed-mock deadline collect and the settled-receipt retry stay outside this binding.
 

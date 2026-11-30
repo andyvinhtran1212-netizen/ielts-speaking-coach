@@ -39,6 +39,10 @@ PAST = "2000-01-01T00:00:00+00:00"
 SECRET_ANSWER = "SECRET_ANSWER_TEXT"
 
 
+def _digest_or_none(token):
+    return None if token is None else attempts_mod._lease_digest(token)
+
+
 class _Query(_BaseQuery):
     def is_(self, field, value):
         assert value == "null"
@@ -87,11 +91,12 @@ class _DB(_BaseDB):
             if row["status"] != "in_progress" or (not row.get("write_guard_at") and not params["p_allow_new"]):
                 return self._res(None)
             row["write_guard_at"] = row.get("write_guard_at") or "2026-11-30T00:00:00+00:00"
-            row["write_lease_token"] = str(uuid.uuid4())
+            raw = str(uuid.uuid4())
+            row["write_lease_token_sha256"] = attempts_mod._lease_digest(raw)   # the raw token is never stored
             row["write_lease_expires_at"] = FUTURE
-            return self._res({"lease_token": row["write_lease_token"], "expires_at": FUTURE})
+            return self._res({"lease_token": raw, "expires_at": FUTURE})
         if name == "fn_listening_renew_write_lease":
-            if not row.get("write_guard_at") or row.get("write_lease_token") != params["p_token"]:
+            if not row.get("write_guard_at") or row.get("write_lease_token_sha256") != _digest_or_none(params["p_token"]):
                 return self._res(None)
             return self._res(FUTURE)
         assert name == "fn_upsert_listening_answer_cas"
@@ -101,7 +106,7 @@ class _DB(_BaseDB):
             return self._res({"ok": False, "reason": "not_guarded"})
         if params["p_token"] is None:
             return self._res({"ok": False, "reason": "lease_required"})
-        if row.get("write_lease_token") != params["p_token"]:
+        if row.get("write_lease_token_sha256") != _digest_or_none(params["p_token"]):
             return self._res({"ok": False, "reason": "lease_lost"})
         if row.get("write_lease_expires_at", FUTURE) < "2026-11-30":   # PAST fixture = expired
             return self._res({"ok": False, "reason": "lease_expired"})
@@ -130,7 +135,7 @@ def _attempt(**over):
 
 
 def _guarded(**over):
-    lease = {"write_guard_at": "2026-11-30T00:00:00+00:00", "write_lease_token": TOKEN,
+    lease = {"write_guard_at": "2026-11-30T00:00:00+00:00", "write_lease_token_sha256": attempts_mod._lease_digest(TOKEN),
              "write_lease_expires_at": FUTURE}
     return _attempt(**{**lease, **over})
 
@@ -187,7 +192,7 @@ def test_a_legacy_write_that_lost_the_race_to_a_takeover_is_lease_required(wire,
 
     def guard_then_write(name, params):
         if name == "fn_upsert_listening_answer":
-            db.row.update(write_guard_at="2026-11-30T00:00:00+00:00", write_lease_token=TOKEN,
+            db.row.update(write_guard_at="2026-11-30T00:00:00+00:00", write_lease_token_sha256=attempts_mod._lease_digest(TOKEN),
                           write_lease_expires_at=FUTURE)
         return original(name, params)
     monkeypatch.setattr(db, "rpc", guard_then_write)
@@ -271,6 +276,9 @@ def test_take_lease_with_admission_on_guards_the_attempt_and_returns_an_opaque_t
     out = json.loads(_take().body)
     assert out["expires_in_seconds"] == 60 and uuid.UUID(out["lease_token"])
     assert db.row["write_guard_at"] and db.rpc_calls[0][1]["p_allow_new"] is True
+    # Never stored raw: the owner can read their own attempt row.
+    assert db.row["write_lease_token_sha256"] == attempts_mod._lease_digest(out["lease_token"])
+    assert out["lease_token"] not in str(db.row.values())
 
 
 def test_admission_off_never_removes_protection_from_a_guarded_attempt(wire):
@@ -320,8 +328,8 @@ def _submit(token=None, *, body=True):
 def test_legacy_submit_is_unchanged_and_writes_no_lease_columns(wire):
     db = wire(_attempt())
     _submit(body=False)
-    assert db.row["status"] == "submitted" and "write_lease_token" not in db.row
-    assert all(not any(f[1] == "write_lease_token" for f in call) for call in db.finalize_calls)
+    assert db.row["status"] == "submitted" and "write_lease_token_sha256" not in db.row
+    assert all(not any(f[1] == "write_lease_token_sha256" for f in call) for call in db.finalize_calls)
 
 
 def test_guarded_first_submit_needs_the_current_token(wire):
@@ -331,8 +339,8 @@ def test_guarded_first_submit_needs_the_current_token(wire):
     assert db.row["status"] == "in_progress"
     _submit(TOKEN)
     assert db.row["status"] == "submitted"
-    assert db.row["write_lease_token"] is None and db.row["write_lease_expires_at"] is None
-    assert any(("eq", "write_lease_token", TOKEN) in call for call in db.finalize_calls)
+    assert db.row["write_lease_token_sha256"] is None and db.row["write_lease_expires_at"] is None
+    assert any(("eq", "write_lease_token_sha256", attempts_mod._lease_digest(TOKEN)) in call for call in db.finalize_calls)
 
 
 def test_a_token_that_only_expired_is_accepted_at_submit(wire):
@@ -348,7 +356,7 @@ def test_a_takeover_between_the_check_and_the_settle_is_lease_lost(wire, monkeyp
 
     def check_then_steal(attempt, token):
         original(attempt, token)
-        db.row["write_lease_token"] = OTHER_TOKEN
+        db.row["write_lease_token_sha256"] = attempts_mod._lease_digest(OTHER_TOKEN)
     monkeypatch.setattr(attempts_mod, "_require_current_lease_token", check_then_steal)
     assert _reason(_error(lambda: _submit(TOKEN))) == "lease_lost"
     assert db.row["status"] == "in_progress"
@@ -368,7 +376,7 @@ def test_timed_mock_deadline_collect_settles_without_a_token(wire, monkeypatch):
     monkeypatch.setattr(attempts_mod, "_mock_section_deadline_passed", lambda _a: True)
     _submit(body=False)
     assert db.row["status"] == "submitted"
-    assert all(not any(f[1] == "write_lease_token" for f in call) for call in db.finalize_calls)
+    assert all(not any(f[1] == "write_lease_token_sha256" for f in call) for call in db.finalize_calls)
 
 
 def test_the_deadline_exception_never_applies_to_a_standalone_test_or_open_clock(wire, monkeypatch):
@@ -405,7 +413,7 @@ def test_abandoning_a_guarded_attempt_needs_the_token_and_ends_the_lease(wire, m
     assert _reason(_error(lambda: _abandon(body=False))) == "lease_required"
     assert _reason(_error(lambda: _abandon(OTHER_TOKEN))) == "lease_lost"
     _abandon(TOKEN)
-    assert db.row["status"] == "abandoned" and db.row["write_lease_token"] is None
+    assert db.row["status"] == "abandoned" and db.row["write_lease_token_sha256"] is None
     _abandon(body=False)                                                        # repeat stays tokenless (200)
 
 
@@ -413,7 +421,7 @@ def test_abandoning_a_legacy_attempt_is_unchanged(wire, monkeypatch):
     monkeypatch.setattr(attempts_mod, "record_explicit_exam_abandonment", AsyncMock())
     db = wire(_attempt())
     _abandon(body=False)
-    assert db.row["status"] == "abandoned" and "write_lease_token" not in db.row
+    assert db.row["status"] == "abandoned" and "write_lease_token_sha256" not in db.row
 
 
 # FR-009: the resume read says the attempt is guarded.
@@ -440,7 +448,7 @@ def _guard_after_read(db, monkeypatch):
 
     def read_then_takeover(attempt):
         bound = original(attempt)
-        db.row.update(write_guard_at="2026-11-30T00:00:00+00:00", write_lease_token=TOKEN,
+        db.row.update(write_guard_at="2026-11-30T00:00:00+00:00", write_lease_token_sha256=attempts_mod._lease_digest(TOKEN),
                       write_lease_expires_at=FUTURE)
         return bound
     monkeypatch.setattr(attempts_mod, "_legacy_bound", read_then_takeover)
