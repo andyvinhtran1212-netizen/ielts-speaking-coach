@@ -8,7 +8,7 @@ Soạn 30/11/2026 theo phiếu H03. **Tài liệu này chỉ chuẩn bị.** Nó
 
 ## 1. Thứ tự và phụ thuộc
 
-Bộ chạy `backend/scripts/apply_migrations.sh` áp theo thứ tự số file trong sổ `_schema_migrations`, nên thứ tự áp là **383 → 384 → 385 → 387 → 503 → 511**. Ràng buộc đã kiểm trong file:
+Thứ tự áp (theo số file, đúng thứ tự mục 5) là **383 → 384 → 385 → 387 → 503 → 511**. Ràng buộc đã kiểm trong file:
 
 | File | Nhóm `MIGRATION_FEATURES` | Cần có trước | Trích từ |
 | --- | --- | --- | --- |
@@ -135,32 +135,67 @@ Kỳ vọng sau áp: Q2 không còn NULL cho sáu nhóm bảng áp; Q3 `relrowse
 
 ## 5. Lệnh áp (chỉ khi anh Andy gõ Go; chưa chạy)
 
-Trên Mac mini (không dùng MacBook Pro), trong checkout `/Volumes/Kingston SSD/Code/ielts-speaking-coach`; URL staging lấy từ `~/.aver-private/staging_db_url`, không in ra.
+**Không dùng `backend/scripts/apply_migrations.sh` cho gói này.** Đọc runner ở `46c3f6b0` cho thấy ba điều làm nó không khóa được phạm vi Go:
+
+1. `DRY_RUN=1` vẫn chạy `CREATE TABLE IF NOT EXISTS _schema_migrations` trước khi đọc sổ (một lệnh ghi) và lấy khóa tư vấn cho từng file; nó không phải bước xem trước chỉ đọc.
+2. `MIGRATION_FEATURES` chỉ **thêm** nhóm `pending_feature`; nó không loại các migration forward mặc định. Mọi file chưa có trong sổ và không có dòng trong `forward-policy.tsv` (hoặc có dòng `pending_feature` thuộc nhóm đã bật) đều bị áp. Một lần xem trước đúng không buộc lần áp sau chỉ chạy sáu file đã duyệt.
+3. Danh sách file và hash của Go không được runner kiểm.
+
+Cơ chế dưới đây dùng **đúng helper có khóa của runner** (`apply_migration_locked.sql`: khóa tư vấn phiên hai số `pg_advisory_lock(173204, 1)`, kiểm lại sổ dưới khóa, chạy file, ghi sổ) nhưng gọi **từng file một theo danh sách cố định**, sau khi kiểm hash và dòng chính sách từng file. Danh sách có 383 và 384 liên tiếp ở đầu; vòng lặp dừng ở lỗi đầu tiên, nên không có trạng thái "384 chạy mà 383 chưa có" do bỏ sót, và 383 + 384 cùng một lượt khi cả hai chưa có.
+
+Trên Mac mini (không dùng MacBook Pro), trong checkout `/Volumes/Kingston SSD/Code/ielts-speaking-coach`. URL staging lấy từ `~/.aver-private/staging_db_url`, không in ra.
 
 ```bash
 hostname                                   # phải là Mac mini; khác thì dừng
 cd "/Volumes/Kingston SSD/Code/ielts-speaking-coach"
-SHA=<SHA staging ghi trong dòng Go>
+SHA="<SHA ghi trong dòng Go>"; STAGING_REF="<mã dự án staging ghi trong dòng Go>"
 git fetch origin staging && git checkout --detach "$SHA"
-git rev-parse HEAD                         # phải đúng $SHA
-# Hash phải khớp bảng ở mục 6
-sha256sum backend/migrations/{383_course_commerce_core,384_credit_ledger_enrollment_rpcs,385_credit_lifecycle,387_class_credit_conversion,503_credit_attempt_settle,511_access_code_one_live_grant_per_course}.sql
+test "$(git rev-parse HEAD)" = "$SHA" || { echo "SHA lệch"; exit 1; }
+
+# 1) Danh sách cố định: file + SHA-256 (khớp mục 6)
+LIST=~/.aver-private/stage3.list
+cat > "$LIST" <<'EOF'
+383_course_commerce_core.sql a2cdfde8511203696a68842244ba7f7ce5a9872ee49a63b13d86a1612087586b
+384_credit_ledger_enrollment_rpcs.sql f4adf36f05957b7f7a9afc757055bb9765f7fb443b4f9282fd65d5a5bd884413
+385_credit_lifecycle.sql 9bd8b0b3e3ad1290c35d041584d9486ca9f421211c05b4508cf03201762b3408
+387_class_credit_conversion.sql 48f618f0a245cbca2229cce0268ce72de702fb5111f03daff62cb1e0959374e3
+503_credit_attempt_settle.sql 67e9cfe6d28ced8b2a49727bf8ddd299878642cce490814b52cbe328d0719861
+511_access_code_one_live_grant_per_course.sql 34e97143b7831223ab37ecd0ce1f56ab2657f68d2f9208e4576bc95ae7416380
+EOF
+# kiểm hash và dòng forward-policy (phải là pending_feature) của từng file; sai thì dừng
+while read -r f h; do
+  [ "$(shasum -a 256 "backend/migrations/$f" | cut -d' ' -f1)" = "$h" ] || { echo "HASH LỆCH: $f"; exit 1; }
+  awk -F '\t' -v f="$f" '$1==f && $2=="pending_feature" {ok=1; print f, "->", $3} END{exit ok?0:1}' backend/migrations/forward-policy.tsv \
+    || { echo "POLICY không phải pending_feature: $f"; exit 1; }
+done < "$LIST"
+
+# 2) Xác minh đúng đích: không phải production, và đúng mã staging ghi trong Go
 export STAGING_DB_URL="$(cat ~/.aver-private/staging_db_url)"
-FEATURES=course_commerce,credit_lifecycle,class_credit_conversion,credit_attempt_settle,access_code_one_live_grant
-# 0) Q1–Q6 trước (chỉ đọc), lưu ảnh chụp
-# 1) Xem trước, không ghi gì
-DRY_RUN=1 MIGRATION_FEATURES=$FEATURES ./backend/scripts/apply_migrations.sh "$STAGING_DB_URL"
+case "$STAGING_DB_URL" in *huwsmtubwulikhlmcirx*) echo "TỪ CHỐI: đây là production"; exit 1;; esac
+U="$(printf '%s' "$STAGING_DB_URL" | sed -E 's#^[a-z0-9+]+://([^:@/]+)[:@/].*#\1#')"; echo "mã dự án đích: ${U#postgres.}"
+[ "${U#postgres.}" = "$STAGING_REF" ] || { echo "ĐÍCH LỆCH mã staging trong Go"; exit 1; }
+
+# 3) Xem trước CHỈ ĐỌC (không CREATE TABLE, không khóa): sổ hiện tại + Q2–Q6 ở mục 4
+psql "$STAGING_DB_URL" -X -q -v ON_ERROR_STOP=1 -At <<'SQL' | tee ~/.aver-private/stage3-before.txt
+BEGIN READ ONLY;
+SELECT filename FROM public._schema_migrations WHERE filename IN ('383_course_commerce_core.sql','384_credit_ledger_enrollment_rpcs.sql','385_credit_lifecycle.sql','387_class_credit_conversion.sql','503_credit_attempt_settle.sql','511_access_code_one_live_grant_per_course.sql') ORDER BY 1;
+ROLLBACK;
+SQL
+# Sổ phải đã tồn tại (nếu không, lệnh trên lỗi và dừng). File nào đã có trong sổ sẽ được helper bỏ qua;
+# so danh sách này với "kỳ vọng" trong lời duyệt gói. Lệch (ví dụ 385 đã có mà gói nói chưa) thì dừng.
+
+# 4) Áp thật: CHỈ sau dòng Go cuối. Từng file qua helper có khóa, theo thứ tự danh sách, dừng ở lỗi đầu tiên.
+while read -r f h; do
+  [ "$(shasum -a 256 "backend/migrations/$f" | cut -d' ' -f1)" = "$h" ] || { echo "HASH LỆCH: $f"; exit 1; }
+  psql "$STAGING_DB_URL" -X -v ON_ERROR_STOP=1 -q \
+    -v MIGRATION_NAME="$f" -v MIGRATION_PATH="$PWD/backend/migrations/$f" \
+    -v BASELINE=0 -v DRY_RUN=0 -f backend/scripts/apply_migration_locked.sql || { echo "LỖI ở $f: dừng"; exit 1; }
+done < "$LIST"
+
+# 5) Q1–Q6 sau (mục 4); so với stage3-before.txt
 ```
 
-**Điều kiện dừng ở bước 1:** `DRY_RUN` phải liệt kê đúng các file **chưa có trong Q1**, theo thứ tự 383, 384, 385, 387, 503, 511 (file đã áp thì không xuất hiện). Thấy thêm file ngoài sáu file này, hoặc 384 mà thiếu 383 khi 383 chưa áp, thì **dừng**, không chạy bước 2.
-
-```bash
-# 2) Áp thật dưới khóa tư vấn: CHỈ sau dòng Go cuối của anh Andy, trên cùng $SHA
-MIGRATION_FEATURES=$FEATURES ./backend/scripts/apply_migrations.sh "$STAGING_DB_URL"
-# 3) Q1–Q6 sau, so với ảnh chụp trước
-```
-
-Không bật cờ nào: `credit_metering`, `enrollment_orders`, `single_session_learners`, `retention_by_entitlement`, `pron_sample_window` giữ tắt.
+Chỉ sáu file trong `$LIST` được chạy; bất kỳ file nào khác (kể cả file mới chưa áp ở `staging`) không được chạm. Không bật cờ nào: `credit_metering`, `enrollment_orders`, `single_session_learners`, `retention_by_entitlement`, `pron_sample_window` giữ tắt.
 
 ## 6. Hash của gói (SHA-256, tại `46c3f6b0`)
 
@@ -183,7 +218,37 @@ Không bật cờ nào: `credit_metering`, `enrollment_orders`, `single_session_
 
 **Mặc định: tiến tới (roll forward).** Mỗi file lỗi tự rollback trong giao dịch của nó và không ghi sổ; các file trước đó giữ nguyên (chỉ thêm đối tượng). Dừng ở file lỗi và báo.
 
-Chỉ rollback khi chính migration làm hỏng dữ liệu hoặc quyền (ví dụ Q3/Q4 cho thấy `anon` có quyền), khi anh Andy gõ riêng và nêu rõ số file. Theo thứ tự ngược với thứ tự áp: **511 → 503 → 387 → 385**; 383 và 384 chỉ rollback khi anh duyệt riêng. Trước đó: tắt cờ `credit_metering` (hiệu lực ≤15 s) và triển khai lại backend trước đó khi file cần (385, 387, 503). Script rollback không tự lấy khóa và không tự sửa sổ: người chạy lấy khóa tư vấn `173204`, chạy file rollback, rồi xóa dòng `_schema_migrations` của file đó, cả ba trong một phiên `psql`. Các file 385, 387, 503 chỉ gỡ hàm (không mất dữ liệu); 511 chỉ chạy theo điều kiện ở mục 2; 383 và 384 có guard `aver.allow_commerce_rollback`. Không bao giờ xóa dòng `credit_ledger` hoặc `enrollment_orders`.
+Chỉ rollback khi chính migration làm hỏng dữ liệu hoặc quyền (ví dụ Q3/Q4 cho thấy `anon` có quyền), khi anh Andy gõ riêng và nêu rõ số file. Thứ tự ngược với thứ tự áp: **511 → 503 → 387 → 385**; 383 và 384 chỉ rollback khi anh duyệt riêng. Trước đó: tắt cờ `credit_metering` (hiệu lực ≤15 s) và triển khai lại backend trước đó khi file cần (385, 387, 503). 385, 387, 503 chỉ gỡ hàm (không mất dữ liệu); 511 chỉ chạy theo điều kiện ở mục 2; 383 và 384 có guard `aver.allow_commerce_rollback`. Không bao giờ xóa dòng `credit_ledger` hoặc `enrollment_orders`.
+
+**Khóa và sổ.** Script rollback không tự lấy khóa và không tự sửa sổ. Khóa của runner là **khóa tư vấn phiên hai số `(173204, 1)`** (`apply_migration_locked.sql`); khóa một số `173204` là không gian khác và **không** chặn runner. Người chạy dùng **một phiên `psql` duy nhất** từ trước khi rollback đến sau khi xác minh và đối soát sổ; nếu phiên chết thì khóa tự nhả và sổ chưa bị đụng. Chỉ xóa dòng sổ khi rollback đã chạy thành công **và** kiểm hậu điều kiện bên dưới đã đạt; với `ON_ERROR_STOP`, lỗi ở bất kỳ bước nào dừng script trước lệnh xóa.
+
+```bash
+# ví dụ cho một file (đổi tên file, hash rollback ở mục 6 phải khớp, và khối kiểm theo bảng bên dưới)
+RB=503_credit_attempt_settle.sql
+[ "$(shasum -a 256 backend/migrations/rollback/$RB | cut -d' ' -f1)" = "<hash rollback mục 6>" ] || exit 1
+psql "$STAGING_DB_URL" -X -q -v ON_ERROR_STOP=1 -v RB="$RB" -v RBPATH="$PWD/backend/migrations/rollback/$RB" <<SQL
+SELECT pg_advisory_lock(173204, 1);
+\i :RBPATH
+-- kiểm hậu điều kiện (xem bảng); lỗi ở đây dừng script, sổ chưa bị xóa
+DO \$chk\$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+             WHERE n.nspname = 'public' AND p.proname = 'fn_credit_settle_attempt') THEN
+    RAISE EXCEPTION 'rollback chưa gỡ fn_credit_settle_attempt';
+  END IF;
+END \$chk\$;
+DELETE FROM public._schema_migrations WHERE filename = :'RB';
+SELECT pg_advisory_unlock(173204, 1);
+SQL
+```
+
+| Rollback | Hậu điều kiện phải đạt trước khi xóa dòng sổ |
+| --- | --- |
+| 511 | thân `fn_access_code_entitlement_sync` **không còn** chuỗi `already_has_course` |
+| 503 | không còn hàm `fn_credit_settle_attempt` (bảng `credit_attempt_outcomes` còn) |
+| 387 | không còn hàm `fn_credit_convert_class` (bảng `credit_class_conversions` còn) |
+| 385 | không còn hàm `fn_credit_expire_entitlements` và `fn_credit_grant_extra` |
+
+Sau xóa sổ chạy Q1–Q6 và so với ảnh chụp trước. File không có trong bảng (383, 384) cần lời duyệt riêng và một khối kiểm do SA đưa ra trước khi chạy.
 
 ## 8. Điều chưa kiểm chứng
 
@@ -205,7 +270,7 @@ duyệt gói chặng 3 thương mại SHA <S>: đọc chỉ đọc Q1–Q6 trên
 2. Sau khi operator ghi kết quả Q1–Q6, so với gói và không lệch, Go cuối:
 
 ```
-Go chặng 3 thương mại SHA <S>: áp 383 384 385 387 503 511 lên staging (MIGRATION_FEATURES=course_commerce,credit_lifecycle,class_credit_conversion,credit_attempt_settle,access_code_one_live_grant), chỉ các file Q1 chưa có; không bật cờ
+Go chặng 3 thương mại SHA <S> staging <STAGING_REF>: áp đúng 383 384 385 387 503 511 (hash mục 6, từng file qua apply_migration_locked.sql, không dùng apply_migrations.sh), file nào đã có trong sổ thì bỏ qua; không bật cờ
 ```
 
-`<S>` là SHA staging coordinator điền lúc gửi, sau khi chạy lại `sha256sum` ở mục 5 và thấy khớp mục 6.
+`<S>` là SHA staging và `<STAGING_REF>` là mã dự án staging, coordinator điền lúc gửi, sau khi kiểm hash như mục 5 và thấy khớp mục 6. Mã dự án staging không có trong repo; lệnh áp từ chối chạy nếu mã đích lệch hoặc là production.
