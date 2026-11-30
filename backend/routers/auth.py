@@ -1141,6 +1141,25 @@ async def activate_account(
     if status == "activation_conflict":
         raise safe_error(status_code=503, error_code="activation_conflict", ref=request_id,
                          message=unused_message, context="activation transaction contention")
+    if status == "activation_error" and access_code_row.get("product_id"):
+        # Migration 511 (FR-009): a concurrent grant of the same course made the claim
+        # transaction roll back with ``already_has_course``; the code is unused. Report
+        # it as that, not as a generic failure. Any other cause keeps the generic error.
+        try:
+            from services import entitlements as _entitlements  # local — avoid cycle
+            product = (await asyncio.to_thread(
+                _entitlements.fetch_products, [access_code_row["product_id"]]
+            )).get(str(access_code_row["product_id"]))
+            held_now = bool(product) and await asyncio.to_thread(
+                _entitlements.has_course_entitlement, user_id, product["course_id"])
+        except Exception:
+            held_now = False
+        if held_now:
+            raise HTTPException(status_code=409, detail={
+                "error_code": "already_has_course",
+                "message": "Bạn đã có khoá này. Mã chưa được sử dụng.",
+                "ref": request_id,
+            })
     if status != "ok":
         raise _activation_error(RuntimeError("activation transaction rolled back"), message=unused_message,
                                 context="activation transaction rolled back", ref=request_id)

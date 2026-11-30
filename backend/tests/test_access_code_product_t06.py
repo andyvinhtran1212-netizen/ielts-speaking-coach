@@ -357,3 +357,69 @@ def test_permission_only_patch_of_a_legacy_code_is_unchanged(monkeypatch):
     _run(access_code_admin.patch_access_code(
         CODE_ID, admin_common.PatchCodeRequest(permissions=["practice_single"]), "Bearer x"))
     assert [w[2] for w in db.writes if w[1] == "update"] == [{"permissions": ["practice_single"]}]
+
+
+# ── Migration 511 mapping: the DB refusal under the learner lock becomes a 409 ──
+
+class _RpcDB(FakeDB):
+    def __init__(self, receipt, **tables):
+        super().__init__(**tables)
+        self.receipt = receipt
+
+    def rpc(self, name, params):
+        if name == "fn_activate_attempt_check":
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={"allowed": True, "retry_after_s": 0}))
+        self.rpcs.append(name)
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data=self.receipt))
+
+
+def _race_client(monkeypatch, *, held_after):
+    db = _RpcDB({"status": "activation_error", "phase": "claim", "sqlstate": "P0001"},
+                access_codes=[code_row()])
+    monkeypatch.setattr(auth, "supabase_admin", db)
+    monkeypatch.setattr(auth, "get_supabase_user", AsyncMock(return_value={
+        "id": USER, "email": "a@example.com", "user_metadata": {}}))
+    state = {"calls": 0}
+
+    def held(*_a, **_k):
+        state["calls"] += 1
+        return held_after if state["calls"] > 1 else False        # False at the pre-check, then the race result
+    monkeypatch.setattr(ent, "fetch_products", lambda _ids: {PRODUCT: {"id": PRODUCT, "course_id": COURSE}})
+    monkeypatch.setattr(ent, "has_course_entitlement", held)
+    app = FastAPI(); app.include_router(auth.router)
+    client = TestClient(app, raise_server_exceptions=False)
+    return db, client.post("/auth/activate", json={"access_code": "prodcode"}, headers={"Authorization": "Bearer x"})
+
+
+def test_a_claim_rolled_back_by_a_concurrent_grant_is_reported_as_already_has_course(live_activate_rate_limit, monkeypatch):
+    db, resp = _race_client(monkeypatch, held_after=True)
+    assert db.rpcs == ["fn_activation_serialize"]
+    assert resp.status_code == 409 and resp.json()["detail"]["error_code"] == "already_has_course"
+
+
+def test_any_other_claim_failure_keeps_the_generic_error(live_activate_rate_limit, monkeypatch):
+    _db, resp = _race_client(monkeypatch, held_after=False)
+    assert resp.status_code == 500 and "already_has_course" not in resp.text
+
+
+def test_generate_and_assign_maps_the_trigger_refusal_to_409(monkeypatch):
+    db = FakeDB(users=[{"id": USER}], course_products=[{"id": PRODUCT, "kind": "class", "archived_at": None}])
+
+    async def admin(_auth): return {"id": "admin-1"}
+    monkeypatch.setattr(access_code_admin, "require_admin", admin)
+    monkeypatch.setattr(access_code_admin, "supabase_admin", db)
+    monkeypatch.setattr(admin_common, "supabase_admin", db)
+    monkeypatch.setattr(ent, "fetch_products", lambda _ids: {PRODUCT: {"id": PRODUCT, "course_id": COURSE}})
+    monkeypatch.setattr(ent, "has_course_entitlement", lambda *_a, **_k: False)   # pre-check passes: the race
+
+    async def not_archived(*_a, **_k): return None
+    monkeypatch.setattr(access_code_admin, "_refuse_archived_cohort", not_archived)
+
+    def trigger_refuses(**_kw):
+        raise RuntimeError("{'message': 'already_has_course', 'code': 'P0001'}")
+    monkeypatch.setattr(access_code_admin, "_issue_code_and_assign", trigger_refuses)
+    body = access_code_admin.GenerateAndAssignRequest(user_id=USER, code_type="direct", cohort_id=COHORT,
+                                                     product_id=PRODUCT, grant_credits=5)
+    with pytest.raises(HTTPException) as e:
+        _run(access_code_admin.generate_and_assign_code(body, "Bearer x"))
+    assert e.value.status_code == 409 and e.value.detail["error_code"] == "already_has_course"

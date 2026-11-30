@@ -862,13 +862,21 @@ async def generate_and_assign_code(
         # CLASSARCHIVE-0030 W6, after the 0029 check (student_archived first).
         await _refuse_archived_cohort(body.cohort_id, context="generate-and-assign")
 
-    new_code = _issue_code_and_assign(
-        user_id=body.user_id, admin_id=actor, reason="admin tạo + gán trực tiếp",
-        code_type=body.code_type, cohort_id=body.cohort_id,
-        permissions=product_grant.get("permissions", body.permissions),
-        session_limit=body.session_limit, expires_at=body.expires_at,
-        product_grant=product_grant,
-    )
+    try:
+        new_code = _issue_code_and_assign(
+            user_id=body.user_id, admin_id=actor, reason="admin tạo + gán trực tiếp",
+            code_type=body.code_type, cohort_id=body.cohort_id,
+            permissions=product_grant.get("permissions", body.permissions),
+            session_limit=body.session_limit, expires_at=body.expires_at,
+            product_grant=product_grant,
+        )
+    except Exception as exc:
+        # Migration 511 (FR-009): the grant trigger refused under the learner's lock
+        # because another code of the same course landed first; no code was created.
+        if product_grant and "already_has_course" in str(exc):
+            raise HTTPException(409, {"error_code": "already_has_course",
+                                      "message": "Người này đã có khoá này."}) from None
+        raise
 
     _activate_with_issued_code(body.user_id, new_code)
 
