@@ -133,11 +133,11 @@ draft -> approved -> implementing -> verified -> shipped
 | BACKENDSPLIT-0076 | The three largest backend modules are split into packages without changing any route, import, OpenAPI contract or test patch target | approved | high | [spec](0076-backend-module-split/spec.md) |
 | NOTIFY-0079 | Learners see one bell of in-app notifications and an overdue count, and staff send reminders to a class or chosen learners exactly once | draft | high | [spec](0079-learner-notifications/spec.md) |
 | ADMINGROUP-0077 | Admin pages share one route group and one shell layout while every page keeps its URL, its stylesheets in the same cascade order and its current look | approved | medium | [spec](0077-admin-route-group-consolidation/spec.md) |
-| TRIALCAP-0080 | Free trial grading stops at configurable per-person, per-day and site-wide daily cost caps that admins change and pause from Settings with an audit log | draft | high | [spec](0080-free-trial-caps-settings/spec.md) |
+| TRIALCAP-0080 | Free trial grading stops at configurable per-person, per-day and site-wide daily cost caps that admins change and pause from Settings with an audit log | approved | high | [spec](0080-free-trial-caps-settings/spec.md) |
 | MEDIAOUT-0078 | Advanced Vocabulary media leaves the Git working tree while every existing media URL keeps playing, seeking and loading | approved | high | [spec](0078-advanced-vocab-media-delivery/spec.md) |
 | EXAMROOM-0066 | Learners take every timed test and practice in one exam room that saves visibly, asks before submitting and never loses work to a dropped connection or expired session | approved | high | [spec](0066-exam-room-shell/spec.md) |
-| EXAMREAD-0067 | Reading full tests and mini tests run in the shared exam room behind a flag, with the same requests, answers and results as today | draft | high | [spec](0067-exam-room-reading/spec.md) |
-| EXAMWRITE-0068 | Learners write class Writing assignments in the shared practice room, with in-page submit checks, visible saving and draft recovery instead of browser dialogs | draft | high | [spec](0068-exam-room-writing/spec.md) |
+| EXAMREAD-0067 | Reading full tests and mini tests run in the shared exam room behind a flag, with the same requests, answers and results as today | approved | high | [spec](0067-exam-room-reading/spec.md) |
+| EXAMWRITE-0068 | Learners write class Writing assignments in the shared practice room, with in-page submit checks, visible saving and draft recovery instead of browser dialogs | approved | high | [spec](0068-exam-room-writing/spec.md) |
 | EXAMLISTENP-0069 | Listening practice forms and 80-day lessons ask before finishing, show when answers were saved and keep the learner's work in the shared practice room | approved | high | [spec](0069-exam-room-listening-practice/spec.md) |
 | EXAMLISTENT-0070 | Listening full tests, mini tests and drills run in the shared exam room behind a flag, with the same requests, audio rules and results as today | approved | high | [spec](0070-exam-room-listening-test/spec.md) |
 | EXAMMOCK-0071 | Assigned mock tests run in the shared exam room behind a flag, with the runner as the only clock and submit owner, the same collection order and a learner side that follows the exam audience and run mode | approved | high | [spec](0071-exam-room-mock/spec.md) |
@@ -156,6 +156,7 @@ draft -> approved -> implementing -> verified -> shipped
 | SCOREPAIR-0102 | Every Writing essay a teacher returns keeps an immutable record of the original AI bands and the bands the teacher released | approved | high | [spec](0102-writing-score-pairs/spec.md) |
 | REGIVE-0103 | A teacher can give a class a course lesson bank it already received, and a retried give still creates it once | approved | high | [spec](0103-course-bank-regive/spec.md) |
 | MOCKLRONLY-0104 | Admins can finish review of a closed sequential mock when Writing was never offered | approved | high | [spec](0104-mock-writing-not-applicable/spec.md) |
+| LISTENLEASE-0105 | A resumed Listening test keeps every recovered answer and the recording volume control | approved | high | [spec](0105-listening-answer-write-lease/spec.md) |
 
 Progress and remaining acceptance are reconciled in [the implementation status ledger](IMPLEMENTATION_STATUS.md). A deployed application does not by itself close a feature acceptance gate.
 

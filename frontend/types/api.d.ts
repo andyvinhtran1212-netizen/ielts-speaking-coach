@@ -15019,6 +15019,12 @@ export interface components {
             cohort_id?: string | null;
             /** Notes */
             notes?: string | null;
+            /** Product Id */
+            product_id?: string | null;
+            /** Grant Days */
+            grant_days?: number | null;
+            /** Grant Credits */
+            grant_credits?: number | null;
             /** Assigned User Count */
             assigned_user_count?: number | null;
             /** Assigned Users */
@@ -20360,6 +20366,15 @@ export interface components {
              * @description UUID lớp (bắt buộc khi code_type='direct')
              */
             cohort_id?: string | null;
+            /**
+             * Product Id
+             * @description UUID course_products (class/repractice)
+             */
+            product_id?: string | null;
+            /** Grant Days */
+            grant_days?: number | null;
+            /** Grant Credits */
+            grant_credits?: number | null;
         };
         /**
          * GenerateAudioRequest
@@ -20441,6 +20456,21 @@ export interface components {
              * @description email ràng buộc (BẮT BUỘC khi grants_role='instructor')
              */
             intended_email?: string | null;
+            /**
+             * Product Id
+             * @description UUID course_products (class/repractice); null = mã cũ
+             */
+            product_id?: string | null;
+            /**
+             * Grant Days
+             * @description Số ngày truy cập (null = theo sản phẩm)
+             */
+            grant_days?: number | null;
+            /**
+             * Grant Credits
+             * @description Số lượt chấm cấp kèm mã (bắt buộc khi có product_id)
+             */
+            grant_credits?: number | null;
         };
         /** GenerateTopicQuestionsRequest */
         GenerateTopicQuestionsRequest: {
@@ -23706,6 +23736,12 @@ export interface components {
             cohort_id?: string | null;
             /** Notes */
             notes?: string | null;
+            /** Product Id */
+            product_id?: string | null;
+            /** Grant Days */
+            grant_days?: number | null;
+            /** Grant Credits */
+            grant_credits?: number | null;
         };
         /** PatchTopicRequest */
         PatchTopicRequest: {
