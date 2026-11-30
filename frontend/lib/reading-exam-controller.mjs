@@ -98,6 +98,7 @@ export function normalizeReadingBoot(payload, fallbackTestId = null) {
       renderer_affinity: inProgress.renderer_affinity ?? null,
       ...('attempt_purpose' in inProgress ? { attempt_purpose: inProgress.attempt_purpose } : {}),
       ...('mock_sitting_id' in inProgress ? { mock_sitting_id: inProgress.mock_sitting_id } : {}),
+      ...('submit_deadline_passed' in inProgress ? { submit_deadline_passed: inProgress.submit_deadline_passed === true } : {}),
       ...('paper_revision' in inProgress ? { paper_revision: inProgress.paper_revision } : {}),
       ...('policy_revision' in inProgress ? { policy_revision: inProgress.policy_revision } : {}),
     } : null,

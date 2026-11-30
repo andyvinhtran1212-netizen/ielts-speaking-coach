@@ -30,6 +30,10 @@ import { numberedBlankPattern, plainDiagramPrompt } from '@/lib/numbered-blank.m
 import { examResultNextStepTitle, examResultOutcomes } from '@/lib/exam-result-outcomes.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { useMockEmbedAnswers } from '@/lib/use-mock-embed-answers';
+import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { localCopyExpiry, planLocalCopyReplay, readLocalCopy, removeAckedFromCopy, writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
+import type { ExamRoomQuestion, ExamRoomSaveStatus, ExamRoomSection, ExamRoomSession, ExamRoomSubmitOutcome } from '@/components/exam-room/types';
+import { ReadingExamRoom, ReadingRoomPassword, ReadingRoomPrestart, ReadingRoomState, type ReadingAskItem } from './reading-exam-room';
 
 type AnswerMap = Map<number, string>;
 type SaveState = Map<number, 'pending' | 'retrying' | 'failed'>;
@@ -73,6 +77,8 @@ type ReadingTest = {
   module?: string;
   time_limit_minutes: number;
   total_questions: number;
+  /** Server `reading_tests.test_type`; absent until the payload carries it (EXAMREAD-0067 FR-004). */
+  test_type?: string | null;
   passages: Passage[];
   questions: Question[];
 };
@@ -84,6 +90,8 @@ type Attempt = {
   renderer_affinity?: 'legacy' | 'next' | null;
   attempt_purpose?: string | null;
   mock_sitting_id?: string | null;
+  /** EXAMREAD-0067 FR-005: past the time limit plus grace; a missing field means not overdue. */
+  submit_deadline_passed?: boolean;
 };
 
 function formatTime(seconds: number) {
@@ -699,6 +707,20 @@ export function ReadingExamSession() {
   const [displayTheme, setDisplayTheme] = useState('default');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  // EXAMREAD-0067: everything below is used only while `examRoomEnabled('reading')` is on.
+  const [roomOn, setRoomOn] = useState(false);
+  const [sessionState, setSessionState] = useState<ExamRoomSession>('active');
+  const [submitOutcome, setSubmitOutcome] = useState<ExamRoomSubmitOutcome>('idle');
+  const [passwordNeeded, setPasswordNeeded] = useState(false);
+  const [passwordWrong, setPasswordWrong] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
+  const [ask, setAsk] = useState<ReadingAskItem[]>([]);
+  const passwordTriedRef = useRef(false);
+  const canWriteRef = useRef(true);
+  const [canWrite, setCanWrite] = useState(true);
+  const submittingRef = useRef(false);
+  const replayedRef = useRef<string | null>(null);
+  const serverAnswersRef = useRef<AnswerMap>(new Map());
   const coordinatorRef = useRef<any>(null);
   const collectionFrozenRef = useRef(false);
   const ownerRef = useRef<string | null>(null);
@@ -721,6 +743,7 @@ export function ReadingExamSession() {
     try {
       const parsed = readingExamParams(window.location.search);
       setParams(parsed);
+      setRoomOn(examRoomEnabled('reading'));
       setDisplaySize(localStorage.getItem('ielts-text-size') || 'medium');
       setDisplayTheme(localStorage.getItem('ielts-exam-theme') || 'default');
     } catch {
@@ -731,12 +754,12 @@ export function ReadingExamSession() {
 
   useEffect(() => {
     document.body.dataset.textSize = displaySize;
-    document.body.dataset.examTheme = displayTheme;
+    document.body.dataset.examTheme = roomOn ? 'default' : displayTheme;
     try {
       localStorage.setItem('ielts-text-size', displaySize);
-      localStorage.setItem('ielts-exam-theme', displayTheme);
+      if (!roomOn) localStorage.setItem('ielts-exam-theme', displayTheme);
     } catch {}
-  }, [displaySize, displayTheme]);
+  }, [displaySize, displayTheme, roomOn]);
 
   const anonCapability = useCallback(() => {
     if (!params?.share) return undefined;
@@ -824,6 +847,8 @@ export function ReadingExamSession() {
       setResumeAvailable(false);
     }
     setAdmissionRequired(false);
+    setPasswordNeeded(false);
+    serverAnswersRef.current = normalized.inProgress ? answersFromRows(normalized.inProgress.answers) : new Map();
     setPhase('prestart');
     return normalized;
   }, [anonHeaders, claimAttempt, params, passwordHeaders]);
@@ -843,6 +868,14 @@ export function ReadingExamSession() {
       setTest(null); setAttempt(null); setResumeAvailable(false); setAdmissionRequired(true); setPhase('prestart');
       return;
     }
+    if (!params.share && caught?.status === 403 && roomOn) {
+      // FR-022: the field is in the page; no window.prompt in the room.
+      setTest(null); setAttempt(null); setResumeAvailable(false);
+      setPasswordWrong(passwordTriedRef.current);
+      setPasswordNeeded(true);
+      setPhase('prestart');
+      return;
+    }
     if (!params.share && caught?.status === 403) {
       const supplied = window.prompt('This test is locked. Enter the test password:');
       if (supplied?.trim()) {
@@ -859,7 +892,7 @@ export function ReadingExamSession() {
       ? 'This shared link has expired or is invalid.'
       : "Unable to load the test. Check your connection and try again.");
     setPhase('error');
-  }, [boot, params]);
+  }, [boot, params, roomOn]);
 
   useEffect(() => {
     if (!params || status === 'initial-loading') return;
@@ -885,6 +918,14 @@ export function ReadingExamSession() {
     void bootWithRecovery();
   }, [bootWithRecovery, params, status, user?.id]);
 
+  // FR-014/FR-035: the on-device copy is bound to the account (or the share capability) and the attempt.
+  const copyScope = useMemo(() => attempt ? {
+    surface: 'reading', ownerKey: params?.share ? 'share-capability' : user?.id || 'anon', attemptKey: attempt.attempt_id,
+  } : null, [attempt, params?.share, user?.id]);
+  const deviceStorage = useCallback((): Storage | null => {
+    try { return window.localStorage; } catch { return null; }
+  }, []);
+
   const saveAnswer = useCallback(async (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
     if (!attempt) return null;
     const path = `/api/reading/test/attempts/${encodeURIComponent(attempt.attempt_id)}/answers`;
@@ -902,10 +943,28 @@ export function ReadingExamSession() {
     ));
   }, [anonHeaders, attempt, params?.share, user?.id]);
 
+  /** Exam-room branch only: the same request, plus what the frame needs to know about the result (FR-014). */
+  const saveAnswerRoom = useCallback(async (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
+    if (!attempt) return null;
+    let reply: any;
+    try {
+      reply = await saveAnswer(qNum, value, options);
+    } catch (caught: any) {
+      // The frame cannot see a 401 itself (0066 amendment), so say so (FR-014).
+      if (caught?.status === 401) setSessionState('expired');
+      throw caught;
+    }
+    setSessionState((current) => (current === 'expired' ? 'active' : current));
+    setLastSavedAt(new Date());
+    serverAnswersRef.current = new Map(serverAnswersRef.current).set(qNum, value);
+    if (copyScope) removeAckedFromCopy(deviceStorage(), { ...copyScope, entries: [{ q: qNum, value }] });
+    return reply;
+  }, [attempt, copyScope, deviceStorage, saveAnswer]);
+
   useEffect(() => {
     coordinatorRef.current?.dispose?.();
     if (!attempt || phase === 'results' || phase === 'sealed') return undefined;
-    const coordinator = createReadingSaveCoordinator({ save: saveAnswer });
+    const coordinator = createReadingSaveCoordinator({ save: roomOn ? saveAnswerRoom : saveAnswer });
     coordinator.seed(answersRef.current);
     const unsubscribe = coordinator.subscribe((snapshot: SaveState) => setSaveStates(new Map(snapshot)));
     coordinatorRef.current = coordinator;
@@ -923,7 +982,7 @@ export function ReadingExamSession() {
       window.removeEventListener('online', retryOnline);
       document.removeEventListener('visibilitychange', flushHidden);
     };
-  }, [attempt?.attempt_id, phase === 'results' || phase === 'sealed', saveAnswer]);
+  }, [attempt?.attempt_id, phase === 'results' || phase === 'sealed', roomOn, saveAnswer, saveAnswerRoom]);
 
   const enterAttempt = useCallback(async (nextAttempt: Attempt, restored: AnswerMap) => {
     if (nextAttempt.attempt_purpose === 'mock_delivery') {
@@ -1013,7 +1072,7 @@ export function ReadingExamSession() {
   }, [params?.mockEmbed, phase, resume, resumeAvailable, startFresh]);
 
   const updateAnswer = useCallback((qNum: number, value: string) => {
-    if (collectionFrozenRef.current) return;
+    if (collectionFrozenRef.current || !canWriteRef.current) return;
     setCurrentQuestion(qNum);
     const next = new Map(answersRef.current);
     if (value) next.set(qNum, value); else next.delete(qNum);
@@ -1069,6 +1128,120 @@ export function ReadingExamSession() {
     }
   }, [flagApi.flush, anonHeaders, attempt, params?.mockEmbed, params?.share, phase, user?.id]);
 
+  // ---- EXAMREAD-0067 exam-room branch: every request below is the one the legacy branch sends. ----
+  const pastGrace = useCallback(() => !!attempt
+    && Date.now() > Date.parse(attempt.started_at) + (attempt.time_limit_minutes + 5) * 60_000, [attempt]);
+
+  const submitRoom = useCallback(async (auto: boolean) => {
+    if (!attempt || submittingRef.current || phase === 'results' || phase === 'sealed') return;
+    submittingRef.current = true;
+    if (auto) setSubmitOutcome('submitting');
+    try {
+      await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
+      const body = { answers: [...answersRef.current].map(([q_num, user_answer]) => ({ q_num, user_answer })) };
+      const path = `/api/reading/test/attempts/${encodeURIComponent(attempt.attempt_id)}/submit`;
+      const accessHeaders = params?.share ? anonHeaders() : undefined;
+      const response = await coreOperationRequest({
+        accountId: params?.share ? null : user?.id, method: 'POST', path, input: body,
+        anonymousScope: params?.share ? anonymousReadingScope({ shareToken: params.share, capability: accessHeaders?.['X-Reading-Anon'] }) : null,
+        acknowledged: (reply: any) => reply?.attempt_id === attempt.attempt_id || (reply?.received === true && reply?.sealed === true),
+      }, (headers: Record<string, string>) => window.api.postWith(
+        path, body, { ...accessHeaders, ...headers }, { noRedirect: true },
+      ));
+      setSubmitOutcome('confirmed');
+      const hook = (window as any).MockHook;
+      if (hook?.isSealedResponse?.(response)) {
+        setPhase('sealed');
+        if (!params?.mockEmbed) hook.showSealedAndReturn('reading');
+        return;
+      }
+      setResult(response);
+      setPhase(response?.post_test_capture_required ? 'capture' : 'results');
+    } catch (caught: any) {
+      // FR-010: nothing is promised that the server has not confirmed.
+      if (caught?.status === 401) setSessionState('expired');
+      if (caught?.status === 422 && pastGrace()) { setSubmitOutcome('expired_unsubmitted'); return; }
+      if (auto) { setSubmitOutcome(pastGrace() ? 'unconfirmed_manual' : 'unconfirmed'); return; }
+      throw caught;
+    } finally {
+      submittingRef.current = false;
+    }
+  }, [anonHeaders, attempt, flagApi.flush, params?.mockEmbed, params?.share, pastGrace, phase, user?.id]);
+
+  // FR-010: an automatic submit that could not be confirmed is tried again until the grace period ends.
+  useEffect(() => {
+    if (!roomOn || submitOutcome !== 'unconfirmed') return undefined;
+    const retry = () => { if (pastGrace()) setSubmitOutcome('unconfirmed_manual'); else void submitRoom(true); };
+    const id = window.setInterval(retry, 5000);
+    window.addEventListener('online', retry);
+    return () => { window.clearInterval(id); window.removeEventListener('online', retry); };
+  }, [pastGrace, roomOn, submitOutcome, submitRoom]);
+
+  const flushRoom = useCallback(async () => {
+    try { await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]); } catch { /* counted below */ }
+    return { unsaved: coordinatorRef.current?.snapshot?.().size ?? 0 };
+  }, [flagApi.flush]);
+
+  /** FR-014: writes every unsaved answer into the device copy and reads it back. */
+  const secureCopy = useCallback(() => {
+    if (!copyScope || !attempt) return false;
+    const pending = coordinatorRef.current?.snapshot?.() as Map<number, string> | undefined;
+    if (!pending?.size) return true;
+    const answersToKeep: Record<string, { value: string; baseValue: string }> = {};
+    for (const qNum of pending.keys()) {
+      answersToKeep[String(qNum)] = { value: answersRef.current.get(qNum) || '', baseValue: serverAnswersRef.current.get(qNum) || '' };
+    }
+    const deadline = Date.parse(attempt.started_at) + attempt.time_limit_minutes * 60_000;
+    return writeLocalCopy(deviceStorage(), {
+      ...copyScope, answers: answersToKeep, expiresAt: localCopyExpiry({ deadline: Number.isFinite(deadline) ? deadline : null }),
+    });
+  }, [attempt, copyScope, deviceStorage]);
+
+  /** FR-015: the attempt is read again from the server once this tab holds the write right. */
+  const reloadFromServer = useCallback(async () => {
+    if (!attempt || !params || params.adminPreview) return;
+    const path = params.share
+      ? `/api/reading/test/share/${encodeURIComponent(params.share)}/boot`
+      : queryWithClassItem(`/api/reading/test/${encodeURIComponent(params.testId!)}/boot`, params.classItem, params.sittingId);
+    const payload = await window.api.getWith<any>(path, params.share ? anonHeaders() : passwordHeaders(), params.share ? { noRedirect: true } : undefined);
+    const fresh = (normalizeReadingBoot(payload, params.testId) as { inProgress: (Attempt & { answers: any[] }) | null }).inProgress;
+    if (!fresh || fresh.attempt_id !== attempt.attempt_id) return;
+    const server = answersFromRows(fresh.answers);
+    serverAnswersRef.current = server;
+    const unsaved = coordinatorRef.current?.snapshot?.() as Map<number, string> | undefined;
+    const next = new Map(server);
+    for (const qNum of unsaved?.keys() ?? []) {
+      const mine = answersRef.current.get(qNum);
+      if (mine) next.set(qNum, mine); else next.delete(qNum);
+    }
+    answersRef.current = next;
+    setAnswers(next);
+    coordinatorRef.current?.seed?.(server);
+  }, [anonHeaders, attempt, params, passwordHeaders]);
+
+  // FR-014: after sign-in again, the device copy is compared with the server by value (planLocalCopyReplay).
+  useEffect(() => {
+    if (!roomOn || !canWrite || phase !== 'inprogress' || !attempt || !copyScope || params?.adminPreview || replayedRef.current === attempt.attempt_id) return;
+    replayedRef.current = attempt.attempt_id;
+    const storage = deviceStorage();
+    const copy = readLocalCopy(storage, copyScope);
+    if (!copy) return;
+    const server: Record<string, { value: string }> = {};
+    for (const [qNum, value] of serverAnswersRef.current) server[String(qNum)] = { value };
+    const plan = planLocalCopyReplay(copy, { open: true, answers: server });
+    for (const item of plan.resend) updateAnswer(Number(item.q), String(item.value ?? ''));
+    setAsk(plan.ask.map((item: any) => ({ qNum: Number(item.q), local: String(item.local ?? ''), saved: String(item.server ?? '') })));
+    if (plan.drop.length) removeAckedFromCopy(storage, { ...copyScope, entries: plan.drop });
+  }, [attempt, canWrite, copyScope, deviceStorage, params?.adminPreview, phase, roomOn, updateAnswer]);
+
+  const onWriteRightChange = useCallback((next: boolean) => { canWriteRef.current = next; setCanWrite(next); }, []);
+
+  const chooseAsk = useCallback((item: ReadingAskItem, choice: 'use-local' | 'keep-saved') => {
+    if (choice === 'use-local') updateAnswer(item.qNum, item.local);
+    else if (copyScope) removeAckedFromCopy(deviceStorage(), { ...copyScope, entries: [{ q: item.qNum, value: item.local }] });
+    setAsk((current) => current.filter((entry) => entry.qNum !== item.qNum));
+  }, [copyScope, deviceStorage, updateAnswer]);
+
   useEffect(() => {
     if (!params?.mockEmbed) return undefined;
     const handler = async (event: MessageEvent) => {
@@ -1101,13 +1274,13 @@ export function ReadingExamSession() {
       setRemaining(next);
       if (next === 0 && !autoSubmittedRef.current) {
         autoSubmittedRef.current = true;
-        void submit();
+        if (roomOn) void submitRoom(true); else void submit();
       }
     };
     tick();
     const interval = window.setInterval(tick, 1000);
     return () => window.clearInterval(interval);
-  }, [attempt, params?.mockEmbed, phase, submit]);
+  }, [attempt, params?.mockEmbed, phase, roomOn, submit, submitRoom]);
 
   const passages = test?.passages || [];
   const currentPassage = passages.find((passage) => Number(passage.passage_order || 1) === currentPart) || passages[0] || null;
@@ -1174,11 +1347,11 @@ export function ReadingExamSession() {
   };
 
   useEffect(() => {
-    const testing = ['inprogress', 'submitting'].includes(phase);
+    const testing = !roomOn && ['inprogress', 'submitting'].includes(phase);
     document.body.classList.toggle('reading-next-testing', testing);
     document.body.classList.toggle('reading-next-preview', !!params?.adminPreview);
     return () => document.body.classList.remove('reading-next-testing', 'reading-next-preview');
-  }, [phase, params?.adminPreview]);
+  }, [phase, params?.adminPreview, roomOn]);
 
   useEffect(() => {
     const active = document.querySelector<HTMLElement>('.exam-palette [aria-current="step"]');
@@ -1206,6 +1379,108 @@ export function ReadingExamSession() {
       else setPhase('sealed');
     }}
   />;
+
+  if (roomOn) {
+    // EXAMREAD-0067 FR-001: one branch after every hook; the legacy markup below is untouched.
+    if (phase === 'loading' || !params) return <ReadingRoomState kind="loading" backHref={backHref} />;
+    if (phase === 'error') return <ReadingRoomState kind="error" message={error} backHref={backHref} onRetry={() => void bootWithRecovery()} />;
+    if (passwordNeeded) return <ReadingRoomPassword wrong={passwordWrong} backHref={backHref} onUnlock={(value) => {
+      passwordTriedRef.current = true;
+      try { sessionStorage.setItem(`reading-pw:${params.testId}`, value); } catch { /* the header is then simply absent */ }
+      void bootWithRecovery();
+    }} />;
+    if (phase === 'prestart' && admissionRequired) return <ReadingRoomPrestart
+      title="Reading test" meta="The timer starts when you begin the test." backHref={backHref}
+      resumeAvailable={false} overdue={false} onResume={resume} onStart={() => void startFresh()} />;
+    if (phase === 'prestart' && test) return <ReadingRoomPrestart
+      title={test.title}
+      meta={`${test.passages.length} passages · ${total} questions · ${test.time_limit_minutes} minutes`}
+      backHref={backHref}
+      resumeAvailable={resumeAvailable}
+      overdue={resumeAvailable && attempt?.submit_deadline_passed === true}
+      onResume={resume}
+      onStart={() => void startFresh()} />;
+    if (phase === 'sealed') return <ReadingRoomState kind="loading" backHref={backHref} />;
+    if (!['inprogress', 'submitting'].includes(phase) || !test) return null;
+
+    const sections: ExamRoomSection[] = passages.map((passage) => {
+      const part = Number(passage.passage_order || 1);
+      const own = test.questions.filter((question) => Number(question.passage_order || 1) === part);
+      return { id: `p${part}`, kind: 'passage' as const, index: part, firstQ: own[0]?.q_num ?? 0, lastQ: own.at(-1)?.q_num ?? 0 };
+    }).filter((section) => section.firstQ > 0);
+    const roomQuestions: ExamRoomQuestion[] = test.questions.map((question) => ({
+      q: question.q_num,
+      sectionId: `p${Number(question.passage_order || 1)}`,
+      answered: answers.has(question.q_num),
+      flagged: flagged.has(question.q_num),
+      saveState: saveStates.get(question.q_num),
+    }));
+    const failed = unsavedFailed;
+    const saveStatus: ExamRoomSaveStatus = failed
+      ? { state: 'failed', lastSavedAt: lastSavedAt ?? undefined, unsaved: failed, onRetry: () => coordinatorRef.current?.retryFailed?.() }
+      : unsavedRetrying ? { state: 'retrying', lastSavedAt: lastSavedAt ?? undefined, unsaved: unsavedRetrying }
+        : unsavedPending ? { state: 'saving', lastSavedAt: lastSavedAt ?? undefined }
+          : lastSavedAt ? { state: 'saved', lastSavedAt } : { state: 'idle' };
+    const preview = !!params.adminPreview;
+    const isFullTest = test.test_type ? test.test_type === 'full' : params.from === 'full';
+    return (
+      <>
+        <ReadingExamRoom
+          title={test.title}
+          subtitle={`Passage ${currentPart} of ${passages.length || 1}`}
+          isFullTest={isFullTest}
+          embedded={!!params.mockEmbed}
+          preview={preview}
+          attemptKey={attempt?.attempt_id || `preview:${test.test_id}`}
+          ownerKey={params.share ? 'share-capability' : user?.id || 'anon'}
+          exitHref={backHref}
+          timer={preview || params.mockEmbed ? null : { kind: 'countdown', remainingSeconds: remaining, onExpire: () => {} }}
+          saveStatus={saveStatus}
+          sections={sections}
+          questions={roomQuestions}
+          currentQ={currentQuestion}
+          onJump={jumpToQuestion}
+          onToggleFlag={toggleFlag}
+          flagsReady={flagReady}
+          passage={<div onMouseUp={offerHighlight}><PassageView passage={currentPassage} /></div>}
+          questionPane={<div id="exam-questions" onMouseUp={offerHighlight}>
+            <div className="exam-questions__part-heading"><strong>Part {currentPart}</strong>{questions.length ? ` — Questions ${questions[0].q_num}–${questions.at(-1)?.q_num}` : ''}</div>
+            <div className="reading-next-question-group">{questionRuns.map((run) => <QuestionRun
+              key={`${run[0].question_type || 'question'}-${run[0].q_num}`}
+              run={run}
+              part={currentPart}
+              answers={answers}
+              saveStates={saveStates}
+              flagged={flagged} flagReady={flagReady}
+              currentQuestion={currentQuestion}
+              onAnswer={updateAnswer}
+              onFlag={toggleFlag}
+              onCurrent={setCurrentQuestion}
+            />)}</div>
+          </div>}
+          submit={{
+            label: 'Submit',
+            onSubmit: () => submitRoom(false),
+            outcome: submitOutcome,
+            onRetry: () => void submitRoom(true),
+          }}
+          flush={flushRoom}
+          losesWork={() => (coordinatorRef.current?.snapshot?.().size ?? 0) > 0}
+          session={sessionState}
+          secureCopy={secureCopy}
+          reloadFromServer={reloadFromServer}
+          onWriteRightChange={onWriteRightChange}
+          ask={ask}
+          onAskChoice={chooseAsk}
+          notes={<>
+            {preview ? <p role="status"><strong>Admin preview</strong> — preview only. Answers stay in this tab and no test attempt or result is saved.</p> : null}
+            {!preview ? <AttemptReviewFlagStatus ready={flagApi.ready} states={flagApi.states} error={flagApi.error} onRetry={flagApi.retry} /> : null}
+          </>}
+        />
+        {selectionMenu ? <div className="reading-next-selection-tools" style={{ left: selectionMenu.x, top: selectionMenu.y }} role="toolbar" aria-label="Selected text tools"><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={applyHighlight}>Highlight</button>{highlightRangesRef.current.length ? <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={clearHighlights}>Clear all</button> : null}</div> : null}
+      </>
+    );
+  }
 
   return (
     <>

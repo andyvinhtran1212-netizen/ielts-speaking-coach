@@ -1,0 +1,176 @@
+// EXAMREAD-0067 T001 (G08-T07): the exam-room branch of the Reading player.
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ReadingExamSession } from '@/app/(authed-reading-player)/reading/exam/session/reading-exam-session';
+import { READING_OVERDUE_COPY } from '@/app/(authed-reading-player)/reading/exam/session/reading-exam-room';
+import { localCopyKey } from '@/lib/exam-room/local-copy.mjs';
+
+vi.mock('@/lib/auth/auth-provider', () => ({
+  useAuth: () => ({ status: 'signed-in', user: { id: 'learner-1', email: 'learner@example.com' } }),
+}));
+vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
+
+const test = (extra: Record<string, unknown> = {}) => ({
+  test_id: 'test-1', title: 'Cambridge 19 Test 3', time_limit_minutes: 60, total_questions: 2,
+  passages: [{ passage_order: 1, title: 'Passage one', body_markdown: 'Body one' }, { passage_order: 2, title: 'Passage two', body_markdown: 'Body two' }],
+  questions: [
+    { q_num: 1, passage_order: 1, question_type: 'short_answer', prompt: 'Who wrote it?' },
+    { q_num: 2, passage_order: 2, question_type: 'short_answer', prompt: 'When?' },
+  ],
+  ...extra,
+});
+const startedAt = () => new Date(Date.now() - 60_000).toISOString();
+const attempt = (extra: Record<string, unknown> = {}) => ({
+  attempt_id: 'attempt-1', started_at: startedAt(), time_limit_minutes: 60, answers: [], renderer_affinity: 'next', ...extra,
+});
+
+let api: { getWith: ReturnType<typeof vi.fn>; postWith: ReturnType<typeof vi.fn>; patchWith: ReturnType<typeof vi.fn>; get: ReturnType<typeof vi.fn> };
+let confirmSpy: ReturnType<typeof vi.spyOn>;
+let promptSpy: ReturnType<typeof vi.spyOn>;
+
+function setup({ flag = true, boot }: { flag?: boolean; boot: () => unknown }) {
+  Object.assign(window, { __AVER_RUNTIME_CONFIG__: { environment: 'production', examRoomSurfaces: flag ? ['reading'] : [] } });
+  api = {
+    get: vi.fn(),
+    getWith: vi.fn(async (url: string) => {
+      if (url.includes('/boot')) { const out = boot(); if (out instanceof Error) throw out; return out; }
+      return {};
+    }),
+    postWith: vi.fn(async (url: string) => {
+      if (url.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+      return { attempt_id: 'attempt-1' };
+    }),
+    patchWith: vi.fn(async (url: string, body: { q_num: number }) => ({ attempt_id: 'attempt-1', q_num: body.q_num })),
+  };
+  Object.assign(window, { api });
+}
+
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
+
+beforeEach(() => {
+  Object.assign(window, { renderMarkdown: (text: string) => `<p>${text}</p>` });
+  window.history.replaceState(null, '', '/reading/exam/session?test_id=test-1&from=full');
+  localStorage.clear();
+  sessionStorage.clear();
+  confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  promptSpy = vi.spyOn(window, 'prompt').mockReturnValue(null);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  window.history.replaceState(null, '', '/');
+  delete (window as unknown as Record<string, unknown>).__AVER_RUNTIME_CONFIG__;
+});
+
+describe('flag off', () => {
+  it('keeps the legacy page, including the window.confirm box', async () => {
+    setup({ flag: false, boot: () => ({ test: test(), in_progress: attempt() }) });
+    const { container } = render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start a new attempt' }));
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-exam-room-surface]')).toBeNull();
+  });
+});
+
+describe('flag on: before starting', () => {
+  it('asks inside the page before replacing a running attempt, never with window.confirm', async () => {
+    setup({ boot: () => ({ test: test(), in_progress: attempt() }) });
+    render(<ReadingExamSession />);
+    expect(await screen.findByRole('button', { name: 'Continue' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Start a new attempt' }));
+    expect(await screen.findByText('Start a new attempt?')).toBeTruthy();
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(api.postWith.mock.calls.some(([url]) => String(url).endsWith('/attempts'))).toBe(false);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Start a new attempt' }).at(-1)!);
+    await waitFor(() => expect(api.postWith.mock.calls.some(([url]) => String(url).endsWith('/attempts'))).toBe(true));
+  });
+
+  it('offers only "Start a new attempt" for an attempt past its submit deadline', async () => {
+    setup({ boot: () => ({ test: test(), in_progress: attempt({ submit_deadline_passed: true }) }) });
+    render(<ReadingExamSession />);
+    expect(await screen.findByText(READING_OVERDUE_COPY)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'Start a new attempt' })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Start a new attempt' }));
+    expect(screen.queryByText('Start a new attempt?')).toBeNull();
+    expect(confirmSpy).not.toHaveBeenCalled();
+    await waitFor(() => expect(api.postWith.mock.calls.some(([url]) => String(url).endsWith('/attempts'))).toBe(true));
+  });
+
+  it('treats a missing submit_deadline_passed as not overdue', async () => {
+    setup({ boot: () => ({ test: test(), in_progress: attempt() }) });
+    render(<ReadingExamSession />);
+    expect(await screen.findByRole('button', { name: 'Continue' })).toBeTruthy();
+    expect(screen.queryByText(READING_OVERDUE_COPY)).toBeNull();
+  });
+
+  it('asks for the password in the page, not with window.prompt', async () => {
+    let locked = true;
+    setup({ boot: () => (locked ? Object.assign(new Error('locked'), { status: 403 }) : { test: test(), in_progress: null }) });
+    render(<ReadingExamSession />);
+    const field = await screen.findByLabelText('Test password');
+    expect(promptSpy).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: 'wrong' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock' }));
+    expect(await screen.findByText('That password is not correct.')).toBeTruthy();
+    locked = false;
+    fireEvent.change(screen.getByLabelText('Test password'), { target: { value: 'right' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock' }));
+    expect(await screen.findByRole('button', { name: 'Start test' })).toBeTruthy();
+    expect(sessionStorage.getItem('reading-pw:test-1')).toBe('right');
+    expect(promptSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('flag on: in progress', () => {
+  async function enter() {
+    setup({ boot: () => ({ test: test(), in_progress: attempt({ answers: [{ q_num: 1, user_answer: 'Smith' }] }) }) });
+    const view = render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await screen.findByLabelText('Reading passage');
+    // The one-writing-tab lock is taken asynchronously; typing is refused until then.
+    await waitFor(() => expect(screen.getByLabelText('Answer 1').closest('fieldset')?.disabled).toBe(false));
+    return view;
+  }
+
+  it('draws the shared frame: no email in the top bar, passage position, restored answer', async () => {
+    const { container } = await enter();
+    expect(container.querySelector('[data-exam-room-surface="reading"]')).not.toBeNull();
+    expect(container.textContent).toContain('Reading · Cambridge 19 Test 3');
+    expect(container.textContent).toContain('Passage 1 of 2');
+    expect(container.textContent).not.toContain('learner@example.com');
+    expect((screen.getByLabelText('Answer 1') as HTMLInputElement).value).toBe('Smith');
+  });
+
+  it('saves a typed answer with the request the legacy page sends', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await enter();
+      fireEvent.change(screen.getByLabelText('Answer 1'), { target: { value: 'Jones' } });
+      await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+      await waitFor(() => expect(api.patchWith).toHaveBeenCalled());
+      const [url, body, , options] = api.patchWith.mock.calls[0];
+      expect(url).toBe('/api/reading/test/attempts/attempt-1/answers');
+      expect(body).toEqual({ q_num: 1, user_answer: 'Jones' });
+      expect(options).toMatchObject({ noRedirect: true });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('keeps a device copy of unsaved answers when a save meets a 401', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await enter();
+      api.patchWith.mockRejectedValue(Object.assign(new Error('HTTP 401'), { status: 401 }));
+      fireEvent.change(screen.getByLabelText('Answer 1'), { target: { value: 'Jones' } });
+      await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+      const key = localCopyKey({ surface: 'reading', ownerKey: 'learner-1', attemptKey: 'attempt-1' });
+      await waitFor(() => expect(JSON.parse(localStorage.getItem(key) || 'null')?.answers?.['1']).toMatchObject({ value: 'Jones', baseValue: 'Smith' }));
+    } finally { vi.useRealTimers(); }
+  });
+});

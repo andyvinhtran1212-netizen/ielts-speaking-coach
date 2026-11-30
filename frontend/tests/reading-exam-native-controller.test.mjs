@@ -63,6 +63,17 @@ describe('native Reading exam controller', () => {
     assert.equal(normalized.inProgress.renderer_affinity, 'next');
   });
 
+  test('passes submit_deadline_passed through only when the server sent it (EXAMREAD-0067 FR-005)', () => {
+    const boot = (extra) => normalizeReadingBoot({
+      test: { test_id: 'RD-1', title: 'Test', passages: [], questions: [] },
+      in_progress: { attempt_id: 'a1', started_at: '2026-08-11T00:00:00Z', time_limit_minutes: 60, answers: [], ...extra },
+    });
+    assert.equal(boot({ submit_deadline_passed: true }).inProgress.submit_deadline_passed, true);
+    assert.equal(boot({ submit_deadline_passed: false }).inProgress.submit_deadline_passed, false);
+    assert.equal(boot({ submit_deadline_passed: 'yes' }).inProgress.submit_deadline_passed, false);
+    assert.equal('submit_deadline_passed' in boot({}).inProgress, false);
+  });
+
   test('claims the attempt renderer through the canonical endpoint', async () => {
     const calls = [];
     const canonical = await claimReadingAttemptRenderer({
