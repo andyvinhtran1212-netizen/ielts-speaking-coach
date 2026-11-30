@@ -22,8 +22,8 @@ and must not be "filled in" by tooling:
 Take the next number after the highest `present` or `reserved` row in
 [`register.tsv`](register.tsv), add your row (`reserved`, owner = your PR or
 task ID) in the same PR as the file, and change it to `present` when the file
-lands. Do **not** assume the sequence is dense. As of 2026-11-26 the highest is `509`
-(course-give idempotency hotfix, #2693/#2694); `505` is COURSEACCESS-0055 FR-048
+lands. Do **not** assume the sequence is dense. As of 2026-11-30 the highest is `511`
+(`511` is COURSEACCESS-0055 G04-T06, one live access-code grant per course; course-give idempotency hotfix is `509`, #2693/#2694; `510` stays held for spec 0104); `505` is COURSEACCESS-0055 FR-048
 (retention purge RPC, G04-T10b) and `503` is COURSEACCESS-0055 G04-T07
 per-attempt credit settlement (Andy 2026-11-23); 504, 506 and 507 are reserved; before them `502`
 (COURSEACCESS-0055 G04-T13 pronunciation sample; before it `501`, GRAMMARAUDIT-0019
@@ -33,7 +33,7 @@ band 501+ of the commercialization register); 381 and 382 are reserved for FU-22
 (383, 384, 385, 387, 388, 389 and 502 present; 386 abandoned; Andy,
 2026-11-20, `specs/0055-course-access-credits-enrollment/approval-decision.md`),
 504 is reserved for #2600 and 505 for COURSEACCESS-0055 G04-T10b,
-so the next new migration is `510`. The free numbers below 501 (bands 401–499
+so the next new migration is `512`. The free numbers below 501 (bands 401–499
 and 500) are assigned only by the Leader from the commercialization register;
 the PR that takes one adds its row.
 `383` is `pending_feature course_commerce` (COURSEACCESS-0055 T001, spec label
@@ -77,6 +77,16 @@ member of a legacy-code class one `class_conversion` entitlement (expiring with 
 live legacy code of that class the member holds) plus the credits the admin typed;
 no table or column, and access codes, assignments and memberships are only read.
 The rollback drops the RPC and keeps every row. `386` is left empty on purpose.
+`511` is `pending_feature access_code_one_live_grant` (COURSEACCESS-0055 FR-009 /
+G04-T06), a group of its own, applied only after 383 and 384: it replaces the body of
+383's `fn_access_code_entitlement_sync` so that a code's first grant takes the
+learner's credit lock and refuses (`already_has_course`, code left unused) when the
+learner holds another live entitlement of the same course. No table or column. The
+rollback restores the 383 body and keeps every row, but reopens the concurrent-grant
+race: do not run it on an app rollback alone (an older build still redeems through the
+shared RPC and 383's trigger still grants); run it only with verified proof that new
+issue and redemption of already-issued product codes, in-flight requests included, are
+blocked, otherwise keep 511.
 `388` is `pending_feature single_session` (COURSEACCESS-0055 T009, spec label
 "384"): backend-only `learner_active_sessions` (one row per learner account: the
 Supabase Auth `session_id` in use, the session the last claim displaced, and a
