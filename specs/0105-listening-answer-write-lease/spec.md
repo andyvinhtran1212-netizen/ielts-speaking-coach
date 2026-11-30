@@ -38,11 +38,11 @@ The P1 root cause is on the server, not only in the browser. `PATCH /tests/attem
 
 ## Requirements
 
-- **FR-001:** (compare-and-set) `PATCH /tests/attempts/{attempt_id}/answers` accepts an optional expected value for the question (`base_value`, string or null for "no answer"). When present, the write happens only if the stored answer for that `q_num` equals it, decided inside the same database statement as the write. On mismatch the route returns 409 `answer_conflict` with the stored value and writes nothing. Without the field, behavior is unchanged.
-- **FR-002:** (write lease) An authenticated owner can take a write lease for one in-progress Listening test attempt. Taking it returns an opaque token and replaces any earlier holder's token. A save that carries a lease token is accepted only if it is the current token, otherwise it returns 409 `lease_lost` and writes nothing. A save without a token is accepted as today, so the flag-off player and older tabs keep working. Tokens are random, unrelated to the user's identity, never logged and never shown.
-- **FR-003:** (lease lifetime) The lease expires after a bounded idle time and is refreshed by every accepted save and by an explicit renew call. An expired lease can be taken again by any tab of the owner. Submit, abandon and attempt completion end it.
-- **FR-004:** (Resume keeps recovered answers) When a tab takes the write right it reads the canonical answers, then keeps every pending local answer whose base still matches the canonical value, and sends it with the canonical value as `base_value`. A pending answer whose canonical value differs is not sent. The learner sees the canonical answer and a visible notice that one or more answers were kept as on the server. No answer typed in this tab is silently replaced. The local copy is deleted only after every pending answer has been acked or deliberately dropped with that notice.
-- **FR-005:** (conflict handling) On 409 `answer_conflict` the tab shows the stored value for that question and the learner's pending text, and lets the learner choose which to keep; the choice is saved with the stored value as `base_value`. On 409 `lease_lost` the tab becomes read-only and shows the existing other-tab notice. Neither case blocks submit of the other answers.
+- **FR-001:** (per-attempt guarded mode) The server decides, per attempt, whether the attempt is in guarded mode. An attempt enters guarded mode the first time its owner takes a write lease (FR-002); the change is stored on the attempt, is one-way for that attempt and ends with submit or abandon. An attempt that never took a lease keeps today's last-write-wins behavior byte for byte, including requests with no new fields. The client cannot turn guarded mode off for an attempt.
+- **FR-002:** (lease and save in one transaction) In guarded mode every save must carry the current lease token and the expected stored value for the question (`base_value`, string or null for no answer). The server checks the token, its expiry, the attempt status and the stored value and performs the write inside the same database statement, so a lease change, an expiry or a competing save that happens at the same moment is serialized by the attempt row and decides the outcome. A save with no token returns 409 `lease_required`, a stale or taken-over token returns 409 `lease_lost`, an expired token returns 409 `lease_expired`, and a stored value that differs from `base_value` returns 409 `answer_conflict` with the stored value. None of these writes anything. An old tab that stays open, or a lease that expires, therefore cannot write on a guarded attempt. Taking the lease returns an opaque random token and replaces any earlier token; tokens are unrelated to the user's identity and are never logged.
+- **FR-003:** (lease lifetime, switch and rollback) The lease is valid for a bounded idle time and every accepted save or renew call extends it. Renew succeeds only while the caller's token is still the stored one, even if expired; once another tab took the lease, the old token can never renew. After `lease_expired` the client renews and retries with the same `base_value`. Submit, abandon and completion end the lease. Switch: a client enters guarded mode only through the take-lease call, which is allowed only for the owner's in-progress Listening test attempt and only while server setting `LISTENING_WRITE_GUARD_ENABLED` is on. Rollback: turning the setting off makes the take-lease call return 404 and makes the server treat every attempt as legacy; a client then falls back to the old save path without data change. The stored lease columns are not read while the setting is off.
+- **FR-004:** (Resume keeps recovered answers) When a tab takes the write right it reads the canonical answers, then compares each pending local answer with the canonical value. A pending answer whose base still equals the canonical value is kept and sent with the canonical value as `base_value`. A pending answer whose base differs is a divergence and goes to the chooser of FR-005 before anything is sent. No answer typed in this tab is replaced or deleted silently, and the local copy is removed only when every pending answer has been acked or the learner has explicitly discarded their own version.
+- **FR-005:** (one chooser for every divergence) The same chooser handles a divergence found when reading at Resume and a 409 `answer_conflict` found when saving. It shows the stored value and the learner's pending text for each affected question. Both values are kept, on screen and in the local copy, until the learner's choice has been saved with the stored value as `base_value` or the learner explicitly discards their own text. Reloading or closing the tab before choosing keeps the local copy, and the chooser appears again at the next boot. On 409 `lease_lost`, `lease_required` or a failed renew the tab becomes read-only and shows the existing other-tab notice. A pending choice does not block submit of the other answers.
 - **FR-006:** (submit and sealed mock) Submit keeps its current rules and recovery. A lease token is not required to submit, and a lost lease never blocks the sealed-receipt retry of 0070 FR-010.
 - **FR-007:** (volume) With the flag on, a volume slider is connected to the surface's audio element next to the shared player. Changing it sets `HTMLAudioElement.volume` and does not pause, seek or restart the recording, and it works in test and practice policies. It has a visible label and keyboard operation.
 - **FR-008:** (observability and privacy) Logs record attempt ID, question number, outcome (`ok`, `answer_conflict`, `lease_lost`, `lease_taken`) and nothing about the answer text, `base_value` or token. The frame's events carry no answer content.
@@ -58,14 +58,26 @@ The P1 root cause is on the server, not only in the browser. `PATCH /tests/attem
 ### Scenario 2: Stale replay is refused
 
 - **Given** the same question was saved from another device after the local copy was written
-- **When** the old local copy is replayed
-- **Then** the server returns 409 `answer_conflict`, nothing is overwritten and the learner is asked which value to keep.
+- **When** the old local copy meets the server, at Resume (read) or at save (409 `answer_conflict`)
+- **Then** nothing is overwritten and the same chooser asks which value to keep, with both values retained until the choice is saved.
 
 ### Scenario 3: Two tabs
 
-- **Given** tab A holds the lease and tab B takes it with "Use this tab"
-- **When** tab A sends a save with its old token
-- **Then** it gets 409 `lease_lost`, writes nothing and shows the read-only notice.
+- **Given** a guarded attempt, tab A holds the lease and tab B takes it with "Use this tab", or the lease has expired
+- **When** tab A, still open, sends a save with its old token or with none
+- **Then** it gets 409 `lease_lost`, `lease_expired` or `lease_required`, writes nothing and shows the read-only notice. A save and a lease takeover sent at the same moment give exactly one winner.
+
+### Scenario 5: Reload before choosing
+
+- **Given** the chooser is open for question 7
+- **When** the learner reloads the page before choosing
+- **Then** the local copy and the stored value are both still present and the chooser opens again.
+
+### Scenario 6: Legacy attempt
+
+- **Given** an attempt that never took a lease
+- **When** a save arrives with or without the new fields
+- **Then** it behaves exactly as today.
 
 ### Scenario 4: Volume
 
@@ -78,9 +90,10 @@ The P1 root cause is on the server, not only in the browser. `PATCH /tests/attem
 - A save for a question with no stored answer uses `base_value: null`.
 - A retry of a save the server already applied (lost response): the stored value equals the new value, so the route treats it as already applied (200) rather than a conflict.
 - Lease taken twice by the same tab (double click): the second token replaces the first and the tab uses the latest.
+- Setting off after attempts entered guarded mode: those attempts are treated as legacy; no stored answer changes.
 - Clock skew: lease expiry is decided only on the server.
 - A request with a lease token for a submitted or abandoned attempt keeps the current 422.
-- A request with an unknown or malformed token or `base_value` returns 422 and writes nothing.
+- A request with a malformed token or `base_value` returns 422 and writes nothing. In guarded mode the retry of a save the server already applied is 200 only when the token is current.
 
 ## Success criteria
 
@@ -92,4 +105,4 @@ The P1 root cause is on the server, not only in the browser. `PATCH /tests/attem
 
 - **Q1.** Schema: a new migration adds nullable lease columns on `listening_test_attempts` and a compare-and-set variant of the upsert function. Proposal: yes, one migration, separately authorized by Andy before any apply, nullable columns so older code is unaffected. Alternative with no schema change is not possible for an atomic compare.
 - **Q2.** Lease idle expiry. Proposal: 60 seconds idle, renewed on every save and every 20 seconds while the room is open.
-- **Q3.** Rollout. Proposal: ship the backend dark (fields optional), then the client behind the existing `examRoomSurfaces: ['listening']` flag. Turning the flag on in any environment needs Andy's own typed approval.
+- **Q3.** Rollout. Proposal: ship the backend dark with `LISTENING_WRITE_GUARD_ENABLED` off, then the client behind the existing `examRoomSurfaces: ['listening']` flag. Turning either the setting or the flag on in any environment needs Andy's own typed approval.

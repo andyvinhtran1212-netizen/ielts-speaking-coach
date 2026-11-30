@@ -7,6 +7,7 @@
 ## Staging
 
 - Apply the migration to staging only after approval, verify the columns and function, then deploy the backend (fields optional, no behavior change for existing clients).
+- Set `LISTENING_WRITE_GUARD_ENABLED` on staging only with Andy's typed approval; it is the server-side switch for guarded mode (off = every attempt legacy).
 - Deploy the client behind `examRoomSurfaces: ['listening']`. Run the Scenario 1–4 journeys on the deployed SHA.
 
 ## Production
