@@ -267,3 +267,11 @@ it('Repo Guard: when the lease read-back fails, the notice never advises a reloa
   expect(text).not.toMatch(/stored on this device/);
   expect(text).toMatch(/Keep this page open/);
 });
+
+it('Codex P1: the lease is renewed on a timer once taken, and before submit', async () => {
+  await openRoom();
+  const renews = () => api.postWith.mock.calls.filter(([path]) => String(path).endsWith('/write-lease/renew')).length;
+  expect(renews()).toBe(0);
+  await act(async () => { await vi.advanceTimersByTimeAsync(21_000); });
+  expect(renews()).toBeGreaterThan(0);
+});

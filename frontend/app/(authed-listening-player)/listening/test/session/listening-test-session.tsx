@@ -514,6 +514,8 @@ export function ListeningTestSession() {
   const divergenceBaseRef = useRef<Map<number, string | null | undefined>>(new Map());
   const [divergences, setDivergences] = useState<Divergence[]>([]);
   const [leaseLost, setLeaseLost] = useState(false);
+  // Reactive twin of `leaseRef.current.guarded`, so the renewal timer starts once the lease is taken.
+  const [leaseGuarded, setLeaseGuarded] = useState(false);
   const [leaseTaking, setLeaseTaking] = useState(false);
   const [volume, setVolume] = useState(1);
   const roomRetryRef = useRef<{ timer?: ReturnType<typeof setTimeout>; online?: () => void }>({});
@@ -686,6 +688,7 @@ export function ListeningTestSession() {
     if (!token) {
       // Legacy attempt (FR-001): the unguarded replay of EXAMLISTENT-0070 FR-014.
       leaseRef.current = { guarded: false, token: null, ttl, lost: false };
+      setLeaseGuarded(false);
       restored.clear(); for (const [q, value] of stored) restored.set(q, value);
       ackedSeedRef.current = new Map(restored);
       const plan = planLocalCopyReplay(copy, {
@@ -698,7 +701,7 @@ export function ListeningTestSession() {
       return;
     }
     leaseRef.current = { guarded: true, token, ttl, lost: false };
-    canWriteRef.current = true; setLeaseLost(false);
+    canWriteRef.current = true; setLeaseLost(false); setLeaseGuarded(true);
     const pending: Record<string, { value: string; baseValue?: string | null }> = {};
     for (const [q, entry] of Object.entries<any>(copy?.answers || {})) {
       if (typeof entry?.value === 'string') pending[q] = 'baseValue' in entry ? { value: entry.value, baseValue: entry.baseValue } : { value: entry.value };
@@ -741,10 +744,10 @@ export function ListeningTestSession() {
   }, [attempt, leaseRequest, markLeaseLost]);
 
   useEffect(() => {
-    if (!attempt || !leaseRef.current.guarded || leaseLost || phase === 'results' || phase === 'sealed') return undefined;
+    if (!attempt || !leaseGuarded || leaseLost || phase === 'results' || phase === 'sealed') return undefined;
     const timer = setInterval(() => { void renewLease().catch(() => {}); }, renewIntervalMs(leaseRef.current.ttl));
     return () => clearInterval(timer);
-  }, [attempt, leaseLost, phase, renewLease]);
+  }, [attempt, leaseGuarded, leaseLost, phase, renewLease]);
 
   const saveAnswer = useCallback(async (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
     if (!attempt) return null;
@@ -876,7 +879,7 @@ export function ListeningTestSession() {
     // FR-003: the lease is taken only once the tab guard has made this tab the writer.
     if (leaseRetryRef.current) { clearTimeout(leaseRetryRef.current); leaseRetryRef.current = null; }
     leaseRef.current = { guarded: false, token: null, ttl: 60, lost: false };
-    ackedSeedRef.current = null; setLeaseLost(false); setDivergenceList([]);
+    ackedSeedRef.current = null; setLeaseLost(false); setLeaseGuarded(false); setDivergenceList([]);
     if ((examRoom || nextAttempt.write_guarded) && !params?.adminPreview) {
       leaseStateRef.current = 'pending';
       leaseReadyRef.current.resolve();
@@ -1276,6 +1279,9 @@ export function ListeningTestSession() {
     setSubmitBlocked('');
     if (leaseRef.current.lost) { setSubmitBlocked('Another tab is editing this test. Select “Use this tab” before submitting.'); return; }
     if (divergencesRef.current.length) { setSubmitBlocked('Choose which answer to keep for each highlighted question before submitting.'); return; }
+    // An idle tab may hold an expired token: renew first (a replaced token ends the attempt's write right).
+    if (leaseRef.current.guarded) await renewLease().catch(() => {});
+    if (leaseRef.current.lost) { setSubmitBlocked('Another tab is editing this test. Select “Use this tab” before submitting.'); return; }
     const [clean] = await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
     if (!clean) {
       setSubmitBlocked('Some answers have not been saved. Check your connection, select “Retry”, then submit again to avoid losing answers.');
@@ -1287,7 +1293,7 @@ export function ListeningTestSession() {
       await drillPlayback.current().catch(() => {});
     }
     await runRoomSubmit(0);
-  }, [attempt, drillPlayback, flagApi.flush, phase, runRoomSubmit, testData?.skill_drill_homework]);
+  }, [attempt, drillPlayback, flagApi.flush, phase, renewLease, runRoomSubmit, testData?.skill_drill_homework]);
 
   const retryRoomSubmit = useCallback(() => { void runRoomSubmit(0); }, [runRoomSubmit]);
 
@@ -1416,6 +1422,8 @@ export function ListeningTestSession() {
     setAnswers(new Map(restored));
     coordinatorRef.current?.seed?.(restored);
   }, [attempt, params, resumePath]);
+  useEffect(() => () => { if (leaseRetryRef.current) clearTimeout(leaseRetryRef.current); }, []);
+
   // FR-005: both values stay in the local copy while a choice is open or the tab is read-only.
   useEffect(() => {
     if (divergences.length || leaseLost) saveRoomLocalCopy();
