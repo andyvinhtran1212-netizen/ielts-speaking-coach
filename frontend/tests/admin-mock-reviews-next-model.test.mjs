@@ -129,3 +129,17 @@ describe('Admin Mock Reviews strict models', () => {
     assert.equal(normalizeSkillReview({ score: 1, max_score: 2, review: [{ q_num: 1, correct: 'yes' }] }), null);
   });
 });
+
+describe('MOCKLRONLY-0104 roster fields', () => {
+  test('reads the marker and eligibility, defaulting to false on an older backend', () => {
+    const [legacy] = normalizeReviewRoster({ roster: [rosterRow] }).rows;
+    assert.equal(legacy.writingNotApplicable, false);
+    assert.equal(legacy.writingNaEligible, false);
+    const [row] = normalizeReviewRoster({ roster: [{ ...rosterRow, writing_not_applicable: true, writing_na_eligible: true }] }).rows;
+    assert.equal(row.writingNotApplicable, true);
+    assert.equal(row.writingNaEligible, true);
+    const [loose] = normalizeReviewRoster({ roster: [{ ...rosterRow, writing_not_applicable: 'true', writing_na_eligible: 1 }] }).rows;
+    assert.equal(loose.writingNotApplicable, false);
+    assert.equal(loose.writingNaEligible, false);
+  });
+});

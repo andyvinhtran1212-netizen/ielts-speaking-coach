@@ -76,6 +76,7 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     ("routers/admin_mock_exams.py", "schedule_exam", "str(e)"): (1, APP_AUTHORED),
     ("routers/admin_mock_exams.py", "section_progress", "str(e)"): (1, UUID_LOOKUP),
     ("routers/admin_mock_exams.py", "set_open", "str(e)"): (2, APP_AUTHORED),
+    ("routers/admin_mock_exams.py", "writing_not_applicable", "str(e)"): (3, "service refusals are fixed Vietnamese texts keyed by a function code; the sitting id is parsed as a UUID first and a non-UUID is never echoed"),
     ("routers/admin_mock_exams.py", "set_sitting_retest", "str(e)"): (1, UUID_LOOKUP),
     ("routers/admin_mock_exams.py", "set_sitting_retest_flags", "str(e)"): (3, J213),
     ("routers/admin_mock_exams.py", "sitting_pacing", "str(e)"): (1, UUID_LOOKUP),
