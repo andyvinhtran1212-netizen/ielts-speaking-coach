@@ -149,7 +149,7 @@ export function HomeShell() {
           <span className="rule" aria-hidden="true" />
           <span className="meta" id="class-strip-meta" />
         </div>
-        <a className="skill-card" id="class-strip-card" href="/my-class">
+        <a className="skill-card" id="class-strip-card" href="/course/assigned">
           <div className="head">
             <div className="icon">◎</div>
             <span className="arrow">→</span>
@@ -189,7 +189,7 @@ export function HomeShell() {
         {/* Thẻ bắt đầu + các ô kết quả nằm cạnh nhau; ô kết quả đã trả điểm do
             `home-mock-tiles.js` chèn vào bên cạnh thẻ bắt đầu. */}
         <div className="mock-hub__grid" id="mock-hub-grid">
-          <a href="/full-test" className="mock-start">
+          <a href="/tests" className="mock-start">
             <div className="mock-start__title">🎯 Thi thử Full Test 4 kỹ năng →</div>
             <div className="mock-start__sub">
               Listening + Reading + Writing (một đồng hồ tổng) + Speaking — thu bài kín,

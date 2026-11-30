@@ -1,4 +1,5 @@
 import { numberedBlankPattern } from './numbered-blank.mjs';
+import { flaggedQNums } from './review-v2-model.mjs';
 
 const ORIGINS = new Set(['full', 'mini', 'mock', 'my-class', 'admin']);
 
@@ -23,11 +24,11 @@ export function readingReviewParams(search) {
 
 export function readingReviewBackTarget(params) {
   if (params?.from === 'mini') return { href: '/reading/mini-test', label: '← Mini tests' };
-  if (params?.from === 'my-class') return { href: '/my-class', label: '← Lớp học của tôi' };
+  if (params?.from === 'my-class') return { href: '/course/assigned', label: '← Lớp học của tôi' };
   if (params?.from === 'admin') return { href: '/admin/classes', label: '← Quản lý lớp' };
   if (params?.from === 'mock' && params?.sittingId) {
     return {
-      href: `/mock/result?sitting=${encodeURIComponent(params.sittingId)}`,
+      href: `/tests/mock/result?sitting=${encodeURIComponent(params.sittingId)}`,
       label: '← Kết quả thi thử',
     };
   }
@@ -153,6 +154,8 @@ export function normalizeReadingReview(payload) {
     skillBreakdown: skills,
     passages,
     review,
+    // LEARNERCORE-0063 FR-109: questions this caller already flagged (missing → none).
+    myFlaggedQNums: flaggedQNums(payload),
   });
 }
 

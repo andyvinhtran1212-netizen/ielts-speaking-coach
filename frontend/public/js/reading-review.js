@@ -92,8 +92,8 @@
   var BACK_TARGETS = {
     full: { href: '/reading/test', label: '← Thư viện' },
     mini: { href: '/reading/mini-test', label: '← Mini tests' },
-    mock: { href: '/mock/result', label: '← Kết quả thi thử' },
-    'my-class': { href: '/my-class', label: '← Lớp học của tôi' },
+    mock: { href: '/tests/mock/result', label: '← Kết quả thi thử' },
+    'my-class': { href: '/course/assigned', label: '← Lớp học của tôi' },
     admin: { href: '/admin/classes', label: '← Quản lý lớp' },
   };
   function wireBack() {
