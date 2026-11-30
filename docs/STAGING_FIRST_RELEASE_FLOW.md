@@ -25,10 +25,13 @@ merge the same feature independently into both branches.
 5. Do not promote a red or incomplete staging release. Fix it with another PR
    to `staging`, or rerun an infrastructure-only failure after the environment
    is healthy.
-6. Once exact-SHA staging evidence is green, open one PR with head `staging`
-   and base `main`. The required **Staging promotion gate** rejects any other
-   source branch, a stale staging head, skipped E2E or missing/failed integrated
-   checks.
+6. Once exact-SHA staging evidence is green for a commit `S`, push
+   `release/<S>` and open one PR with that head and base `main` (see "Pinned
+   release cut"). `staging` may move past `S`; the PR stays on `S`. A PR with
+   head `staging` is still accepted by the gate, but only while `staging` has
+   not moved, so the pinned cut is the normal path. The required **Staging
+   promotion gate** rejects any other source branch, a head that is not the
+   pinned commit, skipped E2E or missing/failed integrated checks.
 7. Merge the promotion PR. Vercel/Railway production deploy from `main`; verify
    the production release marker and the affected user journey.
 
@@ -122,10 +125,21 @@ recommended answer.
 **Owner approvals: one package, one Go**
 
 The operator sends one approval package: `S`, the migration list with hashes,
-the window, the conditional gates that apply and their evidence. Approving the
-package authorises the read-only production pre-checks it lists. The owner's
-final "Go" authorises, as one sequence, applying the listed migrations, merging
-the promotion PR and the post-deploy checks. Anything outside the package needs
+the window, the conditional gates that apply and their evidence. The order is
+fixed and no step is skipped:
+
+1. The owner approves the package. This authorises the read-only production
+   pre-checks the package lists, and nothing else.
+2. The operator runs those pre-checks, records the results and compares them
+   with the package.
+3. The operator confirms that the promotion PR head and `release/<S>` are still
+   `S` and that the promotion gate is green against current `main`. The
+   `staging` head may differ from `S`.
+4. The owner gives the final "Go". It authorises, as one sequence, applying the
+   listed migrations, merging the promotion PR and the post-deploy checks.
+
+Stop before step 4 if a pre-check shows drift, if `main` moved so the gate is
+no longer green, or if the package changed; send a corrected package. Anything outside the package needs
 its own approval: an extra migration, a rollback, a flag change, ending a
 database session, or use of a production backup.
 
@@ -138,7 +152,8 @@ Migrations are deployed separately from Git refs:
    `staging` and verify it there.
 3. Before promoting code that requires the schema, apply the same migration to
    production with the repository's advisory-locked runner.
-4. Promote `staging` to `main` immediately after the production schema check.
+4. Promote the cut `release/<S>` to `main` immediately after the production
+   schema check.
 5. Destructive cleanup is a later release only after old code no longer reads
    the retired shape.
 

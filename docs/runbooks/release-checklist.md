@@ -53,7 +53,8 @@ The procedure below is usable without that local file.
 
 - [ ] Fetch `origin/staging` and `origin/main`; review the complete promotion
   diff and migration dependencies. Normal work reaches `staging` through its
-  own PR. Production receives only a PR from repository `staging` to `main`.
+  own PR. Production receives only a PR from a pinned cut `release/<S>` (or
+  from repository `staging` while it has not moved past `S`) to `main`.
 - [ ] Agree the window and operator. Cut `release/<S>` and record `S`. The
   promotion is pinned to `S`; `staging` is not frozen and keeps taking its
   daily lots. Work merged after `S` waits for the next cut.
@@ -91,11 +92,12 @@ The procedure below is usable without that local file.
 
 ## 2. Production migration and promotion window
 
-- [ ] **cần anh Vinh duyệt** — Open the promotion PR with head `staging`, base
-  `main`, frozen head `S`. Require all applicable PR checks and **Staging
-  promotion gate** to pass. Recheck the remote staging head immediately before
-  the production window and merge. Do not bypass protection or merge a feature
-  independently into `main`.
+- [ ] **cần anh Vinh duyệt** — Open the promotion PR with head `release/<S>`,
+  base `main`. Require all applicable PR checks and **Staging promotion gate**
+  to pass. Immediately before the production window and merge, recheck that the
+  PR head and `release/<S>` are still `S` and that the gate is green against
+  current `main`; the `staging` head may differ from `S`. Do not bypass
+  protection or merge a feature independently into `main`.
 - [ ] **cần anh Vinh duyệt** — Confirm the intended production project against
   the runner's production guard, using a production-authorized Management API
   token supplied securely to the operator. Explicitly select the project ref;
