@@ -36,7 +36,7 @@ python-docx==1.2.0
 # services/lemmatizer.py (lazy singleton; en_core_web_sm downloaded
 # at build time via nixpacks.toml [phases.install] step). Local dev
 # bootstrap: `python -m spacy download en_core_web_sm` after pip install.
-spacy==3.8.18
+spacy==3.8.0
 
 # Sprint 14.8 — LanguageTool Python wrapper for grammar checking on
 # speaking responses (services/grammar_check.py). Requires the JRE
