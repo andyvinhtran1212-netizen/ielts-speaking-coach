@@ -1,7 +1,7 @@
 ---
 id: LISTENLEASE-0105
 title: A resumed Listening test keeps every recovered answer and the recording volume control
-status: draft
+status: approved
 risk: high
 owner: product
 ---
