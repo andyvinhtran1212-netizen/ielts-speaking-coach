@@ -11,7 +11,7 @@ The spec approved is `spec.md` on `staging` at `361035cd`,
 Scope of this approval:
 
 - TRIALCAP-0080 as written (status draft → approved). Requirements, plan and tasks are not changed.
-- The message did not answer the open questions (mục 10) separately; each keeps its stated temporary default ("Mặc định tạm").
+- Questions 7, 8 and 9 of `spec.md` (Open questions) were already answered on 2026-11-17 and stay as answered. The approval message did not answer the questions still open (26 and 28); each keeps its stated temporary default ("Mặc định tạm").
 - Tasks may start in the order of `tasks.md`. Each one goes into `staging` as its own PR.
 
 Not approved by this decision:
