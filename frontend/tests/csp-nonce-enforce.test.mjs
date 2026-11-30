@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
+import * as advancedVocabRewrites from '../tooling/advanced-vocab-legacy-rewrites.mjs';
 import * as csp from '../tooling/content-security-policy.mjs';
 import * as articleIndex from '../lib/grammar-article-index.mjs';
 import * as legacyRedirects from '../tooling/legacy-url-redirects.mjs';
@@ -47,7 +48,9 @@ function loadModule(filename, env) {
   const modules = {
     '@/lib/backend': { API_BASE: 'https://unused.invalid' },
     '@/lib/grammar-article-index.mjs': articleIndex,
+    '@/lib/public-commerce.mjs': { publicCommerceEnabled: () => false },
     '@/tooling/content-security-policy.mjs': csp,
+    './tooling/advanced-vocab-legacy-rewrites.mjs': advancedVocabRewrites,
     './tooling/content-security-policy.mjs': csp,
     './tooling/legacy-url-redirects.mjs': legacyRedirects,
     './tooling/nonce-route-table.mjs': routeTable,
@@ -174,7 +177,10 @@ describe('enforced proxy behavior', () => {
     const routes = globSync('app/**/page.tsx', { cwd: FRONTEND }).map((file) => `/${file.split(path.sep)
       .slice(1, -1).filter((part) => !part.startsWith('(')).map((part) => part.startsWith('[') ? 'sample' : part).join('/')}`);
     for (const url of [...routes, ...PUBLIC_PATHS, '/homework', '/vocabulary/', '/vocabulary/hub', '/admin/a/b', '/reading-other']) {
-      if (url.startsWith('/grammar/')) continue;
+      // The 404/308 branches (Grammar articles, Speaking questions, Library
+      // Writing samples) match public pages on purpose and return before the
+      // nonce policy, so they never carry a nonce.
+      if (url.startsWith('/grammar/') || url.startsWith('/courses/') || /^\/library\/speaking\/[^/]+$/.test(url) || url.startsWith('/library/writing-samples/')) continue;
       assert.equal(csp.nonceRouteAllowed(url), matches({ config, url, headers: { host: 'staging.averlearning.com' } }), url);
     }
   });
@@ -325,7 +331,7 @@ describe('404s under signed-in prefixes (PC-J566, option b)', () => {
       const { policy } = enforcedHeader(await proxy(request(pathname)));
       assert.equal(policy, csp.buildNonceEnforcedPolicy(policy.match(/'nonce-([^']+)'/)[1], ROUTED), pathname);
     }
-    assert.deepEqual(SIGNED_IN_404, ['/practice', '/home/does-not-exist', '/admin/nope-xyz', '/instructor/nope-xyz', '/vocabulary/nope/xyz/abc', '/admin/404']);
+    assert.deepEqual(SIGNED_IN_404, ['/practice/nope-xyz', '/home/does-not-exist', '/admin/nope-xyz', '/instructor/nope-xyz', '/vocabulary/nope/xyz/abc', '/admin/404']);
     for (const pathname of SIGNED_IN_404) baseline(await proxy(request(pathname)), pathname);
     // Report-Only builds send no Report-Only policy for them either.
     const reportOnly = proxyFor({ ...ROUTED, AVER_CSP_NONCE_ENFORCE: '0' });
@@ -503,7 +509,7 @@ describe('404s under signed-in prefixes (PC-J566, option b)', () => {
   }
 
   test('the enforced CLI probes the 404s (incl. /instructor, /login and /admin/404) and passes baseline 404s', async () => {
-    assert.deepEqual(NOT_FOUND_PATHS, ['/practice', '/home/does-not-exist', '/admin/nope-xyz', '/instructor/nope-xyz',
+    assert.deepEqual(NOT_FOUND_PATHS, ['/practice/nope-xyz', '/home/does-not-exist', '/admin/nope-xyz', '/instructor/nope-xyz',
       '/vocabulary/nope/xyz/abc', '/login/nope-xyz', '/admin/404', '/nope-top-level']);
     assert.deepEqual(SOFT_NOT_FOUND_PATHS, ['/listening/ielts/80-days/999']);
     const result = await runEnforcedChecker();

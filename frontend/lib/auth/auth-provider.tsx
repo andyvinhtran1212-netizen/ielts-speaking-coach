@@ -18,6 +18,7 @@
 // way legacy pages sequence init() behind DOMContentLoaded.
 import {
   createContext,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -25,17 +26,27 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import dynamic from 'next/dynamic';
+import { usePathname } from 'next/navigation';
 import { clearCoreOperationIntents } from '@/lib/core-operation-intent.mjs';
 import { clearLearnerTabDraftAccount, invalidateLearnerTabDraftOwner } from '@/lib/learner-tab-drafts.mjs';
 import { clearPersistedAuthSession } from '@/lib/auth/sign-out-state.mjs';
+import { SESSION_DISPLACED_EVENT } from '@/lib/auth/session-claim.mjs';
+import { signOutDisplaced } from '@/lib/auth/displaced-sign-out';
+import { clearForeignLocalCopies, clearOwnerLocalCopies } from '@/lib/exam-room/local-copy.mjs';
 import { getCurrentActiveStatus } from '@/lib/auth-api';
 import { setAuthMeAccount } from '@/lib/auth/auth-me-single-flight.mjs';
 import {
   activationDecision,
+  isInactiveOpenPath,
   isRememberedActive,
   rememberActive,
   requiresActivation,
 } from '@/lib/auth/activation-gate.mjs';
+
+// LEARNERCORE-0063 FR-092: loaded only when shown, so its styles never reach
+// an active learner's page.
+const NeedsCourseScreen = dynamic(() => import('@/components/ui/needs-course-screen'), { ssr: false });
 
 export type AuthStatus = 'initial-loading' | 'signed-in' | 'signed-out';
 
@@ -94,6 +105,12 @@ async function probeActivation() {
   }
 }
 
+function InactiveLearnerPage({ children }: { children: ReactNode }) {
+  const routerPath = usePathname();
+  const pathname = routerPath ?? (typeof window === 'undefined' ? '' : window.location.pathname);
+  return requiresActivation(pathname) && !isInactiveOpenPath(pathname) ? <NeedsCourseScreen /> : children;
+}
+
 export function AuthProvider({
   children,
   activationGate = false,
@@ -103,6 +120,9 @@ export function AuthProvider({
    * W-03 — learner layouts: an inactive account is sent to /login (activation
    * dialog) before `signed-in` is ever exposed, so the page never renders or
    * calls learner APIs first. Exempt paths: see lib/auth/activation-gate.mjs.
+   * LEARNERCORE-0063 FR-091/FR-092: with learner_v2 on (check-active says
+   * `inactive_open`), the open pages render and every other learner page is
+   * replaced by "Cần có khoá" before it mounts.
    */
   activationGate?: boolean;
 }) {
@@ -110,12 +130,26 @@ export function AuthProvider({
   const [user, setUser] = useState<AuthUser | null>(null);
   const sbRef = useRef<any>(null);
   const confirmedAccountRef = useRef<string | null>(null);
+  // EXAMROOM-0066 FR-035: the last account seen signed in. Unlike
+  // confirmedAccountRef it survives a null session (an expired session is not
+  // a sign-out), so an explicit sign-out can still drop that account's copies.
+  const lastSignedInAccountRef = useRef<string | null>(null);
   const sessionReadRef = useRef(0);
   // Set while the user-initiated <aver-chrome> logout owns the navigation.
   const chromeSignOutRef = useRef(false);
+  // ENROLL-0060 G05-T20: set once a displaced sign-out has started.
+  const displacedRef = useRef(false);
+  const userRef = useRef<AuthUser | null>(null);
+  useEffect(() => { userRef.current = user; }, [user]);
   // W-03 — the account whose activation this provider already settled (active
   // or fail-open). Token refreshes for it never re-enter initial-loading.
   const activationSettledRef = useRef<string | null>(null);
+  // FR-091/FR-092: the account the probe answered `inactive_open` for. Only
+  // INACTIVE_OPEN_PATHS render for it; any other learner page shows "Cần có
+  // khoá" in place. Decided per render from the current path, so a client
+  // navigation inside the same layout is covered too. Never remembered.
+  const [inactiveOpenAccount, setInactiveOpenAccount] = useState<string | null>(null);
+  const inactiveOpenRef = useRef<string | null>(null);
 
   // Single transition point: every signal (initial getSession, refresh events,
   // cross-tab storage sync, chrome sign-out) funnels through here, so a null
@@ -128,7 +162,19 @@ export function AuthProvider({
     if (previousAccount && previousAccount !== nextAccount) clearLearnerTabDraftAccount(previousAccount);
     else if (!nextAccount) invalidateLearnerTabDraftOwner();
     confirmedAccountRef.current = nextAccount;
+    if (inactiveOpenRef.current && inactiveOpenRef.current !== nextAccount) {
+      inactiveOpenRef.current = null;
+      setInactiveOpenAccount(null);
+    }
     try { clearCoreOperationIntents(window.sessionStorage, session?.user?.id || null); } catch { /* auth must proceed */ }
+    // EXAMROOM-0066 FR-035 (Scenario 6a): an account signing in drops every
+    // exam-room local copy of another owner, decided from the key alone,
+    // without reading it. A null session (expired, refresh failed) clears
+    // nothing: the copy is what FR-015 restores after signing in again.
+    if (nextAccount) {
+      lastSignedInAccountRef.current = nextAccount;
+      try { clearForeignLocalCopies(window.localStorage, nextAccount); } catch { /* auth must proceed */ }
+    }
     if (session && session.user) {
       const signedIn = { id: session.user.id, email: session.user.email ?? null };
       const accountId: string = session.user.id;
@@ -152,6 +198,11 @@ export function AuthProvider({
             return;
           }
           if (decision === 'active') rememberActive(store, accountId);
+          if (decision === 'inactive_open') {
+            // Not an activation: nothing is remembered, the next load probes again.
+            inactiveOpenRef.current = accountId;
+            setInactiveOpenAccount(accountId);
+          }
           activationSettledRef.current = accountId;
           setUser(signedIn);
           setStatus('signed-in');
@@ -219,6 +270,13 @@ export function AuthProvider({
     };
     const onChromeSignedOut = () => {
       if (disposed) return;
+      // EXAMROOM-0066 FR-035: an explicit sign-out (chrome, shell or
+      // signOut() below, all announce this event) drops that account's copies.
+      const signedOutAccount = lastSignedInAccountRef.current;
+      lastSignedInAccountRef.current = null;
+      if (signedOutAccount) {
+        try { clearOwnerLocalCopies(window.localStorage, signedOutAccount); } catch { /* sign-out must proceed */ }
+      }
       applySession(null);
       if (chromeSignOutRef.current && chromeSignOutFallback === null) {
         chromeSignOutFallback = setTimeout(() => {
@@ -252,6 +310,25 @@ export function AuthProvider({
     };
     window.addEventListener('pageshow', onPageShow);
 
+    // ENROLL-0060 G05-T20 (FR-052): api.js announces a `session_displaced`
+    // 401 instead of bouncing to /login. Claim it, then keep drafts, sign out
+    // locally and go to the 8c notice. Holding pages in initial-loading (the
+    // chrome-logout flag) stops their fail-closed replace('/login') from
+    // overriding that navigation.
+    const onDisplaced = (event: Event) => {
+      event.preventDefault();
+      if (disposed || displacedRef.current) return;
+      displacedRef.current = true;
+      chromeSignOutRef.current = true;
+      const at = (event as CustomEvent<{ displacedAt?: unknown }>).detail?.displacedAt;
+      void signOutDisplaced({
+        client: sbRef.current,
+        email: userRef.current?.email ?? null,
+        displacedAt: typeof at === 'string' ? at : null,
+      });
+    };
+    window.addEventListener(SESSION_DISPLACED_EVENT, onDisplaced);
+
     return () => {
       disposed = true;
       unsubscribe?.();
@@ -259,6 +336,7 @@ export function AuthProvider({
       document.removeEventListener('av-chrome-signing-out', onChromeSigningOut);
       document.removeEventListener('av-chrome-signed-out', onChromeSignedOut);
       window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener(SESSION_DISPLACED_EVENT, onDisplaced);
     };
   }, [applySession]);
 
@@ -312,8 +390,15 @@ export function AuthProvider({
     );
   }, [applySession]);
 
+  const inactiveLearner = activationGate && status === 'signed-in' && user && inactiveOpenAccount === user.id;
   return (
-    <AuthContext.Provider value={{ status, user, signOut }}>{children}</AuthContext.Provider>
+    <AuthContext.Provider value={{ status, user, signOut }}>
+      {inactiveLearner ? (
+        <Suspense fallback={null}>
+          <InactiveLearnerPage>{children}</InactiveLearnerPage>
+        </Suspense>
+      ) : children}
+    </AuthContext.Provider>
   );
 }
 

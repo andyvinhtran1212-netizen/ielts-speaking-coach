@@ -248,7 +248,7 @@ def _required_skills_for(exam: dict, sitting: dict) -> tuple:
     # sitting's snapshot), not the exam's full config — a writing-only retake on
     # a full mock must not force Listening/Reading/Speaking bands with no work,
     # which would make the retake result impossible to save/release.
-    if mock_exam_service.is_retake(exam):
+    if sitting.get("assigned_skills") is not None or mock_exam_service.is_retake(exam):
         assigned = set(sitting.get("assigned_skills") or [])
         return tuple(s for s in _SKILLS if s in assigned)   # order-stable
     skills = tuple(mock_exam_service._configured_sections(exam))  # ('listening'?, 'reading'?, 'writing')
@@ -569,7 +569,7 @@ _STATUS_VI = {
 def _draft_final_bands(review: dict) -> dict:
     """The bands the review console would pre-fill, derived server-side.
 
-    Mirrors the console's rule exactly (admin-mock-reviews.js draftBandOf): a
+    Mirrors the console's rule exactly (initialBandDraft in frontend/lib/admin-mock-reviews-model.mjs): a
     saved final band wins, else the ai_draft suggestion. NOTHING here is
     invented — assemble_ai_draft fills Listening/Reading from the attempt's
     band_estimate (the published Cambridge table; arithmetic, not judgement) and

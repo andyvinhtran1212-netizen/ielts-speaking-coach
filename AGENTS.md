@@ -1,8 +1,14 @@
 # AGENTS.md
 
+## Shared project memory
+
+Start a takeover with [HANDOFF.md](HANDOFF.md). Use [CONTEXT.md](CONTEXT.md) to find the owning code and [TASKS.md](TASKS.md) to pick up an open item. Check [DECISIONS.md](DECISIONS.md) before acting on a merge, HOLD or release. Confirm the current PR head, base and checks on GitHub before changing state.
+
+Update the document whose facts changed. Record a decision with its owner, scope and reason. In a handoff, give the revision, environment, evidence and next action. Detailed results belong with the PR, spec or [shared progress tracker](https://github.com/andyvinhtran1212-netizen/aver-tien-do). Keep credentials and learner data out of these files.
+
 ## Project
 
-IELTS Speaking Coach — a web app for IELTS/English speaking practice:
+IELTS Speaking Coach (Aver Learning) is a four-skill IELTS preparation platform for learners, instructors and administrators.
 - FastAPI backend (Railway.app)
 - Next.js 16 App Router + React/TypeScript frontend (Vercel)
 - Supabase: PostgreSQL + Auth + Storage
@@ -86,7 +92,7 @@ These limits are a working agreement, not optional guidance:
 
 - Start normal feature, fix and content branches from `origin/staging`; their PR base is `staging`, never `main`.
 - A push to `staging` deploys the stable pre-production environment and runs integrated CI plus live Staging E2E on that exact SHA.
-- Production receives only a promotion PR with head `staging` and base `main`. Never merge the same feature independently into both branches. Direct feature PRs to `main` are rejected by CI.
+- Production receives only a promotion PR with head `staging` and base `main`, or with a pinned cut `release/<sha>` of an already integrated staging commit (Tuesday/Friday cadence, see the runbook). Never merge the same feature independently into both branches. Direct feature PRs to `main` are rejected by CI.
 - The required `Staging promotion gate` must confirm that the staging head has not moved and that exact-SHA integrated checks and live Staging E2E passed.
 - Apply migrations to staging before staging verification, then to production with the advisory-locked runner before promoting code that requires them.
 - See `docs/STAGING_FIRST_RELEASE_FLOW.md` for the operational runbook and emergency path.
@@ -164,7 +170,7 @@ When working in `backend/services/claude_grader.py`:
 
 ## Admin conventions
 
-When working in `backend/routers/admin.py` or Next admin routes under
+When working in `backend/routers/admin/` (package; `__init__.py` holds the guards) or Next admin routes under
 `frontend/app/(authed-admin-*)/`:
 
 - **Admin UI must reflect canonical backend truth.** If the UI shows a different state than what the database holds, the bug is in the pipeline that reads/transforms the data, not just in the rendering.
@@ -251,6 +257,8 @@ Before claiming a fix is complete:
 ## Parallel work
 
 If explicitly asked to use multiple agents/subagents:
+- Assign one owner, scope and definition of done to each PR or dependency chain. Escalate difficult trade-offs to the coordinating agent with evidence and a recommendation.
+- Use the team and model assignments in the current handoff.
 - Split work by domain: backend / frontend / content / migrations
 - Avoid overlapping edits to the same file
 - Consolidate findings before recommending changes

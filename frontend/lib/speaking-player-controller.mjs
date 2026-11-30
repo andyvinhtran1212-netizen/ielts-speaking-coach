@@ -17,6 +17,7 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
   frame: Object.freeze({
     loadingMessage: 'Đang tải...',
     errorMessage: '',
+    retryResumeCompletionVisible: false,
     testModeBannerVisible: false,
     returnHref: '/speaking',
     returnLabel: 'Quay lại',
@@ -63,6 +64,23 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
     lengthHint: '',
     lengthHintVisible: false,
     submitDisabled: false,
+    // Exam room only (EXAMSPEAK-0072 FR-004/FR-005); the flag-off page never sets them.
+    level: null,
+    paused: false,
+    tooShort: null,
+  }),
+  // Exam room only (EXAMSPEAK-0072 FR-003): unknown | prompt | pending | granted
+  // | denied | not_found | busy | unsupported. `lost`: the track ended while
+  // recording (the microphone was unplugged), shown with not_found.
+  mic: Object.freeze({
+    state: 'unknown',
+    lost: false,
+  }),
+  // Exam room only (EXAMSPEAK-0072 FR-006–FR-008, FR-010): the box the room is
+  // asking about, or null. `unsent` counts the recordings it is about.
+  dialog: Object.freeze({
+    kind: null,
+    unsent: 0,
   }),
   processing: Object.freeze({
     text: '',
@@ -82,6 +100,7 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
     notesRevision: 0,
     speakTimer: '2:00',
     speakUrgent: false,
+    tooShort: null,
   }),
   sheet: Object.freeze({
     slots: Object.freeze([]),

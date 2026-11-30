@@ -104,6 +104,9 @@ def _activation_gate_defaults_active(monkeypatch):
     _ACTIVATION_GATE_ORIGINALS.setdefault("lookup_is_active", activation_gate.lookup_is_active)
     # PC-J05 — the async twin used with USE_ASYNC_DB on gets the same default.
     _ACTIVATION_GATE_ORIGINALS.setdefault("alookup_is_active", activation_gate.alookup_is_active)
+    # LEARNERCORE-0063 FR-094: the two inactive-open routes check their caller
+    # in the handler; by default that caller is active too.
+    _ACTIVATION_GATE_ORIGINALS.setdefault("aopen_learner_status", activation_gate.aopen_learner_status)
 
     async def _gate_passes(_request):
         return None
@@ -114,6 +117,43 @@ def _activation_gate_defaults_active(monkeypatch):
     monkeypatch.setattr(activation_gate, "_enforce", _gate_passes)
     monkeypatch.setattr(activation_gate, "lookup_is_active", lambda _user_id: True)
     monkeypatch.setattr(activation_gate, "alookup_is_active", _active)
+
+    async def _open_active(_user_id):
+        return activation_gate.OPEN_ACTIVE
+
+    monkeypatch.setattr(activation_gate, "aopen_learner_status", _open_active)
+
+
+# ACCOUNTDATA-0100 FR-003 — the deletion gate reads account_deletion_requests
+# on every authenticated learner request. Default: no open request, so tests
+# with a fake DB (and live_activation_gate tests) are unchanged. Tests of the
+# deletion gate itself use the live_deletion_gate fixture.
+_DELETION_GATE_ORIGINALS: dict = {}
+
+
+@pytest.fixture(autouse=True)
+def _deletion_gate_defaults_none(monkeypatch):
+    try:
+        from services import account_deletion_gate
+    except Exception:
+        return
+    _DELETION_GATE_ORIGINALS.setdefault("lookup_open_request", account_deletion_gate.lookup_open_request)
+    _DELETION_GATE_ORIGINALS.setdefault("alookup_open_request", account_deletion_gate.alookup_open_request)
+
+    async def _none(_user_id):
+        return False
+
+    monkeypatch.setattr(account_deletion_gate, "lookup_open_request", lambda _user_id: False)
+    monkeypatch.setattr(account_deletion_gate, "alookup_open_request", _none)
+
+
+@pytest.fixture
+def live_deletion_gate(monkeypatch):
+    """Run the REAL account_deletion_requests lookup in this test."""
+    from services import account_deletion_gate
+    for name, fn in _DELETION_GATE_ORIGINALS.items():
+        monkeypatch.setattr(account_deletion_gate, name, fn)
+    return account_deletion_gate
 
 
 # Codex r4427781861 — /auth/activate runs Steps 5–6 in its worker thread on
@@ -130,6 +170,34 @@ def _auth_thread_client_follows_patched_admin(monkeypatch):
     monkeypatch.setattr(auth, "thread_supabase_admin", lambda: auth.supabase_admin, raising=False)
 
 
+# COURSEACCESS-0055 G04-T07: grading routes now ask credits.charge_plan,
+# whose `credit_metering` read is strict (a lookup error is 503, never "off").
+# With the network blocked every unpatched read would fail, so tests start with
+# the flag cached as "no row" (= off, today's behaviour). A test that drives
+# the flag patches runtime_flags.is_enabled_strict or calls clear_cache().
+@pytest.fixture(autouse=True)
+def _credit_metering_defaults_off(monkeypatch):
+    try:
+        from services import runtime_flags
+    except Exception:
+        return
+    monkeypatch.setitem(runtime_flags._cache, "credit_metering", (None, float("inf")))
+
+
+# EXAMMOCK-0071 FR-014 (HOLD on #2581): the learner audience gate reads
+# `mock_exam_audiences_learner` strictly (a lookup error is 503, never "off").
+# Same reason as above: tests start with the flag cached as "no row" (= off).
+@pytest.fixture(autouse=True)
+def _mock_exam_audiences_learner_defaults_off(monkeypatch):
+    try:
+        from services import runtime_flags
+    except Exception:
+        return
+    monkeypatch.setitem(
+        runtime_flags._cache, "mock_exam_audiences_learner", (None, float("inf"))
+    )
+
+
 @pytest.fixture
 def live_activation_gate(monkeypatch):
     """Run the REAL activation gate (and is_active lookup) in this test."""
@@ -139,7 +207,51 @@ def live_activation_gate(monkeypatch):
                         _ACTIVATION_GATE_ORIGINALS["lookup_is_active"])
     monkeypatch.setattr(activation_gate, "alookup_is_active",
                         _ACTIVATION_GATE_ORIGINALS["alookup_is_active"])
+    monkeypatch.setattr(activation_gate, "aopen_learner_status",
+                        _ACTIVATION_GATE_ORIGINALS["aopen_learner_status"])
     return activation_gate
+
+
+# COURSEACCESS-0055 T009 — the single-session gate runs inside the activation
+# gate. Many tests stub runtime_flags.is_enabled to answer True for every key,
+# which would switch it on by accident; keep it off unless a test opts in with
+# the `live_session_gate` fixture (tests/test_session_gate.py).
+_SESSION_GATE_ORIGINALS: dict = {}
+
+
+@pytest.fixture(autouse=True)
+def _session_gate_defaults_off(monkeypatch):
+    try:
+        from services import session_gate
+    except Exception:
+        return
+    _SESSION_GATE_ORIGINALS.setdefault("flag_on", session_gate.flag_on)
+
+    async def _off():
+        return False
+
+    monkeypatch.setattr(session_gate, "flag_on", _off)
+    # G04-T16: a test that opts into the gate but not into login events must
+    # never reach a real database from login_events.record (which swallows
+    # the error, as it does in production).
+    try:
+        from services import login_events
+    except Exception:
+        return
+
+    class _NoLoginEventsDB:
+        def table(self, _name):
+            raise RuntimeError("login_events: no database in tests unless a test provides one")
+
+    monkeypatch.setattr(login_events, "supabase_admin", _NoLoginEventsDB())
+
+
+@pytest.fixture
+def live_session_gate(monkeypatch):
+    """Run the REAL single-session flag read in this test."""
+    from services import session_gate
+    monkeypatch.setattr(session_gate, "flag_on", _SESSION_GATE_ORIGINALS["flag_on"])
+    return session_gate
 
 
 @pytest.fixture(autouse=True)

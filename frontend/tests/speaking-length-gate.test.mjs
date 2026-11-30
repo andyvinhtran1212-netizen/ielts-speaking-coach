@@ -23,6 +23,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SpeakingRecorderController } from '../lib/speaking-recorder-controller.mjs';
+import { PRACTICE_ROOM_OFF } from './practice-room-off.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 function readFront(...parts) {
@@ -144,11 +145,11 @@ describe('Sprint 14.2 — practice.js dispatches on backend audio_too_short deta
     );
   });
 
-  test('practice.js defines _handleAudioTooShort + uses showState("recording")', () => {
+  test('practice.js defines _handleAudioTooShort + uses showState("prep")', () => {
     assert.match(PRACTICE_JS, /function\s+_handleAudioTooShort\s*\(\s*detail\s*\)/);
     // P1/P3 path returns to the recording state with the recorded sub-state.
     // Larger window (2400 chars) to absorb the Part 2 branch + comments.
-    assert.match(PRACTICE_JS, /_handleAudioTooShort[\s\S]{0,2400}showState\(['"]recording['"]\)/);
+    assert.match(PRACTICE_JS, /_handleAudioTooShort[\s\S]{0,2400}showState\(['"]prep['"]\)/);
     assert.match(PRACTICE_JS, /_handleAudioTooShort[\s\S]{0,2400}_showRecSub\(['"]recorded['"]\)/);
   });
 
@@ -283,7 +284,7 @@ describe('submission entry points enforce the existing duration floor', () => {
             };
             const start = PRACTICE_JS.indexOf(`function ${name}(`);
             const body = PRACTICE_JS.slice(start, PRACTICE_JS.indexOf(end, start));
-            const run = new Function(...Object.keys(env), `
+            const run = new Function(...Object.keys(env), `${PRACTICE_ROOM_OFF}
               var MIN_RECORD_SEC = ${minimums};
               ${helper}
               ${name === '_uploadAndGrade' ? 'async ' : ''}${body}
@@ -367,7 +368,7 @@ describe('Part 2 recorder-to-submission duration gate', () => {
             window: {}, MediaRecorder: FakeMediaRecorder, Blob,
             Date: { now: () => now }, _mimeCandidates: () => ['audio/webm'],
           };
-          const player = new Function(...Object.keys(env), `
+          const player = new Function(...Object.keys(env), `${PRACTICE_ROOM_OFF}
             var MIN_RECORD_SEC = ${minimums};
             ${lengthGate}
             ${part2}
