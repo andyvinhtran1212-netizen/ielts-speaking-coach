@@ -76,9 +76,10 @@ async def patch_access_code(
     product_keys = {"product_id", "grant_days", "grant_credits"} & set_fields
     cur = []
     if product_keys or "cohort_id" in set_fields or "permissions" in set_fields:
-        cur = (supabase_admin.table("access_codes")
-               .select("is_used, used_by, cohort_id, product_id, grant_days, grant_credits, grants_role")
-               .eq("id", code_id).limit(1).execute().data) or []
+        cur = (await asyncio.to_thread(
+            lambda: supabase_admin.table("access_codes")
+            .select("is_used, used_by, cohort_id, product_id, grant_days, grant_credits, grants_role")
+            .eq("id", code_id).limit(1).execute().data)) or []
         if not cur:
             raise HTTPException(404, "Access code không tồn tại")
     used = bool(cur and (cur[0].get("is_used") or cur[0].get("used_by")))
@@ -90,8 +91,9 @@ async def patch_access_code(
         eff = {k: (getattr(body, k) if k in set_fields else cur[0].get(k))
                for k in ("product_id", "grant_days", "grant_credits")}
         eff_cohort = update["cohort_id"] if "cohort_id" in set_fields else cur[0].get("cohort_id")
-        grant = resolve_product_code_grant(eff["product_id"], eff["grant_days"],
-                                           eff["grant_credits"], eff_cohort, cur[0].get("grants_role"))
+        grant = await asyncio.to_thread(
+            resolve_product_code_grant, eff["product_id"], eff["grant_days"],
+            eff["grant_credits"], eff_cohort, cur[0].get("grants_role"))
         for k in product_keys:
             update[k] = eff[k]
         if grant:
@@ -835,7 +837,8 @@ async def generate_and_assign_code(
     except ValueError as e:
         raise HTTPException(400, str(e))
     _validate_code_type_combo(body.code_type, body.cohort_id)
-    product_grant = resolve_product_code_grant(
+    product_grant = await asyncio.to_thread(
+        resolve_product_code_grant,
         body.product_id, body.grant_days, body.grant_credits, body.cohort_id)
 
     # Target must be a real user row.
@@ -849,8 +852,11 @@ async def generate_and_assign_code(
         # FR-009 for the admin path too: no second entitlement for a course the
         # learner already holds (only live ``entitlements`` rows count).
         from services import entitlements as _entitlements
-        product = _entitlements.fetch_products([product_grant["product_id"]]).get(product_grant["product_id"])
-        if product and _entitlements.has_course_entitlement(body.user_id, product["course_id"]):
+        products = await asyncio.to_thread(
+            _entitlements.fetch_products, [product_grant["product_id"]])
+        product = products.get(product_grant["product_id"])
+        if product and await asyncio.to_thread(
+                _entitlements.has_course_entitlement, body.user_id, product["course_id"]):
             raise HTTPException(409, {"error_code": "already_has_course",
                                       "message": "Người này đã có khoá này."})
 

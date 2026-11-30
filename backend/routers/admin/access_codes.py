@@ -5,6 +5,7 @@ package re-exports every name; tests patch ``routers.admin``, never this module
 (see __init__.py).
 """
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
@@ -80,7 +81,8 @@ async def generate_access_codes(
         raise HTTPException(400, "Mã instructor bắt buộc có intended_email (ràng buộc theo email).")
 
     # COURSEACCESS-0055 FR-006/FR-010 (G04-T06): product terms of the code.
-    product_grant = resolve_product_code_grant(
+    product_grant = await asyncio.to_thread(
+        resolve_product_code_grant,
         body.product_id, body.grant_days, body.grant_credits, body.cohort_id, grants_role)
 
     row_base: dict = {
