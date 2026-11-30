@@ -936,8 +936,15 @@ export function ListeningTestSession() {
     if (resumeAvailable) resume(); else void startFresh();
   }, [params?.mockEmbed, phase, resume, resumeAvailable, startFresh]);
 
+  // Work that is not saved although the coordinator may look clean (FR-005/FR-006).
+  const leaseBlockers = useCallback(() => divergencesRef.current.length
+    + (leaseRef.current.lost ? 1 : 0)
+    + (leaseStateRef.current === 'pending' || leaseStateRef.current === 'failed' ? 1 : 0), []);
+
   const updateAnswer = useCallback((qNum: number, value: string) => {
     if (collectionFrozenRef.current) return;
+    // FR-004: no edit before the write lease and the canonical read-back are settled.
+    if (leaseStateRef.current === 'pending' || leaseStateRef.current === 'failed') return;
     const next = new Map(answersRef.current);
     if (value) next.set(qNum, value); else next.delete(qNum);
     answersRef.current = next; setAnswers(next); setCurrentQuestion(qNum); setSubmitBlocked('');
@@ -987,6 +994,15 @@ export function ListeningTestSession() {
       if (event.origin !== window.location.origin
           || event.source !== window.parent
           || event.data?.type !== 'mock-flush') return;
+      // An open choice, a lost lease or an unsettled lease is unsaved work: report it and stay editable.
+      const blocked = leaseBlockers();
+      if (blocked > 0) {
+        (event.source as WindowProxy | null)?.postMessage(
+          { type: 'mock-flushed', section: 'listening', unsaved: blocked, leaseToken: leaseRef.current.token },
+          window.location.origin,
+        );
+        return;
+      }
       collectionFrozenRef.current = true;
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       document.body.inert = true;
@@ -1004,7 +1020,7 @@ export function ListeningTestSession() {
     };
     window.addEventListener('message', handler);
     return () => window.removeEventListener('message', handler);
-  }, [params?.mockEmbed, saveStates.size]);
+  }, [leaseBlockers, params?.mockEmbed, saveStates.size]);
 
   const practice = !!testData && isPracticeListeningTest(testData);
   const startAudio = useCallback(async () => {
@@ -1279,8 +1295,9 @@ export function ListeningTestSession() {
     const coordinator = coordinatorRef.current;
     if (!coordinator) return { unsaved: 0 };
     const clean = await coordinator.flush?.();
-    return { unsaved: clean ? 0 : Math.max(1, coordinator.snapshot?.().size ?? 1) };
-  }, []);
+    const blocked = leaseBlockers();
+    return { unsaved: (clean ? 0 : Math.max(1, coordinator.snapshot?.().size ?? 1)) + blocked };
+  }, [leaseBlockers]);
 
   // FR-014: write every answer the server has not acked yet, read it back.
   const saveRoomLocalCopy = useCallback(() => {
@@ -1344,22 +1361,14 @@ export function ListeningTestSession() {
     if (!attempt || leaseBusyRef.current) return;
     leaseBusyRef.current = true; setLeaseTaking(true);
     try {
-      const startSnapshot = new Map(answersRef.current);
+      // Typing is locked while the lease is pending or failed (see `updateAnswer`), so
+      // nothing typed on this tab can exist here: the canonical answers are the whole picture.
       const restored: AnswerMap = new Map(initial ? answersRef.current : []);
-      await acquireLease(attempt, restored, initial ? undefined : startSnapshot);
-      // Text typed while the lease and the read-back were in flight is the
-      // learner's newest version: it is merged over the canonical snapshot.
-      const edited: Array<[number, string]> = [];
-      for (const q of new Set([...startSnapshot.keys(), ...answersRef.current.keys()])) {
-        const now = answersRef.current.get(q) || '';
-        if (now !== (startSnapshot.get(q) || '')) edited.push([q, now]);
-      }
-      for (const [q, value] of edited) { if (value) restored.set(q, value); else restored.delete(q); }
+      await acquireLease(attempt, restored, initial ? undefined : new Map(answersRef.current));
       answersRef.current = restored; setAnswers(new Map(restored));
       ackedRef.current = new Map(ackedSeedRef.current || restored);
       coordinatorRef.current?.seed?.(restored);
       for (const { q, value } of replayRef.current) coordinatorRef.current?.update(Number(q), value);
-      for (const [q, value] of edited) coordinatorRef.current?.update(q, value);
       replayRef.current = [];
       leaseStateRef.current = 'ready'; leaseReadyRef.current.resolve();
       setRoomNotice('');

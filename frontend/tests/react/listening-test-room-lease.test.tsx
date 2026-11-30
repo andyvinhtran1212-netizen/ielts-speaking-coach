@@ -156,23 +156,72 @@ it('FR-003/FR-009 (Repo Guard): 404 from take-lease is not "legacy" for an attem
   expect(api.patchWith).not.toHaveBeenCalled();
 });
 
-it('Codex P1: text typed while the lease request is in flight is kept and saved, not replaced by the snapshot', async () => {
+it('FR-004: typing is locked while the lease request is in flight, so nothing overwrites a newer stored answer', async () => {
   let release: () => void = () => {};
   api.postWith.mockImplementation(async (path: string) => {
     if (path.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
     if (path.endsWith('/write-lease')) { await new Promise<void>((r) => { release = r; }); return { lease_token: 'tok-1', expires_in_seconds: 60 }; }
     return {};
   });
+  storedAnswer = 'bird';
   window.history.replaceState(null, '', '/listening/test/session?id=paper-a');
   render(<ListeningTestSession />);
   fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
   const input = await screen.findByLabelText('Answer 1');
   await act(async () => { await vi.advanceTimersByTimeAsync(600); });
-  fireEvent.change(input, { target: { value: 'typed-early' } });
+  // Another tab saved "dog" meanwhile; the learner types while the lease is pending.
+  storedAnswer = 'dog';
+  fireEvent.change(input, { target: { value: 'cat' } });
   await act(async () => { release(); await vi.advanceTimersByTimeAsync(1500); });
-  expect((screen.getByLabelText('Answer 1') as HTMLInputElement).value).toBe('typed-early');
-  await waitFor(() => expect(api.patchWith).toHaveBeenCalled());
-  expect(api.patchWith.mock.calls.at(-1)![1]).toMatchObject({ user_answer: 'typed-early', lease_token: 'tok-1' });
+  expect((screen.getByLabelText('Answer 1') as HTMLInputElement).value).toBe('dog');
+  expect(api.patchWith).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Keep mine' })).toBeNull();
+});
+
+it('FR-004: typing during the backoff after a failed lease is ignored, and the retry restores the canonical answers', async () => {
+  let leaseCalls = 0;
+  api.postWith.mockImplementation(async (path: string) => {
+    if (path.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+    if (path.endsWith('/write-lease')) {
+      leaseCalls += 1;
+      if (leaseCalls === 1) throw new TypeError('offline');
+      return { lease_token: 'tok-1', expires_in_seconds: 60 };
+    }
+    return {};
+  });
+  storedAnswer = 'dog';
+  window.history.replaceState(null, '', '/listening/test/session?id=paper-a');
+  render(<ListeningTestSession />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+  const input = await screen.findByLabelText('Answer 1');
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  fireEvent.change(input, { target: { value: 'cat' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+  expect(leaseCalls).toBeGreaterThan(1);
+  expect((screen.getByLabelText('Answer 1') as HTMLInputElement).value).toBe('dog');
+  expect(api.patchWith).not.toHaveBeenCalled();
+});
+
+it('Codex P1: an embedded flush counts an open choice as unsaved and does not freeze the page', async () => {
+  storedAnswer = 'dog';
+  window.history.replaceState(null, '', '/listening/test/session?id=paper-a&mock_embed=1');
+  const posted: any[] = [];
+  const parent = { postMessage: (data: unknown) => posted.push(data) } as unknown as Window;
+  Object.defineProperty(window, 'parent', { configurable: true, value: parent });
+  try {
+    writeLocalCopy(window.localStorage, { surface: 'listening', ownerKey: 'learner-a', attemptKey: 'attempt-a', answers: { '1': { value: 'cat', baseValue: 'bird' } }, expiresAt: Date.now() + 3600_000 });
+    render(<ListeningTestSession />);
+    expect(await screen.findByRole('button', { name: 'Keep mine' }, { timeout: 3000 })).toBeTruthy();
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'mock-flush' }, origin: window.location.origin, source: parent }));
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    const reply = posted.find((m) => m?.type === 'mock-flushed');
+    expect(reply.unsaved).toBeGreaterThan(0);
+    expect(document.body.inert).not.toBe(true);
+  } finally {
+    Object.defineProperty(window, 'parent', { configurable: true, value: window });
+  }
 });
 
 it('Codex P1: an open chooser keeps the original base in the copy, so a reload shows it again and sends nothing', async () => {
@@ -201,7 +250,7 @@ it('Codex P2: an intentional blank conflicting with a stored answer is shown as 
   expect(api.patchWith.mock.calls.at(-1)![1]).toMatchObject({ user_answer: '', base_value: 'dog' });
 });
 
-it('Repo Guard: when the lease read-back fails, the notice never advises a reload and claims a device copy only if it was verified', async () => {
+it('Repo Guard: when the lease read-back fails, the notice never advises a reload or claims a device copy (typing is locked, nothing is pending)', async () => {
   storedAnswer = 'dog';
   const original = api.getWith.getMockImplementation()!;
   api.getWith.mockImplementation(async (path: string, ...rest: unknown[]) => {
@@ -211,22 +260,10 @@ it('Repo Guard: when the lease read-back fails, the notice never advises a reloa
   window.history.replaceState(null, '', '/listening/test/session?id=paper-a');
   render(<ListeningTestSession />);
   fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
-  const input = await screen.findByLabelText('Answer 1');
-  // Storage that refuses writes: the copy cannot be verified.
-  const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
-  try {
-  fireEvent.change(input, { target: { value: 'typed' } });
-  // The first read-back failed before typing; the automatic retry (3 s) fails again with typed text pending.
-  await act(async () => { await vi.advanceTimersByTimeAsync(3600); });
-  // Under load the first failure can land before or after typing; the retry settles it.
-  let text = '';
-  for (let i = 0; i < 6 && !/could not be stored on this device/.test(text); i += 1) {
-    await act(async () => { await vi.advanceTimersByTimeAsync(3200); });
-    text = screen.queryByText(/Unable to confirm your saved answers/)?.textContent || '';
-  }
-  expect(text).toMatch(/Unable to confirm your saved answers/);
+  await screen.findByLabelText('Answer 1');
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  const text = (await screen.findByText(/Unable to confirm your saved answers/)).textContent || '';
   expect(text).not.toMatch(/reload/i);
-  expect(text).not.toMatch(/also stored on this device/);
-  expect(text).toMatch(/could not be stored on this device/);
-  } finally { blocked.mockRestore(); }
+  expect(text).not.toMatch(/stored on this device/);
+  expect(text).toMatch(/Keep this page open/);
 });
