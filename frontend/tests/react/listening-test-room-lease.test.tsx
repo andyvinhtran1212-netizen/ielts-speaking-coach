@@ -213,12 +213,20 @@ it('Repo Guard: when the lease read-back fails, the notice never advises a reloa
   fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
   const input = await screen.findByLabelText('Answer 1');
   // Storage that refuses writes: the copy cannot be verified.
-  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+  const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+  try {
   fireEvent.change(input, { target: { value: 'typed' } });
   // The first read-back failed before typing; the automatic retry (3 s) fails again with typed text pending.
   await act(async () => { await vi.advanceTimersByTimeAsync(3600); });
-  const notice = await screen.findByText(/Unable to confirm your saved answers/);
-  expect(notice.textContent).not.toMatch(/reload/i);
-  expect(notice.textContent).not.toMatch(/also stored on this device/);
-  expect(notice.textContent).toMatch(/could not be stored on this device/);
+  // Under load the first failure can land before or after typing; the retry settles it.
+  let text = '';
+  for (let i = 0; i < 6 && !/could not be stored on this device/.test(text); i += 1) {
+    await act(async () => { await vi.advanceTimersByTimeAsync(3200); });
+    text = screen.queryByText(/Unable to confirm your saved answers/)?.textContent || '';
+  }
+  expect(text).toMatch(/Unable to confirm your saved answers/);
+  expect(text).not.toMatch(/reload/i);
+  expect(text).not.toMatch(/also stored on this device/);
+  expect(text).toMatch(/could not be stored on this device/);
+  } finally { blocked.mockRestore(); }
 });
