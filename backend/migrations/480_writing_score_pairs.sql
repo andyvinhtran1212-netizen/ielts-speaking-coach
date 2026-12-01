@@ -1,0 +1,266 @@
+-- ============================================================================
+-- Migration 480 — writing_ai_score_snapshots + writing_score_pairs
+-- SCOREPAIR-0102 T001 (G12-C02, FR-001, FR-003, FR-007, FR-009..FR-012).
+-- File only: NOT applied by this change. Apply staging-first under the advisory
+-- lock with the owner's typed approval (forward-policy group writing_score_pairs).
+--
+-- writing_ai_score_snapshots  append-only copy of every AI band set, taken by a
+--                             trigger on writing_feedback the moment an AI row is
+--                             inserted or its bands change.
+-- writing_score_pairs         append-only record written by the backend (G12-C03,
+--                             a later PR) when a class Writing essay is returned:
+--                             AI snapshots next to the bands the reviewer released.
+-- writing_score_pairs_latest  newest pair of each essay.
+--
+-- The snapshot trigger never breaks a grading write (WHEN OTHERS swallowed with a
+-- WARNING) and has its own kill switch, runtime_flags.writing_ai_snapshot_capture.
+-- Nothing in the running code reads these objects, so applying 480 before the
+-- backend PR is safe: it adds snapshots and no pairs.
+--
+-- Needs: writing_essays, writing_feedback (033, 109), users, runtime_flags (155).
+-- Self-wrapped in BEGIN/COMMIT: the runner does not wrap files.
+-- Rollback: backend/migrations/rollback/480_writing_score_pairs.sql (refuses once
+-- either table has rows; on any real database that is always, so it needs the
+-- owner's approval).
+-- ============================================================================
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+
+-- ── Snapshots ───────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS public.writing_ai_score_snapshots (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  essay_id uuid NOT NULL REFERENCES public.writing_essays(id) ON DELETE CASCADE,
+  -- No FK: _gc_orphan_versions may delete the feedback row, the snapshot stays.
+  -- No UNIQUE: a re-run of the same job snapshots the same row again.
+  writing_feedback_id uuid NOT NULL,
+  feedback_version int NOT NULL,
+  -- Copied verbatim, deliberately no CHECK: a new AI source (e.g. ai_gpt) must
+  -- still be captured instead of failing the grading write.
+  source text NOT NULL,
+  overall numeric(2,1) NOT NULL,
+  band_main numeric(2,1),
+  band_cc numeric(2,1),
+  band_lr numeric(2,1),
+  band_gra numeric(2,1),
+  prompt_version_base text NOT NULL,
+  model_used text,
+  task_type text NOT NULL,
+  legacy boolean NOT NULL DEFAULT false,
+  captured_late boolean NOT NULL DEFAULT false,
+  captured_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_writing_ai_score_snapshots_feedback
+  ON public.writing_ai_score_snapshots (writing_feedback_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_writing_ai_score_snapshots_essay
+  ON public.writing_ai_score_snapshots (essay_id, id);
+
+-- ── Pairs ───────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS public.writing_score_pairs (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  essay_id uuid NOT NULL REFERENCES public.writing_essays(id) ON DELETE CASCADE,
+  delivered_at timestamptz NOT NULL,
+  -- review:<instructor_reviews.id>:<delivered_at> | essay:<essay_id>:<delivered_at> | pack:<id>
+  delivery_key text NOT NULL,
+  ai_first_snapshot_id bigint REFERENCES public.writing_ai_score_snapshots(id) ON DELETE NO ACTION,
+  ai_before_edit_snapshot_id bigint REFERENCES public.writing_ai_score_snapshots(id) ON DELETE NO ACTION,
+  teacher_overall numeric(2,1),
+  teacher_main numeric(2,1),
+  teacher_cc numeric(2,1),
+  teacher_lr numeric(2,1),
+  teacher_gra numeric(2,1),
+  current_version int NOT NULL,
+  current_source text,
+  -- SET NULL is the only way a pair changes: the reviewer account was deleted (FR-011).
+  reviewer_id uuid REFERENCES public.users(id) ON DELETE SET NULL,
+  reviewer_role text NOT NULL,
+  reviewer_can_edit_bands boolean NOT NULL,
+  delivery_path text NOT NULL,
+  context text NOT NULL,
+  cohort_id uuid,
+  task_type text NOT NULL,
+  reconstructed boolean NOT NULL DEFAULT false,
+  change_reason jsonb,
+  comments_kept int,
+  comments_removed int,
+  comments_added int,
+  review_active_seconds int,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT writing_score_pairs_delivery_key_key UNIQUE (delivery_key),
+  CONSTRAINT writing_score_pairs_reviewer_role_check
+    CHECK (reviewer_role IN ('admin', 'instructor', 'unknown')),
+  CONSTRAINT writing_score_pairs_delivery_path_check
+    CHECK (delivery_path IN ('instructor_review', 'admin_mark_delivered', 'review_pack', 'reconcile')),
+  CONSTRAINT writing_score_pairs_context_check
+    CHECK (context IN ('class_assignment', 'self_practice', 'mock', 'review_pack', 'unknown'))
+);
+CREATE INDEX IF NOT EXISTS idx_writing_score_pairs_essay
+  ON public.writing_score_pairs (essay_id, delivered_at DESC);
+CREATE INDEX IF NOT EXISTS idx_writing_score_pairs_delivered
+  ON public.writing_score_pairs (delivered_at);
+CREATE INDEX IF NOT EXISTS idx_writing_score_pairs_cohort
+  ON public.writing_score_pairs (cohort_id, delivered_at);
+-- The FK checks and the cascade look rows up by snapshot id.
+CREATE INDEX IF NOT EXISTS idx_writing_score_pairs_ai_first
+  ON public.writing_score_pairs (ai_first_snapshot_id) WHERE ai_first_snapshot_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_writing_score_pairs_ai_before
+  ON public.writing_score_pairs (ai_before_edit_snapshot_id) WHERE ai_before_edit_snapshot_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_writing_score_pairs_reviewer
+  ON public.writing_score_pairs (reviewer_id) WHERE reviewer_id IS NOT NULL;
+
+CREATE OR REPLACE VIEW public.writing_score_pairs_latest AS
+  SELECT DISTINCT ON (essay_id) *
+    FROM public.writing_score_pairs
+   ORDER BY essay_id, delivered_at DESC, id DESC;
+ALTER VIEW public.writing_score_pairs_latest SET (security_invoker = on);
+
+-- ── Privileges ──────────────────────────────────────────────────────────────
+-- Backend only (service_role). No policy for anon or authenticated, no UPDATE or
+-- DELETE for anyone. RLS is on as a second line behind the revoked grants.
+ALTER TABLE public.writing_ai_score_snapshots ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.writing_score_pairs ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.writing_ai_score_snapshots FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON public.writing_score_pairs FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON public.writing_score_pairs_latest FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT, INSERT ON public.writing_ai_score_snapshots TO service_role;
+GRANT SELECT, INSERT ON public.writing_score_pairs TO service_role;
+GRANT SELECT ON public.writing_score_pairs_latest TO service_role;
+
+-- ── Append-only guard (FR-003, FR-011, FR-012) ──────────────────────────────
+-- SECURITY DEFINER so the parent-row checks see public.users and
+-- public.writing_essays whichever role caused the FK action, and a session
+-- search_path can never point the names at a fake table: every table is
+-- schema-qualified and the path is pinned.
+-- Exceptions, each tied to the parent of the row being touched, never to a
+-- transaction-wide flag:
+--   DELETE: only when the essay of that very row is gone (hard delete cascade).
+--   UPDATE of writing_score_pairs: only reviewer_id -> NULL while that reviewer
+--           account is gone, every other column unchanged (SET NULL action).
+-- pg_trigger_depth() > 1 is an extra AND (the statement must come from inside a
+-- foreign-key action), never enough alone.
+CREATE OR REPLACE FUNCTION public.fn_writing_score_pairs_append_only()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+    v_expected public.writing_score_pairs;
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        IF pg_trigger_depth() > 1
+           AND NOT EXISTS (SELECT 1 FROM public.writing_essays WHERE id = OLD.essay_id) THEN
+            RETURN OLD;
+        END IF;
+    ELSIF TG_OP = 'UPDATE' AND TG_TABLE_NAME = 'writing_score_pairs' THEN
+        IF pg_trigger_depth() > 1
+           AND OLD.reviewer_id IS NOT NULL
+           AND NEW.reviewer_id IS NULL
+           AND NOT EXISTS (SELECT 1 FROM public.users WHERE id = OLD.reviewer_id) THEN
+            v_expected := OLD;
+            v_expected.reviewer_id := NULL;
+            IF NEW IS NOT DISTINCT FROM v_expected THEN
+                RETURN NEW;
+            END IF;
+        END IF;
+    END IF;
+    RAISE EXCEPTION USING ERRCODE = 'P0001',
+        MESSAGE = TG_TABLE_NAME || '_append_only';
+END;
+$$;
+REVOKE ALL ON FUNCTION public.fn_writing_score_pairs_append_only()
+    FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE TRIGGER trg_writing_ai_score_snapshots_append_only
+    BEFORE UPDATE OR DELETE ON public.writing_ai_score_snapshots
+    FOR EACH ROW EXECUTE FUNCTION public.fn_writing_score_pairs_append_only();
+CREATE OR REPLACE TRIGGER trg_writing_ai_score_snapshots_no_truncate
+    BEFORE TRUNCATE ON public.writing_ai_score_snapshots
+    FOR EACH STATEMENT EXECUTE FUNCTION public.fn_writing_score_pairs_append_only();
+CREATE OR REPLACE TRIGGER trg_writing_score_pairs_append_only
+    BEFORE UPDATE OR DELETE ON public.writing_score_pairs
+    FOR EACH ROW EXECUTE FUNCTION public.fn_writing_score_pairs_append_only();
+CREATE OR REPLACE TRIGGER trg_writing_score_pairs_no_truncate
+    BEFORE TRUNCATE ON public.writing_score_pairs
+    FOR EACH STATEMENT EXECUTE FUNCTION public.fn_writing_score_pairs_append_only();
+
+-- ── AI snapshot trigger (FR-001, FR-009, FR-010) ────────────────────────────
+-- Fires only for AI sources (ai_pro, ai_flash, any future ai_*). The whole body,
+-- the kill-switch read included, sits in one WHEN OTHERS block: a failure costs
+-- one snapshot (the reconcile script backfills it), never the grading write.
+-- query_canceled and assert_failure are not caught, on purpose.
+CREATE OR REPLACE FUNCTION public.fn_writing_feedback_ai_snapshot()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+    BEGIN
+        -- Kill switch: read the row itself, never a backend cache. A missing row
+        -- means on; only an explicit false stops the capture.
+        IF EXISTS (SELECT 1 FROM public.runtime_flags
+                    WHERE key = 'writing_ai_snapshot_capture' AND enabled = false) THEN
+            RETURN NEW;
+        END IF;
+        -- UPDATE only when a band moved (a prompt_version-only update is no event).
+        IF TG_OP = 'UPDATE'
+           AND NEW.overall_band_score IS NOT DISTINCT FROM OLD.overall_band_score
+           AND NEW.band_main_criterion IS NOT DISTINCT FROM OLD.band_main_criterion
+           AND NEW.band_coherence_cohesion IS NOT DISTINCT FROM OLD.band_coherence_cohesion
+           AND NEW.band_lexical_resource IS NOT DISTINCT FROM OLD.band_lexical_resource
+           AND NEW.band_grammatical_range IS NOT DISTINCT FROM OLD.band_grammatical_range THEN
+            RETURN NEW;
+        END IF;
+        INSERT INTO public.writing_ai_score_snapshots
+            (essay_id, writing_feedback_id, feedback_version, source,
+             overall, band_main, band_cc, band_lr, band_gra,
+             prompt_version_base, model_used, task_type)
+        SELECT NEW.essay_id, NEW.id, NEW.version, NEW.source,
+               NEW.overall_band_score, NEW.band_main_criterion, NEW.band_coherence_cohesion,
+               NEW.band_lexical_resource, NEW.band_grammatical_range,
+               regexp_replace(NEW.prompt_version, '(-instructor-pending|-instructor|-composed)+$', ''),
+               NEW.model_used, e.task_type
+          FROM public.writing_essays e
+         WHERE e.id = NEW.essay_id;
+    EXCEPTION WHEN OTHERS THEN
+        RAISE WARNING '[score-snapshot] failed feedback=%', NEW.id;
+    END;
+    RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.fn_writing_feedback_ai_snapshot()
+    FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE TRIGGER trg_writing_feedback_ai_snapshot
+    AFTER INSERT OR UPDATE OF overall_band_score, band_main_criterion, band_coherence_cohesion,
+                              band_lexical_resource, band_grammatical_range
+    ON public.writing_feedback
+    FOR EACH ROW
+    WHEN (NEW.source LIKE 'ai\_%')
+    EXECUTE FUNCTION public.fn_writing_feedback_ai_snapshot();
+
+-- ── Backfill: one snapshot for every AI (and pre-109 legacy) row that has none ─
+-- Re-running adds nothing (NOT EXISTS). Legacy rows (source NULL) get
+-- source='legacy', legacy=true.
+INSERT INTO public.writing_ai_score_snapshots
+    (essay_id, writing_feedback_id, feedback_version, source, overall,
+     band_main, band_cc, band_lr, band_gra, prompt_version_base, model_used,
+     task_type, legacy)
+SELECT f.essay_id, f.id, f.version, coalesce(f.source, 'legacy'), f.overall_band_score,
+       f.band_main_criterion, f.band_coherence_cohesion, f.band_lexical_resource,
+       f.band_grammatical_range,
+       regexp_replace(f.prompt_version, '(-instructor-pending|-instructor|-composed)+$', ''),
+       f.model_used, e.task_type, (f.source IS NULL)
+  FROM public.writing_feedback f
+  JOIN public.writing_essays e ON e.id = f.essay_id
+ WHERE (f.source LIKE 'ai\_%' OR f.source IS NULL)
+   AND NOT EXISTS (SELECT 1 FROM public.writing_ai_score_snapshots s
+                    WHERE s.writing_feedback_id = f.id);
+
+-- ── Flags (FR-007, FR-010) ──────────────────────────────────────────────────
+INSERT INTO public.runtime_flags (key, enabled, note) VALUES
+    ('writing_score_pairs_record', false,
+     'SCOREPAIR-0102: record a score pair when a class Writing essay is returned. Off until the owner enables it.'),
+    ('writing_ai_snapshot_capture', true,
+     'SCOREPAIR-0102: false stops the writing_feedback AI snapshot trigger from capturing, effective at the next write.')
+ON CONFLICT (key) DO NOTHING;
+
+COMMIT;
