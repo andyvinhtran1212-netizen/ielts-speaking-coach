@@ -1,0 +1,136 @@
+// ENROLL-0060 FR-043 (G05-T07): the /contact form. Checked when "Gửi" is
+// pressed, errors under the field with a focused summary, a disabled button
+// while sending, the typed text kept on a server error.
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { ContactForm } from '@/components/contact/contact-form';
+
+const transport = vi.hoisted(() => ({ whenGlobalReady: vi.fn<() => Promise<boolean>>(async () => true) }));
+vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: transport.whenGlobalReady }));
+
+let posts: Array<[string, unknown]>;
+let next: (() => Promise<unknown>) | null;
+
+function apiError(status: number, detail: Record<string, unknown>) {
+  return Object.assign(new Error(String(detail.message ?? status)), { status, detail });
+}
+
+beforeEach(() => {
+  posts = [];
+  next = null;
+  transport.whenGlobalReady.mockReset().mockResolvedValue(true);
+  Object.assign(window, { api: {
+    postWith: async (path: string, body: unknown) => {
+      posts.push([path, body]);
+      return next ? next() : { ok: true };
+    },
+  } });
+});
+afterEach(cleanup);
+
+function fill(overrides: Partial<Record<'Họ tên' | 'Email' | 'Chủ đề' | 'Nội dung', string>> = {}) {
+  const v = { 'Họ tên': 'Minh Anh', Email: 'khach@example.test', 'Chủ đề': 'enrollment', 'Nội dung': 'Em muốn hỏi về khoá IELTS 6.5.', ...overrides };
+  for (const [label, value] of Object.entries(v)) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  }
+}
+const send = () => fireEvent.click(screen.getByRole('button', { name: 'Gửi' }));
+
+it('nothing is checked while typing; pressing Gửi on an empty form shows errors and focuses the summary', () => {
+  render(<ContactForm />);
+  fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'sai' } });
+  expect(screen.queryByText('Email chưa đúng.')).toBeNull();
+  send();
+  expect(posts).toEqual([]);
+  expect(screen.getByText('Bạn nhập họ tên.', { selector: 'a' })).toBeTruthy();
+  expect(screen.getAllByText('Bạn chọn một chủ đề.').length).toBeGreaterThan(0);
+  const summary = document.querySelector('[data-contact="summary"]');
+  expect(document.activeElement).toBe(summary);
+  expect(screen.getByLabelText('Họ tên').getAttribute('aria-invalid')).toBe('true');
+});
+
+it('typing in a field clears only that field\'s error', () => {
+  render(<ContactForm />);
+  send();
+  fireEvent.change(screen.getByLabelText('Họ tên'), { target: { value: 'An' } });
+  expect(screen.getByLabelText('Họ tên').getAttribute('aria-invalid')).toBeNull();
+  expect(screen.getByLabelText('Email').getAttribute('aria-invalid')).toBe('true');
+});
+
+it('a valid send posts the trimmed payload with an empty honeypot, then confirms', async () => {
+  render(<ContactForm />);
+  fill({ 'Họ tên': '  Minh Anh  ' });
+  send();
+  await waitFor(() => expect(screen.getByText('Đã gửi.')).toBeTruthy());
+  expect(posts).toEqual([['/api/contact', {
+    name: 'Minh Anh', email: 'khach@example.test', topic: 'enrollment', body: 'Em muốn hỏi về khoá IELTS 6.5.', website: '',
+  }]]);
+  expect(screen.queryByRole('button', { name: 'Gửi' })).toBeNull();
+});
+
+it('the button is disabled and says Đang gửi… until the answer arrives; a second press sends nothing', async () => {
+  let release!: () => void;
+  next = () => new Promise((resolve) => { release = () => resolve({ ok: true }); });
+  render(<ContactForm />);
+  fill();
+  send();
+  await waitFor(() => expect(posts.length).toBe(1));
+  const busy = screen.getByRole('button', { name: /Đang gửi/ });
+  expect(busy.hasAttribute('disabled') || busy.getAttribute('aria-disabled') === 'true').toBe(true);
+  fireEvent.submit(document.querySelector('form')!);
+  expect(posts.length).toBe(1);
+  await act(async () => { release(); });
+  await waitFor(() => expect(screen.getByText('Đã gửi.')).toBeTruthy());
+});
+
+it('a 500 keeps everything typed and says so; a retry can succeed', async () => {
+  next = async () => { throw apiError(500, { message: 'x' }); };
+  render(<ContactForm />);
+  fill();
+  send();
+  await waitFor(() => expect(screen.getByText(/Nội dung bạn nhập vẫn còn/)).toBeTruthy());
+  expect((screen.getByLabelText('Nội dung') as HTMLTextAreaElement).value).toBe('Em muốn hỏi về khoá IELTS 6.5.');
+  expect((screen.getByLabelText('Họ tên') as HTMLInputElement).value).toBe('Minh Anh');
+  expect(document.activeElement).toBe(document.querySelector('[data-contact="summary"]'));
+  next = null;
+  send();
+  await waitFor(() => expect(screen.getByText('Đã gửi.')).toBeTruthy());
+});
+
+it('a 429 shows the server message and keeps the data; a 422 names the field', async () => {
+  next = async () => { throw apiError(429, { error_code: 'contact_rate_limited', message: 'Bạn đã gửi nhiều lần quá. Bạn thử lại sau nhé.' }); };
+  render(<ContactForm />);
+  fill();
+  send();
+  await waitFor(() => expect(screen.getByText('Bạn đã gửi nhiều lần quá. Bạn thử lại sau nhé.')).toBeTruthy());
+  next = async () => { throw apiError(422, { field: 'email', message: 'Email chưa đúng.' }); };
+  send();
+  await waitFor(() => expect(screen.getByLabelText('Email').getAttribute('aria-invalid')).toBe('true'));
+});
+
+it('a thrown fetch (no status) keeps the data and shows the network message', async () => {
+  next = async () => { throw new TypeError('Failed to fetch'); };
+  render(<ContactForm />);
+  fill();
+  send();
+  await waitFor(() => expect(screen.getByText(/kiểm tra mạng/)).toBeTruthy());
+  expect((screen.getByLabelText('Họ tên') as HTMLInputElement).value).toBe('Minh Anh');
+});
+
+it('the honeypot is hidden from people and assistive tech, and there is no file field', () => {
+  render(<ContactForm />);
+  const trap = document.querySelector('input[name="website"]') as HTMLInputElement;
+  expect(trap.tabIndex).toBe(-1);
+  expect(trap.closest('[aria-hidden="true"]')).not.toBeNull();
+  expect(document.querySelector('input[type="file"]')).toBeNull();
+});
+
+it('"Gửi câu hỏi khác" returns an empty form after a send', async () => {
+  render(<ContactForm />);
+  fill();
+  send();
+  await waitFor(() => expect(screen.getByText('Đã gửi.')).toBeTruthy());
+  fireEvent.click(screen.getByRole('button', { name: 'Gửi câu hỏi khác' }));
+  expect((screen.getByLabelText('Họ tên') as HTMLInputElement).value).toBe('');
+});
