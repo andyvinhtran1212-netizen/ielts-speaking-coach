@@ -600,3 +600,56 @@ def test_new_mock_sitting_flag_off_is_unchanged(client):
         r = _run(_mock_sitting_patches([]), lambda: client.post("/api/mock-exams/MOCK1/sittings", headers=AUTH))
     assert r.status_code == 400 and "reached-after-guard" in r.text, r.text
     _not_maintenance(r)
+
+
+# ---------------------------------------------------------------------------
+# The flag read never runs on the event loop (cold cache, REAL runtime_flags.is_enabled)
+# ---------------------------------------------------------------------------
+
+def test_uncached_flag_and_resume_lookups_run_off_the_event_loop(client):
+    """A cold or expired flag cache makes ``is_enabled`` do a synchronous database read, and a
+    resume predicate does another. At an ``async def`` handler both must run in the worker pool:
+    on the event loop they would stall every request on the worker while the database is slow."""
+    import asyncio
+    from types import SimpleNamespace
+    from routers import writing_student as ws
+
+    seen: dict[str, bool] = {}
+
+    def on_event_loop() -> bool:
+        try:
+            asyncio.get_running_loop()
+            return True
+        except RuntimeError:
+            return False
+
+    class _Query:
+        def execute(self):
+            seen["flag_read_on_loop"] = on_event_loop()
+            return SimpleNamespace(data=[{"enabled": True}])
+
+    def flag_query(_key):
+        return lambda _db: _Query()
+
+    def resume_probe(*_a):
+        seen["resume_read_on_loop"] = on_event_loop()
+        return False
+
+    runtime_flags.clear_cache()
+    try:
+        with patch.object(runtime_flags, "_flag_query", flag_query), \
+                patch.object(runtime_flags, "_stored", lambda res: res.data[0]["enabled"]), \
+                patch.object(ws, "_writing_assignment_started", resume_probe):
+            from main import app
+            app.dependency_overrides[ws.require_writing_permission] = lambda: STUDENT
+            try:
+                r = _run(_writing_admission_patches(started=False)[:1] + [
+                    patch.object(ws, "_writing_assignment_started", resume_probe)],
+                    lambda: client.post(f"/api/writing/my-assignments/{ASSIGNMENT_ID}/admissions", headers=AUTH,
+                                        json={"protocol": "admission-v1", "launch_nonce": TEST_ID}))
+            finally:
+                app.dependency_overrides.pop(ws.require_writing_permission, None)
+    finally:
+        runtime_flags.clear_cache()
+    _assert_maintenance(r)
+    assert seen == {"flag_read_on_loop": False, "resume_read_on_loop": False}

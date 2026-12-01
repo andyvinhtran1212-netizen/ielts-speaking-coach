@@ -19,7 +19,7 @@ from models.session_contracts import (
 
 from config import settings
 from database import supabase_admin
-from services.maintenance_guard import block_new_work
+from services.maintenance_guard import ablock_new_work
 from services.maintenance_guard import MAINTENANCE_RESPONSES
 from services.core_attempt_observation import (
     admit_start, bind_owned_attempt, observe_operation,
@@ -646,7 +646,7 @@ async def create_session(
     # previous Part is still in progress (full_test_attempt_id). A standalone or
     # Full Test Part 1 session is new work. The replay branch above returned.
     if not body.sitting_id and full_test_attempt_id is None:
-        block_new_work()
+        await ablock_new_work()
 
     # Admin bypass — admins không bị giới hạn quota. Soft check through the
     # staff guard (ADMINAAL2-0032 Q7): an admin without a satisfied second

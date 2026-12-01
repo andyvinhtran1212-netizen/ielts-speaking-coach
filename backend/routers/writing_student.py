@@ -40,7 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from config import settings
 from database import supabase_admin
-from services.maintenance_guard import block_new_work, block_new_work_unless_resuming
+from services.maintenance_guard import ablock_new_work, ablock_new_work_unless_resuming
 from services.maintenance_guard import MAINTENANCE_RESPONSES
 from services.core_attempt_observation import bind_owned_attempt, observe_operation
 from routers.auth import get_supabase_user
@@ -2438,7 +2438,7 @@ async def enter_my_writing_baseline(assignment_id: UUID, body: WritingBaselineEn
     response.headers["Cache-Control"] = "private, no-store"
     try:
         core_admission.require_admission_access("fn_enter_writing_baseline", {"p_allow_start": body.allow_start})
-        block_new_work_unless_resuming(lambda: _writing_assignment_started(student["id"], assignment_id))  # FR-016
+        await ablock_new_work_unless_resuming(lambda: _writing_assignment_started(student["id"], assignment_id))  # FR-016
         await asyncio.to_thread(_require_class_accepts_admission, student["id"], str(assignment_id))
         result = await core_admission.enter_writing_baseline(UUID(student["user_id"]), UUID(student["id"]),
             assignment_id, body.launch_nonce, body.allow_start)
@@ -2474,7 +2474,7 @@ async def prepare_my_writing_admission(
     response.headers["Cache-Control"] = "private, no-store"
     try:
         core_admission.require_admission_access("fn_prepare_writing_admission")
-        block_new_work_unless_resuming(lambda: _writing_assignment_started(student["id"], assignment_id))  # FR-016
+        await ablock_new_work_unless_resuming(lambda: _writing_assignment_started(student["id"], assignment_id))  # FR-016
         await asyncio.to_thread(_require_class_accepts_admission, student["id"], str(assignment_id))
         result = await core_admission.prepare_writing_admission(
             UUID(student["user_id"]), UUID(student["id"]), assignment_id, body.launch_nonce)
@@ -2496,7 +2496,7 @@ async def execute_my_writing_admission(
     response.headers["Cache-Control"] = "private, no-store"
     try:
         core_admission.require_admission_access("fn_execute_writing_admission")
-        block_new_work_unless_resuming(lambda: _writing_assignment_started(student["id"], assignment_id))  # FR-016
+        await ablock_new_work_unless_resuming(lambda: _writing_assignment_started(student["id"], assignment_id))  # FR-016
         await asyncio.to_thread(_require_class_accepts_admission, student["id"], str(assignment_id))
         result = await core_admission.execute_writing_admission(
             UUID(student["user_id"]), UUID(student["id"]), assignment_id, command_id, body.generation)
@@ -2597,7 +2597,7 @@ async def start_assignment(
     # FR-016 maintenance: a clock that is already running is never paused (re-click
     # on "Làm bài" is a no-op for it); only the FIRST start of an assignment is new work.
     if not row.get("started_at"):
-        block_new_work()
+        await ablock_new_work()
 
     update_payload: dict = {}
     if row["status"] == "pending":

@@ -8,7 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
 
 from routers.auth import get_supabase_user
-from services.maintenance_guard import block_new_work
+from services.maintenance_guard import ablock_new_work
 from services.maintenance_guard import MAINTENANCE_RESPONSES
 from services import course_pronunciation
 from services.errors import clip_user_value
@@ -47,7 +47,7 @@ async def submit_pronunciation(
     authorization: str | None = Header(default=None),
 ):
     user = await get_supabase_user(authorization)
-    block_new_work()  # FR-016 maintenance: a new recording submission is new work
+    await ablock_new_work()  # FR-016 maintenance: a new recording submission is new work
     try:
         parsed = json.loads(sentence_ids)
     except (TypeError, ValueError) as exc:

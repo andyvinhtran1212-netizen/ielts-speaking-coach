@@ -49,7 +49,7 @@ from pydantic import BaseModel, Field
 
 from config import settings
 from database import supabase_admin
-from services.maintenance_guard import block_new_work
+from services.maintenance_guard import ablock_new_work, block_new_work
 from services.maintenance_guard import MAINTENANCE_RESPONSES
 from services.core_attempt_observation import (
     admit_start, bind_owned_attempt, note_abandoned_exam_attempts, note_persisted_exam_result, observe_operation,
@@ -1213,7 +1213,7 @@ async def start_shared_reading_test_attempt(
     test_uuid = test["id"]
     share = ((test.get("metadata") or {}).get("share") or {})
 
-    block_new_work()  # FR-016: an anonymous start is always a NEW attempt
+    await ablock_new_work()  # FR-016: an anonymous start is always a NEW attempt
     anon_id = x_reading_anon or _gen_anon_id()
     admit_start()
     # Maintain one active anonymous attempt per (anon_id, test): abandon any

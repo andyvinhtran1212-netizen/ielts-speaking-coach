@@ -24,6 +24,7 @@ from __future__ import annotations
 from typing import Callable
 
 from fastapi import HTTPException
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from services import runtime_flags
@@ -81,3 +82,17 @@ def block_new_work_unless_resuming(is_resuming: Callable[[], bool]) -> None:
         return
     if not resuming:
         raise HTTPException(status_code=503, detail=dict(MAINTENANCE_DETAIL), headers={"Retry-After": "300"})
+
+
+# Async call sites (a handler running on the event loop) use these. A cold or expired
+# flag cache makes ``runtime_flags.is_enabled`` do a synchronous PostgREST read, and a
+# resume predicate does another; both run in the worker pool so a slow database never
+# stalls the loop (and the saves and submits on it). Sync services that are already
+# offloaded (quiz_service, mock_exam_service, reading's _learner_write) use the sync pair.
+
+async def ablock_new_work() -> None:
+    await run_in_threadpool(block_new_work)
+
+
+async def ablock_new_work_unless_resuming(is_resuming: Callable[[], bool]) -> None:
+    await run_in_threadpool(block_new_work_unless_resuming, is_resuming)

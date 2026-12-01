@@ -32,7 +32,7 @@ from pydantic import BaseModel
 
 from database import supabase_admin
 from routers.auth import get_supabase_user
-from services.maintenance_guard import MAINTENANCE_RESPONSES, block_new_work_unless_resuming
+from services.maintenance_guard import MAINTENANCE_RESPONSES, ablock_new_work_unless_resuming
 from services.quiz_service import (
     bank_has_writing,
     course_assignment_action_with_session_truth,
@@ -1028,7 +1028,7 @@ async def start_assignment(
     # FR-016 maintenance: this lane starts (or first marks) the task. An item the
     # learner already opened (state moved on, or a timed Course whose clock has an
     # opened_at) is a resume and keeps working; only a never-started item is new work.
-    block_new_work_unless_resuming(
+    await ablock_new_work_unless_resuming(
         lambda: item.get("state") not in (None, "assigned") or bool(item.get("opened_at"))
     )
 
