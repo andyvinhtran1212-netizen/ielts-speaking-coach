@@ -85,7 +85,7 @@ test('AuthedShell gates fully signed-in layouts and leaves hybrid layouts public
   const shell = read('components/authed-shell.tsx');
   // G09-T19: the staff quick-search dialog may sit beside the page, inside the gate.
   // PUBLICSITE-0059 FR-016: so may the maintenance screen (it only listens to a window event).
-  assert.match(shell, /<AuthProvider activationGate=\{authGated\}>\s*\{children\}\s*(?:\{quickSearch && <StaffQuickSearch door=\{quickSearch\} \/>\}\s*)?(?:\{\/\*[^*]*\*\/\}\s*)?<RedirectNotice \/>\s*(?:<MaintenanceGate \/>\s*)?<\/AuthProvider>/);
+  assert.match(shell, /<AuthProvider activationGate=\{authGated\}>\s*\{children\}\s*(?:\{quickSearch && <StaffQuickSearch door=\{quickSearch\} \/>\}\s*)?(?:\{\/\*[^*]*\*\/\}\s*)?<RedirectNotice \/>\s*(?:<MaintenanceGate \/>\s*)?(?:<SessionExpiredGate \/>\s*)?<\/AuthProvider>/);
   const provider = read('lib/auth/auth-provider.tsx');
   assert.match(provider, /getCurrentActiveStatus\(\)/);
   assert.match(provider, /window\.location\.replace\('\/login'\)/);

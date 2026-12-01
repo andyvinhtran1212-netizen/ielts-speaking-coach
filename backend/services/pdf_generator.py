@@ -174,7 +174,10 @@ _T = {
     "cr_na":   _ps("cr_na",   fontName="Helvetica",         fontSize=13, textColor=_C["v_muted"], alignment=TA_CENTER, leading=17),
     "q_num":   _ps("q_num",   fontName="Helvetica-Bold",    fontSize=8,  textColor=_C["teal"],    leading=11, spaceBefore=2),
     "q_bnd":   _ps("q_bnd",   fontName="Helvetica-Bold",    fontSize=9,  textColor=_C["teal"],    leading=12, spaceAfter=5),
-    "lbl":     _ps("lbl",     fontName="Helvetica-Bold",    fontSize=8,  textColor=_C["muted"],   leading=11, spaceAfter=2),
+    # lbl carries Vietnamese captions ("LUYỆN PHÁT ÂM — GỢI Ý CHUNG"): Ệ/Ợ have no
+    # Helvetica glyph, so it uses the Unicode bold (falls back to Helvetica-Bold
+    # only when no TTF is found, same as every other Vietnamese style).
+    "lbl":     _ps("lbl",     fontName=_VI_FONT_B,          fontSize=8,  textColor=_C["muted"],   leading=11, spaceAfter=2),
     "no_rsp":  _ps("no_rsp",  fontName="Helvetica-Oblique", fontSize=9,  textColor=_C["v_muted"], leading=13),
     "ft_gen":  _ps("ft_gen",  fontName="Helvetica",         fontSize=8,  textColor=_C["v_muted"], alignment=TA_CENTER, leading=11),
     "ft_hd":   _ps("ft_hd",   fontName="Helvetica-Bold",    fontSize=10, textColor=_C["navy"],    leading=14, spaceAfter=4),
@@ -190,7 +193,7 @@ _T = {
     "corr_exp":  _ps("corr_exp",  fontName=_VI_FONT,   fontSize=9,  textColor=_C["muted"], leading=13, leftIndent=16, italic=True),
     # Sprint 16.1 — pronunciation pills, phoneme drill-down, structured grammar
     "note_vn":   _ps("note_vn",   fontName=_VI_FONT,   fontSize=9,    textColor=_C["muted"], leading=13),
-    "pron_eye":  _ps("pron_eye",  fontName="Helvetica-Bold", fontSize=8, textColor=_C["muted"], leading=11, spaceBefore=4, spaceAfter=3),
+    "pron_eye":  _ps("pron_eye",  fontName=_VI_FONT_B, fontSize=8, textColor=_C["muted"], leading=11, spaceBefore=4, spaceAfter=3),
     "pill":      _ps("pill",      fontName=_VI_FONT,   fontSize=8,    textColor=_C["muted"], alignment=TA_CENTER, leading=14),
     "ph_word":   _ps("ph_word",   fontName=_VI_FONT_B, fontSize=9.5,  textColor=_C["navy"],  leading=13, spaceBefore=4, leftIndent=8),
     "ph_row":    _ps("ph_row",    fontName=_VI_FONT,   fontSize=9,    textColor=_C["slate"], leading=12, leftIndent=16),

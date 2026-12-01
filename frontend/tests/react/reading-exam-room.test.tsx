@@ -129,8 +129,8 @@ describe('flag on: before starting', () => {
 });
 
 describe('flag on: in progress', () => {
-  async function enter() {
-    setup({ boot: () => ({ test: test(), in_progress: attempt({ answers: [{ q_num: 1, user_answer: 'Smith' }] }) }) });
+  async function enter(extraTest: Record<string, unknown> = {}) {
+    setup({ boot: () => ({ test: test(extraTest), in_progress: attempt({ answers: [{ q_num: 1, user_answer: 'Smith' }] }) }) });
     const view = render(<ReadingExamSession />);
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
     await screen.findByLabelText('Reading passage');
@@ -208,7 +208,7 @@ describe('flag on: in progress', () => {
 
   it('offers size but no colour theme in a full test room, which stays light', async () => {
     localStorage.setItem('ielts-exam-theme', 'dark');
-    await enter();
+    await enter({ test_type: 'full' });
     fireEvent.click(screen.getByRole('button', { name: 'Options' }));
     expect(screen.getByLabelText('Text size')).toBeTruthy();
     expect(screen.queryByLabelText('Colour theme')).toBeNull();
@@ -273,8 +273,10 @@ describe('flag on: in progress', () => {
     expect(screen.queryByText(/no score|has no score/i)).toBeNull();
   });
 
-  it('says the attempt has no score only when the server still lists it as in progress', async () => {
-    setup({ boot: () => ({ test: test(), in_progress: attempt({ started_at: new Date(Date.now() - 2 * 3600_000).toISOString() }) }) });
+  it('says the attempt has no score only when the server still lists it as in progress with the deadline passed', async () => {
+    let boots = 0;
+    // The first boot offers "Continue"; once the submit meets a 422 the server says the deadline has passed (FR-005).
+    setup({ boot: () => { boots += 1; return { test: test(), in_progress: attempt({ started_at: new Date(Date.now() - 2 * 3600_000).toISOString(), ...(boots > 1 ? { submit_deadline_passed: true } : {}) }) }; } });
     const boot = api.getWith.getMockImplementation()!;
     api.getWith.mockImplementation(async (url: string, ...rest: unknown[]) => {
       if (url.endsWith('/review')) throw Object.assign(new Error('HTTP 409'), { status: 409 });
@@ -323,5 +325,205 @@ describe('flag on: in progress', () => {
     expect(review.getAttribute('href')).toBe('/reading/review?admin_test_id=test-1');
     expect(screen.getByRole('link', { name: 'Back to tests' }).getAttribute('href')).toBe('/admin/mock-exams#test-library');
     expect(api.postWith).not.toHaveBeenCalled();
+  });
+});
+
+describe('EXAMREAD-0067 H49: full-test gate, new-attempt box, automatic submit retries', () => {
+  async function enterWith(extraTest: Record<string, unknown>) {
+    setup({ boot: () => ({ test: test(extraTest), in_progress: attempt() }) });
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await screen.findByLabelText('Reading passage');
+  }
+  const optionsHasTheme = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Options' }));
+    return screen.queryByLabelText('Colour theme') !== null;
+  };
+
+  it('FR-004: from=full in the URL does not make a mini test a full-test room', async () => {
+    await enterWith({ test_type: 'mini' });
+    expect(optionsHasTheme()).toBe(true);
+  });
+
+  it('FR-004: a payload without test_type is not a full-test room even with from=full', async () => {
+    await enterWith({});
+    expect(optionsHasTheme()).toBe(true);
+  });
+
+  it('FR-004: an embedded mock section or an admin preview of a full test is not the full-test room', async () => {
+    // A full-test room stays light whatever was chosen before; here the saved dark choice still applies.
+    localStorage.setItem('ielts-exam-theme', 'dark');
+    window.history.replaceState(null, '', '/reading/exam/session?test_id=test-1&from=full&mock_embed=1');
+    await enterWith({ test_type: 'full' });
+    expect(document.body.dataset.examTheme).toBe('dark');
+  });
+
+  it('FR-005: the box names "Continue current attempt" and keeps the attempt when it is chosen', async () => {
+    setup({ boot: () => ({ test: test(), in_progress: attempt() }) });
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start a new attempt' }));
+    await screen.findByText('Start a new attempt?');
+    fireEvent.click(screen.getByRole('button', { name: 'Continue current attempt' }));
+    await waitFor(() => expect(screen.queryByText('Start a new attempt?')).toBeNull());
+    expect(api.postWith.mock.calls.some(([url]) => String(url).endsWith('/attempts'))).toBe(false);
+  });
+
+  it('FR-005: the device copy of an attempt past its deadline is removed, another attempt\'s copy stays', async () => {
+    const mine = { surface: 'reading', ownerKey: 'learner-1', attemptKey: 'attempt-1' };
+    const other = { surface: 'reading', ownerKey: 'learner-1', attemptKey: 'attempt-2' };
+    for (const scope of [mine, other]) {
+      writeLocalCopy(localStorage, { ...scope, answers: { 1: { value: 'Mine', baseValue: '' } }, expiresAt: Date.now() + 3_600_000 });
+    }
+    setup({ boot: () => ({ test: test(), in_progress: attempt({ submit_deadline_passed: true }) }) });
+    render(<ReadingExamSession />);
+    await screen.findByText(READING_OVERDUE_COPY);
+    await waitFor(() => expect(localStorage.getItem(localCopyKey(mine))).toBeNull());
+    expect(localStorage.getItem(localCopyKey(other))).not.toBeNull();
+  });
+
+  describe('FR-010 automatic submit that cannot be confirmed', () => {
+    // 61 minutes into a 60 minute test: the time is up, the 5 minute grace period still runs.
+    const inGrace = () => attempt({ started_at: new Date(Date.now() - 61 * 60_000).toISOString() });
+    const submits = () => api.postWith.mock.calls.filter(([url]) => String(url).endsWith('/submit')).length;
+    async function reconnect() {
+      await act(async () => { window.dispatchEvent(new Event('online')); await new Promise((resolve) => setTimeout(resolve, 30)); });
+    }
+
+    function failSubmits(review: () => unknown, delayMs = 0) {
+      setup({ boot: () => ({ test: test(), in_progress: inGrace() }) });
+      const boot = api.getWith.getMockImplementation()!;
+      api.getWith.mockImplementation(async (url: string, ...rest: unknown[]) => {
+        if (url.endsWith('/review')) { const out = review(); if (out instanceof Error) throw out; return out; }
+        return boot(url, ...rest);
+      });
+      api.postWith.mockImplementation(async (url: string) => {
+        if (url.endsWith('/submit')) {
+          if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
+          throw Object.assign(new Error('network'), { status: 0 });
+        }
+        if (url.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+        return { attempt_id: 'attempt-1' };
+      });
+    }
+
+    it('stops after 3 retries and asks the learner to retry by hand', async () => {
+      failSubmits(() => Object.assign(new Error('HTTP 409'), { status: 409 }));
+      render(<ReadingExamSession />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+      await waitFor(() => expect(submits()).toBe(1));
+      for (let i = 0; i < 8; i += 1) await reconnect();
+      expect(submits()).toBe(4);
+      expect(screen.queryByText(/Results|Test results/)).toBeNull();
+      expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy(); // unconfirmed_manual: the learner retries by hand
+    });
+
+    it('counts retries across a slow request: the "submitting" state does not reset the limit', async () => {
+      failSubmits(() => Object.assign(new Error('HTTP 409'), { status: 409 }), 25);
+      render(<ReadingExamSession />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+      await waitFor(() => expect(submits()).toBe(1), { timeout: 2000 });
+      for (let i = 0; i < 8; i += 1) {
+        await act(async () => { window.dispatchEvent(new Event('online')); await new Promise((resolve) => setTimeout(resolve, 90)); });
+      }
+      expect(submits()).toBe(4);
+    });
+
+    it('lost reply with the review withheld: never POSTs again while the server no longer lists the attempt as in progress', async () => {
+      let listed = true;
+      failSubmits(() => Object.assign(new Error('HTTP 409'), { status: 409 }));
+      const withBoot = api.getWith.getMockImplementation()!;
+      api.getWith.mockImplementation(async (url: string, ...rest: unknown[]) => (url.includes('/boot') && !listed
+        ? { test: test(), in_progress: null }
+        : withBoot(url, ...rest)));
+      render(<ReadingExamSession />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+      await waitFor(() => expect(submits()).toBe(1));
+      listed = false; // the first POST committed on the server; /review is withheld (409) and boot no longer lists it
+      for (let i = 0; i < 4; i += 1) await reconnect();
+      expect(submits()).toBe(1);
+      expect(screen.queryByText(/has no score|Test results/)).toBeNull();
+    });
+
+    it('offline at the deadline: sends nothing, costs no try, and submits once when the network is back', async () => {
+      failSubmits(() => Object.assign(new Error('HTTP 409'), { status: 409 }));
+      const withBoot = api.getWith.getMockImplementation()!;
+      let down = false;
+      api.getWith.mockImplementation(async (url: string, ...rest: unknown[]) => {
+        if (url.includes('/boot') && down) throw new Error('offline');
+        return withBoot(url, ...rest);
+      });
+      render(<ReadingExamSession />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+      await waitFor(() => expect(submits()).toBe(1));
+      down = true;
+      for (let i = 0; i < 6; i += 1) await reconnect();
+      expect(submits()).toBe(1);
+      down = false; // back online: the queued submit goes out (the stub still fails it, so this is a try, not a result)
+      await reconnect();
+      expect(submits()).toBe(2);
+    });
+
+    function fail422(bootFor: (call: number) => Record<string, unknown>) {
+      const scope = { surface: 'reading', ownerKey: 'learner-1', attemptKey: 'attempt-1' };
+      writeLocalCopy(localStorage, { ...scope, answers: { 1: { value: 'Mine', baseValue: '' } }, expiresAt: Date.now() + 3_600_000 });
+      const removed: string[] = [];
+      const realRemove = Storage.prototype.removeItem;
+      vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (this: Storage, key: string) { removed.push(key); return realRemove.call(this, key); });
+      let boots = 0;
+      setup({ boot: () => { boots += 1; return { test: test(), in_progress: attempt({ answers: [{ q_num: 1, user_answer: 'Mine' }], started_at: new Date(Date.now() - 2 * 3600_000).toISOString(), ...bootFor(boots) }) }; } });
+      let removedBeforeSubmit = -1;
+      api.postWith.mockImplementation(async (url: string) => {
+        if (url.endsWith('/submit')) { removedBeforeSubmit = removed.length; throw Object.assign(new Error('HTTP 422'), { status: 422 }); }
+        if (url.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+        return { attempt_id: 'attempt-1' };
+      });
+      const boot = api.getWith.getMockImplementation()!;
+      api.getWith.mockImplementation(async (url: string, ...rest: unknown[]) => {
+        if (url.endsWith('/review')) throw Object.assign(new Error('HTTP 409'), { status: 409 });
+        return boot(url, ...rest);
+      });
+      return { copyKey: localCopyKey(scope), removedAfterSubmit: () => removed.slice(removedBeforeSubmit), submitted: () => removedBeforeSubmit >= 0 };
+    }
+
+    it('FR-021: 422 with submit_deadline_passed true on the server says "no score" and removes this attempt\'s device copy', async () => {
+      const run = fail422((call) => (call > 1 ? { submit_deadline_passed: true } : {}));
+      render(<ReadingExamSession />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+      expect(await screen.findByText(/has no score/)).toBeTruthy();
+      expect(run.removedAfterSubmit()).toContain(run.copyKey);
+    });
+
+    it('FR-021: 422 while the server does not say the deadline passed (false or the field missing) keeps the copy and never says "no score"', async () => {
+      for (const field of [{ submit_deadline_passed: false }, {}]) {
+        const run = fail422(() => field);
+        const view = render(<ReadingExamSession />);
+        fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+        await waitFor(() => expect(run.submitted()).toBe(true));
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)); });
+        expect(screen.queryByText(/has no score/)).toBeNull();
+        expect(run.removedAfterSubmit()).not.toContain(run.copyKey);
+        view.unmount();
+        vi.restoreAllMocks();
+        localStorage.clear();
+      }
+    });
+
+    it('never POSTs again once the server lists the attempt as submitted', async () => {
+      let reads = 0;
+      failSubmits(() => {
+        reads += 1;
+        return reads < 2
+          ? Object.assign(new Error('HTTP 409'), { status: 409 })
+          : { attempt_id: 'attempt-1', status: 'submitted', score: 1, max_score: 2, band_estimate: 5.5, review: [{ q_num: 1, correct: true, user_answer: 'Smith' }] };
+      });
+      render(<ReadingExamSession />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+      await waitFor(() => expect(submits()).toBe(1));
+      const before = submits();
+      await reconnect();
+      await reconnect();
+      expect(await screen.findByText('Test results')).toBeTruthy();
+      expect(submits()).toBe(before);
+    });
   });
 });

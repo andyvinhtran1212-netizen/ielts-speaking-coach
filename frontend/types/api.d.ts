@@ -2502,6 +2502,40 @@ export interface paths {
         patch: operations["update_lesson_admin_cohorts__cohort_id__lessons__lesson_id__patch"];
         trace?: never;
     };
+    "/admin/courses/{course_id}/lessons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Course Lessons */
+        get: operations["list_course_lessons_admin_courses__course_id__lessons_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/course-lessons/{lesson_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Course Lesson */
+        patch: operations["patch_course_lesson_admin_course_lessons__lesson_id__patch"];
+        trace?: never;
+    };
     "/admin/cohorts/{cohort_id}/listening-skill-drills": {
         parameters: {
             query?: never;
@@ -12790,6 +12824,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/trial/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Trial Status */
+        get: operations["trial_status_api_trial_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/contact": {
         parameters: {
             query?: never;
@@ -22033,6 +22084,13 @@ export interface components {
              */
             is_published: boolean;
         };
+        /** LessonFlagsPatch */
+        LessonFlagsPatch: {
+            /** Is Published */
+            is_published?: boolean | null;
+            /** Is Preview */
+            is_preview?: boolean | null;
+        };
         /** LessonOut */
         LessonOut: {
             /** Lesson Id */
@@ -23203,6 +23261,22 @@ export interface components {
             enabled: boolean;
             /** Items */
             items: components["schemas"]["LoginEventOut"][];
+        };
+        /** MaintenanceDetail */
+        MaintenanceDetail: {
+            /** Error Code */
+            error_code: string;
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        };
+        /**
+         * MaintenanceResponse
+         * @description Body of the 503 a guarded route sends during planned maintenance.
+         */
+        MaintenanceResponse: {
+            detail: components["schemas"]["MaintenanceDetail"];
         };
         /** ManagedGrammarSessionState */
         ManagedGrammarSessionState: {
@@ -24961,10 +25035,20 @@ export interface components {
             /** Analysis Level */
             analysis_level?: number | null;
         };
-        /** RegradeRequestBody */
+        /**
+         * RegradeRequestBody
+         * @description Old shape ``{reason}`` (50-500) or new shape ``{reason_code, note?}``.
+         *
+         *     Validated by hand in :func:`_resolve_regrade_reason` so every failure uses
+         *     the ``{"detail": {"error_code", "message"}}`` envelope (RESULTSHEET-0065).
+         */
         RegradeRequestBody: {
             /** Reason */
-            reason: string;
+            reason?: string | null;
+            /** Reason Code */
+            reason_code?: string | null;
+            /** Note */
+            note?: string | null;
         };
         /** Rejected */
         Rejected: {
@@ -28932,6 +29016,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
                 };
             };
         };
@@ -33153,6 +33246,80 @@ export interface operations {
             };
         };
     };
+    list_course_lessons_admin_courses__course_id__lessons_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                course_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_course_lesson_admin_course_lessons__lesson_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                lesson_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LessonFlagsPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_assignable_listening_drills_admin_cohorts__cohort_id__listening_skill_drills_get: {
         parameters: {
             query?: never;
@@ -34250,6 +34417,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
                 };
             };
         };
@@ -40043,6 +40219,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
+                };
+            };
         };
     };
     find_my_writing_admission_api_writing_my_assignments__assignment_id__admission_intents__launch_nonce__get: {
@@ -40114,6 +40299,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
+                };
+            };
         };
     };
     execute_my_writing_admission_api_writing_my_assignments__assignment_id__admissions__command_id__execute_post: {
@@ -40150,6 +40344,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
                 };
             };
         };
@@ -40255,6 +40458,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
                 };
             };
         };
@@ -43504,6 +43716,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
+                };
+            };
         };
     };
     get_d1_session_api_exercises_d1_sessions__session_id__get: {
@@ -45200,6 +45421,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
                 };
             };
         };
@@ -48172,6 +48402,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
+                };
+            };
         };
     };
     session_detail_api_vocabulary_sets_sessions__session_id__get: {
@@ -49599,6 +49838,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
+                };
+            };
         };
     };
     course_writing_state_api_quiz_course_writing_get: {
@@ -50055,6 +50303,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
+                };
+            };
         };
     };
     list_vocab_passages_api_reading_vocab_get: {
@@ -50485,6 +50742,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
+                };
+            };
         };
     };
     start_reading_test_attempt_api_reading_test__test_id__attempts_post: {
@@ -50523,6 +50789,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
                 };
             };
         };
@@ -51202,6 +51477,37 @@ export interface operations {
             };
         };
     };
+    trial_status_api_trial_status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     send_contact_message_api_contact_post: {
         parameters: {
             query?: never;
@@ -51632,6 +51938,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
                 };
             };
         };

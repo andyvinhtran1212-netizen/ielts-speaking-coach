@@ -164,6 +164,20 @@
     else loc.href = '/login?notice=displaced';
   }
 
+  // Several calls can fail at once: one announcement per page. True = claimed.
+  var _expiredAnnounced = false;
+  function _announceExpired() {
+    // Sticky only while the gate that claimed it is still mounted (it sets the marker);
+    // if it goes away, the next 401 announces again and, unclaimed, redirects.
+    if (_expiredAnnounced && /** @type {any} */ (window).__averSessionExpiredOpen) return true;
+    var claimed = false;
+    try {
+      claimed = !window.dispatchEvent(new CustomEvent('aver:session-expired', { cancelable: true }));
+    } catch (_) { claimed = false; }
+    if (claimed) _expiredAnnounced = true;
+    return claimed;
+  }
+
   // ACCOUNTDATA-0100 FR-003 (ui-states.md): while a deletion is pending every
   // learner route but a few answers 403 `account_deletion_pending`. /account
   // shows the notice with "Huỷ yêu cầu xoá", so go there once per page. On
@@ -336,7 +350,10 @@
       // resolved correctly for /pages/X.html but broke for any deeper
       // path (e.g. /pages/admin/listening/X.html → 404). Use an
       // absolute path so redirect works from any depth.
-      window.location.href = '/login';
+      // PUBLICSITE-0059 FR-018: the token ran out. A page with the learner shell
+      // claims the announcement (saves the draft, opens the dialog that returns
+      // here after sign-in); an unclaimed one keeps the old redirect.
+      if (!_announceExpired()) window.location.href = '/login';
       // Callers awaiting a bodyless write can distinguish the redirect from
       // its successful 204. Preserve the legacy return for other callers.
       if (!(opts && opts.rejectUnauthorized)) return null;
