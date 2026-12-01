@@ -58,6 +58,7 @@ from services.request_context import request_id_scope
 from routers.cohorts import router as cohorts_router
 from routers.admin_courses import router as admin_courses_router
 from routers.admin_class_lessons import router as admin_class_lessons_router
+from routers.admin_course_lessons import router as admin_course_lessons_router
 from routers.admin_class_assignments import router as admin_class_assignments_router
 from routers.class_student import router as class_student_router
 from routers.advanced_vocab import (
@@ -304,6 +305,7 @@ app.include_router(cohorts_router)
 app.include_router(admin_courses_router)
 app.include_router(admin_commerce_router)
 app.include_router(admin_class_lessons_router)
+app.include_router(admin_course_lessons_router)
 app.include_router(admin_class_assignments_router)
 app.include_router(grammar_lesson_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(admin_grammar_lesson_router)
