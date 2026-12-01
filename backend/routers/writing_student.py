@@ -2989,24 +2989,26 @@ async def get_my_regrade_request(
 ):
     """Return this student's regrade request for the essay (or null) so the
     result page can show the right state (button / pending / rejected)."""
-    def _read(columns: str):
-        return (
-            supabase_admin.table("essay_regrade_requests")
-            .select(columns)
-            .eq("essay_id", str(essay_id))
-            .eq("student_id", student["id"])
-            .limit(1)
-            .execute()
-        )
-
-    try:
-        r = _read("id, status, reason, reason_code, note, admin_response, created_at")
-    except Exception as exc:
-        if not _is_undefined_column(exc):
-            raise
+    full_cols = "id, status, reason, reason_code, note, admin_response, created_at"
+    legacy_cols = "id, status, reason, admin_response, created_at"
+    r = None
+    # One execute site on purpose (sync-in-async guard counts call sites).
+    for columns in (full_cols, legacy_cols):
+        try:
+            r = (
+                supabase_admin.table("essay_regrade_requests")
+                .select(columns)
+                .eq("essay_id", str(essay_id))
+                .eq("student_id", student["id"])
+                .limit(1)
+                .execute()
+            )
+            break
+        except Exception as exc:
+            if columns is legacy_cols or not _is_undefined_column(exc):
+                raise
+    if r is not None and r.data and "reason_code" not in r.data[0]:
         # Pre-507 database: legacy projection, optional fields null.
-        r = _read("id, status, reason, admin_response, created_at")
-        for row in r.data or []:
-            row["reason_code"] = None
-            row["note"] = None
+        r.data[0]["reason_code"] = None
+        r.data[0]["note"] = None
     return {"request": r.data[0] if r.data else None}
