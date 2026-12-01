@@ -1,8 +1,10 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
 
+import { useLearnerV2 } from '@/components/learner/skill-hub/use-learner-v2';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 import {
@@ -16,10 +18,19 @@ import {
   writingBandLabel,
   writingTipPreview,
 } from '@/lib/writing-result-model.mjs';
+import { fixLink } from '@/lib/fix-link-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { WritingTopFixes } from './writing-top-fixes';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
+
+// The shared result frame (RESULTSHEET-0065 T20) loads only for `learner_v2`:
+// flag off never requests these chunks or their CSS.
+const PendingV2 = dynamic(() => import('./writing-result-v2').then((m) => m.WritingPendingV2), { ssr: false });
+const SourceV2 = dynamic(() => import('./writing-result-v2').then((m) => m.WritingSourceV2), { ssr: false });
+const NextStepsV2 = dynamic(() => import('./writing-result-v2').then((m) => m.WritingNextStepsV2), { ssr: false });
+
+const v2FixLink = (fix: { title: string }) => fixLink({ title: fix.title });
 
 type ResultView =
   | { kind: 'loading' }
@@ -162,7 +173,7 @@ function TabPanel({ active, panel, children }: { active: boolean; panel: TabKey;
   );
 }
 
-function WritingResultReady({ view, essayId }: { view: Extract<ResultView, { kind: 'ready' }>; essayId: string }) {
+function WritingResultReady({ view, essayId, v2 }: { view: Extract<ResultView, { kind: 'ready' }>; essayId: string; v2: boolean }) {
   const { essay, feedback, feedbackJson: fj, instructorNote } = view;
   const [tab, setTab] = useState<TabKey>('tongquan');
   const [regradeRequest, setRegradeRequest] = useState<any>(undefined);
@@ -363,7 +374,8 @@ function WritingResultReady({ view, essayId }: { view: Extract<ResultView, { kin
             <div><p className="review-intro__eyebrow">Lộ trình cải thiện</p><h2 id="review-intro-title">Tập trung vào điều tạo khác biệt cho bài tiếp theo</h2></div>
             <p>Đọc phần ưu tiên trước, đối chiếu trực tiếp với bài viết có đánh dấu lỗi, rồi mới đi sâu vào từng tiêu chí.</p>
           </section>
-          <WritingTopFixes feedbackJson={fj} mistakesTabLabel={TABS.find((item) => item.key === 'loi')!.label} />
+          {v2 ? <SourceV2 feedback={feedback} essay={essay} /> : null}
+          <WritingTopFixes feedbackJson={fj} mistakesTabLabel={TABS.find((item) => item.key === 'loi')!.label} linkFor={v2 ? v2FixLink : undefined} />
           <div className="review-workspace">
             <div className="feedback-column">
               <div className="feedback-column__heading"><div><span>Phản hồi học tập</span><h2>Nhận xét dành cho bạn</h2></div><p>Bắt đầu ở “Ưu tiên”, sau đó chuyển tới lỗi cần sửa.</p></div>
@@ -394,7 +406,7 @@ function WritingResultReady({ view, essayId }: { view: Extract<ResultView, { kin
               {hasInstructorNote ? <TabPanel active={tab === 'note'} panel="note"><section id="section-instructor-note" className="grade-section"><header className="section-header"><h2>💬 Note từ giảng viên</h2></header><div className="section-content" dangerouslySetInnerHTML={{ __html: instructorHtml }} /></section></TabPanel> : null}
             </div>
             <aside className="essay-column" aria-label="Bài viết đã nộp">
-              <section className="essay-section">
+              <section className="essay-section" id={v2 ? 'annotations' : undefined}>
                 <header className="section-header"><div><span className="essay-section__eyebrow">Đối chiếu bài làm</span><h2>📄 Bài viết của bạn</h2></div><span id="word-count" className="word-count">{countWritingWords(essay.essay_text)} từ</span></header>
                 <p className="essay-section__hint">Các đoạn gạch chân là vị trí có nhận xét. Chọn vào đoạn để xem cách sửa.</p>
                 <div id="prompt-box" className="prompt-box" />
@@ -403,6 +415,7 @@ function WritingResultReady({ view, essayId }: { view: Extract<ResultView, { kin
               </section>
             </aside>
           </div>
+          {v2 ? <NextStepsV2 hasAnnotations={Array.isArray(fj.mistakeAnalysis) && fj.mistakeAnalysis.length > 0} /> : null}
         </main>
         {tips.length ? <section id="tips-reco" className="tips-reco"><header className="section-header"><h2>💡 Mẹo viết liên quan</h2></header><div id="tips-reco-list" className="tips-reco__list">{tips.map((tip) => <button type="button" className="tips-reco__card" data-tip-id={tip.id} key={tip.id} onClick={() => setSelectedTip(tip)}><span className="tips-reco__card-title">{tip.title || '(Mẹo viết)'}</span><span className="tips-reco__card-preview">{writingTipPreview(tip.body_markdown)}</span></button>)}</div></section> : null}
       </div>
@@ -413,7 +426,11 @@ function WritingResultReady({ view, essayId }: { view: Extract<ResultView, { kin
   );
 }
 
+// `learner_v2` picks the shared result frame (RESULTSHEET-0065 T20). Off, or the
+// profile not known yet — the default for everyone — keeps the legacy sheet.
 export function WritingResultBehavior() {
+  const { state: learnerV2State, accountId: learnerV2Account } = useLearnerV2();
+  const v2 = learnerV2State === 'on' && Boolean(learnerV2Account);
   const params = useSearchParams();
   const essayId = params?.get('essay_id') || params?.get('id') || '';
   const { status, user } = useAuth();
@@ -481,6 +498,6 @@ export function WritingResultBehavior() {
   if (!accountKey || view.kind === 'loading') return <WritingResultLoading />;
   if (view.kind === 'error') return <ErrorState message={view.message} />;
   if (view.kind === 'flagged') return <FlaggedState essay={view.essay} />;
-  if (view.kind === 'not-delivered') return <PendingState essay={view.essay} />;
-  return <WritingResultReady view={view} essayId={essayId} />;
+  if (view.kind === 'not-delivered') return v2 ? <PendingV2 essay={view.essay} /> : <PendingState essay={view.essay} />;
+  return <WritingResultReady view={view} essayId={essayId} v2={v2} />;
 }
