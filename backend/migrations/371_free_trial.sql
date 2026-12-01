@@ -143,7 +143,7 @@ GRANT SELECT ON trial_private.v_user_activation_evidence TO service_role;
 -- 3. Trigger: NULL -> value only (truth table in plan.md, rows 1-13).
 CREATE OR REPLACE FUNCTION public.trg_users_first_activated_at()
 RETURNS trigger
-LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $$
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
     IF TG_OP = 'INSERT' THEN
         NEW.first_activated_at := coalesce(NEW.first_activated_at,
@@ -278,6 +278,16 @@ CREATE TABLE IF NOT EXISTS public.trial_speaking_results (
     created_at  timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT trial_speaking_user_request_key UNIQUE (user_id, request_key)
 );
+
+-- RLS on, spelled out per table (the repo guard reads these lines).
+ALTER TABLE public.trial_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.trial_usage ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.trial_rate_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.trial_captcha_tokens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.trial_email_tombstones ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.trial_writing_submissions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.trial_speaking_results ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.trial_spend_ledger ENABLE ROW LEVEL SECURITY;
 
 DO $rls$
 DECLARE
