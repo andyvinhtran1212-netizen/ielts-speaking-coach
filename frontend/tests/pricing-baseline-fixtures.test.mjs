@@ -53,6 +53,7 @@ test('both dedicated Pricing suites pass in an isolated checkout without public 
     'frontend/tests/fixtures/pricing-baseline/index.html',
     'frontend/app/(marketing)/pricing/page.tsx',
     'frontend/app/(marketing)/page.tsx',
+    'frontend/lib/public-commerce.mjs', // the /pricing page and its test read the build flag through it
     'frontend/tooling/verify-pricing-redirect-flow.mjs',
     'docs/ROUTE_LEDGER.md',
     '.github/workflows/next-native-browser.yml',
