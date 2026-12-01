@@ -248,6 +248,23 @@ async def _select_user(user_id: str) -> Mapping[str, Any] | None:
     return rows[0] if rows else None
 
 
+async def select_suspended(user_id: str) -> bool:
+    """True when users.suspended_at is set. Reads only columns that exist
+    before migration 371, so a closed-state status never depends on it
+    (FR-020). Raises TrialUnavailable on a failed read."""
+    from database import get_supabase_async
+
+    try:
+        client = await get_supabase_async()
+        resp = await asyncio.wait_for(
+            client.table("users").select("suspended_at").eq("id", user_id).limit(1).execute(),
+            RPC_TIMEOUT_SECONDS)
+    except Exception as exc:  # noqa: BLE001
+        raise TrialUnavailable("suspended read failed") from exc
+    rows = resp.data or []
+    return bool(rows and rows[0].get("suspended_at") is not None)
+
+
 async def _select_trial_block(user_id: str, email_key: str | None) -> tuple[bool, bool]:
     from database import get_supabase_async
 

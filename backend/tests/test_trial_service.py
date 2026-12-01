@@ -31,7 +31,12 @@ def client(monkeypatch):
         return True
 
     monkeypatch.setattr(R, "get_supabase_user", user)
+    async def susp(_):
+        calls["db"] += 1
+        return False
+
     monkeypatch.setattr(T, "_select_user", sel)
+    monkeypatch.setattr(T, "select_suspended", susp)
     monkeypatch.setattr(T, "current_state", state)
     monkeypatch.setattr(T, "is_trial_eligible", elig)
     monkeypatch.delenv("TRIAL_KILL_SWITCH", raising=False)
@@ -80,15 +85,15 @@ def test_not_eligible_is_200_false_and_suspended_is_403(client, monkeypatch):
     assert client.get("/api/trial/status", headers=H).json()["eligible"] is False
 
     async def sus(_):
-        return {"suspended_at": "2026-11-01"}
-    monkeypatch.setattr(T, "_select_user", sus)
+        return True
+    monkeypatch.setattr(T, "select_suspended", sus)
     assert client.get("/api/trial/status", headers=H).status_code == 403
 
 
 def test_read_failure_is_503_trial_unavailable(client, monkeypatch):
     async def bad(_):
         raise T.TrialUnavailable("x")
-    monkeypatch.setattr(T, "_select_user", bad)
+    monkeypatch.setattr(T, "select_suspended", bad)
     r = client.get("/api/trial/status", headers=H)
     assert r.status_code == 503 and r.json()["detail"] == "trial_unavailable"
 
@@ -194,3 +199,80 @@ def test_settle_validates_outcome_and_wraps_errors(monkeypatch):
     monkeypatch.setattr(T, "_rpc", boom)
     with pytest.raises(T.TrialUnavailable):
         _run(T.settle("u1", "r1", "released", None, None))
+
+
+# ── closed-state status must not depend on 371 or optional secrets ──────────
+
+class _Missing(Exception):
+    pass
+
+
+class _Q:
+    def __init__(self, name, cols):
+        self.name, self.cols = name, cols
+
+    def __getattr__(self, _):
+        return lambda *a, **k: self
+
+    async def execute(self):
+        # Before migration 371: no trial_* table and no first_activated_at column.
+        if self.name.startswith("trial_") or "first_activated_at" in self.cols:
+            raise _Missing(self.name)
+
+        class R:
+            data = [{"suspended_at": None}]
+        return R()
+
+
+class _FakeDB:
+    def table(self, name):
+        class T_:
+            def select(_, cols="*"):
+                return _Q(name, cols)
+        return T_()
+
+
+@pytest.fixture
+def pre371(monkeypatch):
+    import database
+
+    async def get():
+        return _FakeDB()
+
+    async def user(authorization):
+        return AUTH
+
+    async def flag(key):
+        return {T.FLAG_NAME: flag.value}.get(key)
+    flag.value = False
+    monkeypatch.setattr(database, "get_supabase_async", get)
+    monkeypatch.setattr(R, "get_supabase_user", user)
+    monkeypatch.setattr(T, "read_flag", flag)
+    for n in ("TRIAL_KILL_SWITCH", "AI_KILL_SWITCH", "TRIAL_HASH_SALT"):
+        monkeypatch.delenv(n, raising=False)
+    app = FastAPI()
+    app.include_router(R.router)
+    c = TestClient(app)
+    c.flag = flag
+    return c
+
+
+def test_flag_off_before_371_is_200_disabled(pre371):
+    r = pre371.get("/api/trial/status", headers=H)
+    assert r.status_code == 200
+    assert r.json() == {"open": False, "reason": "disabled", "eligible": False}
+
+
+def test_flag_on_but_unconfigured_is_200_paused_without_salt_or_tables(pre371):
+    pre371.flag.value = True  # invariant/captcha flags read as None -> paused
+    r = pre371.get("/api/trial/status", headers=H)
+    assert r.status_code == 200
+    assert r.json() == {"open": False, "reason": "paused", "eligible": False}
+
+
+def test_eligibility_failure_is_false_not_503_when_open(pre371, monkeypatch):
+    async def opened(env=None):
+        return True, None
+    monkeypatch.setattr(T, "current_state", opened)
+    r = pre371.get("/api/trial/status", headers=H)  # 371 tables missing, no salt
+    assert r.status_code == 200 and r.json() == {"open": True, "eligible": False}

@@ -27,11 +27,19 @@ async def trial_status(authorization: str | None = Header(default=None)):
     auth_user = await get_supabase_user(authorization)
     user_id = auth_user.get("id")
     try:
-        row = await trial._select_user(user_id) if user_id else None
-        if row is not None and row.get("suspended_at") is not None:
+        # Only pre-371 columns up to here: a closed programme (flag off before
+        # migration 371, paused for missing config) must still answer 200.
+        if user_id and await trial.select_suspended(user_id):
             raise HTTPException(status_code=403, detail="trial_not_eligible")
         open_, reason = await trial.current_state()
-        eligible = await trial.is_trial_eligible(user_id, auth_user) if user_id else False
     except trial.TrialUnavailable:
         raise HTTPException(status_code=503, detail="trial_unavailable")
+    eligible = False
+    if user_id and reason not in ("disabled", "paused"):
+        # Eligibility needs 371 tables and TRIAL_HASH_SALT; any failure there
+        # is "not eligible", never a 503 for the status read (fail closed).
+        try:
+            eligible = await trial.is_trial_eligible(user_id, auth_user)
+        except trial.TrialUnavailable:
+            eligible = False
     return trial.status_payload(open_=open_, reason=reason, eligible=eligible)
