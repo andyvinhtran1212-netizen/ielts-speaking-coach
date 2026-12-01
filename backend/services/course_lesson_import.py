@@ -25,7 +25,9 @@ from typing import Any
 
 import yaml
 
-LESSON_CODE_RE = re.compile(r"^[A-Z0-9][A-Z0-9-]{0,15}$")
+LESSON_CODE_RE = re.compile(r"[A-Z0-9][A-Z0-9-]{0,15}")  # used with fullmatch: "$" would accept a trailing "\n"
+YOUTUBE_REF_RE = re.compile(r"[A-Za-z0-9_-]{11}")  # an 11-char video id, never a URL or query
+MAX_FILE_BYTES = 1_000_000
 VIDEO_SOURCES = ("youtube", "private_host")
 # The only columns the import writes. Flags are deliberately absent.
 WRITE_FIELDS = (
@@ -68,6 +70,7 @@ class ParsedCourse:
     code: str | None = None
     lessons: list[ParsedLesson] = field(default_factory=list)
     problems: list[Problem] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
 
 def _line_of(text: str, key: str, offset: int = 0) -> int | None:
@@ -100,6 +103,20 @@ def _text(value: Any) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _read_text(path: Path, rel: str, problems: list) -> str | None:
+    """Read one source file; a bad file becomes a Problem instead of a traceback."""
+    try:
+        if path.stat().st_size > MAX_FILE_BYTES:
+            problems.append(Problem(rel, None, f"file lớn hơn {MAX_FILE_BYTES} byte"))
+            return None
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        problems.append(Problem(rel, None, "file không phải UTF-8"))
+    except OSError as exc:
+        problems.append(Problem(rel, None, f"không đọc được file: {exc.strerror or exc}"))
+    return None
+
+
 def parse_course_dir(source: Path, course_code: str) -> ParsedCourse:
     """Parse every lesson under `source`; never raises on bad content."""
     out = ParsedCourse()
@@ -112,16 +129,19 @@ def parse_course_dir(source: Path, course_code: str) -> ParsedCourse:
     if not course_file.is_file():
         problems.append(Problem("course.yaml", None, "thiếu file course.yaml"))
     else:
-        data = _load_yaml(course_file, "course.yaml", course_file.read_text(encoding="utf-8"), problems)
+        course_text = _read_text(course_file, "course.yaml", problems)
+        data = _load_yaml(course_file, "course.yaml", course_text, problems) if course_text is not None else None
         if data is not None:
             out.code = _text(data.get("code"))
             if out.code != course_code:
-                problems.append(Problem("course.yaml", _line_of(course_file.read_text(encoding="utf-8"), "code"),
+                problems.append(Problem("course.yaml", _line_of(course_text, "code"),
                                         f"code {data.get('code')!r} không khớp --course {course_code!r}"))
 
     stage_dirs = sorted(p for p in source.iterdir() if p.is_dir() and _STAGE_DIR_RE.match(p.name))
     if not stage_dirs:
         problems.append(Problem(str(source), None, "không có thư mục chặng nào (S01-<slug>)"))
+    for skipped in sorted(p for p in source.iterdir() if p.is_dir() and not _STAGE_DIR_RE.match(p.name)):
+        out.warnings.append(f"{skipped.name}/: tên thư mục không khớp S<số>-<slug>, bị bỏ qua")
     for stage_dir in stage_dirs:
         _parse_stage(source, stage_dir, out)
     return out
@@ -135,8 +155,8 @@ def _parse_stage(source: Path, stage_dir: Path, out: ParsedCourse) -> None:
     if not stage_file.is_file():
         problems.append(Problem(rel_stage, None, "thiếu file stage.yaml"))
     else:
-        text = stage_file.read_text(encoding="utf-8")
-        data = _load_yaml(stage_file, rel_stage, text, problems)
+        text = _read_text(stage_file, rel_stage, problems)
+        data = _load_yaml(stage_file, rel_stage, text, problems) if text is not None else None
         if data is not None:
             stage_no, stage_title = _int(data.get("stage_no")), _text(data.get("title"))
             if stage_no is None or stage_no <= 0:
@@ -151,7 +171,9 @@ def _parse_stage(source: Path, stage_dir: Path, out: ParsedCourse) -> None:
 
 def _parse_lesson(path: Path, rel: str, stage_no, stage_title, out: ParsedCourse) -> None:
     problems = out.problems
-    raw = path.read_text(encoding="utf-8")
+    raw = _read_text(path, rel, problems)
+    if raw is None:
+        return
     match = _FRONT_MATTER_RE.match(raw)
     if not match:
         problems.append(Problem(rel, 1, "thiếu front matter YAML (khối --- ở đầu file)"))
@@ -166,7 +188,7 @@ def _parse_lesson(path: Path, rel: str, stage_no, stage_title, out: ParsedCourse
         problems.append(Problem(rel, _line_of(fm_text, key, offset=1), f"{key}: {message}"))
 
     code = _text(data.get("lesson_code"))
-    if code is None or not LESSON_CODE_RE.match(code):
+    if code is None or not LESSON_CODE_RE.fullmatch(code):
         bad("lesson_code", f"{data.get('lesson_code')!r} không khớp ^[A-Z0-9][A-Z0-9-]{{0,15}}$")
     no = _int(data.get("lesson_no"))
     if no is None or no <= 0:
@@ -190,6 +212,8 @@ def _parse_lesson(path: Path, rel: str, stage_no, stage_title, out: ParsedCourse
                 bad("video", f"source phải là một trong {', '.join(VIDEO_SOURCES)}")
             if not video_ref or not video_ref.strip():
                 bad("video", "ref không được rỗng")
+            elif video_source == "youtube" and not YOUTUBE_REF_RE.fullmatch(video_ref):
+                bad("video", "ref youtube phải là mã video 11 ký tự [A-Za-z0-9_-], không phải URL")
             if "seconds" in video and video["seconds"] is not None:
                 video_seconds = _int(video["seconds"])
                 if video_seconds is None or video_seconds <= 0:
@@ -269,6 +293,6 @@ def build_plan(parsed: ParsedCourse, existing: list[dict], banks_by_code: dict[s
             action = "update"
         items.append(PlanItem(action, lesson, row))
 
-    warnings = [f"{code}: có trong DB nhưng không có trong thư mục; giữ nguyên, không xoá"
+    warnings = list(parsed.warnings) + [f"{code}: có trong DB nhưng không có trong thư mục; giữ nguyên, không xoá"
                 for code in sorted(by_code) if code not in seen_code]
     return items, warnings, problems
