@@ -4,6 +4,8 @@ Playwright browser tests for the pronunciation drilldown modal's rendering and
 dismissal behavior. These retained fixture checks exercise browser behavior
 that source scans cannot establish. They do not cover application persistence.
 
+New tests assert behaviour, not source text: see [AGENTS.md › Testing / verification expectations › New tests](../../../AGENTS.md#new-tests).
+
 ## Scope
 - `modal_renders.spec.js` — weak-word badge → modal opens **centered + visible** (guards the 15.1.2 bottom-left regression).
 - `modal_dismisses.spec.js` — ESC and the close button dismiss the modal.
