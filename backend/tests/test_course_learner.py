@@ -321,6 +321,20 @@ def test_position_is_clamped_on_the_server(client, env, engine):
     assert engine.calls[-1]["pos"] == 0
 
 
+def test_a_youtube_lesson_without_a_duration_saves_position_and_can_be_completed_by_hand(client, env, engine):
+    """Codex P2 on a0c6230e: video_seconds NULL must not pin the position at 0 or block completion."""
+    env["db"].tables["course_lessons"].append(
+        lesson(5, "B05", video_source="youtube", video_ref="dQw4w9WgXcQ", video_seconds=None))
+    L5 = str(env["db"].tables["course_lessons"][-1]["id"])
+    patch_progress(client, L5, {"video_position_seconds": 123})
+    call = engine.calls[-1]
+    assert call["pos"] == 123 and call["threshold"] is None and call["manual"] is False
+    patch_progress(client, L5, {"video_position_seconds": 9_999_999})
+    assert engine.calls[-1]["pos"] == 86_400
+    patch_progress(client, L5, {"video_position_seconds": 123, "completed": True})
+    assert engine.calls[-1]["manual"] is True
+
+
 def test_writes_use_the_callers_id_from_the_token(client, env, engine):
     patch_progress(client, L2, {"video_position_seconds": 5, "opened": True})
     call = engine.calls[-1]

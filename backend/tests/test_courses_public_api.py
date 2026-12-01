@@ -223,3 +223,41 @@ def test_an_outline_read_failure_is_503_not_a_wrong_catalog(client, catalog, mon
     monkeypatch.setattr(course_outline, "fetch_published_lessons", boom)
     assert client.get("/api/courses/ielts-6").status_code == 503
     assert client.get("/api/courses").status_code == 503
+
+
+class _PgError(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+@pytest.mark.parametrize("code,message", [
+    ("PGRST205", "Could not find the table 'public.course_lessons' in the schema cache"),
+    ("42P01", 'relation "public.course_lessons" does not exist'),
+])
+def test_before_migration_506_the_catalog_keeps_its_g04_shape(client, catalog, monkeypatch, code, message):
+    """Repo Guard HOLD on a0c6230e: a missing course_lessons table is not an outage."""
+    def missing(course_id, columns=None):
+        raise _PgError(code, message)
+    monkeypatch.setattr(course_outline, "fetch_published_lessons", missing)
+    listing = client.get("/api/courses")
+    assert listing.status_code == 200
+    (item,) = listing.json()["items"]
+    assert item["slug"] == "ielts-6" and item["lesson_count"] is None
+    detail = client.get("/api/courses/ielts-6")
+    assert detail.status_code == 200
+    body = detail.json()
+    assert body["slug"] == "ielts-6" and body["lesson_count"] is None and body["chapters"] is None
+
+
+@pytest.mark.parametrize("exc", [
+    _PgError("42501", "permission denied for table course_lessons"),
+    _PgError("PGRST205", "Could not find the table 'public.some_other_table' in the schema cache"),
+    RuntimeError("connection reset"),
+])
+def test_any_other_outline_read_error_stays_503(client, catalog, monkeypatch, exc):
+    def boom(course_id, columns=None):
+        raise exc
+    monkeypatch.setattr(course_outline, "fetch_published_lessons", boom)
+    assert client.get("/api/courses").status_code == 503
+    assert client.get("/api/courses/ielts-6").status_code == 503

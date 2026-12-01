@@ -20,6 +20,16 @@ LESSON_COLUMNS = ("id, course_id, stage_no, stage_title, lesson_no, lesson_code,
 _PAGE = 1000
 
 
+def is_lessons_table_missing(exc: BaseException) -> bool:
+    """True only when the read failed because course_lessons itself is absent
+    (migration 506 not applied / not in the schema cache); any other failure is real."""
+    code = str(getattr(exc, "code", "") or "").upper()
+    text = (str(exc) + " " + str(getattr(exc, "message", "") or "")).lower()
+    if code in {"42P01", "PGRST205"}:
+        return "course_lessons" in text or not text.strip()
+    return "course_lessons" in text and ("does not exist" in text or "schema cache" in text)
+
+
 def lesson_kind(row: dict) -> str:
     """FR-044: a video wins, then a practice bank, else reading."""
     if row.get("video_source"):
@@ -71,7 +81,12 @@ def public_outline(product: dict) -> dict:
     course_id = product.get("course_id")
     if not course_id:
         return {"lesson_count": None, "chapters": None}
-    rows = fetch_published_lessons(course_id)
+    try:
+        rows = fetch_published_lessons(course_id)
+    except Exception as exc:  # noqa: BLE001
+        if is_lessons_table_missing(exc):  # before migration 506 the catalog keeps its G04 shape
+            return {"lesson_count": None, "chapters": None}
+        raise
     if not rows:
         return {"lesson_count": None, "chapters": None}
     slug = product.get("slug")

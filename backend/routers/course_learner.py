@@ -256,13 +256,24 @@ def _course_of(course_id: str) -> Optional[dict]:
     return rows[0] if rows else None
 
 
+_UNKNOWN_DURATION_CAP = 86_400  # a position is accepted up to 24 h when the duration is not recorded
+
+
 def plan_progress(lesson: dict, body: ProgressPatch) -> dict:
-    """Server-side clamp and completion rule (FR-046); the client config is never consulted."""
+    """Server-side clamp and completion rule (FR-046); the client config is never consulted.
+
+    Known duration (video_seconds > 0): position is clamped to it and the lesson
+    completes automatically at ceil(ratio x duration). Unknown duration (a YouTube
+    lesson published without video_seconds): the position is still saved (clamped
+    to 24 h, never negative), there is no automatic threshold, and the learner may
+    mark the lesson complete by hand, so it can never be stuck unfinished."""
     playable = outline.video_available(lesson)
     seconds = int(lesson.get("video_seconds") or 0) if playable else 0
-    pos = max(0, min(int(body.video_position_seconds), seconds))
-    threshold = math.ceil(settings.COURSE_LESSON_DONE_RATIO * seconds) if playable and seconds > 0 else None
-    return {"pos": pos, "manual": bool(body.completed) and not playable, "threshold": threshold,
+    timed = playable and seconds > 0
+    cap = seconds if timed else (_UNKNOWN_DURATION_CAP if playable else 0)
+    pos = max(0, min(int(body.video_position_seconds), cap))
+    threshold = math.ceil(settings.COURSE_LESSON_DONE_RATIO * seconds) if timed else None
+    return {"pos": pos, "manual": bool(body.completed) and not timed, "threshold": threshold,
             "opened": bool(body.opened)}
 
 
