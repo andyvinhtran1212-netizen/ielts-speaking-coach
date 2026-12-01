@@ -724,6 +724,7 @@ def test_bank_read_of_an_opened_timed_assignment_returns_the_bank_while_in_maint
     assert r.status_code == 200, r.text
     assert r.json()["questions"], r.text
     assert [name for name, _ in fake.rpc_calls] == ["quiz_start_timed_course_session"]
+    assert fake.rpc_calls[0][1]["p_create_if_missing"] is False   # a read never creates the session
 
 
 def test_bank_read_of_an_unopened_timed_assignment_is_refused_and_starts_nothing(client):
@@ -746,13 +747,13 @@ def test_bank_read_of_an_unopened_timed_assignment_works_when_the_flag_is_off(cl
 # recorded as `retry_full`: it starts no clock and creates no session (the session that follows goes
 # through POST /sessions, which is guarded). So it is running work and stays open in maintenance.
 
-def _full_retry_patches():
+def _full_retry_patches(*, opened: bool = True):
     from routers import quiz
     from services import quiz_service
 
     item = {
         "id": "item-1", "assignment_id": "asg-1", "updated_at": "2026-12-01T09:00:00+00:00",
-        "opened_at": "2026-12-01T08:00:00+00:00", "passed_at": None, "content_config": {},
+        "opened_at": "2026-12-01T08:00:00+00:00" if opened else None, "passed_at": None, "content_config": {},
         "mastery": {"attempts": [{"phase": "run", "completed": True, "pct": 30, "next_action": "retry_full"}]},
     }
     writes: list[dict] = []
@@ -785,8 +786,9 @@ def _post_full_retry(client):
     return client.post("/api/quiz/course/full-retry", headers=AUTH, json={"bank_id": TEST_ID, "class_item": "item-1"})
 
 
-def test_course_full_retry_of_a_running_assignment_is_not_blocked_in_maintenance(client):
-    patches, writes = _full_retry_patches()
+@pytest.mark.parametrize("opened", [True, False])
+def test_course_full_retry_only_flips_the_pending_flag_so_it_stays_open_in_maintenance(client, opened):
+    patches, writes = _full_retry_patches(opened=opened)
     with _flag(True):
         r = _run(patches, lambda: _post_full_retry(client))
     assert r.status_code == 200, r.text
