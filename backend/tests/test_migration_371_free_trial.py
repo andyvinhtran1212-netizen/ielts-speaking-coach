@@ -433,6 +433,8 @@ async def test_no_account_blocked_and_invalid_limits_refuse(pg):
         for bad in ("NaN", "Infinity", 1.5):
             assert (await pg.reserve(ok, limits={**LIMITS, key: bad}))["reason"] == "limits_invalid", (key, bad)
     assert (await pg.reserve(ok, limits={**LIMITS, "in_flight_hours": -1}))["reason"] == "limits_invalid"
+    for key in ("day_cap_anthropic", "day_cap_total", "total_cap_openai", "total_cap_total"):
+        assert (await pg.reserve(ok, limits={**LIMITS, key: 1e30}))["reason"] == "limits_invalid", key
     assert await pg.con.fetchval("SELECT count(*) FROM trial_usage") == 0
     assert await pg.con.fetchval("SELECT count(*) FROM trial_spend_ledger") == 0
     with pytest.raises(asyncpg.PostgresError, match="trial_invalid_kind"):

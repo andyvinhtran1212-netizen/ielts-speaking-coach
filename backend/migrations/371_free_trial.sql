@@ -363,6 +363,8 @@ BEGIN
        OR v_lim_day < 0 OR v_lim_total < 0 OR v_window < interval '0'
        OR v_res_a < 0 OR v_res_o < 0 OR v_dcap_a < 0 OR v_dcap_o < 0 OR v_dcap_t < 0
        OR v_tcap_a < 0 OR v_tcap_o < 0 OR v_tcap_t < 0
+       OR v_dcap_a > 10000000 OR v_dcap_o > 10000000 OR v_dcap_t > 10000000
+       OR v_tcap_a > 10000000 OR v_tcap_o > 10000000 OR v_tcap_t > 10000000
        OR v_res_a = ANY (v_nan) OR v_res_o = ANY (v_nan)
        OR v_dcap_a = ANY (v_nan) OR v_dcap_o = ANY (v_nan) OR v_dcap_t = ANY (v_nan)
        OR v_tcap_a = ANY (v_nan) OR v_tcap_o = ANY (v_nan) OR v_tcap_t = ANY (v_nan) THEN
@@ -468,6 +470,9 @@ BEGIN
     END IF;
     p_actual_anthropic_usd := pg_catalog.round(p_actual_anthropic_usd, 4);
     p_actual_openai_usd    := pg_catalog.round(p_actual_openai_usd, 4);
+    -- Same lock order as reserve (site lock first), so the two ledger rows are never
+    -- locked in opposite orders by a reserve and a settle.
+    PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('trial-site-caps', 0));
     UPDATE public.trial_usage
        SET status     = CASE WHEN p_outcome = 'released' THEN 'released' ELSE 'consumed' END,
            reason     = CASE WHEN p_outcome = 'timeout_settled' THEN 'timeout_settled' ELSE reason END,
