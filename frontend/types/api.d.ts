@@ -14218,6 +14218,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/mock-exams/sittings/{sitting_id}/writing-not-applicable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Writing Not Applicable
+         * @description MOCKLRONLY-0104: record that Writing does not apply to ONE closed
+         *     sequential sitting whose configured Listening/Reading are submitted, then
+         *     queue its review. Admin only; never releases results.
+         */
+        post: operations["writing_not_applicable_admin_mock_exams_sittings__sitting_id__writing_not_applicable_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/mock-exams/sittings/{sitting_id}/void": {
         parameters: {
             query?: never;
@@ -27834,6 +27856,26 @@ export interface components {
             detailed_rubric: string;
             /** Writing Skill */
             writing_skill: string;
+        };
+        /** WritingNotApplicableBody */
+        WritingNotApplicableBody: {
+            /** Reason */
+            reason: string;
+        };
+        /** WritingNotApplicableResponse */
+        WritingNotApplicableResponse: {
+            /** Sitting Id */
+            sitting_id: string;
+            /** Status */
+            status?: string | null;
+            /** Writing Not Applicable */
+            writing_not_applicable: boolean;
+            /** Writing Not Applicable At */
+            writing_not_applicable_at?: string | null;
+            /** Review Id */
+            review_id?: string | null;
+            /** Already Marked */
+            already_marked: boolean;
         };
         /** WritingOverviewOut */
         WritingOverviewOut: {
@@ -53422,6 +53464,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    writing_not_applicable_admin_mock_exams_sittings__sitting_id__writing_not_applicable_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                sitting_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WritingNotApplicableBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WritingNotApplicableResponse"];
                 };
             };
             /** @description Validation Error */
