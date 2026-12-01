@@ -347,7 +347,7 @@ app.include_router(me_access_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(enrollment_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(account_data_router, dependencies=_ACTIVE_LEARNER)  # ACCOUNTDATA-0100
 app.include_router(grammar_router, dependencies=_ACTIVE_LEARNER)
-app.include_router(grammar_diagnostic_router, dependencies=_ACTIVE_LEARNER)
+app.include_router(grammar_diagnostic_router, dependencies=_LEARNER_WRITE)
 app.include_router(admin_grammar_diagnostic_router)
 app.include_router(pronunciation_router, dependencies=_LEARNER_WRITE)
 app.include_router(sitemap_router)

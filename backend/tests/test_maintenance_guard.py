@@ -19,13 +19,37 @@ GUARDED = {
     "listening_source_collection_router", "quiz_player_router", "vocabulary_bank_router",
     "vocab_units_router", "vocabulary_sets_router", "grammar_lesson_router", "class_student_router",
     "advanced_vocab_router", "pronunciation_router", "kp_router",
-    "review_notes_router", "mock_attempt_flags_router",
+    "review_notes_router", "mock_attempt_flags_router", "grammar_diagnostic_router",
 }
 # Must stay open in maintenance: sign-in, accounts, orders, catalogue, public reads, telemetry.
 OPEN = {
     "auth_router", "account_session_router", "enrollment_router", "me_access_router",
     "courses_public_router", "account_data_router", "library_router", "analytics_router",
     "export_router", "health_router", "site_info_router", "grammar_router",
+}
+
+# Every router that carries `_ACTIVE_LEARNER` (learner-authenticated but NOT guarded
+# in maintenance) must be listed here WITH A REASON. A new learner router added with
+# `_ACTIVE_LEARNER` fails `test_every_unguarded_learner_router_is_justified` until it
+# is either moved to `_LEARNER_WRITE` or justified here: default is block.
+UNGUARDED_REASON = {
+    "auth_router": "sign-in and session; learners must be able to sign in/out",
+    "account_session_router": "session management and sign-out (COURSEACCESS-0055)",
+    "enrollment_router": "orders and enrolment are not learning writes",
+    "me_access_router": "read-only access state",
+    "courses_public_router": "public course catalogue reads",
+    "account_data_router": "account data export/delete rights (ACCOUNTDATA-0100)",
+    "library_router": "public Library reads",
+    "analytics_router": "telemetry; losing it is preferable to errors",
+    "export_router": "read-only export of the learner's own data",
+    "grammar_router": "public Grammar Wiki reads",
+    "dashboard_router": "read-only dashboard",
+    "student_home_router": "reads plus one idempotent 'seen' marker",
+    "vocabulary_router": "read-only vocabulary lookups",
+    "feedback_router": "learners must be able to report problems during maintenance",
+    "course_open_alerts_router": "waiting-list alert subscribe/unsubscribe, not learning data",
+    "tts_router": "stateless audio generation, writes no learner data",
+    "course_pronunciation_router": "kept on _ACTIVE_LEARNER: test_course_pronunciation asserts its exact dependency text; follow-up to guard it",
 }
 
 
@@ -112,3 +136,13 @@ def test_default_flag_state_is_off_without_a_row(monkeypatch):
     monkeypatch.setattr(runtime_flags, "_flag_query", lambda key: (lambda db: _Q()))
     assert runtime_flags.is_enabled("maintenance_mode", default=False, on_error=False) is False
     runtime_flags.clear_cache()
+
+
+def test_every_unguarded_learner_router_is_justified():
+    lines = _include_lines()
+    unguarded = {name for name, deps in lines if deps == "_ACTIVE_LEARNER"}
+    assert unguarded == set(UNGUARDED_REASON), (
+        "a learner router uses _ACTIVE_LEARNER without a reason: guard it with "
+        "_LEARNER_WRITE or add it to UNGUARDED_REASON with why it must stay open in maintenance"
+    )
+    assert all(reason.strip() for reason in UNGUARDED_REASON.values())
