@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
 import { Button } from '../button';
@@ -99,7 +100,7 @@ export function PublicTopNav({ active, mobileExtraItem, account }: PublicTopNavP
 
         <div className={styles.actions}>
           {account ?? <ThemeMenu className={styles.wideOnly} />}
-          {account ? null : <a href={PUBLIC_HREF.login} className={styles.login}>Đăng nhập</a>}
+          {account ? null : <Link href={PUBLIC_HREF.login} className={styles.login}>Đăng nhập</Link>}
           <Button href={cta.href} variant="primary" size="md" className={styles.wideOnly}>{cta.label}</Button>
           <IconButton
             data-menu-trigger=""
