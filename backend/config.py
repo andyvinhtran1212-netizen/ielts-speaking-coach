@@ -356,9 +356,6 @@ class Settings(BaseSettings):
     # speaking-grader seam): "" | "timeout" | "429" | "5xx" | "malformed".
     GRADING_FIXTURE_FAULT: str = ""
 
-    # Google Cloud TTS
-    GOOGLE_APPLICATION_CREDENTIALS: str = ""
-
     # Azure Cognitive Services — Pronunciation Assessment
     AZURE_SPEECH_KEY: str = ""
     AZURE_SPEECH_REGION: str = ""   # e.g. "eastus", "southeastasia"
