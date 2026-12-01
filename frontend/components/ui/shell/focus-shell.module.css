@@ -202,6 +202,22 @@ body:has(.shell:not([data-demo])) { margin: 0; }
   /* Room for the title: plain statuses and the timer label leave the bar (the sheet's phone bar). */
   .end .status:not(.recording),
   .timerLabel { display: none; }
+  /*
+   * An optional test shows two buttons on the left (Leave + Abandon). With the timer and
+   * tools they are wider than the phone, so the page scrolled sideways and the timer was
+   * cut ("13:5"). Two rows instead: the buttons, then the title (gives way with "…") and
+   * the right slot. One-button bars keep the single row.
+   */
+  .bar:has(.start > :nth-child(2)) {
+    height: auto;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "start start" "title end";
+    row-gap: var(--av2-space-3);
+    padding-block: var(--av2-space-3);
+  }
+  .bar:has(.start > :nth-child(2)) .start { grid-area: start; flex-wrap: wrap; min-width: 0; }
+  .bar:has(.start > :nth-child(2)) .title.title { grid-area: title; text-align: start; }
+  .bar:has(.start > :nth-child(2)) .end { grid-area: end; }
   .subline.subline {
     display: block;
     flex-shrink: 0;
