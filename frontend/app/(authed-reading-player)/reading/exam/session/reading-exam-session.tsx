@@ -1226,7 +1226,14 @@ export function ReadingExamSession() {
     const path = params.share
       ? `/api/reading/test/share/${encodeURIComponent(params.share)}/boot`
       : queryWithClassItem(`/api/reading/test/${encodeURIComponent(params.testId!)}/boot`, params.classItem, params.sittingId);
-    const payload = await window.api.getWith<any>(path, params.share ? anonHeaders() : passwordHeaders(), params.share ? { noRedirect: true } : undefined);
+    // noRedirect: a 401 here must keep the learner in the room (sign-in recovery), never bounce to /login.
+    let payload: any;
+    try {
+      payload = await window.api.getWith<any>(path, params.share ? anonHeaders() : passwordHeaders(), { noRedirect: true });
+    } catch (caught: any) {
+      if (caught?.status === 401) setSessionState('expired');
+      throw caught;
+    }
     const fresh = (normalizeReadingBoot(payload, params.testId) as { inProgress: (Attempt & { answers: any[] }) | null }).inProgress;
     if (!fresh || fresh.attempt_id !== attempt.attempt_id) return;
     const server = answersFromRows(fresh.answers);
@@ -1496,6 +1503,10 @@ export function ReadingExamSession() {
           ask={ask}
           onAskChoice={chooseAsk}
           notes={<>
+            <label className="reading-next-setting-field"><span>Text size</span>{' '}
+              <select value={displaySize} onChange={(event) => setDisplaySize(event.target.value)}>
+                <option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option>
+              </select></label>
             {preview ? <p role="status"><strong>Admin preview</strong> — preview only. Answers stay in this tab and no test attempt or result is saved.{' '}
               <a href={`/reading/review?admin_test_id=${encodeURIComponent(test.test_id)}`}>Review answers</a>{' '}
               <a href={backHref}>Back to tests</a></p> : null}

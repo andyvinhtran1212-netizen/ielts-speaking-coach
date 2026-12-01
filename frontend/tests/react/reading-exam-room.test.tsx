@@ -188,6 +188,28 @@ describe('flag on: in progress', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it('changes the text size from the room without touching answers', async () => {
+    await enter();
+    fireEvent.change(screen.getByLabelText('Text size'), { target: { value: 'large' } });
+    expect(document.body.dataset.textSize).toBe('large');
+    expect((screen.getByLabelText('Answer 1') as HTMLInputElement).value).toBe('Smith');
+    expect(api.patchWith).not.toHaveBeenCalled();
+  });
+
+  it('reads the attempt without a login redirect and stays in the room on a 401', async () => {
+    let calls = 0;
+    setup({ boot: () => {
+      calls += 1;
+      return calls === 1 ? { test: test(), in_progress: attempt({ answers: [{ q_num: 1, user_answer: 'Smith' }] }) } : Object.assign(new Error('HTTP 401'), { status: 401 });
+    } });
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(calls).toBeGreaterThan(1));
+    const reload = api.getWith.mock.calls.filter(([url]) => String(url).includes('/boot')).at(-1)!;
+    expect(reload[2]).toMatchObject({ noRedirect: true });
+    expect(screen.getByLabelText('Reading passage')).toBeTruthy();
+  });
+
   it('submits an attempt whose time already ran out once this tab is the writer', async () => {
     setup({ boot: () => ({ test: test(), in_progress: attempt({ started_at: new Date(Date.now() - 2 * 3600_000).toISOString() }) }) });
     render(<ReadingExamSession />);
