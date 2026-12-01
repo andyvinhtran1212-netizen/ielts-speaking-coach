@@ -35,7 +35,7 @@
     "@sentry/browser": "11.10.0",
     "@sentry/nextjs": "11.10.0",
     "@supabase/supabase-js": "2.107.0",
-    "chart.js": "4.5.1",
+    "chart.js": "4.6.2",
     "dompurify": "3.5.0",
     "lucide": "1.81.0",
     "marked": "12.0.2",
