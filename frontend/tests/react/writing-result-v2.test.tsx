@@ -118,7 +118,7 @@ it('flag on: an unknown band source shows no source line', async () => {
   expect(screen.queryByText('Nguồn chấm')).toBeNull();
 });
 
-it('flag on: an open Writing assignment is offered as "Bài tiếp" with its title', async () => {
+it('flag on: "Bài tiếp" is the Writing hub; an open assignment is not advertised without a destination that opens it', async () => {
   learnerV2.state = 'on';
   mount(delivered(), <WritingResultBehavior />, {
     has_class: true,
@@ -128,14 +128,11 @@ it('flag on: an open Writing assignment is offered as "Bài tiếp" with its tit
       assignment: { id: 'a1', title: 'Essay tuần 3', skill: 'writing', due_at: '2099-01-01T00:00:00Z' },
     }],
   });
-  await waitFor(() => expect(screen.getByText('Essay tuần 3')).toBeTruthy());
-});
-
-it('flag on: a failed assignments read falls back to the hub, nothing breaks', async () => {
-  learnerV2.state = 'on';
-  mount(delivered(), <WritingResultBehavior />, new Error('boom'));
   const next = await screen.findByRole('region', { name: 'Làm gì tiếp' });
   expect(within(next).getByRole('link', { name: 'Bài tiếp' }).getAttribute('href')).toBe('/writing/dashboard');
+  expect(within(next).getByText('Trang kỹ năng')).toBeTruthy();
+  expect(screen.queryByText('Essay tuần 3')).toBeNull();
+  expect(calls.some((path) => path.includes('/api/class/my-assignments'))).toBe(false);
 });
 
 it.each([
@@ -157,5 +154,17 @@ it('flag off, waiting: the legacy card, unchanged', async () => {
   const body = { essay: { id: 'essay-1', status: 'graded', task_type: 'task2', prompt_text: 'P', essay_text: 'E', created_at: '2026-10-30T00:00:00Z' }, feedback: null };
   mount(body, <WritingResultBehavior />);
   expect((await screen.findByRole('heading', { name: 'Bài đang được duyệt' })).id).toBe('not-delivered-title');
+  expect(screen.queryByRole('list', { name: 'Tiến trình bài viết' })).toBeNull();
+});
+
+it.each([
+  ['delivered', 'feedback read failed (feedback: null)'],
+  ['failed', 'grading failed'],
+])('flag on, %s essay without a progress panel: the legacy status card with a way back (%s)', async (status) => {
+  learnerV2.state = 'on';
+  const body = { essay: { id: 'essay-1', status, review_mode: 'ai_instant', task_type: 'task2', prompt_text: 'P', essay_text: 'E', created_at: '2026-10-30T00:00:00Z' }, feedback: null };
+  mount(body, <WritingResultBehavior />);
+  expect((await screen.findByRole('heading', { name: 'Bài đang được duyệt' })).id).toBe('not-delivered-title');
+  expect(screen.getByRole('link', { name: /Quay lại/ }).getAttribute('href')).toBe('/writing/dashboard');
   expect(screen.queryByRole('list', { name: 'Tiến trình bài viết' })).toBeNull();
 });

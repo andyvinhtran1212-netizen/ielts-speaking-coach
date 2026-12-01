@@ -7,6 +7,10 @@
 // - Waiting essays show the progress steps instead of the old card (FR-052).
 // - A delivered sheet gets "Nguồn chấm" (FR-051), "Làm gì tiếp" (FR-050) and a
 //   learn link on each "việc cần sửa" row (FR-056).
+// - "Bài tiếp" is the Writing hub for now: an open assignment is offered only when
+//   a destination opens that very item, and the dashboard opens one only through
+//   an admission-controlled flow (`assignment_id` alone does not start it), so
+//   no assignment is advertised (nextStep skips the source without `assignmentHref`).
 // - "Làm lại" has no same-prompt route for Writing yet (spec plan 5.4, CHƯA
 //   KIỂM): `WRITING_RETRY_HREF` stays `null`, so the exit, its credit line and
 //   the empty-credits notice are left out until a route exists. Nothing is guessed.
@@ -27,7 +31,6 @@ import styles from '@/components/ui/result/result-sheet.module.css';
 import { getBrowserJson } from '@/lib/browser-api';
 import { normalizeMyCourses } from '@/lib/account-model.mjs';
 import { formatWritingDate } from '@/lib/writing-result-model.mjs';
-import { normalizeClassAssignment } from '@/lib/my-class-model.mjs';
 import { resultExits } from '@/lib/result-next-step-model.mjs';
 import { RETRY_CREDIT_UNITS } from '@/lib/retry-credit-model.mjs';
 
@@ -61,29 +64,8 @@ export function WritingSourceV2({ feedback, essay }: { feedback: any; essay: any
   );
 }
 
-function writingAssignmentHref(row: { assignment: { skill: string } }) {
-  // A Writing give opens on the Writing dashboard without a request; any other
-  // skill needs a POST to resolve its item, so it offers no direct link here.
-  return row.assignment.skill === 'writing' ? '/writing/dashboard' : null;
-}
-
 export function WritingNextStepsV2({ hasAnnotations }: { hasAnnotations: boolean }) {
-  const [assignments, setAssignments] = useState<any[] | null>(null);
   const [balance, setBalance] = useState<number | null>(null);
-
-  useEffect(() => {
-    const abort = new AbortController();
-    (async () => {
-      try {
-        const data: any = await getBrowserJson('/api/class/my-assignments', undefined, abort.signal);
-        const rows = Array.isArray(data?.assignments) ? data.assignments.map(normalizeClassAssignment).filter(Boolean) : null;
-        if (!abort.signal.aborted) setAssignments(rows);
-      } catch {
-        // A failed source is skipped: "Bài tiếp" falls back to the next source (FR-050).
-      }
-    })();
-    return () => abort.abort();
-  }, []);
 
   useEffect(() => {
     if (!WRITING_RETRY_HREF) return undefined;
@@ -103,9 +85,7 @@ export function WritingNextStepsV2({ hasAnnotations }: { hasAnnotations: boolean
     skill: 'writing',
     hasAnnotations,
     retryHref: WRITING_RETRY_HREF,
-    assignments,
-    assignmentHref: writingAssignmentHref,
-  }), [assignments, hasAnnotations]);
+  }), [hasAnnotations]);
 
   const retryExtra = WRITING_RETRY_HREF ? (
     <>

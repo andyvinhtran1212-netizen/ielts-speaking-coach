@@ -19,6 +19,7 @@ import {
   writingTipPreview,
 } from '@/lib/writing-result-model.mjs';
 import { fixLink } from '@/lib/fix-link-model.mjs';
+import { pendingProgress } from '@/lib/result-pending-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { WritingTopFixes } from './writing-top-fixes';
@@ -498,6 +499,12 @@ export function WritingResultBehavior() {
   if (!accountKey || view.kind === 'loading') return <WritingResultLoading />;
   if (view.kind === 'error') return <ErrorState message={view.message} />;
   if (view.kind === 'flagged') return <FlaggedState essay={view.essay} />;
-  if (view.kind === 'not-delivered') return v2 ? <PendingV2 essay={view.essay} /> : <PendingState essay={view.essay} />;
+  if (view.kind === 'not-delivered') // The progress panel only for a status it can draw (pending, grading, graded,
+  // reviewed). Anything else (a delivered essay whose feedback read failed, a
+  // failed grading) keeps the legacy card, so the learner always sees a status
+  // and a way back.
+  return v2 && pendingProgress({ status: view.essay?.status, reviewMode: view.essay?.review_mode })
+    ? <PendingV2 essay={view.essay} />
+    : <PendingState essay={view.essay} />;
   return <WritingResultReady view={view} essayId={essayId} v2={v2} />;
 }
