@@ -143,6 +143,18 @@ one partial unique index `uq_course_give_request` on `class_assignments (cohort_
 content_config->>'give_request_id') WHERE skill='course'`, so two simultaneous course
 gives with the same request id create one assignment (the loser replays its receipt).
 No data or privilege change; the rollback drops the index. 503–507 are held by open PRs.
+`480` is `pending_feature writing_score_pairs` (SCOREPAIR-0102 T001, G12-C02): the
+append-only tables `writing_ai_score_snapshots` and `writing_score_pairs`, the view
+`writing_score_pairs_latest`, and a SECURITY DEFINER trigger on `writing_feedback`
+that snapshots every AI band set (never failing the grading write, kill switch
+`runtime_flags.writing_ai_snapshot_capture`). It also seeds `writing_score_pairs_record=false`
+and then backfills one snapshot per existing AI row in committed batches of 5000, selecting
+each batch `FOR SHARE` so a concurrent re-grade never leaves a stale band as the newest
+snapshot. The trigger is created last in the first transaction (short lock on
+`writing_feedback`); the DO block COMMITs, so run the file through the runner. An
+interrupted backfill leaves the trigger live and 480 unrecorded: run the file again. Nothing reads the
+objects until the backend PR (G12-C03); the rollback refuses while either table has
+rows (always, after the backfill) unless `aver.allow_score_pairs_rollback='on'`.
 `510` is `pending_feature mock_writing_na` (owner hotfix, MOCKLRONLY-0104): three nullable
 `mock_exam_sittings` columns `writing_not_applicable_at/_by/_reason` plus
 `fn_mark_sitting_writing_not_applicable(uuid, uuid, text)`, the only writer of those columns. The function
