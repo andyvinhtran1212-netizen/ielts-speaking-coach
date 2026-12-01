@@ -11,6 +11,7 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Coroutine
+from contextvars import ContextVar
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -417,6 +418,13 @@ _CONTEXT_FIELDS = {
 }
 
 
+# 0047 SA N25: inside a free-trial request no row may carry a class feature
+# name. Trial routes set this; _row() relabels any non-trial_* feature so a
+# reused grading pipeline can never write a class-looking usage row.
+trial_request: ContextVar[bool] = ContextVar("trial_request", default=False)
+TRIAL_UNLABELED = "trial_unlabeled"
+
+
 def _row(
     *,
     user_id: str | None,
@@ -451,6 +459,8 @@ def _row(
     for key, value in context.items():
         if value is not None:
             row[key] = value
+    if trial_request.get() and not str(row.get("feature") or "").startswith("trial_"):
+        row["feature"] = TRIAL_UNLABELED
     # BL-09: every row is correlatable. Callers with a deterministic id (retry
     # dedupe, CallTelemetry) keep theirs; the rest get a fresh one per provider
     # call in the same feature:provider:uuid shape. request_id is the HTTP

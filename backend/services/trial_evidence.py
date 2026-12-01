@@ -69,6 +69,7 @@ REVIEWED_EXEMPT_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/account/deletion-request"),
     ("GET", "/api/account/login-events"),
     ("GET", "/api/account/session/status"),
+    ("GET", "/api/trial/status"),
     ("GET", "/api/courses"),
     ("GET", "/api/courses/{slug}"),
     ("GET", "/api/enrollment-orders/me"),

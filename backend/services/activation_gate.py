@@ -96,6 +96,7 @@ ACTIVATION_EXEMPT_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/health/quiz-write"): "quiz-write probe, no auth",
     ("GET", "/sitemap-grammar.xml"): "public SEO sitemap",
     ("GET", "/api/public/site-info"): "public contact block and public feature flags, no auth (PUBLICSITE-0059 FR-026)",
+    ("GET", "/api/trial/status"): "0047 FR-020: an INACTIVE account is the free-trial audience; handler checks kill switch, JWT, suspended_at and eligibility itself; no provider call, no write",
     ("POST", "/api/contact"): "ENROLL-0060 FR-043: /contact accepts a message from anyone, signed in or not; a token only attributes the row",
     ("POST", "/api/error-logs"): "client error ingestion; accepts anonymous reports by design",
     ("POST", "/api/analytics/events"): "page-view/analytics beacons; anonymous by design, user only attributed",
