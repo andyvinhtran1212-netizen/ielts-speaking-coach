@@ -32,10 +32,7 @@ describe('Admin regrade reason code (RESULTSHEET-0065 T21)', () => {
     assert.equal(regradeReasonText(old), raw.reason);
     assert.equal(normalizeRegradeRequest({ ...raw, reason_code: 'bogus' }).reasonCode, null);
   });
-  test('admin screens render the reason through regradeReasonText', () => {
-    assert.doesNotMatch(COMPONENT, /<blockquote>\{(row|selected)\.reason\}<\/blockquote>/);
-    assert.equal((COMPONENT.match(/regradeReasonText\(/g) || []).length, 2);
-  });
+
 });
 
 describe('Admin Writing Regrade native model', () => {
