@@ -13,6 +13,8 @@ Synthetic ids only.
 from __future__ import annotations
 
 import os
+import subprocess
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -236,3 +238,31 @@ def test_lesson_delete_cascades_to_progress_and_both_lookups_are_indexed(schema)
     assert psql(f"SELECT count(*) FROM {schema}.course_lesson_progress") == "0"
     idx = psql(f"SELECT string_agg(indexname, ',' ORDER BY indexname) FROM pg_indexes WHERE schemaname = '{schema}'")
     assert "idx_course_lesson_progress_lesson" in idx and "idx_course_lessons_practice_bank" in idx
+
+
+def _psql_async(sql):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PG")}
+    return subprocess.Popen(["psql", DB, "-X", "-v", "ON_ERROR_STOP=1", "-tAq", "-c", sql],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+
+
+def test_rollback_waits_for_an_in_flight_writer_and_then_refuses(schema):
+    """A write that commits after the rollback began waiting must still be seen."""
+    course, a, _, lesson = (str(uuid4()) for _ in range(4))
+    psql(f"INSERT INTO {schema}.courses (id) VALUES ('{course}'); INSERT INTO {schema}.users (id) VALUES ('{a}')")
+    rollback = _localise(ROLLBACK, schema)
+    writer = _psql_async(
+        f"BEGIN; INSERT INTO {schema}.course_lessons (id, course_id, stage_no, stage_title, lesson_no, lesson_code, title) "
+        f"VALUES ('{lesson}', '{course}', 1, 'S', 1, 'L1', 'T'); "
+        f"INSERT INTO {schema}.course_lesson_progress (user_id, lesson_id) VALUES ('{a}', '{lesson}'); "
+        f"SELECT pg_sleep(2); COMMIT")
+    time.sleep(0.7)  # the writer holds its uncommitted rows now
+    started = time.monotonic()
+    roller = _psql_async(rollback)
+    _, rerr = roller.communicate(timeout=30)
+    waited = time.monotonic() - started
+    writer.communicate(timeout=30)
+    assert roller.returncode != 0 and "has rows" in rerr, rerr
+    assert waited > 0.8  # it queued behind the writer instead of racing it
+    assert psql(f"SELECT count(*) FROM {schema}.course_lessons") == "1"
+    assert psql(f"SELECT count(*) FROM {schema}.course_lesson_progress") == "1"

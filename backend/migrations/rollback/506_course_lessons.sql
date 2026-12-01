@@ -13,9 +13,17 @@ DECLARE
     v_table text;
     v_has_rows boolean;
 BEGIN
+    -- Take both locks first, in a fixed order (progress before lessons, the DROP
+    -- order), and keep them to COMMIT: a writer that commits after the check but
+    -- before the DROP can no longer slip in. lock_timeout above bounds the wait.
+    -- Dynamic SQL: a static statement on a table that is already gone fails at
+    -- plan time, which would break re-running this file.
+    FOREACH v_table IN ARRAY ARRAY['course_lesson_progress', 'course_lessons'] LOOP
+        IF to_regclass('public.' || v_table) IS NOT NULL THEN
+            EXECUTE format('LOCK TABLE public.%I IN ACCESS EXCLUSIVE MODE', v_table);
+        END IF;
+    END LOOP;
     IF coalesce(current_setting('aver.allow_course_lessons_rollback', true), '') <> 'on' THEN
-        -- Dynamic SQL: a static EXISTS on a table that is already gone fails at
-        -- plan time, which would break re-running this file.
         FOREACH v_table IN ARRAY ARRAY['course_lesson_progress', 'course_lessons'] LOOP
             IF to_regclass('public.' || v_table) IS NOT NULL THEN
                 EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I)', v_table) INTO v_has_rows;
