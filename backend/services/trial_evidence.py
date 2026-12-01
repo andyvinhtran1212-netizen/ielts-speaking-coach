@@ -59,7 +59,7 @@ EVIDENCE_EXCLUDED_TABLES: frozenset[str] = frozenset({
     "contact_messages",
 })
 
-# Exempt routes reviewed for this snapshot (origin/staging 4156159a). T013 adds the
+# Exempt routes reviewed for this snapshot (origin/staging d053657e). T013 adds the
 # /api/trial/* pairs and must extend this set in the same change.
 REVIEWED_EXEMPT_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("DELETE", "/api/courses/{slug}/open-alerts"),
@@ -146,6 +146,7 @@ REVIEWED_EXEMPT_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/api/reading/test/attempts/{attempt_id}/renderer-affinity"),
     ("POST", "/api/reading/test/attempts/{attempt_id}/submit"),
     ("POST", "/api/reading/test/share/{share_token}/attempts"),
+    ("POST", "/api/contact"),
     ("POST", "/auth/activate"),
 })
 
@@ -165,6 +166,7 @@ EXEMPT_ROUTE_WRITES: dict[tuple[str, str], frozenset[str]] = {
     ("POST", "/api/analytics/events"): frozenset({"analytics_events"}),
     ("POST", "/api/feedback"): frozenset({"user_feedback"}),
     ("POST", "/auth/activate"): frozenset({"activation_attempts", "access_code_audit"}),
+    ("POST", "/api/contact"): frozenset({"contact_messages"}),
     ("POST", "/api/enrollment-orders"): frozenset({"enrollment_orders"}),
     ("POST", "/api/account/deletion-request"): frozenset({"account_deletion_requests"}),
     ("POST", "/api/account/data-export"): frozenset({"account_data_exports"}),
