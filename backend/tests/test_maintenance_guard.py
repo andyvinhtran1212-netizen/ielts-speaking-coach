@@ -48,6 +48,7 @@ UNGUARDED_REASON = {
     "vocabulary_router": "read-only vocabulary lookups",
     "feedback_router": "learners must be able to report problems during maintenance",
     "course_open_alerts_router": "waiting-list alert subscribe/unsubscribe, not learning data",
+    "contact_router": "public contact form (ENROLL-0060 T07): a visitor must be able to reach us during maintenance",
     "tts_router": "stateless audio generation, writes no learner data",
     "course_pronunciation_router": "kept on _ACTIVE_LEARNER: test_course_pronunciation asserts its exact dependency text; follow-up to guard it",
 }
