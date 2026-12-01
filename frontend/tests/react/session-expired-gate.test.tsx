@@ -1,9 +1,9 @@
 // PUBLICSITE-0059 FR-018: expired sign-in → drafts saved first, then a dialog that
 // signs in again and returns to the same page; English on exam pages; unclaimed
 // announcements keep the old redirect.
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionExpiredGate } from '@/components/session-expired-gate';
 import { registerDraftSaver as registerShared, resetDraftSavers } from '@/lib/auth/draft-savers.mjs';
@@ -11,6 +11,11 @@ import {
   isEnglishExamPath, loginUrlFor, registerDraftSaver, runDraftSavers, SESSION_EXPIRED_EVENT,
 } from '@/lib/session-expired-model.mjs';
 
+beforeEach(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
 afterEach(() => { cleanup(); resetDraftSavers(); window.history.replaceState({}, '', '/'); });
 
 describe('session expired gate', () => {
@@ -53,17 +58,15 @@ describe('session expired gate', () => {
     expect(ran).toBe(true);
   });
 
-  it('moves focus into the dialog, makes the page behind inert, and restores both on close', async () => {
-    const behind = document.createElement('main');
-    document.body.appendChild(behind);
+  it('uses the shared native modal: opened with showModal (top layer, page behind inert), no close button, Esc does nothing', async () => {
     render(<SessionExpiredGate />);
     act(() => { window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT, { cancelable: true })); });
     await waitFor(() => expect(screen.getByRole('alertdialog')).toBeTruthy());
-    expect(document.activeElement?.getAttribute('href')).toContain('/login');
-    expect(behind.hasAttribute('inert')).toBe(true);
-    cleanup();
-    expect(behind.hasAttribute('inert')).toBe(false);
-    behind.remove();
+    expect(HTMLDialogElement.prototype.showModal).toHaveBeenCalled();
+    await waitFor(() => expect(document.activeElement?.getAttribute('href') ?? '').toContain('/login'));
+    expect(screen.queryByRole('button', { name: /đóng/i })).toBeNull();
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
   });
 
   it('marks the claim open only while the gate is mounted, so the transport can re-announce afterwards', () => {
@@ -80,7 +83,7 @@ describe('session expired gate', () => {
     render(<SessionExpiredGate />);
     act(() => { window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT, { cancelable: true })); });
     await waitFor(() => expect(screen.getByRole('link', { name: 'Sign in again' })).toBeTruthy());
-    expect(screen.getByRole('alertdialog').getAttribute('lang')).toBe('en');
+    expect(screen.getByRole('alertdialog').querySelector('[lang="en"]')).toBeTruthy();
   });
 
   it('a failing or hanging saver never traps the learner', async () => {

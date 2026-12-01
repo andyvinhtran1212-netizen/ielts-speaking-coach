@@ -3,10 +3,8 @@
 // The "saved" sentence appears only when a draft saver reported it kept something.
 'use client';
 
-import { useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
-
 import { Button } from './button';
+import { Dialog } from './dialog';
 
 const COPY = {
   vi: {
@@ -27,40 +25,19 @@ export function SessionExpiredDialog({
   english = false, loginHref, saved = false,
 }: { english?: boolean; loginHref: string; saved?: boolean }) {
   const copy = english ? COPY.en : COPY.vi;
-  const box = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    // Modal: move focus in, keep the page behind out of reach, restore on close.
-    const root = box.current?.parentElement;
-    const dimmed: Array<[Element, string | null]> = [];
-    for (const el of Array.from(document.body.children)) {
-      if (el === root) continue;
-      dimmed.push([el, el.getAttribute('inert')]);
-      el.setAttribute('inert', '');
-    }
-    box.current?.querySelector<HTMLElement>('a,button')?.focus();
-    return () => {
-      for (const [el, prev] of dimmed) {
-        if (prev === null) el.removeAttribute('inert'); else el.setAttribute('inert', prev);
-      }
-    };
-  }, []);
-
-  const dialog = (
-    <div
+  // The shared native modal: it enters the browser's top layer (above any other
+  // open modal), makes the page behind inert, focuses the first action and traps
+  // Tab. `dismissible={false}`: the only way out is signing in again.
+  return (
+    <Dialog
+      open
       role="alertdialog"
-      aria-modal="true"
-      aria-labelledby="session-expired-title"
-      aria-describedby="session-expired-body"
-      lang={english ? 'en' : undefined}
-      style={{ position: 'fixed', inset: 0, zIndex: 1100, display: 'grid', placeItems: 'center', background: 'rgba(0,0,0,.45)', padding: 16 }}
+      dismissible={false}
+      title={copy.title}
+      onClose={() => {}}
+      actions={<Button href={loginHref} variant="primary">{copy.action}</Button>}
     >
-      <div ref={box} style={{ background: 'var(--av2-surface, #fff)', color: 'var(--av2-ink, #111)', maxWidth: 440, width: '100%', padding: 24, borderRadius: 8 }}>
-        <h2 id="session-expired-title" style={{ margin: 0 }}>{copy.title}</h2>
-        <p id="session-expired-body">{saved ? copy.saved : copy.plain}</p>
-        <Button href={loginHref} variant="primary">{copy.action}</Button>
-      </div>
-    </div>
+      <p lang={english ? 'en' : undefined}>{saved ? copy.saved : copy.plain}</p>
+    </Dialog>
   );
-  return typeof document === 'undefined' ? dialog : createPortal(dialog, document.body);
 }
