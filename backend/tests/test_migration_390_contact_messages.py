@@ -134,12 +134,22 @@ async def test_rls_on_and_only_service_role_executes(pg):
     for role in ("anon", "authenticated"):
         assert not await pg.con.fetchval(f"SELECT has_function_privilege('{role}', '{regproc}', 'EXECUTE')")
     # A client can neither send through the function nor read what others sent.
-    await pg.con.execute("SET ROLE anon")
-    with pytest.raises(asyncpg.InsufficientPrivilegeError):
-        await pg.submit()
-    with pytest.raises(asyncpg.InsufficientPrivilegeError):
-        await pg.con.fetch("SELECT * FROM contact_messages")
-    await pg.con.execute("RESET ROLE")
+    insert_sql = (
+        "INSERT INTO contact_messages (name, email, topic, body, ip_hash) "
+        "VALUES ('x', 'a@b.test', 'other', 'xxxxxxxxxx', 'h')"
+    )
+    for role in ("anon", "authenticated"):
+        await pg.con.execute(f"SET ROLE {role}")
+        try:
+            with pytest.raises(asyncpg.InsufficientPrivilegeError):
+                await pg.submit()
+            for sql in ("SELECT * FROM contact_messages", insert_sql,
+                        "UPDATE contact_messages SET status = 'resolved'",
+                        "DELETE FROM contact_messages"):
+                with pytest.raises(asyncpg.InsufficientPrivilegeError):
+                    await pg.con.execute(sql)
+        finally:
+            await pg.con.execute("RESET ROLE")
 
 
 @pytest.mark.asyncio
