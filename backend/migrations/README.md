@@ -23,7 +23,7 @@ Take the next number after the highest `present` or `reserved` row in
 [`register.tsv`](register.tsv), add your row (`reserved`, owner = your PR or
 task ID) in the same PR as the file, and change it to `present` when the file
 lands. Do **not** assume the sequence is dense. As of 2026-12-01 the highest is `513`
-(`513` is ACCOUNTDATA-0100 H07b, erasure also deletes anonymous /contact messages by verified email; `511` is COURSEACCESS-0055 G04-T06, one live access-code grant per course; `510` is MOCKLRONLY-0104, the mock sitting Writing-not-applicable hotfix; course-give idempotency hotfix is `509`, #2693/#2694); `505` is COURSEACCESS-0055 FR-048
+(`513` is ACCOUNTDATA-0100 H07b, erasure also scrubs the address and name of anonymous /contact messages by verified email; `511` is COURSEACCESS-0055 G04-T06, one live access-code grant per course; `510` is MOCKLRONLY-0104, the mock sitting Writing-not-applicable hotfix; course-give idempotency hotfix is `509`, #2693/#2694); `505` is COURSEACCESS-0055 FR-048
 (retention purge RPC, G04-T10b) and `503` is COURSEACCESS-0055 G04-T07
 per-attempt credit settlement (Andy 2026-11-23); 504 and 507 are reserved (506 is COURSELESSON-0064, course lessons); before them `502`
 (COURSEACCESS-0055 G04-T13 pronunciation sample; before it `501`, GRAMMARAUDIT-0019

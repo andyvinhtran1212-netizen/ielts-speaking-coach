@@ -270,9 +270,11 @@ class EmailKeyed:
 
 
 EMAIL_KEYED: tuple[EmailKeyed, ...] = (
-    EmailKeyed("contact_messages", "email", "delete",
+    EmailKeyed("contact_messages", "email", "anonymize",
                "anonymous /contact messages (user_id IS NULL) whose address equals the learner's verified "
-               "Auth email under lower(trim(...)); rows with a user_id follow contact_messages.user_id"),
+               "Auth email under lower(trim(...))): address and sender name become tombstones, the message "
+               "text stays because a public form's address does not prove authorship (Andy 2026-12-01); "
+               "rows with a user_id follow contact_messages.user_id"),
 )
 
 # Columns from tables older than the migration system. FR-006: listed by

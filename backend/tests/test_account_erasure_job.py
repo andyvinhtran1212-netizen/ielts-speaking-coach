@@ -596,34 +596,56 @@ def _contact_setup(env, auth_email, confirmed):
     """)
 
 
-def _contact_names(env):
-    return env.run("SELECT name FROM public.contact_messages ORDER BY name").splitlines()
+def _contact_rows(env):
+    return env.run("SELECT body, name, email FROM public.contact_messages ORDER BY body").splitlines()
 
 
-def test_contact_messages_follow_the_verified_email_and_never_another_account(env):
+def test_contact_messages_keep_their_text_and_lose_the_verified_address(env):
     _contact_setup(env, "  An@Example.Test ", True)
     assert _erase(env, _request(env)) == "erased"
-    # exact and case/space variants of the verified address go; the learner's own
-    # row goes with the plan's user_id delete; other address and other account stay
-    assert _contact_names(env) == ["anon other", "other account"]
+    # exact and case/space variants of the verified address: address and name become tombstones,
+    # the text stays; the learner's own user_id row goes with the plan; another address and
+    # another account's row (same address, other user_id) stay untouched
+    assert _contact_rows(env) == [
+        f"anonymous message, case and spaces|Đã ẩn danh|erased-{U1}@erased.invalid",
+        f"anonymous message, exact address|Đã ẩn danh|erased-{U1}@erased.invalid",
+        "anonymous message, other address|anon other|someone@example.test",
+        "signed in as a different account|other account|an@example.test",
+    ]
+
+
+def test_a_guest_message_that_only_shares_the_address_is_never_deleted(env):
+    """Repo Guard on #2804: the form's address is not proof of authorship, so
+    the message itself must survive erasure."""
+    _contact_setup(env, "an@example.test", True)
+    before = int(env.run("SELECT count(*) FROM public.contact_messages WHERE user_id IS NULL"))
+    assert _erase(env, _request(env)) == "erased"
+    assert int(env.run("SELECT count(*) FROM public.contact_messages WHERE user_id IS NULL")) == before
+    assert env.run("SELECT count(*) FROM public.contact_messages WHERE body LIKE 'anonymous message, exact%'") == "1"
 
 
 @pytest.mark.parametrize("auth_email,confirmed", [("an@example.test", False), ("   ", True)])
-def test_contact_messages_stay_without_a_verified_address(env, auth_email, confirmed):
+def test_contact_messages_are_unchanged_without_a_verified_address(env, auth_email, confirmed):
     _contact_setup(env, auth_email, confirmed)
     assert _erase(env, _request(env)) == "erased"
     # only the learner's own user_id row is removed; no address match is made
-    assert _contact_names(env) == ["anon exact", "anon mixed", "anon other", "other account"]
+    assert _contact_rows(env) == [
+        "anonymous message, case and spaces|anon mixed|  AN@Example.TEST ",
+        "anonymous message, exact address|anon exact|an@example.test",
+        "anonymous message, other address|anon other|someone@example.test",
+        "signed in as a different account|other account|an@example.test",
+    ]
 
 
-def test_contact_block_counts_and_513_rollback_restores_the_504_body(env):
+def test_contact_block_counts_is_idempotent_and_513_rollback_restores_the_504_body(env):
     _contact_setup(env, "an@example.test", True)
     req = _request(env)
     env.run(f"UPDATE public.account_deletion_requests SET status = 'erasing', erasing_owner = 'w1', "
             f"lease_until = now() + interval '5 minutes' WHERE id = '{req}'")
-    out = env.run(f"SELECT public.fn_account_erase_learner('{req}', 'w1', '{{}}'::jsonb) -> 'counts' "
-                  f"->> 'contact_messages.email'")
-    assert out == "2"
+    call = (f"SELECT public.fn_account_erase_learner('{req}', 'w1', '{{}}'::jsonb) -> 'counts' "
+            f"->> 'contact_messages.email_scrubbed'")
+    assert env.run(call) == "2"
+    assert env.run(call) == "0"  # a scrubbed address no longer matches
     sig = "'public.fn_account_erase_learner(uuid,text,jsonb)'::regprocedure"
     new_src = env.run(f"SELECT md5(prosrc) FROM pg_proc WHERE oid = {sig}")
     env.run(f"UPDATE public.account_deletion_requests SET status = 'pending', erasing_owner = NULL, lease_until = NULL "

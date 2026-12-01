@@ -1,6 +1,9 @@
--- ACCOUNTDATA-0100 (G04-T18) amendment, H07b: erasing an account also deletes
--- the anonymous /contact messages (migration 390) sent from the learner's
--- verified address.
+-- ACCOUNTDATA-0100 (G04-T18) amendment, H07b: erasing an account also removes
+-- the learner's verified address and the sender name from the anonymous
+-- /contact messages (migration 390) that carry that address. The message text
+-- and status stay (Andy chose this on 2026-12-01 after Repo Guard's review of
+-- #2804: a public form's email does not prove who wrote a message, so the
+-- message itself is never deleted on that field alone).
 -- No apply on merge: pending_feature account_data_rights, after 500, 504 and
 -- 390. Staging first under the advisory lock with
 -- MIGRATION_FEATURES=account_data_rights after SA review and Andy's typed
@@ -12,15 +15,19 @@
 --    (verified_contact_email). Signature, owner, SECURITY DEFINER, search_path
 --    and grants are unchanged (CREATE OR REPLACE keeps them; they are stated
 --    again below).
--- 2. The new block deletes contact_messages rows where user_id IS NULL and
+-- 2. The new block updates contact_messages rows where user_id IS NULL and
 --    lower(trim(email)) equals lower(trim(auth.users.email)) of the erased
 --    learner, taken only when that address is confirmed and the Auth user is
---    not deleted. An empty or missing verified address deletes nothing. A row
---    with a user_id is never matched by address: the learner's own rows are
---    removed by the plan's contact_messages.user_id delete, and another
---    account's rows stay. The count is reported as 'contact_messages.email'.
---    The table is small and erasure is rare, so the comparison does not use
---    the lower(email) index.
+--    not deleted. On those rows email becomes 'erased-<learner id>@erased.invalid'
+--    (still valid under contact_messages_email_check) and name becomes
+--    'Đã ẩn danh'; body, topic, status and timestamps are untouched. An empty
+--    or missing verified address changes nothing. A row with a user_id is never
+--    matched by address: the learner's own rows are removed by the plan's
+--    contact_messages.user_id delete, and another account's rows stay. The
+--    count is reported as 'contact_messages.email_scrubbed'. Known limit: the
+--    free-text body may still mention the learner. The table is small and
+--    erasure is rare, so the comparison does not use the lower(email) index.
+--    Re-running changes nothing: a scrubbed address no longer matches.
 -- 3. If migration 390 is not on the database the block is skipped.
 --
 -- Rollback: rollback/513_account_erasure_contact_messages.sql restores the 504
@@ -146,22 +153,26 @@ BEGIN
         counts := counts || jsonb_build_object('course_open_alert_attempts', n);
     END IF;
 
-    -- Anonymous /contact messages (migration 390) belong to this account only
-    -- when their address matches the verified Auth address, compared as
-    -- lower(trim(...)). Rows with a user_id are not touched here: the
-    -- learner's own rows go with the plan's contact_messages.user_id delete,
-    -- and another account's rows stay intact. No verified address, no delete.
+    -- Anonymous /contact messages (migration 390) that carry this account's
+    -- verified Auth address lose the address and the sender name; the message
+    -- text and status stay, because a public form's address does not prove who
+    -- wrote a message. Compared as lower(trim(...)). Rows with a user_id are not
+    -- touched here: the learner's own rows go with the plan's
+    -- contact_messages.user_id delete, and another account's rows stay intact.
+    -- No verified address, no change.
     IF to_regclass('public.contact_messages') IS NOT NULL THEN
         SELECT lower(trim(u.email)) INTO verified_contact_email
           FROM auth.users u
          WHERE u.id = uid AND u.email_confirmed_at IS NOT NULL AND u.deleted_at IS NULL;
         n := 0;
         IF coalesce(verified_contact_email, '') <> '' THEN
-            DELETE FROM public.contact_messages m
+            UPDATE public.contact_messages m
+               SET email = 'erased-' || uid::text || '@erased.invalid',
+                   name = 'Đã ẩn danh'
              WHERE m.user_id IS NULL AND lower(trim(m.email)) = verified_contact_email;
             GET DIAGNOSTICS n = ROW_COUNT;
         END IF;
-        counts := counts || jsonb_build_object('contact_messages.email', n);
+        counts := counts || jsonb_build_object('contact_messages.email_scrubbed', n);
     END IF;
 
     -- Deletes, in the plan's order (rows whose foreign keys do not cascade
