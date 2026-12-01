@@ -1,802 +1,431 @@
+// `/` — the public home page (PUBLICSITE-0059 G05-T03, FR-001..004; tờ
+// TrangChuCongKhai.dc.html màn 1–3).
+//
+// - Server Component on PublicShell. Only the small client parts are client:
+//   the session-aware frame and hero buttons, the FAQ, the band picker.
+// - Six-course index and tuition table come from `GET /api/courses` and show
+//   only while the build flag AVER_PUBLIC_COMMERCE is on (FR-029). A field with
+//   no value is left out, never printed as 0 or as an empty cell.
+// - Library counts and the sample come from the Library API; no number is
+//   typed here. The testimonials block of the sheet (mục 4) is not drawn (no data
+//   source yet, tasks.md T03 "Không làm"), so the sections after it number on.
+// - The free-trial entry (G05-T21) is not wired: the secondary hero button is
+//   the Library reading ("Đọc thử Thư viện miễn phí", FR-021 state (c)).
 import type { Metadata } from 'next';
-import Link from 'next/link';
-import type { ReactNode } from 'react';
-import { LandingBehavior } from './landing-behavior';
+import { connection } from 'next/server';
+import { Suspense, type ReactNode } from 'react';
+
+import { Button } from '@/components/ui';
+import { PUBLIC_HREF } from '@/components/ui/shell/public-links';
+import { getCatalog } from '@/lib/commerce-api';
+import type { CourseItem } from '@/lib/commerce-types';
+import { homeCourseView, homeFaqs, sampleBands } from '@/lib/home-content.mjs';
+import { getHomeSample, getLibrarySummary } from '@/lib/home-data';
+import { LIBRARY_SHELVES, shelvesWithCounts } from '@/lib/library-shelves.mjs';
+import { coursesHref, publicCommerceEnabled } from '@/lib/public-commerce.mjs';
+import { routeFor } from '@/lib/route-registry.mjs';
+import { getSiteInfo } from '@/lib/site-info';
+
+import { HomeBandPicker } from './home-band-picker';
+import { HomeFaq } from './home-faq';
+import { HomeFrame } from './home-frame';
+import { HomeHeroActions } from './home-hero-actions';
+import styles from './home.module.css';
 
 export const metadata: Metadata = {
-  title: 'Aver Learning — Luyện IELTS toàn diện cùng AI',
+  title: 'Aver Learning — Học tiếng Anh và IELTS theo từng kỹ năng',
   description:
-    'Luyện Speaking, Writing, Reading và Listening cùng ngữ pháp và từ vựng. Speaking và Writing có phản hồi AI; các bài luyện có đáp án, giải thích và nội dung tra cứu.',
+    'Sáu khoá online dự kiến, mỗi khoá một kỹ năng: video bài giảng, bài đọc biên soạn kỹ và bài tập. Bài viết và bài nói được AI chấm, mỗi nhận xét trích đúng câu trong bài của bạn.',
   alternates: { canonical: '/' },
 };
 
-type SkillIconName = 'mic' | 'pencil-line' | 'book-marked' | 'headphones' | 'library' | 'book-open';
+const COMMERCE = publicCommerceEnabled();
 
-function SkillIcon({ name }: { name: SkillIconName }) {
-  const paths = {
-    mic: <><path d="M12 19v3" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><rect x="9" y="2" width="6" height="13" rx="3" /></>,
-    'pencil-line': <><path d="M13 21h8" /><path d="m15 5 4 4" /><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /></>,
-    'book-marked': <><path d="M10 2v8l3-3 3 3V2" /><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20" /></>,
-    headphones: <path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3" />,
-    library: <><path d="m16 6 4 14" /><path d="M12 6v14" /><path d="M8 8v12" /><path d="M4 4v16" /></>,
-    'book-open': <><path d="M12 7v14" /><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" /></>,
-  } satisfies Record<SkillIconName, ReactNode>;
+/** Section ids and headings; numbers follow what is on the page, so they stay consecutive. */
+const SECTIONS = [
+  ...(COMMERCE ? [{ id: 'lotrinh', title: 'Sáu khoá kỹ năng', short: 'Sáu khoá kỹ năng' }] : []),
+  { id: 'baihoc', title: 'Một bài học trông như thế nào', short: 'Một bài học' },
+  { id: 'thuvien', title: 'Thư viện miễn phí', short: 'Thư viện miễn phí' },
+  ...(COMMERCE ? [{ id: 'dangky', title: 'Cách đăng ký', short: 'Cách đăng ký' }] : []),
+  { id: 'hoi', title: 'Câu hỏi thường gặp', short: 'Câu hỏi thường gặp' },
+] as const;
+type SectionId = (typeof SECTIONS)[number]['id'];
 
+const number = (id: SectionId) => SECTIONS.findIndex((s) => s.id === id) + 1;
+const titleOf = (id: SectionId) => SECTIONS.find((s) => s.id === id)?.title ?? '';
+
+function SectionHead({ id, sub }: { id: SectionId; sub?: string }) {
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"
-      fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"
-      strokeLinejoin="round" aria-hidden="true" className={`lucide lucide-${name}`}>
-      {paths[name]}
+    <div className={styles.head}>
+      <h2 id={`h-${id}`}><span className={styles.num}>{number(id)} </span>{titleOf(id)}</h2>
+      {sub ? <p className={styles.sub}>{sub}</p> : null}
+    </div>
+  );
+}
+
+function Section({ id, sub, children }: { id: SectionId; sub?: string; children: ReactNode }) {
+  return (
+    <section id={`p-${id}`} aria-labelledby={`h-${id}`} className={styles.section}>
+      <SectionHead id={id} sub={sub} />
+      {children}
+    </section>
+  );
+}
+
+/** Hình 1: the sentence diagram, drawn here (no image). Colours from the palette variables, so it follows light/dark. */
+function SentenceDiagram() {
+  const label = { fontFamily: 'var(--av2-font-sans)', fontSize: 11, letterSpacing: 1 } as const;
+  const serif = { fontFamily: 'var(--av2-font-serif)' } as const;
+  return (
+    <svg
+      viewBox="0 0 420 300"
+      role="img"
+      aria-label="Sơ đồ câu: câu học viên viết có lỗi ở động từ make, bên dưới là câu đã sửa tách thành chủ ngữ, động từ, tân ngữ và bổ ngữ"
+      className={styles.diagramSvg}
+    >
+      <text x="20" y="22" style={label} fill="var(--av2-muted)">CÂU BẠN VIẾT</text>
+      <text x="20" y="54" style={{ ...serif, fontSize: 21 }} fill="var(--av2-ink)" lang="en">
+        Technology <tspan fill="var(--av2-mark)" fontWeight="600" textDecoration="underline">make</tspan>
+        <tspan dy="-9" dx="2" style={{ fontFamily: 'var(--av2-font-sans)', fontSize: 12 }} fontWeight="600" fill="var(--av2-mark)">1</tspan>
+        <tspan dy="9"> some jobs disappear.</tspan>
+      </text>
+      <line x1="20" y1="84" x2="400" y2="84" stroke="var(--av2-rule)" strokeWidth="1" />
+      <text x="20" y="110" style={label} fill="var(--av2-muted)">CÂU ĐÃ SỬA · MỖI PHẦN MỘT VAI</text>
+      <text x="76" y="150" textAnchor="middle" style={label} fill="var(--av2-muted)">CHỦ NGỮ</text>
+      <text x="182" y="150" textAnchor="middle" style={label} fill="var(--av2-accent)">ĐỘNG TỪ</text>
+      <text x="268" y="150" textAnchor="middle" style={label} fill="var(--av2-muted)">TÂN NGỮ</text>
+      <text x="356" y="150" textAnchor="middle" style={label} fill="var(--av2-muted)">BỔ NGỮ</text>
+      <line x1="20" y1="196" x2="400" y2="196" stroke="var(--av2-ink)" strokeWidth="1.4" />
+      <line x1="136" y1="164" x2="136" y2="216" stroke="var(--av2-ink)" strokeWidth="1.4" />
+      <line x1="228" y1="170" x2="228" y2="196" stroke="var(--av2-ink)" strokeWidth="1.4" />
+      <line x1="300" y1="170" x2="312" y2="196" stroke="var(--av2-ink)" strokeWidth="1.4" />
+      <text x="76" y="187" textAnchor="middle" style={{ ...serif, fontSize: 19 }} fill="var(--av2-ink)" lang="en">Technology</text>
+      <text x="182" y="187" textAnchor="middle" style={{ ...serif, fontSize: 19 }} fontWeight="600" fill="var(--av2-accent)" lang="en">makes</text>
+      <text x="266" y="187" textAnchor="middle" style={{ ...serif, fontSize: 19 }} fill="var(--av2-ink)" lang="en">jobs</text>
+      <text x="358" y="187" textAnchor="middle" style={{ ...serif, fontSize: 19 }} fill="var(--av2-ink)" lang="en">disappear</text>
+      <line x1="246" y1="196" x2="262" y2="226" stroke="var(--av2-ink)" strokeWidth="1.1" />
+      <text x="268" y="232" style={{ ...serif, fontSize: 16, fontStyle: 'italic' }} fill="var(--av2-muted)" lang="en">some</text>
+      <text x="20" y="272" style={{ fontFamily: 'var(--av2-font-sans)', fontSize: 13 }} fill="var(--av2-ink)">
+        <tspan fontWeight="600" fill="var(--av2-mark)">1</tspan>  Chủ ngữ số ít nên động từ thêm -s: <tspan fontWeight="600">makes</tspan>.
+      </text>
+      <text x="20" y="290" style={{ fontFamily: 'var(--av2-font-sans)', fontSize: 12 }} fill="var(--av2-muted)">Vạch dọc: chủ ngữ | vị ngữ · vạch xiên: trước bổ ngữ</text>
     </svg>
   );
 }
 
-export default function LandingPreviewPage() {
+const LESSON_PARTS = [
+  { title: 'Video bài giảng', text: 'Giảng ngắn, có phụ đề, xem lại được trong thời hạn khoá.' },
+  { title: 'Bài đọc', text: 'Phần giải thích viết thành bài, có ví dụ; đọc lại thay cho tua video.' },
+  { title: 'Bài tập', text: 'Câu hỏi tự chấm ngay, có lời giải vì sao đúng, vì sao sai.' },
+  { title: 'Chấm AI có dẫn chứng', text: 'Bài viết, bài nói được chấm theo tiêu chí IELTS; mỗi nhận xét trích đúng câu trong bài.' },
+] as const;
+
+const REVIEW_NOTES = [
+  { crit: 'Grammatical Range and Accuracy', quote: 'Technology make', fix: 'makes', why: 'Chủ ngữ số ít, động từ cần thêm -s.' },
+  { crit: 'Grammatical Range and Accuracy', quote: 'it also create', fix: 'creates', why: 'Cùng lỗi ở câu trước; xem lại hoà hợp chủ–vị trong cả bài.' },
+  { crit: 'Lexical Resource', quote: 'sell things', fix: 'sell design services', why: 'Từ chung chung; nói rõ đó là việc gì để ví dụ có sức nặng.' },
+  { crit: 'Grammatical Range and Accuracy', quote: 'other country', fix: 'other countries', why: 'Sau other dùng danh từ số nhiều.' },
+] as const;
+
+function LessonSection() {
   return (
-    <div className="av-page font-sans antialiased">
-      {/* ─── NAVBAR ─────────────────────────────────────────────────── */}
-      <nav className="ix-nav fixed top-0 inset-x-0 z-50">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          {/* Logo */}
-          <Link href="/" className="ix-logo flex items-center gap-2">
-            <div className="ix-logo__mark w-8 h-8 rounded-lg flex items-center justify-center">
-              <svg viewBox="0 0 24 24" className="w-5 h-5" xmlns="http://www.w3.org/2000/svg">
-                <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 14.5v-9l6 4.5-6 4.5z" />
-              </svg>
-            </div>
-            <span className="ix-logo__text font-bold text-lg tracking-tight">
-              Aver Learning
-            </span>
-          </Link>
-
-          {/* Desktop nav */}
-          <div className="hidden md:flex items-center gap-8">
-            <Link href="/grammar" className="ix-nav-link text-sm font-medium pb-1">
-              Grammar Wiki
-            </Link>
-            <a href="#features" className="ix-nav-link text-sm font-medium pb-1">
-              Tính năng
-            </a>
-          </div>
-
-          {/* CTA buttons */}
-          <div className="ix-nav-actions flex items-center gap-3">
-            <Link
-              href="/login"
-              className="ix-nav-signin hidden sm:inline-flex text-sm font-medium px-3 py-2"
-            >
-              Đăng nhập
-            </Link>
-            <Link
-              href="/login"
-              className="ix-nav-cta inline-flex items-center gap-1.5 text-sm font-semibold px-4 py-2 rounded-lg"
-            >
-              Dùng thử miễn phí
-              <svg
-                className="w-4 h-4"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="2"
-                  d="M13 7l5 5m0 0l-5 5m5-5H6"
-                />
-              </svg>
-            </Link>
-            <button id="ix-mobile-toggle" className="ix-mobile-toggle" type="button"
-              aria-label="Mở menu" aria-expanded="false" aria-controls="ix-mobile-menu">
-              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor"
-                strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-                <path d="M4 6h16M4 12h16M4 18h16" />
-              </svg>
-            </button>
-            <button
-              className="av-theme-toggle"
-              type="button"
-              aria-label="Chuyển giao diện sáng/tối"
-            >
-              <svg className="icon-sun" viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="12" cy="12" r="4" />
-                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-              </svg>
-              <svg className="icon-moon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-              </svg>
-            </button>
-          </div>
-        </div>
-        <div id="ix-mobile-menu" className="ix-mobile-menu" hidden>
-          <Link href="/grammar">Grammar Wiki</Link>
-          <a href="#features">Tính năng</a>
-          <Link href="/login">Đăng nhập</Link>
-          <Link href="/login" className="ix-nav-cta">Dùng thử miễn phí</Link>
-        </div>
-      </nav>
-
-      {/* ─── HERO ──────────────────────────────────────────────────── */}
-      <section className="ix-hero relative overflow-hidden pt-28 pb-20 md:pt-36 md:pb-28">
-        <div className="ix-hero__glow absolute inset-0 pointer-events-none" />
-
-        <div className="ix-hero__grid absolute inset-0 pointer-events-none" />
-
-        <div className="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid lg:grid-cols-2 gap-12 items-center">
-            {/* Left: Copy */}
-            <div>
-              <div className="ix-hero__eyebrow inline-flex items-center gap-2 rounded-full px-4 py-1.5 mb-6">
-                <span className="ix-hero__eyebrow-dot w-2 h-2 rounded-full animate-pulse" />
-                <span className="ix-hero__eyebrow-text text-sm font-medium">
-                  Nền tảng luyện thi IELTS toàn diện
-                </span>
-              </div>
-
-              <h1 className="ix-hero__title text-4xl sm:text-5xl lg:text-6xl font-extrabold leading-[1.1] tracking-tight mb-6">
-                Luyện thi IELTS toàn diện
-                <br />
-                <span className="ix-hero__title-accent">cùng AI Coach.</span>
-              </h1>
-
-              <p className="ix-hero__lead text-lg leading-relaxed mb-8 max-w-lg">
-                Luyện Speaking, Writing, Reading và Listening, cùng ngữ pháp
-                và từ vựng trên một nền tảng. Speaking và Writing có phản hồi AI
-                theo tiêu chí IELTS; Reading và Listening có đáp án và giải thích.
-              </p>
-
-              <div className="flex flex-col sm:flex-row gap-4">
-                <Link
-                  href="/login"
-                  className="ix-cta-light inline-flex items-center justify-center gap-2 font-bold px-6 py-3.5 rounded-xl text-base"
-                >
-                  Bắt đầu miễn phí
-                  <svg
-                    className="w-5 h-5"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth="2"
-                      d="M13 7l5 5m0 0l-5 5m5-5H6"
-                    />
-                  </svg>
-                </Link>
-                <a
-                  href="#how-it-works"
-                  className="ix-cta-ghost inline-flex items-center justify-center gap-2 font-semibold px-6 py-3.5 rounded-xl text-base"
-                >
-                  <svg
-                    className="w-5 h-5"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth="2"
-                      d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"
-                    />
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth="2"
-                      d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                    />
-                  </svg>
-                  Xem cách hoạt động
-                </a>
-              </div>
-
-              <p className="ix-hero__note mt-5 text-sm">
-                Đăng ký miễn phí · Kích hoạt bằng access code từ lớp/trung tâm
-              </p>
-            </div>
-
-            {/* Right: 6-skill mosaic */}
-            <div className="hidden lg:block">
-              <div className="ix-skill-mosaic">
-                <div
-                  className="ix-skill-mosaic__card"
-                  style={{
-                    '--card-color': 'var(--av-accent)',
-                    '--card-tilt': '-0.6deg',
-                  } as React.CSSProperties}
-                >
-                  <div className="ix-skill-mosaic__icon-wrap">🎙</div>
-                  <div className="ix-skill-mosaic__text">
-                    <p className="ix-skill-mosaic__name">Speaking</p>
-                    <p className="ix-skill-mosaic__sub">
-                      Part 1, 2, 3 · Full Test
-                    </p>
-                  </div>
-                  <span className="ix-skill-mosaic__chip">AI Coach</span>
-                </div>
-                <div
-                  className="ix-skill-mosaic__card"
-                  style={{
-                    '--card-color': 'var(--av-primary)',
-                    '--card-tilt': '0.5deg',
-                  } as React.CSSProperties}
-                >
-                  <div className="ix-skill-mosaic__icon-wrap">✍</div>
-                  <div className="ix-skill-mosaic__text">
-                    <p className="ix-skill-mosaic__name">Writing</p>
-                    <p className="ix-skill-mosaic__sub">Task 1 &amp; 2 · Phản hồi AI</p>
-                  </div>
-                  <span className="ix-skill-mosaic__chip">AI Grader</span>
-                </div>
-                <div
-                  className="ix-skill-mosaic__card"
-                  style={{
-                    '--card-color': 'var(--av-skill-reading)',
-                    '--card-tilt': '0.4deg',
-                  } as React.CSSProperties}
-                >
-                  <div className="ix-skill-mosaic__icon-wrap">✸</div>
-                  <div className="ix-skill-mosaic__text">
-                    <p className="ix-skill-mosaic__name">Reading</p>
-                    <p className="ix-skill-mosaic__sub">
-                      Bài đọc và câu hỏi luyện IELTS
-                    </p>
-                  </div>
-                  <span className="ix-skill-mosaic__chip">Active</span>
-                </div>
-                <div
-                  className="ix-skill-mosaic__card"
-                  style={{
-                    '--card-color': 'var(--av-skill-listening)',
-                    '--card-tilt': '-0.4deg',
-                  } as React.CSSProperties}
-                >
-                  <div className="ix-skill-mosaic__icon-wrap">◐</div>
-                  <div className="ix-skill-mosaic__text">
-                    <p className="ix-skill-mosaic__name">Listening</p>
-                    <p className="ix-skill-mosaic__sub">Dictation · Note-taking</p>
-                  </div>
-                  <span className="ix-skill-mosaic__chip">Active</span>
-                </div>
-                <div
-                  className="ix-skill-mosaic__card"
-                  style={{
-                    '--card-color': 'var(--av-skill-grammar)',
-                    '--card-tilt': '0.5deg',
-                  } as React.CSSProperties}
-                >
-                  <div className="ix-skill-mosaic__icon-wrap">✦</div>
-                  <div className="ix-skill-mosaic__text">
-                    <p className="ix-skill-mosaic__name">Grammar</p>
-                    <p className="ix-skill-mosaic__sub">Grammar Wiki · Roadmap</p>
-                  </div>
-                  <span className="ix-skill-mosaic__chip">Wiki</span>
-                </div>
-                <div
-                  className="ix-skill-mosaic__card"
-                  style={{
-                    '--card-color': 'var(--av-vocab-jade)',
-                    '--card-tilt': '-0.5deg',
-                  } as React.CSSProperties}
-                >
-                  <div className="ix-skill-mosaic__icon-wrap">⌗</div>
-                  <div className="ix-skill-mosaic__text">
-                    <p className="ix-skill-mosaic__name">Từ vựng</p>
-                    <p className="ix-skill-mosaic__sub">
-                      SRS · Flashcard · Wallet
-                    </p>
-                  </div>
-                  <span className="ix-skill-mosaic__chip">SRS</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* ─── SOCIAL PROOF BAR ──────────────────────────────────────── */}
-      <section className="ix-stats-bar">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-          <div className="grid grid-cols-3 gap-8 text-center">
-            <div>
-              <p className="ix-stat__num text-4xl font-extrabold">
-                <span data-stat="total_users">—</span>
-              </p>
-              <p className="ix-stat__label text-sm mt-1 font-medium">
-                Tài khoản đăng ký
-              </p>
-            </div>
-            <div className="ix-stat--bordered">
-              <p className="ix-stat__num text-4xl font-extrabold">
-                <span data-stat="sessions_completed">—</span>
-              </p>
-              <p className="ix-stat__label text-sm mt-1 font-medium">
-                Buổi Speaking đã hoàn thành
-              </p>
-            </div>
-            <div>
-              <p className="ix-stat__num text-4xl font-extrabold">6</p>
-              <p className="ix-stat__label text-sm mt-1 font-medium">
-                Miền học trên một nền tảng
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* ─── FEATURES ──────────────────────────────────────────────── */}
-      <section id="features" className="ix-section-sunken py-20 md:py-28">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-14">
-            <span className="ix-eyebrow inline-block text-sm font-bold uppercase tracking-widest mb-3">
-              Tính năng
-            </span>
-            <h2 className="ix-heading text-3xl sm:text-4xl font-extrabold leading-tight">
-              4 kỹ năng IELTS, ngữ pháp và từ vựng,
-              <br />
-              một nền tảng
-            </h2>
-            <p className="ix-subtitle mt-4 max-w-xl mx-auto text-lg leading-relaxed">
-              Speaking và Writing có phản hồi AI, Reading và Listening có đáp án,
-              từ vựng SRS thông minh và Grammar Wiki tra cứu nhanh — đủ để bạn
-              luyện trọn vẹn mỗi ngày.
-            </p>
-          </div>
-
-          <div className="ix-skill-grid grid md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {/* Speaking */}
-            <article className="ix-skill-card" data-skill="speaking">
-              <div className="ix-skill-card__icon">
-                <SkillIcon name="mic" />
-              </div>
-              <p className="ix-skill-card__eyebrow">Phản hồi Speaking bằng AI</p>
-              <h3 className="ix-skill-card__title">Speaking</h3>
-              <p className="ix-skill-card__body">
-                Chế độ Luyện tập có phản hồi sau từng câu. Luyện từng Part và
-                Full Test có đánh giá tổng hợp cuối buổi về phát âm, lưu loát,
-                từ vựng và ngữ pháp.
-              </p>
-              <ul className="ix-skill-card__feats">
-                <li>3 chế độ: Luyện tập · Luyện từng Part · Full Test</li>
-                <li>Chấm 4 tiêu chí: FC · LR · GRA · P</li>
-                <li>Lịch sử band và tiến độ theo tuần</li>
-              </ul>
-              <Link href="/login" className="ix-skill-card__cta">
-                Bắt đầu luyện Speaking
-                <svg
-                  className="w-4 h-4"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="2"
-                    d="M13 7l5 5m0 0l-5 5m5-5H6"
-                  />
-                </svg>
-              </Link>
-            </article>
-
-            {/* Writing */}
-            <article
-              className="ix-skill-card ix-skill-card--popular"
-              data-skill="writing"
-            >
-              <span className="ix-skill-card__badge">Nổi bật</span>
-              <div className="ix-skill-card__icon">
-                <SkillIcon name="pencil-line" />
-              </div>
-              <p className="ix-skill-card__eyebrow">Phản hồi Writing bằng AI</p>
-              <h3 className="ix-skill-card__title">Writing</h3>
-              <p className="ix-skill-card__body">
-                Task 1 (Academic + General Training) và Task 2 có phản hồi AI
-                theo bốn tiêu chí, với nhận xét câu và gợi ý sửa.
-              </p>
-              <ul className="ix-skill-card__feats">
-                <li>Academic + General Training</li>
-                <li>Chấm 4 tiêu chí IELTS chuẩn</li>
-                <li>Feedback từng câu, không chung chung</li>
-              </ul>
-              <Link href="/login" className="ix-skill-card__cta">
-                Bắt đầu luyện Writing
-                <svg
-                  className="w-4 h-4"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="2"
-                    d="M13 7l5 5m0 0l-5 5m5-5H6"
-                  />
-                </svg>
-              </Link>
-            </article>
-
-            {/* Reading */}
-            <article className="ix-skill-card" data-skill="reading">
-              <div className="ix-skill-card__icon">
-                <SkillIcon name="book-marked" />
-              </div>
-              <p className="ix-skill-card__eyebrow">Bài đọc và câu hỏi luyện IELTS</p>
-              <h3 className="ix-skill-card__title">Reading</h3>
-              <p className="ix-skill-card__body">
-                Bài đọc theo format IELTS với phân tích cấu trúc đoạn, chiến lược tìm
-                ý chính và phân tích bẫy câu hỏi.
-              </p>
-              <ul className="ix-skill-card__feats">
-                <li>Passage-level và question-level</li>
-                <li>True/False, Matching, Fill-in</li>
-                <li>Phân tích chiến lược đọc hiểu</li>
-              </ul>
-              <Link href="/login" className="ix-skill-card__cta">
-                Bắt đầu luyện Reading
-                <svg
-                  className="w-4 h-4"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="2"
-                    d="M13 7l5 5m0 0l-5 5m5-5H6"
-                  />
-                </svg>
-              </Link>
-            </article>
-
-            {/* Listening */}
-            <article className="ix-skill-card" data-skill="listening">
-              <div className="ix-skill-card__icon">
-                <SkillIcon name="headphones" />
-              </div>
-              <p className="ix-skill-card__eyebrow">Audio luyện nghe theo chuẩn IELTS</p>
-              <h3 className="ix-skill-card__title">Listening</h3>
-              <p className="ix-skill-card__body">
-                Dictation, note-taking và phân tích bẫy đáp án — rèn kỹ năng nghe
-                toàn diện từ cơ bản đến nâng cao.
-              </p>
-              <ul className="ix-skill-card__feats">
-                <li>Part 1–4 theo chuẩn IELTS</li>
-                <li>Dictation và note-taking</li>
-                <li>Phân tích bẫy đáp án phổ biến</li>
-              </ul>
-              <Link href="/login" className="ix-skill-card__cta">
-                Bắt đầu luyện Listening
-                <svg
-                  className="w-4 h-4"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="2"
-                    d="M13 7l5 5m0 0l-5 5m5-5H6"
-                  />
-                </svg>
-              </Link>
-            </article>
-
-            {/* Vocabulary */}
-            <article className="ix-skill-card" data-skill="vocabulary">
-              <div className="ix-skill-card__icon">
-                <SkillIcon name="library" />
-              </div>
-              <p className="ix-skill-card__eyebrow">SRS thông minh</p>
-              <h3 className="ix-skill-card__title">Từ vựng</h3>
-              <p className="ix-skill-card__body">
-                Học từ vựng theo chủ đề, ôn flashcards theo lịch SRS và luyện
-                exercises với nội dung trong thư viện.
-              </p>
-              <ul className="ix-skill-card__feats">
-                <li>SRS rating: Quên · Khó · Dễ · Đã thuộc</li>
-                <li>Thư viện từ vựng theo chủ đề</li>
-                <li>Exercises ôn tập theo chủ đề</li>
-              </ul>
-              <Link href="/login" className="ix-skill-card__cta">
-                Khám phá từ vựng
-                <svg
-                  className="w-4 h-4"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="2"
-                    d="M13 7l5 5m0 0l-5 5m5-5H6"
-                  />
-                </svg>
-              </Link>
-            </article>
-
-            {/* Grammar Wiki */}
-            <article className="ix-skill-card" data-skill="grammar">
-              <div className="ix-skill-card__icon">
-                <SkillIcon name="book-open" />
-              </div>
-              <p className="ix-skill-card__eyebrow">Roadmap · Articles</p>
-              <h3 className="ix-skill-card__title">Grammar Wiki</h3>
-              <p className="ix-skill-card__body">
-                Roadmap ngữ pháp IELTS theo bước, thư viện articles tra cứu nhanh,
-                công cụ so sánh các điểm ngữ pháp dễ nhầm.
-              </p>
-              <ul className="ix-skill-card__feats">
-                <li>Curriculum roadmap có thứ tự</li>
-                <li>Articles tra cứu cho Speaking &amp; Writing</li>
-                <li>So sánh các cấu trúc dễ nhầm</li>
-              </ul>
-              <Link href="/grammar" className="ix-skill-card__cta">
-                Mở Grammar Wiki
-                <svg
-                  className="w-4 h-4"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="2"
-                    d="M13 7l5 5m0 0l-5 5m5-5H6"
-                  />
-                </svg>
-              </Link>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      {/* ─── HOW IT WORKS ──────────────────────────────────────────── */}
-      <section id="how-it-works" className="ix-section py-20 md:py-28">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-16">
-            <span className="ix-eyebrow inline-block text-sm font-bold uppercase tracking-widest mb-3">
-              Cách hoạt động
-            </span>
-            <h2 className="ix-heading text-3xl sm:text-4xl font-extrabold">
-              3 bước đơn giản
-            </h2>
-            <p className="ix-subtitle mt-4 max-w-lg mx-auto text-lg">
-              Từ đăng ký đến buổi luyện đầu tiên — Speaking, Writing, Từ vựng hay
-              Grammar — chỉ trong vài phút.
-            </p>
-          </div>
-
-          <div className="relative grid md:grid-cols-3 gap-10">
-            {/* Connector line (desktop) */}
-            <div className="ix-step-line hidden md:block absolute top-12 left-1/4 right-1/4 h-0.5" />
-            <div className="ix-step-line ix-step-line--right hidden md:block absolute top-12 h-0.5" />
-
-            {/* Step 1 */}
-            <div className="relative text-center">
-              <div className="ix-step__icon ix-step__icon--alt w-24 h-24 rounded-2xl flex flex-col items-center justify-center mx-auto mb-6">
-                <span className="ix-step__label text-xs font-bold uppercase tracking-widest mb-1">
-                  Bước 1
-                </span>
-                <svg
-                  className="w-8 h-8"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="2"
-                    d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"
-                  />
-                </svg>
-              </div>
-              <h3 className="ix-step__title text-xl font-bold mb-3">
-                Tạo tài khoản
-              </h3>
-              <p className="ix-step__body leading-relaxed max-w-xs mx-auto">
-                Đăng nhập miễn phí bằng Google, rồi kích hoạt bằng access
-                code từ lớp hoặc trung tâm của bạn.
-              </p>
-            </div>
-
-            {/* Step 2 */}
-            <div className="relative text-center">
-              <div className="ix-step__icon w-24 h-24 rounded-2xl flex flex-col items-center justify-center mx-auto mb-6">
-                <span className="ix-step__label ix-step__label--on-primary text-xs font-bold uppercase tracking-widest mb-1">
-                  Bước 2
-                </span>
-                <svg
-                  className="w-8 h-8"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="2"
-                    d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"
-                  />
-                </svg>
-              </div>
-              <h3 className="ix-step__title text-xl font-bold mb-3">
-                Chọn kỹ năng và luyện
-              </h3>
-              <p className="ix-step__body leading-relaxed max-w-xs mx-auto">
-                Chọn Speaking, Writing, Reading, Listening, Grammar hoặc Từ vựng.
-                Speaking và Writing có phản hồi AI theo tiêu chí IELTS;
-                các bài luyện còn lại có đáp án, giải thích hoặc nội dung tra cứu
-                phù hợp với từng bài.
-              </p>
-            </div>
-
-            {/* Step 3 */}
-            <div className="relative text-center">
-              <div className="ix-step__icon ix-step__icon--alt w-24 h-24 rounded-2xl flex flex-col items-center justify-center mx-auto mb-6">
-                <span className="ix-step__label text-xs font-bold uppercase tracking-widest mb-1">
-                  Bước 3
-                </span>
-                <svg
-                  className="w-8 h-8"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="2"
-                    d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-                  />
-                </svg>
-              </div>
-              <h3 className="ix-step__title text-xl font-bold mb-3">
-                Theo dõi tiến độ
-              </h3>
-              <p className="ix-step__body leading-relaxed max-w-xs mx-auto">
-                Lịch sử band Speaking, bài Writing đã chấm, từ vựng đã thuộc và các
-                điểm ngữ pháp cần ôn — tất cả ở một chỗ.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* ─── CTA ───────────────────────────────────────────────────── */}
-      <section className="ix-hero ix-hero--cta py-20 md:py-28 relative overflow-hidden">
-        <div className="ix-hero__glow absolute inset-0 pointer-events-none" />
-        <div className="ix-hero__grid absolute inset-0 pointer-events-none" />
-        <div className="relative max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
-          <h2 className="ix-hero__title text-3xl sm:text-5xl font-extrabold leading-tight mb-6">
-            Sẵn sàng bắt đầu
-            <br />
-            hành trình IELTS?
-          </h2>
-          <p className="ix-hero__lead text-lg mb-10 max-w-xl mx-auto leading-relaxed">
-            Luyện bốn kỹ năng IELTS cùng ngữ pháp và từ vựng. Kích hoạt bằng
-            access code từ lớp/trung tâm để sử dụng các bài luyện được cấp quyền.
+    <Section id="baihoc">
+      <p className={styles.lead}>Mỗi bài học gồm bốn phần, làm theo thứ tự trên cùng một trang.</p>
+      <div className={styles.lessonGrid}>
+        <ol className={styles.parts}>
+          {LESSON_PARTS.map((part, i) => (
+            <li key={part.title}>
+              <span className={styles.partNo} aria-hidden="true">{i + 1}</span>
+              <span>
+                <strong>{part.title}</strong>
+                <span className={styles.partText}>{part.text}</span>
+              </span>
+            </li>
+          ))}
+        </ol>
+        <div className={styles.mock} aria-label="Ví dụ minh hoạ trang bài học">
+          <p className={styles.eyebrow}>Mảnh giao diện · trang bài học</p>
+          <p className={styles.mockTitle}>Chủ ngữ số ít và động từ thêm -s</p>
+          <div className={styles.video}><span aria-hidden="true" className={styles.play} />Video bài giảng · có phụ đề</div>
+          <p className={styles.eyebrow}>Bài đọc</p>
+          <p>
+            Chủ ngữ số ít đi với động từ thêm <em>-s</em> ở thì hiện tại đơn. Lỗi này hay xuất hiện khi chủ ngữ là danh từ
+            không đếm được, như <em lang="en">technology</em> hay <em lang="en">information</em>.
           </p>
-          <div className="flex flex-col sm:flex-row gap-4 justify-center">
-            <Link
-              href="/login"
-              className="ix-cta-light inline-flex items-center justify-center gap-2 font-bold px-8 py-4 rounded-xl text-lg"
-            >
-              Dùng thử miễn phí ngay
-              <svg
-                className="w-5 h-5"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="2"
-                  d="M13 7l5 5m0 0l-5 5m5-5H6"
-                />
-              </svg>
-            </Link>
-            <Link
-              href="/login"
-              className="ix-cta-ghost inline-flex items-center justify-center gap-2 font-semibold px-8 py-4 rounded-xl text-lg"
-            >
-              Đăng nhập
-            </Link>
-          </div>
+          <p className={styles.mockRow}><strong>Bài tập</strong> · tự chấm, không tốn lượt AI</p>
+          <p className={styles.mockRow}><strong>Viết đoạn ngắn</strong> · AI chấm, dùng 1 lượt</p>
         </div>
-      </section>
-
-      {/* ─── FOOTER ────────────────────────────────────────────────── */}
-      <footer className="ix-footer py-12">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid md:grid-cols-4 gap-8 mb-10">
-            {/* Brand */}
-            <div className="md:col-span-2">
-              <div className="flex items-center gap-2 mb-4">
-                <div className="ix-footer__logo-mark w-8 h-8 rounded-lg flex items-center justify-center">
-                  <svg viewBox="0 0 24 24" className="w-5 h-5" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 14.5v-9l6 4.5-6 4.5z" />
-                  </svg>
-                </div>
-                <span className="ix-footer__brand font-bold text-lg tracking-tight">
-                  Aver Learning
-                </span>
-              </div>
-              <p className="ix-footer__tagline text-sm leading-relaxed max-w-xs">
-                Luyện IELTS cùng ngữ pháp và từ vựng, với phản hồi AI cho Speaking
-                và Writing, đáp án và giải thích cho các bài Reading và Listening.
-              </p>
-            </div>
-
-            {/* Links */}
-            <div>
-              <p className="ix-footer__heading text-xs font-bold uppercase tracking-widest mb-4">
-                Tính năng
-              </p>
-              <ul className="space-y-2.5">
-                <li>
-                  <a href="#features" className="ix-footer__link text-sm">
-                    AI Feedback
-                  </a>
-                </li>
-                <li>
-                  <a href="#features" className="ix-footer__link text-sm">
-                    Chấm điểm phát âm
-                  </a>
-                </li>
-                <li>
-                  <a href="#features" className="ix-footer__link text-sm">
-                    Reading &amp; Listening
-                  </a>
-                </li>
-                <li>
-                  <Link href="/grammar" className="ix-footer__link text-sm">
-                    Grammar Wiki
-                  </Link>
-                </li>
-              </ul>
-            </div>
-
-            <div>
-              <p className="ix-footer__heading text-xs font-bold uppercase tracking-widest mb-4">
-                Tài khoản
-              </p>
-              <ul className="space-y-2.5">
-                <li>
-                  <Link href="/login" className="ix-footer__link text-sm">
-                    Đăng nhập
-                  </Link>
-                </li>
-                <li>
-                  <Link href="/login" className="ix-footer__link text-sm">
-                    Đăng ký
-                  </Link>
-                </li>
-              </ul>
-            </div>
-          </div>
-
-          <div className="ix-footer__divider pt-8 flex flex-col sm:flex-row justify-between items-center gap-4">
-            <p className="ix-footer__copy text-sm">
-              © 2026 Aver Learning. Mọi quyền được bảo lưu.
-            </p>
-            <p className="ix-footer__powered text-xs">
-              Phản hồi AI cho Speaking và Writing
+      </div>
+      <div className={styles.review}>
+        <div className={styles.reviewHead}>
+          <p className={styles.eyebrow}>Mảnh giao diện · phiếu nhận xét Writing Task 2 · trích đoạn</p>
+          <p className={styles.muted}>Ví dụ minh hoạ, không phải bài của học viên</p>
+        </div>
+        <div className={styles.reviewBody}>
+          <div>
+            <p className={styles.eyebrow}>Đoạn thân bài 1 · bài bạn nộp</p>
+            <p lang="en" className={styles.essayExcerpt}>
+              Technology <mark>make</mark><sup>1</sup> some jobs disappear, but it also <mark>create</mark><sup>2</sup> many new
+              jobs. For example, young people can sell <mark>things</mark><sup>3</sup> on the internet to customers in{' '}
+              <mark>other country</mark><sup>4</sup>. This was not possible in the past.
             </p>
           </div>
+          <aside aria-label="Chú thích bên lề">
+            <p className={styles.eyebrow}>Chú thích bên lề</p>
+            <ol className={styles.notes}>
+              {REVIEW_NOTES.map((n, i) => (
+                <li key={n.quote}>
+                  <span className={styles.noteNo} aria-hidden="true">{i + 1}</span>
+                  <span>
+                    <span className={styles.noteCrit}>{n.crit}</span>
+                    <span><q lang="en">{n.quote}</q> → <strong lang="en">{n.fix}</strong></span>
+                    <span className={styles.partText}>{n.why}</span>
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </aside>
         </div>
-      </footer>
+        <p className={styles.muted}>
+          Mỗi nhận xét trích đúng chữ trong bài, ghi tiêu chí chấm và cách sửa. Bạn đối chiếu được từng chỗ, không phải đoán vì sao bị trừ điểm.
+        </p>
+      </div>
+    </Section>
+  );
+}
 
-      <LandingBehavior />
+/** The catalogue, or null when it could not be read (the callers say so in words). */
+async function readCourses(): Promise<CourseItem[] | null> {
+  try {
+    return (await getCatalog()).items ?? [];
+  } catch (error) {
+    console.error('[home] /api/courses failed', error);
+    return null;
+  }
+}
+
+function CourseCard({ item }: { item: CourseItem }) {
+  const c = homeCourseView(item);
+  const meta = [c.lessons, c.tuition ? `học phí ${c.tuition}` : null].filter(Boolean).join(' · ');
+  return (
+    <li className={styles.courseCard}>
+      <p className={styles.courseName}>{c.name}</p>
+      {c.summary ? <p className={styles.courseText}>{c.summary}</p> : null}
+      {meta ? <p className={styles.courseMeta}>{meta}</p> : null}
+      {c.notOpen ? <p className={styles.courseState}>{c.notOpen}</p> : null}
+    </li>
+  );
+}
+
+async function CourseIndex() {
+  await connection();
+  const items = await readCourses();
+  if (items === null) return <p className={styles.muted}>Danh sách khoá học tạm thời chưa tải được. Bạn tải lại trang sau ít phút nhé.</p>;
+  if (items.length === 0) return null;
+  return (
+    <ul className={styles.courseGrid} aria-label="Các khoá kỹ năng dự kiến">
+      {items.map((item) => <CourseCard key={item.slug} item={item} />)}
+    </ul>
+  );
+}
+
+async function TuitionTable() {
+  await connection();
+  const items = await readCourses();
+  if (!items || items.length === 0) return null;
+  const empty = <span className={styles.muted}>Chưa công bố</span>;
+  return (
+    <div className={styles.table} role="table" aria-label="Học phí và quyền lợi từng khoá">
+      <p className={styles.eyebrow}>Học phí và quyền lợi từng khoá · dự kiến</p>
+      <div role="row" className={`${styles.row} ${styles.rowHead}`}>
+        {['Khoá', 'Trình độ phù hợp', 'Học phí', 'Thời hạn truy cập', 'Lượt chấm AI', 'Trang khoá'].map((h) => (
+          <span key={h} role="columnheader">{h}</span>
+        ))}
+      </div>
+      {items.map((item) => {
+        const c = homeCourseView(item);
+        return (
+          <div role="row" className={styles.row} key={item.slug}>
+            <span role="rowheader" className={styles.rowName}>{c.name}</span>
+            <span role="cell" data-label="Trình độ phù hợp">{c.level ?? empty}</span>
+            <span role="cell" data-label="Học phí">{c.notOpen && !c.tuition ? c.notOpen : c.tuition ?? empty}</span>
+            <span role="cell" data-label="Thời hạn truy cập">{c.access ?? empty}</span>
+            <span role="cell" data-label="Lượt chấm AI">{c.credits ?? empty}</span>
+            <span role="cell"><a href={coursesHref(c.slug, { fallback: PUBLIC_HREF.home }) ?? PUBLIC_HREF.home}>Xem khoá</a></span>
+          </div>
+        );
+      })}
     </div>
+  );
+}
+
+async function ConfirmNote() {
+  await connection();
+  const sla = (await getSiteInfo()).enroll.confirm_sla;
+  return <>{sla ? ` Thời gian xác nhận: ${sla}.` : ''}</>;
+}
+
+function CoursesSection() {
+  return (
+    <Section id="lotrinh" sub="Dự kiến · mỗi khoá có học phí, thời hạn truy cập và lượt chấm AI riêng">
+      <p className={styles.lead}>
+        Mỗi khoá dạy một kỹ năng, cùng một cách giảng và cùng hệ thuật ngữ. Các khoá độc lập với nhau: bạn đăng ký khoá mình cần,
+        học riêng hay song song đều được.
+      </p>
+      <figure className={styles.figure}>
+        <Suspense fallback={null}><CourseIndex /></Suspense>
+        <figcaption><strong>Hình 2.</strong> Các khoá online dự kiến, không có thứ tự bắt buộc.</figcaption>
+      </figure>
+      <p className={styles.after}>
+        <Button href={coursesHref(undefined, { fallback: PUBLIC_HREF.home }) ?? PUBLIC_HREF.home} variant="secondary">Xem danh mục khoá</Button>
+        <span className={styles.muted}>Mỗi khoá có trang riêng: nội dung từng bài, học phí, thời hạn, lượt chấm AI.</span>
+      </p>
+    </Section>
+  );
+}
+
+function RegisterSection() {
+  const steps = [
+    { title: 'Chọn khoá', text: 'Trang khoá ghi học phí, thời hạn truy cập và số lượt chấm AI trước khi bạn đăng ký.' },
+    { title: 'Chuyển khoản', text: 'Đăng nhập để tạo đơn, rồi quét mã VietQR. Nội dung chuyển khoản có sẵn mã đơn, bạn không phải gõ.' },
+  ];
+  return (
+    <Section id="dangky">
+      <p className={styles.lead}>
+        Đăng ký theo từng khoá kỹ năng. Mỗi khoá kèm một thời hạn truy cập và một số lượt chấm AI. Thanh toán bằng chuyển khoản
+        ngân hàng qua mã VietQR.
+      </p>
+      <ol className={styles.steps}>
+        {steps.map((s, i) => (
+          <li key={s.title}>
+            <span className={styles.partNo} aria-hidden="true">{i + 1}</span>
+            <span><strong>{s.title}</strong><span className={styles.partText}>{s.text}</span></span>
+          </li>
+        ))}
+        <li>
+          <span className={styles.partNo} aria-hidden="true">3</span>
+          <span>
+            <strong>Được mở khoá sau khi xác nhận</strong>
+            <span className={styles.partText}>
+              Chúng tôi đối chiếu khoản chuyển rồi mở khoá, báo cho bạn qua email.
+              <Suspense fallback={null}><ConfirmNote /></Suspense>
+            </span>
+          </span>
+        </li>
+      </ol>
+      <Suspense fallback={null}><TuitionTable /></Suspense>
+    </Section>
+  );
+}
+
+function ActivationRow() {
+  return (
+    <div className={styles.activation}>
+      <span className={styles.activationTitle}>Bạn có mã kích hoạt từ lớp?</span>
+      <span>
+        Học viên lớp offline nhập mã giáo viên hoặc admin cấp để vào khoá của lớp (Course 1–5) và làm bài tập về nhà. Khoá của lớp không đăng ký trên web.
+      </span>
+      <Button href={PUBLIC_HREF.login} variant="secondary">Nhập mã kích hoạt</Button>
+    </div>
+  );
+}
+
+function isLive(href: string): boolean {
+  return routeFor(href)?.status === 'live';
+}
+
+async function LibraryBody() {
+  await connection();
+  const [summary, sample] = await Promise.all([getLibrarySummary(), getHomeSample()]);
+  return <LibraryShelves summary={summary} sample={sample} />;
+}
+
+function LibraryShelves({ summary, sample }: { summary: Awaited<ReturnType<typeof getLibrarySummary>>; sample: Awaited<ReturnType<typeof getHomeSample>> }) {
+  const rows = shelvesWithCounts(LIBRARY_SHELVES, summary);
+  const bands = sampleBands(sample);
+  const detailHref = sample ? `/library/writing-samples/${sample.slug}` : null;
+  return (
+    <>
+      <ul className={styles.shelves}>
+        {rows.map(({ shelf, countText }) => (
+          <li key={shelf.id}>
+            <a href={isLive(shelf.href) ? shelf.href : PUBLIC_HREF.library} className={styles.shelf}>
+              <span className={styles.shelfName}>{shelf.title}</span>
+              <span className={styles.shelfText}>{shelf.description}</span>
+              {countText ? <span className={styles.shelfCount}>{countText}</span> : null}
+              <span className={styles.shelfGo}>Vào kệ</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+      {bands && sample ? (
+        <HomeBandPicker prompt={sample.prompt_text} bands={bands} detailHref={detailHref && isLive(detailHref) ? detailHref : null} />
+      ) : null}
+    </>
+  );
+}
+
+function LibrarySection() {
+  return (
+    <Section id="thuvien" sub="Không cần tài khoản">
+      <p className={styles.lead}>
+        Đọc và xem miễn phí. Muốn nộp bài để AI chấm thì cần {COMMERCE ? 'đăng ký một khoá' : 'có khoá học'}.
+      </p>
+      {/* While the Library reads load: every shelf, no numbers. */}
+      <Suspense fallback={<LibraryShelves summary={null} sample={null} />}>
+        <LibraryBody />
+      </Suspense>
+    </Section>
+  );
+}
+
+function FaqSection() {
+  return (
+    <Section id="hoi">
+      <HomeFaq items={homeFaqs({ commerce: COMMERCE })} />
+    </Section>
+  );
+}
+
+export default function HomePage() {
+  const coursesTarget = coursesHref(undefined, { fallback: PUBLIC_HREF.library }) ?? PUBLIC_HREF.library;
+  return (
+    <HomeFrame>
+      <div className={styles.page}>
+        <section aria-labelledby="p-hero" className={styles.hero}>
+          <div>
+            <p className={styles.eyebrow}>Tiếng Anh và IELTS · sáu khoá kỹ năng</p>
+            <h1 id="p-hero" className={styles.title}>Học tiếng Anh và IELTS theo từng kỹ năng, chữa bài có dẫn chứng.</h1>
+            <p className={styles.heroText}>
+              Sáu khoá online dự kiến, mỗi khoá một kỹ năng: Grammar, Listening, Reading, Writing, Speaking và Vocabulary Skills + Ideas.
+              Bạn đăng ký khoá mình cần. Mỗi bài học có video bài giảng, bài đọc biên soạn kỹ và bài tập. Bài viết và bài nói được AI chấm;
+              nhận xét nào cũng trích đúng câu trong bài của bạn và nói cách sửa. Dành cho người đi làm, học theo nhịp của mình.
+            </p>
+            <div className={styles.heroActions}>
+              <HomeHeroActions coursesHref={coursesTarget} secondaryHref={PUBLIC_HREF.library} secondaryLabel="Đọc thử Thư viện miễn phí" />
+            </div>
+            <p className={styles.muted}>Thư viện mở cho mọi người, không cần tài khoản.</p>
+          </div>
+          <figure className={styles.figure}>
+            <div className={styles.diagram}><SentenceDiagram /></div>
+            <figcaption>
+              <strong>Hình 1.</strong> Một nhận xét chấm bài: chỉ đúng chữ sai, rồi cho thấy câu đúng được dựng thế nào. Nguồn: Aver Learning biên soạn.
+            </figcaption>
+          </figure>
+        </section>
+
+        <nav aria-label="Trên trang này" className={styles.toc}>
+          <span className={styles.eyebrow}>Trên trang này</span>
+          {SECTIONS.map((s, i) => <a key={s.id} href={`#p-${s.id}`}>{i + 1} {s.short}</a>)}
+        </nav>
+
+        {COMMERCE ? <CoursesSection /> : null}
+        <LessonSection />
+        <LibrarySection />
+        {COMMERCE ? <RegisterSection /> : null}
+        <ActivationRow />
+        <FaqSection />
+      </div>
+    </HomeFrame>
   );
 }
