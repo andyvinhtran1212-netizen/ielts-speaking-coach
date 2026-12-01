@@ -1,7 +1,8 @@
 -- Rollback of 506_course_lessons.sql (COURSELESSON-0064 T18).
 -- Drops course_lesson_progress then course_lessons. Refuses while either table
 -- holds rows (lessons are typed in by admins, progress is the learners' record),
--- unless the operator opts in first, at session level, before running this file:
+-- unless the operator opts in first, at session level, before running this file.
+-- WITH the flag this destroys every lesson and every learner's progress: back up first.
 --   SET aver.allow_course_lessons_rollback = 'on';
 BEGIN;
 SET LOCAL lock_timeout = '5s';

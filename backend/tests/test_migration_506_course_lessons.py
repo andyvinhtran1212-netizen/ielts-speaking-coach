@@ -37,14 +37,15 @@ def test_static_shape_and_ledgers():
     assert "GRANT SELECT ON public.course_lesson_progress TO authenticated" in SQL
     assert "GRANT SELECT, INSERT, UPDATE ON public.course_lesson_progress TO service_role" in SQL
     # The 320/335 invariant: no authenticated write on either table, no write policy at all.
-    assert "GRANT SELECT ON public.course_lessons TO authenticated" in SQL
-    assert "FOR INSERT" not in SQL and "FOR UPDATE" not in SQL and "FOR ALL" not in SQL.split("CREATE POLICY", 1)[1]
-    assert SQL.count("CREATE POLICY") == 2
+    assert "TO authenticated" not in SQL.split("-- Progress:", 1)[0].split("-- ── Privileges", 1)[1]
+    assert "FOR INSERT" not in SQL and "FOR UPDATE" not in SQL and "FOR ALL" not in SQL
+    assert SQL.count("CREATE POLICY") == 1       # only the learner's own progress SELECT
     assert "aver.allow_course_lessons_rollback" in ROLLBACK and "55000" in ROLLBACK
     register = (MIGRATIONS / "register.tsv").read_text(encoding="utf-8")
     assert f"506\t{NAME}\tpresent\t" in register
     policy = (MIGRATIONS / "forward-policy.tsv").read_text(encoding="utf-8")
     assert f"{NAME}\tpending_feature\tcourse_lessons\t" in policy
+    assert any(line.startswith(f"{NAME}\tpending_feature\tcourse_lessons\t") for line in policy.splitlines())
 
 
 def _require_pg():
@@ -86,6 +87,8 @@ def schema():
         $$ BEGIN NEW.updated_at = now(); RETURN NEW; END $$;
     CREATE FUNCTION {name}.is_current_user_admin() RETURNS boolean LANGUAGE sql STABLE AS
         $$ SELECT coalesce(current_setting('test.is_admin', true), 'off') = 'on' $$;
+    -- As on prod after 108: clients cannot call the admin helper.
+    REVOKE EXECUTE ON FUNCTION {name}.is_current_user_admin() FROM PUBLIC, anon, authenticated;
     """)
     migrated = _localise(SQL, name)
     psql(migrated)
@@ -141,23 +144,23 @@ def test_table_checks(schema):
         psql(f"UPDATE {schema}.course_lesson_progress SET max_position_seconds = -1")
 
 
-def test_anon_and_learner_cannot_read_lessons(schema):
+def test_anon_and_learner_cannot_read_lessons(schema):  # names the learner case explicitly
     _, a, _, _ = _seed(schema)
     denied(schema, "anon", f"SELECT count(*) FROM {schema}.course_lessons")
     # An ordinary learner is not an admin: RLS hides every row rather than erroring.
-    assert as_role(schema, "authenticated", f"SELECT count(*) FROM {schema}.course_lessons", uid=a).splitlines()[-1] == "0"
+    denied(schema, "authenticated", f"SELECT count(*) FROM {schema}.course_lessons", uid=a)
 
 
-def test_admin_reads_lessons_nobody_writes_through_jwt_and_backend_writes(schema):
+def test_no_client_role_reaches_lessons_and_backend_manages_them(schema):
     course, a, _, lesson = _seed(schema)
     ins = (f"INSERT INTO {schema}.course_lessons (course_id, stage_no, stage_title, lesson_no, lesson_code, title) "
            f"VALUES ('{course}', 1, 'S', 2, 'L2', 'Two')")
-    assert as_role(schema, "authenticated", f"SELECT count(*) FROM {schema}.course_lessons",
-                   uid=a, admin=True).splitlines()[-1] == "1"
-    # Even an admin JWT cannot write: the backend does (no authenticated write privilege).
-    denied(schema, "authenticated", ins, uid=a, admin=True)
-    denied(schema, "authenticated", f"UPDATE {schema}.course_lessons SET title = 'x'", uid=a, admin=True)
-    denied(schema, "authenticated", f"DELETE FROM {schema}.course_lessons", uid=a, admin=True)
+    # Neither a learner nor an admin JWT touches the table: the backend does.
+    for admin in (False, True):
+        denied(schema, "authenticated", f"SELECT count(*) FROM {schema}.course_lessons", uid=a, admin=admin)
+        denied(schema, "authenticated", ins, uid=a, admin=admin)
+        denied(schema, "authenticated", f"UPDATE {schema}.course_lessons SET title = 'x'", uid=a, admin=admin)
+        denied(schema, "authenticated", f"DELETE FROM {schema}.course_lessons", uid=a, admin=admin)
     as_role(schema, "service_role", ins)
     as_role(schema, "service_role", f"UPDATE {schema}.course_lessons SET title = 'Edited' WHERE id = '{lesson}'")
     as_role(schema, "service_role", f"DELETE FROM {schema}.course_lessons WHERE lesson_code = 'L2'")
@@ -216,3 +219,20 @@ def test_rollback_refuses_with_rows_and_runs_when_empty(schema):
     psql(rollback)
     assert psql(f"SELECT to_regclass('{schema}.course_lessons') IS NULL AND to_regclass('{schema}.course_lesson_progress') IS NULL") == "t"
     psql(rollback)  # idempotent
+
+
+def test_rollback_with_the_flag_drops_populated_tables_and_506_reapplies(schema):
+    _seed(schema)
+    rollback = _localise(ROLLBACK, schema)
+    psql("SET aver.allow_course_lessons_rollback = 'on'; " + rollback)
+    assert psql(f"SELECT to_regclass('{schema}.course_lessons') IS NULL") == "t"
+    psql(_localise(SQL, schema))
+    assert psql(f"SELECT count(*) FROM {schema}.course_lessons") == "0"
+
+
+def test_lesson_delete_cascades_to_progress_and_both_lookups_are_indexed(schema):
+    _, _, _, lesson = _seed(schema)
+    psql(f"DELETE FROM {schema}.course_lessons WHERE id = '{lesson}'")
+    assert psql(f"SELECT count(*) FROM {schema}.course_lesson_progress") == "0"
+    idx = psql(f"SELECT string_agg(indexname, ',' ORDER BY indexname) FROM pg_indexes WHERE schemaname = '{schema}'")
+    assert "idx_course_lesson_progress_lesson" in idx and "idx_course_lessons_practice_bank" in idx

@@ -25,7 +25,7 @@ task ID) in the same PR as the file, and change it to `present` when the file
 lands. Do **not** assume the sequence is dense. As of 2026-11-30 the highest is `511`
 (`511` is COURSEACCESS-0055 G04-T06, one live access-code grant per course; `510` is MOCKLRONLY-0104, the mock sitting Writing-not-applicable hotfix; course-give idempotency hotfix is `509`, #2693/#2694); `505` is COURSEACCESS-0055 FR-048
 (retention purge RPC, G04-T10b) and `503` is COURSEACCESS-0055 G04-T07
-per-attempt credit settlement (Andy 2026-11-23); 504, 506 and 507 are reserved; before them `502`
+per-attempt credit settlement (Andy 2026-11-23); 504 and 507 are reserved (506 is COURSELESSON-0064, course lessons); before them `502`
 (COURSEACCESS-0055 G04-T13 pronunciation sample; before it `501`, GRAMMARAUDIT-0019
 FR-008 service_role EXECUTE on `grammar_quiz_allowed_code`, both from the reserve
 band 501+ of the commercialization register); 381 and 382 are reserved for FU-2281
@@ -113,6 +113,15 @@ Speaking hold on the first saved grade and releases it only when every answer
 the hold covers has failed. Needs 384; apply it before `credit_metering` is
 turned on with the G04-T07 backend. The rollback drops the RPC and keeps the
 table and its rows.
+`506` is `pending_feature course_lessons` (COURSELESSON-0064 T18, G07-T18): `course_lessons` and
+`course_lesson_progress`. Needs `courses` (175), `users`, `quiz_banks` (118) and 033's
+`update_updated_at_column`, not 383/384. RLS on both; no authenticated write and no learner read
+on lessons (the backend reads and writes them as `service_role`; the `is_current_user_admin()`
+helper is not EXECUTE-able by clients since 108 and 344 removed that policy pattern, so there is no
+admin policy either). A learner may SELECT only their own progress rows. The rollback refuses
+while either table has rows unless `aver.allow_course_lessons_rollback = 'on'`; with the flag it
+destroys lessons and every learner's progress, so back up first. Deleting one lesson cascades to
+its progress rows, so the admin route should unpublish instead of delete.
 `505` is `pending_feature retention_purge` (COURSEACCESS-0055 FR-048, G04-T10b,
 follow-up of #2550): `fn_retention_purge_content(session, after_expiry_days)`,
 service_role only. Under the session row, the learner's credit lock and row

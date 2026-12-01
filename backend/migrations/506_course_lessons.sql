@@ -10,8 +10,8 @@
 -- course_lesson_progress one learner's position and completion for one lesson.
 --                        Written by the backend (service_role) only.
 --
--- Needs: courses (175), users, quiz_banks (118), update_updated_at_column (033),
--- is_current_user_admin (176). Does NOT need 383/384.
+-- Needs: courses (175), users, quiz_banks (118), update_updated_at_column (033).
+-- Does NOT need 383/384.
 --
 -- The file wraps itself in BEGIN/COMMIT: the runner does not (apply_migrations.sh),
 -- and without a transaction a failure half way would leave one table behind.
@@ -63,6 +63,11 @@ CREATE TABLE IF NOT EXISTS public.course_lesson_progress (
 
 CREATE INDEX IF NOT EXISTS idx_course_lesson_progress_user_opened
   ON public.course_lesson_progress (user_id, opened_at DESC) WHERE opened_at IS NOT NULL;
+-- Deleting a lesson cascades to its progress rows: find them by lesson, not by scan.
+CREATE INDEX IF NOT EXISTS idx_course_lesson_progress_lesson
+  ON public.course_lesson_progress (lesson_id);
+CREATE INDEX IF NOT EXISTS idx_course_lessons_practice_bank
+  ON public.course_lessons (practice_bank_id) WHERE practice_bank_id IS NOT NULL;
 
 -- ── Privileges ──────────────────────────────────────────────────────────────
 ALTER TABLE public.course_lessons ENABLE ROW LEVEL SECURITY;
@@ -71,18 +76,14 @@ ALTER TABLE public.course_lesson_progress ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.course_lessons, public.course_lesson_progress
   FROM PUBLIC, anon, authenticated, service_role;
 
--- Lessons: written by the backend (service_role) after its admin guard, like
--- every other admin-managed table (the 320/335 invariant allows no authenticated
--- write outside its allowlist). Admins may also read through the JWT client; a
--- learner has no read policy, because lessons reach learners through the backend
--- after it has checked the learner's access to the course.
-GRANT SELECT ON public.course_lessons TO authenticated;
+-- Lessons: the backend (service_role) reads and writes them, after its own admin
+-- or course-access check. No authenticated grant and no policy: migrations 108 and
+-- 344 removed the client-callable admin helper and every policy that used it, and
+-- the 320/335 invariant allows no authenticated write. A learner reaches a lesson
+-- only through the backend, which never returns video_ref of a private_host video.
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.course_lessons TO service_role;
 DROP POLICY IF EXISTS course_lessons_admin_all ON public.course_lessons;
 DROP POLICY IF EXISTS course_lessons_admin_select ON public.course_lessons;
-CREATE POLICY course_lessons_admin_select ON public.course_lessons
-  FOR SELECT TO authenticated
-  USING (public.is_current_user_admin());
 
 -- Progress: a learner may read only their own rows and never write directly.
 -- The backend writes (service_role). No DELETE: rows go with the user (CASCADE).
@@ -94,7 +95,7 @@ CREATE POLICY course_lesson_progress_own_select ON public.course_lesson_progress
   USING (user_id = auth.uid());
 
 COMMENT ON TABLE public.course_lessons IS
-  'Bài học của khoá online (mig 506, COURSELESSON-0064). Backend ghi (route admin); admin đọc qua JWT; học viên đọc qua backend.';
+  'Bài học của khoá online (mig 506, COURSELESSON-0064). Chỉ backend (service_role) đọc và ghi; không policy cho client.';
 COMMENT ON TABLE public.course_lesson_progress IS
   'Vị trí xem và hoàn thành của một học viên cho một bài (mig 506). Chỉ backend ghi.';
 
