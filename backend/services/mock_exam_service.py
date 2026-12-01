@@ -3050,6 +3050,23 @@ def writing_na_ineligibility(
     return None
 
 
+_WRITING_NA_SPEAKING_REFUSAL = (
+    "Bài thi này có phần Speaking nên không thể chốt Writing không áp dụng "
+    "(chỉ dùng cho lượt thi Listening/Reading).")
+
+
+def writing_na_speaking_refusal(exam: Optional[dict]) -> Optional[str]:
+    """Server-side scope guard for the 0104 action: it is for L/R-only sittings,
+    so an exam that configures Speaking is refused BEFORE any mark is written
+    (a marked sitting waiting on Speaking has no review and no way to unmark it
+    in the UI). Kept outside writing_na_ineligibility, which mirrors the SQL
+    function one-to-one; the roster applies the same rule for its eligibility
+    flag so the button and the route agree."""
+    if exam and exam.get("speaking_topic_set"):
+        return _WRITING_NA_SPEAKING_REFUSAL
+    return None
+
+
 _WRITING_NA_REFUSALS = {
     "reason_required": "Cần ghi lý do.",
     "exam_missing": "Không tìm thấy đề thi của lượt này.",
@@ -3087,6 +3104,12 @@ def mark_writing_not_applicable(sitting_id: str, admin_id: str, reason: str) -> 
     except ValueError:
         # A non-UUID path value is never echoed and never reaches the database.
         raise NotFoundError("Sitting không tồn tại.") from None
+    _pre = get_sitting(sitting_id)
+    if _pre:
+        _why = writing_na_speaking_refusal(
+            get_published_exam_by_id(_pre.get("mock_exam_id")) if _pre.get("mock_exam_id") else None)
+        if _why:
+            raise SittingConflictError(_why)
     result = supabase_admin.rpc("fn_mark_sitting_writing_not_applicable", {
         "p_sitting_id": str(sitting_id),
         "p_admin_id":   str(admin_id),
