@@ -43,11 +43,13 @@ def test_static_shape_and_ledgers():
     trigger = SQL.index("CREATE OR REPLACE TRIGGER trg_writing_feedback_ai_snapshot")
     backfill = SQL.index("DO $backfill$")
     assert trigger < first_commit < backfill
+    # A pair may only name a snapshot of its own essay (composite FKs on (essay_id, snapshot_id)).
+    assert "UNIQUE (essay_id, id)" in SQL and SQL.count("REFERENCES public.writing_ai_score_snapshots (essay_id, id)") == 2
     assert SQL[trigger:first_commit].count(";") == 1                       # nothing slow after the trigger
     assert "ON public.writing_feedback" not in SQL[first_commit:]          # no DDL on the hot table after COMMIT
     tail = SQL[backfill:]
     assert "FOR SHARE OF f;" in tail and "COMMIT;" in tail and "LIMIT v_batch" in tail
-    assert "SET statement_timeout = '60s';" in SQL[first_commit:backfill]
+    assert "SET statement_timeout = '30min';" in SQL[first_commit:backfill]
     assert "SET lock_timeout = '5s';" in SQL[first_commit:backfill]
     # FR-003: the guard is a definer function with a pinned path and no client EXECUTE.
     guard = SQL.split("fn_writing_score_pairs_append_only()", 1)[1].split("$$;", 2)[0]
@@ -338,6 +340,24 @@ def test_latest_view_and_unique_delivery_key(schema):
     assert psql(f"SELECT id FROM {schema}.writing_score_pairs_latest WHERE essay_id = '{eid}'") == second
     assert first != second
     assert as_role("service_role", f"SELECT count(*) FROM {schema}.writing_score_pairs_latest").splitlines()[-1] == "1"
+
+
+def test_a_pair_can_only_name_snapshots_of_its_own_essay(schema):
+    mine, other = essay(schema), essay(schema)
+    f_mine, f_other = feedback(schema, mine), feedback(schema, other)
+    snap_mine = psql(f"SELECT id FROM {schema}.writing_ai_score_snapshots WHERE writing_feedback_id = '{f_mine}'")
+    snap_other = psql(f"SELECT id FROM {schema}.writing_ai_score_snapshots WHERE writing_feedback_id = '{f_other}'")
+    pair(schema, mine, snap=snap_mine)                                    # own snapshot: fine
+    pair(schema, mine)                                                    # NULL snapshots: fine
+    for column in ("ai_first_snapshot_id", "ai_before_edit_snapshot_id"):
+        other_cols = "ai_before_edit_snapshot_id" if column == "ai_first_snapshot_id" else "ai_first_snapshot_id"
+        rejects(f"""INSERT INTO {schema}.writing_score_pairs (essay_id, delivered_at, delivery_key, {column}, {other_cols},
+            current_version, reviewer_role, reviewer_can_edit_bands, delivery_path, context, task_type)
+            VALUES ('{mine}', now(), 'x:{column}', {snap_other}, NULL, 1, 'admin', true, 'reconcile', 'unknown', 'task2')""",
+                "violates foreign key constraint")
+    # Hard delete of both essays still works (the FK is checked at statement end).
+    psql(f"DELETE FROM {schema}.writing_essays")
+    assert psql(f"SELECT count(*) FROM {schema}.writing_score_pairs") == "0"
 
 
 def test_hard_delete_of_essay_removes_both_tables_even_for_a_role_without_select(schema):

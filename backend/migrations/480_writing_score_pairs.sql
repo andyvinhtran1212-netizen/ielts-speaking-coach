@@ -18,7 +18,11 @@
 -- backend PR is safe: it adds snapshots and no pairs.
 --
 -- Needs: writing_essays, writing_feedback (033, 109), users, runtime_flags (155).
--- Self-wrapped in BEGIN/COMMIT: the runner does not wrap files.
+-- Shape: ONE explicit transaction (tables, view, functions, flags, and CREATE TRIGGER as its last
+-- statement, so the SHARE ROW EXCLUSIVE lock on writing_feedback lasts milliseconds), then the
+-- snapshot backfill in committed batches that never block grading writes. The backfill COMMITs, so
+-- run the file through the runner (psql -f), not psql -1 or the SQL editor. Read the notes above the
+-- backfill for ordering against live grading and for what an interrupted run leaves behind.
 -- Rollback: backend/migrations/rollback/480_writing_score_pairs.sql (refuses once
 -- either table has rows; on any real database that is always, so it needs the
 -- owner's approval).
@@ -47,7 +51,9 @@ CREATE TABLE IF NOT EXISTS public.writing_ai_score_snapshots (
   task_type text NOT NULL,
   legacy boolean NOT NULL DEFAULT false,
   captured_late boolean NOT NULL DEFAULT false,
-  captured_at timestamptz NOT NULL DEFAULT now()
+  captured_at timestamptz NOT NULL DEFAULT now(),
+  -- Target of the pair's composite FKs: a pair can only point at a snapshot of ITS OWN essay.
+  CONSTRAINT writing_ai_score_snapshots_essay_id_id_key UNIQUE (essay_id, id)
 );
 CREATE INDEX IF NOT EXISTS idx_writing_ai_score_snapshots_feedback
   ON public.writing_ai_score_snapshots (writing_feedback_id, id DESC);
@@ -61,8 +67,8 @@ CREATE TABLE IF NOT EXISTS public.writing_score_pairs (
   delivered_at timestamptz NOT NULL,
   -- review:<instructor_reviews.id>:<delivered_at> | essay:<essay_id>:<delivered_at> | pack:<id>
   delivery_key text NOT NULL,
-  ai_first_snapshot_id bigint REFERENCES public.writing_ai_score_snapshots(id) ON DELETE NO ACTION,
-  ai_before_edit_snapshot_id bigint REFERENCES public.writing_ai_score_snapshots(id) ON DELETE NO ACTION,
+  ai_first_snapshot_id bigint,
+  ai_before_edit_snapshot_id bigint,
   teacher_overall numeric(2,1),
   teacher_main numeric(2,1),
   teacher_cc numeric(2,1),
@@ -86,6 +92,13 @@ CREATE TABLE IF NOT EXISTS public.writing_score_pairs (
   review_active_seconds int,
   created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT writing_score_pairs_delivery_key_key UNIQUE (delivery_key),
+  -- Composite so a pair cannot name another essay's snapshot (which would also block that
+  -- essay's hard delete and the account erasure job). MATCH SIMPLE: a NULL snapshot id is not checked.
+  -- NO ACTION: checked at the end of the statement, so deleting essay + snapshots + pairs together works.
+  CONSTRAINT writing_score_pairs_ai_first_fkey FOREIGN KEY (essay_id, ai_first_snapshot_id)
+    REFERENCES public.writing_ai_score_snapshots (essay_id, id) ON DELETE NO ACTION,
+  CONSTRAINT writing_score_pairs_ai_before_edit_fkey FOREIGN KEY (essay_id, ai_before_edit_snapshot_id)
+    REFERENCES public.writing_ai_score_snapshots (essay_id, id) ON DELETE NO ACTION,
   CONSTRAINT writing_score_pairs_reviewer_role_check
     CHECK (reviewer_role IN ('admin', 'instructor', 'unknown')),
   CONSTRAINT writing_score_pairs_delivery_path_check
@@ -276,8 +289,13 @@ COMMIT;
 -- DO NOTHING (an operator's flipped flag is kept), and the backfill resumes where
 -- NOT EXISTS says. It converges to one snapshot per row and 480 is recorded only then.
 -- Do not treat the migration as applied until the runner reports it.
+-- statement_timeout bounds the WHOLE backfill (one DO statement), not each batch: 30 minutes is far
+-- above the measured pace (about 5 s for 300k rows); a timeout is the interrupted-run case above.
+-- lock_timeout bounds each wait for a row held by a writer.
+-- The DO block COMMITs, so the file must run through the runner (psql -f). psql -1, the Supabase
+-- SQL editor or any wrapper that opens a transaction fails at the first COMMIT.
 -- aver.score_snapshot_backfill_batch (default 5000) exists for the tests.
-SET statement_timeout = '60s';
+SET statement_timeout = '30min';
 SET lock_timeout = '5s';
 
 DO $backfill$
