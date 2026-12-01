@@ -79,10 +79,24 @@ $$;
 REVOKE ALL ON FUNCTION public.fn_access_code_entitlement_sync() FROM PUBLIC, anon, authenticated, service_role;
 
 DO $postcondition$
+DECLARE
+    v_fn regprocedure := 'public.fn_access_code_entitlement_sync()'::regprocedure;
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = 'public.fn_access_code_entitlement_sync()'::regprocedure
-                      AND prosecdef AND prosrc NOT LIKE '%already_has_course%') THEN
-        RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '511 rollback postcondition failed';
+    IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = v_fn AND prosecdef
+                      AND proconfig = ARRAY['search_path=pg_catalog, pg_temp']
+                      AND prosrc NOT LIKE '%already_has_course%') THEN
+        RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '511 rollback postcondition: definer/search_path/body';
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                WHERE p.oid = v_fn AND a.grantee = 0)
+       OR has_function_privilege('anon', v_fn, 'EXECUTE')
+       OR has_function_privilege('authenticated', v_fn, 'EXECUTE')
+       OR has_function_privilege('service_role', v_fn, 'EXECUTE') THEN
+        RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '511 rollback postcondition: EXECUTE';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_access_codes_entitlement_sync'
+                      AND tgrelid = 'public.access_codes'::regclass AND tgfoid = v_fn) THEN
+        RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '511 rollback postcondition: trigger';
     END IF;
 END;
 $postcondition$;

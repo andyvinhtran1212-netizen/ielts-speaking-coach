@@ -123,7 +123,7 @@ async def pg():
     harness = Harness(con, schema)
     try:
         for role in ("anon", "authenticated", "service_role"):
-            await con.execute(f"DO $$ BEGIN CREATE ROLE {role}; EXCEPTION WHEN duplicate_object THEN NULL; END $$")
+            await con.execute(f"DO $$ BEGIN CREATE ROLE {role} NOLOGIN{' BYPASSRLS' if role == 'service_role' else ''}; EXCEPTION WHEN duplicate_object THEN NULL; END $$")
         await con.execute(f"CREATE SCHEMA {schema}; SET search_path = {schema}, pg_catalog;" + m384.PRE)
         await con.execute(f"GRANT USAGE ON SCHEMA {schema} TO anon, authenticated, service_role")
         await con.execute(harness.sql(m384.M1))

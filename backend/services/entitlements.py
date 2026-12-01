@@ -249,7 +249,20 @@ def describe_code_grant(access_code_row: dict, user_id: UUID | str) -> dict:
     give ``user_id``, for the pre-check route of ENROLL-0060 (G05-T09). Writes
     nothing. A legacy code (no ``product_id``) → ``kind``/``days``/``ai_credits``
     all ``None``. ``days = coalesce(grant_days, product.access_days)`` (``None`` =
-    no end date); ``ai_credits = grant_credits`` (never ``product.ai_credits``)."""
+    no end date); ``ai_credits = grant_credits`` (never ``product.ai_credits``).
+    Hardened for G05-T09 (SA L4): inputs are validated here (``ValueError``), but the
+    route that calls it still owns authentication (``user_id`` from the token),
+    rate-limiting and refusing an unusable code before it describes one."""
+    if not isinstance(access_code_row, dict):
+        raise ValueError("access_code_row must be a dict")
+    if user_id is None or not str(user_id).strip():
+        raise ValueError("user_id is required")
+    user_id = str(user_id)
+    for key, low, high in (("grant_days", 1, 3650), ("grant_credits", 0, 100000)):
+        value = access_code_row.get(key)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int)
+                                  or not low <= value <= high):
+            raise ValueError(f"{key} out of range")
     code_expires = parse_ts(access_code_row.get("expires_at"))
     out = {"kind": None, "course_label": None, "cohort_label": None, "days": None,
            "expires_on": None, "ai_credits": None,

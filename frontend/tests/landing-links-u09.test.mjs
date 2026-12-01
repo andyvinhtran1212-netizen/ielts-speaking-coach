@@ -1,7 +1,12 @@
 // U-09 — landing links: the logo goes home (it was a dead `#`), and the footer
-// no longer has a "Trang chủ" link (it sent anonymous visitors to the
-// sign-in-gated /home; pointed at `/` it only linked back to this page — U-10).
+// has no "Trang chủ" link (it sent anonymous visitors to the sign-in-gated
+// /home; pointed at `/` it only linked back to this page — U-10).
 // /signup → /login is pinned in section-index-redirects.test.mjs.
+//
+// G05-T03: the home page is now built on PublicShell. The logo and the footer
+// live in the shell (components/ui/shell), so the assertions follow them there;
+// the footer list is the public footer of PUBLICSITE-0059 (was `/`, `/login`,
+// `/grammar` on the retired landing). `href="#"` stays forbidden.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -9,27 +14,29 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const FRONTEND = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const PAGE = readFileSync(path.join(FRONTEND, 'app', '(marketing)', 'page.tsx'), 'utf8');
+const read = (...p) => readFileSync(path.join(FRONTEND, ...p), 'utf8');
+const PAGE = read('app', '(marketing)', 'page.tsx');
 const hrefs = (markup) => [...markup.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
 
 test('header logo links to the landing root', () => {
-  assert.match(PAGE, /<Link href="\/" className="ix-logo flex items-center gap-2">/);
+  assert.match(read('components', 'ui', 'shell', 'public-links.ts'), /home: '\/',/);
+  assert.match(read('components', 'ui', 'shell', 'public-top-nav.tsx'), /<a href=\{PUBLIC_HREF\.home\} className=\{styles\.brand\}>/);
+  assert.match(PAGE, /<HomeFrame>/, 'the page renders inside the shell frame that owns the logo');
 });
 
 test('landing has no dead `#` links', () => {
-  assert.ok(!hrefs(PAGE).includes('#'), 'href="#" goes nowhere');
+  for (const file of ['page.tsx', 'home-frame.tsx', 'home-faq.tsx', 'home-band-picker.tsx', 'home-hero-actions.tsx']) {
+    assert.ok(!hrefs(read('app', '(marketing)', file)).includes('#'), `${file}: href="#" goes nowhere`);
+  }
 });
 
 test('footer links only to public destinations', () => {
-  const footer = PAGE.match(/<footer[\s\S]*?<\/footer>/)?.[0];
-  assert.ok(footer, 'footer present');
-  const links = hrefs(footer);
-  assert.ok(links.length > 0);
-  for (const href of links) {
-    // The legal/contact pages are drafts (bodies still "XXX") and stay off the
-    // public footer until their content is final.
-    assert.ok(['/', '/login', '/grammar'].includes(href) || href.startsWith('#'),
-      `footer link ${href} is not a public landing destination`);
-  }
-  assert.doesNotMatch(footer, /Trang chủ/, 'footer "Trang chủ" only linked back to the landing itself');
+  const links = read('components', 'ui', 'shell', 'public-links.ts');
+  const footer = links.slice(links.indexOf('PUBLIC_FOOTER_LINKS'));
+  const entries = [...footer.matchAll(/href: PUBLIC_HREF\.(\w+), label: '([^']+)'/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(entries.map((e) => e[1]), ['Giới thiệu', 'Khoá học', 'Thư viện', 'Điều khoản', 'Quyền riêng tư', 'Liên hệ']);
+  const allowed = ['about', 'courses', 'library', 'terms', 'privacy', 'contact'];
+  for (const [key, label] of entries) assert.ok(allowed.includes(key), `footer link ${key} (${label}) is not a public destination`);
+  assert.ok(!entries.some((e) => e[1] === 'Trang chủ'), 'footer "Trang chủ" only linked back to the landing itself');
+  assert.match(read('components', 'ui', 'shell', 'public-shell.tsx'), /<PublicFooter \/>/);
 });
