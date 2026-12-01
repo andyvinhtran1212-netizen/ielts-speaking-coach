@@ -98,3 +98,82 @@ def test_get_selects_new_columns():
     assert r.status_code == 200
     cols = tbl.select.call_args[0][0]
     assert "reason_code" in cols and "note" in cols
+
+
+# ── Pre-507 database: the learner flow must keep working ──────────────────
+
+_UNDEFINED = Exception('{"code":"42703","message":"column essay_regrade_requests.reason_code does not exist"}')
+
+
+def _get_with(db):
+    app = _override_student()
+    try:
+        with patch("routers.writing_student.supabase_admin", db):
+            return TestClient(app).get(_URL)
+    finally:
+        _clear_overrides()
+
+
+def _get_chain(execute_side_effect):
+    db = MagicMock()
+    tbl = db.table.return_value
+    tbl.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.side_effect = execute_side_effect
+    return db, tbl
+
+
+def test_get_pre_507_no_request_returns_null_not_500():
+    db, tbl = _get_chain([_UNDEFINED, MagicMock(data=[])])
+    r = _get_with(db)
+    assert r.status_code == 200 and r.json() == {"request": None}
+    first, second = (c[0][0] for c in tbl.select.call_args_list)
+    assert "reason_code" in first and "reason_code" not in second and "note" not in second
+
+
+def test_get_pre_507_existing_request_gets_null_optional_fields():
+    legacy = {"id": _REQ, "status": "pending", "reason": _REASON, "admin_response": None, "created_at": "t"}
+    db, _ = _get_chain([_UNDEFINED, MagicMock(data=[dict(legacy)])])
+    body = _get_with(db).json()["request"]
+    assert body["reason"] == _REASON and body["reason_code"] is None and body["note"] is None
+
+
+def test_get_other_errors_are_not_swallowed():
+    db, _ = _get_chain([RuntimeError("connection reset")])
+    app = _override_student()
+    try:
+        with patch("routers.writing_student.supabase_admin", db):
+            r = TestClient(app, raise_server_exceptions=False).get(_URL)
+    finally:
+        _clear_overrides()
+    assert r.status_code == 500
+
+
+def test_post_coded_before_507_is_503_with_code_and_old_shape_still_ok():
+    db = MagicMock()
+    tbl = db.table.return_value
+    tbl.select.return_value.eq.return_value.eq.return_value.is_.return_value.limit.return_value.execute.return_value = \
+        MagicMock(data=[{"id": _ESSAY, "status": "delivered"}])
+    tbl.insert.return_value.execute.side_effect = _UNDEFINED
+    app = _override_student()
+    try:
+        with patch("routers.writing_student.supabase_admin", db):
+            r = TestClient(app).post(_URL, json={"reason_code": "score_lower"})
+    finally:
+        _clear_overrides()
+    assert r.status_code == 503
+    assert r.json()["detail"]["error_code"] == "regrade_reason_code_unavailable"
+    # Old shape on a pre-507 schema: payload carries no new columns, so it succeeds.
+    ok, tbl2 = _post({"reason": _REASON})
+    assert ok.status_code == 200 and "reason_code" not in tbl2.insert.call_args[0][0]
+
+
+def test_learner_flow_pre_and_post_507_get_post_get():
+    # Pre-507: GET null -> legacy POST -> GET shows the request without new fields.
+    legacy = {"id": _REQ, "status": "pending", "reason": _REASON, "admin_response": None, "created_at": "t"}
+    db, _ = _get_chain([_UNDEFINED, MagicMock(data=[]), _UNDEFINED, MagicMock(data=[dict(legacy)])])
+    assert _get_with(db).json() == {"request": None}
+    assert _get_with(db).json()["request"]["note"] is None
+    # Migrated: GET reads the new columns in one query.
+    row = {**legacy, "reason_code": "other", "note": "n"}
+    db2, tbl2 = _get_chain([MagicMock(data=[row])])
+    assert _get_with(db2).json()["request"]["reason_code"] == "other"
+    assert tbl2.select.call_count == 1

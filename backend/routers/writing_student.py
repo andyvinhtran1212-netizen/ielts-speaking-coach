@@ -2872,6 +2872,15 @@ REGRADE_REASON_LABELS = {
 REGRADE_NOTE_MAX = 300
 
 
+def _is_undefined_column(exc: Exception) -> bool:
+    """PostgREST/Postgres 'column does not exist' (42703 / PGRST204) — i.e. the
+    database has not had migration 507 applied yet."""
+    msg = str(exc).lower()
+    return "42703" in msg or "pgrst204" in msg or (
+        "column" in msg and "does not exist" in msg
+    ) or ("could not find" in msg and "column" in msg)
+
+
 def _regrade_422(error_code: str, message: str) -> HTTPException:
     return HTTPException(422, {"error_code": error_code, "message": message})
 
@@ -2955,6 +2964,13 @@ async def request_regrade(
     try:
         r = supabase_admin.table("essay_regrade_requests").insert(payload).execute()
     except Exception as exc:
+        if "reason_code" in payload and _is_undefined_column(exc):
+            # Migration 507 is not on this database yet: coded writes stay off.
+            logger.warning("[regrade] coded write before migration 507 essay=%s", essay_id)
+            raise HTTPException(503, {
+                "error_code": "regrade_reason_code_unavailable",
+                "message": "Chưa thể gửi lý do theo mã lúc này. Vui lòng thử lại sau.",
+            })
         msg = str(exc).lower()
         if "23505" in msg or "duplicate" in msg or "unique" in msg:
             raise HTTPException(409, "Bạn đã gửi yêu cầu chấm lại cho bài này rồi.")
@@ -2973,12 +2989,24 @@ async def get_my_regrade_request(
 ):
     """Return this student's regrade request for the essay (or null) so the
     result page can show the right state (button / pending / rejected)."""
-    r = (
-        supabase_admin.table("essay_regrade_requests")
-        .select("id, status, reason, reason_code, note, admin_response, created_at")
-        .eq("essay_id", str(essay_id))
-        .eq("student_id", student["id"])
-        .limit(1)
-        .execute()
-    )
+    def _read(columns: str):
+        return (
+            supabase_admin.table("essay_regrade_requests")
+            .select(columns)
+            .eq("essay_id", str(essay_id))
+            .eq("student_id", student["id"])
+            .limit(1)
+            .execute()
+        )
+
+    try:
+        r = _read("id, status, reason, reason_code, note, admin_response, created_at")
+    except Exception as exc:
+        if not _is_undefined_column(exc):
+            raise
+        # Pre-507 database: legacy projection, optional fields null.
+        r = _read("id, status, reason, admin_response, created_at")
+        for row in r.data or []:
+            row["reason_code"] = None
+            row["note"] = None
     return {"request": r.data[0] if r.data else None}
