@@ -35,6 +35,7 @@ from pydantic import BaseModel, Field
 
 from routers.auth import get_supabase_user
 from services import essay_service
+from services import maintenance_guard
 from services import mock_exam_modes
 from services import mock_exam_service as svc
 from services import mock_review_workflow as review_wf
@@ -191,7 +192,14 @@ def _sitting_state_sync(sitting_id: str, user_id) -> dict:
         # EXAMMOCK-0071 FR-014 / plan 5.5: back to back. The server stamps
         # each due start first, so the sitting's own clocks below already
         # hold the next section and there is no "between sections" answer.
-        sitting, timeline = svc.advance_self_paced(sitting, exam)
+        if maintenance_guard.in_maintenance():
+            # PUBLICSITE-0059 FR-016 (Repo Guard HOLD 021519b1): this GET is a
+            # poll that also writes. While learner writes are refused, answer
+            # from the shared timeline WITHOUT stamping the next start, so a
+            # learner is never moved into a section whose submit would 503.
+            timeline = svc.self_paced_timeline_for(sitting, exam)
+        else:
+            sitting, timeline = svc.advance_self_paced(sitting, exam)
         if timeline.current_section:
             # The shared timeline decides, never the per-section stamps: a
             # section past its deadline that the reaper has not collected yet

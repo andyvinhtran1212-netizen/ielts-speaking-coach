@@ -232,6 +232,38 @@ def test_early_submit_starts_the_next_section_at_that_moment(fake_db, svc, flag_
     assert done["status"] == "all_submitted"
 
 
+def test_poll_does_not_stamp_the_next_section_while_maintenance_refuses_writes(
+        fake_db, svc, flag_on, monkeypatch):
+    """PUBLICSITE-0059 FR-016 (Repo Guard HOLD 021519b1): with maintenance_mode
+    ON the GET poll answers from the shared timeline but writes nothing, so a
+    learner is not moved into a section whose submit the guard would 503. With
+    it OFF the same poll stamps the start as before."""
+    from services import runtime_flags
+    real = runtime_flags.is_enabled
+
+    def flag(key, default=True, *, on_error=None):
+        if key == "maintenance_mode":
+            return True
+        return real(key, default, on_error=on_error) if on_error is not None else real(key, default)
+
+    learner = uuid4()
+    exam, sitting = _chain_sitting(fake_db, svc, learner)
+    now = datetime.now(timezone.utc)
+    submit = now - timedelta(minutes=5)
+    _set(fake_db, sitting["id"], status="lrw_in_progress",
+         reading_started_at=_iso(now - timedelta(minutes=20)), reading_submitted_at=_iso(submit))
+
+    monkeypatch.setattr(runtime_flags, "is_enabled", flag)
+    state = mock_router._sitting_state_sync(sitting["id"], str(learner))
+    assert svc.get_sitting(sitting["id"]).get("writing_started_at") is None  # no write
+    assert state["active_section"] == "writing"  # the read still answers from the timeline
+    assert state["self_paced"]["current_section"] == "writing"
+
+    monkeypatch.setattr(runtime_flags, "is_enabled", real)
+    mock_router._sitting_state_sync(sitting["id"], str(learner))
+    assert datetime.fromisoformat(svc.get_sitting(sitting["id"])["writing_started_at"]) == submit
+
+
 def test_gap_reports_seconds_until_the_next_section_opens(fake_db, svc, flag_on, monkeypatch):
     # MOCK_SELF_PACED_GAP_SECONDS > 0: the next section opens after the gap.
     # The block says how long is left, relative, so the runner can show a

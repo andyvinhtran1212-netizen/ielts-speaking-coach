@@ -36,6 +36,17 @@ MAINTENANCE_DETAIL = {
 }
 
 
+def in_maintenance() -> bool:
+    """True while ``maintenance_mode`` is on (unreadable flag = off, as above).
+
+    For READ routes that would also write as a side effect (the mock sitting
+    poll stamps the next section's start): while this is true they must answer
+    from state without writing, so a learner is never moved into a section
+    whose submit the guard then refuses.
+    """
+    return bool(runtime_flags.is_enabled(MAINTENANCE_FLAG, default=False, on_error=False))
+
+
 def require_not_in_maintenance(request: Request) -> None:
     """Router-level dependency for learner write routers."""
     if request.method not in _WRITE_METHODS:
@@ -43,5 +54,5 @@ def require_not_in_maintenance(request: Request) -> None:
     path = request.url.path
     if any(path == p or path.startswith(p + "/") for p in _EXEMPT_PREFIXES):
         return
-    if runtime_flags.is_enabled(MAINTENANCE_FLAG, default=False, on_error=False):
+    if in_maintenance():
         raise HTTPException(status_code=503, detail=dict(MAINTENANCE_DETAIL), headers={"Retry-After": "300"})
