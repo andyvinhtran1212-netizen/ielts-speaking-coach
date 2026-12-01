@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 
 from routers.auth import get_supabase_user
 from services import quiz_service
+from services.maintenance_guard import MAINTENANCE_RESPONSES
 from models.grammar_quiz_revisions import (Sha256,TextMatchPolicy,QuizBankPlayResponse,QuizSessionStartResponse,
     QuizSessionProgressResponse,QuizSessionEndResponse)
 
@@ -200,7 +201,7 @@ async def reset_progress(bank_id: UUID, authorization: str | None = Header(None)
     return await asyncio.to_thread(quiz_service.reset_progress, user_id=user["id"], bank_id=str(bank_id))
 
 
-@router.post("/sessions", status_code=201,response_model=QuizSessionStartResponse,response_model_exclude_unset=True)
+@router.post("/sessions", status_code=201,response_model=QuizSessionStartResponse,response_model_exclude_unset=True, responses=MAINTENANCE_RESPONSES)
 async def start_session(body: StartSessionBody, authorization: str | None = Header(None)):
     user = await get_supabase_user(authorization)
     return await asyncio.to_thread(

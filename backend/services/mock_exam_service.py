@@ -1059,6 +1059,11 @@ def create_sitting(user_id: str, code: str) -> dict:
             row = _reconcile_terminal(row["id"], exam)
         return {**row, "created": False}
 
+    # FR-016 maintenance: only a NEW sitting is refused. The resume branch above
+    # already returned, so a mid-exam learner is never locked out.
+    from services.maintenance_guard import block_new_work
+    block_new_work()
+
     # FR-014 (flag on, exam with audience rows): the list decides who may sit;
     # someone not on it gets the unknown-code 404. One sitting per learner:
     # a retake is a make-up exam issued by the admin (plan 5.5 point 7).

@@ -10,6 +10,8 @@ this module (see __init__.py).
 
 from __future__ import annotations
 
+from services.maintenance_guard import block_new_work_unless_resuming
+from services.maintenance_guard import MAINTENANCE_RESPONSES
 from services.listening_test_grader import score_fields as listening_score_fields
 import asyncio
 import json
@@ -372,7 +374,13 @@ async def get_in_progress_listening_attempt(
     }
 
 
-@user_router.post("/tests/{test_id}/attempts", response_model=BlackEyeAttemptState | dict[str, Any])
+def _has_open_attempt(user_id: str, test_id: str) -> bool:
+    res = (supabase_admin.table("listening_test_attempts").select("id")
+           .eq("user_id", user_id).eq("test_id", test_id).eq("status", "in_progress").limit(1).execute())
+    return bool(res.data)
+
+
+@user_router.post("/tests/{test_id}/attempts", response_model=BlackEyeAttemptState | dict[str, Any], responses=MAINTENANCE_RESPONSES)
 @observe_operation("listening_test", "start", correlate_by=("test_id", "body", "class_item"))
 async def start_listening_test_attempt(
     test_id: uuid.UUID,
@@ -410,6 +418,8 @@ async def start_listening_test_attempt(
         raise HTTPException(404, "Test bundle not found or not published")
     test_row = test_res.data[0]
     if blackeye.is_blackeye(test_row):
+        # FR-016: Black Eye start is resume-or-create; only a CREATE is refused.
+        block_new_work_unless_resuming(lambda: _has_open_attempt(user["id"], test_id))
         # Reuse the trusted row; no second test read or generic assembler.
         result = await run_in_threadpool(blackeye.start, supabase_admin, test_row, user["id"], body.blackeye_binding if body else None,
             standalone=standalone, class_item=class_item, purpose=body.purpose if body else None,
@@ -438,6 +448,14 @@ async def start_listening_test_attempt(
             "user_id": user["id"], "status": admitted["status"]}, started=not admitted.get("acquired_existing"))
         from services.mock_attempt_flags import review_flag_state
         return {**admitted, **review_flag_state(supabase_admin, "listening", {"id": admitted["attempt_id"]})}
+
+    # FR-016 maintenance: the mock_delivery branch above is part of a running
+    # sitting and already returned. Standalone programme forms resume-or-create,
+    # so only a CREATE is refused; every other path starts (or restarts) an attempt.
+    block_new_work_unless_resuming(
+        lambda: standalone and _has_open_attempt(user["id"], test_id)
+        and test_row.get("scoring_policy") == "report_only"
+    )
 
     # Imported programme forms have one canonical standalone resume-or-create
     # path. The legacy start-over path abandons the previous row before its

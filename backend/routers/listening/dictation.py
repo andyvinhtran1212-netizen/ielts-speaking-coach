@@ -20,6 +20,7 @@ from fastapi import (
 )
 from postgrest.exceptions import APIError
 from pydantic import BaseModel, ConfigDict, Field
+from services.maintenance_guard import block_new_work
 from services import listening_blackeye as blackeye
 from starlette.concurrency import run_in_threadpool
 from config import settings
@@ -612,6 +613,7 @@ async def start_dictation_attempt(
     if previous and is_resume_active(previous):
         bind_owned_attempt(previous)
         return {**_dictation_attempt_response(previous), "created": False}
+    block_new_work()  # FR-016: the resume branch above already returned; from here the attempt is NEW
     requested_version = body.grading_version if body else None
     if requested_version == LEXICAL_POLICY_VERSION and not settings.DICTATION_LEXICAL_V2_ENABLED:
         raise HTTPException(503, {"error_code": "dictation_new_policy_disabled",

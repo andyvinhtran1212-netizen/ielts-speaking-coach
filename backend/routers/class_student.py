@@ -32,6 +32,7 @@ from pydantic import BaseModel
 
 from database import supabase_admin
 from routers.auth import get_supabase_user
+from services.maintenance_guard import MAINTENANCE_RESPONSES, block_new_work_unless_resuming
 from services.quiz_service import (
     bank_has_writing,
     course_assignment_action_with_session_truth,
@@ -807,6 +808,7 @@ async def self_practice_assignment(
     "/assignments/{item_id}/start",
     response_model=ClassStartResponse,
     response_model_exclude_unset=True,
+    responses=MAINTENANCE_RESPONSES,
 )
 async def start_assignment(
     item_id: str,
@@ -1023,6 +1025,13 @@ async def start_assignment(
     # session (quiz_service.start_session).  Starting it on this navigation
     # endpoint can strand a learner who closes the tab before the player has
     # created any session to submit at time-out.
+    # FR-016 maintenance: this lane starts (or first marks) the task. An item the
+    # learner already opened (state moved on, or a timed Course whose clock has an
+    # opened_at) is a resume and keeps working; only a never-started item is new work.
+    block_new_work_unless_resuming(
+        lambda: item.get("state") not in (None, "assigned") or bool(item.get("opened_at"))
+    )
+
     timed_course = skill == "course" and cfg.get("time_limit_minutes") is not None
     if item.get("state") == "assigned" and not timed_course:
         try:

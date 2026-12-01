@@ -1,0 +1,602 @@
+"""PUBLICSITE-0059 FR-016 (H50): the maintenance guard, exercised through the REAL routes.
+
+Each case sends a request to the real router via ``TestClient(main.app)`` with the
+runtime flag ``maintenance_mode`` forced on or off. Collaborators that would need a
+database are replaced, but the handler, its ordering and ``maintenance_guard`` are the
+production code, so a guard moved before a resume branch (the #2798 mistake) fails here.
+
+"Passes the guard" is proven by reaching a downstream sentinel: a collaborator that
+runs only AFTER the guard is replaced by one raising HTTP 418, so a 418 means the
+request was not refused for maintenance and a 503 means it was.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from services import maintenance_guard, runtime_flags
+
+AUTH = {"Authorization": "Bearer learner.jwt"}
+USER = {"id": "11111111-1111-4111-8111-111111111111", "email": "learner@example.test"}
+TEST_ID = "22222222-2222-4222-8222-222222222222"
+
+
+@pytest.fixture()
+def client() -> TestClient:
+    from main import app
+    return TestClient(app)
+
+
+def _flag(on: bool):
+    """Force only ``maintenance_mode``; every other flag keeps its real answer."""
+    real = runtime_flags.is_enabled
+
+    def fake(name, *args, **kwargs):
+        if name == maintenance_guard.MAINTENANCE_FLAG:
+            return on
+        return real(name, *args, **kwargs)
+
+    return patch.object(runtime_flags, "is_enabled", side_effect=fake)
+
+
+def _sentinel(*_a, **_k):
+    raise HTTPException(status_code=418, detail="reached-after-guard")
+
+
+def _assert_maintenance(response) -> None:
+    assert response.status_code == 503, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "maintenance"
+    assert detail["error_code"] == "maintenance"
+    assert response.headers.get("retry-after") == "300"
+
+
+# ---------------------------------------------------------------------------
+# Speaking: POST /sessions
+# ---------------------------------------------------------------------------
+
+def _session_patches(*, sitting_or_attempt: str | None):
+    from routers import sessions
+    return [
+        patch.object(sessions, "get_supabase_user", AsyncMock(return_value=USER)),
+        patch.object(sessions, "_require_active", lambda *_: None),
+        patch.object(sessions, "_require_permission", lambda *_: None),
+        patch.object(sessions, "_resolve_full_test_attempt_id", lambda *_: sitting_or_attempt),
+        patch.object(sessions, "_find_replayable_full_test_part", lambda *_: None),
+        # the first call AFTER the guard: proves the request got past it
+        patch.object(sessions.staff_guard, "holds_admin_privilege", _sentinel),
+    ]
+
+
+def _post_session(client, **extra):
+    return client.post("/sessions", headers=AUTH, json={"mode": "practice", "part": 1, "topic": "Hometown", **extra})
+
+
+def _run(patches, fn):
+    from contextlib import ExitStack
+    with ExitStack() as stack:
+        for p in patches:
+            stack.enter_context(p)
+        return fn()
+
+
+def test_speaking_session_without_a_sitting_is_new_work(client):
+    with _flag(True):
+        _assert_maintenance(_run(_session_patches(sitting_or_attempt=None), lambda: _post_session(client)))
+
+
+def test_speaking_session_bound_to_a_sitting_is_not_blocked(client):
+    with _flag(True):
+        r = _run(_session_patches(sitting_or_attempt=None), lambda: _post_session(client, sitting_id="33333333-3333-4333-8333-333333333333"))
+    assert r.status_code == 418, r.text
+
+
+def test_speaking_part_two_of_a_running_full_test_is_not_blocked(client):
+    with _flag(True):
+        r = _run(_session_patches(sitting_or_attempt="44444444-4444-4444-8444-444444444444"),
+                 lambda: _post_session(client, previous_session_id="55555555-5555-4555-8555-555555555555", part=2, mode="test_full"))
+    assert r.status_code == 418, r.text
+
+
+def test_speaking_session_flag_off_is_unchanged(client):
+    with _flag(False):
+        r = _run(_session_patches(sitting_or_attempt=None), lambda: _post_session(client))
+    assert r.status_code == 418, r.text
+
+
+# ---------------------------------------------------------------------------
+# Course pronunciation: POST /api/quiz/course/pronunciation/submit
+# ---------------------------------------------------------------------------
+
+def _post_pronunciation(client):
+    return client.post(
+        "/api/quiz/course/pronunciation/submit", headers=AUTH,
+        data={"bank_id": TEST_ID, "client_id": TEST_ID, "sentence_ids": "not-json"},
+        files=[("recordings", ("a.webm", b"x", "audio/webm"))],
+    )
+
+
+def test_course_pronunciation_submit_is_new_work(client):
+    from routers import course_pronunciation
+    with _flag(True), patch.object(course_pronunciation, "get_supabase_user", AsyncMock(return_value=USER)):
+        _assert_maintenance(_post_pronunciation(client))
+
+
+def test_course_pronunciation_flag_off_reaches_validation(client):
+    from routers import course_pronunciation
+    with _flag(False), patch.object(course_pronunciation, "get_supabase_user", AsyncMock(return_value=USER)):
+        r = _post_pronunciation(client)
+    assert r.status_code == 422, r.text  # the handler's own "invalid sentence list", not maintenance
+
+
+# ---------------------------------------------------------------------------
+# Listening dictation: POST /api/listening/tests/{id}/dictation/attempts
+# ---------------------------------------------------------------------------
+
+def _dictation_patches(previous):
+    from routers.listening import dictation
+    return [
+        patch.object(dictation, "_require_auth", AsyncMock(return_value=USER)),
+        patch.object(dictation, "_published_test_for_dictation", lambda *_: {"id": TEST_ID}),
+        patch.object(dictation, "_find_latest_in_progress_dictation_attempt", lambda *_: previous),
+        patch.object(dictation, "is_resume_active", lambda row: True),
+        patch.object(dictation, "bind_owned_attempt", lambda *_: None),
+        patch.object(dictation, "_dictation_attempt_response", lambda row: {
+            "attempt_id": row["id"], "test_id": TEST_ID, "section_num": 1, "status": "in_progress",
+            "units": [], "answers": [], "grading_version": "legacy-whitespace-v1",
+        }),
+    ]
+
+
+def _post_dictation(client):
+    return client.post(f"/api/listening/tests/{TEST_ID}/dictation/attempts?section_num=1", headers=AUTH, json={})
+
+
+def test_dictation_new_attempt_is_new_work(client):
+    with _flag(True):
+        _assert_maintenance(_run(_dictation_patches(None), lambda: _post_dictation(client)))
+
+
+def test_dictation_resumes_the_running_attempt_during_maintenance(client):
+    with _flag(True):
+        r = _run(_dictation_patches({"id": "attempt-1"}), lambda: _post_dictation(client))
+    assert r.status_code == 200, r.text
+    assert r.json()["created"] is False
+
+
+# ---------------------------------------------------------------------------
+# Reading: anonymous share start
+# ---------------------------------------------------------------------------
+
+def _share_patches():
+    from routers import reading_student as rs
+    return [
+        patch.object(rs, "_throttle_share_start", lambda *_: None),
+        patch.object(rs, "_resolve_share", lambda *_a, **_k: {"id": TEST_ID, "metadata": {"share": {"token": "t"}}}),
+        patch.object(rs, "_assert_exam_content_allowed", lambda *_a, **_k: None),
+        patch.object(rs, "_test_is_public", lambda *_: True),
+        patch.object(rs, "admit_start", _sentinel),  # first call after the guard
+    ]
+
+
+def _post_share(client):
+    return client.post("/api/reading/test/share/tok/attempts", json={})
+
+
+def test_reading_share_start_is_new_work(client):
+    with _flag(True):
+        _assert_maintenance(_run(_share_patches(), lambda: _post_share(client)))
+
+
+def test_reading_share_start_flag_off_is_unchanged(client):
+    with _flag(False):
+        r = _run(_share_patches(), lambda: _post_share(client))
+    assert r.status_code == 418, r.text
+
+
+# ---------------------------------------------------------------------------
+# Reading: authenticated start (standalone vs mock_delivery)
+# ---------------------------------------------------------------------------
+
+def _reading_start_patches(purpose: str):
+    from routers import reading_student as rs
+    decision = {"attempt_purpose": purpose, "mock_sitting_id": "33333333-3333-4333-8333-333333333333"}
+    return [
+        patch.object(rs, "_require_auth", AsyncMock(return_value=USER)),
+        patch.object(rs, "_fetch_published_test", lambda *_: {"id": TEST_ID}),
+        patch.object(rs, "_assert_exam_content_allowed", lambda *_a, **_k: decision),
+        patch.object(rs, "_require_test_unlocked", lambda *_: None),
+        patch.object(rs, "admit_start", lambda *_: None),
+        patch.object(rs, "bind_owned_attempt", lambda *_a, **_k: None),
+        patch("services.mock_paper_policy.admit_mock_attempt",
+              lambda *_a, **_k: {"attempt_id": "att-1", "status": "in_progress", "acquired_existing": False}),
+        patch("services.mock_attempt_flags.review_flag_state", lambda *_a, **_k: {}),
+        # first call after the guard on the standalone path
+        patch.object(rs, "validate_class_item_for_test", _sentinel),
+    ]
+
+
+def _post_reading_start(client, class_item=None):
+    url = f"/api/reading/test/{TEST_ID}/attempts" + (f"?class_item={class_item}" if class_item else "")
+    return client.post(url, headers=AUTH, json={})
+
+
+def test_reading_standalone_start_is_new_work(client):
+    with _flag(True):
+        _assert_maintenance(_run(_reading_start_patches("delivery"), lambda: _post_reading_start(client)))
+
+
+def test_reading_mock_delivery_attempt_is_accepted_during_maintenance(client):
+    with _flag(True):
+        r = _run(_reading_start_patches("mock_delivery"), lambda: _post_reading_start(client))
+    assert r.status_code == 200, r.text
+    assert r.json()["attempt_id"] == "att-1"
+
+
+def test_reading_standalone_start_flag_off_is_unchanged(client):
+    with _flag(False):
+        r = _run(_reading_start_patches("delivery"), lambda: _post_reading_start(client, class_item="66666666-6666-4666-8666-666666666666"))
+    assert r.status_code == 418, r.text
+
+
+# ---------------------------------------------------------------------------
+# Class assignment: POST /api/class/assignments/{item_id}/start
+# ---------------------------------------------------------------------------
+
+ITEM_ID = "77777777-7777-4777-8777-777777777777"
+
+
+class _FakeTable:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def select(self, *_a, **_k): return self
+    def eq(self, *_a, **_k): return self
+    def limit(self, *_a, **_k): return self
+    def update(self, *_a, **_k): return self
+    def execute(self):
+        from types import SimpleNamespace
+        return SimpleNamespace(data=self._rows)
+
+
+class _FakeDb:
+    def __init__(self, tables):
+        self._tables = tables
+
+    def table(self, name):
+        return _FakeTable(self._tables.get(name, []))
+
+
+def _class_start_patches(item):
+    from routers import class_student as cs
+    assignment = {"id": "assign-1", "skill": "reading", "cohort_id": "c1", "content_id": TEST_ID, "content_config": {}}
+    db = _FakeDb({"class_assignment_items": [item], "class_assignments": [assignment]})
+    return [
+        patch.object(cs, "get_supabase_user", AsyncMock(return_value=USER)),
+        patch.object(cs, "_student_for_user", lambda *_a, **_k: {"id": "stu-1", "cohort_id": "c1"}),
+        patch.object(cs, "supabase_admin", db),
+        patch.object(cs, "student_is_active_in_cohort", lambda *_a, **_k: True),
+        patch.object(cs, "is_assignment_open", lambda *_: True),
+        patch.object(cs, "is_accepting_submissions", lambda *_: True),
+        patch.object(cs, "cohort_accepts_work", lambda *_a, **_k: True),
+        patch("services.listening_blackeye.assignment_is_blackeye", lambda *_a, **_k: False),
+        patch.object(cs, "assignment_timer_state", _sentinel),  # first call after the guard
+    ]
+
+
+def _post_class_start(client):
+    return client.post(f"/api/class/assignments/{ITEM_ID}/start", headers=AUTH)
+
+
+def test_class_assignment_never_opened_is_new_work(client):
+    item = {"id": ITEM_ID, "assignment_id": "assign-1", "student_id": "stu-1", "state": "assigned", "opened_at": None}
+    with _flag(True):
+        _assert_maintenance(_run(_class_start_patches(item), lambda: _post_class_start(client)))
+
+
+def test_class_assignment_already_opened_is_reopened_during_maintenance(client):
+    item = {"id": ITEM_ID, "assignment_id": "assign-1", "student_id": "stu-1", "state": "opened",
+            "opened_at": "2026-12-01T08:00:00Z"}
+    with _flag(True):
+        r = _run(_class_start_patches(item), lambda: _post_class_start(client))
+    assert r.status_code == 418, r.text
+
+
+def test_class_assignment_flag_off_is_unchanged(client):
+    item = {"id": ITEM_ID, "assignment_id": "assign-1", "student_id": "stu-1", "state": "assigned", "opened_at": None}
+    with _flag(False):
+        r = _run(_class_start_patches(item), lambda: _post_class_start(client))
+    assert r.status_code == 418, r.text
+
+
+# ---------------------------------------------------------------------------
+# Read-only POSTs keep working (they create nothing)
+# ---------------------------------------------------------------------------
+
+def test_vocab_context_links_lookup_is_not_blocked(client):
+    from routers import vocab_units
+    from services import vocab_context_links
+    with _flag(True), \
+            patch.object(vocab_units, "get_supabase_user", AsyncMock(return_value=USER)), \
+            patch.object(vocab_units, "_require_learner_gate", lambda *_: None), \
+            patch.object(vocab_context_links, "resolve_context_links", lambda terms: {"links": []}):
+        r = client.post("/api/me/vocabulary/context-links", headers=AUTH, json={"terms": ["actually"]})
+    assert r.status_code == 200, r.text
+
+
+def test_course_listening_audio_url_is_not_blocked(client):
+    from routers import quiz
+    with _flag(True), \
+            patch.object(quiz, "get_supabase_user", AsyncMock(return_value=USER)), \
+            patch.object(quiz.quiz_service, "course_listening_audio", lambda **_k: {"audio": "signed"}):
+        r = client.post("/api/quiz/course/listening-audio", headers=AUTH, json={"bank_id": TEST_ID})
+    assert r.status_code == 200, r.text
+
+
+# ---------------------------------------------------------------------------
+# Listening: POST /api/listening/tests/{id}/attempts
+# ---------------------------------------------------------------------------
+
+def _listening_patches(purpose: str, *, open_attempt: bool, blackeye: bool = False, policy: str = "report_only"):
+    from routers.listening import attempts
+    test_row = {"id": TEST_ID, "status": "published", "scoring_policy": policy, "full_audio_storage_path": "a.mp3"}
+    decision = {"attempt_purpose": purpose, "mock_sitting_id": "33333333-3333-4333-8333-333333333333"}
+    return [
+        patch.object(attempts, "_require_auth", AsyncMock(return_value=USER)),
+        patch.object(attempts, "supabase_admin", _FakeDb({"listening_tests": [test_row]})),
+        patch.object(attempts.blackeye, "is_blackeye", lambda *_: blackeye),
+        patch.object(attempts, "_assert_listening_exam_content_allowed", lambda *_a, **_k: decision),
+        patch.object(attempts, "_has_open_attempt", lambda *_: open_attempt),
+        # first call after the guard on the non-mock path (the mock path calls it BEFORE returning)
+        patch.object(attempts, "admit_start", (lambda *_: None) if purpose == "mock_delivery" else _sentinel),
+        patch.object(attempts, "bind_owned_attempt", lambda *_a, **_k: None),
+        patch("services.mock_paper_policy.admit_mock_attempt",
+              lambda *_a, **_k: {"attempt_id": "att-1", "status": "in_progress", "acquired_existing": False}),
+        patch("services.mock_attempt_flags.review_flag_state", lambda *_a, **_k: {}),
+    ]
+
+
+def _post_listening(client, query="standalone=true"):
+    return client.post(f"/api/listening/tests/{TEST_ID}/attempts?{query}", headers=AUTH, json={})
+
+
+def test_listening_standalone_programme_new_attempt_is_new_work(client):
+    with _flag(True):
+        _assert_maintenance(_run(_listening_patches("delivery", open_attempt=False), lambda: _post_listening(client)))
+
+
+def test_listening_standalone_programme_resumes_open_attempt(client):
+    with _flag(True):
+        r = _run(_listening_patches("delivery", open_attempt=True), lambda: _post_listening(client))
+    assert r.status_code == 418, r.text
+
+
+def test_listening_start_over_path_is_new_work_even_with_an_open_attempt(client):
+    # Not standalone: this path abandons the open attempt and creates a new one.
+    with _flag(True):
+        _assert_maintenance(_run(_listening_patches("delivery", open_attempt=True), lambda: _post_listening(client, "")))
+
+
+def test_listening_mock_delivery_attempt_is_accepted_during_maintenance(client):
+    with _flag(True):
+        r = _run(_listening_patches("mock_delivery", open_attempt=False), lambda: _post_listening(client, ""))
+    assert r.status_code == 200, r.text
+    assert r.json()["attempt_id"] == "att-1"
+
+
+def test_listening_blackeye_start_creates_only_when_no_attempt_is_open(client):
+    from routers.listening import attempts
+    with _flag(True):
+        _assert_maintenance(_run(_listening_patches("delivery", open_attempt=False, blackeye=True), lambda: _post_listening(client, "")))
+        r = _run(_listening_patches("delivery", open_attempt=True, blackeye=True) + [
+            patch.object(attempts.blackeye, "start", _sentinel)], lambda: _post_listening(client, ""))
+    assert r.status_code == 418, r.text
+
+
+def test_listening_start_flag_off_is_unchanged(client):
+    with _flag(False):
+        r = _run(_listening_patches("delivery", open_attempt=False), lambda: _post_listening(client, ""))
+    assert r.status_code == 418, r.text
+
+
+# ---------------------------------------------------------------------------
+# Writing: admissions + start (new work) vs saves and submits (never guarded)
+# ---------------------------------------------------------------------------
+
+ASSIGNMENT_ID = "88888888-8888-4888-8888-888888888888"
+STUDENT = {"id": "stu-1", "user_id": USER["id"]}
+
+
+def _not_maintenance(response) -> None:
+    body = response.json() if response.headers.get("content-type", "").startswith("application/json") else {}
+    detail = body.get("detail") if isinstance(body, dict) else None
+    assert not (isinstance(detail, dict) and detail.get("code") == "maintenance"), response.text
+
+
+@pytest.fixture()
+def writing_client(client):
+    from main import app
+    from routers import writing_student
+    app.dependency_overrides[writing_student.require_writing_permission] = lambda: STUDENT
+    yield client
+    app.dependency_overrides.pop(writing_student.require_writing_permission, None)
+
+
+def _writing_admission_patches(started: bool):
+    from routers import writing_student as ws
+    return [
+        patch.object(ws.core_admission, "require_admission_access", lambda *_a, **_k: None),
+        patch.object(ws, "_writing_assignment_started", lambda *_: started),
+        patch.object(ws, "_require_class_accepts_admission", _sentinel),  # first call after the guard
+    ]
+
+
+@pytest.mark.parametrize("path,body", [
+    ("baseline-entry", {"protocol": "baseline-v1", "launch_nonce": TEST_ID, "allow_start": True}),
+    ("admissions", {"protocol": "admission-v1", "launch_nonce": TEST_ID}),
+])
+def test_writing_admission_of_a_new_assignment_is_new_work(writing_client, path, body):
+    with _flag(True):
+        r = _run(_writing_admission_patches(started=False),
+                 lambda: writing_client.post(f"/api/writing/my-assignments/{ASSIGNMENT_ID}/{path}", headers=AUTH, json=body))
+    _assert_maintenance(r)
+
+
+@pytest.mark.parametrize("path,body", [
+    ("baseline-entry", {"protocol": "baseline-v1", "launch_nonce": TEST_ID, "allow_start": True}),
+    ("admissions", {"protocol": "admission-v1", "launch_nonce": TEST_ID}),
+])
+def test_writing_admission_of_a_running_assignment_is_not_blocked(writing_client, path, body):
+    with _flag(True):
+        r = _run(_writing_admission_patches(started=True),
+                 lambda: writing_client.post(f"/api/writing/my-assignments/{ASSIGNMENT_ID}/{path}", headers=AUTH, json=body))
+    assert r.status_code == 418, r.text
+
+
+def _writing_start_patches(row):
+    from routers import writing_student as ws
+    return [
+        patch.object(ws, "supabase_admin", _FakeDb({"writing_assignments": [row]})),
+        patch.object(ws, "bind_owned_attempt", lambda *_a, **_k: None),
+        patch.object(ws, "_require_class_accepts_work", lambda *_a, **_k: None),
+        patch.object(ws, "_require_writing_renderer_lease", lambda *_a, **_k: None),
+        patch.object(ws, "_ACTIVE_ASSIGNMENT_STATES", ("pending", "in_progress")),
+    ]
+
+
+def test_writing_first_start_is_new_work(writing_client):
+    row = {"status": "pending", "started_at": None, "is_timed": True}
+    with _flag(True):
+        r = _run(_writing_start_patches(row), lambda: writing_client.post(
+            f"/api/writing/my-assignments/{ASSIGNMENT_ID}/start", headers=AUTH))
+    _assert_maintenance(r)
+
+
+def test_writing_restart_click_on_a_running_clock_is_not_blocked(writing_client):
+    row = {"status": "in_progress", "started_at": "2026-12-01T08:00:00Z", "is_timed": True, "time_limit_minutes": 40}
+    with _flag(True):
+        r = _run(_writing_start_patches(row), lambda: writing_client.post(
+            f"/api/writing/my-assignments/{ASSIGNMENT_ID}/start", headers=AUTH))
+    _not_maintenance(r)
+
+
+def test_running_work_handlers_carry_no_maintenance_guard():
+    """Saves, submits, uploads and completions of work already under way are never guarded:
+    their clocks run on the server. A guard added to one of these would pause a live exam."""
+    import inspect
+    from routers import grading, reading_student, sessions, writing_student
+    from routers.listening import attempts, dictation
+    handlers = [
+        writing_student.upsert_my_draft, writing_student.submit_my_assignment,
+        writing_student.reconcile_my_writing_admission, writing_student.log_paste,
+        reading_student.submit_reading_test_attempt,
+        attempts.submit_listening_test_attempt, dictation.submit_listening_dictation_session,
+        sessions.complete_session,
+    ]
+    handlers += [route.endpoint for route in grading.router.routes if getattr(route, "endpoint", None)]
+    for handler in handlers:
+        source = inspect.getsource(handler)
+        assert "block_new_work" not in source and "maintenance" not in source.lower(), handler.__qualname__
+
+
+# ---------------------------------------------------------------------------
+# Quiz: POST /api/quiz/sessions (self-practice vs Course run)
+# ---------------------------------------------------------------------------
+
+def _quiz_patches(area: str, item):
+    from routers import quiz
+    from services import quiz_service
+    return [
+        patch.object(quiz, "get_supabase_user", AsyncMock(return_value=USER)),
+        patch.object(quiz_service, "_bank_meta_or_404", lambda *_a, **_k: {"id": TEST_ID, "skill_area": area}),
+        patch.object(quiz_service.grammar_quiz_session, "is_managed", lambda *_: False),
+        patch.object(quiz_service.grammar_quiz_session, "validate_bank_policy", lambda *_: None),
+        patch.object(quiz_service, "_assignment_item_for", lambda *_a, **_k: item),
+        # first call after the Course guard
+        patch.object(quiz_service, "course_completion_mode", _sentinel),
+        # self-practice: first call after the guard; Course runs read the resume BEFORE their guard
+        patch.object(quiz_service, "get_resume", _sentinel if area != "course" else (lambda **_k: {})),
+    ]
+
+
+def _post_quiz_start(client):
+    return client.post("/api/quiz/sessions", headers=AUTH, json={"bank_id": TEST_ID})
+
+
+def test_self_practice_quiz_session_is_new_work(client):
+    with _flag(True):
+        _assert_maintenance(_run(_quiz_patches("vocab", None), lambda: _post_quiz_start(client)))
+
+
+def test_quiz_self_practice_flag_off_is_unchanged(client):
+    with _flag(False):
+        r = _run(_quiz_patches("vocab", None), lambda: _post_quiz_start(client))
+    assert r.status_code == 418, r.text
+
+
+def test_first_run_of_a_course_assignment_is_new_work(client):
+    with _flag(True):
+        _assert_maintenance(_run(_quiz_patches("course", {"id": "item-1", "opened_at": None}), lambda: _post_quiz_start(client)))
+
+
+def test_course_assignment_already_opened_keeps_running(client):
+    with _flag(True):
+        r = _run(_quiz_patches("course", {"id": "item-1", "opened_at": "2026-12-01T08:00:00Z"}), lambda: _post_quiz_start(client))
+    assert r.status_code == 418, r.text
+
+
+# ---------------------------------------------------------------------------
+# Mock exam: POST /api/mock-exams/{code}/sittings (new sitting vs resume)
+# ---------------------------------------------------------------------------
+
+def _mock_sitting_patches(existing):
+    from routers import mock_exams
+    from services import mock_exam_service as svc
+    db = _FakeDb({"mock_exam_sittings": existing})
+
+    class _Chain(_FakeTable):
+        @property
+        def not_(self): return self
+        def in_(self, *_a, **_k): return self
+
+    class _MockDb(_FakeDb):
+        def table(self, name):
+            return _Chain(self._tables.get(name, []))
+
+    return [
+        patch.object(mock_exams, "get_supabase_user", AsyncMock(return_value=USER)),
+        patch.object(svc, "get_published_exam", lambda code: {"id": "exam-1"}),
+        patch.object(svc, "supabase_admin", _MockDb({"mock_exam_sittings": existing})),
+        patch.object(svc, "_audience_gate", _sentinel),  # first call after the guard
+    ]
+
+
+def test_new_mock_sitting_is_new_work(client):
+    with _flag(True):
+        r = _run(_mock_sitting_patches([]), lambda: client.post("/api/mock-exams/MOCK1/sittings", headers=AUTH))
+    _assert_maintenance(r)
+
+
+def test_mid_exam_learner_resumes_their_sitting_during_maintenance(client):
+    row = {"id": "sit-1", "status": "lrw_in_progress", "assigned_skills": ["listening", "reading", "writing"]}
+    with _flag(True):
+        r = _run(_mock_sitting_patches([row]), lambda: client.post("/api/mock-exams/MOCK1/sittings", headers=AUTH))
+    assert r.status_code == 200, r.text
+    assert r.json()["created"] is False
+
+
+def test_new_mock_sitting_flag_off_is_unchanged(client):
+    # The router maps the downstream sentinel to its own 400; what matters is that it was
+    # reached (the guard did not stop the request) and that no maintenance answer came back.
+    with _flag(False):
+        r = _run(_mock_sitting_patches([]), lambda: client.post("/api/mock-exams/MOCK1/sittings", headers=AUTH))
+    assert r.status_code == 400 and "reached-after-guard" in r.text, r.text
+    _not_maintenance(r)

@@ -23,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 
 from config import settings
+from services.maintenance_guard import block_new_work, block_new_work_unless_resuming
 from services import course_writing_grader
 from services import sentence_lab_grader
 from services.class_assignment_service import (
@@ -2203,6 +2204,10 @@ def start_session(
             'message':'Xác nhận cách chấm Grammar không hợp lệ.'})
     if kind not in _SESSION_KINDS:
         raise HTTPException(422, "kind phải là 'run' hoặc 'retake'")
+    # FR-016 maintenance: a self-practice (non-Course) quiz session is always new work.
+    # A Course session is judged below, once the assignment item is known.
+    if bank.get("skill_area") != COURSE_AREA:
+        block_new_work()
     if kind == "retake" and bank.get("skill_area") != COURSE_AREA:
         # Kiểm tra lại là khái niệm của cổng thuộc-bài; bank tự chọn không có
         # ngưỡng đạt nên một phiên 'retake' ở đó chỉ làm nhiễu số liệu.
@@ -2228,6 +2233,9 @@ def start_session(
             if bank.get("skill_area") == COURSE_AREA else None)
     first_session_id = None
     if bank.get("skill_area") == COURSE_AREA:
+        # FR-016 maintenance: an assignment the learner already opened (its clock
+        # has an opened_at) is a run in progress and keeps working; a first run is new work.
+        block_new_work_unless_resuming(lambda: bool(item and item.get("opened_at")))
         course_assignment = {
             # `_assignment_item_for` already admitted only a currently
             # published assignment.  Keep that truth in the reduced snapshot:

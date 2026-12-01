@@ -40,6 +40,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from config import settings
 from database import supabase_admin
+from services.maintenance_guard import block_new_work, block_new_work_unless_resuming
+from services.maintenance_guard import MAINTENANCE_RESPONSES
 from services.core_attempt_observation import bind_owned_attempt, observe_operation
 from routers.auth import get_supabase_user
 from services.public_cache import cacheable_json
@@ -2422,13 +2424,21 @@ async def get_my_writing_entry(assignment_id: UUID, response: Response,
     return _writing_entry_payload(result)
 
 
-@router.post("/my-assignments/{assignment_id}/baseline-entry", response_model=WritingEntryResponse)
+def _writing_assignment_started(student_id: str, assignment_id) -> bool:
+    """True when the assignment's clock is already running (a resume, not new work)."""
+    res = (supabase_admin.table("writing_assignments").select("started_at")
+           .eq("id", str(assignment_id)).eq("student_id", student_id).limit(1).execute())
+    return bool(res.data and res.data[0].get("started_at"))
+
+
+@router.post("/my-assignments/{assignment_id}/baseline-entry", response_model=WritingEntryResponse, responses=MAINTENANCE_RESPONSES)
 async def enter_my_writing_baseline(assignment_id: UUID, body: WritingBaselineEnter, response: Response,
                                    student: dict = Depends(require_writing_permission)):
     """Revalidate baseline under locks; never adopt it into an eligible episode."""
     response.headers["Cache-Control"] = "private, no-store"
     try:
         core_admission.require_admission_access("fn_enter_writing_baseline", {"p_allow_start": body.allow_start})
+        block_new_work_unless_resuming(lambda: _writing_assignment_started(student["id"], assignment_id))  # FR-016
         await asyncio.to_thread(_require_class_accepts_admission, student["id"], str(assignment_id))
         result = await core_admission.enter_writing_baseline(UUID(student["user_id"]), UUID(student["id"]),
             assignment_id, body.launch_nonce, body.allow_start)
@@ -2451,7 +2461,7 @@ async def find_my_writing_admission(assignment_id: UUID, launch_nonce: UUID, res
     return {"found": result is not None, "admission": _writing_admission_payload(result) if result is not None else None}
 
 
-@router.post("/my-assignments/{assignment_id}/admissions", response_model=WritingAdmissionResponse)
+@router.post("/my-assignments/{assignment_id}/admissions", response_model=WritingAdmissionResponse, responses=MAINTENANCE_RESPONSES)
 async def prepare_my_writing_admission(
     assignment_id: UUID, body: WritingAdmissionPrepare, response: Response,
     student: dict = Depends(require_writing_permission),
@@ -2464,6 +2474,7 @@ async def prepare_my_writing_admission(
     response.headers["Cache-Control"] = "private, no-store"
     try:
         core_admission.require_admission_access("fn_prepare_writing_admission")
+        block_new_work_unless_resuming(lambda: _writing_assignment_started(student["id"], assignment_id))  # FR-016
         await asyncio.to_thread(_require_class_accepts_admission, student["id"], str(assignment_id))
         result = await core_admission.prepare_writing_admission(
             UUID(student["user_id"]), UUID(student["id"]), assignment_id, body.launch_nonce)
@@ -2485,6 +2496,7 @@ async def execute_my_writing_admission(
     response.headers["Cache-Control"] = "private, no-store"
     try:
         core_admission.require_admission_access("fn_execute_writing_admission")
+        block_new_work_unless_resuming(lambda: _writing_assignment_started(student["id"], assignment_id))  # FR-016
         await asyncio.to_thread(_require_class_accepts_admission, student["id"], str(assignment_id))
         result = await core_admission.execute_writing_admission(
             UUID(student["user_id"]), UUID(student["id"]), assignment_id, command_id, body.generation)
@@ -2526,7 +2538,7 @@ async def get_my_writing_admission(
     return _writing_admission_payload(result)
 
 
-@router.post("/my-assignments/{assignment_id}/start")
+@router.post("/my-assignments/{assignment_id}/start", responses=MAINTENANCE_RESPONSES)
 @observe_operation("writing_assignment", "start", correlate_by=("assignment_id",))
 async def start_assignment(
     assignment_id: UUID,
@@ -2582,6 +2594,10 @@ async def start_assignment(
     # was already running before the archive is not a new start.
     await asyncio.to_thread(_require_class_accepts_work, {**row, "id": str(assignment_id)})
     _require_writing_renderer_lease(row)
+    # FR-016 maintenance: a clock that is already running is never paused (re-click
+    # on "Làm bài" is a no-op for it); only the FIRST start of an assignment is new work.
+    if not row.get("started_at"):
+        block_new_work()
 
     update_payload: dict = {}
     if row["status"] == "pending":

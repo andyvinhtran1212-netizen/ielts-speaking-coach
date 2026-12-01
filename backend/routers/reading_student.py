@@ -49,6 +49,8 @@ from pydantic import BaseModel, Field
 
 from config import settings
 from database import supabase_admin
+from services.maintenance_guard import block_new_work
+from services.maintenance_guard import MAINTENANCE_RESPONSES
 from services.core_attempt_observation import (
     admit_start, bind_owned_attempt, note_abandoned_exam_attempts, note_persisted_exam_result, observe_operation,
 )
@@ -1185,7 +1187,7 @@ class _ReadingAttemptRendererAffinityRequest(BaseModel):
     renderer_affinity: Literal["legacy", "next"]
 
 
-@router.post("/test/share/{share_token}/attempts")
+@router.post("/test/share/{share_token}/attempts", responses=MAINTENANCE_RESPONSES)
 @observe_operation("reading_exam", "start", correlate_by=("share_token", "body"))
 async def start_shared_reading_test_attempt(
     share_token: str,
@@ -1211,6 +1213,7 @@ async def start_shared_reading_test_attempt(
     test_uuid = test["id"]
     share = ((test.get("metadata") or {}).get("share") or {})
 
+    block_new_work()  # FR-016: an anonymous start is always a NEW attempt
     anon_id = x_reading_anon or _gen_anon_id()
     admit_start()
     # Maintain one active anonymous attempt per (anon_id, test): abandon any
@@ -1303,7 +1306,7 @@ def _is_unique_violation(exc: Exception) -> bool:
     return "23505" in msg or "duplicate key" in msg.lower()
 
 
-@router.post("/test/{test_id}/attempts")
+@router.post("/test/{test_id}/attempts", responses=MAINTENANCE_RESPONSES)
 @observe_operation("reading_exam", "start", correlate_by=("test_id", "body", "class_item"))
 async def start_reading_test_attempt(
     test_id: str,
@@ -1359,6 +1362,8 @@ def _start_reading_test_attempt_sync(test_id: str, body: _ReadingAttemptStartReq
         from services.mock_attempt_flags import review_flag_state
         return {**admitted, **review_flag_state(supabase_admin, "reading", {"id": admitted["attempt_id"]}),
                 "test_id": test_id}
+
+    block_new_work()  # FR-016: a mock_delivery attempt (above) is part of a sitting that is running; this is NEW work
 
     if class_item:
         try:
