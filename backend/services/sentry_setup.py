@@ -178,6 +178,11 @@ def _scrub_event(event: dict) -> dict:
     return _scrub(event)
 
 
+def _drop_telemetry(_item: Any, _hint: Any = None) -> None:
+    """``before_send_log`` / ``before_send_metric``: nothing bypasses scrubbing."""
+    return None
+
+
 def before_send_span(span: dict, hint: dict | None = None) -> dict:
     """Scrub a streamed span (SDK 3.x has no transactions; spans carry the
     request URL, headers and client data the 2.x transaction event held).
@@ -305,6 +310,9 @@ def init_sentry(dsn: str | None, env: Mapping[str, str] | None = None,
             traces_sample_rate=TRACES_SAMPLE_RATE,
             before_send=before_send,
             before_send_span=before_send_span,
+            # No Sentry Logs / Metrics API use is audited: drop any that appear.
+            before_send_log=_drop_telemetry,
+            before_send_metric=_drop_telemetry,
             before_breadcrumb=before_breadcrumb,
             auto_enabling_integrations=False,
             disabled_integrations=[UnraisablehookIntegration],

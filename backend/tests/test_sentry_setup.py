@@ -93,6 +93,8 @@ def test_init_options(monkeypatch):
     assert options["auto_enabling_integrations"] is False
     assert options["before_send"] is before_send
     assert options["before_send_span"] is sentry_setup.before_send_span
+    assert options["before_send_log"]({"body": "a@b.co"}) is None
+    assert options["before_send_metric"]({"name": "x"}) is None
     assert options["before_breadcrumb"] is before_breadcrumb
     # The SDK's own background-thread transport, never a custom blocking one.
     assert "transport" not in options
