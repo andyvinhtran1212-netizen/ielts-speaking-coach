@@ -26,20 +26,22 @@ G04-T18 thuộc spec riêng ACCOUNTDATA-0100):
 | T015 | G04-T17 | Thư "khoá đã mở đăng ký" (`course_open_alert`) |
 | T016 | G04-T11 | Áp staging, kiểm RLS live, nghiệm thu đầu-cuối |
 
-- [x] T001 (G04-T01) Migration 381: sản phẩm, quyền, mã, đơn, outbox. `depends: —` Bằng chứng: PR #2392 (merge 5987bc01).
-- [x] T002 (G04-T02) Migration 382: sổ lượt, giữ chỗ, RPC đơn và quyền. `depends: T001` Bằng chứng: PR #2401 (merge 36cc5439).
+**Cách đọc:** dấu `[x]` chỉ xác nhận mã đã merge vào `staging`, không cho phép chạy hay coi là đã áp migration. Nhãn trong tên task là nhãn spec cũ; số file thật ở cuối mỗi dòng đã tick (theo `backend/migrations/register.tsv`). Trạng thái đã áp/chưa áp theo dõi ở T016.
+
+- [x] T001 (G04-T01) Migration 381: sản phẩm, quyền, mã, đơn, outbox. `depends: —` Bằng chứng: PR #2392 (merge 5987bc01). **Số file thực: 383 (nhãn spec: 381; register.tsv giữ 381/382 cho BLACKEYE-0052).**
+- [x] T002 (G04-T02) Migration 382: sổ lượt, giữ chỗ, RPC đơn và quyền. `depends: T001` Bằng chứng: PR #2401 (merge 36cc5439). **Số file thực: 384 (nhãn spec: 382).**
 - [x] T003 (G04-T03) Service quyền/lượt + API công khai và "của tôi". `depends: T002` Bằng chứng: PR #2485 (merge 9fe734ab).
 - [x] T004 (G04-T04) API đơn đăng ký (học viên + admin), sweep, bốn thư. `depends: T002, T003` Bằng chứng: PR #2526 (merge 504435b4).
 - [x] T005 (G04-T05) API admin sản phẩm, quyền, lượt. `depends: T002, T003` Bằng chứng: PR #2571 (merge c8534952).
 - [ ] T006 (G04-T06) Mã kích hoạt có sản phẩm và số lượt kèm mã. `depends: T002, T003`
 - [x] T007 (G04-T07) Móc lượt vào chấm Speaking. `depends: T003` Bằng chứng: PR #2554 (merge 84e988f2).
 - [x] T008 (G04-T08) Móc lượt và `ai_instant` cho Writing. `depends: T003` Bằng chứng: PR #2593 (merge 151db467).
-- [x] T009 (G04-T09) Một phiên mỗi tài khoản: hỏi trước khi chiếm, không đẩy bài có giờ (migration 384). `depends: spec approved` Bằng chứng: mã xong: PR #2544 (merge eff371e6); migration 388 present trong sổ, trạng thái áp staging xem T016.
-- [x] T010 (G04-T10) Thời hạn lưu: bản ghi âm tối đa 60 ngày, nội dung 45 ngày sau khi khoá hết hạn. `depends: T003` Bằng chứng: PR #2550 (merge 2dfb25a3) và #2624 (merge f84d8ffa); migration 505 present trong sổ, trạng thái áp staging xem T016.
-- [x] T011 (G04-T12) Vòng đời lượt: hết hạn, chuyển toàn bộ khi đăng ký lại (bảo lưu 60 ngày), cấp thêm (migration 383). `depends: T002, T004, T005` Bằng chứng: mã xong: PR #2552 (merge e0cf2004); migration 385 present trong sổ, chưa áp staging (gói Go chặng 3).
-- [x] T012 (G04-T13) Chấm phát âm trên một đoạn mẫu (migration 385). `depends: spec approved` Bằng chứng: PR #2514 (merge 01aee8b8); migration 502 present trong sổ, trạng thái áp staging xem T016.
-- [x] T013 (G04-T15) Chuyển lớp đang chạy bằng mã cũ sang đo lượt (migration 388). `depends: T002, T003, T005, T011` Bằng chứng: mã xong: PR #2585 (merge 67aa789e); migration 387 (số thật, nhãn spec 388) present trong sổ, chưa áp staging (gói Go chặng 3).
-- [x] T014 (G04-T16) Lần đăng nhập gần đây: bảng, ghi sự kiện, API đọc (migration 387). `depends: T009` Bằng chứng: PR #2577 (merge 2744cb6e); migration 389 present trong sổ, trạng thái áp staging xem T016.
+- [x] T009 (G04-T09) Một phiên mỗi tài khoản: hỏi trước khi chiếm, không đẩy bài có giờ (migration 384). `depends: spec approved` Bằng chứng: mã xong: PR #2544 (merge eff371e6); migration 388 present trong sổ, trạng thái áp staging xem T016. **Số file thực: 388 (nhãn spec: 384).**
+- [x] T010 (G04-T10) Thời hạn lưu: bản ghi âm tối đa 60 ngày, nội dung 45 ngày sau khi khoá hết hạn. `depends: T003` Bằng chứng: PR #2550 (merge 2dfb25a3) và #2624 (merge f84d8ffa); migration 505 present trong sổ, trạng thái áp staging xem T016. **Số file thực: 505, từ #2624 (task này không có nhãn migration).**
+- [x] T011 (G04-T12) Vòng đời lượt: hết hạn, chuyển toàn bộ khi đăng ký lại (bảo lưu 60 ngày), cấp thêm (migration 383). `depends: T002, T004, T005` Bằng chứng: mã xong: PR #2552 (merge e0cf2004); migration 385 present trong sổ, chưa áp staging (gói Go chặng 3). **Số file thực: 385 (nhãn spec: 383).**
+- [x] T012 (G04-T13) Chấm phát âm trên một đoạn mẫu (migration 385). `depends: spec approved` Bằng chứng: PR #2514 (merge 01aee8b8); migration 502 present trong sổ, trạng thái áp staging xem T016. **Số file thực: 502 (nhãn spec: 385).**
+- [x] T013 (G04-T15) Chuyển lớp đang chạy bằng mã cũ sang đo lượt (migration 388). `depends: T002, T003, T005, T011` Bằng chứng: mã xong: PR #2585 (merge 67aa789e); migration 387 (số thật, nhãn spec 388) present trong sổ, chưa áp staging (gói Go chặng 3). **Số file thực: 387 (nhãn spec: 388).**
+- [x] T014 (G04-T16) Lần đăng nhập gần đây: bảng, ghi sự kiện, API đọc (migration 387). `depends: T009` Bằng chứng: PR #2577 (merge 2744cb6e); migration 389 present trong sổ, trạng thái áp staging xem T016. **Số file thực: 389 (nhãn spec: 387).**
 - [ ] T015 (G04-T17) Thư "khoá đã mở đăng ký" (`course_open_alert`). `depends: T001, T004; G05-T22 cho kiểm đầu-cuối`
 - [ ] T016 (G04-T11) Áp staging, kiểm RLS live, nghiệm thu đầu-cuối. `depends: T001–T015`
 
