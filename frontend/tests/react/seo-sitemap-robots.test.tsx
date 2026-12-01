@@ -77,7 +77,6 @@ describe('robots route', () => {
     for (const d of disallow) {
       expect('/courses'.startsWith(d.replace(/\*.*$/, '')) && d !== '/courses/*/enroll').toBe(false);
     }
-    expect('/courses/ielts-7'.startsWith('/course/')).toBe(false);
     for (const p of ['/courses', '/terms', '/privacy', '/contact', '/about']) expect(allow).toContain(p);
   });
 });

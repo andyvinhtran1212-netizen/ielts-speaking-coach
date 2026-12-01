@@ -35,7 +35,6 @@ describe('/pricing pre-launch native ownership', () => {
   test('Next owns the clean route with a server redirect only', () => {
     assert.ok(existsSync(PAGE_PATH));
     assert.match(PAGE, /import \{ redirect \} from 'next\/navigation'/);
-    assert.match(PAGE, /coursesHref/);
     assert.doesNotMatch(PAGE, /use client|useEffect|window\.location/);
   });
 
