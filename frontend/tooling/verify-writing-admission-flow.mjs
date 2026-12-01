@@ -325,6 +325,18 @@ try {
     assert.deepEqual(f.state.secondDrafts, [], 'old textarea must not become second-assignment draft');
     assert.equal(f.state.draft, DRAFT);
   });
+  if (process.env.WF_EXAM_ROOM) {
+    await scenario('exam room: opening a second assignment while a room is open is refused and keeps the first essay', { second: true }, async f => {
+      await f.ready(); await f.page.locator(button).click(); await f.editor();
+      await f.page.locator('#modal-essay-textarea').fill(DRAFT);
+      await f.page.evaluate(id => document.querySelector('.assignment-card[data-assignment-id="' + id + '"] .btn-start-assignment').click(), SECOND);
+      await f.page.locator('#writing-submit-notice').filter({ hasText: 'đang viết một bài khác' }).waitFor();
+      assert.equal(await f.page.locator('#modal-essay-textarea').inputValue(), DRAFT);
+      f.releaseSecond();
+      await f.page.waitForTimeout(200);
+      assert.deepEqual(f.state.secondDrafts, []);
+    });
+  }
   await scenario('expired canonical timer submits loaded draft, not the previous empty textarea', { expired: true, initialDraft: DRAFT }, async f => {
     await f.ready();
     const submitted = f.page.waitForResponse(response => new URL(response.url()).pathname === PATH + '/submit');

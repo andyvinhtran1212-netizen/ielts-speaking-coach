@@ -1631,7 +1631,12 @@ function closeExamRoom(ms: ModalState) {
 async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalState, allowCreateAdmission: boolean) {
   const accountId = ms.accountId;
   if (!accountId) return;
-  if (ms.room) closeExamRoom(ms);
+  // A room is open: never replace it here (its unsaved text would go without the close/keep-copy check of FR-010).
+  // Closing it goes through its own Close button; switching assignments inside one room is a later ticket.
+  if (ms.room) {
+    showSubmissionNotice('warning', 'Bạn đang viết một bài khác. Hãy đóng bài đang mở trước khi mở bài này.');
+    return;
+  }
   if (ms.assignmentId !== assignmentId) { ms.admission?.dispose(); ms.admission = null; }
   ms.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   ms.assignmentId = assignmentId;
