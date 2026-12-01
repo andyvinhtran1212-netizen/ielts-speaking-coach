@@ -94,6 +94,8 @@ export interface ExamRoomShellProps {
    */
   bare?: boolean;
   isFullTest?: boolean;
+  /** Page tools in the right slot of the top bar, before the save status (Reading's Options). */
+  toolbar?: ReactNode;
   attemptKey: string;
   title: string;
   subtitle?: string;

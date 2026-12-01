@@ -470,7 +470,43 @@ def _pre_320_history() -> str:
                       m331._schema_sql(m331.SQL_228, "public"),
                       "SET search_path = public, pg_temp;",
                       (MIGRATIONS / "198_class_action_log.sql").read_text(encoding="utf-8"),
-                      (MIGRATIONS / "116_writing_grade_ratings.sql").read_text(encoding="utf-8")))
+                      (MIGRATIONS / "116_writing_grade_ratings.sql").read_text(encoding="utf-8"),
+                      _trial_evidence_shape()))
+
+
+def _trial_evidence_shape() -> str:
+    """What migration 371 (FREETRIAL-0047) reads: the hand-written evidence
+    allowlist names about thirty older tables this reduced shape does not carry.
+    Each is created with only the columns the view touches, or has them added."""
+    user_tables = ("sessions", "quiz_sessions", "quiz_attempts", "vocabulary_exercise_attempts",
+                   "vocabulary_set_sessions", "vocab_unit_attempts", "advanced_vocab_question_attempts",
+                   "flashcard_reviews", "listening_test_attempts", "listening_attempts", "listening_sessions",
+                   "exam_attempts", "mock_exam_sittings", "mock_exam_assignments", "dictation_sessions",
+                   "grammar_diagnostic_sessions", "grammar_lesson_attempts", "course_writing_submissions",
+                   "course_section_submissions", "course_pronunciation_submissions",
+                   "user_code_assignments", "reading_test_attempts", "students")
+    student_tables = ("student_cohort_memberships", "class_assignment_items", "writing_essays",
+                      "writing_drafts", "writing_assignments", "essay_regrade_requests")
+    statements = ["SET search_path = public, pg_temp;"]
+    for table in user_tables:
+        statements.append(f"CREATE TABLE IF NOT EXISTS {table} (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid);")
+        statements.append(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS user_id uuid;")
+    for table in student_tables:
+        statements.append(f"CREATE TABLE IF NOT EXISTS {table} (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), student_id uuid);")
+        statements.append(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS student_id uuid;")
+    statements += [
+        "ALTER TABLE reading_test_attempts ADD COLUMN IF NOT EXISTS share_token text;",
+        "ALTER TABLE access_codes ADD COLUMN IF NOT EXISTS used_by uuid;",
+        "CREATE TABLE IF NOT EXISTS access_code_audit (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), "
+        "target_user_id uuid, action text);",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS access_code_used text;",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS permissions text[];",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_at timestamptz;",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS role text;",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT false;",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();",
+    ]
+    return "\n".join(statements)
 
 
 def _instructor_give_shape() -> str:
