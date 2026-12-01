@@ -603,12 +603,25 @@ def _contact_rows(env):
 def test_contact_messages_keep_their_text_and_lose_the_verified_address(env):
     _contact_setup(env, "  An@Example.Test ", True)
     assert _erase(env, _request(env)) == "erased"
+    rows = env.run("SELECT id, name, email FROM public.contact_messages WHERE name = 'Đã ẩn danh' ORDER BY body").splitlines()
+    assert len(rows) == 2
+    for row in rows:
+        mid, name, email = row.split("|")
+        # opaque, per message: the tombstone is the row's own id and carries no account identifier
+        assert email == f"erased-{mid}@erased.invalid"
+        assert U1 not in row and "an@example" not in row.lower()
+    assert len({r.split("|")[2] for r in rows}) == 2  # scrubbed rows are not joined to each other
     # exact and case/space variants of the verified address: address and name become tombstones,
     # the text stays; the learner's own user_id row goes with the plan; another address and
     # another account's row (same address, other user_id) stay untouched
-    assert _contact_rows(env) == [
-        f"anonymous message, case and spaces|Đã ẩn danh|erased-{U1}@erased.invalid",
-        f"anonymous message, exact address|Đã ẩn danh|erased-{U1}@erased.invalid",
+    got = _contact_rows(env)
+    assert [r.rsplit("|", 1)[0] for r in got[:2]] == [
+        "anonymous message, case and spaces|Đã ẩn danh",
+        "anonymous message, exact address|Đã ẩn danh",
+    ]
+    assert all(r.rsplit("|", 1)[1].startswith("erased-") and r.endswith("@erased.invalid") for r in got[:2])
+    assert U1 not in "\n".join(got)
+    assert got[2:] == [
         "anonymous message, other address|anon other|someone@example.test",
         "signed in as a different account|other account|an@example.test",
     ]

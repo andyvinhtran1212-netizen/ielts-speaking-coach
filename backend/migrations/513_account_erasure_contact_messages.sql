@@ -18,8 +18,9 @@
 -- 2. The new block updates contact_messages rows where user_id IS NULL and
 --    lower(trim(email)) equals lower(trim(auth.users.email)) of the erased
 --    learner, taken only when that address is confirmed and the Auth user is
---    not deleted. On those rows email becomes 'erased-<learner id>@erased.invalid'
---    (still valid under contact_messages_email_check) and name becomes
+--    not deleted. On those rows email becomes 'erased-<message id>@erased.invalid'
+--    (the row's own id, so nothing links the row to the learner or to other
+--    scrubbed rows; still valid under contact_messages_email_check) and name becomes
 --    'Đã ẩn danh'; body, topic, status and timestamps are untouched. An empty
 --    or missing verified address changes nothing. A row with a user_id is never
 --    matched by address: the learner's own rows are removed by the plan's
@@ -167,7 +168,7 @@ BEGIN
         n := 0;
         IF coalesce(verified_contact_email, '') <> '' THEN
             UPDATE public.contact_messages m
-               SET email = 'erased-' || uid::text || '@erased.invalid',
+               SET email = 'erased-' || m.id::text || '@erased.invalid',
                    name = 'Đã ẩn danh'
              WHERE m.user_id IS NULL AND lower(trim(m.email)) = verified_contact_email;
             GET DIAGNOSTICS n = ROW_COUNT;
