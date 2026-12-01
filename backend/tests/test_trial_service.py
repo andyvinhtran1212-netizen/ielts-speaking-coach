@@ -22,9 +22,15 @@ def client(monkeypatch):
         calls["db"] += 1
         return {"role": "user", "is_active": False, "first_activated_at": None, "suspended_at": None}
 
-    async def state(env=None):
+    async def live(env=None):
         calls["db"] += 1
         return True, None
+
+    async def inert(env=None):
+        return None
+
+    async def hit(user_id, env=None, now=None):
+        calls["hit"] = calls.get("hit", 0) + 1
 
     async def elig(*_):
         calls["db"] += 1
@@ -37,7 +43,9 @@ def client(monkeypatch):
 
     monkeypatch.setattr(T, "_select_user", sel)
     monkeypatch.setattr(T, "select_suspended", susp)
-    monkeypatch.setattr(T, "current_state", state)
+    monkeypatch.setattr(T, "closed_without_schema", inert)
+    monkeypatch.setattr(T, "live_state", live)
+    monkeypatch.setattr(T, "read_hit", hit)
     monkeypatch.setattr(T, "is_trial_eligible", elig)
     monkeypatch.delenv("TRIAL_KILL_SWITCH", raising=False)
     monkeypatch.delenv("AI_KILL_SWITCH", raising=False)
@@ -70,9 +78,15 @@ def test_open_and_eligible(client):
 
 @pytest.mark.parametrize("reason", ["disabled", "daily_cap", "total_cap", "paused"])
 def test_closed_states_are_200_not_404_503(client, monkeypatch, reason):
-    async def state(env=None):
+    async def inert(env=None):
+        return False, reason if reason in ("disabled", "paused") else None
+
+    async def live(env=None):
         return False, reason
-    monkeypatch.setattr(T, "current_state", state)
+    if reason in ("disabled", "paused"):
+        monkeypatch.setattr(T, "closed_without_schema", inert)
+    else:
+        monkeypatch.setattr(T, "live_state", live)
     body = client.get("/api/trial/status", headers=H).json()
     assert body["open"] is False and body["reason"] == reason
     assert ("reopens_at" in body) == (reason == "daily_cap")
@@ -271,8 +285,163 @@ def test_flag_on_but_unconfigured_is_200_paused_without_salt_or_tables(pre371):
 
 
 def test_eligibility_failure_is_false_not_503_when_open(pre371, monkeypatch):
-    async def opened(env=None):
+    async def inert(env=None):
+        return None
+
+    async def live(env=None):
         return True, None
-    monkeypatch.setattr(T, "current_state", opened)
+
+    async def hit(*_a, **_k):
+        return None
+    monkeypatch.setattr(T, "closed_without_schema", inert)
+    monkeypatch.setattr(T, "live_state", live)
+    monkeypatch.setattr(T, "read_hit", hit)
     r = pre371.get("/api/trial/status", headers=H)  # 371 tables missing, no salt
     assert r.status_code == 200 and r.json() == {"open": True, "eligible": False}
+
+
+# ── FR-038 per-user read budget ─────────────────────────────────────────────
+
+def test_status_has_no_store_headers_on_every_answer(client, monkeypatch):
+    ok = client.get("/api/trial/status", headers=H)
+    assert ok.headers["cache-control"] == "no-store, private" and ok.headers["vary"] == "Authorization"
+
+    async def limited(*_a, **_k):
+        raise T.TrialReadLimited("x")
+    monkeypatch.setattr(T, "read_hit", limited)
+    r = client.get("/api/trial/status", headers=H)
+    assert r.status_code == 429 and r.json()["detail"] == "trial_read_limit"
+    assert r.headers["cache-control"] == "no-store, private" and r.headers["retry-after"] == "60"
+
+
+def test_limit_or_limiter_failure_refuses_without_ledger_or_eligibility(client, monkeypatch):
+    seen = []
+
+    async def live(env=None):
+        seen.append("ledger")
+        return True, None
+
+    async def elig(*_):
+        seen.append("eligibility")
+        return True
+    monkeypatch.setattr(T, "live_state", live)
+    monkeypatch.setattr(T, "is_trial_eligible", elig)
+    async def hit(*_a, **_k):
+        raise T.TrialReadLimited("over budget or counter failed")  # read_hit maps both to this
+    monkeypatch.setattr(T, "read_hit", hit)
+    assert client.get("/api/trial/status", headers=H).status_code == 429
+    assert seen == []
+
+
+def test_closed_programme_never_touches_the_limiter(client, monkeypatch):
+    async def closed(env=None):
+        return False, "disabled"
+
+    async def boom(*_a, **_k):
+        raise AssertionError("limiter must not run on the inert path")
+    monkeypatch.setattr(T, "closed_without_schema", closed)
+    monkeypatch.setattr(T, "read_hit", boom)
+    assert client.get("/api/trial/status", headers=H).json()["reason"] == "disabled"
+
+
+class _Table:
+    """trial_rate_events with row-level compare-and-set semantics."""
+
+    def __init__(self, db):
+        self.db, self.f, self.op, self.payload = db, {}, None, None
+
+    def select(self, _):
+        self.op = "select"
+        return self
+
+    def insert(self, row):
+        self.op, self.payload = "insert", row
+        return self
+
+    def update(self, row):
+        self.op, self.payload = "update", row
+        return self
+
+    def eq(self, k, v):
+        self.f[k] = v
+        return self
+
+    def limit(self, _):
+        return self
+
+    async def execute(self):
+        await asyncio.sleep(0)  # yield so concurrent callers interleave
+        if self.db.fail:
+            raise RuntimeError("down")
+        key = (self.f["key_hash"], self.f["window_start"]) if self.op != "insert" else (
+            self.payload["key_hash"], self.payload["window_start"])
+        row = self.db.rows.get(key)
+
+        class R:
+            data = []
+        if self.op == "select":
+            R.data = [dict(row)] if row else []
+        elif self.op == "insert":
+            if row:
+                raise RuntimeError("duplicate key")
+            self.db.rows[key] = dict(self.payload)
+        elif self.op == "update":
+            if row and row["count"] == self.f["count"]:
+                row["count"] = self.payload["count"]
+                R.data = [dict(row)]
+        return R()
+
+
+class _CounterDB:
+    def __init__(self):
+        self.rows, self.fail = {}, False
+
+    def table(self, name):
+        assert name == "trial_rate_events"
+        return _Table(self)
+
+
+@pytest.fixture
+def counter(monkeypatch):
+    import database
+    db = _CounterDB()
+
+    async def get():
+        return db
+    monkeypatch.setattr(database, "get_supabase_async", get)
+    return db
+
+
+ENV = {"TRIAL_HASH_SALT": "s" * 32, "TRIAL_READ_PER_MIN": "60"}
+
+
+def test_sixty_reads_pass_and_the_61st_is_limited_then_resets(counter):
+    from datetime import datetime, timezone
+    t0 = datetime(2026, 12, 1, 3, 0, 5, tzinfo=timezone.utc)
+    for _ in range(60):
+        _run(T.read_hit("u1", ENV, t0))
+    with pytest.raises(T.TrialReadLimited):
+        _run(T.read_hit("u1", ENV, t0))
+    _run(T.read_hit("u1", ENV, datetime(2026, 12, 1, 3, 1, 0, tzinfo=timezone.utc)))  # next minute
+    _run(T.read_hit("u2", ENV, t0))  # another user has its own budget
+    assert all(len(k[0]) == 64 for k in counter.rows)  # HMAC key, never the user id
+
+
+def test_concurrent_reads_never_share_a_slot(counter):
+    async def go():
+        res = await asyncio.gather(*[T.read_hit("u1", {**ENV, "TRIAL_READ_PER_MIN": "10"}) for _ in range(30)],
+                                   return_exceptions=True)
+        return res
+    res = _run(go())
+    ok = sum(1 for r in res if r is None)
+    assert ok <= 10  # contention may refuse extra callers (closed), never admit more than the budget
+    assert counter.rows and max(r["count"] for r in counter.rows.values()) <= 10
+
+
+def test_counter_failure_or_missing_salt_is_limited(counter):
+    counter.fail = True
+    with pytest.raises(T.TrialReadLimited):
+        _run(T.read_hit("u1", ENV))
+    counter.fail = False
+    with pytest.raises(T.TrialReadLimited):
+        _run(T.read_hit("u1", {}))

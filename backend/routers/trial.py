@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Response
 
 from routers.auth import get_supabase_user
 from services import trial_service as trial
@@ -20,26 +20,46 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/trial", tags=["trial"])
 
 
+_READ_HEADERS = {"Cache-Control": "no-store, private", "Vary": "Authorization"}
+
+
+def _body(response: Response, payload: dict):
+    response.headers.update(_READ_HEADERS)
+    return payload
+
+
 @router.get("/status")
-async def trial_status(authorization: str | None = Header(default=None)):
+async def trial_status(response: Response, authorization: str | None = Header(default=None)):
     if trial.kill_switch_on():
-        return {"open": False, "reason": "paused"}
+        return _body(response, {"open": False, "reason": "paused"})
     auth_user = await get_supabase_user(authorization)
     user_id = auth_user.get("id")
     try:
         # Only pre-371 columns up to here: a closed programme (flag off before
         # migration 371, paused for missing config) must still answer 200.
         if user_id and await trial.select_suspended(user_id):
-            raise HTTPException(status_code=403, detail="trial_not_eligible")
-        open_, reason = await trial.current_state()
+            raise HTTPException(status_code=403, detail="trial_not_eligible",
+                                headers=_READ_HEADERS)
+        closed = await trial.closed_without_schema()
     except trial.TrialUnavailable:
-        raise HTTPException(status_code=503, detail="trial_unavailable")
-    eligible = False
-    if user_id and reason not in ("disabled", "paused"):
-        # Eligibility needs 371 tables and TRIAL_HASH_SALT; any failure there
-        # is "not eligible", never a 503 for the status read (fail closed).
-        try:
-            eligible = await trial.is_trial_eligible(user_id, auth_user)
-        except trial.TrialUnavailable:
-            eligible = False
-    return trial.status_payload(open_=open_, reason=reason, eligible=eligible)
+        raise HTTPException(status_code=503, detail="trial_unavailable", headers=_READ_HEADERS)
+    if closed is not None:
+        # Inert path: flag off / unconfigured. No trial table, no salt, no
+        # limiter is touched, so the answer is identical before and after 371.
+        return _body(response, trial.status_payload(open_=False, reason=closed[1], eligible=False))
+    # Live programme: FR-038 per-user read budget first (fail closed -> 429),
+    # before the spend ledger and eligibility reads it protects.
+    try:
+        await trial.read_hit(user_id)
+    except trial.TrialReadLimited:
+        raise HTTPException(status_code=429, detail="trial_read_limit",
+                            headers={**_READ_HEADERS, "Retry-After": "60"})
+    try:
+        open_, reason = await trial.live_state()
+    except trial.TrialUnavailable:
+        raise HTTPException(status_code=503, detail="trial_unavailable", headers=_READ_HEADERS)
+    try:
+        eligible = await trial.is_trial_eligible(user_id, auth_user)
+    except trial.TrialUnavailable:
+        eligible = False  # fail closed: a failed read is "not eligible", not a 503
+    return _body(response, trial.status_payload(open_=open_, reason=reason, eligible=eligible))

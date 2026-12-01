@@ -356,22 +356,101 @@ async def closed_reason(limits: Mapping[str, Any], today: str) -> str | None:
     return cap_reason(resp.data or [], limits, today)
 
 
-async def current_state(env: Mapping[str, str] | None = None) -> tuple[bool, str | None]:
-    """The one open/closed answer for config/status/write routes (FR-035)."""
+async def closed_without_schema(env: Mapping[str, str] | None = None) -> tuple[bool, str] | None:
+    """The closed answers that need neither migration 371 nor any trial secret:
+    kill switch (paused), flag off/missing/unreadable (disabled), misconfigured
+    (paused). Only runtime_flags (older table, cached) and env are read, so a
+    programme that is off or unconfigured answers the same before and after 371.
+    None means the programme is live and the caller may use trial tables."""
     env = os.environ if env is None else env
-    kill = kill_switch_on(env)
-    if kill:
-        return trial_open(flag_enabled=True, kill=True)
+    if kill_switch_on(env):
+        return False, "paused"
     flag = await read_flag(FLAG_NAME)
     if not flag:
-        return trial_open(flag_enabled=flag, kill=False)
+        return False, "disabled"
     invariant = await read_flag("trial_invariant_ok")
     captcha = await read_flag("trial_captcha_required")
     if misconfigured(env, invariant_ok=invariant, captcha_required=captcha):
-        return trial_open(flag_enabled=True, kill=False, closed_reason="paused")
+        return False, "paused"
+    return None
+
+
+async def live_state(env: Mapping[str, str] | None = None) -> tuple[bool, str | None]:
+    """For a live programme only (closed_without_schema() returned None): the
+    spend-ledger read decides open vs daily_cap/total_cap. Raises TrialUnavailable."""
+    env = os.environ if env is None else env
     today = datetime.now(timezone.utc).astimezone(VN_TZ).date().isoformat()
     reason = await closed_reason(build_limits("speaking", env), today)
     return trial_open(flag_enabled=True, kill=False, closed_reason=reason)
+
+
+async def current_state(env: Mapping[str, str] | None = None) -> tuple[bool, str | None]:
+    """The one open/closed answer for config/status/write routes (FR-035)."""
+    closed = await closed_without_schema(env)
+    if closed is not None:
+        return closed
+    return await live_state(env)
+
+
+# ── per-user read budget (FR-038, SA N29/N36) ───────────────────────────────
+
+class TrialReadLimited(Exception):
+    """429 trial_read_limit: over budget, or the counter itself failed (closed)."""
+
+
+_CAS_ATTEMPTS = 5
+
+
+async def read_hit(user_id: str, env: Mapping[str, str] | None = None,
+                   now: datetime | None = None) -> None:
+    """Count one authenticated read in trial_rate_events (kind read_user, key
+    HMAC(salt, user_id), 1-minute window); raise TrialReadLimited past
+    TRIAL_READ_PER_MIN (default 60) or on ANY counter failure (fail closed).
+
+    Atomic without a new function: the row is created with count=1 or bumped with
+    ``UPDATE ... SET count=prev+1 WHERE count=prev`` and retried on a lost race,
+    so two concurrent reads can never both take the same slot. Uses only the
+    service-role INSERT/UPDATE grants migration 371 gives trial_rate_events."""
+    from database import get_supabase_async
+
+    env = os.environ if env is None else env
+    limit = int(_env_num(env, "TRIAL_READ_PER_MIN", 60))
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    window = now.replace(second=0, microsecond=0).isoformat()
+    day = now.astimezone(VN_TZ).date().isoformat()
+    try:
+        key = hash_value(user_id, env)
+        client = await get_supabase_async()
+
+        def rows(q):
+            return asyncio.wait_for(q.execute(), RPC_TIMEOUT_SECONDS)
+
+        for _ in range(_CAS_ATTEMPTS):
+            cur = await rows(client.table("trial_rate_events").select("count")
+                             .eq("key_hash", key).eq("kind", "read_user")
+                             .eq("window_start", window).limit(1))
+            if not cur.data:
+                try:
+                    await rows(client.table("trial_rate_events").insert(
+                        {"key_hash": key, "kind": "read_user", "vn_day": day,
+                         "window_start": window, "count": 1}))
+                    return
+                except Exception:  # noqa: BLE001 - lost the insert race: re-read
+                    continue
+            prev = int(cur.data[0]["count"])
+            if prev >= limit:
+                raise TrialReadLimited("over budget")
+            upd = await rows(client.table("trial_rate_events").update({"count": prev + 1})
+                             .eq("key_hash", key).eq("kind", "read_user")
+                             .eq("window_start", window).eq("count", prev))
+            if upd.data:
+                return
+        raise TrialReadLimited("contended")
+    except TrialReadLimited:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[trial] read counter failed: %s", type(exc).__name__)
+        raise TrialReadLimited("counter failed") from exc
 
 
 # ── reserve / settle (migration 371, one RPC each) ──────────────────────────
