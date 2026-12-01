@@ -1496,7 +1496,9 @@ export function ReadingExamSession() {
           ask={ask}
           onAskChoice={chooseAsk}
           notes={<>
-            {preview ? <p role="status"><strong>Admin preview</strong> — preview only. Answers stay in this tab and no test attempt or result is saved.</p> : null}
+            {preview ? <p role="status"><strong>Admin preview</strong> — preview only. Answers stay in this tab and no test attempt or result is saved.{' '}
+              <a href={`/reading/review?admin_test_id=${encodeURIComponent(test.test_id)}`}>Review answers</a>{' '}
+              <a href={backHref}>Back to tests</a></p> : null}
             {!preview ? <AttemptReviewFlagStatus ready={flagApi.ready} states={flagApi.states} error={flagApi.error} onRetry={flagApi.retry} /> : null}
           </>}
         />

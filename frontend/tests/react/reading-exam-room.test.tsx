@@ -194,4 +194,14 @@ describe('flag on: in progress', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
     await waitFor(() => expect(api.postWith.mock.calls.some(([url]) => String(url).endsWith('/submit'))).toBe(true));
   });
+  it('keeps "Review answers" and "Back to tests" in the admin preview, with no attempt created', async () => {
+    window.history.replaceState(null, '', '/reading/exam/session?test_id=test-1&admin_preview=1');
+    setup({ boot: () => ({}) });
+    api.get.mockResolvedValue(test());
+    render(<ReadingExamSession />);
+    const review = await screen.findByRole('link', { name: 'Review answers' });
+    expect(review.getAttribute('href')).toBe('/reading/review?admin_test_id=test-1');
+    expect(screen.getByRole('link', { name: 'Back to tests' }).getAttribute('href')).toBe('/admin/mock-exams#test-library');
+    expect(api.postWith).not.toHaveBeenCalled();
+  });
 });
