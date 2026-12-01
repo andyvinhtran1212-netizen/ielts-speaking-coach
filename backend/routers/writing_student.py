@@ -2878,8 +2878,75 @@ async def get_published_tip(
 # essay (Phase 1) — a duplicate surfaces as 409.
 
 
+REGRADE_REASON_LABELS = {
+    "score_lower": "Điểm thấp hơn mình nghĩ",
+    "feedback_mismatch": "Nhận xét không khớp bài",
+    "ai_false_flag": "AI bắt lỗi sai",
+    "wrong_submission": "Nộp nhầm bài",
+    "other": "Khác",
+}
+REGRADE_NOTE_MAX = 300
+
+
+def _is_undefined_column(exc: Exception) -> bool:
+    """PostgREST/Postgres 'column does not exist' (42703 / PGRST204) — i.e. the
+    database has not had migration 507 applied yet."""
+    msg = str(exc).lower()
+    return "42703" in msg or "pgrst204" in msg or (
+        "column" in msg and "does not exist" in msg
+    ) or ("could not find" in msg and "column" in msg)
+
+
+def _regrade_422(error_code: str, message: str) -> HTTPException:
+    return HTTPException(422, {"error_code": error_code, "message": message})
+
+
 class RegradeRequestBody(BaseModel):
-    reason: str = Field(..., min_length=50, max_length=500)
+    """Old shape ``{reason}`` (50-500) or new shape ``{reason_code, note?}``.
+
+    Validated by hand in :func:`_resolve_regrade_reason` so every failure uses
+    the ``{"detail": {"error_code", "message"}}`` envelope (RESULTSHEET-0065).
+    """
+
+    reason: Optional[str] = None
+    reason_code: Optional[str] = None
+    note: Optional[str] = None
+
+
+def _resolve_regrade_reason(body: RegradeRequestBody) -> dict:
+    """Return the columns to persist: reason, reason_code, note."""
+    has_old = body.reason is not None
+    has_new = body.reason_code is not None or body.note is not None
+    if has_old == has_new:
+        raise _regrade_422(
+            "regrade_body_ambiguous",
+            "Gửi một trong hai: lý do tự do (reason) hoặc mã lý do (reason_code).",
+        )
+    if has_old:
+        reason = body.reason.strip()
+        if not 50 <= len(reason) <= 500:
+            raise _regrade_422(
+                "regrade_reason_invalid", "Lý do phải từ 50 đến 500 ký tự."
+            )
+        return {"reason": reason}  # old shape: no new columns, works before 507
+    code = body.reason_code
+    if code not in REGRADE_REASON_LABELS:
+        raise _regrade_422("regrade_reason_invalid", "Mã lý do không hợp lệ.")
+    note = (body.note or "").strip() or None
+    if note is not None and len(note) > REGRADE_NOTE_MAX:
+        raise _regrade_422(
+            "regrade_reason_invalid", f"Ghi chú tối đa {REGRADE_NOTE_MAX} ký tự."
+        )
+    if code == "other" and note is None:
+        raise _regrade_422(
+            "regrade_reason_invalid", "Chọn \"Khác\" thì cần nhập ghi chú."
+        )
+    label = REGRADE_REASON_LABELS[code]
+    return {
+        "reason": f"{label}: {note}" if note else label,
+        "reason_code": code,
+        "note": note,
+    }
 
 
 @router.post("/essays/{essay_id}/regrade-request")
@@ -2889,6 +2956,7 @@ async def request_regrade(
     student: dict = Depends(get_current_student),
 ):
     """Submit a re-grade request on the student's own delivered essay."""
+    reason_cols = _resolve_regrade_reason(body)
     # Ownership + precondition: must be this student's essay AND delivered.
     er = (
         supabase_admin.table("writing_essays")
@@ -2907,11 +2975,18 @@ async def request_regrade(
     payload = {
         "essay_id":   str(essay_id),
         "student_id": student["id"],
-        "reason":     body.reason.strip(),
+        **reason_cols,
     }
     try:
         r = supabase_admin.table("essay_regrade_requests").insert(payload).execute()
     except Exception as exc:
+        if "reason_code" in payload and _is_undefined_column(exc):
+            # Migration 507 is not on this database yet: coded writes stay off.
+            logger.warning("[regrade] coded write before migration 507 essay=%s", essay_id)
+            raise HTTPException(503, {
+                "error_code": "regrade_reason_code_unavailable",
+                "message": "Chưa thể gửi lý do theo mã lúc này. Vui lòng thử lại sau.",
+            })
         msg = str(exc).lower()
         if "23505" in msg or "duplicate" in msg or "unique" in msg:
             raise HTTPException(409, "Bạn đã gửi yêu cầu chấm lại cho bài này rồi.")
@@ -2930,12 +3005,26 @@ async def get_my_regrade_request(
 ):
     """Return this student's regrade request for the essay (or null) so the
     result page can show the right state (button / pending / rejected)."""
-    r = (
-        supabase_admin.table("essay_regrade_requests")
-        .select("id, status, reason, admin_response, created_at")
-        .eq("essay_id", str(essay_id))
-        .eq("student_id", student["id"])
-        .limit(1)
-        .execute()
-    )
+    full_cols = "id, status, reason, reason_code, note, admin_response, created_at"
+    legacy_cols = "id, status, reason, admin_response, created_at"
+    r = None
+    # One execute site on purpose (sync-in-async guard counts call sites).
+    for columns in (full_cols, legacy_cols):
+        try:
+            r = (
+                supabase_admin.table("essay_regrade_requests")
+                .select(columns)
+                .eq("essay_id", str(essay_id))
+                .eq("student_id", student["id"])
+                .limit(1)
+                .execute()
+            )
+            break
+        except Exception as exc:
+            if columns is legacy_cols or not _is_undefined_column(exc):
+                raise
+    if r is not None and r.data and "reason_code" not in r.data[0]:
+        # Pre-507 database: legacy projection, optional fields null.
+        r.data[0]["reason_code"] = None
+        r.data[0]["note"] = None
     return {"request": r.data[0] if r.data else None}

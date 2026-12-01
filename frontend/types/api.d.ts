@@ -25035,10 +25035,20 @@ export interface components {
             /** Analysis Level */
             analysis_level?: number | null;
         };
-        /** RegradeRequestBody */
+        /**
+         * RegradeRequestBody
+         * @description Old shape ``{reason}`` (50-500) or new shape ``{reason_code, note?}``.
+         *
+         *     Validated by hand in :func:`_resolve_regrade_reason` so every failure uses
+         *     the ``{"detail": {"error_code", "message"}}`` envelope (RESULTSHEET-0065).
+         */
         RegradeRequestBody: {
             /** Reason */
-            reason: string;
+            reason?: string | null;
+            /** Reason Code */
+            reason_code?: string | null;
+            /** Note */
+            note?: string | null;
         };
         /** Rejected */
         Rejected: {
