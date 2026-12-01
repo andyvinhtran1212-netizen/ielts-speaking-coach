@@ -34,7 +34,7 @@ from typing import Literal, Optional
 Action = Literal["delete", "anonymize", "keep", "staff_actor", "staff_only"]
 ACTIONS: frozenset[str] = frozenset({"delete", "anonymize", "keep", "staff_actor", "staff_only"})
 
-INVENTORY_VERSION = "2026-11-27.6"
+INVENTORY_VERSION = "2026-12-01.1"
 
 
 @dataclass(frozen=True)
@@ -97,6 +97,7 @@ _DELETE_EXPORT = _many(
     article_views.user_id saved_articles.user_id library_marks.user_id review_notes.user_id
     user_feedback.created_by
     learner_goal_events.user_id learner_goal_events.student_id
+    course_lesson_progress.user_id
     """,
     export=True,
 )
@@ -182,6 +183,7 @@ _STAFF_ACTOR = _many(
     writing_assignment_requests.assigned_by writing_assignments.assigned_by
     writing_essays.last_edited_by writing_essays.last_regraded_by
     writing_essays.submitted_by_admin writing_prompts.created_by writing_tips.created_by
+    writing_score_pairs.reviewer_id
     """,
 )
 
