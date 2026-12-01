@@ -164,7 +164,7 @@ export function ReadingRoomPrestart(props: {
         title="Start a new attempt?"
         body="Your current attempt will be discarded and replaced."
         confirmLabel="Start a new attempt"
-        cancelLabel="Keep current attempt"
+        cancelLabel="Continue current attempt"
         onConfirm={() => { setConfirmOpen(false); onStart(); }}
         onCancel={() => setConfirmOpen(false)}
       />
