@@ -106,6 +106,17 @@ def test_speaking_part_two_of_a_running_full_test_is_not_blocked(client):
     assert r.status_code == 418, r.text
 
 
+def test_speaking_retry_with_the_id_of_an_owned_session_is_an_idempotent_replay(client):
+    from routers import sessions
+    cid = "99999999-9999-4999-8999-999999999999"
+    with _flag(True), patch.object(sessions, "_owned_session_exists", lambda uid, sid: str(sid) == cid):
+        replay = _run(_session_patches(sitting_or_attempt=None), lambda: _post_session(client, client_session_id=cid))
+        fresh = _run(_session_patches(sitting_or_attempt=None),
+                     lambda: _post_session(client, client_session_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"))
+    assert replay.status_code == 418, replay.text   # passed the guard, on to the RPC that replays
+    _assert_maintenance(fresh)                      # an id that does not exist yet is new work
+
+
 def test_speaking_session_flag_off_is_unchanged(client):
     with _flag(False):
         r = _run(_session_patches(sitting_or_attempt=None), lambda: _post_session(client))
@@ -124,16 +135,36 @@ def _post_pronunciation(client):
     )
 
 
-def test_course_pronunciation_submit_is_new_work(client):
+def _pronunciation_patches(*, existing=None, item=None):
     from routers import course_pronunciation
-    with _flag(True), patch.object(course_pronunciation, "get_supabase_user", AsyncMock(return_value=USER)):
-        _assert_maintenance(_post_pronunciation(client))
+    from services import course_pronunciation as svc
+    return [
+        patch.object(course_pronunciation, "get_supabase_user", AsyncMock(return_value=USER)),
+        patch.object(svc, "_existing_by_client", lambda *_a, **_k: existing),
+        patch.object(svc, "_assignment_item", lambda *_a, **_k: item),
+    ]
+
+
+def test_course_pronunciation_first_submission_is_new_work(client):
+    with _flag(True):
+        _assert_maintenance(_run(_pronunciation_patches(item={"id": "i", "opened_at": None}), lambda: _post_pronunciation(client)))
+
+
+def test_course_pronunciation_retry_of_an_earlier_submission_is_running_work(client):
+    with _flag(True):
+        r = _run(_pronunciation_patches(existing={"id": "sub-1"}), lambda: _post_pronunciation(client))
+    assert r.status_code == 422, r.text  # past the guard, into the handler's own validation
+
+
+def test_course_pronunciation_section_of_an_opened_assignment_is_running_work(client):
+    with _flag(True):
+        r = _run(_pronunciation_patches(item={"id": "i", "opened_at": "2026-12-01T08:00:00Z"}), lambda: _post_pronunciation(client))
+    assert r.status_code == 422, r.text
 
 
 def test_course_pronunciation_flag_off_reaches_validation(client):
-    from routers import course_pronunciation
-    with _flag(False), patch.object(course_pronunciation, "get_supabase_user", AsyncMock(return_value=USER)):
-        r = _post_pronunciation(client)
+    with _flag(False):
+        r = _run(_pronunciation_patches(item={"id": "i", "opened_at": None}), lambda: _post_pronunciation(client))
     assert r.status_code == 422, r.text  # the handler's own "invalid sentence list", not maintenance
 
 
@@ -653,3 +684,96 @@ def test_uncached_flag_and_resume_lookups_run_off_the_event_loop(client):
         runtime_flags.clear_cache()
     _assert_maintenance(r)
     assert seen == {"flag_read_on_loop": False, "resume_read_on_loop": False}
+
+
+# ---------------------------------------------------------------------------
+# Vocabulary sets and D1 exercises
+# ---------------------------------------------------------------------------
+
+def test_vocabulary_set_new_session_is_new_work_but_a_replay_of_the_same_client_id_is_not(client):
+    from routers import vocabulary_sets as vs
+    set_id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    body = {"client_id": TEST_ID, "mode": "learn"}
+    saved = {"id": TEST_ID, "user_id": USER["id"], "set_id": set_id, "start_payload": {"client_id": TEST_ID, "mode": "learn", "review_only": False}}
+
+    def post(existing):
+        patches = [
+            patch.object(vs, "get_supabase_user", AsyncMock(return_value=USER)),
+            patch.object(vs.svc, "get_set", lambda *_a, **_k: {"published_revision": 1}),
+            patch.object(vs, "db", _FakeDb({"vocabulary_set_sessions": existing})),
+            patch.object(vs.svc, "session_out", lambda row: {"id": row["id"], "set_id": row["set_id"], "title": "t", "revision": 1, "mode": "learn",
+                                                  "items": [], "answers": [], "completed": False}),
+            patch.object(vs.svc, "revision", _sentinel),  # first call after the guard
+        ]
+        return _run(patches, lambda: client.post(f"/api/vocabulary-sets/{set_id}/sessions", headers=AUTH, json=body))
+
+    with _flag(True):
+        _assert_maintenance(post([]))
+        replay = post([saved])
+    assert replay.status_code == 200 and replay.json()["id"] == TEST_ID, replay.text
+    with _flag(False):
+        assert post([]).status_code == 418
+
+
+def test_d1_exercise_session_is_new_work(client):
+    from routers import exercises
+    def post():
+        patches = [
+            patch.object(exercises, "get_supabase_user", AsyncMock(return_value=USER)),
+            patch.object(exercises, "_require_d1_enabled", lambda *_: None),
+            patch.object(exercises, "_user_sb", _sentinel),  # first call after the guard
+        ]
+        return _run(patches, lambda: client.post("/api/exercises/d1/sessions", headers=AUTH, json={"size": 5}))
+    with _flag(True):
+        _assert_maintenance(post())
+    with _flag(False):
+        assert post().status_code == 418
+
+
+# ---------------------------------------------------------------------------
+# The guard itself: fail open, and the resume predicates' real queries
+# ---------------------------------------------------------------------------
+
+def test_guard_lets_the_request_through_when_the_flag_cannot_be_read():
+    runtime_flags.clear_cache()
+    def boom(_key):
+        raise RuntimeError("database down")
+    try:
+        with patch.object(runtime_flags, "_flag_query", boom):
+            assert maintenance_guard.in_maintenance() is False
+            maintenance_guard.block_new_work()  # does not raise
+            maintenance_guard.block_new_work_unless_resuming(lambda: False)
+    finally:
+        runtime_flags.clear_cache()
+
+
+def test_guard_lets_the_request_through_when_the_resume_predicate_fails():
+    def broken():
+        raise RuntimeError("lookup failed")
+    with _flag(True):
+        maintenance_guard.block_new_work_unless_resuming(broken)  # fail open: does not raise
+        with pytest.raises(HTTPException) as refused:
+            maintenance_guard.block_new_work_unless_resuming(lambda: False)
+    assert refused.value.status_code == 503 and refused.value.headers["Retry-After"] == "300"
+
+
+def test_resume_predicate_is_not_evaluated_while_the_flag_is_off():
+    def never():
+        raise AssertionError("must not run with the flag off")
+    with _flag(False):
+        maintenance_guard.block_new_work_unless_resuming(never)
+
+
+def test_resume_predicates_read_the_right_rows():
+    from routers import writing_student as ws
+    from routers.listening import attempts
+    with patch.object(ws, "supabase_admin", _FakeDb({"writing_assignments": [{"started_at": "2026-12-01T08:00:00Z"}]})):
+        assert ws._writing_assignment_started("stu-1", ASSIGNMENT_ID) is True
+    with patch.object(ws, "supabase_admin", _FakeDb({"writing_assignments": [{"started_at": None}]})):
+        assert ws._writing_assignment_started("stu-1", ASSIGNMENT_ID) is False
+    with patch.object(ws, "supabase_admin", _FakeDb({"writing_assignments": []})):
+        assert ws._writing_assignment_started("stu-1", ASSIGNMENT_ID) is False
+    with patch.object(attempts, "supabase_admin", _FakeDb({"listening_test_attempts": [{"id": "a"}]})):
+        assert attempts._has_open_attempt(USER["id"], TEST_ID) is True
+    with patch.object(attempts, "supabase_admin", _FakeDb({"listening_test_attempts": []})):
+        assert attempts._has_open_attempt(USER["id"], TEST_ID) is False

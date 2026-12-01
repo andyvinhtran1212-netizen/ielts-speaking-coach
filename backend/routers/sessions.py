@@ -19,7 +19,7 @@ from models.session_contracts import (
 
 from config import settings
 from database import supabase_admin
-from services.maintenance_guard import ablock_new_work
+from services.maintenance_guard import ablock_new_work_unless_resuming
 from services.maintenance_guard import MAINTENANCE_RESPONSES
 from services.core_attempt_observation import (
     admit_start, bind_owned_attempt, observe_operation,
@@ -297,6 +297,13 @@ class FinalizeFullTestBody(BaseModel):
 
 
 # ── Shared guards ─────────────────────────────────────────────────────────────
+
+def _owned_session_exists(user_id: str, session_id) -> bool:
+    """True when ``session_id`` is a session this user already created (FR-016 idempotent replay)."""
+    res = (supabase_admin.table("sessions").select("id")
+           .eq("id", str(session_id)).eq("user_id", user_id).limit(1).execute())
+    return bool(res.data)
+
 
 def _require_permission(user_id: str, mode: str) -> None:
     """Assert user holds the scope required for the requested session mode.
@@ -645,8 +652,13 @@ async def create_session(
     # never refused: a mock sitting (sitting_id), or Part 2/3 of a Full Test whose
     # previous Part is still in progress (full_test_attempt_id). A standalone or
     # Full Test Part 1 session is new work. The replay branch above returned.
+    # A retry that carries the client_session_id of a session this user already created is an
+    # idempotent replay (the RPC returns that row, inserts nothing): the response was lost, the
+    # session exists and its clock runs, so it is not new work.
     if not body.sitting_id and full_test_attempt_id is None:
-        await ablock_new_work()
+        await ablock_new_work_unless_resuming(
+            lambda: bool(body.client_session_id) and _owned_session_exists(user_id, body.client_session_id)
+        )
 
     # Admin bypass — admins không bị giới hạn quota. Soft check through the
     # staff guard (ADMINAAL2-0032 Q7): an admin without a satisfied second

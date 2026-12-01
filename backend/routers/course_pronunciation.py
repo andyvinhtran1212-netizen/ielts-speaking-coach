@@ -8,7 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
 
 from routers.auth import get_supabase_user
-from services.maintenance_guard import ablock_new_work
+from services.maintenance_guard import ablock_new_work_unless_resuming
 from services.maintenance_guard import MAINTENANCE_RESPONSES
 from services import course_pronunciation
 from services.errors import clip_user_value
@@ -36,6 +36,14 @@ async def pronunciation_state(
         _raise(exc)
 
 
+def _is_running_submission(user_id: str, bank_id: str, class_item: str | None, client_id: str) -> bool:
+    """A retry of a submission this learner already made, or a section of an assignment already opened."""
+    if course_pronunciation._existing_by_client(client_id, user_id) is not None:
+        return True
+    item = course_pronunciation._assignment_item(bank_id, user_id, class_item)
+    return bool(item and item.get("opened_at"))
+
+
 @router.post("/submit", responses=MAINTENANCE_RESPONSES)
 async def submit_pronunciation(
     bank_id: UUID = Form(...),
@@ -47,7 +55,10 @@ async def submit_pronunciation(
     authorization: str | None = Header(default=None),
 ):
     user = await get_supabase_user(authorization)
-    await ablock_new_work()  # FR-016 maintenance: a new recording submission is new work
+    # FR-016: a retry of an earlier submission, or a section of a Course assignment whose clock
+    # already runs (opened_at), is part of running work and is never refused; a first one is new.
+    await ablock_new_work_unless_resuming(
+        lambda: _is_running_submission(user["id"], str(bank_id), str(class_item) if class_item else None, str(client_id)))
     try:
         parsed = json.loads(sentence_ids)
     except (TypeError, ValueError) as exc:

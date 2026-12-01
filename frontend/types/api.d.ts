@@ -40204,6 +40204,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
+                };
+            };
         };
     };
     reconcile_my_writing_admission_api_writing_my_assignments__assignment_id__admissions__command_id__reconcile_post: {
@@ -43563,6 +43572,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
                 };
             };
         };
@@ -48240,6 +48258,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
                 };
             };
         };

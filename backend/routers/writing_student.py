@@ -2483,7 +2483,7 @@ async def prepare_my_writing_admission(
     return _writing_admission_payload(result)
 
 
-@router.post("/my-assignments/{assignment_id}/admissions/{command_id}/execute", response_model=WritingAdmissionResponse)
+@router.post("/my-assignments/{assignment_id}/admissions/{command_id}/execute", response_model=WritingAdmissionResponse, responses=MAINTENANCE_RESPONSES)
 async def execute_my_writing_admission(
     assignment_id: UUID, command_id: UUID, body: WritingAdmissionExecute, response: Response,
     student: dict = Depends(require_writing_permission),
