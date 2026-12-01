@@ -47,3 +47,7 @@ test('server answers map to the right place; a thrown fetch and a 5xx keep the d
   assert.deepEqual(contactErrorMessage(new TypeError('Failed to fetch')), { message: CONTACT_COPY.network, field: null });
   assert.deepEqual(contactErrorMessage({ status: 422, detail: { field: 'topic', message: 'm' } }), { message: 'm', field: null });
 });
+
+test('a filled honeypot value is passed through to the payload', () => {
+  assert.equal(contactPayload({ name: 'a', email: 'a@b.c', topic: 'other', body: 'x'.repeat(12), website: 'spam' }).website, 'spam');
+});

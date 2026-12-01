@@ -47,6 +47,12 @@ def test_the_only_write_is_one_insert_and_nothing_is_seeded_or_altered():
     assert "ENABLE ROW LEVEL SECURITY" in body and "CREATE POLICY" not in body
 
 
+def test_rollback_locks_and_checks_for_data_before_any_drop():
+    rollback = _body(ROLLBACK)
+    assert rollback.index("LOCK TABLE public.contact_messages IN ACCESS EXCLUSIVE MODE") < rollback.index(
+        "RAISE EXCEPTION") < rollback.index("DROP FUNCTION")
+
+
 def test_rollback_drops_the_function_before_the_table():
     rollback = _body(ROLLBACK)
     assert rollback.index("DROP FUNCTION IF EXISTS public.fn_contact_submit") < rollback.index(
@@ -246,8 +252,19 @@ async def test_requires_read_committed_and_an_address(pg):
 
 
 @pytest.mark.asyncio
-async def test_rollback_removes_the_function_and_the_table(pg):
+async def test_rollback_keeps_stored_messages_and_the_function(pg):
     await pg.submit()
+    with pytest.raises(asyncpg.RaiseError, match="still holds messages"):
+        await pg.con.execute(pg.sql(ROLLBACK))
+    await pg.con.execute("ROLLBACK")  # the script's own BEGIN is left aborted by the refusal
+    assert await pg.con.fetchval("SELECT count(*) FROM contact_messages") == 1
+    assert await pg.con.fetchval(
+        "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+        "WHERE n.nspname = $1 AND p.proname = 'fn_contact_submit'", pg.schema) == 1
+
+
+@pytest.mark.asyncio
+async def test_rollback_removes_the_function_and_the_table_when_nothing_is_stored(pg):
     await pg.con.execute(pg.sql(ROLLBACK))
     assert await pg.con.fetchval(f"SELECT to_regclass('{pg.schema}.contact_messages')") is None
     assert await pg.con.fetchval(

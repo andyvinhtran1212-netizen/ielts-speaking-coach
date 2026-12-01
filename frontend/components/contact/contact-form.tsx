@@ -31,7 +31,7 @@ async function transportReady(): Promise<void> {
 }
 
 export function ContactForm() {
-  const [values, setValues] = useState({ name: '', email: '', topic: '', body: '' });
+  const [values, setValues] = useState({ name: '', email: '', topic: '', body: '', website: '' });
   const [errors, setErrors] = useState<Errors>({});
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -86,7 +86,7 @@ export function ContactForm() {
         <Notice kind="success" title={CONTACT_COPY.sentTitle}>{CONTACT_COPY.sent}</Notice>
         <Button
           variant="text"
-          onClick={() => { setValues({ name: '', email: '', topic: '', body: '' }); setSent(false); }}
+          onClick={() => { setValues({ name: '', email: '', topic: '', body: '', website: '' }); setSent(false); }}
         >
           {CONTACT_COPY.sendAnother}
         </Button>
@@ -131,7 +131,7 @@ export function ContactForm() {
       />
       {/* Honeypot: people never see or reach it; a bot that fills every field does. */}
       <div aria-hidden="true" style={{ position: 'absolute', left: '-10000px', width: 1, height: 1, overflow: 'hidden' }}>
-        <label>Website<input type="text" name="website" tabIndex={-1} autoComplete="off" defaultValue="" /></label>
+        <label>Website<input type="text" name="website" tabIndex={-1} autoComplete="off" value={values.website} onChange={(event) => setValues((current) => ({ ...current, website: event.target.value }))} /></label>
       </div>
       <Button type="submit" loading={busy} loadingLabel={CONTACT_COPY.sending}>{CONTACT_COPY.submit}</Button>
     </form>

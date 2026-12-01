@@ -61,11 +61,11 @@ export function validateContact(values) {
   return errors;
 }
 
-/** Request body for POST /api/contact (the honeypot is always sent empty). */
+/** Request body for POST /api/contact (the honeypot carries whatever the hidden field holds). */
 export function contactPayload(values) {
   return {
     name: text(values.name), email: text(values.email), topic: String(values.topic),
-    body: text(values.body), website: '',
+    body: text(values.body), website: String(values.website ?? ''),
   };
 }
 

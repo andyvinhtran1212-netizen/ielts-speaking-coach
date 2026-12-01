@@ -69,6 +69,15 @@ it('a valid send posts the trimmed payload with an empty honeypot, then confirms
   expect(screen.queryByRole('button', { name: 'Gửi' })).toBeNull();
 });
 
+it('a bot that fills the hidden field has that value carried to the route', async () => {
+  render(<ContactForm />);
+  fill({});
+  fireEvent.change(document.querySelector('input[name="website"]') as HTMLInputElement, { target: { value: 'http://spam.test' } });
+  send();
+  await waitFor(() => expect(posts.length).toBe(1));
+  expect((posts[0][1] as { website: string }).website).toBe('http://spam.test');
+});
+
 it('the button is disabled and says Đang gửi… until the answer arrives; a second press sends nothing', async () => {
   let release!: () => void;
   next = () => new Promise((resolve) => { release = () => resolve({ ok: true }); });
