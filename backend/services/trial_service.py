@@ -233,15 +233,20 @@ def valid_request_key(value: Any) -> str | None:
     return str(uuid.UUID(value))
 
 
+async def _run(query: Any) -> Any:
+    """Await one supabase async-client query (the client is the async facade)."""
+    return await query.execute()
+
+
 # ── readers (service role, fail-closed) ─────────────────────────────────────
 
 async def _select_user(user_id: str) -> Mapping[str, Any] | None:
     from database import get_supabase_async
 
     client = await get_supabase_async()
-    resp = await (client.table("users")
+    resp = await _run(client.table("users")
                   .select("role,is_active,first_activated_at,suspended_at")
-                  .eq("id", user_id).limit(2).execute())
+                  .eq("id", user_id).limit(2))
     rows = resp.data or []
     if len(rows) > 1:
         raise TrialUnavailable("duplicate users row")
@@ -257,7 +262,7 @@ async def select_suspended(user_id: str) -> bool:
     try:
         client = await get_supabase_async()
         resp = await asyncio.wait_for(
-            client.table("users").select("suspended_at").eq("id", user_id).limit(1).execute(),
+            _run(client.table("users").select("suspended_at").eq("id", user_id).limit(1)),
             RPC_TIMEOUT_SECONDS)
     except Exception as exc:  # noqa: BLE001
         raise TrialUnavailable("suspended read failed") from exc
@@ -269,12 +274,12 @@ async def _select_trial_block(user_id: str, email_key: str | None) -> tuple[bool
     from database import get_supabase_async
 
     client = await get_supabase_async()
-    acct = await client.table("trial_accounts").select("blocked").eq("user_id", user_id).limit(1).execute()
+    acct = await _run(client.table("trial_accounts").select("blocked").eq("user_id", user_id).limit(1))
     blocked = bool(acct.data and acct.data[0].get("blocked") is True)
     tombstoned = False
     if email_key:
-        tomb = await (client.table("trial_email_tombstones").select("ever_activated")
-                      .eq("email_norm_hash", hash_value(email_key)).limit(1).execute())
+        tomb = await _run(client.table("trial_email_tombstones").select("ever_activated")
+                          .eq("email_norm_hash", hash_value(email_key)).limit(1))
         tombstoned = bool(tomb.data and tomb.data[0].get("ever_activated") is True)
     return blocked, tombstoned
 
@@ -350,7 +355,7 @@ async def closed_reason(limits: Mapping[str, Any], today: str) -> str | None:
     try:
         client = await get_supabase_async()
         resp = await asyncio.wait_for(
-            client.table("trial_spend_ledger").select("vn_day,provider,spent_usd").execute(),
+            _run(client.table("trial_spend_ledger").select("vn_day,provider,spent_usd")),
             RPC_TIMEOUT_SECONDS)
     except Exception as exc:  # noqa: BLE001
         raise TrialUnavailable("ledger read failed") from exc
@@ -424,7 +429,7 @@ async def read_hit(user_id: str, env: Mapping[str, str] | None = None,
         client = await get_supabase_async()
 
         def rows(q):
-            return asyncio.wait_for(q.execute(), RPC_TIMEOUT_SECONDS)
+            return asyncio.wait_for(_run(q), RPC_TIMEOUT_SECONDS)
 
         for _ in range(_CAS_ATTEMPTS):
             cur = await rows(client.table("trial_rate_events").select("count")
@@ -477,7 +482,7 @@ async def _rpc(name: str, params: dict[str, Any]) -> Any:
     from database import get_supabase_async
 
     client = await get_supabase_async()
-    resp = await asyncio.wait_for(client.rpc(name, params).execute(), RPC_TIMEOUT_SECONDS)
+    resp = await asyncio.wait_for(_run(client.rpc(name, params)), RPC_TIMEOUT_SECONDS)
     return resp.data
 
 
