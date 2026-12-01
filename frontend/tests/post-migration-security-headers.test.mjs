@@ -205,7 +205,7 @@ test('LIBRARY-0061 T013: only the Speaking question page may load the YouTube IF
     }
     assert.doesNotMatch(speaking, /frame-src[^;]*https:\/\/www\.youtube\.com/);
     assert.equal(youtubeEmbedPolicy(speaking), speaking);
-    assert.doesNotMatch(base, /youtube\.com\/(iframe_api|s\/player)/);
+    assert.doesNotMatch(base, /youtube(?!-nocookie\.com)/);
   }
   assert.equal(SPEAKING_VIDEO_ROUTE, '/library/speaking/:slug');
   // Wired after the '/:path*' baseline (last match wins), for that one route only.

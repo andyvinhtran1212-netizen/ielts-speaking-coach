@@ -112,9 +112,9 @@ YouTube" state with a "Xem trên YouTube" link and an untimed transcript.
 Security change, one origin. The course lesson page (T19b) embeds a YouTube
 video in privacy-enhanced mode. `buildContentSecurityPolicy` now always emits
 `frame-src 'self' https://www.youtube-nocookie.com`, joined with the Vercel
-toolbar frame source on non-production builds, in every environment. The nonce
-policies (Report-Only and enforced) derive from the baseline, so they carry it
-too. `script-src` is unchanged: no YouTube script source is in the baseline, and
+toolbar frame source on non-production builds, in every environment. The enforced
+nonce policy derives from the baseline, so it carries it too (the Report-Only
+policy only reports `script-src`). `script-src` is unchanged: no YouTube script source is in the baseline, and
 the IFrame API stays allowed on `/library/speaking/:slug` only. `www.youtube.com`
 is never a frame source. Test: `post-migration-security-headers.test.mjs`
 (`T19a`), plus the literal production baseline in `csp-nonce-enforce.test.mjs`.
