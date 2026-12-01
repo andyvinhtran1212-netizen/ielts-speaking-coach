@@ -76,6 +76,10 @@ def _app(flag_on, monkeypatch, *, lookup_error=False):
     def staff_publish(version_id: str):
         return {"ok": True}
 
+    for path in ("/api/mock-exams/sittings/s1/sections/writing/submit", "/api/reading/test/attempts/a1/submit",
+                 "/api/listening/tests/attempts/a1/answers", "/api/mock-exams/CODE/sittings", "/api/reading/test/t1/attempts"):
+        app.add_api_route(path, lambda: {"ok": True}, methods=["POST"], dependencies=[Depends(maintenance_guard.require_not_in_maintenance)])
+
     @app.post("/auth/login-code/verify", dependencies=[Depends(maintenance_guard.require_not_in_maintenance)])
     def login_code():
         return {"ok": True}
@@ -104,6 +108,17 @@ def test_flag_on_staff_endpoints_inside_a_guarded_router_stay_open(monkeypatch):
     client = _app(True, monkeypatch)
     assert client.post("/admin/vocabulary/versions/v1/publish").status_code == 200
     assert client.post("/work").status_code == 503
+
+
+def test_flag_on_an_exam_already_under_way_is_never_paused_but_new_exams_cannot_start(monkeypatch):
+    client = _app(True, monkeypatch)
+    # Save/submit on an existing sitting or attempt: the server clock keeps running, so these must work.
+    assert client.post("/api/mock-exams/sittings/s1/sections/writing/submit").status_code == 200
+    assert client.post("/api/reading/test/attempts/a1/submit").status_code == 200
+    assert client.post("/api/listening/tests/attempts/a1/answers").status_code == 200
+    # Starting a new one is a new write and stays refused.
+    assert client.post("/api/mock-exams/CODE/sittings").status_code == 503
+    assert client.post("/api/reading/test/t1/attempts").status_code == 503
 
 
 def test_flag_off_or_unreadable_lets_everything_through(monkeypatch):

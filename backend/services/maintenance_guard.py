@@ -11,6 +11,7 @@ public catalogue, analytics, error logs.
   operations decision (a ``runtime_flags`` row), never made by code.
 * ``on_error=False``: if the flag cannot be read the guard lets the request
   through. The switch must never become its own outage.
+* An exam already under way is never paused (see ``_IN_FLIGHT_EXAM_PREFIXES``).
 * ``/auth/login-code/*`` stays reachable (sign-in must work to see the screen).
 * The body carries BOTH ``error_code`` and ``code``: the central 5xx sanitizer
   (services/errors.py ``safe_detail``) only passes a dict detail that has
@@ -32,22 +33,22 @@ _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 # and the guard only exists to pause LEARNER writes.
 _EXEMPT_PREFIXES = ("/auth/login-code", "/admin", "/api/admin", "/instructor", "/api/instructor")
 
+# A clock-driven exam already under way is NEVER paused (Repo Guard HOLD on #2798):
+# its timer runs on the server, so refusing a save or submit would cost the learner
+# time they cannot get back, and pausing the clock is a different feature. Only the
+# calls on a sitting/attempt that already exists are exempt; STARTING a new exam
+# (`POST /api/mock-exams/{code}/sittings`, `.../test/{id}/attempts`) stays blocked.
+_IN_FLIGHT_EXAM_PREFIXES = (
+    "/api/mock-exams/sittings/",
+    "/api/reading/test/attempts/",
+    "/api/listening/tests/attempts/",
+)
+
 MAINTENANCE_DETAIL = {
     "error_code": "maintenance",
     "code": "maintenance",
     "message": "Aver Learning đang bảo trì. Vui lòng quay lại sau.",
 }
-
-
-def in_maintenance() -> bool:
-    """True while ``maintenance_mode`` is on (unreadable flag = off, as above).
-
-    For READ routes that would also write as a side effect (the mock sitting
-    poll stamps the next section's start): while this is true they must answer
-    from state without writing, so a learner is never moved into a section
-    whose submit the guard then refuses.
-    """
-    return bool(runtime_flags.is_enabled(MAINTENANCE_FLAG, default=False, on_error=False))
 
 
 def require_not_in_maintenance(request: Request) -> None:
@@ -57,5 +58,7 @@ def require_not_in_maintenance(request: Request) -> None:
     path = request.url.path
     if any(path == p or path.startswith(p + "/") for p in _EXEMPT_PREFIXES):
         return
-    if in_maintenance():
+    if path.startswith(_IN_FLIGHT_EXAM_PREFIXES):
+        return
+    if runtime_flags.is_enabled(MAINTENANCE_FLAG, default=False, on_error=False):
         raise HTTPException(status_code=503, detail=dict(MAINTENANCE_DETAIL), headers={"Retry-After": "300"})
