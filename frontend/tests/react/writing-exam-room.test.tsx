@@ -226,6 +226,26 @@ it('FR-006: a manual submit still in flight when time runs out stays locked and 
   await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(2), { timeout: 8000 });
 }, 20000);
 
+it('FR-006/FR-013: time runs out before takeover and the server moved on → no POST and no copy removed until the pick, then exactly one POST', async () => {
+  const copy = { ownerKey: ACCOUNT, assignmentId: A };
+  expect(writeWritingCopy(window.localStorage, { ...copy, text: 'older local copy', baseText: 'base' })).toBe(true);
+  api.postWith.mockResolvedValue({ assignment_id: A, essay_id: 'e1', status: 'submitted' });
+  const controller = bare(base('base', { is_timed: true, time_limit_minutes: 40, time_remaining_seconds: 0, is_expired: true }));
+  await waitFor(() => expect(controller.getSnapshot().phase).toBe('ready'));
+  await waitFor(() => expect(controller.getSnapshot().locked).toBe(true));
+  api.getWith.mockResolvedValue({ draft: { draft_text: 'newer from other tab', updated_at: '2026-12-01T08:00:00Z' } });
+  await controller.reloadFromServer();
+  controller.setWriteRight(true);
+  await new Promise((r) => setTimeout(r, 100));
+  expect(controller.getSnapshot().recovery).not.toBeNull();
+  expect(api.postWith).not.toHaveBeenCalled();
+  expect(api.patchWith).not.toHaveBeenCalled();
+  expect(readWritingCopy(window.localStorage, copy)?.text).toBe('older local copy');
+  controller.chooseRecovery('local');
+  await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(1));
+  expect(api.postWith.mock.calls[0][1].essay_text).toBe('older local copy');
+});
+
 it('FR-009: server unchanged since the copy → copy is used without asking and uploaded', async () => {
   writeWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A, text: 'typed offline', baseText: 'base' });
   setup({ server: 'base' });

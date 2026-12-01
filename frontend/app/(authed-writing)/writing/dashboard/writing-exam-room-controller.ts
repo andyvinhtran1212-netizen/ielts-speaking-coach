@@ -289,6 +289,8 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
 
   async function runSubmit(auto: boolean) {
     if (!live() || submitting || snap.readOnly || snap.outcome === 'confirmed') return;
+    // Two different texts wait for the learner's pick: no submit path may run (or clear the copy) before it.
+    if (snap.recovery) { if (auto) submitAfterChoice = true; return; }
     // The auto-submit of an expired timer can arrive before the one-tab guard grants the right: it waits, never drops.
     if (!writeRight) { if (auto) wantSubmit = true; return; }
     if (!auto && !snap.online) return;
@@ -447,6 +449,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
           // never upload the older copy over it. Ask, with both texts kept (FR-009).
           const copy = readWritingCopy(host.storage(), scope);
           const local = text;
+          writeCopyNow();
           wantSave = false;
           text = server; queueBase(server);
           publish({ text, recovery: {
