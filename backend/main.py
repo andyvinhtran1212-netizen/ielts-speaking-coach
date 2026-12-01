@@ -127,6 +127,7 @@ from routers.reading_student import router as reading_student_router
 from routers.feedback import router as feedback_router
 from routers.review_notes import router as review_notes_router
 from routers.contact import router as contact_router
+from routers.trial import router as trial_router
 from routers.course_open_alerts import router as course_open_alerts_router
 from routers.kp import router as kp_router
 from routers.exams import router as exams_router
@@ -371,6 +372,7 @@ app.include_router(mock_attempt_flags_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(feedback_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(review_notes_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(course_open_alerts_router, dependencies=_ACTIVE_LEARNER)
+app.include_router(trial_router, dependencies=_ACTIVE_LEARNER)  # FREETRIAL-0047 T002; status exempt in activation_gate
 app.include_router(contact_router, dependencies=_ACTIVE_LEARNER)  # ENROLL-0060 T07; exempt in activation_gate
 app.include_router(kp_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(exams_router, dependencies=_ACTIVE_LEARNER)

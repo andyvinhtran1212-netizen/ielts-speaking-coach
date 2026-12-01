@@ -132,6 +132,17 @@ def request_client_ip(request):
                           request.client.host if request.client else None)
 
 
+# Free-trial write routes (0047 FR-035, SA N11/N18). Bound by (method, path)
+# whatever the Content-Type: FastAPI would otherwise parse an unbounded body
+# before the handler can refuse it. Chunked bodies without Content-Length are
+# cut by the byte counter in bounded_receive.
+TRIAL_BODY_LIMITS = {
+    ('POST', '/api/trial/speaking/answers'): 3 * 1024 * 1024,
+    ('POST', '/api/trial/writing/submissions'): 64 * 1024,
+    ('POST', '/api/trial/activate'): 4 * 1024,
+}
+
+
 class RequestSafetyMiddleware:
     def __init__(self, app, *, upload_limit=64 * 1024 * 1024,
                  log_limit=64 * 1024, log_per_minute=600,
@@ -196,7 +207,9 @@ class RequestSafetyMiddleware:
         is_contact = (scope.get('method') == 'POST'
                       and scope.get('path', '').rstrip('/') == '/api/contact')
         multipart = headers.get(b'content-type', b'').lower().startswith(b'multipart/form-data')
-        if not is_log and not is_analytics and not is_contact and not multipart:
+        trial_limit = TRIAL_BODY_LIMITS.get(
+            (scope.get('method'), scope.get('path', '').rstrip('/')))
+        if trial_limit is None and not is_log and not is_analytics and not is_contact and not multipart:
             return await self.app(scope, receive, send)
 
         now = time.monotonic()
@@ -231,6 +244,8 @@ class RequestSafetyMiddleware:
                                           headers={'Retry-After': '60'})(scope, receive, send)
         limit = (self.log_limit if is_log else self.analytics_limit if is_analytics
                  else self.contact_limit if is_contact else self.upload_limit)
+        if trial_limit is not None:
+            limit = trial_limit
         if (multipart and scope.get('method') == 'POST'
                 and scope.get('path', '').rstrip('/') == '/admin/listening/import-fulltest/commit'):
             limit = self.fulltest_upload_limit

@@ -96,6 +96,7 @@ ACTIVATION_EXEMPT_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/health/quiz-write"): "quiz-write probe, no auth",
     ("GET", "/sitemap-grammar.xml"): "public SEO sitemap",
     ("GET", "/api/public/site-info"): "public contact block and public feature flags, no auth (PUBLICSITE-0059 FR-026)",
+    ("GET", "/api/trial/status"): "0047 FR-020: an INACTIVE account is the free-trial audience; handler checks kill switch, JWT, suspended_at and eligibility itself; no provider call, no write",
     ("POST", "/api/contact"): "ENROLL-0060 FR-043: /contact accepts a message from anyone, signed in or not; a token only attributes the row",
     ("POST", "/api/error-logs"): "client error ingestion; accepts anonymous reports by design",
     ("POST", "/api/analytics/events"): "page-view/analytics beacons; anonymous by design, user only attributed",
@@ -297,11 +298,22 @@ async def aensure_account_active(user_id: str) -> None:
         raise HTTPException(status_code=403, detail=INACTIVE_DETAIL)
 
 
+# Routes whose handler answers a constant response while the free-trial kill
+# switch is on (0047 FR-020): the gate must not authenticate or read the
+# account-deletion table first, so the answer needs no JWT, no Supabase Auth
+# call and no DB read.
+_KILL_SWITCH_CONSTANT_ROUTES = frozenset({("GET", "/api/trial/status")})
+
+
 async def _enforce(request: Request) -> None:
     route = request.scope.get("route")
     path = getattr(route, "path", None) or request.url.path
     if is_staff_path(path):
         return
+    if (request.method, path) in _KILL_SWITCH_CONSTANT_ROUTES:
+        from services import trial_service  # local: keeps this module's imports light
+        if trial_service.kill_switch_on():
+            return
     exempt = is_exempt(request.method, path)
     if exempt and account_deletion_gate.allows(request.method, path):
         return
