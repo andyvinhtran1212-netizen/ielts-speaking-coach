@@ -14,6 +14,9 @@ import { AccountMenu, type LearnerUser } from '@/components/ui/shell/account-men
 import { LearnerPanelProvider } from '@/components/ui/shell/learner-panel';
 import { PublicShell } from '@/components/ui/shell/public-shell';
 import { AuthProvider, useAuth } from '@/lib/auth/auth-provider';
+import { trialMenuItem } from '@/lib/trial-entry-model.mjs';
+
+import { TrialEntryProvider, useTrialEntry } from './trial-entry';
 
 const SignedInContext = createContext(false);
 
@@ -24,10 +27,15 @@ export function useHomeSignedIn(): boolean {
 
 function Frame({ children }: { children: ReactNode }) {
   const { status, user } = useAuth();
-  if (status !== 'signed-in' || !user) {
+  const signedIn = status === 'signed-in' && !!user;
+  const trial = useTrialEntry(signedIn);
+  const menuItem = trialMenuItem(trial.view);
+  if (!signedIn || !user) {
     return (
       <SignedInContext.Provider value={false}>
-        <PublicShell>{children}</PublicShell>
+        <TrialEntryProvider value={trial}>
+          <PublicShell mobileExtraItem={menuItem}>{children}</PublicShell>
+        </TrialEntryProvider>
       </SignedInContext.Provider>
     );
   }
@@ -40,7 +48,9 @@ function Frame({ children }: { children: ReactNode }) {
   const learner: LearnerUser = { name: email, email, initials: learnerInitials(null, email) };
   return (
     <SignedInContext.Provider value>
+      <TrialEntryProvider value={trial}>
       <PublicShell
+        mobileExtraItem={menuItem}
         account={(
           <LearnerPanelProvider>
             <AccountMenu user={learner} canSwitchToAdmin={false} canSwitchToInstructor={false} />
@@ -49,6 +59,7 @@ function Frame({ children }: { children: ReactNode }) {
       >
         {children}
       </PublicShell>
+      </TrialEntryProvider>
     </SignedInContext.Provider>
   );
 }
