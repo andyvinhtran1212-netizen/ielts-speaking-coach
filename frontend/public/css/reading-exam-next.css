@@ -536,3 +536,17 @@ body.reading-next-player-page:is([data-exam-theme="dark"], [data-exam-theme="yel
   .reading-next-match-matrix tbody td:last-child { flex-basis: 100%; text-align: right; }
   .reading-next-match-matrix .reading-next-matrix-letter { display: inline; }
 }
+
+/* EXAMREAD-0067 FR-004: the exam-room panes carry the chosen Options palette; the shared chrome keeps its own. */
+.reading-room-palette[data-room-palette]:not([data-room-palette="default"]) {
+  background: var(--exam-surface-card);
+  color: var(--exam-text-primary);
+  min-height: 100%;
+}
+.reading-room-palette[data-room-palette]:not([data-room-palette="default"]) :is(.exam-q__gap, .exam-q__select, .exam-q__option, .exam-questions__part-heading, label, p, h1, h2, h3) {
+  color: var(--exam-text-primary);
+}
+.reading-room-palette[data-room-palette]:not([data-room-palette="default"]) :is(.exam-q__gap, .exam-q__select) {
+  background: var(--exam-surface-sunken);
+  border-color: var(--exam-border-default);
+}

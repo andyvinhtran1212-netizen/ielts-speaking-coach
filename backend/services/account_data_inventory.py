@@ -34,7 +34,7 @@ from typing import Literal, Optional
 Action = Literal["delete", "anonymize", "keep", "staff_actor", "staff_only"]
 ACTIONS: frozenset[str] = frozenset({"delete", "anonymize", "keep", "staff_actor", "staff_only"})
 
-INVENTORY_VERSION = "2026-12-01.2"
+INVENTORY_VERSION = "2026-12-01.5"
 
 
 @dataclass(frozen=True)
@@ -114,6 +114,8 @@ _DELETE_INTERNAL = _many(
     learner_care_notes.student_id learner_care_notes.user_id learner_active_sessions.user_id
     mock_exam_audiences.student_id mock_exam_audiences.user_id
     course_open_alerts.user_id contact_messages.user_id
+    trial_accounts.user_id trial_usage.user_id
+    trial_writing_submissions.user_id trial_speaking_results.user_id
     """,
     note="internal operational rows, not part of the download",
 )
@@ -191,6 +193,7 @@ _STAFF_ACTOR = _many(
 # export bucket is swept by prefix ``<user_id>/`` (FR-005 b, FR-014).
 _STORAGE = {
     ("sessions", "user_id"): "audio-responses",
+    ("trial_speaking_results", "user_id"): "trial-audio",
 }
 
 _DELETE_STORAGE = [
@@ -285,7 +288,7 @@ CHILD_TABLES: dict[str, str] = {
 # appears in migrations while still listed here.
 UPCOMING: tuple[Entry, ...] = ()
 
-BUCKETS: frozenset[str] = frozenset({"audio-responses", "account-exports"})
+BUCKETS: frozenset[str] = frozenset({"audio-responses", "account-exports", "trial-audio"})
 
 _INDEX: dict[tuple[str, str], Entry] = {}
 for _e in INVENTORY:
