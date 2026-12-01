@@ -1499,8 +1499,8 @@ export function ReadingExamSession() {
           onJump={jumpToQuestion}
           onToggleFlag={toggleFlag}
           flagsReady={flagReady}
-          passage={<div onMouseUp={offerHighlight}><PassageView passage={currentPassage} /></div>}
-          questionPane={<div id="exam-questions" onMouseUp={offerHighlight}>
+          passage={<div className="reading-room-palette" data-room-palette={roomFullTest ? 'default' : displayTheme} onMouseUp={offerHighlight}><PassageView passage={currentPassage} /></div>}
+          questionPane={<div id="exam-questions" className="reading-room-palette" data-room-palette={roomFullTest ? 'default' : displayTheme} onMouseUp={offerHighlight}>
             <div className="exam-questions__part-heading"><strong>Part {currentPart}</strong>{questions.length ? ` — Questions ${questions[0].q_num}–${questions.at(-1)?.q_num}` : ''}</div>
             <div className="reading-next-question-group">{questionRuns.map((run) => <QuestionRun
               key={`${run[0].question_type || 'question'}-${run[0].q_num}`}

@@ -196,6 +196,7 @@ describe('flag on: in progress', () => {
     fireEvent.change(screen.getByLabelText('Colour theme'), { target: { value: 'dark' } });
     expect(document.body.dataset.textSize).toBe('large');
     expect(document.body.dataset.examTheme).toBe('dark');
+    expect(document.querySelectorAll('.reading-room-palette[data-room-palette="dark"]')).toHaveLength(2);
     expect(localStorage.getItem('ielts-exam-theme')).toBe('dark');
     expect((screen.getByLabelText('Answer 1') as HTMLInputElement).value).toBe('Smith');
     expect(api.patchWith).not.toHaveBeenCalled();
@@ -212,6 +213,7 @@ describe('flag on: in progress', () => {
     expect(screen.getByLabelText('Text size')).toBeTruthy();
     expect(screen.queryByLabelText('Colour theme')).toBeNull();
     expect(document.body.dataset.examTheme).toBe('default');
+    expect(document.querySelectorAll('.reading-room-palette[data-room-palette="default"]')).toHaveLength(2);
     expect(localStorage.getItem('ielts-exam-theme')).toBe('dark');
   });
 
