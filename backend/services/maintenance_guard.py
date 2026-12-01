@@ -27,7 +27,10 @@ MAINTENANCE_FLAG = "maintenance_mode"
 
 _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 # Sign-in with a code must keep working during maintenance.
-_EXEMPT_PREFIXES = ("/auth/login-code",)
+# Staff operations stay available (Codex P2 on #2798): some guarded learner
+# routers also carry staff endpoints (vocab_units: publish, rollback, cohorts),
+# and the guard only exists to pause LEARNER writes.
+_EXEMPT_PREFIXES = ("/auth/login-code", "/admin", "/api/admin", "/instructor", "/api/instructor")
 
 MAINTENANCE_DETAIL = {
     "error_code": "maintenance",

@@ -26,6 +26,16 @@ describe('maintenance gate', () => {
     expect(isMaintenanceError(null)).toBe(false);
   });
 
+  it('styles work under both design systems: every v2 token has a legacy or plain fallback', () => {
+    const css = readFileSync('components/maintenance-gate.module.css', 'utf8');
+    const bare = css.match(/var\(--av2-[a-z-]+\)/g);
+    expect(bare).toBeNull(); // never a v2 token without a fallback
+    expect(css).toMatch(/var\(--av-surface-page/);
+    expect(css).toMatch(/var\(--av-text-primary/);
+    const gate = readFileSync('components/maintenance-gate.tsx', 'utf8');
+    expect(gate).not.toMatch(/ui\/(page-state|button)/); // both are v2-only
+  });
+
   it('the shared transport announces it with the same event name', () => {
     const api = readFileSync('public/js/api.js', 'utf8');
     expect(api).toContain(`response.status === 503 && code === 'maintenance'`);

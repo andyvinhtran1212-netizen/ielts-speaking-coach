@@ -72,6 +72,10 @@ def _app(flag_on, monkeypatch, *, lookup_error=False):
     def get_work():
         return {"ok": True}
 
+    @app.post("/admin/vocabulary/versions/{version_id}/publish", dependencies=[Depends(maintenance_guard.require_not_in_maintenance)])
+    def staff_publish(version_id: str):
+        return {"ok": True}
+
     @app.post("/auth/login-code/verify", dependencies=[Depends(maintenance_guard.require_not_in_maintenance)])
     def login_code():
         return {"ok": True}
@@ -93,6 +97,13 @@ def test_flag_on_reads_and_login_code_stay_open(monkeypatch):
     client = _app(True, monkeypatch)
     assert client.get("/work").status_code == 200
     assert client.post("/auth/login-code/verify").status_code == 200
+
+
+def test_flag_on_staff_endpoints_inside_a_guarded_router_stay_open(monkeypatch):
+    # vocab_units carries learner submits AND admin publish/rollback in one router.
+    client = _app(True, monkeypatch)
+    assert client.post("/admin/vocabulary/versions/v1/publish").status_code == 200
+    assert client.post("/work").status_code == 503
 
 
 def test_flag_off_or_unreadable_lets_everything_through(monkeypatch):
