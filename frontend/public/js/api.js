@@ -167,7 +167,9 @@
   // Several calls can fail at once: one announcement per page. True = claimed.
   var _expiredAnnounced = false;
   function _announceExpired() {
-    if (_expiredAnnounced) return true;
+    // Sticky only while the gate that claimed it is still mounted (it sets the marker);
+    // if it goes away, the next 401 announces again and, unclaimed, redirects.
+    if (_expiredAnnounced && window.__averSessionExpiredOpen) return true;
     var claimed = false;
     try {
       claimed = !window.dispatchEvent(new CustomEvent('aver:session-expired', { cancelable: true }));

@@ -6,11 +6,12 @@ import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { SessionExpiredGate } from '@/components/session-expired-gate';
+import { registerDraftSaver as registerShared, resetDraftSavers } from '@/lib/auth/draft-savers.mjs';
 import {
   isEnglishExamPath, loginUrlFor, registerDraftSaver, runDraftSavers, SESSION_EXPIRED_EVENT,
 } from '@/lib/session-expired-model.mjs';
 
-afterEach(() => { cleanup(); window.history.replaceState({}, '', '/'); });
+afterEach(() => { cleanup(); resetDraftSavers(); window.history.replaceState({}, '', '/'); });
 
 describe('session expired gate', () => {
   it('saves the registered draft BEFORE the dialog opens, claims the event, and returns to this page', async () => {
@@ -26,7 +27,52 @@ describe('session expired gate', () => {
     order.push('dialog');
     expect(order).toEqual(['saved', 'dialog']);
     expect(screen.getByRole('link', { name: 'Đăng nhập lại' }).getAttribute('href')).toBe('/login?next=%2Fwriting%2Ftask%3Fid%3D7');
+    expect(screen.getByRole('alertdialog').textContent).toContain('đã được lưu nháp');
     off();
+  });
+
+  it('says nothing about saving when no draft saver kept anything', async () => {
+    window.history.replaceState({}, '', '/writing/task?id=7');
+    render(<SessionExpiredGate />);
+    act(() => { window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT, { cancelable: true })); });
+    await waitFor(() => expect(screen.getByRole('alertdialog')).toBeTruthy());
+    expect(screen.getByRole('alertdialog').textContent).not.toContain('lưu nháp');
+    cleanup();
+    // a saver that has nothing to keep (resolves false) is not a save either
+    registerDraftSaver(() => false);
+    render(<SessionExpiredGate />);
+    act(() => { window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT, { cancelable: true })); });
+    await waitFor(() => expect(screen.getByRole('alertdialog')).toBeTruthy());
+    expect(screen.getByRole('alertdialog').textContent).not.toContain('lưu nháp');
+  });
+
+  it('shares the saver registry with the displaced-session flow', async () => {
+    let ran = false;
+    registerShared(() => { ran = true; });
+    await expect(runDraftSavers(50)).resolves.toBe(1);
+    expect(ran).toBe(true);
+  });
+
+  it('moves focus into the dialog, makes the page behind inert, and restores both on close', async () => {
+    const behind = document.createElement('main');
+    document.body.appendChild(behind);
+    render(<SessionExpiredGate />);
+    act(() => { window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT, { cancelable: true })); });
+    await waitFor(() => expect(screen.getByRole('alertdialog')).toBeTruthy());
+    expect(document.activeElement?.getAttribute('href')).toContain('/login');
+    expect(behind.hasAttribute('inert')).toBe(true);
+    cleanup();
+    expect(behind.hasAttribute('inert')).toBe(false);
+    behind.remove();
+  });
+
+  it('marks the claim open only while the gate is mounted, so the transport can re-announce afterwards', () => {
+    const flag = () => (window as unknown as Record<string, boolean>).__averSessionExpiredOpen;
+    render(<SessionExpiredGate />);
+    act(() => { window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT, { cancelable: true })); });
+    expect(flag()).toBe(true);
+    cleanup();
+    expect(flag()).toBeUndefined();
   });
 
   it('exam pages get English labels', async () => {
@@ -39,16 +85,18 @@ describe('session expired gate', () => {
 
   it('a failing or hanging saver never traps the learner', async () => {
     const off1 = registerDraftSaver(() => { throw new Error('quota'); });
-    await expect(runDraftSavers(50)).resolves.toBeUndefined();
+    await expect(runDraftSavers(50)).resolves.toBe(0);
     off1();
     const off2 = registerDraftSaver(() => new Promise(() => {}));
-    await expect(runDraftSavers(50)).resolves.toBeUndefined();
+    await expect(runDraftSavers(50)).resolves.toBe(0);
     off2();
   });
 
   it('login url only carries same-site paths; English routes are the three exam rooms', () => {
     expect(loginUrlFor('/a', '?b=1')).toBe('/login?next=%2Fa%3Fb%3D1');
     expect(loginUrlFor('//evil.example', '')).toBe('/login');
+    expect(loginUrlFor('/..//evil.example', '')).toBe('/login');
+    expect(loginUrlFor('/a\\b', '')).toBe('/login');
     expect(isEnglishExamPath('/mock-exam/')).toBe(true);
     expect(isEnglishExamPath('/reading')).toBe(false);
   });
@@ -57,6 +105,7 @@ describe('session expired gate', () => {
     const api = readFileSync('public/js/api.js', 'utf8');
     expect(api).toContain(`'${SESSION_EXPIRED_EVENT}', { cancelable: true }`);
     expect(api).toContain("if (!_announceExpired()) window.location.href = '/login';");
+    expect(api).toContain('_expiredAnnounced && window.__averSessionExpiredOpen');
     expect(api.indexOf('_announceDisplaced(displaced)')).toBeLessThan(api.indexOf('_announceExpired()) window.location'));
   });
 });

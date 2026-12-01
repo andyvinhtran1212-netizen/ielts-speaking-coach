@@ -4,26 +4,21 @@
 // the learner shell saves whatever the page is composing, then opens a dialog
 // whose button signs in again and brings the learner back to the same page.
 
+import { saveAllDrafts } from './auth/draft-savers.mjs';
+import { sanitizeLearnerNext } from './safe-next.mjs';
+
 export const SESSION_EXPIRED_EVENT = 'aver:session-expired';
 
-/** Draft savers pages register: each may return a promise; one failing never blocks the dialog. */
-const savers = new Set();
+// Draft savers are the SAME registry the displaced-session flow uses
+// (lib/auth/draft-savers.mjs), so a page registers once and both flows keep its work.
+export { registerDraftSaver } from './auth/draft-savers.mjs';
 
-/** @param {() => unknown} save @returns {() => void} unregister */
-export function registerDraftSaver(save) {
-  savers.add(save);
-  return () => { savers.delete(save); };
-}
-
-/** Runs every registered saver, waits for them (at most `timeoutMs`), swallows their errors. */
-export async function runDraftSavers(timeoutMs = 3000) {
-  const runs = [...savers].map(async (save) => {
-    try { await save(); } catch (_) { /* a failed draft save must not trap the learner */ }
-  });
-  await Promise.race([
-    Promise.all(runs),
-    new Promise((resolve) => setTimeout(resolve, timeoutMs)),
-  ]);
+/**
+ * Runs every registered saver (cut off at `timeoutMs`, errors swallowed).
+ * Resolves with how many kept something, so the dialog only says "saved" when true.
+ */
+export function runDraftSavers(timeoutMs = 3000) {
+  return saveAllDrafts(timeoutMs);
 }
 
 const ENGLISH_EXAM_ROUTES = new Set(['/reading/exam/session', '/listening/test/session', '/mock-exam']);
@@ -33,9 +28,8 @@ export function isEnglishExamPath(pathname) {
   return typeof pathname === 'string' && ENGLISH_EXAM_ROUTES.has(pathname.replace(/\/$/, ''));
 }
 
-/** `/login?next=<this page>` for a same-site path (never an absolute or protocol-relative URL). */
+/** `/login?next=<this page>` for a same-site path; anything else (or a page that must not be a return target) is plain `/login`. */
 export function loginUrlFor(pathname, search = '') {
-  const here = `${pathname || '/'}${search || ''}`;
-  if (!here.startsWith('/') || here.startsWith('//') || here.startsWith('/\\')) return '/login';
-  return `/login?next=${encodeURIComponent(here)}`;
+  const next = sanitizeLearnerNext(`${pathname || '/'}${search || ''}`);
+  return next ? `/login?next=${encodeURIComponent(next)}` : '/login';
 }
