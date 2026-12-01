@@ -213,6 +213,7 @@ function CourseCard({ item }: { item: CourseItem }) {
       {c.summary ? <p className={styles.courseText}>{c.summary}</p> : null}
       {meta ? <p className={styles.courseMeta}>{meta}</p> : null}
       {c.notOpen ? <p className={styles.courseState}>{c.notOpen}</p> : null}
+      {c.notOpen ? <p className={styles.courseMeta}>Học phí công bố khi mở đăng ký.</p> : null}
     </li>
   );
 }
