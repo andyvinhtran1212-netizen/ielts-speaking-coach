@@ -469,7 +469,14 @@ class MyEssayFeedbackOut(BaseModel):
 class MyEssayDetailOut(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    essay: dict
+    essay: dict = Field(description=(
+        "The essay row. Besides its columns it carries two read-only keys, "
+        "both null when unknown: 'review_mode' ('ai_instant' = the AI grade is "
+        "released at once, 'teacher_review' = a teacher releases it; null for "
+        "essays that predate the setting) and 'credit_source' ('online' or "
+        "'class': where the grading credit came from; null when the essay "
+        "holds no credit)."
+    ))
     feedback: Optional[MyEssayFeedbackOut]
     instructor_note: Optional[str]
 
@@ -539,6 +546,28 @@ def _band_source(essay_id: str, current: dict) -> BandSource:
     if picks and _mix_keeps_ai_bands(current, picks, by_version):
         return "ai"
     return "teacher"
+
+
+_REVIEW_MODES = ("ai_instant", "teacher_review")
+
+
+def _essay_review_meta(essay_id: str, student_id: str) -> tuple[Optional[str], Optional[str]]:
+    """``(review_mode, credit_source)`` for one of the student's own essays.
+
+    Separate reads on purpose: ``review_mode`` is a migration-384 column, and
+    adding it to the main projection would turn a missing column into a 500.
+    Each value is ``None`` on any failure or an unrecognised value."""
+    review_mode = None
+    try:
+        rows = (
+            supabase_admin.table("writing_essays").select("review_mode")
+            .eq("id", essay_id).eq("student_id", student_id).limit(1).execute().data or []
+        )
+        value = rows[0].get("review_mode") if rows else None
+        review_mode = value if value in _REVIEW_MODES else None
+    except Exception as exc:
+        logger.info("[writing-student] review_mode unavailable essay=%s: %s", essay_id, exc)
+    return review_mode, credits.fetch_writing_credit_source(essay_id)
 
 
 @router.get("/my-essays/{essay_id}", response_model=MyEssayDetailOut)
@@ -658,6 +687,13 @@ async def get_my_essay(
                 "[writing-student] note fetch failed essay=%s: %s",
                 essay_id, e,
             )
+
+    # FR-051 (read only): how the essay is returned and where its credit came
+    # from, so the result sheet can say so. Offloaded (sync DB reads) and never
+    # fatal: a missing column (migration 384 not applied) or any error -> null.
+    essay["review_mode"], essay["credit_source"] = await asyncio.to_thread(
+        _essay_review_meta, essay_id, student["id"],
+    )
 
     attach_signed_image_urls([essay])   # ownership checked by the SELECT above
     return {

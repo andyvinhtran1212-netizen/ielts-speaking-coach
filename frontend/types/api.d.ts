@@ -23426,7 +23426,10 @@ export interface components {
         };
         /** MyEssayDetailOut */
         MyEssayDetailOut: {
-            /** Essay */
+            /**
+             * Essay
+             * @description The essay row. Besides its columns it carries two read-only keys, both null when unknown: 'review_mode' ('ai_instant' = the AI grade is released at once, 'teacher_review' = a teacher releases it; null for essays that predate the setting) and 'credit_source' ('online' or 'class': where the grading credit came from; null when the essay holds no credit).
+             */
             essay: {
                 [key: string]: unknown;
             };
