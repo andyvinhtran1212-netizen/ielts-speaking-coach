@@ -434,7 +434,7 @@ def test_concurrent_reads_never_share_a_slot(counter):
         return res
     res = _run(go())
     ok = sum(1 for r in res if r is None)
-    assert ok <= 10  # contention may refuse extra callers (closed), never admit more than the budget
+    assert 1 <= ok <= 10  # contention may refuse extra callers (closed), never admit more than the budget
     assert counter.rows and max(r["count"] for r in counter.rows.values()) <= 10
 
 
@@ -496,3 +496,12 @@ async def test_select_suspended_normalizes_ordinary_database_errors(monkeypatch)
     monkeypatch.setattr(database, "get_supabase_async", get)
     with pytest.raises(T.TrialUnavailable):
         await T.select_suspended("u1")
+
+
+def test_second_settle_is_not_found_not_unavailable(monkeypatch):
+    async def rpc(*_):
+        raise RuntimeError('{"code":"P0002","message":"reservation_not_found"}')
+    monkeypatch.setattr(T, "_rpc", rpc)
+    with pytest.raises(T.TrialRefused) as e:
+        _run(T.settle("u1", "r1", "settled", None, None))
+    assert e.value.reason == "reservation_not_found"

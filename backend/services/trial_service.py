@@ -332,12 +332,13 @@ def cap_reason(rows: list[Mapping[str, Any]], limits: Mapping[str, Any], today: 
 
 
 async def read_flag(key: str) -> bool | None:
-    """runtime_flags value, None when missing or unreadable (counts as OFF)."""
+    """runtime_flags value, None when missing or unreadable (counts as OFF).
+    Uses the sync reader off the event loop: ASYNCAUTH-0036 FR-005 keeps the
+    async facade and ais_enabled to routers/auth.py."""
     from services import runtime_flags
-    from services.db_async import aexecute
 
     try:
-        return await runtime_flags.ais_enabled(key, default=False, run=aexecute, on_error=False)
+        return await asyncio.to_thread(runtime_flags.is_enabled, key, False, on_error=False)
     except Exception:  # noqa: BLE001
         return None
 
@@ -517,4 +518,8 @@ async def settle(user_id: str, reservation_id: str, outcome: str,
                                        "p_actual_anthropic_usd": actual_anthropic_usd,
                                        "p_actual_openai_usd": actual_openai_usd})
     except Exception as exc:  # noqa: BLE001
+        if "reservation_not_found" in str(exc) or "P0002" in str(exc):
+            # A second settle (or one for another user's/closed reservation):
+            # not retryable, the caller re-reads the reservation state.
+            raise TrialRefused("reservation_not_found") from exc
         raise TrialUnavailable("settle failed") from exc
