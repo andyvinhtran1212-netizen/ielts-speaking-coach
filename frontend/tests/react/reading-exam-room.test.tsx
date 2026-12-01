@@ -412,6 +412,7 @@ describe('EXAMREAD-0067 H49: full-test gate, new-attempt box, automatic submit r
       for (let i = 0; i < 8; i += 1) await reconnect();
       expect(submits()).toBe(4);
       expect(screen.queryByText(/Results|Test results/)).toBeNull();
+      expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy(); // unconfirmed_manual: the learner retries by hand
     });
 
     it('counts retries across a slow request: the "submitting" state does not reset the limit', async () => {
@@ -441,7 +442,7 @@ describe('EXAMREAD-0067 H49: full-test gate, new-attempt box, automatic submit r
       expect(screen.queryByText(/has no score|Test results/)).toBeNull();
     });
 
-    it('does not POST while it cannot tell whether the attempt is still in progress, and stops after 3 tries', async () => {
+    it('offline at the deadline: sends nothing, costs no try, and submits once when the network is back', async () => {
       failSubmits(() => Object.assign(new Error('HTTP 409'), { status: 409 }));
       const withBoot = api.getWith.getMockImplementation()!;
       let down = false;
@@ -455,6 +456,59 @@ describe('EXAMREAD-0067 H49: full-test gate, new-attempt box, automatic submit r
       down = true;
       for (let i = 0; i < 6; i += 1) await reconnect();
       expect(submits()).toBe(1);
+      down = false; // back online: the queued submit goes out (the stub still fails it, so this is a try, not a result)
+      await reconnect();
+      expect(submits()).toBe(2);
+    });
+
+    it('422 while the server says the deadline has not passed: keeps the device copy and never says "no score"', async () => {
+      const scope = { surface: 'reading', ownerKey: 'learner-1', attemptKey: 'attempt-1' };
+      writeLocalCopy(localStorage, { ...scope, answers: { 1: { value: 'Mine', baseValue: '' } }, expiresAt: Date.now() + 3_600_000 });
+      const removed: string[] = [];
+      const realRemove = Storage.prototype.removeItem;
+      vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (this: Storage, key: string) { removed.push(key); return realRemove.call(this, key); });
+      setup({ boot: () => ({ test: test(), in_progress: attempt({ answers: [{ q_num: 1, user_answer: 'Mine' }], started_at: new Date(Date.now() - 2 * 3600_000).toISOString(), submit_deadline_passed: false }) }) });
+      let removedBeforeSubmit = -1;
+      api.postWith.mockImplementation(async (url: string) => {
+        if (url.endsWith('/submit')) { removedBeforeSubmit = removed.length; throw Object.assign(new Error('HTTP 422'), { status: 422 }); }
+        if (url.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+        return { attempt_id: 'attempt-1' };
+      });
+      const boot = api.getWith.getMockImplementation()!;
+      api.getWith.mockImplementation(async (url: string, ...rest: unknown[]) => {
+        if (url.endsWith('/review')) throw Object.assign(new Error('HTTP 409'), { status: 409 });
+        return boot(url, ...rest);
+      });
+      render(<ReadingExamSession />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+      await waitFor(() => expect(removedBeforeSubmit).toBeGreaterThanOrEqual(0));
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)); });
+      expect(screen.queryByText(/has no score/)).toBeNull();
+      // Whatever the replay of the copy removed before the submit, the 422 path itself must not remove it.
+      expect(removed.slice(removedBeforeSubmit)).not.toContain(localCopyKey(scope));
+    });
+
+    it('FR-021: 422 with the deadline passed on the server says "no score" and removes this attempt\'s device copy', async () => {
+      const scope = { surface: 'reading', ownerKey: 'learner-1', attemptKey: 'attempt-1' };
+      writeLocalCopy(localStorage, { ...scope, answers: { 1: { value: 'Mine', baseValue: '' } }, expiresAt: Date.now() + 3_600_000 });
+      const removed: string[] = [];
+      const realRemove = Storage.prototype.removeItem;
+      vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (this: Storage, key: string) { removed.push(key); return realRemove.call(this, key); });
+      setup({ boot: () => ({ test: test(), in_progress: attempt({ answers: [{ q_num: 1, user_answer: 'Mine' }], started_at: new Date(Date.now() - 2 * 3600_000).toISOString(), submit_deadline_passed: true }) }) });
+      api.postWith.mockImplementation(async (url: string) => {
+        if (url.endsWith('/submit')) throw Object.assign(new Error('HTTP 422'), { status: 422 });
+        if (url.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+        return { attempt_id: 'attempt-1' };
+      });
+      const boot = api.getWith.getMockImplementation()!;
+      api.getWith.mockImplementation(async (url: string, ...rest: unknown[]) => {
+        if (url.endsWith('/review')) throw Object.assign(new Error('HTTP 409'), { status: 409 });
+        return boot(url, ...rest);
+      });
+      render(<ReadingExamSession />);
+      // submit_deadline_passed is true, so the prestart screen offers only a new attempt; the copy goes there.
+      await screen.findByText(READING_OVERDUE_COPY);
+      await waitFor(() => expect(removed).toContain(localCopyKey(scope)));
     });
 
     it('never POSTs again once the server lists the attempt as submitted', async () => {

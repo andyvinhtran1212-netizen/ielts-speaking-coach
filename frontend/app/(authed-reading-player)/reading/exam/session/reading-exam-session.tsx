@@ -1179,38 +1179,25 @@ export function ReadingExamSession() {
     }
   }, [anonHeaders, attempt, params?.share]);
 
-  /** Read-only boot check: true only when the server still lists this attempt as in progress. Failure to ask is "unknown", never "not submitted". */
-  const confirmStillInProgress = useCallback(async (): Promise<boolean> => {
-    if (!attempt || !params) return false;
-    try {
-      const path = params.share
-        ? `/api/reading/test/share/${encodeURIComponent(params.share)}/boot`
-        : queryWithClassItem(`/api/reading/test/${encodeURIComponent(params.testId!)}/boot`, params.classItem, params.sittingId);
-      const payload = await window.api.getWith<any>(path, params.share ? anonHeaders() : passwordHeaders(), { noRedirect: true });
-      const live = (normalizeReadingBoot(payload, params.testId) as { inProgress: { attempt_id: string } | null }).inProgress;
-      return live?.attempt_id === attempt.attempt_id;
-    } catch {
-      return false;
-    }
-  }, [anonHeaders, attempt, params, passwordHeaders]);
-
   /**
    * Canonical state of this attempt, read from the boot payload without exposing review content (FR-010):
    * `in_progress` = the server still lists it as in progress (a submit may be sent), `not_in_progress` = it is not listed
    * (already submitted, held back by the confidence step or a sealed mock, or abandoned: never POST again),
    * `unknown` = the read itself failed (nothing is promised and nothing is sent).
+   * `deadlinePassed` is the server's `submit_deadline_passed` of the attempt in progress (absent when not sent).
    */
-  const readAttemptState = useCallback(async (): Promise<'in_progress' | 'not_in_progress' | 'unknown'> => {
-    if (!attempt || !params) return 'unknown';
+  const readAttemptState = useCallback(async (): Promise<{ state: 'in_progress' | 'not_in_progress' | 'unknown'; deadlinePassed?: boolean }> => {
+    if (!attempt || !params) return { state: 'unknown' };
     try {
       const path = params.share
         ? `/api/reading/test/share/${encodeURIComponent(params.share)}/boot`
         : queryWithClassItem(`/api/reading/test/${encodeURIComponent(params.testId!)}/boot`, params.classItem, params.sittingId);
       const payload = await window.api.getWith<any>(path, params.share ? anonHeaders() : passwordHeaders(), { noRedirect: true });
-      const live = (normalizeReadingBoot(payload, params.testId) as { inProgress: { attempt_id: string } | null }).inProgress;
-      return live?.attempt_id === attempt.attempt_id ? 'in_progress' : 'not_in_progress';
+      const live = (normalizeReadingBoot(payload, params.testId) as { inProgress: { attempt_id: string; submit_deadline_passed?: boolean } | null }).inProgress;
+      if (live?.attempt_id !== attempt.attempt_id) return { state: 'not_in_progress' };
+      return { state: 'in_progress', deadlinePassed: typeof live.submit_deadline_passed === 'boolean' ? live.submit_deadline_passed : undefined };
     } catch {
-      return 'unknown';
+      return { state: 'unknown' };
     }
   }, [anonHeaders, attempt, params, passwordHeaders]);
 
@@ -1253,7 +1240,10 @@ export function ReadingExamSession() {
       if (caught?.status === 422 && pastGrace()) {
         // "No score" is only said once the server confirms the attempt is still in progress; a submitted attempt held back
         // (confidence step, sealed mock) or an unverifiable one stays "not confirmed".
-        if (await confirmStillInProgress()) {
+        const live = await readAttemptState();
+        // The server decides that the deadline passed (FR-005), not this device's clock: a server that says it has not
+        // passed keeps the device copy and never gets "no score".
+        if (live.state === 'in_progress' && live.deadlinePassed !== false) {
           // FR-021: nothing can be sent any more, so the device copy goes.
           if (copyScope) clearLocalCopy(deviceStorage(), copyScope);
           setSubmitOutcome('expired_unsubmitted');
@@ -1265,9 +1255,9 @@ export function ReadingExamSession() {
     } finally {
       submittingRef.current = false;
     }
-  }, [anonHeaders, attempt, copyScope, deviceStorage, flagApi.flush, params?.mockEmbed, params?.share, pastGrace, phase, recoverSubmitted, confirmStillInProgress, user?.id]);
+  }, [anonHeaders, attempt, copyScope, deviceStorage, flagApi.flush, params?.mockEmbed, params?.share, pastGrace, phase, readAttemptState, recoverSubmitted, user?.id]);
 
-  // FR-010: an unconfirmed automatic submit is tried again at most AUTO_SUBMIT_RETRY_LIMIT times (timer and `online`
+  // FR-010: an unconfirmed automatic submit is sent again at most AUTO_SUBMIT_RETRY_LIMIT times (timer and `online`
   // counted together), then `unconfirmed_manual`. Before each try the canonical attempt decides: a submitted one shows
   // its stored result and is never POSTed again.
   const retryCountRef = useRef(0);
@@ -1281,7 +1271,6 @@ export function ReadingExamSession() {
       retryBusyRef.current = true;
       try {
         if (pastGrace() || retryCountRef.current >= AUTO_SUBMIT_RETRY_LIMIT) { setSubmitOutcome('unconfirmed_manual'); return; }
-        retryCountRef.current += 1;
         const stored = await recoverSubmitted();
         if (stored) {
           setSubmitOutcome('confirmed');
@@ -1291,9 +1280,13 @@ export function ReadingExamSession() {
         }
         // /review can withhold a committed result (confidence step, sealed mock), so a null above proves nothing:
         // only a server that still lists the attempt as in progress allows another POST.
-        const state = await readAttemptState();
+        const { state } = await readAttemptState();
         if (state === 'not_in_progress') { setSubmitOutcome('unconfirmed_manual'); return; }
-        if (state === 'in_progress') await submitRoom(true);
+        // Offline or a failed read sends nothing and costs no try: the submit is queued until the network returns
+        // (FR-010), bounded by the grace period above. Only a POST that is really sent counts toward the limit.
+        if (state === 'unknown') return;
+        retryCountRef.current += 1;
+        await submitRoom(true);
         if (retryCountRef.current >= AUTO_SUBMIT_RETRY_LIMIT) setSubmitOutcome((current) => (current === 'unconfirmed' ? 'unconfirmed_manual' : current));
       } catch { /* submitRoom(true) reports through submitOutcome */ } finally {
         retryBusyRef.current = false;
