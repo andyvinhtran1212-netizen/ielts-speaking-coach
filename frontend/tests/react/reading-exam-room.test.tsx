@@ -387,7 +387,7 @@ describe('EXAMREAD-0067 H49: full-test gate, new-attempt box, automatic submit r
       await act(async () => { window.dispatchEvent(new Event('online')); await new Promise((resolve) => setTimeout(resolve, 30)); });
     }
 
-    function failSubmits(review: () => unknown) {
+    function failSubmits(review: () => unknown, delayMs = 0) {
       setup({ boot: () => ({ test: test(), in_progress: inGrace() }) });
       const boot = api.getWith.getMockImplementation()!;
       api.getWith.mockImplementation(async (url: string, ...rest: unknown[]) => {
@@ -395,7 +395,10 @@ describe('EXAMREAD-0067 H49: full-test gate, new-attempt box, automatic submit r
         return boot(url, ...rest);
       });
       api.postWith.mockImplementation(async (url: string) => {
-        if (url.endsWith('/submit')) throw Object.assign(new Error('network'), { status: 0 });
+        if (url.endsWith('/submit')) {
+          if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
+          throw Object.assign(new Error('network'), { status: 0 });
+        }
         if (url.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
         return { attempt_id: 'attempt-1' };
       });
@@ -409,6 +412,17 @@ describe('EXAMREAD-0067 H49: full-test gate, new-attempt box, automatic submit r
       for (let i = 0; i < 8; i += 1) await reconnect();
       expect(submits()).toBe(4);
       expect(screen.queryByText(/Results|Test results/)).toBeNull();
+    });
+
+    it('counts retries across a slow request: the "submitting" state does not reset the limit', async () => {
+      failSubmits(() => Object.assign(new Error('HTTP 409'), { status: 409 }), 25);
+      render(<ReadingExamSession />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+      await waitFor(() => expect(submits()).toBe(1), { timeout: 2000 });
+      for (let i = 0; i < 8; i += 1) {
+        await act(async () => { window.dispatchEvent(new Event('online')); await new Promise((resolve) => setTimeout(resolve, 90)); });
+      }
+      expect(submits()).toBe(4);
     });
 
     it('never POSTs again once the server lists the attempt as submitted', async () => {

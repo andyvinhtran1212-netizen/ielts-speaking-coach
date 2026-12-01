@@ -1253,7 +1253,9 @@ export function ReadingExamSession() {
   const retryCountRef = useRef(0);
   const retryBusyRef = useRef(false);
   useEffect(() => {
-    if (!roomOn || submitOutcome !== 'unconfirmed') { retryCountRef.current = 0; return undefined; }
+    // The count survives the 'submitting' state a retry itself sets; any other outcome starts a new sequence.
+    if (!roomOn || (submitOutcome !== 'unconfirmed' && submitOutcome !== 'submitting')) { retryCountRef.current = 0; return undefined; }
+    if (submitOutcome === 'submitting') return undefined;
     const retry = async () => {
       if (retryBusyRef.current) return;
       retryBusyRef.current = true;
