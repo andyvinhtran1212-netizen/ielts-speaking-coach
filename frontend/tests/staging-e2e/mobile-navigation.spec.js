@@ -27,34 +27,31 @@ test.beforeEach(async ({ context, baseURL }) => {
   });
 });
 
-test('mobile landing menu reaches Đăng nhập and restores keyboard focus', async ({ page }) => {
+// PUBLICSITE-0059 G05-T03: the home page runs on the shared public bar
+// (PublicTopNav). On a phone "Đăng nhập" stays on the bar and the sections move
+// into a menu that keeps the keyboard contract: Enter opens, Escape closes and
+// returns focus to the trigger, a tap outside closes without moving focus.
+test('mobile public menu opens, restores keyboard focus and the bar reaches Đăng nhập', async ({ page }) => {
   await page.goto('/');
-  const theme = page.getByRole('button', { name: 'Chuyển giao diện sáng/tối' });
-  await expect(theme).toBeVisible();
-  await theme.click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await theme.click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  const toggle = page.getByRole('button', { name: 'Mở menu', exact: true });
-  const menu = page.locator('#ix-mobile-menu');
+  const toggle = page.locator('[data-menu-trigger]');
+  const menu = page.getByRole('navigation', { name: 'Menu khu công khai' });
+  await expect(toggle).toBeVisible();
   await toggle.focus();
   await page.keyboard.press('Enter');
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(menu.getByRole('link', { name: 'Đăng nhập', exact: true })).toBeVisible();
+  await expect(menu.getByRole('link', { name: 'Thư viện', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(toggle).toBeFocused();
   await expect(menu).toBeHidden();
   await toggle.click();
-  // The expanded header covers the hero heading; click the exposed page.
-  await page.mouse.click(380, 700);
+  await expect(menu).toBeVisible();
+  await page.mouse.click(4, 800); // outside the bar, in the page gutter
   await expect(menu).toBeHidden();
-  await expect(toggle).toBeFocused();
   await toggle.click();
-  await menu.getByRole('link', { name: 'Tính năng', exact: true }).click();
-  await expect(menu).toBeHidden();
-  await expect(toggle).toBeFocused();
-  await toggle.click();
-  await menu.getByRole('link', { name: 'Đăng nhập', exact: true }).click();
+  await menu.getByRole('link', { name: 'Thư viện', exact: true }).click();
+  await expect(page).toHaveURL(/\/library$/);
+  await page.goBack();
+  await page.getByRole('banner').getByRole('link', { name: 'Đăng nhập', exact: true }).click();
   await expect(page).toHaveURL(/\/login$/);
 });
 
