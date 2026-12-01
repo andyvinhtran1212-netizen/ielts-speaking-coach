@@ -294,12 +294,12 @@ _LEARNER_WRITE = [Depends(require_active_learner), Depends(require_not_in_mainte
 
 app.include_router(auth_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(account_session_router, dependencies=_ACTIVE_LEARNER)  # COURSEACCESS-0055 T009 (exempt routes)
-app.include_router(sessions_router, dependencies=_LEARNER_WRITE)
-app.include_router(questions_router, dependencies=_LEARNER_WRITE)
+app.include_router(sessions_router, dependencies=_ACTIVE_LEARNER)  # timed or sitting-bound work: not paused by maintenance (PUBLICSITE-0059)
+app.include_router(questions_router, dependencies=_ACTIVE_LEARNER)  # timed or sitting-bound work: not paused by maintenance (PUBLICSITE-0059)
 
 # OFFICIAL grading route: POST /sessions/{id}/responses
 #   → full pipeline: Whisper STT + Claude grading, returns band scores + feedback
-app.include_router(grading_router, dependencies=_LEARNER_WRITE)
+app.include_router(grading_router, dependencies=_ACTIVE_LEARNER)  # timed or sitting-bound work: not paused by maintenance (PUBLICSITE-0059)
 app.include_router(tts_router, dependencies=_ACTIVE_LEARNER)
 # PDF export (GET /sessions/{id}/export/pdf) — ReportLab, pure Python, zero
 # system deps (fonts-dejavu-core via nixpacks.toml). Works on Railway.
@@ -349,7 +349,7 @@ app.include_router(account_data_router, dependencies=_ACTIVE_LEARNER)  # ACCOUNT
 app.include_router(grammar_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(grammar_diagnostic_router, dependencies=_LEARNER_WRITE)
 app.include_router(admin_grammar_diagnostic_router)
-app.include_router(pronunciation_router, dependencies=_LEARNER_WRITE)
+app.include_router(pronunciation_router, dependencies=_ACTIVE_LEARNER)  # timed or sitting-bound work: not paused by maintenance (PUBLICSITE-0059)
 app.include_router(sitemap_router)
 app.include_router(site_info_router)
 app.include_router(vocabulary_router, dependencies=_ACTIVE_LEARNER)
@@ -369,7 +369,7 @@ app.include_router(vocabulary_sets_router, dependencies=_LEARNER_WRITE)
 app.include_router(admin_vocabulary_sets_router)
 app.include_router(admin_topics_router)
 app.include_router(admin_quiz_router)
-app.include_router(quiz_player_router, dependencies=_LEARNER_WRITE)
+app.include_router(quiz_player_router, dependencies=_ACTIVE_LEARNER)  # timed or sitting-bound work: not paused by maintenance (PUBLICSITE-0059)
 app.include_router(course_pronunciation_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(reading_student_router, dependencies=_ACTIVE_LEARNER)  # exam clock: never paused by maintenance (PUBLICSITE-0059)
 app.include_router(mock_attempt_flags_router, dependencies=_ACTIVE_LEARNER)  # exam clock: never paused by maintenance (PUBLICSITE-0059)

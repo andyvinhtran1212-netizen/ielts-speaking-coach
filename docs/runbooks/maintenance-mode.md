@@ -6,7 +6,7 @@ Spec nguồn: PUBLICSITE-0059 FR-016 (G05-T15). **Tài liệu này chỉ mô t�
 
 - Cờ là một dòng `maintenance_mode` trong bảng `runtime_flags`. Không có dòng, hoặc không đọc được cờ, nghĩa là **tắt**.
 - Khi bật: mọi lời gọi **ghi** (POST/PUT/PATCH/DELETE) của học viên tới router trong `_LEARNER_WRITE` (`backend/main.py`) trả 503 `{code: "maintenance"}` kèm `Retry-After: 300`; trang học viên hiện màn bảo trì. Đọc, trang công khai, đăng nhập bằng mã (`/auth/login-code/*`) và endpoint nhân sự (`/admin`, `/api/admin`, `/instructor`, `/api/instructor`) vẫn mở.
-- **Chưa chặn bài thi mới.** Các router có bài thi tính giờ (Writing, Reading, Listening, mock, cờ attempt) không nằm trong nhóm bị chặn, vì đồng hồ thi chạy theo giờ máy chủ và một 503 khi lưu/nộp làm học viên mất thời gian không lấy lại được. Hệ quả: khi bật cờ, học viên vẫn bắt đầu và làm được bài thi; chỉ các thao tác ghi khác bị chặn. Chặn bài thi **mới** cần kiểm tra ở handler (phân biệt phiên đang thi) và là ticket riêng.
+- **Chưa chặn bài thi mới.** Các router có bài thi tính giờ (Writing, Reading, Listening, mock, cờ attempt, bài Course có giờ) và các router Speaking (`sessions`, `questions`, `grading`, `pronunciation`, vì một phiên Speaking có thể thuộc một sitting mock) không nằm trong nhóm bị chặn, vì đồng hồ thi chạy theo giờ máy chủ và một 503 khi lưu/nộp làm học viên mất thời gian không lấy lại được. Hệ quả: khi bật cờ, học viên vẫn bắt đầu và làm được bài thi và luyện Speaking; chỉ các thao tác ghi còn lại (từ vựng, ngữ pháp, flashcard, lớp học...) bị chặn. Chặn bài thi **mới** cần kiểm tra ở handler (phân biệt phiên đang thi) và là ticket riêng.
 
 ## Trước khi bật
 

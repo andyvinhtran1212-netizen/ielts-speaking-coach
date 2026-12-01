@@ -13,12 +13,11 @@ from services import maintenance_guard, runtime_flags
 # The learner routers that stop on writes during maintenance. Adding or removing
 # one is a decision; this list is the contract (plan 5.x "test liệt kê route bị chặn").
 GUARDED = {
-    "sessions_router", "questions_router", "grading_router",
     "exams_router", "mock_corrections_router",
     "exercises_user_router", "flashcards_user_router",
-    "listening_source_collection_router", "quiz_player_router", "vocabulary_bank_router",
+    "listening_source_collection_router", "vocabulary_bank_router",
     "vocab_units_router", "vocabulary_sets_router", "grammar_lesson_router", "class_student_router",
-    "advanced_vocab_router", "pronunciation_router", "kp_router",
+    "advanced_vocab_router", "kp_router",
     "review_notes_router", "grammar_diagnostic_router",
 }
 # Must stay open in maintenance: sign-in, accounts, orders, catalogue, public reads, telemetry.
@@ -36,6 +35,11 @@ EXAM_CLOCK = (
     "carries clock-driven exams (server-side timer; mock sittings, reading/listening attempts, "
     "timed writing): refusing a save or submit costs the learner time they cannot get back. Blocking "
     "NEW exams needs a handler-level check and is a separate ticket; runbook: check open sittings first"
+)
+SITTING_BOUND = (
+    "Speaking sessions can belong to a mock sitting (sessions.sitting_id) and a full test: upload, "
+    "complete and finalize must keep working. Telling a sitting-bound session from a standalone one "
+    "needs a handler/DB check (separate ticket); until then Speaking is not paused"
 )
 UNGUARDED_REASON = {
     "auth_router": "sign-in and session; learners must be able to sign in/out",
@@ -59,6 +63,11 @@ UNGUARDED_REASON = {
     "listening_user_router": EXAM_CLOCK,
     "mock_exams_router": EXAM_CLOCK,
     "mock_attempt_flags_router": EXAM_CLOCK,
+    "sessions_router": SITTING_BOUND,
+    "questions_router": SITTING_BOUND,
+    "grading_router": SITTING_BOUND,
+    "pronunciation_router": SITTING_BOUND,
+    "quiz_player_router": "timed Course assignments run a server clock (quiz progress, time_cap PATCH, course writing draft/verdict): a 503 loses the learner time",
     "tts_router": "stateless audio generation, writes no learner data",
     "course_pronunciation_router": "kept on _ACTIVE_LEARNER: test_course_pronunciation asserts its exact dependency text; follow-up to guard it",
 }

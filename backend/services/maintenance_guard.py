@@ -11,7 +11,7 @@ public catalogue, analytics, error logs.
   operations decision (a ``runtime_flags`` row), never made by code.
 * ``on_error=False``: if the flag cannot be read the guard lets the request
   through. The switch must never become its own outage.
-* Routers that carry clock-driven exams (writing, reading, listening, mock) are NOT
+* Routers that carry clock-driven exams (writing, reading, listening, mock, timed Course quiz) and Speaking (a session may belong to a mock sitting) are NOT
   guarded in ``main.py``: their timers run on the server, so a 503 on save/submit would
   cost the learner time (Repo Guard HOLD on #2798). Blocking NEW exams is a separate,
   handler-level ticket; see docs/runbooks/maintenance-mode.md.
