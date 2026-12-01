@@ -2,11 +2,8 @@
 // order that picks "Bài tiếp". A source that failed or is absent is skipped.
 import { internalHref } from './internal-href.mjs';
 import { assignmentAction } from './my-class-model.mjs';
+import { SKILL_HUB_HREFS as SKILL_HUBS } from './skill-hub-model.mjs';
 
-const SKILL_HUBS = Object.freeze({
-  speaking: '/speaking', writing: '/writing/dashboard', listening: '/listening', reading: '/reading?hub=1',
-});
-const DEFAULT_ASSIGNMENT_HREF = '/course/class';
 
 const safeHref = internalHref;
 
@@ -28,14 +25,16 @@ function pickAssignment(rows, skill) {
 }
 
 /**
- * ctx: `{skill, assignments?: normalized rows | null, assignmentHref?(row), nextLesson?: {href, title?} | null}`.
+ * ctx: `{skill, assignments?: normalized rows | null, assignmentHref?(row) → path that opens the item, nextLesson?: {href, title?} | null}`.
  * -> {kind:'assignment'|'lesson'|'hub', href, label} | null
  */
 export function nextStep(ctx) {
   const skill = ctx?.skill;
-  const row = pickAssignment(ctx?.assignments, skill);
+  // An assignment is offered only with a destination that opens that very item
+  // (`assignmentHref`); without one this source is skipped, never a general page.
+  const row = typeof ctx?.assignmentHref === 'function' ? pickAssignment(ctx?.assignments, skill) : null;
   if (row) {
-    const href = safeHref(typeof ctx.assignmentHref === 'function' ? ctx.assignmentHref(row) : DEFAULT_ASSIGNMENT_HREF);
+    const href = safeHref(ctx.assignmentHref(row));
     if (href) return { kind: 'assignment', href, label: row.assignment.title };
   }
   const lessonHref = safeHref(ctx?.nextLesson?.href);

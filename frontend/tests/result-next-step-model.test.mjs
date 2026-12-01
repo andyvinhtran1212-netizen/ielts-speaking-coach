@@ -16,12 +16,14 @@ const rows = [
 ];
 
 test('Bài tiếp: unsubmitted assignment of the same skill, earliest due first', () => {
-  const step = nextStep({ skill: 'writing', assignments: rows, nextLesson: { href: '/course/lesson/2' } });
-  assert.deepEqual(step, { kind: 'assignment', href: '/course/class', label: 'Writing soon' });
+  const step = nextStep({ skill: 'writing', assignments: rows, assignmentHref: (r) => `/course/class?item=${r.assignment.title.length}`, nextLesson: { href: '/course/lesson/2' } });
+  assert.deepEqual(step, { kind: 'assignment', href: '/course/class?item=12', label: 'Writing soon' });
+  const noDestination = nextStep({ skill: 'writing', assignments: rows, nextLesson: { href: '/course/lesson/2' } });
+  assert.equal(noDestination.kind, 'lesson');
 });
 
 test('Bài tiếp: another skill is used when the same skill has none open', () => {
-  const step = nextStep({ skill: 'reading', assignments: rows.slice(0, 1) });
+  const step = nextStep({ skill: 'reading', assignments: rows.slice(0, 1), assignmentHref: () => '/course/class?item=9' });
   assert.equal(step.label, 'Speaking B');
 });
 
