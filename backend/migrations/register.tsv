@@ -376,7 +376,7 @@ number	filename	state	owner	spec	note
 368	368_class_archive_definer_search_path.sql	present	-	-	-
 369	369_grammar_quiz_definer_search_path.sql	present	-	-	-
 370	-	abandoned	-	-	Released 2026-11-18 (Andy): Black Eye U1 admission was drafted as 370 and moved to 376 (commit 3a7d494e2).
-371	-	reserved	FREETRIAL-0047	FREETRIAL-0047	Leader assigned 2026-11-04 (0047 plan); README 370-375 held.
+371	371_free_trial.sql	present	FREETRIAL-0047 T001	FREETRIAL-0047	H23a: users.first_activated_at + trigger, evidence view, 7 trial_* tables, fn_trial_reserve/settle, private trial-audio bucket. Does not touch fn_ai_budget_reserve (spec drift, advisor-accepted). README 370-375 held.
 372	-	reserved	FLASHCARD-0048	FLASHCARD-0048	372_vocab_cards_public_wiki.sql; Leader assigned 2026-11-04 (0048 plan).
 373	-	abandoned	-	-	Released 2026-11-18 (Andy): no file, spec or open PR holds it.
 374	-	abandoned	-	-	Released 2026-11-18 (Andy): no file, spec or open PR holds it.
