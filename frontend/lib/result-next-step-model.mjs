@@ -1,16 +1,14 @@
 // RESULTSHEET-0065 FR-050 / plan 5.4: the three exits of a result sheet and the
 // order that picks "Bài tiếp". A source that failed or is absent is skipped.
+import { internalHref } from './internal-href.mjs';
 import { assignmentAction } from './my-class-model.mjs';
 
 const SKILL_HUBS = Object.freeze({
   speaking: '/speaking', writing: '/writing/dashboard', listening: '/listening', reading: '/reading?hub=1',
 });
-const SAFE_PATH = /^\/(?!\/)[^\s]*$/;
 const DEFAULT_ASSIGNMENT_HREF = '/course/class';
 
-function safeHref(value) {
-  return typeof value === 'string' && SAFE_PATH.test(value) ? value : null;
-}
+const safeHref = internalHref;
 
 function dueTime(row) {
   const t = row?.assignment?.dueAt ? Date.parse(row.assignment.dueAt) : NaN;

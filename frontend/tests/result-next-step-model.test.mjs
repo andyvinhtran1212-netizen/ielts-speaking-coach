@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { internalHref } from '../lib/internal-href.mjs';
 import { nextStep, resultExits } from '../lib/result-next-step-model.mjs';
 
 const row = (skill, title, dueAt, extra = {}) => ({
@@ -51,4 +52,31 @@ test('exits: three in order; one without a target is hidden, never a generic pag
   const bare = resultExits({ skill: 'writing', hasAnnotations: false, retryHref: null, assignments: [] });
   assert.deepEqual(bare.map((e) => e.key), ['next']);
   assert.deepEqual(resultExits({ skill: 'nope' }), []);
+});
+
+const HOSTILE = [
+  '//evil.example', '/\\evil.example', '/\\/evil.example', 'https://evil.example/x', 'javascript:alert(1)',
+  '/a b', '/a\tb', '/a\nb', '/a\u0000b', '/a\u200bb'.replace('\u200b', '\u0085'), '/a/../b', '/./a', 'evil', '', ' /a', '/a\\b',
+  null, undefined, 42, {},
+];
+
+test('internalHref refuses ambiguous, foreign or control-character targets', () => {
+  for (const bad of HOSTILE) assert.equal(internalHref(bad), null, JSON.stringify(bad));
+  for (const ok of ['/course/class', '/reading?hub=1', '/writing/result?essay_id=a-1#annotations', '/grammar/error-clinic/x']) {
+    assert.equal(internalHref(ok), ok);
+  }
+});
+
+test('hostile retryHref, assignmentHref and nextLesson.href never reach an exit', () => {
+  for (const bad of HOSTILE) {
+    const exits = resultExits({
+      skill: 'writing', hasAnnotations: true, retryHref: bad,
+      assignments: rows, assignmentHref: () => bad, nextLesson: { href: bad },
+    });
+    for (const exit of exits) {
+      assert.ok(exit.href === '#annotations' || internalHref(exit.href) === exit.href, JSON.stringify(bad));
+    }
+    assert.equal(exits.find((e) => e.key === 'retry'), undefined);
+    assert.equal(exits.find((e) => e.key === 'next')?.source, 'hub');
+  }
 });

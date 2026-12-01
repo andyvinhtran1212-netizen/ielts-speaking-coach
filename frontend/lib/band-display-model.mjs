@@ -75,13 +75,17 @@ export function overallLine(result) {
   }
   const pending = SKILL_ORDER.filter((s) => !bands.has(s));
   const ready = r.overall_readiness && typeof r.overall_readiness === 'object' ? r.overall_readiness : null;
-  const min = whole(ready?.overall_min_skills) ?? SKILL_ORDER.length;
-  const counted = ready ? whole(ready.banded_skill_count) ?? 0 : bands.size;
-  if (pending.length === 0 && counted >= min) {
+  const min = ready ? whole(ready.overall_min_skills) : null;
+  const counted = ready ? whole(ready.banded_skill_count) : null;
+  // FR-054: a number only on the backend's own readiness, never from counting bands here.
+  const confirmed = min != null && min >= SKILL_ORDER.length && counted != null && counted >= min;
+  if (pending.length === 0 && confirmed) {
     const value = isValidBand(r.overall) ? r.overall : ieltsOverall(SKILL_ORDER.map((s) => bands.get(s)));
     return { kind: 'band', value };
   }
-  if (pending.length === 0) return null;
+  if (pending.length === 0) {
+    return { kind: 'pending', skills: [], text: 'Chưa có Overall: còn chờ hệ thống xác nhận điểm' };
+  }
   return {
     kind: 'pending',
     skills: pending,

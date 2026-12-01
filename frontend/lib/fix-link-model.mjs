@@ -1,9 +1,9 @@
 // RESULTSHEET-0065 FR-056: one learn link per "việc nên sửa" row, from a data
 // table. No mapping, or an unsafe one, gives `null` (the row has no link).
+import { internalHref } from './internal-href.mjs';
 import FIX_LINK_MAP from './fix-link-map.json' with { type: 'json' };
 
 const SEGMENT = /^[a-z0-9][a-z0-9-]*$/;
-const SAFE_PATH = /^\/(?!\/)[A-Za-z0-9/_\-?=&#.]*$/;
 
 export function normalizeFixKey(value) {
   return typeof value === 'string'
@@ -19,11 +19,11 @@ function targetHref(target, ctx) {
     return `/grammar/${target.category}/${target.slug}${anchor}`;
   }
   if (target.type === 'vocab') {
-    return typeof target.path === 'string' && SAFE_PATH.test(target.path) ? target.path : null;
+    return internalHref(target.path);
   }
   if (target.type === 'lesson') {
     const href = ctx?.lessonLinks?.[target.key];
-    return typeof href === 'string' && SAFE_PATH.test(href) ? href : null;
+    return internalHref(href);
   }
   return null;
 }

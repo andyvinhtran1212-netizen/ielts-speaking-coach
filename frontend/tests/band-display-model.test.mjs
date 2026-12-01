@@ -52,12 +52,23 @@ test('Overall: fewer than four assigned skills, unassigned, mini and single-skil
 
 test('Overall: readiness below the minimum never shows a number, and no value is NaN', () => {
   const r = { is_assigned: true, skills: four([7, 7, 7, 7]), overall_readiness: { banded_skill_count: 3, overall_min_skills: 4 } };
-  assert.equal(overallLine(r), null);
+  assert.equal(overallLine(r).kind, 'pending');
   const text = JSON.stringify(overallLine({ is_assigned: true, skills: four([Number.NaN, 7, 7, 7]) }));
   assert.doesNotMatch(text, /NaN|null,/);
 });
 
 test('Overall: a backend overall that is not a half band is recomputed', () => {
-  const r = { is_assigned: true, skills: four([6, 6, 7, 7]), overall: 6.3 };
+  const r = { is_assigned: true, skills: four([6, 6, 7, 7]), overall: 6.3, overall_readiness: { banded_skill_count: 4, overall_min_skills: 4 } };
   assert.deepEqual(overallLine(r), { kind: 'band', value: 6.5 });
+});
+
+test('Overall: four bands without the backend readiness stay pending, never a number', () => {
+  const skills = four([7, 7, 7, 7]);
+  for (const readiness of [undefined, null, {}, { banded_skill_count: 4 }, { overall_min_skills: 4 },
+    { banded_skill_count: 3, overall_min_skills: 4 }, { banded_skill_count: 4, overall_min_skills: 2 }, 'ready']) {
+    const line = overallLine({ is_assigned: true, overall: 7, skills, overall_readiness: readiness });
+    assert.equal(line.kind, 'pending', JSON.stringify(readiness));
+    assert.deepEqual(line.skills, []);
+    assert.match(line.text, /^Chưa có Overall/);
+  }
 });

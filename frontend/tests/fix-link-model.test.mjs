@@ -24,7 +24,10 @@ test('a vocab target links to its path; a lesson target needs a safe path from c
   assert.equal(fixLink({ title: 'word choice' }).href, '/vocabulary/hub');
   const lessonMap = { x: { type: 'lesson', key: 'l1', label: 'Bài học' } };
   assert.equal(fixLink({ title: 'x' }, { lessonLinks: { l1: '/course/lesson/1' } }, lessonMap).href, '/course/lesson/1');
-  assert.equal(fixLink({ title: 'x' }, { lessonLinks: { l1: '//evil.example' } }, lessonMap), null);
+  for (const bad of ['//evil.example', '/\\evil.example', 'https://evil.example', '/a/../b', '/a b']) {
+    assert.equal(fixLink({ title: 'x' }, { lessonLinks: { l1: bad } }, lessonMap), null, bad);
+    assert.equal(fixLink({ title: 'x' }, {}, { x: { type: 'vocab', path: bad, label: 'a' } }), null, bad);
+  }
   assert.equal(fixLink({ title: 'x' }, {}, lessonMap), null);
   assert.equal(fixLink({ title: 'x' }, {}, { x: { type: 'vocab', path: 'javascript:alert(1)', label: 'a' } }), null);
 });
