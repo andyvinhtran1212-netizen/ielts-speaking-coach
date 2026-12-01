@@ -1241,9 +1241,9 @@ export function ReadingExamSession() {
         // "No score" is only said once the server confirms the attempt is still in progress; a submitted attempt held back
         // (confidence step, sealed mock) or an unverifiable one stays "not confirmed".
         const live = await readAttemptState();
-        // The server decides that the deadline passed (FR-005), not this device's clock: a server that says it has not
-        // passed keeps the device copy and never gets "no score".
-        if (live.state === 'in_progress' && live.deadlinePassed !== false) {
+        // Only the server's own `submit_deadline_passed === true` (FR-005) allows "no score" and removing the device copy:
+        // a missing field (older API during a rollout), `false` or a failed read keeps the copy and says "not confirmed".
+        if (live.state === 'in_progress' && live.deadlinePassed === true) {
           // FR-021: nothing can be sent any more, so the device copy goes.
           if (copyScope) clearLocalCopy(deviceStorage(), copyScope);
           setSubmitOutcome('expired_unsubmitted');
