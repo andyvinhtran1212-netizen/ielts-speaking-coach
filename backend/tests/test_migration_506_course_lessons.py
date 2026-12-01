@@ -171,8 +171,11 @@ def test_no_client_role_reaches_lessons_and_backend_manages_them(schema):
 
 def test_learner_reads_only_own_progress_and_cannot_write(schema):
     _, a, b, lesson = _seed(schema)
-    rows = as_role(schema, "authenticated", f"SELECT video_position_seconds FROM {schema}.course_lesson_progress", uid=a)
-    assert rows.splitlines()[-1] == "11" and "22" not in rows
+    # One aggregated value, compared exactly: the transcript also carries the random
+    # user UUID from set_config, so a substring check for "22" fails whenever the UUID has it.
+    rows = as_role(schema, "authenticated",
+                   f"SELECT string_agg(video_position_seconds::text, ',') FROM {schema}.course_lesson_progress", uid=a)
+    assert rows.splitlines()[-1] == "11"  # own row only; b's 22 would make this "11,22"
     other = as_role(schema, "authenticated",
                     f"SELECT count(*) FROM {schema}.course_lesson_progress WHERE user_id = '{b}'", uid=a)
     assert other.splitlines()[-1] == "0"
