@@ -1151,6 +1151,21 @@ export function ReadingExamSession() {
   const pastGrace = useCallback(() => !!attempt
     && Date.now() > Date.parse(attempt.started_at) + (attempt.time_limit_minutes + 5) * 60_000, [attempt]);
 
+  /** FR-010: after an ambiguous reply the canonical attempt decides; a submitted one shows its stored result and is never POSTed again. */
+  const recoverSubmitted = useCallback(async (): Promise<any | null> => {
+    if (!attempt) return null;
+    try {
+      const review = await window.api.getWith<any>(
+        `/api/reading/test/attempts/${encodeURIComponent(attempt.attempt_id)}/review`,
+        params?.share ? anonHeaders() : undefined, { noRedirect: true },
+      );
+      if (review?.status !== 'submitted') return null;
+      return { ...review, per_question: Array.isArray(review.review) ? review.review : [] };
+    } catch {
+      return null;
+    }
+  }, [anonHeaders, attempt, params?.share]);
+
   const submitRoom = useCallback(async (auto: boolean) => {
     // A tab that may not write must not submit its stale copy of the answers (it would overlay the writer's newer ones).
     if (!attempt || submittingRef.current || phase === 'results' || phase === 'sealed' || (guardedRef.current && !canWriteRef.current)) return;
@@ -1180,13 +1195,20 @@ export function ReadingExamSession() {
     } catch (caught: any) {
       // FR-010: nothing is promised that the server has not confirmed.
       if (caught?.status === 401) setSessionState('expired');
+      const stored = await recoverSubmitted();
+      if (stored) {
+        setSubmitOutcome('confirmed');
+        setResult(stored);
+        setPhase('results');
+        return;
+      }
       if (caught?.status === 422 && pastGrace()) { setSubmitOutcome('expired_unsubmitted'); return; }
       if (auto) { setSubmitOutcome(pastGrace() ? 'unconfirmed_manual' : 'unconfirmed'); return; }
       throw caught;
     } finally {
       submittingRef.current = false;
     }
-  }, [anonHeaders, attempt, flagApi.flush, params?.mockEmbed, params?.share, pastGrace, phase, user?.id]);
+  }, [anonHeaders, attempt, flagApi.flush, params?.mockEmbed, params?.share, pastGrace, phase, recoverSubmitted, user?.id]);
 
   // FR-010: an automatic submit that could not be confirmed is tried again until the grace period ends.
   useEffect(() => {
@@ -1509,6 +1531,15 @@ export function ReadingExamSession() {
           onAskChoice={chooseAsk}
           toolbar={<button className="exam-tool" type="button" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}>Options</button>}
           notes={<>
+            {params.mockEmbed ? <nav aria-label="Passages and questions" className="reading-next-embed-nav">
+              {passages.map((_: unknown, index: number) => {
+                const first = test.questions.find((question) => Number(question.passage_order || 1) === index + 1);
+                return <button key={index} type="button" aria-current={currentPart === index + 1 ? 'true' : undefined}
+                  onClick={() => (first ? jumpToQuestion(first.q_num) : setCurrentPart(index + 1))}>Passage {index + 1}</button>;
+              })}
+              {roomQuestions.map((question) => <button key={question.q} type="button" aria-label={`Question ${question.q}`}
+                aria-current={currentQuestion === question.q ? 'true' : undefined} onClick={() => jumpToQuestion(question.q)}>{question.q}</button>)}
+            </nav> : null}
             {settingsOpen ? <aside className="exam-settings" aria-label="Reading display options">
               <label className="reading-next-setting-field"><span>Text size</span>{' '}
                 <select value={displaySize} onChange={(event) => setDisplaySize(event.target.value)}>

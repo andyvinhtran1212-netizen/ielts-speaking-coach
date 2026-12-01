@@ -229,6 +229,41 @@ describe('flag on: in progress', () => {
     expect(screen.getByLabelText('Reading passage')).toBeTruthy();
   });
 
+  it('shows the stored result when an automatic submit committed but its reply was lost', async () => {
+    setup({ boot: () => ({ test: test(), in_progress: attempt({ started_at: new Date(Date.now() - 2 * 3600_000).toISOString() }) }) });
+    const boot = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation(async (url: string, ...rest: unknown[]) => (url.endsWith('/review')
+      ? { attempt_id: 'attempt-1', status: 'submitted', score: 1, max_score: 2, band_estimate: 5.5, review: [{ q_num: 1, correct: true, user_answer: 'Smith' }, { q_num: 2, correct: false, user_answer: '' }] }
+      : boot(url, ...rest)));
+    api.postWith.mockImplementation(async (url: string) => {
+      if (url.endsWith('/submit')) throw Object.assign(new Error('HTTP 422'), { status: 422 });
+      if (url.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+      return { attempt_id: 'attempt-1' };
+    });
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    expect(await screen.findByText('Test results')).toBeTruthy();
+    expect(api.postWith.mock.calls.filter(([url]) => String(url).endsWith('/submit'))).toHaveLength(1);
+  });
+
+  it('lets an embedded mock section reach every passage and answer there', async () => {
+    window.history.replaceState(null, '', '/reading/exam/session?test_id=test-1&mock_embed=1');
+    const three = test({
+      total_questions: 3,
+      passages: [1, 2, 3].map((n) => ({ passage_order: n, title: `Passage ${n} text`, body_markdown: `Body ${n}` })),
+      questions: [1, 2, 3].map((n) => ({ q_num: n, passage_order: n, question_type: 'short_answer', prompt: `Prompt ${n}` })),
+    });
+    setup({ boot: () => ({ test: three, in_progress: attempt() }) });
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await screen.findByLabelText('Reading passage');
+    expect(screen.queryByLabelText('Answer 3')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Passage 3' }));
+    const field = await screen.findByLabelText('Answer 3');
+    fireEvent.change(field, { target: { value: 'Late' } });
+    expect((screen.getByLabelText('Answer 3') as HTMLInputElement).value).toBe('Late');
+  });
+
   it('submits an attempt whose time already ran out once this tab is the writer', async () => {
     setup({ boot: () => ({ test: test(), in_progress: attempt({ started_at: new Date(Date.now() - 2 * 3600_000).toISOString() }) }) });
     render(<ReadingExamSession />);
