@@ -31,7 +31,6 @@ from database import supabase_admin
 from routers.auth import get_supabase_user, router as auth_router
 from routers.account_session import router as account_session_router
 from services.activation_gate import require_active_learner
-from services.maintenance_guard import require_not_in_maintenance
 from services.api_docs import api_docs_kwargs
 from services.cors_policy import allowed_origins as cors_allowed_origins
 from routers.mock_attempt_flags import router as mock_attempt_flags_router
@@ -285,21 +284,15 @@ app.add_middleware(
 # tests/test_activation_gate_inventory.py fails if a learner route is neither
 # gated nor explicitly exempt. Staff-only routers keep their own role guards.
 _ACTIVE_LEARNER = [Depends(require_active_learner)]
-# PUBLICSITE-0059 FR-016 — learner routers that WRITE learner work also stop
-# with 503 `maintenance` while the `maintenance_mode` flag is on. Only these
-# routers: auth, account, enrolment/orders, catalogue, library, analytics and
-# staff routers are not listed, so sign-in, payment follow-up and public reads
-# keep working. tests/test_maintenance_guard.py pins this list.
-_LEARNER_WRITE = [Depends(require_active_learner), Depends(require_not_in_maintenance)]
 
 app.include_router(auth_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(account_session_router, dependencies=_ACTIVE_LEARNER)  # COURSEACCESS-0055 T009 (exempt routes)
-app.include_router(sessions_router, dependencies=_ACTIVE_LEARNER)  # timed or sitting-bound work: not paused by maintenance (PUBLICSITE-0059)
-app.include_router(questions_router, dependencies=_ACTIVE_LEARNER)  # timed or sitting-bound work: not paused by maintenance (PUBLICSITE-0059)
+app.include_router(sessions_router, dependencies=_ACTIVE_LEARNER)
+app.include_router(questions_router, dependencies=_ACTIVE_LEARNER)
 
 # OFFICIAL grading route: POST /sessions/{id}/responses
 #   → full pipeline: Whisper STT + Claude grading, returns band scores + feedback
-app.include_router(grading_router, dependencies=_ACTIVE_LEARNER)  # timed or sitting-bound work: not paused by maintenance (PUBLICSITE-0059)
+app.include_router(grading_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(tts_router, dependencies=_ACTIVE_LEARNER)
 # PDF export (GET /sessions/{id}/export/pdf) — ReportLab, pure Python, zero
 # system deps (fonts-dejavu-core via nixpacks.toml). Works on Railway.
@@ -312,10 +305,10 @@ app.include_router(admin_courses_router)
 app.include_router(admin_commerce_router)
 app.include_router(admin_class_lessons_router)
 app.include_router(admin_class_assignments_router)
-app.include_router(grammar_lesson_router, dependencies=_LEARNER_WRITE)
+app.include_router(grammar_lesson_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(admin_grammar_lesson_router)
-app.include_router(class_student_router, dependencies=_LEARNER_WRITE)
-app.include_router(advanced_vocab_router, dependencies=_LEARNER_WRITE)
+app.include_router(class_student_router, dependencies=_ACTIVE_LEARNER)
+app.include_router(advanced_vocab_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(admin_advanced_vocab_router)
 app.include_router(error_logs_router)
 app.include_router(admin_flags_router)
@@ -341,51 +334,51 @@ app.include_router(admin_instructor_router)
 app.include_router(instructor_router)
 app.include_router(admin_instructors_router)
 app.include_router(admin_students_router)
-app.include_router(writing_student_router, dependencies=_ACTIVE_LEARNER)  # exam clock: never paused by maintenance (PUBLICSITE-0059)
+app.include_router(writing_student_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(courses_public_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(me_access_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(enrollment_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(account_data_router, dependencies=_ACTIVE_LEARNER)  # ACCOUNTDATA-0100
 app.include_router(grammar_router, dependencies=_ACTIVE_LEARNER)
-app.include_router(grammar_diagnostic_router, dependencies=_LEARNER_WRITE)
+app.include_router(grammar_diagnostic_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(admin_grammar_diagnostic_router)
-app.include_router(pronunciation_router, dependencies=_ACTIVE_LEARNER)  # timed or sitting-bound work: not paused by maintenance (PUBLICSITE-0059)
+app.include_router(pronunciation_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(sitemap_router)
 app.include_router(site_info_router)
 app.include_router(vocabulary_router, dependencies=_ACTIVE_LEARNER)
-app.include_router(vocab_units_router, dependencies=_LEARNER_WRITE)
+app.include_router(vocab_units_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(analytics_router, dependencies=_ACTIVE_LEARNER)
-app.include_router(vocabulary_bank_router, dependencies=_LEARNER_WRITE)
-app.include_router(exercises_user_router, dependencies=_LEARNER_WRITE)
+app.include_router(vocabulary_bank_router, dependencies=_ACTIVE_LEARNER)
+app.include_router(exercises_user_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(exercises_admin_router)
-app.include_router(flashcards_user_router, dependencies=_LEARNER_WRITE)
-app.include_router(listening_user_router, dependencies=_ACTIVE_LEARNER)  # exam clock: never paused by maintenance (PUBLICSITE-0059)
-app.include_router(listening_source_collection_router, dependencies=_LEARNER_WRITE)
+app.include_router(flashcards_user_router, dependencies=_ACTIVE_LEARNER)
+app.include_router(listening_user_router, dependencies=_ACTIVE_LEARNER)
+app.include_router(listening_source_collection_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(listening_admin_router)
 app.include_router(admin_reading_content_router)
 app.include_router(admin_reading_questions_router)
 app.include_router(admin_vocab_content_router)
-app.include_router(vocabulary_sets_router, dependencies=_LEARNER_WRITE)
+app.include_router(vocabulary_sets_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(admin_vocabulary_sets_router)
 app.include_router(admin_topics_router)
 app.include_router(admin_quiz_router)
-app.include_router(quiz_player_router, dependencies=_ACTIVE_LEARNER)  # timed or sitting-bound work: not paused by maintenance (PUBLICSITE-0059)
+app.include_router(quiz_player_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(course_pronunciation_router, dependencies=_ACTIVE_LEARNER)
-app.include_router(reading_student_router, dependencies=_ACTIVE_LEARNER)  # exam clock: never paused by maintenance (PUBLICSITE-0059)
-app.include_router(mock_attempt_flags_router, dependencies=_ACTIVE_LEARNER)  # exam clock: never paused by maintenance (PUBLICSITE-0059)
+app.include_router(reading_student_router, dependencies=_ACTIVE_LEARNER)
+app.include_router(mock_attempt_flags_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(feedback_router, dependencies=_ACTIVE_LEARNER)
-app.include_router(review_notes_router, dependencies=_LEARNER_WRITE)
+app.include_router(review_notes_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(course_open_alerts_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(contact_router, dependencies=_ACTIVE_LEARNER)  # ENROLL-0060 T07; exempt in activation_gate
-app.include_router(kp_router, dependencies=_LEARNER_WRITE)
-app.include_router(exams_router, dependencies=_LEARNER_WRITE)
+app.include_router(kp_router, dependencies=_ACTIVE_LEARNER)
+app.include_router(exams_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(admin_exams_router)
-app.include_router(mock_exams_router, dependencies=_ACTIVE_LEARNER)  # exam clock: never paused by maintenance (PUBLICSITE-0059)
+app.include_router(mock_exams_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(library_router, dependencies=_ACTIVE_LEARNER)  # LIBRARY-0061; public routes exempted
 app.include_router(admin_exam_content_router)
 app.include_router(admin_mock_exams_router)
 app.include_router(admin_mock_reviews_router)
-app.include_router(mock_corrections_router, dependencies=_LEARNER_WRITE)
+app.include_router(mock_corrections_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(admin_mock_corrections_router)
 app.include_router(health_router)
 app.include_router(dashboard_router, dependencies=_ACTIVE_LEARNER)
