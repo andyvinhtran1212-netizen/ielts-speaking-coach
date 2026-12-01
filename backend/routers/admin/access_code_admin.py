@@ -84,7 +84,7 @@ async def patch_access_code(
             raise HTTPException(404, "Access code không tồn tại")
     used = bool(cur and (cur[0].get("is_used") or cur[0].get("used_by")))
     if product_keys and used:
-        raise HTTPException(409, {"code": "code_used",
+        raise HTTPException(409, {"error_code": "code_used",
                                   "message": "Mã đã dùng: không đổi sản phẩm hay số lượt được."})
     # A used code keeps its existing class edits (a notes-only edit may resend the class).
     if product_keys or (cur and cur[0].get("product_id") and not used):
@@ -855,7 +855,11 @@ async def generate_and_assign_code(
         products = await asyncio.to_thread(
             _entitlements.fetch_products, [product_grant["product_id"]])
         product = products.get(product_grant["product_id"])
-        if product and await asyncio.to_thread(
+        if not product:
+            # Archived/deleted between validation and now: say so before any write.
+            raise HTTPException(422, {"error_code": "product_not_found",
+                                      "message": "Sản phẩm của mã không còn tồn tại."})
+        if await asyncio.to_thread(
                 _entitlements.has_course_entitlement, body.user_id, product["course_id"]):
             raise HTTPException(409, {"error_code": "already_has_course",
                                       "message": "Người này đã có khoá này."})
