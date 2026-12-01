@@ -311,7 +311,11 @@ def init_sentry(dsn: str | None, env: Mapping[str, str] | None = None,
             integrations=[
                 StarletteIntegration(),
                 FastApiIntegration(),
-                LoggingIntegration(level=logging.WARNING, event_level=logging.ERROR),
+                # SDK 3.x: ``level`` starts a separate Sentry Logs stream that
+                # ``before_send`` / ``before_breadcrumb`` never see; the 2.x
+                # meaning of ``level`` is now ``breadcrumb_level``.
+                LoggingIntegration(level=None, breadcrumb_level=logging.WARNING,
+                                   event_level=logging.ERROR),
             ],
         )
     except Exception as exc:  # noqa: BLE001 — reporting must never stop startup

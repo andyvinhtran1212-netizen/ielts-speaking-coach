@@ -80,6 +80,13 @@ def test_init_options(monkeypatch):
     assert dc["http_headers"]["request"]["mode"] == "allowlist"
     assert set(dc["http_headers"]["request"]["terms"]) == sentry_setup.ALLOWED_REQUEST_HEADERS
     assert options["attach_stacktrace"] is False
+    # No separate Sentry Logs stream (SDK 3.x ``level``): only breadcrumbs and
+    # events, which before_breadcrumb / before_send filter.
+    [logging_integration] = [i for i in options["integrations"]
+                             if type(i).__name__ == "LoggingIntegration"]
+    assert logging_integration._logs_handler is None
+    assert logging_integration._breadcrumb_handler.level == logging.WARNING
+    assert logging_integration._event_handler.level == logging.ERROR
     assert options["max_request_body_size"] == "never"
     assert 0 < options["traces_sample_rate"] <= 0.05
     assert "profiles_sample_rate" not in options and "profiles_sampler" not in options
@@ -495,9 +502,11 @@ _CAPTURE_SCRIPT = textwrap.dedent(r'''
 
     captured = []
     spans = []
+    item_types = set()
 
     class Capture(Transport):
         def capture_envelope(self, envelope):
+            item_types.update(item.type for item in envelope.items)
             captured.extend(item.payload.json for item in envelope.items if item.type == "event")
             for item in envelope.items:
                 if item.type == "span":
@@ -556,7 +565,8 @@ _CAPTURE_SCRIPT = textwrap.dedent(r'''
         client.post("/duplicate", headers=headers).status_code,
     ]
     sentry_sdk.flush()
-    print(json.dumps({"statuses": statuses, "events": captured, "spans": spans}))
+    print(json.dumps({"statuses": statuses, "events": captured, "spans": spans,
+                      "item_types": sorted(item_types)}))
 ''')
 
 
@@ -588,6 +598,9 @@ def test_fastapi_error_reaches_sentry_scrubbed(tmp_path):
     for secret in ("hunter2", "AUTHTOKEN", "COOKIEVAL", "READINGPW", "SHARETOKEN123", "QTOKEN",
                    "learner@example.com", USER_ID, "Nguyen", "0901234567"):
         assert secret not in blob, secret
+    # Every envelope item type: no Sentry Logs / metrics stream bypasses the filters
+    # (the other logger's WARNING/ERROR records above must send nothing).
+    assert set(out["item_types"]) <= {"event", "span", "session", "sessions"}, out["item_types"]
     # SDK 3.x sends traces as streamed spans (no transaction event): same bar.
     spans = out["spans"]
     assert spans, "no span reached the transport"
