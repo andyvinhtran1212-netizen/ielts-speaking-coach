@@ -29,6 +29,9 @@ from tests.test_account_data_export_job import FakeStorage
 MIG = Path(__file__).resolve().parents[1] / "migrations"
 SQL_504 = (MIG / "504_account_erasure.sql").read_text(encoding="utf-8")
 DOWN_504 = (MIG / "rollback" / "504_account_erasure.sql").read_text(encoding="utf-8")
+SQL_390 = (MIG / "390_contact_messages.sql").read_text(encoding="utf-8")
+SQL_513 = (MIG / "513_account_erasure_contact_messages.sql").read_text(encoding="utf-8")
+DOWN_513 = (MIG / "rollback" / "513_account_erasure_contact_messages.sql").read_text(encoding="utf-8")
 
 U1 = "00000000-0000-0000-0000-0000000040a1"
 U2 = "00000000-0000-0000-0000-0000000040a2"
@@ -575,6 +578,62 @@ def test_course_alerts_follow_account_and_verified_guest_ownership(env, verified
     assert set(run("SELECT rate_key FROM public.course_open_alert_attempts").splitlines()) == {
         f"user:{U1}:suffix", f"user:{U2}", "ip:hashed-ip",
     }
+
+
+def _contact_setup(env, auth_email, confirmed):
+    run = env.run
+    run(SQL_390)
+    run(SQL_513)
+    stamp = "now()" if confirmed else "NULL"
+    run(f"""
+        INSERT INTO auth.users (id, email, email_confirmed_at) VALUES ('{U1}', '{auth_email}', {stamp});
+        INSERT INTO public.contact_messages (name, email, topic, body, user_id) VALUES
+          ('anon exact', 'an@example.test', 'other', 'anonymous message, exact address', NULL),
+          ('anon mixed', '  AN@Example.TEST ', 'other', 'anonymous message, case and spaces', NULL),
+          ('anon other', 'someone@example.test', 'other', 'anonymous message, other address', NULL),
+          ('own', 'unrelated@example.test', 'other', 'sent while signed in as the learner', '{U1}'),
+          ('other account', 'an@example.test', 'other', 'signed in as a different account', '{U2}');
+    """)
+
+
+def _contact_names(env):
+    return env.run("SELECT name FROM public.contact_messages ORDER BY name").splitlines()
+
+
+def test_contact_messages_follow_the_verified_email_and_never_another_account(env):
+    _contact_setup(env, "  An@Example.Test ", True)
+    assert _erase(env, _request(env)) == "erased"
+    # exact and case/space variants of the verified address go; the learner's own
+    # row goes with the plan's user_id delete; other address and other account stay
+    assert _contact_names(env) == ["anon other", "other account"]
+
+
+@pytest.mark.parametrize("auth_email,confirmed", [("an@example.test", False), ("   ", True)])
+def test_contact_messages_stay_without_a_verified_address(env, auth_email, confirmed):
+    _contact_setup(env, auth_email, confirmed)
+    assert _erase(env, _request(env)) == "erased"
+    # only the learner's own user_id row is removed; no address match is made
+    assert _contact_names(env) == ["anon exact", "anon mixed", "anon other", "other account"]
+
+
+def test_contact_block_counts_and_513_rollback_restores_the_504_body(env):
+    _contact_setup(env, "an@example.test", True)
+    req = _request(env)
+    env.run(f"UPDATE public.account_deletion_requests SET status = 'erasing', erasing_owner = 'w1', "
+            f"lease_until = now() + interval '5 minutes' WHERE id = '{req}'")
+    out = env.run(f"SELECT public.fn_account_erase_learner('{req}', 'w1', '{{}}'::jsonb) -> 'counts' "
+                  f"->> 'contact_messages.email'")
+    assert out == "2"
+    sig = "'public.fn_account_erase_learner(uuid,text,jsonb)'::regprocedure"
+    new_src = env.run(f"SELECT md5(prosrc) FROM pg_proc WHERE oid = {sig}")
+    env.run(f"UPDATE public.account_deletion_requests SET status = 'pending', erasing_owner = NULL, lease_until = NULL "
+            f"WHERE id = '{req}'")
+    env.run(DOWN_513)
+    old_src = env.run(f"SELECT md5(prosrc) FROM pg_proc WHERE oid = {sig}")
+    assert old_src != new_src
+    assert "verified_contact_email" not in env.run(f"SELECT prosrc FROM pg_proc WHERE oid = {sig}")
+    assert env.run(f"SELECT has_function_privilege('service_role', {sig}, 'EXECUTE'), "
+                   f"has_function_privilege('anon', {sig}, 'EXECUTE')") == "t|f"
 
 
 def test_not_due_and_cancelled_are_never_claimed(env):
