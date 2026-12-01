@@ -1194,6 +1194,26 @@ export function ReadingExamSession() {
     }
   }, [anonHeaders, attempt, params, passwordHeaders]);
 
+  /**
+   * Canonical state of this attempt, read from the boot payload without exposing review content (FR-010):
+   * `in_progress` = the server still lists it as in progress (a submit may be sent), `not_in_progress` = it is not listed
+   * (already submitted, held back by the confidence step or a sealed mock, or abandoned: never POST again),
+   * `unknown` = the read itself failed (nothing is promised and nothing is sent).
+   */
+  const readAttemptState = useCallback(async (): Promise<'in_progress' | 'not_in_progress' | 'unknown'> => {
+    if (!attempt || !params) return 'unknown';
+    try {
+      const path = params.share
+        ? `/api/reading/test/share/${encodeURIComponent(params.share)}/boot`
+        : queryWithClassItem(`/api/reading/test/${encodeURIComponent(params.testId!)}/boot`, params.classItem, params.sittingId);
+      const payload = await window.api.getWith<any>(path, params.share ? anonHeaders() : passwordHeaders(), { noRedirect: true });
+      const live = (normalizeReadingBoot(payload, params.testId) as { inProgress: { attempt_id: string } | null }).inProgress;
+      return live?.attempt_id === attempt.attempt_id ? 'in_progress' : 'not_in_progress';
+    } catch {
+      return 'unknown';
+    }
+  }, [anonHeaders, attempt, params, passwordHeaders]);
+
   const submitRoom = useCallback(async (auto: boolean) => {
     // A tab that may not write must not submit its stale copy of the answers (it would overlay the writer's newer ones).
     if (!attempt || submittingRef.current || phase === 'results' || phase === 'sealed' || (guardedRef.current && !canWriteRef.current)) return;
@@ -1269,7 +1289,11 @@ export function ReadingExamSession() {
           setPhase('results');
           return;
         }
-        await submitRoom(true);
+        // /review can withhold a committed result (confidence step, sealed mock), so a null above proves nothing:
+        // only a server that still lists the attempt as in progress allows another POST.
+        const state = await readAttemptState();
+        if (state === 'not_in_progress') { setSubmitOutcome('unconfirmed_manual'); return; }
+        if (state === 'in_progress') await submitRoom(true);
         if (retryCountRef.current >= AUTO_SUBMIT_RETRY_LIMIT) setSubmitOutcome((current) => (current === 'unconfirmed' ? 'unconfirmed_manual' : current));
       } catch { /* submitRoom(true) reports through submitOutcome */ } finally {
         retryBusyRef.current = false;
@@ -1279,7 +1303,7 @@ export function ReadingExamSession() {
     const onOnline = () => void retry();
     window.addEventListener('online', onOnline);
     return () => { window.clearInterval(id); window.removeEventListener('online', onOnline); };
-  }, [pastGrace, recoverSubmitted, roomOn, submitOutcome, submitRoom]);
+  }, [pastGrace, readAttemptState, recoverSubmitted, roomOn, submitOutcome, submitRoom]);
 
   const flushRoom = useCallback(async () => {
     try { await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]); } catch { /* counted below */ }

@@ -425,6 +425,38 @@ describe('EXAMREAD-0067 H49: full-test gate, new-attempt box, automatic submit r
       expect(submits()).toBe(4);
     });
 
+    it('lost reply with the review withheld: never POSTs again while the server no longer lists the attempt as in progress', async () => {
+      let listed = true;
+      failSubmits(() => Object.assign(new Error('HTTP 409'), { status: 409 }));
+      const withBoot = api.getWith.getMockImplementation()!;
+      api.getWith.mockImplementation(async (url: string, ...rest: unknown[]) => (url.includes('/boot') && !listed
+        ? { test: test(), in_progress: null }
+        : withBoot(url, ...rest)));
+      render(<ReadingExamSession />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+      await waitFor(() => expect(submits()).toBe(1));
+      listed = false; // the first POST committed on the server; /review is withheld (409) and boot no longer lists it
+      for (let i = 0; i < 4; i += 1) await reconnect();
+      expect(submits()).toBe(1);
+      expect(screen.queryByText(/has no score|Test results/)).toBeNull();
+    });
+
+    it('does not POST while it cannot tell whether the attempt is still in progress, and stops after 3 tries', async () => {
+      failSubmits(() => Object.assign(new Error('HTTP 409'), { status: 409 }));
+      const withBoot = api.getWith.getMockImplementation()!;
+      let down = false;
+      api.getWith.mockImplementation(async (url: string, ...rest: unknown[]) => {
+        if (url.includes('/boot') && down) throw new Error('offline');
+        return withBoot(url, ...rest);
+      });
+      render(<ReadingExamSession />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+      await waitFor(() => expect(submits()).toBe(1));
+      down = true;
+      for (let i = 0; i < 6; i += 1) await reconnect();
+      expect(submits()).toBe(1);
+    });
+
     it('never POSTs again once the server lists the attempt as submitted', async () => {
       let reads = 0;
       failSubmits(() => {
