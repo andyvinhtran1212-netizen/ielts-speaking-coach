@@ -77,6 +77,8 @@ CREATE INDEX IF NOT EXISTS ix_contact_messages_ip_recent
     ON public.contact_messages (ip_hash, created_at) WHERE ip_hash IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ix_contact_messages_email_recent
     ON public.contact_messages (lower(email), created_at);
+CREATE INDEX IF NOT EXISTS ix_contact_messages_created
+    ON public.contact_messages (created_at);
 CREATE INDEX IF NOT EXISTS ix_contact_messages_status
     ON public.contact_messages (status, created_at DESC);
 
@@ -96,6 +98,8 @@ DECLARE
     c_ip_max       CONSTANT integer  := 3;
     c_email_window CONSTANT interval := interval '1 day';
     c_email_max    CONSTANT integer  := 5;
+    c_site_window  CONSTANT interval := interval '1 hour';
+    c_site_max     CONSTANT integer  := 300;
     v_now        timestamptz;
     v_count      integer;
     v_free_at    timestamptz;
@@ -145,8 +149,29 @@ BEGIN
         v_retry := GREATEST(v_retry, pg_catalog.ceil(EXTRACT(EPOCH FROM v_free_at - v_now))::integer);
     END IF;
 
+    -- Site-wide ceiling (SA M1): many addresses and many networks cannot grow
+    -- the table or flood the support inbox without bound. Counted without a
+    -- lock on purpose: a few extra rows at the boundary are harmless.
+    SELECT count(*) INTO v_count
+      FROM public.contact_messages
+     WHERE created_at > v_now - c_site_window;
+    IF v_count >= c_site_max THEN
+        SELECT created_at + c_site_window INTO v_free_at
+          FROM public.contact_messages
+         WHERE created_at > v_now - c_site_window
+         ORDER BY created_at
+         OFFSET v_count - c_site_max LIMIT 1;
+        v_retry := GREATEST(v_retry, pg_catalog.ceil(EXTRACT(EPOCH FROM v_free_at - v_now))::integer);
+    END IF;
+
     IF v_retry > 0 THEN
         RETURN pg_catalog.jsonb_build_object('allowed', false, 'retry_after_s', GREATEST(1, v_retry));
+    END IF;
+
+    -- SA L2: a valid sign-in without a public.users row must not lose the message.
+    IF p_user_id IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM public.users WHERE id = p_user_id) THEN
+        p_user_id := NULL;
     END IF;
 
     INSERT INTO public.contact_messages (name, email, topic, body, user_id, ip_hash, created_at)

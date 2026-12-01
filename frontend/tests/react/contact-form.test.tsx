@@ -72,7 +72,7 @@ it('a valid send posts the trimmed payload with an empty honeypot, then confirms
 it('a bot that fills the hidden field has that value carried to the route', async () => {
   render(<ContactForm />);
   fill({});
-  fireEvent.change(document.querySelector('input[name="website"]') as HTMLInputElement, { target: { value: 'http://spam.test' } });
+  fireEvent.change(document.querySelector('input[name="hp_field"]') as HTMLInputElement, { target: { value: 'http://spam.test' } });
   send();
   await waitFor(() => expect(posts.length).toBe(1));
   expect((posts[0][1] as { website: string }).website).toBe('http://spam.test');
@@ -129,7 +129,7 @@ it('a thrown fetch (no status) keeps the data and shows the network message', as
 
 it('the honeypot is hidden from people and assistive tech, and there is no file field', () => {
   render(<ContactForm />);
-  const trap = document.querySelector('input[name="website"]') as HTMLInputElement;
+  const trap = document.querySelector('input[name="hp_field"]') as HTMLInputElement;
   expect(trap.tabIndex).toBe(-1);
   expect(trap.closest('[aria-hidden="true"]')).not.toBeNull();
   expect(document.querySelector('input[type="file"]')).toBeNull();

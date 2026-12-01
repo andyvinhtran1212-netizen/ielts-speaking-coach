@@ -180,6 +180,9 @@ class Settings(BaseSettings):
     # production (reading_student._hash_anon_src); a dev-only fallback keeps
     # local dev working.
     READING_ANON_SALT: str = ""
+    # Keyed-hash salt for the /api/contact IP limit; falls back to READING_ANON_SALT.
+    # Required (503 otherwise) when ENVIRONMENT is production or staging.
+    CONTACT_IP_SALT: str = ""
 
     # Feature flags
     # TASK B2 — hide E2E/QA test data from normal list views. Honoured only when

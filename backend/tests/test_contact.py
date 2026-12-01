@@ -120,3 +120,55 @@ def test_personal_data_is_never_logged(client, caplog):
     text = " ".join(rec.getMessage() for rec in caplog.records)
     assert "khach@example.test" not in text and "Minh Anh" not in text and "khoá IELTS" not in text
     assert "203.0.113.7" not in text
+
+
+def test_an_auth_service_failure_sends_the_message_as_anonymous(client, monkeypatch):
+    async def _down(authorization):
+        raise HTTPException(502, "auth down")
+
+    monkeypatch.setattr(R, "get_supabase_user", _down)
+    response = client.post("/api/contact", json=GOOD, headers={"Authorization": "Bearer good"})
+    assert response.status_code == 202 and client.db.calls[-1][1]["p_user_id"] is None
+
+
+def test_database_error_detail_with_the_row_is_not_logged(client, caplog):
+    client.db.result = RuntimeError('Failing row contains (Minh Anh, khach@example.test, secret body)')
+    with caplog.at_level(logging.DEBUG):
+        assert client.post("/api/contact", json=GOOD).status_code == 503
+    assert "khach@example.test" not in caplog.text and "secret body" not in caplog.text
+
+
+@pytest.mark.parametrize("environment", ["production", "staging"])
+def test_a_missing_salt_refuses_in_production_and_staging(client, monkeypatch, environment):
+    monkeypatch.setattr(R.settings, "ENVIRONMENT", environment)
+    monkeypatch.setattr(R.settings, "CONTACT_IP_SALT", "")
+    monkeypatch.setattr(R.settings, "READING_ANON_SALT", "")
+    assert client.post("/api/contact", json=GOOD).status_code == 503
+    assert client.db.calls == []
+    monkeypatch.setattr(R.settings, "CONTACT_IP_SALT", "set-in-env")
+    assert client.post("/api/contact", json=GOOD).status_code == 202
+
+
+def test_the_hash_never_uses_the_service_key(monkeypatch):
+    monkeypatch.setattr(R.settings, "ENVIRONMENT", "development")
+    monkeypatch.setattr(R.settings, "CONTACT_IP_SALT", "")
+    monkeypatch.setattr(R.settings, "READING_ANON_SALT", "")
+    monkeypatch.setattr(R.settings, "SUPABASE_SERVICE_KEY", "service-key-a")
+    request = type("Q", (), {"headers": {"x-real-ip": "203.0.113.7"}, "client": None})()
+    first = R._ip_hash(request)
+    monkeypatch.setattr(R.settings, "SUPABASE_SERVICE_KEY", "service-key-b")
+    assert R._ip_hash(request) == first
+
+
+def test_the_contact_route_has_a_small_body_limit_and_a_per_client_budget():
+    from starlette.testclient import TestClient as _TC
+    from services.request_safety import RequestSafetyMiddleware
+
+    app = FastAPI()
+    app.include_router(R.router)
+    app.add_middleware(RequestSafetyMiddleware, contact_limit=64, contact_per_client_per_minute=3)
+    c = _TC(app)
+    assert c.post("/api/contact", content=b"x" * 200, headers={"content-type": "application/json"}).status_code == 413
+    assert c.post("/api/contact", json={}).status_code == 422
+    assert c.post("/api/contact", json={}).status_code == 422
+    assert c.post("/api/contact", json={}).status_code == 429

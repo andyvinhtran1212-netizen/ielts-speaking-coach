@@ -252,6 +252,24 @@ async def test_requires_read_committed_and_an_address(pg):
 
 
 @pytest.mark.asyncio
+async def test_site_wide_ceiling_stops_many_addresses_and_networks(pg):
+    await pg.con.execute(
+        "INSERT INTO contact_messages (name, email, topic, body, ip_hash) "
+        "SELECT 'n', 'u' || g || '@example.test', 'other', 'xxxxxxxxxx', 'ip-' || g FROM generate_series(1, 300) g")
+    verdict = await pg.submit(email="new@example.test", ip="ip-fresh")
+    assert verdict["allowed"] is False and verdict["retry_after_s"] >= 1
+    assert await pg.count() == 300
+    await pg.age(61)
+    assert (await pg.submit(email="new@example.test", ip="ip-fresh"))["allowed"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_signed_in_sender_without_a_users_row_is_stored_as_anonymous(pg):
+    assert (await pg.submit(user=uuid4()))["allowed"] is True
+    assert await pg.con.fetchval("SELECT user_id FROM contact_messages") is None
+
+
+@pytest.mark.asyncio
 async def test_rollback_keeps_stored_messages_and_the_function(pg):
     await pg.submit()
     with pytest.raises(asyncpg.RaiseError, match="still holds messages"):

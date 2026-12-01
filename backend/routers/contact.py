@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import logging
 import re
 from typing import Literal, Optional
 
@@ -34,6 +35,8 @@ from database import supabase_admin
 from routers.auth import get_supabase_user
 from services.errors import safe_error
 from services.request_safety import request_client_ip
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["contact"])
 
@@ -58,7 +61,14 @@ class ContactOkOut(BaseModel):
 def _ip_hash(request: Request) -> str:
     """Keyed hash of the client IP (never the raw IP). Unknown IPs share one key."""
     ip = request_client_ip(request) or "unknown"
-    key = (settings.READING_ANON_SALT or settings.SUPABASE_SERVICE_KEY or "dev-only-contact-key").encode()
+    salt = settings.CONTACT_IP_SALT or settings.READING_ANON_SALT
+    if not salt:
+        if (settings.ENVIRONMENT or "").lower() in ("production", "staging"):
+            # Never hash with a guessable or borrowed key (SA L1): refuse instead.
+            raise safe_error(None, status_code=503, error_code="contact_unavailable",
+                             message=_UNAVAILABLE_MESSAGE, context="contact: CONTACT_IP_SALT not configured")
+        salt = "dev-only-contact-key"
+    key = salt.encode()
     return hmac.new(key, b"contact|" + ip.encode("utf-8", "replace"), hashlib.sha256).hexdigest()[:32]
 
 
@@ -82,10 +92,10 @@ async def _optional_user_id(authorization: str | None) -> Optional[str]:
         return None
     try:
         user = await get_supabase_user(authorization)
-    except HTTPException as exc:
-        if exc.status_code == 401:
-            return None
-        raise
+    except Exception:
+        # A token that cannot be verified (bad, expired, auth service down) never
+        # loses the message: the sender is treated as anonymous (SA L2).
+        return None
     return str(user["id"]) if user and user.get("id") else None
 
 
@@ -93,8 +103,12 @@ def _submit(params: dict):
     try:
         return supabase_admin.rpc("fn_contact_submit", params).execute().data
     except Exception as exc:  # missing migration, DB down: refuse, never pretend it was saved
-        raise safe_error(exc, status_code=503, error_code="contact_unavailable",
-                         message=_UNAVAILABLE_MESSAGE, context="contact submit") from None
+        # Keep the class and SQLSTATE only: a CHECK failure's DETAIL carries the row
+        # (SA L5). The refusal is raised outside this block so the original error is
+        # not attached to the log record as context.
+        failure = RuntimeError(f"contact rpc failed: {type(exc).__name__} {getattr(exc, 'code', None)}")
+    raise safe_error(failure, status_code=503, error_code="contact_unavailable",
+                     message=_UNAVAILABLE_MESSAGE, context="contact submit")
 
 
 @router.post("/api/contact", status_code=202, response_model=ContactOkOut)
@@ -104,6 +118,7 @@ async def send_contact_message(
     authorization: str | None = Header(default=None),
 ):
     if (body.website or "").strip():
+        logger.info("contact honeypot triggered")  # a count only, never the value
         return {"ok": True}  # honeypot: look like a success, store nothing
     name, email, text = _validated(body)
     user_id = await _optional_user_id(authorization)
