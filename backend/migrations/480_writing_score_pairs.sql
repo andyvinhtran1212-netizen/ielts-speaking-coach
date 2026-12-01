@@ -250,30 +250,69 @@ CREATE OR REPLACE TRIGGER trg_writing_feedback_ai_snapshot
 
 COMMIT;
 
--- ── Backfill, in its OWN transaction after the trigger is live: one snapshot for every AI (and pre-109 legacy) row that has none ─
--- Re-running adds nothing (NOT EXISTS). Legacy rows (source NULL) get
--- source='legacy', legacy=true.
-BEGIN;
--- Reads writing_feedback (ACCESS SHARE) and inserts only into the new snapshot
--- table, so grading writes are never blocked. A cap on the run time keeps a very
--- large table from running unbounded: on timeout the transaction rolls back whole
--- and the file can simply be run again (idempotent). A feedback row written after
--- the trigger went live and before this INSERT sees it can end up with two
--- identical snapshots (no UNIQUE by design); readers take the newest per row.
-SET LOCAL statement_timeout = '15min';
-SET LOCAL lock_timeout = '5s';
-INSERT INTO public.writing_ai_score_snapshots
-    (essay_id, writing_feedback_id, feedback_version, source, overall,
-     band_main, band_cc, band_lr, band_gra, prompt_version_base, model_used,
-     task_type, legacy)
-SELECT f.essay_id, f.id, f.version, coalesce(f.source, 'legacy'), f.overall_band_score,
-       f.band_main_criterion, f.band_coherence_cohesion, f.band_lexical_resource,
-       f.band_grammatical_range,
-       regexp_replace(f.prompt_version, '(-instructor-pending|-instructor|-composed)+$', ''),
-       f.model_used, e.task_type, (f.source IS NULL)
-  FROM public.writing_feedback f
-  JOIN public.writing_essays e ON e.id = f.essay_id
- WHERE (f.source LIKE 'ai\_%' OR f.source IS NULL)
-   AND NOT EXISTS (SELECT 1 FROM public.writing_ai_score_snapshots s
-                    WHERE s.writing_feedback_id = f.id);
-COMMIT;
+-- ── Backfill: one snapshot for every AI (and pre-109 legacy) row that has none ──
+-- Runs AFTER the trigger transaction above has committed, in short batches, each
+-- its own transaction (a DO block may COMMIT because it is not inside BEGIN here).
+-- Why not one transaction: CREATE TRIGGER's SHARE ROW EXCLUSIVE lock on
+-- writing_feedback would block grading writes for the whole backfill if the two were
+-- together, and a single long transaction would also hold row locks for its whole run.
+--
+-- Ordering against live grading (the trigger is already on):
+--   Each batch selects its rows FOR SHARE. A concurrent re-grade that has not
+--   committed makes the batch wait for it (lock_timeout bounds the wait); one that
+--   committed after the batch's statement snapshot is re-read by READ COMMITTED
+--   row re-checking, so the snapshot the backfill writes carries the CURRENT band, never
+--   a stale one. A re-grade that arrives after the row is locked waits for the batch
+--   (at most one batch, about batch_size rows) and its trigger snapshot gets the higher id.
+--   So "newest snapshot by id" is the newest band. The one benign leftover: a batch
+--   can write a snapshot with the same bands as one the trigger just wrote.
+-- Rows with a snapshot already are skipped (NOT EXISTS), so re-running adds nothing.
+-- Legacy rows (source NULL) get source='legacy', legacy=true.
+--
+-- Interrupted run (timeout, lost connection, lock_timeout): the first transaction has
+-- committed and the trigger is live, the batches that finished stay committed, and the
+-- runner has NOT recorded 480 in the ledger (it records only after this file ends
+-- successfully). Run the file again: the DDL is idempotent, the flags use ON CONFLICT
+-- DO NOTHING (an operator's flipped flag is kept), and the backfill resumes where
+-- NOT EXISTS says. It converges to one snapshot per row and 480 is recorded only then.
+-- Do not treat the migration as applied until the runner reports it.
+-- aver.score_snapshot_backfill_batch (default 5000) exists for the tests.
+SET statement_timeout = '60s';
+SET lock_timeout = '5s';
+
+DO $backfill$
+DECLARE
+    v_batch int := coalesce(nullif(current_setting('aver.score_snapshot_backfill_batch', true), '')::int, 5000);
+    v_last uuid := '00000000-0000-0000-0000-000000000000';
+    v_max uuid;
+BEGIN
+    LOOP
+        -- uuid has no max(): the last id of the batch is the largest one.
+        SELECT b.id INTO v_max
+          FROM (SELECT id FROM public.writing_feedback WHERE id > v_last ORDER BY id LIMIT v_batch) b
+         ORDER BY b.id DESC LIMIT 1;
+        EXIT WHEN v_max IS NULL;
+        INSERT INTO public.writing_ai_score_snapshots
+            (essay_id, writing_feedback_id, feedback_version, source, overall,
+             band_main, band_cc, band_lr, band_gra, prompt_version_base, model_used,
+             task_type, legacy)
+        SELECT f.essay_id, f.id, f.version, coalesce(f.source, 'legacy'), f.overall_band_score,
+               f.band_main_criterion, f.band_coherence_cohesion, f.band_lexical_resource,
+               f.band_grammatical_range,
+               regexp_replace(f.prompt_version, '(-instructor-pending|-instructor|-composed)+$', ''),
+               f.model_used, e.task_type, (f.source IS NULL)
+          FROM public.writing_feedback f
+          JOIN public.writing_essays e ON e.id = f.essay_id
+         WHERE f.id > v_last AND f.id <= v_max
+           AND (f.source LIKE 'ai\_%' OR f.source IS NULL)
+           AND NOT EXISTS (SELECT 1 FROM public.writing_ai_score_snapshots s
+                            WHERE s.writing_feedback_id = f.id)
+           FOR SHARE OF f;
+        v_last := v_max;
+        COMMIT;
+    END LOOP;
+END;
+$backfill$;
+
+RESET statement_timeout;
+RESET lock_timeout;

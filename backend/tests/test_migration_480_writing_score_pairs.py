@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -32,19 +33,22 @@ BANDS = "overall_band_score, band_main_criterion, band_coherence_cohesion, band_
 
 
 def test_static_shape_and_ledgers():
-    assert SQL.lstrip().startswith("-- ") and "\nBEGIN;\n" in SQL and SQL.rstrip().endswith("COMMIT;")
+    assert SQL.lstrip().startswith("-- ") and "\nBEGIN;\n" in SQL and SQL.rstrip().endswith("RESET lock_timeout;")
     assert "SET LOCAL lock_timeout = '5s'" in SQL
-    # Repo Guard HOLD on bb4b4ff2: CREATE TRIGGER holds SHARE ROW EXCLUSIVE on writing_feedback until
-    # COMMIT, so the backfill must be its own later transaction with a run-time cap, and the trigger
-    # must be the last statement before the first COMMIT.
-    assert SQL.count("\nBEGIN;\n") == 2 and SQL.count("\nCOMMIT;") == 2
+    # Repo Guard HOLDs on bb4b4ff2 / 7fa78ddc: CREATE TRIGGER holds SHARE ROW EXCLUSIVE on writing_feedback
+    # until COMMIT, so the trigger is the last statement of the single explicit transaction and the
+    # backfill comes after its COMMIT, in committed batches that lock their rows FOR SHARE.
+    assert SQL.count("\nBEGIN;\n") == 1 and SQL.count("\nCOMMIT;") == 1
     first_commit = SQL.index("\nCOMMIT;")
     trigger = SQL.index("CREATE OR REPLACE TRIGGER trg_writing_feedback_ai_snapshot")
-    backfill = SQL.index("INSERT INTO public.writing_ai_score_snapshots\n    (essay_id, writing_feedback_id, feedback_version, source, overall,")
+    backfill = SQL.index("DO $backfill$")
     assert trigger < first_commit < backfill
     assert SQL[trigger:first_commit].count(";") == 1                       # nothing slow after the trigger
     assert "ON public.writing_feedback" not in SQL[first_commit:]          # no DDL on the hot table after COMMIT
-    assert "SET LOCAL statement_timeout = '15min'" in SQL[backfill - 600:backfill]
+    tail = SQL[backfill:]
+    assert "FOR SHARE OF f;" in tail and "COMMIT;" in tail and "LIMIT v_batch" in tail
+    assert "SET statement_timeout = '60s';" in SQL[first_commit:backfill]
+    assert "SET lock_timeout = '5s';" in SQL[first_commit:backfill]
     # FR-003: the guard is a definer function with a pinned path and no client EXECUTE.
     guard = SQL.split("fn_writing_score_pairs_append_only()", 1)[1].split("$$;", 2)[0]
     assert "SECURITY DEFINER" in guard and "SET search_path = pg_catalog, public, pg_temp" in guard
@@ -104,6 +108,25 @@ def psql_full(sql: str) -> tuple[str, str]:
     return run.stdout.strip(), run.stderr
 
 
+def apply_file(sql: str, *, settings: str = "") -> None:
+    """Apply `sql` like the real runner does (psql -f): the backfill is a DO block that COMMITs,
+    which cannot run inside psql -c, where a multi-statement string is one implicit transaction."""
+    import tempfile
+    assert urlparse(DB).hostname in {"localhost", "127.0.0.1", "::1"}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PG")}
+    env["PGCONNECT_TIMEOUT"] = "3"
+    with tempfile.NamedTemporaryFile("w", suffix=".sql", delete=False) as handle:
+        handle.write(settings + sql)
+        path = handle.name
+    try:
+        run = subprocess.run(["psql", DB, "-X", "-v", "ON_ERROR_STOP=1", "-q", "-f", path],
+                             capture_output=True, text=True, timeout=120, env=env)
+    finally:
+        os.unlink(path)
+    if run.returncode:
+        raise RuntimeError(run.stderr)
+
+
 BASE_TABLES = """
     CREATE TABLE {s}.users (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
     CREATE TABLE {s}.writing_essays (
@@ -152,8 +175,8 @@ def _new_schema(prefix="m480_"):
 def schema():
     name = _new_schema()
     migrated = _localise(SQL, name)
-    psql(migrated)
-    psql(migrated)  # idempotent re-apply
+    apply_file(migrated)
+    apply_file(migrated)  # idempotent re-apply
     yield name
     psql(f"DROP SCHEMA {name} CASCADE")
 
@@ -448,6 +471,72 @@ def test_fake_table_in_session_search_path_is_ignored(schema):
                     f"has_function_privilege('service_role', '{schema}.{fn}()', 'EXECUTE')") == "f"
 
 
+BACKFILL_PART = SQL[SQL.index("-- ── Backfill: one snapshot"):]
+
+
+def _newest(schema, fid):
+    return psql(f"SELECT overall FROM {schema}.writing_ai_score_snapshots WHERE writing_feedback_id = '{fid}' "
+                f"ORDER BY id DESC LIMIT 1")
+
+
+def test_backfill_waits_for_a_concurrent_regrade_and_keeps_the_newest_band_newest(schema):
+    """Repo Guard HOLD 7fa78ddc: a re-grade that is mid-flight while the backfill batch runs must not
+    leave the OLD band as the snapshot with the highest id."""
+    eid = essay(schema)
+    psql(f"UPDATE {schema}.runtime_flags SET enabled = false WHERE key = 'writing_ai_snapshot_capture'")
+    fid = feedback(schema, eid, overall="5.5")                       # pre-existing AI row, no snapshot
+    psql(f"UPDATE {schema}.runtime_flags SET enabled = true WHERE key = 'writing_ai_snapshot_capture'")
+    assert snaps(schema, fid) == 0
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PG")}
+    writer = subprocess.Popen(
+        ["psql", DB, "-X", "-v", "ON_ERROR_STOP=1", "-tAq", "-c",
+         f"BEGIN; UPDATE {schema}.writing_feedback SET overall_band_score = 7.5 WHERE id = '{fid}'; "
+         f"SELECT pg_sleep(2); COMMIT"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+    time.sleep(0.8)                                                  # the writer holds the row, snapshot S2 uncommitted
+    started = time.time()
+    apply_file(_localise(BACKFILL_PART, schema))
+    waited = time.time() - started
+    assert writer.wait(timeout=30) == 0, writer.stderr.read()
+    assert waited > 0.8, "the batch did not wait for the in-flight re-grade"
+    assert _newest(schema, fid) == "7.5"                             # newest id carries the newest band
+    assert int(psql(f"SELECT count(*) FROM {schema}.writing_ai_score_snapshots WHERE writing_feedback_id = '{fid}' "
+                    f"AND overall = 5.5")) == 0                      # the stale band was never written
+
+
+def test_backfill_snapshots_the_band_committed_after_its_statement_started(schema):
+    eid = essay(schema)
+    psql(f"UPDATE {schema}.runtime_flags SET enabled = false WHERE key = 'writing_ai_snapshot_capture'")
+    fid = feedback(schema, eid, overall="5.5")
+    psql(f"UPDATE {schema}.runtime_flags SET enabled = true WHERE key = 'writing_ai_snapshot_capture'")
+    apply_file(_localise(BACKFILL_PART, schema))
+    psql(f"UPDATE {schema}.writing_feedback SET overall_band_score = 6.0 WHERE id = '{fid}'")
+    assert _newest(schema, fid) == "6.0" and snaps(schema, fid) == 2     # trigger after backfill: ids in band order
+    apply_file(_localise(BACKFILL_PART, schema))                          # re-run adds nothing
+    assert snaps(schema, fid) == 2
+
+
+def test_interrupted_backfill_converges_on_rerun_without_duplicates(schema):
+    eid = essay(schema)
+    psql(f"UPDATE {schema}.runtime_flags SET enabled = false WHERE key = 'writing_ai_snapshot_capture'")
+    fids = [feedback(schema, essay(schema), overall="6.0") for _ in range(7)]
+    poison = feedback(schema, essay(schema), overall="9.0")
+    fids += [feedback(schema, essay(schema), overall="6.5") for _ in range(7)]
+    psql(f"UPDATE {schema}.runtime_flags SET enabled = true WHERE key = 'writing_ai_snapshot_capture'")
+    psql(f"ALTER TABLE {schema}.writing_ai_score_snapshots ADD CONSTRAINT poison CHECK (overall < 9)")
+    small = "SET aver.score_snapshot_backfill_batch = 3;\n"
+    with pytest.raises(RuntimeError):
+        apply_file(_localise(BACKFILL_PART, schema), settings=small)        # fails in the batch holding the poison row
+    done = int(psql(f"SELECT count(*) FROM {schema}.writing_ai_score_snapshots"))
+    assert 0 < done < 15                                                  # earlier batches stayed committed
+    psql(f"ALTER TABLE {schema}.writing_ai_score_snapshots DROP CONSTRAINT poison")
+    apply_file(_localise(BACKFILL_PART, schema), settings=small)            # resume
+    apply_file(_localise(BACKFILL_PART, schema), settings=small)            # and again: nothing more
+    per_row = psql(f"SELECT max(c), min(c), count(*) FROM (SELECT count(*) c FROM {schema}.writing_ai_score_snapshots "
+                   f"GROUP BY writing_feedback_id) t")
+    assert per_row == "1|1|15"
+    assert poison in psql(f"SELECT string_agg(writing_feedback_id::text, ',') FROM {schema}.writing_ai_score_snapshots")
+
+
 def test_backfill_marks_legacy_and_does_not_duplicate_on_rerun():
     name = _new_schema("m480b_")
     try:
@@ -455,8 +544,8 @@ def test_backfill_marks_legacy_and_does_not_duplicate_on_rerun():
         ai, legacy, composed = (feedback(name, eid, version=v, source=s) for v, s in
                                 ((1, "ai_pro"), (2, None), (3, "composed")))
         migrated = _localise(SQL, name)
-        psql(migrated)
-        psql(migrated)
+        apply_file(migrated)
+        apply_file(migrated)
         rows = psql(f"""SELECT writing_feedback_id::text || '|' || source || '|' || legacy
                         FROM {name}.writing_ai_score_snapshots ORDER BY feedback_version""").splitlines()
         assert rows == [f"{ai}|ai_pro|false", f"{legacy}|legacy|true"]           # composed is not backfilled
@@ -488,7 +577,7 @@ def test_migration_first_then_rollback_guard(schema):
     assert psql(f"SELECT count(*) FROM {schema}.writing_feedback") == "1"        # the grading data is untouched
     _rollback(schema)                                                          # re-run on the dropped state
     feedback(schema, essay(schema))                                            # grading still works without the trigger
-    psql(_localise(SQL, schema))                                               # and 480 re-applies cleanly
+    apply_file(_localise(SQL, schema))                                         # and 480 re-applies cleanly
 
 
 def test_rollback_refuses_when_only_pairs_have_rows(schema):
