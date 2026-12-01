@@ -80,8 +80,9 @@ def test_private_review_notes_follow_their_author_on_export_and_erasure():
 
 
 def test_storage_is_only_audio_and_exports():
-    assert inv.BUCKETS == {"audio-responses", "account-exports"}
+    assert inv.BUCKETS == {"audio-responses", "account-exports", "trial-audio"}
     assert inv.entry_for("sessions", "user_id").storage == "audio-responses"
+    assert inv.entry_for("trial_speaking_results", "user_id").storage == "trial-audio"
 
 
 # ── scanner behaviour (negative cases) ──────────────────────────────────
