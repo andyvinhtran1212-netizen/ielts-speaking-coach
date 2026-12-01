@@ -16,6 +16,19 @@ const WORD_LIMITS = new Set([
   'NO MORE THAN THREE WORDS AND/OR A NUMBER',
 ]);
 
+/** EXAMREAD-0067 FR-010: an unconfirmed automatic submit is tried again at most this many times. */
+export const AUTO_SUBMIT_RETRY_LIMIT = 3;
+
+/**
+ * EXAMREAD-0067 FR-004: the room gate is the server's `reading_tests.test_type`; `from=full` in the URL never decides it,
+ * and an embedded mock or an admin preview is never a full-test gate.
+ * @param {{ testType?: string | null, mockEmbed?: boolean, adminPreview?: boolean }} [input]
+ * @returns {boolean}
+ */
+export function isFullTestRoom({ testType, mockEmbed = false, adminPreview = false } = {}) {
+  return testType === 'full' && !mockEmbed && !adminPreview;
+}
+
 export function readingExamParams(search) {
   const params = new URLSearchParams(search || '');
   const testId = (params.get('test_id') || '').trim();

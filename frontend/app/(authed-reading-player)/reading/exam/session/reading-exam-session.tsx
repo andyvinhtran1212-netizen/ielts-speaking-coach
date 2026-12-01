@@ -12,6 +12,8 @@ import {
   groupedReadingMcqChoiceCount,
   normalizeReadingBoot,
   READING_RENDERER_AFFINITY_PROTOCOL,
+  AUTO_SUBMIT_RETRY_LIMIT,
+  isFullTestRoom,
   readingDisplayQuestionRuns,
   readingExamParams,
   readingLibraryHref,
@@ -32,7 +34,8 @@ import { examResultNextStepTitle, examResultOutcomes } from '@/lib/exam-result-o
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { useMockEmbedAnswers } from '@/lib/use-mock-embed-answers';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
-import { localCopyExpiry, planLocalCopyReplay, readLocalCopy, removeAckedFromCopy, writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
+import { clockTime } from '@/lib/exam-room/submit-guard.mjs';
+import { clearLocalCopy, localCopyExpiry, planLocalCopyReplay, readLocalCopy, removeAckedFromCopy, writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
 import type { ExamRoomQuestion, ExamRoomSaveStatus, ExamRoomSection, ExamRoomSession, ExamRoomSubmitOutcome } from '@/components/exam-room/types';
 import { ReadingExamRoom, ReadingRoomPassword, ReadingRoomPrestart, ReadingRoomState, type ReadingAskItem } from './reading-exam-room';
 
@@ -744,7 +747,8 @@ export function ReadingExamSession() {
 
   useEffect(() => { answersRef.current = answers; }, [answers]);
   const displayPersistReady = useRef(false);
-  const roomFullTest = roomOn && (test?.test_type ? test.test_type === 'full' : params?.from === 'full');
+  // FR-004: the server's `test_type` decides; `from=full` in the URL only picks the way back.
+  const roomFullTest = roomOn && isFullTestRoom({ testType: test?.test_type, mockEmbed: !!params?.mockEmbed, adminPreview: !!params?.adminPreview });
   const guarded = roomOn && !params?.adminPreview && !params?.mockEmbed;
   guardedRef.current = guarded;
   const writeAllowed = !guarded || canWrite;
@@ -1036,6 +1040,15 @@ export function ReadingExamSession() {
     });
   }, [attempt, enterAttempt]);
 
+  // FR-005: an attempt past its submit deadline can no longer be sent, so its device copy goes (once per attempt).
+  const overdueClearedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!roomOn || phase !== 'prestart' || !resumeAvailable || attempt?.submit_deadline_passed !== true || !copyScope) return;
+    if (overdueClearedRef.current === attempt.attempt_id) return;
+    overdueClearedRef.current = attempt.attempt_id;
+    clearLocalCopy(deviceStorage(), copyScope);
+  }, [attempt, copyScope, deviceStorage, phase, resumeAvailable, roomOn]);
+
   const startFresh = useCallback(async () => {
     if (!params) return;
     setPhase('loading');
@@ -1220,7 +1233,11 @@ export function ReadingExamSession() {
       if (caught?.status === 422 && pastGrace()) {
         // "No score" is only said once the server confirms the attempt is still in progress; a submitted attempt held back
         // (confidence step, sealed mock) or an unverifiable one stays "not confirmed".
-        setSubmitOutcome(await confirmStillInProgress() ? 'expired_unsubmitted' : 'unconfirmed_manual');
+        if (await confirmStillInProgress()) {
+          // FR-021: nothing can be sent any more, so the device copy goes.
+          if (copyScope) clearLocalCopy(deviceStorage(), copyScope);
+          setSubmitOutcome('expired_unsubmitted');
+        } else setSubmitOutcome('unconfirmed_manual');
         return;
       }
       if (auto) { setSubmitOutcome(pastGrace() ? 'unconfirmed_manual' : 'unconfirmed'); return; }
@@ -1228,16 +1245,39 @@ export function ReadingExamSession() {
     } finally {
       submittingRef.current = false;
     }
-  }, [anonHeaders, attempt, flagApi.flush, params?.mockEmbed, params?.share, pastGrace, phase, recoverSubmitted, confirmStillInProgress, user?.id]);
+  }, [anonHeaders, attempt, copyScope, deviceStorage, flagApi.flush, params?.mockEmbed, params?.share, pastGrace, phase, recoverSubmitted, confirmStillInProgress, user?.id]);
 
-  // FR-010: an automatic submit that could not be confirmed is tried again until the grace period ends.
+  // FR-010: an unconfirmed automatic submit is tried again at most AUTO_SUBMIT_RETRY_LIMIT times (timer and `online`
+  // counted together), then `unconfirmed_manual`. Before each try the canonical attempt decides: a submitted one shows
+  // its stored result and is never POSTed again.
+  const retryCountRef = useRef(0);
+  const retryBusyRef = useRef(false);
   useEffect(() => {
-    if (!roomOn || submitOutcome !== 'unconfirmed') return undefined;
-    const retry = () => { if (pastGrace()) setSubmitOutcome('unconfirmed_manual'); else void submitRoom(true); };
-    const id = window.setInterval(retry, 5000);
-    window.addEventListener('online', retry);
-    return () => { window.clearInterval(id); window.removeEventListener('online', retry); };
-  }, [pastGrace, roomOn, submitOutcome, submitRoom]);
+    if (!roomOn || submitOutcome !== 'unconfirmed') { retryCountRef.current = 0; return undefined; }
+    const retry = async () => {
+      if (retryBusyRef.current) return;
+      retryBusyRef.current = true;
+      try {
+        if (pastGrace() || retryCountRef.current >= AUTO_SUBMIT_RETRY_LIMIT) { setSubmitOutcome('unconfirmed_manual'); return; }
+        retryCountRef.current += 1;
+        const stored = await recoverSubmitted();
+        if (stored) {
+          setSubmitOutcome('confirmed');
+          setResult(stored);
+          setPhase('results');
+          return;
+        }
+        await submitRoom(true);
+        if (retryCountRef.current >= AUTO_SUBMIT_RETRY_LIMIT) setSubmitOutcome((current) => (current === 'unconfirmed' ? 'unconfirmed_manual' : current));
+      } catch { /* submitRoom(true) reports through submitOutcome */ } finally {
+        retryBusyRef.current = false;
+      }
+    };
+    const id = window.setInterval(() => void retry(), 5000);
+    const onOnline = () => void retry();
+    window.addEventListener('online', onOnline);
+    return () => { window.clearInterval(id); window.removeEventListener('online', onOnline); };
+  }, [pastGrace, recoverSubmitted, roomOn, submitOutcome, submitRoom]);
 
   const flushRoom = useCallback(async () => {
     try { await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]); } catch { /* counted below */ }
@@ -1499,7 +1539,7 @@ export function ReadingExamSession() {
         : unsavedPending ? { state: 'saving', lastSavedAt: lastSavedAt ?? undefined }
           : lastSavedAt ? { state: 'saved', lastSavedAt } : { state: 'idle' };
     const preview = !!params.adminPreview;
-    const isFullTest = test.test_type ? test.test_type === 'full' : params.from === 'full';
+    const isFullTest = roomFullTest;
     return (
       <>
         <ReadingExamRoom
@@ -1539,6 +1579,7 @@ export function ReadingExamSession() {
             label: 'Submit',
             onSubmit: () => submitRoom(false),
             outcome: submitOutcome,
+            savedUpTo: clockTime(lastSavedAt) ?? undefined,
             onRetry: () => void submitRoom(true),
           }}
           flush={flushRoom}
