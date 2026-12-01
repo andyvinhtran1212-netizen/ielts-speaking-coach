@@ -369,6 +369,15 @@ BEGIN
         RETURN pg_catalog.jsonb_build_object('granted', false, 'reason', 'limits_invalid');
     END IF;
 
+    -- Money is stored with 4 decimals: round each provider's hold once, here, and use
+    -- exactly these two values for the cap checks, the total, the usage row and the ledger.
+    -- A hold the column cannot store is refused instead of failing mid-reservation.
+    IF v_res_a > 100000 OR v_res_o > 100000 THEN
+        RETURN pg_catalog.jsonb_build_object('granted', false, 'reason', 'limits_invalid');
+    END IF;
+    v_res_a := pg_catalog.round(v_res_a, 4);
+    v_res_o := pg_catalog.round(v_res_o, 4);
+
     -- One lock order for every caller: site, then the account row.
     PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('trial-site-caps', 0));
     SELECT * INTO v_account FROM public.trial_accounts WHERE user_id = p_user_id FOR UPDATE;
@@ -454,6 +463,11 @@ BEGIN
        OR (p_actual_openai_usd IS NOT NULL AND (p_actual_openai_usd < 0 OR p_actual_openai_usd = ANY (v_nan))) THEN
         RAISE EXCEPTION 'trial_invalid_amount' USING ERRCODE = '22023';
     END IF;
+    IF p_actual_anthropic_usd > 100000 OR p_actual_openai_usd > 100000 THEN
+        RAISE EXCEPTION 'trial_invalid_amount' USING ERRCODE = '22023';
+    END IF;
+    p_actual_anthropic_usd := pg_catalog.round(p_actual_anthropic_usd, 4);
+    p_actual_openai_usd    := pg_catalog.round(p_actual_openai_usd, 4);
     UPDATE public.trial_usage
        SET status     = CASE WHEN p_outcome = 'released' THEN 'released' ELSE 'consumed' END,
            reason     = CASE WHEN p_outcome = 'timeout_settled' THEN 'timeout_settled' ELSE reason END,

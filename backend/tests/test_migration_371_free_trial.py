@@ -555,6 +555,31 @@ async def test_the_ledger_and_usage_split_by_provider_and_settle_each_one(pg):
 
 
 @pytest.mark.asyncio
+async def test_holds_with_more_than_four_decimals_are_rounded_once_and_stay_consistent(pg):
+    a, b = await pg.user(), await pg.user()
+    await pg.account(a)
+    await pg.account(b)
+    odd = _split(reserve_anthropic_usd=0.12345, reserve_openai_usd=0.23455)
+    r = await pg.reserve(a, limits=odd)
+    assert r["granted"], r
+    row = await pg.con.fetchrow(
+        "SELECT reserved_anthropic_usd a, reserved_openai_usd o, reserved_usd t FROM trial_usage")
+    assert (float(row["a"]), float(row["o"]), float(row["t"])) == (0.1235, 0.2346, 0.3581)
+    rows = {k: float(v) for k, v in await pg.con.fetch("SELECT provider, spent_usd FROM trial_spend_ledger")}
+    assert rows == {"anthropic": 0.1235, "openai": 0.2346}
+    # the caps compare the rounded values: exactly at the cap is allowed, one step over is not
+    edge = _split(reserve_anthropic_usd=0.12345, reserve_openai_usd=0.23455,
+                  day_cap_anthropic=0.247, day_cap_openai=0.4692, day_cap_total=0.7162)
+    assert (await pg.reserve(b, limits=edge))["granted"]
+    assert (await pg.reserve(b, limits={**edge, "day_cap_anthropic": 0.2469}))["reason"] == "day_budget"
+    # a settle with extra decimals stores and counts the rounded figure
+    await pg.settle(a, r["reservation_id"], "settled", 0.10004, 0.23455)
+    rows = {k: float(v) for k, v in await pg.con.fetch("SELECT provider, spent_usd FROM trial_spend_ledger")}
+    assert rows["anthropic"] == pytest.approx(0.1 + 0.1235) and rows["openai"] == pytest.approx(0.2346 * 2)
+    assert (await pg.reserve(b, limits={**odd, "reserve_anthropic_usd": 1e9}))["reason"] == "limits_invalid"
+
+
+@pytest.mark.asyncio
 async def test_usage_reserved_is_always_the_provider_sum(pg):
     uid = await pg.user()
     await pg.account(uid)
