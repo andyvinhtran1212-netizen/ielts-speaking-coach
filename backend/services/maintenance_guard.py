@@ -11,7 +11,10 @@ public catalogue, analytics, error logs.
   operations decision (a ``runtime_flags`` row), never made by code.
 * ``on_error=False``: if the flag cannot be read the guard lets the request
   through. The switch must never become its own outage.
-* An exam already under way is never paused (see ``_IN_FLIGHT_EXAM_PREFIXES``).
+* Routers that carry clock-driven exams (writing, reading, listening, mock) are NOT
+  guarded in ``main.py``: their timers run on the server, so a 503 on save/submit would
+  cost the learner time (Repo Guard HOLD on #2798). Blocking NEW exams is a separate,
+  handler-level ticket; see docs/runbooks/maintenance-mode.md.
 * ``/auth/login-code/*`` stays reachable (sign-in must work to see the screen).
 * The body carries BOTH ``error_code`` and ``code``: the central 5xx sanitizer
   (services/errors.py ``safe_detail``) only passes a dict detail that has
@@ -33,17 +36,6 @@ _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 # and the guard only exists to pause LEARNER writes.
 _EXEMPT_PREFIXES = ("/auth/login-code", "/admin", "/api/admin", "/instructor", "/api/instructor")
 
-# A clock-driven exam already under way is NEVER paused (Repo Guard HOLD on #2798):
-# its timer runs on the server, so refusing a save or submit would cost the learner
-# time they cannot get back, and pausing the clock is a different feature. Only the
-# calls on a sitting/attempt that already exists are exempt; STARTING a new exam
-# (`POST /api/mock-exams/{code}/sittings`, `.../test/{id}/attempts`) stays blocked.
-_IN_FLIGHT_EXAM_PREFIXES = (
-    "/api/mock-exams/sittings/",
-    "/api/reading/test/attempts/",
-    "/api/listening/tests/attempts/",
-)
-
 MAINTENANCE_DETAIL = {
     "error_code": "maintenance",
     "code": "maintenance",
@@ -57,8 +49,6 @@ def require_not_in_maintenance(request: Request) -> None:
         return
     path = request.url.path
     if any(path == p or path.startswith(p + "/") for p in _EXEMPT_PREFIXES):
-        return
-    if path.startswith(_IN_FLIGHT_EXAM_PREFIXES):
         return
     if runtime_flags.is_enabled(MAINTENANCE_FLAG, default=False, on_error=False):
         raise HTTPException(status_code=503, detail=dict(MAINTENANCE_DETAIL), headers={"Retry-After": "300"})
