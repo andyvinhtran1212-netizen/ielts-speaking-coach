@@ -1360,10 +1360,13 @@ def roster(mock_exam_id: str) -> list[dict]:
         if not _marked and not rv.get("id") and exam:
             _la = l_by_id.get(s.get("listening_attempt_id")) or {}
             _ra = r_by_id.get(s.get("reading_attempt_id")) or {}
-            _na_eligible = mock_exam_service.writing_na_ineligibility(
-                s, exam,
-                {"listening": _la.get("status"), "reading": _ra.get("status")},
-            ) is None
+            _na_eligible = (
+                mock_exam_service.writing_na_speaking_refusal(exam) is None
+                and mock_exam_service.writing_na_ineligibility(
+                    s, exam,
+                    {"listening": _la.get("status"), "reading": _ra.get("status")},
+                ) is None
+            )
         out.append({
             "sitting_id":     s["id"],
             "writing_not_applicable": _marked,

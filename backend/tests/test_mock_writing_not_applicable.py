@@ -209,6 +209,21 @@ def test_refusals_leave_sitting_and_reviews_unchanged(fake_db, svc, name):
     assert not fake_db.rows("mock_exam_reviews")
 
 
+def test_exam_with_speaking_is_refused_before_any_mark_and_roster_hides_action(fake_db, svc, wf):
+    exam = _closed_exam(fake_db)
+    exam["speaking_topic_set"] = {"part1": ["q"]}
+    s = _sitting(fake_db, exam)
+    before = dict(_row(fake_db, s["id"]))
+    with pytest.raises(svc.SittingConflictError, match="Speaking"):
+        svc.mark_writing_not_applicable(s["id"], "admin-1", "r")
+    assert _row(fake_db, s["id"]) == before
+    assert not fake_db.rows("mock_exam_reviews")
+    assert not [c for c in fake_db.rpc_calls
+                if c[0] == "fn_mark_sitting_writing_not_applicable"]
+    by = {r["sitting_id"]: r for r in wf.roster(exam["id"])}
+    assert by[s["id"]]["writing_na_eligible"] is False
+
+
 def test_only_listening_configured_is_enough(fake_db, svc):
     exam = _closed_exam(fake_db, reading=False)
     s = _sitting(fake_db, exam, reading=False)
