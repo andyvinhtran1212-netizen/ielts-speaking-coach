@@ -10,6 +10,8 @@ vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: 'signed-in', user: { id: 'learner-1', email: 'learner@example.com' } }),
 }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
+// next/font does not run under jsdom; the lazy room puts this class on its .av2-root (H49.5).
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
 
 const test = (extra: Record<string, unknown> = {}) => ({
   test_id: 'test-1', title: 'Cambridge 19 Test 3', time_limit_minutes: 60, total_questions: 2,

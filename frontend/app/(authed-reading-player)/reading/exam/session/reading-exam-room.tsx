@@ -19,8 +19,7 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
-// The room brings the av2 tokens the legacy Reading route group does not load.
-import '@/styles/av2/tokens.css';
+// Tokens, base.css and fonts come from LegacyRoomRoot (lazyLegacyRoom in the session).
 
 export const READING_ROOM_SURFACE = 'reading' as const;
 
@@ -194,7 +193,11 @@ export function ReadingRoomPassword(props: { wrong: boolean; backHref: string; o
   );
 }
 
-export function ReadingRoomState(props: { kind: 'loading' | 'error'; message?: string; backHref: string; onRetry?(): void }) {
+export const READING_SEALED_COPY = 'Reading answers collected. Waiting for the next section…';
+
+export function ReadingRoomState(props: { kind: 'loading' | 'error' | 'sealed'; message?: string; backHref: string; onRetry?(): void }) {
+  // FR-016: the sealed screen keeps the words the legacy page shows (mock sittings move on from here).
+  if (props.kind === 'sealed') return <RoomScreen><PageState kind="empty" label="Reading" title={READING_SEALED_COPY} /></RoomScreen>;
   if (props.kind === 'loading') return <RoomScreen><PageState kind="loading" title="Loading the test" /></RoomScreen>;
   return (
     <RoomScreen>
