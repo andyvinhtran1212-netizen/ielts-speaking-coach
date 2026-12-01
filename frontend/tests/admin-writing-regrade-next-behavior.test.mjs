@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { KEEP_MIN_CHARS, keepExplanationError, normalizeRegradeDecision, normalizeRegradeList, normalizeRegradeRequest, regradeFilters, regradeHref, regradeLane, regradeMatches, regradeSort, regradeWait, waitLabel } from '../lib/admin-writing-regrade-model.mjs';
+import { KEEP_MIN_CHARS, keepExplanationError, normalizeRegradeDecision, normalizeRegradeList, normalizeRegradeRequest, regradeFilters, regradeHref, regradeLane, regradeMatches, regradeReasonText, regradeSort, regradeWait, waitLabel } from '../lib/admin-writing-regrade-model.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
@@ -19,6 +19,24 @@ const LEDGER = read('..', 'docs', 'ROUTE_LEDGER.md');
 const MIGRATION = read('..', 'backend', 'migrations', '205_writing_regrade_atomic_transitions.sql');
 
 const raw = { id: 'r1', essay_id: 'e1', student_id: 's1', reason: 'The learner gives a sufficiently specific reason for requesting a review.', status: 'pending', student_name: '<img onerror=x>', student_code: 'S001', cohort_name: 'A1', essay_task_type: 'task2', essay_prompt: 'Discuss public transport.', essay_status: 'delivered', essay_band: 6.5, admin_response: null, created_at: '2026-08-13T00:00:00Z', updated_at: '2026-08-13T00:00:00Z', actioned_at: null, fulfilled_at: null };
+
+describe('Admin regrade reason code (RESULTSHEET-0065 T21)', () => {
+  test('coded rows show label and note, old rows keep reason verbatim', () => {
+    const coded = normalizeRegradeRequest({ ...raw, reason: 'Khác: hai ý', reason_code: 'other', note: 'hai ý' });
+    assert.equal(coded.reasonCode, 'other');
+    assert.equal(regradeReasonText(coded), 'Lý do: Khác · Ghi chú: hai ý');
+    const noNote = normalizeRegradeRequest({ ...raw, reason: 'AI bắt lỗi sai', reason_code: 'ai_false_flag', note: null });
+    assert.equal(regradeReasonText(noNote), 'Lý do: AI bắt lỗi sai');
+    const old = normalizeRegradeRequest(raw);
+    assert.equal(old.reasonCode, null);
+    assert.equal(regradeReasonText(old), raw.reason);
+    assert.equal(normalizeRegradeRequest({ ...raw, reason_code: 'bogus' }).reasonCode, null);
+  });
+  test('admin screens render the reason through regradeReasonText', () => {
+    assert.doesNotMatch(COMPONENT, /<blockquote>\{(row|selected)\.reason\}<\/blockquote>/);
+    assert.equal((COMPONENT.match(/regradeReasonText\(/g) || []).length, 2);
+  });
+});
 
 describe('Admin Writing Regrade native model', () => {
   test('normalizes canonical rows and rejects impossible identity/status', () => {
