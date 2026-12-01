@@ -1166,6 +1166,21 @@ export function ReadingExamSession() {
     }
   }, [anonHeaders, attempt, params?.share]);
 
+  /** Read-only boot check: true only when the server still lists this attempt as in progress. Failure to ask is "unknown", never "not submitted". */
+  const confirmStillInProgress = useCallback(async (): Promise<boolean> => {
+    if (!attempt || !params) return false;
+    try {
+      const path = params.share
+        ? `/api/reading/test/share/${encodeURIComponent(params.share)}/boot`
+        : queryWithClassItem(`/api/reading/test/${encodeURIComponent(params.testId!)}/boot`, params.classItem, params.sittingId);
+      const payload = await window.api.getWith<any>(path, params.share ? anonHeaders() : passwordHeaders(), { noRedirect: true });
+      const live = (normalizeReadingBoot(payload, params.testId) as { inProgress: { attempt_id: string } | null }).inProgress;
+      return live?.attempt_id === attempt.attempt_id;
+    } catch {
+      return false;
+    }
+  }, [anonHeaders, attempt, params, passwordHeaders]);
+
   const submitRoom = useCallback(async (auto: boolean) => {
     // A tab that may not write must not submit its stale copy of the answers (it would overlay the writer's newer ones).
     if (!attempt || submittingRef.current || phase === 'results' || phase === 'sealed' || (guardedRef.current && !canWriteRef.current)) return;
@@ -1202,13 +1217,18 @@ export function ReadingExamSession() {
         setPhase('results');
         return;
       }
-      if (caught?.status === 422 && pastGrace()) { setSubmitOutcome('expired_unsubmitted'); return; }
+      if (caught?.status === 422 && pastGrace()) {
+        // "No score" is only said once the server confirms the attempt is still in progress; a submitted attempt held back
+        // (confidence step, sealed mock) or an unverifiable one stays "not confirmed".
+        setSubmitOutcome(await confirmStillInProgress() ? 'expired_unsubmitted' : 'unconfirmed_manual');
+        return;
+      }
       if (auto) { setSubmitOutcome(pastGrace() ? 'unconfirmed_manual' : 'unconfirmed'); return; }
       throw caught;
     } finally {
       submittingRef.current = false;
     }
-  }, [anonHeaders, attempt, flagApi.flush, params?.mockEmbed, params?.share, pastGrace, phase, recoverSubmitted, user?.id]);
+  }, [anonHeaders, attempt, flagApi.flush, params?.mockEmbed, params?.share, pastGrace, phase, recoverSubmitted, confirmStillInProgress, user?.id]);
 
   // FR-010: an automatic submit that could not be confirmed is tried again until the grace period ends.
   useEffect(() => {

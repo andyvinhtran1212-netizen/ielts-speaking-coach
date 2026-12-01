@@ -248,6 +248,48 @@ describe('flag on: in progress', () => {
     expect(api.postWith.mock.calls.filter(([url]) => String(url).endsWith('/submit'))).toHaveLength(1);
   });
 
+  it('never says "no score" for a submitted attempt whose review is blocked or whose check fails', async () => {
+    let bootCalls = 0;
+    setup({ boot: () => {
+      bootCalls += 1;
+      return bootCalls === 1
+        ? { test: test(), in_progress: attempt({ started_at: new Date(Date.now() - 2 * 3600_000).toISOString() }) }
+        : { test: test(), in_progress: null };
+    } });
+    const boot = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation(async (url: string, ...rest: unknown[]) => {
+      if (url.endsWith('/review')) throw Object.assign(new Error('HTTP 409'), { status: 409 });
+      return boot(url, ...rest);
+    });
+    api.postWith.mockImplementation(async (url: string) => {
+      if (url.endsWith('/submit')) throw Object.assign(new Error('HTTP 422'), { status: 422 });
+      if (url.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+      return { attempt_id: 'attempt-1' };
+    });
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(api.getWith.mock.calls.filter(([url]) => String(url).includes('/boot')).length).toBeGreaterThan(1));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(screen.queryByText(/no score|has no score/i)).toBeNull();
+  });
+
+  it('says the attempt has no score only when the server still lists it as in progress', async () => {
+    setup({ boot: () => ({ test: test(), in_progress: attempt({ started_at: new Date(Date.now() - 2 * 3600_000).toISOString() }) }) });
+    const boot = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation(async (url: string, ...rest: unknown[]) => {
+      if (url.endsWith('/review')) throw Object.assign(new Error('HTTP 409'), { status: 409 });
+      return boot(url, ...rest);
+    });
+    api.postWith.mockImplementation(async (url: string) => {
+      if (url.endsWith('/submit')) throw Object.assign(new Error('HTTP 422'), { status: 422 });
+      if (url.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+      return { attempt_id: 'attempt-1' };
+    });
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    expect(await screen.findByText(/has no score/)).toBeTruthy();
+  });
+
   it('lets an embedded mock section reach every passage and answer there', async () => {
     window.history.replaceState(null, '', '/reading/exam/session?test_id=test-1&mock_embed=1');
     const three = test({
