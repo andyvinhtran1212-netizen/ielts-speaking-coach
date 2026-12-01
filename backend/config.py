@@ -614,6 +614,8 @@ class Settings(BaseSettings):
 
     # ── COURSEACCESS-0055 (plan 5.10): course access and AI credits ─────
     ENROLL_RENEW_WINDOW_DAYS: int = 30
+    # COURSELESSON-0064 FR-046: a youtube lesson is done at this share of its video.
+    COURSE_LESSON_DONE_RATIO: float = 0.9
     CREDIT_COST_SPEAKING_UNIT: int = 1
     CREDIT_COST_WRITING_ESSAY: int = 1
     CREDIT_COST_SHORT_WRITING: int = 1
@@ -675,6 +677,15 @@ class Settings(BaseSettings):
     @classmethod
     def _strict_step_up_minutes(cls, value):
         return _bounded_int_or_default("ADMIN_STEP_UP_MINUTES", value, 1, 15, 15)
+
+    @field_validator("COURSE_LESSON_DONE_RATIO", mode="before")
+    @classmethod
+    def _bounded_done_ratio(cls, value):
+        try:
+            ratio = float(value)
+        except (TypeError, ValueError):
+            return 0.9
+        return ratio if 0.5 <= ratio <= 1.0 else 0.9
 
     @field_validator("ENROLL_RENEW_WINDOW_DAYS", mode="before")
     @classmethod

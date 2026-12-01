@@ -42,6 +42,7 @@ from services.server_timing import (
 )
 from routers.sessions import router as sessions_router
 from routers.courses_public import router as courses_public_router
+from routers.course_learner import router as course_learner_router
 from routers.me_access import router as me_access_router
 from routers.enrollment import router as enrollment_router
 from routers.account_data import router as account_data_router
@@ -339,6 +340,7 @@ app.include_router(admin_instructors_router)
 app.include_router(admin_students_router)
 app.include_router(writing_student_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(courses_public_router, dependencies=_ACTIVE_LEARNER)
+app.include_router(course_learner_router, dependencies=_ACTIVE_LEARNER)  # COURSELESSON-0064 T19b
 app.include_router(me_access_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(enrollment_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(account_data_router, dependencies=_ACTIVE_LEARNER)  # ACCOUNTDATA-0100
