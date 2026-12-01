@@ -12763,6 +12763,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/contact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send Contact Message */
+        post: operations["send_contact_message_api_contact_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/kp/microcheck-answers": {
         parameters: {
             query?: never;
@@ -18230,6 +18247,27 @@ export interface components {
             allow_expired: boolean;
             /** Received Vnd */
             received_vnd?: number | null;
+        };
+        /** ContactIn */
+        ContactIn: {
+            /** Name */
+            name: string;
+            /** Email */
+            email: string;
+            /**
+             * Topic
+             * @enum {string}
+             */
+            topic: "enrollment" | "account" | "content" | "other";
+            /** Body */
+            body: string;
+            /** Website */
+            website?: string | null;
+        };
+        /** ContactOkOut */
+        ContactOkOut: {
+            /** Ok */
+            ok: boolean;
         };
         /** ContentApprovalBody */
         ContentApprovalBody: {
@@ -51091,6 +51129,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MyOpenAlertsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_contact_message_api_contact_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactOkOut"];
                 };
             };
             /** @description Validation Error */
