@@ -445,3 +445,54 @@ def test_counter_failure_or_missing_salt_is_limited(counter):
     counter.fail = False
     with pytest.raises(T.TrialReadLimited):
         _run(T.read_hit("u1", {}))
+
+
+# ── fully registered app: kill switch before router dependencies ────────────
+
+def test_kill_switch_status_skips_the_router_gate_in_the_real_app(monkeypatch, live_activation_gate, live_deletion_gate):
+    import main
+    from routers import auth as auth_router
+    from services import account_deletion_gate
+
+    spies = []
+
+    async def auth_spy(*_a, **_k):
+        spies.append("auth")
+        raise AssertionError("authentication must not run under the kill switch")
+
+    async def deletion_spy(*_a, **_k):
+        spies.append("deletion")
+        raise AssertionError("deletion gate must not read the database under the kill switch")
+    monkeypatch.setattr(auth_router, "get_supabase_user", auth_spy)
+    monkeypatch.setattr(account_deletion_gate, "aensure_not_pending", deletion_spy)
+    monkeypatch.setenv("TRIAL_KILL_SWITCH", "on")
+    c = TestClient(main.app)
+    for headers in ({}, {"authorization": "Bearer abc"}):
+        r = c.get("/api/trial/status", headers=headers)
+        assert r.status_code == 200 and r.json() == {"open": False, "reason": "paused"}
+    assert spies == []
+
+
+def test_user_lookup_failure_is_503_not_500(client, monkeypatch):
+    class Boom(Exception):
+        pass
+
+    async def bad(_):
+        raise T.TrialUnavailable("wrapped") from Boom("postgrest")
+    monkeypatch.setattr(T, "select_suspended", bad)
+    assert client.get("/api/trial/status", headers=H).status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_select_suspended_normalizes_ordinary_database_errors(monkeypatch):
+    import database
+
+    class Down:
+        def table(self, *_):
+            raise RuntimeError("postgrest down")
+
+    async def get():
+        return Down()
+    monkeypatch.setattr(database, "get_supabase_async", get)
+    with pytest.raises(T.TrialUnavailable):
+        await T.select_suspended("u1")
