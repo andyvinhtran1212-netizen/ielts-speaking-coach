@@ -246,8 +246,20 @@ it('FR-006/FR-013: time runs out before takeover and the server moved on → no 
   expect(api.postWith.mock.calls[0][1].essay_text).toBe('older local copy');
 });
 
+it('FR-013: a failed takeover reload rejects (the guard stays stuck) and nothing is uploaded', async () => {
+  expect(writeWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A, text: 'older local copy', baseText: 'base' })).toBe(true);
+  const controller = bare(base('base'));
+  await waitFor(() => expect(controller.getSnapshot().phase).toBe('ready'));
+  api.getWith.mockRejectedValue(Object.assign(new Error('unavailable'), { status: 503 }));
+  await expect(controller.reloadFromServer()).rejects.toThrow();
+  await new Promise((r) => setTimeout(r, 50));
+  expect(api.patchWith).not.toHaveBeenCalled();
+  expect(api.postWith).not.toHaveBeenCalled();
+});
+
 it('FR-009: server unchanged since the copy → copy is used without asking and uploaded', async () => {
   writeWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A, text: 'typed offline', baseText: 'base' });
+  api.getWith.mockResolvedValue({ draft: { draft_text: 'base' } }); // the takeover reload sees the same server text
   setup({ server: 'base' });
   await waitFor(() => expect(area().value).toBe('typed offline'));
   expect(screen.queryByText('Viết tiếp bản nháp còn trên máy này?')).toBeNull();

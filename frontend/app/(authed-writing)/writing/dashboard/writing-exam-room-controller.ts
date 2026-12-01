@@ -440,7 +440,11 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       if (!live()) return;
       try {
         const data: Any = await host.api.getWith(pathFor(assignmentId, ''), undefined, NO_REDIRECT);
-        if (typeof data?.draft?.draft_text !== 'string') return;
+        if (typeof data?.draft?.draft_text !== 'string') {
+          // A reply without the draft cannot be reconciled with a pending restored copy: do not grant the write.
+          if (queue.isDirty()) throw new Error('draft missing in reload');
+          return;
+        }
         const server: string = data.draft.draft_text;
         if (!queue.isDirty()) {
           if (server !== text) { text = server; queueBase(server); publish({ text }); }
@@ -458,7 +462,11 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
             server: { text: server, wordCount: countWords(server), savedAt: data?.draft?.updated_at ?? null },
           } as any });
         }
-      } catch (err) { if (errorStatus(err) === 401) markSessionExpired(); }
+      } catch (err) {
+        if (errorStatus(err) === 401) markSessionExpired();
+        // The takeover must not be granted on top of text that was never compared with the server: the guard goes 'stuck'.
+        throw err;
+      }
     },
     setText(value: string) {
       if (snap.readOnly || snap.locked || !writeRight || closed) return;
