@@ -376,8 +376,8 @@
       // is exempt so it can show its own state. An inactive staff 403 is
       // announced so an already-rendered admin page shows its denied state.
       // Both still throw, with .status/.detail, so no caller sees success.
-      // PUBLICSITE-0059 FR-016: learner writes are paused for maintenance. Say so
-      // once on `window` so the shell can show the maintenance screen; the call
+      // PUBLICSITE-0059 FR-016 (frontend half; no backend returns this code yet):
+      // a 503 `maintenance` means writes are paused. Say so once on `window` so the shell can show the maintenance screen; the call
       // still throws, so no caller sees success.
       if (response.status === 503 && code === 'maintenance') {
         try { window.dispatchEvent(new CustomEvent('aver:maintenance')); } catch (_) {}

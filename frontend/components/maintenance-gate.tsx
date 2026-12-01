@@ -1,6 +1,7 @@
 'use client';
 
-// PUBLICSITE-0059 FR-016 (G05-T15; TrangLoi màn 6): listens for the maintenance
+// PUBLICSITE-0059 FR-016 (G05-T15; TrangLoi màn 6), frontend half only (the
+// backend guard is a separate ticket; nothing sends the event yet): listens for the maintenance
 // announcement from the shared API transport and covers the learner page with
 // the maintenance screen. It says what still works (reading) and offers one
 // retry; it never shows an HTTP code.

@@ -1,5 +1,6 @@
-// PUBLICSITE-0059 FR-016 (G05-T15; TrangLoi màn 6): the API answers a learner
-// write with 503 `{code: 'maintenance'}` while the `maintenance_mode` flag is on.
+// PUBLICSITE-0059 FR-016 (G05-T15; TrangLoi màn 6), frontend half only: if an API
+// call answers 503 `{code: 'maintenance'}`, the shell shows the maintenance screen.
+// No backend returns that code yet; the backend guard is a separate FR-016 ticket.
 // `public/js/api.js` announces that once on `window`; the learner shell shows
 // the maintenance screen. Reads and the public pages stay open, so the screen
 // points at them.
