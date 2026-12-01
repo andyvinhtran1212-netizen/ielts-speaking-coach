@@ -14,7 +14,7 @@ SET LOCAL search_path = pg_catalog, pg_temp;
 
 LOCK TABLE public.trial_accounts, public.trial_usage, public.trial_rate_events,
            public.trial_captcha_tokens, public.trial_email_tombstones,
-           public.trial_writing_submissions, public.trial_speaking_results
+           public.trial_writing_submissions, public.trial_speaking_results, public.trial_spend_ledger
     IN ACCESS EXCLUSIVE MODE;
 
 DO $guard$
@@ -25,7 +25,8 @@ BEGIN
        OR EXISTS (SELECT 1 FROM public.trial_captcha_tokens)
        OR EXISTS (SELECT 1 FROM public.trial_email_tombstones)
        OR EXISTS (SELECT 1 FROM public.trial_writing_submissions)
-       OR EXISTS (SELECT 1 FROM public.trial_speaking_results) THEN
+       OR EXISTS (SELECT 1 FROM public.trial_speaking_results)
+       OR EXISTS (SELECT 1 FROM public.trial_spend_ledger) THEN
         RAISE EXCEPTION 'trial tables still hold rows; roll back code only or clear them by the approved process'
             USING ERRCODE = 'P0001';
     END IF;
@@ -38,6 +39,7 @@ $guard$;
 
 DROP FUNCTION IF EXISTS public.fn_trial_settle(uuid, uuid, text, numeric);
 DROP FUNCTION IF EXISTS public.fn_trial_reserve(uuid, text, uuid, jsonb);
+DROP TABLE IF EXISTS public.trial_spend_ledger;
 DROP TABLE IF EXISTS public.trial_speaking_results;
 DROP TABLE IF EXISTS public.trial_writing_submissions;
 DROP TABLE IF EXISTS public.trial_email_tombstones;

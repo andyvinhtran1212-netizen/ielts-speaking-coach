@@ -25,7 +25,7 @@ NAME = "371_free_trial.sql"
 FORWARD = (MIGRATIONS / NAME).read_text(encoding="utf-8")
 ROLLBACK = (MIGRATIONS / "rollback" / NAME).read_text(encoding="utf-8")
 TRIAL_TABLES = ("trial_accounts", "trial_usage", "trial_rate_events", "trial_captcha_tokens",
-                "trial_email_tombstones", "trial_writing_submissions", "trial_speaking_results")
+                "trial_email_tombstones", "trial_writing_submissions", "trial_speaking_results", "trial_spend_ledger")
 LIMITS = {"day_count": 5, "total_count": 20, "reserve_usd": 0.6, "day_usd_cap": 5, "total_usd_cap": 150,
           "in_flight_hours": 4}
 
@@ -419,6 +419,44 @@ async def test_a_settled_line_counts_its_cost_but_never_more_than_it_reserved(pg
     assert (await pg.reserve(b, limits=limits))["reason"] == "day_budget"   # 1 counted, not 9
     ok_limits = {**limits, "day_usd_cap": 2}
     assert (await pg.reserve(b, limits=ok_limits))["granted"]
+
+
+@pytest.mark.asyncio
+async def test_erasing_an_account_never_lowers_the_site_spend(pg):
+    a, b = await pg.user(), await pg.user()
+    await pg.account(a)
+    await pg.account(b)
+    limits = {**LIMITS, "reserve_usd": 2, "day_usd_cap": 3, "total_usd_cap": 3}
+    r = await pg.reserve(a, limits=limits)
+    await pg.settle(a, r["reservation_id"], "settled", 2.0)
+    assert (await pg.reserve(b, limits=limits))["reason"] == "day_budget"
+    # Erasure of the account that spent: its usage rows go (here through the cascade), the spend stays.
+    await pg.con.execute("DELETE FROM trial_usage WHERE user_id = $1", a)
+    await pg.con.execute("DELETE FROM trial_accounts WHERE user_id = $1", a)
+    await pg.con.execute("DELETE FROM users WHERE id = $1", a)
+    assert await pg.con.fetchval("SELECT count(*) FROM trial_usage") == 0
+    assert (await pg.reserve(b, limits=limits))["reason"] == "day_budget"
+    old = {**limits, "day_usd_cap": 100}
+    assert (await pg.reserve(b, limits=old))["reason"] == "total_budget"
+    assert await pg.con.fetchval("SELECT sum(spent_usd) FROM trial_spend_ledger") == 2
+
+
+@pytest.mark.asyncio
+async def test_the_ledger_follows_reserve_settle_and_release(pg):
+    uid = await pg.user()
+    await pg.account(uid)
+    limits = {**LIMITS, "reserve_usd": 1.5, "in_flight_hours": 0}
+    first = await pg.reserve(uid, limits=limits)
+    assert await pg.con.fetchval("SELECT spent_usd FROM trial_spend_ledger") == 1.5
+    await pg.settle(uid, first["reservation_id"], "settled", 0.5)       # cost 0.5 of 1.5 reserved
+    assert await pg.con.fetchval("SELECT spent_usd FROM trial_spend_ledger") == 0.5
+    second = await pg.reserve(uid, limits=limits)
+    assert await pg.con.fetchval("SELECT spent_usd FROM trial_spend_ledger") == 2.0
+    await pg.settle(uid, second["reservation_id"], "released")
+    assert await pg.con.fetchval("SELECT spent_usd FROM trial_spend_ledger") == 0.5
+    third = await pg.reserve(uid, limits=limits)
+    await pg.settle(uid, third["reservation_id"], "settled", 9.0)        # overrun counts what was reserved
+    assert await pg.con.fetchval("SELECT spent_usd FROM trial_spend_ledger") == 2.0
 
 
 @pytest.mark.asyncio

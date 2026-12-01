@@ -14,8 +14,10 @@
 --                              account can write (plan.md, SA N21-N23). The
 --                              mark of an old account is its users.created_at.
 --   trial_accounts, trial_usage, trial_rate_events, trial_captcha_tokens,
---   trial_email_tombstones, trial_writing_submissions, trial_speaking_results
---                              RLS on, no policy, no client privilege.
+--   trial_email_tombstones, trial_writing_submissions, trial_speaking_results,
+--   trial_spend_ledger         RLS on, no policy, no client privilege. The ledger
+--                              holds the site's spend per day and names no user,
+--                              so erasing an account never lowers it.
 --   fn_trial_reserve / fn_trial_settle
 --                              SECURITY DEFINER, service_role only. The trial
 --                              caps (per-account day and total counts, site day
@@ -212,6 +214,16 @@ CREATE TABLE IF NOT EXISTS public.trial_rate_events (
     PRIMARY KEY (key_hash, kind, window_start)
 );
 
+-- Anonymous spend ledger (Repo Guard HOLD on #2793). Money already paid or held
+-- for the site outlives any one learner: erasing an account deletes its
+-- trial_usage rows, never this ledger, which names no user. One row per Vietnam
+-- day: spent_usd = what reservations hold plus what settled lines cost (never more
+-- than they reserved). The day and total caps are read from here.
+CREATE TABLE IF NOT EXISTS public.trial_spend_ledger (
+    vn_day    date PRIMARY KEY,
+    spent_usd numeric(12, 4) NOT NULL DEFAULT 0 CHECK (spent_usd >= 0)
+);
+
 CREATE TABLE IF NOT EXISTS public.trial_captcha_tokens (
     token_hash text PRIMARY KEY,
     used_at    timestamptz NOT NULL DEFAULT now(),
@@ -258,7 +270,8 @@ DECLARE
     t text;
 BEGIN
     FOREACH t IN ARRAY ARRAY['trial_accounts', 'trial_usage', 'trial_rate_events', 'trial_captcha_tokens',
-                             'trial_email_tombstones', 'trial_writing_submissions', 'trial_speaking_results'] LOOP
+                             'trial_email_tombstones', 'trial_writing_submissions', 'trial_speaking_results',
+                             'trial_spend_ledger'] LOOP
         EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
         EXECUTE format('REVOKE ALL ON public.%I FROM PUBLIC, anon, authenticated, service_role', t);
         EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO service_role', t);
@@ -350,15 +363,10 @@ BEGIN
         RETURN pg_catalog.jsonb_build_object('granted', false, 'reason', 'total_limit');
     END IF;
 
-    -- Site USD: a reservation counts what it reserved, a settled line what it
-    -- cost but never more than it reserved (overrun is reported by settle).
-    SELECT coalesce(sum(CASE WHEN status = 'reserved' THEN reserved_usd
-                             ELSE least(coalesce(actual_usd, reserved_usd), reserved_usd) END)
-                    FILTER (WHERE vn_day = v_day), 0),
-           coalesce(sum(CASE WHEN status = 'reserved' THEN reserved_usd
-                             ELSE least(coalesce(actual_usd, reserved_usd), reserved_usd) END), 0)
-      INTO v_day_usd, v_total_usd
-      FROM public.trial_usage WHERE status IN ('reserved', 'consumed');
+    -- Site USD from the anonymous ledger, so erasing an account never lowers it.
+    SELECT coalesce((SELECT spent_usd FROM public.trial_spend_ledger WHERE vn_day = v_day), 0),
+           coalesce((SELECT sum(spent_usd) FROM public.trial_spend_ledger), 0)
+      INTO v_day_usd, v_total_usd;
     IF v_day_usd + v_reserve_usd > v_cap_day_usd THEN
         RETURN pg_catalog.jsonb_build_object('granted', false, 'reason', 'day_budget');
     END IF;
@@ -369,6 +377,8 @@ BEGIN
     INSERT INTO public.trial_usage (user_id, kind, vn_day, status, request_key, reserved_usd)
     VALUES (p_user_id, p_kind, v_day, 'reserved', p_request_key, v_reserve_usd)
     RETURNING id INTO v_id;
+    INSERT INTO public.trial_spend_ledger (vn_day, spent_usd) VALUES (v_day, v_reserve_usd)
+    ON CONFLICT (vn_day) DO UPDATE SET spent_usd = public.trial_spend_ledger.spent_usd + EXCLUDED.spent_usd;
     RETURN pg_catalog.jsonb_build_object('granted', true, 'reason', 'ok', 'reservation_id', v_id);
 END $$;
 
@@ -399,6 +409,12 @@ BEGIN
     IF NOT FOUND THEN
         RAISE EXCEPTION 'reservation_not_found' USING ERRCODE = 'P0002';
     END IF;
+    -- The ledger held reserved_usd; a settled line costs at most that, a released one nothing.
+    UPDATE public.trial_spend_ledger
+       SET spent_usd = greatest(0, spent_usd - v_row.reserved_usd
+                       + CASE WHEN v_row.status = 'released' THEN 0
+                              ELSE least(coalesce(v_row.actual_usd, v_row.reserved_usd), v_row.reserved_usd) END)
+     WHERE vn_day = v_row.vn_day;
     RETURN pg_catalog.jsonb_build_object(
         'status', v_row.status,
         'reserved_usd', v_row.reserved_usd,
@@ -432,7 +448,8 @@ DECLARE
     v_fn regprocedure;
 BEGIN
     FOREACH t IN ARRAY ARRAY['trial_accounts', 'trial_usage', 'trial_rate_events', 'trial_captcha_tokens',
-                             'trial_email_tombstones', 'trial_writing_submissions', 'trial_speaking_results'] LOOP
+                             'trial_email_tombstones', 'trial_writing_submissions', 'trial_speaking_results',
+                             'trial_spend_ledger'] LOOP
         IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = ('public.' || t)::regclass) THEN
             RAISE EXCEPTION 'rls_off: %', t;
         END IF;
