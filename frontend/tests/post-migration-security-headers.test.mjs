@@ -225,6 +225,7 @@ test('COURSELESSON-0064 T19a: every build frames youtube-nocookie only; script-s
     assert.ok(!policy['script-src'].some((s) => /youtube/.test(s)));
     assert.deepEqual(policy['frame-ancestors'], ["'none'"]);
   }
+  assert.deepEqual(directives(buildContentSecurityPolicy({}))['frame-src'], ["'self'", 'https://www.youtube-nocookie.com']);
 });
 
 test('mutable stable-name css and js always revalidate after a deploy', () => {
