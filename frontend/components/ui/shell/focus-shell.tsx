@@ -157,7 +157,7 @@ export function FocusShell({
       lang={mode === 'exam' ? 'en' : undefined}
     >
       {demo ? null : <a href="#focus-content" className={styles.skip}>{words.skip}</a>}
-      <header className={styles.bar}>
+      <header className={styles.bar} data-two-buttons={mode === 'exam' && onAbandon && !leaveLocked ? '' : undefined}>
         <div className={styles.start}>
           <button type="button" className={styles.exit} aria-haspopup="dialog" onClick={requestExit}>
             <span aria-hidden="true">‹</span>{words.exit}
