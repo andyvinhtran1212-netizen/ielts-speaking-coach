@@ -188,12 +188,31 @@ describe('flag on: in progress', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it('changes the text size from the room without touching answers', async () => {
-    await enter();
+  it('keeps Options in the top bar: size and a saved contrast choice on a mini test, answers unchanged', async () => {
+    window.history.replaceState(null, '', '/reading/exam/session?test_id=test-1');
+    const view = await enter();
+    fireEvent.click(screen.getByRole('button', { name: 'Options' }));
     fireEvent.change(screen.getByLabelText('Text size'), { target: { value: 'large' } });
+    fireEvent.change(screen.getByLabelText('Colour theme'), { target: { value: 'dark' } });
     expect(document.body.dataset.textSize).toBe('large');
+    expect(document.body.dataset.examTheme).toBe('dark');
+    expect(localStorage.getItem('ielts-exam-theme')).toBe('dark');
     expect((screen.getByLabelText('Answer 1') as HTMLInputElement).value).toBe('Smith');
     expect(api.patchWith).not.toHaveBeenCalled();
+    view.unmount();
+    render(<ReadingExamSession />);
+    await screen.findByRole('button', { name: 'Continue' });
+    expect(document.body.dataset.examTheme).toBe('dark');
+  });
+
+  it('offers size but no colour theme in a full test room, which stays light', async () => {
+    localStorage.setItem('ielts-exam-theme', 'dark');
+    await enter();
+    fireEvent.click(screen.getByRole('button', { name: 'Options' }));
+    expect(screen.getByLabelText('Text size')).toBeTruthy();
+    expect(screen.queryByLabelText('Colour theme')).toBeNull();
+    expect(document.body.dataset.examTheme).toBe('default');
+    expect(localStorage.getItem('ielts-exam-theme')).toBe('dark');
   });
 
   it('reads the attempt without a login redirect and stays in the room on a 401', async () => {

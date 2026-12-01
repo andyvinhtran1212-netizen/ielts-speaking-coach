@@ -61,6 +61,8 @@ export interface ReadingExamRoomProps {
   onAskChoice(item: ReadingAskItem, choice: 'use-local' | 'keep-saved'): void;
   /** Preview strip, review-flag status and other notes above the panes. */
   notes?: ReactNode;
+  /** The Options button for the top bar; its panel is `notes`. */
+  toolbar?: ReactNode;
 }
 
 function AskPanel({ ask, onAskChoice }: Pick<ReadingExamRoomProps, 'ask' | 'onAskChoice'>) {
@@ -84,7 +86,7 @@ export function ReadingExamRoom(props: ReadingExamRoomProps) {
   const {
     title, subtitle, isFullTest, embedded, preview, attemptKey, ownerKey, exitHref, timer, saveStatus, sections, questions,
     currentQ, onJump, onToggleFlag, flagsReady, passage, questionPane, submit, flush, losesWork, session, secureCopy,
-    reloadFromServer, onWriteRightChange, ask, onAskChoice, notes,
+    reloadFromServer, onWriteRightChange, ask, onAskChoice, notes, toolbar,
   } = props;
   const layoutLeft = (
     <>
@@ -100,6 +102,7 @@ export function ReadingExamRoom(props: ReadingExamRoomProps) {
         surface={READING_ROOM_SURFACE}
         embedded={embedded}
         isFullTest={isFullTest}
+        toolbar={toolbar}
         attemptKey={attemptKey}
         title={`Reading · ${title}`}
         subtitle={subtitle}

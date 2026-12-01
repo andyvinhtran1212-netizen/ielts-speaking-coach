@@ -743,6 +743,8 @@ export function ReadingExamSession() {
   useDialogFocus({ open: helpOpen, onClose: () => setHelpOpen(false), dialogRef: helpDialogRef, initialFocusRef: helpCloseRef });
 
   useEffect(() => { answersRef.current = answers; }, [answers]);
+  const displayPersistReady = useRef(false);
+  const roomFullTest = roomOn && (test?.test_type ? test.test_type === 'full' : params?.from === 'full');
   const guarded = roomOn && !params?.adminPreview && !params?.mockEmbed;
   guardedRef.current = guarded;
   const writeAllowed = !guarded || canWrite;
@@ -762,12 +764,15 @@ export function ReadingExamSession() {
 
   useEffect(() => {
     document.body.dataset.textSize = displaySize;
-    document.body.dataset.examTheme = roomOn ? 'default' : displayTheme;
+    // FR-004: the room keeps the Options choices (key `ielts-exam-theme`); a full test room stays light.
+    document.body.dataset.examTheme = roomFullTest ? 'default' : displayTheme;
+    // The first run still holds the defaults (storage is read in an effect above): it must not overwrite the saved choice.
+    if (!displayPersistReady.current) { displayPersistReady.current = true; return; }
     try {
       localStorage.setItem('ielts-text-size', displaySize);
-      if (!roomOn) localStorage.setItem('ielts-exam-theme', displayTheme);
+      if (!roomFullTest) localStorage.setItem('ielts-exam-theme', displayTheme);
     } catch {}
-  }, [displaySize, displayTheme, roomOn]);
+  }, [displaySize, displayTheme, roomFullTest]);
 
   const anonCapability = useCallback(() => {
     if (!params?.share) return undefined;
@@ -1502,11 +1507,18 @@ export function ReadingExamSession() {
           onWriteRightChange={onWriteRightChange}
           ask={ask}
           onAskChoice={chooseAsk}
+          toolbar={<button className="exam-tool" type="button" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}>Options</button>}
           notes={<>
-            <label className="reading-next-setting-field"><span>Text size</span>{' '}
-              <select value={displaySize} onChange={(event) => setDisplaySize(event.target.value)}>
-                <option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option>
-              </select></label>
+            {settingsOpen ? <aside className="exam-settings" aria-label="Reading display options">
+              <label className="reading-next-setting-field"><span>Text size</span>{' '}
+                <select value={displaySize} onChange={(event) => setDisplaySize(event.target.value)}>
+                  <option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option>
+                </select></label>
+              {isFullTest ? null : <label className="reading-next-setting-field"><span>Colour theme</span>{' '}
+                <select value={displayTheme} onChange={(event) => setDisplayTheme(event.target.value)}>
+                  <option value="default">Default</option><option value="cream">Black on cream</option><option value="dark">White on black</option><option value="yellow-on-blue">Yellow on blue</option>
+                </select></label>}
+            </aside> : null}
             {preview ? <p role="status"><strong>Admin preview</strong> — preview only. Answers stay in this tab and no test attempt or result is saved.{' '}
               <a href={`/reading/review?admin_test_id=${encodeURIComponent(test.test_id)}`}>Review answers</a>{' '}
               <a href={backHref}>Back to tests</a></p> : null}
