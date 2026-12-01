@@ -128,8 +128,9 @@ it('online row: days left, this grant\'s own credits, lessons by stage with text
   await within(lessons).findByText('Bài 1. Thì hiện tại');
   expect(within(lessons).getByText('Đã xong')).toBeTruthy();
   expect(within(lessons).getByText('Tiếp theo')).toBeTruthy();
-  // /course/learn/... is not live: the lesson is text, not a link.
-  expect(within(lessons).queryByRole('link')).toBeNull();
+  // COURSELESSON-0064 T19b: /course/learn/... is live, so each lesson is a link to its page.
+  expect(within(lessons).getByRole('link', { name: 'Bài 2. Thì quá khứ' }).getAttribute('href')).toBe('/course/learn/G1/b2');
+  expect(within(lessons).getAllByRole('link')).toHaveLength(2);
   expect(getWith).toHaveBeenCalledWith('/api/course/G1/lessons', undefined, expect.anything());
 });
 
