@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from decimal import Decimal
 import os
 import re
 from datetime import datetime, timezone
@@ -43,7 +44,7 @@ PRE = ("CREATE TABLE users (id uuid PRIMARY KEY, email text, is_active boolean N
        "created_at timestamptz NOT NULL DEFAULT now());"
        "CREATE TABLE students (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid);"
        "CREATE TABLE access_codes (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), used_by uuid);"
-       "CREATE TABLE access_code_audit (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), target_user_id uuid);"
+       "CREATE TABLE access_code_audit (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), target_user_id uuid, action text);"
        "CREATE TABLE staff_security_audit (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), event text, "
        "target_user_id uuid, after jsonb);"
        "CREATE TABLE reading_test_attempts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, "
@@ -227,6 +228,36 @@ async def test_rls_on_and_clients_have_no_privilege_on_tables_functions_or_the_v
 
 
 @pytest.mark.asyncio
+async def test_service_role_cannot_write_the_money_tables_directly(pg):
+    uid = await pg.user()
+    await pg.account(uid)
+    await pg.reserve(uid)
+    await pg.con.execute("SET ROLE service_role")
+    try:
+        assert await pg.con.fetchval("SELECT count(*) FROM trial_usage") == 1
+        assert await pg.con.fetchval("SELECT count(*) FROM trial_spend_ledger") == 1
+        for sql in ("UPDATE trial_spend_ledger SET spent_usd = 0", "DELETE FROM trial_spend_ledger",
+                    "INSERT INTO trial_spend_ledger (vn_day, spent_usd) VALUES (current_date - 3, 1)",
+                    "UPDATE trial_usage SET reserved_usd = 0", "DELETE FROM trial_usage"):
+            with pytest.raises(asyncpg.InsufficientPrivilegeError):
+                await pg.con.execute(sql)
+        await pg.con.execute("DELETE FROM trial_rate_events")        # the other tables stay writable
+    finally:
+        await pg.con.execute("RESET ROLE")
+
+
+@pytest.mark.asyncio
+async def test_nan_cannot_be_stored_in_the_money_columns(pg):
+    uid = await pg.user()
+    await pg.account(uid)
+    for sql in ("INSERT INTO trial_spend_ledger (vn_day, spent_usd) VALUES (current_date, 'NaN')",
+                "INSERT INTO trial_usage (user_id, kind, vn_day, status, request_key, reserved_usd) "
+                f"VALUES ('{uid}', 'speaking', current_date, 'reserved', gen_random_uuid(), 'NaN')"):
+        with pytest.raises(asyncpg.CheckViolationError):
+            await pg.con.execute(sql)
+
+
+@pytest.mark.asyncio
 async def test_the_audio_bucket_is_private_and_guarded(pg):
     row = await pg.con.fetchrow(f"SELECT public, file_size_limit FROM {pg.schema}_st.buckets WHERE id = 'trial-audio'")
     assert row["public"] is False and row["file_size_limit"] == 10485760
@@ -320,6 +351,17 @@ async def test_backfill_marks_every_account_with_evidence_and_nobody_else(bare):
 
 
 @pytest.mark.asyncio
+async def test_rejected_access_code_audit_rows_are_not_evidence(pg):
+    uid = await pg.user()
+    for action in ("promote_role_rejected", "enroll_reassign_rejected", "enroll_rejected_cohort_archived"):
+        await pg.con.execute("INSERT INTO access_code_audit (target_user_id, action) VALUES ($1, $2)", uid, action)
+    view = f"{pg.schema}_tp.v_user_activation_evidence"
+    assert await pg.con.fetchval(f"SELECT count(*) FROM {view} WHERE user_id = $1", uid) == 0
+    await pg.con.execute("INSERT INTO access_code_audit (target_user_id, action) VALUES ($1, 'activate')", uid)
+    assert await pg.con.fetchval(f"SELECT count(*) FROM {view} WHERE user_id = $1", uid) == 1
+
+
+@pytest.mark.asyncio
 async def test_an_account_with_only_trial_traces_is_not_evidence(pg):
     uid = await pg.user()
     await pg.account(uid)
@@ -368,7 +410,15 @@ async def test_no_account_blocked_and_invalid_limits_refuse(pg):
         assert (await pg.reserve(ok, limits=limits))["reason"] == "limits_invalid", missing
     assert (await pg.reserve(ok, limits={**LIMITS, "day_count": "many"}))["reason"] == "limits_invalid"
     assert (await pg.reserve(ok, limits={**LIMITS, "reserve_usd": -1}))["reason"] == "limits_invalid"
+    for bad in ("NaN", "Infinity", "-Infinity"):
+        for key in ("reserve_usd", "day_usd_cap", "total_usd_cap"):
+            assert (await pg.reserve(ok, limits={**LIMITS, key: bad}))["reason"] == "limits_invalid", (key, bad)
+    for key in ("day_count", "total_count"):
+        for bad in ("NaN", "Infinity", 1.5):
+            assert (await pg.reserve(ok, limits={**LIMITS, key: bad}))["reason"] == "limits_invalid", (key, bad)
+    assert (await pg.reserve(ok, limits={**LIMITS, "in_flight_hours": -1}))["reason"] == "limits_invalid"
     assert await pg.con.fetchval("SELECT count(*) FROM trial_usage") == 0
+    assert await pg.con.fetchval("SELECT count(*) FROM trial_spend_ledger") == 0
     with pytest.raises(asyncpg.PostgresError, match="trial_invalid_kind"):
         await pg.reserve(ok, kind="reading")
 
@@ -472,6 +522,9 @@ async def test_settle_is_scoped_to_the_reservation_user_and_status(pg):
         await pg.settle(a, uuid4())
     with pytest.raises(asyncpg.PostgresError, match="trial_invalid_outcome"):
         await pg.settle(a, rid, "refunded")
+    for bad in (Decimal("NaN"), Decimal("Infinity"), Decimal("-Infinity"), Decimal("-1")):
+        with pytest.raises(asyncpg.PostgresError, match="trial_invalid_amount"):
+            await pg.settle(a, rid, "settled", bad)
     assert (await pg.settle(a, rid, "timeout_settled", 0.2))["status"] == "consumed"
     assert await pg.con.fetchval("SELECT reason FROM trial_usage WHERE id = $1", rid) == "timeout_settled"
     with pytest.raises(asyncpg.PostgresError, match="reservation_not_found"):

@@ -149,6 +149,14 @@ REVIEWED_EXEMPT_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/auth/activate"),
 })
 
+# Allowlisted tables the view reads only for the rows that prove activation. An
+# exempt route may write these tables, but only rows the view filters out
+# (rejected attempts record a target user without activating anyone).
+EVIDENCE_FILTERED_TABLES: dict[str, frozenset[str]] = {
+    "access_code_audit": frozenset({
+        "promote_role_rejected", "enroll_reassign_rejected", "enroll_rejected_cohort_archived"}),
+}
+
 # Exempt routes that write, and the tables they write (reviewed). A route not
 # listed here only reads, or writes the caller's own account bookkeeping outside
 # the evidence tables; the reviewer of a new route lists it here.
@@ -156,7 +164,7 @@ EXEMPT_ROUTE_WRITES: dict[tuple[str, str], frozenset[str]] = {
     ("POST", "/api/error-logs"): frozenset({"error_logs"}),
     ("POST", "/api/analytics/events"): frozenset({"analytics_events"}),
     ("POST", "/api/feedback"): frozenset({"user_feedback"}),
-    ("POST", "/auth/activate"): frozenset({"activation_attempts"}),
+    ("POST", "/auth/activate"): frozenset({"activation_attempts", "access_code_audit"}),
     ("POST", "/api/enrollment-orders"): frozenset({"enrollment_orders"}),
     ("POST", "/api/account/deletion-request"): frozenset({"account_deletion_requests"}),
     ("POST", "/api/account/data-export"): frozenset({"account_data_exports"}),

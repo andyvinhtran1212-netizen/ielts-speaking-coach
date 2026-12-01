@@ -81,6 +81,7 @@ LOCK TABLE public.users IN SHARE ROW EXCLUSIVE MODE;
 CREATE SCHEMA IF NOT EXISTS trial_private;
 REVOKE ALL ON SCHEMA trial_private FROM PUBLIC, anon, authenticated;
 GRANT USAGE ON SCHEMA trial_private TO service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA trial_private REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated;
 
 DROP VIEW IF EXISTS trial_private.v_user_activation_evidence;
 CREATE VIEW trial_private.v_user_activation_evidence
@@ -95,7 +96,9 @@ WITH evidence(user_id) AS (
         OR u.role IN ('instructor', 'admin')
     UNION SELECT user_id FROM public.user_code_assignments WHERE user_id IS NOT NULL
     UNION SELECT used_by FROM public.access_codes WHERE used_by IS NOT NULL
-    UNION SELECT target_user_id FROM public.access_code_audit WHERE target_user_id IS NOT NULL
+    UNION SELECT target_user_id FROM public.access_code_audit
+           WHERE target_user_id IS NOT NULL
+             AND action NOT IN ('promote_role_rejected', 'enroll_reassign_rejected', 'enroll_rejected_cohort_archived')
     UNION SELECT target_user_id FROM public.staff_security_audit
            WHERE event = 'active_changed' AND (after ->> 'is_active') = 'true'
     UNION SELECT user_id FROM public.students WHERE user_id IS NOT NULL
@@ -195,8 +198,8 @@ CREATE TABLE IF NOT EXISTS public.trial_usage (
                      CHECK (status IN ('reserved', 'consumed', 'released', 'filtered')),
     request_key  uuid NOT NULL,
     reason       text,
-    reserved_usd numeric(10, 4) NOT NULL CHECK (reserved_usd >= 0),
-    actual_usd   numeric(10, 4) CHECK (actual_usd IS NULL OR actual_usd >= 0),
+    reserved_usd numeric(10, 4) NOT NULL CHECK (reserved_usd >= 0 AND reserved_usd <> 'NaN'),
+    actual_usd   numeric(10, 4) CHECK (actual_usd IS NULL OR (actual_usd >= 0 AND actual_usd <> 'NaN')),
     created_at   timestamptz NOT NULL DEFAULT now(),
     settled_at   timestamptz,
     CONSTRAINT trial_usage_user_request_key UNIQUE (user_id, request_key),
@@ -221,7 +224,7 @@ CREATE TABLE IF NOT EXISTS public.trial_rate_events (
 -- than they reserved). The day and total caps are read from here.
 CREATE TABLE IF NOT EXISTS public.trial_spend_ledger (
     vn_day    date PRIMARY KEY,
-    spent_usd numeric(12, 4) NOT NULL DEFAULT 0 CHECK (spent_usd >= 0)
+    spent_usd numeric(12, 4) NOT NULL DEFAULT 0 CHECK (spent_usd >= 0 AND spent_usd <> 'NaN')
 );
 
 CREATE TABLE IF NOT EXISTS public.trial_captcha_tokens (
@@ -274,7 +277,12 @@ BEGIN
                              'trial_spend_ledger'] LOOP
         EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
         EXECUTE format('REVOKE ALL ON public.%I FROM PUBLIC, anon, authenticated, service_role', t);
-        EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO service_role', t);
+        -- Money tables are written only through the SECURITY DEFINER functions below.
+        IF t IN ('trial_usage', 'trial_spend_ledger') THEN
+            EXECUTE format('GRANT SELECT ON public.%I TO service_role', t);
+        ELSE
+            EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO service_role', t);
+        END IF;
     END LOOP;
 END
 $rls$;
@@ -323,7 +331,11 @@ BEGIN
     END;
     IF v_lim_day IS NULL OR v_lim_total IS NULL OR v_reserve_usd IS NULL OR v_cap_day_usd IS NULL
        OR v_cap_tot_usd IS NULL OR v_window IS NULL
-       OR v_lim_day < 0 OR v_lim_total < 0 OR v_reserve_usd < 0 OR v_cap_day_usd < 0 OR v_cap_tot_usd < 0 THEN
+       OR v_lim_day < 0 OR v_lim_total < 0 OR v_reserve_usd < 0 OR v_cap_day_usd < 0 OR v_cap_tot_usd < 0
+       OR v_reserve_usd IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)
+       OR v_cap_day_usd IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)
+       OR v_cap_tot_usd IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)
+       OR v_window < interval '0' THEN
         RETURN pg_catalog.jsonb_build_object('granted', false, 'reason', 'limits_invalid');
     END IF;
 
@@ -396,7 +408,8 @@ BEGIN
     IF p_outcome IS NULL OR p_outcome NOT IN ('settled', 'released', 'timeout_settled') THEN
         RAISE EXCEPTION 'trial_invalid_outcome' USING ERRCODE = '22023';
     END IF;
-    IF p_actual_usd IS NOT NULL AND p_actual_usd < 0 THEN
+    IF p_actual_usd IS NOT NULL AND (p_actual_usd < 0
+       OR p_actual_usd IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)) THEN
         RAISE EXCEPTION 'trial_invalid_amount' USING ERRCODE = '22023';
     END IF;
     UPDATE public.trial_usage
@@ -461,6 +474,14 @@ BEGIN
             END LOOP;
         END LOOP;
     END LOOP;
+    IF has_table_privilege('service_role', 'public.trial_usage', 'INSERT')
+       OR has_table_privilege('service_role', 'public.trial_usage', 'UPDATE')
+       OR has_table_privilege('service_role', 'public.trial_usage', 'DELETE')
+       OR has_table_privilege('service_role', 'public.trial_spend_ledger', 'INSERT')
+       OR has_table_privilege('service_role', 'public.trial_spend_ledger', 'UPDATE')
+       OR has_table_privilege('service_role', 'public.trial_spend_ledger', 'DELETE') THEN
+        RAISE EXCEPTION 'money_table_service_role_write';
+    END IF;
     IF has_schema_privilege('anon', 'trial_private', 'USAGE')
        OR has_schema_privilege('authenticated', 'trial_private', 'USAGE')
        OR has_table_privilege('anon', 'trial_private.v_user_activation_evidence', 'SELECT')

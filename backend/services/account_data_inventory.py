@@ -34,7 +34,7 @@ from typing import Literal, Optional
 Action = Literal["delete", "anonymize", "keep", "staff_actor", "staff_only"]
 ACTIONS: frozenset[str] = frozenset({"delete", "anonymize", "keep", "staff_actor", "staff_only"})
 
-INVENTORY_VERSION = "2026-12-01.3"
+INVENTORY_VERSION = "2026-12-01.4"
 
 
 @dataclass(frozen=True)
@@ -193,6 +193,7 @@ _STAFF_ACTOR = _many(
 # export bucket is swept by prefix ``<user_id>/`` (FR-005 b, FR-014).
 _STORAGE = {
     ("sessions", "user_id"): "audio-responses",
+    ("trial_speaking_results", "user_id"): "trial-audio",
 }
 
 _DELETE_STORAGE = [
@@ -287,7 +288,7 @@ CHILD_TABLES: dict[str, str] = {
 # appears in migrations while still listed here.
 UPCOMING: tuple[Entry, ...] = ()
 
-BUCKETS: frozenset[str] = frozenset({"audio-responses", "account-exports"})
+BUCKETS: frozenset[str] = frozenset({"audio-responses", "account-exports", "trial-audio"})
 
 _INDEX: dict[tuple[str, str], Entry] = {}
 for _e in INVENTORY:
