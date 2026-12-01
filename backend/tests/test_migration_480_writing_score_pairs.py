@@ -34,6 +34,17 @@ BANDS = "overall_band_score, band_main_criterion, band_coherence_cohesion, band_
 def test_static_shape_and_ledgers():
     assert SQL.lstrip().startswith("-- ") and "\nBEGIN;\n" in SQL and SQL.rstrip().endswith("COMMIT;")
     assert "SET LOCAL lock_timeout = '5s'" in SQL
+    # Repo Guard HOLD on bb4b4ff2: CREATE TRIGGER holds SHARE ROW EXCLUSIVE on writing_feedback until
+    # COMMIT, so the backfill must be its own later transaction with a run-time cap, and the trigger
+    # must be the last statement before the first COMMIT.
+    assert SQL.count("\nBEGIN;\n") == 2 and SQL.count("\nCOMMIT;") == 2
+    first_commit = SQL.index("\nCOMMIT;")
+    trigger = SQL.index("CREATE OR REPLACE TRIGGER trg_writing_feedback_ai_snapshot")
+    backfill = SQL.index("INSERT INTO public.writing_ai_score_snapshots\n    (essay_id, writing_feedback_id, feedback_version, source, overall,")
+    assert trigger < first_commit < backfill
+    assert SQL[trigger:first_commit].count(";") == 1                       # nothing slow after the trigger
+    assert "ON public.writing_feedback" not in SQL[first_commit:]          # no DDL on the hot table after COMMIT
+    assert "SET LOCAL statement_timeout = '15min'" in SQL[backfill - 600:backfill]
     # FR-003: the guard is a definer function with a pinned path and no client EXECUTE.
     guard = SQL.split("fn_writing_score_pairs_append_only()", 1)[1].split("$$;", 2)[0]
     assert "SECURITY DEFINER" in guard and "SET search_path = pg_catalog, public, pg_temp" in guard

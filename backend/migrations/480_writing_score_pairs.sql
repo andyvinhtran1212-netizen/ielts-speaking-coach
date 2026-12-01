@@ -229,6 +229,17 @@ $$;
 REVOKE ALL ON FUNCTION public.fn_writing_feedback_ai_snapshot()
     FROM PUBLIC, anon, authenticated, service_role;
 
+-- ── Flags (FR-007, FR-010) ──────────────────────────────────────────────────
+INSERT INTO public.runtime_flags (key, enabled, note) VALUES
+    ('writing_score_pairs_record', false,
+     'SCOREPAIR-0102: record a score pair when a class Writing essay is returned. Off until the owner enables it.'),
+    ('writing_ai_snapshot_capture', true,
+     'SCOREPAIR-0102: false stops the writing_feedback AI snapshot trigger from capturing, effective at the next write.')
+ON CONFLICT (key) DO NOTHING;
+
+-- The trigger goes last: CREATE TRIGGER holds SHARE ROW EXCLUSIVE on writing_feedback
+-- (blocking grading writes) until COMMIT, so nothing slow may follow it in this
+-- transaction. lock_timeout above bounds the wait to acquire it.
 CREATE OR REPLACE TRIGGER trg_writing_feedback_ai_snapshot
     AFTER INSERT OR UPDATE OF overall_band_score, band_main_criterion, band_coherence_cohesion,
                               band_lexical_resource, band_grammatical_range
@@ -237,9 +248,20 @@ CREATE OR REPLACE TRIGGER trg_writing_feedback_ai_snapshot
     WHEN (NEW.source LIKE 'ai\_%')
     EXECUTE FUNCTION public.fn_writing_feedback_ai_snapshot();
 
--- ── Backfill: one snapshot for every AI (and pre-109 legacy) row that has none ─
+COMMIT;
+
+-- ── Backfill, in its OWN transaction after the trigger is live: one snapshot for every AI (and pre-109 legacy) row that has none ─
 -- Re-running adds nothing (NOT EXISTS). Legacy rows (source NULL) get
 -- source='legacy', legacy=true.
+BEGIN;
+-- Reads writing_feedback (ACCESS SHARE) and inserts only into the new snapshot
+-- table, so grading writes are never blocked. A cap on the run time keeps a very
+-- large table from running unbounded: on timeout the transaction rolls back whole
+-- and the file can simply be run again (idempotent). A feedback row written after
+-- the trigger went live and before this INSERT sees it can end up with two
+-- identical snapshots (no UNIQUE by design); readers take the newest per row.
+SET LOCAL statement_timeout = '15min';
+SET LOCAL lock_timeout = '5s';
 INSERT INTO public.writing_ai_score_snapshots
     (essay_id, writing_feedback_id, feedback_version, source, overall,
      band_main, band_cc, band_lr, band_gra, prompt_version_base, model_used,
@@ -254,13 +276,4 @@ SELECT f.essay_id, f.id, f.version, coalesce(f.source, 'legacy'), f.overall_band
  WHERE (f.source LIKE 'ai\_%' OR f.source IS NULL)
    AND NOT EXISTS (SELECT 1 FROM public.writing_ai_score_snapshots s
                     WHERE s.writing_feedback_id = f.id);
-
--- ── Flags (FR-007, FR-010) ──────────────────────────────────────────────────
-INSERT INTO public.runtime_flags (key, enabled, note) VALUES
-    ('writing_score_pairs_record', false,
-     'SCOREPAIR-0102: record a score pair when a class Writing essay is returned. Off until the owner enables it.'),
-    ('writing_ai_snapshot_capture', true,
-     'SCOREPAIR-0102: false stops the writing_feedback AI snapshot trigger from capturing, effective at the next write.')
-ON CONFLICT (key) DO NOTHING;
-
 COMMIT;
