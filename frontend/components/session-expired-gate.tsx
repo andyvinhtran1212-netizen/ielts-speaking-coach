@@ -12,6 +12,9 @@ export function SessionExpiredGate() {
   const [target, setTarget] = useState<{ href: string; english: boolean; saved: boolean } | null>(null);
   useEffect(() => {
     const onExpired = (event: Event) => {
+      // iOS Safari 15.0-15.3 has no native <dialog>.showModal(): do not claim, so the
+      // transport keeps its working redirect to /login.
+      if (typeof HTMLDialogElement === 'undefined' || typeof HTMLDialogElement.prototype.showModal !== 'function') return;
       event.preventDefault(); // claimed: the transport must not redirect
       const { pathname, search } = window.location;
       (window as unknown as Record<string, boolean>).__averSessionExpiredOpen = true; // the transport re-announces if this gate goes away

@@ -69,6 +69,22 @@ describe('session expired gate', () => {
     expect(screen.getByRole('alertdialog')).toBeTruthy();
   });
 
+  it('without native dialog support (iOS 15.0-15.3) it does not claim, so the transport redirects to /login', () => {
+    const proto = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
+    const saved = proto.showModal;
+    delete proto.showModal;
+    try {
+      render(<SessionExpiredGate />);
+      const event = new CustomEvent(SESSION_EXPIRED_EVENT, { cancelable: true });
+      act(() => { window.dispatchEvent(event); });
+      expect(event.defaultPrevented).toBe(false);
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect((window as unknown as Record<string, boolean>).__averSessionExpiredOpen).toBeUndefined();
+    } finally {
+      proto.showModal = saved;
+    }
+  });
+
   it('marks the claim open only while the gate is mounted, so the transport can re-announce afterwards', () => {
     const flag = () => (window as unknown as Record<string, boolean>).__averSessionExpiredOpen;
     render(<SessionExpiredGate />);
@@ -108,7 +124,7 @@ describe('session expired gate', () => {
     const api = readFileSync('public/js/api.js', 'utf8');
     expect(api).toContain(`'${SESSION_EXPIRED_EVENT}', { cancelable: true }`);
     expect(api).toContain("if (!_announceExpired()) window.location.href = '/login';");
-    expect(api).toContain('_expiredAnnounced && window.__averSessionExpiredOpen');
+    expect(api).toContain('_expiredAnnounced && /** @type {any} */ (window).__averSessionExpiredOpen');
     expect(api.indexOf('_announceDisplaced(displaced)')).toBeLessThan(api.indexOf('_announceExpired()) window.location'));
   });
 });
