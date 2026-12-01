@@ -12537,6 +12537,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reading/test/attempts/{attempt_id}/abandon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Abandon Reading Test Attempt
+         * @description EXAMREAD-0067 FR-012: abandon a self-selected Reading test.
+         *
+         *     Bearer only (a share-link guest has no Bearer: 401). 200
+         *     ``{attempt_id, status: "abandoned"}``, also when repeated. 404 when the
+         *     attempt is not the caller's. 409 ``{"reason": ...}``: ``already_submitted``,
+         *     ``not_self_selected`` (class item, mock sitting), ``resume_expired``,
+         *     ``time_expired`` (past ``time_limit``: the auto-submit has priority).
+         *     An abandoned attempt has no result.
+         */
+        post: operations["abandon_reading_test_attempt_api_reading_test_attempts__attempt_id__abandon_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reading/test/{test_id}/attempts/in-progress": {
         parameters: {
             query?: never;
@@ -50582,6 +50609,39 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Reading-Anon"?: string | null;
+            };
+            path: {
+                attempt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    abandon_reading_test_attempt_api_reading_test_attempts__attempt_id__abandon_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
             };
             path: {
                 attempt_id: string;
