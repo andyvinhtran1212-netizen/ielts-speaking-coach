@@ -37,7 +37,7 @@ BEGIN
 END
 $guard$;
 
-DROP FUNCTION IF EXISTS public.fn_trial_settle(uuid, uuid, text, numeric);
+DROP FUNCTION IF EXISTS public.fn_trial_settle(uuid, uuid, text, numeric, numeric);
 DROP FUNCTION IF EXISTS public.fn_trial_reserve(uuid, text, uuid, jsonb);
 DROP TABLE IF EXISTS public.trial_spend_ledger;
 DROP TABLE IF EXISTS public.trial_speaking_results;

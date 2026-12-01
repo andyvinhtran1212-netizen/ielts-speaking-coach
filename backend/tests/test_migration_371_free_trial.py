@@ -27,8 +27,22 @@ FORWARD = (MIGRATIONS / NAME).read_text(encoding="utf-8")
 ROLLBACK = (MIGRATIONS / "rollback" / NAME).read_text(encoding="utf-8")
 TRIAL_TABLES = ("trial_accounts", "trial_usage", "trial_rate_events", "trial_captcha_tokens",
                 "trial_email_tombstones", "trial_writing_submissions", "trial_speaking_results", "trial_spend_ledger")
-LIMITS = {"day_count": 5, "total_count": 20, "reserve_usd": 0.6, "day_usd_cap": 5, "total_usd_cap": 150,
-          "in_flight_hours": 4}
+LIMITS = {"day_count": 5, "total_count": 20, "in_flight_hours": 4,
+          "reserve_anthropic_usd": 0.6, "reserve_openai_usd": 0,
+          "day_cap_anthropic": 5, "day_cap_openai": 5, "day_cap_total": 5,
+          "total_cap_anthropic": 150, "total_cap_openai": 150, "total_cap_total": 150}
+
+
+def _conv(limits: dict) -> dict:
+    """Older tests spell one anthropic-only budget (reserve_usd / day_usd_cap / total_usd_cap)."""
+    out = dict(limits)
+    if "reserve_usd" in out:
+        out["reserve_anthropic_usd"], out["reserve_openai_usd"] = out.pop("reserve_usd"), 0
+    if "day_usd_cap" in out:
+        out["day_cap_anthropic"] = out["day_cap_openai"] = out["day_cap_total"] = out.pop("day_usd_cap")
+    if "total_usd_cap" in out:
+        out["total_cap_anthropic"] = out["total_cap_openai"] = out["total_cap_total"] = out.pop("total_usd_cap")
+    return out
 
 # Tables whose rows are keyed by user_id, and by student_id (joined through students).
 USER_KEYED = (
@@ -130,12 +144,12 @@ class Harness:
     async def reserve(self, uid, kind="speaking", key=None, limits=None, con=None):
         raw = await (con or self.con).fetchval(
             "SELECT fn_trial_reserve($1, $2, $3, $4::jsonb)::text", uid, kind, key or uuid4(),
-            json.dumps(LIMITS if limits is None else limits))
+            json.dumps(_conv(LIMITS if limits is None else limits)))
         return json.loads(raw)
 
-    async def settle(self, uid, reservation_id, outcome="settled", actual=None):
+    async def settle(self, uid, reservation_id, outcome="settled", actual=None, actual_openai=None):
         raw = await self.con.fetchval(
-            "SELECT fn_trial_settle($1, $2, $3, $4)::text", uid, reservation_id, outcome, actual)
+            "SELECT fn_trial_settle($1, $2, $3, $4, $5)::text", uid, reservation_id, outcome, actual, actual_openai)
         return json.loads(raw)
 
     async def mark(self, uid):
@@ -207,7 +221,7 @@ async def test_rls_on_and_clients_have_no_privilege_on_tables_functions_or_the_v
         assert not await pg.con.fetchval(f"SELECT has_table_privilege('{role}', '{view}', 'SELECT')")
     assert await pg.con.fetchval(f"SELECT has_schema_privilege('service_role', '{pg.schema}_tp', 'USAGE')")
     assert await pg.con.fetchval(f"SELECT has_table_privilege('service_role', '{view}', 'SELECT')")
-    for signature in ("fn_trial_reserve(uuid,text,uuid,jsonb)", "fn_trial_settle(uuid,uuid,text,numeric)"):
+    for signature in ("fn_trial_reserve(uuid,text,uuid,jsonb)", "fn_trial_settle(uuid,uuid,text,numeric,numeric)"):
         for role in ("anon", "authenticated"):
             assert not await pg.con.fetchval(f"SELECT has_function_privilege('{role}', '{pg.schema}.{signature}', 'EXECUTE')")
         assert await pg.con.fetchval(f"SELECT has_function_privilege('service_role', '{pg.schema}.{signature}', 'EXECUTE')")
@@ -235,9 +249,9 @@ async def test_service_role_cannot_write_the_money_tables_directly(pg):
     await pg.con.execute("SET ROLE service_role")
     try:
         assert await pg.con.fetchval("SELECT count(*) FROM trial_usage") == 1
-        assert await pg.con.fetchval("SELECT count(*) FROM trial_spend_ledger") == 1
+        assert await pg.con.fetchval("SELECT count(*) FROM trial_spend_ledger") == 2
         for sql in ("UPDATE trial_spend_ledger SET spent_usd = 0", "DELETE FROM trial_spend_ledger",
-                    "INSERT INTO trial_spend_ledger (vn_day, spent_usd) VALUES (current_date - 3, 1)",
+                    "INSERT INTO trial_spend_ledger (vn_day, provider, spent_usd) VALUES (current_date - 3, 'openai', 1)",
                     "UPDATE trial_usage SET reserved_usd = 0", "DELETE FROM trial_usage"):
             with pytest.raises(asyncpg.InsufficientPrivilegeError):
                 await pg.con.execute(sql)
@@ -250,9 +264,10 @@ async def test_service_role_cannot_write_the_money_tables_directly(pg):
 async def test_nan_cannot_be_stored_in_the_money_columns(pg):
     uid = await pg.user()
     await pg.account(uid)
-    for sql in ("INSERT INTO trial_spend_ledger (vn_day, spent_usd) VALUES (current_date, 'NaN')",
+    for sql in ("INSERT INTO trial_spend_ledger (vn_day, provider, spent_usd) VALUES (current_date, 'openai', 'NaN')",
                 "INSERT INTO trial_usage (user_id, kind, vn_day, status, request_key, reserved_usd) "
-                f"VALUES ('{uid}', 'speaking', current_date, 'reserved', gen_random_uuid(), 'NaN')"):
+                f"VALUES ('{uid}', 'speaking', current_date, 'reserved', gen_random_uuid(), 'NaN')",
+                "INSERT INTO trial_spend_ledger (vn_day, provider, spent_usd) VALUES (current_date, 'google', 1)"):
         with pytest.raises(asyncpg.CheckViolationError):
             await pg.con.execute(sql)
 
@@ -411,7 +426,8 @@ async def test_no_account_blocked_and_invalid_limits_refuse(pg):
     assert (await pg.reserve(ok, limits={**LIMITS, "day_count": "many"}))["reason"] == "limits_invalid"
     assert (await pg.reserve(ok, limits={**LIMITS, "reserve_usd": -1}))["reason"] == "limits_invalid"
     for bad in ("NaN", "Infinity", "-Infinity"):
-        for key in ("reserve_usd", "day_usd_cap", "total_usd_cap"):
+        for key in ("reserve_anthropic_usd", "reserve_openai_usd", "day_cap_anthropic", "day_cap_openai",
+                    "day_cap_total", "total_cap_anthropic", "total_cap_openai", "total_cap_total"):
             assert (await pg.reserve(ok, limits={**LIMITS, key: bad}))["reason"] == "limits_invalid", (key, bad)
     for key in ("day_count", "total_count"):
         for bad in ("NaN", "Infinity", 1.5):
@@ -491,22 +507,80 @@ async def test_erasing_an_account_never_lowers_the_site_spend(pg):
     assert await pg.con.fetchval("SELECT sum(spent_usd) FROM trial_spend_ledger") == 2
 
 
+def _split(**kw) -> dict:
+    return {**LIMITS, "in_flight_hours": 0, **kw}
+
+
+@pytest.mark.asyncio
+async def test_each_provider_has_its_own_day_and_total_cap_and_a_combined_one(pg):
+    uid = await pg.user()
+    await pg.account(uid)
+    two = _split(day_count=50, total_count=500, reserve_anthropic_usd=1, reserve_openai_usd=0.5)
+    # anthropic day cap hit first (1 + 1 > 1.5) while openai and the combined cap still have room
+    assert (await pg.reserve(uid, limits={**two, "day_cap_anthropic": 1.5}))["granted"]
+    assert (await pg.reserve(uid, limits={**two, "day_cap_anthropic": 1.5}))["reason"] == "day_budget"
+    # openai day cap (0.5 + 0.5 > 0.8) stops it although anthropic has room
+    assert (await pg.reserve(uid, limits={**two, "day_cap_openai": 0.8}))["reason"] == "day_budget"
+    # the combined day cap (1.5 + 1.5 > 2.5) stops it although each provider is under its own
+    assert (await pg.reserve(uid, limits={**two, "day_cap_total": 2.5}))["reason"] == "day_budget"
+    # total caps follow the same three rules
+    assert (await pg.reserve(uid, limits={**two, "total_cap_anthropic": 1.5}))["reason"] == "total_budget"
+    assert (await pg.reserve(uid, limits={**two, "total_cap_openai": 0.8}))["reason"] == "total_budget"
+    assert (await pg.reserve(uid, limits={**two, "total_cap_total": 2.5}))["reason"] == "total_budget"
+    assert (await pg.reserve(uid, limits=two))["granted"]
+
+
+@pytest.mark.asyncio
+async def test_the_ledger_and_usage_split_by_provider_and_settle_each_one(pg):
+    uid = await pg.user()
+    await pg.account(uid)
+    two = _split(reserve_anthropic_usd=1, reserve_openai_usd=0.5)
+    r = await pg.reserve(uid, limits=two)
+    rows = {k: float(v) for k, v in await pg.con.fetch("SELECT provider, spent_usd FROM trial_spend_ledger")}
+    assert rows == {"anthropic": 1, "openai": 0.5}
+    assert await pg.con.fetchval("SELECT reserved_usd FROM trial_usage") == 1.5
+    result = await pg.settle(uid, r["reservation_id"], "settled", 0.25, 0.9)    # anthropic cheaper, openai overran
+    assert result["overrun"] is True
+    rows = {k: float(v) for k, v in await pg.con.fetch("SELECT provider, spent_usd FROM trial_spend_ledger")}
+    assert rows == {"anthropic": 0.25, "openai": 0.5}                            # openai never counts above its hold
+    assert float(await pg.con.fetchval("SELECT actual_usd FROM trial_usage")) == pytest.approx(1.15)
+    r2 = await pg.reserve(uid, limits=two)
+    await pg.settle(uid, r2["reservation_id"], "released")
+    rows = {k: float(v) for k, v in await pg.con.fetch("SELECT provider, spent_usd FROM trial_spend_ledger")}
+    assert rows == {"anthropic": 0.25, "openai": 0.5}
+    r3 = await pg.reserve(uid, limits=two)
+    await pg.settle(uid, r3["reservation_id"], "settled")                        # no actuals: they cost what they held
+    rows = {k: float(v) for k, v in await pg.con.fetch("SELECT provider, spent_usd FROM trial_spend_ledger")}
+    assert rows == {"anthropic": 1.25, "openai": 1.0}
+
+
+@pytest.mark.asyncio
+async def test_usage_reserved_is_always_the_provider_sum(pg):
+    uid = await pg.user()
+    await pg.account(uid)
+    with pytest.raises(asyncpg.CheckViolationError):
+        await pg.con.execute(
+            "INSERT INTO trial_usage (user_id, kind, vn_day, status, request_key, reserved_anthropic_usd, "
+            f"reserved_openai_usd, reserved_usd) VALUES ('{uid}', 'speaking', current_date, 'reserved', "
+            "gen_random_uuid(), 1, 1, 5)")
+
+
 @pytest.mark.asyncio
 async def test_the_ledger_follows_reserve_settle_and_release(pg):
     uid = await pg.user()
     await pg.account(uid)
     limits = {**LIMITS, "reserve_usd": 1.5, "in_flight_hours": 0}
     first = await pg.reserve(uid, limits=limits)
-    assert await pg.con.fetchval("SELECT spent_usd FROM trial_spend_ledger") == 1.5
+    assert await pg.con.fetchval("SELECT spent_usd FROM trial_spend_ledger WHERE provider = 'anthropic'") == 1.5
     await pg.settle(uid, first["reservation_id"], "settled", 0.5)       # cost 0.5 of 1.5 reserved
-    assert await pg.con.fetchval("SELECT spent_usd FROM trial_spend_ledger") == 0.5
+    assert await pg.con.fetchval("SELECT spent_usd FROM trial_spend_ledger WHERE provider = 'anthropic'") == 0.5
     second = await pg.reserve(uid, limits=limits)
-    assert await pg.con.fetchval("SELECT spent_usd FROM trial_spend_ledger") == 2.0
+    assert await pg.con.fetchval("SELECT spent_usd FROM trial_spend_ledger WHERE provider = 'anthropic'") == 2.0
     await pg.settle(uid, second["reservation_id"], "released")
-    assert await pg.con.fetchval("SELECT spent_usd FROM trial_spend_ledger") == 0.5
+    assert await pg.con.fetchval("SELECT spent_usd FROM trial_spend_ledger WHERE provider = 'anthropic'") == 0.5
     third = await pg.reserve(uid, limits=limits)
     await pg.settle(uid, third["reservation_id"], "settled", 9.0)        # overrun counts what was reserved
-    assert await pg.con.fetchval("SELECT spent_usd FROM trial_spend_ledger") == 2.0
+    assert await pg.con.fetchval("SELECT spent_usd FROM trial_spend_ledger WHERE provider = 'anthropic'") == 2.0
 
 
 @pytest.mark.asyncio

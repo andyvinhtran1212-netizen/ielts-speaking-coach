@@ -31,8 +31,9 @@
 -- SPEC DRIFT (advisor-accepted 2026-12-01, SA must confirm): plan.md allows 371
 -- to change fn_ai_budget_reserve (scopes trial_*, period kind total). This
 -- migration does NOT touch the shared budget function of the class grading path
--- (333/340/367): the trial caps live in fn_trial_reserve and T002 also reserves on
--- the shared budget so trial spend still counts on anthropic/total. Configurable
+-- (333/340/367): the trial caps live in fn_trial_reserve, per provider (anthropic,
+-- openai) and combined (FR-004), read from an anonymous ledger; trial spend never
+-- draws on the platform's own anthropic/openai/total budgets. Configurable
 -- caps (0080 / migration 471) build on this later. Hence the rollback has no
 -- budget function to restore. Second drift: `earliest` of the evidence view is
 -- the account's created_at (no per-table timestamp is assumed), not the minimum
@@ -198,8 +199,14 @@ CREATE TABLE IF NOT EXISTS public.trial_usage (
                      CHECK (status IN ('reserved', 'consumed', 'released', 'filtered')),
     request_key  uuid NOT NULL,
     reason       text,
+    -- Spend per provider (FR-004): reserved_usd is always the sum of the two.
+    reserved_anthropic_usd numeric(10, 4) NOT NULL DEFAULT 0 CHECK (reserved_anthropic_usd >= 0 AND reserved_anthropic_usd <> 'NaN'),
+    reserved_openai_usd    numeric(10, 4) NOT NULL DEFAULT 0 CHECK (reserved_openai_usd >= 0 AND reserved_openai_usd <> 'NaN'),
     reserved_usd numeric(10, 4) NOT NULL CHECK (reserved_usd >= 0 AND reserved_usd <> 'NaN'),
+    actual_anthropic_usd   numeric(10, 4) CHECK (actual_anthropic_usd IS NULL OR (actual_anthropic_usd >= 0 AND actual_anthropic_usd <> 'NaN')),
+    actual_openai_usd      numeric(10, 4) CHECK (actual_openai_usd IS NULL OR (actual_openai_usd >= 0 AND actual_openai_usd <> 'NaN')),
     actual_usd   numeric(10, 4) CHECK (actual_usd IS NULL OR (actual_usd >= 0 AND actual_usd <> 'NaN')),
+    CONSTRAINT trial_usage_reserved_is_sum CHECK (reserved_usd = reserved_anthropic_usd + reserved_openai_usd),
     created_at   timestamptz NOT NULL DEFAULT now(),
     settled_at   timestamptz,
     CONSTRAINT trial_usage_user_request_key UNIQUE (user_id, request_key),
@@ -221,10 +228,14 @@ CREATE TABLE IF NOT EXISTS public.trial_rate_events (
 -- for the site outlives any one learner: erasing an account deletes its
 -- trial_usage rows, never this ledger, which names no user. One row per Vietnam
 -- day: spent_usd = what reservations hold plus what settled lines cost (never more
--- than they reserved). The day and total caps are read from here.
+-- than they reserved). The day and total caps are read from here. One row per
+-- day and provider, so FR-004 caps hold per provider and in total (the trial
+-- never draws on the platform's own anthropic/openai/total budgets).
 CREATE TABLE IF NOT EXISTS public.trial_spend_ledger (
-    vn_day    date PRIMARY KEY,
-    spent_usd numeric(12, 4) NOT NULL DEFAULT 0 CHECK (spent_usd >= 0 AND spent_usd <> 'NaN')
+    vn_day    date NOT NULL,
+    provider  text NOT NULL CHECK (provider IN ('anthropic', 'openai')),
+    spent_usd numeric(12, 4) NOT NULL DEFAULT 0 CHECK (spent_usd >= 0 AND spent_usd <> 'NaN'),
+    PRIMARY KEY (vn_day, provider)
 );
 
 CREATE TABLE IF NOT EXISTS public.trial_captcha_tokens (
@@ -287,7 +298,11 @@ BEGIN
 END
 $rls$;
 
--- 6. Reserve (all caps enforced here; a missing limit refuses).
+-- 6. Reserve (all caps enforced here; a missing limit refuses). p_limits keys:
+--    day_count, total_count, in_flight_hours,
+--    reserve_anthropic_usd, reserve_openai_usd (what this run holds),
+--    day_cap_anthropic, day_cap_openai, day_cap_total,
+--    total_cap_anthropic, total_cap_openai, total_cap_total (USD, site wide).
 CREATE OR REPLACE FUNCTION public.fn_trial_reserve(
     p_user_id uuid, p_kind text, p_request_key uuid, p_limits jsonb)
 RETURNS jsonb
@@ -298,15 +313,23 @@ DECLARE
     v_existing     public.trial_usage%ROWTYPE;
     v_day_count    integer;
     v_total_count  integer;
-    v_day_usd      numeric;
-    v_total_usd    numeric;
     v_lim_day      integer;
     v_lim_total    integer;
-    v_reserve_usd  numeric;
-    v_cap_day_usd  numeric;
-    v_cap_tot_usd  numeric;
+    v_res_a        numeric;
+    v_res_o        numeric;
+    v_dcap_a       numeric;
+    v_dcap_o       numeric;
+    v_dcap_t       numeric;
+    v_tcap_a       numeric;
+    v_tcap_o       numeric;
+    v_tcap_t       numeric;
+    v_day_a        numeric;
+    v_day_o        numeric;
+    v_tot_a        numeric;
+    v_tot_o        numeric;
     v_window       interval;
     v_id           uuid;
+    v_nan          numeric[] := ARRAY['NaN', 'Infinity', '-Infinity']::numeric[];
 BEGIN
     IF p_kind IS NULL OR p_kind NOT IN ('speaking', 'writing') THEN
         RAISE EXCEPTION 'trial_invalid_kind' USING ERRCODE = '22023';
@@ -318,24 +341,31 @@ BEGIN
         RAISE EXCEPTION 'trial_reserve_requires_read_committed';
     END IF;
 
-    -- Fail closed: every limit must be present and a non-negative number.
+    -- Fail closed: every limit must be present and a finite non-negative number.
     BEGIN
-        v_lim_day     := (p_limits ->> 'day_count')::integer;
-        v_lim_total   := (p_limits ->> 'total_count')::integer;
-        v_reserve_usd := (p_limits ->> 'reserve_usd')::numeric;
-        v_cap_day_usd := (p_limits ->> 'day_usd_cap')::numeric;
-        v_cap_tot_usd := (p_limits ->> 'total_usd_cap')::numeric;
-        v_window      := pg_catalog.make_interval(hours => (p_limits ->> 'in_flight_hours')::integer);
+        v_lim_day   := (p_limits ->> 'day_count')::integer;
+        v_lim_total := (p_limits ->> 'total_count')::integer;
+        v_res_a     := (p_limits ->> 'reserve_anthropic_usd')::numeric;
+        v_res_o     := (p_limits ->> 'reserve_openai_usd')::numeric;
+        v_dcap_a    := (p_limits ->> 'day_cap_anthropic')::numeric;
+        v_dcap_o    := (p_limits ->> 'day_cap_openai')::numeric;
+        v_dcap_t    := (p_limits ->> 'day_cap_total')::numeric;
+        v_tcap_a    := (p_limits ->> 'total_cap_anthropic')::numeric;
+        v_tcap_o    := (p_limits ->> 'total_cap_openai')::numeric;
+        v_tcap_t    := (p_limits ->> 'total_cap_total')::numeric;
+        v_window    := pg_catalog.make_interval(hours => (p_limits ->> 'in_flight_hours')::integer);
     EXCEPTION WHEN others THEN
         RETURN pg_catalog.jsonb_build_object('granted', false, 'reason', 'limits_invalid');
     END;
-    IF v_lim_day IS NULL OR v_lim_total IS NULL OR v_reserve_usd IS NULL OR v_cap_day_usd IS NULL
-       OR v_cap_tot_usd IS NULL OR v_window IS NULL
-       OR v_lim_day < 0 OR v_lim_total < 0 OR v_reserve_usd < 0 OR v_cap_day_usd < 0 OR v_cap_tot_usd < 0
-       OR v_reserve_usd IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)
-       OR v_cap_day_usd IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)
-       OR v_cap_tot_usd IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)
-       OR v_window < interval '0' THEN
+    IF v_lim_day IS NULL OR v_lim_total IS NULL OR v_window IS NULL
+       OR v_res_a IS NULL OR v_res_o IS NULL OR v_dcap_a IS NULL OR v_dcap_o IS NULL OR v_dcap_t IS NULL
+       OR v_tcap_a IS NULL OR v_tcap_o IS NULL OR v_tcap_t IS NULL
+       OR v_lim_day < 0 OR v_lim_total < 0 OR v_window < interval '0'
+       OR v_res_a < 0 OR v_res_o < 0 OR v_dcap_a < 0 OR v_dcap_o < 0 OR v_dcap_t < 0
+       OR v_tcap_a < 0 OR v_tcap_o < 0 OR v_tcap_t < 0
+       OR v_res_a = ANY (v_nan) OR v_res_o = ANY (v_nan)
+       OR v_dcap_a = ANY (v_nan) OR v_dcap_o = ANY (v_nan) OR v_dcap_t = ANY (v_nan)
+       OR v_tcap_a = ANY (v_nan) OR v_tcap_o = ANY (v_nan) OR v_tcap_t = ANY (v_nan) THEN
         RETURN pg_catalog.jsonb_build_object('granted', false, 'reason', 'limits_invalid');
     END IF;
 
@@ -375,22 +405,29 @@ BEGIN
         RETURN pg_catalog.jsonb_build_object('granted', false, 'reason', 'total_limit');
     END IF;
 
-    -- Site USD from the anonymous ledger, so erasing an account never lowers it.
-    SELECT coalesce((SELECT spent_usd FROM public.trial_spend_ledger WHERE vn_day = v_day), 0),
-           coalesce((SELECT sum(spent_usd) FROM public.trial_spend_ledger), 0)
-      INTO v_day_usd, v_total_usd;
-    IF v_day_usd + v_reserve_usd > v_cap_day_usd THEN
+    -- Site USD per provider from the anonymous ledger, so erasing an account never lowers it.
+    SELECT coalesce(sum(spent_usd) FILTER (WHERE provider = 'anthropic' AND vn_day = v_day), 0),
+           coalesce(sum(spent_usd) FILTER (WHERE provider = 'openai' AND vn_day = v_day), 0),
+           coalesce(sum(spent_usd) FILTER (WHERE provider = 'anthropic'), 0),
+           coalesce(sum(spent_usd) FILTER (WHERE provider = 'openai'), 0)
+      INTO v_day_a, v_day_o, v_tot_a, v_tot_o
+      FROM public.trial_spend_ledger;
+    IF v_day_a + v_res_a > v_dcap_a OR v_day_o + v_res_o > v_dcap_o
+       OR v_day_a + v_day_o + v_res_a + v_res_o > v_dcap_t THEN
         RETURN pg_catalog.jsonb_build_object('granted', false, 'reason', 'day_budget');
     END IF;
-    IF v_total_usd + v_reserve_usd > v_cap_tot_usd THEN
+    IF v_tot_a + v_res_a > v_tcap_a OR v_tot_o + v_res_o > v_tcap_o
+       OR v_tot_a + v_tot_o + v_res_a + v_res_o > v_tcap_t THEN
         RETURN pg_catalog.jsonb_build_object('granted', false, 'reason', 'total_budget');
     END IF;
 
-    INSERT INTO public.trial_usage (user_id, kind, vn_day, status, request_key, reserved_usd)
-    VALUES (p_user_id, p_kind, v_day, 'reserved', p_request_key, v_reserve_usd)
+    INSERT INTO public.trial_usage (user_id, kind, vn_day, status, request_key,
+                                    reserved_anthropic_usd, reserved_openai_usd, reserved_usd)
+    VALUES (p_user_id, p_kind, v_day, 'reserved', p_request_key, v_res_a, v_res_o, v_res_a + v_res_o)
     RETURNING id INTO v_id;
-    INSERT INTO public.trial_spend_ledger (vn_day, spent_usd) VALUES (v_day, v_reserve_usd)
-    ON CONFLICT (vn_day) DO UPDATE SET spent_usd = public.trial_spend_ledger.spent_usd + EXCLUDED.spent_usd;
+    INSERT INTO public.trial_spend_ledger (vn_day, provider, spent_usd) VALUES
+        (v_day, 'anthropic', v_res_a), (v_day, 'openai', v_res_o)
+    ON CONFLICT (vn_day, provider) DO UPDATE SET spent_usd = public.trial_spend_ledger.spent_usd + EXCLUDED.spent_usd;
     RETURN pg_catalog.jsonb_build_object('granted', true, 'reason', 'ok', 'reservation_id', v_id);
 END $$;
 
@@ -398,44 +435,62 @@ REVOKE ALL ON FUNCTION public.fn_trial_reserve(uuid, text, uuid, jsonb) FROM PUB
 GRANT EXECUTE ON FUNCTION public.fn_trial_reserve(uuid, text, uuid, jsonb) TO service_role;
 
 -- 7. Settle: by reservation id AND user AND status, never by request key alone.
+--    An actual left NULL means "the provider cost what it reserved".
 CREATE OR REPLACE FUNCTION public.fn_trial_settle(
-    p_user_id uuid, p_reservation_id uuid, p_outcome text, p_actual_usd numeric DEFAULT NULL)
+    p_user_id uuid, p_reservation_id uuid, p_outcome text,
+    p_actual_anthropic_usd numeric DEFAULT NULL, p_actual_openai_usd numeric DEFAULT NULL)
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     v_row public.trial_usage%ROWTYPE;
+    v_eff_a numeric;
+    v_eff_o numeric;
+    v_nan numeric[] := ARRAY['NaN', 'Infinity', '-Infinity']::numeric[];
 BEGIN
     IF p_outcome IS NULL OR p_outcome NOT IN ('settled', 'released', 'timeout_settled') THEN
         RAISE EXCEPTION 'trial_invalid_outcome' USING ERRCODE = '22023';
     END IF;
-    IF p_actual_usd IS NOT NULL AND (p_actual_usd < 0
-       OR p_actual_usd IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)) THEN
+    IF (p_actual_anthropic_usd IS NOT NULL AND (p_actual_anthropic_usd < 0 OR p_actual_anthropic_usd = ANY (v_nan)))
+       OR (p_actual_openai_usd IS NOT NULL AND (p_actual_openai_usd < 0 OR p_actual_openai_usd = ANY (v_nan))) THEN
         RAISE EXCEPTION 'trial_invalid_amount' USING ERRCODE = '22023';
     END IF;
     UPDATE public.trial_usage
        SET status     = CASE WHEN p_outcome = 'released' THEN 'released' ELSE 'consumed' END,
            reason     = CASE WHEN p_outcome = 'timeout_settled' THEN 'timeout_settled' ELSE reason END,
-           actual_usd = CASE WHEN p_outcome = 'released' THEN NULL ELSE p_actual_usd END,
+           actual_anthropic_usd = CASE WHEN p_outcome = 'released' THEN NULL ELSE p_actual_anthropic_usd END,
+           actual_openai_usd    = CASE WHEN p_outcome = 'released' THEN NULL ELSE p_actual_openai_usd END,
+           actual_usd = CASE WHEN p_outcome = 'released'
+                              OR (p_actual_anthropic_usd IS NULL AND p_actual_openai_usd IS NULL) THEN NULL
+                             ELSE coalesce(p_actual_anthropic_usd, reserved_anthropic_usd)
+                                + coalesce(p_actual_openai_usd, reserved_openai_usd) END,
            settled_at = pg_catalog.now()
      WHERE id = p_reservation_id AND user_id = p_user_id AND status = 'reserved'
     RETURNING * INTO v_row;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'reservation_not_found' USING ERRCODE = 'P0002';
     END IF;
-    -- The ledger held reserved_usd; a settled line costs at most that, a released one nothing.
+    -- The ledger held reserved amounts; a settled line costs at most that, a released one nothing.
+    IF v_row.status = 'released' THEN
+        v_eff_a := 0;
+        v_eff_o := 0;
+    ELSE
+        v_eff_a := least(coalesce(v_row.actual_anthropic_usd, v_row.reserved_anthropic_usd), v_row.reserved_anthropic_usd);
+        v_eff_o := least(coalesce(v_row.actual_openai_usd, v_row.reserved_openai_usd), v_row.reserved_openai_usd);
+    END IF;
     UPDATE public.trial_spend_ledger
-       SET spent_usd = greatest(0, spent_usd - v_row.reserved_usd
-                       + CASE WHEN v_row.status = 'released' THEN 0
-                              ELSE least(coalesce(v_row.actual_usd, v_row.reserved_usd), v_row.reserved_usd) END)
+       SET spent_usd = greatest(0, spent_usd - CASE provider WHEN 'anthropic' THEN v_row.reserved_anthropic_usd
+                                                             ELSE v_row.reserved_openai_usd END
+                       + CASE provider WHEN 'anthropic' THEN v_eff_a ELSE v_eff_o END)
      WHERE vn_day = v_row.vn_day;
     RETURN pg_catalog.jsonb_build_object(
         'status', v_row.status,
         'reserved_usd', v_row.reserved_usd,
-        'overrun', v_row.actual_usd IS NOT NULL AND v_row.actual_usd > v_row.reserved_usd);
+        'overrun', coalesce(v_row.actual_anthropic_usd > v_row.reserved_anthropic_usd, false)
+                OR coalesce(v_row.actual_openai_usd > v_row.reserved_openai_usd, false));
 END $$;
 
-REVOKE ALL ON FUNCTION public.fn_trial_settle(uuid, uuid, text, numeric) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.fn_trial_settle(uuid, uuid, text, numeric) TO service_role;
+REVOKE ALL ON FUNCTION public.fn_trial_settle(uuid, uuid, text, numeric, numeric) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.fn_trial_settle(uuid, uuid, text, numeric, numeric) TO service_role;
 
 -- 8. Private audio bucket (FR-033), guarded like account-exports (500).
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
@@ -492,7 +547,7 @@ BEGIN
             AND has_table_privilege('service_role', 'trial_private.v_user_activation_evidence', 'SELECT')) THEN
         RAISE EXCEPTION 'evidence_view_service_role_missing';
     END IF;
-    FOREACH t IN ARRAY ARRAY['fn_trial_reserve(uuid,text,uuid,jsonb)', 'fn_trial_settle(uuid,uuid,text,numeric)'] LOOP
+    FOREACH t IN ARRAY ARRAY['fn_trial_reserve(uuid,text,uuid,jsonb)', 'fn_trial_settle(uuid,uuid,text,numeric,numeric)'] LOOP
         v_fn := ('public.' || t)::regprocedure;
         IF NOT (SELECT prosecdef FROM pg_proc WHERE oid = v_fn)
            OR (SELECT proconfig FROM pg_proc WHERE oid = v_fn) IS DISTINCT FROM ARRAY['search_path=pg_catalog, pg_temp']
