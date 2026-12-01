@@ -96,6 +96,18 @@ BEGIN
     -- another live entitlement of the same course.
     IF NOT EXISTS (SELECT 1 FROM public.entitlements
                     WHERE source = 'access_code' AND source_ref = NEW.id AND user_id = NEW.used_by) THEN
+        -- Bound the wait for the learner's lock (repo convention: 5s). It lives in
+        -- the function because the admin INSERT goes through PostgREST and cannot
+        -- SET LOCAL itself; 55P03 is retryable (the API answers 503 grant_conflict)
+        -- and rolls the statement back, so no code or grant is left behind.
+        -- Only when the caller has none: a stricter bound already in force (e.g. the
+        -- 3s of fn_activation_serialize, 359) must not be loosened by this trigger.
+        -- set_config(..., true) is transaction-scoped: the bound stays for the rest of
+        -- the transaction that fired the trigger, on the redemption path as well as the
+        -- admin one (advisor decision, H37).
+        IF current_setting('lock_timeout') = '0' THEN
+            PERFORM set_config('lock_timeout', '5s', true);
+        END IF;
         PERFORM public.fn_credit_lock_user(NEW.used_by);
         -- The clock is read AFTER the lock is held, never statement_timestamp():
         -- statements may start in the opposite order to the order in which they
@@ -153,7 +165,7 @@ DECLARE
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = v_fn AND prosecdef
                       AND proconfig = ARRAY['search_path=pg_catalog, pg_temp']
-                      AND prosrc LIKE '%already_has_course%') THEN
+                      AND prosrc LIKE '%already_has_course%' AND prosrc LIKE '%lock_timeout%') THEN
         RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '511 postcondition: definer/search_path/body';
     END IF;
     IF EXISTS (SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
