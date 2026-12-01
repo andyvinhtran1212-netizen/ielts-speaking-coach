@@ -22,13 +22,19 @@ function skillOf(config, key) {
 
 /**
  * @param {unknown} publicConfig the public-config body, or null/undefined when it could not be read
- * @param {{ status?: number, code?: string } | null | undefined} viewerStatus
+ * @param {{ status?: number, code?: string, detail?: unknown, eligible?: boolean } | null | undefined} viewerStatus
  *   null for a visitor without a session (never call /api/trial/status for them);
- *   otherwise the status code (and error `code`) of the status read
+ *   otherwise what the status read gave: a 200 body's `eligible` (false for an
+ *   account that may not try — the backend answers 200 `eligible:false` when the
+ *   programme is closed too), or the error's status with `code` / string `detail`
+ *   (api.js keeps `{detail: "trial_not_eligible"}` as a string `detail`)
  * @returns {TrialEntryView}
  */
 export function trialEntryView(publicConfig, viewerStatus) {
-  if (viewerStatus && viewerStatus.status === 403 && viewerStatus.code === 'trial_not_eligible') return 'hidden';
+  if (viewerStatus) {
+    if (viewerStatus.eligible === false) return 'hidden';
+    if (viewerStatus.status === 403 && (viewerStatus.code === 'trial_not_eligible' || viewerStatus.detail === 'trial_not_eligible')) return 'hidden';
+  }
   const skills = [skillOf(publicConfig, 'writing'), skillOf(publicConfig, 'speaking')];
   if (skills.some((s) => s && s.open === true)) return 'open';
   if (skills.every((s) => s && s.reason === 'site_daily_exhausted')) return 'site_exhausted';
@@ -72,3 +78,51 @@ export function trialDailyLimitText(publicConfig) {
 }
 
 export const TRIAL_EXHAUSTED_LINE = 'Hôm nay đã hết lượt chấm thử · mở lại 00:00';
+
+/**
+ * Reads the public config and, only when `signedIn`, the viewer's trial status
+ * through the browser transport (`window.api.getWith`), then returns
+ * `{ view, config }`. Never throws: any failure is the 'paused' look.
+ * @param {{ getWith: Function }} api
+ * @param {boolean} signedIn
+ */
+export async function loadTrialEntry(api, signedIn) {
+  const opts = { noRedirect: true };
+  let config = null;
+  try {
+    config = await api.getWith('/api/trial/public-config', undefined, opts);
+  } catch {
+    config = null;
+  }
+  let viewer = null;
+  if (signedIn) {
+    try {
+      const body = await api.getWith('/api/trial/status', undefined, opts);
+      viewer = { status: 200, eligible: body && typeof body === 'object' ? body.eligible : undefined };
+    } catch (error) {
+      const e = error && typeof error === 'object' ? error : {};
+      viewer = { status: e.status ?? 0, code: e.code, detail: e.detail };
+    }
+  }
+  return { view: trialEntryView(config, viewer), config };
+}
+
+/**
+ * Calls `run(api)` once the browser transport exists: now if `win.api` is
+ * there, otherwise when the runtime boundary announces it (api.js loads after
+ * the page's first effects). Returns an unsubscribe function.
+ * @param {{ api?: { getWith?: Function }, addEventListener: Function, removeEventListener: Function }} win
+ */
+export function whenApiReady(win, run) {
+  const ready = () => (win.api && typeof win.api.getWith === 'function' ? win.api : null);
+  const now = ready();
+  if (now) { run(now); return () => {}; }
+  const onReady = () => {
+    const api = ready();
+    if (!api) return;
+    win.removeEventListener('aver:supabase-runtime-ready', onReady);
+    run(api);
+  };
+  win.addEventListener('aver:supabase-runtime-ready', onReady);
+  return () => win.removeEventListener('aver:supabase-runtime-ready', onReady);
+}

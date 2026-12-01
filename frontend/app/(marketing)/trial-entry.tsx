@@ -9,53 +9,27 @@ import { createContext, useContext, useEffect, useState } from 'react';
 import {
   TRIAL_EXHAUSTED_LINE,
   trialDailyLimitText,
+  loadTrialEntry,
   trialEntryShown,
-  trialEntryView,
   type TrialEntryView,
+  whenApiReady,
 } from '@/lib/trial-entry-model.mjs';
 
 type TrialState = { view: TrialEntryView; config: unknown };
-type ViewerStatus = { status: number; code?: string } | null;
 
 const TrialContext = createContext<TrialState>({ view: 'paused', config: null });
 
 export const TrialEntryProvider = TrialContext.Provider;
 
-type Api = { getWith: <T>(path: string, hdrs?: Record<string, string>, opts?: unknown) => Promise<T> };
-
-function browserApi(): Api | null {
-  const api = (typeof window !== 'undefined' ? (window as unknown as { api?: Api }).api : undefined);
-  return api && typeof api.getWith === 'function' ? api : null;
-}
-
-/** Reads the config once; the status only when `signedIn`. Any failure keeps 'paused'. */
+/** Reads the config once; the status only when `signedIn`. Waits for the browser transport; any failure keeps 'paused'. */
 export function useTrialEntry(signedIn: boolean): TrialState {
   const [state, setState] = useState<TrialState>({ view: 'paused', config: null });
   useEffect(() => {
-    const api = browserApi();
-    if (!api) return;
     let live = true;
-    const opts = { noRedirect: true };
-    (async () => {
-      let config: unknown = null;
-      try {
-        config = await api.getWith('/api/trial/public-config', undefined, opts);
-      } catch {
-        config = null;
-      }
-      let viewer: ViewerStatus = null;
-      if (signedIn) {
-        try {
-          await api.getWith('/api/trial/status', undefined, opts);
-          viewer = { status: 200 };
-        } catch (error) {
-          const e = error as { status?: number; code?: string; detail?: { code?: string } };
-          viewer = { status: e?.status ?? 0, code: e?.code ?? e?.detail?.code };
-        }
-      }
-      if (live) setState({ view: trialEntryView(config, viewer), config });
-    })();
-    return () => { live = false; };
+    const stop = whenApiReady(window as never, (api: { getWith: Function }) => {
+      void loadTrialEntry(api, signedIn).then((next) => { if (live) setState(next); });
+    });
+    return () => { live = false; stop(); };
   }, [signedIn]);
   return state;
 }

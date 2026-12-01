@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 
 import {
   TRIAL_HREF,
+  loadTrialEntry,
+  whenApiReady,
   trialDailyLimitText,
   trialEntryShown,
   trialEntryView,
@@ -59,6 +61,13 @@ describe('trialEntryView', () => {
     assert.equal(trialEntryView(null, NOT_ELIGIBLE), 'hidden');
   });
 
+  test('(e) 200 with eligible:false and api.js\'s string detail both hide the entry', () => {
+    assert.equal(trialEntryView(config(), { status: 200, eligible: false }), 'hidden');
+    assert.equal(trialEntryView(config(), { status: 403, detail: 'trial_not_eligible' }), 'hidden');
+    assert.equal(trialEntryView(config(), { status: 200, eligible: true }), 'open');
+    assert.equal(trialEntryView(config(), { status: 200 }), 'open');
+  });
+
   test('another failure of the status read does not hide the entry', () => {
     assert.equal(trialEntryView(config(), { status: 500 }), 'open');
     assert.equal(trialEntryView(config(), { status: 403, code: 'something_else' }), 'open');
@@ -99,5 +108,93 @@ describe('trialDailyLimitText', () => {
 
   test('null when nothing is readable, so the sentence is hidden', () => {
     for (const bad of [null, undefined, {}, 'x']) assert.equal(trialDailyLimitText(bad), null);
+  });
+});
+
+// A fake of window.api.getWith that fails the way api.js does: an Error with
+// .status and .detail (a string for {detail: "trial_not_eligible"}).
+function fakeApi({ configBody = config(), configError = null, statusBody = { open: true, eligible: true }, statusError = null } = {}) {
+  const calls = [];
+  return {
+    calls,
+    async getWith(path, _hdrs, opts) {
+      calls.push([path, opts]);
+      const fail = path === '/api/trial/status' ? statusError : configError;
+      if (fail) throw Object.assign(new Error(`HTTP ${fail.status}`), fail);
+      return path === '/api/trial/status' ? statusBody : configBody;
+    },
+  };
+}
+
+describe('loadTrialEntry', () => {
+  test('a guest reads only the public config, never the status, and never redirects', async () => {
+    const api = fakeApi();
+    const out = await loadTrialEntry(api, false);
+    assert.equal(out.view, 'open');
+    assert.deepEqual(api.calls.map(([p]) => p), ['/api/trial/public-config']);
+    assert.deepEqual(api.calls[0][1], { noRedirect: true });
+  });
+
+  test('signed in and eligible: entry shows', async () => {
+    const api = fakeApi();
+    assert.equal((await loadTrialEntry(api, true)).view, 'open');
+    assert.deepEqual(api.calls.map(([p]) => p), ['/api/trial/public-config', '/api/trial/status']);
+  });
+
+  test('signed in, status 200 eligible:false (the real backend answer): hidden', async () => {
+    assert.equal((await loadTrialEntry(fakeApi({ statusBody: { open: true, eligible: false } }), true)).view, 'hidden');
+  });
+
+  test('signed in, 403 with string detail: hidden; any other status error keeps the entry', async () => {
+    assert.equal((await loadTrialEntry(fakeApi({ statusError: { status: 403, detail: 'trial_not_eligible' } }), true)).view, 'hidden');
+    assert.equal((await loadTrialEntry(fakeApi({ statusError: { status: 503, detail: 'trial_unavailable' } }), true)).view, 'open');
+  });
+
+  test('config error: paused, and it does not throw', async () => {
+    assert.equal((await loadTrialEntry(fakeApi({ configError: { status: 500 } }), false)).view, 'paused');
+  });
+});
+
+describe('whenApiReady', () => {
+  function fakeWindow(api) {
+    const listeners = new Set();
+    return {
+      api,
+      addEventListener: (_n, fn) => listeners.add(fn),
+      removeEventListener: (_n, fn) => listeners.delete(fn),
+      fire() { [...listeners].forEach((fn) => fn()); },
+      size: () => listeners.size,
+    };
+  }
+
+  test('transport already there: runs at once', () => {
+    const api = { getWith() {} };
+    const seen = [];
+    whenApiReady(fakeWindow(api), (a) => seen.push(a));
+    assert.deepEqual(seen, [api]);
+  });
+
+  test('transport arrives after the first effect: runs once, on the ready event', () => {
+    const win = fakeWindow(undefined);
+    const seen = [];
+    whenApiReady(win, (a) => seen.push(a));
+    assert.equal(seen.length, 0);
+    win.fire(); // event without the transport yet: keeps waiting
+    assert.equal(seen.length, 0);
+    win.api = { getWith() {} };
+    win.fire();
+    win.fire();
+    assert.equal(seen.length, 1);
+    assert.equal(win.size(), 0);
+  });
+
+  test('unsubscribing before the event runs nothing', () => {
+    const win = fakeWindow(undefined);
+    const seen = [];
+    const stop = whenApiReady(win, (a) => seen.push(a));
+    stop();
+    win.api = { getWith() {} };
+    win.fire();
+    assert.equal(seen.length, 0);
   });
 });
