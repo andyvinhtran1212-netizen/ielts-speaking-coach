@@ -2107,6 +2107,13 @@ def _ensure_timed_course_session(
             raise HTTPException(409, "Đã hết thời gian làm bài.")
         return item, None
 
+    # FR-016 maintenance: this RPC is the one place a timed assignment's clock
+    # starts and its first session is created -- for the /sessions start and
+    # also for the bank read (`get_bank_for_play`), which anchors an unopened
+    # assignment even with create_if_missing=False. An assignment that was
+    # already opened is running work and still resumes; an unopened one is new.
+    block_new_work_unless_resuming(lambda: bool(item.get("opened_at")))
+
     try:
         rows = (supabase_admin.rpc(
             "quiz_start_timed_course_session", {

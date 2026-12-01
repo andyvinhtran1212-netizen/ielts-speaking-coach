@@ -587,6 +587,61 @@ def test_course_assignment_already_opened_keeps_running(client):
     assert r.status_code == 418, r.text
 
 
+# The shared timed-session boundary: also reached by the bank read (GET /api/quiz/banks/{id}
+# ?class_item=...), which anchors an unopened assignment's clock and creates its first session.
+
+class _RpcReached(BaseException):
+    """Not an Exception: the code under test wraps the RPC in `except Exception`."""
+
+
+class _RpcSpy:
+    def __init__(self):
+        self.calls = []
+
+    def rpc(self, name, params):
+        self.calls.append(name)
+        raise _RpcReached()
+
+
+def _ensure_timed(item, spy):
+    from fastapi import HTTPException
+    from services import quiz_service
+    with patch.object(quiz_service, "assignment_timer_state", lambda *_a, **_k: {"is_timed": True}), \
+            patch.object(quiz_service, "archive_lane_refuses", lambda *_a, **_k: False), \
+            patch.object(quiz_service, "supabase_admin", spy):
+        try:
+            quiz_service._ensure_timed_course_session(
+                item, user_id=USER["id"], bank_id=TEST_ID, code="c", allow_expired_existing=True)
+        except HTTPException as exc:
+            return exc
+        except _RpcReached:
+            return None
+    raise AssertionError("expected an exception")
+
+
+def test_bank_read_of_an_unopened_timed_assignment_is_blocked_before_the_clock_starts():
+    spy = _RpcSpy()
+    with _flag(True):
+        exc = _ensure_timed({"id": "item-1", "opened_at": None}, spy)
+    assert exc is not None and exc.status_code == 503
+    assert exc.detail["code"] == "maintenance"
+    assert spy.calls == []          # no session created, no timer started
+
+
+def test_bank_read_of_an_opened_timed_assignment_keeps_running():
+    spy = _RpcSpy()
+    with _flag(True):
+        assert _ensure_timed({"id": "item-1", "opened_at": "2026-12-01T08:00:00Z"}, spy) is None
+    assert spy.calls == ["quiz_start_timed_course_session"]
+
+
+def test_bank_read_of_an_unopened_timed_assignment_flag_off_is_unchanged():
+    spy = _RpcSpy()
+    with _flag(False):
+        assert _ensure_timed({"id": "item-1", "opened_at": None}, spy) is None
+    assert spy.calls == ["quiz_start_timed_course_session"]
+
+
 # ---------------------------------------------------------------------------
 # Mock exam: POST /api/mock-exams/{code}/sittings (new sitting vs resume)
 # ---------------------------------------------------------------------------
