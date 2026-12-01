@@ -20,13 +20,14 @@ import { PUBLIC_HREF } from '@/components/ui/shell/public-links';
 import { getCatalog } from '@/lib/commerce-api';
 import type { CourseItem } from '@/lib/commerce-types';
 import { homeCourseView, homeFaqs, sampleBands } from '@/lib/home-content.mjs';
-import { getHomeSample, getLibrarySummary } from '@/lib/home-data';
+import { getLibrarySummary } from '@/lib/home-data';
 import { LIBRARY_SHELVES, shelvesWithCounts } from '@/lib/library-shelves.mjs';
 import { coursesHref, publicCommerceEnabled } from '@/lib/public-commerce.mjs';
 import { routeFor } from '@/lib/route-registry.mjs';
 import { getSiteInfo } from '@/lib/site-info';
 
 import { HomeBandPicker } from './home-band-picker';
+import { getHomeSample } from './home-sample';
 import { HomeFaq } from './home-faq';
 import { HomeFrame } from './home-frame';
 import { HomeHeroActions } from './home-hero-actions';

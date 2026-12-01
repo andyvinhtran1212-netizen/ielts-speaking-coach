@@ -45,10 +45,7 @@ export const PUBLIC_CONTENT_LIFE = { stale: 3600, revalidate: 3600, expire: 8640
  */
 export const COMMERCE_CONTENT_LIFE = { stale: 60, revalidate: 60, expire: 3600 };
 
-// `/api/library*` joins them (G05-T03): the home page shows a Library sample
-// and counts, and a sample withdrawn from the Library must leave the home page
-// within a minute (LIBRARY-0061 FR-019), not after an hour.
-const SHORT_LIVED_PREFIXES = ['/api/courses', '/api/library'] as const;
+const SHORT_LIVED_PREFIXES = ['/api/courses'] as const;
 
 /**
  * GET một endpoint nội dung công khai.
