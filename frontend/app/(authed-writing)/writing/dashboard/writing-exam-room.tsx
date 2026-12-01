@@ -11,7 +11,6 @@ import { ExamRoomShell } from '@/components/exam-room/exam-room-shell';
 import { trackExamRoomEvent } from '@/components/exam-room/track';
 import type { ExamRoomSaveStatus } from '@/components/exam-room/types';
 import { Button } from '@/components/ui/button';
-import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Dialog } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
 import { countWords } from '@/lib/writing-draft-recovery.mjs';

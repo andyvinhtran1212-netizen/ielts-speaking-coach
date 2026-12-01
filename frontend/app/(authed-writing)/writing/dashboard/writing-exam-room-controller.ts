@@ -104,6 +104,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
   let closed = false;
   let expiring = false;
   let submitAfterChoice = false;
+  let awaitingOnline = false;
   // The frame's one-tab guard (FR-013) grants the right a moment after mount; until then nothing is sent.
   let writeRight = false;
   let wantSave = false;
@@ -331,8 +332,14 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       try { ack = await host.reconcile(receipt); } catch { /* ambiguous: stays unconfirmed */ }
       if (closed || host.isDead()) return;
       const status = errorStatus(err);
+      // A manual submit that fails after the countdown hit zero is an auto-submit from now on (no unlock, retries continue).
+      if (expiring) auto = true;
       if (ack) {
         await finishWith('success', 'Đã đối chiếu: bài viết của bạn đã được nộp thành công.', !snap.timed);
+      } else if (auto && status === null && !snap.online) {
+        // Offline: retries must not be spent while there is no network; one attempt runs when it returns.
+        awaitingOnline = true;
+        publish({ outcome: 'unconfirmed' });
       } else if (status === 409) {
         helper().remove(host.accountId, assignmentId);
         host.pageNotice('warning', 'Bài đã đổi trạng thái hoặc được nộp ở tab khác. Danh sách đã được đồng bộ lại.');
@@ -346,7 +353,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
         const text402 = status === 402 ? 'Bạn đã hết lượt chấm. Bài và bản nháp của bạn vẫn được giữ.' : null;
         publish({
           outcome: auto ? 'unconfirmed_manual' : 'idle', locked: auto,
-          notice: { kind: 'error', text: text402 ?? 'Chưa nộp được bài: ' + (((err as any)?.message) || 'yêu cầu bị từ chối') },
+          notice: { kind: 'error', text: text402 ?? 'Chưa nộp được bài. Bài và bản nháp của bạn vẫn được giữ; hãy thử lại sau ít phút.' },
         });
       } else if (auto) {
         scheduleSubmitRetry(true, submitOutcomeAfter({ acknowledged: false, retries: submitRetries }));
@@ -390,6 +397,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
 
   const onOnline = () => {
     publish({ online: true });
+    if (awaitingOnline && live() && !submitting && snap.outcome !== 'confirmed') { awaitingOnline = false; void runSubmit(true); return; }
     if (queue.isDirty() && writeRight) queue.retryNow();
     if (submitRetries > 0 && snap.outcome !== 'confirmed' && !submitting && snap.locked && live()) {
       if (submitRetries < 3 || snap.outcome === 'unconfirmed') void runSubmit(true);
@@ -430,8 +438,23 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       if (!live()) return;
       try {
         const data: Any = await host.api.getWith(pathFor(assignmentId, ''), undefined, NO_REDIRECT);
-        const server = typeof data?.draft?.draft_text === 'string' ? data.draft.draft_text : '';
-        if (!queue.isDirty() && server !== text) { text = server; queueBase(server); publish({ text }); }
+        if (typeof data?.draft?.draft_text !== 'string') return;
+        const server: string = data.draft.draft_text;
+        if (!queue.isDirty()) {
+          if (server !== text) { text = server; queueBase(server); publish({ text }); }
+        } else if (server !== text && server !== queue.state.ackedText && !snap.readOnly && !snap.recovery) {
+          // A restored copy waits for the write right, but the server moved on meanwhile (the other tab saved):
+          // never upload the older copy over it. Ask, with both texts kept (FR-009).
+          const copy = readWritingCopy(host.storage(), scope);
+          const local = text;
+          wantSave = false;
+          text = server; queueBase(server);
+          publish({ text, recovery: {
+            action: 'ask',
+            local: { text: local, wordCount: countWords(local), savedAt: copy?.savedAt ?? null },
+            server: { text: server, wordCount: countWords(server), savedAt: data?.draft?.updated_at ?? null },
+          } as any });
+        }
       } catch (err) { if (errorStatus(err) === 401) markSessionExpired(); }
     },
     setText(value: string) {

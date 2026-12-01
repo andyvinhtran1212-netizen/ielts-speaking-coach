@@ -62,7 +62,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
   HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
 });
-afterEach(() => { cleanup(); rooms.splice(0).forEach((room) => room.dispose()); });
+afterEach(() => { cleanup(); window.localStorage.clear(); rooms.splice(0).forEach((room) => room.dispose()); });
 
 it('FR-004 / FR-002: counter uses the open Task target and keeps the legacy ids', async () => {
   setup();
@@ -155,6 +155,76 @@ it('FR-006: a confirmed timed submit is final; the countdown reaching zero sends
   await new Promise((r) => setTimeout(r, 3200));
   expect(api.postWith).toHaveBeenCalledTimes(1);
 });
+
+it('FR-013/FR-009: takeover after the other tab saved newer text asks instead of uploading the older restored copy', async () => {
+  expect(writeWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A, text: 'older local copy', baseText: 'base' })).toBe(true);
+  // No view: this tab never holds the write right until the test grants it, like a second tab.
+  const host: RoomHost = {
+    api, accountId: ACCOUNT, isDead: () => false,
+    preflight: async () => ({ kind: 'ready', data: base('base'), timer: null }),
+    reconcile: async () => null, refreshLists: async () => {}, pageNotice: () => {}, runSpellCheck: async () => [],
+    storage: () => window.localStorage,
+  };
+  const controller = createWritingRoomController(host, A, () => {});
+  rooms.push(controller);
+  controller.start();
+  await waitFor(() => expect(controller.getSnapshot().phase).toBe('ready'));
+  expect(controller.getText()).toBe('older local copy');
+  api.getWith.mockResolvedValue({ draft: { draft_text: 'newer from other tab', updated_at: '2026-12-01T08:00:00Z' } });
+  await controller.reloadFromServer();
+  controller.setWriteRight(true);
+  await new Promise((r) => setTimeout(r, 50));
+  expect(api.patchWith).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().recovery?.local.text).toBe('older local copy');
+  expect(controller.getSnapshot().text).toBe('newer from other tab');
+  expect(readWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A })?.text).toBe('older local copy');
+});
+
+function bare(data: any) {
+  const host: RoomHost = {
+    api, accountId: ACCOUNT, isDead: () => false,
+    preflight: async () => ({ kind: 'ready', data, timer: null }),
+    reconcile: async () => null, refreshLists: async () => {}, pageNotice: () => {}, runSpellCheck: async () => [],
+    storage: () => window.localStorage,
+  };
+  const controller = createWritingRoomController(host, A, () => {});
+  rooms.push(controller);
+  controller.start();
+  return controller;
+}
+
+it('FR-006: expired timer while offline spends no retries and resubmits once when the network returns', async () => {
+  api.postWith.mockRejectedValue(new TypeError('Failed to fetch'));
+  const controller = bare(base('essay text', { is_timed: true, time_limit_minutes: 40, time_remaining_seconds: 0, is_expired: true }));
+  await waitFor(() => expect(controller.getSnapshot().phase).toBe('ready'));
+  window.dispatchEvent(new Event('offline'));
+  controller.setWriteRight(true);
+  await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(1));
+  await new Promise((r) => setTimeout(r, 6000));
+  expect(api.postWith).toHaveBeenCalledTimes(1);
+  expect(controller.getSnapshot().outcome).toBe('unconfirmed');
+  api.postWith.mockResolvedValue({ assignment_id: A, essay_id: 'e1', status: 'submitted' });
+  window.dispatchEvent(new Event('online'));
+  await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(controller.getSnapshot().outcome).toBe('confirmed'));
+  expect(api.postWith.mock.calls[1][1].request_id).toBe(api.postWith.mock.calls[0][1].request_id);
+}, 20000);
+
+it('FR-006: a manual submit still in flight when time runs out stays locked and is retried as an automatic submit', async () => {
+  let fail: (e: unknown) => void = () => {};
+  api.postWith.mockImplementationOnce(() => new Promise((_res, rej) => { fail = rej; }));
+  const controller = bare(base('essay text', { is_timed: true, time_limit_minutes: 40, time_remaining_seconds: 600, is_expired: false }));
+  await waitFor(() => expect(controller.getSnapshot().phase).toBe('ready'));
+  controller.setWriteRight(true);
+  void controller.submit();
+  await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(1));
+  void controller.expire();
+  api.postWith.mockResolvedValue({ assignment_id: A, essay_id: 'e1', status: 'submitted' });
+  fail(new TypeError('Failed to fetch'));
+  await waitFor(() => expect(controller.getSnapshot().locked).toBe(true));
+  expect(controller.getSnapshot().outcome).not.toBe('idle');
+  await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(2), { timeout: 8000 });
+}, 20000);
 
 it('FR-009: server unchanged since the copy → copy is used without asking and uploaded', async () => {
   writeWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A, text: 'typed offline', baseText: 'base' });
