@@ -179,6 +179,14 @@ class _ConcurrentAggregator:
     def __init__(self, module):
         object.__setattr__(self, "_module", module)
 
+    @property
+    def __dict__(self):
+        # pytest >= 9 monkeypatch records the pre-patch value from the target's
+        # ``__dict__`` and ``delattr``s it on undo when absent there. Without this
+        # the wrapper's own (empty) dict made undo delete the module's
+        # ``datetime``/``date`` globals and later tests silently read zeros.
+        return self._module.__dict__
+
     def __getattr__(self, name):
         return getattr(self._module, name)
 

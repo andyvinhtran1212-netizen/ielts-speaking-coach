@@ -22,10 +22,10 @@ and must not be "filled in" by tooling:
 Take the next number after the highest `present` or `reserved` row in
 [`register.tsv`](register.tsv), add your row (`reserved`, owner = your PR or
 task ID) in the same PR as the file, and change it to `present` when the file
-lands. Do **not** assume the sequence is dense. As of 2026-11-26 the highest is `509`
-(course-give idempotency hotfix, #2693/#2694); `505` is COURSEACCESS-0055 FR-048
+lands. Do **not** assume the sequence is dense. As of 2026-11-30 the highest is `511`
+(`511` is COURSEACCESS-0055 G04-T06, one live access-code grant per course; `510` is MOCKLRONLY-0104, the mock sitting Writing-not-applicable hotfix; course-give idempotency hotfix is `509`, #2693/#2694); `505` is COURSEACCESS-0055 FR-048
 (retention purge RPC, G04-T10b) and `503` is COURSEACCESS-0055 G04-T07
-per-attempt credit settlement (Andy 2026-11-23); 504, 506 and 507 are reserved; before them `502`
+per-attempt credit settlement (Andy 2026-11-23); 504 and 507 are reserved (506 is COURSELESSON-0064, course lessons); before them `502`
 (COURSEACCESS-0055 G04-T13 pronunciation sample; before it `501`, GRAMMARAUDIT-0019
 FR-008 service_role EXECUTE on `grammar_quiz_allowed_code`, both from the reserve
 band 501+ of the commercialization register); 381 and 382 are reserved for FU-2281
@@ -33,7 +33,7 @@ band 501+ of the commercialization register); 381 and 382 are reserved for FU-22
 (383, 384, 385, 387, 388, 389 and 502 present; 386 abandoned; Andy,
 2026-11-20, `specs/0055-course-access-credits-enrollment/approval-decision.md`),
 504 is reserved for #2600 and 505 for COURSEACCESS-0055 G04-T10b,
-so the next new migration is `510`. The free numbers below 501 (bands 401–499
+so the next new migration is `512`. The free numbers below 501 (bands 401–499
 and 500) are assigned only by the Leader from the commercialization register;
 the PR that takes one adds its row.
 `383` is `pending_feature course_commerce` (COURSEACCESS-0055 T001, spec label
@@ -77,6 +77,16 @@ member of a legacy-code class one `class_conversion` entitlement (expiring with 
 live legacy code of that class the member holds) plus the credits the admin typed;
 no table or column, and access codes, assignments and memberships are only read.
 The rollback drops the RPC and keeps every row. `386` is left empty on purpose.
+`511` is `pending_feature access_code_one_live_grant` (COURSEACCESS-0055 FR-009 /
+G04-T06), a group of its own, applied only after 383 and 384: it replaces the body of
+383's `fn_access_code_entitlement_sync` so that a code's first grant takes the
+learner's credit lock and refuses (`already_has_course`, code left unused) when the
+learner holds another live entitlement of the same course. No table or column. The
+rollback restores the 383 body and keeps every row, but reopens the concurrent-grant
+race: do not run it on an app rollback alone (an older build still redeems through the
+shared RPC and 383's trigger still grants); run it only with verified proof that new
+issue and redemption of already-issued product codes, in-flight requests included, are
+blocked, otherwise keep 511.
 `388` is `pending_feature single_session` (COURSEACCESS-0055 T009, spec label
 "384"): backend-only `learner_active_sessions` (one row per learner account: the
 Supabase Auth `session_id` in use, the session the last claim displaced, and a
@@ -103,6 +113,15 @@ Speaking hold on the first saved grade and releases it only when every answer
 the hold covers has failed. Needs 384; apply it before `credit_metering` is
 turned on with the G04-T07 backend. The rollback drops the RPC and keeps the
 table and its rows.
+`506` is `pending_feature course_lessons` (COURSELESSON-0064 T18, G07-T18): `course_lessons` and
+`course_lesson_progress`. Needs `courses` (175), `users`, `quiz_banks` (118) and 033's
+`update_updated_at_column`, not 383/384. RLS on both; no authenticated write and no learner read
+on lessons (the backend reads and writes them as `service_role`; the `is_current_user_admin()`
+helper is not EXECUTE-able by clients since 108 and 344 removed that policy pattern, so there is no
+admin policy either). A learner may SELECT only their own progress rows. The rollback refuses
+while either table has rows unless `aver.allow_course_lessons_rollback = 'on'`; with the flag it
+destroys lessons and every learner's progress, so back up first. Deleting one lesson cascades to
+its progress rows, so the admin route should unpublish instead of delete.
 `505` is `pending_feature retention_purge` (COURSEACCESS-0055 FR-048, G04-T10b,
 follow-up of #2550): `fn_retention_purge_content(session, after_expiry_days)`,
 service_role only. Under the session row, the learner's credit lock and row
@@ -124,6 +143,30 @@ one partial unique index `uq_course_give_request` on `class_assignments (cohort_
 content_config->>'give_request_id') WHERE skill='course'`, so two simultaneous course
 gives with the same request id create one assignment (the loser replays its receipt).
 No data or privilege change; the rollback drops the index. 503–507 are held by open PRs.
+`480` is `pending_feature writing_score_pairs` (SCOREPAIR-0102 T001, G12-C02): the
+append-only tables `writing_ai_score_snapshots` and `writing_score_pairs`, the view
+`writing_score_pairs_latest`, and a SECURITY DEFINER trigger on `writing_feedback`
+that snapshots every AI band set (never failing the grading write, kill switch
+`runtime_flags.writing_ai_snapshot_capture`). It also seeds `writing_score_pairs_record=false`
+and then backfills one snapshot per existing AI row in committed batches of 5000, selecting
+each batch `FOR SHARE` so a concurrent re-grade never leaves a stale band as the newest
+snapshot. The trigger is created last in the first transaction (short lock on
+`writing_feedback`); the DO block COMMITs, so run the file through the runner. An
+interrupted backfill leaves the trigger live and 480 unrecorded: run the file again. Nothing reads the
+objects until the backend PR (G12-C03); the rollback refuses while either table has
+rows (always, after the backfill) unless `aver.allow_score_pairs_rollback='on'`.
+`510` is `pending_feature mock_writing_na` (owner hotfix, MOCKLRONLY-0104): three nullable
+`mock_exam_sittings` columns `writing_not_applicable_at/_by/_reason` plus
+`fn_mark_sitting_writing_not_applicable(uuid, uuid, text)`, the only writer of those columns. The function
+checks eligibility and writes the mark in one transaction (sitting row `FOR UPDATE`, exam row `FOR SHARE`),
+so a visible mark is always a verified one. SECURITY DEFINER, EXECUTE for service_role only; no table
+privilege change, no default, no backfill. Apply before the code that calls it. The rollback REFUSES once any
+sitting is marked (the reviewer reads the mark to drop Writing from the required skills): fix forward then.
+The rollback locks `mock_exam_sittings` (ACCESS EXCLUSIVE) before it checks for marks and holds the lock to
+COMMIT, so an in-flight mark finishes first or waits; stop the route/UI first. Evidence (real PostgreSQL 16,
+`tests/test_migration_510_mock_writing_not_applicable.py`): `test_function_is_service_role_only` (EXECUTE
+true for service_role, false for anon and authenticated), the concurrency tests, and
+`test_rollback_waits_for_an_in_flight_mark_and_then_refuses`.
 `394` is `pending_feature course_open_alerts` (ENROLL-0060 T22, G05 band 390–399,
 plan 5.7): `course_open_alerts` (one row per product and lower(email), single-use
 unsubscribe token) and the counter `course_open_alert_attempts` (per account

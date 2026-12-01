@@ -5,6 +5,7 @@ package re-exports every name; tests patch ``routers.admin``, never this module
 (see __init__.py).
 """
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
@@ -35,6 +36,7 @@ from routers.admin import (  # noqa: E402 — defined above this block in the pa
 from ._common import (  # noqa: E402
     GenerateCodesRequest,
     _validate_code_type_combo,
+    resolve_product_code_grant,
 )
 from .users_stats import (  # noqa: E402
     _refuse_archived_cohort,
@@ -78,6 +80,11 @@ async def generate_access_codes(
     if grants_role == "instructor" and not intended_email:
         raise HTTPException(400, "Mã instructor bắt buộc có intended_email (ràng buộc theo email).")
 
+    # COURSEACCESS-0055 FR-006/FR-010 (G04-T06): product terms of the code.
+    product_grant = await asyncio.to_thread(
+        resolve_product_code_grant,
+        body.product_id, body.grant_days, body.grant_credits, body.cohort_id, grants_role)
+
     row_base: dict = {
         "is_used": False,
         "is_active": True,
@@ -85,6 +92,7 @@ async def generate_access_codes(
         "code_type": body.code_type,
         "issued_by": _actor_id(admin),          # provenance (mig 106)
     }
+    row_base.update(product_grant)             # forces permissions=[] for a product code
     if body.session_limit is not None:
         row_base["session_limit"] = body.session_limit
     if body.expires_at is not None:
@@ -117,6 +125,9 @@ async def generate_access_codes(
             "code_type":     row.get("code_type"),
             "cohort_id":     row.get("cohort_id"),
             "grants_role":   row.get("grants_role"),
+            "product_id":    row.get("product_id"),
+            "grant_days":    row.get("grant_days"),
+            "grant_credits": row.get("grant_credits"),
         })
 
     return {"created": len(result.data or rows), "codes": codes}
@@ -168,6 +179,10 @@ class AccessCodeOut(BaseModel):
     code_type: str | None = None
     cohort_id: str | None = None
     notes: str | None = None
+    # COURSEACCESS-0055 (G04-T06): what a product code carries.
+    product_id: str | None = None
+    grant_days: int | None = None
+    grant_credits: int | None = None
     # Appended in the route (conditional per branch → all Optional+default).
     assigned_user_count: int | None = None
     assigned_users: list[AccessCodeAssignedUser] = Field(default_factory=list)
@@ -200,7 +215,7 @@ async def list_access_codes(authorization: str | None = Header(default=None)):
             .select(
                 "id, code, is_used, is_revoked, is_active, used_by, used_at, "
                 "created_at, permissions, session_limit, expires_at, "
-                "code_type, cohort_id, notes"
+                "code_type, cohort_id, notes, product_id, grant_days, grant_credits"
             )
             .order("created_at", desc=True)
             .execute()

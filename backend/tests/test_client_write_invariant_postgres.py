@@ -281,6 +281,7 @@ def _pre_320() -> str:
             status text NOT NULL DEFAULT 'pending' CHECK (status IN (
                 'pending', 'grading', 'graded', 'reviewed', 'delivered', 'failed')),
             error_message text, current_version integer NOT NULL DEFAULT 1,
+            task_type text NOT NULL DEFAULT 'task2',
             grading_tier_metadata jsonb, updated_at timestamptz NOT NULL DEFAULT now());
         CREATE TABLE writing_feedback (
             id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -293,6 +294,9 @@ def _pre_320() -> str:
             version integer NOT NULL DEFAULT 1, source text, parent_version integer, provenance jsonb,
             CONSTRAINT writing_feedback_essay_id_version_key UNIQUE (essay_id, version),
             CONSTRAINT writing_feedback_version_range_chk CHECK (version BETWEEN 1 AND 3));
+        -- 155: runtime_flags (480 seeds two rows; the snapshot trigger reads it).
+        CREATE TABLE runtime_flags (key text PRIMARY KEY, enabled boolean NOT NULL DEFAULT true,
+            note text, updated_at timestamptz NOT NULL DEFAULT now(), updated_by uuid);
         CREATE TABLE writing_jobs (
             id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
             essay_id uuid NOT NULL REFERENCES writing_essays(id) ON DELETE CASCADE,
