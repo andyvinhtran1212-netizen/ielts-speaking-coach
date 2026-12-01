@@ -197,8 +197,8 @@ def essay(schema, task="task2"):
     return eid
 
 
-def feedback(schema, eid, *, version=1, source="ai_pro", overall="6.5", pv="writing-v3", cc="6.0"):
-    fid = str(uuid4())
+def feedback(schema, eid, *, version=1, source="ai_pro", overall="6.5", pv="writing-v3", cc="6.0", fid=None):
+    fid = fid or str(uuid4())
     src = "NULL" if source is None else f"'{source}'"
     psql(f"""INSERT INTO {schema}.writing_feedback (id, essay_id, version, source, overall_band_score,
              band_main_criterion, band_coherence_cohesion, band_lexical_resource, band_grammatical_range,
@@ -516,18 +516,20 @@ def test_backfill_snapshots_the_band_committed_after_its_statement_started(schem
 
 
 def test_interrupted_backfill_converges_on_rerun_without_duplicates(schema):
-    eid = essay(schema)
     psql(f"UPDATE {schema}.runtime_flags SET enabled = false WHERE key = 'writing_ai_snapshot_capture'")
-    fids = [feedback(schema, essay(schema), overall="6.0") for _ in range(7)]
-    poison = feedback(schema, essay(schema), overall="9.0")
-    fids += [feedback(schema, essay(schema), overall="6.5") for _ in range(7)]
+    # Fixed, ordered ids: the backfill batches by ORDER BY id, so with batch size 3 rows 1-3 and 4-6
+    # commit and the poison row (8th) sits in the third batch whatever order the rows were inserted.
+    ids = [f"00000000-0000-4000-8000-{n:012d}" for n in range(1, 16)]
+    poison = ids[7]
+    for n, fid in enumerate(ids):
+        feedback(schema, essay(schema), overall="9.0" if fid == poison else "6.0", fid=fid)
     psql(f"UPDATE {schema}.runtime_flags SET enabled = true WHERE key = 'writing_ai_snapshot_capture'")
     psql(f"ALTER TABLE {schema}.writing_ai_score_snapshots ADD CONSTRAINT poison CHECK (overall < 9)")
     small = "SET aver.score_snapshot_backfill_batch = 3;\n"
     with pytest.raises(RuntimeError):
         apply_file(_localise(BACKFILL_PART, schema), settings=small)        # fails in the batch holding the poison row
     done = int(psql(f"SELECT count(*) FROM {schema}.writing_ai_score_snapshots"))
-    assert 0 < done < 15                                                  # earlier batches stayed committed
+    assert done == 6                                                      # batches 1 and 2 stayed committed, 3 rolled back
     psql(f"ALTER TABLE {schema}.writing_ai_score_snapshots DROP CONSTRAINT poison")
     apply_file(_localise(BACKFILL_PART, schema), settings=small)            # resume
     apply_file(_localise(BACKFILL_PART, schema), settings=small)            # and again: nothing more
