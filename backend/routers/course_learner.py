@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/course", tags=["course-learner"])
 
-_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 _DETAIL_COLUMNS = ("id, course_id, stage_no, stage_title, lesson_no, lesson_code, title, body_md, "
                    "video_source, video_ref, video_seconds, practice_bank_id, is_published")
 _MAX_SECONDS = 2_000_000_000  # fits int4
@@ -281,7 +281,7 @@ def plan_progress(lesson: dict, body: ProgressPatch) -> dict:
 async def save_progress(lesson_id: str, body: ProgressPatch,
                         authorization: Optional[str] = Header(default=None)) -> dict[str, Any]:
     user = await get_supabase_user(authorization)
-    if not _UUID_RE.match(lesson_id):
+    if not _UUID_RE.fullmatch(lesson_id):
         raise _error(404, "lesson_not_found", "Không tìm thấy bài học.")
     try:
         lesson = await asyncio.to_thread(_lesson_for_progress, lesson_id)

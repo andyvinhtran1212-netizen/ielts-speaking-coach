@@ -9,6 +9,7 @@ Nothing here logs lesson bodies, video refs or emails.
 from __future__ import annotations
 
 import math
+import re
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -20,14 +21,21 @@ LESSON_COLUMNS = ("id, course_id, stage_no, stage_title, lesson_no, lesson_code,
 _PAGE = 1000
 
 
+_MISSING_TABLE = {
+    "42P01": re.compile(r'relation "?(public\.)?"?course_lessons"? does not exist'),
+    "PGRST205": re.compile(r"could not find the table '(public\.)?course_lessons'"),
+}
+
+
 def is_lessons_table_missing(exc: BaseException) -> bool:
-    """True only when the read failed because course_lessons itself is absent
-    (migration 506 not applied / not in the schema cache); any other failure is real."""
+    """True only when the read failed because the course_lessons TABLE is absent
+    (migration 506 not applied / not in the schema cache): code 42P01 or PGRST205
+    and a message naming that table. A missing column, a function, another table
+    or any other failure is a real error and stays one."""
     code = str(getattr(exc, "code", "") or "").upper()
+    pattern = _MISSING_TABLE.get(code)
     text = (str(exc) + " " + str(getattr(exc, "message", "") or "")).lower()
-    if code in {"42P01", "PGRST205"}:
-        return "course_lessons" in text or not text.strip()
-    return "course_lessons" in text and ("does not exist" in text or "schema cache" in text)
+    return bool(pattern and pattern.search(text))
 
 
 def lesson_kind(row: dict) -> str:

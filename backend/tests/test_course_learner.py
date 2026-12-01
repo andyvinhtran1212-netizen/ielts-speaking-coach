@@ -312,6 +312,11 @@ def test_bad_bodies_are_422_before_any_check_or_write(client, env, engine, body)
     assert patch_progress(client, L2, body).status_code == 422 and engine.calls == []
 
 
+def test_a_lesson_id_with_a_trailing_newline_is_404_and_never_writes(client, env, engine):
+    res = patch_progress(client, L2 + "%0A", {"video_position_seconds": 5})
+    assert res.status_code == 404 and engine.calls == []
+
+
 def test_position_is_clamped_on_the_server(client, env, engine):
     patch_progress(client, L2, {"video_position_seconds": 999_999})
     assert engine.calls[-1]["pos"] == 600

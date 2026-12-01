@@ -253,6 +253,10 @@ def test_before_migration_506_the_catalog_keeps_its_g04_shape(client, catalog, m
 @pytest.mark.parametrize("exc", [
     _PgError("42501", "permission denied for table course_lessons"),
     _PgError("PGRST205", "Could not find the table 'public.some_other_table' in the schema cache"),
+    _PgError("42703", "column course_lessons.is_preview does not exist"),
+    _PgError("PGRST204", "Could not find the 'is_preview' column of 'course_lessons' in the schema cache"),
+    _PgError("42883", "function course_lessons_x() does not exist"),
+    _PgError("PGRST205", ""),
     RuntimeError("connection reset"),
 ])
 def test_any_other_outline_read_error_stays_503(client, catalog, monkeypatch, exc):
