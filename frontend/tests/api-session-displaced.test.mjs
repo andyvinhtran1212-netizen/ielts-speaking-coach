@@ -51,13 +51,22 @@ test('unclaimed (no AuthProvider on the page): straight to the 8c notice', async
   assert.deepEqual(nav.href, []);
 });
 
-test('any other 401 keeps the old bounce to /login, no event', async () => {
+test('any other 401 is announced as session-expired; unclaimed keeps the old bounce to /login (PUBLICSITE-0059 FR-018)', async () => {
   for (const detail of ['Not authenticated', { error_code: 'token_expired' }, null]) {
     const { api, nav } = load({ detail });
     await api.get('/api/me/courses');
     assert.deepEqual(nav.href, ['/login']);
-    assert.deepEqual([...nav.replaced, ...nav.events], []);
+    assert.deepEqual(nav.replaced, []);
+    assert.deepEqual(nav.events.map((e) => [e.type, e.cancelable]), [['aver:session-expired', true]]);
   }
+});
+
+test('a plain 401 claimed by the learner shell: no navigation, one announcement per page', async () => {
+  const { api, nav } = load({ detail: 'Not authenticated', claim: true });
+  assert.equal(await api.get('/api/me/courses'), null);
+  assert.equal(await api.get('/api/me/credits'), null);
+  assert.deepEqual(nav.events.map((e) => e.type), ['aver:session-expired']);
+  assert.deepEqual([...nav.replaced, ...nav.href], []);
 });
 
 test('a 401 whose body is not JSON (a proxy page, or empty) keeps the old bounce', async () => {
@@ -65,7 +74,8 @@ test('a 401 whose body is not JSON (a proxy page, or empty) keeps the old bounce
     const { api, nav } = load({ raw });
     await api.get('/api/me/courses');
     assert.deepEqual(nav.href, ['/login']);
-    assert.deepEqual([...nav.replaced, ...nav.events], []);
+    assert.deepEqual(nav.replaced, []);
+    assert.deepEqual(nav.events.map((e) => [e.type, e.cancelable]), [['aver:session-expired', true]]);
   }
 });
 
