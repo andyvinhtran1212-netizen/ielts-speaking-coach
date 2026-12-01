@@ -143,7 +143,7 @@ function LessonSection() {
             </li>
           ))}
         </ol>
-        <div className={styles.mock} aria-label="Ví dụ minh hoạ trang bài học">
+        <div className={styles.mock} role="group" aria-label="Ví dụ minh hoạ trang bài học">
           <p className={styles.eyebrow}>Mảnh giao diện · trang bài học</p>
           <p className={styles.mockTitle}>Chủ ngữ số ít và động từ thêm -s</p>
           <div className={styles.video}><span aria-hidden="true" className={styles.play} />Video bài giảng · có phụ đề</div>
@@ -206,7 +206,7 @@ async function readCourses(): Promise<CourseItem[] | null> {
 
 function CourseCard({ item }: { item: CourseItem }) {
   const c = homeCourseView(item);
-  const meta = [c.lessons, c.tuition ? `học phí ${c.tuition}` : null].filter(Boolean).join(' · ');
+  const meta = [c.lessons, c.tuition ? `học phí ${c.tuition}` : null, c.expectedOpen ? `dự kiến mở ${c.expectedOpen}` : null].filter(Boolean).join(' · ');
   return (
     <li className={styles.courseCard}>
       <p className={styles.courseName}>{c.name}</p>
@@ -232,7 +232,8 @@ async function CourseIndex() {
 async function TuitionTable() {
   await connection();
   const items = await readCourses();
-  if (!items || items.length === 0) return null;
+  if (items === null) return <p className={styles.muted}>Bảng học phí tạm thời chưa tải được. Bạn tải lại trang sau ít phút nhé.</p>;
+  if (items.length === 0) return null;
   const empty = <span className={styles.muted}>Chưa công bố</span>;
   return (
     <div className={styles.table} role="table" aria-label="Học phí và quyền lợi từng khoá">
@@ -248,7 +249,7 @@ async function TuitionTable() {
           <div role="row" className={styles.row} key={item.slug}>
             <span role="rowheader" className={styles.rowName}>{c.name}</span>
             <span role="cell" data-label="Trình độ phù hợp">{c.level ?? empty}</span>
-            <span role="cell" data-label="Học phí">{c.notOpen && !c.tuition ? c.notOpen : c.tuition ?? empty}</span>
+            <span role="cell" data-label="Học phí">{c.tuition ?? (c.notOpen ? `${c.notOpen}${c.expectedOpen ? ` · dự kiến ${c.expectedOpen}` : ''}` : empty)}</span>
             <span role="cell" data-label="Thời hạn truy cập">{c.access ?? empty}</span>
             <span role="cell" data-label="Lượt chấm AI">{c.credits ?? empty}</span>
             <span role="cell"><a href={coursesHref(c.slug, { fallback: PUBLIC_HREF.home }) ?? PUBLIC_HREF.home}>Xem khoá</a></span>
@@ -388,7 +389,7 @@ function FaqSection() {
 }
 
 export default function HomePage() {
-  const coursesTarget = coursesHref(undefined, { fallback: PUBLIC_HREF.library }) ?? PUBLIC_HREF.library;
+  const coursesTarget = coursesHref(undefined);
   return (
     <HomeFrame>
       <div className={styles.page}>
@@ -398,7 +399,7 @@ export default function HomePage() {
             <h1 id="p-hero" className={styles.title}>Học tiếng Anh và IELTS theo từng kỹ năng, chữa bài có dẫn chứng.</h1>
             <p className={styles.heroText}>
               Sáu khoá online dự kiến, mỗi khoá một kỹ năng: Grammar, Listening, Reading, Writing, Speaking và Vocabulary Skills + Ideas.
-              Bạn đăng ký khoá mình cần. Mỗi bài học có video bài giảng, bài đọc biên soạn kỹ và bài tập. Bài viết và bài nói được AI chấm;
+              {COMMERCE ? 'Bạn đăng ký khoá mình cần. ' : ''}Mỗi bài học có video bài giảng, bài đọc biên soạn kỹ và bài tập. Bài viết và bài nói được AI chấm;
               nhận xét nào cũng trích đúng câu trong bài của bạn và nói cách sửa. Dành cho người đi làm, học theo nhịp của mình.
             </p>
             <div className={styles.heroActions}>

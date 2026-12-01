@@ -24,12 +24,20 @@ test('homeCourseView: every field comes from the data', () => {
 test('homeCourseView: a field without a value is null, never 0 or an empty string', () => {
   const v = homeCourseView({ slug: 's', title: 'T', status: 'coming_soon', tuition_vnd: 0, ai_credits: 0, access_days: null, lesson_count: 0, summary: '  ' });
   for (const key of ['summary', 'level', 'lessons', 'tuition', 'access', 'credits']) assert.equal(v[key], null, key);
-  assert.equal(v.notOpen, 'Sắp có');
+  assert.equal(v.notOpen, 'Sắp mở');
+});
+
+test('homeCourseView: closed or coming-soon course shows no tuition but its expected date', () => {
+  const closed = homeCourseView({ ...full, status: 'closed', expected_open_on: '2027-01-15' });
+  assert.equal(closed.tuition, null);
+  assert.equal(closed.expectedOpen, '15/01/2027');
+  assert.equal(homeCourseView(full).expectedOpen, null);
+  assert.equal(homeCourseView({ ...full, status: 'coming_soon' }).tuition, null);
 });
 
 test('notOpenLabel: open → none, coming soon → "Sắp có", closed → "Tạm đóng đăng ký"', () => {
   assert.equal(notOpenLabel({ status: 'open' }), null);
-  assert.equal(notOpenLabel({ status: 'coming_soon' }), 'Sắp có');
+  assert.equal(notOpenLabel({ status: 'coming_soon' }), 'Sắp mở');
   assert.equal(notOpenLabel({ status: 'closed' }), 'Tạm đóng đăng ký');
 });
 

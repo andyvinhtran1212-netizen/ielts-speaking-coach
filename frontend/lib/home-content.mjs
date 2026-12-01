@@ -4,7 +4,7 @@
 // Rule of the sheet: a field with no value is not shown as 0, as an empty cell
 // or as a placeholder. Every number on the page comes from course data or the
 // Library summary; nothing here holds a price, a count or a course name.
-import { COURSE_ROW_LABELS, formatVnd } from './commerce-model.mjs';
+import { COURSE_ROW_LABELS, formatViDate, formatVnd } from './commerce-model.mjs';
 
 /** @param {unknown} v @returns {v is number} */
 function positive(v) {
@@ -28,13 +28,13 @@ export function levelRange(item) {
 }
 
 /**
- * The status words of a course that is not open for registration: "Sắp có"
+ * The status words of a course that is not open for registration: "Sắp mở"
  * (Andy 23/11: a closed course reads "Tạm đóng đăng ký"). Null for an open one.
  * @param {{ status?: unknown } | null | undefined} item
  */
 export function notOpenLabel(item) {
   if (item?.status === 'open') return null;
-  return item?.status === 'closed' ? COURSE_ROW_LABELS.closed : 'Sắp có';
+  return item?.status === 'closed' ? COURSE_ROW_LABELS.closed : COURSE_ROW_LABELS.upcoming;
 }
 
 /**
@@ -50,7 +50,9 @@ export function homeCourseView(item) {
     summary: text(item?.summary),
     level: levelRange(item),
     lessons: positive(item?.lesson_count) ? `${Math.round(item.lesson_count)} bài` : null,
-    tuition: formatVnd(positive(item?.tuition_vnd) ? item.tuition_vnd : null),
+    // FR-004: a course not open for registration shows no tuition, whatever the API sends.
+    tuition: item?.status === 'open' && positive(item?.tuition_vnd) ? formatVnd(item.tuition_vnd) : null,
+    expectedOpen: item?.status === 'open' ? null : formatViDate(item?.expected_open_on),
     access: positive(item?.access_days) ? `${Math.round(item.access_days)} ngày` : null,
     credits: positive(item?.ai_credits) ? `${Math.round(item.ai_credits)} lượt` : null,
     notOpen: notOpenLabel(item),

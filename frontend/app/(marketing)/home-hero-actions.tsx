@@ -12,15 +12,16 @@ import { useHomeSignedIn } from './home-frame';
  * ticket replaces `secondary` and adds the text link.
  */
 export function HomeHeroActions({ coursesHref, secondaryHref, secondaryLabel }: {
-  coursesHref: string;
+  /** null while public commerce is off: no catalogue to point to, so the entry is not drawn. */
+  coursesHref: string | null;
   secondaryHref: string;
   secondaryLabel: string;
 }) {
   const signedIn = useHomeSignedIn();
   return (
     <>
-      <Button href={coursesHref} variant={signedIn ? 'secondary' : 'primary'} size="lg">Xem các khoá học</Button>
-      <Button href={secondaryHref} variant="secondary" size="lg">{secondaryLabel}</Button>
+      {coursesHref ? <Button href={coursesHref} variant={signedIn ? 'secondary' : 'primary'} size="lg">Xem các khoá học</Button> : null}
+      <Button href={secondaryHref} variant={coursesHref || signedIn ? 'secondary' : 'primary'} size="lg">{secondaryLabel}</Button>
     </>
   );
 }
