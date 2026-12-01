@@ -356,7 +356,9 @@ class Settings(BaseSettings):
     # speaking-grader seam): "" | "timeout" | "429" | "5xx" | "malformed".
     GRADING_FIXTURE_FAULT: str = ""
 
-    # Google Cloud TTS
+    # Unused since google-cloud-texttospeech was removed (H36). Kept only so a
+    # developer's older backend/.env that still sets it does not fail startup
+    # (pydantic-settings forbids unknown keys in a .env file).
     GOOGLE_APPLICATION_CREDENTIALS: str = ""
 
     # Azure Cognitive Services — Pronunciation Assessment

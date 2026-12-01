@@ -70,3 +70,25 @@ describe('/admin/mock-reviews native ownership', () => {
     assert.doesNotMatch(COMPONENT, /dangerouslySetInnerHTML|<iframe/);
   });
 });
+
+describe('MOCKLRONLY-0104: Writing not applicable action', () => {
+  test('shows the action only for server-eligible rows without a review and posts the reason', () => {
+    assert.match(COMPONENT, /row\.writingNaEligible && !row\.reviewId && <button/);
+    assert.ok(COMPONENT.includes('Chốt L/R (Writing không áp dụng)'));
+    assert.match(COMPONENT, /\/admin\/mock-exams\/sittings\/\$\{encodeURIComponent\(sittingId\)\}\/writing-not-applicable`, \{ reason \}/);
+    assert.match(COMPONENT, /Cần ghi lý do trước khi chốt\./);
+  });
+
+  test('reconciles from canonical state, keeps the reason on retry and refetches on conflict', () => {
+    assert.match(COMPONENT, /row\?\.writingNotApplicable && row\.reviewId/);
+    assert.ok(COMPONENT.includes('Backend không xác nhận lượt này đã được chốt'));
+    assert.match(COMPONENT, /status === 409 \|\| status === 404/);
+    assert.ok(COMPONENT.includes('lý do đã nhập được giữ nguyên'));
+    assert.ok(COMPONENT.includes("row.writingNotApplicable ? 'Không áp dụng' : writingText(row.writing)"));
+  });
+
+  test('never publishes: copy states that release stays an explicit admin step', () => {
+    assert.ok(COMPONENT.includes('kết quả vẫn chỉ được trả khi bạn bấm Trả kết quả'));
+    assert.match(COMPONENT, /aria-describedby=\{naError \? 'mrr-na-error' : undefined\}/);
+  });
+});
