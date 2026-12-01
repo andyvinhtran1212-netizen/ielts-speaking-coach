@@ -1,0 +1,6 @@
+/* PUBLICSITE-0059 FR-014: at most two buttons side by side, stacked on a phone. */
+.actions { display: flex; flex-wrap: wrap; gap: var(--av2-space-6); }
+@media (max-width: 767px) {
+  .actions { flex-direction: column; }
+  .actions > * { width: 100%; }
+}

@@ -5,7 +5,7 @@ Usage:
     from services.pdf_generator import generate_session_pdf
     pdf_bytes = await generate_session_pdf(session_id)
 
-Requires: reportlab==4.4.10  (already in requirements.txt)
+Requires: reportlab==5.1.2  (already in requirements.txt)
 """
 
 import json
