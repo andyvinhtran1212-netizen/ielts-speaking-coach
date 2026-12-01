@@ -292,6 +292,8 @@ class _FakeTable:
     def select(self, *_a, **_k): return self
     def eq(self, *_a, **_k): return self
     def limit(self, *_a, **_k): return self
+    def is_(self, *_a, **_k): return self
+    def gt(self, *_a, **_k): return self
     def update(self, *_a, **_k): return self
     def execute(self):
         from types import SimpleNamespace
@@ -385,7 +387,8 @@ def _listening_patches(purpose: str, *, open_attempt: bool, blackeye: bool = Fal
         patch.object(attempts, "supabase_admin", _FakeDb({"listening_tests": [test_row]})),
         patch.object(attempts.blackeye, "is_blackeye", lambda *_: blackeye),
         patch.object(attempts, "_assert_listening_exam_content_allowed", lambda *_a, **_k: decision),
-        patch.object(attempts, "_has_open_attempt", lambda *_: open_attempt),
+        patch.object(attempts, "_has_resumable_programme_attempt", lambda *_: open_attempt),
+        patch.object(attempts, "_has_blackeye_attempt", lambda *_: open_attempt),
         # first call after the guard on the non-mock path (the mock path calls it BEFORE returning)
         patch.object(attempts, "admit_start", (lambda *_: None) if purpose == "mock_delivery" else _sentinel),
         patch.object(attempts, "bind_owned_attempt", lambda *_a, **_k: None),
@@ -773,7 +776,60 @@ def test_resume_predicates_read_the_right_rows():
         assert ws._writing_assignment_started("stu-1", ASSIGNMENT_ID) is False
     with patch.object(ws, "supabase_admin", _FakeDb({"writing_assignments": []})):
         assert ws._writing_assignment_started("stu-1", ASSIGNMENT_ID) is False
-    with patch.object(attempts, "supabase_admin", _FakeDb({"listening_test_attempts": [{"id": "a"}]})):
-        assert attempts._has_open_attempt(USER["id"], TEST_ID) is True
-    with patch.object(attempts, "supabase_admin", _FakeDb({"listening_test_attempts": []})):
-        assert attempts._has_open_attempt(USER["id"], TEST_ID) is False
+
+
+class _RecordingDb:
+    """Records every filter a predicate applies, so a test can pin WHICH rows it counts."""
+
+    def __init__(self, rows):
+        self.calls: list[tuple] = []
+        self._rows = rows
+
+    def table(self, name):
+        self.calls.append(("table", name))
+        return self
+
+    def __getattr__(self, method):
+        def record(*args, **_kwargs):
+            self.calls.append((method, *args))
+            return self
+        return record
+
+    def execute(self):
+        from types import SimpleNamespace
+        return SimpleNamespace(data=self._rows)
+
+
+def test_listening_resume_predicates_match_the_canonical_acquisition_filters():
+    """Migration 295 resumes only a standalone, unexpired, report-only in_progress row and replaces an
+    expired one; migration 376 keeps one standalone row per learner and test whatever its status."""
+    from routers.listening import attempts
+    db = _RecordingDb([{"id": "a"}])
+    with patch.object(attempts, "supabase_admin", db):
+        assert attempts._has_resumable_programme_attempt(USER["id"], TEST_ID) is True
+    filters = {call[:3] for call in db.calls if call[0] in ("eq", "is_")}
+    assert {("eq", "user_id", USER["id"]), ("eq", "test_id", TEST_ID), ("eq", "status", "in_progress"),
+            ("eq", "scoring_policy", "report_only"), ("is_", "class_assignment_item_id", "null"),
+            ("is_", "sitting_id", "null")} <= filters
+    assert any(call[:2] == ("gt", "resume_expires_at") for call in db.calls)  # an expired row is NOT a resume
+
+    db = _RecordingDb([])
+    with patch.object(attempts, "supabase_admin", db):
+        assert attempts._has_blackeye_attempt(USER["id"], TEST_ID) is False
+    filters = {call[:3] for call in db.calls if call[0] in ("eq", "is_")}
+    assert {("eq", "user_id", USER["id"]), ("eq", "test_id", TEST_ID),
+            ("is_", "class_assignment_item_id", "null"), ("is_", "sitting_id", "null")} <= filters
+    assert not any(call[:2] == ("eq", "status") for call in db.calls)  # a submitted row is returned, not recreated
+
+
+def test_writing_and_session_resume_predicates_filter_by_owner():
+    from routers import sessions, writing_student as ws
+    db = _RecordingDb([{"started_at": "2026-12-01T08:00:00Z"}])
+    with patch.object(ws, "supabase_admin", db):
+        assert ws._writing_assignment_started("stu-1", ASSIGNMENT_ID) is True
+    assert ("eq", "student_id", "stu-1") in {call[:3] for call in db.calls}
+    assert ("eq", "id", ASSIGNMENT_ID) in {call[:3] for call in db.calls}
+    db = _RecordingDb([])
+    with patch.object(sessions, "supabase_admin", db):
+        assert sessions._owned_session_exists(USER["id"], TEST_ID) is False
+    assert {("eq", "id", TEST_ID), ("eq", "user_id", USER["id"])} <= {call[:3] for call in db.calls}

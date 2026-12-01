@@ -374,9 +374,26 @@ async def get_in_progress_listening_attempt(
     }
 
 
-def _has_open_attempt(user_id: str, test_id: str) -> bool:
+def _has_resumable_programme_attempt(user_id: str, test_id: str) -> bool:
+    """The rows ``fn_acquire_listening_programme_attempt`` (migration 295) resumes instead of replacing:
+    this learner's own standalone, unexpired, report-only ``in_progress`` attempt at the test. An expired
+    row is abandoned and replaced by that function, so it is NEW work here, not a resume."""
     res = (supabase_admin.table("listening_test_attempts").select("id")
-           .eq("user_id", user_id).eq("test_id", test_id).eq("status", "in_progress").limit(1).execute())
+           .eq("user_id", user_id).eq("test_id", test_id).eq("status", "in_progress")
+           .eq("scoring_policy", "report_only")
+           .is_("class_assignment_item_id", "null").is_("sitting_id", "null")
+           .gt("resume_expires_at", datetime.now(timezone.utc).isoformat())
+           .limit(1).execute())
+    return bool(res.data)
+
+
+def _has_blackeye_attempt(user_id: str, test_id: str) -> bool:
+    """``fn_acquire_blackeye_attempt`` (migration 376) keeps ONE standalone attempt per learner and test:
+    any such row, in progress or already submitted, is returned as is; only the absence of one is a create."""
+    res = (supabase_admin.table("listening_test_attempts").select("id")
+           .eq("user_id", user_id).eq("test_id", test_id)
+           .is_("class_assignment_item_id", "null").is_("sitting_id", "null")
+           .limit(1).execute())
     return bool(res.data)
 
 
@@ -419,7 +436,7 @@ async def start_listening_test_attempt(
     test_row = test_res.data[0]
     if blackeye.is_blackeye(test_row):
         # FR-016: Black Eye start is resume-or-create; only a CREATE is refused.
-        await ablock_new_work_unless_resuming(lambda: _has_open_attempt(user["id"], test_id))
+        await ablock_new_work_unless_resuming(lambda: _has_blackeye_attempt(user["id"], test_id))
         # Reuse the trusted row; no second test read or generic assembler.
         result = await run_in_threadpool(blackeye.start, supabase_admin, test_row, user["id"], body.blackeye_binding if body else None,
             standalone=standalone, class_item=class_item, purpose=body.purpose if body else None,
@@ -453,7 +470,7 @@ async def start_listening_test_attempt(
     # sitting and already returned. Standalone programme forms resume-or-create,
     # so only a CREATE is refused; every other path starts (or restarts) an attempt.
     await ablock_new_work_unless_resuming(
-        lambda: standalone and _has_open_attempt(user["id"], test_id)
+        lambda: standalone and _has_resumable_programme_attempt(user["id"], test_id)
         and test_row.get("scoring_policy") == "report_only"
     )
 
