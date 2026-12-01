@@ -257,6 +257,31 @@ it('FR-013: a failed takeover reload rejects (the guard stays stuck) and nothing
   expect(api.postWith).not.toHaveBeenCalled();
 });
 
+it('FR-013: first write with a device copy and `draft: null` on the server is not blocked: the copy is kept and uploaded', async () => {
+  expect(writeWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A, text: 'never saved text', baseText: '' })).toBe(true);
+  const controller = bare({ ...base(''), draft: null });
+  await waitFor(() => expect(controller.getSnapshot().phase).toBe('ready'));
+  expect(controller.getText()).toBe('never saved text');
+  api.getWith.mockResolvedValue({ draft: null });
+  await controller.reloadFromServer();
+  controller.setWriteRight(true);
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+  expect(api.patchWith.mock.calls[0][1]).toEqual({ draft_text: 'never saved text' });
+  expect(controller.getSnapshot().recovery).toBeNull();
+});
+
+it('FR-009: a pending choice offers the server text read at takeover, not the one from the open', async () => {
+  expect(writeWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A, text: 'older local copy', baseText: 'old server' })).toBe(true);
+  const controller = bare(base('server at open'));
+  await waitFor(() => expect(controller.getSnapshot().recovery).not.toBeNull());
+  api.getWith.mockResolvedValue({ draft: { draft_text: 'newer server text', updated_at: '2026-12-01T08:00:00Z' } });
+  await controller.reloadFromServer();
+  expect(controller.getSnapshot().recovery?.server.text).toBe('newer server text');
+  controller.setWriteRight(true);
+  controller.chooseRecovery('server');
+  expect(controller.getText()).toBe('newer server text');
+});
+
 it('FR-009: server unchanged since the copy → copy is used without asking and uploaded', async () => {
   writeWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A, text: 'typed offline', baseText: 'base' });
   api.getWith.mockResolvedValue({ draft: { draft_text: 'base' } }); // the takeover reload sees the same server text

@@ -440,14 +440,21 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       if (!live()) return;
       try {
         const data: Any = await host.api.getWith(pathFor(assignmentId, ''), undefined, NO_REDIRECT);
-        if (typeof data?.draft?.draft_text !== 'string') {
+        // `draft: null` is the API's answer for "nothing saved yet" (same as the open preflight: empty text).
+        const known = data?.draft === null || typeof data?.draft?.draft_text === 'string';
+        if (!known) {
           // A reply without the draft cannot be reconciled with a pending restored copy: do not grant the write.
           if (queue.isDirty()) throw new Error('draft missing in reload');
           return;
         }
-        const server: string = data.draft.draft_text;
+        const server: string = data.draft === null ? '' : data.draft.draft_text;
         if (!queue.isDirty()) {
-          if (server !== text) { text = server; queueBase(server); publish({ text }); }
+          if (server !== text) {
+            text = server; queueBase(server);
+            // A pending choice must offer the freshly read server text, not the one from the open.
+            const pending = snap.recovery;
+            publish({ text, ...(pending ? { recovery: { ...pending, server: { text: server, wordCount: countWords(server), savedAt: data?.draft?.updated_at ?? pending.server.savedAt } } } : {}) });
+          }
         } else if (server !== text && server !== queue.state.ackedText && !snap.readOnly && !snap.recovery) {
           // A restored copy waits for the write right, but the server moved on meanwhile (the other tab saved):
           // never upload the older copy over it. Ask, with both texts kept (FR-009).
