@@ -42,7 +42,8 @@ for (const width of [360, 390, 1280]) {
         const r = el.getBoundingClientRect();
         if (r.width < 2 || r.height < 2) continue;
         measured += 1;
-        const y = Math.max(r.top, 0) + Math.min(r.height / 2, 12);
+        // Sample the heading's top edge: any overlap with the bar, however thin, covers it.
+        const y = Math.max(r.top, 0) + 1;
         for (const x of [r.left + Math.min(6, r.width / 2), r.left + r.width / 2]) {
           const hit = x >= 0 && y >= 0 && x < innerWidth && y < innerHeight ? document.elementFromPoint(x, y) : null;
           if (!hit || (!el.contains(hit) && !hit.contains(el))) {
