@@ -66,6 +66,23 @@ def fetch_published_lessons(course_id: str, columns: str = LESSON_COLUMNS) -> li
         start += _PAGE
 
 
+PREVIEW_COLUMNS = "id, lesson_code, title, stage_no, stage_title, body_md, video_source, video_ref, video_seconds"
+
+
+def fetch_preview_lesson(course_id: str, lesson_code: str) -> Optional[dict]:
+    """COURSELESSON-0064 plan 5.4: the one published preview lesson of this course with this code, or None.
+    A missing course_lessons table (migration 506 not applied) is "no such lesson", never a 5xx."""
+    try:
+        rows = (supabase_admin.table("course_lessons").select(PREVIEW_COLUMNS)
+                .eq("course_id", str(course_id)).eq("lesson_code", lesson_code)
+                .eq("is_preview", True).eq("is_published", True).limit(1).execute().data) or []
+    except Exception as exc:  # noqa: BLE001
+        if is_lessons_table_missing(exc):
+            return None
+        raise
+    return rows[0] if rows else None
+
+
 def fetch_progress(user_id: str, lesson_ids) -> dict[str, dict]:
     ids = sorted({str(i) for i in lesson_ids if i})
     if not ids:

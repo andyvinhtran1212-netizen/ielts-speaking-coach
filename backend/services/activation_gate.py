@@ -104,6 +104,7 @@ ACTIVATION_EXEMPT_ROUTES: dict[tuple[str, str], str] = {
     # An online enrollee stays inactive until an admin confirms the order.
     ("GET", "/api/courses"): "public course catalogue; a token only adds the caller's own enrollment state",
     ("GET", "/api/courses/{slug}"): "public course page; a token only adds the caller's own enrollment state",
+    ("GET", "/api/courses/{slug}/preview/{lesson_code}"): "FR-049: a stranger reads a preview lesson; a token only adds learner_href; rate limited per hashed IP",
     ("GET", "/api/me/courses"): "caller's own courses and credits, read before activation (pending online enrollment)",
     ("GET", "/api/me/credits"): "caller's own credit history (read-only), visible before activation",
     ("POST", "/api/enrollment-orders"): "an online enrollee creates the order that, once confirmed, activates them",

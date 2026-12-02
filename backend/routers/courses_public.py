@@ -14,11 +14,13 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException
+from fastapi.responses import JSONResponse
 
 from config import settings
 from database import supabase_admin
 from routers.auth import get_supabase_user
 from services import entitlements as ent
+from services import course_outline
 from services.course_outline import public_outline
 
 logger = logging.getLogger(__name__)
@@ -198,6 +200,56 @@ async def list_courses(authorization: Optional[str] = Header(None)):
         raise _error(503, "catalog_unavailable", "Danh sách khoá học tạm thời chưa tải được. Bạn thử lại sau ít phút nhé.")
     now = datetime.now(timezone.utc)
     return {"items": [catalog_item(p, viewer_for(p, rows, orders, now), o) for p, o in zip(products, outlines)]}
+
+
+_PREVIEW_STATUSES = ("open", "coming_soon")
+_LESSON_CODE_MAX = 64
+
+
+def _preview_not_found() -> HTTPException:
+    return _error(404, "preview_not_found", "Không tìm thấy bài học thử này.")
+
+
+@router.get("/{slug}/preview/{lesson_code}")
+async def get_preview_lesson(slug: str, lesson_code: str, authorization: Optional[str] = Header(None)):
+    """COURSELESSON-0064 plan 5.4 (FR-049): a stranger may read one lesson the course marks as a preview.
+    No token needed; a token only adds ``learner_href`` for a learner who already has the course. The
+    per-IP budget (60 a minute) is enforced by ``RequestSafetyMiddleware``; nothing here logs the body or
+    the video reference."""
+    if not lesson_code or len(lesson_code) > _LESSON_CODE_MAX:
+        raise _preview_not_found()
+    user = await _optional_user(authorization)
+    try:
+        products = await asyncio.to_thread(fetch_catalog_products, slug)
+        product = products[0] if products else None
+        if product is None or product.get("status") not in _PREVIEW_STATUSES:
+            raise _preview_not_found()
+        lesson = await asyncio.to_thread(course_outline.fetch_preview_lesson, product["course_id"], lesson_code)
+        if lesson is None:
+            raise _preview_not_found()
+        learner_href = None
+        if user is not None:
+            has_access = await asyncio.to_thread(ent.has_course_access, str(user["id"]), str(product["course_id"]))
+            if has_access:
+                codes = await asyncio.to_thread(fetch_course_codes, [product["course_id"]])
+                course_code = codes.get(str(product["course_id"]))
+                if course_code:
+                    learner_href = f"/course/learn/{course_code}/{lesson['lesson_code']}"
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[courses] preview read failed: %s", exc.__class__.__name__)
+        raise _error(503, "preview_unavailable", "Bài học thử tạm thời chưa tải được. Bạn thử lại sau ít phút nhé.")
+    video = None
+    if lesson.get("video_source"):
+        available = course_outline.video_available(lesson)
+        video = {"source": lesson["video_source"], "ref": lesson.get("video_ref") if available else None,
+                 "seconds": lesson.get("video_seconds"), "available": available}
+    out = {"title": lesson.get("title"), "stage": {"stage_no": lesson.get("stage_no"), "title": lesson.get("stage_title")},
+           "body_md": lesson.get("body_md"), "video": video}
+    if learner_href:
+        out["learner_href"] = learner_href
+    return JSONResponse(out, headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/{slug}")
