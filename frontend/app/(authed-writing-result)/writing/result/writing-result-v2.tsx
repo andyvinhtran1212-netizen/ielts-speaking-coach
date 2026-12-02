@@ -14,9 +14,11 @@
 // - "Làm lại" has no same-prompt route for Writing yet (spec plan 5.4, CHƯA
 //   KIỂM): `WRITING_RETRY_HREF` stays `null`, so the exit, its credit line and
 //   the empty-credits notice are left out until a route exists. Nothing is guessed.
-// - `review_mode` and `credit_source` are not on the essay payload today: the
-//   source line then claims only what `band_source` proves, and carries no
-//   "khoá online"/"lớp" part (the model treats an absent field as unknown).
+// - `review_mode` and `credit_source` come from `GET /my-essays/{id}` (RESULTSHEET-0065
+//   FR-051). `review_mode: null` is the column's own NULL (class/admin flow: the
+//   teacher reviews first); a key that is absent means the backend could not read it,
+//   and the source line then claims only what `band_source` proves. `credit_source`
+//   null/absent adds no "khoá online"/"lớp" part.
 import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
 

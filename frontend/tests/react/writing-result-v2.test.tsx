@@ -111,6 +111,28 @@ it('flag on: a missing review_mode claims no return path; the legacy band and ta
   expect(screen.getByRole('tab', { name: /Lỗi cần sửa/ })).toBeTruthy();
 });
 
+it('flag on: review_mode null (the class/admin flow) says the teacher reviews first, unlike a missing field', async () => {
+  learnerV2.state = 'on';
+  mount(delivered({ review_mode: null }), <WritingResultBehavior />);
+  expect(await screen.findByText('AI chấm, giáo viên duyệt rồi trả')).toBeTruthy();
+});
+
+it.each([
+  ['online', 'AI chấm, trả ngay · khoá online'],
+  ['class', 'AI chấm, trả ngay · lớp'],
+])('flag on: credit_source %s joins the source line', async (credit_source, line) => {
+  learnerV2.state = 'on';
+  mount(delivered({ review_mode: 'ai_instant', credit_source }), <WritingResultBehavior />);
+  expect(await screen.findByText(line)).toBeTruthy();
+});
+
+it('flag on: a null credit_source adds no authority part', async () => {
+  learnerV2.state = 'on';
+  mount(delivered({ review_mode: 'ai_instant', credit_source: null }), <WritingResultBehavior />);
+  expect(await screen.findByText('AI chấm, trả ngay')).toBeTruthy();
+  expect(screen.queryByText(/khoá online|· lớp/)).toBeNull();
+});
+
 it('flag on: an unknown band source shows no source line', async () => {
   learnerV2.state = 'on';
   mount(delivered({ review_mode: 'ai_instant' }, { band_source: 'unknown' }), <WritingResultBehavior />);

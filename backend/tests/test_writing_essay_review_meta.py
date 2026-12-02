@@ -1,7 +1,8 @@
 """RESULTSHEET-0065 FR-051 (H55): GET /my-essays/{id} also returns the read-only
-``review_mode`` and ``credit_source`` on ``essay``. Both are null when unknown;
-a missing column (migration 384 not applied) or any read error never fails the
-request."""
+``review_mode`` and ``credit_source`` on ``essay``. ``review_mode`` is null only when the
+column is NULL (class/admin flow); when it cannot be read (missing column, error,
+unrecognised value) the key is absent. ``credit_source`` is null when unknown. A read
+problem never fails the request."""
 from __future__ import annotations
 
 import asyncio
@@ -145,14 +146,14 @@ def test_released_or_expired_holds_give_null(monkeypatch):
 def test_missing_review_mode_column_gives_null_and_the_essay_still_loads(monkeypatch):
     out, _ = _get(monkeypatch, review_mode="ai_instant", fail=["writing_essays"],
                   reservations=[_hold("committed")])
-    assert out["essay"]["review_mode"] is None
+    assert "review_mode" not in out["essay"]
     assert out["essay"]["credit_source"] == "online"
     assert out["essay"]["id"] == _ESSAY_ID
 
 
-def test_unrecognised_review_mode_value_gives_null(monkeypatch):
+def test_unrecognised_review_mode_value_is_left_out(monkeypatch):
     out, _ = _get(monkeypatch, review_mode="surprise")
-    assert out["essay"]["review_mode"] is None
+    assert "review_mode" not in out["essay"]
 
 
 @pytest.mark.parametrize("broken", ["credit_reservations", "entitlements", "course_products"])
