@@ -104,14 +104,16 @@ class ClaudeProvider(AbstractGradingProvider):
         elif self.model.startswith("claude-sonnet-5"):
             # Sonnet 5 uses adaptive thinking by default and rejects sampling
             # controls. Disable thinking for this deterministic JSON fallback.
-            # anthropic 0.40.0's prompt-caching beta method does not expose a
+            # the Messages method may not expose a
             # named `thinking` kwarg; extra_body safely forwards new API fields.
             request["extra_body"] = {"thinking": {"type": "disabled"}}
         else:
-            request["temperature"] = self._temperature
+            # anthropic>=2 removed the `temperature` kwarg; this older model
+            # still honours it via extra_body.
+            request["extra_body"] = {"temperature": self._temperature}
         call = CallTelemetry.start(self._usage_feature, self.provider_name)
         try:
-            response = await self._client.beta.prompt_caching.messages.create(
+            response = await self._client.messages.create(
                 **request,
             )
         except asyncio.CancelledError:

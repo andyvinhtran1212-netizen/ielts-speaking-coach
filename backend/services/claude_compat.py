@@ -32,7 +32,9 @@ def json_request_kwargs(
         # `high` is within its allowed range).
         request["extra_body"] = {"thinking": {"type": "between_tools"}}
     elif temperature is not None:
-        request["temperature"] = temperature
+        # anthropic>=2 dropped `temperature` from the method signature; older
+        # models still honour it through extra_body (MIGRATION.md).
+        request["extra_body"] = {"temperature": temperature}
     return request
 
 
