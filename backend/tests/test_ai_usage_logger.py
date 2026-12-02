@@ -64,7 +64,10 @@ def test_gemini_billed_output_is_candidate_plus_thinking_and_cost_follows(monkey
     ai_usage_logger.log_gemini(user_id="u1", session_id="s1", model="gemini-3.5-flash", **tokens)
     row = table.upsert.call_args.args[0]
     assert row["output_tokens"] == 200 and row["thinking_tokens"] == 300
-    assert row["cost_usd_est"] == round((100 * 1.5 + 500 * 9.0) / 1_000_000, 8)
+    from services.ai_pricing import estimate_token_cost
+
+    expected, _ = estimate_token_cost("google", "gemini-3.5-flash", input_tokens=100, output_tokens=500)
+    assert row["cost_usd_est"] == expected
 
 
 def test_gemini_without_thinking_keeps_billed_output_equal_to_candidates():

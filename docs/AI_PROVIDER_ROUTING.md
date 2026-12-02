@@ -182,9 +182,12 @@ A Gemini row splits the output it billed into two columns, so read them together
   `input_tokens` plus the sum, not `output_tokens` alone.
 
 `ai_usage_logger.gemini_usage_tokens` fills the split. When the SDK exposes
-`thoughts_token_count` it is used as is. google-generativeai 0.8.3 does not, so
+`thoughts_token_count` it is used as is. google-generativeai 0.8.x (pinned 0.8.6) does not, so
 the thinking count is derived as `total_token_count - prompt - candidates`.
 Callers pass `output_tokens` as candidate output and never add thinking into it.
+The Writing grader's own result tables (`tokens_output`) keep the billed total
+(candidates + thinking) instead; it subtracts thinking again before it writes the
+ledger row, so `ai_usage_logs.output_tokens` is never double counted.
 
 ## Verifying on staging
 
