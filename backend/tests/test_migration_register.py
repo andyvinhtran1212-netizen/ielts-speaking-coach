@@ -16,6 +16,12 @@ REGISTER = MIGRATIONS / "register.tsv"
 
 HEADER = ["number", "filename", "state", "owner", "spec", "note"]
 STATES = {"present", "reserved", "abandoned"}
+BLOCK_STATE = "block"
+BLOCK_RANGE_RE = re.compile(r"^(\d{3})-(\d{3})$")
+# Numbers below this predate the package blocks (MIGNUM-0058): never flagged.
+FIRST_BLOCK_NUMBER = 381
+# FR-004: warn when the highest number gets close to the 3-digit limit.
+THREE_DIGIT_WARN_AT = 900
 NUMBER_RE = re.compile(r"^\d{3}[a-z]?$")
 ROLLBACK_NUMBER_RE = re.compile(r"^\d{3}r$")
 FILE_NUMBER_RE = re.compile(r"^(\d{3}[a-z]?)_")
@@ -35,6 +41,62 @@ def _rows() -> list[dict[str, str]]:
         assert len(cells) == len(HEADER), f"wrong column count: {line!r}"
         rows.append(dict(zip(HEADER, cells)))
     return rows
+
+
+def _number_rows() -> list[dict[str, str]]:
+    """Rows for single migration numbers (everything except ``block`` rows)."""
+    return [row for row in _rows() if row["state"] != BLOCK_STATE]
+
+
+def _blocks() -> list[dict]:
+    blocks = []
+    for row in _rows():
+        if row["state"] != BLOCK_STATE:
+            continue
+        match = BLOCK_RANGE_RE.match(row["number"])
+        assert match, f"block row {row['number']!r} must look like 400-419"
+        low, high = int(match.group(1)), int(match.group(2))
+        assert low <= high, f"block {row['owner']} has low > high: {row['number']}"
+        prefixes = [p for p in row["spec"].split(",") if p and p != "-"]
+        blocks.append({"owner": row["owner"], "low": low, "high": high, "specs": prefixes})
+    return blocks
+
+
+def _block_of(number: int, blocks: list[dict]) -> dict | None:
+    return next((b for b in blocks if b["low"] <= number <= b["high"]), None)
+
+
+def _fits_block(row: dict[str, str], block: dict) -> bool:
+    if block["specs"] == ["*"]:
+        return True
+    owner, spec = row["owner"], row["spec"]
+    if owner.startswith(block["owner"]):
+        return True
+    return any(owner.startswith(p) or spec.startswith(p) for p in block["specs"])
+
+
+def _block_violations(rows: list[dict[str, str]], blocks: list[dict]) -> list[str]:
+    """FR-002: a held number must sit in a block that its owner/spec fits."""
+    problems = []
+    ordered = sorted(blocks, key=lambda b: b["low"])
+    for first, second in zip(ordered, ordered[1:]):
+        if second["low"] <= first["high"]:
+            problems.append(f"blocks {first['owner']} and {second['owner']} overlap")
+    for row in rows:
+        if row["state"] not in {"present", "reserved"}:
+            continue
+        number = int(row["number"][:3])
+        if ROLLBACK_NUMBER_RE.match(row["number"]) or number < FIRST_BLOCK_NUMBER:
+            continue
+        block = _block_of(number, blocks)
+        if block is None:
+            problems.append(f"{row['number']} is outside every block")
+        elif not _fits_block(row, block):
+            problems.append(
+                f"{row['number']} belongs to block {block['owner']}, "
+                f"not to owner {row['owner']!r} / spec {row['spec']!r}"
+            )
+    return problems
 
 
 def _is_rollback(filename: str) -> bool:
@@ -61,6 +123,13 @@ def test_register_rows_are_well_formed():
     numbers = set()
     for row in _rows():
         number = row["number"]
+        if row["state"] == BLOCK_STATE:
+            assert BLOCK_RANGE_RE.match(number), number
+            assert row["filename"] == "-", f"block {number} names a file"
+            assert row["owner"] not in {"", "-"}, f"block {number} has no owner"
+            assert number not in numbers, f"block {number} has two register rows"
+            numbers.add(number)
+            continue
         assert NUMBER_RE.match(number) or ROLLBACK_NUMBER_RE.match(number), number
         assert number not in numbers, f"number {number} has two register rows"
         numbers.add(number)
@@ -72,7 +141,7 @@ def test_register_rows_are_well_formed():
 
 
 def test_every_sql_file_has_a_present_register_row():
-    by_filename = {row["filename"]: row for row in _rows() if row["filename"] != "-"}
+    by_filename = {row["filename"]: row for row in _number_rows() if row["filename"] != "-"}
     for path in sorted(MIGRATIONS.glob("*.sql")):
         row = by_filename.get(path.name)
         assert row is not None, f"{path.name} has no register row"
@@ -84,7 +153,7 @@ def test_every_sql_file_has_a_present_register_row():
 
 
 def test_every_present_row_has_its_file():
-    for row in _rows():
+    for row in _number_rows():
         if row["state"] == "present":
             assert (MIGRATIONS / row["filename"]).is_file(), (
                 f"{row['number']}: {row['filename']} is listed as present but missing"
@@ -103,7 +172,7 @@ def test_no_two_forward_files_share_a_number():
 
 def test_reserved_numbers_name_an_owner():
     unknown = []
-    for row in _rows():
+    for row in _number_rows():
         if row["state"] != "reserved":
             continue
         assert row["owner"] not in {"", "-"}, f"reserved {row['number']} has no owner"
@@ -117,8 +186,64 @@ def test_reserved_numbers_name_an_owner():
 
 
 def test_reports_the_next_number():
-    rows = _rows()
+    rows = _number_rows()
     next_number = _next_number(rows)
     taken = {row["number"][:3] for row in rows}
     assert f"{next_number:03d}" not in taken
     print(f"next migration number: {next_number:03d}")
+
+
+def test_blocks_cover_the_commercialisation_ranges_without_overlap():
+    blocks = _blocks()
+    assert {b["owner"] for b in blocks} >= {
+        "G04", "G05", "G06", "G07", "G09", "G08", "G11", "G12", "G13", "RESERVE",
+    }
+    assert _block_violations([], blocks) == []
+
+
+def test_every_held_number_from_381_sits_in_a_block_that_fits_its_owner():
+    assert _block_violations(_number_rows(), _blocks()) == []
+
+
+def _row(number: str, owner: str, spec: str = "-", state: str = "reserved") -> dict[str, str]:
+    return {"number": number, "filename": "-", "state": state, "owner": owner, "spec": spec, "note": "-"}
+
+
+def test_a_number_in_another_packages_block_is_rejected():
+    # Scenario 1 (MIGNUM-0058): a G09 task holds 405, which is G06's block.
+    problems = _block_violations([_row("405", "G09-T01")], _blocks())
+    assert any("405 belongs to block G06" in problem for problem in problems), problems
+
+
+def test_the_owner_package_or_a_listed_spec_may_use_its_block():
+    blocks = _blocks()
+    assert _block_violations([_row("405", "G06-T09")], blocks) == []
+    assert _block_violations([_row("405", "-", "LIBRARY-0061")], blocks) == []
+    assert _block_violations([_row("500", "G04-T18", "ACCOUNTDATA-0100")], blocks) == []
+
+
+def test_a_number_outside_every_block_is_rejected_but_history_is_exempt():
+    blocks = _blocks()
+    assert any("outside every block" in p for p in _block_violations([_row("950", "G04-T01")], blocks))
+    assert _block_violations([_row("371", "FREETRIAL-0047 T001", state="present")], blocks) == []
+    assert _block_violations([_row("032r", "-", state="present")], blocks) == []
+
+
+def test_overlapping_blocks_are_rejected_naming_both_packages():
+    blocks = [
+        {"owner": "G06", "low": 400, "high": 419, "specs": []},
+        {"owner": "G07", "low": 419, "high": 439, "specs": []},
+    ]
+    problems = _block_violations([], blocks)
+    assert any("G06" in p and "G07" in p and "overlap" in p for p in problems), problems
+
+
+def test_warns_when_the_highest_number_nears_three_digits():
+    highest = _next_number(_number_rows()) - 1
+    if highest >= THREE_DIGIT_WARN_AT:
+        warnings.warn(
+            f"highest migration number is {highest}; plan the move past 3 digits "
+            "(a separate spec) before 999",
+            stacklevel=1,
+        )
+    assert highest <= 999, "migration numbers no longer fit three digits"
