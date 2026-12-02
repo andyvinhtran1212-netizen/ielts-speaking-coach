@@ -54,13 +54,14 @@ export function SplitPane({ attemptKey, left, right, leftLabel, rightLabel, widt
   const [dragging, setDragging] = useState(false);
   const [tab, setTab] = useState<'left' | 'right'>('left');
   const [seenReveal, setSeenReveal] = useState(revealRight);
+  const layout = splitLayout(width);
   // Adjusted during render, so the questions panel is visible in the same commit
-  // as the jump and the caller can scroll to the question straight away.
+  // as the jump and the caller can scroll to the question straight away. Side by
+  // side there is no tab to change.
   if (seenReveal !== revealRight) {
     setSeenReveal(revealRight);
-    setTab('right');
+    if (layout === 'tabs') setTab('right');
   }
-  const layout = splitLayout(width);
 
   useEffect(() => { setPreference(readSplitRatio(safeStorage(), attemptKey)); }, [attemptKey]);
 

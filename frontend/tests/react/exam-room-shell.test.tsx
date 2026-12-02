@@ -561,6 +561,13 @@ describe('narrow room: question navigation shows the questions tab (H100)', () =
     expect(onJump).toHaveBeenCalledWith(3);
     expect(screen.queryByRole('tablist')).toBeNull();
   });
+
+  it('negative: a jump made side by side does not pre-select Questions when the window narrows later', () => {
+    const { rerender } = render(<ExamRoomShell {...base({ viewportWidth: 900 })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Next question' }));
+    rerender(<ExamRoomShell {...base({ viewportWidth: 800 })} />);
+    expect(selected('Passage')).toBe('true');
+  });
 });
 
 describe('split (FR-003–FR-005)', () => {
