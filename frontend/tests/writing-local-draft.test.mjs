@@ -6,9 +6,11 @@ import {
   LOCAL_DRAFT_MAX_CHARS,
   clearLocalDraft,
   keepLocalDraft,
+  listLocalDrafts,
   localDraftDecision,
   readLocalDraft,
   settleLocalDraft,
+  settleSubmittedLocalDraft,
 } from '../lib/writing-local-draft.mjs';
 
 // R119 (ENROLL-0060 FR-052 follow-up): the tab-local copy of Writing text
@@ -21,6 +23,8 @@ function memoryStorage() {
     setItem: (k, v) => { map.set(k, String(v)); },
     removeItem: (k) => { map.delete(k); },
     get size() { return map.size; },
+    get length() { return map.size; },
+    key: (i) => Array.from(map.keys())[i] ?? null,
   };
 }
 
@@ -74,4 +78,28 @@ test('decision: restore only on the same server version, otherwise offer', () =>
   const fresh = { text: 'typed before any save', base: null, savedAt: 1 };
   assert.equal(localDraftDecision(fresh, null, null), 'restore', 'no server draft yet');
   assert.equal(localDraftDecision(fresh, 'saved elsewhere', '2026-11-23T10:05:00Z'), 'offer');
+});
+
+test('listLocalDrafts lists only this account, newest first, skipping expired or malformed copies', () => {
+  const storage = memoryStorage();
+  const now = Date.now();
+  keepLocalDraft(storage, { accountId: 'u-1', assignmentId: 'a:1', text: 'older', base: null, now: now - 2000 });
+  keepLocalDraft(storage, { accountId: 'u-1', assignmentId: 'a-2', text: 'newer', base: null, now: now - 1000 });
+  keepLocalDraft(storage, { accountId: 'u-1x', assignmentId: 'a-3', text: 'other account', base: null, now });
+  keepLocalDraft(storage, { accountId: 'u-1', assignmentId: 'a-4', text: 'expired', base: null, now: now - LOCAL_DRAFT_MAX_AGE_MS - 1000 });
+  storage.setItem('aver:writing-local-draft:v1:u-1:a-5', '{not json');
+
+  assert.deepEqual(listLocalDrafts(storage, 'u-1', now).map((c) => [c.assignmentId, c.text]), [['a-2', 'newer'], ['a:1', 'older']]);
+  assert.deepEqual(listLocalDrafts(storage, 'u-2', now), []);
+  assert.deepEqual(listLocalDrafts(null, 'u-1', now), []);
+});
+
+test('settleSubmittedLocalDraft drops only an exact match and reports a kept difference', () => {
+  const storage = memoryStorage();
+  keepLocalDraft(storage, { accountId: 'u-1', assignmentId: 'a-1', text: 'sent', base: null });
+  assert.equal(settleSubmittedLocalDraft(storage, 'u-1', 'a-1', 'sent'), false);
+  assert.equal(readLocalDraft(storage, 'u-1', 'a-1'), null);
+  keepLocalDraft(storage, { accountId: 'u-1', assignmentId: 'a-1', text: 'sent more', base: null });
+  assert.equal(settleSubmittedLocalDraft(storage, 'u-1', 'a-1', 'sent'), true);
+  assert.equal(readLocalDraft(storage, 'u-1', 'a-1')?.text, 'sent more');
 });

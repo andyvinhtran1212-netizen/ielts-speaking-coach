@@ -29,3 +29,15 @@ export declare function localDraftDecision(
   serverText: string | null | undefined,
   serverUpdatedAt: string | null | undefined,
 ): 'none' | 'restore' | 'offer';
+export type ListedLocalDraft = LocalDraft & { assignmentId: string };
+export declare function listLocalDrafts(
+  storage: Storage | null | undefined,
+  accountId: string | null,
+  now?: number,
+): ListedLocalDraft[];
+export declare function settleSubmittedLocalDraft(
+  storage: Storage | null | undefined,
+  accountId: string | null,
+  assignmentId: string | null,
+  submittedText: string,
+): boolean;
