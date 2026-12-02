@@ -32,6 +32,8 @@ DOWN_504 = (MIG / "rollback" / "504_account_erasure.sql").read_text(encoding="ut
 SQL_390 = (MIG / "390_contact_messages.sql").read_text(encoding="utf-8")
 SQL_513 = (MIG / "513_account_erasure_contact_messages.sql").read_text(encoding="utf-8")
 DOWN_513 = (MIG / "rollback" / "513_account_erasure_contact_messages.sql").read_text(encoding="utf-8")
+SQL_514 = (MIG / "514_account_erasure_contact_ip_hash.sql").read_text(encoding="utf-8")
+DOWN_514 = (MIG / "rollback" / "514_account_erasure_contact_ip_hash.sql").read_text(encoding="utf-8")
 
 U1 = "00000000-0000-0000-0000-0000000040a1"
 U2 = "00000000-0000-0000-0000-0000000040a2"
@@ -667,6 +669,108 @@ def test_contact_block_counts_is_idempotent_and_513_rollback_restores_the_504_bo
     old_src = env.run(f"SELECT md5(prosrc) FROM pg_proc WHERE oid = {sig}")
     assert old_src != new_src
     assert "verified_contact_email" not in env.run(f"SELECT prosrc FROM pg_proc WHERE oid = {sig}")
+    assert env.run(f"SELECT has_function_privilege('service_role', {sig}, 'EXECUTE'), "
+                   f"has_function_privilege('anon', {sig}, 'EXECUTE')") == "t|f"
+
+
+def _ip_setup(env, applied_514=True):
+    """390 + 513, learner U1 with a verified address, and anonymous messages that carry an ip_hash."""
+    run = env.run
+    run(SQL_390)
+    run(SQL_513)
+    if applied_514:
+        run(SQL_514)
+    run(f"""
+        INSERT INTO auth.users (id, email, email_confirmed_at) VALUES ('{U1}', 'an@example.test', now());
+        INSERT INTO public.contact_messages (name, email, topic, body, user_id, ip_hash) VALUES
+          ('anon one', 'an@example.test', 'other', 'first, same network', NULL, 'net-1'),
+          ('anon two', ' AN@example.test', 'other', 'second, same network', NULL, 'net-1'),
+          ('guest', 'guest@example.test', 'other', 'someone else, same network', NULL, 'net-1'),
+          ('other account', 'an@example.test', 'other', 'signed in as a different account', '{U2}', 'net-2');
+    """)
+
+
+def test_scrubbed_contact_messages_lose_their_ip_hash_and_stay_unlinked(env):
+    _ip_setup(env)
+    assert _erase(env, _request(env)) == "erased"
+    assert env.run("SELECT count(*) FROM public.contact_messages WHERE name = 'Đã ẩn danh' "
+                   "AND ip_hash IS NULL") == "2"  # both rows: NULL, nothing joins them to each other
+    # the text stays; a different guest and another account's row keep their hash (not ours to clear)
+    assert env.run("SELECT body, ip_hash FROM public.contact_messages WHERE name <> 'Đã ẩn danh' ORDER BY body"
+                   ).splitlines() == ["signed in as a different account|net-2", "someone else, same network|net-1"]
+    assert env.run("SELECT count(*) FROM public.contact_messages WHERE body LIKE '%same network'") == "3"
+    req = _request(env)
+    env.run(f"UPDATE public.account_deletion_requests SET status = 'erasing', erasing_owner = 'w1', "
+            f"lease_until = now() + interval '5 minutes' WHERE id = '{req}'")
+    # the block still reports its count under 514 (nothing left to scrub on a second call)
+    assert env.run(f"SELECT public.fn_account_erase_learner('{req}', 'w1', '{{}}'::jsonb) -> 'counts' "
+                   f"->> 'contact_messages.email_scrubbed'") == "0"
+
+
+def test_513_alone_keeps_the_ip_hash_so_the_514_backfill_has_work_to_do(env):
+    _ip_setup(env, applied_514=False)
+    assert _erase(env, _request(env)) == "erased"
+    assert env.run("SELECT ip_hash FROM public.contact_messages WHERE name = 'Đã ẩn danh'").splitlines() == ["net-1", "net-1"]
+    env.run(SQL_514)  # backfill
+    assert env.run("SELECT count(*) FROM public.contact_messages WHERE name = 'Đã ẩn danh' AND ip_hash IS NULL") == "2"
+    # only the tombstones were touched
+    assert env.run("SELECT ip_hash FROM public.contact_messages WHERE name = 'guest'") == "net-1"
+    assert env.run("SELECT ip_hash FROM public.contact_messages WHERE name = 'other account'") == "net-2"
+    env.run(SQL_514)  # idempotent
+    assert env.run("SELECT count(*) FROM public.contact_messages WHERE ip_hash IS NOT NULL") == "2"
+
+
+def test_514_backfill_never_touches_a_lookalike_row(env):
+    """A real message whose name or address merely resembles a tombstone keeps its hash."""
+    env.run(SQL_390)
+    env.run(SQL_513)
+    env.run("""
+        INSERT INTO public.contact_messages (name, email, topic, body, user_id, ip_hash) VALUES
+          ('Đã ẩn danh', 'erased-nope@erased.invalid', 'other', 'right name, wrong tombstone id', NULL, 'net-9'),
+          ('real person', 'real@example.test', 'other', 'a normal message', NULL, 'net-9');
+    """)
+    env.run("""
+        UPDATE public.contact_messages SET name = 'Đã ẩn danh', email = 'erased-' || id::text || '@erased.invalid'
+         WHERE body = 'a normal message'
+    """)
+    env.run(SQL_514)
+    assert env.run("SELECT body, ip_hash FROM public.contact_messages ORDER BY body").splitlines() == [
+        "a normal message|", "right name, wrong tombstone id|net-9",
+    ]  # the first row's NULL hash prints as an empty field
+
+
+def test_514_refuses_without_513_and_its_rollback_refuses_without_514(env):
+    env.run(SQL_390)
+    with pytest.raises(AssertionError, match="apply 504 and 513 first"):
+        env.run(SQL_514)  # only 504's function is there
+    with pytest.raises(AssertionError, match="nothing to roll back"):
+        env.run(DOWN_514)  # a rollback must not install 513 by accident
+    env.run(SQL_513)
+    with pytest.raises(AssertionError, match="nothing to roll back"):
+        env.run(DOWN_514)
+
+
+def test_514_rollback_restores_the_513_body_and_keeps_grants(env):
+    _ip_setup(env, applied_514=False)
+    sig = "'public.fn_account_erase_learner(uuid,text,jsonb)'::regprocedure"
+    body_513 = env.run(f"SELECT md5(prosrc) FROM pg_proc WHERE oid = {sig}")
+    env.run(SQL_514)
+    body_514 = env.run(f"SELECT md5(prosrc) FROM pg_proc WHERE oid = {sig}")
+    assert body_514 != body_513
+    assert env.run(f"SELECT prosecdef, proconfig = ARRAY['search_path=public, pg_temp'], "
+                   f"has_function_privilege('anon', {sig}, 'EXECUTE'), "
+                   f"has_function_privilege('authenticated', {sig}, 'EXECUTE'), "
+                   f"has_function_privilege('service_role', {sig}, 'EXECUTE') "
+                   f"FROM pg_proc WHERE oid = {sig}") == "t|t|f|f|t"
+    req = _request(env)
+    env.run(f"UPDATE public.account_deletion_requests SET status = 'erasing', erasing_owner = 'w1', "
+            f"lease_until = now() + interval '5 minutes' WHERE id = '{req}'")
+    with pytest.raises(AssertionError, match="an erasure is running"):  # refuses while a run is in progress
+        env.run(DOWN_514)
+    env.run(f"UPDATE public.account_deletion_requests SET status = 'pending', erasing_owner = NULL, "
+            f"lease_until = NULL WHERE id = '{req}'")
+    env.run(DOWN_514)
+    assert env.run(f"SELECT md5(prosrc) FROM pg_proc WHERE oid = {sig}") == body_513
     assert env.run(f"SELECT has_function_privilege('service_role', {sig}, 'EXECUTE'), "
                    f"has_function_privilege('anon', {sig}, 'EXECUTE')") == "t|f"
 
