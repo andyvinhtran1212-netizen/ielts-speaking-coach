@@ -1033,6 +1033,9 @@ export function MockExamRunner() {
 
   // Resolves with the child's `unsaved` count (a finite number ≥ 0); anything
   // else, a timeout or no frame rejects (FR-004 `mock-flushed` contract).
+  // LISTENLEASE-0105 FR-006: the guarded Listening attempt's write-lease token,
+  // reported by the embedded child with its `mock-flushed` reply.
+  const embedLeaseTokenRef = useRef<string | null>(null);
   const requestEmbedFlush = useCallback((section: Section) => new Promise<number>((resolve, reject) => {
     const frame = frameRef.current;
     if (!frame?.contentWindow) { reject(new Error('mock-embed-not-ready')); return; }
@@ -1053,6 +1056,8 @@ export function MockExamRunner() {
         finish(new Error('mock-embed-invalid-flush-response'));
         return;
       }
+      const token = event.data?.leaseToken;
+      embedLeaseTokenRef.current = typeof token === 'string' && token ? token : null;
       finish(undefined, unsaved);
     };
     window.addEventListener('message', message);
@@ -1170,7 +1175,8 @@ export function MockExamRunner() {
     const domainPath = section === 'reading'
       ? `/api/reading/test/attempts/${encodeURIComponent(attemptId)}/submit`
       : `/api/listening/tests/attempts/${encodeURIComponent(attemptId)}/submit`;
-    const body = section === 'reading' ? { answers: [] } : {};
+    const body = section === 'reading' ? { answers: [] }
+      : (embedLeaseTokenRef.current ? { lease_token: embedLeaseTokenRef.current } : {});
     await coreOperationRequest({
       accountId: user?.id, method: 'POST', path: domainPath, input: { body, sitting_id: sittingId, section },
       acknowledged: (reply: any) => reply?.attempt_id === attemptId || (reply?.received === true && reply?.sealed === true),
