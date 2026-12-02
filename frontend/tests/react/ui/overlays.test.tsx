@@ -145,6 +145,21 @@ describe('ConfirmDialog', () => {
     expect(onCancel).not.toHaveBeenCalled();
   });
 
+  it('emphasis="cancel": the way back is the main button and the action is plain secondary', () => {
+    render(<ConfirmDialog {...base} emphasis="cancel" onConfirm={vi.fn()} onCancel={vi.fn()} />);
+    const back = screen.getByRole('button', { name: 'Quay lại làm tiếp' });
+    const confirm = screen.getByRole('button', { name: 'Nộp bài' });
+    expect(back.className).toMatch(/primary/);
+    expect(confirm.className).toMatch(/secondary/);
+    expect(confirm.className).not.toMatch(/danger|markFill/);
+  });
+
+  it('by default the action is the main button (danger in the warning tone) and the way back is secondary', () => {
+    render(<ConfirmDialog {...base} onConfirm={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Nộp bài' }).className).toMatch(/danger/);
+    expect(screen.getByRole('button', { name: 'Quay lại làm tiếp' }).className).toMatch(/secondary/);
+  });
+
   it('uses English words in the exam room', () => {
     render(
       <ConfirmDialog

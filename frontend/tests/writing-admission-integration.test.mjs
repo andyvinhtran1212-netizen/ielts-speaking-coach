@@ -67,6 +67,8 @@ function harness(enabled) {
     buildAssignmentCardHtml = () => '';
     exports.renderCards = (assignments) => renderAssignments(assignments, fixtureModalState);
   `, { exports, require: path => path === '@/lib/writing-admission.mjs' ? admission
+      // EXAMWRITE-0068: these tests are the flag-off contract; the exam-room fork reads the flag once.
+      : path === '@/lib/exam-room/flags.mjs' ? { examRoomEnabled: () => false }
       : path === '@/lib/core-operation-intent.mjs' ? { coreOperationRequest: (input, send) => send({}) } : {},
     window: h.window, document: { activeElement: null, getElementById: id => id === 'assignments-list' ? h.list ?? null : h.nodes[id] ?? null }, HTMLElement: class {},
     URL,

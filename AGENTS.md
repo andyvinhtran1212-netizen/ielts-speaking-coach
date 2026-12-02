@@ -240,6 +240,14 @@ Before claiming a fix is complete:
 - For Grammar Wiki: verify that all referenced slugs exist as files before merging.
 - For feedback-quality: verify false-positive suppression does not suppress real issues.
 
+### New tests
+
+Write tests that check behaviour (TESTPOLICY-0057).
+
+- **Do:** call a route or function with a fake database (pattern: `monkeypatch.setattr(<module>, "supabase_admin", fake)`); import `frontend/lib/*.mjs` and call the function; render React through `frontend/tests/react` (vitest + Testing Library); Playwright journeys with fixtures; visual baseline screenshots; read JSON, YAML or TSV with a parser to check data or configuration.
+- **Do not:** read a `.py`, `.ts`, `.tsx`, `.js`, `.mjs`, `.css` or `.md` file and then `assert.match` / `in` on its text.
+- **Existing source-reading tests stay.** When a behaviour change breaks one, replace it with a behaviour test in the same PR and record the change in `docs/TEST_INVARIANT_LEDGER.md` (`docs/adr/ADR-005-test-retirement.md`).
+
 ---
 
 ## Repo hygiene

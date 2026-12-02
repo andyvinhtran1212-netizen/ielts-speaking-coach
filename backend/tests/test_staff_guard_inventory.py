@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+from tests._route_inventory import is_api_route, iter_app_routes
 import ast
 import asyncio
 import inspect
@@ -80,8 +81,8 @@ SOFT_ADMIN_ROUTES = {
 
 
 def _routes():
-    for route in main.app.routes:
-        if isinstance(route, APIRoute):
+    for route in iter_app_routes(main.app):
+        if is_api_route(route):
             for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
                 yield method, route.path, route
 

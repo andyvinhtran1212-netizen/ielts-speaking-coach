@@ -1,0 +1,74 @@
+import { Button } from '../button';
+import { ContactChannels, type ContactChannelsProps } from '../contact-channels';
+import { Notice } from '../notice';
+
+export type CreditsEmptyNoticeProps = {
+  /** `detail.credit_source` of the 402 `insufficient_credits`; missing → generic line. */
+  source?: 'online' | 'class' | null;
+  /**
+   * `can_renew` of the learner's course from GET /api/me/courses. `null` or
+   * `undefined` means not known (not loaded or failed): no renew button and no
+   * "contact Aver" line, because we cannot tell yet.
+   */
+  canRenew?: boolean | null;
+  /** Where "Đăng ký lại khoá" goes (the course's enroll page). */
+  renewHref?: string;
+  /** `ai_credits` of the public course product; without it the button drops "· kèm N lượt". */
+  renewCredits?: number | null;
+  /** `contact` of GET /api/public/site-info, for the "contact Aver" block. */
+  contact?: ContactChannelsProps['contact'];
+  className?: string;
+};
+
+const DRAFT_NOTE = 'Bài đang viết hoặc ghi âm được lưu nháp và không trừ lượt.';
+
+/**
+ * Shared "Hết lượt chấm" block (RESULTSHEET-0065 FR-055). One block wherever a
+ * 402 `insufficient_credits` or a zero balance appears. Copy never offers
+ * to sell or quotes a price.
+ */
+export function CreditsEmptyNotice({
+  source, canRenew, renewHref, renewCredits, contact, className,
+}: CreditsEmptyNoticeProps) {
+  const title = 'Bạn đã hết lượt chấm AI.';
+
+  if (source === 'class') {
+    return (
+      <Notice kind="warning" title={title} className={className}>
+        Liên hệ giáo viên để được cấp thêm. {DRAFT_NOTE}
+      </Notice>
+    );
+  }
+
+  if (source === 'online' && canRenew === true) {
+    const credits = typeof renewCredits === 'number' && Number.isInteger(renewCredits) && renewCredits > 0
+      ? ` · kèm ${renewCredits} lượt` : '';
+    return (
+      <Notice
+        kind="warning"
+        title={title}
+        className={className}
+        action={renewHref ? <Button href={renewHref} variant="primary" size="md">{`Đăng ký lại khoá${credits}`}</Button> : undefined}
+      >
+        {DRAFT_NOTE}
+      </Notice>
+    );
+  }
+
+  if (source === 'online' && canRenew === false) {
+    return (
+      <div className={className}>
+        <Notice kind="warning" title={title}>
+          Liên hệ Aver để được cấp thêm lượt. {DRAFT_NOTE}
+        </Notice>
+        <ContactChannels contact={contact} />
+      </div>
+    );
+  }
+
+  return (
+    <Notice kind="warning" title={title} className={className}>
+      {DRAFT_NOTE}
+    </Notice>
+  );
+}

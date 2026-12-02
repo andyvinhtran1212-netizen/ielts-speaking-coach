@@ -24,6 +24,7 @@ Namespace note: distinct from /api/exams (the MCQ module). Prefix /api/mock-exam
 """
 from __future__ import annotations
 import asyncio
+from services.maintenance_guard import MAINTENANCE_RESPONSES
 import contextlib
 import logging
 import weakref
@@ -84,6 +85,9 @@ _UNEXPECTED_ERROR_MESSAGE = "Không xử lý được yêu cầu kỳ thi. Vui l
 
 def _raise_for(e: Exception):
     """Translate a service error into the right HTTP status."""
+    if isinstance(e, HTTPException) and e.status_code == 503 and isinstance(e.detail, dict) \
+            and e.detail.get("code") == "maintenance":
+        raise e  # FR-016: the maintenance answer keeps its 503 body and Retry-After, never a 400
     if isinstance(e, svc.AudienceUnavailableError):
         raise HTTPException(503, str(e))
     if isinstance(e, svc.NotFoundError):
@@ -156,7 +160,7 @@ async def my_sittings(authorization: str | None = Header(default=None)):
     return {"sittings": await asyncio.to_thread(svc.list_my_sittings, user["id"])}
 
 
-@router.post("/{code}/sittings")
+@router.post("/{code}/sittings", responses=MAINTENANCE_RESPONSES)
 async def open_sitting(code: str, authorization: str | None = Header(default=None)):
     user = await get_supabase_user(authorization)
     try:

@@ -110,6 +110,10 @@ export function normalizeReviewRoster(raw) {
       reviewStatus,
       claimed: item.claimed === true,
       needsRetest: item.needs_retest === true,
+      // MOCKLRONLY-0104: both absent on an older backend → false, so the roster
+      // keeps its previous behaviour until the new contract is deployed.
+      writingNotApplicable: item.writing_not_applicable === true,
+      writingNaEligible: item.writing_na_eligible === true,
       retestFlags: flags,
       retestSkills,
     });

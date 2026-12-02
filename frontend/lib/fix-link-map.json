@@ -1,0 +1,19 @@
+{
+  "article errors": {"type": "grammar", "category": "error-clinic", "slug": "article-errors", "label": "Học bài Lỗi dùng mạo từ"},
+  "articles": {"type": "grammar", "category": "error-clinic", "slug": "article-errors", "label": "Học bài Lỗi dùng mạo từ"},
+  "subject-verb agreement": {"type": "grammar", "category": "error-clinic", "slug": "subject-verb-agreement", "label": "Học bài Hoà hợp chủ ngữ – động từ"},
+  "tense consistency": {"type": "grammar", "category": "error-clinic", "slug": "tense-consistency", "label": "Học bài Nhất quán thì"},
+  "word form": {"type": "grammar", "category": "error-clinic", "slug": "word-form-errors", "label": "Học bài Lỗi dạng từ"},
+  "preposition": {"type": "grammar", "category": "error-clinic", "slug": "preposition-errors", "label": "Học bài Lỗi giới từ"},
+  "run-on sentence": {"type": "grammar", "category": "error-clinic", "slug": "run-on-sentences", "label": "Học bài Câu dính liền"},
+  "sentence fragment": {"type": "grammar", "category": "error-clinic", "slug": "sentence-fragments", "label": "Học bài Câu thiếu thành phần"},
+  "missing subject": {"type": "grammar", "category": "error-clinic", "slug": "missing-subjects", "label": "Học bài Thiếu chủ ngữ"},
+  "missing main verb": {"type": "grammar", "category": "error-clinic", "slug": "missing-main-verbs", "label": "Học bài Thiếu động từ chính"},
+  "parallel structure": {"type": "grammar", "category": "grammar-for-writing", "slug": "parallel-structure", "label": "Học bài Cấu trúc song song"},
+  "punctuation": {"type": "grammar", "category": "grammar-for-writing", "slug": "punctuation-for-writing", "label": "Học bài Dấu câu khi viết"},
+  "informal language": {"type": "grammar", "category": "grammar-for-writing", "slug": "avoiding-informal-grammar", "label": "Học bài Tránh văn nói khi viết"},
+  "cohesive devices": {"type": "grammar", "category": "grammar-for-writing", "slug": "cohesion-devices-in-writing", "label": "Học bài Từ nối liên kết"},
+  "word choice": {"type": "vocab", "path": "/vocabulary/hub", "label": "Luyện từ vựng"},
+  "collocation": {"type": "vocab", "path": "/vocabulary/hub", "label": "Luyện từ vựng"},
+  "vocabulary": {"type": "vocab", "path": "/vocabulary/hub", "label": "Luyện từ vựng"}
+}

@@ -23,6 +23,12 @@ type ConfirmContentProps = {
   /** Busy label of the confirm button, e.g. "Đang nộp…". */
   busyLabel?: string;
   busy?: boolean;
+  /**
+   * Which button is the main one. `confirm` (default): the action is primary (danger in the warning tone).
+   * `cancel`: the way back is primary and the action is a plain secondary button, for a question whose safe
+   * answer is to keep going ("Continue current attempt" over "Start a new attempt").
+   */
+  emphasis?: 'confirm' | 'cancel';
 };
 
 export type ConfirmDialogProps = ConfirmContentProps & {
@@ -37,21 +43,22 @@ const WORDS = {
 } as const;
 
 function useConfirmParts(props: ConfirmContentProps & { onConfirm?: () => void; onCancel?: () => void }, cancelRef?: Ref<HTMLButtonElement>) {
-  const { tone = 'default', lang = 'vi', confirmLabel, cancelLabel, busyLabel, busy = false, onConfirm, onCancel } = props;
+  const { tone = 'default', lang = 'vi', confirmLabel, cancelLabel, busyLabel, busy = false, emphasis = 'confirm', onConfirm, onCancel } = props;
+  const backIsMain = emphasis === 'cancel';
   const words = WORDS[lang];
   const eyebrow = tone === 'warning' ? <><Icon name="warning" />{words.warning}</> : undefined;
   const actions = (
     <>
       <Button
-        variant={tone === 'warning' ? 'danger' : 'primary'}
-        className={tone === 'warning' ? styles.markFill : undefined}
+        variant={backIsMain ? 'secondary' : tone === 'warning' ? 'danger' : 'primary'}
+        className={tone === 'warning' && !backIsMain ? styles.markFill : undefined}
         loading={busy}
         loadingLabel={busyLabel ?? words.busy}
         onClick={onConfirm}
       >
         {confirmLabel}
       </Button>
-      <Button ref={cancelRef} variant="secondary" disabled={busy} onClick={onCancel}>
+      <Button ref={cancelRef} variant={backIsMain ? 'primary' : 'secondary'} disabled={busy} onClick={onCancel}>
         {cancelLabel ?? words.cancel}
       </Button>
     </>

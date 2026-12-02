@@ -202,7 +202,9 @@ describe('B2 — backend cross-ref (live from B1 #387)', () => {
   });
   test('student share boot + attempts endpoints are no-auth', () => {
     assert.match(studentRouter, /@router\.get\("\/test\/share\/\{share_token\}\/boot"\)/);
-    assert.match(studentRouter, /@router\.post\("\/test\/share\/\{share_token\}\/attempts"\)/);
+    // `responses=MAINTENANCE_RESPONSES` (FR-016, 503 contract) follows the path, so the
+    // decorator no longer ends right after it.
+    assert.match(studentRouter, /@router\.post\("\/test\/share\/\{share_token\}\/attempts"[,)]/);
     assert.match(studentRouter, /alias="X-Reading-Anon"/);
   });
 });

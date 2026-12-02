@@ -22,6 +22,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -140,7 +141,10 @@ export function AuthProvider({
   // ENROLL-0060 G05-T20: set once a displaced sign-out has started.
   const displacedRef = useRef(false);
   const userRef = useRef<AuthUser | null>(null);
-  useEffect(() => { userRef.current = user; }, [user]);
+  // Layout effect, not a passive one: the displaced handler reads this ref, and a
+  // passive effect can lag the commit that already shows the signed-in user, so an
+  // event landing in between would record a null email (flaky session-displaced test).
+  useLayoutEffect(() => { userRef.current = user; }, [user]);
   // W-03 — the account whose activation this provider already settled (active
   // or fail-open). Token refreshes for it never re-enter initial-loading.
   const activationSettledRef = useRef<string | null>(null);

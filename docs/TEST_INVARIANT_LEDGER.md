@@ -34,6 +34,16 @@ by `next.config.ts` before public-file serving and are guarded by the compiled
 config and 139-rule golden tests in `gate-f-retirement-redirects.test.mjs`.
 Both HTML URL redirects were also verified with production GET requests.
 
+PUBLICSITE-0059 G05-T16 changed the `/pricing` contract on purpose: with the
+build flag `AVER_PUBLIC_COMMERCE='1'` the Next owner now answers 307 to
+`/courses`; with it off (default) it still answers 307 to `/`.
+`pricing-next-behavior.test.mjs` replaced its single `redirect('/')` source
+assertion and single-target execution test with per-flag execution tests of the
+real page (off values undefined/''/'0'/'true' → `/`, '1' → `/courses`) plus a
+verifier test for both targets, and its ledger-row regex follows the new row
+text. `verify-pricing-redirect-flow.mjs` takes the expected target from
+`AVER_PUBLIC_COMMERCE`.
+
 The two dedicated suites also pass in an isolated checkout without `public`.
 Wave 5 also moves only the Pricing inputs in the shared anti-flash, theme and
 payment-copy suites to the same archive; all 209 cases and other source reads

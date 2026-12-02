@@ -70,6 +70,7 @@ CREATE INDEX IF NOT EXISTS idx_course_lesson_progress_user_opened
 Quyền:
 - RLS bật cả hai bảng; `REVOKE ALL … FROM PUBLIC, anon`.
 - `course_lessons`: policy `course_lessons_admin_all` FOR ALL TO authenticated USING/WITH CHECK `public.is_current_user_admin()`, theo mẫu mig 176/344. **Không** có policy đọc cho học viên.
+  - **Sửa đổi khi viết T18 (verifier SA 01/12):** không có policy nào trên `course_lessons`, cũng không GRANT SELECT cho `authenticated`. Mig 108 đã thu EXECUTE của `is_current_user_admin()` từ client và 344 đã gỡ mọi policy kiểu này, nên policy admin sẽ luôn lỗi 42501 trên prod. Admin đọc/ghi bài qua route backend (service_role).
 - `course_lesson_progress`: policy SELECT `user_id = auth.uid()` cho authenticated. Không có policy ghi; backend ghi bằng service role.
 
 Ràng buộc `course_lessons_preview_published` thực thi FR-048 ở DB.

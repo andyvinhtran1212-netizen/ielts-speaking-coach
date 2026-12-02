@@ -1,0 +1,63 @@
+/* PUBLICSITE-0059 FR-016: the maintenance screen is mounted by AuthedShell, which
+   serves BOTH design systems (legacy `--av-*` and v2 `--av2-*`, never together).
+   Every value therefore reads the v2 token first, then the legacy one, then a
+   plain fallback, and follows whichever theme the page runs (`data-theme`). */
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  overflow: auto;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  box-sizing: border-box;
+  background: var(--av2-paper, var(--av-surface-page, Canvas));
+  color: var(--av2-ink, var(--av-text-primary, CanvasText));
+  font-family: inherit;
+}
+.card {
+  box-sizing: border-box;
+  width: min(100%, 520px);
+  padding: 24px;
+  border: 1px solid var(--av2-rule, var(--av-border-default, currentColor));
+  border-radius: 8px;
+  background: var(--av2-surface, var(--av-surface-card, Canvas));
+}
+.eyebrow {
+  margin: 0 0 8px;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--av2-accent, var(--av-primary, inherit));
+}
+.title { margin: 0 0 12px; font-size: 1.5rem; line-height: 1.25; }
+.body { margin: 0 0 20px; line-height: 1.55; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.primary, .secondary {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 10px 18px;
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.primary {
+  border: 1px solid var(--av2-accent, var(--av-primary, currentColor));
+  background: var(--av2-accent, var(--av-primary, currentColor));
+  color: var(--av2-on-accent, var(--av-text-on-primary, Canvas));
+}
+.secondary {
+  border: 1px solid var(--av2-rule, var(--av-border-default, currentColor));
+  background: transparent;
+  color: inherit;
+}
+@media (max-width: 767px) {
+  .actions { flex-direction: column; }
+  .actions > * { width: 100%; }
+}

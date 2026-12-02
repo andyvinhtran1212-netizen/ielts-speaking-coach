@@ -2,10 +2,13 @@ import type { MetadataRoute } from 'next';
 
 const PRIVATE_PREFIXES = [
   '/account',
+  '/activate',
   '/admin',
   '/api',
   '/core-player',
   '/course/',
+  '/courses/*/enroll', // G05-T16: under the allowed /courses; the page is noindex too
+  '/enroll',
   '/exercises',
   '/help',
   '/home',
@@ -39,7 +42,7 @@ export default function robots(): MetadataRoute.Robots {
   return {
     rules: {
       userAgent: '*',
-      allow: ['/', '/grammar/', '/vocabulary', '/library'],
+      allow: ['/', '/grammar/', '/vocabulary', '/library', '/courses', '/terms', '/privacy', '/contact', '/about'],
       disallow: PRIVATE_PREFIXES,
     },
     sitemap: 'https://www.averlearning.com/sitemap.xml',

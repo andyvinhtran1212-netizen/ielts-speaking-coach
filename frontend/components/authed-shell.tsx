@@ -21,6 +21,8 @@
 // HỢP ĐỒNG: component này phải phát ra markup Y HỆT bản chép tay trước đó —
 // `tests/authed-shell.test.mjs` ghim điều đó, và bản refactor đã được kiểm bằng
 // cách so BYTE HTML của `/profile` và `/home` trước/sau.
+import { MaintenanceGate } from '@/components/maintenance-gate';
+import { SessionExpiredGate } from '@/components/session-expired-gate';
 import type { ReactNode } from 'react';
 import { headers } from 'next/headers';
 import Script from 'next/script';
@@ -263,6 +265,8 @@ export async function AuthedShell({
         {quickSearch && <StaffQuickSearch door={quickSearch} />}
         {/* G02-T11: the parent page's "đưa về trang cha" strip (`?notice=`). */}
         <RedirectNotice />
+        <MaintenanceGate />
+        <SessionExpiredGate />
       </AuthProvider>
     </>
   );

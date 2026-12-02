@@ -384,7 +384,27 @@ def _repeat_error_for(user_id: str) -> Optional[Dict[str, Any]]:  # GOI-12 error
 
 
 def _next_lesson_for(user_id: str) -> Optional[Dict[str, Any]]:  # COURSELESSON-0064
-    return None
+    """The only adapter between ``course_outline.next_lesson`` and the 0063
+    contract (plan 5.3): renames fields and builds ``href``; no extra query.
+    A failed read raises; ``assemble_today`` logs it and hides the card
+    (``take`` records it as a failed part, the page still renders)."""
+    from services import course_outline
+    found = course_outline.next_lesson(user_id)
+    if not found:
+        return None
+    return {
+        "course_code": found["course_code"],
+        "course_name": found["course_title"],
+        "stage_no": found["stage_no"],
+        "lesson_code": found["lesson_code"],
+        "lesson_no": found["lesson_no"],
+        "lesson_count": found["lesson_count"],
+        "title": found["title"],
+        "video_seconds": found["video_seconds"],
+        "practice_items": found["practice_items"],
+        "resume_seconds": found["video_position_seconds"],
+        "href": f"/course/learn/{found['course_code']}/{found['lesson_code']}",
+    }
 
 
 def _open_surveys_for(user_id: str) -> List[Dict[str, Any]]:  # GOI-13
@@ -482,6 +502,7 @@ async def get_today_concurrent(
             "assigned": lambda: _visible_assignments_for(user_id, account_name, now),
             "resume": lambda: build_resume(make_sb(), user_id, now),
             "new_results": lambda: build_new_results(make_sb(), user_id, now),
+            "next_lesson": lambda: _next_lesson_for(user_id),
         })
     outcomes = await asyncio.gather(*(asyncio.to_thread(fn) for fn in parts.values()),
                                     return_exceptions=True)
@@ -541,7 +562,7 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
         }
     return {
         "student": {"name": name},
-        "next_lesson": _next_lesson_for(user_id),
+        "next_lesson": take("next_lesson", None),
         **assigned,
         "resume": take("resume", []),
         "state": state,

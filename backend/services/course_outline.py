@@ -1,0 +1,243 @@
+"""COURSELESSON-0064 plan 5.3 — the one place that turns ``course_lessons`` rows
+into outlines, learner states and the "next lesson" card.
+
+Pure helpers (``compute_states``, ``pick_next``) take rows; the thin readers use
+``supabase_admin`` and are called from ``asyncio.to_thread`` by the routers.
+Nothing here logs lesson bodies, video refs or emails.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+from database import supabase_admin
+from services import entitlements as ent
+
+LESSON_COLUMNS = ("id, course_id, stage_no, stage_title, lesson_no, lesson_code, title, "
+                  "video_source, video_seconds, practice_bank_id, is_preview")
+_PAGE = 1000
+
+
+_MISSING_TABLE = {
+    "42P01": re.compile(r'relation "?(public\.)?"?course_lessons"? does not exist'),
+    "PGRST205": re.compile(r"could not find the table '(public\.)?course_lessons'"),
+}
+
+
+def is_lessons_table_missing(exc: BaseException) -> bool:
+    """True only when the read failed because the course_lessons TABLE is absent
+    (migration 506 not applied / not in the schema cache): code 42P01 or PGRST205
+    and a message naming that table. A missing column, a function, another table
+    or any other failure is a real error and stays one."""
+    code = str(getattr(exc, "code", "") or "").upper()
+    pattern = _MISSING_TABLE.get(code)
+    text = (str(exc) + " " + str(getattr(exc, "message", "") or "")).lower()
+    return bool(pattern and pattern.search(text))
+
+
+def lesson_kind(row: dict) -> str:
+    """FR-044: a video wins, then a practice bank, else reading."""
+    if row.get("video_source"):
+        return "video"
+    if row.get("practice_bank_id"):
+        return "practice"
+    return "reading"
+
+
+def video_available(row: dict) -> bool:
+    """Plan 5.2: only YouTube plays in this release; private_host is off at the server."""
+    return row.get("video_source") == "youtube"
+
+
+def fetch_published_lessons(course_id: str, columns: str = LESSON_COLUMNS) -> list[dict]:
+    rows: list[dict] = []
+    start = 0
+    while True:
+        res = (supabase_admin.table("course_lessons").select(columns)
+               .eq("course_id", str(course_id)).eq("is_published", True)
+               .order("lesson_no").range(start, start + _PAGE - 1).execute())
+        batch = list(res.data or [])
+        rows.extend(batch)
+        if len(batch) < _PAGE:
+            return rows
+        start += _PAGE
+
+
+PREVIEW_COLUMNS = "id, lesson_code, title, stage_no, stage_title, body_md, video_source, video_ref, video_seconds"
+
+
+def fetch_preview_lesson(course_id: str, lesson_code: str) -> Optional[dict]:
+    """COURSELESSON-0064 plan 5.4: the one published preview lesson of this course with this code, or None.
+    A missing course_lessons table (migration 506 not applied) is "no such lesson", never a 5xx."""
+    try:
+        rows = (supabase_admin.table("course_lessons").select(PREVIEW_COLUMNS)
+                .eq("course_id", str(course_id)).eq("lesson_code", lesson_code)
+                .eq("is_preview", True).eq("is_published", True).limit(1).execute().data) or []
+    except Exception as exc:  # noqa: BLE001
+        if is_lessons_table_missing(exc):
+            return None
+        raise
+    return rows[0] if rows else None
+
+
+def fetch_progress(user_id: str, lesson_ids) -> dict[str, dict]:
+    ids = sorted({str(i) for i in lesson_ids if i})
+    if not ids:
+        return {}
+    out: dict[str, dict] = {}
+    for i in range(0, len(ids), 200):
+        res = (supabase_admin.table("course_lesson_progress")
+               .select("lesson_id, video_position_seconds, max_position_seconds, completed_at, opened_at")
+               .eq("user_id", str(user_id)).in_("lesson_id", ids[i:i + 200]).execute())
+        for r in res.data or []:
+            out[str(r["lesson_id"])] = r
+    return out
+
+
+# ── public outline (FR-044) ────────────────────────────────────────────────
+
+
+def public_outline(product: dict) -> dict:
+    """``{"lesson_count", "chapters"}`` of a ``course_products`` row; both None
+    when the course has no published lesson."""
+    course_id = product.get("course_id")
+    if not course_id:
+        return {"lesson_count": None, "chapters": None}
+    try:
+        rows = fetch_published_lessons(course_id)
+    except Exception as exc:  # noqa: BLE001
+        if is_lessons_table_missing(exc):  # before migration 506 the catalog keeps its G04 shape
+            return {"lesson_count": None, "chapters": None}
+        raise
+    if not rows:
+        return {"lesson_count": None, "chapters": None}
+    slug = product.get("slug")
+    chapters: list[dict] = []
+    by_stage: dict[int, dict] = {}
+    for row in sorted(rows, key=lambda r: r["lesson_no"]):
+        stage = by_stage.get(row["stage_no"])
+        if stage is None:
+            stage = by_stage[row["stage_no"]] = {"title": row.get("stage_title"), "lessons": []}
+            chapters.append(stage)
+        seconds = row.get("video_seconds")
+        item = {
+            "title": row.get("title"),
+            "kind": lesson_kind(row),
+            "duration_min": math.ceil(seconds / 60) if seconds else None,
+            "is_preview": bool(row.get("is_preview")),
+            "preview_href": f"/courses/{slug}/preview/{row['lesson_code']}" if row.get("is_preview") else None,
+        }
+        stage["lessons"].append(item)
+    return {"lesson_count": len(rows), "chapters": chapters}
+
+
+# ── learner states (FR-045) ────────────────────────────────────────────────
+
+
+def _order(lessons: list[dict]) -> list[dict]:
+    return sorted(lessons, key=lambda r: r["lesson_no"])
+
+
+def compute_states(lessons: list[dict], progress: dict[str, dict]) -> dict[str, str]:
+    """done / current / next / todo, from the caller's own progress rows only.
+
+    ``current`` is the most recently opened unfinished lesson; ``next`` is the
+    first unfinished lesson in order that is not ``current``. No ``locked``."""
+    ordered = _order(lessons)
+    states = {str(r["id"]): "todo" for r in ordered}
+    open_candidates = []
+    for r in ordered:
+        p = progress.get(str(r["id"])) or {}
+        if p.get("completed_at"):
+            states[str(r["id"])] = "done"
+        elif p.get("opened_at"):
+            open_candidates.append((ent.parse_ts(p["opened_at"]) or datetime.min.replace(tzinfo=timezone.utc), r["id"]))
+    current = max(open_candidates, key=lambda c: c[0])[1] if open_candidates else None
+    if current is not None:
+        states[str(current)] = "current"
+    for r in ordered:
+        if states[str(r["id"])] == "todo":
+            states[str(r["id"])] = "next"
+            break
+    return states
+
+
+def lesson_states(user_id: str, course_id: str) -> dict[str, str]:
+    lessons = fetch_published_lessons(course_id)
+    return compute_states(lessons, fetch_progress(user_id, [r["id"] for r in lessons]))
+
+
+# ── next lesson (FR-045, LEARNERCORE-0063 FR-021) ──────────────────────────
+
+
+def pick_next(lessons: list[dict], progress: dict[str, dict]) -> Optional[tuple[dict, int]]:
+    """``(lesson, video_position_seconds)`` to resume, or None when every
+    published lesson is done (or there is none)."""
+    ordered = _order(lessons)
+    states = compute_states(ordered, progress)
+    by_id = {str(r["id"]): r for r in ordered}
+    for wanted in ("current", "next"):
+        for lid, state in states.items():
+            if state == wanted:
+                p = progress.get(lid) or {}
+                return by_id[lid], int(p.get("video_position_seconds") or 0) if state == "current" else 0
+    return None
+
+
+def _count_questions(bank_id: Optional[str]) -> Optional[int]:
+    if not bank_id:
+        return None
+    res = supabase_admin.table("quiz_questions").select("id", count="exact").eq("bank_id", str(bank_id)).execute()
+    return int(res.count) if getattr(res, "count", None) is not None else len(res.data or [])
+
+
+def next_lesson(user_id: str) -> Optional[dict[str, Any]]:
+    """The card source. Raises on a failed read; the caller decides what that means."""
+    now = datetime.now(timezone.utc)
+    items = [i for i in ent.list_access(user_id)
+             if i.kind == "online" and i.status == "active" and i.course_id
+             and (i.starts_at is None or i.starts_at <= now)]
+    if not items:
+        return None
+    courses = {}
+    ids = sorted({i.course_id for i in items})
+    for r in (supabase_admin.table("courses").select("id, code, name").in_("id", ids).execute().data or []):
+        courses[str(r["id"])] = r
+    candidates = []
+    for course_id in ids:
+        lessons = fetch_published_lessons(course_id)
+        if not lessons:
+            continue
+        progress = fetch_progress(user_id, [r["id"] for r in lessons])
+        picked = pick_next(lessons, progress)
+        if picked is None:
+            continue
+        opened = [ent.parse_ts(p.get("opened_at")) for p in progress.values() if p.get("opened_at")]
+        last_open = max((o for o in opened if o), default=None)
+        starts = max((i.starts_at for i in items if i.course_id == course_id and i.starts_at), default=None)
+        candidates.append((course_id, lessons, picked, last_open, starts))
+    if not candidates:
+        return None
+    floor = datetime.min.replace(tzinfo=timezone.utc)
+    opened_any = [c for c in candidates if c[3] is not None]
+    if opened_any:
+        course_id, lessons, (lesson, position), _, _ = max(opened_any, key=lambda c: c[3])
+    else:
+        course_id, lessons, (lesson, position), _, _ = max(candidates, key=lambda c: c[4] or floor)
+    course = courses.get(course_id) or {}
+    return {
+        "course_code": course.get("code"),
+        "course_title": course.get("name"),
+        "stage_no": lesson["stage_no"],
+        "stage_title": lesson.get("stage_title"),
+        "lesson_no": lesson["lesson_no"],
+        "lesson_count": len(lessons),
+        "lesson_code": lesson["lesson_code"],
+        "title": lesson.get("title"),
+        "video_seconds": lesson.get("video_seconds"),
+        "video_position_seconds": position,
+        "practice_items": _count_questions(lesson.get("practice_bank_id")),
+    }

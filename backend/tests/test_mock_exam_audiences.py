@@ -5,6 +5,7 @@ test_migration_445_mock_exam_audiences.py on a real PostgreSQL.
 """
 from __future__ import annotations
 
+from tests._route_inventory import is_api_route, iter_app_routes
 import copy
 import uuid
 
@@ -368,7 +369,7 @@ def test_setup_response_schemas_describe_the_existing_http_json(admin, db, monke
     api_paths = app.openapi()["paths"]
     response_models = {
         (method.lower(), route.path): route.response_model
-        for route in app.routes if isinstance(route, APIRoute) for method in route.methods
+        for route in iter_app_routes(app) if is_api_route(route) for method in route.methods
     }
     collection = "/admin/mock-exams"
     template = f"{collection}/{{exam_id}}"
