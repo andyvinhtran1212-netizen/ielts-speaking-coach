@@ -1083,14 +1083,15 @@ export function ReadingExamSession() {
   }, [attempt, copyScope, deviceStorage, phase, resumeAvailable, roomOn]);
 
   /**
+   * `previousId` is the attempt shown now, used to tell "still the old one" from "replaced" when a reply is lost.
    * `keepScreen` (the "Start a new attempt" box over a running attempt, H64): nothing is replaced on screen until
    * the server has acknowledged the new attempt. A failure before that returns `false` and leaves the current
    * attempt, the screen and its box in place; the box says so. Returns `true` once the new attempt is entered.
    */
-  const startFresh = useCallback(async (opts?: { keepScreen?: boolean }): Promise<boolean> => {
+  const startFresh = useCallback(async (opts?: { keepScreen?: boolean; previousId?: string }): Promise<boolean> => {
     if (!params) return false;
     const keepScreen = opts?.keepScreen === true;
-    const previousId = attempt?.attempt_id;
+    const previousId = opts?.previousId;
     let created = false;
     if (!keepScreen) setPhase('loading');
     try {
@@ -1152,7 +1153,7 @@ export function ReadingExamSession() {
       setPhase('error');
       return false;
     }
-  }, [admissionRequired, anonHeaders, attempt?.attempt_id, boot, enterAttempt, params, passwordHeaders, resumeAvailable, user?.id]);
+  }, [admissionRequired, anonHeaders, boot, enterAttempt, params, passwordHeaders, resumeAvailable, user?.id]);
 
   useEffect(() => {
     if (phase !== 'prestart' || !params?.mockEmbed || autoEnteredMockRef.current) return;
@@ -1592,7 +1593,7 @@ export function ReadingExamSession() {
       resumeAvailable={resumeAvailable}
       overdue={resumeAvailable && attempt?.submit_deadline_passed === true}
       onResume={resume}
-      onStart={() => startFresh({ keepScreen: resumeAvailable && attempt?.submit_deadline_passed !== true })} />;
+      onStart={() => startFresh({ keepScreen: resumeAvailable && attempt?.submit_deadline_passed !== true, previousId: attempt?.attempt_id })} />;
     if (phase === 'sealed') return <ReadingRoomState kind="sealed" backHref={backHref} />;
     if (!['inprogress', 'submitting'].includes(phase) || !test) return null;
 
