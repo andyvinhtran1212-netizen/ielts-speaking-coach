@@ -23,18 +23,15 @@
 --    account_deletion_requests (new claims wait until COMMIT and then run the 514
 --    body), refuses while any request is 'erasing', installs the function first and
 --    backfills second, and its postcheck fails the transaction if any scrubbed row
---    still has an ip_hash. Operator steps: pause the erasure job (no new claims), wait
---    until no request is 'erasing', apply, then run the count below (expect 0) before
---    resuming the job. Pause = ACCOUNT_ERASURE_ENABLED=false (jobs/account_data_sweep.py).
---    Requests parked by the job (waiting_export, waiting_recording_ownership, or an
---    expired lease after a worker died) also stay 'erasing' and do not clear by
---    themselves while the job is paused; the migration refuses until each is
---    released by the operator (back to pending, owner and lease cleared):
---      UPDATE public.account_deletion_requests
---         SET status = 'pending', erasing_owner = NULL, lease_until = NULL
---       WHERE id = '<request id>' AND status = 'erasing';
---    Check the request's wait reason first; a waiting_recording_ownership request
---    is released only after its recordings are resolved.
+--    still has an ip_hash. Operator steps: keep the erasure job RUNNING so it drains
+--    the requests already started (retry/reclaim: an expired lease is taken over by
+--    the job itself); apply only when no request is 'erasing' (the migration refuses
+--    and changes nothing otherwise, so a try is safe; it waits at most 5s for the
+--    lock). Do NOT reset an 'erasing' request to 'pending': 'pending' is the state
+--    cancel_request accepts (FR-003), so a half-erased request could become
+--    'cancelled' while the deleted data cannot come back. If a request cannot be
+--    drained safely (waiting_recording_ownership, a worker that never returns),
+--    postpone the apply. After the apply run the count below (expect 0):
 --      SELECT count(*) FROM public.contact_messages
 --       WHERE ip_hash IS NOT NULL AND name = 'Đã ẩn danh'
 --         AND email = 'erased-' || id::text || '@erased.invalid';
