@@ -539,10 +539,14 @@ describe('narrow room: question navigation shows the questions tab (H100)', () =
     expect(document.getElementById('exam-room-panel-left')?.hasAttribute('hidden')).toBe(true);
   });
 
-  it('negative: choosing the Passage tab by hand is not undone, and no jump means no switch', () => {
-    render(<ExamRoomShell {...base({ viewportWidth: 800 })} />);
-    fireEvent.click(screen.getByRole('tab', { name: 'Questions' }));
+  it('negative: choosing the Passage tab by hand after a jump is not undone by a later render', () => {
+    const onJump = vi.fn();
+    const { rerender } = render(<ExamRoomShell {...base({ viewportWidth: 800, onJump })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Next question' }));
+    expect(selected('Questions')).toBe('true');
     fireEvent.click(screen.getByRole('tab', { name: 'Passage' }));
+    expect(selected('Passage')).toBe('true');
+    rerender(<ExamRoomShell {...base({ viewportWidth: 800, onJump, currentQ: 3 })} />);
     expect(selected('Passage')).toBe('true');
   });
 
