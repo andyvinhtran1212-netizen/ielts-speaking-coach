@@ -70,7 +70,8 @@ def _fits_block(row: dict[str, str], block: dict) -> bool:
     if block["specs"] == ["*"]:
         return True
     owner, spec = row["owner"], row["spec"]
-    if owner.startswith(block["owner"]):
+    # "G06" or "G06-T09", never "G060-..." (the package code ends at a dash).
+    if owner == block["owner"] or owner.startswith(block["owner"] + "-"):
         return True
     return any(owner.startswith(p) or spec.startswith(p) for p in block["specs"])
 
@@ -223,10 +224,25 @@ def test_the_owner_package_or_a_listed_spec_may_use_its_block():
 
 
 def test_a_number_outside_every_block_is_rejected_but_history_is_exempt():
+    gap_blocks = [{"owner": "G06", "low": 400, "high": 419, "specs": []}]
+    problems = _block_violations([_row("450", "G06-T01")], gap_blocks)
+    assert any("450 is outside every block" in p for p in problems), problems
     blocks = _blocks()
-    assert any("outside every block" in p for p in _block_violations([_row("950", "G04-T01")], blocks))
     assert _block_violations([_row("371", "FREETRIAL-0047 T001", state="present")], blocks) == []
     assert _block_violations([_row("032r", "-", state="present")], blocks) == []
+
+
+def test_the_reserve_band_runs_to_999_so_a_number_from_900_warns_not_fails():
+    blocks = _blocks()
+    assert _block_of(999, blocks)["owner"] == "RESERVE"
+    assert _block_violations([_row("905", "G04-T99")], blocks) == []
+
+
+def test_package_codes_end_at_a_dash_and_spec_prefixes_are_full_ids():
+    blocks = _blocks()
+    assert any("belongs to block G06" in p for p in _block_violations([_row("405", "G060-T01")], blocks))
+    assert any("belongs to block G08" in p for p in _block_violations([_row("461", "-", "EXAMPLE-0001")], blocks))
+    assert _block_violations([_row("461", "-", "EXAMREAD-0067")], blocks) == []
 
 
 def test_overlapping_blocks_are_rejected_naming_both_packages():
