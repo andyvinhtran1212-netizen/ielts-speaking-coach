@@ -1,5 +1,5 @@
 /* COURSELESSON-0064 FR-049 `/courses/[slug]/preview/[lessonCode]` (tờ BaiHocThu). Only var(--av2-*). */
-.main { box-sizing: border-box; max-width: 760px; margin: 0 auto; padding: var(--av2-space-6) var(--av2-space-4) var(--av2-space-10); display: grid; gap: var(--av2-space-6); color: var(--av2-ink); }
+.main { box-sizing: border-box; max-width: 760px; margin: 0 auto; padding: var(--av2-space-6) 0 var(--av2-space-10); display: grid; gap: var(--av2-space-6); color: var(--av2-ink); }
 .header { display: grid; gap: var(--av2-space-2); }
 .kicker.kicker { margin: 0; font-size: var(--av2-fs-13); letter-spacing: 0.08em; text-transform: uppercase; color: var(--av2-muted); }
 .stage.stage { margin: 0; font-size: var(--av2-fs-14); color: var(--av2-muted); }

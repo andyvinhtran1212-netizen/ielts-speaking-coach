@@ -43,7 +43,7 @@ export function PreviewPage({ slug, lessonCode, lesson }: { slug: string; lesson
     : null;
 
   return (
-    <main className={styles.main}>
+    <div className={styles.main}>
       <Breadcrumb items={[{ label: 'Khoá học', href: '/courses' }, { label: 'Khoá học này', href: courseHref }, { label: 'Học thử' }]} />
       <header className={styles.header}>
         <p className={styles.kicker}>Bài học thử</p>
@@ -69,6 +69,6 @@ export function PreviewPage({ slug, lessonCode, lesson }: { slug: string; lesson
           <Button variant="primary" href={courseHref}>Xem khoá học</Button>
         </div>
       </aside>
-    </main>
+    </div>
   );
 }
