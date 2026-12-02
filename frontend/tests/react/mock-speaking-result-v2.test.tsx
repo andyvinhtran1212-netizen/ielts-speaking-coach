@@ -77,6 +77,21 @@ it('flag on: an assigned sitting still waiting on a skill says which one', async
   expect(screen.queryByRole('img', { name: /Overall/ })).toBeNull();
 });
 
+it('flag on: a skill with a terminal no-band outcome is not "Đang chấm" and no Overall is drawn', async () => {
+  flag.state = 'on';
+  payload = {
+    ...FULL,
+    final_bands: { reading: 7, writing: 6, speaking: 6.5 },
+    banded_skill_count: 3, is_assigned: true, assigned_skills: ALL,
+    lr_skills: [{ skill: 'listening', state: 'below_table', score: 3, max: 40 }],
+  };
+  render(<MockResultBehavior />);
+  await screen.findByText('Giáo viên chấm');
+  expect(screen.queryByText('Đang chấm')).toBeNull();
+  expect(screen.queryByText(/còn chờ chấm/)).toBeNull();
+  expect(screen.queryByRole('img', { name: /Overall/ })).toBeNull();
+});
+
 it('flag on: a partial sitting (two skills) never shows an Overall', async () => {
   flag.state = 'on';
   payload = {

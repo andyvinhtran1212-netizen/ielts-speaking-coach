@@ -349,7 +349,21 @@ function ResultContent({ data, sittingId, v2 = false }: {
     : [];
   const fewerThanNeeded = sittingSkills != null && sittingSkills.length < minSkills;
   // FR-054: under v2 a skill still being graded keeps its row and says "Đang chấm".
-  const waitingSkills: string[] = v2Overall?.kind === 'pending' ? (v2Overall.skills ?? []) : [];
+  // A skill with a terminal no-band outcome (below the table, never submitted, too
+  // short) is explained by its own gap card and is NOT "still being graded".
+  const terminalSkills = new Set<string>();
+  for (const row of data.lr_skills || []) {
+    if (row.state !== 'scored') terminalSkills.add(textOf(row.skill));
+  }
+  if ((data.writing_tasks || []).some((task) => task.state === 'missing' || task.state === 'too_short')) {
+    terminalSkills.add('writing');
+  }
+  const waitingSkills: string[] = v2Overall?.kind === 'pending'
+    ? (v2Overall.skills ?? []).filter((key: string) => !terminalSkills.has(key))
+    : [];
+  const v2PendingText = waitingSkills.length
+    ? `Chưa có Overall: còn chờ chấm ${SKILLS.filter((skill) => waitingSkills.includes(skill.key)).map((skill) => skill.label).join(', ')}`
+    : null;
   const displayed = v2
     ? SKILLS.filter((skill) => finalBands[skill.key] != null || waitingSkills.includes(skill.key))
     : (scored.length ? scored : SKILLS);
@@ -378,9 +392,9 @@ function ResultContent({ data, sittingId, v2 = false }: {
           <p className="trf-stamp">{releasedAt}</p>
         </div>
         <div className="trf-card__body">
-          {v2 && v2Overall == null ? null : v2Overall?.kind === 'pending' ? (
+          {v2 && (v2Overall == null || (v2Overall.kind === 'pending' && !v2PendingText)) ? null : v2Overall?.kind === 'pending' ? (
             <div className="trf-overall-none" data-testid="overall-missing">
-              <b>{v2Overall.text}</b>
+              <b>{v2PendingText}</b>
             </div>
           ) : (v2 ? v2Overall?.kind === 'band' : overallReady) ? (
             <div className="trf-ring" role="img" aria-label={`Overall ${fmtBand(overall)}`} style={ringStyle}>
