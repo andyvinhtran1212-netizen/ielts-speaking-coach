@@ -65,6 +65,9 @@ function roomStorage(): Storage | null {
   try { return window.localStorage; } catch { return null; }
 }
 const ROOM_RESUME_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** Thrown by `acquireLease` when its attempt is no longer the current one. */
+class LeaseStale extends Error { constructor() { super('lease-request-stale'); } }
+
 const LEASE_UNSETTLED_MESSAGE = 'Still confirming your saved answers. Keep this page open; try again in a moment.';
 
 const ROOM_ABANDON_MESSAGES: Record<string, string> = {
@@ -512,6 +515,7 @@ export function ListeningTestSession() {
   const leaseBusyRef = useRef(false);
   const leaseRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const leaseFailuresRef = useRef(0);
+  const leaseUnmountedRef = useRef(false);
   const leaseGenRef = useRef(0); // bumped by enterAttempt and unmount: a request that answers later schedules nothing
   const leaseOnlineRef = useRef<(() => void) | null>(null);
   const divergencesRef = useRef<Divergence[]>([]);
@@ -668,7 +672,9 @@ export function ListeningTestSession() {
 
   // Takes the lease (404 = a legacy attempt, the old replay applies) and replays
   // what this device holds against the answers the server holds now.
-  const acquireLease = useCallback(async (target: Attempt, restored: AnswerMap, inMemory?: AnswerMap) => {
+  // `stale()` turns true when the attempt changed or the room closed while a request was in flight:
+  // the late answer then touches no state (lease, answers, notice, copy) of the newer attempt.
+  const acquireLease = useCallback(async (target: Attempt, restored: AnswerMap, inMemory?: AnswerMap, stale: () => boolean = () => false) => {
     if (!user?.id || params?.adminPreview) return;
     const storage = roomStorage();
     const scope = { surface: 'listening', ownerKey: user.id, attemptKey: target.attempt_id };
@@ -676,15 +682,19 @@ export function ListeningTestSession() {
     let token: string | null = null; let ttl = 60; let notFound = false;
     try {
       const taken: any = await leaseRequest(target.attempt_id);
+      if (stale()) throw new LeaseStale();
       token = typeof taken?.lease_token === 'string' ? taken.lease_token : null;
       ttl = Number(taken?.expires_in_seconds) || 60;
     } catch (caught: any) {
+      if (caught instanceof LeaseStale) throw caught;
+      if (stale()) throw new LeaseStale();
       if (caught?.status !== 404) throw caught;
       notFound = true;
     }
     // FR-004: only a fresh read of exactly this attempt is the canonical answer set.
     // An empty or foreign reply is never replayed against and never deletes the copy.
     const payload = await window.api.getWith<any>(resumePath(params), {}, { noRedirect: true });
+    if (stale()) throw new LeaseStale();
     const canonical = normalizeListeningResume(payload);
     if (!canonical || canonical.attempt_id !== target.attempt_id) throw new Error('lease-readback-unverified');
     // 404 is "legacy" only for an attempt the server never marked guarded.
@@ -1412,11 +1422,13 @@ export function ListeningTestSession() {
     if (!attempt || leaseBusyRef.current) return;
     leaseBusyRef.current = true; setLeaseTaking(true);
     const generation = leaseGenRef.current;
+    const stale = () => generation !== leaseGenRef.current;
     try {
       // Typing is locked while the lease is pending or failed (see `updateAnswer`), so
       // nothing typed on this tab can exist here: the canonical answers are the whole picture.
       const restored: AnswerMap = new Map(initial ? answersRef.current : []);
-      await acquireLease(attempt, restored, initial ? undefined : new Map(answersRef.current));
+      await acquireLease(attempt, restored, initial ? undefined : new Map(answersRef.current), stale);
+      if (stale()) return;
       answersRef.current = restored; setAnswers(new Map(restored));
       ackedRef.current = new Map(ackedSeedRef.current || restored);
       coordinatorRef.current?.seed?.(restored);
@@ -1425,6 +1437,7 @@ export function ListeningTestSession() {
       leaseStateRef.current = 'ready'; leaseReadyRef.current.resolve(); leaseFailuresRef.current = 0; setLeaseStopped(false);
       setRoomNotice('');
     } catch (caught: any) {
+      if (caught instanceof LeaseStale || stale()) return; // an older request answering late changes nothing
       if (caught?.status === 401) setRoomSession('expired');
       if (initial) {
         // Saves wait with a retriable failure; take the lease again shortly.
@@ -1438,7 +1451,6 @@ export function ListeningTestSession() {
         // Offline waits for the `online` event and does not use up the retry budget.
         if (online) leaseFailuresRef.current += 1;
         const plan = planInitialLeaseRetry(caught, Math.max(1, leaseFailuresRef.current), online);
-        if (generation !== leaseGenRef.current) return; // the attempt changed or the room closed meanwhile
         const restart = () => { leaseRetryRef.current = null; leaseStateRef.current = 'pending'; leaseReadyRef.current = (() => { let resolve: () => void = () => {}; const promise = new Promise<void>((done) => { resolve = done; }); return { promise, resolve }; })(); void applyLease(true); };
         if (plan.action === 'wait') leaseRetryRef.current = setTimeout(restart, plan.delayMs);
         else if (plan.action === 'wait-online') {
@@ -1450,7 +1462,11 @@ export function ListeningTestSession() {
           : plan.kind === 'tab' ? 'Another tab is editing this test. Close it, then select Retry.'
             : 'We cannot reach this test with your account. Sign in again, then select Retry.'); }
       } else setRoomNotice('Unable to switch to this tab. Check your connection and try again.');
-    } finally { leaseBusyRef.current = false; setLeaseTaking(false); }
+    } finally {
+      leaseBusyRef.current = false; setLeaseTaking(false);
+      // A newer attempt was entered while this request was in flight and had to skip its own: take its lease now.
+      if (stale() && !leaseUnmountedRef.current && leaseStateRef.current === 'pending' && canWriteRef.current) void applyLease(true);
+    }
   }, [acquireLease, attempt, clearLeaseOnline, saveRoomLocalCopy]);
   const takeOverLease = useCallback(() => applyLease(false), [applyLease]);
 
@@ -1483,10 +1499,14 @@ export function ListeningTestSession() {
     setAnswers(new Map(restored));
     coordinatorRef.current?.seed?.(restored);
   }, [attempt, params, resumePath]);
-  useEffect(() => () => {
+  useEffect(() => {
+    leaseUnmountedRef.current = false;
+    return () => {
+    leaseUnmountedRef.current = true;
     leaseGenRef.current += 1;
     if (leaseRetryRef.current) clearTimeout(leaseRetryRef.current);
     if (leaseOnlineRef.current) window.removeEventListener('online', leaseOnlineRef.current);
+    };
   }, []);
 
   // FR-005: both values stay in the local copy while a choice is open or the tab is read-only.

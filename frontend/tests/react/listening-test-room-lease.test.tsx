@@ -534,3 +534,24 @@ it('H108 (Repo Guard): a lease request still in flight when the room closes sche
   await act(async () => { window.dispatchEvent(new Event('online')); await vi.advanceTimersByTimeAsync(300); });
   expect(leaseCalls()).toBe(1);
 });
+
+it('H108 (Repo Guard round 2): a lease request that SUCCEEDS after the room closed starts no read-back and replays nothing', async () => {
+  let release!: () => void;
+  api.postWith.mockImplementation(async (path: string) => {
+    if (path.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+    if (path.endsWith('/write-lease')) { await new Promise<void>((r) => { release = r; }); return { lease_token: 'tok-late', expires_in_seconds: 60 }; }
+    return {};
+  });
+  window.history.replaceState(null, '', '/listening/test/session?id=paper-a');
+  const view = render(<ListeningTestSession />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+  await screen.findByLabelText('Answer 1');
+  await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+  const reads = () => api.getWith.mock.calls.filter(([path]) => String(path).includes('/in-progress')).length;
+  const before = reads();
+  view.unmount();
+  await act(async () => { release(); await vi.advanceTimersByTimeAsync(5_000); });
+  expect(reads()).toBe(before);
+  expect(api.patchWith).not.toHaveBeenCalled();
+  expect(leaseCalls()).toBe(1);
+});
