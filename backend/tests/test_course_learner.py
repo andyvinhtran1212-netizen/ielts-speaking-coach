@@ -244,7 +244,8 @@ class FakeEngine:
                 class R:
                     def mappings(s): return s
                     def one(s):
-                        return {"video_position_seconds": params["pos"], "max_position_seconds": params["pos"],
+                        pos = params["pos"] or 0  # a fresh row starts at 0 when no position is sent
+                        return {"video_position_seconds": pos, "max_position_seconds": pos, "open_epoch": 1,
                                 "completed": bool(params["manual"])}
                 return R()
         return Ctx()
@@ -257,7 +258,12 @@ def engine():
         yield fake
 
 
+_SEQ = iter(range(1_000, 10**9))
+
+
 def patch_progress(client, lesson_id, body):
+    if "video_position_seconds" in body and "position_seq" not in body:
+        body = {**body, "position_epoch": 1, "position_seq": next(_SEQ)}  # a position always carries its page-session order
     return client.patch(f"/api/course/lessons/{lesson_id}/progress", json=body, headers=AUTH)
 
 
@@ -310,6 +316,42 @@ def test_unknown_unpublished_and_malformed_lesson_ids_are_404_and_never_write(cl
 ])
 def test_bad_bodies_are_422_before_any_check_or_write(client, env, engine, body):
     assert patch_progress(client, L2, body).status_code == 422 and engine.calls == []
+
+
+def test_opened_and_completed_updates_carry_no_position(client, env, engine):
+    """Repo Guard HOLD on 9fb3acc: only a real player position may move the resume point."""
+    assert patch_progress(client, L2, {"opened": True}).status_code == 200
+    assert engine.calls[-1]["pos"] is None and engine.calls[-1]["opened"] is True
+    env["db"].tables["course_lessons"].append(
+        lesson(5, "B05", video_source="youtube", video_ref="dQw4w9WgXcQ", video_seconds=None))
+    L5 = str(env["db"].tables["course_lessons"][-1]["id"])
+    assert patch_progress(client, L5, {"completed": True}).status_code == 200
+    call = engine.calls[-1]
+    assert call["pos"] is None and call["manual"] is True and call["threshold"] is None
+    assert patch_progress(client, L2, {"video_position_seconds": 0}).status_code == 200
+    assert engine.calls[-1]["pos"] == 0, "an explicit 0 is a real position (rewind to the start)"
+
+
+@pytest.mark.parametrize("body", [
+    {"video_position_seconds": 5}, {"position_seq": 5}, {"position_epoch": 1}, {"opened": True, "position_seq": 5},
+    {"video_position_seconds": 5, "position_seq": 1}, {"video_position_seconds": 5, "position_epoch": 1},
+    {"video_position_seconds": 5, "position_epoch": 0, "position_seq": 1},
+    {"video_position_seconds": 5, "position_epoch": 1, "position_seq": -1},
+    {"video_position_seconds": 5, "position_epoch": "1", "position_seq": 1},
+    {"video_position_seconds": 5, "position_epoch": 1, "position_seq": 9_000_000_000_000_001},
+])
+def test_a_position_its_epoch_and_its_sequence_go_together(client, env, engine, body):
+    res = client.patch(f"/api/course/lessons/{L2}/progress", json=body, headers=AUTH)
+    assert res.status_code == 422 and engine.calls == []
+
+
+def test_epoch_and_sequence_reach_the_sql_and_the_epoch_comes_back(client, env, engine):
+    res = client.patch(f"/api/course/lessons/{L2}/progress",
+                       json={"video_position_seconds": 5, "position_epoch": 7, "position_seq": 3}, headers=AUTH)
+    assert res.status_code == 200 and res.json()["epoch"] == 1
+    assert (engine.calls[-1]["epoch"], engine.calls[-1]["seq"]) == (7, 3)
+    client.patch(f"/api/course/lessons/{L2}/progress", json={"opened": True}, headers=AUTH)
+    assert engine.calls[-1]["epoch"] is None and engine.calls[-1]["seq"] is None and engine.calls[-1]["pos"] is None
 
 
 def test_a_lesson_id_with_a_trailing_newline_is_404_and_never_writes(client, env, engine):
