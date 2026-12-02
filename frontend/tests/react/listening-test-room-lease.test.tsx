@@ -397,3 +397,33 @@ it('Codex round 8 P1: abandoning while the lease request is in flight sends noth
   expect(await screen.findByText(/Still confirming your saved answers/)).toBeTruthy();
   await act(async () => { release(); await vi.advanceTimersByTimeAsync(300); });
 });
+
+it('FR-006: a settled submit sends the lease token in the submit body', async () => {
+  await openRoom();
+  fireEvent.click(screen.getAllByRole('button', { name: 'Submit answers' })[0]);
+  const dialog = await screen.findByRole('alertdialog');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Submit answers' }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+  const submit = api.postWith.mock.calls.find(([path]) => String(path).endsWith('/submit'));
+  expect(submit).toBeTruthy();
+  expect(submit![1]).toMatchObject({ lease_token: 'tok-1' });
+});
+
+it('FR-006: the embedded flush reply hands the lease token to the mock runner', async () => {
+  window.history.replaceState(null, '', '/listening/test/session?id=paper-a&mock_embed=1');
+  const posted: any[] = [];
+  const parent = { postMessage: (data: unknown) => posted.push(data) } as unknown as Window;
+  Object.defineProperty(window, 'parent', { configurable: true, value: parent });
+  try {
+    render(<ListeningTestSession />);
+    await screen.findByLabelText('Answer 1', undefined, { timeout: 3000 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'mock-flush' }, origin: window.location.origin, source: parent }));
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(posted.find((m) => m?.type === 'mock-flushed')?.leaseToken).toBe('tok-1');
+  } finally {
+    Object.defineProperty(window, 'parent', { configurable: true, value: window });
+  }
+});
