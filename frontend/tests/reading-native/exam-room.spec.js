@@ -55,7 +55,7 @@ function fixture(options = {}) {
       const body = request.postDataJSON();
       const row = { q_num: body.q_num, question_id: `question-${body.q_num}`, flagged: !!body.flagged, revision: (state.flags.get(body.q_num)?.revision ?? 0) + 1, updated_at: new Date().toISOString() };
       state.flags.set(body.q_num, row);
-      await route.fulfill({ json: { protocol: 'question-cas-v1', attempt_id: ATTEMPT, ...row, review_flag: row }, headers: cors });
+      await route.fulfill({ json: { protocol: 'question-cas-v1', attempt_id: ATTEMPT, accepted: true, operation_id: body.operation_id, ...row, review_flag: row }, headers: cors });
       return true;
     }
     if (method === 'POST' && url.pathname === SUBMIT) {
@@ -169,8 +169,11 @@ test.describe('in the room', () => {
     await page.getByRole('button', { name: 'Flag for review' }).click();
     await expect.poll(() => state.flags.get(3)?.flagged).toBe(true);
     await expect(cell(page, 3)).toHaveAttribute('data-flagged', '');
+    await expect(page.locator('.exam-review-flag-status')).toHaveCount(0);
     await page.getByRole('button', { name: 'Remove flag' }).click();
     await expect.poll(() => state.flags.get(3)?.flagged).toBe(false);
+    await expect(cell(page, 3)).not.toHaveAttribute('data-flagged', '');
+    await expect(page.locator('.exam-review-flag-status')).toHaveCount(0);
   });
 
   test('a save that fails says so and keeps the answer; it is sent when the server answers again', async ({ page }) => {
