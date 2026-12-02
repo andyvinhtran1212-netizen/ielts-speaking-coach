@@ -57,6 +57,17 @@ async function overflow(page) {
   });
 }
 
+/**
+ * A modal <dialog> sits in the top layer with position:fixed, so it never widens documentElement.scrollWidth.
+ * Its own box has to be measured to know it fits the phone.
+ */
+async function expectFits(locator, width) {
+  const box = await locator.boundingBox();
+  expect(box, 'the box has a layout').not.toBeNull();
+  expect(box.x, 'left edge').toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width, `right edge of a ${Math.round(box.width)}px box`).toBeLessThanOrEqual(width);
+}
+
 test.describe('FR-005: the way back is the main button of the new-attempt box', () => {
   test('"Continue current attempt" is primary and has focus; "Start a new attempt" is a plain button', async ({ page }) => {
     await open(page);
@@ -115,6 +126,7 @@ for (const theme of ['light', 'dark']) {
       const prestart = await overflow(page);
       expect(prestart.scrollWidth, JSON.stringify(prestart)).toBeLessThanOrEqual(390);
       await openNewAttemptBox(page);
+      await expectFits(newAttemptBox(page), 390);
       const box = await overflow(page);
       await page.screenshot({ path: testInfo.outputPath(`new-attempt-390-${theme}.png`) });
       expect(box.scrollWidth, JSON.stringify(box)).toBeLessThanOrEqual(390);
@@ -129,6 +141,7 @@ for (const theme of ['light', 'dark']) {
       const box = page.getByRole('alertdialog');
       await expect(box).toBeVisible();
       await expect(box).toContainText('unanswered');
+      await expectFits(box, 390);
       const measured = await overflow(page);
       await page.screenshot({ path: testInfo.outputPath(`submit-box-390-${theme}.png`) });
       expect(measured.scrollWidth, JSON.stringify(measured)).toBeLessThanOrEqual(390);
