@@ -29,7 +29,7 @@ import {
   normalizeListeningTest,
 } from '@/lib/listening-test-controller.mjs';
 import {
-  addDivergence, classifyLeaseError, conflictIsHarmless, guardedSaveBody, leaseBody, planLeaseReplay,
+  addDivergence, classifyLeaseError, conflictIsHarmless, guardedSaveBody, leaseBody, planInitialLeaseRetry, planLeaseReplay,
   removeDivergence, renewIntervalMs, resolveDivergence,
 } from '@/lib/listening-write-lease.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -511,6 +511,8 @@ export function ListeningTestSession() {
   const leaseReadyRef = useRef<{ promise: Promise<void>; resolve: () => void }>({ promise: Promise.resolve(), resolve: () => {} });
   const leaseBusyRef = useRef(false);
   const leaseRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const leaseFailuresRef = useRef(0);
+  const leaseOnlineRef = useRef<(() => void) | null>(null);
   const divergencesRef = useRef<Divergence[]>([]);
   // The base each open divergence's local-copy entry was typed against (undefined = unknown); never the stored value.
   const divergenceBaseRef = useRef<Map<number, string | null | undefined>>(new Map());
@@ -519,6 +521,7 @@ export function ListeningTestSession() {
   // Reactive twin of `leaseRef.current.guarded`, so the renewal timer starts once the lease is taken.
   const [leaseGuarded, setLeaseGuarded] = useState(false);
   const [leaseTaking, setLeaseTaking] = useState(false);
+  const [leaseStopped, setLeaseStopped] = useState(false);
   const [volume, setVolume] = useState(1);
   const roomRetryRef = useRef<{ timer?: ReturnType<typeof setTimeout>; online?: () => void }>({});
   const drillPlayback = useListeningDrillPlayback(
@@ -887,6 +890,8 @@ export function ListeningTestSession() {
     const offset = await resolveAudioOffset(nextAttempt, nextTest);
     // FR-003: the lease is taken only once the tab guard has made this tab the writer.
     if (leaseRetryRef.current) { clearTimeout(leaseRetryRef.current); leaseRetryRef.current = null; }
+    if (leaseOnlineRef.current) { window.removeEventListener('online', leaseOnlineRef.current); leaseOnlineRef.current = null; }
+    leaseFailuresRef.current = 0; setLeaseStopped(false);
     leaseRef.current = { guarded: false, token: null, ttl: 60, lost: false };
     ackedSeedRef.current = null; setLeaseLost(false); setLeaseGuarded(false); setDivergenceList([]);
     if ((examRoom || nextAttempt.write_guarded) && !params?.adminPreview) {
@@ -1399,6 +1404,9 @@ export function ListeningTestSession() {
 
   // FR-005: "Use this tab" takes the lease back and replays this tab's unsaved
   // answers against what the server holds now.
+  const clearLeaseOnline = useCallback(() => {
+    if (leaseOnlineRef.current) { window.removeEventListener('online', leaseOnlineRef.current); leaseOnlineRef.current = null; }
+  }, []);
   const applyLease = useCallback(async (initial: boolean) => {
     if (!attempt || leaseBusyRef.current) return;
     leaseBusyRef.current = true; setLeaseTaking(true);
@@ -1412,7 +1420,7 @@ export function ListeningTestSession() {
       coordinatorRef.current?.seed?.(restored);
       for (const { q, value } of replayRef.current) coordinatorRef.current?.update(Number(q), value);
       replayRef.current = [];
-      leaseStateRef.current = 'ready'; leaseReadyRef.current.resolve();
+      leaseStateRef.current = 'ready'; leaseReadyRef.current.resolve(); leaseFailuresRef.current = 0; setLeaseStopped(false);
       setRoomNotice('');
     } catch (caught: any) {
       if (caught?.status === 401) setRoomSession('expired');
@@ -1423,10 +1431,22 @@ export function ListeningTestSession() {
         const kept = typed ? saveRoomLocalCopy() : true;
         setRoomNotice(`Unable to confirm your saved answers yet. Keep this page open; we are trying again.${typed ? (kept ? ' Your typed answers are also stored on this device.' : ' Your typed answers could not be stored on this device, so do not close this page.') : ''}`);
         leaseStateRef.current = 'failed'; leaseReadyRef.current.resolve();
-        leaseRetryRef.current = setTimeout(() => { leaseRetryRef.current = null; leaseStateRef.current = 'pending'; leaseReadyRef.current = (() => { let resolve: () => void = () => {}; const promise = new Promise<void>((done) => { resolve = done; }); return { promise, resolve }; })(); void applyLease(true); }, 3000);
+        // H108: only a transient failure is retried, spaced out and capped; a final answer says why.
+        leaseFailuresRef.current += 1;
+        const plan = planInitialLeaseRetry(caught, leaseFailuresRef.current, typeof navigator === 'undefined' ? true : navigator.onLine);
+        const restart = () => { leaseRetryRef.current = null; leaseStateRef.current = 'pending'; leaseReadyRef.current = (() => { let resolve: () => void = () => {}; const promise = new Promise<void>((done) => { resolve = done; }); return { promise, resolve }; })(); void applyLease(true); };
+        if (plan.action === 'wait') leaseRetryRef.current = setTimeout(restart, plan.delayMs);
+        else if (plan.action === 'wait-online') {
+          clearLeaseOnline();
+          const onOnline = () => { leaseOnlineRef.current = null; restart(); };
+          leaseOnlineRef.current = onOnline; window.addEventListener('online', onOnline, { once: true });
+        } else if (plan.action === 'exhausted') { setLeaseStopped(true); setRoomNotice('We could not confirm your saved answers. Check your connection, then select Retry.'); }
+        else { setLeaseStopped(true); setRoomNotice(plan.kind === 'closed' ? 'This test is no longer open for answers. Go back and open it again from your list.'
+          : plan.kind === 'tab' ? 'Another tab is editing this test. Close it, then select Retry.'
+            : 'We cannot reach this test with your account. Sign in again, then select Retry.'); }
       } else setRoomNotice('Unable to switch to this tab. Check your connection and try again.');
     } finally { leaseBusyRef.current = false; setLeaseTaking(false); }
-  }, [acquireLease, attempt, saveRoomLocalCopy]);
+  }, [acquireLease, attempt, clearLeaseOnline, saveRoomLocalCopy]);
   const takeOverLease = useCallback(() => applyLease(false), [applyLease]);
 
   const resolveLeaseChoice = useCallback((q: number, choice: 'mine' | 'stored') => {
@@ -1458,7 +1478,10 @@ export function ListeningTestSession() {
     setAnswers(new Map(restored));
     coordinatorRef.current?.seed?.(restored);
   }, [attempt, params, resumePath]);
-  useEffect(() => () => { if (leaseRetryRef.current) clearTimeout(leaseRetryRef.current); }, []);
+  useEffect(() => () => {
+    if (leaseRetryRef.current) clearTimeout(leaseRetryRef.current);
+    if (leaseOnlineRef.current) window.removeEventListener('online', leaseOnlineRef.current);
+  }, []);
 
   // FR-005: both values stay in the local copy while a choice is open or the tab is read-only.
   useEffect(() => {
@@ -1553,7 +1576,7 @@ export function ListeningTestSession() {
         volume,
         onVolume: setVolume,
       }}
-      lease={{ lost: leaseLost, taking: leaseTaking, divergences, onTakeOver: () => { void takeOverLease(); }, onResolve: resolveLeaseChoice }}
+      lease={{ lost: leaseLost, taking: leaseTaking, stopped: leaseStopped, divergences, onTakeOver: () => { void takeOverLease(); }, onResolve: resolveLeaseChoice }}
       submit={{ outcome: roomSubmit.outcome, message: roomSubmit.message, onSubmit: submitRoom, onRetry: retryRoomSubmit }}
       renderSection={(sectionNum: number) => <div onFocusCapture={(event) => {
         const target = (event.target as HTMLElement).closest<HTMLElement>('[data-q-num]');
@@ -1572,6 +1595,7 @@ export function ListeningTestSession() {
         setRoomNotice('');
         if (leaseStateRef.current === 'failed') {
           if (leaseRetryRef.current) { clearTimeout(leaseRetryRef.current); leaseRetryRef.current = null; }
+          clearLeaseOnline(); leaseFailuresRef.current = 0; setLeaseStopped(false);
           leaseStateRef.current = 'pending';
           let resolve: () => void = () => {};
           leaseReadyRef.current = { promise: new Promise<void>((done) => { resolve = done; }), resolve };

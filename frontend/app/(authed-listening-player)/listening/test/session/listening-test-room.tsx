@@ -43,6 +43,8 @@ export type ListeningRoomAudio = {
 export type ListeningRoomLease = {
   lost: boolean;
   taking: boolean;
+  /** H108: the first lease request gave up; the notice offers a manual "Retry". */
+  stopped?: boolean;
   divergences: Array<{ q: number; stored: string | null; pending: string }>;
   onTakeOver(): void;
   onResolve(q: number, choice: 'mine' | 'stored'): void;
@@ -246,7 +248,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
       </li>)}</ul>
     </section> : null}
     <div className="ielts-test-paper" id="listening-paper">{renderSection(activeSection)}</div>
-    {submitBlocked ? <p className="ft-nothing-saved" role="alert">{submitBlocked}{unsavedList.length ? <button className="ft-unsaved-retry" type="button" onClick={onRetrySaves}>Retry</button> : null}</p> : null}
+    {submitBlocked ? <p className="ft-nothing-saved" role="alert">{submitBlocked}{unsavedList.length || lease?.stopped ? <button className="ft-unsaved-retry" type="button" onClick={onRetrySaves}>Retry</button> : null}</p> : null}
   </div>;
 
   const partIndex = Math.max(0, sectionNums.indexOf(activeSection)) + 1;
