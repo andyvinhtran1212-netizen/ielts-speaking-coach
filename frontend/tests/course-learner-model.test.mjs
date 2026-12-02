@@ -225,3 +225,14 @@ test('retry() sends a position that failed while saving was not possible, withou
   assert.deepEqual(sent.at(-1)[0], 599);
   assert.equal(await reporter.retry(), false, 'nothing pending: no extra request');
 });
+
+test('a player that reports its starting position without playing never overwrites what another tab saved', async () => {
+  const { sent, reporter } = reporterHarness({ options: { startAt: 120, seconds: 600 } });
+  await reporter.report({ position: 120, state: 5 });      // cued, e.g. a tab opened in the background
+  await reporter.report({ position: 120, state: null });
+  await reporter.flush();
+  assert.equal(sent.length, 0, JSON.stringify(sent));
+  await reporter.report({ position: 150, state: PAUSED }); // a real move (seek while paused) is saved when the page is left
+  await reporter.flush();
+  assert.equal(sent.at(-1)[0], 150);
+});

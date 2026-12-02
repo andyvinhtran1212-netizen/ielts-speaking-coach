@@ -121,6 +121,7 @@ export function createProgressReporter({ send, startAt = 0, seconds = null, now 
   let lastTick = 0;
   let lastSentAt = null;
   let dirty = false;
+  let lastSent = int(startAt); // the position the server already knows (the resume point it gave us)
   // Fractional seconds are kept internally so frequent state-only reports cannot round the clock to a stop.
   const clamp = (n) => (seconds ? Math.min(Math.max(0, n), seconds) : Math.max(0, n));
 
@@ -135,6 +136,7 @@ export function createProgressReporter({ send, startAt = 0, seconds = null, now 
     if (inflight && !keepalive) return inflight.then(() => save(false));
     dirty = false;
     lastSentAt = now();
+    lastSent = int(position);
     const attempt = Promise.resolve(send(int(position), { keepalive }))
       .then(() => true)
       .catch(() => { dirty = true; return false; })
@@ -148,7 +150,12 @@ export function createProgressReporter({ send, startAt = 0, seconds = null, now 
     get position() { return int(position); },
     /** A report from the player. */
     report({ position: time, state }) {
-      if (time !== null && time !== undefined) { heardClock = true; position = clamp(int(time)); dirty = true; } else advanceClock();
+      if (time !== null && time !== undefined) {
+        heardClock = true; position = clamp(int(time));
+        // A report of an unchanged position from a player that is not playing (a tab opened in the background,
+        // a cued video) is not news: sending it would overwrite what another tab has saved since.
+        if (playing || int(position) !== lastSent) dirty = true;
+      } else advanceClock();
       if (state !== null && state !== undefined) {
         const was = playing;
         playing = state === PLAYING;
