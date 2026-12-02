@@ -41,17 +41,18 @@ jinja2==3.1.6
 python-docx==1.2.0
 
 # Sprint 10.1 — server-side lemmatization for vocab dedup. Used by
-# services/lemmatizer.py (lazy singleton; en_core_web_sm downloaded
-# at build time via nixpacks.toml [phases.install] step). Local dev
-# bootstrap: `python -m spacy download en_core_web_sm` after pip install
-# (picks en_core_web_sm 3.8.0, the model line for spaCy 3.8.x; verify with
-# `python -m spacy validate`).
+# services/lemmatizer.py (lazy singleton). H103: the en_core_web_sm model is
+# installed by pip from the pinned wheel below, because Railway builds with
+# Railpack, which does not read nixpacks.toml (its `spacy download` step never
+# ran there). 3.8.0 is the model line for spaCy 3.8.x (meta.json requires
+# spacy >=3.8.0,<3.9.0); verify with `python -m spacy validate`.
 # H40: spaCy 3.8.18 -> thinc 8.3.14 / blis 1.3.4 / numpy 2.x. numpy is only
 # used directly by the optional Kokoro audio paths (tts_audio.py,
 # advanced_vocab_audio_builder.py); pin it. 2.4.x is the newest line that still supports Python 3.11 (CI);
 # numpy 2.5 requires Python >= 3.12.
 spacy==3.8.18
 numpy==2.4.6
+en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl#sha256=1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85
 
 # Sprint 14.8 — LanguageTool Python wrapper for grammar checking on
 # speaking responses (services/grammar_check.py). Requires the JRE
