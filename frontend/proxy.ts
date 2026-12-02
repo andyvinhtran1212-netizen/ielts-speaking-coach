@@ -306,6 +306,59 @@ async function checkCourse(slug: string): Promise<CourseCheck> {
   return result;
 }
 
+// COURSELESSON-0064 FR-049: `/courses/:slug/preview/:lessonCode`. The preview API answers a miss
+// (unknown or non-public course, lesson not published or not a preview) with one 404 body,
+// `preview_not_found`; only that body is a real miss here, a gateway 404 is not evidence.
+const PREVIEW_PAGE = /^\/courses\/[^/]+\/preview\/[^/]+$/;
+const previewChecks = new Map<string, { result: 'miss' | 'found'; at: number }>();
+
+async function previewCheck(res: Response): Promise<CourseCheck> {
+  if (res.ok) {
+    await res.body?.cancel();
+    return 'found';
+  }
+  if (res.status !== 404 || !/^application\/json\b/i.test(res.headers.get('content-type') ?? '')) {
+    await res.body?.cancel();
+    return 'unknown';
+  }
+  const body = (await res.json().catch(() => null)) as { detail?: { error_code?: unknown } } | null;
+  return body?.detail?.error_code === 'preview_not_found' ? 'miss' : 'unknown';
+}
+
+async function checkPreview(slug: string, lessonCode: string): Promise<CourseCheck> {
+  const key = `${slug}\u0000${lessonCode}`;
+  const now = Date.now();
+  const kept = previewChecks.get(key);
+  if (kept && now - kept.at < COURSE_CHECK_TTL_MS) return kept.result;
+  let result: CourseCheck = 'unknown';
+  try {
+    const res = await fetch(
+      `${API_BASE}/api/courses/${encodeURIComponent(slug)}/preview/${encodeURIComponent(lessonCode)}`,
+      { signal: AbortSignal.timeout(INDEX_TIMEOUT_MS), cache: 'no-store', redirect: 'manual' },
+    );
+    result = await previewCheck(res);
+  } catch {
+    // Backend/network errors stay with the page's own error handling.
+  }
+  if (result === 'unknown') {
+    previewChecks.delete(key);
+  } else {
+    if (previewChecks.size >= COURSE_CHECK_MAX) previewChecks.clear();
+    previewChecks.set(key, { result, at: now });
+  }
+  return result;
+}
+
+async function previewPage(request: NextRequest) {
+  const notFoundUrl = new URL(GRAMMAR_ARTICLE_NOT_FOUND_PATH, request.url);
+  if (!publicCommerceEnabled()) return NextResponse.rewrite(notFoundUrl);
+  const parts = request.nextUrl.pathname.split('/');
+  const slug = segment(parts[2] ?? '');
+  const lessonCode = segment(parts[4] ?? '');
+  if (!slug || !lessonCode) return NextResponse.rewrite(notFoundUrl);
+  return (await checkPreview(slug, lessonCode)) === 'miss' ? NextResponse.rewrite(notFoundUrl) : NextResponse.next();
+}
+
 /** Exactly the matcher's `/courses/:slug` and `/courses/:slug/enroll` (ENROLL-0060 màn 1). */
 const COURSE_PAGE = /^\/courses\/[^/]+(?:\/enroll)?$/;
 
@@ -382,6 +435,7 @@ function noncePolicy(request: NextRequest) {
 
 export async function proxy(request: NextRequest) {
   if (COURSE_PAGE.test(request.nextUrl.pathname)) return coursePage(request);
+  if (PREVIEW_PAGE.test(request.nextUrl.pathname)) return previewPage(request);
   // One segment only, as the matcher; never a nonce route (public Library).
   if (request.nextUrl.pathname.startsWith('/library/speaking/')) return speakingQuestion(request);
   if (request.nextUrl.pathname.startsWith(SAMPLE_PAGE_PATH)) return writingSample(request);
@@ -400,6 +454,7 @@ export const config = {
     '/grammar/:category/:slug',
     '/courses/:slug',
     '/courses/:slug/enroll',
+    '/courses/:slug/preview/:lessonCode',
     '/library/speaking/:slug',
     '/library/writing-samples/:slug',
     {
