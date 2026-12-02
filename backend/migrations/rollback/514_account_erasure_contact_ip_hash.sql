@@ -1,15 +1,22 @@
 -- Rollback of 514 (ACCOUNTDATA-0100 amendment H58): restores the 513 body of
 -- fn_account_erase_learner (verbatim). The ip_hash values cleared by the 514
 -- backfill and by erasures run under 514 are NOT restored: they are personal
--- data that is meant to be gone. Refuses while a deletion request is 'erasing'.
+-- data that is meant to be gone. Takes SHARE ROW EXCLUSIVE on account_deletion_requests
+-- until COMMIT and refuses while a deletion request is 'erasing' (checked after the lock).
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
 DO $pre$
 BEGIN
-    IF to_regclass('public.account_deletion_requests') IS NOT NULL
-       AND EXISTS (SELECT 1 FROM public.account_deletion_requests WHERE status = 'erasing') THEN
-        RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = 'an erasure is running; wait for it to finish before rolling back 514';
+    -- Same lock as the forward migration (Repo Guard on #2828): claiming a
+    -- request (status -> 'erasing') takes ROW EXCLUSIVE, so a claim in flight
+    -- either commits before this lock is granted (and is seen below) or waits
+    -- until COMMIT and then runs the restored 513 body. Check AFTER the lock.
+    IF to_regclass('public.account_deletion_requests') IS NOT NULL THEN
+        LOCK TABLE public.account_deletion_requests IN SHARE ROW EXCLUSIVE MODE;
+        IF EXISTS (SELECT 1 FROM public.account_deletion_requests WHERE status = 'erasing') THEN
+            RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = 'an erasure is running; wait for it to finish before rolling back 514';
+        END IF;
     END IF;
     IF to_regprocedure('public.fn_account_erase_learner(uuid,text,jsonb)') IS NULL
        OR position('ip_hash = NULL' IN (SELECT p.prosrc FROM pg_proc p

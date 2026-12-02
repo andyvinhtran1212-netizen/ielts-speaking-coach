@@ -801,6 +801,84 @@ def test_514_applies_when_the_contact_table_is_absent(env):
     assert env.run("SELECT to_regclass('public.contact_messages') IS NULL") == "t"
 
 
+def _hold_then_commit(sql_with_commit, seconds):
+    """Run a migration whose final COMMIT is preceded by a sleep, so it holds its locks for a while."""
+    assert sql_with_commit.rstrip().endswith("COMMIT;")
+    body = sql_with_commit.rstrip()[: -len("COMMIT;")]
+    return body + f"SELECT pg_sleep({seconds});\nCOMMIT;\n"
+
+
+def _in_thread(fn):
+    box = {}
+
+    def target():
+        try:
+            box["value"] = fn()
+        except BaseException as exc:  # reported to the main thread
+            box["error"] = exc
+
+    t = threading.Thread(target=target)
+    t.start()
+    return t, box
+
+
+def test_514_rollback_waits_for_a_claim_in_flight_and_then_refuses(env):
+    """Repo Guard on #2828: a claim that has not committed when the rollback starts must be seen
+    (the rollback waits for the lock, then finds 'erasing' and refuses), not overlapped."""
+    _ip_setup(env)
+    req = _request(env)
+    t, box = _in_thread(lambda: env.run(
+        f"BEGIN; UPDATE public.account_deletion_requests SET status = 'erasing', erasing_owner = 'w1', "
+        f"lease_until = now() + interval '5 minutes' WHERE id = '{req}'; SELECT pg_sleep(2); COMMIT;"))
+    time.sleep(0.7)  # the claim now holds ROW EXCLUSIVE, uncommitted
+    started = time.monotonic()
+    with pytest.raises(AssertionError, match="an erasure is running"):
+        env.run(DOWN_514)
+    assert time.monotonic() - started > 0.8  # it waited for the claim instead of passing the check at once
+    t.join()
+    assert "error" not in box
+    sig = "'public.fn_account_erase_learner(uuid,text,jsonb)'::regprocedure"
+    assert "ip_hash = NULL" in env.run(f"SELECT prosrc FROM pg_proc WHERE oid = {sig}")  # still 514
+
+
+def test_a_claim_waits_while_the_rollback_holds_its_lock_and_then_runs_the_513_body(env):
+    _ip_setup(env)
+    req = _request(env)
+    t, box = _in_thread(lambda: env.run(_hold_then_commit(DOWN_514, 2)))
+    time.sleep(0.7)  # the rollback holds SHARE ROW EXCLUSIVE and has installed the 513 body
+    started = time.monotonic()
+    env.run(f"UPDATE public.account_deletion_requests SET status = 'erasing', erasing_owner = 'w1', "
+            f"lease_until = now() + interval '5 minutes' WHERE id = '{req}'")
+    assert time.monotonic() - started > 0.8  # the claim waited for the rollback to commit
+    t.join()
+    assert "error" not in box
+    sig = "'public.fn_account_erase_learner(uuid,text,jsonb)'::regprocedure"
+    assert "ip_hash = NULL" not in env.run(f"SELECT prosrc FROM pg_proc WHERE oid = {sig}")  # 513 body
+
+
+def test_514_waits_for_a_claim_in_flight_and_a_new_claim_waits_for_514(env):
+    _ip_setup(env, applied_514=False)
+    req = _request(env)
+    t, box = _in_thread(lambda: env.run(
+        f"BEGIN; UPDATE public.account_deletion_requests SET status = 'erasing', erasing_owner = 'w1', "
+        f"lease_until = now() + interval '5 minutes' WHERE id = '{req}'; SELECT pg_sleep(2); COMMIT;"))
+    time.sleep(0.7)
+    with pytest.raises(AssertionError, match="an erasure is running"):
+        env.run(SQL_514)  # waited for the claim, saw 'erasing', refused
+    t.join()
+    assert "error" not in box
+    env.run(f"UPDATE public.account_deletion_requests SET status = 'pending', erasing_owner = NULL, "
+            f"lease_until = NULL WHERE id = '{req}'")
+    t2, box2 = _in_thread(lambda: env.run(_hold_then_commit(SQL_514, 2)))
+    time.sleep(0.7)
+    started = time.monotonic()
+    env.run(f"UPDATE public.account_deletion_requests SET status = 'erasing', erasing_owner = 'w1', "
+            f"lease_until = now() + interval '5 minutes' WHERE id = '{req}'")
+    assert time.monotonic() - started > 0.8  # the new claim waited for 514 to commit
+    t2.join()
+    assert "error" not in box2
+
+
 def test_514_rollback_restores_the_513_body_and_keeps_grants(env):
     _ip_setup(env, applied_514=False)
     sig = "'public.fn_account_erase_learner(uuid,text,jsonb)'::regprocedure"
