@@ -438,8 +438,10 @@ it('H42 (Codex round 9 P2): with the device copy unwritable, a cleared saved ans
   await act(async () => { await vi.advanceTimersByTimeAsync(800); });
   const take = await screen.findByRole('button', { name: 'Use this tab' });
   api.patchWith.mockResolvedValue({ attempt_id: 'attempt-a' });
+  const before = api.patchWith.mock.calls.length;
   fireEvent.click(take);
   await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
-  await waitFor(() => expect(api.patchWith.mock.calls.at(-1)![1]).toMatchObject({ user_answer: '', base_value: 'dog' }));
+  await waitFor(() => expect(api.patchWith.mock.calls.length).toBeGreaterThan(before));
+  expect(api.patchWith.mock.calls.at(-1)![1]).toMatchObject({ user_answer: '', base_value: 'dog' });
   expect((screen.getByLabelText('Answer 1') as HTMLInputElement).value).toBe('');
 });
