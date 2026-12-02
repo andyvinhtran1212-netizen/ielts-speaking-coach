@@ -743,6 +743,7 @@ jobs:
               - 'frontend/tooling/nonce-route-table.mjs'
               - 'frontend/tooling/runtime-origins.mjs'
               - 'frontend/playwright.reading-native.config.js'
+              - 'frontend/tests/reading-native/**'
               - 'frontend/playwright.visual.config.js'
               - 'frontend/styles/**'
               - 'frontend/package-lock.json'
