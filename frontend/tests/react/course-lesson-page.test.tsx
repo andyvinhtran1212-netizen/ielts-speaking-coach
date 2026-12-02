@@ -289,4 +289,6 @@ it.each([
   expect(screen.getByRole('link', { name: /Gia hạn khoá học|Xem các khoá học/ }).getAttribute('href')).toBe('/courses');
   expect(screen.queryByText('Chưa lưu được tiến độ.')).toBeNull();
   expect(screen.queryByText('Đã hoàn thành')).toBeNull();
+  // once refused for good the mark button is gone, so no further PATCH can be sent from it
+  expect(screen.queryByRole('button', { name: 'Đánh dấu đã đọc' })).toBeNull();
 });

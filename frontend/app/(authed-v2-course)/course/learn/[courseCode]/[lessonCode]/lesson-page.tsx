@@ -166,7 +166,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
   }, [lesson]);
 
   const markRead = useCallback(async () => {
-    if (!lesson) return;
+    if (!lesson || refusedRef.current) return;
     try {
       const saved = await saveProgress(lesson.id, { completed: true });
       setSaveFailed(false);
@@ -249,7 +249,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
           onSave={onSave}
           saveReady={sessionOpen}
           unavailableAction={
-            done ? null : <Button variant="secondary" size="sm" onClick={() => void markRead()}>Đánh dấu đã đọc</Button>
+            done || saveRefused ? null : <Button variant="secondary" size="sm" onClick={() => void markRead()}>Đánh dấu đã đọc</Button>
           }
         />
       ) : null}
@@ -270,13 +270,13 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
         <article className={styles.body} dangerouslySetInnerHTML={{ __html: html }} />
       </div>
 
-      {video?.available && !video.seconds && !done ? (
+      {video?.available && !video.seconds && !done && !saveRefused ? (
         <div className={styles.markRead}>
           <Button variant="primary" onClick={() => void markRead()}>Đánh dấu đã học xong</Button>
         </div>
       ) : null}
 
-      {!video && !done ? (
+      {!video && !done && !saveRefused ? (
         <div className={styles.markRead}>
           <Button variant="primary" onClick={() => void markRead()}>Đánh dấu đã đọc</Button>
         </div>
