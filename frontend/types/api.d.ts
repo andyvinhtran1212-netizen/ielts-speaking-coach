@@ -17695,10 +17695,7 @@ export interface components {
         };
         /** Body_admin_import_drill_commit_admin_listening_drills_import_commit_post */
         Body_admin_import_drill_commit_admin_listening_drills_import_commit_post: {
-            /**
-             * Source Json
-             * Format: binary
-             */
+            /** Source Json */
             source_json: string;
             /** Timings */
             timings?: string | null;
@@ -17709,10 +17706,7 @@ export interface components {
         };
         /** Body_admin_import_drill_dry_run_admin_listening_drills_import_post */
         Body_admin_import_drill_dry_run_admin_listening_drills_import_post: {
-            /**
-             * Source Json
-             * Format: binary
-             */
+            /** Source Json */
             source_json: string;
             /** Timings */
             timings?: string | null;
@@ -17721,122 +17715,68 @@ export interface components {
         };
         /** Body_admin_import_exam_admin_exams_import_post */
         Body_admin_import_exam_admin_exams_import_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_admin_import_fulltest_commit_admin_listening_import_fulltest_commit_post */
         Body_admin_import_fulltest_commit_admin_listening_import_fulltest_commit_post: {
-            /**
-             * Question Paper
-             * Format: binary
-             */
+            /** Question Paper */
             question_paper: string;
-            /**
-             * Solution
-             * Format: binary
-             */
+            /** Solution */
             solution: string;
-            /**
-             * Timings
-             * Format: binary
-             */
+            /** Timings */
             timings: string;
-            /**
-             * Audio
-             * Format: binary
-             */
+            /** Audio */
             audio: string;
         };
         /** Body_admin_import_fulltest_dry_run_admin_listening_import_fulltest_post */
         Body_admin_import_fulltest_dry_run_admin_listening_import_fulltest_post: {
-            /**
-             * Question Paper
-             * Format: binary
-             */
+            /** Question Paper */
             question_paper: string;
-            /**
-             * Solution
-             * Format: binary
-             */
+            /** Solution */
             solution: string;
-            /**
-             * Timings
-             * Format: binary
-             */
+            /** Timings */
             timings: string;
         };
         /** Body_admin_sync_drill_admin_listening_drills__drill_id__sync_post */
         Body_admin_sync_drill_admin_listening_drills__drill_id__sync_post: {
-            /**
-             * Source Json
-             * Format: binary
-             */
+            /** Source Json */
             source_json: string;
-            /**
-             * Solution
-             * Format: binary
-             */
+            /** Solution */
             solution: string;
-            /**
-             * Timings
-             * Format: binary
-             */
+            /** Timings */
             timings: string;
-            /**
-             * Audio
-             * Format: binary
-             */
+            /** Audio */
             audio: string;
         };
         /** Body_admin_upload_diagram_image_admin_reading_questions__question_id__upload_diagram_image_post */
         Body_admin_upload_diagram_image_admin_reading_questions__question_id__upload_diagram_image_post: {
-            /**
-             * Image File
-             * Format: binary
-             */
+            /** Image File */
             image_file: string;
         };
         /** Body_admin_upload_map_image_admin_listening_exercises__exercise_id__upload_map_image_post */
         Body_admin_upload_map_image_admin_listening_exercises__exercise_id__upload_map_image_post: {
-            /**
-             * Image File
-             * Format: binary
-             */
+            /** Image File */
             image_file: string;
         };
         /** Body_admin_upload_test_full_audio_admin_listening_tests__test_id__audio_full_post */
         Body_admin_upload_test_full_audio_admin_listening_tests__test_id__audio_full_post: {
-            /**
-             * Audio
-             * Format: binary
-             */
+            /** Audio */
             audio: string;
         };
         /** Body_admin_upload_test_section_audio_admin_listening_tests__test_id__audio_section__section_num__post */
         Body_admin_upload_test_section_audio_admin_listening_tests__test_id__audio_section__section_num__post: {
-            /**
-             * Audio
-             * Format: binary
-             */
+            /** Audio */
             audio: string;
         };
         /** Body_extract_essay_file_admin_writing_extract_text_post */
         Body_extract_essay_file_admin_writing_extract_text_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_extract_essay_text_api_writing_extract_text_post */
         Body_extract_essay_text_api_writing_extract_text_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_grade_response_endpoint_sessions__session_id__responses_post */
@@ -17848,7 +17788,6 @@ export interface components {
             question_id: string;
             /**
              * Audio File
-             * Format: binary
              * @description Audio recording (MP3 / WAV / WebM / OGG / MP4/M4A)
              */
             audio_file: string;
@@ -17859,56 +17798,37 @@ export interface components {
         };
         /** Body_import_bank_admin_quiz_import_post */
         Body_import_bank_admin_quiz_import_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_import_content_admin_writing_content_import_post */
         Body_import_content_admin_writing_content_import_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_import_reading_content_admin_reading_content_import_post */
         Body_import_reading_content_admin_reading_content_import_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_import_reading_test_bundle_admin_reading_content_import_bundle_post */
         Body_import_reading_test_bundle_admin_reading_content_import_bundle_post: {
-            /**
-             * Test File
-             * Format: binary
-             */
+            /** Test File */
             test_file: string;
-            /**
-             * Solution File
-             * Format: binary
-             */
+            /** Solution File */
             solution_file: string;
         };
         /** Body_import_students_csv_admin_students_import_post */
         Body_import_students_csv_admin_students_import_post: {
             /**
              * File
-             * Format: binary
              * @description UTF-8 CSV with student_code, full_name (required)
              */
             file: string;
         };
         /** Body_import_vocab_word_admin_vocabulary_import_post */
         Body_import_vocab_word_admin_vocabulary_import_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_submit_pronunciation_api_quiz_course_pronunciation_submit_post */
@@ -17937,10 +17857,7 @@ export interface components {
         };
         /** Body_upload_image_admin_writing_prompts_upload_image_post */
         Body_upload_image_admin_writing_prompts_upload_image_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** BulkAddTopicsRequest */
@@ -27787,6 +27704,10 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+            /** Input */
+            input?: unknown;
+            /** Context */
+            ctx?: Record<string, never>;
         };
         /** VersionCreateRequest */
         VersionCreateRequest: {

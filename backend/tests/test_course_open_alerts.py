@@ -2,6 +2,7 @@
 test_migration_394_course_open_alerts.py)."""
 from __future__ import annotations
 
+from tests._route_inventory import iter_app_routes
 import json
 import logging
 from pathlib import Path
@@ -218,7 +219,7 @@ def test_ip_hash_is_keyed_and_stable(monkeypatch):
 def test_routes_are_activation_exempt_and_registered():
     import main
     from services.activation_gate import ACTIVATION_EXEMPT_ROUTES
-    paths = {(m, r.path) for r in main.app.routes if hasattr(r, "methods") for m in r.methods}
+    paths = {(m, r.path) for r in iter_app_routes(main.app) if hasattr(r, "methods") for m in r.methods}
     for key in (("POST", "/api/courses/{slug}/open-alerts"), ("DELETE", "/api/courses/{slug}/open-alerts"),
                 ("GET", "/api/me/open-alerts")):
         assert key in ACTIVATION_EXEMPT_ROUTES and key in paths

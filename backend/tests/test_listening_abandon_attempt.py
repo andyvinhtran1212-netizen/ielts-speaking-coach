@@ -8,6 +8,7 @@ analytics, Progress on the home summary).
 """
 from __future__ import annotations
 
+from tests._route_inventory import iter_app_routes
 import asyncio
 import copy
 from datetime import datetime, timedelta, timezone
@@ -344,7 +345,7 @@ def test_abandoned_attempt_is_not_counted_in_progress(db):
 def test_route_is_registered_once_with_a_specific_response_model():
     from main import app
     client = TestClient(app)
-    routes = [r for r in app.routes
+    routes = [r for r in iter_app_routes(app)
               if getattr(r, "path", "") == "/api/listening/tests/attempts/{attempt_id}/abandon"]
     assert len(routes) == 1 and routes[0].methods == {"POST"}
     assert routes[0].response_model is lr.ListeningAttemptAbandonResponse
