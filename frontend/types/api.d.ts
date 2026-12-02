@@ -9568,6 +9568,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/listening/tests/attempts/{attempt_id}/write-lease": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take Listening Write Lease
+         * @description LISTENLEASE-0105 FR-002/FR-003: take (or re-take) the write lease.
+         *
+         *     Only the owner's in-progress, self-saving Listening test attempt. The first
+         *     take puts the attempt in guarded mode, which only
+         *     ``LISTENING_WRITE_GUARD_ENABLED`` admits: with the setting off an attempt
+         *     that is not yet guarded answers 404 and stays legacy, while a guarded one
+         *     can always re-take. A new token replaces any earlier one.
+         */
+        post: operations["take_listening_write_lease_api_listening_tests_attempts__attempt_id__write_lease_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/listening/tests/attempts/{attempt_id}/write-lease/renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Renew Listening Write Lease
+         * @description Renew succeeds only while the caller's token is still the stored one,
+         *     even if it expired. Once another tab took the lease the old token never
+         *     renews: 409 ``lease_lost``.
+         */
+        post: operations["renew_listening_write_lease_api_listening_tests_attempts__attempt_id__write_lease_renew_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/listening/tests/attempts/{attempt_id}/answers": {
         parameters: {
             query?: never;
@@ -22201,6 +22249,11 @@ export interface components {
             /** Marks */
             marks: components["schemas"]["LibraryMark"][];
         };
+        /** ListeningAttemptAbandonRequest */
+        ListeningAttemptAbandonRequest: {
+            /** Lease Token */
+            lease_token?: unknown;
+        };
         /**
          * ListeningAttemptAbandonResponse
          * @description EXAMLISTENT-0070 FR-012: the attempt is closed with no result.
@@ -22357,6 +22410,16 @@ export interface components {
             context_source?: components["schemas"]["ReviewContextReference"] | null;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * ListeningAttemptSubmitRequest
+         * @description Optional body of the first submit. ``lease_token`` is required only for
+         *     an attempt in guarded mode (LISTENLEASE-0105 FR-006); a legacy attempt and a
+         *     receipt retry send nothing.
+         */
+        ListeningAttemptSubmitRequest: {
+            /** Lease Token */
+            lease_token?: unknown;
         };
         /** ListeningContentListItem */
         ListeningContentListItem: {
@@ -23219,6 +23282,27 @@ export interface components {
         ListeningTestStatusPatchRequest: {
             /** Status */
             status: string;
+        };
+        /** ListeningWriteLeaseRenewRequest */
+        ListeningWriteLeaseRenewRequest: {
+            /** Lease Token */
+            lease_token: string;
+        };
+        /** ListeningWriteLeaseRenewResponse */
+        ListeningWriteLeaseRenewResponse: {
+            /** Expires In Seconds */
+            expires_in_seconds: number;
+        };
+        /**
+         * ListeningWriteLeaseTakeResponse
+         * @description LISTENLEASE-0105 FR-002/FR-003: the opaque token of the tab that now
+         *     holds the write right, and how long it stays valid while idle.
+         */
+        ListeningWriteLeaseTakeResponse: {
+            /** Lease Token */
+            lease_token: string;
+            /** Expires In Seconds */
+            expires_in_seconds: number;
         };
         /** LoginEventOut */
         LoginEventOut: {
@@ -27324,12 +27408,23 @@ export interface components {
             /** Explanation Vi */
             explanation_vi: string;
         };
-        /** TestAttemptAnswerPatchRequest */
+        /**
+         * TestAttemptAnswerPatchRequest
+         * @description One answer save. ``base_value`` and ``lease_token`` (LISTENLEASE-0105)
+         *     are read only for an attempt in guarded mode; a legacy attempt ignores them
+         *     entirely. ``base_value`` is the value the client last saw stored for this
+         *     question (``null`` = no answer); whether it was sent is told apart from
+         *     ``null`` by ``model_fields_set``.
+         */
         TestAttemptAnswerPatchRequest: {
             /** Q Num */
             q_num: number;
             /** User Answer */
             user_answer: string;
+            /** Base Value */
+            base_value?: unknown;
+            /** Lease Token */
+            lease_token?: unknown;
         };
         /** TestAudioAssembleRequest */
         TestAudioAssembleRequest: {
@@ -45698,6 +45793,76 @@ export interface operations {
             };
         };
     };
+    take_listening_write_lease_api_listening_tests_attempts__attempt_id__write_lease_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                attempt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListeningWriteLeaseTakeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    renew_listening_write_lease_api_listening_tests_attempts__attempt_id__write_lease_renew_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                attempt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListeningWriteLeaseRenewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListeningWriteLeaseRenewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     patch_listening_test_attempt_answer_api_listening_tests_attempts__attempt_id__answers_patch: {
         parameters: {
             query?: never;
@@ -45885,7 +46050,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ListeningAttemptSubmitRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -45920,7 +46089,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ListeningAttemptAbandonRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
