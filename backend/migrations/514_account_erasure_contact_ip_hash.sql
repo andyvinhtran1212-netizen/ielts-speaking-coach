@@ -59,12 +59,12 @@ BEGIN
     -- finish after this migration. Claiming a request (status -> 'erasing')
     -- takes ROW EXCLUSIVE on this table, so SHARE ROW EXCLUSIVE until COMMIT
     -- holds new claims back until the 514 body is installed; any request already
-    -- 'erasing' makes this migration refuse (finish or release it, then retry).
+    -- 'erasing' makes this migration refuse (wait for it to finish, then retry).
     IF to_regclass('public.account_deletion_requests') IS NOT NULL THEN
         LOCK TABLE public.account_deletion_requests IN SHARE ROW EXCLUSIVE MODE;
         IF EXISTS (SELECT 1 FROM public.account_deletion_requests WHERE status = 'erasing') THEN
             RAISE EXCEPTION USING ERRCODE = '55000',
-                MESSAGE = 'an erasure is running; let it finish or release it before applying 514';
+                MESSAGE = 'an erasure is running; wait for it to finish before applying 514';
         END IF;
     END IF;
     IF to_regprocedure('public.fn_account_erase_learner(uuid,text,jsonb)') IS NULL

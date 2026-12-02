@@ -9,7 +9,7 @@ DO $pre$
 BEGIN
     IF to_regclass('public.account_deletion_requests') IS NOT NULL
        AND EXISTS (SELECT 1 FROM public.account_deletion_requests WHERE status = 'erasing') THEN
-        RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = 'an erasure is running; release it before rolling back 514';
+        RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = 'an erasure is running; wait for it to finish before rolling back 514';
     END IF;
     IF to_regprocedure('public.fn_account_erase_learner(uuid,text,jsonb)') IS NULL
        OR position('ip_hash = NULL' IN (SELECT p.prosrc FROM pg_proc p
