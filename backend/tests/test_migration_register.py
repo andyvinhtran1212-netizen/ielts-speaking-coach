@@ -66,13 +66,18 @@ def _block_of(number: int, blocks: list[dict]) -> dict | None:
     return next((b for b in blocks if b["low"] <= number <= b["high"]), None)
 
 
+PACKAGE_CODE_RE = re.compile(r"^(G\d{2})(-|$)")
+
+
 def _fits_block(row: dict[str, str], block: dict) -> bool:
     if block["specs"] == ["*"]:
         return True
     owner, spec = row["owner"], row["spec"]
-    # "G06" or "G06-T09", never "G060-..." (the package code ends at a dash).
-    if owner == block["owner"] or owner.startswith(block["owner"] + "-"):
-        return True
+    # An owner that names a package code decides alone: "G09-T01" is G09's even
+    # when its spec is one that the block lists. The spec list is only an alias
+    # for rows whose owner carries no package code (historical rows, "-").
+    if PACKAGE_CODE_RE.match(owner):
+        return owner == block["owner"] or owner.startswith(block["owner"] + "-")
     return any(owner.startswith(p) or spec.startswith(p) for p in block["specs"])
 
 
@@ -235,7 +240,17 @@ def test_a_number_outside_every_block_is_rejected_but_history_is_exempt():
 def test_the_reserve_band_runs_to_999_so_a_number_from_900_warns_not_fails():
     blocks = _blocks()
     assert _block_of(999, blocks)["owner"] == "RESERVE"
-    assert _block_violations([_row("905", "G04-T99")], blocks) == []
+    for number in ("899", "900", "905", "999"):
+        assert _block_violations([_row(number, "G04-T99")], blocks) == [], number
+
+
+def test_an_owner_naming_another_package_is_not_rescued_by_a_listed_spec():
+    blocks = _blocks()
+    problems = _block_violations([_row("405", "G09-T01", "LIBRARY-0061")], blocks)
+    assert any("405 belongs to block G06" in p for p in problems), problems
+    # The same spec passes when the owner carries no package code.
+    assert _block_violations([_row("405", "-", "LIBRARY-0061")], blocks) == []
+    assert _block_violations([_row("381", "FU-2281", "BLACKEYE-0052")], blocks) == []
 
 
 def test_package_codes_end_at_a_dash_and_spec_prefixes_are_full_ids():
