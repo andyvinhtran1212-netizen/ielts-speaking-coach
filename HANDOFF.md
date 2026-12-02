@@ -13,7 +13,7 @@ Bốn lớp trạng thái luôn tách riêng: **đã merge**, **đã áp migrati
 | Môi trường | Commit | Ghi chú |
 |---|---|---|
 | **Production (`main`)** | `7adb42177f5f600950e094b806cbeeed9d33c644` | Gồm `612ba080d9a4` ([#2750](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2750), 30/11) và hotfix MOCKLRONLY-0104 [#2781](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2781) (01/12). Đã áp trên Supabase prod: B1–B6 (`401, 442, 451, 420, 502, 509`) và `510` (01/12). Rollback gần nhất: `b488d4ef7e59` ([#2672](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2672)). |
-| **Staging (`staging`)** | `8882ba85e9ff791e2a83bc09f3d49703a0f17a1f` | Tiến tới liên tục theo PR. Speaking trên staging chạy chế độ mock. Migration đã áp trên staging: `510` (30/11) trở xuống theo sổ `_schema_migrations`; các file mới hơn xem mục 2. |
+| **Staging (`staging`)** | `8882ba85e9ff791e2a83bc09f3d49703a0f17a1f` | Tiến tới liên tục theo PR. Speaking trên staging chạy chế độ mock. Trạng thái áp migration: mục 2, tách rõ xác nhận, ghi nhận của đội (chưa đọc lại từ DB) và chưa có số liệu. |
 
 Production chưa có: 74 PR đã merge staging kể từ bản cắt `3e0e2d73` (58 PR từ 30/11 và 18 PR ngày 29/11 sau bản cắt, trừ hai PR đã lên qua #2781); danh sách 30/11 theo nhóm ở [TASKS.md](TASKS.md), bản đầy đủ bằng `git log --first-parent origin/main..origin/staging`. Lần promote kế do thread "Chuẩn bị gói promote lên production" soạn theo cổng ở [#2765](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2765); không promote khi chưa có một dòng Go của Andy.
 
@@ -21,11 +21,11 @@ Production chưa có: 74 PR đã merge staging kể từ bản cắt `3e0e2d73` 
 
 | Nhóm | File | Staging | Production |
 |---|---|---|---|
-| Đã áp cả hai | `401, 442, 451, 420, 502, 509`; `510` | đã áp | đã áp (`510` ngày 01/12) |
-| Chặng 3 đo lượt (gói Go [go-package-credit-metering-stage-3.md](docs/runbooks/go-package-credit-metering-stage-3.md), [#2777](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2777)) | `383, 384, 385, 387, 503, 511` | chưa áp, đang chờ gói Go gộp (385 và 503 đã xác nhận chưa áp) | chưa áp |
-| Chỉ có file, chưa áp | `371` (chấm thử miễn phí), `390` (/contact), `480` (cặp điểm Writing), `506` (bài giảng), `507` (lý do chấm lại), `513`, `514` (erasure tin liên hệ) | chưa áp | chưa áp |
+| Đã áp trên production | `401, 442, 451, 420, 502, 509` (B1–B6, biên nhận `_schema_migrations` ngày 30/11); `510` (ghi nhận của đội 01/12 05:07Z) | staging: ghi nhận của đội là đã áp (`510` từ 30/11; `442`, `451`, `509` có trong sổ W1 đọc chỉ đọc 30/11); chưa đọc lại hôm nay | đã áp |
+| Chặng 3 đo lượt (gói Go [go-package-credit-metering-stage-3.md](docs/runbooks/go-package-credit-metering-stage-3.md), [#2777](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2777)) | `383, 384, 385, 387, 503, 511` | **chưa xác nhận.** Ghi nhận của đội 30/11 (chưa đọc lại từ DB; runbook §3): `383` và `384` đã áp; `385` và `503` chưa áp; `387` và `511` chưa được nêu là đã áp. Phải đọc lại bằng Q1 (chỉ đọc) trước khi chốt `DRY_RUN` | chưa có số liệu (runbook §3: không khẳng định gì cho production) |
+| Chỉ có file, chưa áp | `371` (chấm thử miễn phí), `390` (/contact), `480` (cặp điểm Writing), `506` (bài giảng), `507` (lý do chấm lại), `513`, `514` (erasure tin liên hệ) | file có trong repo; chưa có bằng chứng đã áp (chưa đọc sổ staging) | chưa áp (không nằm trong B1–B6 và `510`) |
 | Đang chờ PR | `512` ([#2769](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2769), Listening lease), `515` (H77, dự kiến, chưa viết và chưa ghi vào `register.tsv`; `512` do #2769 giữ) | chưa có | chưa có |
-| Chuỗi G09 | `445, 446, 447, 448` | `445`: có file, chưa áp; `446`–`448`: file nằm trong PR #2595 và #2612 | chưa áp |
+| Chuỗi G09 | `445, 446, 447, 448` | `445`: có file; sổ W1 (30/11) không có 445–448, tức chưa áp; `446`–`448`: file nằm trong PR #2595 và #2612 | chưa áp |
 
 Số migration: `515` dự kiến cho H77 nhưng chưa ghi vào sổ; kiểm `backend/migrations/register.tsv` trước khi dùng và ghi dòng `reserved` khi giữ số. Số spec tự do kế tiếp: `0106`. Migration nào tạo bảng có khoá ngoại tới người dùng phải thêm mục vào `backend/services/account_data_inventory.py` và chạy `backend/tests/test_account_data_inventory.py` trước khi đẩy.
 
