@@ -164,6 +164,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   }, [guardState]);
   // `releasing` may still save (the hand-over flush does) but the learner may not type.
   useEffect(() => { tabGuardRef.current?.onWriteRightChange?.(canWrite || guardState === 'releasing'); }, [canWrite, guardState]);
+  useEffect(() => { tabGuardRef.current?.onGuardStateChange?.(guardState); }, [guardState]);
 
   // ---- timer (FR-018, FR-019) ------------------------------------------
   const remaining = timer?.kind === 'countdown' ? timer.remainingSeconds : null;
