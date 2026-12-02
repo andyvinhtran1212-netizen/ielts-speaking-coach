@@ -37,3 +37,21 @@
 
 /* ── Liên kết sửa ─────────────────────────────────────────── */
 .fixLink { display: inline-block; margin-top: var(--av2-space-2); font-size: var(--av2-fs-14); color: var(--av2-link); }
+
+/* ── Nhúng vào trang cũ (RESULTSHEET-0065 T20, sửa theo VERIFIER 2026-12-02) ── */
+/* Khối nhúng không tô nền kem của token --av2-paper: giữ nền của trang chủ. */
+.embed:global(.av2-root) { background: transparent; }
+/* Khoảng cách phía trên khối "Làm gì tiếp" trong cột bài viết (390px không còn dính sát). */
+.embedNext { margin-top: var(--av-space-6, 2rem); }
+/* Liên kết học trên từng dòng "việc cần sửa": nằm trong trang cũ (token --av-*), nên cần kiểu riêng. */
+:global(.top-fixes__item) :global(.top-fixes__learn) a {
+  color: var(--av-primary);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+:global(.top-fixes__item) :global(.top-fixes__learn) a:hover { color: var(--av-primary-hover); }
+:global(.top-fixes__item) :global(.top-fixes__learn) a:focus-visible {
+  outline: 2px solid var(--av-primary);
+  outline-offset: 2px;
+  border-radius: 2px;
+}

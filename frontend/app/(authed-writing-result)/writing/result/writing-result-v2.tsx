@@ -41,7 +41,7 @@ type ReviewMode = 'ai_instant' | 'teacher_review' | null | undefined;
 
 export function WritingPendingV2({ essay }: { essay: any }) {
   return (
-    <div className="av2-root" id="state-not-delivered">
+    <div className={`av2-root ${styles.embed}`} id="state-not-delivered">
       <ResultPendingReview
         status={String(essay?.status || '')}
         reviewMode={essay?.review_mode as ReviewMode}
@@ -54,7 +54,7 @@ export function WritingPendingV2({ essay }: { essay: any }) {
 
 export function WritingSourceV2({ feedback, essay }: { feedback: any; essay: any }) {
   return (
-    <div className="av2-root">
+    <div className={`av2-root ${styles.embed}`}>
       <ResultGradingSource
         bandSource={feedback?.band_source}
         reviewMode={essay?.review_mode as ReviewMode}
@@ -95,7 +95,7 @@ export function WritingNextStepsV2({ hasAnnotations }: { hasAnnotations: boolean
   ) : null;
 
   return (
-    <div className="av2-root">
+    <div className={`av2-root ${styles.embed} ${styles.embedNext}`}>
       <ResultNextSteps exits={exits as any} retryExtra={retryExtra} />
     </div>
   );
