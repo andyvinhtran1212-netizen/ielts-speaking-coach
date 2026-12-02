@@ -1,0 +1,117 @@
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { MockResultBehavior } from '@/app/(authed-mock-result)/tests/mock/result/mock-result-behavior';
+import { SpeakingResultBehavior } from '@/app/(authed-speaking-result)/tests/mock/speaking-report/speaking-result-behavior';
+
+// RESULTSHEET-0065 T22: the shared frame on the mock-exam sheets, only under learner_v2.
+const flag = vi.hoisted(() => ({ state: 'off' as 'off' | 'on' | 'pending' }));
+vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => ({ status: 'signed-in', user: { id: 'learner-a' } }) }));
+vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams('sitting=sitting-a') }));
+vi.mock('@/components/learner/skill-hub/use-learner-v2', () => ({
+  useLearnerV2: () => ({ state: flag.state, accountId: 'learner-a' }),
+}));
+
+let payload: Record<string, unknown>;
+let failWith: unknown = null;
+beforeEach(() => {
+  failWith = null;
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: { getWith: vi.fn(async () => { if (failWith) throw failWith; return payload; }) },
+  });
+});
+afterEach(() => { cleanup(); flag.state = 'off'; });
+
+const ALL = ['listening', 'reading', 'writing', 'speaking'];
+const FULL = {
+  final_bands: { listening: 6, reading: 7, writing: 6, speaking: 6.5, overall: 6.5 },
+  overall_min_skills: 4, banded_skill_count: 4, sitting_skills: ALL,
+  per_skill_notes: { speaking: { bands: { fluency: 6 }, intro: 'Tốt', sections: [] } },
+};
+
+it('flag off: the mock result has no source line, no next steps and the old Overall rule', async () => {
+  payload = { ...FULL };
+  render(<MockResultBehavior />);
+  expect(await screen.findByRole('img', { name: 'Overall 6.5' })).toBeTruthy();
+  expect(screen.queryByText('Giáo viên chấm')).toBeNull();
+  expect(screen.queryByText('Làm gì tiếp')).toBeNull();
+});
+
+it('flag on: assigned four-skill sitting shows the Overall, the examiner source and one next exit', async () => {
+  flag.state = 'on';
+  payload = { ...FULL, is_assigned: true, assigned_skills: ALL };
+  render(<MockResultBehavior />);
+  expect(await screen.findByRole('img', { name: 'Overall 6.5' })).toBeTruthy();
+  expect(await screen.findByText('Giáo viên chấm')).toBeTruthy();
+  const next = await screen.findByRole('link', { name: 'Bài tiếp' });
+  expect(next.getAttribute('href')).toBe('/tests');
+  expect(screen.queryByRole('link', { name: 'Làm lại' })).toBeNull();
+});
+
+it('flag on: an unassigned or unknown sitting draws no Overall line at all', async () => {
+  flag.state = 'on';
+  for (const extra of [{ is_assigned: false, assigned_skills: ALL }, {}]) {
+    payload = { ...FULL, ...extra };
+    const view = render(<MockResultBehavior />);
+    await screen.findByText('Giáo viên chấm');
+    expect(screen.queryByRole('img', { name: /Overall/ })).toBeNull();
+    expect(screen.queryByText(/Chưa có Overall/)).toBeNull();
+    view.unmount();
+  }
+});
+
+it('flag on: an assigned sitting still waiting on a skill says which one', async () => {
+  flag.state = 'on';
+  payload = {
+    ...FULL,
+    final_bands: { listening: 6, reading: 7, writing: 6 },
+    banded_skill_count: 3, is_assigned: true, assigned_skills: ALL,
+  };
+  render(<MockResultBehavior />);
+  expect(await screen.findByText('Chưa có Overall: còn chờ chấm Speaking')).toBeTruthy();
+  expect(screen.queryByRole('img', { name: /Overall/ })).toBeNull();
+});
+
+it('flag on: a partial sitting (two skills) never shows an Overall', async () => {
+  flag.state = 'on';
+  payload = {
+    final_bands: { listening: 6, reading: 7, overall: 6.5 },
+    overall_min_skills: 4, banded_skill_count: 2,
+    sitting_skills: ['listening', 'reading'], is_assigned: true, assigned_skills: ['listening', 'reading'],
+  };
+  render(<MockResultBehavior />);
+  await screen.findByText('Giáo viên chấm');
+  expect(screen.queryByRole('img', { name: /Overall/ })).toBeNull();
+  expect(screen.queryByText(/Chưa có Overall/)).toBeNull();
+});
+
+it('flag on: the waiting-for-examiner state is unchanged', async () => {
+  flag.state = 'on';
+  failWith = Object.assign(new Error('Kết quả đang chờ giám khảo duyệt.'), { status: 403 });
+  render(<MockResultBehavior />);
+  await waitFor(() => expect(document.body.textContent).toMatch(/Đang chờ giám khảo duyệt|Không tải được kết quả/));
+  expect(screen.queryByText('Giáo viên chấm')).toBeNull();
+});
+
+it('flag off: the Speaking report has no source line and no next steps', async () => {
+  payload = FULL;
+  render(<SpeakingResultBehavior />);
+  expect(await screen.findByText('Lời nhắn từ giáo viên')).toBeTruthy();
+  expect(screen.queryByText('Giáo viên chấm')).toBeNull();
+  expect(screen.queryByText('Làm gì tiếp')).toBeNull();
+});
+
+it('flag on: the Speaking report names the examiner, offers the Speaking hub and no retry or fix link', async () => {
+  flag.state = 'on';
+  payload = FULL;
+  render(<SpeakingResultBehavior />);
+  expect(await screen.findByText('Giáo viên chấm')).toBeTruthy();
+  expect(screen.queryByText(/ước lượng/)).toBeNull();
+  const next = await screen.findByRole('link', { name: 'Bài tiếp' });
+  expect(next.getAttribute('href')).toBe('/speaking');
+  expect(screen.queryByRole('link', { name: 'Làm lại' })).toBeNull();
+  expect(screen.queryByText(/lượt/)).toBeNull();
+  expect(document.querySelector('.top-fixes__learn')).toBeNull();
+});

@@ -481,3 +481,51 @@ def test_result_sitting_skills_is_null_when_the_exam_lookup_fails_or_is_missing(
     assert len(body["writing_tasks"]) == 2
     body = _result_with(sitting, {"final_bands": {"writing": 6.0}}, exam=None)
     assert body["sitting_skills"] is None
+
+
+def _get_result(sitting_extra=None, exam=None, exam_raises=False, bands=None):
+    """Helper for the RESULTSHEET-0065 T22 fields: one released sitting."""
+    from routers import mock_exams
+    sitting = {"id": _SITTING_ID, "user_id": _USER["id"], "status": "released",
+               "mock_exam_id": "exam-1", **(sitting_extra or {})}
+    review = {"final_bands": {"writing": 6.0} if bands is None else bands}
+
+    def _exam(_eid):
+        if exam_raises:
+            raise RuntimeError("db down")
+        return None if exam is None else dict(exam)
+
+    with patch("routers.mock_exams.get_supabase_user", new=AsyncMock(return_value=_USER)), \
+         patch("routers.mock_exams.svc.get_sitting", return_value=sitting), \
+         patch("routers.mock_exams.svc.lr_skill_states", return_value=[]), \
+         patch.object(mock_exams.svc, "get_published_exam_by_id", _exam), \
+         patch("routers.mock_exams.review_wf.get_review_for_sitting", return_value=review), \
+         patch("routers.mock_exams.essay_service.delivered_essay_ids", return_value=set()):
+        return _client().get("/api/mock-exams/sittings/" + _SITTING_ID + "/result", headers=_AUTH)
+
+
+def test_result_marks_a_cohort_exam_as_assigned():
+    r = _get_result(exam={**_FULL_EXAM, "cohort_id": "cohort-1"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["is_assigned"] is True
+    assert body["assigned_skills"] == body["sitting_skills"]
+
+
+def test_result_marks_an_open_exam_as_not_assigned():
+    body = _get_result(exam={**_FULL_EXAM, "cohort_id": None}).json()
+    assert body["is_assigned"] is False
+
+
+def test_result_assigned_skills_follow_a_partial_sitting():
+    body = _get_result(sitting_extra={"assigned_skills": ["listening", "reading"]},
+                       exam={**_FULL_EXAM, "cohort_id": "c"}, bands={"listening": 7.0}).json()
+    assert body["is_assigned"] is True
+    assert body["assigned_skills"] == ["listening", "reading"]
+
+
+def test_result_is_assigned_unknown_when_the_exam_cannot_be_read():
+    for kwargs in ({"exam": None}, {"exam_raises": True}):
+        r = _get_result(**kwargs)
+        assert r.status_code == 200, r.text
+        assert r.json()["is_assigned"] is None

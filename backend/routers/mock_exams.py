@@ -449,6 +449,25 @@ def _sitting_skills(sitting: dict, final_bands: dict):
         return None
 
 
+def _assignment_fields(sitting: dict, sitting_skills) -> dict:
+    """RESULTSHEET-0065 plan 5.1, read-only. `is_assigned` is True only for a
+    mock exam set for a cohort (`mock_exams.cohort_id`), False for an open one,
+    and None when the exam row cannot be read (the sheet then draws no Overall
+    line rather than guess). `assigned_skills` is the skills this sitting ran,
+    so a partial sitting never earns an Overall. There is no stored test kind
+    to report, so none is invented."""
+    try:
+        exam = svc.get_published_exam_by_id(sitting.get("mock_exam_id"))
+    except Exception:
+        logger.warning("[mock-result] exam lookup failed sitting=%s",
+                       sitting.get("id"), exc_info=True)
+        exam = None
+    return {
+        "is_assigned":     None if not exam else bool(exam.get("cohort_id")),
+        "assigned_skills": list(sitting_skills) if sitting_skills is not None else None,
+    }
+
+
 def _result_sync(sitting_id: str, user_id) -> dict:
     """Sync body of GET /sittings/{id}/result after auth, run in ONE worker
     thread (PC-J423) so the reads never hold the event loop."""
@@ -485,6 +504,8 @@ def _result_sync(sitting_id: str, user_id) -> dict:
         # The skills THIS sitting ran, so the TRF names only those as missing:
         # an L/R-only retake must not be told Writing/Speaking are "còn thiếu".
         "sitting_skills":       sitting_skills,
+        # RESULTSHEET-0065 T22: inputs of the shared Overall rule (read-only).
+        **_assignment_fields(sitting, sitting_skills),
         "examiner_comment_vi":  review.get("examiner_comment_vi"),
         "per_skill_notes":      review.get("per_skill_notes") or {},
         "released_at":          review.get("released_at"),
