@@ -6710,6 +6710,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/courses/{slug}/preview/{lesson_code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Preview Lesson
+         * @description COURSELESSON-0064 plan 5.4 (FR-049): a stranger may read one lesson the course marks as a preview.
+         *     No token needed; a token only adds ``learner_href`` for a learner who already has the course. The
+         *     per-IP budget (60 a minute) is enforced by ``RequestSafetyMiddleware``; nothing here logs the body or
+         *     the video reference.
+         */
+        get: operations["get_preview_lesson_api_courses__slug__preview__lesson_code__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/courses/{slug}": {
         parameters: {
             query?: never;
@@ -40754,6 +40777,40 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_preview_lesson_api_courses__slug__preview__lesson_code__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                lesson_code: string;
+            };
             cookie?: never;
         };
         requestBody?: never;

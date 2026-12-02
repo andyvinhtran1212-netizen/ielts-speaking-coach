@@ -33,8 +33,10 @@ ceiling still holds.
 """
 from collections import deque
 from functools import lru_cache
+import hashlib
 import ipaddress
 import logging
+import re
 import time
 
 from starlette.exceptions import HTTPException
@@ -136,6 +138,8 @@ def request_client_ip(request):
 # whatever the Content-Type: FastAPI would otherwise parse an unbounded body
 # before the handler can refuse it. Chunked bodies without Content-Length are
 # cut by the byte counter in bounded_receive.
+_PREVIEW_PATH = re.compile(r'/api/courses/[^/]+/preview/[^/]+')
+
 TRIAL_BODY_LIMITS = {
     ('POST', '/api/trial/speaking/answers'): 3 * 1024 * 1024,
     ('POST', '/api/trial/writing/submissions'): 64 * 1024,
@@ -151,6 +155,7 @@ class RequestSafetyMiddleware:
                  max_tracked_clients=10_000,
                  contact_limit=32 * 1024, contact_per_minute=300,
                  contact_per_client_per_minute=20,
+                 preview_per_minute=3000, preview_per_client_per_minute=60,
                  fulltest_upload_limit=68 * 1024 * 1024):
         self.app = app
         self.upload_limit = upload_limit
@@ -174,6 +179,10 @@ class RequestSafetyMiddleware:
         self._analytics_clients = {}
         self._contact_times = deque()
         self._contact_clients = {}
+        self.preview_per_minute = preview_per_minute
+        self.preview_per_client_per_minute = preview_per_client_per_minute
+        self._preview_times = deque()
+        self._preview_clients = {}
 
     @staticmethod
     def _client_key(scope):
@@ -206,10 +215,13 @@ class RequestSafetyMiddleware:
                         and scope.get('path', '').rstrip('/') == '/api/analytics/events')
         is_contact = (scope.get('method') == 'POST'
                       and scope.get('path', '').rstrip('/') == '/api/contact')
+        # COURSELESSON-0064 FR-049: the public preview lesson, 60 a minute per (hashed) client address.
+        is_preview = (scope.get('method') == 'GET'
+                      and _PREVIEW_PATH.fullmatch(scope.get('path', '').rstrip('/')) is not None)
         multipart = headers.get(b'content-type', b'').lower().startswith(b'multipart/form-data')
         trial_limit = TRIAL_BODY_LIMITS.get(
             (scope.get('method'), scope.get('path', '').rstrip('/')))
-        if trial_limit is None and not is_log and not is_analytics and not is_contact and not multipart:
+        if trial_limit is None and not is_log and not is_analytics and not is_contact and not is_preview and not multipart:
             return await self.app(scope, receive, send)
 
         now = time.monotonic()
@@ -222,6 +234,15 @@ class RequestSafetyMiddleware:
             times.append(now)
             return False
 
+        if is_preview:
+            # The client address is hashed before it becomes a key, so the address itself is never kept.
+            key = hashlib.sha256(b'preview|' + self._client_key(scope).encode('utf-8', 'replace')).hexdigest()[:32]
+            if (rate_limited(self._client_times(self._preview_clients, key, now), self.preview_per_client_per_minute)
+                    or rate_limited(self._preview_times, self.preview_per_minute)):
+                return await JSONResponse(
+                    {'detail': {'error_code': 'preview_rate_limited', 'retry_after_s': 60,
+                                'message': 'Bạn xem bài thử nhanh quá, thử lại sau một phút nhé.'}}, 429,
+                    headers={'Retry-After': '60'})(scope, receive, send)
         if is_log or is_analytics or is_contact:
             key = self._client_key(scope)
             if is_log:
