@@ -1,6 +1,6 @@
 # Tasks
 
-Mỗi task một PR vào `staging`, nhánh `claude/<thread>-<task>` (theo quy ước hiện nay của repo), lớp `high-risk`, `Spec: COURSETESTRELEASE-0082`, sau khi spec `approved`. Duyệt spec cho phép viết file và mở PR; **chưa** cho áp migration, bật cờ hay merge (xem `approval-decision.md`). T21 chờ câu hỏi mở #19 và T24 chờ #20 (spec.md) được anh Andy trả lời.
+Mỗi task một PR vào `staging`, nhánh `claude/<thread>-<task>` (theo quy ước hiện nay của repo), lớp `high-risk`, `Spec: COURSETESTRELEASE-0082`, sau khi spec `approved`. Duyệt spec cho phép viết file và mở PR; **chưa** cho áp migration, bật cờ hay merge (xem `approval-decision.md`). Câu hỏi mở #19 và #20 đã được anh Andy trả lời 02/12 (spec.md); #21 còn mở.
 G11-T04 là chính PR spec này. Số task = số nhiệm vụ trong gói.
 
 - [ ] T21 (G11-T21) Migration 473: lược đồ công bố và thu quyền đọc thẳng. `depends: spec approved; xem bảng gói mục 6`
@@ -27,7 +27,7 @@ Bảng phụ thuộc của cả gói và chi tiết từng nhiệm vụ (gói m�
 - Mục đích: 5.5.2.
 - Đầu vào: mig 177, 189, 270, 272, 280, 284, 285; spec 0082 đã duyệt; trạng thái 0046.
 - Việc làm:
-  0. Điều kiện dừng thêm (sửa đổi 1): chưa có câu trả lời #19 thì không viết khoá ngoại và trigger của `course_result_releases`. Thêm dòng 473 và 474 vào `register.tsv` và `forward-policy.tsv` (kèm tên nhóm `pending_feature`), cập nhật README; bỏ điều kiện cũ "khi G01-T06 đã merge".
+  0. Theo câu #19 (đã trả lời): khoá ngoại `RESTRICT`, trigger chỉ-ghi-thêm có lối hẹp xoá tài khoản; viết thêm migration sửa `fn_account_erase_learner` (xin số riêng, SA bắt buộc, `forward-policy.tsv` nhóm `account_data_rights` sau 514) và phân loại `student_id`/`released_by` trong `account_data_inventory.py`. Test PG17: xoá tài khoản học viên đã được công bố thì **thành công**; DELETE/UPDATE/TRUNCATE thường vẫn bị chặn; `authenticated` không đặt được biến lối hẹp. Thêm dòng 473 và 474 vào `register.tsv` và `forward-policy.tsv` (kèm tên nhóm `pending_feature`), cập nhật README; bỏ điều kiện cũ "khi G01-T06 đã merge".
   1. Xin số 473. Đọc định nghĩa mới nhất của mọi trigger trên `class_assignment_items` (`grep -n "TRIGGER.*class_assignment_items\|ON public.class_assignment_items" backend/migrations/*.sql`) để trigger khoá chế độ không xung đột thứ tự.
   2. Viết 473 theo 5.5.2; khối thu quyền đọc thẳng có điều kiện (`IF EXISTS (SELECT 1 FROM pg_policies WHERE tablename='quiz_attempts' AND policyname='quiz_attempts_select')`).
   3. Rollback; `forward-policy.tsv`; test PG17 `test_migration_473_course_test_release.py`: CHECK chế độ chỉ cho `single_attempt`; nộp item đầu → `release_mode_locked_at` có; đổi chế độ sau đó → lỗi `release_mode_locked`; chèn mức thấp hơn → lỗi; UPDATE/DELETE dòng công bố → lỗi; `authenticated` SELECT `quiz_attempts` → lỗi quyền; bài NULL không bị trigger đụng; khối `DO` kiểm RLS và quyền của `course_result_releases` (FR-095) chạy qua; hàm và trigger chạy được bằng role chủ sở hữu **không** superuser, không `BYPASSRLS` (nếu không thì bỏ `FORCE`, `plan.md` 5.5.2); hai ca hai kết nối theo khuôn 513/514 cho đổi chế độ ↔ nộp đầu (không sleep cố định); bước kiểm thu quyền tìm cả hàm `SECURITY DEFINER` và view vượt cổng, và xử lý `quiz_word_stats_select`; truy vấn đếm `not_fully_released` của `rollout.md` đếm cả item chỉ công bố mức `score` hoặc `score_correctness`, và cả item chưa nộp của bài `teacher_release` đang mở.
@@ -66,7 +66,7 @@ Bảng phụ thuộc của cả gói và chi tiết từng nhiệm vụ (gói m�
 ### G11-T24 — Bước hẹn giờ trong job và thông báo công bố
 - Mục đích: FR-067, 068.
 - Đầu vào: T10, T23.
-- Điều kiện: câu hỏi mở #20 đã được trả lời (hẹn giờ khi `notifications_enabled` tắt); theo đề nghị (c): bước chạy độc lập cờ, job ghi mốc chạy gần nhất, API hẹn giờ trả 409 `scheduler_not_running` khi mốc cũ. Việc làm: bước `course_release_schedule` (gọi `fn_course_result_run_schedules(200)` qua `supabase_admin.rpc`) chạy **trước** bước `course_test_released` trong `notification_sweep.py`; test: hẹn 10:00, item A nộp 09:50, B nộp 10:03 → sau job lúc 10:05 A `released`, B `awaiting_release`, một thông báo cho A; nâng mức A → thông báo thứ hai.
+- Theo câu #20 (đã trả lời): `course_release_schedule` là **job riêng**, tách khỏi `notification_sweep`, không đọc `notifications_enabled`; ghi mốc chạy gần nhất; API `release-schedule` trả 409 `scheduler_not_running` khi mốc cũ hơn 15 phút hoặc chưa có. Cron Railway cho job là đổi cron/env, cần anh Andy duyệt lúc triển khai. Việc làm: job `course_release_schedule` (gọi `fn_course_result_run_schedules(200)` qua `supabase_admin.rpc`) chạy **trước** bước `course_test_released` trong `notification_sweep.py`; test: hẹn 10:00, item A nộp 09:50, B nộp 10:03 → sau job lúc 10:05 A `released`, B `awaiting_release`, một thông báo cho A; nâng mức A → thông báo thứ hai.
 - Đầu ra: 1 PR.
 - Nghiệm thu: test pass.
 - Không làm: không chạy công bố trong request của học viên.

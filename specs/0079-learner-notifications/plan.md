@@ -153,7 +153,7 @@ Mỗi lần tạo/huỷ ghi nhật ký thao tác nhạy cảm theo cơ chế G09
 
 | Tên | Loại | Mặc định | Ý nghĩa |
 |---|---|---|---|
-| `notifications_enabled` | runtime flag (`default=False, on_error=False`) | tắt | Tắt: API trả `summary` rỗng, job chỉ chạy `purge` |
+| `notifications_enabled` | runtime flag (`default=False, on_error=False`) | tắt | Tắt: API trả `summary` rỗng, job chỉ chạy `purge`. Hẹn giờ công bố điểm của 0082 **không** nằm trong job này: nó chạy bằng job riêng `course_release_schedule`, không phụ thuộc cờ (COURSETESTRELEASE-0082, câu #20) |
 | `notification_emails` | runtime flag | tắt | Thư tuỳ chọn 5.1.4 |
 | `NOTIFY_SWEEP_LOOKBACK_HOURS` | env int | 48 | Cửa sổ quét |
 | `NOTIFY_DUE_SOON_HOURS` | env int | 24 (tạm, mục 10 câu 3) | "Sắp đến hạn" |
