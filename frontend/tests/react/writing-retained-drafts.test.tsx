@@ -5,6 +5,7 @@ import {
   createModalState,
   createPageState,
   keepModalLocalDraft,
+  loadAssignments,
   reconcileSubmission,
   renderModal,
   renderRetainedDrafts,
@@ -168,12 +169,54 @@ it('switching account clears the list at once and shows only the new account cop
   expect(panel()).toBeNull();
 });
 
-it('a refused write (too long) removes the older copy instead of leaving it as the learner text', () => {
+it('a refused write keeps the previous copy readable and does not report the new text as kept', () => {
   const { ms } = setup();
   open(ms, 'Server.');
-  keepLocalDraft(window.sessionStorage, { accountId: ACCOUNT, assignmentId: ASSIGNMENT, text: 'Older copy.', base: BASE });
-  (document.getElementById('modal-essay-textarea') as HTMLTextAreaElement).value = 'x'.repeat(LOCAL_DRAFT_MAX_CHARS + 1);
+  keepLocalDraft(window.sessionStorage, { accountId: ACCOUNT, assignmentId: ASSIGNMENT, text: 'Last good copy.', base: BASE });
+  const area = document.getElementById('modal-essay-textarea') as HTMLTextAreaElement;
 
+  area.value = 'x'.repeat(LOCAL_DRAFT_MAX_CHARS + 1);
   expect(keepModalLocalDraft(ms)).toBe(false);
-  expect(stored()).toBeNull();
+  expect(stored()?.text).toBe('Last good copy.');
+
+  const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('quota', 'QuotaExceededError'); });
+  area.value = 'Newer text the quota refused.';
+  expect(keepModalLocalDraft(ms)).toBe(false);
+  setItem.mockRestore();
+  expect(stored()?.text).toBe('Last good copy.');
+});
+
+it('P1: a submit whose reply was lost and is then reconciled keeps text typed after the receipt', async () => {
+  const { ms, api } = setup();
+  open(ms, 'Old.');
+  receiptHelper('Old.');
+  (document.getElementById('modal-essay-textarea') as HTMLTextAreaElement).value = 'Old. Typed while the reply was lost.';
+  keepModalLocalDraft(ms);
+  api.postWith.mockRejectedValueOnce(new Error('lost reply'));
+  api.get.mockResolvedValue({ submitted: true });
+
+  await submitFromModal(ms, true);
+
+  expect(stored()?.text).toBe('Old. Typed while the reply was lost.');
+});
+
+it('a failed assignment list read removes the retained-drafts block instead of leaving a stale one', async () => {
+  const { ms, api } = setup();
+  keepLocalDraft(window.sessionStorage, { accountId: ACCOUNT, assignmentId: ASSIGNMENT, text: 'Unsent.', base: BASE });
+  renderRetainedDrafts(ms, SUBMITTED);
+  expect(panel()).not.toBeNull();
+
+  api.get.mockRejectedValue(Object.assign(new Error('boom'), { status: 500 }));
+  await loadAssignments(api, ms);
+
+  expect(panel()).toBeNull();
+  expect(stored()?.text).toBe('Unsent.');
+});
+
+it('after discarding the last copy keyboard focus moves to the assignment list', () => {
+  const { ms } = setup();
+  keepLocalDraft(window.sessionStorage, { accountId: ACCOUNT, assignmentId: ASSIGNMENT, text: 'Unsent.', base: BASE });
+  renderRetainedDrafts(ms, SUBMITTED);
+  fireEvent.click(screen.getByRole('button', { name: 'Đã sao chép, bỏ bản này' }));
+  expect(document.activeElement).toBe(document.getElementById('assignments-list'));
 });

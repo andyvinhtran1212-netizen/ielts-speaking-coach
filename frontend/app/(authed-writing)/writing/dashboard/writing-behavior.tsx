@@ -316,13 +316,12 @@ function keepModalLocalDraft(ms: ModalState): boolean {
     clearLocalDraft(storage, ms.accountId, ms.assignmentId);
     return false;
   }
-  const kept = keepLocalDraft(storage, {
+  // A refused write (too long, quota) keeps the previous copy: it is the best
+  // text this tab still holds and may lack only the newest edits. `false` tells
+  // the sign-out path nothing new was kept, so no draft is claimed as saved.
+  return keepLocalDraft(storage, {
     accountId: ms.accountId, assignmentId: ms.assignmentId, text, base: ms.draftBase,
   });
-  // A refused write (too long, quota) must not leave an older copy that would
-  // later pass for the learner's unsaved text.
-  if (!kept) clearLocalDraft(storage, ms.accountId, ms.assignmentId);
-  return kept;
 }
 
 /** After a server ack: drop the copy if it is that text, else rebase it. */
@@ -1166,6 +1165,11 @@ function renderRetainedDrafts(ms: ModalState, assignments: any[]) {
       if (ms.accountId !== accountId) return;
       clearLocalDraft(draftStorage(), accountId, copy.assignmentId);
       renderRetainedDrafts(ms, assignments);
+      // Keep keyboard focus inside the page flow after the block changed.
+      const next = document.querySelector<HTMLElement>('#' + RETAINED_DRAFTS_ID + ' button');
+      if (next) { next.focus(); return; }
+      const target = $('assignments-list');
+      if (target) { target.setAttribute('tabindex', '-1'); target.focus(); }
     });
     actions.append(copyBtn, discardBtn, status);
     block.append(label, area, actions);
@@ -2125,6 +2129,8 @@ async function loadAssignments(api: any, ms: ModalState): Promise<boolean> {
     return true;
   } catch (err: any) {
     if (ps.dead || ps.generation !== generation) return true;
+    // A failed read proves nothing about which assignments are still open.
+    document.getElementById(RETAINED_DRAFTS_ID)?.remove();
     const list = $('assignments-list');
     hide('deadlines-surface');
     hide('assignments-loading');
@@ -2611,5 +2617,5 @@ export function WritingBehavior() {
 // function declarations.
 export {
   createModalState, createPageState, keepModalLocalDraft, reconcileSubmission, renderModal,
-  renderRetainedDrafts, saveDraft, submitFromModal,
+  loadAssignments, renderRetainedDrafts, saveDraft, submitFromModal,
 };
