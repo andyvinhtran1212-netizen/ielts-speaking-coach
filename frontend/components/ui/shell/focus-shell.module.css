@@ -6,6 +6,9 @@
  */
 
 body:has(.shell:not([data-demo])) { margin: 0; }
+/* The top bar is sticky and the window scrolls: a heading scrolled to the top of the window (scrollIntoView
+   block:start, an anchor) would stop under the bar and its exit button, so the window keeps the bar's height clear. */
+html:has(.shell:not([data-demo])) { scroll-padding-top: var(--av2-row); }
 
 .shell {
   position: relative;
