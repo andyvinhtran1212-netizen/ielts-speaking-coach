@@ -31,7 +31,7 @@ Xem bảng ở [HANDOFF.md](HANDOFF.md) mục 5. Tám PR cũ (#2595, #2612, #263
 ## Chờ Andy (xếp theo mức chặn)
 
 1. Gói Go staging (migration đang chờ) và các lệnh áp tương ứng.
-2. Merge [#2764](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2764) và [#2765](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2765).
+2. Gỡ HOLD `7267180082` (#2764) và `7267503549` (#2765), rồi merge [#2764](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2764) và [#2765](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2765).
 3. Spec nháp còn lại: 0085, 0087, 0088 (Andy đã duyệt 0079, 0081–0084 lúc 07:09Z qua [#2842](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2842); không tính 0045, 0046, 0048 cũng đang nháp).
 4. Chuỗi G09: Go áp 445 rồi 446 trên staging và lệnh merge [#2595](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2595) (HOLD `7208833141` đã được Andy gỡ 30/11 03:29Z; [#2612](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2612), [#2631](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2631), [#2661](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2661) còn nháp).
 5. Dữ liệu sáu khoá (G11-T29), G02-T03, hướng FR-010 của Writing, đường tự luyện Writing cho "Làm lại cùng đề" (H56).
