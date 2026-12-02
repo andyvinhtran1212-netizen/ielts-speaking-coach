@@ -63,6 +63,8 @@ logger = logging.getLogger(__name__)
 
 # Double-checked singleton.
 _nlp = None
+# H103: set after the first model-load failure has been logged (log once).
+_load_failure_logged = False
 _lock = threading.Lock()
 
 # Sprint 12.6 — manual overrides. Loaded lazily on first lemmatize() call
@@ -160,11 +162,28 @@ def _get_nlp():
     if _nlp is None:
         with _lock:
             if _nlp is None:
-                import spacy  # lazy import — Railway cold-start mitigation
-                _nlp = spacy.load(
-                    "en_core_web_sm",
-                    disable=["parser", "ner"],
-                )
+                global _load_failure_logged
+                try:
+                    import spacy  # lazy import — Railway cold-start mitigation
+                    _nlp = spacy.load(
+                        "en_core_web_sm",
+                        disable=["parser", "ner"],
+                    )
+                except Exception as exc:
+                    # H103: never fail silently. Callers (vocab capture and
+                    # manual add) catch this and save the row with NULL lemma,
+                    # so the operator only learns the model is missing from
+                    # this line. Logged once per process; the error is still
+                    # raised to the caller.
+                    if not _load_failure_logged:
+                        _load_failure_logged = True
+                        logger.warning(
+                            "[lemmatizer] could not load en_core_web_sm (%s: %s) — "
+                            "lemma/pos will be NULL until the model is installed "
+                            "(pip install -r backend/requirements.txt)",
+                            type(exc).__name__, exc,
+                        )
+                    raise
                 logger.info("[lemmatizer] loaded en_core_web_sm (parser+ner disabled)")
     return _nlp
 
