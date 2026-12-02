@@ -254,3 +254,14 @@ it('a pending submit receipt wins, and a read-only open ignores the copy without
   expect(textarea().value).toBe('Server.');
   expect(readLocalDraft(window.sessionStorage, ACCOUNT, ASSIGNMENT)?.text).toBe('Local.');
 });
+
+it('the exam-room editor keeps its own copy: the legacy saver writes nothing while a room is open', async () => {
+  const { ms } = setup();
+  open(ms, { draft_text: 'First para.', updated_at: BASE });
+  textarea().value = 'Typed inside the exam room.';
+  ms.room = {} as any;
+  registerDraftSaver(() => keepModalLocalDraft(ms));
+
+  expect(await saveAllDrafts()).toBe(0);
+  expect(readLocalDraft(window.sessionStorage, ACCOUNT, ASSIGNMENT)).toBeNull();
+});

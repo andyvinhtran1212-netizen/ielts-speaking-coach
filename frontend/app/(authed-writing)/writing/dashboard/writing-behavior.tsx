@@ -305,7 +305,8 @@ function draftStorage(): Storage | null {
 
 /** Keeps the textarea text locally; a blank editor keeps nothing. */
 function keepModalLocalDraft(ms: ModalState): boolean {
-  if (ms.dead || !ms.workspaceReady || !ms.assignmentId || !ms.accountId || ms.draftRecovery) return false;
+  // The exam-room editor (flag on) keeps its own device copy (exam-room/local-copy); a second copy here would be orphaned.
+  if (ms.room || ms.dead || !ms.workspaceReady || !ms.assignmentId || !ms.accountId || ms.draftRecovery) return false;
   const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
   const text = textarea ? textarea.value || '' : '';
   const storage = draftStorage();
