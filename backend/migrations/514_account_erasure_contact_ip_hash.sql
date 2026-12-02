@@ -16,6 +16,19 @@
 --    'Đã ẩn danh' and email 'erased-<own id>@erased.invalid') get
 --    ip_hash = NULL. Other rows are untouched. Idempotent.
 -- 3. If migration 390 is not on the database the backfill and the block are skipped.
+-- 4. Apply condition (Repo Guard on #2828): the erasure job claims a request and
+--    calls the function in separate transactions, so an erasure running under the
+--    513 body could finish after the backfill and leave a scrubbed row with an
+--    ip_hash. The migration therefore takes SHARE ROW EXCLUSIVE on
+--    account_deletion_requests (new claims wait until COMMIT and then run the 514
+--    body), refuses while any request is 'erasing', installs the function first and
+--    backfills second, and its postcheck fails the transaction if any scrubbed row
+--    still has an ip_hash. Operator steps: pause the erasure job (no new claims), wait
+--    until no request is 'erasing', apply, then run the count below (expect 0) before
+--    resuming the job.
+--      SELECT count(*) FROM public.contact_messages
+--       WHERE ip_hash IS NOT NULL AND name = 'Đã ẩn danh'
+--         AND email = 'erased-' || id::text || '@erased.invalid';
 --
 -- Rollback: rollback/514_account_erasure_contact_ip_hash.sql restores the 513
 -- body. It cannot bring the cleared hashes back (personal data that is meant to
@@ -36,6 +49,18 @@ SET LOCAL lock_timeout = '5s';
 -- 0. Preconditions: the 513 function (504 body plus the contact block) must be there.
 DO $pre$
 BEGIN
+    -- Repo Guard (#2828): an erasure that started under the 513 body must not
+    -- finish after this migration. Claiming a request (status -> 'erasing')
+    -- takes ROW EXCLUSIVE on this table, so SHARE ROW EXCLUSIVE until COMMIT
+    -- holds new claims back until the 514 body is installed; any request already
+    -- 'erasing' makes this migration refuse (finish or release it, then retry).
+    IF to_regclass('public.account_deletion_requests') IS NOT NULL THEN
+        LOCK TABLE public.account_deletion_requests IN SHARE ROW EXCLUSIVE MODE;
+        IF EXISTS (SELECT 1 FROM public.account_deletion_requests WHERE status = 'erasing') THEN
+            RAISE EXCEPTION USING ERRCODE = '55000',
+                MESSAGE = 'an erasure is running; let it finish or release it before applying 514';
+        END IF;
+    END IF;
     IF to_regprocedure('public.fn_account_erase_learner(uuid,text,jsonb)') IS NULL
        OR position('verified_contact_email' IN (SELECT p.prosrc FROM pg_proc p
            WHERE p.oid = 'public.fn_account_erase_learner(uuid,text,jsonb)'::regprocedure)) = 0 THEN
@@ -43,22 +68,6 @@ BEGIN
     END IF;
 END;
 $pre$;
-
--- 1. Backfill: tombstones written by 513 (email 'erased-<id>@erased.invalid',
---    name 'Đã ẩn danh') lose their ip_hash. Nothing else is touched. ip_hash is
---    only a one-hour rate-limit key (390), so clearing it removes no feature.
---    Re-running changes nothing: the rows no longer have an ip_hash.
-DO $backfill$
-BEGIN
-    IF to_regclass('public.contact_messages') IS NOT NULL THEN
-        UPDATE public.contact_messages
-           SET ip_hash = NULL
-         WHERE ip_hash IS NOT NULL
-           AND name = 'Đã ẩn danh'
-           AND email = 'erased-' || id::text || '@erased.invalid';
-    END IF;
-END;
-$backfill$;
 
 CREATE OR REPLACE FUNCTION public.fn_account_erase_learner(p_request uuid, p_owner text, p_plan jsonb)
 RETURNS jsonb
@@ -290,6 +299,23 @@ $$;
 REVOKE ALL ON FUNCTION public.fn_account_erase_learner(uuid, text, jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.fn_account_erase_learner(uuid, text, jsonb) TO service_role;
 
+-- Backfill (after the new body is installed, inside the same transaction):
+-- tombstones written by 513 (email 'erased-<id>@erased.invalid',
+--    name 'Đã ẩn danh') lose their ip_hash. Nothing else is touched. ip_hash is
+--    only a one-hour rate-limit key (390), so clearing it removes no feature.
+--    Re-running changes nothing: the rows no longer have an ip_hash.
+DO $backfill$
+BEGIN
+    IF to_regclass('public.contact_messages') IS NOT NULL THEN
+        UPDATE public.contact_messages
+           SET ip_hash = NULL
+         WHERE ip_hash IS NOT NULL
+           AND name = 'Đã ẩn danh'
+           AND email = 'erased-' || id::text || '@erased.invalid';
+    END IF;
+END;
+$backfill$;
+
 -- Postcheck (fails the transaction on a privilege or definition drift)
 DO $post$
 DECLARE
@@ -305,6 +331,12 @@ BEGIN
        OR position('ip_hash = NULL' IN (SELECT p.prosrc FROM pg_proc p WHERE p.oid = v_fn)) = 0
        OR (SELECT p.proconfig FROM pg_proc p WHERE p.oid = v_fn) IS DISTINCT FROM ARRAY['search_path=public, pg_temp'] THEN
         RAISE EXCEPTION 'definition_wrong: fn_account_erase_learner';
+    END IF;
+    IF to_regclass('public.contact_messages') IS NOT NULL AND EXISTS (
+        SELECT 1 FROM public.contact_messages
+         WHERE ip_hash IS NOT NULL AND name = 'Đã ẩn danh'
+           AND email = 'erased-' || id::text || '@erased.invalid') THEN
+        RAISE EXCEPTION 'scrubbed_contact_rows_keep_ip_hash';
     END IF;
 END;
 $post$;

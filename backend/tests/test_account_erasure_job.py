@@ -750,6 +750,32 @@ def test_514_refuses_without_513_and_its_rollback_refuses_without_514(env):
         env.run(DOWN_514)
 
 
+def test_514_refuses_while_an_erasure_is_running_and_then_applies(env):
+    """Repo Guard on #2828: an erasure that began under the 513 body must not be able to
+    finish after the backfill, so the migration refuses while any request is 'erasing'."""
+    _ip_setup(env, applied_514=False)
+    req = _request(env)
+    env.run(f"UPDATE public.account_deletion_requests SET status = 'erasing', erasing_owner = 'w1', "
+            f"lease_until = now() + interval '5 minutes' WHERE id = '{req}'")
+    with pytest.raises(AssertionError, match="an erasure is running"):
+        env.run(SQL_514)
+    sig = "'public.fn_account_erase_learner(uuid,text,jsonb)'::regprocedure"
+    assert "ip_hash = NULL" not in env.run(f"SELECT prosrc FROM pg_proc WHERE oid = {sig}")  # nothing changed
+    env.run(f"UPDATE public.account_deletion_requests SET status = 'pending', erasing_owner = NULL, "
+            f"lease_until = NULL WHERE id = '{req}'")
+    env.run(SQL_514)
+    assert "ip_hash = NULL" in env.run(f"SELECT prosrc FROM pg_proc WHERE oid = {sig}")
+
+
+def test_514_postcheck_fails_if_a_scrubbed_row_keeps_its_ip_hash(env):
+    """The postcheck is the in-transaction count the operator would run by hand (expect 0)."""
+    _ip_setup(env, applied_514=False)
+    assert _erase(env, _request(env)) == "erased"  # 513 body: two tombstones keep net-1
+    env.run(SQL_514)  # the backfill clears them, so the postcheck passes
+    assert env.run("SELECT count(*) FROM public.contact_messages WHERE ip_hash IS NOT NULL "
+                   "AND name = 'Đã ẩn danh'") == "0"
+
+
 def test_514_rollback_restores_the_513_body_and_keeps_grants(env):
     _ip_setup(env, applied_514=False)
     sig = "'public.fn_account_erase_learner(uuid,text,jsonb)'::regprocedure"
