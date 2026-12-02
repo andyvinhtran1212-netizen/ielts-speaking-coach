@@ -170,6 +170,22 @@ To roll back everything, set `AI_PROVIDER_ORDER=gemini,openai` or blank
 - `max_tokens` is set per feature, with SDK retries disabled. On a 429 the
   request goes straight to the fallback instead of waiting.
 
+## Gemini token columns in `ai_usage_logs`
+
+A Gemini row splits the output it billed into two columns, so read them together:
+
+- `output_tokens` is candidate output only.
+- `thinking_tokens` is the hidden reasoning the model also produced. It is stored
+  in its own column and the admin AI panel shows it per row and in the totals.
+- Billed output = `output_tokens + thinking_tokens`. `cost_usd_est` prices that sum
+  at the output rate (`ai_pricing.estimate_token_cost`), so a row's cost matches
+  `input_tokens` plus the sum, not `output_tokens` alone.
+
+`ai_usage_logger.gemini_usage_tokens` fills the split. When the SDK exposes
+`thoughts_token_count` it is used as is. google-generativeai 0.8.3 does not, so
+the thinking count is derived as `total_token_count - prompt - candidates`.
+Callers pass `output_tokens` as candidate output and never add thinking into it.
+
 ## Verifying on staging
 
 Every attempt writes one `ai_usage_logs` row. Claude-primary rows carry

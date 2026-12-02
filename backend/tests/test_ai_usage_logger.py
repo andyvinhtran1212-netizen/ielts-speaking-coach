@@ -49,6 +49,33 @@ def test_gemini_legacy_sdk_metadata_derives_hidden_thinking_tokens():
     }
 
 
+@pytest.mark.parametrize("explicit", [True, False])
+def test_gemini_billed_output_is_candidate_plus_thinking_and_cost_follows(monkeypatch, explicit):
+    from types import SimpleNamespace
+
+    fields = dict(prompt_token_count=100, candidates_token_count=200, total_token_count=600)
+    if explicit:
+        fields["thoughts_token_count"] = 300
+    tokens = ai_usage_logger.gemini_usage_tokens(SimpleNamespace(**fields))
+    assert tokens == {"input_tokens": 100, "output_tokens": 200, "thinking_tokens": 300}
+    assert tokens["output_tokens"] + tokens["thinking_tokens"] == 500
+
+    table = _db(monkeypatch)
+    ai_usage_logger.log_gemini(user_id="u1", session_id="s1", model="gemini-3.5-flash", **tokens)
+    row = table.upsert.call_args.args[0]
+    assert row["output_tokens"] == 200 and row["thinking_tokens"] == 300
+    assert row["cost_usd_est"] == round((100 * 1.5 + 500 * 9.0) / 1_000_000, 8)
+
+
+def test_gemini_without_thinking_keeps_billed_output_equal_to_candidates():
+    from types import SimpleNamespace
+
+    usage = SimpleNamespace(prompt_token_count=100, candidates_token_count=200, total_token_count=300)
+    tokens = ai_usage_logger.gemini_usage_tokens(usage)
+    assert tokens["thinking_tokens"] == 0
+    assert tokens["output_tokens"] == 200
+
+
 def test_error_code_is_persisted_after_ledger_migration(monkeypatch):
     table = _db(monkeypatch)
     ai_usage_logger.log_unpriced_usage(
