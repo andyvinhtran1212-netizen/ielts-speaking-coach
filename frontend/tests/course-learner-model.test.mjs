@@ -101,6 +101,45 @@ test('pause and end save at once; leaving the page flushes with keepalive', asyn
   assert.deepEqual(sent.at(-1), [40, true]);
 });
 
+test('saves never overtake each other: a newer position waits for the one in flight, only the latest is sent', async () => {
+  const sent = [];
+  const gates = [];
+  const clock = { t: 0 };
+  const reporter = createProgressReporter({
+    send: (position, options) => new Promise((resolve) => { sent.push([position, options.keepalive]); gates.push(resolve); }),
+    now: () => clock.t, seconds: 600,
+  });
+  const first = reporter.report({ position: 10, state: PLAYING });          // on the wire, not answered yet
+  clock.t += 20_000;
+  const second = reporter.report({ position: 30, state: null });            // waits
+  clock.t += 1_000;
+  const third = reporter.report({ position: 25, state: PAUSED });           // a rewind-and-pause: newest wins
+  assert.deepEqual(sent, [[10, false]], 'only one request is in flight');
+  gates[0]();
+  await first;
+  await new Promise((resolve) => setImmediate(resolve));                    // let the queued save start
+  assert.deepEqual(sent.map((s) => s[0]), [10, 25], 'the stale 30 is never sent after 25');
+  gates[1]();
+  await Promise.all([second, third]);
+  assert.equal(sent.length, 2);
+});
+
+test('leaving the page sends the latest position at once even while a save is in flight', async () => {
+  const sent = [];
+  const reporter = createProgressReporter({ send: (position, options) => { sent.push([position, options.keepalive]); return new Promise(() => {}); }, seconds: 600 });
+  reporter.report({ position: 40, state: PLAYING });
+  reporter.report({ position: 55, state: null });
+  reporter.flush();
+  assert.deepEqual(sent.at(-1), [55, true]);
+});
+
+test('frequent state-only reports (every 250 ms) still advance the page clock', async () => {
+  const { clock, reporter } = reporterHarness({ options: { startAt: 125, seconds: 600 } });
+  await reporter.report({ position: null, state: PLAYING });
+  for (let i = 0; i < 120; i += 1) { clock.t += 250; await reporter.report({ position: null, state: null }); }
+  assert.ok(reporter.position >= 154 && reporter.position <= 155, `30 s later: ${reporter.position}`);
+});
+
 test('a failed save is kept and sent again at the next trigger', async () => {
   let failing = true;
   const { sent, reporter } = reporterHarness({ fail: () => failing });

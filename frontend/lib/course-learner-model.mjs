@@ -104,9 +104,13 @@ export const ENDED = 0;
 
 /**
  * Saves the position: every `intervalMs` while playing, at once on pause, end or
- * leaving the page (`flush`). `send(position, { keepalive })` returns a promise;
+ * leaving the page (`flush`). `send(int(position), { keepalive })` returns a promise;
  * a failed save is kept and retried at the next trigger. When the player gives no
  * `currentTime`, the page clock counts from `startAt` while the state is playing.
+ * One save is in flight at a time: a newer position waits for the one on the wire
+ * (and only the latest is sent), so saves cannot reach the server out of order. Leaving
+ * the page is the exception: its keepalive save goes out at once, because the page
+ * cannot wait.
  */
 export function createProgressReporter({ send, startAt = 0, seconds = null, now = () => Date.now(), intervalMs = SAVE_INTERVAL_MS }) {
   let position = int(startAt);
@@ -115,26 +119,32 @@ export function createProgressReporter({ send, startAt = 0, seconds = null, now 
   let lastTick = 0;
   let lastSentAt = null;
   let dirty = false;
-  const clamp = (n) => (seconds ? Math.min(int(n), seconds) : int(n));
+  // Fractional seconds are kept internally so frequent state-only reports cannot round the clock to a stop.
+  const clamp = (n) => (seconds ? Math.min(Math.max(0, n), seconds) : Math.max(0, n));
 
   const advanceClock = () => {
     if (playing && !heardClock) position = clamp(position + (now() - lastTick) / 1000);
     lastTick = now();
   };
+  let inflight = null;
   const save = (keepalive) => {
-    if (!dirty) return Promise.resolve(false);
+    if (!dirty) return inflight ?? Promise.resolve(false);
+    if (inflight && !keepalive) return inflight.then(() => save(false));
     dirty = false;
     lastSentAt = now();
-    return Promise.resolve(send(position, { keepalive }))
+    const attempt = Promise.resolve(send(position, { keepalive }))
       .then(() => true)
-      .catch(() => { dirty = true; return false; });
+      .catch(() => { dirty = true; return false; })
+      .finally(() => { if (inflight === attempt) inflight = null; });
+    inflight = attempt;
+    return attempt;
   };
 
   return {
-    get position() { return position; },
+    get position() { return int(position); },
     /** A report from the player. */
     report({ position: time, state }) {
-      if (time !== null && time !== undefined) { heardClock = true; position = clamp(time); dirty = true; } else advanceClock();
+      if (time !== null && time !== undefined) { heardClock = true; position = clamp(int(time)); dirty = true; } else advanceClock();
       if (state !== null && state !== undefined) {
         const was = playing;
         playing = state === PLAYING;

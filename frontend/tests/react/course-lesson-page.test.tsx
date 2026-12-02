@@ -82,10 +82,18 @@ it('sends `opened` once after the page has drawn, and the GET itself writes noth
   mount();
   await screen.findByRole('heading', { name: 'Thì quá khứ', level: 1 });
   await waitFor(() => expect(patchWith).toHaveBeenCalledTimes(1));
-  expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { video_position_seconds: 125, opened: true });
+  expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { opened: true });
   await act(async () => { await Promise.resolve(); });
   expect(patchWith).toHaveBeenCalledTimes(1);
   expect(getWith.mock.calls.every(([path]) => !/progress/.test(path as string))).toBe(true);
+});
+
+it('a failed lesson-open write is shown to the learner and kept pending', async () => {
+  install();
+  patchWith.mockImplementationOnce(async () => { throw new Error('down'); });
+  mount();
+  await screen.findByText('Chưa lưu được tiến độ.');
+  expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { opened: true });
 });
 
 it('a lesson without a playable video offers "Đánh dấu đã đọc" and shows the server answer', async () => {
@@ -97,16 +105,16 @@ it('a lesson without a playable video offers "Đánh dấu đã đọc" and show
   expect(view.container.querySelector('iframe')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Đánh dấu đã đọc' }));
   await screen.findByText('Đã hoàn thành');
-  expect(patchWith).toHaveBeenLastCalledWith('/api/course/lessons/l2/progress', { video_position_seconds: 0, completed: true });
+  expect(patchWith).toHaveBeenLastCalledWith('/api/course/lessons/l2/progress', { completed: true });
 });
 
-it('a YouTube lesson with no recorded duration can be marked done by hand and keeps its position', async () => {
+it('a YouTube lesson with no recorded duration can be marked done by hand without sending a position', async () => {
   const lesson = { ...LESSON, video: { source: 'youtube', ref: 'dQw4w9WgXcQ', seconds: null, available: true } };
   install(lesson, { video_position_seconds: 125, max_position_seconds: 125, completed: true });
   mount();
   fireEvent.click(await screen.findByRole('button', { name: 'Đánh dấu đã học xong' }));
   await screen.findByText('Đã hoàn thành');
-  expect(patchWith).toHaveBeenLastCalledWith('/api/course/lessons/l2/progress', { video_position_seconds: 125, completed: true });
+  expect(patchWith).toHaveBeenLastCalledWith('/api/course/lessons/l2/progress', { completed: true });
 });
 
 it('a YouTube lesson with a known duration has no manual button (the server completes it)', async () => {

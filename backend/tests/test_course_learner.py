@@ -244,7 +244,8 @@ class FakeEngine:
                 class R:
                     def mappings(s): return s
                     def one(s):
-                        return {"video_position_seconds": params["pos"], "max_position_seconds": params["pos"],
+                        pos = params["pos"] or 0  # a fresh row starts at 0 when no position is sent
+                        return {"video_position_seconds": pos, "max_position_seconds": pos,
                                 "completed": bool(params["manual"])}
                 return R()
         return Ctx()
@@ -310,6 +311,20 @@ def test_unknown_unpublished_and_malformed_lesson_ids_are_404_and_never_write(cl
 ])
 def test_bad_bodies_are_422_before_any_check_or_write(client, env, engine, body):
     assert patch_progress(client, L2, body).status_code == 422 and engine.calls == []
+
+
+def test_opened_and_completed_updates_carry_no_position(client, env, engine):
+    """Repo Guard HOLD on 9fb3acc: only a real player position may move the resume point."""
+    assert patch_progress(client, L2, {"opened": True}).status_code == 200
+    assert engine.calls[-1]["pos"] is None and engine.calls[-1]["opened"] is True
+    env["db"].tables["course_lessons"].append(
+        lesson(5, "B05", video_source="youtube", video_ref="dQw4w9WgXcQ", video_seconds=None))
+    L5 = str(env["db"].tables["course_lessons"][-1]["id"])
+    assert patch_progress(client, L5, {"completed": True}).status_code == 200
+    call = engine.calls[-1]
+    assert call["pos"] is None and call["manual"] is True and call["threshold"] is None
+    assert patch_progress(client, L2, {"video_position_seconds": 0}).status_code == 200
+    assert engine.calls[-1]["pos"] == 0, "an explicit 0 is a real position (rewind to the start)"
 
 
 def test_a_lesson_id_with_a_trailing_newline_is_404_and_never_writes(client, env, engine):

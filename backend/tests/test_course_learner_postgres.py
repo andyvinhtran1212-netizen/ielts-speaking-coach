@@ -99,7 +99,7 @@ def pg():
                         VALUES ($1, $2, 1, 'S', 1, 'B01', 'T', $3, $4, $5, true)""", lid, course, source, ref, seconds)
             return {"id": str(lid), "video_source": source, "video_seconds": seconds}
 
-        def save(self, user, lesson, pos, *, completed=None, opened=None):
+        def save(self, user, lesson, pos, *, completed=None, opened=None):  # pos None = do not touch the position
             body = mod.ProgressPatch(video_position_seconds=pos, completed=completed, opened=opened)
             params = {"uid": user, "lid": lesson["id"], **mod.plan_progress(lesson, body)}
 
@@ -181,6 +181,21 @@ def test_opened_at_is_set_only_by_opened_true_and_kept_otherwise(pg):
     assert stamp is not None
     pg.save(u, lesson, 7)
     assert pg.row(u, lesson)["opened_at"] == stamp
+
+
+def test_opened_and_completed_without_a_position_keep_where_the_learner_is(pg):
+    """Repo Guard HOLD on 9fb3acc: a stale page-load position must never overwrite the resume point."""
+    user = pg.user()
+    unknown = pg.lesson(source="youtube", ref="dQw4w9WgXcQ", seconds=None)   # duration not recorded
+    pg.save(user, unknown, 300)                                 # the player saved a newer position
+    out = pg.save(user, unknown, None, opened=True)             # page-load `opened` carries no position
+    assert out["video_position_seconds"] == 300 and out["max_position_seconds"] == 300
+    out = pg.save(user, unknown, None, completed=True)          # the hand-completion button carries none either
+    assert out["completed"] is True and out["video_position_seconds"] == 300
+    assert pg.row(user, unknown)["video_position_seconds"] == 300
+    other = pg.lesson(source="youtube", ref="dQw4w9WgXcQ", seconds=600)
+    fresh = pg.save(pg.user(), other, None, opened=True)        # first write for a new row starts at 0
+    assert fresh["video_position_seconds"] == 0 and fresh["completed"] is False
 
 
 def test_a_repeat_call_gives_the_same_result(pg):

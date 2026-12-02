@@ -19,10 +19,14 @@ export function fetchLesson(courseCode: string, lessonCode: string, signal?: Abo
   );
 }
 
-/** One save: the position, plus `opened` when the page has drawn and `completed` for the "Đánh dấu đã đọc" button. */
+/**
+ * One save. Only the player's own report carries `video_position_seconds`; `opened`
+ * (page drawn) and `completed` (the "Đánh dấu" buttons) are sent without one, so a
+ * stale position can never overwrite where the learner is now.
+ */
 export function saveProgress(
   lessonId: string,
-  body: { video_position_seconds: number; completed?: boolean; opened?: boolean },
+  body: { video_position_seconds?: number; completed?: boolean; opened?: boolean },
   options: { keepalive?: boolean; signal?: AbortSignal } = {},
 ): Promise<ProgressSaved> {
   return patchBrowserJsonAt(

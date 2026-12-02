@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from fastapi import APIRouter, Header, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 from sqlalchemy import text
 
 from config import settings
@@ -52,9 +52,17 @@ def _error(status: int, code: str, message: str, **extra) -> HTTPException:
 
 class ProgressPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    video_position_seconds: StrictInt = Field(ge=0, le=_MAX_SECONDS)
+    # Optional: `opened` and `completed` updates carry no position, so a stale value
+    # captured at page load can never overwrite where the learner is now.
+    video_position_seconds: Optional[StrictInt] = Field(default=None, ge=0, le=_MAX_SECONDS)
     completed: Optional[StrictBool] = None
     opened: Optional[StrictBool] = None
+
+    @model_validator(mode="after")
+    def _something_to_save(self):
+        if self.video_position_seconds is None and self.completed is None and self.opened is None:
+            raise ValueError("nothing to save")
+        return self
 
 
 def _iso(value) -> Optional[str]:
@@ -225,13 +233,14 @@ async def course_lesson(course_code: str, lesson_code: str,
 _SAVE_PROGRESS = text("""
 INSERT INTO public.course_lesson_progress AS p
     (user_id, lesson_id, video_position_seconds, max_position_seconds, completed_at, opened_at)
-VALUES (CAST(:uid AS uuid), CAST(:lid AS uuid), :pos, :pos,
+VALUES (CAST(:uid AS uuid), CAST(:lid AS uuid), COALESCE(CAST(:pos AS integer), 0), COALESCE(CAST(:pos AS integer), 0),
         CASE WHEN CAST(:manual AS boolean)
-               OR (CAST(:threshold AS integer) IS NOT NULL AND :pos >= CAST(:threshold AS integer))
+               OR (CAST(:threshold AS integer) IS NOT NULL
+                   AND COALESCE(CAST(:pos AS integer), 0) >= CAST(:threshold AS integer))
              THEN now() END,
         CASE WHEN CAST(:opened AS boolean) THEN now() END)
 ON CONFLICT (user_id, lesson_id) DO UPDATE SET
-    video_position_seconds = EXCLUDED.video_position_seconds,
+    video_position_seconds = COALESCE(CAST(:pos AS integer), p.video_position_seconds),
     max_position_seconds = GREATEST(p.max_position_seconds, EXCLUDED.max_position_seconds),
     completed_at = COALESCE(p.completed_at,
         CASE WHEN CAST(:manual AS boolean)
@@ -242,6 +251,7 @@ ON CONFLICT (user_id, lesson_id) DO UPDATE SET
     updated_at = now()
 RETURNING video_position_seconds, max_position_seconds, (completed_at IS NOT NULL) AS completed
 """)
+
 
 
 def _lesson_for_progress(lesson_id: str) -> Optional[dict]:
@@ -271,7 +281,7 @@ def plan_progress(lesson: dict, body: ProgressPatch) -> dict:
     seconds = int(lesson.get("video_seconds") or 0) if playable else 0
     timed = playable and seconds > 0
     cap = seconds if timed else (_UNKNOWN_DURATION_CAP if playable else 0)
-    pos = max(0, min(int(body.video_position_seconds), cap))
+    pos = None if body.video_position_seconds is None else max(0, min(int(body.video_position_seconds), cap))
     threshold = math.ceil(settings.COURSE_LESSON_DONE_RATIO * seconds) if timed else None
     return {"pos": pos, "manual": bool(body.completed) and not timed, "threshold": threshold,
             "opened": bool(body.opened)}

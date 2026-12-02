@@ -92,17 +92,25 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
   useEffect(() => { setHtml(lesson ? renderLessonBody(lesson.body) : ''); }, [lesson]);
   const toc = useMemo(() => (lesson ? tableOfContents(lesson.body) : []), [lesson]);
 
-  // FR-045: "opened" is sent once the lesson page has drawn, never by a GET.
+  // FR-045: "opened" is sent once the lesson page has drawn, never by a GET. A failed
+  // write is kept pending: the next save carries it again, and the failure is shown.
+  const openPending = useRef(false);
   useEffect(() => {
     if (!lesson || openedFor.current === lesson.id) return;
     openedFor.current = lesson.id;
-    saveProgress(lesson.id, { video_position_seconds: lesson.position, opened: true }).catch(() => {});
+    openPending.current = true;
+    saveProgress(lesson.id, { opened: true })
+      .then(() => { openPending.current = false; })
+      .catch(() => setSaveFailed(true));
   }, [lesson]);
 
   const onSave = useCallback(async (position: number, options: { keepalive: boolean }) => {
     if (!lesson) return undefined;
+    const withOpen = openPending.current;
     try {
-      const saved = await saveProgress(lesson.id, { video_position_seconds: position }, options);
+      const saved = await saveProgress(
+        lesson.id, withOpen ? { video_position_seconds: position, opened: true } : { video_position_seconds: position }, options);
+      if (withOpen) openPending.current = false;
       setSaveFailed(false);
       if (saved.completed) setDone(true);
       return saved;
@@ -112,10 +120,10 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
     }
   }, [lesson]);
 
-  const markRead = useCallback(async (position = 0) => {
+  const markRead = useCallback(async () => {
     if (!lesson) return;
     try {
-      const saved = await saveProgress(lesson.id, { video_position_seconds: position, completed: true });
+      const saved = await saveProgress(lesson.id, { completed: true });
       setSaveFailed(false);
       if (saved.completed) setDone(true);
     } catch {
@@ -202,7 +210,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
 
       {video?.available && !video.seconds && !done ? (
         <div className={styles.markRead}>
-          <Button variant="primary" onClick={() => void markRead(l.position)}>Đánh dấu đã học xong</Button>
+          <Button variant="primary" onClick={() => void markRead()}>Đánh dấu đã học xong</Button>
         </div>
       ) : null}
 
