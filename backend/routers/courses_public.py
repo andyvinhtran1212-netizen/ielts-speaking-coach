@@ -203,6 +203,7 @@ async def list_courses(authorization: Optional[str] = Header(None)):
 
 
 _PREVIEW_STATUSES = ("open", "coming_soon")
+_NO_COURSE_ID = "00000000-0000-0000-0000-000000000000"
 _LESSON_CODE_MAX = 64
 
 
@@ -216,16 +217,20 @@ async def get_preview_lesson(slug: str, lesson_code: str, authorization: Optiona
     No token needed; a token only adds ``learner_href`` for a learner who already has the course. The
     per-IP budget (60 a minute) is enforced by ``RequestSafetyMiddleware``; nothing here logs the body or
     the video reference."""
-    if not lesson_code or len(lesson_code) > _LESSON_CODE_MAX:
-        raise _preview_not_found()
     user = await _optional_user(authorization)
     try:
         products = await asyncio.to_thread(fetch_catalog_products, slug)
         product = products[0] if products else None
-        if product is None or product.get("status") not in _PREVIEW_STATUSES:
-            raise _preview_not_found()
-        lesson = await asyncio.to_thread(course_outline.fetch_preview_lesson, product["course_id"], lesson_code)
-        if lesson is None:
+        listed = product is not None and product.get("status") in _PREVIEW_STATUSES
+        # Every refusal runs the same two lookups before it answers, so the 404 cannot tell a missing course,
+        # an archived one, an unpublished lesson or a non-preview lesson apart by body or by time.
+        too_long = (not lesson_code) or len(lesson_code) > _LESSON_CODE_MAX
+        lesson = await asyncio.to_thread(
+            course_outline.fetch_preview_lesson,
+            product["course_id"] if listed else _NO_COURSE_ID,
+            "" if too_long else lesson_code,
+        )
+        if not listed or too_long or lesson is None:
             raise _preview_not_found()
         learner_href = None
         if user is not None:

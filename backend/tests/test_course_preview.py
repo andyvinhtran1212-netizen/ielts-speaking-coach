@@ -94,13 +94,39 @@ def test_every_way_a_lesson_can_be_out_of_bounds_is_the_same_404(client, world, 
     res = client.get(URL)
     assert res.status_code == 404
     assert res.json()["detail"]["error_code"] == "preview_not_found"
+    # one body for every refusal, so a stranger cannot tell the cases apart
+    assert res.json() == {"detail": {"error_code": "preview_not_found", "message": "Không tìm thấy bài học thử này."}}
 
 
-def test_an_unknown_slug_or_an_overlong_code_is_404_and_reads_nothing(client, world):
-    assert client.get("/api/courses/nope/preview/B01").status_code == 404
-    before = len(world["calls"])
-    assert client.get("/api/courses/ielts-6/preview/" + "x" * 65).status_code == 404
-    assert len(world["calls"]) == before
+def test_every_refusal_costs_the_same_lookups_so_timing_does_not_tell_cases_apart(client, world):
+    # A real preview answers with one lesson read; each refusal must also read the lessons once, whether the
+    # slug is unknown, the code is overlong, or the lesson is not a preview.
+    refusals = [
+        "/api/courses/nope/preview/B01",
+        "/api/courses/ielts-6/preview/" + "x" * 65,
+        "/api/courses/ielts-6/preview/NOPE",
+    ]
+    bodies = []
+    for url in refusals:
+        before = len(world["calls"])
+        res = client.get(url)
+        assert res.status_code == 404
+        assert len(world["calls"]) == before + 1
+        bodies.append(res.json())
+    assert bodies[0] == bodies[1] == bodies[2]
+    # an unknown or unlisted course never reaches a real course's lessons
+    assert world["calls"][0][0] != COURSE
+    assert world["calls"][1][1] == ""
+
+
+def test_the_answer_carries_only_the_whitelisted_fields(client, world):
+    world["lessons"][0].update(internal_note="never", is_preview=True, created_by="staff-1")
+    res = client.get(URL)
+    assert res.status_code == 200
+    body = res.json()
+    assert set(body) <= {"title", "stage", "body_md", "video", "learner_href"}
+    assert set(body["video"]) == {"source", "ref", "seconds", "available"}
+    assert set(body["stage"]) == {"stage_no", "title"}
 
 
 def test_private_host_video_never_exposes_its_ref(client, world):
