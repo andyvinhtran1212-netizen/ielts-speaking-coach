@@ -59,6 +59,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
   const [courseTitle, setCourseTitle] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
+  const [sessionOpen, setSessionOpen] = useState(false);
   const [html, setHtml] = useState('');
   const [attempt, setAttempt] = useState(0);
 
@@ -102,6 +103,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
     let cancelled = false;
     epochRef.current = null;
     seqRef.current = 0;
+    setSessionOpen(false);
     (async () => {
       let pause = 2000;
       while (!cancelled) {
@@ -111,6 +113,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
           if (!Number.isInteger(saved?.epoch)) throw new Error('no epoch');
           epochRef.current = saved.epoch;
           setSaveFailed(false);
+          setSessionOpen(true); // the player sends any position that was waiting for the session
           return;
         } catch {
           if (cancelled) return;
@@ -210,6 +213,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
           seconds={video.seconds}
           startAt={l.position}
           onSave={onSave}
+          saveReady={sessionOpen}
           unavailableAction={
             done ? null : <Button variant="secondary" size="sm" onClick={() => void markRead()}>Đánh dấu đã đọc</Button>
           }

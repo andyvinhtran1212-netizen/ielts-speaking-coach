@@ -38,13 +38,15 @@ export type VideoPlayerProps = {
   startAt?: number;
   /** Saves the position; `keepalive` is true when the page is being left. */
   onSave?: (position: number, options: { keepalive: boolean }) => Promise<unknown> | unknown;
+  /** False while saving is not possible yet (page session not opened); true again → pending positions are sent. */
+  saveReady?: boolean;
   onEnded?: () => void;
   /** Shown under the "Video chưa sẵn sàng" line, e.g. the "Đánh dấu đã đọc" button. */
   unavailableAction?: ReactNode;
 };
 
 export function VideoPlayer({
-  title, source, videoRef, available, seconds, startAt = 0, onSave, onEnded, unavailableAction,
+  title, source, videoRef, available, seconds, startAt = 0, onSave, saveReady = true, onEnded, unavailableAction,
 }: VideoPlayerProps) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const reporter = useRef<ProgressReporter | null>(null);
@@ -61,6 +63,10 @@ export function VideoPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [playable, videoRef, origin],
   );
+
+  useEffect(() => {
+    if (saveReady) void reporter.current?.retry();
+  }, [saveReady]);
 
   useEffect(() => {
     if (!embedUrl) return undefined;

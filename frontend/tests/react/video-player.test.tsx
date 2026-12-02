@@ -88,3 +88,22 @@ it('a ref that is not an 11-character id never reaches an iframe', () => {
   expect(view.container.querySelector('iframe')).toBeNull();
   expect(screen.getByText('Video chưa sẵn sàng')).toBeTruthy();
 });
+
+it('a position that failed while saving was not ready is sent when saveReady turns true, with no new player event', async () => {
+  let ready = false;
+  const onSave = vi.fn(async () => { if (!ready) throw new Error('page session not opened yet'); });
+  const { frame, view } = mount({ onSave, saveReady: false });
+  Object.defineProperty(frame, 'contentWindow', { configurable: true, value: window });
+  post(window, ORIGIN, info(130, 1));
+  post(window, ORIGIN, info(140, 2));                      // paused at 140
+  await act(async () => { await Promise.resolve(); });
+  const failed = onSave.mock.calls.length;
+  expect(failed).toBeGreaterThan(0);
+  ready = true;
+  view.rerender(
+    <VideoPlayer title="Bài 2" source="youtube" videoRef="dQw4w9WgXcQ" available seconds={600} startAt={125} onSave={onSave} saveReady />,
+  );
+  await act(async () => { await Promise.resolve(); });
+  expect(onSave.mock.calls.length).toBe(failed + 1);
+  expect(onSave).toHaveBeenLastCalledWith(140, { keepalive: false });
+});

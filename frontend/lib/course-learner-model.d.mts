@@ -29,6 +29,7 @@ export type ProgressReporter = {
   report(update: { position: number | null; state: number | null }): Promise<boolean>;
   tick(): Promise<boolean>;
   flush(): Promise<boolean>;
+  retry(): Promise<boolean>;
 };
 
 export function normalizeLesson(raw: unknown): Lesson | null;

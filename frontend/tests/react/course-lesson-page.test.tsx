@@ -122,9 +122,9 @@ it('no position is sent before the server has issued the epoch; a failed open is
     expect(positionCalls()).toHaveLength(0);
     await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
     await waitFor(() => expect(patchWith.mock.calls.filter(([, b]) => (b as { opened?: boolean }).opened).length).toBe(2));
-    fromPlayer(view, tick(150, 1));
+    // The pause at 140 that could not be saved goes out as soon as the session exists, with no new player event.
     await waitFor(() => expect(positionCalls().length).toBeGreaterThan(0));
-    expect(positionCalls().at(-1)?.[1]).toMatchObject({ video_position_seconds: 150, position_epoch: 3 });
+    expect(positionCalls().at(-1)?.[1]).toMatchObject({ video_position_seconds: 140, position_epoch: 3 });
     await waitFor(() => expect(screen.queryByText('Chưa lưu được tiến độ.')).toBeNull());
   } finally { vi.useRealTimers(); }
 });

@@ -192,3 +192,36 @@ test('tableOfContents lists h2/h3 with unique stable anchors and skips fenced co
 test('lessonHref encodes both codes', () => {
   assert.equal(lessonHref('G1', 'B 2'), '/course/learn/G1/B%202');
 });
+
+test('a pause that is still unacknowledged when the page is left is sent again with keepalive', async () => {
+  const sent = [];
+  const reporter = createProgressReporter({ send: (position, options) => { sent.push([position, options.keepalive]); return new Promise(() => {}); }, seconds: 600 });
+  reporter.report({ position: 70, state: PLAYING });
+  reporter.report({ position: 80, state: PAUSED });      // pause save on the wire, never answered
+  const before = sent.length;
+  reporter.flush();                                       // pagehide right after
+  assert.equal(sent.length, before + 1, 'a second, keepalive request went out');
+  assert.deepEqual(sent.at(-1), [80, true]);
+});
+
+test('an acknowledged pause is not sent again when the page is left', async () => {
+  const { sent, reporter } = reporterHarness({});
+  await reporter.report({ position: 70, state: PLAYING });
+  await reporter.report({ position: 80, state: PAUSED });
+  const before = sent.length;
+  await reporter.flush();
+  assert.equal(sent.length, before, 'nothing changed, nothing sent (an idle tab never overwrites a newer position)');
+});
+
+test('retry() sends a position that failed while saving was not possible, without another play or navigation event', async () => {
+  let failing = true;
+  const { sent, reporter } = reporterHarness({ fail: () => failing });
+  await reporter.report({ position: 590, state: PLAYING });
+  await reporter.report({ position: 599, state: PAUSED });   // paused at the threshold while the page session was missing
+  const failed = sent.length;
+  failing = false;                                           // the open request recovers
+  assert.equal(await reporter.retry(), true);
+  assert.equal(sent.length, failed + 1);
+  assert.deepEqual(sent.at(-1)[0], 599);
+  assert.equal(await reporter.retry(), false, 'nothing pending: no extra request');
+});

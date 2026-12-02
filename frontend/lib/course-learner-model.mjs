@@ -129,6 +129,7 @@ export function createProgressReporter({ send, startAt = 0, seconds = null, now 
     lastTick = now();
   };
   let inflight = null;
+  let inflightKeepalive = false;
   const save = (keepalive) => {
     if (!dirty) return inflight ?? Promise.resolve(false);
     if (inflight && !keepalive) return inflight.then(() => save(false));
@@ -139,6 +140,7 @@ export function createProgressReporter({ send, startAt = 0, seconds = null, now 
       .catch(() => { dirty = true; return false; })
       .finally(() => { if (inflight === attempt) inflight = null; });
     inflight = attempt;
+    inflightKeepalive = keepalive;
     return attempt;
   };
 
@@ -166,9 +168,14 @@ export function createProgressReporter({ send, startAt = 0, seconds = null, now 
     /** Leaving the page (`visibilitychange`/`pagehide`): the last position, with keepalive. */
     flush() {
       advanceClock();
-      if (playing) dirty = true;           // only a position that moved is worth sending: an idle tab must not overwrite a newer one
+      // Only a position that moved is worth sending: an idle tab must not overwrite a newer one. A write
+      // still on the wire without keepalive is not acknowledged yet and the page cannot wait for it, so
+      // it goes out again with keepalive (same position; the caller's counter orders it after the first).
+      if (playing || (inflight && !inflightKeepalive)) dirty = true;
       return save(true);
     },
+    /** Something that blocked saving (the page session) is available again: send what failed and waits. */
+    retry() { return save(false); },
     get playing() { return playing; },
   };
 }
