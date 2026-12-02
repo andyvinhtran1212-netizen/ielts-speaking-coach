@@ -120,8 +120,15 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
           setSaveFailed(false);
           setSessionOpen(true); // the player sends any position that was waiting for the session
           return;
-        } catch {
+        } catch (caught) {
           if (cancelled) return;
+          const failure = lessonFailure(caught);
+          if (failure.kind === 'expired' || failure.kind === 'required' || failure.kind === 'missing') {
+            // Retrying cannot succeed: say so (with the way on) and stop; the video keeps playing.
+            refusedRef.current = true;
+            setSaveRefused({ kind: failure.kind, canRenew: failure.canRenew });
+            return;
+          }
           setSaveFailed(true);
           await new Promise((resolve) => setTimeout(resolve, pause));
           pause = Math.min(pause * 2, 30000);

@@ -256,3 +256,20 @@ it.each([
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   expect(positionCalls().length).toBe(1);
 });
+
+it.each([
+  [403, 'course_access_expired', { can_renew: false }, 'Tiến độ không được lưu nữa.'],
+  [404, 'lesson_not_found', {}, 'Bài học này không còn nữa.'],
+])('an opening save refused for good (%i %s) shows the notice and is not retried', async (status, code, extra, title) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    install(LESSON, { video_position_seconds: 0, max_position_seconds: 0, epoch: 2, completed: false });
+    patchWith.mockImplementation(async () => { throw httpError(status, code, extra); });
+    mount();
+    expect(await screen.findByText(title)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Xem các khoá học' }).getAttribute('href')).toBe('/courses');
+    expect(screen.queryByText('Chưa lưu được tiến độ.')).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(40_000); });
+    expect(patchWith).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
+});
