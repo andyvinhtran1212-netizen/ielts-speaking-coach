@@ -164,3 +164,15 @@ def test_plan_flags_conflicts_are_409_preview_requires_published(old, updates):
     with pytest.raises(HTTPException) as exc:
         mod.plan_flags(old, updates)
     assert exc.value.status_code == 409 and exc.value.detail["code"] == "preview_requires_published"
+
+
+# ── H60 ──────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_list_with_a_malformed_course_id_is_404_without_touching_the_database():
+    db = FakeDb()
+    a, b = patched(db)
+    with a, b, pytest.raises(HTTPException) as exc:
+        await mod.list_course_lessons("not-a-uuid", "Bearer x")
+    assert exc.value.status_code == 404 and db.selects == []

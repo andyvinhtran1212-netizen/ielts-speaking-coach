@@ -125,7 +125,7 @@ async def _patch_flags(admin: dict, lesson_id: str, updates: dict) -> dict[str, 
             old = {"is_published": current["is_published"], "is_preview": current["is_preview"]}
             new = plan_flags(old, updates)
             if new == old:
-                return {**current, "audit_logged": True, "changed": False}
+                return {**current, "audit_logged": False, "changed": False}
             await conn.execute(_UPDATE_FLAGS, {"id": lesson_id, **new})
             await conn.execute(_INSERT_AUDIT, {
                 "admin_id": _actor_id(admin),
@@ -147,6 +147,8 @@ async def _patch_flags(admin: dict, lesson_id: str, updates: dict) -> dict[str, 
 @router.get("/courses/{course_id}/lessons")
 async def list_course_lessons(course_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     await require_admin(authorization)
+    if not _UUID_RE.match(course_id):
+        raise HTTPException(404, "Không tìm thấy khoá")
     return {"lessons": await asyncio.to_thread(_list_lessons, course_id)}
 
 
