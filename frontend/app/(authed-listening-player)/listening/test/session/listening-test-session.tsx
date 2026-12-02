@@ -516,6 +516,7 @@ export function ListeningTestSession() {
   const leaseRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const leaseFailuresRef = useRef(0);
   const leaseUnmountedRef = useRef(false);
+  const applyLeaseRef = useRef<(initial: boolean) => Promise<void>>(async () => {}); // always the latest callback, so a late request never re-enters with an old attempt
   const leaseGenRef = useRef(0); // bumped by enterAttempt and unmount: a request that answers later schedules nothing
   const leaseOnlineRef = useRef<(() => void) | null>(null);
   const divergencesRef = useRef<Divergence[]>([]);
@@ -1451,7 +1452,7 @@ export function ListeningTestSession() {
         // Offline waits for the `online` event and does not use up the retry budget.
         if (online) leaseFailuresRef.current += 1;
         const plan = planInitialLeaseRetry(caught, Math.max(1, leaseFailuresRef.current), online);
-        const restart = () => { leaseRetryRef.current = null; leaseStateRef.current = 'pending'; leaseReadyRef.current = (() => { let resolve: () => void = () => {}; const promise = new Promise<void>((done) => { resolve = done; }); return { promise, resolve }; })(); void applyLease(true); };
+        const restart = () => { leaseRetryRef.current = null; leaseStateRef.current = 'pending'; leaseReadyRef.current = (() => { let resolve: () => void = () => {}; const promise = new Promise<void>((done) => { resolve = done; }); return { promise, resolve }; })(); void applyLeaseRef.current(true); };
         if (plan.action === 'wait') leaseRetryRef.current = setTimeout(restart, plan.delayMs);
         else if (plan.action === 'wait-online') {
           clearLeaseOnline();
@@ -1465,9 +1466,10 @@ export function ListeningTestSession() {
     } finally {
       leaseBusyRef.current = false; setLeaseTaking(false);
       // A newer attempt was entered while this request was in flight and had to skip its own: take its lease now.
-      if (stale() && !leaseUnmountedRef.current && leaseStateRef.current === 'pending' && canWriteRef.current) void applyLease(true);
+      if (stale() && !leaseUnmountedRef.current && leaseStateRef.current === 'pending' && canWriteRef.current) void applyLeaseRef.current(true);
     }
   }, [acquireLease, attempt, clearLeaseOnline, saveRoomLocalCopy]);
+  applyLeaseRef.current = applyLease;
   const takeOverLease = useCallback(() => applyLease(false), [applyLease]);
 
   const resolveLeaseChoice = useCallback((q: number, choice: 'mine' | 'stored') => {
