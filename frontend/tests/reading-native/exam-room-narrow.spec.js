@@ -110,6 +110,10 @@ test('room at 1280px keeps the top bar on one line', async ({ page }, testInfo) 
  * `bottomBar` is found through the Submit button it holds (class names are hashed, only the suffix is stable).
  */
 async function barsAt(page) {
+  // The bar is measured only once it is fully drawn: the position, the flag button and Submit are all there.
+  const bar = page.locator('[class*="bottomBar"]');
+  await expect(bar.getByRole('button', { name: /^(Flag|Remove flag)/ })).toBeVisible();
+  await expect(bar.getByRole('button', { name: 'Submit', exact: true })).toBeVisible();
   return page.evaluate(() => {
     const limit = document.documentElement.clientWidth;
     const submit = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Submit');
