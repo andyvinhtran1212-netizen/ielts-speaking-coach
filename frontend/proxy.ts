@@ -39,7 +39,7 @@
 import { publicCommerceEnabled } from '@/lib/public-commerce.mjs';
 import { NextResponse, type NextRequest } from 'next/server';
 
-import { API_BASE } from '@/lib/backend';
+import { API_BASE, serverToServerHeaders } from '@/lib/backend';
 import { articleKeys, createArticleIndex } from '@/lib/grammar-article-index.mjs';
 import {
   buildNonceEnforcedPolicy,
@@ -332,10 +332,13 @@ async function checkPreview(slug: string, lessonCode: string): Promise<CourseChe
   if (kept && now - kept.at < COURSE_CHECK_TTL_MS) return kept.result;
   let result: CourseCheck = 'unknown';
   try {
-    const res = await fetch(
-      `${API_BASE}/api/courses/${encodeURIComponent(slug)}/preview/${encodeURIComponent(lessonCode)}`,
-      { signal: AbortSignal.timeout(INDEX_TIMEOUT_MS), cache: 'no-store', redirect: 'manual' },
-    );
+    const apiPath = `/api/courses/${encodeURIComponent(slug)}/preview/${encodeURIComponent(lessonCode)}`;
+    const res = await fetch(`${API_BASE}${apiPath}`, {
+      headers: serverToServerHeaders(apiPath),
+      signal: AbortSignal.timeout(INDEX_TIMEOUT_MS),
+      cache: 'no-store',
+      redirect: 'manual',
+    });
     result = await previewCheck(res);
   } catch {
     // Backend/network errors stay with the page's own error handling.

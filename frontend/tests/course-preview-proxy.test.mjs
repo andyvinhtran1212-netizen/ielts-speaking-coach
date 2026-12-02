@@ -23,7 +23,7 @@ function load(enabled, fetch) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const modules = {
-    '@/lib/backend': { API_BASE: 'https://fixture.invalid' },
+    '@/lib/backend': { API_BASE: 'https://fixture.invalid', serverToServerHeaders: (apiPath) => (apiPath.includes('/preview/') ? { 'X-Aver-Server-Token': 'fixture-token' } : {}) },
     '@/lib/public-commerce.mjs': { publicCommerceEnabled: () => enabled },
     '@/lib/grammar-article-index.mjs': { createArticleIndex: () => ({ has: async () => true }) },
     '@/tooling/content-security-policy.mjs': csp,
@@ -61,6 +61,7 @@ describe('preview page real 404 (proxy.ts)', () => {
       assert.equal(options.cache, 'no-store');
       assert.equal(options.redirect, 'manual');
       assert.ok(options.signal instanceof AbortSignal);
+      assert.deepEqual(options.headers, { 'X-Aver-Server-Token': 'fixture-token' }); // H92: the server-to-server header rides along
       return json(404, MISS);
     });
     const result = await proxy(request('/courses/khong-co/preview/B%2F01'));
