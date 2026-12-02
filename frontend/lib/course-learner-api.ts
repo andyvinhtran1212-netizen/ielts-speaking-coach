@@ -11,6 +11,8 @@ export type ProgressSaved = {
   /** Page-session epoch the server issued for an `opened` write; position saves echo it. */
   epoch: number;
   completed: boolean;
+  /** True when the position was ignored because its page session was never issued (a real page never sees this). */
+  position_rejected?: boolean;
 };
 
 export function fetchLesson(courseCode: string, lessonCode: string, signal?: AbortSignal): Promise<unknown> {
