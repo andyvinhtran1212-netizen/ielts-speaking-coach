@@ -278,6 +278,7 @@ def test_server_token_calls_still_count_against_the_global_ceiling(monkeypatch):
     (TOKEN, None),                    # no header
     (TOKEN, "x" * 40),                # wrong value
     (TOKEN, TOKEN[:-1]),              # one short
+    (TOKEN, TOKEN + "x"),             # secret plus a suffix
     ("short", "short"),               # secret under 32 characters is ignored
 ])
 def test_without_a_matching_long_secret_the_sixty_a_minute_limit_stays(monkeypatch, configured, sent):

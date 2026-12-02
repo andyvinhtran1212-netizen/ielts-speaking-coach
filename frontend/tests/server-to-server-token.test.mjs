@@ -17,7 +17,7 @@ function load(env) {
   }).outputText;
   const calls = [];
   const fetch = async (url, options) => {
-    calls.push({ url, headers: options.headers });
+    calls.push({ url, headers: options.headers, redirect: options.redirect });
     return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
   };
   const exports = {};
@@ -49,4 +49,11 @@ test('getPublicJson sends it on a preview read and on no other read', async () =
   await mod.getPublicJson('/api/courses/khoa-a/preview/B01');
   await mod.getPublicJson('/api/courses/khoa-a');
   assert.deepEqual(mod.calls.map((c) => c.headers), [{ 'X-Aver-Server-Token': TOKEN }, {}]);
+});
+
+test('a read that carries the secret does not follow redirects; other reads keep the default', async () => {
+  const mod = load({ AVER_SERVER_TO_SERVER_TOKEN: TOKEN });
+  await mod.getPublicJson('/api/courses/khoa-a/preview/B01');
+  await mod.getPublicJson('/api/courses/khoa-a');
+  assert.deepEqual(mod.calls.map((c) => c.redirect), ['manual', undefined]);
 });

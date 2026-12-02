@@ -94,9 +94,12 @@ async function getCachedPublicJson<T>(path: string): Promise<T | null> {
 }
 
 async function readPublicJson<T>(path: string, cache?: RequestCache): Promise<T | null> {
+  const headers = serverToServerHeaders(path);
   const res = await fetch(`${API_BASE}${path}`, {
     cache,
-    headers: serverToServerHeaders(path),
+    headers,
+    // A read that carries the secret never follows a redirect, so the header cannot reach another origin.
+    ...(Object.keys(headers).length ? { redirect: 'manual' as const } : {}),
     signal: AbortSignal.timeout(ABORT_MS),
   });
   if (res.status === 404) return null;

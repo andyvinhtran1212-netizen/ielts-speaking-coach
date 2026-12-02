@@ -131,7 +131,7 @@ class Settings(BaseSettings):
     # COURSELESSON-0064 FR-049 (H92): shared secret the Next server sends as
     # `X-Aver-Server-Token` on its own preview reads (proxy check + SSR), so
     # those calls do not spend the per-IP preview budget that every visitor
-    # shares through Vercel's egress address. Empty or under 32 characters →
+    # shares through Vercel's egress address. ASCII only (e.g. `openssl rand -hex 32`). Empty or under 32 characters →
     # feature off (the 60/minute per-IP limit applies to everyone). Never logged.
     AVER_SERVER_TO_SERVER_TOKEN: str = ""
 
