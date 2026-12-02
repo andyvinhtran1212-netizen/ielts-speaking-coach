@@ -35,18 +35,31 @@ export type SplitPaneProps = {
    * while the tabs and the separator keep working so the learner can still read.
    */
   locked?: boolean;
+  /**
+   * Under 900px: each change of this number brings the right-hand tab (the
+   * questions) to the front, so a jump to a question is never hidden behind the
+   * passage. Ignored when the two columns sit side by side.
+   */
+  revealRight?: number;
 };
 
 function Locked({ locked, children }: { locked: boolean; children: ReactNode }) {
   return <fieldset className={styles.lock} disabled={locked}>{children}</fieldset>;
 }
 
-export function SplitPane({ attemptKey, left, right, leftLabel, rightLabel, width, separatorLabel, locked = false }: SplitPaneProps) {
+export function SplitPane({ attemptKey, left, right, leftLabel, rightLabel, width, separatorLabel, locked = false, revealRight = 0 }: SplitPaneProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [preference, setPreference] = useState(() => readSplitRatio(safeStorage(), attemptKey));
   const [containerWidth, setContainerWidth] = useState<number | undefined>(undefined);
   const [dragging, setDragging] = useState(false);
   const [tab, setTab] = useState<'left' | 'right'>('left');
+  const [seenReveal, setSeenReveal] = useState(revealRight);
+  // Adjusted during render, so the questions panel is visible in the same commit
+  // as the jump and the caller can scroll to the question straight away.
+  if (seenReveal !== revealRight) {
+    setSeenReveal(revealRight);
+    setTab('right');
+  }
   const layout = splitLayout(width);
 
   useEffect(() => { setPreference(readSplitRatio(safeStorage(), attemptKey)); }, [attemptKey]);

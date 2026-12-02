@@ -511,6 +511,58 @@ describe('navigator (FR-006–FR-009)', () => {
   });
 });
 
+describe('narrow room: question navigation shows the questions tab (H100)', () => {
+  const selected = (name: string) => screen.getByRole('tab', { name }).getAttribute('aria-selected');
+
+  it('Next and Previous bring the Questions tab to the front', () => {
+    const onJump = vi.fn();
+    render(<ExamRoomShell {...base({ viewportWidth: 800, onJump })} />);
+    expect(selected('Passage')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Next question' }));
+    expect(onJump).toHaveBeenCalledWith(3);
+    expect(selected('Questions')).toBe('true');
+    fireEvent.click(screen.getByRole('tab', { name: 'Passage' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Previous question' }));
+    expect(onJump).toHaveBeenLastCalledWith(1);
+    expect(selected('Questions')).toBe('true');
+  });
+
+  it('a question picked in the Review sheet shows the Questions tab and its panel', async () => {
+    const onJump = vi.fn();
+    render(<ExamRoomShell {...base({ viewportWidth: 800, onJump })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+    const sheet = await screen.findByRole('dialog');
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Question 6, not answered' }));
+    expect(onJump).toHaveBeenCalledWith(6);
+    expect(selected('Questions')).toBe('true');
+    expect(document.getElementById('exam-room-panel-right')?.hasAttribute('hidden')).toBe(false);
+    expect(document.getElementById('exam-room-panel-left')?.hasAttribute('hidden')).toBe(true);
+  });
+
+  it('negative: choosing the Passage tab by hand is not undone, and no jump means no switch', () => {
+    render(<ExamRoomShell {...base({ viewportWidth: 800 })} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Questions' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Passage' }));
+    expect(selected('Passage')).toBe('true');
+  });
+
+  it('negative: without an onJump handler the navigator does not move the tab', () => {
+    render(<ExamRoomShell {...base({ viewportWidth: 800, onJump: undefined })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Next question' }));
+    expect(selected('Passage')).toBe('true');
+  });
+
+  it('900px and wider keep the side-by-side split: no tabs, jumps still reach the host', () => {
+    const onJump = vi.fn();
+    render(<ExamRoomShell {...base({ viewportWidth: 900, onJump })} />);
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.getByRole('separator')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Next question' }));
+    expect(onJump).toHaveBeenCalledWith(3);
+    expect(screen.queryByRole('tablist')).toBeNull();
+  });
+});
+
 describe('split (FR-003–FR-005)', () => {
   it('separator moves 5% with the arrow keys and remembers the ratio for the attempt', () => {
     const { unmount } = render(<ExamRoomShell {...base()} />);
