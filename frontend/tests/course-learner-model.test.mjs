@@ -226,13 +226,34 @@ test('retry() sends a position that failed while saving was not possible, withou
   assert.equal(await reporter.retry(), false, 'nothing pending: no extra request');
 });
 
-test('a player that reports its starting position without playing never overwrites what another tab saved', async () => {
+test('a player that has not played reports placeholders (the start, 0, a clamped time): none of it is news', async () => {
   const { sent, reporter } = reporterHarness({ options: { startAt: 120, seconds: 600 } });
   await reporter.report({ position: 120, state: 5 });      // cued, e.g. a tab opened in the background
+  await reporter.report({ position: 0, state: 5 });        // some players say 0 while cued
   await reporter.report({ position: 120, state: null });
   await reporter.flush();
   assert.equal(sent.length, 0, JSON.stringify(sent));
-  await reporter.report({ position: 150, state: PAUSED }); // a real move (seek while paused) is saved when the page is left
-  await reporter.flush();
+  await reporter.report({ position: 120, state: PLAYING });
+  await reporter.report({ position: 150, state: PAUSED }); // a played video that moved is saved
   assert.equal(sent.at(-1)[0], 150);
+});
+
+test('a failed ordinary save does not come back when a newer keepalive for the same page got through', async () => {
+  const calls = [];
+  let rejectFirst;
+  const reporter = createProgressReporter({
+    send: (position, options) => {
+      calls.push([position, options.keepalive]);
+      return calls.length === 1 ? new Promise((_, reject) => { rejectFirst = reject; }) : Promise.resolve();
+    },
+    seconds: 600,
+  });
+  reporter.report({ position: 20, state: PLAYING });
+  reporter.report({ position: 20, state: PAUSED });         // save A on the wire
+  await reporter.flush();                                   // keepalive B, same position, succeeds
+  rejectFirst(new Error('cancelled by the browser'));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const before = calls.length;
+  await reporter.flush();
+  assert.equal(calls.length, before, JSON.stringify(calls));
 });

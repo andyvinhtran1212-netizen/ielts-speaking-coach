@@ -60,6 +60,9 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
   const [done, setDone] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const [sessionOpen, setSessionOpen] = useState(false);
+  // A save the server refuses for good (access expired, lesson gone): retrying cannot succeed, so say so.
+  const [saveRefused, setSaveRefused] = useState<{ kind: 'expired' | 'required' | 'missing'; canRenew: boolean } | null>(null);
+  const refusedRef = useRef(false);
   const [html, setHtml] = useState('');
   const [attempt, setAttempt] = useState(0);
 
@@ -103,6 +106,8 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
     let cancelled = false;
     epochRef.current = null;
     seqRef.current = 0;
+    refusedRef.current = false;
+    setSaveRefused(null);
     setSessionOpen(false);
     (async () => {
       let pause = 2000;
@@ -129,6 +134,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
   const onSave = useCallback(async (position: number, options: { keepalive: boolean }) => {
     if (!lesson) return undefined;
     const epoch = epochRef.current;
+    if (refusedRef.current) throw new Error('progress is refused for good');
     if (epoch === null) throw new Error('page session not opened yet');
     seqRef.current += 1;
     try {
@@ -141,7 +147,13 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
       if (saved.completed) setDone(true);
       return saved;
     } catch (caught) {
-      setSaveFailed(true);
+      const failure = lessonFailure(caught);
+      if (failure.kind === 'expired' || failure.kind === 'required' || failure.kind === 'missing') {
+        refusedRef.current = true;                 // playback goes on; saving stops until the page is reloaded
+        setSaveRefused({ kind: failure.kind, canRenew: failure.canRenew });
+      } else {
+        setSaveFailed(true);
+      }
       throw caught;
     }
   }, [lesson]);
@@ -200,7 +212,16 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
         {done ? <p className={styles.done} role="status">Đã hoàn thành</p> : null}
       </header>
 
-      {saveFailed ? (
+      {saveRefused ? (
+        <Notice kind="warning" title={saveRefused.kind === 'missing' ? 'Bài học này không còn nữa.' : 'Tiến độ không được lưu nữa.'}>
+          {saveRefused.kind === 'missing'
+            ? 'Bài đã được gỡ nên tiến độ mới không được lưu. '
+            : 'Quyền học của bạn đã hết hạn hoặc bị thu hồi nên tiến độ mới không được lưu. '}
+          <a href="/courses">{saveRefused.canRenew ? 'Gia hạn khoá học' : 'Xem các khoá học'}</a>
+        </Notice>
+      ) : null}
+
+      {saveFailed && !saveRefused ? (
         <Notice kind="warning" title="Chưa lưu được tiến độ.">Bạn cứ học tiếp, hệ thống sẽ thử lưu lại.</Notice>
       ) : null}
 

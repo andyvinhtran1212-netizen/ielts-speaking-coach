@@ -117,6 +117,7 @@ it('no position is sent before the server has issued the epoch; a failed open is
     patchWith.mockImplementationOnce(async () => { throw new Error('down'); });
     const view = mount();
     await screen.findByText('Chưa lưu được tiến độ.');
+    fromPlayer(view, tick(130, 1));
     fromPlayer(view, tick(140, 2));
     await act(async () => { await Promise.resolve(); });
     expect(positionCalls()).toHaveLength(0);
@@ -231,4 +232,27 @@ it('flag off: the route replaces the URL, requests nothing and never loads the l
   expect(patchWith).not.toHaveBeenCalled();
   expect(chunkLoaded).not.toHaveBeenCalled();
   docReplace.mockRestore();
+});
+
+it.each([
+  [403, 'course_access_expired', { can_renew: true }, 'Tiến độ không được lưu nữa.', 'Gia hạn khoá học'],
+  [403, 'course_access_required', {}, 'Tiến độ không được lưu nữa.', 'Xem các khoá học'],
+  [404, 'lesson_not_found', {}, 'Bài học này không còn nữa.', 'Xem các khoá học'],
+])('a save the server refuses for good (%i %s) says so with a way on, and is not retried', async (status, code, extra, title, link) => {
+  install(LESSON, { video_position_seconds: 0, max_position_seconds: 0, epoch: 4, completed: false });
+  const view = mount();
+  await waitFor(() => expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { opened: true }));
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  patchWith.mockImplementation(async (_path: unknown, body: { video_position_seconds?: number }) => {
+    if (body.video_position_seconds !== undefined) throw httpError(status, code, extra);
+    return { video_position_seconds: 0, max_position_seconds: 0, epoch: 4, completed: false };
+  });
+  fromPlayer(view, tick(130, 1));
+  await waitFor(() => expect(positionCalls().length).toBe(1));
+  expect(await screen.findByText(title)).toBeTruthy();
+  expect(screen.getByRole('link', { name: link }).getAttribute('href')).toBe('/courses');
+  expect(screen.queryByText('Chưa lưu được tiến độ.')).toBeNull();
+  fromPlayer(view, tick(140, 2));                                  // playback goes on; no new request is made
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  expect(positionCalls().length).toBe(1);
 });

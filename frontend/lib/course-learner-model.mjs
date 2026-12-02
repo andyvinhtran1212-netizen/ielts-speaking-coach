@@ -121,6 +121,9 @@ export function createProgressReporter({ send, startAt = 0, seconds = null, now 
   let lastTick = 0;
   let lastSentAt = null;
   let dirty = false;
+  let everPlayed = false;     // a cued or not-yet-started player may report any placeholder time; only a played video has news
+  let attempts = 0;
+  let acked = 0;
   let lastSent = int(startAt); // the position the server already knows (the resume point it gave us)
   // Fractional seconds are kept internally so frequent state-only reports cannot round the clock to a stop.
   const clamp = (n) => (seconds ? Math.min(Math.max(0, n), seconds) : Math.max(0, n));
@@ -137,9 +140,11 @@ export function createProgressReporter({ send, startAt = 0, seconds = null, now 
     dirty = false;
     lastSentAt = now();
     lastSent = int(position);
+    const id = ++attempts;
     const attempt = Promise.resolve(send(int(position), { keepalive }))
-      .then(() => true)
-      .catch(() => { dirty = true; return false; })
+      .then(() => { acked = Math.max(acked, id); return true; })
+      // A failure is kept for a later try unless a newer attempt (the keepalive of a page being left) already got through.
+      .catch(() => { if (id > acked) dirty = true; return false; })
       .finally(() => { if (inflight === attempt) inflight = null; });
     inflight = attempt;
     inflightKeepalive = keepalive;
@@ -154,11 +159,12 @@ export function createProgressReporter({ send, startAt = 0, seconds = null, now 
         heardClock = true; position = clamp(int(time));
         // A report of an unchanged position from a player that is not playing (a tab opened in the background,
         // a cued video) is not news: sending it would overwrite what another tab has saved since.
-        if (playing || int(position) !== lastSent) dirty = true;
+        if (playing || (everPlayed && int(position) !== lastSent)) dirty = true;
       } else advanceClock();
       if (state !== null && state !== undefined) {
         const was = playing;
         playing = state === PLAYING;
+        if (playing) everPlayed = true;
         lastTick = now();
         if (was && !playing) { dirty = true; return save(false); }
         if (state === ENDED) { dirty = true; return save(false); }
