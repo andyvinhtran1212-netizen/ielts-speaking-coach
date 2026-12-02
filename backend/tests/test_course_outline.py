@@ -1,0 +1,172 @@
+"""services/course_outline.py — COURSELESSON-0064 plan 5.3 (FR-044, FR-045) and the
+`student_today` adapter (LEARNERCORE-0063 FR-021)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from services import course_outline as outline
+from services import entitlements as ent
+from services import student_today as st
+from test_course_learner import COURSE, FakeDb, L1, L2, L3, NOW, USER, access_item, lesson
+
+L4 = "22222222-0000-0000-0000-000000000004"
+
+
+def prog(lesson_id, *, opened=None, done=False, pos=0):
+    return {"user_id": USER["id"], "lesson_id": lesson_id, "video_position_seconds": pos, "max_position_seconds": pos,
+            "completed_at": NOW.isoformat() if done else None, "opened_at": opened.isoformat() if opened else None}
+
+
+LESSONS = [lesson(1), lesson(2, video_source="youtube", video_ref="dQw4w9WgXcQ", video_seconds=600), lesson(3, stage=2)]
+
+
+# ── compute_states (FR-045) ──────────────────────────────────────────────
+
+
+def test_nothing_started_first_lesson_is_next_and_nothing_is_locked():
+    states = outline.compute_states(LESSONS, {})
+    assert states == {L1: "next", L2: "todo", L3: "todo"}
+    assert "locked" not in states.values()
+
+
+def test_done_current_next_todo():
+    progress = {L1: prog(L1, done=True, opened=NOW - timedelta(hours=3)), L3: prog(L3, opened=NOW)}
+    assert outline.compute_states(LESSONS, progress) == {L1: "done", L2: "next", L3: "current"}
+
+
+def test_current_is_the_most_recently_opened_unfinished_lesson():
+    progress = {L1: prog(L1, opened=NOW - timedelta(days=2)), L2: prog(L2, opened=NOW - timedelta(days=1))}
+    states = outline.compute_states(LESSONS, progress)
+    assert states[L2] == "current" and states[L1] == "next"
+
+
+def test_opening_the_third_lesson_first_is_allowed():
+    states = outline.compute_states(LESSONS, {L3: prog(L3, opened=NOW)})
+    assert states == {L1: "next", L2: "todo", L3: "current"}
+
+
+def test_all_done_means_no_current_or_next():
+    progress = {l["id"]: prog(l["id"], done=True) for l in LESSONS}
+    assert set(outline.compute_states(LESSONS, progress).values()) == {"done"}
+
+
+# ── pick_next ────────────────────────────────────────────────────────────
+
+
+def test_pick_next_resumes_the_current_lesson_at_its_saved_second():
+    picked = outline.pick_next(LESSONS, {L2: prog(L2, opened=NOW, pos=125)})
+    assert picked[0]["lesson_code"] == "B02" and picked[1] == 125
+
+
+def test_pick_next_for_a_new_learner_is_the_first_lesson_at_zero():
+    picked = outline.pick_next(LESSONS, {})
+    assert picked[0]["lesson_code"] == "B01" and picked[1] == 0
+
+
+def test_pick_next_is_none_when_everything_is_done_or_there_is_nothing():
+    assert outline.pick_next(LESSONS, {l["id"]: prog(l["id"], done=True) for l in LESSONS}) is None
+    assert outline.pick_next([], {}) is None
+
+
+# ── next_lesson: choosing a course ───────────────────────────────────────
+
+C2 = "11111111-0000-0000-0000-000000000009"
+
+
+@pytest.fixture
+def two_courses(monkeypatch):
+    db = FakeDb([lesson(1), lesson(2, video_source="youtube", video_ref="dQw4w9WgXcQ", video_seconds=600),
+                 lesson(6, "Z01", course_id=C2, practice_bank_id="bank-1")])
+    proxy = type("P", (), {"table": lambda self, n: db.table(n)})()
+    monkeypatch.setattr(outline, "supabase_admin", proxy)
+    monkeypatch.setattr(ent, "list_access", lambda uid: [access_item(), access_item(course=C2)])
+    monkeypatch.setattr(outline, "_count_questions", lambda bank: 12 if bank else None)
+    return db
+
+
+def test_next_lesson_has_every_field_of_the_card(two_courses):
+    two_courses.tables["course_lesson_progress"] = [prog(L2, opened=NOW, pos=125)]
+    out = outline.next_lesson(USER["id"])
+    assert out == {"course_code": "C1", "course_title": "Khoá 1", "stage_no": 1, "stage_title": "Chặng 1",
+                   "lesson_no": 2, "lesson_count": 2, "lesson_code": "B02", "title": "Bài 2",
+                   "video_seconds": 600, "video_position_seconds": 125, "practice_items": None}
+
+
+def test_the_course_opened_most_recently_wins(two_courses):
+    two_courses.tables["course_lesson_progress"] = [
+        prog(L1, opened=NOW - timedelta(days=3)), prog("22222222-0000-0000-0000-000000000006", opened=NOW)]
+    out = outline.next_lesson(USER["id"])
+    assert out["course_code"] == "C2" and out["practice_items"] == 12
+
+
+def test_a_finished_course_is_skipped(two_courses):
+    two_courses.tables["course_lesson_progress"] = [
+        prog("22222222-0000-0000-0000-000000000006", opened=NOW, done=True), prog(L1, opened=NOW - timedelta(days=1))]
+    assert outline.next_lesson(USER["id"])["course_code"] == "C1"
+
+
+def test_nobody_opened_anything_takes_the_most_recently_started_course(two_courses, monkeypatch):
+    from dataclasses import replace
+    older = replace(access_item(), starts_at=NOW - timedelta(days=9))
+    newer = replace(access_item(course=C2), starts_at=NOW - timedelta(days=1))
+    monkeypatch.setattr(ent, "list_access", lambda uid: [older, newer])
+    out = outline.next_lesson(USER["id"])
+    assert out["course_code"] == "C2" and out["video_position_seconds"] == 0
+
+
+def test_none_when_everything_is_done_or_nothing_is_published_or_access_is_gone(two_courses, monkeypatch):
+    two_courses.tables["course_lesson_progress"] = [prog(i, done=True) for i in
+                                                    (L1, L2, "22222222-0000-0000-0000-000000000006")]
+    assert outline.next_lesson(USER["id"]) is None
+    two_courses.tables["course_lesson_progress"] = []
+    two_courses.tables["course_lessons"] = []
+    assert outline.next_lesson(USER["id"]) is None
+    monkeypatch.setattr(ent, "list_access", lambda uid: [access_item(status="expired")])
+    assert outline.next_lesson(USER["id"]) is None
+
+
+def test_next_lesson_raises_when_a_read_fails(two_courses, monkeypatch):
+    def boom(uid):
+        raise RuntimeError("db down")
+    monkeypatch.setattr(ent, "list_access", boom)
+    with pytest.raises(RuntimeError):
+        outline.next_lesson(USER["id"])
+
+
+# ── the adapter for LEARNERCORE-0063 (plan 5.3) ──────────────────────────
+
+CONTRACT_0063 = {"course_code", "course_name", "stage_no", "lesson_code", "lesson_no", "lesson_count", "title",
+                 "video_seconds", "practice_items", "resume_seconds", "href"}
+
+
+def test_the_adapter_renames_fields_and_builds_the_href(two_courses):
+    two_courses.tables["course_lesson_progress"] = [prog(L2, opened=NOW, pos=125)]
+    card = st._next_lesson_for(USER["id"])
+    assert set(card) == CONTRACT_0063
+    assert card["resume_seconds"] == 125 and card["course_name"] == "Khoá 1"
+    assert card["href"] == "/course/learn/C1/B02"
+    assert "stage_title" not in card and "video_position_seconds" not in card
+
+
+def test_the_adapter_returns_none_without_a_card(two_courses):
+    two_courses.tables["course_lessons"] = []
+    assert st._next_lesson_for(USER["id"]) is None
+
+
+def test_assemble_today_keeps_the_page_when_the_card_source_fails():
+    """A failing next_lesson hides the card; the rest of the page renders (take())."""
+    out = st.assemble_today({"next_lesson": RuntimeError("db down")}, user_id=USER["id"], name="A", now=NOW)
+    assert out["next_lesson"] is None and out["degraded"] == []
+
+
+def test_the_home_page_is_unchanged_until_lessons_exist(monkeypatch):
+    """With no published lesson the adapter yields None, so `next_lesson` stays null exactly as
+    before this change, and first_day/learning derivation is untouched."""
+    monkeypatch.setattr(outline, "next_lesson", lambda uid: None)
+    out = st.assemble_today({"next_lesson": st._next_lesson_for(USER["id"])}, user_id=USER["id"], name="A", now=NOW)
+    assert out["next_lesson"] is None
+    assert st._next_lesson_tables_exist() is False
+    assert st.derive_state(has_class=False, access=[{"kind": "online", "state": "active"}], orders_open=[]) == "learning"
