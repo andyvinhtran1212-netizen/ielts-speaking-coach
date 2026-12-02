@@ -1,6 +1,6 @@
 # Tasks
 
-Mỗi task một PR vào `staging`, nhánh `codex/<task>`, lớp `high-risk`, `Spec: COURSETESTRELEASE-0082`, sau khi spec `approved`.
+Mỗi task một PR vào `staging`, nhánh `claude/<thread>-<task>` (theo quy ước hiện nay của repo), lớp `high-risk`, `Spec: COURSETESTRELEASE-0082`, sau khi spec `approved`. Duyệt spec cho phép viết file và mở PR; **chưa** cho áp migration, bật cờ hay merge (xem `approval-decision.md`). T21 chờ câu hỏi mở #19 và T24 chờ #20 (spec.md) được anh Andy trả lời.
 G11-T04 là chính PR spec này. Số task = số nhiệm vụ trong gói.
 
 - [ ] T21 (G11-T21) Migration 473: lược đồ công bố và thu quyền đọc thẳng. `depends: spec approved; xem bảng gói mục 6`
@@ -27,9 +27,10 @@ Bảng phụ thuộc của cả gói và chi tiết từng nhiệm vụ (gói m�
 - Mục đích: 5.5.2.
 - Đầu vào: mig 177, 189, 270, 272, 280, 284, 285; spec 0082 đã duyệt; trạng thái 0046.
 - Việc làm:
+  0. Điều kiện dừng thêm (sửa đổi 1): chưa có câu trả lời #19 thì không viết khoá ngoại và trigger của `course_result_releases`. Thêm dòng 473 và 474 vào `register.tsv` và `forward-policy.tsv` (kèm tên nhóm `pending_feature`), cập nhật README; bỏ điều kiện cũ "khi G01-T06 đã merge".
   1. Xin số 473. Đọc định nghĩa mới nhất của mọi trigger trên `class_assignment_items` (`grep -n "TRIGGER.*class_assignment_items\|ON public.class_assignment_items" backend/migrations/*.sql`) để trigger khoá chế độ không xung đột thứ tự.
   2. Viết 473 theo 5.5.2; khối thu quyền đọc thẳng có điều kiện (`IF EXISTS (SELECT 1 FROM pg_policies WHERE tablename='quiz_attempts' AND policyname='quiz_attempts_select')`).
-  3. Rollback; `forward-policy.tsv`; test PG17 `test_migration_473_course_test_release.py`: CHECK chế độ chỉ cho `single_attempt`; nộp item đầu → `release_mode_locked_at` có; đổi chế độ sau đó → lỗi `release_mode_locked`; chèn mức thấp hơn → lỗi; UPDATE/DELETE dòng công bố → lỗi; `authenticated` SELECT `quiz_attempts` → lỗi quyền; bài NULL không bị trigger đụng; khối `DO` kiểm RLS và quyền của `course_result_releases` (FR-095) chạy qua; truy vấn đếm `awaiting_release` của `rollout.md` đếm cả item chỉ công bố mức `score` hoặc `score_correctness`, và cả item chưa nộp của bài `teacher_release` đang mở.
+  3. Rollback; `forward-policy.tsv`; test PG17 `test_migration_473_course_test_release.py`: CHECK chế độ chỉ cho `single_attempt`; nộp item đầu → `release_mode_locked_at` có; đổi chế độ sau đó → lỗi `release_mode_locked`; chèn mức thấp hơn → lỗi; UPDATE/DELETE dòng công bố → lỗi; `authenticated` SELECT `quiz_attempts` → lỗi quyền; bài NULL không bị trigger đụng; khối `DO` kiểm RLS và quyền của `course_result_releases` (FR-095) chạy qua; hàm và trigger chạy được bằng role chủ sở hữu **không** superuser, không `BYPASSRLS` (nếu không thì bỏ `FORCE`, `plan.md` 5.5.2); hai ca hai kết nối theo khuôn 513/514 cho đổi chế độ ↔ nộp đầu (không sleep cố định); bước kiểm thu quyền tìm cả hàm `SECURITY DEFINER` và view vượt cổng, và xử lý `quiz_word_stats_select`; truy vấn đếm `not_fully_released` của `rollout.md` đếm cả item chỉ công bố mức `score` hoặc `score_correctness`, và cả item chưa nộp của bài `teacher_release` đang mở.
 - Đầu ra: 1 PR.
 - Nghiệm thu: test PG17 pass; `test_client_write_invariant_postgres.py` pass; bộ backend đầy đủ pass (đặc biệt test đang dựa `quiz_attempts_select` — nếu có test dựa policy này, liệt kê và dừng hỏi, không sửa hàng loạt).
 - Không làm: không đổi `quiz_attempts` ngoài policy/grant; không backfill chế độ cho bài cũ.
@@ -43,7 +44,9 @@ Bảng phụ thuộc của cả gói và chi tiết từng nhiệm vụ (gói m�
   1. `backend/services/course_result_release.py`: `course_test_state`, `result_gate`, `course_test_block` (khối 5.5.6), hàm đọc release theo lô.
   2. Sửa từng điểm ở bảng 5.5.5; mỗi điểm một commit, cùng PR.
   3. Mở rộng `_sealed_course_session_ids` gọi `result_gate` (một nơi quyết niêm phong).
-  4. Test `test_course_result_release_no_leak.py` (5.5.5, gồm ca cặp đậu/trượt FR-091–FR-094) + test hồi quy: bài NULL và bài `mastery` trả đúng như trước (so phản hồi trước/sau trên cùng dữ liệu giả), số truy vấn ở `log_progress` cho bài không gate không tăng.
+  3a. Điều kiện deploy (sửa đổi 1): 473 phải có trên môi trường đích **trước** khi mã T22 lên (rollout.md); gate coi lỗi thiếu cột là `applies=False`, mọi lỗi đọc khác là fail-closed (5.5.5). Frontend cũ phải chịu được phản hồi `{"state":"awaiting_release"}` của `course_verdict`: đưa phần đọc tối thiểu vào PR này (`course-behavior.tsx`, `my-class-workspace.tsx`, `lib/my-class-model.mjs`), không chờ T27; mô hình phản hồi strict (`QuizBankPlayResponse`, `QuizAttemptFeedback.is_correct`) đổi cho nhận `null`, sinh lại `frontend/types/api.d.ts`.
+  3b. Sáu đường đọc thêm ở sửa đổi 1 (FR-097–FR-102): xuất dữ liệu tài khoản (`account_export.collect_rows`), `/assignments/{id}/start`, `/api/student/assigned` (đổi `release_state` thành `course_test.state`), `/banks/{id}/resume` và `POST /sessions` (`quiz_word_stats`), `/course-timer`, và `course_action`/`_progress_summary` của `_decorate`.
+  4. Test `test_course_result_release_no_leak.py` (5.5.5, gồm ca cặp đậu/trượt FR-091–FR-094, và mọi route thêm ở sửa đổi 1) + test hồi quy: bài NULL và bài `mastery` trả đúng như trước (so phản hồi trước/sau trên cùng dữ liệu giả), số truy vấn ở `log_progress` cho bài không gate không tăng.
 - Đầu ra: 1 PR (2 phiên).
 - Nghiệm thu: `cd backend && python -m pytest tests/test_course_result_release_no_leak.py tests/test_quiz_service.py -q` pass; bộ đầy đủ pass; `-k "course or quiz"` không có test bị bỏ qua mới.
 - Không làm: không đổi cách chấm, không đổi điểm lưu ở item, không đổi đường admin.
@@ -52,8 +55,8 @@ Bảng phụ thuộc của cả gói và chi tiết từng nhiệm vụ (gói m�
 
 ### G11-T23 — Migration 474 và API chế độ, công bố, hẹn giờ
 - Mục đích: 5.5.7, 5.5.8 (trừ `late-until`, `retakes`).
-- Đầu vào: `admin_class_assignments.py` dòng 195–290, 930–1033, 1648–2011, 2742–2950; tờ `KiemTraKhoa` mục 7, `AdminLop`.
-- Việc làm: migration 474 + test PG17 (hai giáo viên cùng bấm công bố → một dòng mỗi item; lặp `request_key` → cùng kết quả; hẹn giờ chỉ công bố bài nộp trước giờ; vai `authenticated` gọi hàm bị từ chối; giáo viên lớp khác và học viên nhận `not_found`, không dòng nào được chèn — FR-096); sửa `AssignmentCreate` + kiểm; route `release-mode`, `release`, `release-schedule`; `tally` thêm trường; giá trị chọn sẵn trên giao diện giao bài theo câu 13 đã trả lời 17/11: lớp offline chọn sẵn `teacher_release`, khoá online tự học chọn sẵn `immediate`; config `COURSE_TEST_DEFAULT_RELEASE_MODE` (env) chỉ là giá trị dự phòng khi không xác định được loại lớp, mặc định `teacher_release`; **không** tự gán cho bài khi request không gửi trường (giữ hành vi cũ). Test: drawer của lớp offline mở ra đã chọn `teacher_release`; request tạo bài không có `result_release_mode` giữ hành vi cũ.
+- Đầu vào: `admin_class_assignments.py` (khối tạo bài, kiểm trùng bank, các route giao bài; tìm theo tên hàm, số dòng cũ đã lệch); tờ `KiemTraKhoa` mục 7, `AdminLop`.
+- Việc làm: migration 474 (thêm `p_cutoff_at` và hàm nội bộ `fn_course_result_release_core`, thứ tự khoá và nguồn quyền giáo viên ở 5.5.7; thêm dòng register/forward-policy) + test PG17 (hai giáo viên cùng bấm công bố → một dòng mỗi item; lặp `request_key` → cùng kết quả; hẹn giờ chỉ công bố bài nộp trước giờ; vai `authenticated` gọi hàm bị từ chối; giáo viên lớp khác và học viên nhận `not_found`, không dòng nào được chèn — FR-096); sửa `AssignmentCreate` + kiểm; route `release-mode`, `release`, `release-schedule`; `tally` thêm trường; giá trị chọn sẵn trên giao diện giao bài theo câu 13 đã trả lời 17/11: lớp offline chọn sẵn `teacher_release`, khoá online tự học chọn sẵn `immediate`; config `COURSE_TEST_DEFAULT_RELEASE_MODE` (env) chỉ là giá trị dự phòng khi không xác định được loại lớp, mặc định `teacher_release`; **không** tự gán cho bài khi request không gửi trường (giữ hành vi cũ). Test: drawer của lớp offline mở ra đã chọn `teacher_release`; request tạo bài không có `result_release_mode` giữ hành vi cũ.
 - Đầu ra: 1 PR.
 - Nghiệm thu: test backend + PG17 pass; `test_staff_guard_inventory.py` pass; tạo bài giao mastery với `result_release_mode` → 400.
 - Không làm: không gửi thông báo trong RPC.
@@ -63,7 +66,7 @@ Bảng phụ thuộc của cả gói và chi tiết từng nhiệm vụ (gói m�
 ### G11-T24 — Bước hẹn giờ trong job và thông báo công bố
 - Mục đích: FR-067, 068.
 - Đầu vào: T10, T23.
-- Việc làm: bước `course_release_schedule` (gọi `fn_course_result_run_schedules(200)`) chạy **trước** bước `course_test_released` trong `notification_sweep.py`; test: hẹn 10:00, item A nộp 09:50, B nộp 10:03 → sau job lúc 10:05 A `released`, B `awaiting_release`, một thông báo cho A; nâng mức A → thông báo thứ hai.
+- Điều kiện: câu hỏi mở #20 đã được trả lời (hẹn giờ khi `notifications_enabled` tắt); theo đề nghị (c): bước chạy độc lập cờ, job ghi mốc chạy gần nhất, API hẹn giờ trả 409 `scheduler_not_running` khi mốc cũ. Việc làm: bước `course_release_schedule` (gọi `fn_course_result_run_schedules(200)` qua `supabase_admin.rpc`) chạy **trước** bước `course_test_released` trong `notification_sweep.py`; test: hẹn 10:00, item A nộp 09:50, B nộp 10:03 → sau job lúc 10:05 A `released`, B `awaiting_release`, một thông báo cho A; nâng mức A → thông báo thứ hai.
 - Đầu ra: 1 PR.
 - Nghiệm thu: test pass.
 - Không làm: không chạy công bố trong request của học viên.
@@ -72,7 +75,7 @@ Bảng phụ thuộc của cả gói và chi tiết từng nhiệm vụ (gói m�
 
 ### G11-T27 — Màn học viên của bài kiểm tra
 - Mục đích: tờ KiemTraKhoa mục 1–6, 8 theo khối `course_test`.
-- Đầu vào: tờ `KiemTraKhoa`; trình làm bài Course hiện có (CHƯA KIỂM file: `ls frontend/app | grep -i course-exercises` và `grep -rln "course-timer" frontend/app frontend/lib | head`); component G03; Lộ trình G07-T15.
+- Đầu vào: tờ `KiemTraKhoa`; các chỗ dùng hình dạng phản hồi mới ở frontend: `course-behavior.tsx` (màn kết luận), `my-class-workspace.tsx` (khối `awaiting_release` và nhãn trạng thái), `lib/my-class-model.mjs`; trình làm bài Course hiện có (CHƯA KIỂM file: `ls frontend/app | grep -i course-exercises` và `grep -rln "course-timer" frontend/app frontend/lib | head`); component G03; Lộ trình G07-T15.
 - Việc làm: màn trước khi làm (hộp xác nhận), màn chờ công bố, màn đã công bố theo mức, vắng, chưa mở (đếm ngược theo giờ máy chủ); nộp trễ và làm lại hoãn cùng T25, T26 nên không hiện nút; component màn kết quả nhận prop `preview` để G09-T30 dựng lại ở "Xem như học viên thấy"; báo cáo theo buổi (0043) chỉ khi mức ≥ 2; "Xem lại từng câu" chỉ khi mức ≥ 2, đáp án chỉ khi mức 3 và `answers_release_at` đã qua; câu chữ tiếng Việt (bài kiểm tra của khoá **không** dùng phòng thi tiếng Anh); bản 390px theo mục 8 của tờ.
 - Đầu ra: 1 PR (2 phiên).
 - Nghiệm thu: test React mỗi trạng thái × mức theo dữ liệu giả của khối `course_test`; không bao giờ hiện "0/0" hay band; ảnh 1280/390 đính PR.

@@ -2,8 +2,10 @@
 
 ## Preconditions
 
-- Spec `approved` trên `staging`; số migration 473, 474 (475, 476 hoãn) chưa bị file hay PR khác dùng; ghi vào sổ số migration (`backend/migrations/register.tsv` khi G01-T06 đã merge).
-- Không có cờ bật/tắt tính năng. Chế độ trả điểm là cột của từng bài giao; bài cũ (NULL) chạy như `immediate`. Biến env `COURSE_TEST_DEFAULT_RELEASE_MODE` (mặc định `teacher_release`) chỉ là giá trị chọn sẵn dự phòng trên giao diện giao bài khi không xác định được loại lớp (`tasks.md` T23); thiếu biến hay giá trị lạ thì dùng `teacher_release` (không mở điểm). Đổi hay xoá biến này không che và không mở điểm của bài nào đã giao.
+- Spec `approved` trên `staging`; số migration 473, 474 (475, 476 hoãn) chưa bị file hay PR khác dùng; ghi vào sổ số migration (`backend/migrations/register.tsv`; PR của T21 và T23 tự thêm dòng register và forward-policy, kèm tên nhóm `pending_feature`).
+- **Điều kiện chặn deploy T22 (sửa đổi 1):** migration 473 đã áp và kiểm trên đúng môi trường đích **trước** khi mã T22 lên đó (kiểm: cột `class_assignments.result_release_mode` có trong `information_schema.columns`); migration cần anh Andy duyệt riêng, nên thứ tự là 473 → T22. Mã T22 vẫn an toàn khi thiếu cột (`applies=False`, `plan.md` 5.5.5), nhưng đừng dựa vào đó.
+- **Thứ tự merge T23 → T27 (sửa đổi 1):** giữa lúc API tạo bài `teacher_release` (T23) merge và màn học viên (T27) merge, không tạo bài `teacher_release` nào trên staging ngoài QA có chủ đích, vì trình làm bài cũ chưa vẽ trạng thái chờ công bố; phần đọc tối thiểu đã nằm trong T22 (`tasks.md`).
+- Không có cờ bật/tắt tính năng cho phần đọc/ghi công bố; riêng **hẹn giờ** phụ thuộc job `notification_sweep` và câu hỏi mở #20 (spec.md). Chế độ trả điểm là cột của từng bài giao; bài cũ (NULL) chạy như `immediate`. Biến env `COURSE_TEST_DEFAULT_RELEASE_MODE` (mặc định `teacher_release`) chỉ là giá trị chọn sẵn dự phòng trên giao diện giao bài khi không xác định được loại lớp (`tasks.md` T23); thiếu biến hay giá trị lạ thì dùng `teacher_release` (không mở điểm). Đổi hay xoá biến này không che và không mở điểm của bài nào đã giao.
 - Bài giao trước gói (chế độ NULL) và bài `mastery` không đổi hành vi (FR-074, E6): so JSON và ảnh trước/sau trên staging.
 - Giá trị chọn sẵn khi giao bài: lớp offline `teacher_release`, khoá online tự học `immediate` (câu 13); do giao diện T23 chọn sẵn.
 
@@ -18,10 +20,10 @@
 ## Rollback and repair
 
 - Migration chỉ thêm đối tượng nên **không hạ migration** trên staging hay production. File `backend/migrations/rollback/473_*.sql` và `474_*.sql` chỉ dùng cho PG test cục bộ và CI, không chạy trên môi trường thật (xem `plan.md` 5.5.2). Thu quyền đọc thẳng ở 473 không bao giờ quay lui (là sửa lỗ hổng dữ liệu đã ghi ở `01` mục 6).
-- **Cổng đọc không được quay lui khi còn bài chờ công bố.** Bản backend trước T22 trả điểm mà không xem bảng công bố, và không có cờ nào che được. Mốc lui thấp nhất là bản đã có cổng đọc 5.5.5 (T22). Các phần khác (route công bố, hẹn giờ, giao diện T23, T24, T27) lui bằng revert riêng PR đó, giữ T22.
-- **Cấm lui xuống dưới T22 khi `awaiting_release > 0`.** Không có lối thoát "khoá đọc" thay thế. Trước khi lui, chạy truy vấn đếm chỉ đọc dưới đây; kết quả khác 0 thì dừng, không deploy:
+- **Cổng đọc không được quay lui khi còn bài chờ công bố.** Bản backend trước T22 trả điểm mà không xem bảng công bố, và không có cờ nào che được. Mốc lui thấp nhất là bản đã có cổng đọc 5.5.5 (T22). Thực tế **không có đường lui dưới T22** khi còn bài `teacher_release` chưa công bố hết, vì không thể công bố cho học viên chưa nộp; rollout cố ý chặt như vậy. Các phần khác (route công bố, hẹn giờ, giao diện T23, T24, T27) lui bằng revert riêng PR đó, giữ T22.
+- **Cấm lui xuống dưới T22 khi `not_fully_released > 0`** (tên đổi từ `awaiting_release` để không trùng nghĩa với trạng thái `awaiting_release` của máy trạng thái và `counts.awaiting_release` của `tally`, vốn chỉ đếm item đã nộp mà chưa có dòng công bố). Không có lối thoát "khoá đọc" thay thế. Trước khi lui, chạy truy vấn đếm chỉ đọc dưới đây; kết quả khác 0 thì dừng, không deploy:
   ```sql
-  SELECT count(*) AS awaiting_release
+  SELECT count(*) AS not_fully_released
   FROM public.class_assignment_items i
   JOIN public.class_assignments a ON a.id = i.assignment_id
   WHERE a.result_release_mode = 'teacher_release'
