@@ -2,9 +2,34 @@
 
 Mỗi task một PR vào `staging`, nhánh `codex/<task>`, lớp `feature`, `Spec: TESTPOLICY-0057`, sau khi spec `approved`. G10-T01 là chính PR spec này.
 
-- [ ] T002 (G10-T02) Viết chính sách test vào hướng dẫn. `depends: spec approved`
-- [ ] T003 (G10-T03) Dựng bộ ảnh chụp mốc đợt 1 và job CI. `depends: G10-T02`
-- [ ] T004 (G10-T04) Mở rộng ảnh mốc cho màn G03/G07/G09 sẽ đổi. `depends: G10-T03`
+- [x] T002 (G10-T02) Viết chính sách test vào hướng dẫn. `depends: spec approved` — xong ở #2800 (`6421c342e`).
+- [ ] T003 (G10-T03) Dựng bộ ảnh chụp mốc đợt 1 và job CI. `depends: G10-T02` — **hạ tầng tương đương đã có, 6 màn sản phẩm của đợt 1 chưa có** (đối chiếu 02/12/2026 ở H111, bảng dưới). Không đánh dấu xong.
+- [ ] T004 (G10-T04) Mở rộng ảnh mốc cho màn G03/G07/G09 sẽ đổi. `depends: G10-T03` — chưa làm; phần UI-library/shell đã có từ UIBASE-0056, phần màn sản phẩm G03/G07/G09 còn nguyên.
+
+## Đối chiếu T003/T004 với thực tế (H111, staging `bddf07ebe`, 02/12/2026)
+
+Bộ ảnh hiện có đến từ UIBASE-0056 (G03-T04…T16, PR #2472 trở đi), không phải từ task T003 này: nó chụp **thư viện component và các shell chẩn đoán**, không chụp màn sản phẩm thật. 7 spec trong `frontend/tests/visual/*.spec.mjs`, `frontend/playwright.visual.config.js` (2 dự án `desktop-1280`, `phone-390`), 191 ảnh PNG dưới `frontend/tests/visual/__screenshots__/{desktop-1280,phone-390}/` (~11 MB), chạy ở bước "Kiểm ảnh chụp thư viện component" của `.github/workflows/next-native-browser.yml` (dòng ~866).
+
+| Yêu cầu T003 / FR | Trạng thái | Bằng chứng / khoảng trống |
+| --- | --- | --- |
+| Config `playwright.visual.config.js` + spec + ảnh dưới `tests/visual/__screenshots__/` (FR-003, FR-004 phần hạ tầng) | **Tương đương** | Cùng đường dẫn; spec đuôi `.spec.mjs` (kế hoạch ghi `.js`), `snapshotPathTemplate` là `{projectName}/{arg}` (kế hoạch ghi thêm `{testFileName}`) |
+| `fixtures.js` với `seedSession`/`routeApi` | **Còn thiếu** | Không có `frontend/tests/visual/fixtures.js`; các trang chụp là trang chẩn đoán mở bằng cờ build `AVER_ENABLE_UI_LIBRARY=1`, không cần đăng nhập hay chặn API |
+| 6 màn đợt 1: `/grammar`, `/login`, `/home`, `/admin`, `/admin/listening/tests`, `/practice` | **Còn thiếu** | Không spec nào mở các đường dẫn này. Đang chụp: `/ui-library` (mọi mục), `/profile/v2-pilot` (LearnerShell), 4 trang pháp lý, StaffShell demo, FocusShell. `/vocabulary/flashcards/study` chỉ được mở để kiểm ranh giới cây CSS (`v2-boundary.spec.mjs`), không chụp |
+| 4 dự án (1280 sáng/tối, 390 sáng/tối) | **Tương đương một phần** | Chỉ 2 dự án (1280, 390); chế độ tối bằng `page.emulateMedia({ colorScheme: 'dark' })` trong từng spec (`ui-library.spec.mjs`, `focus-shell.spec.mjs`), không có dự án riêng |
+| Đồng hồ cố định `page.clock.setFixedTime`, mặt nạ vùng thời gian thực | **Còn thiếu** | Không spec nào gọi `setFixedTime`; hiện không cần vì trang chẩn đoán không hiện thời gian thực. Cần khi chụp màn sản phẩm |
+| `fonts.ready`, `animations: 'disabled'`, `caret: 'hide'`, `maxDiffPixelRatio` | **Đã có** | Config: `maxDiffPixelRatio: 0.002`, `animations: 'disabled'`, `caret: 'hide'`; mỗi spec đợi `document.fonts.ready`; thêm `fonts.conf` cố định khử răng cưa |
+| Chạy trong container `mcr.microsoft.com/playwright:v1.60.0-noble` (FR-006) | **Tương đương, khác cách** | Không dùng container: CI dùng Chromium Playwright đã ghim, chạy `ubuntu-24.04`; ảnh cục bộ sinh bằng `UI_LIBRARY_CHROMIUM` (chrome-headless-shell cùng bản) theo chú thích đầu `playwright.visual.config.js`. Spec 0057 ghi phiên bản Playwright 1.60.0, repo đã nâng 1.65.1 (H39, #2783) → kế hoạch cũ lệch phiên bản |
+| Job CI `visual-baseline` riêng, advisory (FR-005) | **Khác thiết kế** | Không có `.github/workflows/visual-baseline.yml`. Bước chụp nằm **trong** job `Next-native browser regression`, mà job này là **kiểm tra bắt buộc** của nhánh `staging` (ruleset `staging`), nên ảnh lệch chặn merge, không phải advisory. Kích hoạt theo đường dẫn: `frontend/tests/visual/**` (dòng ~77) và `frontend/playwright.visual.config.js` (dòng ~747) có trong bộ lọc `changes`; artifact diff có (dòng ~870–880, sau khi che và quét secret) |
+| 24 ảnh, chạy 3 lần 0 khác biệt (FR-004) | **Không áp dụng nguyên văn** | Bộ hiện có là 191 ảnh, CI chạy với `retries: 0`; chưa có bản ghi 3 lần liên tiếp riêng cho bộ này |
+| Thử âm: đổi màu `admin-buttons.css` thì màn `/admin` đỏ (scenario 2) | **Còn thiếu** | `admin-buttons.css` không xuất hiện trong spec; không có ảnh `/admin`, nên thử âm theo mô tả không chạy được. |
+| T004: ≥ 20 màn G03/G07/G09 × 4 dự án | **Còn thiếu** | Phần có: shell và thư viện (UIBASE-0056). Phần màn sản phẩm (16 đường dẫn học viên + 8 nhóm admin) chưa có ảnh nào |
+
+Khoảng trống ghi thành đề xuất phiếu cho planner (không làm trong PR này):
+
+1. **Ảnh mốc 6 màn sản phẩm đợt 1** (`/grammar`, `/login`, `/home`, `/admin`, `/admin/listening/tests`, `/practice`) với fixture API và đồng hồ cố định; quyết định cần Andy hoặc advisor: giữ trong job bắt buộc hiện tại hay tách job advisory như FR-005.
+2. **Quyết định lệch FR-005**: bước chụp ảnh đang chặn merge trên `staging` (job bắt buộc). Hoặc sửa spec cho khớp thực tế, hoặc tách thành job advisory.
+3. **Cập nhật số phiên bản** Playwright/container trong `plan.md` (1.60.0 → bản đang ghim) khi làm phiếu 1.
+4. **Thử âm `admin-buttons.css`** chỉ làm được sau phiếu 1 (cần ảnh `/admin`).
 
 Chi tiết (gói mục 6, chép nguyên):
 
