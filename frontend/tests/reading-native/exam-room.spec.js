@@ -278,7 +278,7 @@ test.describe('connection, session, time and sealed', () => {
   });
 });
 
-test.describe('two tabs (FR-017)', () => {
+test.describe('two tabs (FR-015)', () => {
   test('the second tab is told, cannot submit, and takes over with "Use this tab"', async ({ page, context }) => {
     const first = await enter(page);
     await page.getByLabel('Answer 1').fill('typed in the first tab');
