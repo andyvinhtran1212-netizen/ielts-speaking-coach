@@ -255,6 +255,28 @@ TEXT_COLUMNS: tuple[TextColumn, ...] = (
     TextColumn("class_lifecycle_audit", "reason", "keep", "staff reason"),
 )
 
+@dataclass(frozen=True)
+class EmailKeyed:
+    """Rows with no user column that belong to a learner by verified email.
+
+    ``fn_account_erase_learner`` (migration 513) handles them itself, so the
+    plan builder never sees them and the FR-006 scanner does not list them.
+    """
+
+    table: str
+    column: str
+    action: Action
+    note: str = ""
+
+
+EMAIL_KEYED: tuple[EmailKeyed, ...] = (
+    EmailKeyed("contact_messages", "email", "anonymize",
+               "anonymous /contact messages (user_id IS NULL) whose address equals the learner's verified "
+               "Auth email under lower(trim(...))): address and sender name become tombstones, the message "
+               "text stays because a public form's address does not prove authorship (Andy 2026-12-01); "
+               "rows with a user_id follow contact_messages.user_id"),
+)
+
 # Columns from tables older than the migration system. FR-006: listed by
 # hand, reconciled with a read-only staging catalog query (T001 gate 2).
 PRE_MIGRATION: frozenset[tuple[str, str]] = frozenset(

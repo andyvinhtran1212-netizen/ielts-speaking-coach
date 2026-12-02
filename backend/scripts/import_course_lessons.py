@@ -116,7 +116,12 @@ def run(course_code: str, source: Path, *, execute: bool, db, out=print, batch_l
     log = batch_log or BatchLog.load(out)
     log.start()
     payload = [{"course_id": course["id"], **{k: i.row[k] for k in WRITE_FIELDS}} for i in changed]
-    db.table("course_lessons").upsert(payload, on_conflict="course_id,lesson_code").execute()
+    try:
+        db.table("course_lessons").upsert(payload, on_conflict="course_id,lesson_code").execute()
+    except Exception as exc:  # noqa: BLE001 - e.g. a lesson_no taken since the plan was built
+        out(f"LỖI ghi DB, không ghi gì: {str(exc)[:300]}")
+        out("Có thể dữ liệu vừa đổi (trùng lesson_no). Chạy lại dry-run rồi --execute lần nữa.")
+        return 1
     for item in changed:
         log.add(item.lesson.lesson_code, item.action)
     log.finish(counts)

@@ -643,6 +643,168 @@ def test_bank_read_of_an_unopened_timed_assignment_flag_off_is_unchanged():
 
 
 # ---------------------------------------------------------------------------
+# H59: the Course bank read and POST /api/quiz/course/full-retry, through the real routes
+# ---------------------------------------------------------------------------
+
+def _now_iso() -> str:
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).isoformat()
+
+
+class _TimedFake:
+    """Just enough Supabase for the real `get_bank_for_play` of a timed Course bank."""
+
+    def __init__(self, *, opened: bool):
+        self.rpc_calls: list[tuple[str, dict]] = []
+        snapshot = {
+            "opened_at": "2026-12-01T09:00:00+00:00",
+            "timed_limit_minutes": 30,
+            "timed_expires_at": "2999-12-01T09:30:00+00:00",
+        }
+        self._rows = {
+            "quiz_banks": [{"id": TEST_ID, "code": "C1-MIDTERM", "skill_area": "course", "meta": {}}],
+            "class_assignment_items": [snapshot],
+        }
+        self.opened = opened
+
+    def table(self, name):
+        rows = self._rows.get(name, [])
+
+        class _Q:
+            def __getattr__(_self, _attr):
+                return lambda *_a, **_k: _self
+
+            def execute(_self):
+                from unittest.mock import MagicMock
+                return MagicMock(data=rows)
+
+        return _Q()
+
+    def rpc(self, name, params):
+        self.rpc_calls.append((name, params))
+        from unittest.mock import MagicMock
+        out = MagicMock()
+        out.execute.return_value = MagicMock(
+            data=[{"timer_started_at": "2026-12-01T09:00:00+00:00",
+                   "session_id": "55555555-5555-4555-8555-555555555555"}])
+        return out
+
+
+def _bank_read_patches(fake: _TimedFake):
+    from routers import quiz
+    from services import quiz_service
+    item = {
+        "id": "item-timed", "assignment_id": "asg-timed",
+        "opened_at": _now_iso() if fake.opened else None,   # inside its 30-minute window
+        "due_at": None, "accepting": True, "passed_at": None, "submitted_at": None,
+        "mastery": None, "content_config": {"time_limit_minutes": 30},
+    }
+    return [
+        patch.object(quiz, "get_supabase_user", AsyncMock(return_value=USER)),
+        patch.object(quiz_service, "supabase_admin", fake),
+        patch.object(quiz_service, "_assignment_item_for_review", lambda *_a, **_k: item),
+        patch.object(quiz_service, "course_assignment_action_with_session_truth", lambda *_a, **_k: "continue"),
+        patch.object(quiz_service, "_bank_questions_for_play", lambda *_a, **_k: ([{"qid": "q-1", "type": "mcq", "prompt": "?"}], None)),
+        patch.object(quiz_service, "_word_cards_for", lambda *_a, **_k: {}),
+        patch.object(quiz_service, "_attach_article_urls", lambda *_a, **_k: None),
+        patch.object(quiz_service, "_resolve_question_audio", lambda *_a, **_k: None),
+        patch.object(quiz_service.grammar_quiz_session, "is_managed", lambda *_: False),
+        patch.object(quiz_service.grammar_quiz_session, "validate_bank_policy", lambda *_a, **_k: None),
+    ]
+
+
+def _get_bank(client):
+    return client.get(f"/api/quiz/banks/{TEST_ID}?class_item=item-timed", headers=AUTH)
+
+
+def test_bank_read_of_an_opened_timed_assignment_returns_the_bank_while_in_maintenance(client):
+    fake = _TimedFake(opened=True)
+    with _flag(True):
+        r = _run(_bank_read_patches(fake), lambda: _get_bank(client))
+    assert r.status_code == 200, r.text
+    assert r.json()["questions"], r.text
+    assert [name for name, _ in fake.rpc_calls] == ["quiz_start_timed_course_session"]
+    assert fake.rpc_calls[0][1]["p_create_if_missing"] is False   # a read never creates the session
+
+
+def test_bank_read_of_an_unopened_timed_assignment_is_refused_and_starts_nothing(client):
+    fake = _TimedFake(opened=False)
+    with _flag(True):
+        r = _run(_bank_read_patches(fake), lambda: _get_bank(client))
+    _assert_maintenance(r)
+    assert fake.rpc_calls == []          # no session created, no timer started
+
+
+def test_bank_read_of_an_unopened_timed_assignment_works_when_the_flag_is_off(client):
+    fake = _TimedFake(opened=False)
+    with _flag(False):
+        r = _run(_bank_read_patches(fake), lambda: _get_bank(client))
+    assert r.status_code == 200, r.text
+    assert [name for name, _ in fake.rpc_calls] == ["quiz_start_timed_course_session"]
+
+
+# full-retry only flips `section_attempt_pending` on an assignment whose latest attempt is already
+# recorded as `retry_full`: it starts no clock and creates no session (the session that follows goes
+# through POST /sessions, which is guarded). So it is running work and stays open in maintenance.
+
+def _full_retry_patches(*, opened: bool = True):
+    from routers import quiz
+    from services import quiz_service
+
+    item = {
+        "id": "item-1", "assignment_id": "asg-1", "updated_at": "2026-12-01T09:00:00+00:00",
+        "opened_at": "2026-12-01T08:00:00+00:00" if opened else None, "passed_at": None, "content_config": {},
+        "mastery": {"attempts": [{"phase": "run", "completed": True, "pct": 30, "next_action": "retry_full"}]},
+    }
+    writes: list[dict] = []
+
+    class _Table:
+        def update(self, payload):
+            writes.append(payload)
+            return self
+
+        def __getattr__(self, _attr):
+            return lambda *_a, **_k: self
+
+        def execute(self):
+            from unittest.mock import MagicMock
+            return MagicMock(data=[{"id": "item-1"}])
+
+    class _Db:
+        def table(self, _name):
+            return _Table()
+
+    patches = [
+        patch.object(quiz, "get_supabase_user", AsyncMock(return_value=USER)),
+        patch.object(quiz_service, "_assignment_item_for", lambda *_a, **_k: item),
+        patch.object(quiz_service, "supabase_admin", _Db()),
+    ]
+    return patches, writes
+
+
+def _post_full_retry(client):
+    return client.post("/api/quiz/course/full-retry", headers=AUTH, json={"bank_id": TEST_ID, "class_item": "item-1"})
+
+
+@pytest.mark.parametrize("opened", [True, False])
+def test_course_full_retry_only_flips_the_pending_flag_so_it_stays_open_in_maintenance(client, opened):
+    patches, writes = _full_retry_patches(opened=opened)
+    with _flag(True):
+        r = _run(patches, lambda: _post_full_retry(client))
+    assert r.status_code == 200, r.text
+    assert r.json() == {"ok": True, "item_id": "item-1", "attempt_no": 2, "already_started": False}
+    assert writes and writes[0]["mastery"]["section_attempt_pending"] is True
+
+
+def test_course_full_retry_flag_off_is_unchanged(client):
+    patches, _ = _full_retry_patches()
+    with _flag(False):
+        r = _run(patches, lambda: _post_full_retry(client))
+    assert r.status_code == 200, r.text
+    assert r.json()["attempt_no"] == 2
+
+
+# ---------------------------------------------------------------------------
 # Mock exam: POST /api/mock-exams/{code}/sittings (new sitting vs resume)
 # ---------------------------------------------------------------------------
 

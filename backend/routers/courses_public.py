@@ -19,6 +19,7 @@ from config import settings
 from database import supabase_admin
 from routers.auth import get_supabase_user
 from services import entitlements as ent
+from services.course_outline import public_outline
 
 logger = logging.getLogger(__name__)
 
@@ -70,9 +71,10 @@ def fetch_course_codes(course_ids) -> dict[str, str]:
 
 
 def _outline_for(product: dict) -> dict:
-    """The single joint for course lessons (G07, COURSELESSON). Until G07 owns
-    ``course_lessons`` both fields are null."""
-    return {"lesson_count": None, "chapters": None}
+    """The single joint for course lessons (G07, COURSELESSON-0064 FR-044):
+    ``course_outline.public_outline``. A course with no published lesson gives
+    ``lesson_count``/``chapters`` = null, the G04 shape."""
+    return public_outline(product)
 
 
 # ── Presentation ──────────────────────────────────────────────────────────
@@ -144,7 +146,7 @@ def viewer_for(product: dict, rows: Optional[list[dict]], open_orders: Optional[
     }
 
 
-def catalog_item(product: dict, viewer: dict) -> dict:
+def catalog_item(product: dict, viewer: dict, outline: dict) -> dict:
     presentation = product.get("presentation") if isinstance(product.get("presentation"), dict) else {}
     expected = product.get("expected_open_on")
     return {
@@ -162,7 +164,7 @@ def catalog_item(product: dict, viewer: dict) -> dict:
         **carry_fields(),
         "level_from": _text(presentation.get("level_from")),
         "level_to": _text(presentation.get("level_to")),
-        "lesson_count": _outline_for(product)["lesson_count"],
+        "lesson_count": outline["lesson_count"],
         "author": _author(presentation.get("author")),
         "features": list(product.get("features") or []),
         "expected_open_on": str(expected) if expected else None,
@@ -189,8 +191,13 @@ async def list_courses(authorization: Optional[str] = Header(None)):
     except Exception as exc:
         logger.warning("[courses] catalog read failed: %s", exc)
         raise _error(503, "catalog_unavailable", "Danh sách khoá học tạm thời chưa tải được. Bạn thử lại sau ít phút nhé.")
+    try:
+        outlines = await asyncio.to_thread(lambda: [_outline_for(p) for p in products])
+    except Exception as exc:
+        logger.warning("[courses] outline read failed: %s", exc)
+        raise _error(503, "catalog_unavailable", "Danh sách khoá học tạm thời chưa tải được. Bạn thử lại sau ít phút nhé.")
     now = datetime.now(timezone.utc)
-    return {"items": [catalog_item(p, viewer_for(p, rows, orders, now)) for p in products]}
+    return {"items": [catalog_item(p, viewer_for(p, rows, orders, now), o) for p, o in zip(products, outlines)]}
 
 
 @router.get("/{slug}")
@@ -202,6 +209,7 @@ async def get_course(slug: str, authorization: Optional[str] = Header(None)):
             raise _error(404, "course_not_found", "Không tìm thấy khoá học này.")
         rows, orders = await asyncio.to_thread(_viewer_reads, user)
         codes = await asyncio.to_thread(fetch_course_codes, [products[0]["course_id"]])
+        outline = await asyncio.to_thread(_outline_for, products[0])
     except HTTPException:
         raise
     except Exception as exc:
@@ -210,10 +218,10 @@ async def get_course(slug: str, authorization: Optional[str] = Header(None)):
     product = products[0]
     now = datetime.now(timezone.utc)
     presentation = product.get("presentation") if isinstance(product.get("presentation"), dict) else {}
-    item = catalog_item(product, viewer_for(product, rows, orders, now))
+    item = catalog_item(product, viewer_for(product, rows, orders, now), outline)
     item.update({
         "course_code": codes.get(str(product["course_id"])),
         "faq": _faq(presentation.get("faq")),
-        "chapters": _outline_for(product)["chapters"],
+        "chapters": outline["chapters"],
     })
     return item

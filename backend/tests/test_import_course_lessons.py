@@ -253,3 +253,74 @@ def test_build_plan_marks_unchanged_only_when_every_written_field_matches():
     existing[0]["title"] = "khác"
     changed, _, _ = build_plan(parsed, existing, {})
     assert [i.action for i in changed] == ["update", "unchanged", "unchanged"]
+
+
+# ── H60: hardening of the importer (Low notes of #2806) ──────────────────
+
+
+def _rewrite(src, rel, old, new):
+    f = src / rel
+    f.write_text(f.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+
+
+@pytest.mark.parametrize("ref", ["abc?autoplay=1", "../../x", "https://youtu.be/dQw4w9WgXcQ", "short", "dQw4w9WgXcQ1"])
+def test_youtube_ref_must_be_an_eleven_char_video_id(tmp_path, ref):
+    src = copy_fixture(tmp_path)
+    _rewrite(src, "S01-nen-tang/B01.md", "ref: dQw4w9WgXcQ", f'ref: "{ref}"')
+    code, lines = run(FakeDb(), source=src, execute=True)
+    assert code == 1
+    assert any("S01-nen-tang/B01.md" in l and "youtube" in l for l in lines if l.startswith("LỖI"))
+
+
+def test_private_host_ref_is_not_held_to_the_youtube_format(tmp_path):
+    parsed = parse_course_dir(FIXTURE, "C1")
+    assert parsed.problems == [] and parsed.lessons[2].video_source == "private_host"
+
+
+def test_lesson_code_with_a_trailing_newline_is_refused(tmp_path):
+    src = copy_fixture(tmp_path)
+    _rewrite(src, "S01-nen-tang/B02.md", "lesson_code: B02", 'lesson_code: "B02\\n"')
+    parsed = parse_course_dir(src, "C1")
+    assert any("lesson_code" in p.message for p in parsed.problems)
+
+
+def test_a_non_utf8_file_is_a_reported_problem_not_a_traceback(tmp_path):
+    src = copy_fixture(tmp_path)
+    (src / "S01-nen-tang" / "B02.md").write_bytes(b"---\nlesson_code: B02\n---\n\xff\xfe\x00bad")
+    db = FakeDb()
+    code, lines = run(db, source=src, execute=True)
+    assert code == 1 and db.upsert_calls == []
+    assert any("S01-nen-tang/B02.md" in l and "UTF-8" in l for l in lines)
+
+
+def test_an_oversized_file_is_refused(tmp_path, monkeypatch):
+    from services import course_lesson_import as svc
+    monkeypatch.setattr(svc, "MAX_FILE_BYTES", 50)
+    code, lines = run(FakeDb(), source=copy_fixture(tmp_path), execute=True)
+    assert code == 1 and any("lớn hơn" in l for l in lines)
+
+
+def test_a_misnamed_stage_folder_is_warned_not_silently_skipped(tmp_path):
+    src = copy_fixture(tmp_path)
+    (src / "s03-sai-ten").mkdir()
+    code, lines = run(FakeDb(), source=src)
+    assert code == 0
+    assert any(l.startswith("CẢNH BÁO") and "s03-sai-ten" in l for l in lines)
+
+
+def test_a_failed_upsert_stops_with_a_short_message_and_exit_1():
+    class Boom(FakeDb):
+        def table(self, name):
+            q = super().table(name)
+            if name == "course_lessons":
+                orig = q.execute
+                def execute():
+                    if q.pending:
+                        raise RuntimeError("duplicate key value violates unique constraint " + "x" * 2000)
+                    return orig()
+                q.execute = execute
+            return q
+    code, lines = run(Boom(), execute=True)
+    assert code == 1
+    assert any("Chạy lại dry-run" in l for l in lines)
+    assert max(len(l) for l in lines) < 700

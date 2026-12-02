@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, Suspense, type ComponentProps, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
@@ -37,10 +37,31 @@ import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { clockTime } from '@/lib/exam-room/submit-guard.mjs';
 import { clearLocalCopy, localCopyExpiry, planLocalCopyReplay, readLocalCopy, removeAckedFromCopy, writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
 import type { ExamRoomQuestion, ExamRoomSaveStatus, ExamRoomSection, ExamRoomSession, ExamRoomSubmitOutcome } from '@/components/exam-room/types';
-import { ReadingExamRoom, ReadingRoomPassword, ReadingRoomPrestart, ReadingRoomState, type ReadingAskItem } from './reading-exam-room';
+import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
+import type * as ReadingRoomModule from './reading-exam-room';
+import type { ReadingAskItem } from './reading-exam-room';
 
 type AnswerMap = Map<number, string>;
 type SaveState = Map<number, 'pending' | 'retrying' | 'failed'>;
+// EXAMREAD-0067 H49.5: the room is loaded on first use (same pattern as the Writing/Quiz rooms), so a
+// Reading page with the flag off never downloads the frame, tokens, base.css or fonts. LegacyRoomRoot
+// (inside lazyLegacyRoom) brings av2-root, the font classes, tokens.css and base.css.
+function lazyReadingRoomPiece<P extends object>(load: () => Promise<ComponentType<P>>): ComponentType<P> {
+  const Piece = lazyLegacyRoom<P>(load);
+  function ReadingRoomPiece(props: P) {
+    return <Suspense fallback={<main className="exam-state-shell" role="status"><p className="exam-state-msg">Loading the test</p></main>}><Piece {...props} /></Suspense>;
+  }
+  return ReadingRoomPiece;
+}
+const ReadingExamRoom = lazyReadingRoomPiece<ComponentProps<typeof ReadingRoomModule.ReadingExamRoom>>(
+  () => import('./reading-exam-room').then((m) => m.ReadingExamRoom));
+const ReadingRoomPassword = lazyReadingRoomPiece<ComponentProps<typeof ReadingRoomModule.ReadingRoomPassword>>(
+  () => import('./reading-exam-room').then((m) => m.ReadingRoomPassword));
+const ReadingRoomPrestart = lazyReadingRoomPiece<ComponentProps<typeof ReadingRoomModule.ReadingRoomPrestart>>(
+  () => import('./reading-exam-room').then((m) => m.ReadingRoomPrestart));
+const ReadingRoomState = lazyReadingRoomPiece<ComponentProps<typeof ReadingRoomModule.ReadingRoomState>>(
+  () => import('./reading-exam-room').then((m) => m.ReadingRoomState));
+
 type ExamPhase = 'loading' | 'error' | 'prestart' | 'inprogress' | 'submitting' | 'capture' | 'results' | 'sealed';
 
 type Passage = {
@@ -1536,7 +1557,7 @@ export function ReadingExamSession() {
       overdue={resumeAvailable && attempt?.submit_deadline_passed === true}
       onResume={resume}
       onStart={() => void startFresh()} />;
-    if (phase === 'sealed') return <ReadingRoomState kind="loading" backHref={backHref} />;
+    if (phase === 'sealed') return <ReadingRoomState kind="sealed" backHref={backHref} />;
     if (!['inprogress', 'submitting'].includes(phase) || !test) return null;
 
     const sections: ExamRoomSection[] = passages.map((passage) => {
