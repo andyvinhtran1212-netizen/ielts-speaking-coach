@@ -42,6 +42,7 @@ from services.server_timing import (
 )
 from routers.sessions import router as sessions_router
 from routers.courses_public import router as courses_public_router
+from routers.course_learner import router as course_learner_router
 from routers.me_access import router as me_access_router
 from routers.enrollment import router as enrollment_router
 from routers.account_data import router as account_data_router
@@ -58,6 +59,7 @@ from services.request_context import request_id_scope
 from routers.cohorts import router as cohorts_router
 from routers.admin_courses import router as admin_courses_router
 from routers.admin_class_lessons import router as admin_class_lessons_router
+from routers.admin_course_lessons import router as admin_course_lessons_router
 from routers.admin_class_assignments import router as admin_class_assignments_router
 from routers.class_student import router as class_student_router
 from routers.advanced_vocab import (
@@ -125,6 +127,8 @@ from routers.course_pronunciation import router as course_pronunciation_router
 from routers.reading_student import router as reading_student_router
 from routers.feedback import router as feedback_router
 from routers.review_notes import router as review_notes_router
+from routers.contact import router as contact_router
+from routers.trial import router as trial_router
 from routers.course_open_alerts import router as course_open_alerts_router
 from routers.kp import router as kp_router
 from routers.exams import router as exams_router
@@ -303,6 +307,7 @@ app.include_router(cohorts_router)
 app.include_router(admin_courses_router)
 app.include_router(admin_commerce_router)
 app.include_router(admin_class_lessons_router)
+app.include_router(admin_course_lessons_router)
 app.include_router(admin_class_assignments_router)
 app.include_router(grammar_lesson_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(admin_grammar_lesson_router)
@@ -335,6 +340,7 @@ app.include_router(admin_instructors_router)
 app.include_router(admin_students_router)
 app.include_router(writing_student_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(courses_public_router, dependencies=_ACTIVE_LEARNER)
+app.include_router(course_learner_router, dependencies=_ACTIVE_LEARNER)  # COURSELESSON-0064 T19b
 app.include_router(me_access_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(enrollment_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(account_data_router, dependencies=_ACTIVE_LEARNER)  # ACCOUNTDATA-0100
@@ -368,6 +374,8 @@ app.include_router(mock_attempt_flags_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(feedback_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(review_notes_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(course_open_alerts_router, dependencies=_ACTIVE_LEARNER)
+app.include_router(trial_router, dependencies=_ACTIVE_LEARNER)  # FREETRIAL-0047 T002; status exempt in activation_gate
+app.include_router(contact_router, dependencies=_ACTIVE_LEARNER)  # ENROLL-0060 T07; exempt in activation_gate
 app.include_router(kp_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(exams_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(admin_exams_router)

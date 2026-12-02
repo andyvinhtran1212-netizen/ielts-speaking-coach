@@ -2502,6 +2502,40 @@ export interface paths {
         patch: operations["update_lesson_admin_cohorts__cohort_id__lessons__lesson_id__patch"];
         trace?: never;
     };
+    "/admin/courses/{course_id}/lessons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Course Lessons */
+        get: operations["list_course_lessons_admin_courses__course_id__lessons_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/course-lessons/{lesson_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Course Lesson */
+        patch: operations["patch_course_lesson_admin_course_lessons__lesson_id__patch"];
+        trace?: never;
+    };
     "/admin/cohorts/{cohort_id}/listening-skill-drills": {
         parameters: {
             query?: never;
@@ -6691,6 +6725,57 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/course/{course_code}/lessons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Course Lessons */
+        get: operations["course_lessons_api_course__course_code__lessons_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/course/{course_code}/lessons/{lesson_code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Course Lesson */
+        get: operations["course_lesson_api_course__course_code__lessons__lesson_code__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/course/lessons/{lesson_id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Save Progress */
+        patch: operations["save_progress_api_course_lessons__lesson_id__progress_patch"];
         trace?: never;
     };
     "/api/me/courses": {
@@ -12585,6 +12670,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reading/test/attempts/{attempt_id}/abandon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Abandon Reading Test Attempt
+         * @description EXAMREAD-0067 FR-012: abandon a self-selected Reading test.
+         *
+         *     Bearer only (a share-link guest has no Bearer: 401). 200
+         *     ``{attempt_id, status: "abandoned"}``, also when repeated. 404 when the
+         *     attempt is not the caller's. 409 ``{"reason": ...}``: ``already_submitted``,
+         *     ``not_self_selected`` (class item, mock sitting), ``resume_expired``,
+         *     ``time_expired`` (past ``time_limit``: the auto-submit has priority).
+         *     An abandoned attempt has no result.
+         */
+        post: operations["abandon_reading_test_attempt_api_reading_test_attempts__attempt_id__abandon_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reading/test/{test_id}/attempts/in-progress": {
         parameters: {
             query?: never;
@@ -12805,6 +12917,40 @@ export interface paths {
         get: operations["my_open_alerts_api_me_open_alerts_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/trial/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Trial Status */
+        get: operations["trial_status_api_trial_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/contact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send Contact Message */
+        post: operations["send_contact_message_api_contact_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -14260,6 +14406,28 @@ export interface paths {
          *     never attach work the student didn't do.
          */
         post: operations["admin_record_speaking_admin_mock_exams_sittings__sitting_id__record_speaking_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/mock-exams/sittings/{sitting_id}/writing-not-applicable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Writing Not Applicable
+         * @description MOCKLRONLY-0104: record that Writing does not apply to ONE closed
+         *     sequential sitting whose configured Listening/Reading are submitted, then
+         *     queue its review. Admin only; never releases results.
+         */
+        post: operations["writing_not_applicable_admin_mock_exams_sittings__sitting_id__writing_not_applicable_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -18257,6 +18425,27 @@ export interface components {
             /** Received Vnd */
             received_vnd?: number | null;
         };
+        /** ContactIn */
+        ContactIn: {
+            /** Name */
+            name: string;
+            /** Email */
+            email: string;
+            /**
+             * Topic
+             * @enum {string}
+             */
+            topic: "enrollment" | "account" | "content" | "other";
+            /** Body */
+            body: string;
+            /** Website */
+            website?: string | null;
+        };
+        /** ContactOkOut */
+        ContactOkOut: {
+            /** Ok */
+            ok: boolean;
+        };
         /** ContentApprovalBody */
         ContentApprovalBody: {
             /**
@@ -21994,6 +22183,13 @@ export interface components {
              */
             is_published: boolean;
         };
+        /** LessonFlagsPatch */
+        LessonFlagsPatch: {
+            /** Is Published */
+            is_published?: boolean | null;
+            /** Is Preview */
+            is_preview?: boolean | null;
+        };
         /** LessonOut */
         LessonOut: {
             /** Lesson Id */
@@ -23201,6 +23397,22 @@ export interface components {
             /** Items */
             items: components["schemas"]["LoginEventOut"][];
         };
+        /** MaintenanceDetail */
+        MaintenanceDetail: {
+            /** Error Code */
+            error_code: string;
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        };
+        /**
+         * MaintenanceResponse
+         * @description Body of the 503 a guarded route sends during planned maintenance.
+         */
+        MaintenanceResponse: {
+            detail: components["schemas"]["MaintenanceDetail"];
+        };
         /** ManagedGrammarSessionState */
         ManagedGrammarSessionState: {
             /**
@@ -23349,7 +23561,10 @@ export interface components {
         };
         /** MyEssayDetailOut */
         MyEssayDetailOut: {
-            /** Essay */
+            /**
+             * Essay
+             * @description The essay row. Besides its columns it carries two read-only keys: 'review_mode' ('ai_instant' = the AI grade is released at once, 'teacher_review' = a teacher releases it; null = the setting is empty, the class/admin flow; the key is absent when it could not be read) and 'credit_source' ('online' or 'class': where the grading credit came from; null when unknown or the essay holds no credit).
+             */
             essay: {
                 [key: string]: unknown;
             };
@@ -24179,6 +24394,19 @@ export interface components {
              */
             review_count: number;
         };
+        /** ProgressPatch */
+        ProgressPatch: {
+            /** Video Position Seconds */
+            video_position_seconds?: number | null;
+            /** Position Epoch */
+            position_epoch?: number | null;
+            /** Position Seq */
+            position_seq?: number | null;
+            /** Completed */
+            completed?: boolean | null;
+            /** Opened */
+            opened?: boolean | null;
+        };
         /**
          * PromptAnalysisReview
          * @description Admin approval of a Task 1 answer key. `analysis` is the (possibly
@@ -24958,10 +25186,20 @@ export interface components {
             /** Analysis Level */
             analysis_level?: number | null;
         };
-        /** RegradeRequestBody */
+        /**
+         * RegradeRequestBody
+         * @description Old shape ``{reason}`` (50-500) or new shape ``{reason_code, note?}``.
+         *
+         *     Validated by hand in :func:`_resolve_regrade_reason` so every failure uses
+         *     the ``{"detail": {"error_code", "message"}}`` envelope (RESULTSHEET-0065).
+         */
         RegradeRequestBody: {
             /** Reason */
-            reason: string;
+            reason?: string | null;
+            /** Reason Code */
+            reason_code?: string | null;
+            /** Note */
+            note?: string | null;
         };
         /** Rejected */
         Rejected: {
@@ -27985,6 +28223,26 @@ export interface components {
             /** Writing Skill */
             writing_skill: string;
         };
+        /** WritingNotApplicableBody */
+        WritingNotApplicableBody: {
+            /** Reason */
+            reason: string;
+        };
+        /** WritingNotApplicableResponse */
+        WritingNotApplicableResponse: {
+            /** Sitting Id */
+            sitting_id: string;
+            /** Status */
+            status?: string | null;
+            /** Writing Not Applicable */
+            writing_not_applicable: boolean;
+            /** Writing Not Applicable At */
+            writing_not_applicable_at?: string | null;
+            /** Review Id */
+            review_id?: string | null;
+            /** Already Marked */
+            already_marked: boolean;
+        };
         /** WritingOverviewOut */
         WritingOverviewOut: {
             /** Essays Total */
@@ -28920,6 +29178,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
                 };
             };
         };
@@ -33141,6 +33408,80 @@ export interface operations {
             };
         };
     };
+    list_course_lessons_admin_courses__course_id__lessons_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                course_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_course_lesson_admin_course_lessons__lesson_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                lesson_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LessonFlagsPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_assignable_listening_drills_admin_cohorts__cohort_id__listening_skill_drills_get: {
         parameters: {
             query?: never;
@@ -34238,6 +34579,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
                 };
             };
         };
@@ -40031,6 +40381,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
+                };
+            };
         };
     };
     find_my_writing_admission_api_writing_my_assignments__assignment_id__admission_intents__launch_nonce__get: {
@@ -40102,6 +40461,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
+                };
+            };
         };
     };
     execute_my_writing_admission_api_writing_my_assignments__assignment_id__admissions__command_id__execute_post: {
@@ -40138,6 +40506,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
                 };
             };
         };
@@ -40243,6 +40620,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
                 };
             };
         };
@@ -40507,6 +40893,116 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    course_lessons_api_course__course_code__lessons_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                course_code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    course_lesson_api_course__course_code__lessons__lesson_code__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                course_code: string;
+                lesson_code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_progress_api_course_lessons__lesson_id__progress_patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                lesson_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProgressPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -43492,6 +43988,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
+                };
+            };
         };
     };
     get_d1_session_api_exercises_d1_sessions__session_id__get: {
@@ -45188,6 +45693,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
                 };
             };
         };
@@ -48238,6 +48752,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
+                };
+            };
         };
     };
     session_detail_api_vocabulary_sets_sessions__session_id__get: {
@@ -49665,6 +50188,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
+                };
+            };
         };
     };
     course_writing_state_api_quiz_course_writing_get: {
@@ -50121,6 +50653,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
+                };
+            };
         };
     };
     list_vocab_passages_api_reading_vocab_get: {
@@ -50551,6 +51092,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
+                };
+            };
         };
     };
     start_reading_test_attempt_api_reading_test__test_id__attempts_post: {
@@ -50589,6 +51139,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
                 };
             };
         };
@@ -50675,6 +51234,39 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Reading-Anon"?: string | null;
+            };
+            path: {
+                attempt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    abandon_reading_test_attempt_api_reading_test_attempts__attempt_id__abandon_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
             };
             path: {
                 attempt_id: string;
@@ -51235,6 +51827,72 @@ export interface operations {
             };
         };
     };
+    trial_status_api_trial_status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_contact_message_api_contact_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactOkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     submit_microcheck_answers_api_kp_microcheck_answers_post: {
         parameters: {
             query?: never;
@@ -51630,6 +52288,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
                 };
             };
         };
@@ -53650,6 +54317,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    writing_not_applicable_admin_mock_exams_sittings__sitting_id__writing_not_applicable_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                sitting_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WritingNotApplicableBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WritingNotApplicableResponse"];
                 };
             };
             /** @description Validation Error */

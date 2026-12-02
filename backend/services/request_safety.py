@@ -132,12 +132,25 @@ def request_client_ip(request):
                           request.client.host if request.client else None)
 
 
+# Free-trial write routes (0047 FR-035, SA N11/N18). Bound by (method, path)
+# whatever the Content-Type: FastAPI would otherwise parse an unbounded body
+# before the handler can refuse it. Chunked bodies without Content-Length are
+# cut by the byte counter in bounded_receive.
+TRIAL_BODY_LIMITS = {
+    ('POST', '/api/trial/speaking/answers'): 3 * 1024 * 1024,
+    ('POST', '/api/trial/writing/submissions'): 64 * 1024,
+    ('POST', '/api/trial/activate'): 4 * 1024,
+}
+
+
 class RequestSafetyMiddleware:
     def __init__(self, app, *, upload_limit=64 * 1024 * 1024,
                  log_limit=64 * 1024, log_per_minute=600,
                  analytics_limit=16 * 1024, analytics_per_minute=300,
                  log_per_client_per_minute=60, analytics_per_client_per_minute=120,
                  max_tracked_clients=10_000,
+                 contact_limit=32 * 1024, contact_per_minute=300,
+                 contact_per_client_per_minute=20,
                  fulltest_upload_limit=68 * 1024 * 1024):
         self.app = app
         self.upload_limit = upload_limit
@@ -151,11 +164,16 @@ class RequestSafetyMiddleware:
         self.analytics_per_minute = analytics_per_minute
         self.log_per_client_per_minute = log_per_client_per_minute
         self.analytics_per_client_per_minute = analytics_per_client_per_minute
+        self.contact_limit = contact_limit
+        self.contact_per_minute = contact_per_minute
+        self.contact_per_client_per_minute = contact_per_client_per_minute
         self.max_tracked_clients = max_tracked_clients
         self._log_times = deque()
         self._analytics_times = deque()
         self._log_clients = {}
         self._analytics_clients = {}
+        self._contact_times = deque()
+        self._contact_clients = {}
 
     @staticmethod
     def _client_key(scope):
@@ -186,8 +204,12 @@ class RequestSafetyMiddleware:
         is_log = scope.get('method') == 'POST' and scope.get('path', '').rstrip('/') == '/api/error-logs'
         is_analytics = (scope.get('method') == 'POST'
                         and scope.get('path', '').rstrip('/') == '/api/analytics/events')
+        is_contact = (scope.get('method') == 'POST'
+                      and scope.get('path', '').rstrip('/') == '/api/contact')
         multipart = headers.get(b'content-type', b'').lower().startswith(b'multipart/form-data')
-        if not is_log and not is_analytics and not multipart:
+        trial_limit = TRIAL_BODY_LIMITS.get(
+            (scope.get('method'), scope.get('path', '').rstrip('/')))
+        if trial_limit is None and not is_log and not is_analytics and not is_contact and not multipart:
             return await self.app(scope, receive, send)
 
         now = time.monotonic()
@@ -200,12 +222,16 @@ class RequestSafetyMiddleware:
             times.append(now)
             return False
 
-        if is_log or is_analytics:
+        if is_log or is_analytics or is_contact:
             key = self._client_key(scope)
             if is_log:
                 clients, client_budget = self._log_clients, self.log_per_client_per_minute
                 worker, worker_budget = self._log_times, self.log_per_minute
                 detail = 'Logging rate limit reached'
+            elif is_contact:
+                clients, client_budget = self._contact_clients, self.contact_per_client_per_minute
+                worker, worker_budget = self._contact_times, self.contact_per_minute
+                detail = 'Contact rate limit reached'
             else:
                 clients, client_budget = self._analytics_clients, self.analytics_per_client_per_minute
                 worker, worker_budget = self._analytics_times, self.analytics_per_minute
@@ -216,7 +242,10 @@ class RequestSafetyMiddleware:
                     or rate_limited(worker, worker_budget)):
                 return await JSONResponse({'detail': detail}, 429,
                                           headers={'Retry-After': '60'})(scope, receive, send)
-        limit = self.log_limit if is_log else self.analytics_limit if is_analytics else self.upload_limit
+        limit = (self.log_limit if is_log else self.analytics_limit if is_analytics
+                 else self.contact_limit if is_contact else self.upload_limit)
+        if trial_limit is not None:
+            limit = trial_limit
         if (multipart and scope.get('method') == 'POST'
                 and scope.get('path', '').rstrip('/') == '/admin/listening/import-fulltest/commit'):
             limit = self.fulltest_upload_limit

@@ -31,7 +31,7 @@ import hashlib
 import logging
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile
@@ -40,6 +40,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from config import settings
 from database import supabase_admin
+from services.maintenance_guard import ablock_new_work, ablock_new_work_unless_resuming
+from services.maintenance_guard import MAINTENANCE_RESPONSES
 from services.core_attempt_observation import bind_owned_attempt, observe_operation
 from routers.auth import get_supabase_user
 from services.public_cache import cacheable_json
@@ -467,7 +469,14 @@ class MyEssayFeedbackOut(BaseModel):
 class MyEssayDetailOut(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    essay: dict
+    essay: dict = Field(description=(
+        "The essay row. Besides its columns it carries two read-only keys: "
+        "'review_mode' ('ai_instant' = the AI grade is released at once, "
+        "'teacher_review' = a teacher releases it; null = the setting is empty, "
+        "the class/admin flow; the key is absent when it could not be read) and "
+        "'credit_source' ('online' or 'class': where the grading credit came "
+        "from; null when unknown or the essay holds no credit)."
+    ))
     feedback: Optional[MyEssayFeedbackOut]
     instructor_note: Optional[str]
 
@@ -537,6 +546,35 @@ def _band_source(essay_id: str, current: dict) -> BandSource:
     if picks and _mix_keeps_ai_bands(current, picks, by_version):
         return "ai"
     return "teacher"
+
+
+_REVIEW_MODES = ("ai_instant", "teacher_review")
+
+
+_REVIEW_MODE_UNKNOWN = object()
+
+
+def _essay_review_meta(essay_id: str, student_id: str) -> tuple[Any, Optional[str]]:
+    """``(review_mode, credit_source)`` for one of the student's own essays.
+
+    Separate reads on purpose: ``review_mode`` is a migration-384 column, and
+    adding it to the main projection would turn a missing column into a 500.
+    ``review_mode`` is ``None`` only when the column itself is NULL (the class/admin
+    flow, RESULTSHEET-0065 FR-051); on a failed read or an unrecognised value it is
+    ``_REVIEW_MODE_UNKNOWN`` so the caller leaves the key out and the sheet claims
+    no return path. ``credit_source`` is ``None`` when unknown."""
+    review_mode: Any = _REVIEW_MODE_UNKNOWN
+    try:
+        rows = (
+            supabase_admin.table("writing_essays").select("review_mode")
+            .eq("id", essay_id).eq("student_id", student_id).limit(1).execute().data or []
+        )
+        value = rows[0].get("review_mode") if rows else None
+        if rows and (value is None or value in _REVIEW_MODES):
+            review_mode = value
+    except Exception as exc:
+        logger.info("[writing-student] review_mode unavailable essay=%s: %s", essay_id, exc)
+    return review_mode, credits.fetch_writing_credit_source(essay_id)
 
 
 @router.get("/my-essays/{essay_id}", response_model=MyEssayDetailOut)
@@ -656,6 +694,15 @@ async def get_my_essay(
                 "[writing-student] note fetch failed essay=%s: %s",
                 essay_id, e,
             )
+
+    # FR-051 (read only): how the essay is returned and where its credit came
+    # from, so the result sheet can say so. Offloaded (sync DB reads) and never
+    # fatal: a missing column (migration 384 not applied) or any error -> the review_mode key is left out (the sheet then claims no return path), credit_source null.
+    review_mode, essay["credit_source"] = await asyncio.to_thread(
+        _essay_review_meta, essay_id, student["id"],
+    )
+    if review_mode is not _REVIEW_MODE_UNKNOWN:
+        essay["review_mode"] = review_mode
 
     attach_signed_image_urls([essay])   # ownership checked by the SELECT above
     return {
@@ -2422,13 +2469,21 @@ async def get_my_writing_entry(assignment_id: UUID, response: Response,
     return _writing_entry_payload(result)
 
 
-@router.post("/my-assignments/{assignment_id}/baseline-entry", response_model=WritingEntryResponse)
+def _writing_assignment_started(student_id: str, assignment_id) -> bool:
+    """True when the assignment's clock is already running (a resume, not new work)."""
+    res = (supabase_admin.table("writing_assignments").select("started_at")
+           .eq("id", str(assignment_id)).eq("student_id", student_id).limit(1).execute())
+    return bool(res.data and res.data[0].get("started_at"))
+
+
+@router.post("/my-assignments/{assignment_id}/baseline-entry", response_model=WritingEntryResponse, responses=MAINTENANCE_RESPONSES)
 async def enter_my_writing_baseline(assignment_id: UUID, body: WritingBaselineEnter, response: Response,
                                    student: dict = Depends(require_writing_permission)):
     """Revalidate baseline under locks; never adopt it into an eligible episode."""
     response.headers["Cache-Control"] = "private, no-store"
     try:
         core_admission.require_admission_access("fn_enter_writing_baseline", {"p_allow_start": body.allow_start})
+        await ablock_new_work_unless_resuming(lambda: _writing_assignment_started(student["id"], assignment_id))  # FR-016
         await asyncio.to_thread(_require_class_accepts_admission, student["id"], str(assignment_id))
         result = await core_admission.enter_writing_baseline(UUID(student["user_id"]), UUID(student["id"]),
             assignment_id, body.launch_nonce, body.allow_start)
@@ -2451,7 +2506,7 @@ async def find_my_writing_admission(assignment_id: UUID, launch_nonce: UUID, res
     return {"found": result is not None, "admission": _writing_admission_payload(result) if result is not None else None}
 
 
-@router.post("/my-assignments/{assignment_id}/admissions", response_model=WritingAdmissionResponse)
+@router.post("/my-assignments/{assignment_id}/admissions", response_model=WritingAdmissionResponse, responses=MAINTENANCE_RESPONSES)
 async def prepare_my_writing_admission(
     assignment_id: UUID, body: WritingAdmissionPrepare, response: Response,
     student: dict = Depends(require_writing_permission),
@@ -2464,6 +2519,7 @@ async def prepare_my_writing_admission(
     response.headers["Cache-Control"] = "private, no-store"
     try:
         core_admission.require_admission_access("fn_prepare_writing_admission")
+        await ablock_new_work_unless_resuming(lambda: _writing_assignment_started(student["id"], assignment_id))  # FR-016
         await asyncio.to_thread(_require_class_accepts_admission, student["id"], str(assignment_id))
         result = await core_admission.prepare_writing_admission(
             UUID(student["user_id"]), UUID(student["id"]), assignment_id, body.launch_nonce)
@@ -2472,7 +2528,7 @@ async def prepare_my_writing_admission(
     return _writing_admission_payload(result)
 
 
-@router.post("/my-assignments/{assignment_id}/admissions/{command_id}/execute", response_model=WritingAdmissionResponse)
+@router.post("/my-assignments/{assignment_id}/admissions/{command_id}/execute", response_model=WritingAdmissionResponse, responses=MAINTENANCE_RESPONSES)
 async def execute_my_writing_admission(
     assignment_id: UUID, command_id: UUID, body: WritingAdmissionExecute, response: Response,
     student: dict = Depends(require_writing_permission),
@@ -2485,6 +2541,7 @@ async def execute_my_writing_admission(
     response.headers["Cache-Control"] = "private, no-store"
     try:
         core_admission.require_admission_access("fn_execute_writing_admission")
+        await ablock_new_work_unless_resuming(lambda: _writing_assignment_started(student["id"], assignment_id))  # FR-016
         await asyncio.to_thread(_require_class_accepts_admission, student["id"], str(assignment_id))
         result = await core_admission.execute_writing_admission(
             UUID(student["user_id"]), UUID(student["id"]), assignment_id, command_id, body.generation)
@@ -2526,7 +2583,7 @@ async def get_my_writing_admission(
     return _writing_admission_payload(result)
 
 
-@router.post("/my-assignments/{assignment_id}/start")
+@router.post("/my-assignments/{assignment_id}/start", responses=MAINTENANCE_RESPONSES)
 @observe_operation("writing_assignment", "start", correlate_by=("assignment_id",))
 async def start_assignment(
     assignment_id: UUID,
@@ -2582,6 +2639,10 @@ async def start_assignment(
     # was already running before the archive is not a new start.
     await asyncio.to_thread(_require_class_accepts_work, {**row, "id": str(assignment_id)})
     _require_writing_renderer_lease(row)
+    # FR-016 maintenance: a clock that is already running is never paused (re-click
+    # on "Làm bài" is a no-op for it); only the FIRST start of an assignment is new work.
+    if not row.get("started_at"):
+        await ablock_new_work()
 
     update_payload: dict = {}
     if row["status"] == "pending":
@@ -2862,8 +2923,75 @@ async def get_published_tip(
 # essay (Phase 1) — a duplicate surfaces as 409.
 
 
+REGRADE_REASON_LABELS = {
+    "score_lower": "Điểm thấp hơn mình nghĩ",
+    "feedback_mismatch": "Nhận xét không khớp bài",
+    "ai_false_flag": "AI bắt lỗi sai",
+    "wrong_submission": "Nộp nhầm bài",
+    "other": "Khác",
+}
+REGRADE_NOTE_MAX = 300
+
+
+def _is_undefined_column(exc: Exception) -> bool:
+    """PostgREST/Postgres 'column does not exist' (42703 / PGRST204) — i.e. the
+    database has not had migration 507 applied yet."""
+    msg = str(exc).lower()
+    return "42703" in msg or "pgrst204" in msg or (
+        "column" in msg and "does not exist" in msg
+    ) or ("could not find" in msg and "column" in msg)
+
+
+def _regrade_422(error_code: str, message: str) -> HTTPException:
+    return HTTPException(422, {"error_code": error_code, "message": message})
+
+
 class RegradeRequestBody(BaseModel):
-    reason: str = Field(..., min_length=50, max_length=500)
+    """Old shape ``{reason}`` (50-500) or new shape ``{reason_code, note?}``.
+
+    Validated by hand in :func:`_resolve_regrade_reason` so every failure uses
+    the ``{"detail": {"error_code", "message"}}`` envelope (RESULTSHEET-0065).
+    """
+
+    reason: Optional[str] = None
+    reason_code: Optional[str] = None
+    note: Optional[str] = None
+
+
+def _resolve_regrade_reason(body: RegradeRequestBody) -> dict:
+    """Return the columns to persist: reason, reason_code, note."""
+    has_old = body.reason is not None
+    has_new = body.reason_code is not None or body.note is not None
+    if has_old == has_new:
+        raise _regrade_422(
+            "regrade_body_ambiguous",
+            "Gửi một trong hai: lý do tự do (reason) hoặc mã lý do (reason_code).",
+        )
+    if has_old:
+        reason = body.reason.strip()
+        if not 50 <= len(reason) <= 500:
+            raise _regrade_422(
+                "regrade_reason_invalid", "Lý do phải từ 50 đến 500 ký tự."
+            )
+        return {"reason": reason}  # old shape: no new columns, works before 507
+    code = body.reason_code
+    if code not in REGRADE_REASON_LABELS:
+        raise _regrade_422("regrade_reason_invalid", "Mã lý do không hợp lệ.")
+    note = (body.note or "").strip() or None
+    if note is not None and len(note) > REGRADE_NOTE_MAX:
+        raise _regrade_422(
+            "regrade_reason_invalid", f"Ghi chú tối đa {REGRADE_NOTE_MAX} ký tự."
+        )
+    if code == "other" and note is None:
+        raise _regrade_422(
+            "regrade_reason_invalid", "Chọn \"Khác\" thì cần nhập ghi chú."
+        )
+    label = REGRADE_REASON_LABELS[code]
+    return {
+        "reason": f"{label}: {note}" if note else label,
+        "reason_code": code,
+        "note": note,
+    }
 
 
 @router.post("/essays/{essay_id}/regrade-request")
@@ -2873,6 +3001,7 @@ async def request_regrade(
     student: dict = Depends(get_current_student),
 ):
     """Submit a re-grade request on the student's own delivered essay."""
+    reason_cols = _resolve_regrade_reason(body)
     # Ownership + precondition: must be this student's essay AND delivered.
     er = (
         supabase_admin.table("writing_essays")
@@ -2891,11 +3020,18 @@ async def request_regrade(
     payload = {
         "essay_id":   str(essay_id),
         "student_id": student["id"],
-        "reason":     body.reason.strip(),
+        **reason_cols,
     }
     try:
         r = supabase_admin.table("essay_regrade_requests").insert(payload).execute()
     except Exception as exc:
+        if "reason_code" in payload and _is_undefined_column(exc):
+            # Migration 507 is not on this database yet: coded writes stay off.
+            logger.warning("[regrade] coded write before migration 507 essay=%s", essay_id)
+            raise HTTPException(503, {
+                "error_code": "regrade_reason_code_unavailable",
+                "message": "Chưa thể gửi lý do theo mã lúc này. Vui lòng thử lại sau.",
+            })
         msg = str(exc).lower()
         if "23505" in msg or "duplicate" in msg or "unique" in msg:
             raise HTTPException(409, "Bạn đã gửi yêu cầu chấm lại cho bài này rồi.")
@@ -2914,12 +3050,26 @@ async def get_my_regrade_request(
 ):
     """Return this student's regrade request for the essay (or null) so the
     result page can show the right state (button / pending / rejected)."""
-    r = (
-        supabase_admin.table("essay_regrade_requests")
-        .select("id, status, reason, admin_response, created_at")
-        .eq("essay_id", str(essay_id))
-        .eq("student_id", student["id"])
-        .limit(1)
-        .execute()
-    )
+    full_cols = "id, status, reason, reason_code, note, admin_response, created_at"
+    legacy_cols = "id, status, reason, admin_response, created_at"
+    r = None
+    # One execute site on purpose (sync-in-async guard counts call sites).
+    for columns in (full_cols, legacy_cols):
+        try:
+            r = (
+                supabase_admin.table("essay_regrade_requests")
+                .select(columns)
+                .eq("essay_id", str(essay_id))
+                .eq("student_id", student["id"])
+                .limit(1)
+                .execute()
+            )
+            break
+        except Exception as exc:
+            if columns is legacy_cols or not _is_undefined_column(exc):
+                raise
+    if r is not None and r.data and "reason_code" not in r.data[0]:
+        # Pre-507 database: legacy projection, optional fields null.
+        r.data[0]["reason_code"] = None
+        r.data[0]["note"] = None
     return {"request": r.data[0] if r.data else None}

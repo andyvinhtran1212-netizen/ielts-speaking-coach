@@ -333,6 +333,19 @@ class VoidBody(BaseModel):
     reason: str = ""
 
 
+class WritingNotApplicableBody(BaseModel):
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class WritingNotApplicableResponse(BaseModel):
+    sitting_id: str
+    status: str | None = None
+    writing_not_applicable: bool
+    writing_not_applicable_at: str | None = None
+    review_id: str | None = None
+    already_marked: bool
+
+
 class OpenBody(BaseModel):
     is_open: bool
 
@@ -1039,6 +1052,33 @@ async def admin_record_speaking(
         raise HTTPException(404, str(e))
     except svc.SittingConflictError as e:
         raise HTTPException(409, str(e))
+
+
+@router.post(
+    "/sittings/{sitting_id}/writing-not-applicable",
+    response_model=WritingNotApplicableResponse,
+)
+async def writing_not_applicable(
+    sitting_id: str,
+    body: WritingNotApplicableBody,
+    authorization: str | None = Header(default=None),
+):
+    """MOCKLRONLY-0104: record that Writing does not apply to ONE closed
+    sequential sitting whose configured Listening/Reading are submitted, then
+    queue its review. Admin only; never releases results."""
+    admin = await require_admin(authorization)
+    if not body.reason.strip():
+        raise HTTPException(422, "Cần ghi lý do.")
+    try:
+        return await asyncio.to_thread(
+            svc.mark_writing_not_applicable, sitting_id, admin["id"], body.reason,
+        )
+    except svc.NotFoundError as e:
+        raise HTTPException(404, str(e))
+    except svc.SittingConflictError as e:
+        raise HTTPException(409, str(e))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
 
 
 @router.post("/sittings/{sitting_id}/void")

@@ -22,7 +22,11 @@ function load({ detail = DISPLACED, claim = false, raw = null, customFetch = nul
     __AVER_SUPABASE_CLIENT__: { auth: { getSession: async () => ({ data: { session: { access_token: 'fixture-token' } } }) } },
     dispatchEvent(event) {
       nav.events.push({ type: event.type, cancelable: event.cancelable, detail: event.detail });
-      if (claim) event.preventDefault();
+      if (claim) {
+        event.preventDefault();
+        // what SessionExpiredGate does while it is mounted
+        if (event.type === 'aver:session-expired') window.__averSessionExpiredOpen = true;
+      }
       return !event.defaultPrevented;
     },
   };
@@ -30,7 +34,7 @@ function load({ detail = DISPLACED, claim = false, raw = null, customFetch = nul
     ? new Response(raw, { status: 401, headers: { 'content-type': 'text/html' } })
     : new Response(JSON.stringify({ detail }), { status: 401, headers: { 'content-type': 'application/json' } })));
   vm.runInNewContext(source, { window, fetch, console, CustomEvent: globalThis.CustomEvent });
-  return { api: window.api, nav };
+  return { api: window.api, nav, window };
 }
 
 test('claimed: one cancelable event with displaced_at, no navigation, the call resolves null', async () => {
@@ -51,13 +55,30 @@ test('unclaimed (no AuthProvider on the page): straight to the 8c notice', async
   assert.deepEqual(nav.href, []);
 });
 
-test('any other 401 keeps the old bounce to /login, no event', async () => {
+test('any other 401 is announced as session-expired; unclaimed keeps the old bounce to /login (PUBLICSITE-0059 FR-018)', async () => {
   for (const detail of ['Not authenticated', { error_code: 'token_expired' }, null]) {
     const { api, nav } = load({ detail });
     await api.get('/api/me/courses');
     assert.deepEqual(nav.href, ['/login']);
-    assert.deepEqual([...nav.replaced, ...nav.events], []);
+    assert.deepEqual(nav.replaced, []);
+    assert.deepEqual(nav.events.map((e) => [e.type, e.cancelable]), [['aver:session-expired', true]]);
   }
+});
+
+test('a plain 401 claimed by the learner shell: no navigation, one announcement per page', async () => {
+  const { api, nav } = load({ detail: 'Not authenticated', claim: true });
+  assert.equal(await api.get('/api/me/courses'), null);
+  assert.equal(await api.get('/api/me/credits'), null);
+  assert.deepEqual(nav.events.map((e) => e.type), ['aver:session-expired']);
+  assert.deepEqual([...nav.replaced, ...nav.href], []);
+});
+
+test('a claimed 401 is announced again once the gate that claimed it is gone, and then falls back to /login', async () => {
+  const { api, nav, window } = load({ detail: 'Not authenticated', claim: true });
+  assert.equal(await api.get('/api/me/courses'), null);
+  delete window.__averSessionExpiredOpen; // the gate unmounted
+  await api.get('/api/me/courses');
+  assert.deepEqual(nav.events.map((e) => e.type), ['aver:session-expired', 'aver:session-expired']);
 });
 
 test('a 401 whose body is not JSON (a proxy page, or empty) keeps the old bounce', async () => {
@@ -65,7 +86,8 @@ test('a 401 whose body is not JSON (a proxy page, or empty) keeps the old bounce
     const { api, nav } = load({ raw });
     await api.get('/api/me/courses');
     assert.deepEqual(nav.href, ['/login']);
-    assert.deepEqual([...nav.replaced, ...nav.events], []);
+    assert.deepEqual(nav.replaced, []);
+    assert.deepEqual(nav.events.map((e) => [e.type, e.cancelable]), [['aver:session-expired', true]]);
   }
 });
 
