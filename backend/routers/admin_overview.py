@@ -365,12 +365,11 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
         supabase_admin.table("user_vocabulary").select("id", count="exact", head=True),
         "vocab_total", partial_failures,
     )
-    vocab_failures: list[str] = []
     vocab_active = _safe_count(
         supabase_admin.table("user_vocabulary")
         .select("id", count="exact", head=True)
         .eq("is_archived", False),
-        "vocab_learning", vocab_failures,
+        "vocab_learning", partial_failures,
     )
     vocab_mastered = _safe_count(
         supabase_admin.table("flashcard_reviews")
@@ -379,12 +378,12 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
         .lte("lapse_count", MASTERED_MAX_LAPSE_COUNT)
         .gte("review_count", MASTERED_MIN_REVIEW_COUNT)
         .eq("user_vocabulary.is_archived", False),
-        "vocab_learning", vocab_failures,
+        "vocab_learning", partial_failures,
     )
-    if vocab_failures:
-        # One of the two counts failed: report the block once and show 0 like
-        # every other failed block, rather than a half-computed number.
-        partial_failures.append("vocab_learning")
+    if "vocab_learning" in partial_failures:
+        # One of the two counts failed: show 0 like every other failed block
+        # rather than a half-computed number, and report the block once.
+        partial_failures[:] = list(dict.fromkeys(partial_failures))
         vocab_learning = 0
     else:
         vocab_learning = max(vocab_active - vocab_mastered, 0)
