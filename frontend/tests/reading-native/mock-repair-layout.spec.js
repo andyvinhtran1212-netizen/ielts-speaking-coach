@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { cors, installReadingHarness } = require('./reading-native-harness');
+const { ROOM_ON, cors, installReadingHarness, showQuestion } = require('./reading-native-harness');
 const matching = require('../fixtures/reading-mock-repair-matching.json');
 const contexts = require('../fixtures/reading-mock-repair-contexts.json');
 
@@ -20,24 +20,23 @@ for (const fixture of matching.cases) {
       // the production build used by this suite's committed config.
       await page.addStyleTag({ content: 'nextjs-portal { display: none !important; }' });
       const targetQuestion = fixture.bundle.questions.find(q => q.q_num === fixture.target);
-      await page.getByRole('navigation', { name: 'Question palette' }).getByRole('button', { name: new RegExp(`^Part ${targetQuestion.passage_order}\\b`) }).click();
-      await page.locator(`.exam-palette button[data-q="${fixture.target}"]`).click();
-      await expect.poll(() => page.evaluate(q => {
+      await showQuestion(page, width, targetQuestion.passage_order, fixture.target);
+      await expect.poll(() => page.evaluate(({ q, room }) => {
         const row = document.getElementById(`q-${q}`).getBoundingClientRect();
-        const pane = document.querySelector('.exam-questions').getBoundingClientRect();
+        const pane = (room ? document.querySelector('#exam-questions').closest('section') : document.querySelector('.exam-questions')).getBoundingClientRect();
         return row.bottom > pane.top && row.top < pane.bottom;
-      }, fixture.target)).toBe(true);
+      }, { q: fixture.target, room: ROOM_ON })).toBe(true);
       const row = page.locator(`#q-${fixture.target}`);
       const statement = row.getByRole('rowheader');
       await expect(statement).toContainText(targetQuestion.prompt);
       const bank = page.getByRole('complementary', { name: 'List of Features' });
       const region = page.getByRole('region', { name: /Answer choices for questions/ });
-      const geometry = await page.evaluate(({ q }) => {
+      const geometry = await page.evaluate(({ q, room }) => {
         const bank = document.querySelector('.exam-features-box').getBoundingClientRect();
         const row = document.getElementById(`q-${q}`).getBoundingClientRect();
-        const pane = document.querySelector('.exam-questions').getBoundingClientRect();
+        const pane = (room ? document.querySelector('#exam-questions').closest('section') : document.querySelector('.exam-questions')).getBoundingClientRect();
         return { bankBottom: bank.bottom, rowTop: row.top, rowBottom: row.bottom, paneTop: pane.top, paneBottom: pane.bottom, pageWidth: document.documentElement.scrollWidth };
-      }, { q: fixture.target });
+      }, { q: fixture.target, room: ROOM_ON });
       expect(geometry.bankBottom).toBeLessThanOrEqual(geometry.rowTop);
       expect(geometry.rowBottom).toBeGreaterThan(geometry.paneTop);
       expect(geometry.rowTop).toBeLessThan(geometry.paneBottom);

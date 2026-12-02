@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { cors, installReadingHarness } = require('./reading-native-harness');
+const { ROOM_ON, cors, installReadingHarness, resumeTest, showQuestion: showQuestionIn } = require('./reading-native-harness');
 const bundle = require('../fixtures/reading-b13t2-staging-player.json');
 
 // PC-J127 re-check of CM batch 3 on ILR-RDG-CAM-B13-T2 (staging content):
@@ -92,14 +92,27 @@ async function openPlayer(page, server, { width = 1280 } = {}) {
 }
 
 async function resume(page) {
-  await page.getByRole('button', { name: 'Resume test' }).click();
+  await resumeTest(page);
   await expect(page.locator('.exam-review-flag-status')).toHaveCount(0);
 }
 
 async function showQuestion(page, qNum) {
   const part = bundle.questions.find((q) => q.q_num === qNum).passage_order;
-  await page.getByRole('navigation', { name: 'Question palette' }).getByRole('button', { name: new RegExp(`^Part ${part}\\b`) }).click();
-  await page.locator(`.exam-palette button[data-q="${qNum}"]`).click();
+  await showQuestionIn(page, page.viewportSize().width, part, qNum);
+}
+
+// The marked state of a question's palette cell: a class in the old player, a
+// `data-flagged` attribute on the room's strip cell (wide viewport; these journeys run wide).
+async function expectCellFlagged(page, qNum, flagged) {
+  if (ROOM_ON) {
+    const cell = page.locator(`button[data-q="${qNum}"]`);
+    if (flagged) await expect(cell).toHaveAttribute('data-flagged', '');
+    else await expect(cell).not.toHaveAttribute('data-flagged', '');
+    return;
+  }
+  const cell = page.locator(`.exam-palette button[data-q="${qNum}"]`);
+  if (flagged) await expect(cell).toHaveClass(/\bis-flagged\b/);
+  else await expect(cell).not.toHaveClass(/\bis-flagged\b/);
 }
 
 // Every renderer B13-T2 uses for a Review control: inline note gap (Q3),
@@ -111,12 +124,12 @@ async function expectFlags(page, flagged, unflagged) {
   for (const qNum of flagged) {
     await showQuestion(page, qNum);
     await expect(flagControl(page, qNum)).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.locator(`.exam-palette button[data-q="${qNum}"]`)).toHaveClass(/\bis-flagged\b/);
+    await expectCellFlagged(page, qNum, true);
   }
   for (const qNum of unflagged) {
     await showQuestion(page, qNum);
     await expect(flagControl(page, qNum)).toHaveAttribute('aria-pressed', 'false');
-    await expect(page.locator(`.exam-palette button[data-q="${qNum}"]`)).not.toHaveClass(/\bis-flagged\b/);
+    await expectCellFlagged(page, qNum, false);
   }
 }
 
@@ -147,6 +160,8 @@ test.describe('C13R2-05 B13-T2 review marks', () => {
     page.once('dialog', (dialog) => dialog.accept());
     await page.reload();
     await page.getByRole('button', { name: 'Start a new attempt' }).click();
+    // The room confirms in its own dialog instead of window.confirm.
+    if (ROOM_ON) await page.getByRole('alertdialog', { name: 'Start a new attempt?' }).getByRole('button', { name: 'Start a new attempt' }).click();
     await expect(page.locator('.exam-review-flag-status')).toHaveCount(0);
     await expectFlags(page, [], FLAG_TARGETS);
     await page.reload();
@@ -166,7 +181,7 @@ test.describe('C13R2-05 B13-T2 review marks', () => {
     // No wait for the 100 ms save debounce: the pagehide flush or the
     // tab-scoped pending receipt must carry the mark across the reload.
     await page.reload();
-    await page.getByRole('button', { name: 'Resume test' }).click();
+    await resumeTest(page);
     // The server can have applied the keepalive write while its ACK was lost
     // on reload. Keep retrying until the restored client receipt is cleared
     // by an ACK too, even when the server already has the mark.
@@ -203,7 +218,7 @@ test.describe('C13R2-05 B13-T2 review marks', () => {
       access_token: 'reading-native-token', refresh_token: 'refresh', expires_at: 4_102_444_800,
       user: { id: owner, email: 'reading-native-b@test.local' },
     }), OWNER_B);
-    await page.getByRole('button', { name: 'Resume test' }).click();
+    await resumeTest(page);
     await expect(page.locator('.exam-review-flag-status')).toHaveCount(0);
     await expectFlags(page, [], [3, 18]);
     expect(server.flaggedOn(ATTEMPT_B)).toEqual([]);
@@ -222,7 +237,7 @@ for (const width of [360, 390, 1280]) {
     await openPlayer(page, server, { width });
     await resume(page);
     for (const part of [1, 2, 3]) {
-      await page.getByRole('navigation', { name: 'Question palette' }).getByRole('button', { name: new RegExp(`^Part ${part}\\b`) }).click();
+      await showQuestionIn(page, width, part, Math.min(...bundle.questions.filter((q) => q.passage_order === part).map((q) => q.q_num)));
       const report = await page.evaluate(async () => {
         const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const srOnly = (el) => [el, ...(el.closest('thead') ? [el.closest('thead')] : [])]
