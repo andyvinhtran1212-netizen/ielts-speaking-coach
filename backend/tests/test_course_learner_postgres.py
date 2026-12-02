@@ -101,7 +101,14 @@ def pg():
 
         _seq = 0
 
-        def save(self, user, lesson, pos, *, completed=None, opened=None, epoch=1, seq=None):  # pos None = do not touch the position
+        def save(self, user, lesson, pos, *, completed=None, opened=None, epoch=None, seq=None):  # pos None = do not touch the position
+            if pos is not None and epoch is None:                  # default: a page session the server really issued
+                cur = self.sql("""SELECT open_epoch FROM public.course_lesson_progress
+                                  WHERE user_id = $1::uuid AND lesson_id = $2::uuid""", user, lesson["id"])
+                if not cur or cur[0]["open_epoch"] == 0:
+                    self.save(user, lesson, None, opened=True)
+                epoch = self.sql("""SELECT open_epoch FROM public.course_lesson_progress
+                                    WHERE user_id = $1::uuid AND lesson_id = $2::uuid""", user, lesson["id"])[0]["open_epoch"]
             if pos is not None and seq is None:
                 Handle._seq += 1
                 seq = Handle._seq                                  # a later call is a later write
@@ -144,8 +151,8 @@ def pg():
 
 def test_position_is_overwritten_but_max_never_decreases(pg):
     u, lesson = pg.user(), pg.lesson(source="youtube", ref="dQw4w9WgXcQ", seconds=600)
-    assert pg.save(u, lesson, 200) == {"video_position_seconds": 200, "max_position_seconds": 200, "open_epoch": 0, "completed": False}
-    assert pg.save(u, lesson, 50) == {"video_position_seconds": 50, "max_position_seconds": 200, "open_epoch": 0, "completed": False}
+    assert pg.save(u, lesson, 200) == {"video_position_seconds": 200, "max_position_seconds": 200, "open_epoch": 1, "completed": False}
+    assert pg.save(u, lesson, 50) == {"video_position_seconds": 50, "max_position_seconds": 200, "open_epoch": 1, "completed": False}
     assert pg.save(u, lesson, 999_999)["video_position_seconds"] == 600  # clamped to the video length
 
 
@@ -180,9 +187,9 @@ def test_the_reading_button_completes_a_lesson_without_video_or_with_private_hos
 
 def test_opened_at_is_set_only_by_opened_true_and_kept_otherwise(pg):
     u, lesson = pg.user(), pg.lesson(source="youtube", ref="dQw4w9WgXcQ", seconds=600)
-    pg.save(u, lesson, 5)
+    pg.save(u, lesson, None, completed=False)                               # no `opened`: the row has no opened_at
     assert pg.row(u, lesson)["opened_at"] is None
-    pg.save(u, lesson, 6, opened=True)
+    pg.save(u, lesson, 6, opened=True, epoch=1)
     stamp = pg.row(u, lesson)["opened_at"]
     assert stamp is not None
     pg.save(u, lesson, 7)
@@ -292,3 +299,22 @@ def test_concurrent_writes_cannot_lower_max(pg):
     for _ in range(3):  # interleaved saves of 300 and 100 in either commit order
         pg.save_together(u, lesson, [300, 100, 200, 50])
         assert pg.row(u, lesson)["max_position_seconds"] == 300
+
+
+def test_save_with_a_session_never_issued_changes_nothing_and_blocks_nothing(pg):
+    """A write carrying an epoch the server did not hand out is ignored whole and reported, so a forged or
+    stale-from-nowhere epoch can never park the resume point beyond what real page opens can overtake."""
+    user, lesson = pg.user(), pg.lesson(source="youtube", ref="dQw4w9WgXcQ", seconds=600)
+    # new row, no session issued at all
+    out = pg.save(user, lesson, 300, epoch=7, seq=1)
+    assert out["video_position_seconds"] == 0 and out["max_position_seconds"] == 0 and out["open_epoch"] == 0
+    row = pg.row(user, lesson)
+    assert row["video_position_seconds"] == 0 and row["completed_at"] is None
+    e1 = pg.save(user, lesson, None, opened=True)["open_epoch"]
+    assert pg.save(user, lesson, 40, epoch=e1, seq=1)["video_position_seconds"] == 40
+    bad = pg.save(user, lesson, 500, epoch=e1 + 50, seq=1)                 # epoch ahead of the issued one
+    assert bad["video_position_seconds"] == 40 and bad["max_position_seconds"] == 40
+    e2 = pg.save(user, lesson, None, opened=True)["open_epoch"]            # a real reopen still wins afterwards
+    assert pg.save(user, lesson, 20, epoch=e2, seq=1)["video_position_seconds"] == 20
+    assert pg.save(user, lesson, 25, epoch=e2, seq=2)["video_position_seconds"] == 25
+    assert pg.save(user, lesson, None, opened=True)["video_position_seconds"] == 25

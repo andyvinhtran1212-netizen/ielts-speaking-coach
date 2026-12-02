@@ -242,11 +242,21 @@ _SAVE_PROGRESS = text("""
 INSERT INTO public.course_lesson_progress AS p
     (user_id, lesson_id, video_position_seconds, max_position_seconds, open_epoch, position_epoch, position_seq,
      completed_at, opened_at)
-VALUES (CAST(:uid AS uuid), CAST(:lid AS uuid), COALESCE(CAST(:pos AS integer), 0), COALESCE(CAST(:pos AS integer), 0),
+-- A position counts only when its session was issued by `opened` (epoch <= the row's open_epoch); on a new
+-- row that means the epoch handed out by this very call. Anything else is ignored whole, never stored.
+VALUES (CAST(:uid AS uuid), CAST(:lid AS uuid),
+        CASE WHEN CAST(:epoch AS bigint) <= CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END
+             THEN COALESCE(CAST(:pos AS integer), 0) ELSE 0 END,
+        CASE WHEN CAST(:epoch AS bigint) <= CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END
+             THEN COALESCE(CAST(:pos AS integer), 0) ELSE 0 END,
         CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END,
-        COALESCE(CAST(:epoch AS bigint), 0), COALESCE(CAST(:seq AS bigint), 0),
+        CASE WHEN CAST(:epoch AS bigint) <= CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END
+             THEN COALESCE(CAST(:epoch AS bigint), 0) ELSE 0 END,
+        CASE WHEN CAST(:epoch AS bigint) <= CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END
+             THEN COALESCE(CAST(:seq AS bigint), 0) ELSE 0 END,
         CASE WHEN CAST(:manual AS boolean)
                OR (CAST(:threshold AS integer) IS NOT NULL
+                   AND CAST(:epoch AS bigint) <= CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END
                    AND COALESCE(CAST(:pos AS integer), 0) >= CAST(:threshold AS integer))
              THEN now() END,
         CASE WHEN CAST(:opened AS boolean) THEN now() END)
@@ -256,19 +266,22 @@ ON CONFLICT (user_id, lesson_id) DO UPDATE SET
     -- The resume point moves only for a position whose (epoch, seq) is larger than the one stored;
     -- a late older write keeps its high-water mark (below) but never wins the resume point.
     video_position_seconds = CASE WHEN CAST(:pos AS integer) IS NOT NULL
+                                       AND CAST(:epoch AS bigint) <= p.open_epoch + CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END
                                        AND (CAST(:epoch AS bigint), CAST(:seq AS bigint)) > (p.position_epoch, p.position_seq)
                                   THEN CAST(:pos AS integer) ELSE p.video_position_seconds END,
     position_epoch = CASE WHEN CAST(:pos AS integer) IS NOT NULL
+                               AND CAST(:epoch AS bigint) <= p.open_epoch + CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END
                                AND (CAST(:epoch AS bigint), CAST(:seq AS bigint)) > (p.position_epoch, p.position_seq)
                           THEN CAST(:epoch AS bigint) ELSE p.position_epoch END,
     position_seq = CASE WHEN CAST(:pos AS integer) IS NOT NULL
+                             AND CAST(:epoch AS bigint) <= p.open_epoch + CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END
                              AND (CAST(:epoch AS bigint), CAST(:seq AS bigint)) > (p.position_epoch, p.position_seq)
                         THEN CAST(:seq AS bigint) ELSE p.position_seq END,
-    max_position_seconds = GREATEST(p.max_position_seconds, EXCLUDED.max_position_seconds),
+    max_position_seconds = GREATEST(p.max_position_seconds, (CASE WHEN CAST(:epoch AS bigint) <= p.open_epoch + CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END THEN COALESCE(CAST(:pos AS integer), 0) ELSE 0 END)),
     completed_at = COALESCE(p.completed_at,
         CASE WHEN CAST(:manual AS boolean)
                OR (CAST(:threshold AS integer) IS NOT NULL
-                   AND GREATEST(p.max_position_seconds, EXCLUDED.max_position_seconds) >= CAST(:threshold AS integer))
+                   AND GREATEST(p.max_position_seconds, (CASE WHEN CAST(:epoch AS bigint) <= p.open_epoch + CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END THEN COALESCE(CAST(:pos AS integer), 0) ELSE 0 END)) >= CAST(:threshold AS integer))
              THEN now() END),
     opened_at = CASE WHEN CAST(:opened AS boolean) THEN now() ELSE p.opened_at END,
     updated_at = now()
@@ -335,4 +348,6 @@ async def save_progress(lesson_id: str, body: ProgressPatch,
         raise _error(500, "progress_save_failed", "Chưa lưu được tiến độ, thử lại.") from None
     return {"video_position_seconds": int(row["video_position_seconds"]),
             "max_position_seconds": int(row["max_position_seconds"]), "epoch": int(row["open_epoch"]),
+            # A position whose session was never issued by `opened` is not written; say so instead of a silent 200.
+            "position_rejected": params["pos"] is not None and not (0 <= params["epoch"] <= int(row["open_epoch"])),
             "completed": bool(row["completed"])}
