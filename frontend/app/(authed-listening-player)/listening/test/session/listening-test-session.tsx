@@ -709,7 +709,10 @@ export function ListeningTestSession() {
       if (typeof entry?.value === 'string') pending[q] = 'baseValue' in entry ? { value: entry.value, baseValue: entry.baseValue } : { value: entry.value };
     }
     if (inMemory) {
-      for (const [q, value] of inMemory) {
+      // A key that was saved but is missing from memory is an intentional blank (the
+      // learner cleared it; `updateAnswer` drops blank keys), so it is replayed as ''.
+      for (const q of new Set<number>([...inMemory.keys(), ...ackedRef.current.keys()])) {
+        const value = inMemory.get(q) ?? '';
         const base = ackedRef.current.get(q) ?? null;
         if (value !== (base ?? '')) pending[String(q)] = { value, baseValue: base };
       }

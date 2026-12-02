@@ -427,3 +427,21 @@ it('FR-006: the embedded flush reply hands the lease token to the mock runner', 
     Object.defineProperty(window, 'parent', { configurable: true, value: window });
   }
 });
+
+it('H42 (Codex round 9 P2): with the device copy unwritable, a cleared saved answer survives "Use this tab" and is sent as blank', async () => {
+  storedAnswer = 'dog';
+  const input = await openRoom() as HTMLInputElement;
+  expect(input.value).toBe('dog');
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+  api.patchWith.mockRejectedValue(Object.assign(new Error('lost'), { status: 409, detail: { reason: 'lease_lost' } }));
+  fireEvent.change(input, { target: { value: '' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  const take = await screen.findByRole('button', { name: 'Use this tab' });
+  api.patchWith.mockResolvedValue({ attempt_id: 'attempt-a' });
+  const before = api.patchWith.mock.calls.length;
+  fireEvent.click(take);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  await waitFor(() => expect(api.patchWith.mock.calls.length).toBeGreaterThan(before));
+  expect(api.patchWith.mock.calls.at(-1)![1]).toMatchObject({ user_answer: '', base_value: 'dog' });
+  expect((screen.getByLabelText('Answer 1') as HTMLInputElement).value).toBe('');
+});
