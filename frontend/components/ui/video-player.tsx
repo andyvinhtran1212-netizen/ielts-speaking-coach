@@ -22,7 +22,7 @@ import {
   type ProgressReporter,
 } from '@/lib/course-learner-model.mjs';
 
-import { VideoFrame } from './video-frame';
+import { VideoFrame } from '@/components/ui';
 import styles from './video-player.module.css';
 
 export type VideoPlayerProps = {
