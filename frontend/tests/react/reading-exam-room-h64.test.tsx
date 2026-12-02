@@ -1,7 +1,7 @@
 // EXAMREAD-0067 H64: the four faults the staging QA (H53b) found, plus the screens it could not reach.
 //   FR-005  "Continue current attempt" is the main button of the "Start a new attempt" box
-//   FR-012  a new attempt that cannot start says so inside the box and leaves the running attempt alone
-//   FR-017  (0066) a tab that is not the writer has read-only fields and sends no autosave
+//   FR-005  a new attempt that cannot start says so inside the box and leaves the running attempt alone
+//   FR-015  a tab that is not the writer has read-only fields and sends no autosave
 //   FR-010  time up while offline: not confirmed, never "no score", one submit once the network is back
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
