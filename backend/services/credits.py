@@ -801,6 +801,43 @@ def release_for_resource(resource_type: str, resource_id: str, reason: str) -> O
                                  "p_reason": reason})
 
 
+def fetch_writing_credit_source(essay_id: str) -> Optional[str]:
+    """Where the credit for a Writing essay came from: ``'class'`` or ``'online'``.
+
+    Read-only and never raises. The source is not stored on the essay, so it is
+    derived from the hold on it: the newest committed ``credit_reservations`` row
+    (else the newest open one) -> its entitlement -> the product kind. The kind
+    rule is the one ``reserve`` uses (class/repractice -> 'class', else 'online').
+    ``None`` when metering is off, the essay holds nothing (a legacy code), or
+    any read fails (e.g. migration 384 not applied yet)."""
+    if not _metering_on_or_unknown():
+        return None
+    try:
+        rows = (
+            supabase_admin.table("credit_reservations")
+            .select("status, entitlement_id, created_at")
+            .eq("resource_type", "writing_essay").eq("resource_id", str(essay_id))
+            .in_("status", ["committed", "open"])
+            .order("created_at", desc=True).limit(10).execute().data or []
+        )
+        row = next((r for r in rows if r.get("status") == "committed"), None) or (rows[0] if rows else None)
+        if not row or not row.get("entitlement_id"):
+            return None
+        entitlement = _first(
+            supabase_admin.table("entitlements").select("product_id")
+            .eq("id", str(row["entitlement_id"])).limit(1).execute()
+        )
+        if not entitlement or not entitlement.get("product_id"):
+            return None
+        product = ent.fetch_products([entitlement["product_id"]]).get(str(entitlement["product_id"]))
+        if not product or not product.get("kind"):
+            return None
+        return "class" if product["kind"] in _CLASS_KINDS else "online"
+    except Exception as exc:
+        logger.warning("[credits] writing credit_source essay=%s failed: %s", essay_id, exc)
+        return None
+
+
 def deliver_writing_essay_instant(essay_id: str) -> Optional[str]:
     """``fn_deliver_writing_essay_instant``: graded + ``ai_instant`` →
     delivered. Never raises."""

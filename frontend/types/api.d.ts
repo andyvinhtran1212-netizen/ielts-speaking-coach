@@ -23477,7 +23477,10 @@ export interface components {
         };
         /** MyEssayDetailOut */
         MyEssayDetailOut: {
-            /** Essay */
+            /**
+             * Essay
+             * @description The essay row. Besides its columns it carries two read-only keys: 'review_mode' ('ai_instant' = the AI grade is released at once, 'teacher_review' = a teacher releases it; null = the setting is empty, the class/admin flow; the key is absent when it could not be read) and 'credit_source' ('online' or 'class': where the grading credit came from; null when unknown or the essay holds no credit).
+             */
             essay: {
                 [key: string]: unknown;
             };
@@ -24310,7 +24313,11 @@ export interface components {
         /** ProgressPatch */
         ProgressPatch: {
             /** Video Position Seconds */
-            video_position_seconds: number;
+            video_position_seconds?: number | null;
+            /** Position Epoch */
+            position_epoch?: number | null;
+            /** Position Seq */
+            position_seq?: number | null;
             /** Completed */
             completed?: boolean | null;
             /** Opened */

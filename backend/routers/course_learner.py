@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from fastapi import APIRouter, Header, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 from sqlalchemy import text
 
 from config import settings
@@ -44,6 +44,7 @@ _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F
 _DETAIL_COLUMNS = ("id, course_id, stage_no, stage_title, lesson_no, lesson_code, title, body_md, "
                    "video_source, video_ref, video_seconds, practice_bank_id, is_published")
 _MAX_SECONDS = 2_000_000_000  # fits int4
+_MAX_SEQ = 9_000_000_000_000_000  # fits int8, and every JavaScript integer
 
 
 def _error(status: int, code: str, message: str, **extra) -> HTTPException:
@@ -52,9 +53,24 @@ def _error(status: int, code: str, message: str, **extra) -> HTTPException:
 
 class ProgressPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    video_position_seconds: StrictInt = Field(ge=0, le=_MAX_SECONDS)
+    # Optional: `opened` and `completed` updates carry no position, so a stale value
+    # captured at page load can never overwrite where the learner is now.
+    video_position_seconds: Optional[StrictInt] = Field(default=None, ge=0, le=_MAX_SECONDS)
+    # Order of position writes: the epoch the server issued on `opened`, and a per-page counter.
+    # Both are required with a position; neither comes from a device clock.
+    position_epoch: Optional[StrictInt] = Field(default=None, ge=1, le=_MAX_SEQ)
+    position_seq: Optional[StrictInt] = Field(default=None, ge=0, le=_MAX_SEQ)
     completed: Optional[StrictBool] = None
     opened: Optional[StrictBool] = None
+
+    @model_validator(mode="after")
+    def _something_to_save(self):
+        if self.video_position_seconds is None and self.completed is None and self.opened is None:
+            raise ValueError("nothing to save")
+        given = (self.video_position_seconds is not None, self.position_epoch is not None, self.position_seq is not None)
+        if any(given) and not all(given):
+            raise ValueError("position, position_epoch and position_seq go together")
+        return self
 
 
 def _iso(value) -> Optional[str]:
@@ -224,23 +240,52 @@ async def course_lesson(course_code: str, lesson_code: str,
 
 _SAVE_PROGRESS = text("""
 INSERT INTO public.course_lesson_progress AS p
-    (user_id, lesson_id, video_position_seconds, max_position_seconds, completed_at, opened_at)
-VALUES (CAST(:uid AS uuid), CAST(:lid AS uuid), :pos, :pos,
+    (user_id, lesson_id, video_position_seconds, max_position_seconds, open_epoch, position_epoch, position_seq,
+     completed_at, opened_at)
+-- A position counts only when its session was issued by `opened` (epoch <= the row's open_epoch); on a new
+-- row that means the epoch handed out by this very call. Anything else is ignored whole, never stored.
+VALUES (CAST(:uid AS uuid), CAST(:lid AS uuid),
+        CASE WHEN CAST(:epoch AS bigint) <= CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END
+             THEN COALESCE(CAST(:pos AS integer), 0) ELSE 0 END,
+        CASE WHEN CAST(:epoch AS bigint) <= CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END
+             THEN COALESCE(CAST(:pos AS integer), 0) ELSE 0 END,
+        CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END,
+        CASE WHEN CAST(:epoch AS bigint) <= CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END
+             THEN COALESCE(CAST(:epoch AS bigint), 0) ELSE 0 END,
+        CASE WHEN CAST(:epoch AS bigint) <= CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END
+             THEN COALESCE(CAST(:seq AS bigint), 0) ELSE 0 END,
         CASE WHEN CAST(:manual AS boolean)
-               OR (CAST(:threshold AS integer) IS NOT NULL AND :pos >= CAST(:threshold AS integer))
+               OR (CAST(:threshold AS integer) IS NOT NULL
+                   AND CAST(:epoch AS bigint) <= CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END
+                   AND COALESCE(CAST(:pos AS integer), 0) >= CAST(:threshold AS integer))
              THEN now() END,
         CASE WHEN CAST(:opened AS boolean) THEN now() END)
 ON CONFLICT (user_id, lesson_id) DO UPDATE SET
-    video_position_seconds = EXCLUDED.video_position_seconds,
-    max_position_seconds = GREATEST(p.max_position_seconds, EXCLUDED.max_position_seconds),
+    -- `opened` hands out the next page-session epoch (the row lock serialises it).
+    open_epoch = CASE WHEN CAST(:opened AS boolean) THEN p.open_epoch + 1 ELSE p.open_epoch END,
+    -- The resume point moves only for a position whose (epoch, seq) is larger than the one stored;
+    -- a late older write keeps its high-water mark (below) but never wins the resume point.
+    video_position_seconds = CASE WHEN CAST(:pos AS integer) IS NOT NULL
+                                       AND CAST(:epoch AS bigint) <= p.open_epoch + CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END
+                                       AND (CAST(:epoch AS bigint), CAST(:seq AS bigint)) > (p.position_epoch, p.position_seq)
+                                  THEN CAST(:pos AS integer) ELSE p.video_position_seconds END,
+    position_epoch = CASE WHEN CAST(:pos AS integer) IS NOT NULL
+                               AND CAST(:epoch AS bigint) <= p.open_epoch + CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END
+                               AND (CAST(:epoch AS bigint), CAST(:seq AS bigint)) > (p.position_epoch, p.position_seq)
+                          THEN CAST(:epoch AS bigint) ELSE p.position_epoch END,
+    position_seq = CASE WHEN CAST(:pos AS integer) IS NOT NULL
+                             AND CAST(:epoch AS bigint) <= p.open_epoch + CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END
+                             AND (CAST(:epoch AS bigint), CAST(:seq AS bigint)) > (p.position_epoch, p.position_seq)
+                        THEN CAST(:seq AS bigint) ELSE p.position_seq END,
+    max_position_seconds = GREATEST(p.max_position_seconds, (CASE WHEN CAST(:epoch AS bigint) <= p.open_epoch + CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END THEN COALESCE(CAST(:pos AS integer), 0) ELSE 0 END)),
     completed_at = COALESCE(p.completed_at,
         CASE WHEN CAST(:manual AS boolean)
                OR (CAST(:threshold AS integer) IS NOT NULL
-                   AND GREATEST(p.max_position_seconds, EXCLUDED.max_position_seconds) >= CAST(:threshold AS integer))
+                   AND GREATEST(p.max_position_seconds, (CASE WHEN CAST(:epoch AS bigint) <= p.open_epoch + CASE WHEN CAST(:opened AS boolean) THEN 1 ELSE 0 END THEN COALESCE(CAST(:pos AS integer), 0) ELSE 0 END)) >= CAST(:threshold AS integer))
              THEN now() END),
     opened_at = CASE WHEN CAST(:opened AS boolean) THEN now() ELSE p.opened_at END,
     updated_at = now()
-RETURNING video_position_seconds, max_position_seconds, (completed_at IS NOT NULL) AS completed
+RETURNING video_position_seconds, max_position_seconds, open_epoch, (completed_at IS NOT NULL) AS completed
 """)
 
 
@@ -271,9 +316,9 @@ def plan_progress(lesson: dict, body: ProgressPatch) -> dict:
     seconds = int(lesson.get("video_seconds") or 0) if playable else 0
     timed = playable and seconds > 0
     cap = seconds if timed else (_UNKNOWN_DURATION_CAP if playable else 0)
-    pos = max(0, min(int(body.video_position_seconds), cap))
+    pos = None if body.video_position_seconds is None else max(0, min(int(body.video_position_seconds), cap))
     threshold = math.ceil(settings.COURSE_LESSON_DONE_RATIO * seconds) if timed else None
-    return {"pos": pos, "manual": bool(body.completed) and not timed, "threshold": threshold,
+    return {"pos": pos, "epoch": body.position_epoch, "seq": body.position_seq, "manual": bool(body.completed) and not timed, "threshold": threshold,
             "opened": bool(body.opened)}
 
 
@@ -302,4 +347,7 @@ async def save_progress(lesson_id: str, body: ProgressPatch,
         logger.error("[course_learner] progress write failed: %s", exc.__class__.__name__)
         raise _error(500, "progress_save_failed", "Chưa lưu được tiến độ, thử lại.") from None
     return {"video_position_seconds": int(row["video_position_seconds"]),
-            "max_position_seconds": int(row["max_position_seconds"]), "completed": bool(row["completed"])}
+            "max_position_seconds": int(row["max_position_seconds"]), "epoch": int(row["open_epoch"]),
+            # A position whose session was never issued by `opened` is not written; say so instead of a silent 200.
+            "position_rejected": params["pos"] is not None and not (0 <= params["epoch"] <= int(row["open_epoch"])),
+            "completed": bool(row["completed"])}

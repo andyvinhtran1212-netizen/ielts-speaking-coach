@@ -146,6 +146,18 @@ def test_table_checks(schema):
         psql(f"UPDATE {schema}.course_lesson_progress SET max_position_seconds = -1")
 
 
+def test_ordering_columns_default_to_zero_are_never_negative_and_are_bigint(schema):
+    _, a, _, lesson = _seed(schema)
+    for col in ("open_epoch", "position_epoch", "position_seq"):
+        assert psql(f"SELECT {col} FROM {schema}.course_lesson_progress WHERE user_id='{a}'") == "0"
+        psql(f"UPDATE {schema}.course_lesson_progress SET {col} = 1764000000123 WHERE user_id='{a}'")
+        assert psql(f"SELECT {col} FROM {schema}.course_lesson_progress WHERE user_id='{a}'") == "1764000000123"
+        with pytest.raises(RuntimeError):
+            psql(f"UPDATE {schema}.course_lesson_progress SET {col} = -1")
+        assert psql("SELECT data_type FROM information_schema.columns "
+                    f"WHERE table_schema='{schema}' AND table_name='course_lesson_progress' AND column_name='{col}'") == "bigint"
+
+
 def test_anon_and_learner_cannot_read_lessons(schema):  # names the learner case explicitly
     _, a, _, _ = _seed(schema)
     denied(schema, "anon", f"SELECT count(*) FROM {schema}.course_lessons")

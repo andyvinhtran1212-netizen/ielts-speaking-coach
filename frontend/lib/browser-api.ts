@@ -70,14 +70,17 @@ export function postBrowserJsonAt<Path extends ApiPostPath>(
   return window.api.post<ApiPostJson<Path>>(endpoint, body);
 }
 
-/** Typed PATCH response for a concrete URL bound to an OpenAPI path template. */
+/**
+ * Typed PATCH response for a concrete URL bound to an OpenAPI path template.
+ * `keepalive` lets a save started while the page is being left finish.
+ */
 export function patchBrowserJsonAt<Path extends ApiPatchPath>(
   _contractPath: Path,
   endpoint: string,
   body: unknown = {},
-  options?: { noRedirect?: boolean },
+  options?: { noRedirect?: boolean; keepalive?: boolean; signal?: AbortSignal },
 ): Promise<ApiPatchJson<Path>> {
-  if (options?.noRedirect) {
+  if (options && (options.noRedirect || options.keepalive || options.signal)) {
     return window.api.patchWith<ApiPatchJson<Path>>(endpoint, body, undefined, options);
   }
   return window.api.patch<ApiPatchJson<Path>>(endpoint, body);
