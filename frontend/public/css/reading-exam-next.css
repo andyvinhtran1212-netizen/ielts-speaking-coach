@@ -550,3 +550,11 @@ body.reading-next-player-page:is([data-exam-theme="dark"], [data-exam-theme="yel
   background: var(--exam-surface-sunken);
   border-color: var(--exam-border-default);
 }
+
+/*
+ * EXAMREAD-0067 H64: the exam room (flag `reading`) sits in the body grid of `.exam-chrome`. A grid item's
+ * min-width is its min-content, so the room's top bar (Leave, title, Options + timer) made the page 423px wide
+ * at 390px and scrolled it sideways, cutting the timer and Submit. The room may shrink to the window; the bar
+ * then gives the width back through the title's ellipsis, as the bar was made to do.
+ */
+.reading-next-player-page [data-legacy-room-root] { min-width: 0; }

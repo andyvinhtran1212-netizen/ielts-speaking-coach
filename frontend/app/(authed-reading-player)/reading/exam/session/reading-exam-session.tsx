@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, Suspense, type ComponentProps, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, Suspense, createContext, type ComponentProps, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
@@ -190,6 +190,7 @@ function InlineGap({ question, value, onChange }: {
   value: string;
   onChange(value: string): void;
 }) {
+  const writable = useContext(ReadingWriteContext);
   const prompt = String(question.prompt || '');
   const match = /_{2,}/.exec(prompt);
   if (!match) return null;
@@ -203,6 +204,7 @@ function InlineGap({ question, value, onChange }: {
         autoComplete="off"
         className="exam-q__gap exam-q__gap--inline reading-next-inline-gap"
         name={`q-${question.q_num}`}
+        readOnly={!writable}
         value={value}
         onChange={(event) => onChange(event.target.value)}
       />
@@ -218,12 +220,17 @@ function rendersInlinePrompt(question: Question, options: Option[]) {
     && !(type === 'summary_completion' && options.length);
 }
 
+// EXAMREAD-0067 FR-017 (0066): a tab that is not the writer shows its answer fields read-only (the frame also
+// disables the panes; this puts the state on the fields themselves). The legacy page is always writable.
+const ReadingWriteContext = createContext(true);
+
 function QuestionControl({ question, value, onChange, includePrompt = true }: {
   question: Question;
   value: string;
   includePrompt?: boolean;
   onChange(value: string): void;
 }) {
+  const writable = useContext(ReadingWriteContext);
   const type = question.question_type || '';
   const options = questionOptions(question);
   const inline = includePrompt && rendersInlinePrompt(question, options);
@@ -235,7 +242,7 @@ function QuestionControl({ question, value, onChange, includePrompt = true }: {
       : ['YES', 'NO', 'NOT GIVEN'];
     return <div className="exam-q__options exam-q__options--claims" role="radiogroup" aria-label={`Answer ${question.q_num}`}>
       {choices.map((choice) => <label className="exam-q__option exam-q__option--claim" key={choice}>
-        <input type="radio" name={`q-${question.q_num}`} value={choice} checked={value === choice} onChange={() => onChange(choice)} />
+        <input type="radio" name={`q-${question.q_num}`} value={choice} checked={value === choice} disabled={!writable} onChange={() => onChange(choice)} />
         <span className="exam-q__option-text">{choice}</span>
       </label>)}
     </div>;
@@ -246,7 +253,7 @@ function QuestionControl({ question, value, onChange, includePrompt = true }: {
       const answer = optionValue(option);
       const prefix = optionPrefix(option);
       return <label className="exam-q__option" key={answer}>
-        <input type="radio" name={`q-${question.q_num}`} value={answer} checked={value === answer} onChange={() => onChange(answer)} />
+        <input type="radio" name={`q-${question.q_num}`} value={answer} checked={value === answer} disabled={!writable} onChange={() => onChange(answer)} />
         {prefix ? <span className="exam-q__option-prefix">{prefix}</span> : null}
         <span className="exam-q__option-text">{optionBodyText(option)}</span>
       </label>;
@@ -267,7 +274,7 @@ function QuestionControl({ question, value, onChange, includePrompt = true }: {
             type="checkbox"
             value={answer}
             checked={checked}
-            disabled={locked}
+            disabled={locked || !writable}
             onChange={(event) => {
               const next = new Set(selected);
               if (event.target.checked) next.add(answer); else next.delete(answer);
@@ -296,7 +303,7 @@ function QuestionControl({ question, value, onChange, includePrompt = true }: {
   }
   if (selectOptions) {
     return (
-      <select className="exam-q__select" aria-label={`Answer ${question.q_num}`} value={value} onChange={(event) => onChange(event.target.value)}>
+      <select className="exam-q__select" aria-label={`Answer ${question.q_num}`} value={value} disabled={!writable} onChange={(event) => onChange(event.target.value)}>
         <option value="">— Select —</option>
         {selectOptions.map((option) => <option value={option} key={option}>{option}</option>)}
       </select>
@@ -310,6 +317,7 @@ function QuestionControl({ question, value, onChange, includePrompt = true }: {
       className="exam-q__gap"
       name={`q-${question.q_num}`}
       placeholder="Type your answer…"
+      readOnly={!writable}
       value={value}
       onChange={(event) => onChange(event.target.value)}
     />
@@ -511,6 +519,7 @@ function FlowingCompletionRun({ run, answers, saveStates, flagged, flagReady, cu
 }
 
 function DiagramImageRun({ run, answers, saveStates, flagged, flagReady, currentQuestion, onAnswer, onFlag, onCurrent }: Omit<QuestionRunProps, 'part'>) {
+  const writable = useContext(ReadingWriteContext);
   const first = run[0];
   const type = String(first.question_type || '');
   return <div className="exam-diagram-container" data-question-type={type}>
@@ -535,6 +544,7 @@ function DiagramImageRun({ run, answers, saveStates, flagged, flagReady, current
         autoComplete="off"
         className="exam-diagram-row__input"
         name={`q-${question.q_num}`}
+        readOnly={!writable}
         value={answers.get(question.q_num) || ''}
         onChange={(event) => onAnswer(question.q_num, event.target.value)}
       />
@@ -545,6 +555,7 @@ function DiagramImageRun({ run, answers, saveStates, flagged, flagReady, current
 }
 
 function MatchingMatrixRun({ run, answers, saveStates, flagged, flagReady, currentQuestion, onAnswer, onFlag, onCurrent }: Omit<QuestionRunProps, 'part'>) {
+  const writable = useContext(ReadingWriteContext);
   const options = questionOptions(run[0]);
   return <div className="reading-next-match-matrix-wrap" role="region" aria-label={`Answer choices for questions ${run[0].q_num} to ${run.at(-1)?.q_num}`} tabIndex={0}>
     <table className="reading-next-match-matrix">
@@ -560,7 +571,7 @@ function MatchingMatrixRun({ run, answers, saveStates, flagged, flagReady, curre
         {options.map((option) => {
           const value = optionValue(option);
           return <td key={value}><label aria-label={`Question ${question.q_num}: ${value}`} onFocus={(event) => event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })}>
-            <input type="radio" name={`q-${question.q_num}`} value={value} checked={answers.get(question.q_num) === value} onChange={() => onAnswer(question.q_num, value)} />
+            <input type="radio" name={`q-${question.q_num}`} value={value} checked={answers.get(question.q_num) === value} disabled={!writable} onChange={() => onAnswer(question.q_num, value)} />
             <span className="reading-next-matrix-letter" aria-hidden="true">{value}</span>
           </label></td>;
         })}
@@ -571,6 +582,7 @@ function MatchingMatrixRun({ run, answers, saveStates, flagged, flagReady, curre
 }
 
 function GroupedMcqRun({ run, answers, saveStates, flagged, flagReady, onAnswer, onFlag }: Omit<QuestionRunProps, 'part' | 'currentQuestion' | 'onCurrent'>) {
+  const writable = useContext(ReadingWriteContext);
   const first = run[0];
   const options = questionOptions(first);
   const choose = groupedReadingMcqChoiceCount(run);
@@ -592,7 +604,7 @@ function GroupedMcqRun({ run, answers, saveStates, flagged, flagReady, onAnswer,
           const value = optionValue(option);
           const checked = selected.has(value);
           return <label className="exam-q__option exam-q__option--checkbox" key={value}>
-            <input type="checkbox" value={value} checked={checked} disabled={!checked && selected.size >= choose} onChange={(event) => update(value, event.target.checked)} />
+            <input type="checkbox" value={value} checked={checked} disabled={!writable || (!checked && selected.size >= choose)} onChange={(event) => update(value, event.target.checked)} />
             {optionPrefix(option) ? <span className="exam-q__option-prefix">{optionPrefix(option)}</span> : null}
             <span className="exam-q__option-text">{optionBodyText(option)}</span>
           </label>;
@@ -1070,9 +1082,16 @@ export function ReadingExamSession() {
     clearLocalCopy(deviceStorage(), copyScope);
   }, [attempt, copyScope, deviceStorage, phase, resumeAvailable, roomOn]);
 
-  const startFresh = useCallback(async () => {
-    if (!params) return;
-    setPhase('loading');
+  /**
+   * `keepScreen` (the "Start a new attempt" box over a running attempt, H64): nothing is replaced on screen until
+   * the server has acknowledged the new attempt. A failure before that returns `false` and leaves the current
+   * attempt, the screen and its box in place; the box says so. Returns `true` once the new attempt is entered.
+   */
+  const startFresh = useCallback(async (opts?: { keepScreen?: boolean }): Promise<boolean> => {
+    if (!params) return false;
+    const keepScreen = opts?.keepScreen === true;
+    let created = false;
+    if (!keepScreen) setPhase('loading');
     try {
       let response: any;
       if (params.share) {
@@ -1103,18 +1122,24 @@ export function ReadingExamSession() {
           { ...passwordHeaders(), ...headers },
         ));
       }
+      created = true;
+      if (keepScreen) setPhase('loading');
       const confirmed = await boot();
       if (!confirmed?.inProgress || confirmed.inProgress.attempt_id !== String(response.attempt_id)) {
         throw new Error('Unable to confirm the new attempt.');
       }
       await enterAttempt(confirmed.inProgress, answersFromRows(confirmed.inProgress.answers));
+      return true;
     } catch (caught: any) {
+      // Not sent or not acknowledged: the running attempt is untouched, so the box keeps its screen.
+      if (keepScreen && !created) return false;
       const shareStartRateLimitMessage = 'Bạn đã mở bài đọc quá nhiều lần. Vui lòng thử lại sau 1 phút.';
       const detail = caught?.detail;
       setError(params.share && caught?.status === 429 && detail?.error === 'rate_limit_exceeded'
         ? (typeof detail.message === 'string' && detail.message.trim() ? detail.message : shareStartRateLimitMessage)
         : "Unable to start the test. Check your connection and try again.");
       setPhase('error');
+      return false;
     }
   }, [admissionRequired, anonHeaders, boot, enterAttempt, params, passwordHeaders, resumeAvailable, user?.id]);
 
@@ -1556,7 +1581,7 @@ export function ReadingExamSession() {
       resumeAvailable={resumeAvailable}
       overdue={resumeAvailable && attempt?.submit_deadline_passed === true}
       onResume={resume}
-      onStart={() => void startFresh()} />;
+      onStart={() => startFresh({ keepScreen: resumeAvailable && attempt?.submit_deadline_passed !== true })} />;
     if (phase === 'sealed') return <ReadingRoomState kind="sealed" backHref={backHref} />;
     if (!['inprogress', 'submitting'].includes(phase) || !test) return null;
 
@@ -1581,7 +1606,7 @@ export function ReadingExamSession() {
     const preview = !!params.adminPreview;
     const isFullTest = roomFullTest;
     return (
-      <>
+      <ReadingWriteContext.Provider value={writeAllowed}>
         <ReadingExamRoom
           title={test.title}
           subtitle={`Passage ${currentPart} of ${passages.length || 1}`}
@@ -1658,7 +1683,7 @@ export function ReadingExamSession() {
           </>}
         />
         {selectionMenu ? <div className="reading-next-selection-tools" style={{ left: selectionMenu.x, top: selectionMenu.y }} role="toolbar" aria-label="Selected text tools"><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={applyHighlight}>Highlight</button>{highlightRangesRef.current.length ? <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={clearHighlights}>Clear all</button> : null}</div> : null}
-      </>
+      </ReadingWriteContext.Provider>
     );
   }
 
