@@ -786,3 +786,16 @@ API/endpoint-integration → `replace-by-e2e`, pure response-schema →
 `replace-by-types`, DOM/page rendering (fragile source-pin) →
 `port-to-component-test`, legacy-structure / doc-audit → `keep-until-route-retired`
 (retire after the owning route cuts over, not before).
+
+## Wording replacement — 2026-12-02 (G02-T03 / H90)
+
+Two source-reading assertions pinned learner copy by regex over TSX text. The
+copy changed from "giảng viên" to "giáo viên", so they were replaced in the same
+PR by rendering tests in `frontend/tests/react/learner-teacher-wording.test.tsx`:
+
+| Removed assertion | Replacement (renders the screen) |
+|---|---|
+| `admin-writing-assignment-entrypoints.test.mjs`: Writing empty hint "Khi … giao đề" | `WritingShell` shows "Khi giáo viên giao đề, bạn sẽ thấy ở đây." |
+| `my-class-next-behavior.test.mjs`: overdue next step "Hạn nộp đã đóng…" | `MyClassWorkspace` with an overdue task shows "Hạn nộp đã đóng. Liên hệ giáo viên nếu bạn cần được mở lại bài."; with no tasks shows the empty-state sentence |
+
+`my-class-page.test.mjs` already renders `itemRow(...)` HTML, so it stays.
