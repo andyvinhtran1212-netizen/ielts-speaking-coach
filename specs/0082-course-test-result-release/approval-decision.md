@@ -32,7 +32,7 @@ On 2026-12-02 at 15:08:26 Asia/Saigon (08:08:26 UTC), the owner (anh Andy) wrote
 
 > 0082 C3: hẹn giờ công bố chạy bằng job riêng không phụ thuộc cờ thông báo, API từ chối lịch hẹn khi job ngừng quá 15 phút
 
-These answer open questions #19 and #20 in `spec.md`. Question #21 (KP evidence) and #22 stay open with their temporary defaults. The rest of amendment 1 (FR-097 to FR-102 and the plan, tasks and rollout changes) still needs anh Andy's own approval; the two answers above are not that approval. Nothing here approves any migration apply, flag, environment or cron change, or merge.
+These answer open questions #19 and #20 in `spec.md`. Question #21 (KP evidence) and #22 stayed open at that time; they were answered at 11:30 UTC (see the next section). The rest of amendment 1 (FR-097 to FR-102 and the plan, tasks and rollout changes) still needs anh Andy's own approval; the two answers above are not that approval. Nothing here approves any migration apply, flag, environment or cron change, or merge.
 
 ## Approval of amendment 1 (phiếu H95)
 

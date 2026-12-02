@@ -169,7 +169,7 @@ Tính ở `backend/services/course_result_release.py::course_test_state(item, as
 
 **Hẹn giờ và mốc "đã nộp lúc đó".** Item được tính vào lệnh hẹn giờ khi nó **đã commit với `submitted_at <= release_scheduled_at` vào lúc job chạy**. Item commit **sau** lần chạy (kể cả `submitted_at` ghi lùi bởi đường dựng lại sổ hay reaper) nằm chờ công bố tay; để việc đó không im lặng, `tally` đếm riêng `counts.awaiting_release` (đã nộp, chưa có dòng công bố) và giao diện G09-T30 hiện số này.
 
-Câu hỏi mở #19 và #20 đã được anh Andy trả lời 02/12 (spec.md, `approval-decision.md`); #21 (FR-090) còn mở với mặc định tạm.
+Câu hỏi #19–#22 đã được anh Andy trả lời và duyệt 02/12 (spec.md, `approval-decision.md`); #21 (FR-090) chọn (a), không ghi bằng chứng KP sau công bố.
 
 **Nơi lưu mốc chạy của job (câu #20).** Migration 474 thêm bảng `course_release_job_heartbeat` (`job text PRIMARY KEY`, `last_run_at timestamptz NOT NULL`; một dòng `'course_release_schedule'`), `ENABLE ROW LEVEL SECURITY` không policy, `REVOKE ALL … FROM PUBLIC, anon, authenticated`, `GRANT SELECT, INSERT, UPDATE ON … TO service_role`; không có cột trỏ tới người dùng nên không vào inventory xoá tài khoản. `fn_course_result_run_schedules` ghi `last_run_at = now()` ở cuối **mỗi lần chạy**, kể cả khi không có bài nào tới hạn; router đọc bảng này bằng khoá service. "Quá 15 phút" là hằng `COURSE_RELEASE_JOB_MAX_AGE_SECONDS = 900` của router. Test T24: heartbeat cũ 16 phút → API trả 409; mới 1 phút → nhận lịch; chưa có dòng → 409.
 
