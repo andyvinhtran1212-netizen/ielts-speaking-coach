@@ -34,8 +34,9 @@ _CATALOG_COLUMNS = (
 _LISTED_STATUSES = ("open", "coming_soon", "closed")
 
 
-def _error(status: int, code: str, message: str) -> HTTPException:
-    return HTTPException(status, detail={"error_code": code, "message": message})
+def _error(status: int, code: str, message: str, no_store: bool = False) -> HTTPException:
+    return HTTPException(status, detail={"error_code": code, "message": message},
+                         headers={"Cache-Control": "no-store"} if no_store else None)
 
 
 async def _optional_user(authorization: Optional[str]) -> Optional[dict]:
@@ -208,7 +209,7 @@ _LESSON_CODE_MAX = 64
 
 
 def _preview_not_found() -> HTTPException:
-    return _error(404, "preview_not_found", "Không tìm thấy bài học thử này.")
+    return _error(404, "preview_not_found", "Không tìm thấy bài học thử này.", no_store=True)
 
 
 @router.get("/{slug}/preview/{lesson_code}")
@@ -232,19 +233,22 @@ async def get_preview_lesson(slug: str, lesson_code: str, authorization: Optiona
         )
         if not listed or too_long or lesson is None:
             raise _preview_not_found()
-        learner_href = None
-        if user is not None:
-            has_access = await asyncio.to_thread(ent.has_course_access, str(user["id"]), str(product["course_id"]))
-            if has_access:
-                codes = await asyncio.to_thread(fetch_course_codes, [product["course_id"]])
-                course_code = codes.get(str(product["course_id"]))
-                if course_code:
-                    learner_href = f"/course/learn/{course_code}/{lesson['lesson_code']}"
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001
         logger.warning("[courses] preview read failed: %s", exc.__class__.__name__)
-        raise _error(503, "preview_unavailable", "Bài học thử tạm thời chưa tải được. Bạn thử lại sau ít phút nhé.")
+        raise _error(503, "preview_unavailable", "Bài học thử tạm thời chưa tải được. Bạn thử lại sau ít phút nhé.", no_store=True)
+    learner_href = None
+    if user is not None:
+        # The preview is public: a failed entitlement lookup only drops the learner link, never the lesson.
+        try:
+            if await asyncio.to_thread(ent.has_course_access, str(user["id"]), str(product["course_id"])):
+                codes = await asyncio.to_thread(fetch_course_codes, [product["course_id"]])
+                course_code = codes.get(str(product["course_id"]))
+                if course_code:
+                    learner_href = f"/course/learn/{course_code}/{lesson['lesson_code']}"
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[courses] preview learner link skipped: %s", exc.__class__.__name__)
     video = None
     if lesson.get("video_source"):
         available = course_outline.video_available(lesson)

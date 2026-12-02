@@ -96,6 +96,7 @@ def test_every_way_a_lesson_can_be_out_of_bounds_is_the_same_404(client, world, 
     assert res.json()["detail"]["error_code"] == "preview_not_found"
     # one body for every refusal, so a stranger cannot tell the cases apart
     assert res.json() == {"detail": {"error_code": "preview_not_found", "message": "Không tìm thấy bài học thử này."}}
+    assert res.headers["cache-control"] == "no-store"
 
 
 def test_every_refusal_costs_the_same_lookups_so_timing_does_not_tell_cases_apart(client, world):
@@ -217,3 +218,16 @@ def test_sixty_a_minute_per_client_then_429_and_another_client_is_unaffected():
         assert await call("/api/courses/ielts-6", "203.0.113.5") == 200     # other routes are not counted
     asyncio.run(run())
     assert sent == []
+
+
+def test_a_failed_entitlement_lookup_only_drops_the_learner_link(client, world, monkeypatch):
+    world["user"] = {"id": "u1"}
+
+    def boom(uid, cid):
+        raise RuntimeError("entitlements down")
+
+    monkeypatch.setattr(ent, "has_course_access", boom)
+    res = client.get(URL, headers={"Authorization": "Bearer x"})
+    assert res.status_code == 200
+    assert "learner_href" not in res.json()
+    assert res.json()["title"] == "Bài 1"
