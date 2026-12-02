@@ -34,6 +34,7 @@ ceiling still holds.
 from collections import deque
 from functools import lru_cache
 import hashlib
+import hmac
 import ipaddress
 import logging
 import re
@@ -138,6 +139,25 @@ def request_client_ip(request):
 # whatever the Content-Type: FastAPI would otherwise parse an unbounded body
 # before the handler can refuse it. Chunked bodies without Content-Length are
 # cut by the byte counter in bounded_receive.
+_SERVER_TOKEN_HEADER = b'x-aver-server-token'
+_SERVER_TOKEN_MIN_LENGTH = 32
+
+
+def _is_trusted_server_call(raw_headers):
+    """H92: True only when the configured server-to-server secret is set (at
+    least 32 characters) and one X-Aver-Server-Token header matches it. The
+    compare is constant-time on bytes; nothing about the token is logged. A
+    missing, short or empty secret never opens this path."""
+    secret = (settings.AVER_SERVER_TO_SERVER_TOKEN or '').encode('utf-8')
+    if len(secret) < _SERVER_TOKEN_MIN_LENGTH:
+        return False
+    matched = False
+    for name, value in raw_headers:
+        if name == _SERVER_TOKEN_HEADER and hmac.compare_digest(value, secret):
+            matched = True
+    return matched
+
+
 _PREVIEW_PATH = re.compile(r'/api/courses/[^/]+/preview/[^/]+')
 
 TRIAL_BODY_LIMITS = {
@@ -236,8 +256,12 @@ class RequestSafetyMiddleware:
 
         if is_preview:
             # The client address is hashed before it becomes a key, so the address itself is never kept.
+            # H92: a call carrying the server-to-server secret skips the per-address budget only; the
+            # ceiling shared by all callers still counts it.
+            trusted = _is_trusted_server_call(scope.get('headers', []))
             key = hashlib.sha256(b'preview|' + self._client_key(scope).encode('utf-8', 'replace')).hexdigest()[:32]
-            if (rate_limited(self._client_times(self._preview_clients, key, now), self.preview_per_client_per_minute)
+            if ((not trusted
+                 and rate_limited(self._client_times(self._preview_clients, key, now), self.preview_per_client_per_minute))
                     or rate_limited(self._preview_times, self.preview_per_minute)):
                 return await JSONResponse(
                     {'detail': {'error_code': 'preview_rate_limited', 'retry_after_s': 60,

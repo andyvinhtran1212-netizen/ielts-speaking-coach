@@ -220,6 +220,122 @@ def test_sixty_a_minute_per_client_then_429_and_another_client_is_unaffected():
     assert sent == []
 
 
+TOKEN = "s" * 40
+
+
+def _drive(path, ip, headers=(), n=1, middleware=None):
+    """Statuses of n GETs through the safety middleware from one client address."""
+    import asyncio
+
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    mw = middleware or RequestSafetyMiddleware(app)
+
+    async def call():
+        out = []
+
+        async def send(message):
+            out.append(message)
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+        scope = _scope(path, ip)
+        scope["headers"] = scope["headers"] + [(k.encode(), v.encode()) for k, v in headers]
+        await mw(scope, receive, send)
+        return out[0]["status"]
+
+    async def run():
+        return [await call() for _ in range(n)]
+    return asyncio.run(run())
+
+
+PATH = "/api/courses/ielts-6/preview/B01"
+
+
+def test_server_token_skips_the_per_ip_budget(monkeypatch):
+    from config import settings
+    monkeypatch.setattr(settings, "AVER_SERVER_TO_SERVER_TOKEN", TOKEN)
+    statuses = _drive(PATH, "203.0.113.5", [("x-aver-server-token", TOKEN)], n=100)
+    assert statuses == [200] * 100
+
+
+def test_server_token_calls_still_count_against_the_global_ceiling(monkeypatch):
+    from config import settings
+    monkeypatch.setattr(settings, "AVER_SERVER_TO_SERVER_TOKEN", TOKEN)
+
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+    mw = RequestSafetyMiddleware(app, preview_per_minute=50)
+    statuses = _drive(PATH, "203.0.113.5", [("x-aver-server-token", TOKEN)], n=51, middleware=mw)
+    assert statuses[:50] == [200] * 50 and statuses[50] == 429
+
+
+@pytest.mark.parametrize("configured,sent", [
+    ("", TOKEN),                      # feature off: a header opens nothing
+    (TOKEN, None),                    # no header
+    (TOKEN, "x" * 40),                # wrong value
+    (TOKEN, TOKEN[:-1]),              # one short
+    ("short", "short"),               # secret under 32 characters is ignored
+])
+def test_without_a_matching_long_secret_the_sixty_a_minute_limit_stays(monkeypatch, configured, sent):
+    from config import settings
+    monkeypatch.setattr(settings, "AVER_SERVER_TO_SERVER_TOKEN", configured)
+    headers = [("x-aver-server-token", sent)] if sent is not None else []
+    statuses = _drive(PATH, "203.0.113.9", headers, n=61)
+    assert statuses[:60] == [200] * 60 and statuses[60] == 429
+
+
+def test_server_token_compare_is_constant_time_and_never_logged(monkeypatch, caplog):
+    import hmac
+    from config import settings
+    from services import request_safety
+    monkeypatch.setattr(settings, "AVER_SERVER_TO_SERVER_TOKEN", TOKEN)
+    seen = []
+    real = hmac.compare_digest
+
+    def spy(a, b):
+        seen.append((a, b))
+        return real(a, b)
+    monkeypatch.setattr(request_safety.hmac, "compare_digest", spy)
+    with caplog.at_level("DEBUG"):
+        _drive(PATH, "203.0.113.5", [("x-aver-server-token", TOKEN)])
+    assert seen, "the secret is compared with hmac.compare_digest"
+    assert TOKEN not in caplog.text
+
+
+def test_server_token_does_not_change_other_routes(monkeypatch):
+    from config import settings
+    monkeypatch.setattr(settings, "AVER_SERVER_TO_SERVER_TOKEN", TOKEN)
+    # the contact form keeps its own per-client budget whatever the header says
+    import asyncio
+
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+    mw = RequestSafetyMiddleware(app)
+    out = []
+
+    async def run():
+        for _ in range(mw.contact_per_client_per_minute + 1):
+            msgs = []
+
+            async def send(m):
+                msgs.append(m)
+
+            async def receive():
+                return {"type": "http.request", "body": b"{}", "more_body": False}
+            scope = {"type": "http", "method": "POST", "path": "/api/contact",
+                     "headers": [(b"x-real-ip", b"203.0.113.7"), (b"x-aver-server-token", TOKEN.encode())],
+                     "client": ("127.0.0.1", 1)}
+            await mw(scope, receive, send)
+            out.append(msgs[0]["status"])
+    asyncio.run(run())
+    assert out[-1] == 429
+
+
 def test_a_failed_entitlement_lookup_only_drops_the_learner_link(client, world, monkeypatch):
     world["user"] = {"id": "u1"}
 
