@@ -19,6 +19,7 @@ export const V2_ROUTES = Object.freeze([
   '/courses',
   '/courses/[slug]',
   '/courses/[slug]/enroll',
+  '/courses/[slug]/preview/[lessonCode]',
   '/enroll/[orderCode]',
   '/help',
   '/library',

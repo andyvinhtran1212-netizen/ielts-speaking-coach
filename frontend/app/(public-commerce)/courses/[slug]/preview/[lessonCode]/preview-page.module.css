@@ -1,0 +1,13 @@
+/* COURSELESSON-0064 FR-049 `/courses/[slug]/preview/[lessonCode]` (tờ BaiHocThu). Only var(--av2-*). */
+.main { box-sizing: border-box; max-width: 760px; margin: 0 auto; padding: var(--av2-space-6) 0 var(--av2-space-10); display: grid; gap: var(--av2-space-6); color: var(--av2-ink); }
+.header { display: grid; gap: var(--av2-space-2); }
+.kicker.kicker { margin: 0; font-size: var(--av2-fs-13); letter-spacing: 0.08em; text-transform: uppercase; color: var(--av2-muted); }
+.stage.stage { margin: 0; font-size: var(--av2-fs-14); color: var(--av2-muted); }
+.heading { margin: 0; font-family: var(--av2-font-serif); font-size: var(--av2-fs-24); line-height: var(--av2-lh-tight); font-weight: var(--av2-fw-strong); }
+.body { min-width: 0; font-size: var(--av2-fs-16); line-height: var(--av2-lh-body); overflow-wrap: anywhere; }
+.body h2, .body h3 { font-family: var(--av2-font-serif); line-height: var(--av2-lh-tight); }
+.body img, .body table { max-width: 100%; }
+.body pre { overflow-x: auto; }
+.cta { display: grid; gap: var(--av2-space-4); border: var(--av2-rule-w) solid var(--av2-ink); padding: var(--av2-space-5); background: var(--av2-surface); }
+.ctaText.ctaText { margin: 0; font-size: var(--av2-fs-14); }
+.ctaLink { justify-self: start; }
