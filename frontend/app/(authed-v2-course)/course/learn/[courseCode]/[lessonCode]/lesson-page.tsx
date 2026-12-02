@@ -61,7 +61,6 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
   const [saveFailed, setSaveFailed] = useState(false);
   const [html, setHtml] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const openedFor = useRef<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -92,26 +91,49 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
   useEffect(() => { setHtml(lesson ? renderLessonBody(lesson.body) : ''); }, [lesson]);
   const toc = useMemo(() => (lesson ? tableOfContents(lesson.body) : []), [lesson]);
 
-  // FR-045: "opened" is sent once the lesson page has drawn, never by a GET. A failed
-  // write is kept pending: the next save carries it again, and the failure is shown.
-  const openPending = useRef(false);
+  // FR-045: "opened" is sent once the lesson page has drawn, never by a GET. The server answers
+  // with this page session's epoch; every position save carries it, so the server can order
+  // saves without a device clock. A failed write is retried with a growing pause and shown;
+  // position saves wait for the epoch (the reporter keeps the position and sends it later).
+  const epochRef = useRef<number | null>(null);
+  const seqRef = useRef(0);
   useEffect(() => {
-    if (!lesson || openedFor.current === lesson.id) return;
-    openedFor.current = lesson.id;
-    openPending.current = true;
-    saveProgress(lesson.id, { opened: true })
-      .then(() => { openPending.current = false; })
-      .catch(() => setSaveFailed(true));
+    if (!lesson) return undefined;
+    let cancelled = false;
+    epochRef.current = null;
+    seqRef.current = 0;
+    (async () => {
+      let pause = 2000;
+      while (!cancelled) {
+        try {
+          const saved = await saveProgress(lesson.id, { opened: true });
+          if (cancelled) return;
+          if (!Number.isInteger(saved?.epoch)) throw new Error('no epoch');
+          epochRef.current = saved.epoch;
+          setSaveFailed(false);
+          return;
+        } catch {
+          if (cancelled) return;
+          setSaveFailed(true);
+          await new Promise((resolve) => setTimeout(resolve, pause));
+          pause = Math.min(pause * 2, 30000);
+        }
+      }
+    })();
+    return () => { cancelled = true; };
   }, [lesson]);
 
-  const onSave = useCallback(async (position: number, options: { keepalive: boolean; seq?: number }) => {
+  const onSave = useCallback(async (position: number, options: { keepalive: boolean }) => {
     if (!lesson) return undefined;
-    const withOpen = openPending.current;
+    const epoch = epochRef.current;
+    if (epoch === null) throw new Error('page session not opened yet');
+    seqRef.current += 1;
     try {
-      const { seq, keepalive } = options;
-      const body = { video_position_seconds: position, position_seq: seq ?? Date.now(), ...(withOpen ? { opened: true } : {}) };
-      const saved = await saveProgress(lesson.id, body, { keepalive });
-      if (withOpen) openPending.current = false;
+      const saved = await saveProgress(
+        lesson.id,
+        { video_position_seconds: position, position_epoch: epoch, position_seq: seqRef.current },
+        { keepalive: options.keepalive },
+      );
       setSaveFailed(false);
       if (saved.completed) setDone(true);
       return saved;

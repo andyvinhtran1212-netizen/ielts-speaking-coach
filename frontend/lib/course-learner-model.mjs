@@ -107,7 +107,8 @@ export const ENDED = 0;
  * leaving the page (`flush`). `send(position, { keepalive, seq })` returns a promise;
  * a failed save is kept and retried at the next trigger. When the player gives no
  * `currentTime`, the page clock counts from `startAt` while the state is playing.
- * `seq` increases with every call; the server stores it to order position writes.
+ * The caller orders the writes for the server (epoch and counter, see the lesson page); this
+ * reporter only decides when to send and never invents an order from a clock.
  * One save is in flight at a time: a newer position waits for the one on the wire
  * (and only the latest is sent), so saves cannot reach the server out of order. Leaving
  * the page is the exception: its keepalive save goes out at once, because the page
@@ -128,16 +129,12 @@ export function createProgressReporter({ send, startAt = 0, seconds = null, now 
     lastTick = now();
   };
   let inflight = null;
-  let lastSeq = 0;
   const save = (keepalive) => {
     if (!dirty) return inflight ?? Promise.resolve(false);
     if (inflight && !keepalive) return inflight.then(() => save(false));
     dirty = false;
     lastSentAt = now();
-    // Every position write carries an increasing sequence (wall clock in ms, never repeated), so the
-    // server can tell a late older write from a newer one, across a page being left and across tabs.
-    lastSeq = Math.max(Date.now(), lastSeq + 1);
-    const attempt = Promise.resolve(send(int(position), { keepalive, seq: lastSeq }))
+    const attempt = Promise.resolve(send(int(position), { keepalive }))
       .then(() => true)
       .catch(() => { dirty = true; return false; })
       .finally(() => { if (inflight === attempt) inflight = null; });
@@ -169,7 +166,7 @@ export function createProgressReporter({ send, startAt = 0, seconds = null, now 
     /** Leaving the page (`visibilitychange`/`pagehide`): the last position, with keepalive. */
     flush() {
       advanceClock();
-      dirty = true;
+      if (playing) dirty = true;           // only a position that moved is worth sending: an idle tab must not overwrite a newer one
       return save(true);
     },
     get playing() { return playing; },

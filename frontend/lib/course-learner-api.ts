@@ -8,6 +8,8 @@ import { getBrowserJsonAt, patchBrowserJsonAt } from '@/lib/browser-api';
 export type ProgressSaved = {
   video_position_seconds: number;
   max_position_seconds: number;
+  /** Page-session epoch the server issued for an `opened` write; position saves echo it. */
+  epoch: number;
   completed: boolean;
 };
 
@@ -23,11 +25,13 @@ export function fetchLesson(courseCode: string, lessonCode: string, signal?: Abo
  * One save. Only the player's own report carries `video_position_seconds`; `opened`
  * (page drawn) and `completed` (the "Đánh dấu" buttons) are sent without one, so a
  * stale position can never overwrite where the learner is now. A position always
- * travels with `position_seq`, which lets the server drop a late older write.
+ * travels with `position_epoch` (issued by the server on `opened`) and `position_seq` (a
+ * counter of this page session), which lets the server drop a late older write without
+ * trusting any device clock.
  */
 export function saveProgress(
   lessonId: string,
-  body: { video_position_seconds?: number; position_seq?: number; completed?: boolean; opened?: boolean },
+  body: { video_position_seconds?: number; position_epoch?: number; position_seq?: number; completed?: boolean; opened?: boolean },
   options: { keepalive?: boolean; signal?: AbortSignal } = {},
 ): Promise<ProgressSaved> {
   return patchBrowserJsonAt(

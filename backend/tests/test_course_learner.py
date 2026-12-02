@@ -245,7 +245,7 @@ class FakeEngine:
                     def mappings(s): return s
                     def one(s):
                         pos = params["pos"] or 0  # a fresh row starts at 0 when no position is sent
-                        return {"video_position_seconds": pos, "max_position_seconds": pos,
+                        return {"video_position_seconds": pos, "max_position_seconds": pos, "open_epoch": 1,
                                 "completed": bool(params["manual"])}
                 return R()
         return Ctx()
@@ -263,7 +263,7 @@ _SEQ = iter(range(1_000, 10**9))
 
 def patch_progress(client, lesson_id, body):
     if "video_position_seconds" in body and "position_seq" not in body:
-        body = {**body, "position_seq": next(_SEQ)}  # every position write is ordered by the client
+        body = {**body, "position_epoch": 1, "position_seq": next(_SEQ)}  # a position always carries its page-session order
     return client.patch(f"/api/course/lessons/{lesson_id}/progress", json=body, headers=AUTH)
 
 
@@ -333,20 +333,25 @@ def test_opened_and_completed_updates_carry_no_position(client, env, engine):
 
 
 @pytest.mark.parametrize("body", [
-    {"video_position_seconds": 5}, {"position_seq": 5}, {"opened": True, "position_seq": 5},
-    {"video_position_seconds": 5, "position_seq": -1}, {"video_position_seconds": 5, "position_seq": "7"},
-    {"video_position_seconds": 5, "position_seq": 9_000_000_000_000_001},
+    {"video_position_seconds": 5}, {"position_seq": 5}, {"position_epoch": 1}, {"opened": True, "position_seq": 5},
+    {"video_position_seconds": 5, "position_seq": 1}, {"video_position_seconds": 5, "position_epoch": 1},
+    {"video_position_seconds": 5, "position_epoch": 0, "position_seq": 1},
+    {"video_position_seconds": 5, "position_epoch": 1, "position_seq": -1},
+    {"video_position_seconds": 5, "position_epoch": "1", "position_seq": 1},
+    {"video_position_seconds": 5, "position_epoch": 1, "position_seq": 9_000_000_000_000_001},
 ])
-def test_a_position_and_its_sequence_go_together(client, env, engine, body):
+def test_a_position_its_epoch_and_its_sequence_go_together(client, env, engine, body):
     res = client.patch(f"/api/course/lessons/{L2}/progress", json=body, headers=AUTH)
     assert res.status_code == 422 and engine.calls == []
 
 
-def test_the_sequence_reaches_the_sql_parameters(client, env, engine):
-    client.patch(f"/api/course/lessons/{L2}/progress", json={"video_position_seconds": 5, "position_seq": 1_764_000_000_123}, headers=AUTH)
-    assert engine.calls[-1]["seq"] == 1_764_000_000_123
+def test_epoch_and_sequence_reach_the_sql_and_the_epoch_comes_back(client, env, engine):
+    res = client.patch(f"/api/course/lessons/{L2}/progress",
+                       json={"video_position_seconds": 5, "position_epoch": 7, "position_seq": 3}, headers=AUTH)
+    assert res.status_code == 200 and res.json()["epoch"] == 1
+    assert (engine.calls[-1]["epoch"], engine.calls[-1]["seq"]) == (7, 3)
     client.patch(f"/api/course/lessons/{L2}/progress", json={"opened": True}, headers=AUTH)
-    assert engine.calls[-1]["seq"] is None and engine.calls[-1]["pos"] is None
+    assert engine.calls[-1]["epoch"] is None and engine.calls[-1]["seq"] is None and engine.calls[-1]["pos"] is None
 
 
 def test_a_lesson_id_with_a_trailing_newline_is_404_and_never_writes(client, env, engine):

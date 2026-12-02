@@ -97,8 +97,9 @@ test('pause and end save at once; leaving the page flushes with keepalive', asyn
   assert.deepEqual(sent.at(-1), [33, false]);
   await reporter.report({ position: 40, state: ENDED });
   assert.deepEqual(sent.at(-1), [40, false]);
+  await reporter.report({ position: 12, state: PLAYING });          // rewound and playing again
   await reporter.flush();
-  assert.deepEqual(sent.at(-1), [40, true]);
+  assert.deepEqual(sent.at(-1), [12, true]);
 });
 
 test('saves never overtake each other: a newer position waits for the one in flight, only the latest is sent', async () => {
@@ -124,14 +125,15 @@ test('saves never overtake each other: a newer position waits for the one in fli
   assert.equal(sent.length, 2);
 });
 
-test('every position write carries a sequence that only ever increases', async () => {
-  const seqs = [];
-  const reporter = createProgressReporter({ send: async (position, options) => { seqs.push(options.seq); }, seconds: 600, now: () => 5 });
-  await reporter.report({ position: 1, state: PLAYING });
-  await reporter.report({ position: 2, state: PAUSED });
-  await reporter.flush();
-  assert.equal(seqs.length, 3);
-  assert.ok(seqs.every((n, i) => Number.isInteger(n) && (i === 0 || n > seqs[i - 1])), String(seqs));
+test('leaving the page with nothing new to say sends nothing: an idle tab must not overwrite a newer one', async () => {
+  const { sent, reporter } = reporterHarness({ options: { startAt: 100 } });
+  await reporter.flush();                                           // never played in this tab
+  assert.deepEqual(sent, []);
+  await reporter.report({ position: 120, state: PLAYING });
+  await reporter.report({ position: 130, state: PAUSED });
+  const before = sent.length;
+  await reporter.flush();                                           // paused and already saved
+  assert.equal(sent.length, before, 'nothing changed since the last save');
 });
 
 test('leaving the page sends the latest position at once even while a save is in flight', async () => {

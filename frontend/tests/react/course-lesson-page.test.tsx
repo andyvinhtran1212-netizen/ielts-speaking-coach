@@ -39,7 +39,7 @@ const httpError = (status: number, code: string | null = null, extra: Record<str
 let getWith: ReturnType<typeof vi.fn>;
 let patchWith: ReturnType<typeof vi.fn>;
 
-function install(lesson: unknown = LESSON, saved: unknown = { video_position_seconds: 0, max_position_seconds: 0, completed: false }) {
+function install(lesson: unknown = LESSON, saved: unknown = { video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: false }) {
   getWith = vi.fn(async (path: string) => {
     if (path.endsWith('/lessons')) return OUTLINE;
     if (lesson instanceof Error) throw lesson;
@@ -88,17 +88,50 @@ it('sends `opened` once after the page has drawn, and the GET itself writes noth
   expect(getWith.mock.calls.every(([path]) => !/progress/.test(path as string))).toBe(true);
 });
 
-it('a failed lesson-open write is shown to the learner and kept pending', async () => {
-  install();
-  patchWith.mockImplementationOnce(async () => { throw new Error('down'); });
-  mount();
-  await screen.findByText('Chưa lưu được tiến độ.');
-  expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { opened: true });
+const ORIGIN = 'https://www.youtube-nocookie.com';
+const tick = (time: number, state: number) => JSON.stringify({ event: 'infoDelivery', info: { currentTime: time, playerState: state } });
+function fromPlayer(view: { container: HTMLElement }, data: string) {
+  const frame = view.container.querySelector('iframe') as HTMLIFrameElement;
+  Object.defineProperty(frame, 'contentWindow', { configurable: true, value: window });
+  act(() => { window.dispatchEvent(new MessageEvent('message', { source: window, origin: ORIGIN, data })); });
+}
+const positionCalls = () => patchWith.mock.calls.filter(([, body]) => (body as { video_position_seconds?: number }).video_position_seconds !== undefined);
+
+it('position saves echo the epoch the server issued on open and a counter of this page session', async () => {
+  install(LESSON, { video_position_seconds: 0, max_position_seconds: 0, epoch: 7, completed: false });
+  const view = mount();
+  await waitFor(() => expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { opened: true }));
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  fromPlayer(view, tick(130, 1));
+  await waitFor(() => expect(positionCalls().length).toBe(1));
+  expect(positionCalls()[0][1]).toEqual({ video_position_seconds: 130, position_epoch: 7, position_seq: 1 });
+  fromPlayer(view, tick(95, 2));                                  // a rewind and pause is a newer write
+  await waitFor(() => expect(positionCalls().length).toBe(2));
+  expect(positionCalls()[1][1]).toEqual({ video_position_seconds: 95, position_epoch: 7, position_seq: 2 });
+});
+
+it('no position is sent before the server has issued the epoch; a failed open is shown and retried', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    install(LESSON, { video_position_seconds: 0, max_position_seconds: 0, epoch: 3, completed: false });
+    patchWith.mockImplementationOnce(async () => { throw new Error('down'); });
+    const view = mount();
+    await screen.findByText('Chưa lưu được tiến độ.');
+    fromPlayer(view, tick(140, 2));
+    await act(async () => { await Promise.resolve(); });
+    expect(positionCalls()).toHaveLength(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+    await waitFor(() => expect(patchWith.mock.calls.filter(([, b]) => (b as { opened?: boolean }).opened).length).toBe(2));
+    fromPlayer(view, tick(150, 1));
+    await waitFor(() => expect(positionCalls().length).toBeGreaterThan(0));
+    expect(positionCalls().at(-1)?.[1]).toMatchObject({ video_position_seconds: 150, position_epoch: 3 });
+    await waitFor(() => expect(screen.queryByText('Chưa lưu được tiến độ.')).toBeNull());
+  } finally { vi.useRealTimers(); }
 });
 
 it('a lesson without a playable video offers "Đánh dấu đã đọc" and shows the server answer', async () => {
   const lesson = { ...LESSON, video: { source: 'private_host', ref: null, seconds: 60, available: false } };
-  install(lesson, { video_position_seconds: 0, max_position_seconds: 0, completed: true });
+  install(lesson, { video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: true });
   const view = mount();
   await screen.findByText('Video chưa sẵn sàng');
   expect(view.container.querySelector('video')).toBeNull();
@@ -110,7 +143,7 @@ it('a lesson without a playable video offers "Đánh dấu đã đọc" and show
 
 it('a YouTube lesson with no recorded duration can be marked done by hand without sending a position', async () => {
   const lesson = { ...LESSON, video: { source: 'youtube', ref: 'dQw4w9WgXcQ', seconds: null, available: true } };
-  install(lesson, { video_position_seconds: 125, max_position_seconds: 125, completed: true });
+  install(lesson, { video_position_seconds: 125, max_position_seconds: 125, epoch: 1, completed: true });
   mount();
   fireEvent.click(await screen.findByRole('button', { name: 'Đánh dấu đã học xong' }));
   await screen.findByText('Đã hoàn thành');
@@ -169,7 +202,7 @@ it('404 says the lesson was not found with a way back; 503 offers a retry that r
     if (calls === 1) throw httpError(503, 'course_access_unavailable');
     return LESSON;
   });
-  patchWith = vi.fn(async () => ({ video_position_seconds: 0, max_position_seconds: 0, completed: false }));
+  patchWith = vi.fn(async () => ({ video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: false }));
   Object.defineProperty(window, 'api', { configurable: true, value: { getWith, patchWith, patch: patchWith } });
   mount();
   await screen.findByText('Chưa mở được bài, thử lại');
@@ -179,7 +212,7 @@ it('404 says the lesson was not found with a way back; 503 offers a retry that r
 
 it('a failing course-name read does not fail the lesson (the code stands in)', async () => {
   getWith = vi.fn(async (path: string) => { if (path.endsWith('/lessons')) throw httpError(500); return LESSON; });
-  patchWith = vi.fn(async () => ({ video_position_seconds: 0, max_position_seconds: 0, completed: false }));
+  patchWith = vi.fn(async () => ({ video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: false }));
   Object.defineProperty(window, 'api', { configurable: true, value: { getWith, patchWith, patch: patchWith } });
   mount();
   await screen.findByRole('heading', { name: 'Thì quá khứ', level: 1 });

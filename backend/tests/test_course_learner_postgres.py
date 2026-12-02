@@ -101,12 +101,12 @@ def pg():
 
         _seq = 0
 
-        def save(self, user, lesson, pos, *, completed=None, opened=None, seq=None):  # pos None = do not touch the position
+        def save(self, user, lesson, pos, *, completed=None, opened=None, epoch=1, seq=None):  # pos None = do not touch the position
             if pos is not None and seq is None:
                 Handle._seq += 1
                 seq = Handle._seq                                  # a later call is a later write
-            body = mod.ProgressPatch(video_position_seconds=pos, position_seq=seq if pos is not None else None,
-                                     completed=completed, opened=opened)
+            body = mod.ProgressPatch(video_position_seconds=pos, position_epoch=epoch if pos is not None else None,
+                                     position_seq=seq if pos is not None else None, completed=completed, opened=opened)
             params = {"uid": user, "lid": lesson["id"], **mod.plan_progress(lesson, body)}
 
             async def go():
@@ -116,7 +116,7 @@ def pg():
 
         def save_together(self, user, lesson, positions):
             async def one(pos):
-                body = mod.ProgressPatch(video_position_seconds=pos, position_seq=pos + 1)
+                body = mod.ProgressPatch(video_position_seconds=pos, position_epoch=1, position_seq=pos + 1)
                 params = {"uid": user, "lid": lesson["id"], **mod.plan_progress(lesson, body)}
                 async with engine.begin() as conn:
                     await conn.execute(mod._SAVE_PROGRESS, params)
@@ -126,7 +126,7 @@ def pg():
             loop.run_until_complete(go())
 
         def row(self, user, lesson):
-            return dict(self.sql("""SELECT video_position_seconds, max_position_seconds, completed_at, opened_at
+            return dict(self.sql("""SELECT video_position_seconds, max_position_seconds, open_epoch, completed_at, opened_at
                                     FROM public.course_lesson_progress WHERE user_id = $1::uuid AND lesson_id = $2::uuid""",
                                  user, lesson["id"])[0])
 
@@ -144,8 +144,8 @@ def pg():
 
 def test_position_is_overwritten_but_max_never_decreases(pg):
     u, lesson = pg.user(), pg.lesson(source="youtube", ref="dQw4w9WgXcQ", seconds=600)
-    assert pg.save(u, lesson, 200) == {"video_position_seconds": 200, "max_position_seconds": 200, "completed": False}
-    assert pg.save(u, lesson, 50) == {"video_position_seconds": 50, "max_position_seconds": 200, "completed": False}
+    assert pg.save(u, lesson, 200) == {"video_position_seconds": 200, "max_position_seconds": 200, "open_epoch": 0, "completed": False}
+    assert pg.save(u, lesson, 50) == {"video_position_seconds": 50, "max_position_seconds": 200, "open_epoch": 0, "completed": False}
     assert pg.save(u, lesson, 999_999)["video_position_seconds"] == 600  # clamped to the video length
 
 
@@ -205,17 +205,56 @@ def test_opened_and_completed_without_a_position_keep_where_the_learner_is(pg):
 
 
 def test_a_late_older_write_never_replaces_a_newer_resume_point(pg):
-    """Approved by Andy (position_seq): the keepalive of a page being left, or a second tab, can arrive late."""
+    """Position writes are ordered by (epoch, seq): the keepalive of a page being left, or a second tab, can arrive late."""
     user = pg.user()
     lesson = pg.lesson(source="youtube", ref="dQw4w9WgXcQ", seconds=600)
-    pg.save(user, lesson, 100, seq=1_000)
-    pg.save(user, lesson, 40, seq=3_000)                       # the newest write: a rewind, allowed
-    stale = pg.save(user, lesson, 250, seq=2_000)              # older write arrives last
+    pg.save(user, lesson, 100, seq=1)
+    pg.save(user, lesson, 40, seq=3)                           # the newest write: a rewind inside the session, allowed
+    stale = pg.save(user, lesson, 250, seq=2)                  # older write arrives last
     assert stale["video_position_seconds"] == 40, "the resume point stays with the newest write"
     assert stale["max_position_seconds"] == 250, "what was watched still counts toward completion"
     assert pg.row(user, lesson)["video_position_seconds"] == 40
-    same = pg.save(user, lesson, 999, seq=3_000)               # an equal sequence is not newer
+    same = pg.save(user, lesson, 999, seq=3)                   # an equal pair is not newer
     assert same["video_position_seconds"] == 40
+
+
+def test_opened_hands_out_increasing_server_epochs_and_nothing_else_does(pg):
+    user = pg.user()
+    lesson = pg.lesson(source="youtube", ref="dQw4w9WgXcQ", seconds=600)
+    assert pg.save(user, lesson, None, opened=True)["open_epoch"] == 1
+    assert pg.save(user, lesson, 10, epoch=1)["open_epoch"] == 1, "a position save does not bump the epoch"
+    assert pg.save(user, lesson, None, completed=False)["open_epoch"] == 1
+    assert pg.save(user, lesson, None, opened=True)["open_epoch"] == 2
+    assert pg.save(user, lesson, None, opened=True)["open_epoch"] == 3
+    assert pg.row(user, lesson)["open_epoch"] == 3
+
+
+def test_a_newer_page_session_beats_an_older_one_whatever_the_counters_or_clocks_say(pg):
+    """Repo Guard HOLD on 28c2cc4: no device clock decides. Session 2 opened later, so it wins even with a tiny seq."""
+    user = pg.user()
+    lesson = pg.lesson(source="youtube", ref="dQw4w9WgXcQ", seconds=600)
+    first = pg.save(user, lesson, None, opened=True)["open_epoch"]          # tab / device A
+    second = pg.save(user, lesson, None, opened=True)["open_epoch"]         # tab / device B, opened later
+    assert second > first
+    pg.save(user, lesson, 200, epoch=first, seq=500)                   # A has been watching: many saves
+    out = pg.save(user, lesson, 30, epoch=second, seq=1)               # B's first save has a small counter
+    assert out["video_position_seconds"] == 30 and pg.row(user, lesson)["video_position_seconds"] == 30
+    late = pg.save(user, lesson, 260, epoch=first, seq=501)            # A's request arrives after B's
+    assert late["video_position_seconds"] == 30, "an older session's late write never wins"
+    assert pg.save(user, lesson, 15, epoch=second, seq=2)["video_position_seconds"] == 15, "B can rewind"
+    assert pg.row(user, lesson)["video_position_seconds"] == 15
+
+
+def test_reopening_the_lesson_resumes_where_the_newest_write_left_it(pg):
+    user = pg.user()
+    lesson = pg.lesson(source="youtube", ref="dQw4w9WgXcQ", seconds=None)
+    e1 = pg.save(user, lesson, None, opened=True)["open_epoch"]
+    pg.save(user, lesson, 80, epoch=e1, seq=2)
+    pg.save(user, lesson, 30, epoch=e1, seq=1)                         # swapped order within the session
+    e2 = pg.save(user, lesson, None, opened=True)["open_epoch"]             # reload: a new session
+    assert pg.row(user, lesson)["video_position_seconds"] == 80, "a reload alone never changes the resume point"
+    pg.save(user, lesson, 5, epoch=e2, seq=1)                          # new session starts its counter again
+    assert pg.row(user, lesson)["video_position_seconds"] == 5
 
 
 def test_two_saves_in_swapped_order_reopen_at_the_latest_position(pg):
@@ -230,7 +269,12 @@ def test_two_saves_in_swapped_order_reopen_at_the_latest_position(pg):
 
 def test_a_repeat_call_gives_the_same_result(pg):
     u, lesson = pg.user(), pg.lesson(source="youtube", ref="dQw4w9WgXcQ", seconds=600)
-    assert pg.save(u, lesson, 100, opened=True) == pg.save(u, lesson, 100, opened=True)
+    first = pg.save(u, lesson, 100, seq=5)
+    assert first == pg.save(u, lesson, 100, seq=5), "the same position write twice: same result"
+    opened = pg.save(u, lesson, None, opened=True)
+    again = pg.save(u, lesson, None, opened=True)
+    assert {k: v for k, v in opened.items() if k != "open_epoch"} == {k: v for k, v in again.items() if k != "open_epoch"}
+    assert again["open_epoch"] == opened["open_epoch"] + 1, "each open is a new page session"
     assert pg.count() == 1
 
 

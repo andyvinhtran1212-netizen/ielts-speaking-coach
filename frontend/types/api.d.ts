@@ -24311,6 +24311,8 @@ export interface components {
         ProgressPatch: {
             /** Video Position Seconds */
             video_position_seconds?: number | null;
+            /** Position Epoch */
+            position_epoch?: number | null;
             /** Position Seq */
             position_seq?: number | null;
             /** Completed */
