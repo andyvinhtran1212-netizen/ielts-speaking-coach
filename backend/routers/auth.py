@@ -1003,8 +1003,8 @@ async def activate_account(
                                  current_owner=cur_owner, attempted_owner=owner)
             raise HTTPException(
                 status_code=403,
-                detail="Học viên này đã thuộc một giảng viên khác. Mã CHƯA được sử "
-                       "dụng — liên hệ admin để chuyển giảng viên/lớp.",
+                detail="Học viên này đã thuộc một giáo viên khác. Mã CHƯA được sử "
+                       "dụng — liên hệ admin để chuyển giáo viên/lớp.",
             )
 
     if not target and by_code:
@@ -1124,8 +1124,8 @@ async def activate_account(
             current_owner=activation.get("current_owner"), attempted_owner=activation.get("attempted_owner"),
         )
         raise HTTPException(
-            403, "Học viên này đã thuộc một giảng viên khác. Mã CHƯA được sử "
-                 "dụng — liên hệ admin để chuyển giảng viên/lớp.",
+            403, "Học viên này đã thuộc một giáo viên khác. Mã CHƯA được sử "
+                 "dụng — liên hệ admin để chuyển giáo viên/lớp.",
         )
     if status == "promote_email_mismatch":
         await asyncio.to_thread(

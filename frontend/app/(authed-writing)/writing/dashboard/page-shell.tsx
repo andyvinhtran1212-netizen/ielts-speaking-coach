@@ -88,7 +88,7 @@ export function WritingShell() {
               <strong className="wd-preview-banner__title block mb-1">Chế độ xem trước</strong>
               <p className="wd-preview-banner__body">
                 Quyền Writing chưa được kích hoạt cho tài khoản này. Bạn vẫn có thể xem
-                các bài đã nộp trước đây — liên hệ giảng viên để được kích hoạt
+                các bài đã nộp trước đây — liên hệ giáo viên để được kích hoạt
                 tính năng nộp bài mới.
               </p>
             </div>
@@ -136,7 +136,7 @@ export function WritingShell() {
             <div id="assignments-empty" className="wd-empty hidden">
               <div className="wd-empty__icon" aria-hidden="true">📋</div>
               <p className="wd-empty__title">Bạn chưa có bài giao nào</p>
-              <p className="wd-empty__hint">Khi giảng viên giao đề, bạn sẽ thấy ở đây.</p>
+              <p className="wd-empty__hint">Khi giáo viên giao đề, bạn sẽ thấy ở đây.</p>
             </div>
           </section>
 
@@ -166,7 +166,7 @@ export function WritingShell() {
             <div id="empty-state" className="wd-empty hidden">
               <div className="wd-empty__icon" aria-hidden="true">📝</div>
               <p className="wd-empty__title">Bạn chưa có bài viết nào</p>
-              <p className="wd-empty__hint">Hãy nộp bài đầu tiên qua thẻ "Bài giao" hoặc qua giảng viên của bạn.</p>
+              <p className="wd-empty__hint">Hãy nộp bài đầu tiên qua thẻ "Bài giao" hoặc qua giáo viên của bạn.</p>
             </div>
             <div id="filter-empty-state" className="wd-empty wd-empty--compact hidden">
               <p className="wd-empty__hint">Không có bài nào trong nhóm này.</p>
@@ -214,7 +214,7 @@ export function WritingShell() {
             <div id="tips-empty" className="wd-empty hidden">
               <div className="wd-empty__icon" aria-hidden="true">💡</div>
               <p className="wd-empty__title">Chưa có mẹo nào</p>
-              <p className="wd-empty__hint">Giảng viên sẽ đăng mẹo viết sớm — bạn quay lại sau nhé.</p>
+              <p className="wd-empty__hint">Giáo viên sẽ đăng mẹo viết sớm — bạn quay lại sau nhé.</p>
             </div>
             <div id="tips-error" className="wd-empty wd-empty--compact hidden" role="alert">
               <p className="wd-empty__hint" id="tips-error-msg">Không tải được mẹo viết.</p>
@@ -318,7 +318,7 @@ export function WritingShell() {
 
                 {/* Optional admin instructions */}
                 <div id="modal-instructions" className="wd-modal-instructions hidden">
-                  <strong>Lưu ý từ giảng viên</strong>
+                  <strong>Lưu ý từ giáo viên</strong>
                   <span id="modal-instructions-text"></span>
                 </div>
                 <div className="wd-prompt-checklist" aria-label="Các bước trước khi nộp">

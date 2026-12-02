@@ -323,9 +323,9 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       if (!ack) throw new Error('Phản hồi nộp bài không khớp assignment.');
       submitting = false;
       if (ack.isFlagged) {
-        await finishWith('warning', (ack.message || 'Bài đã nộp nhưng không được chấm.') + ' Nếu bạn nghĩ đây là lỗi, vui lòng liên hệ giảng viên.', !snap.timed);
+        await finishWith('warning', (ack.message || 'Bài đã nộp nhưng không được chấm.') + ' Nếu bạn nghĩ đây là lỗi, vui lòng liên hệ giáo viên.', !snap.timed);
       } else {
-        await finishWith('success', auto && snap.timed ? 'Bài của bạn đã được lưu và nộp.' : 'Đã gửi bài thành công! Giảng viên sẽ duyệt và trả bài trong 24–48 tiếng.', !snap.timed);
+        await finishWith('success', auto && snap.timed ? 'Bài của bạn đã được lưu và nộp.' : 'Đã gửi bài thành công! Giáo viên sẽ duyệt và trả bài trong 24–48 tiếng.', !snap.timed);
       }
     } catch (err) {
       submitting = false;
