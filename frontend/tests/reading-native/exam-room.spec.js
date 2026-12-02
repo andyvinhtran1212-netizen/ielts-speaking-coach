@@ -120,6 +120,27 @@ test.describe('prestart', () => {
     expect(state.dialogs).toEqual([]);
   });
 
+  // H81: the whole page is offline, so the start fails and the read-back fails too. Routes that a Playwright
+  // fixture answers are not stopped by setOffline, so the fixture drops them the way a lost connection does.
+  test('offline: "Start a new attempt" keeps the box open with a neutral message and the old attempt can be continued', async ({ page }) => {
+    const started = new Date(Date.now() - 20_000).toISOString();
+    const { state } = await open(page, {
+      inProgress: { attempt_id: ATTEMPT, started_at: started, time_limit_minutes: 60, answers: [{ q_num: 1, user_answer: 'kept' }], submit_deadline_passed: false },
+    });
+    await page.getByRole('button', { name: 'Start a new attempt' }).click();
+    const box = page.getByRole('alertdialog', { name: 'Start a new attempt?' });
+    await expect(box).toBeVisible();
+    await page.route(/\/api\/reading\//, (route) => route.abort('failed'));
+    await box.getByRole('button', { name: 'Start a new attempt' }).click();
+    await expect(box.getByRole('alert')).toHaveText('Could not connect. Check your connection and try again.');
+    await expect(page.getByText(/Unable to start the test/)).toHaveCount(0);
+    await box.getByRole('button', { name: 'Continue current attempt' }).click();
+    await expect(box).toHaveCount(0);
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(page.getByLabel('Answer 1')).toHaveValue('kept');
+    expect(state.attempts).toBe(0);
+  });
+
   test('FR-005: past the submit deadline only "Start a new attempt" is offered, with the no-score notice', async ({ page }) => {
     const started = new Date(Date.now() - 70 * 60_000).toISOString();
     await open(page, {

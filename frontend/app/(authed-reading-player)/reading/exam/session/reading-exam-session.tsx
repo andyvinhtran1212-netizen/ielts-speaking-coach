@@ -828,6 +828,7 @@ export function ReadingExamSession() {
     ownerScope: params?.share ? `share:${params.share}:${anonCapability() || ''}` : user?.id || '',
     enabled: !!attempt && (params?.share ? true : status === 'signed-in') && !['results', 'sealed', 'capture'].includes(phase),
     headers: params?.share ? anonHeaders : undefined,
+    lang: roomOn ? 'en' : 'vi',
   });
   const flagged = params?.adminPreview ? previewFlags : flagApi.flagged;
   const flagReady = !!params?.adminPreview || (phase === 'inprogress' && flagApi.ready);
@@ -1087,8 +1088,11 @@ export function ReadingExamSession() {
    * `keepScreen` (the "Start a new attempt" box over a running attempt, H64): nothing is replaced on screen until
    * the server has acknowledged the new attempt. A failure before that returns `false` and leaves the current
    * attempt, the screen and its box in place; the box says so. Returns `true` once the new attempt is entered.
+   * Returns `'unreachable'` when the start failed AND the server could not be read back either, both for lack of a
+   * connection (no HTTP status): nothing is known, the old attempt has not been left, so the box stays open with a
+   * neutral message instead of the "Unable to start" screen (H81).
    */
-  const startFresh = useCallback(async (opts?: { keepScreen?: boolean; previousId?: string }): Promise<boolean> => {
+  const startFresh = useCallback(async (opts?: { keepScreen?: boolean; previousId?: string }): Promise<boolean | 'unreachable'> => {
     if (!params) return false;
     const keepScreen = opts?.keepScreen === true;
     const previousId = opts?.previousId;
@@ -1143,7 +1147,12 @@ export function ReadingExamSession() {
             await enterAttempt(live.inProgress, answersFromRows(live.inProgress.answers));
             return true;
           }
-        } catch { /* unknown: the error screen below re-reads the server on Retry */ }
+        } catch (readError: any) {
+          // No connection at all (neither reply carries an HTTP status): the page is still the old attempt's, so
+          // do not replace it with the error screen. A reply with a status (4xx/5xx) keeps the error screen below.
+          if (typeof caught?.status !== 'number' && typeof readError?.status !== 'number') return 'unreachable';
+          /* unknown: the error screen below re-reads the server on Retry */
+        }
       }
       const shareStartRateLimitMessage = 'Bạn đã mở bài đọc quá nhiều lần. Vui lòng thử lại sau 1 phút.';
       const detail = caught?.detail;
@@ -1691,7 +1700,7 @@ export function ReadingExamSession() {
             {preview ? <p role="status"><strong>Admin preview</strong> — preview only. Answers stay in this tab and no test attempt or result is saved.{' '}
               <a href={`/reading/review?admin_test_id=${encodeURIComponent(test.test_id)}`}>Review answers</a>{' '}
               <a href={backHref}>Back to tests</a></p> : null}
-            {!preview ? <AttemptReviewFlagStatus ready={flagApi.ready} states={flagApi.states} error={flagApi.error} onRetry={flagApi.retry} /> : null}
+            {!preview ? <AttemptReviewFlagStatus ready={flagApi.ready} states={flagApi.states} error={flagApi.error} onRetry={flagApi.retry} lang="en" /> : null}
           </>}
         />
         {selectionMenu ? <div className="reading-next-selection-tools" style={{ left: selectionMenu.x, top: selectionMenu.y }} role="toolbar" aria-label="Selected text tools"><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={applyHighlight}>Highlight</button>{highlightRangesRef.current.length ? <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={clearHighlights}>Clear all</button> : null}</div> : null}

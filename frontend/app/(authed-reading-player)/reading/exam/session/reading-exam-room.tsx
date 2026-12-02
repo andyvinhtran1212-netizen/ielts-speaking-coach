@@ -25,6 +25,8 @@ export const READING_ROOM_SURFACE = 'reading' as const;
 
 /** Shown in the "Start a new attempt" box when the new attempt could not be started (no connection, server error). */
 export const READING_START_FAILED_COPY = 'Could not connect. Your current attempt is still there.';
+/** Shown when the server could not be read back either, so nothing is known about the current attempt (H81). */
+export const READING_START_UNREACHABLE_COPY = 'Could not connect. Check your connection and try again.';
 
 export const READING_OVERDUE_COPY = 'Your previous attempt ran out of time and was not submitted. It has no score.';
 
@@ -142,14 +144,15 @@ export function ReadingRoomPrestart(props: {
   onResume(): void;
   /**
    * Start a fresh attempt. A promise resolving `false` means it could not start and the current attempt is
-   * untouched: the box stays open and says so (H64).
+   * untouched: the box stays open and says so (H64). `'unreachable'` means it could not start and nothing could
+   * be read back either (offline): the box stays open with a neutral message (H81).
    */
-  onStart(): void | Promise<boolean>;
+  onStart(): void | Promise<boolean | 'unreachable'>;
 }) {
   const { title, meta, backHref, resumeAvailable, overdue, onResume, onStart } = props;
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [starting, setStarting] = useState(false);
-  const [startFailed, setStartFailed] = useState(false);
+  const [startFailed, setStartFailed] = useState<false | 'kept' | 'unreachable'>(false);
   const closeBox = () => { if (!starting) { setConfirmOpen(false); setStartFailed(false); } };
   const confirmStart = () => {
     if (starting) return;
@@ -158,7 +161,7 @@ export function ReadingRoomPrestart(props: {
     // A rejected promise counts as "could not start" like `false`: the box stays open and says so.
     (async () => onStart())().catch(() => false).then((ok) => {
       setStarting(false);
-      if (ok === false) setStartFailed(true); else setConfirmOpen(false);
+      if (ok === false) setStartFailed('kept'); else if (ok === 'unreachable') setStartFailed('unreachable'); else setConfirmOpen(false);
     });
   };
   return (
@@ -182,7 +185,7 @@ export function ReadingRoomPrestart(props: {
         lang="en"
         title="Start a new attempt?"
         body={startFailed
-          ? <>Your current attempt will be discarded and replaced.<br /><strong role="alert">{READING_START_FAILED_COPY}</strong></>
+          ? <>Your current attempt will be discarded and replaced.<br /><strong role="alert">{startFailed === 'unreachable' ? READING_START_UNREACHABLE_COPY : READING_START_FAILED_COPY}</strong></>
           : 'Your current attempt will be discarded and replaced.'}
         confirmLabel="Start a new attempt"
         cancelLabel="Continue current attempt"
