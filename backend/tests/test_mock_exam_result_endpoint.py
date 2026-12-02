@@ -563,3 +563,13 @@ def test_result_audience_learner_with_a_partial_sitting_still_lists_only_the_ski
                        audience={"selected": True}, bands={"listening": 7.0}).json()
     assert body["is_assigned"] is True
     assert body["assigned_skills"] == ["listening", "reading"]
+
+
+def test_result_is_assigned_unknown_when_the_sitting_skills_cannot_be_read():
+    """assigned_skills would be null (read as "all four" by the sheet): is_assigned
+    must be unknown too, so no Overall line is drawn on a guess."""
+    from routers import mock_exams
+    with patch.object(mock_exams, "_sitting_skills", return_value=None):
+        body = _get_result(exam={**_FULL_EXAM, "cohort_id": "c"}).json()
+    assert body["assigned_skills"] is None
+    assert body["is_assigned"] is None

@@ -461,7 +461,9 @@ def _assignment_fields(sitting: dict, sitting_skills, user_id) -> dict:
     invented."""
     try:
         exam = svc.get_published_exam_by_id(sitting.get("mock_exam_id"))
-        if not exam:
+        if not exam or sitting_skills is None:
+            # Without the skills this sitting ran, `assigned_skills` is null, which
+            # the sheet reads as "all four": say "unknown" instead of guessing.
             assigned = None
         elif exam.get("cohort_id"):
             assigned = True

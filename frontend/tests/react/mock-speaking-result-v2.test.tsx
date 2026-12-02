@@ -71,6 +71,9 @@ it('flag on: an assigned sitting still waiting on a skill says which one', async
   };
   render(<MockResultBehavior />);
   expect(await screen.findByText('Chưa có Overall: còn chờ chấm Speaking')).toBeTruthy();
+  // FR-054: the skill still being graded keeps its row and says so.
+  expect(screen.getByText('Đang chấm')).toBeTruthy();
+  expect(document.querySelectorAll('.trf-sk')).toHaveLength(4);
   expect(screen.queryByRole('img', { name: /Overall/ })).toBeNull();
 });
 

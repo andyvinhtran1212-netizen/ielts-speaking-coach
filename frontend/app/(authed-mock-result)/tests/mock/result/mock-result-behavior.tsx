@@ -320,7 +320,6 @@ function ResultContent({ data, sittingId, v2 = false }: {
 }) {
   const finalBands = data.final_bands || {};
   const scored = SKILLS.filter((skill) => finalBands[skill.key] != null);
-  const displayed = scored.length ? scored : SKILLS;
   const rawOverall = finalBands.overall;
   // G02-T05 (FR-02-004): an Overall is drawn only once enough skills carry a
   // band. A payload without the readiness fields (older backend) needs all four.
@@ -349,6 +348,11 @@ function ResultContent({ data, sittingId, v2 = false }: {
     ? SKILLS.filter((skill) => sittingSkills.includes(skill.key) && finalBands[skill.key] == null).map((skill) => skill.label)
     : [];
   const fewerThanNeeded = sittingSkills != null && sittingSkills.length < minSkills;
+  // FR-054: under v2 a skill still being graded keeps its row and says "Đang chấm".
+  const waitingSkills: string[] = v2Overall?.kind === 'pending' ? (v2Overall.skills ?? []) : [];
+  const displayed = v2
+    ? SKILLS.filter((skill) => finalBands[skill.key] != null || waitingSkills.includes(skill.key))
+    : (scored.length ? scored : SKILLS);
   const overall = v2Overall?.kind === 'band' ? v2Overall.value : rawOverall;
   const overallDegrees = overall == null || overall === ''
     ? 0
@@ -400,7 +404,9 @@ function ResultContent({ data, sittingId, v2 = false }: {
                   <span className="trf-sk__bar" aria-hidden="true">
                     <i style={{ width: `${bandPercent(value)}%` }} />
                   </span>
-                  <span className="trf-sk__val">{fmtBand(value)}</span>
+                  {v2 && value == null && waitingSkills.includes(skill.key)
+                    ? <span className="trf-sk__val" style={{ fontSize: '0.68rem', whiteSpace: 'nowrap' }}>Đang chấm</span>
+                    : <span className="trf-sk__val">{fmtBand(value)}</span>}
                 </div>
               );
             })}
