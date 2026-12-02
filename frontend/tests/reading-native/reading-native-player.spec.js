@@ -141,6 +141,11 @@ test('shared attempt survives cross-tab sign-in and sign-out without rebooting',
   });
   await resumeTest(page);
   await page.getByLabel('Answer 1').fill('pending guest answer');
+  // Flag on: the room's tab lock (`becomeWriter`) re-reads /boot once before the tab may write
+  // (EXAMREAD-0067), so a shared attempt has 2 boots (page + lock); flag off has 1. Either way the
+  // count must not move after the cross-tab sign-in and sign-out below.
+  const expectedBoots = ROOM_ON ? 2 : 1;
+  await expect.poll(() => calls.filter((call) => call.path.endsWith('/boot')).length).toBe(expectedBoots);
 
   await page.evaluate(() => window.__emitReadingNativeAuth({
     access_token: 'cross-tab-token',
@@ -149,7 +154,7 @@ test('shared attempt survives cross-tab sign-in and sign-out without rebooting',
   await expect(page.getByLabel('Answer 1')).toHaveValue('pending guest answer');
   await page.evaluate(() => window.__emitReadingNativeAuth(null));
   await expect(page.getByLabel('Answer 1')).toHaveValue('pending guest answer');
-  expect(calls.filter((call) => call.path.endsWith('/boot'))).toHaveLength(1);
+  expect(calls.filter((call) => call.path.endsWith('/boot'))).toHaveLength(expectedBoots);
 });
 
 test('renders and restores every shared completion format as one consecutive run', async ({ page }) => {
