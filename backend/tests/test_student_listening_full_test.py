@@ -233,7 +233,15 @@ class _Q:
     # PostgREST `.is_(col, "null")` — how the standalone resume lookup excludes
     # mock attempts. Modelled rather than stubbed so the test exercises the real
     # filter: an absent key and an explicit None both count as NULL.
-    def is_(self, c, v): self._is.append((c, v)); return self
+    def is_(self, c, v):
+        if getattr(self, "_negate", False):
+            self._negate = False
+            self._is.append((c, "__not_null__" if str(v).lower() == "null" else v))
+        else:
+            self._is.append((c, v))
+        return self
+    @property
+    def not_(self): self._negate = True; return self
     def gt(self, c, v): self._gt.append((c, v)); return self
     # Mig 157 — the list endpoint filters eq("test_type", ...) on the real
     # column; seed rows carry test_type='full' so the eq-match keeps them.
@@ -259,6 +267,10 @@ class _Q:
                 return False
         for c, v in self._is:
             is_null = r.get(c) is None
+            if v == "__not_null__":
+                if is_null:
+                    return False
+                continue
             if str(v).lower() == "null" and not is_null:
                 return False
             if str(v).lower() != "null" and is_null:

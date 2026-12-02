@@ -440,6 +440,13 @@ class Settings(BaseSettings):
     # per-worker, per-user sliding minute window. <= 0 disables either cap.
     LISTENING_GIST_DAILY_LIMIT_PER_USER: int = 60
     LISTENING_GIST_MAX_PER_MINUTE: int = 6
+    # LISTENLEASE-0105 — Listening answer write lease. ADMISSION only: when
+    # off, take-lease on an attempt that is not yet guarded returns 404 and the
+    # attempt stays legacy last-write-wins. It never removes protection from an
+    # attempt already in guarded mode (rollout.md). Off until migration 512 is
+    # applied on the environment. LEASE_SECONDS is the idle lifetime (Q2: 60).
+    LISTENING_WRITE_GUARD_ENABLED: bool = False
+    LISTENING_WRITE_LEASE_SECONDS: int = 60
 
     # AIBUDGET-0033 FR-003 — monthly USD base caps per budget scope. Kept as raw
     # strings: services/ai_budget_config.py applies the spec defaults (total
