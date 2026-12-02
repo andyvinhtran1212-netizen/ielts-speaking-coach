@@ -510,3 +510,27 @@ it('H108: offline waits for the online event instead of counting; unmount leaves
   await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
   expect(leaseCalls()).toBe(2);
 });
+
+it('H108 (Repo Guard): a lease request still in flight when the room closes schedules no retry and no online listener', async () => {
+  let reject!: (error: unknown) => void;
+  api.postWith.mockImplementation(async (path: string) => {
+    if (path.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+    if (path.endsWith('/write-lease')) return new Promise((_, no) => { reject = no; });
+    return {};
+  });
+  window.history.replaceState(null, '', '/listening/test/session?id=paper-a');
+  const view = render(<ListeningTestSession />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+  await screen.findByLabelText('Answer 1');
+  await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+  expect(leaseCalls()).toBe(1);
+  view.unmount();
+  const add = vi.spyOn(window, 'addEventListener');
+  await act(async () => { reject(Object.assign(new Error('late'), { status: 503 })); await vi.advanceTimersByTimeAsync(120_000); });
+  expect(leaseCalls()).toBe(1);
+  expect(add.mock.calls.some(([type]) => type === 'online')).toBe(false);
+  // Offline variant: the late failure must not leave an `online` listener that restarts the request.
+  Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+  await act(async () => { window.dispatchEvent(new Event('online')); await vi.advanceTimersByTimeAsync(300); });
+  expect(leaseCalls()).toBe(1);
+});
