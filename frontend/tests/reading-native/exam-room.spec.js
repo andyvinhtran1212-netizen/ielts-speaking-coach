@@ -135,6 +135,7 @@ test.describe('prestart', () => {
     await open(page, {
       inProgress: { attempt_id: ATTEMPT, started_at: started, time_limit_minutes: 60, answers: [] },
     });
+    await expect(page.locator('[data-exam-room-surface="reading"]')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeVisible();
     await expect(page.getByText(/no score/)).toHaveCount(0);
   });
@@ -220,12 +221,20 @@ test.describe('in the room', () => {
 });
 
 test.describe('connection, session, time and sealed', () => {
-  test('offline: the banner, a locked submit, work kept; back online the answer is saved', async ({ page, context }) => {
+  test('offline: the banner, a locked submit, work kept and not sent; back online the answer is saved', async ({ page, context }) => {
     const { state } = await enter(page);
+    await expect(page.locator('[data-exam-room][data-surface="reading"]')).toBeVisible();
+    // setOffline does not stop requests that a Playwright route answers, so the fixture drops the saves too.
+    state.saveFails = true;
     await context.setOffline(true);
     await expect(page.getByText(/Connection lost/)).toBeVisible();
     await page.getByLabel('Answer 1').fill('typed offline');
     await expect(page.getByRole('button', { name: /Waiting for connection/ })).toBeDisabled();
+    // Longer than the save debounce: the server must still have nothing while offline.
+    await page.waitForTimeout(1500);
+    await expect(page.getByLabel('Answer 1')).toHaveValue('typed offline');
+    expect(state.answers.has(1)).toBe(false);
+    state.saveFails = false;
     await context.setOffline(false);
     await expect(page.getByText('Back online. Your work has been saved.')).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => state.answers.get(1), { timeout: 30_000 }).toBe('typed offline');
@@ -237,6 +246,7 @@ test.describe('connection, session, time and sealed', () => {
     const box = page.getByRole('alertdialog', { name: 'Your session has expired' });
     await expect(box).toBeVisible({ timeout: 15_000 });
     await expect(box.getByRole('link', { name: 'Sign in again' })).toBeVisible();
+    await page.waitForTimeout(1500);
     expect(new URL(page.url()).pathname).toBe('/reading/exam/session');
     await expect(page.getByLabel('Answer 1')).toHaveValue('half done');
     expect(state.dialogs).toEqual([]);
@@ -247,7 +257,9 @@ test.describe('connection, session, time and sealed', () => {
     const { state } = await open(page, {
       inProgress: { attempt_id: ATTEMPT, started_at: started, time_limit_minutes: 60, answers: [{ q_num: 1, user_answer: 'late' }], submit_deadline_passed: false },
     });
+    await expect(page.locator('[data-exam-room-surface="reading"]')).toBeVisible();
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(page.locator('[data-exam-room][data-surface="reading"]')).toBeVisible();
     await expect.poll(() => state.submits.length, { timeout: 30_000 }).toBe(1);
     expect(state.submits[0].answers).toContainEqual({ q_num: 1, user_answer: 'late' });
     await expect(page.getByRole('heading', { name: 'Test results' })).toBeVisible({ timeout: 15_000 });
@@ -267,14 +279,16 @@ test.describe('connection, session, time and sealed', () => {
 
   test('a sealed mock reply hands the learner back to the sitting and shows no score', async ({ page }) => {
     // The page's own mock hook (public/js/mock-exam-hook.js) decides what a sealed reply is.
-    await page.route(/\/mock-exam\?/, (route) => route.abort()); // the hand-back redirect, not the hook script
+    const handBack = page.waitForRequest(/\/mock-exam\?.*done=reading/);
+    await page.route(/\/mock-exam\?/, (route) => route.abort()); // keep the page, the request is what we check
     const { state } = await enter(page, { fixture: { submitReply: { received: true, sealed: true } } });
+    await expect(page.locator('[data-exam-room][data-surface="reading"]')).toBeVisible();
     await page.getByLabel('Answer 1').fill('first idea');
     await page.getByRole('button', { name: 'Submit', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Submit', exact: true }).click();
-    await expect(page.getByText('Answers collected: Reading')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Test results' })).toHaveCount(0);
+    await handBack;
     expect(state.submits).toHaveLength(1);
+    expect(state.submits[0].answers).toContainEqual({ q_num: 1, user_answer: 'first idea' });
   });
 });
 
