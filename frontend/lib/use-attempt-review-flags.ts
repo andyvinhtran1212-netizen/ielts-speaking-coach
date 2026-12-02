@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AttemptReviewFlagError, REVIEW_FLAG_CONFLICT_MESSAGE, createAttemptFlagCoordinator } from './attempt-review-flags.mjs';
+import { AttemptReviewFlagError, createAttemptFlagCoordinator } from './attempt-review-flags.mjs';
+import { reviewFlagCopy } from './review-flag-copy.mjs';
 import type { components } from '@/types/api';
 import { registerNavigationGuard } from './navigation-guard';
 
@@ -13,18 +14,21 @@ type FlagView = {
   error: string;
 };
 const empty = (scope: string): FlagView => ({ scope, ready: false, flagged: new Set(), states: new Map(), error: '' });
-const loadErrorMessage = (error: unknown) => error instanceof AttemptReviewFlagError
-  ? error.message : 'Chưa tải được các câu đã đánh dấu xem lại. Bạn hãy kiểm tra kết nối mạng rồi bấm Thử lại.';
+const loadErrorMessage = (error: unknown, lang: 'vi' | 'en') => error instanceof AttemptReviewFlagError
+  ? error.message : reviewFlagCopy(lang).loadNetwork;
 
 export function useAttemptReviewFlags({
-  attemptId, domain, ownerScope, enabled, headers,
+  attemptId, domain, ownerScope, enabled, headers, lang = 'vi',
 }: {
   attemptId?: string;
   domain: 'reading' | 'listening';
   ownerScope: string;
   enabled: boolean;
   headers?: () => Record<string, string> | undefined;
+  /** Wording of the messages; the English exam room passes `'en'`. */
+  lang?: 'vi' | 'en';
 }) {
+  const copy = reviewFlagCopy(lang);
   const scope = `${ownerScope}:${domain}:${attemptId || ''}`;
   const [view, setView] = useState<FlagView>(() => empty(scope));
   const active = useRef<{ scope: string; coordinator: ReturnType<typeof createAttemptFlagCoordinator> } | null>(null);
@@ -40,7 +44,7 @@ export function useAttemptReviewFlags({
       ? `/api/reading/test/attempts/${encodeURIComponent(attemptId)}/review-flags`
       : `/api/listening/tests/attempts/${encodeURIComponent(attemptId)}/review-flags`;
     const coordinator = createAttemptFlagCoordinator({
-      attemptId,
+      attemptId, lang,
       restoredPending: Array.isArray(restoredPending) ? restoredPending : [],
       read: () => window.api.getWith<components['schemas']['ReviewFlagStateResponse']>(path, headers?.(), { noRedirect: true }),
       write: (body: components['schemas']['ReviewFlagPatchRequest'], options: { keepalive?: boolean; signal?: AbortSignal }) => window.api.patchWith<components['schemas']['ReviewFlagWriteResponse']>(
@@ -50,17 +54,17 @@ export function useAttemptReviewFlags({
     active.current = { scope, coordinator };
     const unsubscribe = coordinator.subscribe((snapshot: any) => {
       if (disposed) return;
-      let error = snapshot.conflict ? REVIEW_FLAG_CONFLICT_MESSAGE : '';
+      let error = snapshot.conflict ? copy.conflict : '';
       try {
         if (snapshot.pending.length) sessionStorage.setItem(storageKey, JSON.stringify(snapshot.pending));
         else sessionStorage.removeItem(storageKey);
       } catch {
-        if (snapshot.pending.length && !error) error = 'Chưa lưu xong các câu đã đánh dấu xem lại. Bạn hãy giữ tab này mở để thử lưu lại.';
+        if (snapshot.pending.length && !error) error = copy.storageFailed;
       }
       setView({ scope, ready: snapshot.ready, flagged: snapshot.flagged, states: snapshot.states, error });
     });
     const load = () => coordinator.load().catch((error: unknown) => {
-      if (!disposed) setView((previous) => ({ ...previous, error: loadErrorMessage(error) }));
+      if (!disposed) setView((previous) => ({ ...previous, error: loadErrorMessage(error, lang) }));
     });
     void load();
     const flushPage = () => { void coordinator.flush({ keepalive: true }); };
@@ -85,7 +89,7 @@ export function useAttemptReviewFlags({
       unregisterGuard();
       document.removeEventListener('visibilitychange', reconcile);
     };
-  }, [attemptId, domain, enabled, headers, scope]);
+  }, [attemptId, domain, enabled, headers, lang, scope]);
 
   const current = view.scope === scope && enabled ? view : empty(scope);
   const toggle = useCallback((qNum: number) => {
@@ -98,10 +102,10 @@ export function useAttemptReviewFlags({
     if (!enabled || bound?.scope !== scope) return;
     if (!bound.coordinator.snapshot().ready) {
       void bound.coordinator.load().catch((error: unknown) => {
-        if (active.current === bound) setView((previous) => ({ ...previous, error: loadErrorMessage(error) }));
+        if (active.current === bound) setView((previous) => ({ ...previous, error: loadErrorMessage(error, lang) }));
       });
     } else bound.coordinator.retryFailed();
-  }, [enabled, scope]);
+  }, [enabled, lang, scope]);
   const flush = useCallback(() => active.current?.scope === scope ? active.current.coordinator.flush() : Promise.resolve(true), [scope]);
   return { ...current, toggle, retry, flush };
 }
