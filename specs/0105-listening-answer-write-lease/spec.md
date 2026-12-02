@@ -128,6 +128,6 @@ The P1 root cause is on the server, not only in the browser. `PATCH /tests/attem
 
 ## Open questions
 
-- **Q1.** Schema: a new migration adds nullable lease columns on `listening_test_attempts` and a compare-and-set variant of the upsert function. Proposal: yes, one migration, separately authorized by Andy before any apply, nullable columns so older code is unaffected. Alternative with no schema change is not possible for an atomic compare.
-- **Q2.** Lease idle expiry. Proposal: 60 seconds idle, renewed on every save and every 20 seconds while the room is open.
-- **Q3.** Rollout. Proposal: ship the backend dark with `LISTENING_WRITE_GUARD_ENABLED` off, then the client behind the existing `examRoomSurfaces: ['listening']` flag. Turning either the setting or the flag on in any environment needs Andy's own typed approval.
+- **Q1.** Schema: a new migration adds nullable lease columns on `listening_test_attempts` and a compare-and-set variant of the upsert function. Approved by Andy 30/11/2026 03:29Z as proposed: yes, one migration (number 512), separately authorized by Andy before any apply, nullable columns so older code is unaffected. Alternative with no schema change is not possible for an atomic compare.
+- **Q2.** Lease idle expiry. Approved by Andy 30/11/2026 03:29Z as proposed: 60 seconds idle, renewed on every save and every 20 seconds while the room is open.
+- **Q3.** Rollout. Approved by Andy 30/11/2026 03:29Z as proposed: ship the backend dark with `LISTENING_WRITE_GUARD_ENABLED` off, then the client behind the existing `examRoomSurfaces: ['listening']` flag. Turning either the setting or the flag on in any environment needs Andy's own typed approval.

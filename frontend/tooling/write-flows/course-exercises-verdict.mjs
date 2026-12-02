@@ -4,7 +4,7 @@
 // `class_assignment_items` (passed_at + sổ mastery) — giáo viên đọc đúng một
 // cột. Backend CỐ Ý không nhận tổng điểm do client khai; client chỉ NÊU TÊN các
 // phiên của lượt vừa làm rồi server tự cộng từ dòng nó giữ
-// (`quiz_service.py:1941-1948`).
+// (`quiz_service/__init__.py:1941-1948`).
 //
 // Hệ quả: `session_ids` LÀ toàn bộ hợp đồng. Gửi thiếu một phiên là chấm thiếu
 // một chặng, và sổ ghi sai — mà sổ bài tập theo buổi hỏng thì kẹt vĩnh viễn
@@ -117,7 +117,7 @@ export default {
           if (!a || !đápÁnGốc.has(a.qid)) return false;
           // ĐÚNG MỘT LẦN mỗi câu. Đếm tổng + kiểm thuộc-tập là CHƯA đủ: gửi một
           // qid hợp lệ mười lần vẫn qua, trong khi server gộp trùng theo qid
-          // (`quiz_service.py:2059-2078`) nên chỉ tính là 1 câu ⇒ verdict thật
+          // (`quiz_service/__init__.py:2059-2078`) nên chỉ tính là 1 câu ⇒ verdict thật
           // rớt vì thiếu cỡ mẫu, còn cổng thì xanh (bot bắt ở #1012).
           if (đãThấy.has(a.qid)) return false;
           đãThấy.add(a.qid);
@@ -125,7 +125,7 @@ export default {
           if (!Number.isInteger(a.response_time_ms) || a.response_time_ms < 0) return false;
           if (!a.client_id || !a.item_key) return false;
           // `answer_given` là thứ server THẬT SỰ chấm; nó CỐ Ý bỏ qua `is_correct`
-          // vì đó chỉ là lời client (`quiz_service.py:2035-2039`). Bản khai không
+          // vì đó chỉ là lời client (`quiz_service/__init__.py:2035-2039`). Bản khai không
           // soi trường này thì một bản port gửi `answer_given` hỏng kèm
           // `is_correct` nghe hợp lý vẫn qua cổng mà sai kết luận trên production.
           //
