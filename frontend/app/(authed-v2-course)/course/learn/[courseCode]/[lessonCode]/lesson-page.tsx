@@ -136,7 +136,8 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
   if (phase.kind === 'failed') {
     const { kind, canRenew } = phase.failure;
     if (kind === 'required') return <AccessDenied reason="no_entitlement" courseKind="online" />;
-    if (kind === 'expired') return <AccessDenied reason="expired" courseKind="online" courseTitle={courseTitle} />;
+    // Renewal is offered only when the server's verdict says it is possible (not for class access).
+    if (kind === 'expired') return <AccessDenied reason="expired" courseKind={canRenew ? 'online' : 'class'} courseTitle={courseTitle} />;
     if (kind === 'missing') {
       return (
         <PageState

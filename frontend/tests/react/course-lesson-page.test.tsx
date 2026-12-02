@@ -144,6 +144,17 @@ it('403 expired says the course has ended', async () => {
   await screen.findByText(/đã hết hạn/);
 });
 
+it('403 expired offers re-registration only when the server says renewal is possible', async () => {
+  install(httpError(403, 'course_access_expired', { can_renew: true }));
+  const first = mount();
+  await screen.findByText(/đăng ký lại trên trang khoá/);
+  first.unmount();
+  install(httpError(403, 'course_access_expired', { can_renew: false }));
+  mount();
+  await screen.findByText(/hỏi giáo viên để được cấp lại quyền/);
+  expect(screen.queryByText(/đăng ký lại trên trang khoá/)).toBeNull();
+});
+
 it('404 says the lesson was not found with a way back; 503 offers a retry that reloads', async () => {
   install(httpError(404, 'lesson_not_found'));
   mount();
