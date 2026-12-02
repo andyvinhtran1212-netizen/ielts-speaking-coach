@@ -7,6 +7,8 @@ import { ReadingExamSession } from '@/app/(authed-reading-player)/reading/exam/s
 
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => ({ status: 'signed-in', user: { id: 'learner-1' } }) }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
+// next/font does not run under jsdom; the lazy room puts this class on its .av2-root (H49.5).
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
 // The frame's tab lock is its own tested unit; here the test plays the other tab.
 vi.mock('@/components/exam-room/exam-room-shell', () => ({
   ExamRoomShell: (props: any) => (
