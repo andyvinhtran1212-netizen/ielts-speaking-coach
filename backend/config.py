@@ -180,6 +180,9 @@ class Settings(BaseSettings):
     # production (reading_student._hash_anon_src); a dev-only fallback keeps
     # local dev working.
     READING_ANON_SALT: str = ""
+    # Keyed-hash salt for the /api/contact IP limit; falls back to READING_ANON_SALT.
+    # Required (503 otherwise) when ENVIRONMENT is production or staging.
+    CONTACT_IP_SALT: str = ""
 
     # Feature flags
     # TASK B2 — hide E2E/QA test data from normal list views. Honoured only when
@@ -356,7 +359,9 @@ class Settings(BaseSettings):
     # speaking-grader seam): "" | "timeout" | "429" | "5xx" | "malformed".
     GRADING_FIXTURE_FAULT: str = ""
 
-    # Google Cloud TTS
+    # Unused since google-cloud-texttospeech was removed (H36). Kept only so a
+    # developer's older backend/.env that still sets it does not fail startup
+    # (pydantic-settings forbids unknown keys in a .env file).
     GOOGLE_APPLICATION_CREDENTIALS: str = ""
 
     # Azure Cognitive Services — Pronunciation Assessment
@@ -609,6 +614,8 @@ class Settings(BaseSettings):
 
     # ── COURSEACCESS-0055 (plan 5.10): course access and AI credits ─────
     ENROLL_RENEW_WINDOW_DAYS: int = 30
+    # COURSELESSON-0064 FR-046: a youtube lesson is done at this share of its video.
+    COURSE_LESSON_DONE_RATIO: float = 0.9
     CREDIT_COST_SPEAKING_UNIT: int = 1
     CREDIT_COST_WRITING_ESSAY: int = 1
     CREDIT_COST_SHORT_WRITING: int = 1
@@ -670,6 +677,15 @@ class Settings(BaseSettings):
     @classmethod
     def _strict_step_up_minutes(cls, value):
         return _bounded_int_or_default("ADMIN_STEP_UP_MINUTES", value, 1, 15, 15)
+
+    @field_validator("COURSE_LESSON_DONE_RATIO", mode="before")
+    @classmethod
+    def _bounded_done_ratio(cls, value):
+        try:
+            ratio = float(value)
+        except (TypeError, ValueError):
+            return 0.9
+        return ratio if 0.5 <= ratio <= 1.0 else 0.9
 
     @field_validator("ENROLL_RENEW_WINDOW_DAYS", mode="before")
     @classmethod

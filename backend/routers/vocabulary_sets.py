@@ -12,6 +12,7 @@ from routers.admin_vocab import _reload_and_invalidate
 from services.content_import_service import slugify
 from services.topic_service import resolve_topic_id_for_category
 from services import vocabulary_sets as svc
+from services.maintenance_guard import MAINTENANCE_RESPONSES, block_new_work
 
 def private_response(response: Response):
     response.headers["Cache-Control"] = "private, no-store"
@@ -155,7 +156,7 @@ async def detail(set_id: UUID, authorization: str | None = Header(None)):
     return await asyncio.to_thread(load_detail)
 
 
-@router.post("/{set_id}/sessions", response_model=SessionOut)
+@router.post("/{set_id}/sessions", response_model=SessionOut, responses=MAINTENANCE_RESPONSES)
 async def start(set_id: UUID, body: SessionStart, authorization: str | None = Header(None)):
     user = await get_supabase_user(authorization)
 
@@ -168,6 +169,7 @@ async def start(set_id: UUID, body: SessionStart, authorization: str | None = He
             if saved["user_id"] != user["id"] or saved["set_id"] != str(set_id) or saved["start_payload"] != payload:
                 raise HTTPException(409, "Mã yêu cầu đã được dùng với nội dung khác.")
             return svc.session_out(saved)
+        block_new_work()  # FR-016: a replay of the same client_id (above) is running work; this is NEW
         cards = svc.revision(db, row)["cards"]
         if body.review_only:
             now = datetime.now(timezone.utc)

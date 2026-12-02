@@ -198,3 +198,55 @@ def test_render_pdf_smoke(fb, payload):
     assert isinstance(pdf, bytes)
     assert pdf[:4] == b"%PDF"
     assert len(pdf) > 1500
+
+
+# ── H52: Vietnamese captions must use the Unicode font, not hard-coded Helvetica ──
+
+from services import pdf_generator as _pg  # noqa: E402
+
+# Styles that may stay on the built-in Helvetica: each is only ever fed a static
+# ASCII English/number literal (see the _T table comment). A new Helvetica style
+# must be added here on purpose, after checking it can never carry Vietnamese.
+_ASCII_ONLY_HELVETICA_STYLES = {
+    "logo", "sub", "bnd_lbl", "bnd_big", "bnd_na", "sec", "cr_abbr", "cr_full",
+    "cr_bnd", "cr_na", "q_num", "q_bnd", "no_rsp", "ft_gen", "ft_hd",
+}
+_VIETNAMESE_STYLES = {"lbl", "pron_eye"}
+
+
+def _has_unicode_font():
+    return _pg._VI_FONT_B != "Helvetica-Bold"
+
+
+def test_only_known_ascii_styles_use_helvetica():
+    helv = {k for k, st in _pg._T.items() if st.fontName.startswith("Helvetica")}
+    if _has_unicode_font():
+        assert helv == _ASCII_ONLY_HELVETICA_STYLES
+    assert not (helv & _VIETNAMESE_STYLES) or not _has_unicode_font()
+
+
+@pytest.mark.skipif(not _has_unicode_font(), reason="no Unicode TTF on this machine")
+def test_vietnamese_caption_style_embeds_unicode_font_not_helvetica():
+    from io import BytesIO
+    from reportlab.lib.pagesizes import A4
+    from reportlab.platypus import Paragraph, SimpleDocTemplate
+
+    assert _pg._T["lbl"].fontName == _pg._VI_FONT_B
+    buf = BytesIO()
+    SimpleDocTemplate(buf, pagesize=A4, invariant=1).build(
+        [Paragraph("LUYỆN PHÁT ÂM — GỢI Ý CHUNG", _pg._T["lbl"])]
+    )
+    pdf = buf.getvalue()
+    assert b"DejaVu" in pdf or b"Liberation" in pdf or b"Arial" in pdf
+    assert b"/BaseFont /Helvetica-Bold" not in pdf
+
+
+def test_no_unicode_font_logs_warning_and_keeps_helvetica(monkeypatch, caplog):
+    import logging
+    monkeypatch.setattr(_pg.os.path, "exists", lambda _p: False)
+    monkeypatch.setattr(_pg, "_VI_FONT", "Helvetica")
+    monkeypatch.setattr(_pg, "_VI_FONT_B", "Helvetica-Bold")
+    with caplog.at_level(logging.WARNING, logger=_pg.logger.name):
+        _pg._init_unicode_font()   # must not raise
+    assert _pg._VI_FONT == "Helvetica" and _pg._VI_FONT_B == "Helvetica-Bold"
+    assert "no unicode font found" in caplog.text

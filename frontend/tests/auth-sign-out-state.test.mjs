@@ -2,7 +2,7 @@
 // /login or the landing page to send to /auth/me.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import {
@@ -118,10 +118,15 @@ test('other sign-out paths purge too; /login skips /auth/me for a signed-out ses
 });
 
 test("the chrome's '/' destination never sends a token to /auth/me", () => {
-  // The landing loads no Supabase client and makes only public calls, so a
-  // stale persisted token cannot reach /auth/me there.
-  for (const file of ['layout.tsx', 'page.tsx', 'landing-behavior.tsx']) {
+  // The home page reads the browser session (AuthProvider) only to swap the top
+  // bar (G05-T03), and makes no authenticated call of its own: no /auth/me, no
+  // profile read, no Authorization header. A stale persisted token therefore
+  // cannot reach /auth/me from the page every sign-out lands on.
+  const dir = join(ROOT, 'app', '(marketing)');
+  const files = readdirSync(dir).filter((name) => /\.(tsx|ts)$/.test(name));
+  assert.ok(files.includes('layout.tsx') && files.includes('page.tsx') && files.includes('home-frame.tsx'));
+  for (const file of files) {
     const source = read('app', '(marketing)', file);
-    assert.doesNotMatch(source, /\/auth\/me|getSupabase|SupabaseRuntimeBoundary|Authorization/, file);
+    assert.doesNotMatch(source, /\/auth\/me|getCurrentUser|Authorization/, file);
   }
 });

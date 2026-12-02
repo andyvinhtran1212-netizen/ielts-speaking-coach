@@ -96,12 +96,15 @@ ACTIVATION_EXEMPT_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/health/quiz-write"): "quiz-write probe, no auth",
     ("GET", "/sitemap-grammar.xml"): "public SEO sitemap",
     ("GET", "/api/public/site-info"): "public contact block and public feature flags, no auth (PUBLICSITE-0059 FR-026)",
+    ("GET", "/api/trial/status"): "0047 FR-020: an INACTIVE account is the free-trial audience; handler checks kill switch, JWT, suspended_at and eligibility itself; no provider call, no write",
+    ("POST", "/api/contact"): "ENROLL-0060 FR-043: /contact accepts a message from anyone, signed in or not; a token only attributes the row",
     ("POST", "/api/error-logs"): "client error ingestion; accepts anonymous reports by design",
     ("POST", "/api/analytics/events"): "page-view/analytics beacons; anonymous by design, user only attributed",
     # ── Course access (COURSEACCESS-0055 plan 5.9) ───────────────────────
     # An online enrollee stays inactive until an admin confirms the order.
     ("GET", "/api/courses"): "public course catalogue; a token only adds the caller's own enrollment state",
     ("GET", "/api/courses/{slug}"): "public course page; a token only adds the caller's own enrollment state",
+    ("GET", "/api/courses/{slug}/preview/{lesson_code}"): "FR-049: a stranger reads a preview lesson; a token only adds learner_href; rate limited per hashed IP",
     ("GET", "/api/me/courses"): "caller's own courses and credits, read before activation (pending online enrollment)",
     ("GET", "/api/me/credits"): "caller's own credit history (read-only), visible before activation",
     ("POST", "/api/enrollment-orders"): "an online enrollee creates the order that, once confirmed, activates them",
@@ -296,11 +299,22 @@ async def aensure_account_active(user_id: str) -> None:
         raise HTTPException(status_code=403, detail=INACTIVE_DETAIL)
 
 
+# Routes whose handler answers a constant response while the free-trial kill
+# switch is on (0047 FR-020): the gate must not authenticate or read the
+# account-deletion table first, so the answer needs no JWT, no Supabase Auth
+# call and no DB read.
+_KILL_SWITCH_CONSTANT_ROUTES = frozenset({("GET", "/api/trial/status")})
+
+
 async def _enforce(request: Request) -> None:
     route = request.scope.get("route")
     path = getattr(route, "path", None) or request.url.path
     if is_staff_path(path):
         return
+    if (request.method, path) in _KILL_SWITCH_CONSTANT_ROUTES:
+        from services import trial_service  # local: keeps this module's imports light
+        if trial_service.kill_switch_on():
+            return
     exempt = is_exempt(request.method, path)
     if exempt and account_deletion_gate.allows(request.method, path):
         return

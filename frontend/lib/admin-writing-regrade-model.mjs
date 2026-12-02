@@ -13,6 +13,21 @@ const validDate = (value) => {
   return text && !Number.isNaN(Date.parse(text)) ? text : null;
 };
 
+export const REGRADE_REASON_LABELS = {
+  score_lower: 'Điểm thấp hơn mình nghĩ',
+  feedback_mismatch: 'Nhận xét không khớp bài',
+  ai_false_flag: 'AI bắt lỗi sai',
+  wrong_submission: 'Nộp nhầm bài',
+  other: 'Khác',
+};
+
+/** Text admins read: coded rows show "Lý do: <nhãn> · Ghi chú: <ghi chú>", old rows keep `reason` verbatim. */
+export function regradeReasonText(row) {
+  const label = row && row.reasonCode ? REGRADE_REASON_LABELS[row.reasonCode] : null;
+  if (!label) return row ? row.reason : '';
+  return row.note ? `Lý do: ${label} · Ghi chú: ${row.note}` : `Lý do: ${label}`;
+}
+
 export function normalizeRegradeRequest(raw) {
   const row = objectOf(raw);
   if (!row) return null;
@@ -30,6 +45,8 @@ export function normalizeRegradeRequest(raw) {
     essayId,
     status,
     reason,
+    reasonCode: Object.hasOwn(REGRADE_REASON_LABELS, row.reason_code) ? row.reason_code : null,
+    note: optionalString(row.note),
     studentName: optionalString(row.student_name) || '—',
     studentCode: optionalString(row.student_code),
     cohortName: optionalString(row.cohort_name),

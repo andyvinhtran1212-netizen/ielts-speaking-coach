@@ -34,7 +34,8 @@ for (const cancelled of [false, true]) {
     const request = api.getWith('/admin/attention', undefined, { signal: controller.signal });
     if (cancelled) await assert.rejects(request, { status: 401 });
     else assert.equal(await request, null);
-    assert.deepEqual(effects, cancelled ? [] : ['/login']);
+    // PUBLICSITE-0059 FR-018: the 401 is announced first; unclaimed it still bounces to /login.
+    assert.deepEqual(effects, cancelled ? [] : ['aver:session-expired', '/login']);
   });
 
   for (const [detail, expected] of [

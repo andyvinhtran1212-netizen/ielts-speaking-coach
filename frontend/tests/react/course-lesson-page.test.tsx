@@ -1,0 +1,294 @@
+// COURSELESSON-0064 T19b: the lesson route and page. Cases: flag off replaces the URL
+// and loads neither the lesson chunk nor the API; reading text is safe Markdown with
+// a "Trong bài này" list; prev/next are real links; `opened` is sent once after draw
+// and no GET writes; a lesson without a playable video offers "Đánh dấu đã đọc" and
+// the server answers `completed`; 403 required / expired, 404, 503 are said in words.
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import LessonPage from '@/app/(authed-v2-course)/course/learn/[courseCode]/[lessonCode]/lesson-page';
+import { documentNavigation } from '@/lib/tree-replace';
+
+const learnerMe = vi.hoisted(() => ({ current: { status: 'ready', me: { id: 'u1', learner_v2_enabled: true } } as { status: string; me: Record<string, unknown> | null } }));
+vi.mock('@/components/learner/learner-frame', () => ({ useLearnerMe: () => learnerMe.current }));
+vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => ({ status: 'signed-in' }) }));
+const replace = vi.hoisted(() => vi.fn());
+const router = vi.hoisted(() => ({ replace, push: () => {} }));
+const params = vi.hoisted(() => ({ value: { courseCode: 'C1', lessonCode: 'B02' } }));
+vi.mock('next/navigation', () => ({ useRouter: () => router, useParams: () => params.value }));
+vi.mock('@/lib/auth-wire-model.mjs', async (orig) => ({ ...(await orig<object>()), learnerV2Enabled: (me: { learner_v2_enabled?: boolean }) => me?.learner_v2_enabled === true }));
+
+const chunkLoaded = vi.hoisted(() => vi.fn());
+vi.mock('@/app/(authed-v2-course)/course/learn/[courseCode]/[lessonCode]/lesson-page', async (orig) => {
+  chunkLoaded();
+  return orig();
+});
+
+const BODY = '## Mở đầu\nĐoạn một.\n\n<script>window.pwned=1</script>\n\n<b onclick="x()">thô</b>\n\n### Ví dụ\nChi tiết.\n';
+const LESSON = {
+  lesson_id: 'l2', lesson_code: 'B02', title: 'Thì quá khứ', stage: { stage_no: 2, title: 'Câu đơn' }, body_md: BODY,
+  video: { source: 'youtube', ref: 'dQw4w9WgXcQ', seconds: 600, available: true }, practice: null,
+  progress: { video_position_seconds: 125, completed: false },
+  prev: { lesson_code: 'B01', title: 'Thì hiện tại' }, next: { lesson_code: 'B03', title: 'Thì tương lai' },
+};
+const OUTLINE = { course: { code: 'C1', title: 'Grammar nền tảng', access: { expires_at: null, can_renew: false } }, coming_soon: false, stages: [] };
+
+const httpError = (status: number, code: string | null = null, extra: Record<string, unknown> = {}) =>
+  Object.assign(new Error(`HTTP ${status}`), { status, code, detail: code ? { error_code: code, ...extra } : null });
+
+let getWith: ReturnType<typeof vi.fn>;
+let patchWith: ReturnType<typeof vi.fn>;
+
+function install(lesson: unknown = LESSON, saved: unknown = { video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: false }) {
+  getWith = vi.fn(async (path: string) => {
+    if (path.endsWith('/lessons')) return OUTLINE;
+    if (lesson instanceof Error) throw lesson;
+    return lesson;
+  });
+  patchWith = vi.fn(async () => saved);
+  Object.defineProperty(window, 'api', { configurable: true, value: { getWith, patchWith, patch: patchWith } });
+}
+
+beforeEach(() => { replace.mockClear(); chunkLoaded.mockClear(); params.value = { courseCode: 'C1', lessonCode: 'B02' };
+  learnerMe.current = { status: 'ready', me: { id: 'u1', learner_v2_enabled: true } }; });
+afterEach(() => cleanup());
+
+const mount = () => render(<LessonPage courseCode="C1" lessonCode="B02" />);
+
+it('draws the lesson: breadcrumb with the course name, TOC, safe Markdown, real prev/next links', async () => {
+  install();
+  const view = mount();
+  await screen.findByRole('heading', { name: 'Thì quá khứ', level: 1 });
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Mở đầu', level: 2 })).toBeTruthy());
+  expect(screen.getAllByText('Grammar nền tảng').length).toBeGreaterThan(0);
+  expect(screen.getAllByText('Chặng 2').length).toBeGreaterThan(0);
+  const toc = screen.getByRole('navigation', { name: 'Trong bài này' });
+  expect(toc.querySelectorAll('a').length).toBe(2);
+  const first = toc.querySelector('a') as HTMLAnchorElement;
+  expect(view.container.querySelector(first.getAttribute('href') as string)?.textContent).toBe('Mở đầu');
+  // raw HTML is dropped, never executed
+  expect(view.container.querySelector('script')).toBeNull();
+  expect(view.container.querySelector('[onclick]')).toBeNull();
+  expect((window as unknown as { pwned?: number }).pwned).toBeUndefined();
+  const prev = screen.getByRole('link', { name: /Bài trước/ }) as HTMLAnchorElement;
+  const next = screen.getByRole('link', { name: /Bài sau/ }) as HTMLAnchorElement;
+  expect(prev.getAttribute('href')).toBe('/course/learn/C1/B01');
+  expect(next.getAttribute('href')).toBe('/course/learn/C1/B03');
+  expect(view.container.querySelector('iframe')?.getAttribute('src')).toContain('/embed/dQw4w9WgXcQ');
+});
+
+it('sends `opened` once after the page has drawn, and the GET itself writes nothing', async () => {
+  install();
+  mount();
+  await screen.findByRole('heading', { name: 'Thì quá khứ', level: 1 });
+  await waitFor(() => expect(patchWith).toHaveBeenCalledTimes(1));
+  expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { opened: true });
+  await act(async () => { await Promise.resolve(); });
+  expect(patchWith).toHaveBeenCalledTimes(1);
+  expect(getWith.mock.calls.every(([path]) => !/progress/.test(path as string))).toBe(true);
+});
+
+const ORIGIN = 'https://www.youtube-nocookie.com';
+const tick = (time: number, state: number) => JSON.stringify({ event: 'infoDelivery', info: { currentTime: time, playerState: state } });
+function fromPlayer(view: { container: HTMLElement }, data: string) {
+  const frame = view.container.querySelector('iframe') as HTMLIFrameElement;
+  Object.defineProperty(frame, 'contentWindow', { configurable: true, value: window });
+  act(() => { window.dispatchEvent(new MessageEvent('message', { source: window, origin: ORIGIN, data })); });
+}
+const positionCalls = () => patchWith.mock.calls.filter(([, body]) => (body as { video_position_seconds?: number }).video_position_seconds !== undefined);
+
+it('position saves echo the epoch the server issued on open and a counter of this page session', async () => {
+  install(LESSON, { video_position_seconds: 0, max_position_seconds: 0, epoch: 7, completed: false });
+  const view = mount();
+  await waitFor(() => expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { opened: true }));
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  fromPlayer(view, tick(130, 1));
+  await waitFor(() => expect(positionCalls().length).toBe(1));
+  expect(positionCalls()[0][1]).toEqual({ video_position_seconds: 130, position_epoch: 7, position_seq: 1 });
+  fromPlayer(view, tick(95, 2));                                  // a rewind and pause is a newer write
+  await waitFor(() => expect(positionCalls().length).toBe(2));
+  expect(positionCalls()[1][1]).toEqual({ video_position_seconds: 95, position_epoch: 7, position_seq: 2 });
+});
+
+it('no position is sent before the server has issued the epoch; a failed open is shown and retried', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    install(LESSON, { video_position_seconds: 0, max_position_seconds: 0, epoch: 3, completed: false });
+    patchWith.mockImplementationOnce(async () => { throw new Error('down'); });
+    const view = mount();
+    await screen.findByText('Chưa lưu được tiến độ.');
+    fromPlayer(view, tick(130, 1));
+    fromPlayer(view, tick(140, 2));
+    await act(async () => { await Promise.resolve(); });
+    expect(positionCalls()).toHaveLength(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+    await waitFor(() => expect(patchWith.mock.calls.filter(([, b]) => (b as { opened?: boolean }).opened).length).toBe(2));
+    // The pause at 140 that could not be saved goes out as soon as the session exists, with no new player event.
+    await waitFor(() => expect(positionCalls().length).toBeGreaterThan(0));
+    expect(positionCalls().at(-1)?.[1]).toMatchObject({ video_position_seconds: 140, position_epoch: 3 });
+    await waitFor(() => expect(screen.queryByText('Chưa lưu được tiến độ.')).toBeNull());
+  } finally { vi.useRealTimers(); }
+});
+
+it('a lesson without a playable video offers "Đánh dấu đã đọc" and shows the server answer', async () => {
+  const lesson = { ...LESSON, video: { source: 'private_host', ref: null, seconds: 60, available: false } };
+  install(lesson, { video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: true });
+  const view = mount();
+  await screen.findByText('Video chưa sẵn sàng');
+  expect(view.container.querySelector('video')).toBeNull();
+  expect(view.container.querySelector('iframe')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Đánh dấu đã đọc' }));
+  await screen.findByText('Đã hoàn thành');
+  expect(patchWith).toHaveBeenLastCalledWith('/api/course/lessons/l2/progress', { completed: true });
+});
+
+it('a YouTube lesson with no recorded duration can be marked done by hand without sending a position', async () => {
+  const lesson = { ...LESSON, video: { source: 'youtube', ref: 'dQw4w9WgXcQ', seconds: null, available: true } };
+  install(lesson, { video_position_seconds: 125, max_position_seconds: 125, epoch: 1, completed: true });
+  mount();
+  fireEvent.click(await screen.findByRole('button', { name: 'Đánh dấu đã học xong' }));
+  await screen.findByText('Đã hoàn thành');
+  expect(patchWith).toHaveBeenLastCalledWith('/api/course/lessons/l2/progress', { completed: true });
+});
+
+it('a YouTube lesson with a known duration has no manual button (the server completes it)', async () => {
+  install();
+  mount();
+  await screen.findByRole('heading', { level: 1 });
+  expect(screen.queryByRole('button', { name: 'Đánh dấu đã học xong' })).toBeNull();
+});
+
+it('a reading lesson (no video) has the "Đánh dấu đã đọc" button; done lessons do not', async () => {
+  install({ ...LESSON, video: null, progress: { video_position_seconds: 0, completed: true } });
+  mount();
+  await screen.findByText('Đã hoàn thành');
+  expect(screen.queryByRole('button', { name: 'Đánh dấu đã đọc' })).toBeNull();
+});
+
+it('403 required is said in words and shows no lesson text', async () => {
+  install(httpError(403, 'course_access_required'));
+  mount();
+  await screen.findByText('Khoá của bạn chưa có nội dung này');
+  expect(screen.queryByRole('heading', { level: 1, name: 'Thì quá khứ' })).toBeNull();
+});
+
+it('403 expired says the course has ended', async () => {
+  install(httpError(403, 'course_access_expired', { can_renew: true }));
+  mount();
+  await screen.findByText(/đã hết hạn/);
+});
+
+it('403 expired offers re-registration only when the server says renewal is possible', async () => {
+  install(httpError(403, 'course_access_expired', { can_renew: true }));
+  const first = mount();
+  await screen.findByText(/đăng ký lại trên trang khoá/);
+  first.unmount();
+  install(httpError(403, 'course_access_expired', { can_renew: false }));
+  mount();
+  await screen.findByText(/hỏi giáo viên để được cấp lại quyền/);
+  expect(screen.queryByText(/đăng ký lại trên trang khoá/)).toBeNull();
+});
+
+it('404 says the lesson was not found with a way back; 503 offers a retry that reloads', async () => {
+  install(httpError(404, 'lesson_not_found'));
+  mount();
+  await screen.findByText('Không tìm thấy bài học này');
+  expect((screen.getByRole('link', { name: 'Về Lộ trình' }) as HTMLAnchorElement).getAttribute('href')).toBe('/course');
+  cleanup();
+
+  let calls = 0;
+  getWith = vi.fn(async (path: string) => {
+    if (path.endsWith('/lessons')) return OUTLINE;
+    calls += 1;
+    if (calls === 1) throw httpError(503, 'course_access_unavailable');
+    return LESSON;
+  });
+  patchWith = vi.fn(async () => ({ video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: false }));
+  Object.defineProperty(window, 'api', { configurable: true, value: { getWith, patchWith, patch: patchWith } });
+  mount();
+  await screen.findByText('Chưa mở được bài, thử lại');
+  fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+  await screen.findByRole('heading', { name: 'Thì quá khứ', level: 1 });
+});
+
+it('a failing course-name read does not fail the lesson (the code stands in)', async () => {
+  getWith = vi.fn(async (path: string) => { if (path.endsWith('/lessons')) throw httpError(500); return LESSON; });
+  patchWith = vi.fn(async () => ({ video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: false }));
+  Object.defineProperty(window, 'api', { configurable: true, value: { getWith, patchWith, patch: patchWith } });
+  mount();
+  await screen.findByRole('heading', { name: 'Thì quá khứ', level: 1 });
+  expect(screen.getAllByText('C1').length).toBeGreaterThan(0);
+});
+
+it('flag off: the route replaces the URL, requests nothing and never loads the lesson chunk', async () => {
+  learnerMe.current = { status: 'ready', me: { id: 'u1', learner_v2_enabled: false } };
+  install();
+  const { default: Route } = await import('@/app/(authed-v2-course)/course/learn/[courseCode]/[lessonCode]/page');
+  chunkLoaded.mockClear();
+  const docReplace = vi.spyOn(documentNavigation, 'replace').mockImplementation(() => {});
+  render(<Route />);
+  await waitFor(() => expect(replace.mock.calls.length + docReplace.mock.calls.length).toBeGreaterThan(0));
+  expect(getWith).not.toHaveBeenCalled();
+  expect(patchWith).not.toHaveBeenCalled();
+  expect(chunkLoaded).not.toHaveBeenCalled();
+  docReplace.mockRestore();
+});
+
+it.each([
+  [403, 'course_access_expired', { can_renew: true }, 'Tiến độ không được lưu nữa.', 'Gia hạn khoá học'],
+  [403, 'course_access_required', {}, 'Tiến độ không được lưu nữa.', 'Xem các khoá học'],
+  [404, 'lesson_not_found', {}, 'Bài học này không còn nữa.', 'Xem các khoá học'],
+])('a save the server refuses for good (%i %s) says so with a way on, and is not retried', async (status, code, extra, title, link) => {
+  install(LESSON, { video_position_seconds: 0, max_position_seconds: 0, epoch: 4, completed: false });
+  const view = mount();
+  await waitFor(() => expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { opened: true }));
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  patchWith.mockImplementation(async (_path: unknown, body: { video_position_seconds?: number }) => {
+    if (body.video_position_seconds !== undefined) throw httpError(status, code, extra);
+    return { video_position_seconds: 0, max_position_seconds: 0, epoch: 4, completed: false };
+  });
+  fromPlayer(view, tick(130, 1));
+  await waitFor(() => expect(positionCalls().length).toBe(1));
+  expect(await screen.findByText(title)).toBeTruthy();
+  expect(screen.getByRole('link', { name: link }).getAttribute('href')).toBe('/courses');
+  expect(screen.queryByText('Chưa lưu được tiến độ.')).toBeNull();
+  fromPlayer(view, tick(140, 2));                                  // playback goes on; no new request is made
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  expect(positionCalls().length).toBe(1);
+});
+
+it.each([
+  [403, 'course_access_expired', { can_renew: false }, 'Tiến độ không được lưu nữa.'],
+  [404, 'lesson_not_found', {}, 'Bài học này không còn nữa.'],
+])('an opening save refused for good (%i %s) shows the notice and is not retried', async (status, code, extra, title) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    install(LESSON, { video_position_seconds: 0, max_position_seconds: 0, epoch: 2, completed: false });
+    patchWith.mockImplementation(async () => { throw httpError(status, code, extra); });
+    mount();
+    expect(await screen.findByText(title)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Xem các khoá học' }).getAttribute('href')).toBe('/courses');
+    expect(screen.queryByText('Chưa lưu được tiến độ.')).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(40_000); });
+    expect(patchWith).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
+});
+
+it.each([
+  [403, 'course_access_expired', { can_renew: true }, 'Tiến độ không được lưu nữa.'],
+  [404, 'lesson_not_found', {}, 'Bài học này không còn nữa.'],
+])('"Đánh dấu đã đọc" refused for good (%i %s) shows the notice with a way on', async (status, code, extra, title) => {
+  const lesson = { ...LESSON, video: { source: 'private_host', ref: null, seconds: 60, available: false } };
+  install(lesson, { video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: false });
+  mount();
+  await screen.findByText('Video chưa sẵn sàng');
+  await waitFor(() => expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { opened: true }));
+  patchWith.mockImplementation(async () => { throw httpError(status, code, extra); });
+  fireEvent.click(screen.getByRole('button', { name: 'Đánh dấu đã đọc' }));
+  expect(await screen.findByText(title)).toBeTruthy();
+  expect(screen.getByRole('link', { name: /Gia hạn khoá học|Xem các khoá học/ }).getAttribute('href')).toBe('/courses');
+  expect(screen.queryByText('Chưa lưu được tiến độ.')).toBeNull();
+  expect(screen.queryByText('Đã hoàn thành')).toBeNull();
+  // once refused for good the mark button is gone, so no further PATCH can be sent from it
+  expect(screen.queryByRole('button', { name: 'Đánh dấu đã đọc' })).toBeNull();
+});

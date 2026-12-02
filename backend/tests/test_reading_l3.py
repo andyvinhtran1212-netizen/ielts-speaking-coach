@@ -686,6 +686,9 @@ def test_l3_boot_returns_test_and_resume_payload_without_answer_keys():
         }],
         "time_limit_minutes": 60,
         "renderer_affinity": None,
+        # EXAMREAD-0067 FR-005: attempt started 2026-05-28 with a 60 min limit,
+        # long past limit + the 5 minute grace, as `submit` would judge it.
+        "submit_deadline_passed": True,
     }
     # The attempts query must remain user-scoped (RLS/application guard).
     assert any(c.args == ("user_id", _USER["id"]) for c in chain.eq.call_args_list)
