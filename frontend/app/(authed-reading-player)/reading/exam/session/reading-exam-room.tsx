@@ -23,6 +23,9 @@ import { PageState } from '@/components/ui/page-state';
 
 export const READING_ROOM_SURFACE = 'reading' as const;
 
+/** Shown in the "Start a new attempt" box when the new attempt could not be started (no connection, server error). */
+export const READING_START_FAILED_COPY = 'Could not connect. Your current attempt is still there.';
+
 export const READING_OVERDUE_COPY = 'Your previous attempt ran out of time and was not submitted. It has no score.';
 
 /** A local answer that differs from the saved one and was never sent on its own. */
@@ -137,10 +140,27 @@ export function ReadingRoomPrestart(props: {
   /** `submit_deadline_passed` of the attempt in progress; a missing field is `false`. */
   overdue: boolean;
   onResume(): void;
-  onStart(): void;
+  /**
+   * Start a fresh attempt. A promise resolving `false` means it could not start and the current attempt is
+   * untouched: the box stays open and says so (H64).
+   */
+  onStart(): void | Promise<boolean>;
 }) {
   const { title, meta, backHref, resumeAvailable, overdue, onResume, onStart } = props;
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [startFailed, setStartFailed] = useState(false);
+  const closeBox = () => { if (!starting) { setConfirmOpen(false); setStartFailed(false); } };
+  const confirmStart = () => {
+    if (starting) return;
+    setStarting(true);
+    setStartFailed(false);
+    // A rejected promise counts as "could not start" like `false`: the box stays open and says so.
+    (async () => onStart())().catch(() => false).then((ok) => {
+      setStarting(false);
+      if (ok === false) setStartFailed(true); else setConfirmOpen(false);
+    });
+  };
   return (
     <RoomScreen>
       <div className="exam-card">
@@ -161,11 +181,15 @@ export function ReadingRoomPrestart(props: {
         tone="warning"
         lang="en"
         title="Start a new attempt?"
-        body="Your current attempt will be discarded and replaced."
+        body={startFailed
+          ? <>Your current attempt will be discarded and replaced.<br /><strong role="alert">{READING_START_FAILED_COPY}</strong></>
+          : 'Your current attempt will be discarded and replaced.'}
         confirmLabel="Start a new attempt"
         cancelLabel="Continue current attempt"
-        onConfirm={() => { setConfirmOpen(false); onStart(); }}
-        onCancel={() => setConfirmOpen(false)}
+        emphasis="cancel"
+        busy={starting}
+        onConfirm={confirmStart}
+        onCancel={closeBox}
       />
     </RoomScreen>
   );
