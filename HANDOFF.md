@@ -1,81 +1,64 @@
-# Bàn giao hiện hành · Aver Learning · 30/11/2026
+# Bàn giao hiện hành · Aver Learning · 02/12/2026
 
-**Tài liệu này phản ánh trạng thái trực tiếp ngày 30/11/2026 (giờ Việt Nam) sau đợt promote `#2750` (`main@612ba080d9a4`) và hoàn tất Wave 3–5 trên `staging@f383645a313c`.** Đọc theo thứ tự [HANDOFF.md](HANDOFF.md) → [DECISIONS.md](DECISIONS.md) → [TASKS.md](TASKS.md) → [CONTEXT.md](CONTEXT.md) → [AGENTS.md](AGENTS.md), cùng kho tiến độ chung [aver-tien-do](https://github.com/andyvinhtran1212-netizen/aver-tien-do). Khi bắt đầu thao tác, luôn đối chiếu lại với GitHub/Git thực tế.
+**Bản này phản ánh trạng thái ngày 02/12/2026 lúc 14:00 giờ Việt Nam (07:00Z).** Production là `main@7adb4217` (promote [#2750](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2750) ngày 30/11 cộng hotfix [#2781](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2781) ngày 01/12). Staging là `8882ba85`, đi trước `main` 58 PR đã merge từ 30/11. Đọc theo thứ tự [HANDOFF.md](HANDOFF.md) → [DECISIONS.md](DECISIONS.md) → [TASKS.md](TASKS.md) → [CONTEXT.md](CONTEXT.md) → [AGENTS.md](AGENTS.md), cùng kho tiến độ [aver-tien-do](https://github.com/andyvinhtran1212-netizen/aver-tien-do). Luôn đối chiếu lại với GitHub trước khi đổi trạng thái.
+
+**Trọng tâm từ 02/12 (Andy):** chuyển từ "merge thêm" sang "nghiệm thu được trên staging". Quy tắc ở [DECISIONS.md](DECISIONS.md) dòng 02/12.
+
+Bốn lớp trạng thái luôn tách riêng: **đã merge**, **đã áp migration**, **đã nghiệm thu trên staging**, **đã lên production**. Một dòng chỉ được ghi "xong" khi nói rõ lớp nào.
 
 ---
 
-## 1. Trạng thái Git & Môi trường đã xác minh
+## 1. Git và môi trường
 
-Repo ứng dụng: `andyvinhtran1212-netizen/ielts-speaking-coach`. Bare repo chính trên Mac mini: `/Volumes/Kingston SSD/Code/aver-r2-recovery.git`; mọi worktree hoạt động nằm dưới `/Volumes/Kingston SSD/Code/Aver-worktrees/`.
-
-| Môi trường / Nhánh | Commit SHA | Trạng thái & Bằng chứng trực tiếp (30/11/2026) |
+| Môi trường | Commit | Ghi chú |
 |---|---|---|
-| **Production (`main`)** | `612ba080d9a4093cf98357a72a8bdb116e9c9100` | **LIVE:** PR [#2750](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2750) (`release/3e0e2d73b712`, giữ nguyên nhánh) merge lúc `2026-11-30T02:05:40Z`. Đã áp **B1–B6** trên Supabase `huwsmtubwulikhlmcirx` (`6/6` biên nhận `_schema_migrations`, `retained_locks = 0`, `runtime_flags_count = 4`). **Vercel prod** `dpl_6VNMbq8ihm9LzWptknV4bngDb7mQ` (`READY`, `isRollbackCandidate: true`). **Railway prod** `3bed544d-7277-440c-ab7e-a2264b7039cc` (`SUCCESS`, kích hoạt qua `railway redeploy --commit 612ba080d9a4093cf98357a72a8bdb116e9c9100` sau khi webhook GitHub không tự bắn). `/js/runtime-config.js` HTTP `200` (`release = 612ba080...`, `environment = production`, `gitRef = main`), Railway `/health` HTTP `200` (`status = ok, version = next`), `/` `200`, `/login` `200`, `/courses` `404`. |
-| **Staging (`staging`)** | `f383645a313c6a89393d3ba3c8f22ad5eef6bb20` | **7/7 push workflows `success`** sau Wave 5 ([#2745](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2745)): [`46256203773`](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/actions/runs/46256203773) (`Staging release smoke`), [`46256203734`](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/actions/runs/46256203734) (`Next-native browser regression`), [`46256203721`](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/actions/runs/46256203721) (`Tests`). Chứa thêm các PR sau mốc cắt `3e0e2d73b712`: `#2739`–`#2743`, `#2749` + bản sửa `#2752`, `#2751`, `#2660`, `#2723`, `#2656`, `#2744`, `#2745`. |
-| **Rollback Baseline (`#2672`)** | `b488d4ef7e59fa6c49751bf358b1a3007433c755` | **Bảo toàn:** Vercel `dpl_ASq4haePV4fPMBoSWsauVfKxyAgK` (`READY`), Railway `6eda02b4-2474-4fa9-ae53-5de9ed7bf75d` (`SUCCESS`, `can roll back`), Supabase daily PHYSICAL backup `2026-11-29T17:30:34.129Z` (`Asia/Saigon: 30 Nov 26 00:30:34`, nút `Restore` sẵn sàng; **PITR chưa bật**). |
+| **Production (`main`)** | `7adb42177f5f600950e094b806cbeeed9d33c644` | Gồm `612ba080d9a4` ([#2750](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2750), 30/11) và hotfix MOCKLRONLY-0104 [#2781](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2781) (01/12). Đã áp trên Supabase prod: B1–B6 (`401, 442, 451, 420, 502, 509`) và `510` (01/12). Rollback gần nhất: `b488d4ef7e59` ([#2672](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2672)). |
+| **Staging (`staging`)** | `8882ba85e9ff791e2a83bc09f3d49703a0f17a1f` | Tiến tới liên tục theo PR. Speaking trên staging chạy chế độ mock. Migration đã áp trên staging: `510` (30/11) trở xuống theo sổ `_schema_migrations`; các file mới hơn xem mục 2. |
 
-### Biên nhận Migration Production B1–B6 (`huwsmtubwulikhlmcirx`)
+Production chưa có: 58 PR đã merge staging từ 30/11 (danh sách theo nhóm ở [TASKS.md](TASKS.md)). Lần promote kế do thread "Chuẩn bị gói promote lên production" soạn theo cổng ở [#2765](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2765); không promote khi chưa có một dòng Go của Andy.
 
-| Thứ tự | Tệp (`backend/migrations/`) | Feature group | `applied_at` (UTC) |
+## 2. Migration: file có trong repo và trạng thái áp
+
+| Nhóm | File | Staging | Production |
 |---|---|---|---|
-| **B1** | `401_writing_sample_review_signoff.sql` | `public_library_signoff` | `2026-11-30T00:55:34.681989+00:00` |
-| **B2** | `442_learner_care_notes.sql` | `learner_care_notes` | `2026-11-30T01:28:12.149852+00:00` |
-| **B3** | `451_incident_groups.sql` | `incident_groups` | `2026-11-30T02:02:33.95032+00:00` |
-| **B4** | `420_users_today_seen_at.sql` | `learner_today` | `2026-11-30T02:03:00.217816+00:00` |
-| **B5** | `502_response_pronunciation_sample.sql` | `pron_sample` | `2026-11-30T02:03:45.741312+00:00` |
-| **B6** | `509_course_give_request_unique.sql` | `course_give_request` | `2026-11-30T02:05:00.599507+00:00` |
+| Đã áp cả hai | `401, 442, 451, 420, 502, 509`; `510` | đã áp | đã áp (`510` ngày 01/12) |
+| Chặng 3 đo lượt (gói Go [go-package-credit-metering-stage-3.md](docs/runbooks/go-package-credit-metering-stage-3.md), [#2777](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2777)) | `383, 384, 385, 387, 503, 511` | chưa áp, đang chờ gói Go gộp (385 và 503 đã xác nhận chưa áp) | chưa áp |
+| Chỉ có file, chưa áp | `371` (chấm thử miễn phí), `390` (/contact), `480` (cặp điểm Writing), `506` (bài giảng), `507` (lý do chấm lại), `513`, `514` (erasure tin liên hệ) | chưa áp | chưa áp |
+| Đang chờ PR | `512` ([#2769](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2769), Listening lease), `515` (H77, chưa viết) | chưa có | chưa có |
+| Chuỗi G09 | `445, 446, 447, 448` | `445` chưa có | chưa áp |
 
-11 migration `pending_feature` khác (`385, 387, 388, 389, 394, 421, 445, 500, 503, 504, 505`) vẫn chưa áp trên production và an toàn khi các cờ tương ứng trên `public.runtime_flags` / Vercel đang tắt (`ADMIN_FRAME_V2` & `AVER_PUBLIC_COMMERCE` đều `unset`).
+Số migration tự do kế tiếp: `515` đã giữ cho H77; số tiếp theo kiểm lại bằng `backend/migrations/register.tsv` trước khi dùng. Số spec tự do kế tiếp: `0106`. Migration nào tạo bảng có khoá ngoại tới người dùng phải thêm mục vào `backend/services/account_data_inventory.py` và chạy `tests/test_account_data_inventory.py` trước khi đẩy.
 
----
+Quy tắc áp: chỉ qua runner khoá advisory `pg_advisory_lock(173204, 1)`, đối chiếu `public._schema_migrations`, kiểm `pg_locks = 0` riêng; không dùng `supabase_mcp:apply_migration`. File "chỉ file" không được nằm quá ba ngày mà không có gói Go gửi Andy.
 
-## 2. Worktree & Cấu hình làm việc hiện hành trên Mac mini
+## 3. Cách đội làm việc (process v2, Andy duyệt 29/11)
 
-- **Cấu hình agent dùng chung:** nguồn Git ở `backend/scripts/agent-config/`; đã cập nhật an toàn qua PR `#2752` (`a41c152fb29b` trên `staging`, khép HOLD `7249070840` của `#2749`) để giữ nguyên hook phê duyệt hiện có của workspace thay vì ghi đè.
-- **Worktree sạch vừa dùng trong đợt promote & Wave 5:**
-  - `/Volumes/Kingston SSD/Code/Aver-worktrees/aver-shared-memory-20261130` (`codex/shared-memory-20261130`, PR cập nhật bộ nhớ chung này vào `staging`).
-  - `/Volumes/Kingston SSD/Code/Aver-worktrees/aver-promote-3e0e2d73-qa` (detached `3e0e2d73b712`, dùng kiểm chứng HOLD 2 & HOLD 8).
-  - `/Volumes/Kingston SSD/Code/Aver-worktrees/aver-learner-2745-w5` (`codex/learner-2635-replacement` @ `2514e95d`, đã merge vào `staging`).
-  - `/Volumes/Kingston SSD/Code/AVER-TIEN-DO` (`main` @ `ca37d05`, kho tiến độ chung).
+- Vai trò: điều phối (coordinator), planner giữ hàng phiếu, worker code, verifier độc lập cho mỗi PR (14 mục), RM merge theo dòng Andy gõ, SA/QA. Bản đầy đủ: `QUY-TRINH-V2-20261129.md` trong thư mục dự án chung.
+- **Hàng phiếu H đọc ở kho tiến độ:** [HANG-PHIEU.md](https://github.com/andyvinhtran1212-netizen/aver-tien-do/blob/main/HANG-PHIEU.md) (đang làm, chờ cổng, chờ Andy, đã đóng). Nguồn gốc là `HANG-VIEC.md` do planner giữ, cập nhật mỗi giờ.
+- Trần: 4 worker đang code, 16 PR mở. Việc chỉ chờ cổng không tính vào trần.
+- Tiêu đề PR ghi mã kế hoạch `Gnn-Tnn`, mã phiếu H và mã task của spec; PR ngoài kế hoạch ghi "ngoài kế hoạch" và lý do.
+- Giới hạn việc dở: còn nhóm đã merge chưa nghiệm thu staging thì không mở quá hai nhóm tính năng mới.
+- Gói 11 không viết mã khi spec chưa duyệt; gói 12 chỉ C01–C03; gói 13 chưa mở.
+- Test chập chờn: ghi mỗi ca sửa (tên test, nguyên nhân, PR sửa) vào `TEST-CHAP-CHON.md`; không nới điều kiện kiểm.
+- Thiết bị: chỉ dùng Mac mini (thư mục `/Volumes/Kingston SSD/Code`), không dùng MacBook Pro cá nhân của Andy. Shell trên Mac mini là zsh.
 
----
+## 4. Quyền hạn của Andy
 
-## 3. Quyền hạn, Nguyên tắc & Lưu ý vận hành còn hiệu lực
+Merge, gỡ HOLD, áp migration và bật cờ trên môi trường dùng chung, đưa lên production, và xem dữ liệu production đều chờ lời của Andy gõ trực tiếp. Mọi câu hỏi gửi Andy kèm đề xuất và lý do ngắn; lời nhắc việc chờ phải lặp lại dòng cần copy (khối mã), bước bấm cụ thể và lý do.
 
-1. **Ranh giới quyền của Andy:** Không tự ý merge PR, gỡ `HOLD`, viết lại lịch sử Git, xóa nhánh (`--delete-branch`), bật/tắt feature flag, áp migration lên môi trường dùng chung hoặc deploy production khi chưa có phê duyệt rõ ràng qua `ask_question`.
-2. **Định dạng hỏi quyết định:** Luôn nêu rõ phương án `(Recommended)` ở đầu kèm lý do ngắn và lựa chọn `HOLD – để nguyên`; gom thành câu hỏi ngắn thay vì hỏi nhỏ lẻ từng bước.
-3. **Kỹ thuật Supabase & Railway:**
-   - Khi áp migration lên Supabase hosted, bắt buộc dùng SQL qua khóa phiên `pg_advisory_lock(173204, 1)` + đối chiếu `public._schema_migrations` + kiểm tra `pg_locks = 0` tách rời; **không dùng** `supabase_mcp:apply_migration` vì lệch bảng sổ `_schema_migrations`.
-   - Sau merge vào `main`, kiểm tra thực tế xem Railway production (`serviceId: f39c1a5d-02a9-4423-aa6e-f6e269e60d89`) có tự tạo deployment mới không; đợt `#2750` Railway không nhận webhook push GitHub nên đã phải dùng `railway redeploy --commit <M>`.
+## 5. PR đang mở (02/12, 24 PR)
 
----
+| Nhóm | PR | Bước kế tiếp |
+|---|---|---|
+| Việc đang chạy trong đội | [#2837](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2837) (H73), [#2838](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2838) (H75), [#2835](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2835) (H70), [#2830](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2830) (H66), [#2822](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2822) (H62), [#2769](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2769) và [#2776](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2776) (H78, Listening lease) | Verifier và cổng CI; #2830 và #2822 còn HOLD Repo Guard |
+| Bộ nhớ chung và luật phát hành | [#2764](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2764) (PR này), [#2765](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2765) | Chờ Andy đọc diff; #2765 còn một luồng review của Codex chưa đóng |
+| PR cũ đang giữ, cần kết luận trong tuần này | [#2595](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2595), [#2612](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2612), [#2631](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2631), [#2661](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2661), [#2729](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2729), [#2733](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2733), [#2738](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2738), [#2746](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2746) | Thread "Chốt hướng đi cho các PR cũ" đưa kết luận: merge khi nào, đóng, hay điều kiện mở lại |
+| Dependabot | [#2839](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2839), [#2818](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2818), [#2817](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2817), [#2816](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2816), [#2815](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2815) (nhắm `staging`), [#2801](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2801) (nhắm `main`, trái luồng) | Planner phân loại; #2801 cần retarget hoặc đóng |
 
-## 4. Toàn cảnh hàng đợi PR đang mở (22 PR ngày 30/11/2026, sau khi đóng 7 PR theo lệnh Andy)
+## 6. Bước tiếp theo theo thứ tự
 
-### A. 14 PR sản phẩm (đều đang HOLD / `[HOÃN]` / WIP hoặc chờ điều kiện riêng)
-
-| Nhóm | PR | Nhánh / Head SHA | Trạng thái & Điều kiện mở khóa |
-|---|---|---|---|
-| **Speaking QA HOLD (1)** | `#2709` | `24f0bc47` | Ready, `CLEAN`. Giữ **HOLD `7234921905`** chờ QA trực tiếp trên staging khi phiên thật sự hết hạn lúc chờ gửi audio. |
-| **Admin mig 446 (4)** | `#2595` | `98f4124e` | Ready, `CLEAN`. Giữ **HOLD rollout `7208833141`** + migration `446`. Kéo theo Drafts `#2612` (`427ffca9`), `#2631` (`5a16ca74`), `#2661` (`76219712`, cờ `ADMIN_FRAME_V2`); `#2666` đã đóng 30/11. |
-| **Listening CAS hoãn theo A3 (4)** | `#2733` | `0cfd7181` | `DIRTY`. Hoãn theo quyết định A3 (`7250955859`) chờ tách spec CAS backend. Kéo theo Draft `#2738` (`a05f8402`) và 2 Draft cũ `#2557` (`3e381bfb`), `#2584` (`4e6fbe54`). |
-| **VietQR HOLD theo A3 (2)** | `#2746` | `e2359d43` | Draft, `CLEAN`. Giữ **HOLD** theo A3 chờ hoàn thiện màn thanh toán `G05-T12`; Draft gốc `#2486` (`1192beff`) giữ mở đến khi `#2746` merge. |
-| **Writing R119 HOLD (3)** | `#2729` | `1a7eb0da` | Draft, `BLOCKED`. Giữ **HOLD `7237605325`** (bản `50492eec` & `#2590` `5bec8a88` giữ mở làm cha cũ). |
-
-### B. 6 PR Dependabot mới (mở sau promote `#2750`)
-
-- **6 PR nhắm `staging`:** `#2753` (`actions/setup-node`), `#2754` (`actions/download-artifact`), `#2755` (`@playwright/test`), `#2756` (`tailwindcss`), `#2757` (`lucide`), `#2758` (`backend-requirements`, 24 package).
-- `#2759`–`#2763` (nhắm thẳng `main`) đã đóng 30/11 theo lệnh Andy; bản cập nhật gom vào lô nhắm `staging`.
-- `#2666` và `#2717` đã đóng 30/11 theo lệnh Andy (giữ nhánh). `#2717` còn bản sửa rollback `510` ở `Aver-worktrees/aver-2717-rollback`, mở lại bằng phiếu mới sau khi spec 0104 được duyệt.
-- *(9 PR Dependabot cũ `#2683`–`#2691` đã được đóng trong Wave 3 cùng `#2622`, `#2596`, `#2589`; chuỗi 7 PR học viên `#2635` → `#2628` → `#2636` → `#2621` → `#2602` → `#2588` → `#2570` và `#2616` đã đóng trong Wave 4–5, giữ nguyên toàn bộ nhánh.)*
-
----
-
-## 5. Bước tiếp theo theo thứ tự
-
-1. **Merge PR cập nhật bộ nhớ chung này** (`codex/shared-memory-20261130` → `staging`) sau khi Andy duyệt & CI đạt, rồi đồng bộ lại liên kết trong `AVER-TIEN-DO` nếu cần.
-2. **Giám sát production 48–72 giờ & smoke nghiệm thu** (khi Andy duyệt phạm vi tài khoản thử/tài khoản tổng hợp trên `main@612ba080`).
-3. **Đợt bảo trì & xử lý tiếp theo (cần duyệt riêng từng nhóm):**
-   - Rà soát & phân loại 6 PR Dependabot nhắm `staging` (`#2753`–`#2758`).
-   - Kiểm tra QA trực tiếp `#2709` trên staging (`7234921905`) và mở follow-up PR cho nhánh `_advanceTestMode` của `#2721`.
-   - Tách spec CAS backend cho Listening (`#2733`/`#2738`) và hoàn tất màn thanh toán `G05-T12` trước khi mở `#2746`.
+1. Andy đọc diff và duyệt merge [#2764](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2764) và [#2765](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2765).
+2. Gói Go một lần cho staging, gộp mọi migration đang chờ ở mục 2 (thread "Lập bảng nghiệm thu và gói Go staging"). Sau khi áp: nghiệm thu theo thứ tự đo lượt → bài giảng và phiếu kết quả → phòng thi Reading, Writing → trang công khai.
+3. Tám spec còn nháp chờ Andy: `0079, 0081, 0082, 0083, 0084, 0085, 0087, 0088`.
+4. Gói promote kế (staging đi trước production 58 PR): cắt `release/<S>`, gói migration, đọc log 5xx staging kể từ lần cắt trước; các bản nâng thư viện lớn (fastapi 0.165, starlette, sqlalchemy 2.1, sentry-sdk 3, pytest 9) phải có smoke staging xanh và log sạch, ghi riêng trong gói.
+5. Cuối mỗi ngày làm việc: cập nhật kho tiến độ (cái gì đổi cho người dùng trên staging, cái gì chờ Andy, cái gì đang chặn).
