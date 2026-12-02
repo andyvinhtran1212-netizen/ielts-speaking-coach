@@ -58,5 +58,4 @@ export {
   AudioPlayer, type AudioLoop, type AudioPlayerLang, type AudioPlayerMode, type AudioPlayerProps, type AudioPlayerState, type AudioPlayerVariant,
 } from './audio-player';
 export { formatMediaTime, formatSpeed } from './media-time';
-export { VideoPlayer, type VideoPlayerProps } from './video-player';
 export { safeYoutubeEmbed, safeYoutubeWatch, VideoFrame, type VideoFrameProps, type VideoFrameState, type VideoSource } from './video-frame';
