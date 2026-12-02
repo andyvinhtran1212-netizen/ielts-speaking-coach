@@ -260,6 +260,8 @@ for (const section of ['reading', 'listening']) {
     const scope = { user: h.user, coreOperationRequest: h.request,
       stateRef: { current: { sitting: { id: sittingId } } },
       flushEmbed: async value => assert.equal(value, section),
+      // LISTENLEASE-0105: the runner's closure now also reads the embedded room's lease token (none here).
+      embedLeaseTokenRef: { current: null },
       loadState: async () => ({ sitting: { readingAttemptId: h.attempt.attempt_id, listeningAttemptId: h.attempt.attempt_id } }),
       window: { api: {
         postWith: async (...args) => { calls.push(['domain', ...args]); return { received: true, sealed: true }; },
