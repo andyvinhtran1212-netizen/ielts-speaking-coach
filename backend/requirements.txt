@@ -1,8 +1,8 @@
-fastapi==0.115.0
-uvicorn[standard]==0.32.0
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
 sqlalchemy[asyncio]==2.1.9
-asyncpg==0.30.0
-httpx==0.28.1
+asyncpg==0.32.0
+httpx==0.29.0
 # ASYNCAUTH-0036 FR-009: flag-off auth reads share supabase_admin across worker
 # threads. httpx, httpcore, supabase and postgrest are pinned to the versions
 # tests/test_supabase_singleton_threadsafe.py proved; re-run it on any bump.
@@ -10,15 +10,15 @@ httpcore==1.0.9
 python-dotenv==1.2.4
 # OpenAPI drift is byte-compared in CI. Pin the schema producer so a new
 # Pydantic minor cannot change JSON Schema without a reviewed repository diff.
-pydantic==2.12.5
-pydantic-settings==2.6.1
+pydantic==2.14.4
+pydantic-settings==2.16.3
 # Multipart boundary/header DoS fixes; validate upload contracts before deploy.
 python-multipart==0.0.34
-supabase==2.28.3
-postgrest==2.28.3
-storage3==2.28.3
+supabase==2.34.1
+postgrest==2.34.1
+storage3==2.34.1
 
-anthropic==0.40.0
+anthropic==2.14.0
 google-generativeai==0.8.6
 openai==3.60.0
 
@@ -35,14 +35,14 @@ python-docx==1.2.0
 # services/lemmatizer.py (lazy singleton; en_core_web_sm downloaded
 # at build time via nixpacks.toml [phases.install] step). Local dev
 # bootstrap: `python -m spacy download en_core_web_sm` after pip install.
-spacy==3.8.0
+spacy==3.8.18
 
 # Sprint 14.8 — LanguageTool Python wrapper for grammar checking on
 # speaking responses (services/grammar_check.py). Requires the JRE
 # in the deployed image (nixpacks.toml adds default-jre-headless).
 # Service degrades to local VI-learner regex rules when the JRE
 # isn't available (CI, dev workstations without Java).
-language-tool-python==2.8.1
+language-tool-python==3.4.0
 
 pytest==9.2.0
 pytest-asyncio==1.5.0
