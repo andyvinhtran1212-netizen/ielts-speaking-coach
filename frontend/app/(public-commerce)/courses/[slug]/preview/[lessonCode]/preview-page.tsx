@@ -5,7 +5,7 @@
 // through the same Markdown → sanitised HTML step as the lesson page. A signed-in learner who
 // already has the course is sent to the lesson page itself (one browser read with the session; a
 // failed read just keeps the preview).
-import { useEffect, useMemo } from 'react';
+import { useEffect, useState } from 'react';
 
 import { Breadcrumb } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
@@ -22,7 +22,10 @@ export function PreviewPage({ slug, lessonCode, lesson }: { slug: string; lesson
   const { status, user } = useAuth();
   const accountId = status === 'signed-in' ? user?.id ?? null : null;
   const courseHref = coursesHref(slug, { fallback: '/courses' }) ?? '/courses';
-  const html = useMemo(() => (lesson.body_md ? renderLessonBody(lesson.body_md) : ''), [lesson.body_md]);
+  // DOMPurify needs a DOM, so the text is made safe after hydration (like the lesson page), never while the
+  // server renders the page.
+  const [html, setHtml] = useState('');
+  useEffect(() => { setHtml(lesson.body_md ? renderLessonBody(lesson.body_md) : ''); }, [lesson.body_md]);
 
   useEffect(() => {
     if (!accountId) return undefined;
