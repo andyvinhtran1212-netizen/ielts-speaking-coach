@@ -146,7 +146,7 @@ describe('FR-012: a new attempt that cannot start', () => {
 
   // H81: with no connection at all the page is still the old attempt's, so the box stays open instead of the
   // "Unable to start the test" screen. Nothing is known about the server, so the wording does not claim "still there".
-  it('offline for the start and for the read-back: the box stays open with a neutral message and Continue still works', async () => {
+  it('offline for the start and for the read-back: the box stays open with a neutral message', async () => {
     let down = false;
     setup(() => { if (down) throw new TypeError('Failed to fetch'); return { test: test(), in_progress: attempt() }; });
     api.postWith.mockImplementation(async (url: string) => {
@@ -158,9 +158,67 @@ describe('FR-012: a new attempt that cannot start', () => {
     expect(screen.queryByText(READING_START_FAILED_COPY)).toBeNull();
     expect(screen.queryByText(/Unable to start the test/)).toBeNull();
     expect(screen.getByText('Start a new attempt?')).toBeTruthy();
+  });
+
+  // The attempt held here is UNVERIFIED after that outcome: the start may have reached the server, which then
+  // replaced the old attempt while both replies were lost. Continue must read the server before any writing.
+  it('the start reached the server and both replies were lost: Continue reads the server and opens the NEW attempt, with its own answers', async () => {
+    let serverAttempt = 'attempt-1';
+    let down = false;
+    setup(() => {
+      if (down) throw new TypeError('Failed to fetch');
+      return serverAttempt === 'attempt-1'
+        ? { test: test(), in_progress: attempt() }
+        : { test: test(), in_progress: attempt({ attempt_id: 'attempt-2', answers: [{ q_num: 1, user_answer: 'server two' }] }) };
+    });
+    api.postWith.mockImplementation(async (url: string) => {
+      if (String(url).endsWith('/attempts')) { serverAttempt = 'attempt-2'; down = true; throw new TypeError('Failed to fetch'); }
+      return { renderer_affinity: 'next' };
+    });
+    fireEvent.click(await openBox());
+    expect((await screen.findByRole('alert')).textContent).toBe(READING_START_UNREACHABLE_COPY);
+    down = false;
     fireEvent.click(screen.getByRole('button', { name: 'Continue current attempt' }));
     await waitFor(() => expect(screen.queryByText('Start a new attempt?')).toBeNull());
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    const field = await screen.findByLabelText('Answer 1') as HTMLInputElement;
+    expect(field.value).toBe('server two');
+    await waitFor(() => expect(field.readOnly).toBe(false)); // the tab guard settles first
+    fireEvent.change(field, { target: { value: 'typed after' } });
+    await waitFor(() => expect(api.patchWith.mock.calls.length).toBeGreaterThan(0), { timeout: 4000 });
+    expect(api.patchWith.mock.calls.every(([url]) => String(url).includes('/attempts/attempt-2/'))).toBe(true);
+  });
+
+  it('Continue after the unverified start with the server still unreachable never enters the attempt: the resume error screen with Retry', async () => {
+    let down = false;
+    setup(() => { if (down) throw new TypeError('Failed to fetch'); return { test: test(), in_progress: attempt() }; });
+    api.postWith.mockImplementation(async (url: string) => {
+      if (String(url).endsWith('/attempts')) { down = true; throw new TypeError('Failed to fetch'); }
+      return { renderer_affinity: 'next' };
+    });
+    fireEvent.click(await openBox());
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: 'Continue current attempt' }));
+    await waitFor(() => expect(screen.queryByText('Start a new attempt?')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByText(/Unable to resume the test/)).toBeTruthy();
+    expect(screen.queryByLabelText('Answer 1')).toBeNull();
+  });
+
+  it('the start never reached the server (still the old attempt after the network is back): Continue reads it and resumes it', async () => {
+    let down = false;
+    setup(() => { if (down) throw new TypeError('Failed to fetch'); return { test: test(), in_progress: attempt({ answers: [{ q_num: 1, user_answer: 'kept' }] }) }; });
+    api.postWith.mockImplementation(async (url: string) => {
+      if (String(url).endsWith('/attempts')) { down = true; throw new TypeError('Failed to fetch'); }
+      return { renderer_affinity: 'next' };
+    });
+    fireEvent.click(await openBox());
+    await screen.findByRole('alert');
+    down = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Continue current attempt' }));
+    await waitFor(() => expect(screen.queryByText('Start a new attempt?')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(((await screen.findByLabelText('Answer 1')) as HTMLInputElement).value).toBe('kept');
   });
 
   it('only the start fails (the read-back works): still the old attempt, so "still there" is said', async () => {

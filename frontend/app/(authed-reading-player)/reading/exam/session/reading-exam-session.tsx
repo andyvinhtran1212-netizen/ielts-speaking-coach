@@ -1066,13 +1066,33 @@ export function ReadingExamSession() {
     setPhase('inprogress');
   }, [params?.sittingId]);
 
+  /**
+   * Set when a new-attempt start ended `'unreachable'` (H81): neither the start nor the read-back got an answer,
+   * so the server may already have replaced the attempt held here. Until the server has been read again, this
+   * attempt is unverified and must not be entered for writing.
+   */
+  const unverifiedAttemptRef = useRef(false);
   const resume = useCallback(() => {
     if (!attempt) return;
-    void enterAttempt(attempt, answersRef.current).catch((caught: any) => {
+    const run = async () => {
+      if (unverifiedAttemptRef.current) {
+        // Read the canonical attempt first; an unreadable server throws into the "Unable to resume" screen below
+        // (with Retry), so the learner never writes into an attempt the server may have closed. Answers come from
+        // the server's rows, never from the attempt held before.
+        const live = await boot() as { inProgress?: (Attempt & { answers: any[] }) | null } | undefined;
+        if (!live) return;
+        unverifiedAttemptRef.current = false;
+        if (!live.inProgress) return; // boot left the prestart screen for the server's state (no attempt to resume)
+        await enterAttempt(live.inProgress, answersFromRows(live.inProgress.answers));
+        return;
+      }
+      await enterAttempt(attempt, answersRef.current);
+    };
+    void run().catch(() => {
       setError("Unable to resume the test. Check your connection and try again.");
       setPhase('error');
     });
-  }, [attempt, enterAttempt]);
+  }, [attempt, boot, enterAttempt]);
 
   // FR-005: an attempt past its submit deadline can no longer be sent, so its device copy goes (once per attempt).
   const overdueClearedRef = useRef<string | null>(null);
@@ -1602,7 +1622,11 @@ export function ReadingExamSession() {
       resumeAvailable={resumeAvailable}
       overdue={resumeAvailable && attempt?.submit_deadline_passed === true}
       onResume={resume}
-      onStart={() => startFresh({ keepScreen: resumeAvailable && attempt?.submit_deadline_passed !== true, previousId: attempt?.attempt_id })} />;
+      onStart={async () => {
+        const outcome = await startFresh({ keepScreen: resumeAvailable && attempt?.submit_deadline_passed !== true, previousId: attempt?.attempt_id });
+        unverifiedAttemptRef.current = outcome === 'unreachable';
+        return outcome;
+      }} />;
     if (phase === 'sealed') return <ReadingRoomState kind="sealed" backHref={backHref} />;
     if (!['inprogress', 'submitting'].includes(phase) || !test) return null;
 
