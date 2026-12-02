@@ -371,7 +371,9 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
         .eq("is_archived", False),
         "vocab_learning", partial_failures,
     )
-    vocab_mastered = _safe_count(
+    # The new query runs off the event loop (Repo Guard: no extra sync I/O).
+    vocab_mastered = await run_in_threadpool(
+        _safe_count,
         supabase_admin.table("flashcard_reviews")
         .select("id, user_vocabulary!inner(is_archived)", count="exact", head=True)
         .gte("interval_days", MASTERED_MIN_INTERVAL_DAYS)

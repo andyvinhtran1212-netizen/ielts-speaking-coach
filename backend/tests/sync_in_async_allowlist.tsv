@@ -237,7 +237,7 @@ routers/admin_mock_reviews.py::release::services.mock_review_workflow.release_re
 routers/admin_mock_reviews.py::release_claim::services.mock_review_workflow.release	1	G4	Existing sync helper reaches blocking I/O; offload caller in G4.
 routers/admin_mock_reviews.py::save_final_bands::services.mock_review_workflow.save_final_bands	1	G4	Existing sync helper reaches blocking I/O; offload caller in G4.
 routers/admin_mock_reviews.py::save_speaking_assessment::services.mock_review_workflow.save_speaking_assessment	1	G4	Existing sync helper reaches blocking I/O; offload caller in G4.
-routers/admin_overview.py::get_admin_overview::routers.admin_overview._safe_count	14	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
+routers/admin_overview.py::get_admin_overview::routers.admin_overview._safe_count	13	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_overview.py::get_admin_overview::routers.admin_overview._safe_reading_attempt_window	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_overview.py::get_admin_overview::routers.admin_overview._safe_select	8	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_overview.py::get_admin_overview::services.class_membership_service.active_memberships_for_students	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
