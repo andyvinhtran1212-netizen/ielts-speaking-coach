@@ -38,7 +38,7 @@ interface MockResultPayload {
   overall_min_skills?: number;
   banded_skill_count?: number;
   sitting_skills?: string[] | null;
-  /** RESULTSHEET-0065 plan 5.1: true for a cohort exam, false for an open one, null when unknown. */
+  /** RESULTSHEET-0065 plan 5.1: true for a cohort exam or when the learner is on the exam's selected list, false for an open exam or an unselected learner, null when unknown. */
   is_assigned?: boolean | null;
   assigned_skills?: string[] | null;
   examiner_comment_vi?: string | null;
@@ -348,24 +348,13 @@ function ResultContent({ data, sittingId, v2 = false }: {
     ? SKILLS.filter((skill) => sittingSkills.includes(skill.key) && finalBands[skill.key] == null).map((skill) => skill.label)
     : [];
   const fewerThanNeeded = sittingSkills != null && sittingSkills.length < minSkills;
-  // FR-054: under v2 a skill still being graded keeps its row and says "Đang chấm".
-  // A skill with a terminal no-band outcome (below the table, never submitted, too
-  // short) is explained by its own gap card and is NOT "still being graded".
-  const terminalSkills = new Set<string>();
-  for (const row of data.lr_skills || []) {
-    if (row.state !== 'scored') terminalSkills.add(textOf(row.skill));
-  }
-  if ((data.writing_tasks || []).some((task) => task.state === 'missing' || task.state === 'too_short')) {
-    terminalSkills.add('writing');
-  }
-  const waitingSkills: string[] = v2Overall?.kind === 'pending'
-    ? (v2Overall.skills ?? []).filter((key: string) => !terminalSkills.has(key))
-    : [];
-  const v2PendingText = waitingSkills.length
-    ? `Chưa có Overall: còn chờ chấm ${SKILLS.filter((skill) => waitingSkills.includes(skill.key)).map((skill) => skill.label).join(', ')}`
-    : null;
+  // This endpoint answers only after the sitting is released, when every band is
+  // locked: a skill without a band here has a final no-band outcome (below the
+  // table, never submitted, too short), never "still being graded". So under v2
+  // the sheet lists banded skills only and shows no Overall line unless the
+  // shared rule yields a band; it never says "Đang chấm" or "còn chờ chấm".
   const displayed = v2
-    ? SKILLS.filter((skill) => finalBands[skill.key] != null || waitingSkills.includes(skill.key))
+    ? SKILLS.filter((skill) => finalBands[skill.key] != null)
     : (scored.length ? scored : SKILLS);
   const overall = v2Overall?.kind === 'band' ? v2Overall.value : rawOverall;
   const overallDegrees = overall == null || overall === ''
@@ -392,11 +381,7 @@ function ResultContent({ data, sittingId, v2 = false }: {
           <p className="trf-stamp">{releasedAt}</p>
         </div>
         <div className="trf-card__body">
-          {v2 && (v2Overall == null || (v2Overall.kind === 'pending' && !v2PendingText)) ? null : v2Overall?.kind === 'pending' ? (
-            <div className="trf-overall-none" data-testid="overall-missing">
-              <b>{v2PendingText}</b>
-            </div>
-          ) : (v2 ? v2Overall?.kind === 'band' : overallReady) ? (
+          {v2 && v2Overall?.kind !== 'band' ? null : (v2 ? v2Overall?.kind === 'band' : overallReady) ? (
             <div className="trf-ring" role="img" aria-label={`Overall ${fmtBand(overall)}`} style={ringStyle}>
               <div><div><b>{fmtBand(overall)}</b><span>Overall</span></div></div>
             </div>
@@ -418,9 +403,7 @@ function ResultContent({ data, sittingId, v2 = false }: {
                   <span className="trf-sk__bar" aria-hidden="true">
                     <i style={{ width: `${bandPercent(value)}%` }} />
                   </span>
-                  {v2 && value == null && waitingSkills.includes(skill.key)
-                    ? <span className="trf-sk__val" style={{ fontSize: '0.68rem', whiteSpace: 'nowrap' }}>Đang chấm</span>
-                    : <span className="trf-sk__val">{fmtBand(value)}</span>}
+                  <span className="trf-sk__val">{fmtBand(value)}</span>
                 </div>
               );
             })}

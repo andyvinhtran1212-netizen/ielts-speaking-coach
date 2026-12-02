@@ -62,19 +62,23 @@ it('flag on: an unassigned or unknown sitting draws no Overall line at all', asy
   }
 });
 
-it('flag on: an assigned sitting still waiting on a skill says which one', async () => {
+it('flag on: a released sitting never says a skill is still being graded', async () => {
   flag.state = 'on';
+  // Real released state: Writing was held (not_graded) so it has no band, the
+  // other three do. The endpoint only answers after release, so nothing is pending.
   payload = {
     ...FULL,
-    final_bands: { listening: 6, reading: 7, writing: 6 },
+    final_bands: { listening: 6, reading: 7, speaking: 6.5 },
     banded_skill_count: 3, is_assigned: true, assigned_skills: ALL,
+    writing_tasks: [{ task: 'task2', state: 'not_graded' }],
   };
   render(<MockResultBehavior />);
-  expect(await screen.findByText('Chưa có Overall: còn chờ chấm Speaking')).toBeTruthy();
-  // FR-054: the skill still being graded keeps its row and says so.
-  expect(screen.getByText('Đang chấm')).toBeTruthy();
-  expect(document.querySelectorAll('.trf-sk')).toHaveLength(4);
+  await screen.findByText('Giáo viên chấm');
+  expect(screen.queryByText('Đang chấm')).toBeNull();
+  expect(screen.queryByText(/còn chờ chấm/)).toBeNull();
+  expect(screen.queryByText(/Chưa có Overall/)).toBeNull();
   expect(screen.queryByRole('img', { name: /Overall/ })).toBeNull();
+  expect(document.querySelectorAll('.trf-sk')).toHaveLength(3);
 });
 
 it('flag on: a skill with a terminal no-band outcome is not "Đang chấm" and no Overall is drawn', async () => {
