@@ -99,8 +99,14 @@ def pg():
                         VALUES ($1, $2, 1, 'S', 1, 'B01', 'T', $3, $4, $5, true)""", lid, course, source, ref, seconds)
             return {"id": str(lid), "video_source": source, "video_seconds": seconds}
 
-        def save(self, user, lesson, pos, *, completed=None, opened=None):  # pos None = do not touch the position
-            body = mod.ProgressPatch(video_position_seconds=pos, completed=completed, opened=opened)
+        _seq = 0
+
+        def save(self, user, lesson, pos, *, completed=None, opened=None, seq=None):  # pos None = do not touch the position
+            if pos is not None and seq is None:
+                Handle._seq += 1
+                seq = Handle._seq                                  # a later call is a later write
+            body = mod.ProgressPatch(video_position_seconds=pos, position_seq=seq if pos is not None else None,
+                                     completed=completed, opened=opened)
             params = {"uid": user, "lid": lesson["id"], **mod.plan_progress(lesson, body)}
 
             async def go():
@@ -110,7 +116,7 @@ def pg():
 
         def save_together(self, user, lesson, positions):
             async def one(pos):
-                body = mod.ProgressPatch(video_position_seconds=pos)
+                body = mod.ProgressPatch(video_position_seconds=pos, position_seq=pos + 1)
                 params = {"uid": user, "lid": lesson["id"], **mod.plan_progress(lesson, body)}
                 async with engine.begin() as conn:
                     await conn.execute(mod._SAVE_PROGRESS, params)
@@ -196,6 +202,30 @@ def test_opened_and_completed_without_a_position_keep_where_the_learner_is(pg):
     other = pg.lesson(source="youtube", ref="dQw4w9WgXcQ", seconds=600)
     fresh = pg.save(pg.user(), other, None, opened=True)        # first write for a new row starts at 0
     assert fresh["video_position_seconds"] == 0 and fresh["completed"] is False
+
+
+def test_a_late_older_write_never_replaces_a_newer_resume_point(pg):
+    """Approved by Andy (position_seq): the keepalive of a page being left, or a second tab, can arrive late."""
+    user = pg.user()
+    lesson = pg.lesson(source="youtube", ref="dQw4w9WgXcQ", seconds=600)
+    pg.save(user, lesson, 100, seq=1_000)
+    pg.save(user, lesson, 40, seq=3_000)                       # the newest write: a rewind, allowed
+    stale = pg.save(user, lesson, 250, seq=2_000)              # older write arrives last
+    assert stale["video_position_seconds"] == 40, "the resume point stays with the newest write"
+    assert stale["max_position_seconds"] == 250, "what was watched still counts toward completion"
+    assert pg.row(user, lesson)["video_position_seconds"] == 40
+    same = pg.save(user, lesson, 999, seq=3_000)               # an equal sequence is not newer
+    assert same["video_position_seconds"] == 40
+
+
+def test_two_saves_in_swapped_order_reopen_at_the_latest_position(pg):
+    user = pg.user()
+    lesson = pg.lesson(source="youtube", ref="dQw4w9WgXcQ", seconds=None)
+    pg.save(user, lesson, 80, seq=20)                          # sent second, arrives first
+    pg.save(user, lesson, 30, seq=10)                          # sent first, arrives second
+    done = pg.save(user, lesson, None, completed=True)         # completion carries no position
+    assert done["completed"] is True
+    assert pg.row(user, lesson)["video_position_seconds"] == 80
 
 
 def test_a_repeat_call_gives_the_same_result(pg):

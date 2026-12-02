@@ -124,6 +124,16 @@ test('saves never overtake each other: a newer position waits for the one in fli
   assert.equal(sent.length, 2);
 });
 
+test('every position write carries a sequence that only ever increases', async () => {
+  const seqs = [];
+  const reporter = createProgressReporter({ send: async (position, options) => { seqs.push(options.seq); }, seconds: 600, now: () => 5 });
+  await reporter.report({ position: 1, state: PLAYING });
+  await reporter.report({ position: 2, state: PAUSED });
+  await reporter.flush();
+  assert.equal(seqs.length, 3);
+  assert.ok(seqs.every((n, i) => Number.isInteger(n) && (i === 0 || n > seqs[i - 1])), String(seqs));
+});
+
 test('leaving the page sends the latest position at once even while a save is in flight', async () => {
   const sent = [];
   const reporter = createProgressReporter({ send: (position, options) => { sent.push([position, options.keepalive]); return new Promise(() => {}); }, seconds: 600 });
@@ -133,11 +143,13 @@ test('leaving the page sends the latest position at once even while a save is in
   assert.deepEqual(sent.at(-1), [55, true]);
 });
 
-test('frequent state-only reports (every 250 ms) still advance the page clock', async () => {
-  const { clock, reporter } = reporterHarness({ options: { startAt: 125, seconds: 600 } });
+test('frequent state-only reports (every 250 ms) still advance the page clock, and what is sent is a whole number', async () => {
+  const { clock, sent, reporter } = reporterHarness({ options: { startAt: 125, seconds: 600 } });
   await reporter.report({ position: null, state: PLAYING });
   for (let i = 0; i < 120; i += 1) { clock.t += 250; await reporter.report({ position: null, state: null }); }
   assert.ok(reporter.position >= 154 && reporter.position <= 155, `30 s later: ${reporter.position}`);
+  await reporter.flush();
+  assert.ok(sent.every(([p]) => Number.isInteger(p)), JSON.stringify(sent));
 });
 
 test('a failed save is kept and sent again at the next trigger', async () => {

@@ -104,12 +104,13 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
       .catch(() => setSaveFailed(true));
   }, [lesson]);
 
-  const onSave = useCallback(async (position: number, options: { keepalive: boolean }) => {
+  const onSave = useCallback(async (position: number, options: { keepalive: boolean; seq?: number }) => {
     if (!lesson) return undefined;
     const withOpen = openPending.current;
     try {
-      const saved = await saveProgress(
-        lesson.id, withOpen ? { video_position_seconds: position, opened: true } : { video_position_seconds: position }, options);
+      const { seq, keepalive } = options;
+      const body = { video_position_seconds: position, position_seq: seq ?? Date.now(), ...(withOpen ? { opened: true } : {}) };
+      const saved = await saveProgress(lesson.id, body, { keepalive });
       if (withOpen) openPending.current = false;
       setSaveFailed(false);
       if (saved.completed) setDone(true);

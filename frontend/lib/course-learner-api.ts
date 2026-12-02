@@ -22,11 +22,12 @@ export function fetchLesson(courseCode: string, lessonCode: string, signal?: Abo
 /**
  * One save. Only the player's own report carries `video_position_seconds`; `opened`
  * (page drawn) and `completed` (the "Đánh dấu" buttons) are sent without one, so a
- * stale position can never overwrite where the learner is now.
+ * stale position can never overwrite where the learner is now. A position always
+ * travels with `position_seq`, which lets the server drop a late older write.
  */
 export function saveProgress(
   lessonId: string,
-  body: { video_position_seconds?: number; completed?: boolean; opened?: boolean },
+  body: { video_position_seconds?: number; position_seq?: number; completed?: boolean; opened?: boolean },
   options: { keepalive?: boolean; signal?: AbortSignal } = {},
 ): Promise<ProgressSaved> {
   return patchBrowserJsonAt(

@@ -104,9 +104,10 @@ export const ENDED = 0;
 
 /**
  * Saves the position: every `intervalMs` while playing, at once on pause, end or
- * leaving the page (`flush`). `send(int(position), { keepalive })` returns a promise;
+ * leaving the page (`flush`). `send(position, { keepalive, seq })` returns a promise;
  * a failed save is kept and retried at the next trigger. When the player gives no
  * `currentTime`, the page clock counts from `startAt` while the state is playing.
+ * `seq` increases with every call; the server stores it to order position writes.
  * One save is in flight at a time: a newer position waits for the one on the wire
  * (and only the latest is sent), so saves cannot reach the server out of order. Leaving
  * the page is the exception: its keepalive save goes out at once, because the page
@@ -127,12 +128,16 @@ export function createProgressReporter({ send, startAt = 0, seconds = null, now 
     lastTick = now();
   };
   let inflight = null;
+  let lastSeq = 0;
   const save = (keepalive) => {
     if (!dirty) return inflight ?? Promise.resolve(false);
     if (inflight && !keepalive) return inflight.then(() => save(false));
     dirty = false;
     lastSentAt = now();
-    const attempt = Promise.resolve(send(position, { keepalive }))
+    // Every position write carries an increasing sequence (wall clock in ms, never repeated), so the
+    // server can tell a late older write from a newer one, across a page being left and across tabs.
+    lastSeq = Math.max(Date.now(), lastSeq + 1);
+    const attempt = Promise.resolve(send(int(position), { keepalive, seq: lastSeq }))
       .then(() => true)
       .catch(() => { dirty = true; return false; })
       .finally(() => { if (inflight === attempt) inflight = null; });

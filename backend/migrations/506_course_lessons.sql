@@ -54,6 +54,9 @@ CREATE TABLE IF NOT EXISTS public.course_lesson_progress (
   user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   lesson_id uuid NOT NULL REFERENCES public.course_lessons(id) ON DELETE CASCADE,
   video_position_seconds int NOT NULL DEFAULT 0 CHECK (video_position_seconds >= 0),
+  -- Client-sent, increasing order of position writes: an older write that arrives late
+  -- (leaving the page, a second tab) never replaces a newer resume point.
+  position_seq bigint NOT NULL DEFAULT 0 CHECK (position_seq >= 0),
   max_position_seconds int NOT NULL DEFAULT 0 CHECK (max_position_seconds >= 0),
   completed_at timestamptz,
   opened_at timestamptz,  -- null until the lesson page rendered and sent opened: true

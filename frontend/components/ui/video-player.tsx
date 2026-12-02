@@ -37,7 +37,7 @@ export type VideoPlayerProps = {
   /** Where to resume, in seconds (0 = from the start). */
   startAt?: number;
   /** Saves the position; `keepalive` is true when the page is being left. */
-  onSave?: (position: number, options: { keepalive: boolean }) => Promise<unknown> | unknown;
+  onSave?: (position: number, options: { keepalive: boolean; seq?: number }) => Promise<unknown> | unknown;
   onEnded?: () => void;
   /** Shown under the "Video chưa sẵn sàng" line, e.g. the "Đánh dấu đã đọc" button. */
   unavailableAction?: ReactNode;

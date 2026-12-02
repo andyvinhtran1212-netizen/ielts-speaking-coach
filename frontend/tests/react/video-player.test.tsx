@@ -62,15 +62,15 @@ it('saves the position of a genuine report, again on pause, and with keepalive w
   Object.defineProperty(frame, 'contentWindow', { configurable: true, value: window });
   post(window, ORIGIN, info(130, 1));
   await act(async () => { await Promise.resolve(); });
-  expect(onSave).toHaveBeenLastCalledWith(130, { keepalive: false });
+  expect(onSave).toHaveBeenLastCalledWith(130, expect.objectContaining({ keepalive: false, seq: expect.any(Number) }));
   post(window, ORIGIN, info(140, 2));
   await act(async () => { await Promise.resolve(); });
-  expect(onSave).toHaveBeenLastCalledWith(140, { keepalive: false });
+  expect(onSave).toHaveBeenLastCalledWith(140, expect.objectContaining({ keepalive: false, seq: expect.any(Number) }));
   post(window, ORIGIN, info(150, 1));
   await act(async () => { await Promise.resolve(); });
   window.dispatchEvent(new Event('pagehide'));
   await act(async () => { await Promise.resolve(); });
-  expect(onSave).toHaveBeenLastCalledWith(150, { keepalive: true });
+  expect(onSave).toHaveBeenLastCalledWith(150, expect.objectContaining({ keepalive: true, seq: expect.any(Number) }));
   view.unmount();
 });
 

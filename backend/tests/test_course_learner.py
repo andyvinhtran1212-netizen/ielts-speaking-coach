@@ -258,7 +258,12 @@ def engine():
         yield fake
 
 
+_SEQ = iter(range(1_000, 10**9))
+
+
 def patch_progress(client, lesson_id, body):
+    if "video_position_seconds" in body and "position_seq" not in body:
+        body = {**body, "position_seq": next(_SEQ)}  # every position write is ordered by the client
     return client.patch(f"/api/course/lessons/{lesson_id}/progress", json=body, headers=AUTH)
 
 
@@ -325,6 +330,23 @@ def test_opened_and_completed_updates_carry_no_position(client, env, engine):
     assert call["pos"] is None and call["manual"] is True and call["threshold"] is None
     assert patch_progress(client, L2, {"video_position_seconds": 0}).status_code == 200
     assert engine.calls[-1]["pos"] == 0, "an explicit 0 is a real position (rewind to the start)"
+
+
+@pytest.mark.parametrize("body", [
+    {"video_position_seconds": 5}, {"position_seq": 5}, {"opened": True, "position_seq": 5},
+    {"video_position_seconds": 5, "position_seq": -1}, {"video_position_seconds": 5, "position_seq": "7"},
+    {"video_position_seconds": 5, "position_seq": 9_000_000_000_000_001},
+])
+def test_a_position_and_its_sequence_go_together(client, env, engine, body):
+    res = client.patch(f"/api/course/lessons/{L2}/progress", json=body, headers=AUTH)
+    assert res.status_code == 422 and engine.calls == []
+
+
+def test_the_sequence_reaches_the_sql_parameters(client, env, engine):
+    client.patch(f"/api/course/lessons/{L2}/progress", json={"video_position_seconds": 5, "position_seq": 1_764_000_000_123}, headers=AUTH)
+    assert engine.calls[-1]["seq"] == 1_764_000_000_123
+    client.patch(f"/api/course/lessons/{L2}/progress", json={"opened": True}, headers=AUTH)
+    assert engine.calls[-1]["seq"] is None and engine.calls[-1]["pos"] is None
 
 
 def test_a_lesson_id_with_a_trailing_newline_is_404_and_never_writes(client, env, engine):

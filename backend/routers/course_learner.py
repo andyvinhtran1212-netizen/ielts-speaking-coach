@@ -44,6 +44,7 @@ _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F
 _DETAIL_COLUMNS = ("id, course_id, stage_no, stage_title, lesson_no, lesson_code, title, body_md, "
                    "video_source, video_ref, video_seconds, practice_bank_id, is_published")
 _MAX_SECONDS = 2_000_000_000  # fits int4
+_MAX_SEQ = 9_000_000_000_000_000  # fits int8, and every JavaScript integer
 
 
 def _error(status: int, code: str, message: str, **extra) -> HTTPException:
@@ -55,6 +56,8 @@ class ProgressPatch(BaseModel):
     # Optional: `opened` and `completed` updates carry no position, so a stale value
     # captured at page load can never overwrite where the learner is now.
     video_position_seconds: Optional[StrictInt] = Field(default=None, ge=0, le=_MAX_SECONDS)
+    # Orders position writes (client time in ms, increasing); required with a position.
+    position_seq: Optional[StrictInt] = Field(default=None, ge=0, le=_MAX_SEQ)
     completed: Optional[StrictBool] = None
     opened: Optional[StrictBool] = None
 
@@ -62,6 +65,8 @@ class ProgressPatch(BaseModel):
     def _something_to_save(self):
         if self.video_position_seconds is None and self.completed is None and self.opened is None:
             raise ValueError("nothing to save")
+        if (self.video_position_seconds is None) != (self.position_seq is None):
+            raise ValueError("position and position_seq go together")
         return self
 
 
@@ -232,15 +237,21 @@ async def course_lesson(course_code: str, lesson_code: str,
 
 _SAVE_PROGRESS = text("""
 INSERT INTO public.course_lesson_progress AS p
-    (user_id, lesson_id, video_position_seconds, max_position_seconds, completed_at, opened_at)
+    (user_id, lesson_id, video_position_seconds, max_position_seconds, position_seq, completed_at, opened_at)
 VALUES (CAST(:uid AS uuid), CAST(:lid AS uuid), COALESCE(CAST(:pos AS integer), 0), COALESCE(CAST(:pos AS integer), 0),
+        COALESCE(CAST(:seq AS bigint), 0),
         CASE WHEN CAST(:manual AS boolean)
                OR (CAST(:threshold AS integer) IS NOT NULL
                    AND COALESCE(CAST(:pos AS integer), 0) >= CAST(:threshold AS integer))
              THEN now() END,
         CASE WHEN CAST(:opened AS boolean) THEN now() END)
 ON CONFLICT (user_id, lesson_id) DO UPDATE SET
-    video_position_seconds = COALESCE(CAST(:pos AS integer), p.video_position_seconds),
+    -- The resume point moves only for a position that is newer than the last one stored;
+    -- a late older write keeps its high-water mark (below) but never wins the resume point.
+    video_position_seconds = CASE WHEN CAST(:pos AS integer) IS NOT NULL AND CAST(:seq AS bigint) > p.position_seq
+                                  THEN CAST(:pos AS integer) ELSE p.video_position_seconds END,
+    position_seq = CASE WHEN CAST(:pos AS integer) IS NOT NULL AND CAST(:seq AS bigint) > p.position_seq
+                        THEN CAST(:seq AS bigint) ELSE p.position_seq END,
     max_position_seconds = GREATEST(p.max_position_seconds, EXCLUDED.max_position_seconds),
     completed_at = COALESCE(p.completed_at,
         CASE WHEN CAST(:manual AS boolean)
@@ -251,6 +262,7 @@ ON CONFLICT (user_id, lesson_id) DO UPDATE SET
     updated_at = now()
 RETURNING video_position_seconds, max_position_seconds, (completed_at IS NOT NULL) AS completed
 """)
+
 
 
 
@@ -283,7 +295,7 @@ def plan_progress(lesson: dict, body: ProgressPatch) -> dict:
     cap = seconds if timed else (_UNKNOWN_DURATION_CAP if playable else 0)
     pos = None if body.video_position_seconds is None else max(0, min(int(body.video_position_seconds), cap))
     threshold = math.ceil(settings.COURSE_LESSON_DONE_RATIO * seconds) if timed else None
-    return {"pos": pos, "manual": bool(body.completed) and not timed, "threshold": threshold,
+    return {"pos": pos, "seq": body.position_seq, "manual": bool(body.completed) and not timed, "threshold": threshold,
             "opened": bool(body.opened)}
 
 

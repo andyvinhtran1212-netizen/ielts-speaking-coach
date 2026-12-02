@@ -146,6 +146,17 @@ def test_table_checks(schema):
         psql(f"UPDATE {schema}.course_lesson_progress SET max_position_seconds = -1")
 
 
+def test_position_seq_orders_position_writes_defaults_to_zero_and_is_never_negative(schema):
+    _, a, _, lesson = _seed(schema)
+    assert psql(f"SELECT position_seq FROM {schema}.course_lesson_progress WHERE user_id='{a}'") == "0"
+    psql(f"UPDATE {schema}.course_lesson_progress SET position_seq = 1764000000123 WHERE user_id='{a}'")
+    assert psql(f"SELECT position_seq FROM {schema}.course_lesson_progress WHERE user_id='{a}'") == "1764000000123"
+    with pytest.raises(RuntimeError):
+        psql(f"UPDATE {schema}.course_lesson_progress SET position_seq = -1")
+    assert "bigint" == psql("SELECT data_type FROM information_schema.columns "
+                            f"WHERE table_schema='{schema}' AND table_name='course_lesson_progress' AND column_name='position_seq'")
+
+
 def test_anon_and_learner_cannot_read_lessons(schema):  # names the learner case explicitly
     _, a, _, _ = _seed(schema)
     denied(schema, "anon", f"SELECT count(*) FROM {schema}.course_lessons")
