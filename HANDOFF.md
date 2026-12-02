@@ -21,10 +21,10 @@ Production chưa có: 80 PR đã merge staging kể từ bản cắt `3e0e2d73` 
 
 | Nhóm | File | Staging | Production |
 |---|---|---|---|
-| Đã áp trên production | `401, 442, 451, 420, 502, 509` (B1–B6, biên nhận `_schema_migrations` ngày 30/11); `510` (ghi nhận của đội 01/12 05:07Z) | staging: ghi nhận của đội là đã áp (`510` từ 30/11; `442`, `451`, `509` có trong sổ W1 đọc chỉ đọc 30/11); chưa đọc lại hôm nay | đã áp |
+| Đã áp trên production | `401, 442, 451, 420, 502, 509` (B1–B6, biên nhận `_schema_migrations` ngày 30/11); `510` (ghi nhận của đội 01/12 05:07Z) | staging: ghi nhận của đội là đã áp (`510` từ 30/11; `442` và `451` có trong sổ W1 đọc chỉ đọc 30/11; `509`, `401`, `420`, `502`, `510` là ghi nhận của đội); chưa đọc lại hôm nay | đã áp |
 | Chặng 3 đo lượt (gói Go [go-package-credit-metering-stage-3.md](docs/runbooks/go-package-credit-metering-stage-3.md), [#2777](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2777)) | `383, 384, 385, 387, 503, 511` | **chưa xác nhận.** Ghi nhận của đội 30/11 (chưa đọc lại từ DB; runbook §3): `383` và `384` đã áp; `385` và `503` chưa áp; `387` và `511` chưa được nêu là đã áp. Phải đọc lại bằng Q1 (chỉ đọc) trước khi chốt `DRY_RUN` | chưa có số liệu (runbook §3: không khẳng định gì cho production) |
 | Chỉ có file, chưa có bằng chứng áp | `371` (chấm thử miễn phí), `390` (/contact), `480` (cặp điểm Writing), `506` (bài giảng), `507` (lý do chấm lại), `513`, `514` (erasure tin liên hệ) | file có trong repo; chưa có bằng chứng đã áp (chưa đọc sổ staging) | chưa áp (không nằm trong B1–B6 và `510`) |
-| Đã vào staging, chưa áp | `512` ([#2769](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2769), Listening lease, file có trong `register.tsv`) | file có trong repo; chưa có bằng chứng đã áp | chưa áp |
+| Đã vào staging, chưa có bằng chứng áp | `512` ([#2769](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2769), Listening lease, file có trong `register.tsv`) | file có trong repo; chưa có bằng chứng đã áp | chưa áp |
 | Dự kiến | `515` (H77, chưa viết, chưa ghi vào `register.tsv`) | chưa có | chưa có |
 | Chuỗi G09 | `445, 446, 447, 448` | `445`: có file; sổ W1 (30/11) không có 445–448, tức chưa áp; `446`–`448`: file nằm trong PR #2595 và #2612 | chưa áp |
 
@@ -47,7 +47,7 @@ Quy tắc áp: chỉ qua runner khoá advisory `pg_advisory_lock(173204, 1)`, đ
 
 Merge, gỡ HOLD, áp migration và bật cờ trên môi trường dùng chung, đưa lên production, và xem dữ liệu production đều chờ lời của Andy gõ trực tiếp. Mọi câu hỏi gửi Andy kèm đề xuất và lý do ngắn; lời nhắc việc chờ phải lặp lại dòng cần copy (khối mã), bước bấm cụ thể và lý do.
 
-## 5. PR đang mở (02/12 09:25Z, 24 PR; nguồn là GitHub)
+## 5. PR đang mở (02/12 09:25Z, 26 PR; nguồn là GitHub)
 
 | Nhóm | PR | Bước kế tiếp |
 |---|---|---|
