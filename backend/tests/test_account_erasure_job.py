@@ -822,6 +822,22 @@ def _in_thread(fn):
     return t, box
 
 
+def _wait_for_lock(env, mode, *, granted=True, timeout=10.0):
+    """Wait until another session holds (granted=True) or is queued for (granted=False) `mode` on
+    account_deletion_requests, read from pg_locks. Replaces fixed sleeps: the test goes on as soon
+    as the other session really holds the lock, and fails with a clear message if it never does."""
+    query = ("SELECT count(*) FROM pg_locks WHERE relation = 'public.account_deletion_requests'::regclass "
+             f"AND mode = '{mode}' AND granted = {'true' if granted else 'false'} AND pid <> pg_backend_pid()")
+    deadline = time.monotonic() + timeout
+    while env.run(query) == "0":
+        if time.monotonic() > deadline:
+            seen = env.run("SELECT coalesce(string_agg(mode || ':' || granted, ', '), 'no locks') FROM pg_locks "
+                           "WHERE relation = 'public.account_deletion_requests'::regclass AND pid <> pg_backend_pid()")
+            raise AssertionError(f"no session {'held' if granted else 'waited for'} {mode} on "
+                                 f"account_deletion_requests within {timeout}s (saw: {seen})")
+        time.sleep(0.05)
+
+
 def test_514_rollback_waits_for_a_claim_in_flight_and_then_refuses(env):
     """Repo Guard on #2828: a claim that has not committed when the rollback starts must be seen
     (the rollback waits for the lock, then finds 'erasing' and refuses), not overlapped."""
@@ -830,7 +846,7 @@ def test_514_rollback_waits_for_a_claim_in_flight_and_then_refuses(env):
     t, box = _in_thread(lambda: env.run(
         f"BEGIN; UPDATE public.account_deletion_requests SET status = 'erasing', erasing_owner = 'w1', "
         f"lease_until = now() + interval '5 minutes' WHERE id = '{req}'; SELECT pg_sleep(2); COMMIT;"))
-    time.sleep(0.7)  # the claim now holds ROW EXCLUSIVE, uncommitted
+    _wait_for_lock(env, "RowExclusiveLock")  # the claim holds ROW EXCLUSIVE, uncommitted
     started = time.monotonic()
     with pytest.raises(AssertionError, match="an erasure is running"):
         env.run(DOWN_514)
@@ -845,7 +861,7 @@ def test_a_claim_waits_while_the_rollback_holds_its_lock_and_then_runs_the_513_b
     _ip_setup(env)
     req = _request(env)
     t, box = _in_thread(lambda: env.run(_hold_then_commit(DOWN_514, 2)))
-    time.sleep(0.7)  # the rollback holds SHARE ROW EXCLUSIVE and has installed the 513 body
+    _wait_for_lock(env, "ShareRowExclusiveLock")  # the rollback holds SHARE ROW EXCLUSIVE
     started = time.monotonic()
     env.run(f"UPDATE public.account_deletion_requests SET status = 'erasing', erasing_owner = 'w1', "
             f"lease_until = now() + interval '5 minutes' WHERE id = '{req}'")
@@ -862,7 +878,7 @@ def test_514_waits_for_a_claim_in_flight_and_a_new_claim_waits_for_514(env):
     t, box = _in_thread(lambda: env.run(
         f"BEGIN; UPDATE public.account_deletion_requests SET status = 'erasing', erasing_owner = 'w1', "
         f"lease_until = now() + interval '5 minutes' WHERE id = '{req}'; SELECT pg_sleep(2); COMMIT;"))
-    time.sleep(0.7)
+    _wait_for_lock(env, "RowExclusiveLock")
     with pytest.raises(AssertionError, match="an erasure is running"):
         env.run(SQL_514)  # waited for the claim, saw 'erasing', refused
     t.join()
@@ -870,7 +886,7 @@ def test_514_waits_for_a_claim_in_flight_and_a_new_claim_waits_for_514(env):
     env.run(f"UPDATE public.account_deletion_requests SET status = 'pending', erasing_owner = NULL, "
             f"lease_until = NULL WHERE id = '{req}'")
     t2, box2 = _in_thread(lambda: env.run(_hold_then_commit(SQL_514, 2)))
-    time.sleep(0.7)
+    _wait_for_lock(env, "ShareRowExclusiveLock")
     started = time.monotonic()
     env.run(f"UPDATE public.account_deletion_requests SET status = 'erasing', erasing_owner = 'w1', "
             f"lease_until = now() + interval '5 minutes' WHERE id = '{req}'")
