@@ -1033,7 +1033,7 @@ async def _call_claude(
         messages=[
             {"role": "user", "content": user_message}
         ],
-        # low temp for consistent, deterministic grading; anthropic>=2 dropped the
+        # low temp for consistent, deterministic grading; anthropic>=1 dropped the
         # `temperature` kwarg, extra_body still reaches models that honour it.
         extra_body={"temperature": 0.2},
     )

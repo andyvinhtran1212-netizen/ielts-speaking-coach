@@ -1,4 +1,4 @@
-"""H29/H35: anthropic 2.x (built on httpx2) with the SDK's own default clients.
+"""H29/H35: anthropic 1.x (built on httpx2) with the SDK's own default clients.
 
 anthropic 0.39.0 handed ``proxies=`` to httpx, which 0.28 removed, so the
 Claude clients could not even be built. These tests build them the way
@@ -65,7 +65,7 @@ def usage_rows(monkeypatch):
 
 def test_claude_clients_build_with_installed_httpx():
     """The exact failure of anthropic 0.39.0 on httpx 0.28: TypeError on `proxies`."""
-    assert anthropic.__version__ == "2.16.0"
+    assert anthropic.__version__ == "1.17.0"
     anthropic.AsyncAnthropic(api_key="k", timeout=30, max_retries=0)
     assert isinstance(ClaudeHaikuProvider(api_key="k")._client, anthropic.AsyncAnthropic)
     assert isinstance(ClaudeSonnetProvider(api_key="k")._client, anthropic.AsyncAnthropic)
@@ -92,8 +92,11 @@ async def test_speaking_orchestrator_grades_through_default_clients(wire, usage_
     body = json.loads(wire[0].content)
     assert body["system"][0]["text"] == "RUBRIC"
     assert body["messages"] == [{"role": "user", "content": "TRANSCRIPT"}]
-    # anthropic>=2 authenticates with a Bearer header (was x-api-key in 0.x).
-    assert wire[0].headers["authorization"] == "Bearer test-key"
+    assert wire[0].headers["x-api-key"] == "test-key"
+    # `temperature` travels in extra_body for older models; that is only valid
+    # on API version 2023-06-01. anthropic 2.x sends 2026-10-21 (400 on any
+    # sampling field), so a bump to 2.x must fail here until that is reworked.
+    assert wire[0].headers["anthropic-version"] == "2023-06-01"
 
 
 @pytest.mark.asyncio

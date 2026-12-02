@@ -258,7 +258,7 @@ async def test_sonnet_5_disables_thinking_and_omits_temperature(monkeypatch):
     kwargs = client.messages.create.call_args.kwargs
     assert "temperature" not in kwargs
     assert kwargs["extra_body"] == {"thinking": {"type": "disabled"}}
-    # Bind against the actually installed anthropic 0.40.0 method signature,
+    # Bind against the actually installed anthropic method signature,
     # not a permissive mock, so unsupported kwargs fail this test.
     import anthropic
     real_create = anthropic.AsyncAnthropic(

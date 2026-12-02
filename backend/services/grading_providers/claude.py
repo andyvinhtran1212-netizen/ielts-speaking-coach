@@ -108,8 +108,8 @@ class ClaudeProvider(AbstractGradingProvider):
             # named `thinking` kwarg; extra_body safely forwards new API fields.
             request["extra_body"] = {"thinking": {"type": "disabled"}}
         else:
-            # anthropic>=2 removed the `temperature` kwarg; this older model
-            # still honours it via extra_body.
+            # anthropic>=1 removed the `temperature` kwarg; this older model
+            # still honours it via extra_body (API version 2023-06-01 only).
             request["extra_body"] = {"temperature": self._temperature}
         call = CallTelemetry.start(self._usage_feature, self.provider_name)
         try:
