@@ -238,4 +238,29 @@ describe('FR-010: time up while offline', () => {
     await waitFor(() => expect(screen.queryByText(/We have not confirmed your submission yet/)).toBeNull());
     expect(screen.queryByText(/has no score/)).toBeNull();
   });
+
+  it('an online event that arrives while the submit is still in flight is not lost: the retry follows at once', async () => {
+    const lost = new TypeError('Failed to fetch');
+    let release: (() => void) | null = null;
+    let calls = 0;
+    setup(() => ({ test: test(), in_progress: attempt({ started_at: new Date(Date.now() - 61 * 60_000).toISOString() }) }));
+    api.postWith.mockImplementation(async (url: string) => {
+      if (String(url).endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+      if (String(url).endsWith('/submit')) {
+        calls += 1;
+        if (calls === 1) { await new Promise<void>((resolve) => { release = resolve; }); throw lost; }
+        return { attempt_id: 'attempt-1', status: 'submitted', score: 0, max_score: 2, band_estimate: 0, review: [] };
+      }
+      return { attempt_id: 'attempt-1' };
+    });
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(release).not.toBeNull());
+    // The network returns while the first POST is still waiting; then that POST fails.
+    await act(async () => { window.dispatchEvent(new Event('online')); release?.(); });
+    // Well before the 5 s timer: one more submit, sent because of the missed online event.
+    await waitFor(() => expect(calls).toBe(2));
+    await waitFor(() => expect(screen.queryByText(/We have not confirmed your submission yet/)).toBeNull());
+    expect(screen.queryByText(/has no score/)).toBeNull();
+  });
 });

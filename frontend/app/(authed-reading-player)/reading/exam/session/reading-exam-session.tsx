@@ -1320,11 +1320,27 @@ export function ReadingExamSession() {
   // its stored result and is never POSTed again.
   const retryCountRef = useRef(0);
   const retryBusyRef = useRef(false);
+  // The live retry of the effect below (null while no automatic submit is waiting) and whether the network came back
+  // at a moment nobody was listening: during the 'submitting' state or between a render and its effects (FR-010).
+  const retryNowRef = useRef<(() => void) | null>(null);
+  const onlineMissedRef = useRef(false);
+  const submitOutcomeRef = useRef(submitOutcome);
+  submitOutcomeRef.current = submitOutcome;
+  useEffect(() => {
+    if (!roomOn) return undefined;
+    const onOnline = () => {
+      if (retryNowRef.current) retryNowRef.current();
+      else if (submitOutcomeRef.current === 'unconfirmed' || submitOutcomeRef.current === 'submitting') onlineMissedRef.current = true;
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [roomOn]);
   useEffect(() => {
     // The count survives the 'submitting' state a retry itself sets; any other outcome starts a new sequence.
     if (!roomOn || (submitOutcome !== 'unconfirmed' && submitOutcome !== 'submitting')) { retryCountRef.current = 0; return undefined; }
     if (submitOutcome === 'submitting') return undefined;
     const retry = async () => {
+      onlineMissedRef.current = false;
       if (retryBusyRef.current) return;
       retryBusyRef.current = true;
       try {
@@ -1351,9 +1367,9 @@ export function ReadingExamSession() {
       }
     };
     const id = window.setInterval(() => void retry(), 5000);
-    const onOnline = () => void retry();
-    window.addEventListener('online', onOnline);
-    return () => { window.clearInterval(id); window.removeEventListener('online', onOnline); };
+    retryNowRef.current = () => void retry();
+    if (onlineMissedRef.current) void retry();
+    return () => { window.clearInterval(id); retryNowRef.current = null; };
   }, [pastGrace, readAttemptState, recoverSubmitted, roomOn, submitOutcome, submitRoom]);
 
   const flushRoom = useCallback(async () => {
