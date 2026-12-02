@@ -512,6 +512,7 @@ export function ListeningTestSession() {
   const leaseBusyRef = useRef(false);
   const leaseRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const leaseFailuresRef = useRef(0);
+  const leaseGenRef = useRef(0); // bumped by enterAttempt and unmount: a request that answers later schedules nothing
   const leaseOnlineRef = useRef<(() => void) | null>(null);
   const divergencesRef = useRef<Divergence[]>([]);
   // The base each open divergence's local-copy entry was typed against (undefined = unknown); never the stored value.
@@ -891,7 +892,7 @@ export function ListeningTestSession() {
     // FR-003: the lease is taken only once the tab guard has made this tab the writer.
     if (leaseRetryRef.current) { clearTimeout(leaseRetryRef.current); leaseRetryRef.current = null; }
     if (leaseOnlineRef.current) { window.removeEventListener('online', leaseOnlineRef.current); leaseOnlineRef.current = null; }
-    leaseFailuresRef.current = 0; setLeaseStopped(false);
+    leaseFailuresRef.current = 0; leaseGenRef.current += 1; setLeaseStopped(false);
     leaseRef.current = { guarded: false, token: null, ttl: 60, lost: false };
     ackedSeedRef.current = null; setLeaseLost(false); setLeaseGuarded(false); setDivergenceList([]);
     if ((examRoom || nextAttempt.write_guarded) && !params?.adminPreview) {
@@ -1410,6 +1411,7 @@ export function ListeningTestSession() {
   const applyLease = useCallback(async (initial: boolean) => {
     if (!attempt || leaseBusyRef.current) return;
     leaseBusyRef.current = true; setLeaseTaking(true);
+    const generation = leaseGenRef.current;
     try {
       // Typing is locked while the lease is pending or failed (see `updateAnswer`), so
       // nothing typed on this tab can exist here: the canonical answers are the whole picture.
@@ -1432,8 +1434,11 @@ export function ListeningTestSession() {
         setRoomNotice(`Unable to confirm your saved answers yet. Keep this page open; we are trying again.${typed ? (kept ? ' Your typed answers are also stored on this device.' : ' Your typed answers could not be stored on this device, so do not close this page.') : ''}`);
         leaseStateRef.current = 'failed'; leaseReadyRef.current.resolve();
         // H108: only a transient failure is retried, spaced out and capped; a final answer says why.
-        leaseFailuresRef.current += 1;
-        const plan = planInitialLeaseRetry(caught, leaseFailuresRef.current, typeof navigator === 'undefined' ? true : navigator.onLine);
+        const online = typeof navigator === 'undefined' ? true : navigator.onLine;
+        // Offline waits for the `online` event and does not use up the retry budget.
+        if (online) leaseFailuresRef.current += 1;
+        const plan = planInitialLeaseRetry(caught, Math.max(1, leaseFailuresRef.current), online);
+        if (generation !== leaseGenRef.current) return; // the attempt changed or the room closed meanwhile
         const restart = () => { leaseRetryRef.current = null; leaseStateRef.current = 'pending'; leaseReadyRef.current = (() => { let resolve: () => void = () => {}; const promise = new Promise<void>((done) => { resolve = done; }); return { promise, resolve }; })(); void applyLease(true); };
         if (plan.action === 'wait') leaseRetryRef.current = setTimeout(restart, plan.delayMs);
         else if (plan.action === 'wait-online') {
@@ -1441,7 +1446,7 @@ export function ListeningTestSession() {
           const onOnline = () => { leaseOnlineRef.current = null; restart(); };
           leaseOnlineRef.current = onOnline; window.addEventListener('online', onOnline, { once: true });
         } else if (plan.action === 'exhausted') { setLeaseStopped(true); setRoomNotice('We could not confirm your saved answers. Check your connection, then select Retry.'); }
-        else { setLeaseStopped(true); setRoomNotice(plan.kind === 'closed' ? 'This test is no longer open for answers. Go back and open it again from your list.'
+        else { setLeaseStopped(plan.kind !== 'closed'); setRoomNotice(plan.kind === 'closed' ? 'This test is no longer open for answers. Go back and open it again from your list.'
           : plan.kind === 'tab' ? 'Another tab is editing this test. Close it, then select Retry.'
             : 'We cannot reach this test with your account. Sign in again, then select Retry.'); }
       } else setRoomNotice('Unable to switch to this tab. Check your connection and try again.');
@@ -1479,6 +1484,7 @@ export function ListeningTestSession() {
     coordinatorRef.current?.seed?.(restored);
   }, [attempt, params, resumePath]);
   useEffect(() => () => {
+    leaseGenRef.current += 1;
     if (leaseRetryRef.current) clearTimeout(leaseRetryRef.current);
     if (leaseOnlineRef.current) window.removeEventListener('online', leaseOnlineRef.current);
   }, []);

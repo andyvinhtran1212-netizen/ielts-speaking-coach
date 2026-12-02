@@ -467,7 +467,8 @@ it('H108: a final answer (410, 403, 409) is asked once, says why, and offers Ret
     await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
     expect(leaseCalls()).toBe(1);
     expect(await screen.findByText(text)).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: 'Retry' }).length).toBeGreaterThan(0);
+    // A closed test says "go back"; the others can be tried again.
+    expect(screen.queryAllByRole('button', { name: 'Retry' }).length > 0).toBe(status !== 410);
     cleanup(); vi.clearAllMocks();
   }
 });
@@ -488,6 +489,11 @@ it('H108: a transient failure backs off (3 s, 6 s, 12 s, 24 s, 30 s), then stops
   fireEvent.click(screen.getAllByRole('button', { name: 'Retry' })[0]);
   await act(async () => { await vi.advanceTimersByTimeAsync(300); });
   expect(leaseCalls()).toBe(7);
+  // Retry restarts the count: the next ask waits 3 s again, not "exhausted" at once.
+  await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+  expect(leaseCalls()).toBe(7);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+  expect(leaseCalls()).toBe(8);
 });
 
 it('H108: offline waits for the online event instead of counting; unmount leaves no timer or listener', async () => {
