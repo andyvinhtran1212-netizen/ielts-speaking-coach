@@ -273,3 +273,20 @@ it.each([
     expect(patchWith).toHaveBeenCalledTimes(1);
   } finally { vi.useRealTimers(); }
 });
+
+it.each([
+  [403, 'course_access_expired', { can_renew: true }, 'Tiến độ không được lưu nữa.'],
+  [404, 'lesson_not_found', {}, 'Bài học này không còn nữa.'],
+])('"Đánh dấu đã đọc" refused for good (%i %s) shows the notice with a way on', async (status, code, extra, title) => {
+  const lesson = { ...LESSON, video: { source: 'private_host', ref: null, seconds: 60, available: false } };
+  install(lesson, { video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: false });
+  mount();
+  await screen.findByText('Video chưa sẵn sàng');
+  await waitFor(() => expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { opened: true }));
+  patchWith.mockImplementation(async () => { throw httpError(status, code, extra); });
+  fireEvent.click(screen.getByRole('button', { name: 'Đánh dấu đã đọc' }));
+  expect(await screen.findByText(title)).toBeTruthy();
+  expect(screen.getByRole('link', { name: /Gia hạn khoá học|Xem các khoá học/ }).getAttribute('href')).toBe('/courses');
+  expect(screen.queryByText('Chưa lưu được tiến độ.')).toBeNull();
+  expect(screen.queryByText('Đã hoàn thành')).toBeNull();
+});

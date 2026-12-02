@@ -171,8 +171,14 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
       const saved = await saveProgress(lesson.id, { completed: true });
       setSaveFailed(false);
       if (saved.completed) setDone(true);
-    } catch {
-      setSaveFailed(true);
+    } catch (caught) {
+      const failure = lessonFailure(caught);
+      if (failure.kind === 'expired' || failure.kind === 'required' || failure.kind === 'missing') {
+        refusedRef.current = true;
+        setSaveRefused({ kind: failure.kind, canRenew: failure.canRenew });
+      } else {
+        setSaveFailed(true);
+      }
     }
   }, [lesson]);
 
