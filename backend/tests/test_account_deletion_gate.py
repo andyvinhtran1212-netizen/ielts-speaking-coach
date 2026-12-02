@@ -7,6 +7,7 @@ a real learner route, an exempt route and the account routes.
 
 from __future__ import annotations
 
+from tests._route_inventory import is_api_route, iter_app_routes
 import asyncio
 
 import pytest
@@ -20,7 +21,7 @@ from services.activation_gate import ACTIVATION_EXEMPT_ROUTES, is_staff_path
 
 LIVE = {
     (method, route.path)
-    for route in main.app.routes if isinstance(route, APIRoute)
+    for route in iter_app_routes(main.app) if is_api_route(route)
     for method in route.methods - {"HEAD", "OPTIONS"}
 }
 

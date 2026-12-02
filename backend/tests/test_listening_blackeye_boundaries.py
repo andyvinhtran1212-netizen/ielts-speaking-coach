@@ -1,4 +1,5 @@
 """BLACKEYE-0052 C1/C2/F11: synthetic HTTP capability and privacy matrix."""
+from tests._route_inventory import iter_app_routes
 import asyncio
 from copy import deepcopy
 import json
@@ -244,7 +245,7 @@ def inventory_path(path):
 def test_route_inventory_new_identifier_routes_require_classification():
     from main import app
     expected = set(ROUTE_INVENTORY.splitlines()) | set(INDEPENDENT_DOMAIN_ROUTES.splitlines())
-    actual = {f"{method} {route.path}" for route in app.routes for method in getattr(route, "methods", ())
+    actual = {f"{method} {route.path}" for route in iter_app_routes(app) for method in getattr(route, "methods", ())
               if inventory_path(route.path)}
     assert actual == expected
     # Black Eye uses the positive routes in plan.md. Every other entry is a

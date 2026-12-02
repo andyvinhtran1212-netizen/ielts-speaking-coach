@@ -17,6 +17,7 @@ accessor that forgot its owner filter would FAIL these tests.
 
 from __future__ import annotations
 
+from tests._route_inventory import iter_app_routes
 import contextlib
 import re
 import uuid
@@ -287,7 +288,7 @@ def test_meta_gate_every_instructor_route_has_isolation_coverage():
     from main import app
     registry = {(m, _norm(p)) for (m, p, *_rest) in ROUTES}
     live = set()
-    for r in app.routes:
+    for r in iter_app_routes(app):
         path = getattr(r, "path", "")
         if not path.startswith("/instructor"):
             continue

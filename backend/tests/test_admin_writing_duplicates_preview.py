@@ -9,6 +9,7 @@ itself reports, and (c) never turns a failed read into "no overlap".
 
 from __future__ import annotations
 
+from tests._route_inventory import is_api_route, iter_app_routes
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -188,8 +189,8 @@ def test_both_previews_publish_the_concrete_response_model():
     from main import app
     from models.writing_give_preview import DuplicatesPreviewOut
     routes = {
-        item.path: item for item in app.routes
-        if isinstance(item, APIRoute) and "POST" in item.methods and item.path.endswith("duplicates-preview")
+        item.path: item for item in iter_app_routes(app)
+        if is_api_route(item) and "POST" in item.methods and item.path.endswith("duplicates-preview")
     }
     assert set(routes) == {PATH, "/instructor/assignments/duplicates-preview"}
     assert all(route.response_model is DuplicatesPreviewOut for route in routes.values())

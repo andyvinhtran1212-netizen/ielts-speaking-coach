@@ -5,6 +5,7 @@ Parser tests run offline (dry_run, no DB). Commit tests mock supabase_admin.
 
 from __future__ import annotations
 
+from tests._route_inventory import iter_app_routes
 from io import BytesIO
 from pathlib import Path
 from typing import Optional
@@ -600,11 +601,11 @@ async def test_admin_import_route_forwards_publish_state():
 
 
 def test_admin_import_openapi_declares_publish_state_enum():
-    route = next(route for route in admin_quiz.router.routes
+    route = next(route for route in iter_app_routes(admin_quiz.router)
                  if route.path == "/admin/quiz/import")
     parameter = next(field for field in route.dependant.query_params
                      if field.name == "publish_state")
-    schema = parameter.type_.__args__
+    schema = parameter.field_info.annotation.__args__
     assert schema == ("preserve", "published", "unpublished")
 
 

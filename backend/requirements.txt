@@ -1,4 +1,7 @@
-fastapi==0.115.0
+fastapi==0.165.0
+# H33: fastapi 0.165 only requires starlette>=1.6.0 (no upper bound); pin the
+# version the full suite and the OpenAPI/api.d.ts regeneration were run on.
+starlette==1.10.0
 uvicorn[standard]==0.32.0
 sqlalchemy[asyncio]==2.1.9
 asyncpg==0.30.0
