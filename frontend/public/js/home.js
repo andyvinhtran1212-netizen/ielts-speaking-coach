@@ -226,7 +226,7 @@
           + '<span class="lock-tag">🔒 Chưa kích hoạt</span>'
         + '</div>'
         + '<h3>' + meta.name + '</h3>'
-        + '<p class="desc">Quyền Writing chưa được kích hoạt cho tài khoản này. Liên hệ giảng viên để được hỗ trợ.</p>';
+        + '<p class="desc">Quyền Writing chưa được kích hoạt cho tài khoản này. Liên hệ giáo viên để được hỗ trợ.</p>';
       // Click → toast (no navigation). Keyboard handled identically.
       const lockedAlert = () => alert('Quyền Writing chưa được kích hoạt. Liên hệ admin để được hỗ trợ.');
       card.tabIndex = 0;

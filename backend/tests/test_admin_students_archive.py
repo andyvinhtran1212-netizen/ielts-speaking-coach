@@ -304,7 +304,7 @@ def test_archived_learner_gets_the_writing_403(path):
     assert response.status_code == 403
     assert response.json()["detail"] == {
         "code": "student_archived",
-        "message": "Hồ sơ học viên của bạn đã được lưu trữ. Vui lòng liên hệ giảng viên.",
+        "message": "Hồ sơ học viên của bạn đã được lưu trữ. Vui lòng liên hệ giáo viên.",
     }
     assert db.writes() == []
 

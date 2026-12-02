@@ -170,7 +170,7 @@ async def get_current_student(
             status_code=403,
             detail={
                 "code": "student_archived",
-                "message": "Hồ sơ học viên của bạn đã được lưu trữ. Vui lòng liên hệ giảng viên.",
+                "message": "Hồ sơ học viên của bạn đã được lưu trữ. Vui lòng liên hệ giáo viên.",
             },
         )
     if not student:
@@ -760,7 +760,7 @@ async def export_my_essay_docx(
     if owner_result.data[0].get("status") != "delivered":
         raise HTTPException(
             status_code=403,
-            detail="Bài chưa được giảng viên duyệt — chưa thể tải xuống.",
+            detail="Bài chưa được giáo viên duyệt — chưa thể tải xuống.",
         )
 
     # R2b — downloading the graded .docx counts as "seen" → clear the "Mới"
@@ -967,7 +967,7 @@ def _submission_receipt(assignment: dict, *, replayed: bool) -> dict:
             "Bạn vui lòng kiểm tra lại bài viết."
         )
         if is_flagged and explanation else
-        "Bài đã nộp nhưng không được chấm. Bạn vui lòng liên hệ giảng viên."
+        "Bài đã nộp nhưng không được chấm. Bạn vui lòng liên hệ giáo viên."
         if is_flagged else
         "Bài viết đã được nộp. Bạn sẽ nhận kết quả sớm."
     )
@@ -1982,7 +1982,7 @@ async def submit_my_assignment(
         # creating an essay row without context.
         raise HTTPException(
             500,
-            "Đề bài của assignment không khả dụng. Vui lòng liên hệ giảng viên.",
+            "Đề bài của assignment không khả dụng. Vui lòng liên hệ giáo viên.",
         )
 
     # Read draft + paste audit before doing any writes — both branches
