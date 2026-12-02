@@ -25,7 +25,16 @@
 --    backfills second, and its postcheck fails the transaction if any scrubbed row
 --    still has an ip_hash. Operator steps: pause the erasure job (no new claims), wait
 --    until no request is 'erasing', apply, then run the count below (expect 0) before
---    resuming the job.
+--    resuming the job. Pause = ACCOUNT_ERASURE_ENABLED=false (jobs/account_data_sweep.py).
+--    Requests parked by the job (waiting_export, waiting_recording_ownership, or an
+--    expired lease after a worker died) also stay 'erasing' and do not clear by
+--    themselves while the job is paused; the migration refuses until each is
+--    released by the operator (back to pending, owner and lease cleared):
+--      UPDATE public.account_deletion_requests
+--         SET status = 'pending', erasing_owner = NULL, lease_until = NULL
+--       WHERE id = '<request id>' AND status = 'erasing';
+--    Check the request's wait reason first; a waiting_recording_ownership request
+--    is released only after its recordings are resolved.
 --      SELECT count(*) FROM public.contact_messages
 --       WHERE ip_hash IS NOT NULL AND name = 'Đã ẩn danh'
 --         AND email = 'erased-' || id::text || '@erased.invalid';
@@ -332,11 +341,15 @@ BEGIN
        OR (SELECT p.proconfig FROM pg_proc p WHERE p.oid = v_fn) IS DISTINCT FROM ARRAY['search_path=public, pg_temp'] THEN
         RAISE EXCEPTION 'definition_wrong: fn_account_erase_learner';
     END IF;
-    IF to_regclass('public.contact_messages') IS NOT NULL AND EXISTS (
-        SELECT 1 FROM public.contact_messages
-         WHERE ip_hash IS NOT NULL AND name = 'Đã ẩn danh'
-           AND email = 'erased-' || id::text || '@erased.invalid') THEN
-        RAISE EXCEPTION 'scrubbed_contact_rows_keep_ip_hash';
+    -- Nested, not "IS NOT NULL AND EXISTS (...)": PL/pgSQL plans the whole
+    -- expression, so a missing contact_messages would fail the statement.
+    IF to_regclass('public.contact_messages') IS NOT NULL THEN
+        IF EXISTS (
+            SELECT 1 FROM public.contact_messages
+             WHERE ip_hash IS NOT NULL AND name = 'Đã ẩn danh'
+               AND email = 'erased-' || id::text || '@erased.invalid') THEN
+            RAISE EXCEPTION 'scrubbed_contact_rows_keep_ip_hash';
+        END IF;
     END IF;
 END;
 $post$;

@@ -767,13 +767,38 @@ def test_514_refuses_while_an_erasure_is_running_and_then_applies(env):
     assert "ip_hash = NULL" in env.run(f"SELECT prosrc FROM pg_proc WHERE oid = {sig}")
 
 
-def test_514_postcheck_fails_if_a_scrubbed_row_keeps_its_ip_hash(env):
-    """The postcheck is the in-transaction count the operator would run by hand (expect 0)."""
+def test_514_backfill_clears_the_hashes_513_left_behind(env):
+    """The in-transaction count (expect 0) passes once the backfill has run."""
     _ip_setup(env, applied_514=False)
     assert _erase(env, _request(env)) == "erased"  # 513 body: two tombstones keep net-1
-    env.run(SQL_514)  # the backfill clears them, so the postcheck passes
+    env.run(SQL_514)
     assert env.run("SELECT count(*) FROM public.contact_messages WHERE ip_hash IS NOT NULL "
                    "AND name = 'Đã ẩn danh'") == "0"
+
+
+def test_514_postcheck_rolls_everything_back_if_a_scrubbed_row_keeps_its_ip_hash(env):
+    """A trigger that puts the hash back stands in for any writer the backfill cannot beat."""
+    _ip_setup(env, applied_514=False)
+    assert _erase(env, _request(env)) == "erased"
+    env.run("""
+        CREATE FUNCTION public.keep_ip_hash() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN NEW.ip_hash := 'net-1'; RETURN NEW; END; $$;
+        CREATE TRIGGER trg_keep_ip_hash BEFORE UPDATE ON public.contact_messages
+            FOR EACH ROW EXECUTE FUNCTION public.keep_ip_hash();
+    """)
+    sig = "'public.fn_account_erase_learner(uuid,text,jsonb)'::regprocedure"
+    with pytest.raises(AssertionError, match="scrubbed_contact_rows_keep_ip_hash"):
+        env.run(SQL_514)
+    assert "ip_hash = NULL" not in env.run(f"SELECT prosrc FROM pg_proc WHERE oid = {sig}")  # transaction rolled back
+
+
+def test_514_applies_when_the_contact_table_is_absent(env):
+    """390 not on the database: the backfill, the block and the postcheck are all skipped."""
+    env.run(SQL_513)
+    env.run(SQL_514)
+    sig = "'public.fn_account_erase_learner(uuid,text,jsonb)'::regprocedure"
+    assert "ip_hash = NULL" in env.run(f"SELECT prosrc FROM pg_proc WHERE oid = {sig}")
+    assert env.run("SELECT to_regclass('public.contact_messages') IS NULL") == "t"
 
 
 def test_514_rollback_restores_the_513_body_and_keeps_grants(env):
