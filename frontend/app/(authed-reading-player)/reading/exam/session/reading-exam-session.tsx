@@ -1090,6 +1090,7 @@ export function ReadingExamSession() {
   const startFresh = useCallback(async (opts?: { keepScreen?: boolean }): Promise<boolean> => {
     if (!params) return false;
     const keepScreen = opts?.keepScreen === true;
+    const previousId = attempt?.attempt_id;
     let created = false;
     if (!keepScreen) setPhase('loading');
     try {
@@ -1131,8 +1132,18 @@ export function ReadingExamSession() {
       await enterAttempt(confirmed.inProgress, answersFromRows(confirmed.inProgress.answers));
       return true;
     } catch (caught: any) {
-      // Not sent or not acknowledged: the running attempt is untouched, so the box keeps its screen.
-      if (keepScreen && !created) return false;
+      if (keepScreen && !created) {
+        // Not acknowledged is not "not done": the request may have reached the server and only its reply been
+        // lost, which already replaced the old attempt. Read the canonical attempt before saying it is still there.
+        try {
+          const live = await boot() as { inProgress?: (Attempt & { answers: any[] }) | null } | undefined;
+          if (live?.inProgress?.attempt_id && live.inProgress.attempt_id === previousId) return false;
+          if (live?.inProgress) {
+            await enterAttempt(live.inProgress, answersFromRows(live.inProgress.answers));
+            return true;
+          }
+        } catch { /* unknown: the error screen below re-reads the server on Retry */ }
+      }
       const shareStartRateLimitMessage = 'Bạn đã mở bài đọc quá nhiều lần. Vui lòng thử lại sau 1 phút.';
       const detail = caught?.detail;
       setError(params.share && caught?.status === 429 && detail?.error === 'rate_limit_exceeded'
@@ -1141,7 +1152,7 @@ export function ReadingExamSession() {
       setPhase('error');
       return false;
     }
-  }, [admissionRequired, anonHeaders, boot, enterAttempt, params, passwordHeaders, resumeAvailable, user?.id]);
+  }, [admissionRequired, anonHeaders, attempt?.attempt_id, boot, enterAttempt, params, passwordHeaders, resumeAvailable, user?.id]);
 
   useEffect(() => {
     if (phase !== 'prestart' || !params?.mockEmbed || autoEnteredMockRef.current) return;

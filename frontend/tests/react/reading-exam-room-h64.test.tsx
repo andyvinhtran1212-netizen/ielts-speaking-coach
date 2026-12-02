@@ -97,8 +97,8 @@ describe('FR-012: a new attempt that cannot start', () => {
     expect((await screen.findByRole('alert')).textContent).toBe(READING_START_FAILED_COPY);
     expect(screen.getByText('Start a new attempt?')).toBeTruthy();
     expect(api.postWith.mock.calls.filter(isAttemptsPost)).toHaveLength(1);
-    // Nothing replaced the screen and nothing re-read the attempt: the old attempt is as it was.
-    expect(api.getWith.mock.calls.filter(([url]) => String(url).includes('/boot'))).toHaveLength(bootsBefore);
+    // The screen was not replaced, and the server was asked once which attempt is current: still the old one.
+    expect(api.getWith.mock.calls.filter(([url]) => String(url).includes('/boot'))).toHaveLength(bootsBefore + 1);
     fireEvent.click(screen.getByRole('button', { name: 'Continue current attempt' }));
     await waitFor(() => expect(screen.queryByText('Start a new attempt?')).toBeNull());
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
@@ -126,6 +126,33 @@ describe('FR-012: a new attempt that cannot start', () => {
     expect(await screen.findByLabelText('Reading passage')).toBeTruthy();
     expect(screen.queryByText('Start a new attempt?')).toBeNull();
     expect(api.postWith.mock.calls.filter(isAttemptsPost)).toHaveLength(2);
+  });
+
+  it('a start whose reply was lost but which reached the server never lets Continue resume the replaced attempt', async () => {
+    let serverAttempt = 'attempt-1';
+    setup(() => ({ test: test(), in_progress: attempt({ attempt_id: serverAttempt }) }));
+    api.postWith.mockImplementation(async (url: string) => {
+      if (String(url).endsWith('/attempts')) { serverAttempt = 'attempt-2'; throw new TypeError('Failed to fetch'); }
+      return { renderer_affinity: 'next' };
+    });
+    fireEvent.click(await openBox());
+    // The canonical attempt is attempt-2 now: the room opens on it, and nothing says the old one is still there.
+    expect(await screen.findByLabelText('Reading passage')).toBeTruthy();
+    expect(screen.queryByText(READING_START_FAILED_COPY)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Continue current attempt' })).toBeNull();
+    expect(api.postWith.mock.calls.filter(isAttemptsPost)).toHaveLength(1);
+  });
+
+  it('a failed start with the server unreadable does not claim the old attempt is still there', async () => {
+    let down = false;
+    setup(() => { if (down) throw new TypeError('Failed to fetch'); return { test: test(), in_progress: attempt() }; });
+    api.postWith.mockImplementation(async (url: string) => {
+      if (String(url).endsWith('/attempts')) { down = true; throw new TypeError('Failed to fetch'); }
+      return { renderer_affinity: 'next' };
+    });
+    fireEvent.click(await openBox());
+    expect(await screen.findByText(/Unable to start the test/)).toBeTruthy();
+    expect(screen.queryByText(READING_START_FAILED_COPY)).toBeNull();
   });
 
   it('while the request is out the box cannot be closed or sent twice', async () => {
