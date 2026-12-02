@@ -50,15 +50,17 @@ test('runtime-config failure stays fail-closed on staging', async ({ page }) => 
     .toEqual([]);
 });
 
-test('landing stats are answered by the STAGING API', async ({ page }) => {
-  const statsResponse = page.waitForResponse(
-    (res) => res.url().includes('/api/public-stats'),
-    { timeout: 20_000 },
-  );
+// PUBLICSITE-0059 FR-001: the home page no longer shows live site counters, so it
+// makes no `/api/public-stats` call at all (the old landing did). What must hold
+// on the staging deploy: the new home renders its hero, and the browser never
+// reaches production or a stats endpoint from it.
+test('home renders the public home page and calls no stats endpoint', async ({ page }) => {
+  const requested = [];
+  page.on('request', (req) => requested.push(req.url()));
   await page.goto('/');
-  const res = await statsResponse;
-  expect(new URL(res.url()).host).toBe('ielts-speaking-coach-staging.up.railway.app');
-  expect(res.ok()).toBeTruthy();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Đăng nhập', exact: true }).first()).toBeVisible();
+  expect(requested.filter((url) => url.includes('/api/public-stats'))).toEqual([]);
 });
 
 test('login page renders its chrome', async ({ page }) => {

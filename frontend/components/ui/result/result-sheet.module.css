@@ -1,0 +1,57 @@
+/* RESULTSHEET-0065 result-sheet frame (T20). Only var(--av2-*). */
+
+/* ── Nguồn chấm ───────────────────────────────────────────── */
+.source { display: grid; gap: var(--av2-space-1); margin: 0; color: var(--av2-ink); }
+.sourceLabel { font-size: var(--av2-fs-12); font-weight: var(--av2-fw-strong); letter-spacing: 0.08em; text-transform: uppercase; color: var(--av2-muted); }
+.sourceText { font-size: var(--av2-fs-15); font-weight: var(--av2-fw-strong); }
+.estimate { font-size: var(--av2-fs-14); color: var(--av2-muted); margin: 0; }
+
+/* ── Đang chờ duyệt ───────────────────────────────────────── */
+.pending { display: grid; gap: var(--av2-space-5); padding: var(--av2-space-7) var(--av2-space-5); color: var(--av2-ink); background: var(--av2-paper); }
+.pendingTitle { margin: 0; font-size: var(--av2-fs-24); }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--av2-space-3); counter-reset: step; }
+.step { display: flex; align-items: center; gap: var(--av2-space-3); font-size: var(--av2-fs-15); color: var(--av2-muted); }
+.step::before {
+  counter-increment: step; content: counter(step);
+  flex: none; display: inline-grid; place-items: center;
+  width: 28px; height: 28px; border-radius: 50%;
+  border: var(--av2-rule-w) solid var(--av2-rule); font-size: var(--av2-fs-13);
+}
+.stepDone { color: var(--av2-ink); }
+.stepDone::before { content: '✓'; border-color: var(--av2-ok); color: var(--av2-ok); }
+.stepCurrent { color: var(--av2-ink); font-weight: var(--av2-fw-strong); }
+.stepCurrent::before { border: 2px solid var(--av2-accent); background: var(--av2-tint); color: var(--av2-ink); }
+.pendingNote { margin: 0; font-size: var(--av2-fs-15); }
+.pendingMeta { margin: 0; font-size: var(--av2-fs-14); color: var(--av2-muted); }
+.back { font-size: var(--av2-fs-15); }
+
+/* ── Làm gì tiếp ──────────────────────────────────────────── */
+.next { display: grid; gap: var(--av2-space-4); padding-top: var(--av2-space-5); border-top: var(--av2-rule-w) solid var(--av2-rule); color: var(--av2-ink); }
+.nextTitle { margin: 0; font-size: var(--av2-fs-20); }
+.exits { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--av2-space-4); grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.exit { display: grid; gap: var(--av2-space-2); align-content: start; }
+.exitDetail { margin: 0; font-size: var(--av2-fs-14); color: var(--av2-muted); overflow-wrap: anywhere; }
+
+/* ── Dòng lượt ────────────────────────────────────────────── */
+.credit { margin: 0; font-size: var(--av2-fs-14); line-height: var(--av2-lh-body); color: var(--av2-muted); }
+
+/* ── Liên kết sửa ─────────────────────────────────────────── */
+.fixLink { display: inline-block; margin-top: var(--av2-space-2); font-size: var(--av2-fs-14); color: var(--av2-link); }
+
+/* ── Nhúng vào trang cũ (RESULTSHEET-0065 T20, sửa theo VERIFIER 2026-12-02) ── */
+/* Khối nhúng không tô nền kem của token --av2-paper: giữ nền của trang chủ. */
+.embed:global(.av2-root) { background: transparent; }
+/* Khoảng cách phía trên khối "Làm gì tiếp" trong cột bài viết (390px không còn dính sát). */
+.embedNext { margin-top: var(--av-space-6, 2rem); }
+/* Liên kết học trên từng dòng "việc cần sửa": nằm trong trang cũ (token --av-*), nên cần kiểu riêng. */
+:global(.top-fixes__item) :global(.top-fixes__learn) a {
+  color: var(--av-primary);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+:global(.top-fixes__item) :global(.top-fixes__learn) a:hover { color: var(--av-primary-hover); }
+:global(.top-fixes__item) :global(.top-fixes__learn) a:focus-visible {
+  outline: 2px solid var(--av-primary);
+  outline-offset: 2px;
+  border-radius: 2px;
+}

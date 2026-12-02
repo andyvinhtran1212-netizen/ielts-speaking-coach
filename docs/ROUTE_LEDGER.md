@@ -137,7 +137,7 @@
 | Route Pattern | Aliases/Redirects | File | Auth | Query Params | Browser Deps | Complexity | Notes |
 |---|---|---|---|---|---|---|---|
 | `/` | — | `index.html` | Public | none | localStorage (theme) | S | Landing page; marketing content only |
-| `/pricing` | `/pricing.html` giữ nguyên làm rollback/source cho ngày launch | `app/(marketing)/pricing/page.tsx` — CUTOVER 2026-08-15 | Public | none | none while pre-launch closed | S | Native server redirect về `/`; không gửi UI giá chưa phát hành xuống trình duyệt. Legacy cũng tiếp tục giữ redirect sentinel. |
+| `/pricing` | `/pricing.html` giữ nguyên làm rollback/source cho ngày launch | `app/(marketing)/pricing/page.tsx` — CUTOVER 2026-08-15 | Public | none | none while pre-launch closed | S | Native server redirect 307: về `/courses` khi cờ build `AVER_PUBLIC_COMMERCE='1'`, về `/` khi tắt (mặc định) (PUBLICSITE-0059 G05-T16); không gửi UI giá chưa phát hành xuống trình duyệt. Legacy cũng tiếp tục giữ redirect sentinel. |
 | `/terms` | — | `app/(public-v2)/terms/page.tsx` — G02-T13 2026-11-18, G03-T13 2026-11-22 (khung "Bản in") | Public | none | none | S | Điều khoản sử dụng, khung điều khoản XXX. Bản tạm chờ duyệt pháp lý, `robots: noindex`, chưa vào sitemap. |
 | `/privacy` | — | `app/(public-v2)/privacy/page.tsx` — G02-T13 2026-11-18, G03-T13 2026-11-22 (khung "Bản in") | Public | none | none | S | Chính sách quyền riêng tư, khung điều khoản XXX. Bản tạm chờ duyệt pháp lý, `robots: noindex`, chưa vào sitemap. |
 | `/contact` | — | `app/(public-v2)/contact/page.tsx` — G02-T13 2026-11-18, G03-T13 2026-11-22 (khung "Bản in") | Public | none | none | S | Kênh liên hệ XXX; chưa có biểu mẫu gửi. Bản tạm chờ duyệt pháp lý, `robots: noindex`, chưa vào sitemap. |

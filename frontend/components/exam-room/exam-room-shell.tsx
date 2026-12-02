@@ -71,7 +71,7 @@ function safeLocalStorage(): Storage | null {
 
 export function ExamRoomShell(props: ExamRoomShellProps) {
   const {
-    mode, surface, embedded = false, bare = false, isFullTest = false, attemptKey, title, subtitle, timer = null, saveStatus,
+    mode, surface, embedded = false, bare = false, isFullTest = false, toolbar, attemptKey, title, subtitle, timer = null, saveStatus,
     sections = [], questions = [], currentQ, onJump, onToggleFlag, flagsReady, layout, submit, exit,
     onSessionExpired, onSessionConflict, timeUpChoice, session = 'active', tabGuard, viewportWidth, ownerKey,
   } = props;
@@ -524,7 +524,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
       detail={subtitle}
       exitHref={exit.href}
       hasUnsavedWork={hasUnsavedWork}
-      right={<span className={styles.barRight}>{phone ? null : saveNode}{timerNode}</span>}
+      right={<span className={styles.barRight}>{toolbar}{phone ? null : saveNode}{timerNode}</span>}
       subline={phone ? saveNode : undefined}
       bottom={bottom}
       onAbandon={abandon && !exit.locked ? () => setAbandonOpen(true) : undefined}

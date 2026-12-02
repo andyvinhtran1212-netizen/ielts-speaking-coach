@@ -104,7 +104,7 @@ class ClaudeProvider(AbstractGradingProvider):
         elif self.model.startswith("claude-sonnet-5"):
             # Sonnet 5 uses adaptive thinking by default and rejects sampling
             # controls. Disable thinking for this deterministic JSON fallback.
-            # anthropic 0.39.0's prompt-caching beta method does not expose a
+            # anthropic 0.40.0's prompt-caching beta method does not expose a
             # named `thinking` kwarg; extra_body safely forwards new API fields.
             request["extra_body"] = {"thinking": {"type": "disabled"}}
         else:
