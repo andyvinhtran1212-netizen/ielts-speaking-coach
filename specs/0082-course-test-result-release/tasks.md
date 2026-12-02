@@ -6,7 +6,7 @@ G11-T04 là chính PR spec này. Số task = số nhiệm vụ trong gói.
 - [ ] T21 (G11-T21) Migration 473: lược đồ công bố và thu quyền đọc thẳng. `depends: spec approved; xem bảng gói mục 6`
 - [ ] T22 (G11-T22) Cổng máy chủ trên mọi đường đọc của học viên. `depends: spec approved; xem bảng gói mục 6`
 - [ ] T23 (G11-T23) Migration 474 và API chế độ, công bố, hẹn giờ. `depends: spec approved; xem bảng gói mục 6`
-- [ ] T24 (G11-T24) Bước hẹn giờ trong job và thông báo công bố. `depends: spec approved; xem bảng gói mục 6`
+- [ ] T24 (G11-T24) Job hẹn giờ công bố (riêng) và thông báo công bố. `depends: spec approved; xem bảng gói mục 6`
 - [ ] T27 (G11-T27) Màn học viên của bài kiểm tra. `depends: spec approved; xem bảng gói mục 6`
 - [ ] T25 (G11-T25) Nộp trễ và vắng (migration 475). **HOÃN** (câu 16) — không làm trong đợt đầu. `depends: spec approved; xem bảng gói mục 6`
 - [ ] T26 (G11-T26) Làm bù và làm lại. **HOÃN** (câu 16) — không làm trong đợt đầu. `depends: spec approved; xem bảng gói mục 6`
@@ -18,7 +18,7 @@ Bảng phụ thuộc của cả gói và chi tiết từng nhiệm vụ (gói m�
 | G11-T21 | Migration 473 lược đồ công bố + thu quyền đọc thẳng | E | T04 | 1 | 5 |
 | G11-T22 | Cổng máy chủ trên mọi đường đọc + test không lộ | E | T21 | 2 | 5 |
 | G11-T23 | Migration 474 + API chế độ, công bố, hẹn giờ | E | T22 | 1 | 4 |
-| G11-T24 | Bước hẹn giờ trong job + thông báo công bố | E | T23, T10 | 1 | 3 |
+| G11-T24 | Job hẹn giờ công bố (riêng) + thông báo công bố | E | T23, T10 | 1 | 3 |
 | G11-T25 | **HOÃN** (trả lời câu 16) — nộp trễ và vắng (migration 475) | E | T23 | (2) | 5 |
 | G11-T26 | **HOÃN** (trả lời câu 16) — làm bù / làm lại | E | T23 | (1) | 4 |
 | G11-T27 | Màn học viên bài kiểm tra (KiemTraKhoa 1–6, 8) | E | T22, G03, G07-T15 | 2 | 3 |
@@ -63,10 +63,10 @@ Bảng phụ thuộc của cả gói và chi tiết từng nhiệm vụ (gói m�
 - Vướng mắc → cách gỡ: RPC giao bài nguyên tử hiện có ghi `content_config` — cột mới phải truyền vào RPC đó (CHƯA KIỂM tên hàm tạo bài: `grep -n "rpc(" backend/routers/admin_class_assignments.py`) hoặc UPDATE ngay sau trong cùng lệnh gọi; chọn cách đổi RPC nếu RPC đang là nơi duy nhất ghi bài giao.
 - Ước lượng: 1 phiên · 4.
 
-### G11-T24 — Bước hẹn giờ trong job và thông báo công bố
+### G11-T24 — Job hẹn giờ công bố (riêng) và thông báo công bố
 - Mục đích: FR-067, 068.
 - Đầu vào: T10, T23.
-- Theo câu #20 (đã trả lời): `course_release_schedule` là **job riêng**, tách khỏi `notification_sweep`, không đọc `notifications_enabled`; ghi mốc chạy gần nhất; API `release-schedule` trả 409 `scheduler_not_running` khi mốc cũ hơn 15 phút hoặc chưa có. Cron Railway cho job là đổi cron/env, cần anh Andy duyệt lúc triển khai. Việc làm: job `course_release_schedule` (gọi `fn_course_result_run_schedules(200)` qua `supabase_admin.rpc`) chạy **trước** bước `course_test_released` trong `notification_sweep.py`; test: hẹn 10:00, item A nộp 09:50, B nộp 10:03 → sau job lúc 10:05 A `released`, B `awaiting_release`, một thông báo cho A; nâng mức A → thông báo thứ hai.
+- Theo câu #20 (đã trả lời): `course_release_schedule` là **job riêng**, tách khỏi `notification_sweep`, không đọc `notifications_enabled`; ghi mốc chạy gần nhất; API `release-schedule` trả 409 `scheduler_not_running` khi mốc cũ hơn 15 phút hoặc chưa có. Cron Railway cho job là đổi cron/env, cần anh Andy duyệt lúc triển khai. Việc làm: job `course_release_schedule` (gọi `fn_course_result_run_schedules(200)` qua `supabase_admin.rpc`) độc lập hoàn toàn với `notification_sweep`; việc sinh thông báo `course_test_released` vẫn là bước của `notification_sweep` (cần cờ thông báo bật) và đọc bảng công bố, còn job hẹn giờ chỉ ghi dòng công bố và `course_release_job_heartbeat` (`plan.md` 5.5.7); test: heartbeat cũ 16 phút → `release-schedule` 409, mới → nhận; hẹn 10:00, item A nộp 09:50, B nộp 10:03 → sau job lúc 10:05 A `released`, B `awaiting_release`, một thông báo cho A; nâng mức A → thông báo thứ hai.
 - Đầu ra: 1 PR.
 - Nghiệm thu: test pass.
 - Không làm: không chạy công bố trong request của học viên.

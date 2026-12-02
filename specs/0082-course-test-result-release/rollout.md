@@ -9,6 +9,8 @@
 - Bài giao trước gói (chế độ NULL) và bài `mastery` không đổi hành vi (FR-074, E6): so JSON và ảnh trước/sau trên staging.
 - Giá trị chọn sẵn khi giao bài: lớp offline `teacher_release`, khoá online tự học `immediate` (câu 13); do giao diện T23 chọn sẵn.
 
+- **Điều kiện áp migration sửa `fn_account_erase_learner` (câu #19):** áp **trước** khi có dòng công bố đầu tiên trên môi trường đó (cùng lượt với 473), vì khoá `RESTRICT` làm xoá tài khoản của học viên đã công bố thất bại nếu hàm xoá chưa biết lối hẹp; kiểm: `fn_account_erasure_row_allowed` có mặt và test xoá tài khoản đã công bố pass trên staging. Cần anh Andy duyệt áp riêng, sau 514.
+
 ## Staging
 
 - Thứ tự áp: 473 (lược đồ + thu quyền đọc thẳng) → cổng máy chủ trên mọi đường đọc → 474 (RPC công bố, hẹn giờ) → bước hẹn giờ trong job → màn học viên; 475, 476 hoãn. Migration chạy trên staging trước dưới khoá advisory, test PG17 + postcondition; nghiệm thu các kịch bản E* bằng tài khoản QA/thử.
