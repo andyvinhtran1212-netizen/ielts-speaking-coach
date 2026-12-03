@@ -43,6 +43,7 @@ const state = {
   selfCheck: null,
   abandons: 0,
   leaseSeq: 0,
+  leaseToken: null,
 };
 // EXAMLISTENT-0070 T003: the second half runs the same fixture with the exam
 // room on (runtime config `examRoomSurfaces: ['listening']`, the production
@@ -200,7 +201,7 @@ await page.route('**/*', async (route) => {
   }
   if (request.method() === 'POST' && url.pathname === `/api/listening/tests/${TEST_ID}/attempts`) {
     interceptedApiRequests += 1;
-    state.starts += 1; state.status = 'in_progress'; state.answers.clear(); state.rendererAffinity = null;
+    state.starts += 1; state.status = 'in_progress'; state.answers.clear(); state.rendererAffinity = null; state.leaseToken = null;
     state.coreWrites.push({ method: 'POST', path: url.pathname, q_num: null, user_answer: null });
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ attempt_id: ATTEMPT_ID, status: 'in_progress' }), headers: cors });
   }
@@ -221,8 +222,8 @@ await page.route('**/*', async (route) => {
     const body = request.postDataJSON();
     const qNum = Number(body.q_num);
     if (examRoomOn) {
-      if (body.lease_token !== 'fixture-lease-token') {
-        leaseMismatchErrors.push(`q${qNum}: missing or invalid lease_token (${JSON.stringify(body.lease_token)})`);
+      if (!state.leaseToken || body.lease_token !== state.leaseToken) {
+        leaseMismatchErrors.push(`q${qNum}: missing or invalid lease_token (${JSON.stringify(body.lease_token)}, expected ${JSON.stringify(state.leaseToken)})`);
         return route.fulfill({
           status: 409, contentType: 'application/json',
           body: JSON.stringify({ detail: { reason: 'lease_required' } }), headers: cors,
@@ -267,17 +268,24 @@ await page.route('**/*', async (route) => {
     interceptedApiRequests += 1;
     if (url.pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/write-lease`) {
       state.leaseSeq += 1;
+      state.leaseToken = `fixture-lease-token-${state.leaseSeq}`;
       if (typeof onNextWriteLease === 'function') {
         const hook = onNextWriteLease;
         onNextWriteLease = null;
         hook();
       }
+    } else if (!state.leaseToken) {
+      leaseMismatchErrors.push('write-lease/renew: called without active lease');
+      return route.fulfill({
+        status: 409, contentType: 'application/json',
+        body: JSON.stringify({ detail: { reason: 'lease_required' } }), headers: cors,
+      });
     }
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
-        attempt_id: ATTEMPT_ID, lease_token: 'fixture-lease-token', expires_in_seconds: 60,
+        attempt_id: ATTEMPT_ID, lease_token: state.leaseToken, expires_in_seconds: 60,
       }),
       headers: { ...cors, 'x-fixture-lease-seq': String(state.leaseSeq) },
     });
@@ -286,8 +294,8 @@ await page.route('**/*', async (route) => {
     interceptedApiRequests += 1;
     if (examRoomOn) {
       const body = request.postDataJSON() || {};
-      if (body.lease_token !== 'fixture-lease-token') {
-        leaseMismatchErrors.push(`abandon: missing or invalid lease_token (${JSON.stringify(body.lease_token)})`);
+      if (!state.leaseToken || body.lease_token !== state.leaseToken) {
+        leaseMismatchErrors.push(`abandon: missing or invalid lease_token (${JSON.stringify(body.lease_token)}, expected ${JSON.stringify(state.leaseToken)})`);
         return route.fulfill({
           status: 409, contentType: 'application/json',
           body: JSON.stringify({ detail: { reason: 'lease_required' } }), headers: cors,
@@ -304,8 +312,8 @@ await page.route('**/*', async (route) => {
     interceptedApiRequests += 1;
     if (examRoomOn) {
       const body = request.postDataJSON() || {};
-      if (body.lease_token !== 'fixture-lease-token') {
-        leaseMismatchErrors.push(`submit: missing or invalid lease_token (${JSON.stringify(body.lease_token)})`);
+      if (!state.leaseToken || body.lease_token !== state.leaseToken) {
+        leaseMismatchErrors.push(`submit: missing or invalid lease_token (${JSON.stringify(body.lease_token)}, expected ${JSON.stringify(state.leaseToken)})`);
         return route.fulfill({
           status: 409, contentType: 'application/json',
           body: JSON.stringify({ detail: { reason: 'lease_required' } }), headers: cors,
@@ -418,24 +426,53 @@ for (const mode of ['mixed', 'all']) {
 
 function armPostLeaseReadback(requireAnswerValue = null) {
   const leaseBefore = state.leaseSeq;
+  let targetLeaseSeq = null;
+  let readbackError = null;
   const leaseSettled = page.waitForResponse(async (response) => {
     if (response.request().method() !== 'POST') return false;
     if (new URL(response.url()).pathname !== `/api/listening/tests/attempts/${ATTEMPT_ID}/write-lease`) return false;
     if (response.status() !== 200) return false;
-    return Number(await response.headerValue('x-fixture-lease-seq')) > leaseBefore;
-  });
-  const readbackSettled = page.waitForResponse(async (response) => {
+    const seq = Number(await response.headerValue('x-fixture-lease-seq'));
+    if (!Number.isInteger(seq) || seq <= leaseBefore) return false;
+    targetLeaseSeq = seq;
+    return true;
+  }, { timeout: 10000 });
+  const rawReadbackSettled = page.waitForResponse(async (response) => {
     if (response.request().method() !== 'GET') return false;
     if (new URL(response.url()).pathname !== `/api/listening/tests/${TEST_ID}/attempts/in-progress`) return false;
     if (response.status() !== 200) return false;
-    if (!(Number(await response.headerValue('x-fixture-lease-seq')) > leaseBefore)) return false;
-    const payload = await response.json().catch(() => null);
-    if (payload?.attempt?.attempt_id !== ATTEMPT_ID) return false;
+    const seq = Number(await response.headerValue('x-fixture-lease-seq'));
+    if (!Number.isInteger(seq) || seq <= leaseBefore) return false;
+    if (targetLeaseSeq === null) await leaseSettled;
+    if (seq !== targetLeaseSeq) {
+      readbackError = new Error(`Expected post-lease readback x-fixture-lease-seq=${targetLeaseSeq}, got ${seq}`);
+      return true;
+    }
+    let payload;
+    try {
+      payload = await response.json();
+    } catch (error) {
+      readbackError = new Error(`Malformed JSON on post-lease readback seq=${seq}: ${error?.message || error}`);
+      return true;
+    }
+    if (payload?.attempt?.attempt_id !== ATTEMPT_ID) {
+      readbackError = new Error(`Invalid attempt_id on post-lease readback seq=${seq}: ${JSON.stringify(payload?.attempt?.attempt_id)}`);
+      return true;
+    }
     if (requireAnswerValue !== null) {
-      return Boolean(payload.attempt.answers?.some((row) => row.q_num === 1 && row.user_answer === requireAnswerValue));
+      const matched = Boolean(payload.attempt.answers?.some((row) => row.q_num === 1 && row.user_answer === requireAnswerValue));
+      if (!matched) {
+        readbackError = new Error(`Post-lease readback seq=${seq} missing expected Answer 1=${JSON.stringify(requireAnswerValue)}`);
+        return true;
+      }
     }
     return true;
-  });
+  }, { timeout: 10000 });
+  const readbackSettled = (async () => {
+    const response = await rawReadbackSettled;
+    if (readbackError) throw readbackError;
+    return response;
+  })();
   return { leaseSettled, readbackSettled };
 }
 
@@ -689,27 +726,66 @@ const q2Patch422 = page.waitForResponse((response) => {
   } catch {
     return false;
   }
-});
-await page.getByLabel('Answer 2').fill('stuck');
-await page.evaluate(() => {
-  window.__mockFlushed = [];
-  window.addEventListener('message', (event) => {
-    if (event.data && event.data.type === 'mock-flushed') window.__mockFlushed.push(event.data);
+}, { timeout: 10000 });
+let earlyFlushedCount = -1;
+let flushedReplies = [];
+let embedAnswer2Stuck = false;
+try {
+  await page.evaluate(() => {
+    const origFetch = window.fetch.bind(window);
+    window.__origFixtureFetch = origFetch;
+    window.__q2Patch422Settled = false;
+    window.__mockFlushed = [];
+    window.fetch = async (...args) => {
+      const res = await origFetch(...args);
+      const rawUrl = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
+      const method = String(args[1]?.method || (typeof args[0] === 'object' ? args[0]?.method : '') || 'GET').toUpperCase();
+      if (method === 'PATCH' && rawUrl.includes('/answers') && res.status === 422) {
+        window.__q2Patch422Settled = true;
+      }
+      return res;
+    };
+    window.addEventListener('message', (event) => {
+      if (event.data && event.data.type === 'mock-flushed') {
+        window.__mockFlushed.push({
+          ...event.data,
+          after422Settled: Boolean(window.__q2Patch422Settled),
+        });
+      }
+    });
   });
-  window.postMessage({ type: 'mock-flush' }, window.location.origin);
-});
-await q2Arrived;
-// Give the page event loop time to handle mock-flush while the exact Q2 'stuck' PATCH stays held.
-await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 80)));
-const earlyFlushedCount = await page.evaluate(() => window.__mockFlushed.length);
-releaseQ2Patch();
-const q2Response = await q2Patch422;
-await q2Response.finished();
-await page.waitForFunction(() => Array.isArray(window.__mockFlushed) && window.__mockFlushed.length === 1);
-const flushUnsaved = await page.evaluate(() => window.__mockFlushed[0]);
-const embedAnswer2Stuck = await page.getByLabel('Answer 2').inputValue() === 'stuck';
+  await page.getByLabel('Answer 2').fill('stuck');
+  await page.evaluate(() => {
+    window.postMessage({ type: 'mock-flush' }, window.location.origin);
+  });
+  await Promise.race([
+    q2Arrived,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('Timed out waiting for held Q2 422 PATCH')), 10000)),
+  ]);
+  // Give the page event loop time to handle mock-flush while the exact Q2 'stuck' PATCH stays held.
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 80)));
+  earlyFlushedCount = await page.evaluate(() => window.__mockFlushed.length);
+  releaseQ2Patch();
+  const q2Response = await q2Patch422;
+  await q2Response.finished();
+  await page.waitForFunction(() => Array.isArray(window.__mockFlushed) && window.__mockFlushed.length >= 1, null, { timeout: 10000 });
+  flushedReplies = await page.evaluate(() => window.__mockFlushed);
+  embedAnswer2Stuck = await page.getByLabel('Answer 2').inputValue() === 'stuck';
+} finally {
+  holdQ2Patch422 = null;
+  releaseQ2Patch?.();
+  await page.evaluate(() => {
+    if (window.__origFixtureFetch) {
+      window.fetch = window.__origFixtureFetch;
+      delete window.__origFixtureFetch;
+    }
+  }).catch(() => {});
+}
+const flushUnsaved = flushedReplies[0];
 check('exam room (mock_embed=1): mock-flush reports unsaved > 0 after failing Q2 PATCH',
   earlyFlushedCount === 0
+    && flushedReplies.length === 1
+    && flushUnsaved?.after422Settled === true
     && embedAnswer2Stuck
     && flushUnsaved?.type === 'mock-flushed' && flushUnsaved?.section === 'listening' && flushUnsaved?.unsaved > 0
     && state.patches.some((patch) => patch.q_num === 2 && patch.user_answer === 'stuck')
