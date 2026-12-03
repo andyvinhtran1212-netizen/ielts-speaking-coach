@@ -2173,6 +2173,172 @@ def test_migration_special_character_paths_reject_downgrade_and_match_preflight(
     ) == []
 
 
+def test_unit_ownership_bijective_encoding_for_backslash_delimiters_and_surrogates(
+    tmp_path: Path,
+) -> None:
+    root = _valid_repo(tmp_path, status="approved", risk="low")
+    _write(root / "backend/tests/test_example.py", "def test_works(): pass\n")
+    subprocess.run(["git", "add", "backend/tests/test_example.py"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "add test ref"], cwd=root, check=True)
+    base_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    subprocess.run(["git", "checkout", "-qb", "topic-bijective-paths"], cwd=root, check=True)
+    newline_path = "docs/pair\nfile.md"
+    literal_esc_path = "docs/pair\\x0afile.md"
+    comma_semicolon_path = "docs/a,b;c.md"
+    literal_xff_path = "docs/non\\xffutf8.md"
+    for rel in (newline_path, literal_esc_path, comma_semicolon_path, literal_xff_path):
+        _write(root / rel, "# doc\n")
+
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "special ownership units"], cwd=root, check=True)
+    mid_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    # Build a child tree/commit containing a non-UTF-8 raw filename byte (b"non\xffutf8.md")
+    # directly in Git objects so the test exercises real diff-tree -z bytes even on APFS.
+    blob_sha = subprocess.run(
+        ["git", "hash-object", "-w", "--stdin"],
+        cwd=root,
+        input=b"# raw\n",
+        capture_output=True,
+        check=True,
+    ).stdout.decode("ascii").strip()
+    docs_tree_raw = subprocess.run(
+        ["git", "cat-file", "-p", f"{mid_sha}:docs"],
+        cwd=root,
+        capture_output=True,
+        check=True,
+    ).stdout
+    docs_tree_sha = subprocess.run(
+        ["git", "mktree"],
+        cwd=root,
+        input=docs_tree_raw + f"100644 blob {blob_sha}\t".encode("ascii") + b"non\xffutf8.md\n",
+        capture_output=True,
+        check=True,
+    ).stdout.decode("ascii").strip()
+    root_tree_lines = subprocess.run(
+        ["git", "cat-file", "-p", f"{mid_sha}^{{tree}}"],
+        cwd=root,
+        capture_output=True,
+        check=True,
+    ).stdout.splitlines(keepends=True)
+    updated_root_tree = b"".join(
+        f"040000 tree {docs_tree_sha}\tdocs\n".encode("ascii")
+        if line.endswith(b"\tdocs\n")
+        else line
+        for line in root_tree_lines
+    )
+    new_root_tree_sha = subprocess.run(
+        ["git", "mktree"],
+        cwd=root,
+        input=updated_root_tree,
+        capture_output=True,
+        check=True,
+    ).stdout.decode("ascii").strip()
+    head_sha = subprocess.run(
+        ["git", "commit-tree", new_root_tree_sha, "-p", mid_sha, "-m", "non-utf8 path"],
+        cwd=root,
+        capture_output=True,
+        check=True,
+    ).stdout.decode("ascii").strip()
+
+    preflight_script = REPO_ROOT / "scripts" / "hooks" / "pr-metadata-preflight.py"
+    env = dict(**__import__("os").environ, LC_ALL="C")
+    preflight_out = subprocess.run(
+        [
+            "python3",
+            str(preflight_script),
+            "--root",
+            str(root),
+            "--base",
+            base_sha,
+            "--head",
+            head_sha,
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=True,
+    ).stdout
+    joined_lines = [
+        line.split("Joined: ", 1)[1].strip()
+        for line in preflight_out.splitlines()
+        if "Joined: implementation=" in line
+    ]
+    assert len(joined_lines) == 1
+    implementation = joined_lines[0]
+    short_mid = mid_sha[:12]
+    short_head = head_sha[:12]
+    assert f"{short_mid}:docs/pair\\x0afile.md" in implementation
+    assert f"{short_mid}:docs/pair\\\\x0afile.md" in implementation
+    assert f"{short_mid}:docs/a\\x2cb\\x3bc.md" in implementation
+    assert f"{short_mid}:docs/non\\\\xffutf8.md" in implementation
+    assert f"{short_head}:docs/non\\xffutf8.md" in implementation
+
+    _, specs = validator.validate_repository(root)
+    # Full preflight output (with commas, semicolons, backslashes, and raw surrogate byte) passes.
+    assert validator.validate_pull_request(
+        _event(
+            root=root,
+            change_class="feature",
+            spec="FEAT-0001",
+            base_sha=base_sha,
+            head_sha=head_sha,
+            coverage=f"- FR-001 -> kind=test; ref=backend/tests/test_example.py::test_works; {implementation}",
+        ),
+        specs,
+        root,
+    ) == []
+
+    # Omitting the literal \x0a file cannot be satisfied by the newline file (no collision).
+    partial_impl = implementation.replace(f",{short_mid}:docs/pair\\\\x0afile.md", "").replace(
+        f"{short_mid}:docs/pair\\\\x0afile.md,", ""
+    )
+    partial_errors = validator.validate_pull_request(
+        _event(
+            root=root,
+            change_class="feature",
+            spec="FEAT-0001",
+            base_sha=base_sha,
+            head_sha=head_sha,
+            coverage=f"- FR-001 -> kind=test; ref=backend/tests/test_example.py::test_works; {partial_impl}",
+        ),
+        specs,
+        root,
+    )
+    assert any(
+        "lack requirement ownership" in error and f"{short_mid}:docs/pair\\\\x0afile.md" in error
+        for error in partial_errors
+    )
+
+    # Malformed backslash escape in PR ownership metadata is rejected.
+    malformed_errors = validator.validate_pull_request(
+        _event(
+            root=root,
+            change_class="feature",
+            spec="FEAT-0001",
+            base_sha=base_sha,
+            head_sha=head_sha,
+            coverage=f"- FR-001 -> kind=test; ref=backend/tests/test_example.py::test_works; implementation={short_mid}:docs/bad\\q.md",
+        ),
+        specs,
+        root,
+    )
+    assert any("must declare valid implementation=" in error for error in malformed_errors)
+
+
 def test_migration_classification_uses_topic_changes_from_merge_base(
     tmp_path: Path,
 ) -> None:

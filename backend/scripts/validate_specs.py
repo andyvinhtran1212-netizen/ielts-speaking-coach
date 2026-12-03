@@ -1144,7 +1144,10 @@ def _implementation_units(
     for raw_unit in raw_units:
         revision_ref, separator, raw_path = raw_unit.partition(":")
         revision_ref = revision_ref.strip()
-        path = raw_path.removeprefix("./")
+        decoded_path = _git_paths.decode_display_path(raw_path)
+        if decoded_path is None:
+            return False, set()
+        path = decoded_path.removeprefix("./")
         if (
             not separator
             or not re.fullmatch(r"[0-9a-fA-F]{7,40}", revision_ref)
@@ -1225,7 +1228,7 @@ def _topic_revision_paths(
         changed_paths: set[str] = set()
         for rel in _git_paths.decode_z_paths(paths.stdout):
             if not rel.startswith("specs/"):
-                changed_paths.add(_safe_topic_path_display(rel))
+                changed_paths.add(rel)
         if changed_paths:
             revision_paths.append((revision, changed_paths))
     return True, revision_paths
@@ -1518,7 +1521,7 @@ def validate_pull_request(
                                         errors.append(
                                             f"pull request: implementation ownership for {requirement} references unchanged commit/path units: "
                                             + ", ".join(
-                                                f"{revision[:12]}:{path}"
+                                                f"{revision[:12]}:{_safe_topic_path_display(path)}"
                                                 for revision, path in sorted(
                                                     unmatched_units
                                                 )
@@ -1537,7 +1540,7 @@ def validate_pull_request(
                                     errors.append(
                                         "pull request: topic commit/path units lack requirement ownership: "
                                         + ", ".join(
-                                            f"{revision[:12]}:{path}"
+                                            f"{revision[:12]}:{_safe_topic_path_display(path)}"
                                             for revision, path in sorted(unowned_units)
                                         )
                                     )
