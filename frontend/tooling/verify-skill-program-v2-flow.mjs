@@ -9,7 +9,16 @@ import { chromium } from 'playwright';
 
 const BASE = process.argv[2] || 'http://localhost:3011';
 const LOCAL_BACKEND = 'http://localhost:8000';
+const NATIVE_FIXTURE_BACKEND = 'http://127.0.0.1:3999';
 const PRODUCTION_BACKEND = 'https://ielts-speaking-coach-production.up.railway.app';
+const ALLOWED_API_ORIGINS = new Set(
+  [LOCAL_BACKEND, NATIVE_FIXTURE_BACKEND, PRODUCTION_BACKEND, process.env.AVER_API_BASE]
+    .filter(Boolean)
+    .map((origin) => {
+      try { return new URL(origin).origin; } catch { return ''; }
+    })
+    .filter(Boolean),
+);
 const USER_ID = '00000000-0000-0000-0000-000000000801';
 
 const supabaseStub = `
@@ -101,7 +110,7 @@ try {
           return route.abort();
         }
 
-        if (url.origin !== LOCAL_BACKEND && url.origin !== PRODUCTION_BACKEND) {
+        if (!ALLOWED_API_ORIGINS.has(url.origin)) {
           return route.abort();
         }
 
