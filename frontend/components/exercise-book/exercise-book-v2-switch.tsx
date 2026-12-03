@@ -77,18 +77,35 @@ export function ExerciseBookV2Switch({ children, ...rest }: ExerciseBookV2Switch
       const record = await sharedAuthMe(
         token,
         async (signal) => {
-          const profile = await getCurrentUser(signal, { noRedirect: true });
-          const serialized = JSON.stringify(profile);
-          return {
-            ok: true,
-            status: 200,
-            text: async () => serialized,
-          } as unknown as Response;
+          try {
+            const profile = await getCurrentUser(signal);
+            const serialized = JSON.stringify(profile);
+            return {
+              ok: true,
+              status: 200,
+              text: async () => serialized,
+            } as unknown as Response;
+          } catch (err) {
+            const status = (err as { status?: unknown } | null)?.status;
+            if (status === 401 || status === 403) {
+              return {
+                ok: false,
+                status,
+                text: async () => '',
+              } as unknown as Response;
+            }
+            throw err;
+          }
         },
         { signal: abort.signal },
       );
+      // 401/403 rejections already triggered api.js/AuthProvider redirect or displacement notice:
+      // keep the runner gated instead of falling back to classic.
+      if (record?.status === 401 || record?.status === 403) return;
       if (!record?.ok) fallBackClassic();
-    })().catch(() => {
+    })().catch((err) => {
+      const status = (err as { status?: unknown } | null)?.status;
+      if (status === 401 || status === 403) return;
       fallBackClassic();
     });
     return () => abort.abort();

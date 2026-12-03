@@ -156,10 +156,28 @@ describe('SachBaiTap v2 (G08-T26 PR 2)', () => {
     expect(screen.queryByTestId('classic-probe')).toBeNull();
     expect(classicMount).not.toHaveBeenCalled();
     await waitFor(() => expect(mocks.getCurrentUser).toHaveBeenCalledTimes(1));
+    expect(mocks.getCurrentUser).toHaveBeenCalledWith(expect.any(AbortSignal));
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
 
-    // When /auth/me settles to off/error, latch falls back to classic and ignores late v2 flips for active runner.
+    // 401 / 403 rejection keeps switch gated on loading (never unblocks classic runner).
+    cleanup();
+    mocks.v2State = 'pending';
+    mocks.getCurrentUser.mockRejectedValueOnce(Object.assign(new Error('forbidden'), { status: 403 }));
+    mocks.sharedAuthMe.mockImplementationOnce(async (_token: string, send: (sig: AbortSignal, reqId: string) => Promise<Response>) => {
+      const res = await send(new AbortController().signal, 'req-403');
+      return { ok: res.ok, status: res.status, payload: null, requestId: 'req-403' };
+    });
+    render(
+      <ExerciseBookV2Switch kind="runner" testId={RESUME_TEST} classItem={ITEM}>
+        <ClassicProbe />
+      </ExerciseBookV2Switch>,
+    );
+    await waitFor(() => expect(mocks.getCurrentUser).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId('exercise-book-switch-loading')).toBeTruthy();
+    expect(classicMount).not.toHaveBeenCalled();
+
+    // When /auth/me settles to transient non-auth error, latch falls back to classic and ignores late v2 flips for active runner.
     cleanup();
     mocks.v2State = 'pending';
     mocks.sharedAuthMe.mockRejectedValueOnce(new Error('network timeout'));
