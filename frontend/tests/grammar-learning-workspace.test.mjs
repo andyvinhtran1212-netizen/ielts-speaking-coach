@@ -33,9 +33,10 @@ test('home exposes explicit reference and learning modes using canonical learner
 
 test('search facets are shareable through the canonical URL', () => {
   const search = read('search', 'page.tsx');
-  assert.match(search, /<form method="get"/);
-  assert.match(search, /name="level"/);
-  assert.match(search, /name="use"/);
+  const view = read('search', 'grammar-search-view.tsx');
+  assert.match(view, /<form method="get"/);
+  assert.match(view, /name="level"/);
+  assert.match(view, /name="use"/);
   assert.match(search, /typeof params\.level/);
   assert.match(search, /typeof params\.use/);
 });
