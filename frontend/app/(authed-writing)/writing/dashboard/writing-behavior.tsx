@@ -42,6 +42,10 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { coreOperationHeaders, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
 import { createWritingAdmissionController, clearWritingAdmissionIntents, shouldUseWritingAdmission } from '@/lib/writing-admission.mjs';
 import { admitCorePlayer, corePlayerUrl } from '@/lib/core-player-affinity.mjs';
+import {
+  isWritingUnassignedProfileError,
+  renderWritingUnassignedProfileHtml,
+} from '@/lib/writing-empty-profile.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { getBrowserJson } from '@/lib/browser-api';
 import { normalizeWritingContentList } from '@/lib/writing-content-navigation.mjs';
@@ -2162,11 +2166,13 @@ async function loadAssignments(api: any, ms: ModalState): Promise<boolean> {
     hide('assignments-loading');
     list?.removeAttribute('aria-busy');
     if (list) {
-      list.innerHTML = '<div class="wd-inline-error">' + escapeHtml(
-        err?.timeout ? err.message : loadFailureMessage(
-          err,
-          'Không tải được bài giao. Vui lòng thử lại.',
-        )) + '</div>';
+      list.innerHTML = isWritingUnassignedProfileError(err)
+        ? renderWritingUnassignedProfileHtml(escapeHtml)
+        : '<div class="wd-inline-error">' + escapeHtml(
+            err?.timeout ? err.message : loadFailureMessage(
+              err,
+              'Không tải được bài giao. Vui lòng thử lại.',
+            )) + '</div>';
     }
     return statusCode(err) === 403;
   }
@@ -2190,11 +2196,13 @@ async function loadEssays(api: any, ms: ModalState): Promise<boolean> {
     if (ps.dead || ps.generation !== generation) return true;
     const list = $('essays-list');
     if (list) {
-      list.innerHTML = '<div class="wd-inline-error">' + escapeHtml(
-        err?.timeout ? err.message : loadFailureMessage(
-          err,
-          'Không tải được bài viết. Vui lòng thử lại.',
-        )) + '</div>';
+      list.innerHTML = isWritingUnassignedProfileError(err)
+        ? renderWritingUnassignedProfileHtml(escapeHtml)
+        : '<div class="wd-inline-error">' + escapeHtml(
+            err?.timeout ? err.message : loadFailureMessage(
+              err,
+              'Không tải được bài viết. Vui lòng thử lại.',
+            )) + '</div>';
     }
     return statusCode(err) === 403;
   }
