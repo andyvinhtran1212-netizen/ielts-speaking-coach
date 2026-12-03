@@ -27,7 +27,20 @@ import {
   selectKeyedAdminState,
 } from '@/lib/admin-writing-grade-model.mjs';
 import { normalizeWritingNavigation, writingNavigationHref, writingQueueSearch } from '@/lib/admin-writing-navigation-model.mjs';
+import { writingQueueApiQuery } from '@/lib/admin-writing-queue-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+
+function hasOpenDialog(): boolean {
+  if (typeof document === 'undefined') return false;
+  return Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"], [aria-modal="true"]')).some((el) => {
+    if (el.hidden || el.classList.contains('hidden') || el.getAttribute('aria-hidden') === 'true') return false;
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+    }
+    return true;
+  });
+}
 
 type TabKey = 'tongquan' | 'loi' | 'nangcao' | 'baimau';
 type InstructorState = ReturnType<typeof classifyInstructorReview>;
@@ -243,7 +256,7 @@ function RatingPanel({ detail, onSave }: { detail: any; onSave: (rating: number,
   );
 }
 
-function InstructorPanel({ state, dirty, onClaim, onDeliver, onRelease }: { state: InstructorState; dirty: boolean; onClaim?: () => Promise<void>; onDeliver: (note: string) => Promise<void>; onRelease: () => Promise<void> }) {
+function InstructorPanel({ state, dirty, onClaim, onDeliver, onRelease }: { state: InstructorState; dirty: boolean; onClaim?: () => Promise<void>; onDeliver?: (note: string) => Promise<void>; onRelease: () => Promise<void> }) {
   const review = (state as any).review;
   const [note, setNote] = useState(review?.instructor_note || '');
   const [busy, setBusy] = useState(false);
@@ -262,7 +275,7 @@ function InstructorPanel({ state, dirty, onClaim, onDeliver, onRelease }: { stat
       <div className="instructor-panel-title" id="instructor-panel-title">{title}</div>
       <div className="instructor-panel-meta" id="instructor-panel-meta">{meta}</div>
       <textarea aria-label="Tin nhắn cho học viên (tùy chọn)" id="instructor-note-input" maxLength={1000} disabled={!mine} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Tin nhắn cho học viên…" />
-      {mine ? <div className="instructor-panel-actions"><button className="btn btn-primary" type="button" disabled={busy || dirty} title={dirty ? 'Lưu & duyệt feedback trước khi trả bài.' : ''} onClick={() => void run(() => onDeliver(note.trim()))}>✓ Trả bài cho học viên</button><button className="btn" type="button" disabled={busy} onClick={() => void run(onRelease)}>↩ Thả bài</button></div> : null}
+      {mine ? <div className="instructor-panel-actions">{onDeliver ? <button className="btn btn-primary" type="button" disabled={busy || dirty} title={dirty ? 'Lưu & duyệt feedback trước khi trả bài.' : ''} onClick={() => void run(() => onDeliver(note.trim()))}>✓ Trả bài cho học viên</button> : null}<button className="btn" type="button" disabled={busy} onClick={() => void run(onRelease)}>↩ Thả bài</button></div> : null}
       {queued && onClaim ? <div className="instructor-panel-actions"><button className="btn btn-primary" type="button" disabled={busy} onClick={() => void run(onClaim)}>✓ Nhận chấm bài này</button></div> : null}
       <p className="instructor-panel-hint">Lưu các edit bằng nút <strong>💾 Lưu &amp; duyệt</strong> trước khi trả bài.</p>
     </aside>
@@ -286,6 +299,7 @@ export function AdminWritingGradeBehavior() {
   const [regradeOpen, setRegradeOpen] = useState(false);
   const [promptImage, setPromptImage] = useState('');
   const [statusPanelOpen, setStatusPanelOpen] = useState(() => params?.get('panel') === 'status');
+  const [queueCountsOverride, setQueueCountsOverride] = useState<{ key: string; remaining: number; remainingTodayClasses: number } | null>(null);
   const mutationRef = useRef(new Set<string>());
   const shortcutsRef = useRef<{
     enabled: boolean;
@@ -438,7 +452,7 @@ export function AdminWritingGradeBehavior() {
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (!shortcutsRef.current.enabled || event.defaultPrevented) return;
-      if (!document.getElementById('state-ready') || document.querySelector('[role="dialog"], [aria-modal="true"]')) return;
+      if (!document.getElementById('state-ready') || hasOpenDialog()) return;
       const target = (event.target as HTMLElement | null) || (document.activeElement as HTMLElement | null);
       const tag = target?.tagName || '';
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable || target?.closest?.('[role="dialog"], [aria-modal="true"]')) return;
@@ -477,11 +491,15 @@ export function AdminWritingGradeBehavior() {
   const queueContext = navigation.source === 'queue' ? readAdminGradeQueueContext(storedQueue, essayId, {
     accountId: admin.id, contextKey: writingQueueSearch(navigation.queue),
   }) : null;
-  const queueCounts = queueContext?.remaining != null
+  const baseQueueCounts = queueContext?.remaining != null
     ? { remaining: queueContext.remaining, remainingTodayClasses: queueContext.remainingTodayClasses ?? 0 }
     : (detail.queue_summary && typeof detail.queue_summary.remaining === 'number'
       ? { remaining: detail.queue_summary.remaining, remainingTodayClasses: detail.queue_summary.remaining_today_classes ?? 0 }
       : null);
+  const queueCounts = queueCountsOverride?.key === requestKey ? {
+    remaining: queueCountsOverride.remaining,
+    remainingTodayClasses: queueCountsOverride.remainingTodayClasses,
+  } : baseQueueCounts;
 
   const openEditor = (section: any) => {
     const value = feedback[sectionKeyMap[section.key]];
@@ -536,14 +554,73 @@ export function AdminWritingGradeBehavior() {
       });
     } catch (caught) { setMessage('error', `Download failed: ${messageOf(caught)}`); }
   };
-  const deliver = async () => {
-    if (dirty) { setMessage('error', 'Có chỉnh sửa chưa lưu. Bấm Lưu & duyệt trước khi trả bài.'); return; }
-    if (!actions.canDeliver || !window.confirm('Trả bài này cho học viên?')) return;
-    try {
-      const result = await runMutation('deliver', () => window.api.post<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}/mark-delivered`, { method: 'google_docs_paste', hide_subbands: hideScores }));
-      updateWorkspace((current) => ({ ...current, detail: { ...current.detail, status: result.status, hide_subbands: hideScores } })); setMessage('success', 'Đã trả bài cho học viên.');
-    } catch (caught) { setMessage('error', `Trả bài thất bại: ${messageOf(caught)}`); }
+  const syncQueueCountsAfterDeliver = async (previousStatus: string | undefined) => {
+    const contextKey = writingQueueSearch(navigation.queue);
+    const wasWaiting = previousStatus === 'graded' || previousStatus === 'reviewed';
+    let nextRemaining = queueCounts ? (wasWaiting ? Math.max(0, queueCounts.remaining - 1) : queueCounts.remaining) : null;
+    let nextToday = queueCounts ? queueCounts.remainingTodayClasses : 0;
+
+    const persistCounts = (rem: number, today: number) => {
+      if (activeIdentity.current && activeIdentity.current.startsWith(`${requestKey}:`)) {
+        setQueueCountsOverride({ key: requestKey, remaining: rem, remainingTodayClasses: today });
+      }
+      if (typeof sessionStorage === 'undefined') return;
+      try {
+        const raw = sessionStorage.getItem(QUEUE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed?.accountId === admin.id && parsed?.contextKey === contextKey) {
+          sessionStorage.setItem(QUEUE_KEY, JSON.stringify({
+            ...parsed,
+            remaining: rem,
+            remainingTodayClasses: today,
+          }));
+        }
+      } catch {
+        // ignore invalid storage payload
+      }
+    };
+
+    if (nextRemaining != null) persistCounts(nextRemaining, nextToday);
+    if (navigation.source === 'queue') {
+      try {
+        const fresh = await window.api.get<any>(`/admin/writing/essay-queue?${writingQueueApiQuery(navigation.queue)}`);
+        if (typeof fresh?.remaining === 'number') {
+          nextRemaining = fresh.remaining;
+          nextToday = typeof fresh.remaining_today_classes === 'number' ? fresh.remaining_today_classes : nextToday;
+          persistCounts(nextRemaining, nextToday);
+        }
+      } catch {
+        // keep optimistic decremented queue counts when refresh is unavailable
+      }
+    }
   };
+  const executeStandardDeliver = async ({ saveIfNeeded }: { saveIfNeeded: boolean }): Promise<boolean> => {
+    if (isMock) return false;
+    const needsSave = saveIfNeeded && (dirty || detail.status === 'graded');
+    if (!needsSave && dirty) {
+      setMessage('error', 'Có chỉnh sửa chưa lưu. Bấm Lưu & duyệt trước khi trả bài.');
+      return false;
+    }
+    if (needsSave ? !actions.canSave : !actions.canDeliver) return false;
+    if (!window.confirm('Trả bài này cho học viên?')) return false;
+    try {
+      if (needsSave && !await saveAll()) return false;
+      const result = await runMutation('deliver', () => window.api.post<any>(
+        `/admin/writing/essays/${encodeURIComponent(essayId)}/mark-delivered`,
+        { method: 'google_docs_paste', hide_subbands: hideScores },
+      ));
+      const previousStatus = detail.status;
+      updateWorkspace((current) => ({ ...current, detail: { ...current.detail, status: result.status, hide_subbands: hideScores } }));
+      await syncQueueCountsAfterDeliver(previousStatus);
+      setMessage('success', 'Đã trả bài cho học viên.');
+      return true;
+    } catch (caught) {
+      setMessage('error', `Trả bài thất bại: ${messageOf(caught)}`);
+      return false;
+    }
+  };
+  const deliver = async () => { await executeStandardDeliver({ saveIfNeeded: false }); };
   const revoke = async () => {
     if (!actions.canRevoke || !window.confirm('Thu hồi bài này khỏi học viên? Feedback được giữ nguyên.')) return;
     try {
@@ -560,15 +637,32 @@ export function AdminWritingGradeBehavior() {
       return null;
     } catch (caught) { return messageOf(caught); }
   };
-  const instructorDeliver = async (note: string) => {
+  const executeInstructorDeliver = async (note: string, { saveIfDirty }: { saveIfDirty: boolean }): Promise<boolean> => {
     const review = (instructor as any).review;
-    if (!review || dirty || saveBlocked || !window.confirm('Deliver bài này cho học viên?')) return;
+    if (isMock || !review || instructor.kind !== 'mine') {
+      if (!isMock) setMessage('warn', 'Hãy nhận chấm bài trước khi trả cho học viên.');
+      return false;
+    }
+    if (saveBlocked || (!saveIfDirty && dirty) || !window.confirm('Deliver bài này cho học viên?')) return false;
     try {
-      await runMutation('instructor-deliver', () => window.api.post(`/admin/instructor/reviews/${encodeURIComponent(review.id)}/deliver`, { instructor_note: note || null }));
+      if (saveIfDirty && dirty && !await saveAll()) return false;
+      const trimmedNote = note.trim() || null;
+      await runMutation('instructor-deliver', () => window.api.post(
+        `/admin/instructor/reviews/${encodeURIComponent(review.id)}/deliver`,
+        { instructor_note: trimmedNote },
+      ));
+      const previousStatus = detail.status;
+      await syncQueueCountsAfterDeliver(previousStatus);
       setMessage('success', 'Đã deliver. Học viên có thể xem bài.');
-      setReloadToken((value) => value + 1);
+      return true;
     } catch (caught) {
       setMessage('error', `Lỗi deliver: ${messageOf(caught)}`);
+      return false;
+    }
+  };
+  const instructorDeliver = async (note: string) => {
+    if (await executeInstructorDeliver(note, { saveIfDirty: false })) {
+      setReloadToken((value) => value + 1);
     }
   };
   const instructorClaim = async () => {
@@ -607,35 +701,16 @@ export function AdminWritingGradeBehavior() {
       await saveNext();
       return;
     }
-    try {
-      if (tier === 'instructor') {
-        const review = (instructor as any).review;
-        if (!review || instructor.kind !== 'mine') {
-          setMessage('warn', 'Hãy nhận chấm bài trước khi trả cho học viên.');
-          return;
-        }
-        if (!window.confirm('Deliver bài này cho học viên?')) return;
-        if (dirty) {
-          const ok = await saveAll();
-          if (!ok) return;
-        }
-        await runMutation('instructor-deliver', () => window.api.post(`/admin/instructor/reviews/${encodeURIComponent(review.id)}/deliver`, { instructor_note: null }));
-      } else {
-        const needsSave = dirty || detail.status === 'graded';
-        if (needsSave ? !actions.canSave : !actions.canDeliver) return;
-        if (!window.confirm('Trả bài này cho học viên?')) return;
-        if (needsSave) {
-          const ok = await saveAll();
-          if (!ok) return;
-        }
-        await runMutation('deliver', () => window.api.post<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}/mark-delivered`, { method: 'google_docs_paste', hide_subbands: hideScores }));
-      }
-      window.location.href = queue?.nextId
-        ? writingNavigationHref('grade', { ...navigation, essayId: queue.nextId })
-        : returnHref;
-    } catch (caught) {
-      setMessage('error', `Trả bài thất bại: ${messageOf(caught)}`);
-    }
+    const ok = tier === 'instructor'
+      ? await executeInstructorDeliver(
+        (document.getElementById('instructor-note-input') as HTMLTextAreaElement | null)?.value ?? view.workspace.instructorNote,
+        { saveIfDirty: true },
+      )
+      : await executeStandardDeliver({ saveIfNeeded: true });
+    if (!ok) return;
+    window.location.href = queue?.nextId
+      ? writingNavigationHref('grade', { ...navigation, essayId: queue.nextId })
+      : returnHref;
   };
   const goNext = () => {
     if (!queueContext?.nextId) return;
@@ -688,7 +763,7 @@ export function AdminWritingGradeBehavior() {
       {instructorWarning ? <div id="instructor-context-warning" className="aw-alert aw-alert--warn" role="status">{instructorWarning}</div> : null}
 
       <RatingPanel key={`rating:${detail.id}`} detail={detail} onSave={async (rating, note) => { await runMutation('rating', () => window.api.post(`/admin/writing/essays/${encodeURIComponent(essayId)}/grade-rating`, { rating, note })); }} />
-      <InstructorPanel key={`instructor:${(instructor as any).review?.id || detail.id}`} state={instructor} dirty={dirty || saveBlocked} onClaim={instructorClaim} onDeliver={instructorDeliver} onRelease={instructorRelease} />
+      <InstructorPanel key={`instructor:${(instructor as any).review?.id || detail.id}`} state={instructor} dirty={dirty || saveBlocked} onClaim={instructorClaim} onDeliver={isMock ? undefined : instructorDeliver} onRelease={instructorRelease} />
 
       {statusPanelOpen || detail.status === 'pending' || detail.status === 'grading' ? (
         <WritingStatusPanel

@@ -1812,7 +1812,18 @@ def _attach_queue_t17_fields(
     return rows
 
 
-def _count_today_classes_without_rows(today_iso: str, *, mock: Optional[bool] = None, cohort_id: Optional[str] = None) -> int:
+def _count_today_classes_without_rows(
+    today_iso: str,
+    *,
+    status: Optional[str] = None,
+    mock: Optional[bool] = None,
+    cohort_id: Optional[str] = None,
+    query: Optional[str] = None,
+    overdue: bool = False,
+    overdue_hours: Optional[int] = None,
+    now: Optional[datetime] = None,
+) -> int:
+    """Count waiting essays with a class lesson today, short-circuiting if no cohort meets today."""
     try:
         lessons = (
             supabase_admin.table("class_lessons")
@@ -1837,22 +1848,85 @@ def _count_today_classes_without_rows(today_iso: str, *, mock: Optional[bool] = 
         today_students = sorted({str(m["student_id"]) for m in members if m.get("student_id")})
         if not today_students:
             return 0
-        count = 0
+
+        needle = (query or "").strip().lower()
+        if needle:
+            matched_students: set[str] = set()
+            for stu_chunk in _chunked_ids(today_students, 200):
+                for s in (
+                    supabase_admin.table("students")
+                    .select("id, full_name, student_code")
+                    .in_("id", stu_chunk)
+                    .execute()
+                ).data or []:
+                    sid = str(s.get("id") or "")
+                    if sid and (
+                        needle in str(s.get("full_name") or "").lower()
+                        or needle in str(s.get("student_code") or "").lower()
+                        or sid.lower() == needle
+                    ):
+                        matched_students.add(sid)
+            today_students = [sid for sid in today_students if sid in matched_students]
+            if not today_students:
+                return 0
+
+        statuses = [status] if status in _WAITING_QUEUE_STATUSES else list(_WAITING_QUEUE_STATUSES)
+        candidate_rows: list[dict] = []
+        select_cols = "id, status, created_at" if overdue else "id"
         for chunk in _chunked_ids(today_students, 25):
             q = (
                 supabase_admin.table("writing_essays")
-                .select("id")
+                .select(select_cols)
                 .in_("student_id", chunk)
-                .in_("status", list(_WAITING_QUEUE_STATUSES))
+                .in_("status", statuses)
                 .is_("deleted_at", "null")
             )
             if mock is True:
                 q = q.not_.is_("sitting_id", "null")
             elif mock is False:
                 q = q.is_("sitting_id", "null")
-            count += len(q.execute().data or [])
-        return count
-    except Exception:  # noqa: BLE001
+            candidate_rows.extend(q.execute().data or [])
+
+        if not overdue or not candidate_rows:
+            return len(candidate_rows)
+
+        effective_now = now or datetime.now(timezone.utc)
+        essay_ids = sorted({str(r["id"]) for r in candidate_rows if r.get("id")})
+        if overdue_hours is not None:
+            fb_created: dict[str, str] = {}
+            for chunk in _chunked_ids(essay_ids, 200):
+                for f in (
+                    supabase_admin.table("writing_feedback_current")
+                    .select("essay_id, created_at")
+                    .in_("essay_id", chunk)
+                    .execute()
+                ).data or []:
+                    eid = str(f.get("essay_id") or "")
+                    if eid and f.get("created_at") and eid not in fb_created:
+                        fb_created[eid] = f["created_at"]
+            return sum(
+                1 for r in candidate_rows
+                if _is_overdue_by_hours(r, _waited_from_for(r, fb_created.get(str(r.get("id") or ""))), overdue_hours, effective_now)
+            )
+
+        deadlines_map: dict[str, str] = {}
+        for chunk in _chunked_ids(essay_ids, 200):
+            for a in (
+                supabase_admin.table("writing_assignments")
+                .select("essay_id, deadline")
+                .in_("essay_id", chunk)
+                .execute()
+            ).data or []:
+                eid = str(a.get("essay_id") or "")
+                dl = a.get("deadline")
+                if eid and dl and (eid not in deadlines_map or dl < deadlines_map[eid]):
+                    deadlines_map[eid] = dl
+        return sum(
+            1 for r in candidate_rows
+            if (dl := _parse_utc_ts(deadlines_map.get(str(r.get("id") or "")))) is not None and dl < effective_now
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[essays] today-class queue count failed: %s", exc)
         return 0
 
 
@@ -1923,9 +1997,6 @@ filtered AS MATERIALIZED (
         e.sitting_id, e.grading_skipped_at,
         s.full_name AS student_full_name,
         s.student_code,
-        fb.overall_band_score AS band,
-        fb.feedback_json,
-        fb.created_at AS feedback_created_at,
         CASE
             WHEN e.status = 'failed' THEN e.created_at
             ELSE COALESCE(fb.created_at, e.created_at)
@@ -1936,7 +2007,7 @@ filtered AS MATERIALIZED (
     FROM public.writing_essays AS e
     JOIN public.students AS s ON s.id = e.student_id
     LEFT JOIN LATERAL (
-        SELECT overall_band_score, feedback_json, created_at
+        SELECT created_at
         FROM public.writing_feedback_current
         WHERE essay_id = e.id
         LIMIT 1
@@ -2045,8 +2116,8 @@ paged_enriched AS (
             'student_full_name', p.student_full_name,
             'student_code', p.student_code,
             'deadline', (SELECT MIN(a.deadline) FROM public.writing_assignments AS a WHERE a.essay_id = p.id),
-            'band', p.band,
-            'feedback_json', p.feedback_json,
+            'band', fb_row.overall_band_score,
+            'feedback_json', CASE WHEN p.task_type = 'task1_academic' THEN fb_row.feedback_json ELSE NULL END,
             'waited_from', p.waited_from,
             'next_lesson_date', p.next_lesson_date,
             'cohort', CASE
@@ -2065,6 +2136,12 @@ paged_enriched AS (
             END
         ) AS row_json
     FROM paged AS p
+    LEFT JOIN LATERAL (
+        SELECT overall_band_score, feedback_json
+        FROM public.writing_feedback_current
+        WHERE essay_id = p.id
+        LIMIT 1
+    ) AS fb_row ON TRUE
     LEFT JOIN LATERAL (
         SELECT id, status, claimed_by, claimed_at
         FROM public.instructor_reviews
@@ -2143,27 +2220,31 @@ async def alist_essays_page_pg(
     effective_mock = True if (mock is True or mock_exam_id is not None) else mock
     needle = (query or "").strip().lower() or None
 
-    async with engine.connect() as conn:
-        result = await conn.execute(
-            _PG_QUEUE_SQL,
-            {
-                "today_date": today_date,
-                "today_iso": today_iso,
-                "status": status,
-                "mock": effective_mock,
-                "mock_exam_id": uuid.UUID(mock_exam_id) if mock_exam_id else None,
-                "cohort_id": uuid.UUID(cohort_id) if cohort_id else None,
-                "needle": needle,
-                "overdue": bool(overdue),
-                "overdue_hours": overdue_hours,
-                "now_ts": effective_now,
-                "ai_failed": bool(ai_failed),
-                "sort_next_lesson": sort == "next_lesson",
-                "limit": max(1, min(int(limit), 100)),
-                "offset": max(0, int(offset)),
-            },
-        )
-        raw_payload = result.scalar_one()
+    try:
+        async with engine.connect() as conn:
+            result = await conn.execute(
+                _PG_QUEUE_SQL,
+                {
+                    "today_date": today_date,
+                    "today_iso": today_iso,
+                    "status": status,
+                    "mock": effective_mock,
+                    "mock_exam_id": uuid.UUID(mock_exam_id) if mock_exam_id else None,
+                    "cohort_id": uuid.UUID(cohort_id) if cohort_id else None,
+                    "needle": needle,
+                    "overdue": bool(overdue),
+                    "overdue_hours": overdue_hours,
+                    "now_ts": effective_now,
+                    "ai_failed": bool(ai_failed),
+                    "sort_next_lesson": sort == "next_lesson",
+                    "limit": max(1, min(int(limit), 100)),
+                    "offset": max(0, int(offset)),
+                },
+            )
+            raw_payload = result.scalar_one()
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("[essays] pg queue query failed (status=%s sort=%s)", status, sort)
+        raise HTTPException(503, "Không thể tải hàng chờ Writing từ cơ sở dữ liệu.") from exc
 
     if isinstance(raw_payload, str):
         raw_payload = json.loads(raw_payload)
@@ -2192,6 +2273,7 @@ async def alist_essays_page_pg(
 def _list_essays_page_python(
     *,
     status: Optional[str],
+    statuses_filter: Optional[tuple[str, ...]] = None,
     cohort_id: Optional[str],
     mock: Optional[bool],
     mock_exam_id: Optional[str],
@@ -2203,6 +2285,7 @@ def _list_essays_page_python(
     overdue_hours: Optional[int],
     ai_failed: bool,
     now: datetime,
+    count_only: bool = False,
 ) -> dict:
     if mock_exam_id is not None:
         if mock is False:
@@ -2267,6 +2350,8 @@ def _list_essays_page_python(
         q = supabase_admin.table("writing_essays").select(_QUEUE_SELECT).is_("deleted_at", "null").order("id")
         if status:
             q = q.eq("status", status)
+        elif statuses_filter:
+            q = q.in_("status", list(statuses_filter))
         if mock is True or mock_exam_id is not None:
             q = q.not_.is_("sitting_id", "null")
         elif mock is False:
@@ -2302,23 +2387,17 @@ def _list_essays_page_python(
     if need_fb_dates:
         essay_ids = sorted({str(r["id"]) for r in raw_rows if r.get("id")})
         try:
-            if len(essay_ids) <= 200:
+            for chunk in _chunked_ids(essay_ids, 200):
                 fb_rows = (
                     supabase_admin.table("writing_feedback_current")
                     .select("essay_id, created_at")
-                    .in_("essay_id", essay_ids)
+                    .in_("essay_id", chunk)
                     .execute()
                 ).data or []
-            else:
-                fb_rows = _paged_table_rows(
-                    lambda: supabase_admin.table("writing_feedback_current")
-                    .select("essay_id, created_at")
-                    .order("essay_id")
-                )
-            for f in fb_rows:
-                eid = str(f.get("essay_id") or "")
-                if eid and f.get("created_at") and eid not in fb_created:
-                    fb_created[eid] = f["created_at"]
+                for f in fb_rows:
+                    eid = str(f.get("essay_id") or "")
+                    if eid and f.get("created_at") and eid not in fb_created:
+                        fb_created[eid] = f["created_at"]
         except Exception as exc:  # noqa: BLE001
             logger.warning("[essays] feedback created_at lookup failed: %s", exc)
 
@@ -2340,20 +2419,16 @@ def _list_essays_page_python(
                         cohort_next[cid] = ldate
             if cohort_next:
                 unique_sids = sorted({str(r["student_id"]) for r in raw_rows if r.get("student_id")})
-                if len(unique_sids) <= 200:
-                    memberships = (
-                        supabase_admin.table("student_cohort_memberships")
-                        .select("student_id, cohort_id")
-                        .in_("student_id", unique_sids)
-                        .eq("is_active", True)
-                        .execute()
-                    ).data or []
-                else:
-                    memberships = _paged_table_rows(
-                        lambda: supabase_admin.table("student_cohort_memberships")
-                        .select("student_id, cohort_id")
-                        .eq("is_active", True)
-                        .order("student_id")
+                memberships: list[dict] = []
+                for chunk in _chunked_ids(unique_sids, 200):
+                    memberships.extend(
+                        (
+                            supabase_admin.table("student_cohort_memberships")
+                            .select("student_id, cohort_id")
+                            .in_("student_id", chunk)
+                            .eq("is_active", True)
+                            .execute()
+                        ).data or []
                     )
                 for m in memberships:
                     sid = str(m.get("student_id") or "")
@@ -2417,6 +2492,17 @@ def _list_essays_page_python(
                     remaining_today += 1
 
     total = len(filtered_rows)
+    if count_only:
+        return {
+            "items": [],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "total_complete": True,
+            "remaining": remaining,
+            "remaining_today_classes": remaining_today,
+            "overdue_hours": overdue_hours,
+        }
     page_rows = [dict(r) for r in filtered_rows[offset:offset + limit]]
     for r in page_rows:
         r.pop("_waited_from_sort", None)
@@ -2546,16 +2632,46 @@ def list_essays_page(
 
     today_iso = _vn_today_iso(effective_now)
     is_waiting_scope = (status in (None, "graded", "reviewed")) and not ai_failed
-    remaining = total if is_waiting_scope else 0
     if not is_waiting_scope:
+        remaining = 0
         remaining_today = 0
-    elif total <= len(items):
+    elif offset == 0 and total <= len(items):
+        remaining = sum(1 for r in items if r.get("status") in _WAITING_QUEUE_STATUSES)
         remaining_today = sum(
             1 for r in items
             if r.get("status") in _WAITING_QUEUE_STATUSES and r.get("next_lesson_date") == today_iso
         )
+    elif status in _WAITING_QUEUE_STATUSES:
+        remaining = total
+        remaining_today = _count_today_classes_without_rows(
+            today_iso,
+            status=status,
+            mock=mock,
+            cohort_id=cohort_id,
+            query=query,
+            overdue=overdue,
+            overdue_hours=overdue_hours,
+            now=effective_now,
+        )
     else:
-        remaining_today = _count_today_classes_without_rows(today_iso, mock=mock, cohort_id=cohort_id)
+        counts = _list_essays_page_python(
+            status=status,
+            statuses_filter=_WAITING_QUEUE_STATUSES,
+            cohort_id=cohort_id,
+            mock=mock,
+            mock_exam_id=mock_exam_id,
+            query=query,
+            overdue=overdue,
+            sort="recent",
+            limit=1,
+            offset=0,
+            overdue_hours=overdue_hours,
+            ai_failed=ai_failed,
+            now=effective_now,
+            count_only=True,
+        )
+        remaining = counts["remaining"]
+        remaining_today = counts["remaining_today_classes"]
 
     return {
         "items": items,

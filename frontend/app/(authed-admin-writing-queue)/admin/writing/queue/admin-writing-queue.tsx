@@ -313,20 +313,45 @@ export function AdminWritingQueue() {
   });
 
   const handleReviewClaim = async (row: QueueRow, action: 'claim' | 'release') => {
-    if (!row.review || busyId) return;
+    const account = profile.id;
+    if (!row.review || !account || mutationAccount.current === account) return;
+    const view = viewKey;
+    const operationId = ++mutationSequence.current;
+    mutationAccount.current = account;
     setBusyId(row.id);
     setBanner(null);
     try {
       await window.api.post<unknown>(`/admin/instructor/reviews/${encodeURIComponent(row.review.id)}/${action}`, {});
-      await loadQueue(filters, true);
-      setBanner({
-        kind: 'success',
-        text: action === 'claim' ? 'Đã nhận chấm bài này.' : 'Đã trả bài về hàng chờ.',
-      });
+      const loaded = await loadQueue(filters, true);
+      if (!loaded) {
+        throw new Error('Yêu cầu đã được tiếp nhận nhưng chưa đọc lại được trạng thái từ máy chủ. Hãy tải lại trước khi thao tác tiếp.');
+      }
+      const refreshedRow = loaded.find((item) => item.id === row.id);
+      if (refreshedRow) {
+        if (action === 'claim' && (refreshedRow.review?.status !== 'claimed' || refreshedRow.review?.claimedBy !== account)) {
+          throw new Error('Đã tải lại hàng chờ nhưng chưa xác nhận quyền nhận chấm thuộc tài khoản hiện tại.');
+        }
+        if (action === 'release' && refreshedRow.review && (refreshedRow.review.status !== 'queued' || refreshedRow.review.claimedBy)) {
+          throw new Error('Đã tải lại hàng chờ nhưng chưa xác nhận bài đã được thả về hàng chờ.');
+        }
+      }
+      if (profileId.current === account && currentViewKey.current === view && mutationSequence.current === operationId) {
+        setBanner({
+          kind: 'success',
+          text: action === 'claim' ? 'Đã nhận chấm bài này.' : 'Đã trả bài về hàng chờ.',
+        });
+      }
     } catch (caught) {
-      setBanner({ kind: 'error', text: messageOf(caught) });
+      if (profileId.current === account && currentViewKey.current === view && mutationSequence.current === operationId) {
+        setBanner({ kind: 'error', text: messageOf(caught) });
+      }
     } finally {
-      setBusyId(null);
+      if (mutationSequence.current === operationId && mutationAccount.current === account) {
+        mutationAccount.current = '';
+      }
+      if (profileId.current === account && mutationSequence.current === operationId) {
+        setBusyId(null);
+      }
     }
   };
 

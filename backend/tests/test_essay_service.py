@@ -1938,12 +1938,79 @@ def test_paginated_queue_1200_essays_enriches_only_selected_page_and_bounds_db_c
 
     assert out["total"] == 1200
     assert len(out["items"]) == 25
-    # Enrichment tables are queried once and only for the 25 selected page rows, never per-lane chunks.
+    # Enrichment tables are queried once and only for the 25 selected page rows;
+    # metadata scans over >200 rows use bounded 200-ID chunks, never full-table scans.
     assert sum(1 for c in fake.calls if c["table"] == "students") == 1
     assert sum(1 for c in fake.calls if c["table"] == "cohorts") == 1
     assert sum(1 for c in fake.calls if c["table"] == "instructor_reviews") == 1
     assert sum(1 for c in fake.calls if c["table"] == "writing_assignments") == 1
-    assert len(fake.calls) <= 12
+    for table in ("writing_feedback", "student_cohort_memberships"):
+        tcalls = [c for c in fake.calls if c["table"] == table]
+        assert tcalls and all(
+            any(op == "in_" and len(vals) <= 200 for op, _col, vals in c["filters"])
+            for c in tcalls
+        )
+    assert len(fake.calls) <= 22
+
+
+def test_alist_essays_page_pg_projects_feedback_json_only_on_page_and_handles_pg_failure(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    sql_text = essay_service._PG_QUEUE_SQL.text
+    filtered_part, paged_part = sql_text.split("paged_enriched AS", 1)
+    assert "feedback_json" not in filtered_part
+    assert "feedback_json" in paged_part
+
+    conn_ctx = MagicMock()
+    conn_ctx.__aenter__ = AsyncMock(side_effect=RuntimeError("pg connection dropped"))
+    conn_ctx.__aexit__ = AsyncMock(return_value=False)
+    fake_engine = MagicMock(connect=lambda: conn_ctx)
+
+    monkeypatch.setattr(essay_service.settings, "DATABASE_URL", "postgresql://u:p@localhost/db")
+    essay_service.set_queue_pg_engine(fake_engine, loop_id=0)
+    try:
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(essay_service.alist_essays_page_pg(limit=25, offset=0))
+        assert exc.value.status_code == 503
+    finally:
+        essay_service.set_queue_pg_engine(None)
+
+
+def test_list_essays_page_postgrest_counts_filtered_waiting_and_today_on_multi_page():
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    essays = [
+        {"id": "e1", "student_id": "s-today", "task_type": "task2", "status": "graded", "analysis_level": 3, "selected_model": "m", "word_count": 260, "created_at": "2026-09-14T00:00:00Z", "delivered_at": None, "error_message": None, "sitting_id": None, "grading_skipped_at": None},
+        {"id": "e2", "student_id": "s-today", "task_type": "task2", "status": "delivered", "analysis_level": 3, "selected_model": "m", "word_count": 260, "created_at": "2026-09-14T00:00:00Z", "delivered_at": "2026-09-14T01:00:00Z", "error_message": None, "sitting_id": None, "grading_skipped_at": None},
+        {"id": "e3", "student_id": "s-later", "task_type": "task2", "status": "reviewed", "analysis_level": 3, "selected_model": "m", "word_count": 260, "created_at": "2026-09-14T00:00:00Z", "delivered_at": None, "error_message": None, "sitting_id": None, "grading_skipped_at": None},
+        {"id": "e4", "student_id": "s-today", "task_type": "task2", "status": "failed", "analysis_level": 3, "selected_model": "m", "word_count": 260, "created_at": "2026-09-14T00:00:00Z", "delivered_at": None, "error_message": "err", "sitting_id": None, "grading_skipped_at": None},
+    ]
+    fake = _FakeSupabase(responses={
+        ("fn_admin_writing_queue_page", "rpc"): {
+            "essay_ids": ["e1"],
+            "essay_rows": [{**essays[0], "student_full_name": "Lan Today", "student_code": "S1", "deadline": None}],
+            "total": 4,
+        },
+        ("writing_essays", "select"): essays,
+        ("students", "select"): [
+            {"id": "s-today", "full_name": "Lan Today", "student_code": "S1"},
+            {"id": "s-later", "full_name": "Lan Later", "student_code": "S2"},
+        ],
+        ("class_lessons", "select"): [
+            {"cohort_id": "c-today", "lesson_date": "2026-09-15"},
+            {"cohort_id": "c-later", "lesson_date": "2026-09-19"},
+        ],
+        ("student_cohort_memberships", "select"): [
+            {"student_id": "s-today", "cohort_id": "c-today", "is_active": True},
+            {"student_id": "s-later", "cohort_id": "c-later", "is_active": True},
+        ],
+        ("cohorts", "select"): [{"id": "c-today", "name": "Hôm nay"}],
+    })
+    with patch.object(essay_service, "supabase_admin", fake):
+        out = essay_service.list_essays_page(status=None, query="Lan", limit=1, offset=0, now=fixed_now)
+    assert out["total"] == 4
+    assert out["remaining"] == 2
+    assert out["remaining_today_classes"] == 1
 
 
 def test_alist_essays_page_pg_executes_single_bounded_sql_query(monkeypatch):

@@ -181,6 +181,35 @@ describe('G09-T17 unified queue UI (FR-060, FR-064, FR-066, FR-068, FR-069)', ()
       expect(post).toHaveBeenCalledWith('/admin/instructor/reviews/rev-1/claim', {});
     });
   });
+
+  it('requires truthful readback ownership on claim/release and surfaces error if readback fails or stays unclaimed', async () => {
+    nav.params = new URLSearchParams();
+    (getAdminCohorts as any).mockResolvedValue({ cohorts: [] });
+    const baseRow = {
+      id: 'essay-1', student_id: 'stu-1', student_full_name: 'Lê Minh', student_code: 'S1',
+      task_type: 'task2', status: 'graded', analysis_level: 3, selected_model: 'gemini-2.5-pro',
+      word_count: 280, created_at: '2026-12-03T07:00:00Z',
+      review: { id: 'rev-1', status: 'queued', claimed_by: null, claimed_by_name: null, claimed_at: null },
+    };
+    let readCall = 0;
+    (getAdminWritingQueuePage as any).mockImplementation(async () => {
+      readCall += 1;
+      if (readCall === 2) throw new Error('network error');
+      return { items: [baseRow], total: 1, total_complete: true, limit: 25, offset: 0, remaining: 1, remaining_today_classes: 0, overdue_hours: 24 };
+    });
+    const post = vi.fn().mockResolvedValue({ id: 'rev-1', status: 'claimed' });
+    Object.defineProperty(window, 'api', { configurable: true, value: { post, get: vi.fn() } });
+
+    render(<AdminWritingQueue />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Nhận chấm' }));
+    expect(await screen.findByText(/chưa đọc lại được trạng thái/i)).toBeTruthy();
+    expect(screen.queryByText('Đã nhận chấm bài này.')).toBeNull();
+
+    // Even if readback succeeds, unconfirmed claim ownership must not claim success.
+    fireEvent.click(screen.getByRole('button', { name: 'Nhận chấm' }));
+    expect(await screen.findByText(/chưa xác nhận quyền nhận chấm/i)).toBeTruthy();
+    expect(screen.queryByText('Đã nhận chấm bài này.')).toBeNull();
+  });
 });
 
 describe('G09-T17 grade workspace enhancements (FR-061, FR-065, FR-067, FR-069)', () => {
@@ -356,5 +385,116 @@ describe('G09-T17 grade workspace enhancements (FR-061, FR-065, FR-067, FR-069)'
     expect(screen.queryByRole('button', { name: '✓ Trả bài cho học viên' })).toBeNull();
     expect(screen.queryByRole('button', { name: '↩ Thu hồi bài' })).toBeNull();
     expect(document.querySelector('#hide-subbands-wrap')).toBeNull();
+  });
+
+  it('keeps J/K/Ctrl+Enter active when lightbox dialog has hidden class, forwards instructor note on Ctrl+Enter, and updates queue counter after deliver', async () => {
+    nav.params = new URLSearchParams({ essay_id: 'essay-inst', from: 'queue' });
+    sessionStorage.setItem('gradeQueue', JSON.stringify({
+      accountId: 'admin-1', contextKey: '', ids: ['essay-inst', 'essay-next'], i: 0,
+      remaining: 7, remainingTodayClasses: 2,
+    }));
+    let deliverCount = 0;
+    const get = vi.fn(async (url: string) => {
+      if (url.includes('/admin/instructor/queue')) {
+        return [{ review: { id: 'rev-inst', status: 'claimed', claimed_by: 'admin-1', claimed_at: '2026-12-03T07:00:00Z', instructor_note: 'Keep working on cohesion' } }];
+      }
+      if (url.includes('/essay-queue')) {
+        return { items: [], total: 0, remaining: deliverCount > 0 ? 6 : 7, remaining_today_classes: deliverCount > 0 ? 1 : 2 };
+      }
+      return {
+        ...BASE_ESSAY,
+        id: 'essay-inst',
+        grading_tier: 'instructor',
+        status: 'reviewed',
+        instructor_note: 'Keep working on cohesion',
+      };
+    });
+    const post = vi.fn(async () => { deliverCount += 1; return { status: 'delivered' }; });
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, post } });
+
+    render(<AdminWritingGradeBehavior />);
+    expect(await screen.findByText(/còn 7 bài · 2 bài của lớp học hôm nay/)).toBeTruthy();
+
+    // Closed image lightbox leaves .av-lightbox.hidden[role="dialog"] in DOM; shortcuts must still work.
+    const lightbox = document.createElement('div');
+    lightbox.className = 'av-lightbox hidden';
+    lightbox.setAttribute('role', 'dialog');
+    lightbox.setAttribute('aria-modal', 'true');
+    document.body.appendChild(lightbox);
+
+    fireEvent.keyDown(window, { key: 'j' });
+    expect(nav.locationHref).toBe('/admin/writing/grade?essay_id=essay-next&from=queue');
+    nav.locationHref = '';
+
+    fireEvent.change(screen.getByLabelText('Tin nhắn cho học viên (tùy chọn)'), { target: { value: 'Updated note for student' } });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true });
+    });
+    expect(confirmSpy).toHaveBeenCalledWith('Deliver bài này cho học viên?');
+    expect(post).toHaveBeenCalledWith('/admin/instructor/reviews/rev-inst/deliver', { instructor_note: 'Updated note for student' });
+    expect(JSON.parse(sessionStorage.getItem('gradeQueue') || '{}').remaining).toBe(6);
+    expect(nav.locationHref).toBe('/admin/writing/grade?essay_id=essay-next&from=queue');
+    lightbox.remove();
+  });
+
+  it('refreshes #grade-queue-count in place after standard deliver and hides instructor deliver button on mock essays', async () => {
+    nav.params = new URLSearchParams({ essay_id: 'essay-std', from: 'queue' });
+    sessionStorage.setItem('gradeQueue', JSON.stringify({
+      accountId: 'admin-1', contextKey: '', ids: ['essay-std', 'essay-next'], i: 0,
+      remaining: 5, remainingTodayClasses: 2,
+    }));
+    const get = vi.fn(async (url: string) => {
+      if (url.includes('/essay-queue')) return { items: [], total: 0, remaining: 4, remaining_today_classes: 1 };
+      return { ...BASE_ESSAY, id: 'essay-std', status: 'reviewed' };
+    });
+    const post = vi.fn().mockResolvedValue({ status: 'delivered' });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, post } });
+
+    const { unmount } = render(<AdminWritingGradeBehavior />);
+    expect(await screen.findByText(/còn 5 bài · 2 bài của lớp học hôm nay/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '✓ Trả bài cho học viên' }));
+    expect(await screen.findByText(/còn 4 bài · 1 bài của lớp học hôm nay/)).toBeTruthy();
+    unmount();
+
+    // Mock essay with claimed instructor review must expose ZERO manual deliver buttons (M5).
+    nav.params = new URLSearchParams({ essay_id: 'essay-mock-inst', from: 'queue', mocklane: '1' });
+    const mockGet = vi.fn(async (url: string) => {
+      if (url.includes('/admin/instructor/queue')) {
+        return [{ review: { id: 'rev-mock', status: 'claimed', claimed_by: 'admin-1', claimed_at: '2026-12-03T07:00:00Z' } }];
+      }
+      if (url.includes('/essay-queue')) return { items: [], total: 0, remaining: 1, remaining_today_classes: 0 };
+      return {
+        ...BASE_ESSAY,
+        id: 'essay-mock-inst',
+        sitting_id: 'sit-9',
+        grading_tier: 'instructor',
+        status: 'reviewed',
+      };
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get: mockGet, post: vi.fn() } });
+    render(<AdminWritingGradeBehavior />);
+    expect(await screen.findByText('🟢 Bạn đang giữ bài này')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Trả bài cho học viên/ })).toBeNull();
+    expect(screen.getByRole('button', { name: '↩ Thả bài' })).toBeTruthy();
+  });
+
+  it('shows accessible failed alert fallback in WritingStatusPanel when error_message is empty', async () => {
+    nav.params = new URLSearchParams({ essay_id: 'essay-fail-empty', from: 'queue', panel: 'status' });
+    const get = vi.fn(async (url: string) => {
+      if (url.includes('/status')) {
+        return {
+          essay_id: 'essay-fail-empty', status: 'failed', error_message: null, eta_seconds: 60,
+          grading_tier: 'standard', created_at: '2026-12-03T08:00:00Z',
+          attempt_count: 3, max_attempts: 3, attempt_failures: 3, last_failure: null,
+        };
+      }
+      return { ...BASE_ESSAY, id: 'essay-fail-empty', status: 'failed', feedback: null };
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, post: vi.fn() } });
+    render(<AdminWritingGradeBehavior />);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/chưa có chi tiết lỗi/i);
   });
 });

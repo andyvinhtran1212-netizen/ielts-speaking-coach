@@ -205,8 +205,10 @@ export function WritingStatusPanel({
             Lượt chạy: {data.attemptCount || 'Chưa bắt đầu'}{data.attemptCount ? ` / ${data.maxAttempts}` : ''} · Số lần thử lại: {data.attemptFailures}
             {data.lastFailure ? ` · Lỗi gần nhất (lần ${data.lastFailure.attempt}): ${data.lastFailure.message || data.lastFailure.kind || 'Không rõ'}` : ''}
           </p>
-          {data.status === 'failed' && data.errorMessage && (
-            <p className="aw-alert aw-alert--error" role="alert">{data.errorMessage}</p>
+          {data.status === 'failed' && (
+            <p className="aw-alert aw-alert--error" role="alert">
+              {data.errorMessage || 'Lượt chấm thất bại nhưng chưa có chi tiết lỗi từ máy chủ.'}
+            </p>
           )}
         </div>
       )}
