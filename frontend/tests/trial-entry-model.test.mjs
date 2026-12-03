@@ -18,7 +18,7 @@ const config = (writing = {}, speaking = {}) => ({
   writing: skill({ per_user_daily: { task1: 2, task2: 3 }, ...writing }),
   speaking: skill({ per_user_daily: { part2: 4 }, ...speaking }),
 });
-const ELIGIBLE = { status: 200 };
+const ELIGIBLE = { status: 200, eligible: true };
 const NOT_ELIGIBLE = { status: 403, code: 'trial_not_eligible' };
 
 describe('trialEntryView', () => {
@@ -61,11 +61,14 @@ describe('trialEntryView', () => {
     assert.equal(trialEntryView(null, NOT_ELIGIBLE), 'hidden');
   });
 
-  test('(e) 200 with eligible:false and api.js\'s string detail both hide the entry', () => {
+  test('(e) 200 with eligible:false and api.js\'s string detail both hide the entry; missing/non-boolean eligible fails closed to paused', () => {
     assert.equal(trialEntryView(config(), { status: 200, eligible: false }), 'hidden');
     assert.equal(trialEntryView(config(), { status: 403, detail: 'trial_not_eligible' }), 'hidden');
     assert.equal(trialEntryView(config(), { status: 200, eligible: true }), 'open');
-    assert.equal(trialEntryView(config(), { status: 200 }), 'open');
+    assert.equal(trialEntryView(config(), { status: 200 }), 'paused');
+    assert.equal(trialEntryView(config(), { status: 200, eligible: 'true' }), 'paused');
+    assert.equal(trialEntryView(config(), { status: 200, eligible: 1 }), 'paused');
+    assert.equal(trialEntryView(config(), { status: 200, eligible: null }), 'paused');
   });
 
   test('indeterminate status failures fail closed to paused for signed-in viewer', () => {
@@ -155,6 +158,10 @@ describe('loadTrialEntry', () => {
     assert.equal((await loadTrialEntry(fakeApi({ statusError: { status: 429, detail: 'trial_read_limit' } }), true)).view, 'paused');
     assert.equal((await loadTrialEntry(fakeApi({ statusError: { status: 503, detail: 'trial_unavailable' } }), true)).view, 'paused');
     assert.equal((await loadTrialEntry(fakeApi({ statusBody: null }), true)).view, 'paused');
+    assert.equal((await loadTrialEntry(fakeApi({ statusBody: {} }), true)).view, 'paused');
+    assert.equal((await loadTrialEntry(fakeApi({ statusBody: { open: true, eligible: 'true' } }), true)).view, 'paused');
+    assert.equal((await loadTrialEntry(fakeApi({ statusBody: { open: true, eligible: 1 } }), true)).view, 'paused');
+    assert.equal((await loadTrialEntry(fakeApi({ statusBody: { open: true, eligible: null } }), true)).view, 'paused');
   });
 
   test('config error: paused, and it does not throw', async () => {

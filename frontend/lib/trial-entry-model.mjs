@@ -34,9 +34,10 @@ export function trialEntryView(publicConfig, viewerStatus) {
   if (viewerStatus) {
     if (viewerStatus.eligible === false) return 'hidden';
     if (viewerStatus.status === 403 && (viewerStatus.code === 'trial_not_eligible' || viewerStatus.detail === 'trial_not_eligible')) return 'hidden';
-    // Signed-in status read is indeterminate (401, non-eligibility 403, 429, 5xx, network, malformed):
-    // fail closed to the Library fallback rather than falling through to publicConfig ('open').
-    if (viewerStatus.status !== 200) return 'paused';
+    // Signed-in status read is indeterminate (401, non-eligibility 403, 429, 5xx, network, malformed)
+    // or lacks an explicit boolean `eligible === true`: fail closed to the Library fallback
+    // rather than falling through to publicConfig ('open').
+    if (viewerStatus.status !== 200 || viewerStatus.eligible !== true) return 'paused';
   }
   const skills = [skillOf(publicConfig, 'writing'), skillOf(publicConfig, 'speaking')];
   if (skills.some((s) => s && s.open === true)) return 'open';
@@ -101,7 +102,9 @@ export async function loadTrialEntry(api, signedIn) {
   if (signedIn) {
     try {
       const body = await api.getWith('/api/trial/status', undefined, opts);
-      viewer = body && typeof body === 'object' ? { status: 200, eligible: body.eligible } : { status: 0 };
+      viewer = body && typeof body === 'object' && typeof body.eligible === 'boolean'
+        ? { status: 200, eligible: body.eligible }
+        : { status: 0 };
     } catch (error) {
       const e = error && typeof error === 'object' ? error : {};
       viewer = { status: e.status ?? 0, code: e.code, detail: e.detail };

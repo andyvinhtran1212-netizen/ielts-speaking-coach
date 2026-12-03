@@ -216,4 +216,26 @@ describe('HomeFrame + useTrialEntry auth-state transitions', () => {
     expect(screen.queryByRole('link', { name: /Chấm thử một bài miễn phí/ })).toBeNull();
     expect(screen.getByRole('link', { name: 'Đọc thử Thư viện miễn phí' })).toBeTruthy();
   });
+
+  it.each([
+    {},
+    { open: true, eligible: 'true' },
+    { open: true, eligible: 1 },
+    { open: true, eligible: null },
+  ])('fails closed to paused (Library CTA) when signed-in /api/trial/status returns 200 without boolean eligible (%o)', async (body) => {
+    (window as unknown as { api: unknown }).api = {
+      getWith: (path: string) => {
+        if (path === '/api/trial/public-config') return Promise.resolve(OPEN_CONFIG);
+        if (path === '/api/trial/status') return Promise.resolve(body);
+        throw new Error(`unexpected path ${path}`);
+      },
+    };
+
+    authState.current = { status: 'signed-in', user: { id: 'user-d', email: 'd@test.example' } };
+    renderHome();
+    await flush();
+
+    expect(screen.queryByRole('link', { name: /Chấm thử một bài miễn phí/ })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Đọc thử Thư viện miễn phí' })).toBeTruthy();
+  });
 });
