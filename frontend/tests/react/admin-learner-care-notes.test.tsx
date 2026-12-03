@@ -405,13 +405,80 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     expect(api.postWith).toHaveBeenCalledTimes(1);
 
     fireEvent.click(reloadBtn);
-    await screen.findByText('Ghi chú chưa đọc lại');
-    expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(false);
-    // Committed note was reconciled into the list and the old draft cleared so a follow-up submit never double-creates.
-    expect(textarea.value).toBe('');
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu ghi chú' }));
+    const list = await screen.findByRole('list');
+    await within(list).findByText('Ghi chú chưa đọc lại');
+    // Without a server-confirmed note ID, keep the draft and anti-duplicate lock in unverified state (no false success).
+    expect(textarea.value).toBe('Ghi chú chưa đọc lại');
+    expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/Chưa xác minh được lần gửi vừa rồi/)).toBeTruthy();
+    expect(screen.queryByText(/đã được lưu và đã hiển thị/i)).toBeNull();
+    fireEvent.submit(textarea.closest('form') as HTMLFormElement);
     expect(api.postWith).toHaveBeenCalledTimes(1);
-    expect(screen.getAllByText('Ghi chú chưa đọc lại')).toHaveLength(1);
+    expect(within(list).getAllByText('Ghi chú chưa đọc lại')).toHaveLength(1);
+
+    // Once the admin confirms the note is already in the list, discarding the draft unlocks compose without re-POSTing.
+    fireEvent.click(screen.getByRole('button', { name: 'Xoá bản nháp' }));
+    expect(textarea.value).toBe('');
+    expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(api.postWith).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps draft and unverified state without claiming success when POST fails before initial load and reload returns an older matching note', async () => {
+    const olderDuplicate = {
+      ...editableNote,
+      id: 'note-older-duplicate',
+      body: 'Ghi chú trùng nội dung cũ',
+      next_action: 'Gọi phụ huynh',
+      due_on: '2026-11-28',
+    };
+    let resolveInitialList: (v: { items: Array<Record<string, unknown>> }) => void = () => undefined;
+    let listReadCount = 0;
+    api.getWith.mockImplementation((path: string) => {
+      if (String(path).endsWith('/care-notes')) {
+        listReadCount += 1;
+        if (listReadCount === 1) {
+          return new Promise((resolve) => { resolveInitialList = resolve; });
+        }
+        return Promise.resolve({ items: [olderDuplicate, initialNote] });
+      }
+      return Promise.resolve(detail());
+    });
+    api.postWith.mockRejectedValueOnce(Object.assign(new Error('Gateway timeout'), { status: 504 }));
+
+    render(<AdminLearnerProfile learnerRef={U} />);
+    const textarea = await screen.findByLabelText('Nội dung ghi chú') as HTMLTextAreaElement;
+    // Initial GET /care-notes is still pending (items === null) when admin submits with blank optional fields.
+    expect(screen.getByText('Đang tải ghi chú…')).toBeTruthy();
+
+    fireEvent.change(textarea, { target: { value: 'Ghi chú trùng nội dung cũ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu ghi chú' }));
+
+    const reloadBtn = await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    await act(async () => {
+      resolveInitialList({ items: [olderDuplicate, initialNote] });
+      await Promise.resolve();
+    });
+
+    fireEvent.click(reloadBtn);
+    const list = await screen.findByRole('list');
+    await within(list).findByText('Ghi chú trùng nội dung cũ');
+
+    // Older identical note MUST NOT verify the failed POST: keep draft, unverified state, lock, and zero success banner.
+    expect(textarea.value).toBe('Ghi chú trùng nội dung cũ');
+    expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/Chưa xác minh được lần gửi vừa rồi/)).toBeTruthy();
+    expect(screen.queryByText(/đã được lưu và đã hiển thị/i)).toBeNull();
+    expect(screen.queryByText('Đã lưu ghi chú chăm sóc.')).toBeNull();
+    expect(api.postWith).toHaveBeenCalledTimes(1);
+
+    // Admin sees the POST was not recorded and explicitly unlocks to retry once.
+    api.postWith.mockResolvedValueOnce({
+      note: { ...editableNote, id: 'note-retried', body: 'Ghi chú trùng nội dung cũ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Cho phép gửi lại' }));
+    expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu ghi chú' }));
+    await waitFor(() => { expect(api.postWith).toHaveBeenCalledTimes(2); });
   });
 
   it('refreshes parent summary when recovering a 503 care_note_saved_unreadable edit', async () => {

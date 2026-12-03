@@ -29,18 +29,7 @@ type Banner = { kind: 'success' | 'error'; text: string };
 type Editing = { ctx: string; id: string; body: string; nextAction: string; dueOn: string };
 type ReloadPrompt = { ctx: string; text: string; lockCreate: boolean; lockNotes: boolean };
 type CareNoteChangedOpts = { reloadNotes?: boolean };
-type PendingCreate = {
-  ctx: string;
-  payload: { body: string; next_action?: string | null; due_on?: string | null };
-  priorIds: Set<string> | null;
-};
-
-function matchesSubmittedNote(note: CareNoteWire, payload: PendingCreate['payload']): boolean {
-  if ((note.body ?? '').trim() !== payload.body) return false;
-  if (payload.next_action && (note.next_action ?? null) !== payload.next_action) return false;
-  if (payload.due_on && (note.due_on ?? null) !== payload.due_on) return false;
-  return true;
-}
+type UnverifiedCreate = { ctx: string; confirmedNoteId: string | null };
 
 function isIndeterminateWriteError(caught: unknown): boolean {
   const err = (caught ?? {}) as { status?: unknown; code?: unknown };
@@ -80,7 +69,6 @@ export function LearnerCareNotesTab({
   }, []);
 
   const loadSeq = useRef(0);
-  const pendingCreateRef = useRef<PendingCreate | null>(null);
   const composeRef = useRef<HTMLTextAreaElement>(null);
 
   const [notesFor, setNotesFor] = useState<{ ctx: string; items: CareNoteWire[] | null; error: string | null } | null>(null);
@@ -91,6 +79,7 @@ export function LearnerCareNotesTab({
   const [nextAction, setNextAction] = useState('');
   const [dueOn, setDueOn] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [unverifiedCreate, setUnverifiedCreate] = useState<UnverifiedCreate | null>(null);
 
   const [editing, setEditing] = useState<Editing | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
@@ -103,7 +92,7 @@ export function LearnerCareNotesTab({
 
   // Reset form and local edit/confirm state when switching learners.
   useEffect(() => {
-    pendingCreateRef.current = null;
+    setUnverifiedCreate(null);
     setBody('');
     setNextAction('');
     setDueOn('');
@@ -168,25 +157,20 @@ export function LearnerCareNotesTab({
     try {
       const result = await loadNotes();
       if (!result.ok || !mounted.current || ctxRef.current !== capturedCtx) return;
-      const pending = pendingCreateRef.current;
-      let reconciled = false;
-      if (pending && pending.ctx === capturedCtx) {
-        reconciled = result.items.some((note) => (
-          (!pending.priorIds || !note.id || !pending.priorIds.has(note.id))
-          && matchesSubmittedNote(note, pending.payload)
-        ));
-        pendingCreateRef.current = null;
-        if (reconciled) {
-          setBody((cur) => (cur.trim() === pending.payload.body ? '' : cur));
-          setNextAction((cur) => ((cur.trim() || null) === (pending.payload.next_action ?? null) ? '' : cur));
-          setDueOn((cur) => ((cur || null) === (pending.payload.due_on ?? null) ? '' : cur));
-        }
+      const pending = unverifiedCreate && unverifiedCreate.ctx === capturedCtx ? unverifiedCreate : null;
+      let verifiedCreated = false;
+      if (pending?.confirmedNoteId && result.items.some((note) => note.id === pending.confirmedNoteId)) {
+        verifiedCreated = true;
+        setUnverifiedCreate(null);
+        setBody('');
+        setNextAction('');
+        setDueOn('');
       }
       setReloadPrompt(null);
       setFormError(null);
       if (hadPrompt) {
         await onChangedRef.current(
-          reconciled ? { kind: 'success', text: 'Ghi chú vừa rồi đã được lưu và đã hiển thị trong danh sách.' } : null,
+          verifiedCreated ? { kind: 'success', text: 'Ghi chú vừa rồi đã được lưu và đã hiển thị trong danh sách.' } : null,
         );
       }
     } finally {
@@ -196,7 +180,8 @@ export function LearnerCareNotesTab({
 
   const activePrompt = reloadPrompt && reloadPrompt.ctx === ctx ? reloadPrompt : null;
   const activeReload = activePrompt ? activePrompt.text : null;
-  const createLocked = Boolean(activePrompt?.lockCreate);
+  const activeUnverified = unverifiedCreate && unverifiedCreate.ctx === ctx ? unverifiedCreate : null;
+  const createLocked = Boolean(activePrompt?.lockCreate || activeUnverified);
   const notesLocked = Boolean(activePrompt?.lockNotes);
 
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
@@ -208,16 +193,13 @@ export function LearnerCareNotesTab({
       return;
     }
     const capturedCtx = ctxRef.current;
-    const priorIds = items !== null
-      ? new Set(items.map((note) => note.id).filter((id): id is string => typeof id === 'string' && id.length > 0))
-      : null;
     setBusy(true);
     setFormError(null);
     setActionError(null);
     try {
       await createCareNote(learnerRef, checked.payload);
       if (ctxRef.current !== capturedCtx) return;
-      pendingCreateRef.current = null;
+      setUnverifiedCreate(null);
       if (!mounted.current) {
         await onChangedRef.current(null, { reloadNotes: true });
         return;
@@ -241,7 +223,10 @@ export function LearnerCareNotesTab({
       }
       setFormError(info.text);
       if (info.reloadRecommended || indeterminate) {
-        pendingCreateRef.current = { ctx: capturedCtx, payload: checked.payload, priorIds };
+        const noteId = typeof (caught as { noteId?: unknown })?.noteId === 'string'
+          ? (caught as { noteId: string }).noteId
+          : '';
+        setUnverifiedCreate({ ctx: capturedCtx, confirmedNoteId: noteId || null });
         setReloadPrompt({
           ctx: capturedCtx,
           text: info.reloadRecommended ? info.text : `${info.text} Hãy tải lại ghi chú để kiểm tra trước khi gửi lại.`,
@@ -429,6 +414,35 @@ export function LearnerCareNotesTab({
             </label>
           </div>
           {formError ? <p className="la-warning" role="alert">{formError}</p> : null}
+          {activeUnverified && !activePrompt ? (
+            <div className="la-warning" role="alert">
+              <span>
+                Chưa xác minh được lần gửi vừa rồi đã lưu trên máy chủ hay chưa. Kiểm tra danh sách bên dưới rồi chọn mở khoá để gửi lại hoặc xoá bản nháp này.
+              </span>{' '}
+              <button
+                type="button"
+                className="adm-btn-secondary"
+                disabled={busy}
+                onClick={() => setUnverifiedCreate(null)}
+              >
+                Cho phép gửi lại
+              </button>{' '}
+              <button
+                type="button"
+                className="adm-btn-secondary"
+                disabled={busy}
+                onClick={() => {
+                  setUnverifiedCreate(null);
+                  setBody('');
+                  setNextAction('');
+                  setDueOn('');
+                  setFormError(null);
+                }}
+              >
+                Xoá bản nháp
+              </button>
+            </div>
+          ) : null}
           <div className="lp-note-form__actions">
             <button type="submit" className="adm-btn-primary" disabled={busy || createLocked}>
               {busy ? 'Đang lưu…' : 'Lưu ghi chú'}
