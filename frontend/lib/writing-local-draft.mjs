@@ -70,6 +70,51 @@ export function readLocalDraft(storage, accountId, assignmentId, now = Date.now(
   return { text: parsed.text, base: baseOf(parsed.base), savedAt: parsed.savedAt };
 }
 
+/**
+ * Every readable copy of this account (H99), newest first, for the read-only
+ * recovery list. The scan decodes the assignment id from the key, then reads
+ * through `readLocalDraft` so the 24-hour and malformed-copy rules are shared.
+ * `encodeURIComponent` escapes ':', so one account's prefix never matches
+ * another account's keys.
+ */
+export function listLocalDrafts(storage, accountId, now = Date.now()) {
+  if (!storage || typeof accountId !== 'string' || accountId === '') return [];
+  const prefix = PREFIX + encodeURIComponent(accountId) + ':';
+  const found = [];
+  try {
+    for (let i = 0; i < storage.length; i += 1) {
+      const name = storage.key(i);
+      if (name && name.startsWith(prefix)) found.push(name.slice(prefix.length));
+    }
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const encoded of found) {
+    let assignmentId;
+    try { assignmentId = decodeURIComponent(encoded); } catch { continue; }
+    const copy = readLocalDraft(storage, accountId, assignmentId, now);
+    if (copy) out.push({ assignmentId, ...copy });
+  }
+  return out.sort((a, b) => b.savedAt - a.savedAt);
+}
+
+/**
+ * After the server acknowledged a submission whose text was `submittedText`:
+ * drop the copy only when it is exactly that text. A copy that differs (typed
+ * after an ambiguous submit, or an unchosen competitor) is kept for recovery.
+ * Returns true when a differing copy was kept.
+ */
+export function settleSubmittedLocalDraft(storage, accountId, assignmentId, submittedText) {
+  const local = readLocalDraft(storage, accountId, assignmentId);
+  if (!local) return false;
+  if (local.text === submittedText) {
+    clearLocalDraft(storage, accountId, assignmentId);
+    return false;
+  }
+  return true;
+}
+
 export function clearLocalDraft(storage, accountId, assignmentId) {
   if (!storage || !ids(accountId, assignmentId)) return;
   try { storage.removeItem(key(accountId, assignmentId)); } catch { /* optional */ }
