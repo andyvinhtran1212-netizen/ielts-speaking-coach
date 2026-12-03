@@ -2625,7 +2625,7 @@ def _list_essays_page_python(
                 overdue_hours=overdue_hours,
                 now=now,
                 chunk_size=max(1, min(limit, 25)),
-                raise_on_lesson_error=is_waiting_scope,
+                raise_on_lesson_error=True,
                 raise_on_review_error=True,
             )
         except HTTPException:

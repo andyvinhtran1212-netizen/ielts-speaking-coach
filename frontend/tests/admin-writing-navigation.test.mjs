@@ -47,7 +47,11 @@ describe('canonical Writing navigation', () => {
 
   test('Instructor and direct entries route through unified queue or workspace return', () => {
     const instructor = normalizeWritingNavigation(new URLSearchParams('essay_id=e1&from=instructor&view=my_claims&embed=1&mocklane=1'));
-    assert.equal(writingNavigationHref('queue', instructor), '/admin/writing/queue?mocklane=1&review_view=my_claims&embed=1&queue_status=graded');
+    assert.equal(writingNavigationHref('queue', instructor), '/admin/writing/queue?mocklane=1&review_view=my_claims&embed=1');
+    const reviewViewParams = new URLSearchParams('essay_id=e1&from=instructor&review_view=my_claims&mocklane=1&mock_exam_id=m1&sort=recent&ai_failed=1');
+    const gradeFromStatus = writingNavigationHref('grade', reviewViewParams);
+    assert.equal(gradeFromStatus, '/admin/writing/grade?essay_id=e1&from=instructor&view=my_claims&mock_exam_id=m1&ai_failed=1&sort=recent&mocklane=1');
+    assert.equal(writingNavigationHref('queue', new URLSearchParams(gradeFromStatus.split('?')[1])), '/admin/writing/queue?mocklane=1&mock_exam_id=m1&ai_failed=1&review_view=my_claims&sort=recent');
     assert.equal(writingNavigationHref('queue', new URLSearchParams('from=instructor&view=delivered&cohort_id=c1&q=Lan')), '/admin/writing/queue?status=delivered&cohort_id=c1&review_view=delivered&q=Lan');
     assert.equal(writingNavigationHref('queue', new URLSearchParams('from=instructor&view=all_active')), '/admin/writing/queue?status=all&review_view=all_active');
     assert.equal(writingNavigationHref('queue', new URLSearchParams('from=instructor')), '/admin/writing/queue?status=all&review_view=all_active');

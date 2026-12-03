@@ -307,10 +307,11 @@ export function AdminWritingGradeBehavior() {
   const mutationRef = useRef(new Set<string>());
   const shortcutsRef = useRef<{
     enabled: boolean;
+    navEnabled: boolean;
     deliverAndNext: () => void;
     goNext: () => void;
     goPrev: () => void;
-  }>({ enabled: false, deliverAndNext: () => {}, goNext: () => {}, goPrev: () => {} });
+  }>({ enabled: false, navEnabled: false, deliverAndNext: () => {}, goNext: () => {}, goPrev: () => {} });
   const saveIdentity = `${requestKey}:${reloadToken}`;
   const activeIdentity = useRef<string | null>(saveIdentity);
   activeIdentity.current = saveIdentity;
@@ -413,18 +414,19 @@ export function AdminWritingGradeBehavior() {
     try { return await action(); } finally { mutationRef.current.delete(name); }
   }, []);
 
-  const saveAll = useCallback(async () => {
+  const saveAll = useCallback(async (feedbackOverride?: Record<string, unknown>) => {
     if (!workspace || workspace.saveState || mutationRef.current.has('save')) return false;
     const reviewKind = workspace.instructor.kind;
     const instructorWritable = reviewKind === 'missing' || reviewKind === 'mine';
     if (!adminGradeActionState(workspace.detail.status).canSave || !instructorWritable) {
       setMessage('error', `Không thể lưu bài ở trạng thái ${workspace.detail.status}.`); return false;
     }
+    const payload = feedbackOverride ?? workspace.feedback;
     let written = false;
     updateWorkspace((current) => ({ ...current, saveState: 'pending' }));
     try {
       const detail = await runMutation('save', async () => {
-        await window.api.patch<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}/feedback`, workspace.feedback);
+        await window.api.patch<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}/feedback`, payload);
         written = true;
         const canonical = await window.api.get<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}`);
         if (canonical?.id !== essayId || !canonical.feedback?.feedback_json) {
@@ -467,7 +469,7 @@ export function AdminWritingGradeBehavior() {
         return;
       }
       const tag = target?.tagName || '';
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      if (!shortcutsRef.current.navEnabled || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === 'j' || event.key === 'J') {
         event.preventDefault();
@@ -520,14 +522,16 @@ export function AdminWritingGradeBehavior() {
     updateWorkspace((current) => ({ ...current, dirty: true, feedback: { ...current.feedback, [sectionKeyMap[section.key]]: parsed.value } }));
     setEditing(null); setEditError('');
   };
-  const saveNote = async (note: string) => {
+  const saveNote = async (note: string): Promise<boolean> => {
     try {
       await runMutation('note', () => window.api.patch(`/admin/writing/essays/${encodeURIComponent(essayId)}/instructor-note`, { instructor_note: note }));
-      updateWorkspace((current) => ({ ...current, instructorNote: note })); setEditing(null); setMessage('success', 'Đã lưu note.');
+      updateWorkspace((current) => ({ ...current, instructorNote: note })); setEditing(null); setEditError(''); setMessage('success', 'Đã lưu note.');
+      return true;
     } catch (caught) {
       const message = `Lỗi lưu note: ${messageOf(caught)}`;
       setEditError(message);
       setMessage('error', message);
+      return false;
     }
   };
   const ensureSaved = async (label: string) => {
@@ -708,16 +712,44 @@ export function AdminWritingGradeBehavior() {
   const tier = String(detail.grading_tier || 'standard').toLowerCase();
   const level = Number(detail.analysis_level) >= 1 && Number(detail.analysis_level) <= 5 ? Number(detail.analysis_level) : 3;
   const deliverAndNext = async () => {
+    let feedbackOverride: Record<string, unknown> | undefined;
+    let noteOverride: string | undefined;
+    if (editing === 'instructor-note') {
+      if (!await saveNote(editRaw)) return;
+      noteOverride = editRaw;
+    } else if (editing !== null) {
+      const activeSection = ADMIN_GRADE_SECTIONS.find((section: any) => section.key === editing);
+      if (activeSection) {
+        const parsed = parseAdminGradeDraft(editRaw, Boolean(activeSection.string));
+        if (!parsed.ok) {
+          setEditError(parsed.error || 'JSON không hợp lệ.');
+          return;
+        }
+        const nextFeedback: Record<string, unknown> = { ...feedback, [sectionKeyMap[activeSection.key]]: parsed.value };
+        feedbackOverride = nextFeedback;
+        updateWorkspace((current) => ({ ...current, dirty: true, feedback: nextFeedback }));
+        setEditing(null);
+        setEditError('');
+      }
+    }
     if (isMock) {
-      await saveNext();
+      if (!await saveAll(feedbackOverride)) return;
+      window.location.href = queue?.nextId
+        ? writingNavigationHref('grade', { ...navigation, essayId: queue.nextId })
+        : returnHref;
       return;
+    }
+    let saveIfPending = dirty;
+    if (feedbackOverride) {
+      if (!await saveAll(feedbackOverride)) return;
+      saveIfPending = false;
     }
     const ok = tier === 'instructor'
       ? await executeInstructorDeliver(
-        (document.getElementById('instructor-note-input') as HTMLTextAreaElement | null)?.value ?? view.workspace.instructorNote,
-        { saveIfDirty: true, skipConfirm: true },
+        noteOverride ?? (document.getElementById('instructor-note-input') as HTMLTextAreaElement | null)?.value ?? view.workspace.instructorNote,
+        { saveIfDirty: saveIfPending, skipConfirm: true },
       )
-      : await executeStandardDeliver({ saveIfNeeded: true, skipConfirm: true });
+      : await executeStandardDeliver({ saveIfNeeded: saveIfPending, skipConfirm: true });
     if (!ok) return;
     window.location.href = queue?.nextId
       ? writingNavigationHref('grade', { ...navigation, essayId: queue.nextId })
@@ -734,7 +766,8 @@ export function AdminWritingGradeBehavior() {
     window.location.href = writingNavigationHref('grade', { ...navigation, essayId: queueContext.prevId });
   };
   shortcutsRef.current = {
-    enabled: !regradeOpen && !saveBlocked && editing === null,
+    enabled: !regradeOpen && !saveBlocked,
+    navEnabled: !regradeOpen && !saveBlocked && editing === null,
     deliverAndNext: () => { void deliverAndNext(); },
     goNext,
     goPrev,

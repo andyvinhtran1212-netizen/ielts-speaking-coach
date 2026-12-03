@@ -132,7 +132,7 @@ describe('G09-T17 server redirects (FR-060, FR-061)', () => {
       AdminWritingInstructorQueuePage({
         searchParams: Promise.resolve({ view: 'my_claims', mocklane: '1', embed: '1' }),
       }),
-    ).rejects.toThrow('NEXT_REDIRECT:/admin/writing/queue?mocklane=1&review_view=my_claims&embed=1&queue_status=graded');
+    ).rejects.toThrow('NEXT_REDIRECT:/admin/writing/queue?mocklane=1&review_view=my_claims&embed=1');
   });
 
   it('redirects /admin/writing/status bookmarks to /admin/writing/grade?panel=status and guards missing id', async () => {
@@ -258,8 +258,11 @@ describe('G09-T17 unified queue UI (FR-060, FR-064, FR-066, FR-068, FR-069)', ()
     fireEvent.click(await screen.findByRole('button', { name: 'Nhận chấm' }));
     expect(await screen.findByText(/chưa đọc lại được trạng thái/i)).toBeTruthy();
     expect(screen.queryByText('Đã nhận chấm bài này.')).toBeNull();
+    expect((screen.getByRole('button', { name: 'Nhận chấm' }) as HTMLButtonElement).disabled).toBe(true);
 
-    // Even if readback succeeds, unconfirmed claim ownership must not claim success.
+    // Refresh clears the stale-row lock; if readback still lacks claimed ownership, refuse success.
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Nhận chấm' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Nhận chấm' }));
     expect(await screen.findByText(/chưa xác nhận quyền nhận chấm/i)).toBeTruthy();
     expect(screen.queryByText('Đã nhận chấm bài này.')).toBeNull();
@@ -589,7 +592,10 @@ describe('G09-T17 grade workspace enhancements (FR-061, FR-065, FR-067, FR-069)'
     fireEvent.click(await screen.findByRole('button', { name: 'Thả bài' }));
     expect(await screen.findByText(/chưa đọc lại được trạng thái/i)).toBeTruthy();
     expect(screen.queryByText('Đã trả bài về hàng chờ.')).toBeNull();
+    expect((screen.getByRole('button', { name: 'Thả bài' }) as HTMLButtonElement).disabled).toBe(true);
 
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Thả bài' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Thả bài' }));
     expect(await screen.findByText(/chưa xác nhận bài đã được thả về hàng chờ/i)).toBeTruthy();
     expect(screen.queryByText('Đã trả bài về hàng chờ.')).toBeNull();
@@ -779,5 +785,129 @@ describe('G09-T17 grade workspace enhancements (FR-061, FR-065, FR-067, FR-069)'
     expect(confirmSpy).not.toHaveBeenCalled();
     expect(post).toHaveBeenCalledWith('/admin/instructor/reviews/rev-inst-1/deliver', { instructor_note: null });
     expect(nav.locationHref).toBe('/admin/writing/grade?essay_id=essay-next&from=queue&status=all&review_view=my_claims');
+  });
+
+  it('handles ambiguous claim POST, failed canonical GET, and failed queue refresh without false success or stale enabled row actions', async () => {
+    const queuedRow = {
+      id: 'essay-m3',
+      student_id: 'stu-1',
+      student_full_name: 'Trần Minh',
+      student_code: 'TM-01',
+      task_type: 'task2',
+      status: 'graded',
+      analysis_level: 3,
+      selected_model: 'gpt-5',
+      word_count: 260,
+      created_at: '2026-12-03T07:00:00Z',
+      waited_from: '2026-12-03T07:00:00Z',
+      next_lesson_date: '2026-12-04',
+      overdue: false,
+      band: 6.5,
+      cohort: { id: 'c1', name: 'Lớp T3-T5' },
+      review: { id: 'rev-m3', status: 'queued', claimed_by: null, claimed_by_name: null },
+    };
+    const canonicalClaimed = [{
+      review: {
+        id: 'rev-m3', essay_id: 'essay-m3', status: 'claimed', claimed_by: 'admin-1',
+        claimed_at: '2026-12-03T07:05:00Z', delivered_at: null, instructor_note: null,
+        created_at: '2026-12-03T07:00:00Z', updated_at: '2026-12-03T07:06:00Z',
+      },
+      essay_id: 'essay-m3', student_email: 'tm@example.com', student_level: 3,
+      task_type: 'task2', submitted_at: '2026-12-03T07:00:00Z', age_hours: 1, is_overdue: false,
+    }];
+    let queueMode: 'ok' | 'fail-second' = 'ok';
+    let queueCalls = 0;
+    (getAdminWritingQueuePage as any).mockImplementation(async () => {
+      queueCalls += 1;
+      if (queueMode === 'fail-second' && queueCalls > 1) throw new Error('refresh 500');
+      if (queueCalls === 1) return { items: [queuedRow], total: 1, total_complete: true, limit: 25, offset: 0, remaining: 1, remaining_today_classes: 0, overdue_hours: 48 };
+      return { items: [], total: 0, total_complete: true, limit: 25, offset: 0, remaining: 0, remaining_today_classes: 0, overdue_hours: 48 };
+    });
+
+    // Case 1: ambiguous POST failure reconciled cleanly via canonical GET.
+    const post = vi.fn().mockRejectedValueOnce(new Error('503 gateway timeout')).mockResolvedValue({ ok: true });
+    let getMode: 'ok' | 'fail' = 'ok';
+    const get = vi.fn(async () => {
+      if (getMode === 'fail') throw new Error('canonical read failed');
+      return canonicalClaimed;
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { post, get } });
+
+    nav.params = new URLSearchParams({ status: 'all', review_view: 'queued' });
+    const view1 = render(<AdminWritingQueue />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Nhận chấm' }));
+    expect(await screen.findByText('Đã nhận chấm bài này.')).toBeTruthy();
+    view1.unmount();
+
+    // Case 2: failed canonical GET keeps row locked and shows error banner.
+    queueCalls = 0;
+    getMode = 'fail';
+    const view2 = render(<AdminWritingQueue />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Nhận chấm' }));
+    expect(await screen.findByText(/chưa đọc lại được trạng thái từ máy chủ/i)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Nhận chấm' }) as HTMLButtonElement).disabled).toBe(true);
+    view2.unmount();
+
+    // Case 3: succeeded canonical GET + failed queue refresh keeps row locked and shows error instead of green success.
+    queueCalls = 0;
+    queueMode = 'fail-second';
+    getMode = 'ok';
+    render(<AdminWritingQueue />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Nhận chấm' }));
+    expect(await screen.findByText(/chưa làm mới được danh sách hàng chờ/i)).toBeTruthy();
+    expect(screen.queryByText('Đã nhận chấm bài này.')).toBeNull();
+    expect((screen.getByRole('button', { name: 'Nhận chấm' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('flushes active inline feedback edit on Ctrl+Enter before delivering without confirm and blocks invalid JSON draft', async () => {
+    nav.params = new URLSearchParams({ essay_id: 'essay-inline', from: 'queue', status: 'graded' });
+    sessionStorage.setItem('gradeQueue', JSON.stringify({
+      accountId: 'admin-1', contextKey: '', ids: ['essay-inline', 'essay-after'], i: 0,
+    }));
+    const updatedFeedback = { ...BASE_ESSAY.feedback.feedback_json };
+    const get = vi.fn(async (url: string) => {
+      if (url.includes('/essay-queue')) return { items: [], total: 0, remaining: 0, remaining_today_classes: 0 };
+      return { ...BASE_ESSAY, id: 'essay-inline', feedback: { ...BASE_ESSAY.feedback, feedback_json: updatedFeedback } };
+    });
+    const patch = vi.fn().mockResolvedValue({ ok: true });
+    const post = vi.fn().mockResolvedValue({ status: 'delivered' });
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, patch, post } });
+
+    render(<AdminWritingGradeBehavior />);
+    await screen.findByText('Good coherence.');
+
+    // First validate invalid JSON editor does not save/deliver on Ctrl+Enter.
+    const jsonBtns = screen.queryAllByRole('button', { name: '✏ Sửa JSON' });
+    if (jsonBtns.length > 0) {
+      fireEvent.click(jsonBtns[0]);
+      const jsonBox = document.querySelector('.section-edit textarea') as HTMLTextAreaElement;
+      fireEvent.change(jsonBox, { target: { value: '{invalid json' } });
+      await act(async () => {
+        fireEvent.keyDown(jsonBox, { key: 'Enter', ctrlKey: true });
+      });
+      expect(patch).not.toHaveBeenCalled();
+      expect(post).not.toHaveBeenCalled();
+    }
+
+    // Now open string section editor, type draft, confirm J does not navigate while editing, then Ctrl+Enter saves & delivers.
+    fireEvent.click(screen.getAllByRole('button', { name: '✏ Sửa' })[0]);
+    const summaryBox = document.querySelector('.section-edit textarea') as HTMLTextAreaElement;
+    fireEvent.change(summaryBox, { target: { value: 'Edited inline summary' } });
+    fireEvent.keyDown(summaryBox, { key: 'j' });
+    expect(nav.locationHref).toBe('');
+
+    await act(async () => {
+      fireEvent.keyDown(summaryBox, { key: 'Enter', ctrlKey: true });
+    });
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(patch.mock.calls[0][0]).toBe('/admin/writing/essays/essay-inline/feedback');
+    expect(Object.values(patch.mock.calls[0][1])).toContain('Edited inline summary');
+    expect(post).toHaveBeenCalledWith(
+      '/admin/writing/essays/essay-inline/mark-delivered',
+      { method: 'google_docs_paste', hide_subbands: false },
+    );
+    expect(nav.locationHref).toBe('/admin/writing/grade?essay_id=essay-after&from=queue');
   });
 });

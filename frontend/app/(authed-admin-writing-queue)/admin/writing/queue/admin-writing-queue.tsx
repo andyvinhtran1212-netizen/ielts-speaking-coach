@@ -134,6 +134,7 @@ export function AdminWritingQueue() {
   const [banner, setBanner] = useState<QueueBanner>(null);
   const [confirm, setConfirm] = useState<QueueConfirm>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [unconfirmedIds, setUnconfirmedIds] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState(filters.query);
   const page = filters.page;
   const pageSize = filters.pageSize;
@@ -175,6 +176,7 @@ export function AdminWritingQueue() {
           remaining: normalized.remaining, remainingTodayClasses: normalized.remainingTodayClasses,
         });
         setSelected(new Set());
+        setUnconfirmedIds(new Set());
       }
       return normalized.rows;
     } catch (caught) {
@@ -331,8 +333,22 @@ export function AdminWritingQueue() {
     mutationAccount.current = account;
     setBusyId(row.id);
     setBanner(null);
+    const markRowUnconfirmed = () => {
+      if (profileId.current === account && currentViewKey.current === view) {
+        setUnconfirmedIds((prev) => {
+          const next = new Set(prev);
+          next.add(row.id);
+          return next;
+        });
+      }
+    };
     try {
-      await window.api.post<unknown>(`/admin/instructor/reviews/${encodeURIComponent(row.review.id)}/${action}`, {});
+      let postError: unknown = null;
+      try {
+        await window.api.post<unknown>(`/admin/instructor/reviews/${encodeURIComponent(row.review.id)}/${action}`, {});
+      } catch (caught) {
+        postError = caught;
+      }
       let reconciled: { rows: { review: { id: string; status: string; claimedBy: string | null } }[] } | null = null;
       try {
         reconciled = normalizeInstructorQueue(
@@ -343,15 +359,31 @@ export function AdminWritingQueue() {
       }
       const canonical = reconciled?.rows.find((item) => item.review.id === row.review?.id);
       if (!reconciled || !canonical) {
+        markRowUnconfirmed();
+        if (postError !== null) throw postError;
         throw new Error('Yêu cầu đã được tiếp nhận nhưng chưa đọc lại được trạng thái từ máy chủ. Hãy tải lại trước khi thao tác tiếp.');
       }
-      if (action === 'claim' && (canonical.review.status !== 'claimed' || canonical.review.claimedBy !== account)) {
-        throw new Error('Đã tải lại từ máy chủ nhưng chưa xác nhận quyền nhận chấm thuộc tài khoản hiện tại.');
+      const confirmed = action === 'claim'
+        ? canonical.review.status === 'claimed' && canonical.review.claimedBy === account
+        : canonical.review.status === 'queued' && !canonical.review.claimedBy;
+      if (!confirmed) {
+        if (postError !== null) throw postError;
+        markRowUnconfirmed();
+        throw new Error(action === 'claim'
+          ? 'Đã tải lại từ máy chủ nhưng chưa xác nhận quyền nhận chấm thuộc tài khoản hiện tại.'
+          : 'Đã tải lại từ máy chủ nhưng chưa xác nhận bài đã được thả về hàng chờ.');
       }
-      if (action === 'release' && (canonical.review.status !== 'queued' || canonical.review.claimedBy)) {
-        throw new Error('Đã tải lại từ máy chủ nhưng chưa xác nhận bài đã được thả về hàng chờ.');
+      const refreshed = await loadQueue(filters, true);
+      if (!refreshed) {
+        if (profileId.current === account && currentViewKey.current === view && mutationSequence.current === operationId) {
+          markRowUnconfirmed();
+          setBanner({
+            kind: 'error',
+            text: 'Đã cập nhật trên máy chủ nhưng chưa làm mới được danh sách hàng chờ. Hãy tải lại trước khi thao tác tiếp.',
+          });
+        }
+        return;
       }
-      await loadQueue(filters, true);
       if (profileId.current === account && currentViewKey.current === view && mutationSequence.current === operationId) {
         setBanner({
           kind: 'success',
@@ -515,8 +547,8 @@ export function AdminWritingQueue() {
                   <button className="adm-btn-primary adm-btn-sm" type="button" disabled={Boolean(busyId)} onClick={() => setConfirm({ kind: 'grade', row })}>{short ? 'Chấm dù ngắn' : 'Bắt đầu chấm'}</button>
                   {short && <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={Boolean(busyId)} onClick={() => setConfirm({ kind: 'skip', row })}>Bỏ qua</button>}
                 </>}
-                {review && review.status === 'queued' && <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={Boolean(busyId)} onClick={() => void handleReviewClaim(row, 'claim')}>Nhận chấm</button>}
-                {review && claimedByMe && ['claimed', 'edited'].includes(review.status) && <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={Boolean(busyId)} onClick={() => void handleReviewClaim(row, 'release')}>Thả bài</button>}
+                {review && review.status === 'queued' && <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={Boolean(busyId) || unconfirmedIds.has(row.id)} onClick={() => void handleReviewClaim(row, 'claim')}>Nhận chấm</button>}
+                {review && claimedByMe && ['claimed', 'edited'].includes(review.status) && <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={Boolean(busyId) || unconfirmedIds.has(row.id)} onClick={() => void handleReviewClaim(row, 'release')}>Thả bài</button>}
                 <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={Boolean(busyId)} onClick={() => openRow(row)}>{(row.status === 'pending' && !row.gradingSkippedAt) || row.status === 'grading' ? 'Xem tiến trình' : 'Mở bài'}</button>
               </div></td>
             </tr>;

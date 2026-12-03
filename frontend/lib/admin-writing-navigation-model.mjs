@@ -65,7 +65,7 @@ export function writingQueueSearch(raw = {}) {
 export function normalizeWritingNavigation(raw = {}) {
   const requestedSource = text(field(raw, 'from', 'source'));
   const source = requestedSource === 'queue' || requestedSource === 'instructor' ? requestedSource : 'direct';
-  const requestedView = text(field(raw, 'view', 'instructorView'));
+  const requestedView = text(field(raw, 'view', 'instructorView', 'review_view', 'reviewView'));
   return {
     source,
     essayId: text(field(raw, 'essayId', 'essay_id', 'id')),
@@ -81,20 +81,39 @@ export function instructorViewToQueueContext(raw = {}) {
   const requestedView = text(field(raw, 'view', 'instructorView', 'review_view', 'reviewView'));
   const view = INSTRUCTOR_VIEWS.has(requestedView) ? requestedView : 'all_active';
   const cohortId = text(field(raw, 'cohortId', 'cohort_id')).slice(0, 128);
+  const mockExamId = text(field(raw, 'mockExamId', 'mock_exam_id')).slice(0, 128);
+  const aiFailed = flag(field(raw, 'aiFailed', 'ai_failed'));
+  const sort = SORTS.has(text(field(raw, 'sort'))) ? text(field(raw, 'sort')) : '';
+  const overdue = flag(field(raw, 'overdue'));
+  const requestedStatus = text(field(raw, 'queueStatus', 'queue_status'));
   const query = text(field(raw, 'query', 'q')).slice(0, 100);
   const embed = flag(field(raw, 'embed'));
+  const page = pageNumber(field(raw, 'page'));
+  const pageSize = String(field(raw, 'pageSize', 'page_size')) === '50' ? 50 : 25;
 
-  let lane = mocklane ? 'mock' : 'all';
-  let queueStatus = '';
+  let lane = mocklane || mockExamId ? 'mock' : 'all';
+  let queueStatus = lane === 'mock' && STATUSES.has(requestedStatus) ? requestedStatus : '';
   const reviewView = view;
-  if (mocklane) {
-    if (view === 'delivered') queueStatus = 'delivered';
-    else if (view === 'queued' || view === 'my_claims') queueStatus = 'graded';
+  if (lane === 'mock') {
+    if (!queueStatus && view === 'delivered') queueStatus = 'delivered';
   } else if (view === 'delivered') {
     lane = 'delivered';
   }
 
-  return normalizeWritingQueueContext({ lane, queueStatus, reviewView, cohortId, embed, query });
+  return normalizeWritingQueueContext({
+    lane,
+    queueStatus,
+    reviewView,
+    cohortId,
+    mockExamId,
+    aiFailed,
+    sort,
+    overdue,
+    embed,
+    query,
+    page,
+    pageSize,
+  });
 }
 
 export function writingNavigationHref(kind, raw = {}) {
@@ -103,11 +122,18 @@ export function writingNavigationHref(kind, raw = {}) {
   if (kind === 'queue') {
     if (context.source === 'instructor') {
       const search = writingQueueSearch(instructorViewToQueueContext({
-        view: field(raw, 'view', 'instructorView'),
+        view: field(raw, 'view', 'instructorView', 'review_view', 'reviewView') ?? context.instructorView,
         cohort_id: context.queue.cohortId,
+        mock_exam_id: context.queue.mockExamId,
+        ai_failed: context.queue.aiFailed,
+        sort: context.queue.sort,
+        overdue: context.queue.overdue,
+        queue_status: context.queue.queueStatus,
         q: context.queue.query,
         embed: context.embed,
         mocklane: context.mocklane,
+        page: context.queue.page,
+        page_size: context.queue.pageSize,
       }));
       return `/admin/writing/queue${search ? `?${search}` : ''}`;
     }
@@ -126,9 +152,16 @@ export function writingNavigationHref(kind, raw = {}) {
     params.set('from', 'instructor');
     if (context.instructorView !== 'all_active') params.set('view', context.instructorView);
     if (context.queue.cohortId) params.set('cohort_id', context.queue.cohortId);
+    if (context.queue.mockExamId) params.set('mock_exam_id', context.queue.mockExamId);
+    if (context.queue.aiFailed) params.set('ai_failed', '1');
+    if (context.queue.sort) params.set('sort', context.queue.sort);
+    if (context.queue.overdue) params.set('overdue', '1');
+    if (context.queue.queueStatus) params.set('queue_status', context.queue.queueStatus);
     if (context.queue.query) params.set('q', context.queue.query);
     if (context.embed) params.set('embed', '1');
     if (context.mocklane) params.set('mocklane', '1');
+    if (context.queue.page > 1) params.set('page', String(context.queue.page));
+    if (context.queue.pageSize !== 25) params.set('page_size', String(context.queue.pageSize));
   } else {
     if (context.embed) params.set('embed', '1');
     if (context.mocklane) params.set('mocklane', '1');
