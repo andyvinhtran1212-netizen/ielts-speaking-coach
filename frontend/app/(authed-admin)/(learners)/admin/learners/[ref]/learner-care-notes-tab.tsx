@@ -66,8 +66,8 @@ function isValidCareNoteRow(item: unknown): item is CareNoteWire {
     ? row.is_initial === true
     : typeof row.id === 'string' && row.id.trim().length > 0;
   if (!validId || typeof row.body !== 'string') return false;
-  if (row.is_initial !== undefined && typeof row.is_initial !== 'boolean') return false;
-  if (row.editable !== undefined && typeof row.editable !== 'boolean') return false;
+  if (typeof row.is_initial !== 'boolean') return false;
+  if (typeof row.editable !== 'boolean') return false;
   for (const key of ['author_name', 'created_at', 'done_at', 'next_action', 'due_on'] as const) {
     if (row[key] !== undefined && row[key] !== null && typeof row[key] !== 'string') return false;
   }
@@ -172,6 +172,7 @@ export function LearnerCareNotesTab({
   const [deleting, setDeleting] = useState<{ ctx: string; note: CareNoteWire } | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [reloading, setReloading] = useState(false);
+  const [listLoading, setListLoading] = useState(false);
 
   // Reset local confirmation/fallback state when switching learners or admins.
   useEffect(() => {
@@ -179,6 +180,7 @@ export function LearnerCareNotesTab({
     setDeleting(null);
     setDeleteError(null);
     setReloading(false);
+    setListLoading(false);
   }, [ctx]);
 
   useEffect(() => {
@@ -188,6 +190,7 @@ export function LearnerCareNotesTab({
   const loadNotes = useCallback(async (signal?: AbortSignal): Promise<{ ok: true; items: CareNoteWire[] } | { ok: false }> => {
     const capturedCtx = ctxRef.current;
     const seq = ++loadSeq.current;
+    setListLoading(true);
     setNotesFor((prev) => (prev && prev.ctx === capturedCtx ? { ...prev, error: null } : null));
     try {
       const out = await getCareNotes(learnerRef, signal);
@@ -207,6 +210,10 @@ export function LearnerCareNotesTab({
         error: info.text,
       }));
       return { ok: false };
+    } finally {
+      if (mounted.current && ctxRef.current === capturedCtx && seq === loadSeq.current) {
+        setListLoading(false);
+      }
     }
   }, [learnerRef]);
 
@@ -379,6 +386,7 @@ export function LearnerCareNotesTab({
       await updateCareNote(original.id, checked.payload);
       if (ctxRef.current !== capturedCtx) return;
       if (!mounted.current) {
+        updateState(capturedCtx, (prev) => ({ ...prev, editing: null, editError: null }));
         await onChangedRef.current(null, { reloadNotes: true });
         return;
       }
@@ -514,7 +522,7 @@ export function LearnerCareNotesTab({
               <button
                 type="button"
                 className="adm-btn-secondary"
-                disabled={busy || reloading || items === null || Boolean(loadError)}
+                disabled={busy || reloading || listLoading || items === null || Boolean(loadError)}
                 onClick={() => updateState(ctxRef.current, (prev) => ({ ...prev, unverifiedCreate: false }))}
               >
                 Cho phép gửi lại

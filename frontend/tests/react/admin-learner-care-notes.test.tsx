@@ -911,4 +911,207 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     expect((screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement).value).toBe('Nháp riêng admin 2');
     expect(screen.queryByText('Đã lưu ghi chú chăm sóc.')).toBeNull();
   });
+
+  it('rejects partial care note rows missing is_initial or editable so an active edit draft is never wiped', async () => {
+    let listRead = 0;
+    api.patch.mockRejectedValueOnce(new Error('503 timeout'));
+    api.getWith.mockImplementation((path: string) => {
+      if (String(path).endsWith('/overview')) {
+        return Promise.resolve({
+          sources_failed: [],
+          alerts: { open: [], checked_off: [], undecided: [] },
+          goal: { admin: { target_band: null, target_date: null }, learner: { target_band: null, exam_date: null }, conflict: false, estimated_band: null },
+          continuity: { weeks: [], streak_days: 0, minutes_this_week: 0, minutes_last_week: 0 },
+          assigned: { on_time: 0, late: 0, missing: 0, undecided: 0, open: [], overdue: [] },
+          scores: { grammar: [], writing: [], speaking: [], mock: [], milestones: null },
+          side: { due_notes: [], courses: null, credits_left: null, credits_carried: null },
+        });
+      }
+      if (String(path).endsWith('/care-notes')) {
+        listRead += 1;
+        if (listRead === 2) {
+          return Promise.resolve({ items: [{ id: 'note-1', body: 'Thiếu is_initial và editable' }] });
+        }
+        return Promise.resolve({ items: [editableNote, initialNote] });
+      }
+      return Promise.resolve(detail());
+    });
+
+    render(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Đã trao đổi lộ trình Task 2');
+
+    const card = screen.getByText('Đã trao đổi lộ trình Task 2').closest('.lp-note-card') as HTMLElement;
+    fireEvent.click(within(card).getByRole('button', { name: 'Sửa' }));
+    const editTextarea = screen.getByLabelText('Sửa nội dung ghi chú') as HTMLTextAreaElement;
+    fireEvent.change(editTextarea, { target: { value: 'Nháp sửa không được mất' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+
+    await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    fireEvent.click(screen.getByRole('button', { name: 'Tải lại ghi chú' }));
+
+    await screen.findByText(/danh sách ghi chú không hợp lệ/i);
+    expect((screen.getByLabelText('Sửa nội dung ghi chú') as HTMLTextAreaElement).value).toBe('Nháp sửa không được mất');
+    expect((screen.getByRole('button', { name: 'Lưu thay đổi' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('Mục tiêu ban đầu từ lúc nhập học')).toBeTruthy();
+  });
+
+  it('disables Cho phép gửi lại while background reloadKey GET is pending', async () => {
+    let notesRead = 0;
+    let resolveReloadKeyGet: (v: { items: Array<Record<string, unknown>> }) => void = () => undefined;
+    api.postWith.mockRejectedValueOnce(new Error('network timeout'));
+    api.getWith.mockImplementation((path: string) => {
+      if (String(path).endsWith('/overview')) {
+        return Promise.resolve({
+          sources_failed: [],
+          alerts: { open: [], checked_off: [], undecided: [] },
+          goal: { admin: { target_band: null, target_date: null }, learner: { target_band: null, exam_date: null }, conflict: false, estimated_band: null },
+          continuity: { weeks: [], streak_days: 0, minutes_this_week: 0, minutes_last_week: 0 },
+          assigned: { on_time: 0, late: 0, missing: 0, undecided: 0, open: [], overdue: [] },
+          scores: { grammar: [], writing: [], speaking: [], mock: [], milestones: null },
+          side: { due_notes: [], courses: null, credits_left: null, credits_carried: null },
+        });
+      }
+      if (String(path).endsWith('/care-notes')) {
+        notesRead += 1;
+        if (notesRead === 1) return Promise.resolve({ items: [editableNote, initialNote] });
+        return new Promise((resolve) => { resolveReloadKeyGet = resolve; });
+      }
+      return Promise.resolve(detail());
+    });
+
+    const { rerender } = render(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Đã trao đổi lộ trình Task 2');
+
+    // Create fails ambiguously -> unverifiedCreate + reloadPrompt.
+    fireEvent.change(screen.getByLabelText('Nội dung ghi chú'), { target: { value: 'Ghi chú treo' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu ghi chú' }));
+    await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+
+    // Reload once -> clears reloadPrompt and exposes enabled "Cho phép gửi lại" while unverifiedCreate stays true.
+    fireEvent.click(screen.getByRole('button', { name: 'Tải lại ghi chú' }));
+    await waitFor(() => expect(notesRead).toBe(2));
+    await act(async () => {
+      resolveReloadKeyGet({ items: [editableNote, initialNote] });
+      await Promise.resolve();
+    });
+    const resend = await screen.findByRole('button', { name: 'Cho phép gửi lại' }) as HTMLButtonElement;
+    expect(resend.disabled).toBe(false);
+
+    // Switch to Tổng quan, trigger an unmounted write while switching back to Ghi chú: reloadKey GET holds resend disabled!
+    let resolveDone: (v: unknown) => void = () => undefined;
+    api.patch.mockImplementationOnce(() => new Promise((resolve) => { resolveDone = resolve; }));
+    const card = screen.getByText('Đã trao đổi lộ trình Task 2').closest('.lp-note-card') as HTMLElement;
+    fireEvent.click(within(card).getByRole('button', { name: 'Đánh dấu xong' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Tổng quan' }));
+    rerender(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Mục tiêu và ngày thi');
+
+    let resolveTabGet: (v: { items: Array<Record<string, unknown>> }) => void = () => undefined;
+    let resolveBackgroundReloadKeyGet: (v: { items: Array<Record<string, unknown>> }) => void = () => undefined;
+    api.getWith.mockImplementation((path: string) => {
+      if (String(path).endsWith('/overview')) {
+        return Promise.resolve({
+          sources_failed: [],
+          alerts: { open: [], checked_off: [], undecided: [] },
+          goal: { admin: { target_band: null, target_date: null }, learner: { target_band: null, exam_date: null }, conflict: false, estimated_band: null },
+          continuity: { weeks: [], streak_days: 0, minutes_this_week: 0, minutes_last_week: 0 },
+          assigned: { on_time: 0, late: 0, missing: 0, undecided: 0, open: [], overdue: [] },
+          scores: { grammar: [], writing: [], speaking: [], mock: [], milestones: null },
+          side: { due_notes: [], courses: null, credits_left: null, credits_carried: null },
+        });
+      }
+      if (String(path).endsWith('/care-notes')) {
+        notesRead += 1;
+        if (notesRead === 3) return new Promise((resolve) => { resolveTabGet = resolve; });
+        return new Promise((resolve) => { resolveBackgroundReloadKeyGet = resolve; });
+      }
+      return Promise.resolve(detail());
+    });
+
+    fireEvent.click(screen.getByRole('link', { name: 'Ghi chú chăm sóc' }));
+    rerender(<AdminLearnerProfile learnerRef={U} />);
+    await waitFor(() => expect(notesRead).toBe(3));
+    await act(async () => {
+      resolveTabGet({ items: [editableNote, initialNote] });
+      await Promise.resolve();
+    });
+    expect((await screen.findByRole('button', { name: 'Cho phép gửi lại' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Resolve the unmounted write: busy becomes false AND reloadKey increments, so listLoading MUST keep resend disabled.
+    await act(async () => {
+      resolveDone({ note: { ...editableNote, done_at: '2026-12-03T10:00:00Z' } });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(notesRead).toBe(4));
+    expect((screen.getByRole('button', { name: 'Cho phép gửi lại' }) as HTMLButtonElement).disabled).toBe(true);
+
+    await act(async () => {
+      resolveBackgroundReloadKeyGet({ items: [{ ...editableNote, done_at: '2026-12-03T10:00:00Z' }, initialNote] });
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect((screen.getByRole('button', { name: 'Cho phép gửi lại' }) as HTMLButtonElement).disabled).toBe(false);
+    });
+  });
+
+  it('drops A -> B -> A stale POST and A -> B loadDetail callbacks on mounted profile swaps', async () => {
+    let resolveCreateA: (v: unknown) => void = () => undefined;
+    let detailCall = 0;
+    let resolveDetailA: (v: unknown) => void = () => undefined;
+
+    api.postWith.mockImplementationOnce(() => new Promise((r) => { resolveCreateA = r; }));
+    api.getWith.mockImplementation((path: string) => {
+      if (String(path).endsWith('/care-notes')) return Promise.resolve({ items: [editableNote, initialNote] });
+      if (String(path).endsWith('/overview')) {
+        return Promise.resolve({
+          sources_failed: [],
+          alerts: { open: [], checked_off: [], undecided: [] },
+          goal: { admin: { target_band: null, target_date: null }, learner: { target_band: null, exam_date: null }, conflict: false, estimated_band: null },
+          continuity: { weeks: [], streak_days: 0, minutes_this_week: 0, minutes_last_week: 0 },
+          assigned: { on_time: 0, late: 0, missing: 0, undecided: 0, open: [], overdue: [] },
+          scores: { grammar: [], writing: [], speaking: [], mock: [], milestones: null },
+          side: { due_notes: [], courses: null, credits_left: null, credits_carried: null },
+        });
+      }
+      detailCall += 1;
+      if (detailCall === 2) return new Promise((r) => { resolveDetailA = r; });
+      return Promise.resolve(detail());
+    });
+
+    const { rerender } = render(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Đã trao đổi lộ trình Task 2');
+
+    // Start POST under admin-1, swap admin-1 -> admin-2 -> admin-1 cleanly via careGenRef.
+    fireEvent.change(screen.getByLabelText('Nội dung ghi chú'), { target: { value: 'Nháp A lần 1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu ghi chú' }));
+
+    me.id = 'admin-2';
+    rerender(<AdminLearnerProfile learnerRef={U} />);
+    me.id = 'admin-1';
+    rerender(<AdminLearnerProfile learnerRef={U} />);
+
+    // Write a new draft in the second admin-1 generation, then settle the old admin-1 POST: must be ignored!
+    const draftSecondA = screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement;
+    expect(draftSecondA.value).toBe('');
+    fireEvent.change(draftSecondA, { target: { value: 'Nháp A lần 2' } });
+    await act(async () => {
+      resolveCreateA({ note: { ...editableNote, id: 'note-old-a', body: 'Nháp A lần 1' } });
+      await Promise.resolve();
+    });
+    expect((screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement).value).toBe('Nháp A lần 2');
+    expect(screen.queryByText('Đã lưu ghi chú chăm sóc.')).toBeNull();
+
+    // Verify loadDetail fired by admin-1 write drops if admin swaps admin-1 -> admin-2 while detail GET is pending.
+    api.postWith.mockResolvedValueOnce({ note: { ...editableNote, id: 'note-new-a', body: 'Nháp A lần 2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu ghi chú' }));
+    await waitFor(() => expect(detailCall).toBe(2));
+
+    me.id = 'admin-2';
+    rerender(<AdminLearnerProfile learnerRef={U} />);
+    await act(async () => {
+      resolveDetailA(detail(U, 'Học viên Cũ Của Admin A'));
+      await Promise.resolve();
+    });
+    expect(screen.queryByText('Học viên Cũ Của Admin A')).toBeNull();
+  });
 });

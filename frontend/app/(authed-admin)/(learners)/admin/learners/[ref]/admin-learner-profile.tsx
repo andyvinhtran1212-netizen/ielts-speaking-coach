@@ -116,7 +116,14 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   // state keyed by admin + learner context so switching tabs does not unlock
   // a pending POST or lose recovery prompts.
   const activeCareCtx = detail ? careNotesContext(learnerRef, detail) : '';
-  const activeCareKey = detail ? `${admin.id}\0${activeCareCtx}` : '';
+  const activeCareBaseKey = detail ? `${admin.id}\0${activeCareCtx}` : '';
+  const careGenRef = useRef(0);
+  const prevCareBaseKeyRef = useRef(activeCareBaseKey);
+  if (prevCareBaseKeyRef.current !== activeCareBaseKey) {
+    prevCareBaseKeyRef.current = activeCareBaseKey;
+    careGenRef.current += 1;
+  }
+  const activeCareKey = activeCareBaseKey ? `${activeCareBaseKey}\0gen:${careGenRef.current}` : '';
   const activeCareKeyRef = useRef(activeCareKey);
   activeCareKeyRef.current = activeCareKey;
   const [careNotesState, setCareNotesState] = useState<{ key: string; value: CareNotesPersistedState } | null>(null);
@@ -150,17 +157,18 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
     // A reload asked for by the previous profile (an old write's answer) starts
     // nothing: it must not overtake the read of the profile now on screen.
     if (learnerRef !== learnerRefNow.current) return;
+    const capturedAdminId = adminIdRef.current;
     const id = ++detailSeq.current;
     setErrorFor(null);
     try {
       const out = await getLearnerDetail(learnerRef);
-      // A reload started on the previous profile (an old write's answer) is dropped too.
-      if (id !== detailSeq.current || learnerRef !== learnerRefNow.current) return;
+      // A reload started on the previous profile or admin (an old write's answer) is dropped too.
+      if (id !== detailSeq.current || learnerRef !== learnerRefNow.current || adminIdRef.current !== capturedAdminId) return;
       const canonical = canonicalHref(learnerRef, out.canonical_ref, queryRef.current);
       if (canonical) { routerRef.current.replace(canonical); return; }
       setDetailFor({ ref: learnerRef, detail: out });
     } catch (caught) {
-      if (id !== detailSeq.current || learnerRef !== learnerRefNow.current) return;
+      if (id !== detailSeq.current || learnerRef !== learnerRefNow.current || adminIdRef.current !== capturedAdminId) return;
       console.warn('[admin-learner-profile] detail load failed', caught);
       setErrorFor({ ref: learnerRef, text: (caught as { status?: number })?.status === 404 ? 'Không tìm thấy học viên này.' : messageOf(caught) });
     }
