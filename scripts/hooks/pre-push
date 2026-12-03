@@ -51,6 +51,9 @@ is_safe_skip_path() {
   case "$p" in
     frontend/types/api.d.ts|\
     frontend/lib/admin-grammar-revision-model.ts|\
+    frontend/lib/openapi-contract.ts|\
+    frontend/lib/open-alert-model.mjs|\
+    'frontend/app/(authed-admin)/(mock-exams)/admin/mock-exams/exam-content-library.tsx'|\
     specs/README.md|\
     specs/_meta/*|\
     specs/_templates/*|\
@@ -60,14 +63,14 @@ is_safe_skip_path() {
       ;;
   esac
   case "$p" in
-    frontend/app/*|\
-    frontend/components/*|\
-    frontend/styles/*|\
-    frontend/public/css/*|\
-    frontend/lib/*|\
-    frontend/tests/react/*|\
-    frontend/tests/visual/*|\
-    frontend/tests/reading-native/*)
+    frontend/app/*.ts|frontend/app/*.tsx|frontend/app/*.js|frontend/app/*.mjs|frontend/app/*.css|\
+    frontend/components/*.ts|frontend/components/*.tsx|frontend/components/*.js|frontend/components/*.mjs|frontend/components/*.css|\
+    frontend/lib/*.ts|frontend/lib/*.tsx|frontend/lib/*.js|frontend/lib/*.mjs|frontend/lib/*.css|\
+    frontend/styles/*.css|\
+    frontend/public/css/*.css|\
+    frontend/tests/react/*.ts|frontend/tests/react/*.tsx|frontend/tests/react/*.js|frontend/tests/react/*.mjs|frontend/tests/react/*.css|\
+    frontend/tests/visual/*.ts|frontend/tests/visual/*.tsx|frontend/tests/visual/*.js|frontend/tests/visual/*.mjs|frontend/tests/visual/*.css|\
+    frontend/tests/reading-native/*.ts|frontend/tests/reading-native/*.tsx|frontend/tests/reading-native/*.js|frontend/tests/reading-native/*.mjs|frontend/tests/reading-native/*.css)
       return 0
       ;;
     frontend/tests/*.test.mjs|frontend/tests/*.test.js)
@@ -86,9 +89,12 @@ is_safe_skip_path() {
 resolve_push_base() {
   local local_oid="$1"
   local remote_oid="$2"
-  if [ "$remote_oid" != "$ZERO_OID" ] && git -C "$PROJ" cat-file -e "${remote_oid}^{commit}" 2>/dev/null; then
-    printf '%s\n' "$remote_oid"
-    return 0
+  if [ "$remote_oid" != "$ZERO_OID" ]; then
+    if git -C "$PROJ" cat-file -e "${remote_oid}^{commit}" 2>/dev/null; then
+      printf '%s\n' "$remote_oid"
+      return 0
+    fi
+    return 1
   fi
   local candidate
   for candidate in refs/remotes/origin/staging refs/remotes/swarm-sync/staging; do
@@ -171,16 +177,23 @@ if [ ! -t 0 ]; then
       continue
     fi
 
-    ref_touched_specs=0
-    while IFS= read -r changed_path; do
-      [ -z "$changed_path" ] && continue
-      case "$changed_path" in specs/*) ref_touched_specs=1 ;; esac
-      if ! is_safe_skip_path "$changed_path"; then
-        SKIP_PYTEST=0
+    if ! printf '%s\n' "$diff_files" | {
+      while IFS= read -r changed_path; do
+        [ -z "$changed_path" ] && continue
+        is_safe_skip_path "$changed_path" || exit 1
+      done
+    }; then
+      SKIP_PYTEST=0
+    fi
+    if ! printf '%s\n' "$diff_files" | {
+      while IFS= read -r changed_path; do
+        [ -z "$changed_path" ] && continue
+        case "$changed_path" in specs/*) exit 2 ;; esac
+      done
+    }; then
+      if add_unique_oid "$local_oid" "${SPEC_OIDS[@]+"${SPEC_OIDS[@]}"}"; then
+        SPEC_OIDS+=("$local_oid")
       fi
-    done <<< "$diff_files"
-    if [ "$ref_touched_specs" -eq 1 ] && add_unique_oid "$local_oid" "${SPEC_OIDS[@]+"${SPEC_OIDS[@]}"}"; then
-      SPEC_OIDS+=("$local_oid")
     fi
   done
 fi
@@ -191,7 +204,7 @@ if [ "$HAS_REFS" -eq 0 ]; then
 fi
 
 # K-08: validate the exact committed snapshot of EVERY pushed local_oid that touched specs/.
-if [ "${#SPEC_OIDS[@]}" -gt 0 ] && [ -f "$PROJ/backend/scripts/validate_specs.py" ]; then
+if [ "${#SPEC_OIDS[@]}" -gt 0 ]; then
   SPEC_PY=""
   if SPEC_PY=$("$RESOLVER" 2>/dev/null) && "$SPEC_PY" -c 'import yaml' 2>/dev/null; then
     :
@@ -228,9 +241,17 @@ if [ "${#SPEC_OIDS[@]}" -gt 0 ] && [ -f "$PROJ/backend/scripts/validate_specs.py
       echo "BLOCKED: cannot materialize snapshot for $spec_oid to run validate_specs.py."
       exit 1
     fi
-    validator="$PROJ/backend/scripts/validate_specs.py"
+    if [ ! -d "$snap_dir/specs" ]; then
+      continue
+    fi
+    validator=""
     if [ -f "$snap_dir/backend/scripts/validate_specs.py" ]; then
       validator="$snap_dir/backend/scripts/validate_specs.py"
+    elif [ -f "$PROJ/backend/scripts/validate_specs.py" ]; then
+      validator="$PROJ/backend/scripts/validate_specs.py"
+    else
+      echo "BLOCKED: validate_specs.py missing in both snapshot ${spec_oid:0:12} and checkout."
+      exit 1
     fi
     echo "pre-push: running validate_specs.py on snapshot ${spec_oid:0:12} (specs/ touched)..."
     if ! "$SPEC_PY" "$validator" --root "$snap_dir"; then

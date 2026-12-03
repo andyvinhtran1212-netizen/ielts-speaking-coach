@@ -473,6 +473,10 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
   for (const [label, relPath] of [
     ['frontend/types/api.d.ts', 'frontend/types/api.d.ts'],
     ['frontend/lib/admin-grammar-revision-model.ts', 'frontend/lib/admin-grammar-revision-model.ts'],
+    ['frontend/lib/openapi-contract.ts', 'frontend/lib/openapi-contract.ts'],
+    ['frontend/lib/open-alert-model.mjs', 'frontend/lib/open-alert-model.mjs'],
+    ['exam-content-library.tsx (backend test read)', 'frontend/app/(authed-admin)/(mock-exams)/admin/mock-exams/exam-content-library.tsx'],
+    ['non-UI script under frontend/lib', 'frontend/lib/build-script.sh'],
     ['frontend/tests/fixtures/data.json', 'frontend/tests/fixtures/data.json'],
     ['specs/README.md', 'specs/README.md'],
     ['specs/_meta/rules.md', 'specs/_meta/rules.md'],
@@ -625,9 +629,81 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
         cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
       });
       assert.equal(existsSync(specMarker), true);
+      const specRoots = readFileSync(specMarker, 'utf8').trim().split('\n').filter(Boolean);
+      assert.equal(specRoots.length, 2, 'multi-ref push must validate both spec snapshots separately');
+      assert.notEqual(specRoots[0], specRoots[1], 'each spec ref must get its own detached snapshot root');
       assert.equal(git(remote, 'rev-parse', 'refs/heads/topic/clean-spec'), git(main, 'rev-parse', 'topic/clean-spec'));
       assert.equal(git(remote, 'rev-parse', 'refs/heads/topic/clean-spec-2'), git(main, 'rev-parse', 'topic/clean-spec-2'));
     } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  test('fails closed on unwritable TMPDIR, missing nonzero remote_oid, and missing checkout validate_specs.py', () => {
+    const { temp, main, remote, env, git, commitFiles, resetMarkers, pytestMarker, specMarker } = setupFastPathRepo();
+    const roTmp = path.join(temp, 'ro-tmp');
+    mkdirSync(roTmp, { mode: 0o555 });
+    try {
+      // 1. Unwritable TMPDIR on protected diff must still run pytest (never fail-open).
+      git(main, 'checkout', '-qb', 'topic/ro-tmp', 'staging');
+      commitFiles({ 'backend/main.py': 'print("ro-tmp")\n' }, 'backend change');
+      execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/ro-tmp'], {
+        cwd: main,
+        env: { ...env, TMPDIR: roTmp },
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.equal(existsSync(pytestMarker), true, 'unwritable TMPDIR must still classify and run pytest');
+
+      // 2. Nonzero remote_oid absent locally must fail closed (do not fall back to staging).
+      resetMarkers();
+      const orphan = path.join(temp, 'orphan-push');
+      git(temp, 'clone', '-q', remote, orphan);
+      git(orphan, 'config', 'user.name', 'Orphan Pusher');
+      git(orphan, 'config', 'user.email', 'orphan@example.test');
+      git(orphan, 'checkout', '-qb', 'topic/remote-ahead', 'origin/staging');
+      writeFileSync(path.join(orphan, 'backend/main.py'), 'print("remote-only-backend")\n');
+      git(orphan, 'add', 'backend/main.py');
+      git(orphan, 'commit', '-qm', 'remote backend change');
+      git(orphan, 'push', '--no-verify', '-q', 'origin', 'HEAD:refs/heads/topic/remote-ahead');
+
+      git(main, 'checkout', '-qb', 'topic/force-fe', 'staging');
+      const feHead = commitFiles({ 'frontend/app/force/page.tsx': 'export default function P() { return null; }\n' }, 'frontend change');
+      const remoteOid = git(remote, 'rev-parse', 'refs/heads/topic/remote-ahead');
+      execFileSync('bash', [path.join(main, 'scripts/hooks/pre-push')], {
+        cwd: main,
+        env,
+        input: `refs/heads/topic/force-fe ${feHead} refs/heads/topic/remote-ahead ${remoteOid}\n`,
+        encoding: 'utf8',
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      assert.equal(existsSync(pytestMarker), true, 'missing nonzero remote_oid must fail closed and run pytest');
+
+      // 3. Pushing a specs/ branch containing validate_specs.py + broken spec from a checkout
+      // lacking validate_specs.py still validates the snapshot and blocks the push.
+      resetMarkers();
+      git(main, 'checkout', '-qb', 'topic/broken-with-validator', 'staging');
+      commitFiles({
+        'specs/0099-demo/spec.md': '# Broken\n',
+        'specs/0099-demo/broken.flag': 'invalid\n',
+      }, 'broken spec with validator');
+      git(main, 'checkout', '-qb', 'topic/no-validator', 'staging');
+      git(main, 'rm', '-q', 'backend/scripts/validate_specs.py');
+      git(main, 'commit', '-qm', 'checkout without validator');
+      assert.throws(() => execFileSync('git', ['push', 'origin', 'topic/broken-with-validator:refs/heads/topic/broken-with-validator'], {
+        cwd: main,
+        env,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }), (err) => {
+        assert.match(String(err.stdout), /BLOCKED: spec validation failed/);
+        return true;
+      });
+      assert.equal(existsSync(specMarker), true);
+      assert.throws(() => git(remote, 'rev-parse', '--verify', 'refs/heads/topic/broken-with-validator'));
+      assert.equal(git(main, 'worktree', 'list', '--porcelain').split('\n\n').filter(Boolean).length, 1, 'temp snapshot worktree must be cleaned up');
+    } finally {
+      try { chmodSync(roTmp, 0o755); } catch {}
       rmSync(temp, { recursive: true, force: true });
     }
   });
