@@ -53,6 +53,9 @@ is_safe_skip_path() {
     frontend/lib/admin-grammar-revision-model.ts|\
     frontend/lib/openapi-contract.ts|\
     frontend/lib/open-alert-model.mjs|\
+    frontend/public/css/listening-review.css|\
+    frontend/public/css/reading-review.css|\
+    frontend/app/api/*|\
     'frontend/app/(authed-admin)/(mock-exams)/admin/mock-exams/exam-content-library.tsx'|\
     specs/README.md|\
     specs/_meta/*|\
@@ -114,6 +117,7 @@ SKIP_PYTEST=1
 HAS_REFS=0
 IS_TOPIC_PUSH=1
 SPEC_OIDS=()
+SPEC_DIFF_OIDS=()
 TOPIC_OIDS=()
 
 add_unique_oid() {
@@ -163,36 +167,37 @@ if [ ! -t 0 ]; then
       continue
     fi
 
-    # Disable rename detection so moving a backend or excluded file into an
-    # allowlisted frontend path still sees the deleted protected source path.
-    diff_files=$(git -C "$PROJ" -c core.quotepath=false -c diff.renames=false diff --no-renames --name-only "$range_base" "$local_oid" 2>/dev/null) || {
+    # Disable rename detection and NUL-delimit paths so deletions/moves and
+    # special characters (tabs, quotes, spaces) never bypass classification.
+    saw_diff_file=0
+    diff_ok=0
+    need_spec=0
+    while IFS= read -r -d '' changed_path; do
+      if [ "$changed_path" = "__PRE_PUSH_DIFF_OK__" ]; then
+        diff_ok=1
+        break
+      fi
+      [ -z "$changed_path" ] && continue
+      saw_diff_file=1
+      if ! is_safe_skip_path "$changed_path"; then
+        SKIP_PYTEST=0
+      fi
+      case "$changed_path" in
+        specs/*) need_spec=1 ;;
+      esac
+    done < <(
+      git -C "$PROJ" -c diff.renames=false diff --no-renames --name-only -z "$range_base" "$local_oid" 2>/dev/null &&
+        printf '__PRE_PUSH_DIFF_OK__\0'
+    )
+    if [ "$diff_ok" -eq 0 ] || [ "$saw_diff_file" -eq 0 ]; then
       SKIP_PYTEST=0
+    fi
+    if [ "$diff_ok" -eq 0 ] || [ "$need_spec" -eq 1 ]; then
       if add_unique_oid "$local_oid" "${SPEC_OIDS[@]+"${SPEC_OIDS[@]}"}"; then
         SPEC_OIDS+=("$local_oid")
       fi
-      continue
-    }
-    if [ -z "$diff_files" ]; then
-      SKIP_PYTEST=0
-      continue
-    fi
-
-    if ! printf '%s\n' "$diff_files" | {
-      while IFS= read -r changed_path; do
-        [ -z "$changed_path" ] && continue
-        is_safe_skip_path "$changed_path" || exit 1
-      done
-    }; then
-      SKIP_PYTEST=0
-    fi
-    if ! printf '%s\n' "$diff_files" | {
-      while IFS= read -r changed_path; do
-        [ -z "$changed_path" ] && continue
-        case "$changed_path" in specs/*) exit 2 ;; esac
-      done
-    }; then
-      if add_unique_oid "$local_oid" "${SPEC_OIDS[@]+"${SPEC_OIDS[@]}"}"; then
-        SPEC_OIDS+=("$local_oid")
+      if [ "$need_spec" -eq 1 ] && add_unique_oid "$local_oid" "${SPEC_DIFF_OIDS[@]+"${SPEC_DIFF_OIDS[@]}"}"; then
+        SPEC_DIFF_OIDS+=("$local_oid")
       fi
     fi
   done
@@ -242,6 +247,13 @@ if [ "${#SPEC_OIDS[@]}" -gt 0 ]; then
       exit 1
     fi
     if [ ! -d "$snap_dir/specs" ]; then
+      if ! add_unique_oid "$spec_oid" "${SPEC_DIFF_OIDS[@]+"${SPEC_DIFF_OIDS[@]}"}" \
+        || [ -d "$PROJ/specs" ] \
+        || git -C "$PROJ" rev-parse --verify --quiet "origin/staging:specs" >/dev/null 2>&1 \
+        || git -C "$PROJ" rev-parse --verify --quiet "staging:specs" >/dev/null 2>&1; then
+        echo "BLOCKED: specs/ missing in snapshot ${spec_oid:0:12} — cannot delete specs/."
+        exit 1
+      fi
       continue
     fi
     validator=""
