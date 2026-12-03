@@ -121,10 +121,10 @@ const mdReqBefore = requests.length; const mdWritesBefore = writes.length;
 await dropFile('sample.md', '');
 await page.getByRole('heading', { name: 'Sẵn sàng lưu vào thư viện', exact: true }).waitFor();
 const mdReqs = requests.slice(mdReqBefore); const mdWrites = writes.slice(mdWritesBefore);
+const mdImportReqs = mdReqs.filter((value) => value.includes('/import'));
 check(
   'kéo-thả .md (MIME rỗng) gửi đúng 1 dry_run=true và 0 mutation khác',
-  mdReqs.filter((value) => value === 'POST /admin/reading/content/import?dry_run=true').length === 1
-  && !mdReqs.some((value) => value.includes('dry_run=false'))
+  mdImportReqs.length === 1 && mdImportReqs[0] === 'POST /admin/reading/content/import?dry_run=true'
   && mdWrites.length === 1 && mdWrites[0] === 'POST /admin/reading/content/import',
 );
 await page.getByRole('button', { name: 'Hủy', exact: true }).click();
@@ -133,12 +133,15 @@ const markdownReqBefore = requests.length; const markdownWritesBefore = writes.l
 await dropFile('sample.markdown', 'application/octet-stream');
 await page.getByRole('heading', { name: 'Sẵn sàng lưu vào thư viện', exact: true }).waitFor();
 const markdownReqs = requests.slice(markdownReqBefore); const markdownWrites = writes.slice(markdownWritesBefore);
+const markdownImportReqs = markdownReqs.filter((value) => value.includes('/import'));
 check(
   'kéo-thả .markdown (MIME lạ) gửi đúng 1 dry_run=true và 0 mutation khác',
-  markdownReqs.filter((value) => value === 'POST /admin/reading/content/import?dry_run=true').length === 1
-  && !markdownReqs.some((value) => value.includes('dry_run=false'))
+  markdownImportReqs.length === 1 && markdownImportReqs[0] === 'POST /admin/reading/content/import?dry_run=true'
   && markdownWrites.length === 1 && markdownWrites[0] === 'POST /admin/reading/content/import',
 );
+await page.getByRole('button', { name: 'Hủy', exact: true }).click();
+const dropWrites = writes.slice(txtWritesBefore);
+check('tổng writes sau 3 lượt kéo-thả và Hủy chỉ gồm đúng 2 POST dry-run import', dropWrites.length === 2 && dropWrites.every((v) => v === 'POST /admin/reading/content/import'));
 
 check('không có lỗi JS', errors.length === 0, errors.join(' | '));
 

@@ -99,9 +99,20 @@ check('unavailable không hiển thị số 0 giả', await page.getByText(/dấ
 // deleted, so the rollback checks are gone; `--next-only` is accepted as a no-op.
 
 await page.setViewportSize({ width: 1440, height: 900 });
-await page.goto(`${BASE}/admin/dashboard/reading-attempts`, { waitUntil: 'domcontentloaded' });
+await page.goto(`${BASE}/admin/reading`, { waitUntil: 'domcontentloaded' });
+const readingHubLink = page.locator('main a[href="/admin/dashboard/reading-attempts"]').first();
+await readingHubLink.waitFor({ state: 'visible' });
+await readingHubLink.click();
+await page.waitForURL((url) => url.pathname === '/admin/dashboard/reading-attempts');
 await page.getByRole('heading', { name: 'Lượt làm bài Reading', exact: true }).waitFor({ state: 'visible' });
 await page.locator('.ara-table').first().waitFor({ state: 'visible' });
+const perTestRegion = page.getByRole('region', { name: 'Bảng lượt làm theo đề', exact: true });
+await perTestRegion.waitFor({ state: 'visible' });
+await perTestRegion.focus();
+check('hub Reading điều hướng tới Reading attempts và bảng theo đề nhận focus bàn phím', await page.evaluate(() => {
+  const el = document.querySelector('[role="region"][aria-label="Bảng lượt làm theo đề"]');
+  return el?.getAttribute('tabindex') === '0' && document.activeElement === el;
+}));
 check('desktop dùng bảng và không tràn ngang', await page.evaluate(() => getComputedStyle(document.querySelector('.ara-table')).display === 'table' && document.documentElement.scrollWidth <= window.innerWidth));
 check('không có write ngoài contract', unexpectedWrites.length === 0, unexpectedWrites.join(', '));
 check('không có lỗi JS', pageErrors.length === 0, pageErrors.join(' | '));

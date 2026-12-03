@@ -123,7 +123,7 @@ export function readingPreviewDetails(parsed) {
           order: Number.isFinite(Number(p.passage_order)) ? Number(p.passage_order) : index + 1,
           slug: nullableText(p.slug),
           title: textOf(p.title) || textOf(p.slug) || `Passage ${p.passage_order ?? index + 1}`,
-          wordCount: Number.isFinite(Number(p.word_count)) ? Number(p.word_count) : null,
+          wordCount: p.word_count != null && p.word_count !== '' && Number.isFinite(Number(p.word_count)) ? Number(p.word_count) : null,
           questionCount: Number.isFinite(Number(p.question_count)) ? Number(p.question_count) : 0,
         };
       }).filter(Boolean).sort((a, b) => a.order - b.order)

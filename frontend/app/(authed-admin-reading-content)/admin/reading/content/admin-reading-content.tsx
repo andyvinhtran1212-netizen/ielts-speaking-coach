@@ -188,7 +188,13 @@ export function AdminReadingContent() {
         }
         setBanner({ kind: next ? 'info' : 'success', text: next ? credential : 'Đã mở khóa và hủy mật khẩu cũ.' });
       } else {
-        const ack = normalizeDeleteAck(await window.api.delete<unknown>(row.library === 'l3_test' ? `/admin/reading/content/tests/${encodeURIComponent(row.slug)}` : `/admin/reading/content/passages/${encodeURIComponent(row.slug)}`), row);
+        const deletePath = row.library === 'l3_test'
+          ? `/admin/reading/content/tests/${encodeURIComponent(row.slug)}`
+          : `/admin/reading/content/passages/${encodeURIComponent(row.slug)}`;
+        const rawDelete = typeof window.api.deleteWith === 'function'
+          ? await window.api.deleteWith<unknown>(deletePath, null, undefined, { noRedirect: true })
+          : await window.api.delete<unknown>(deletePath);
+        const ack = normalizeDeleteAck(rawDelete, row);
         if (!ack) throw new Error('ACK xóa nội dung không khớp identity.');
         const canonical = await findCanonical(row.library as Exclude<Library, ''>, row.slug);
         if (ack.action === 'archived' ? canonical?.status !== 'archived' : canonical !== null) throw new Error('Canonical readback chưa xác nhận kết quả xóa/archive.');

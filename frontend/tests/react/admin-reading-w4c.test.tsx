@@ -96,7 +96,7 @@ beforeEach(() => {
   put = vi.fn();
   Object.defineProperty(window, 'api', {
     configurable: true,
-    value: { get, post, patch, delete: del, upload, put },
+    value: { get, post, patch, delete: del, deleteWith: del, upload, put },
   });
 });
 
@@ -125,7 +125,8 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
           parsed_data: {
             content_type: 'reading_full_test', library: 'l3_test', test_id: 'mini-bundle', title: 'Mini Bundle Test', module: 'academic', time_limit_minutes: 20, passage_count: 1, total_questions: 13,
             passages: [
-              { passage_order: 1, slug: 'mini-p1', title: 'Passage One Preview', word_count: 720, question_count: 13 },
+              { passage_order: 1, slug: 'mini-p1', title: 'Passage One Preview', word_count: null, question_count: 6 },
+              { passage_order: 2, slug: 'mini-p2', title: 'Passage Two Preview', word_count: 450, question_count: 7 },
             ],
           },
           bundle_summary: { matched: 13 },
@@ -205,6 +206,10 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
     expect(await screen.findByText('Sẵn sàng lưu vào thư viện')).toBeTruthy();
     expect(screen.getByText('Passage One Preview')).toBeTruthy();
     expect(screen.getByText('mini-p1')).toBeTruthy();
+    expect(screen.getByText('Passage Two Preview')).toBeTruthy();
+    expect(screen.getByText('450')).toBeTruthy();
+    const firstPreviewRow = screen.getByText('Passage One Preview').closest('tr') as HTMLElement;
+    expect(within(firstPreviewRow).getByText('—')).toBeTruthy();
     expect(upload).toHaveBeenCalledWith('/admin/reading/content/import-bundle?dry_run=true', expect.any(FormData));
     const bundleDryFd = upload.mock.calls[3][1] as FormData;
     expect((bundleDryFd.get('test_file') as File).name).toBe('test.md');
@@ -309,14 +314,23 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
     expect(await screen.findByText(/Đã archive; giữ nguyên 7 lượt làm bài/)).toBeTruthy();
   });
 
-  it('surfaces 401/403/404/409 delete errors cleanly with canonical 404 reload', async () => {
+  it('surfaces 401/403/404/409 delete errors cleanly via real api.js transport and removes stale row on 404 refetch', async () => {
     const l2 = contentItem({ id: 'id-l2', slug: 'skill-err', library: 'l2_skill', title: 'Skill Item' });
-    get.mockResolvedValue({ items: [l2], total: 1, limit: 25, offset: 0 });
+    const l3 = contentItem({ id: 'id-l3', slug: 'test-conflict', library: 'l3_test', title: 'L3 Conflict Test' });
+    let phase: 'initial' | 'after-404' = 'initial';
+    get.mockImplementation(async () => (
+      phase === 'initial'
+        ? { items: [l2, l3], total: 2, limit: 25, offset: 0 }
+        : { items: [l3], total: 1, limit: 25, offset: 0 }
+    ));
     del
       .mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { status: 403 }))
-      .mockRejectedValueOnce(Object.assign(new Error('Conflict'), { status: 409 }))
-      .mockRejectedValueOnce(Object.assign(new Error('Not Found'), { status: 404 }))
-      .mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { status: 401 }));
+      .mockRejectedValueOnce(Object.assign(new Error('Conflict L2'), { status: 409 }))
+      .mockRejectedValueOnce(Object.assign(new Error('Conflict L3'), { status: 409 }))
+      .mockImplementationOnce(async () => {
+        phase = 'after-404';
+        throw Object.assign(new Error('Not Found'), { status: 404 });
+      });
 
     const { container } = render(<AdminReadingContent />);
     await screen.findByText('Skill Item');
@@ -324,19 +338,67 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
     for (const expectedText of [
       /Không có quyền xóa \(cần đăng nhập admin\)\./,
       /thuộc một L3 Full Test/,
-      /Bài skill-err không tìm thấy/,
-      /Không có quyền xóa \(cần đăng nhập admin\)\./,
     ]) {
-      const rowBtn = within(within(container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Xóa' });
-      fireEvent.click(rowBtn);
+      const l2Btn = within(within(container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Xóa' });
+      fireEvent.click(l2Btn);
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
       expect(await screen.findByText(expectedText)).toBeTruthy();
+    }
+
+    const l3Btn = within(within(container.querySelector('tbody') as HTMLElement).getAllByRole('row')[1]).getByRole('button', { name: 'Xóa' });
+    fireEvent.click(l3Btn);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+    expect(await screen.findByText(/Không thể xóa đề “L3 Conflict Test” vì xung đột dữ liệu/)).toBeTruthy();
+
+    const getCallsBefore404 = get.mock.calls.length;
+    const l2For404 = within(within(container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Xóa' });
+    fireEvent.click(l2For404);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+    expect(await screen.findByText(/Bài skill-err không tìm thấy/)).toBeTruthy();
+    expect(get.mock.calls.length).toBeGreaterThan(getCallsBefore404);
+    expect(screen.queryByText('Skill Item')).toBeNull();
+
+    // Real api.js transport 401 path on deleteWith(..., { noRedirect: true }) must surface exact 401 banner.
+    cleanup();
+    vi.resetModules();
+    Reflect.deleteProperty(window, 'api');
+    Reflect.deleteProperty(window, 'getSupabase');
+    Reflect.deleteProperty(window, 'initSupabase');
+    (window as any).__AVER_RUNTIME_CONFIG__ = { apiBase: 'https://api.test' };
+    await import('@/public/js/api.js');
+    Object.defineProperty(window, 'getSupabase', {
+      configurable: true,
+      writable: true,
+      value: () => ({ auth: { getSession: async () => ({ data: { session: { access_token: 'tok-adm' } } }) } }),
+    });
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE' && url.includes('/tests/test-conflict')) {
+        return new Response(JSON.stringify({ detail: 'Unauthorized' }), { status: 401, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ items: [l3], total: 1, limit: 25, offset: 0 }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const realView = render(<AdminReadingContent />);
+      await screen.findByText('L3 Conflict Test');
+      const realDelBtn = within(within(realView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Xóa' });
+      fireEvent.click(realDelBtn);
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+      expect(await screen.findByText('Không có quyền xóa (cần đăng nhập admin).')).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+      delete (window as any).__AVER_RUNTIME_CONFIG__;
+      Reflect.deleteProperty(window, 'getSupabase');
+      Reflect.deleteProperty(window, 'initSupabase');
     }
   });
 });
 
 describe('AdminReadingPreview behavioral suite (LEGACYJS-0075 W4c)', () => {
-  it('renders error retry, diagram upload/delete canonical readback, follower shared note, and IMG-PROMPT clipboard copy', async () => {
+  it('renders error retry, diagram upload/delete canonical readback, 403 upload alert, follower shared note, and IMG-PROMPT clipboard copy', async () => {
     mocks.params = new URLSearchParams('test_id=AVR-DIAG');
     Object.defineProperty(window, 'renderMarkdown', { configurable: true, value: (s: string) => s });
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -404,7 +466,7 @@ describe('AdminReadingPreview behavioral suite (LEGACYJS-0075 W4c)', () => {
     expect(uploadAlert.textContent).toContain('Admin forbidden');
   });
 
-  it('surfaces definitive 401/404 preview read failures clearly', async () => {
+  it('surfaces 404 preview read failure cleanly', async () => {
     mocks.params = new URLSearchParams('test_id=AVR-MISSING');
     get.mockRejectedValueOnce(Object.assign(new Error('404 Không tìm thấy đề'), { status: 404 }));
     render(<AdminReadingPreview />);
@@ -416,6 +478,7 @@ describe('AdminReadingPreview behavioral suite (LEGACYJS-0075 W4c)', () => {
 
 describe('AdminReadingAttempts behavioral suite (LEGACYJS-0075 W4c)', () => {
   it('handles unavailable, partial lower bounds, error clear on reload, XSS safety, and stale sequence suppression', async () => {
+    window.history.replaceState(null, '', '/admin/dashboard/reading-attempts');
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
     let resolve7d!: (v: unknown) => void;
     const p7d = new Promise((r) => { resolve7d = r; });
@@ -466,6 +529,17 @@ describe('AdminReadingAttempts behavioral suite (LEGACYJS-0075 W4c)', () => {
     fireEvent.click(screen.getByRole('button', { name: '7 ngày' }));
     fireEvent.click(screen.getByRole('button', { name: '90 ngày' }));
     expect(await screen.findByText('90-Day Snapshot')).toBeTruthy();
+    expect(mocks.replace).toHaveBeenCalledWith('/admin/dashboard/reading-attempts?days=7', { scroll: false });
+    expect(mocks.replace).toHaveBeenCalledWith('/admin/dashboard/reading-attempts?days=90', { scroll: false });
+    expect(post).not.toHaveBeenCalled();
+    expect(patch).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+    expect(view.container.querySelectorAll('.ara-sr-table tbody tr').length).toBeGreaterThanOrEqual(1);
+    const perTestRegion = screen.getByRole('region', { name: 'Bảng lượt làm theo đề' });
+    expect(perTestRegion.tabIndex).toBe(0);
+    perTestRegion.focus();
+    expect(document.activeElement).toBe(perTestRegion);
     expect(get).toHaveBeenCalledWith('/admin/dashboard/reading-attempts?days=7');
     expect(get).toHaveBeenCalledWith('/admin/dashboard/reading-attempts?days=90');
     const weakItems = Array.from(view.container.querySelectorAll('.ara-skills li.is-weak'));
