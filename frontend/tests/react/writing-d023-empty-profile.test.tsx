@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const authState = { status: 'signed-in', user: { id: 'u-1' } };
@@ -7,7 +7,7 @@ vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => tru
 
 import { WritingShell } from '@/app/(authed-writing)/writing/dashboard/page-shell';
 import { WritingBehavior } from '@/app/(authed-writing)/writing/dashboard/writing-behavior';
-import { WRITING_UNASSIGNED_PROFILE_TITLE, writingActivationHref } from '@/lib/writing-empty-profile.mjs';
+import { WRITING_UNASSIGNED_PROFILE_TITLE } from '@/lib/writing-empty-profile.mjs';
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class {
@@ -70,8 +70,13 @@ describe('D-023 Writing dashboard unassigned profile empty state', () => {
     for (const host of [assignmentsList, essaysList]) {
       expect(host.querySelector('.wd-inline-error')).toBeNull();
       expect(within(host).getByText(WRITING_UNASSIGNED_PROFILE_TITLE)).toBeTruthy();
-      expect(within(host).getByRole('link', { name: 'Nhập mã kích hoạt' }).getAttribute('href')).toBe(writingActivationHref());
-      expect(within(host).getByRole('link', { name: 'Về Hôm nay' }).getAttribute('href')).toBe('/home');
+      expect(within(host).queryByRole('link', { name: 'Nhập mã kích hoạt' })).toBeNull();
+      const homeLink = within(host).getByRole('link', { name: 'Về Hôm nay' });
+      const accountLink = within(host).getByRole('link', { name: 'Khoá học và lượt AI' });
+      expect(homeLink.getAttribute('href')).toBe('/home');
+      expect(accountLink.getAttribute('href')).toBe('/account');
+      expect(fireEvent.click(homeLink)).toBe(true);
+      expect(fireEvent.click(accountLink)).toBe(true);
     }
     expect(document.getElementById('error')!.classList.contains('hidden')).toBe(true);
   });

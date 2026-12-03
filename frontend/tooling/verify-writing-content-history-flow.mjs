@@ -107,8 +107,8 @@ try {
       await f.page.locator('#tab-assignments').click();
       await f.page.locator(`#assignments-list ${selector}`).getByText(message, { exact: true }).waitFor();
       if (isUnassigned) {
-        await f.page.locator(`#assignments-list ${selector}`).getByRole('link', { name: 'Nhập mã kích hoạt' }).waitFor();
         await f.page.locator(`#assignments-list ${selector}`).getByRole('link', { name: 'Về Hôm nay' }).waitFor();
+        await f.page.locator(`#assignments-list ${selector}`).getByRole('link', { name: 'Khoá học và lượt AI' }).waitFor();
       }
       await f.page.locator('#tab-essays').click();
       await f.page.locator(`#essays-list ${selector}`).getByText(message, { exact: true }).waitFor();

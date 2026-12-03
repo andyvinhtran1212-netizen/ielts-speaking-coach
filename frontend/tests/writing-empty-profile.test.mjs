@@ -30,11 +30,14 @@ describe('writing-empty-profile', () => {
     }), false);
   });
 
-  test('renders accessible empty state with activation and home exits', () => {
+  test('renders accessible empty state with live home and account exits instead of dead /login activation link', () => {
+    assert.equal(writingActivationHref(), null);
     const html = renderWritingUnassignedProfileHtml((v) => String(v));
     assert.match(html, /class="wd-empty" role="status"/);
     assert.match(html, /Bạn chưa được xếp lớp, Writing sẽ mở khi giáo viên giao bài/);
-    assert.match(html, new RegExp(`href="${writingActivationHref()}".*Nhập mã kích hoạt`));
+    assert.doesNotMatch(html, /href="\/login"/);
+    assert.doesNotMatch(html, /Nhập mã kích hoạt/);
     assert.match(html, /href="\/home".*Về Hôm nay/);
+    assert.match(html, /href="\/account".*Khoá học và lượt AI/);
   });
 });

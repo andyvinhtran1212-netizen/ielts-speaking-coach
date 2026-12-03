@@ -12,7 +12,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
 import { Button } from '@/components/ui/button';
-import { activationHref } from '@/components/ui/needs-course-screen';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
 import { liveHref } from '@/components/ui/shell/learner-sections';
@@ -40,6 +39,7 @@ import styles from './course-hub.module.css';
 export const ASSIGNED_HREF = liveHref({ href: '/course/assigned', today: '/my-class' }) ?? '/my-class';
 const CLASS_HREF = liveHref({ href: '/course/class', today: null });
 const ACTIVATE_HREF = liveHref({ href: '/activate', today: null });
+const ACCOUNT_HREF = liveHref({ href: '/account', today: null });
 const LIBRARY_HREF = liveHref({ href: '/library', today: null });
 
 const ONLINE_NOTE = 'AI chấm và trả nhận xét ngay';
@@ -107,12 +107,15 @@ function OnlineGroup({ course, current, collapsed, onToggle, onSelect }: {
       <div className={styles.emptyCard}>
         <p className={styles.emptyTitle}>Bạn chưa đăng ký khoá online nào</p>
         <p className={styles.empty}>
-          Sáu khoá kỹ năng: Grammar, Listening, Reading, Writing, Speaking, Vocabulary Skills + Ideas. Nếu đã có mã, nhập mã để mở khoá.
+          {ACTIVATE_HREF
+            ? 'Sáu khoá kỹ năng: Grammar, Listening, Reading, Writing, Speaking, Vocabulary Skills + Ideas. Nếu đã có mã, nhập mã để mở khoá.'
+            : 'Sáu khoá kỹ năng: Grammar, Listening, Reading, Writing, Speaking, Vocabulary Skills + Ideas. Bạn có thể đọc tài liệu miễn phí ở Thư viện hoặc xem gói học trong Tài khoản.'}
         </p>
         <div className={styles.actions}>
-          <Button href={activationHref()} variant="primary" size="sm">Nhập mã kích hoạt</Button>
-          {LIBRARY_HREF ? <Button href={LIBRARY_HREF} variant="secondary" size="sm">Đọc thư viện miễn phí</Button> : null}
+          {ACTIVATE_HREF ? <Button href={ACTIVATE_HREF} variant="primary" size="sm">Nhập mã kích hoạt</Button> : null}
+          {LIBRARY_HREF ? <Button href={LIBRARY_HREF} variant={ACTIVATE_HREF ? 'secondary' : 'primary'} size="sm">Đọc thư viện miễn phí</Button> : null}
           {catalog ? <Button href={catalog} variant="secondary" size="sm">Xem các khoá</Button> : null}
+          {ACCOUNT_HREF ? <Button href={ACCOUNT_HREF} variant="secondary" size="sm">Khoá học và lượt AI</Button> : null}
         </div>
       </div>
     );
