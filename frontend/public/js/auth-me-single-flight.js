@@ -194,6 +194,7 @@ export function sharedAuthMe(token, send, options = {}) {
   }
   const controller = new AbortController();
   let timer;
+  let rejectFlight;
   const drop = () => {
     if (registry.entry !== entry) return;
     registry.entry = null;
@@ -212,9 +213,11 @@ export function sharedAuthMe(token, send, options = {}) {
       clearTimeout(timer);
       controller.abort();
       drop();
+      rejectFlight?.(abortError());
     },
   };
   const deadline = new Promise((_, reject) => {
+    rejectFlight = reject;
     timer = setTimeout(() => { entry.settled = true; reject(new Error(AUTH_ME_TIMEOUT_MESSAGE)); controller.abort(); }, timeoutMs);
   });
   entry.promise = Promise.race([

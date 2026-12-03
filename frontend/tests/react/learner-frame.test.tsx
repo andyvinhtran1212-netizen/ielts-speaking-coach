@@ -119,4 +119,16 @@ describe('LearnerFrame', () => {
     expect(calls).toEqual(['/auth/me']);
     expect(screen.getByText('ready:Tài khoản B')).toBeTruthy();
   });
+
+  it('does not hang LearnerFrame when an older single-flight send ignores AbortSignal and gets aborted on account sign-in', async () => {
+    setAuthMeAccount('OLD');
+    const oldFlight = sharedAuthMe('tok-old', () => new Promise<Response>(() => {}), { timeoutMs: 60_000 });
+    const guarded = oldFlight.catch((err) => err);
+
+    await mount();
+    const abortErr = await guarded;
+    expect((abortErr as Error).name).toBe('AbortError');
+    expect(calls).toEqual(['/auth/me']);
+    expect(screen.getByText('ready:Trần Quốc Bảo')).toBeTruthy();
+  });
 });
