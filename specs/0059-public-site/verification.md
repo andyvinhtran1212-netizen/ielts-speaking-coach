@@ -62,5 +62,7 @@ Môi trường: local cho test tự động; staging cho kịch bản đầu-cu�
 
 ## Release evidence
 
-- Staging SHA and checks: ghi SHA staging từng PR, CI tích hợp và Staging E2E đúng SHA.
-- Production verification: sau khi anh Andy bật `AVER_PUBLIC_COMMERCE`, xem `/`, `/courses`, một trang khoá, 404 bằng `curl -sI`; không tạo đơn.
+- Local verification (`origin/staging` @ `462a5bef23ab`, 03/12/2026; T02–T06, T15–T16, T23 đã merge qua #2463/#2658/#2790/#2796/#2798/#2803/#2808/#2823; T21 đang mở ở PR #2822):
+  - Vitest `0059/0061/0062/0063` (`9/9` files gồm `home-page-parts`, `home-sample`, `library-frame`, `course-*`, `enroll-order-page`, `grammar-home-*`): `104/104` passed (`0` failed).
+- Staging SHA and checks: PENDING (chờ PR #2822 + bật cờ `AVER_PUBLIC_COMMERCE` / nghiệm thu `NT` trên staging).
+- Production verification: PENDING (sau khi anh Andy bật `AVER_PUBLIC_COMMERCE`, xem `/`, `/courses`, một trang khoá, 404 bằng `curl -sI`; không tạo đơn).

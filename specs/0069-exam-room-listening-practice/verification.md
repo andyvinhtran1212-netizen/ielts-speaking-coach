@@ -51,5 +51,8 @@
 
 ## Release evidence
 
-- Staging SHA and checks: PENDING.
-- Production verification: N/A cho tới khi anh Andy cho bật.
+- Local verification (`origin/staging` @ `462a5bef23ab`, 03/12/2026; T001–T003 đã merge qua #2538/#2558/#2592):
+  - Vitest `0066..0073` (`25/25` files, kèm `library-frame.test.tsx` = `26/26`, gồm `listening-programme*.test.tsx` + `programme-form-room.test.tsx`): `458/458` passed (`452/452` cho riêng `0066..0073`).
+  - `node --test` (`exam-room-*.test.mjs` + `writing-draft*.test.mjs`): `89/89` passed (`0` failed, `0` skipped).
+- Staging SHA and checks: PENDING (chờ bật cờ `exam_room=on` cho `listening-practice` và nghiệm thu `NT` trên staging).
+- Production verification: PENDING (N/A cho tới khi anh Andy cho bật).

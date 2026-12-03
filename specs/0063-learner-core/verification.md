@@ -133,5 +133,8 @@ Tài khoản QA và dữ liệu thử; không bật cờ cho học viên thật.
 
 ## Release evidence
 
-- Staging SHA and checks: ghi SHA staging sau từng PR, CI tích hợp và Staging E2E đúng SHA.
-- Production verification: sau promote với cờ tắt, `/home` của một tài khoản QA trên production giống trước (chỉ xem, không nộp bài).
+- Local verification (`origin/staging` @ `462a5bef23ab`, 03/12/2026; T05, T13–T17, T25–T31 đã merge qua #2461/#2481/#2482/#2484/#2573/#2580/#2604/#2718):
+  - Backend pytest (`tests/*abandon*`, `tests/*library*`, `tests/*learner_starter*`, gồm `test_learner_starters.py`): `354 passed, 33 skipped` (`33` skip trong `test_library_schema.py` do chưa cấu hình PostgreSQL cục bộ).
+  - Vitest `0059/0061/0062/0063` (`9/9` files): `104/104` passed (`0` failed).
+- Staging SHA and checks: PENDING (chờ áp migration `420–439` / `review_notes`, bật cờ `learner_v2` và nghiệm thu `NT` trên staging).
+- Production verification: PENDING (sau promote với cờ tắt, `/home` của một tài khoản QA trên production giống trước — chỉ xem, không nộp bài).
