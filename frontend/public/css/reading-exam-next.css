@@ -537,6 +537,24 @@ body.reading-next-player-page:is([data-exam-theme="dark"], [data-exam-theme="yel
   .reading-next-match-matrix .reading-next-matrix-letter { display: inline; }
 }
 
+/* EXAMREAD-0067 H80: the room's bars and panes follow the app theme through `--av2-*`, but the legacy `--exam-text-*`
+ * tokens stay light-mode values under the "default" Options palette. In dark mode that left the passage title and the
+ * question headings dark on dark, and the Options button (white, written for the old navy bar) white on the cream
+ * bar. Both now resolve from the same `--av2-*` tokens the bar and panes use, so light and dark flip together. */
+.reading-room-palette[data-room-palette="default"] {
+  --exam-text-primary: var(--av2-ink);
+  --exam-text-secondary: var(--av2-muted);
+  --exam-text-muted: var(--av2-muted);
+}
+body.exam-chrome [data-exam-room-surface] .exam-tool {
+  color: var(--av2-surface);
+  border-color: var(--av2-surface);
+}
+body.exam-chrome [data-exam-room-surface] .exam-tool:hover {
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+}
+
 /* EXAMREAD-0067 FR-004: the exam-room panes carry the chosen Options palette; the shared chrome keeps its own. */
 .reading-room-palette[data-room-palette]:not([data-room-palette="default"]) {
   background: var(--exam-surface-card);
