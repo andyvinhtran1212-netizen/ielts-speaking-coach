@@ -11,6 +11,7 @@ import {
   readingReviewBackTarget,
   readingReviewAnswerStatus,
   readingReviewMatchesFilter,
+  readingReviewNextActions,
   readingReviewParams,
   readingReviewPrompt,
   readingReviewSkillRows,
@@ -117,6 +118,40 @@ describe('native Reading review model', () => {
     assert.deepEqual(readingReviewBackTarget(readingReviewParams('?from=admin')), {
       href: '/admin/classes', label: '← Quản lý lớp',
     });
+  });
+
+  test('exposes standalone retry only for self-practice-eligible reviews and preserves full vs mini origin', () => {
+    const publicPaper = normalizeReadingReview(payload({ test_id: 'RD-1', self_practice_eligible: true }));
+    assert.deepEqual(
+      readingReviewNextActions(publicPaper, readingReviewParams('?attempt_id=a1&from=full')),
+      {
+        retry: {
+          href: '/core-player/launch?surface=reading_exam&test_id=RD-1&from=full',
+          label: 'Làm lại bài này',
+          note: 'Lượt mới không xoá lượt này; câu trả lời cũ không điền sẵn.',
+        },
+        back: { href: '/reading/test', label: 'Về danh sách đề' },
+      },
+    );
+    assert.equal(
+      readingReviewNextActions(publicPaper, readingReviewParams('?attempt_id=a1&from=mini'))?.retry?.href,
+      '/core-player/launch?surface=reading_exam&test_id=RD-1&from=mini',
+    );
+
+    // Private class paper (or missing eligibility flag) hides retry regardless of ?from=.
+    const privateClassPaper = normalizeReadingReview(payload({ test_id: 'RD-PRIV', self_practice_eligible: false }));
+    assert.deepEqual(
+      readingReviewNextActions(privateClassPaper, readingReviewParams('?attempt_id=a1&from=my-class')),
+      { retry: null, back: { href: '/course/assigned', label: 'Về Lớp học của tôi' } },
+    );
+    assert.equal(
+      readingReviewNextActions(privateClassPaper, readingReviewParams('?attempt_id=a1&from=full'))?.retry,
+      null,
+    );
+    // Even if the underlying paper is public, class, mock, admin, or anon reviews never leak a standalone retry.
+    assert.equal(readingReviewNextActions(publicPaper, readingReviewParams('?attempt_id=a1&from=my-class'))?.retry, null);
+    assert.equal(readingReviewNextActions(publicPaper, readingReviewParams('?attempt_id=a1&from=mock&sitting=s1'))?.retry, null);
+    assert.equal(readingReviewNextActions(publicPaper, readingReviewParams('?attempt_id=a1&anon=cap'))?.retry, null);
   });
 
   test('normalizes canonical answer-key truth and sorts it deterministically', () => {

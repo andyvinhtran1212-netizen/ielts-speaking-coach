@@ -115,6 +115,16 @@ describe('progress model (FR-077)', () => {
       history: [{ title: 'M1', result: { band: null, correct: 11, total: 13, pending: false }, href: '/reading/review?attempt_id=2' }],
       degraded: ['history'],
     }), { done: '1 bài đã làm', result: 'Đúng 11 trên 13 câu', warning: 'Một phần số liệu Reading chưa tải được, số trên có thể thiếu.' });
+    assert.deepEqual(readingRow({
+      skill: 'reading',
+      catalog: [],
+      history: [{ title: 'T1', result: { band: 7.0, correct: 31, total: 40, pending: false }, href: '/reading/review?attempt_id=1' }],
+      degraded: ['catalog'],
+    }), {
+      done: 'Chưa đọc được số bài đã làm',
+      result: 'Band 7.0',
+      warning: 'Một phần số liệu Reading chưa tải được, số trên có thể thiếu.',
+    });
     assert.equal(readingRow({ skill: 'reading', catalog: [], history: [], degraded: ['catalog'] }), null);
     assert.equal(readingRow(null), null);
   });

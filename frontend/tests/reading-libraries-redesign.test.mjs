@@ -18,7 +18,6 @@ const PAGES = PAGE_NAMES.map((name) => read('pages', `${name}.html`));
 const CONTROLLERS = PAGE_NAMES.map((name) => read('js', `${name}.js`));
 const ROUTES = ['/reading/vocab', '/reading/skill', '/reading/test', '/reading/mini-test'];
 const ACTIVE_LABELS = ['Vocab Reading', 'Skill Practice', 'Full Tests', 'Mini Tests'];
-const NEXT_ACTIVE_LABELS = ['Đọc theo từ vựng', 'Luyện theo dạng', 'Đề đầy đủ', 'Đề ngắn'];
 const NEXT_SHELLS = ['vocab', 'skill', 'test', 'mini-test'].map((name) =>
   read('app', '(authed-reading)', 'reading', name, 'page-shell.tsx'));
 const READING_VOCAB_BEHAVIOR = read(
@@ -72,7 +71,6 @@ describe('Reading libraries — shared information hierarchy', () => {
       assert.match(surface, /id="rv-total-count"/);
       assert.match(surface, /id="rv-result-count"/);
       assert.match(surface, /id="clear-filters"/);
-      assert.match(surface, new RegExp(`is-active" aria-current="page">${NEXT_ACTIVE_LABELS[index]}</a>`));
     }
   });
 });

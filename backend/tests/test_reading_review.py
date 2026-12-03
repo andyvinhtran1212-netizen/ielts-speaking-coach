@@ -300,3 +300,34 @@ def test_review_admin_bypasses_ownership_and_seal():
         r = _client().get(f"/api/reading/test/attempts/{_ATTEMPT_ID}/review", headers=_AUTH)
     assert r.status_code == 200
     assert r.json()["score"] == 1
+
+
+def test_review_self_practice_eligible_reflects_canonical_paper_visibility():
+    public_test = dict(_TEST_ROW, status="published", is_public=True)
+    private_test = dict(_TEST_ROW, status="published", is_public=False)
+
+    db_public = _db({
+        "reading_test_attempts": [_SUBMITTED_ATTEMPT],
+        "reading_tests":         [public_test],
+        "reading_passages":      _PASSAGES,
+        "reading_questions":     _QUESTIONS,
+    })
+    with patch("routers.reading_student.get_supabase_user", new=AsyncMock(return_value=_USER)), \
+         patch("routers.reading_student.supabase_admin", db_public), \
+         patch("services.mock_paper_policy.authorize", return_value={"allowed": True, "attempt_purpose": "practice"}) as auth_mock:
+        r_pub = _client().get(f"/api/reading/test/attempts/{_ATTEMPT_ID}/review", headers=_AUTH)
+    assert r_pub.status_code == 200
+    assert r_pub.json()["self_practice_eligible"] is True
+    auth_mock.assert_called_once_with(db_public, "reading", "t-uuid", None, purpose="practice")
+
+    db_private = _db({
+        "reading_test_attempts": [dict(_SUBMITTED_ATTEMPT, attempt_purpose="assigned_practice")],
+        "reading_tests":         [private_test],
+        "reading_passages":      _PASSAGES,
+        "reading_questions":     _QUESTIONS,
+    })
+    with patch("routers.reading_student.get_supabase_user", new=AsyncMock(return_value=_USER)), \
+         patch("routers.reading_student.supabase_admin", db_private):
+        r_priv = _client().get(f"/api/reading/test/attempts/{_ATTEMPT_ID}/review", headers=_AUTH)
+    assert r_priv.status_code == 200
+    assert r_priv.json()["self_practice_eligible"] is False

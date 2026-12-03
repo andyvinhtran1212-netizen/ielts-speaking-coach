@@ -1762,6 +1762,27 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
 # ── reading-rich Part C — post-submit chữa-bài (solution review) ──────
 
 
+def _can_self_practice_reading_sync(attempt: dict, test_row: dict) -> bool:
+    """Canonical standalone retry check matching fn_resolve_mock_paper_access(purpose='practice')."""
+    if attempt.get("_admin_preview") or attempt.get("sitting_id"):
+        return False
+    if attempt.get("attempt_purpose") == "mock_delivery" or attempt.get("anon_id"):
+        return False
+    if not test_row.get("test_id"):
+        return False
+    if test_row.get("status", "published") != "published" or not _test_is_public(test_row):
+        return False
+    test_uuid = attempt.get("test_id")
+    if not test_uuid:
+        return False
+    from services.mock_paper_policy import PaperPolicyError, authorize
+    try:
+        decision = authorize(supabase_admin, "reading", str(test_uuid), None, purpose="practice")
+    except (HTTPException, PaperPolicyError):
+        return False
+    return decision.get("attempt_purpose") == "practice"
+
+
 def _assemble_reading_review(attempt: dict, attempt_id) -> dict:
     """Build the chữa-bài payload from an attempt + its test.
 
@@ -1786,7 +1807,7 @@ def _assemble_reading_review(attempt: dict, attempt_id) -> dict:
     else:
         test_res = (
             supabase_admin.table("reading_tests")
-            .select("test_id,title,module,test_type")
+            .select("id,test_id,title,module,test_type,status,is_public,public_practice_enabled,exam_only")
             .eq("id", test_uuid).limit(1).execute()
         )
         test_row = (test_res.data or [{}])[0]
@@ -1887,6 +1908,7 @@ def _assemble_reading_review(attempt: dict, attempt_id) -> dict:
         "status":           attempt.get("status"),
         "test_id":          test_row.get("test_id"),
         "title":            test_row.get("title"),
+        "self_practice_eligible": _can_self_practice_reading_sync(attempt, test_row),
         "score":            attempt.get("score"),
         "max_score":        len(grading),
         "band_estimate":    attempt.get("band_estimate"),
@@ -1960,6 +1982,8 @@ async def review_reading_test_attempt(
             )
 
     review = _assemble_reading_review(attempt, attempt_id)
+    if is_admin:
+        review["self_practice_eligible"] = False
     # LEARNERCORE-0063 FR-109: the questions the caller already flagged here
     # (a share-link taker by its anon_id capability token).
     from services.review_notes import my_flagged_q_nums

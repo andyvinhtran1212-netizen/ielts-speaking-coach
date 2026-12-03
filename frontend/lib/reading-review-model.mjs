@@ -143,6 +143,7 @@ export function normalizeReadingReview(payload) {
     attemptId: payload.attempt_id == null ? null : text(payload.attempt_id),
     status: 'submitted',
     practiceReview: payload.test_type === 'mini',
+    selfPracticeEligible: payload.self_practice_eligible === true,
     testId: text(payload.test_id),
     title: text(payload.title) || text(payload.test_id) || 'Chữa bài Reading',
     preview,
@@ -246,10 +247,14 @@ export function readingReviewNextActions(data, params) {
   const backLabel = !params?.from || params.from === 'full' || params.from === 'mini'
     ? 'Về danh sách đề'
     : backTarget.label.replace(/^←\s*/, 'Về ');
-  const canRetry = Boolean(text(data.testId)) && !params?.anonId && params?.from !== 'mock';
+  const canRetry = Boolean(text(data.testId))
+    && data.selfPracticeEligible === true
+    && !params?.anonId
+    && !['mock', 'admin', 'my-class'].includes(params?.from || '');
+  const retryOrigin = params?.from === 'mini' ? 'mini' : 'full';
   return {
     retry: canRetry ? {
-      href: `/core-player/launch?surface=reading_exam&test_id=${encodeURIComponent(text(data.testId))}`,
+      href: `/core-player/launch?surface=reading_exam&test_id=${encodeURIComponent(text(data.testId))}&from=${retryOrigin}`,
       label: 'Làm lại bài này',
       note: 'Lượt mới không xoá lượt này; câu trả lời cũ không điền sẵn.',
     } : null,

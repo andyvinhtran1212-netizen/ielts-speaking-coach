@@ -799,3 +799,12 @@ PR by rendering tests in `frontend/tests/react/learner-teacher-wording.test.tsx`
 | `my-class-next-behavior.test.mjs`: overdue next step "Hạn nộp đã đóng…" | `MyClassWorkspace` with an overdue task shows "Hạn nộp đã đóng. Liên hệ giáo viên nếu bạn cần được mở lại bài."; with no tasks shows the empty-state sentence |
 
 `my-class-page.test.mjs` already renders `itemRow(...)` HTML, so it stays.
+
+## Wording replacement — 2026-12-03 (D-017)
+
+Two source-reading assertions pinned Reading library tab labels and Grammar search empty copy by regex over TSX text. The copy normalized to Vietnamese library labels (`Đọc theo từ vựng`, `Luyện theo dạng`, `Đề đầy đủ`, `Đề ngắn`) and `"khoá"`, so those source regexes were removed and replaced in the same PR (`#2881`) by component rendering tests in `frontend/tests/react/reading-libraries-and-search-labels.test.tsx`:
+
+| Removed assertion | Replacement (renders the screen) |
+|---|---|
+| `reading-libraries-redesign.test.mjs`: active-tab regex over Next Reading `.rv-libnav` TSX | `ReadingVocabShell`, `ReadingSkillShell`, `ReadingTestShell`, `ReadingMiniTestShell` render all four Vietnamese tabs and mark only the current tab with `aria-current="page"` and `.is-active` |
+| `grammar-search-next-behavior.test.mjs`: `"Nhập từ khoá để tìm kiếm."` regex over `grammar/search/page.tsx` | `GrammarSearchPage` renders `"Nhập từ khoá để tìm kiếm."` on empty query, `"Từ khoá"` label, and `"Thử từ khoá khác:"` when no results match |

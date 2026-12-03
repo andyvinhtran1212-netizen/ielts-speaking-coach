@@ -71,9 +71,12 @@ export function readingRow(raw) {
   if (!hub) return null;
   if (hub.degraded.has('catalog') && hub.catalog.length === 0 && hub.history.length === 0) return null;
   const done = hub.catalog.reduce((sum, g) => sum + count(g.done), 0);
+  const catalogUnavailable = hub.degraded.has('catalog') && done === 0;
   const latest = hub.history.find((h) => resultCopy(h?.result));
   const facts = {
-    done: done ? `${done} bài đã làm` : 'Chưa làm bài nào',
+    done: catalogUnavailable
+      ? 'Chưa đọc được số bài đã làm'
+      : done ? `${done} bài đã làm` : 'Chưa làm bài nào',
     result: latest ? resultCopy(latest.result) : null,
   };
   return hub.degraded.size > 0

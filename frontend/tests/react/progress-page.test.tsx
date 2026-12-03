@@ -141,6 +141,25 @@ describe('/progress', () => {
     }
   });
 
+  it('Reading degraded catalog with existing history never prints "Chưa làm bài nào"', async () => {
+    const saved = DATA['/api/student/skill-hub'];
+    DATA['/api/student/skill-hub'] = {
+      skill: 'reading',
+      catalog: [],
+      history: [{ submitted_at: '2026-11-28T10:00:00Z', title: 'T1', kind: 'full', source: 'auto', result: { band: 7.0, correct: 31, total: 40, pending: false }, href: '/reading/review?attempt_id=r1' }],
+      degraded: ['catalog'],
+    };
+    try {
+      await mount();
+      expect(screen.getByText('Chưa đọc được số bài đã làm')).toBeTruthy();
+      expect(screen.getByText('Gần nhất: Band 7.0')).toBeTruthy();
+      expect(screen.getByText('Một phần số liệu Reading chưa tải được, số trên có thể thiếu.')).toBeTruthy();
+      expect(screen.queryByText('Chưa làm bài nào')).toBeNull();
+    } finally {
+      DATA['/api/student/skill-hub'] = saved;
+    }
+  });
+
   it('410 content_expired on a row says the view period is over, no error code', async () => {
     state.expired = new Set(['/sessions']);
     await mount();
