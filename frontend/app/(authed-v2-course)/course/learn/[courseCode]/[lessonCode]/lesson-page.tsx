@@ -90,7 +90,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
         setOutlineLessons(lessons);
       })
       .catch(() => {
-        if (!controller.signal.aborted) setOutlineLessons([]);
+        if (!controller.signal.aborted) setOutlineLessons(null);
       });
     return () => controller.abort();
   }, [courseCode, lessonCode, attempt]);
@@ -99,8 +99,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
   useEffect(() => { setHtml(lesson ? renderLessonBody(lesson.body) : ''); }, [lesson]);
   const toc = useMemo(() => (lesson ? tableOfContents(lesson.body) : []), [lesson]);
   const courseProgress = useMemo(() => {
-    if (!lesson || lesson.next || !done || outlineLessons === null) return null;
-    if (outlineLessons.length === 0) return { total: 0 };
+    if (!lesson || lesson.next || !done || !outlineLessons || outlineLessons.length === 0) return null;
     const allDone = outlineLessons.every((item) => (
       item.code === lesson.code || (item.id && item.id === lesson.id) ? done : item.done
     ));
@@ -298,9 +297,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
         <section className={styles.completed} aria-labelledby="course-completed-title">
           <h2 id="course-completed-title" className={styles.completedTitle}>Bạn đã học xong khoá</h2>
           <p className={styles.completedSummary}>
-            {courseProgress.total > 0
-              ? `Đã học ${courseProgress.total} trên ${courseProgress.total} bài của ${courseTitle ?? courseCode}.`
-              : `Bạn đã hoàn thành bài cuối cùng của ${courseTitle ?? courseCode}.`}
+            {`Đã học ${courseProgress.total} trên ${courseProgress.total} bài của ${courseTitle ?? courseCode}.`}
           </p>
           {(TESTS_HREF || COURSE_HREF) ? (
             <div className={styles.completedActions}>

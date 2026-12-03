@@ -422,12 +422,30 @@ it('last lesson completed does not show course completion when an earlier lesson
   expect(screen.queryByRole('heading', { name: 'Bạn đã học xong khoá' })).toBeNull();
 });
 
-it('last lesson completed keeps stages: [] outline fallback cleanly', async () => {
+it('last lesson completed does not show course completion when outline fetch fails', async () => {
+  const LAST = { ...LESSON, lesson_id: 'l2', lesson_code: 'B02', next: null, progress: { video_position_seconds: 0, completed: true } };
+  getWith = vi.fn(async (path: string) => {
+    if (path.endsWith('/lessons')) throw httpError(503);
+    return LAST;
+  });
+  patchWith = vi.fn(async () => ({ video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: true }));
+  Object.defineProperty(window, 'api', { configurable: true, value: { getWith, patchWith, patch: patchWith } });
+  mount();
+
+  await screen.findByRole('heading', { name: 'Thì quá khứ', level: 1 });
+  await waitFor(() => expect(getWith).toHaveBeenCalledWith('/api/course/C1/lessons', undefined, expect.anything()));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(screen.getByRole('link', { name: /Bài trước/ }).getAttribute('href')).toBe('/course/learn/C1/B01');
+  expect(screen.queryByRole('heading', { name: 'Bạn đã học xong khoá' })).toBeNull();
+});
+
+it('last lesson completed does not show course completion when outline stages are empty', async () => {
   const LAST = { ...LESSON, lesson_id: 'l2', lesson_code: 'B02', next: null, progress: { video_position_seconds: 0, completed: true } };
   install(LAST, { video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: true });
   mount();
 
-  expect(await screen.findByRole('heading', { name: 'Bạn đã học xong khoá', level: 2 })).toBeTruthy();
-  expect(screen.getByText('Bạn đã hoàn thành bài cuối cùng của Grammar nền tảng.')).toBeTruthy();
-  expect(screen.queryByText(/0 trên 0/)).toBeNull();
+  await screen.findByRole('heading', { name: 'Thì quá khứ', level: 1 });
+  await waitFor(() => expect(screen.getAllByText('Grammar nền tảng').length).toBeGreaterThan(0));
+  expect(screen.getByRole('link', { name: /Bài trước/ }).getAttribute('href')).toBe('/course/learn/C1/B01');
+  expect(screen.queryByRole('heading', { name: 'Bạn đã học xong khoá' })).toBeNull();
 });
