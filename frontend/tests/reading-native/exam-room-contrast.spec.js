@@ -5,7 +5,7 @@
 // The ratio is computed from the colours the browser resolved (text colour over the first opaque background above it),
 // not read from the CSS, so it fails for any rule that brings the problem back. Axe is not a dependency of this suite.
 const { test, expect } = require('@playwright/test');
-const { ATTEMPT, installReadingHarness } = require('./reading-native-harness');
+const { ATTEMPT, completionBundle, installReadingHarness } = require('./reading-native-harness');
 
 const ROOM = '/reading/exam/session?test_id=RD-NATIVE-1&exam_room=on';
 const AA = 4.5;
@@ -42,6 +42,7 @@ const DEFAULT_ONLY = {
   'instruction block': '.exam-questions__instructions',
   'answered question card': '.exam-q.is-answered',
   'typed short answer': '.exam-q.is-answered input',
+  'part label': '.exam-questions__part-heading strong',
 };
 
 for (const width of [1280, 390]) {
@@ -82,4 +83,53 @@ for (const width of [1280, 390]) {
       });
     }
   }
+}
+
+// Completion formats (summary, notes, table, form, flow chart, diagram) sit in `.exam-gap-box*` boxes whose background
+// the default palette's tokens do not reach; their text must stay legible in dark mode with the default palette.
+for (const width of [1280, 390]) {
+  for (const scheme of ['light', 'dark']) {
+    test(`${width}px, ${scheme} mode, default palette: completion boxes reach AA`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await page.emulateMedia({ colorScheme: scheme });
+      await installReadingHarness(page, {
+        route: ROOM,
+        bundle: completionBundle(),
+        inProgress: { attempt_id: ATTEMPT, started_at: new Date().toISOString(), time_limit_minutes: 60, renderer_affinity: 'next', answers: [] },
+      });
+      await page.getByRole('button', { name: 'Continue' }).click();
+      await expect(page.locator('[data-exam-room]').first()).toBeVisible();
+      for (const [name, selector] of Object.entries({ 'completion box': '.exam-gap-box', 'summary box': '.exam-gap-box--summary' })) {
+        const m = await measure(selector)(page);
+        expect(m, `${name} is on the page`).not.toBeNull();
+        expect(m.ratio, `${name}: text ${JSON.stringify(m.fg.map(Math.round))} on ${JSON.stringify(m.bg.map(Math.round))}`).toBeGreaterThanOrEqual(AA);
+      }
+    });
+  }
+}
+
+// Highlighted passage text: `::highlight(reading-highlight)` paints a yellow background, so its text colour must be dark.
+for (const scheme of ['light', 'dark']) {
+  test(`${scheme} mode, default palette: highlighted passage text stays legible`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await installReadingHarness(page, {
+      route: ROOM,
+      inProgress: { attempt_id: ATTEMPT, started_at: new Date().toISOString(), time_limit_minutes: 60, renderer_affinity: 'next', answers: [] },
+    });
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page.locator('[data-exam-room]').first()).toBeVisible();
+    const m = await page.evaluate(() => {
+      const target = document.querySelector('.reading-room-palette');
+      const parse = (v) => (v.match(/[\d.]+/g) || []).map(Number);
+      const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+      const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+      const style = getComputedStyle(target, '::highlight(reading-highlight)');
+      const fg = parse(style.color); const bg = parse(style.backgroundColor);
+      if (bg.length < 3 || fg.length < 3) return null;
+      const [hi, lo] = [lum(fg), lum(bg)].sort((a, b) => b - a);
+      return { ratio: (hi + 0.05) / (lo + 0.05), fg, bg };
+    });
+    expect(m, 'the highlight pseudo-element resolves a colour and a background').not.toBeNull();
+    expect(m.ratio, `highlight text ${JSON.stringify(m.fg)} on ${JSON.stringify(m.bg)}`).toBeGreaterThanOrEqual(AA);
+  });
 }

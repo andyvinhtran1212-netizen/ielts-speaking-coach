@@ -551,7 +551,10 @@ body.reading-next-player-page:is([data-exam-theme="dark"], [data-exam-theme="yel
   --exam-border-subtle: var(--av2-rule);
   --exam-border-default: var(--av2-rule);
 }
-:root[data-theme="dark"] .reading-room-palette[data-room-palette="default"] .exam-q.is-answered { background: var(--av2-tint); }
+:root[data-theme="dark"] .reading-room-palette[data-room-palette="default"] :is(.exam-q.is-answered, .exam-gap-box, .exam-gap-box--summary, .exam-diagram-container, .exam-q__option:hover) { background: var(--av2-tint); }
+:root[data-theme="dark"] .reading-room-palette[data-room-palette="default"] :is(.exam-headings-box__roman, .exam-features-box__roman, .exam-endings-box__roman, .exam-word-bank-box__roman, .exam-summary__gnum, .exam-q__select, .exam-q__option-prefix, .exam-q__gap--inline, .exam-questions__part-heading strong) { color: var(--exam-text-primary); }
+:root[data-theme="dark"] .reading-room-palette[data-room-palette="default"]::highlight(reading-highlight),
+:root[data-theme="dark"] .reading-room-palette[data-room-palette="default"] ::highlight(reading-highlight) { color: var(--ielts-navy); }
 :root[data-theme="dark"] body.exam-chrome [data-exam-room-surface] .exam-tool { color: var(--av2-surface); border-color: var(--av2-surface); }
 :root[data-theme="dark"] body.exam-chrome [data-exam-room-surface] .exam-tool:hover { background: var(--av2-surface); color: var(--av2-ink); }
 :root[data-theme="dark"] body.exam-chrome [data-exam-room-surface] .exam-tool:focus-visible { outline-color: var(--av2-surface); }
@@ -565,7 +568,10 @@ body.reading-next-player-page:is([data-exam-theme="dark"], [data-exam-theme="yel
     --exam-border-subtle: var(--av2-rule);
     --exam-border-default: var(--av2-rule);
   }
-  :root:not([data-theme]) .reading-room-palette[data-room-palette="default"] .exam-q.is-answered { background: var(--av2-tint); }
+  :root:not([data-theme]) .reading-room-palette[data-room-palette="default"] :is(.exam-q.is-answered, .exam-gap-box, .exam-gap-box--summary, .exam-diagram-container, .exam-q__option:hover) { background: var(--av2-tint); }
+  :root:not([data-theme]) .reading-room-palette[data-room-palette="default"] :is(.exam-headings-box__roman, .exam-features-box__roman, .exam-endings-box__roman, .exam-word-bank-box__roman, .exam-summary__gnum, .exam-q__select, .exam-q__option-prefix, .exam-q__gap--inline, .exam-questions__part-heading strong) { color: var(--exam-text-primary); }
+  :root:not([data-theme]) .reading-room-palette[data-room-palette="default"]::highlight(reading-highlight),
+  :root:not([data-theme]) .reading-room-palette[data-room-palette="default"] ::highlight(reading-highlight) { color: var(--ielts-navy); }
   :root:not([data-theme]) body.exam-chrome [data-exam-room-surface] .exam-tool { color: var(--av2-surface); border-color: var(--av2-surface); }
   :root:not([data-theme]) body.exam-chrome [data-exam-room-surface] .exam-tool:hover { background: var(--av2-surface); color: var(--av2-ink); }
   :root:not([data-theme]) body.exam-chrome [data-exam-room-surface] .exam-tool:focus-visible { outline-color: var(--av2-surface); }
