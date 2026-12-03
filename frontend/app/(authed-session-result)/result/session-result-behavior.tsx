@@ -963,13 +963,23 @@ function QuestionAccordion({
   });
 }
 
-function ResultContent({ view, requestKey, vocabBankEnabled }: { view: any; requestKey: string; vocabBankEnabled: boolean }) {
+function ResultContent({
+  view,
+  requestKey,
+  vocabBankEnabled,
+  learnerV2Enabled,
+}: {
+  view: any;
+  requestKey: string;
+  vocabBankEnabled: boolean;
+  learnerV2Enabled: boolean;
+}) {
   const [toast, setToast] = useState<ToastState>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [retryBusy, setRetryBusy] = useState(false);
   const [retryRateLimit, setRetryRateLimit] = useState<SpeakingRateLimitNotice | null>(null);
   const [activeAudio, setActiveAudio] = useState('');
-  const nextLesson = useTodayNextLesson();
+  const nextLesson = useTodayNextLesson(!view.isClassTask && learnerV2Enabled);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const blobUrls = useRef(new Set<string>());
   const actionControllers = useRef(new Set<AbortController>());
@@ -1337,6 +1347,11 @@ export function SessionResultBehavior() {
     () => status === 'signed-in' && getAuthMeProfile(user?.id || null)?.vocab_bank_enabled === true,
     () => false,
   );
+  const learnerV2Enabled = useSyncExternalStore(
+    subscribeAuthMeProfile,
+    () => status === 'signed-in' && getAuthMeProfile(user?.id || null)?.learner_v2_enabled === true,
+    () => false,
+  );
   const searchParams = useSearchParams();
   const sessionId = searchParams?.get('id')?.trim()
     || searchParams?.get('session_id')?.trim()
@@ -1454,7 +1469,15 @@ export function SessionResultBehavior() {
       />
       {loading ? <LoadingFrame>Đang tải kết quả…</LoadingFrame> : null}
       {error ? <ErrorState message={error} /> : null}
-      {result ? <ResultContent key={requestKey || ''} requestKey={requestKey || ''} view={result} vocabBankEnabled={vocabBankEnabled} /> : null}
+      {result ? (
+        <ResultContent
+          key={requestKey || ''}
+          requestKey={requestKey || ''}
+          view={result}
+          vocabBankEnabled={vocabBankEnabled}
+          learnerV2Enabled={learnerV2Enabled}
+        />
+      ) : null}
     </>
   );
 }

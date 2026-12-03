@@ -11,10 +11,14 @@ export type TodayNextLessonTarget = { href: string; title: string } | null;
  * Reads the learner's next course lesson from `/api/student/today` for
  * result-sheet next-step exits. Fails closed to `null` (skill-hub fallback).
  */
-export function useTodayNextLesson(): TodayNextLessonTarget {
+export function useTodayNextLesson(enabled = true): TodayNextLessonTarget {
   const [nextLesson, setNextLesson] = useState<TodayNextLessonTarget>(null);
 
   useEffect(() => {
+    if (!enabled) {
+      setNextLesson(null);
+      return undefined;
+    }
     const abort = new AbortController();
     (async () => {
       try {
@@ -28,7 +32,7 @@ export function useTodayNextLesson(): TodayNextLessonTarget {
       }
     })();
     return () => abort.abort();
-  }, []);
+  }, [enabled]);
 
   return nextLesson;
 }

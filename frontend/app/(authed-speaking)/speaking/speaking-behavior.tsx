@@ -171,7 +171,28 @@ function applyPermissions(st: State) {
   const lock = (sel: string) => document.querySelectorAll<HTMLElement>(sel).forEach((el) => {
     el.style.pointerEvents = 'none';
     el.style.opacity = '0.4';
+    el.setAttribute('aria-disabled', 'true');
   });
+  const anyLocked = !hasPermission(st.perms, 'practice_single')
+    || !hasPermission(st.perms, 'practice_part')
+    || !hasPermission(st.perms, 'practice_full');
+  const modesSection = document.querySelector('.speaking-modes');
+  const existingDashBanner = modesSection?.querySelector('.perm-locked-dashboard-banner');
+  if (modesSection) {
+    if (anyLocked && !existingDashBanner) {
+      const banner = document.createElement('div');
+      banner.className = 'perm-locked-dashboard-banner';
+      banner.setAttribute('role', 'status');
+      banner.style.cssText = 'margin:0 0 16px;padding:14px 16px;border-radius:12px;background:rgba(248,113,113,0.08);border:1px solid rgba(248,113,113,0.25);';
+      banner.innerHTML = '<p style="font-weight:700;margin:0 0 4px;">Một số chế độ Speaking chưa mở trong gói hiện tại</p>'
+        + '<p style="font-size:13px;color:var(--av-text-muted);margin:0;"><a href="/account" style="color:var(--av-primary);text-decoration:underline;">Khoá học và lượt AI</a> · <a href="/help" style="color:var(--av-primary);text-decoration:underline;">Trợ giúp</a></p>';
+      const grid = modesSection.querySelector('.modes-grid');
+      if (grid) modesSection.insertBefore(banner, grid);
+      else modesSection.appendChild(banner);
+    } else if (!anyLocked && existingDashBanner) {
+      existingDashBanner.remove();
+    }
+  }
   if (!hasPermission(st.perms, 'practice_single')) lock('.mode-card[data-mode="practice"]');
   if (!hasPermission(st.perms, 'practice_part')) lock('.mode-card[data-mode="partbpart"]');
   if (!hasPermission(st.perms, 'practice_full')) lock('.mode-card[data-mode="fulltest"], .btn-fulltest');
@@ -391,6 +412,7 @@ function getStarter(st: State, api: any) {
 
 function showStartError(errEl: HTMLElement | null, error: any, st: State, slot: string) {
   if (!errEl || st.dead) return;
+  if (typeof errEl.setAttribute === 'function') errEl.setAttribute('role', 'alert');
   const rateLimit = speakingRateLimitNotice(error);
   if (rateLimit) {
     errEl.textContent = '';

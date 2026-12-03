@@ -10,11 +10,17 @@ const auth = vi.hoisted(() => ({ status: 'signed-in', user: { id: '550e8400-e29b
 const runtime = vi.hoisted(() => ({
   session: null as any,
   today: null as any,
+  learnerV2: true,
   get: null as any,
+  getWith: null as any,
   post: null as any,
 }));
 
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth }));
+vi.mock('@/lib/auth/auth-me-single-flight.mjs', () => ({
+  subscribeAuthMeProfile: () => () => undefined,
+  getAuthMeProfile: (id: string | null) => (id ? { id, vocab_bank_enabled: false, learner_v2_enabled: runtime.learnerV2 } : null),
+}));
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams('id=s1'),
 }));
@@ -40,9 +46,14 @@ beforeEach(() => {
   window.sessionStorage.clear();
   runtime.session = practiceSession();
   runtime.today = null;
+  runtime.learnerV2 = true;
   runtime.get = vi.fn(async (path: string) => {
     if (path === '/auth/me') return { id: USER_ID, email: 'learner@example.test', permissions: ['all'] };
     if (path.startsWith('/topics?')) return [{ title: 'Hometown', category: 'Public' }];
+    return [];
+  });
+  runtime.getWith = vi.fn(async (path: string) => {
+    if (path === '/api/student/today') return runtime.today;
     return [];
   });
   runtime.post = vi.fn();
@@ -51,10 +62,7 @@ beforeEach(() => {
     value: {
       base: '',
       get: runtime.get,
-      getWith: vi.fn(async (path: string) => {
-        if (path === '/api/student/today') return runtime.today;
-        return [];
-      }),
+      getWith: runtime.getWith,
       post: runtime.post,
       postWith: runtime.post,
     },
@@ -82,7 +90,7 @@ describe('D-023 Speaking result next steps & 429 handling', () => {
   it('shows ResultNextSteps with retry button, next course lesson, and preserves PDF on self-practice Speaking', async () => {
     runtime.today = {
       state: 'learning',
-      next_lesson: { href: '/course/lesson?id=les-9', title: 'Fluency Linking' },
+      next_lesson: { href: '/course/learn/ielts-speaking/fluency-linking', title: 'Fluency Linking' },
     };
     render(<SessionResultBehavior />);
 
@@ -94,9 +102,23 @@ describe('D-023 Speaking result next steps & 429 handling', () => {
 
     await waitFor(() => {
       const nextLink = within(nextSection).getByRole('link', { name: 'Bài tiếp' });
-      expect(nextLink.getAttribute('href')).toBe('/course/lesson?id=les-9');
+      expect(nextLink.getAttribute('href')).toBe('/course/learn/ielts-speaking/fluency-linking');
     });
     expect(within(nextSection).getByText('Fluency Linking')).toBeTruthy();
+    expect(runtime.getWith).toHaveBeenCalledWith('/api/student/today', undefined, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+  });
+
+  it('does not fetch /api/student/today when learner_v2 is off and falls back to /speaking', async () => {
+    runtime.learnerV2 = false;
+    runtime.today = {
+      state: 'learning',
+      next_lesson: { href: '/course/learn/ielts-speaking/fluency-linking', title: 'Fluency Linking' },
+    };
+    render(<SessionResultBehavior />);
+
+    const nextSection = await screen.findByRole('region', { name: 'Làm gì tiếp' });
+    expect(within(nextSection).getByRole('link', { name: 'Bài tiếp' }).getAttribute('href')).toBe('/speaking');
+    expect(runtime.getWith.mock.calls.filter(([path]: [string]) => path === '/api/student/today')).toHaveLength(0);
   });
 
   it('falls back to /speaking for "Bài tiếp" when /api/student/today has no next lesson', async () => {
@@ -106,7 +128,7 @@ describe('D-023 Speaking result next steps & 429 handling', () => {
     expect(within(nextSection).getByRole('link', { name: 'Bài tiếp' }).getAttribute('href')).toBe('/speaking');
   });
 
-  it('keeps "Làm gì tiếp" off for class-assigned Speaking results while preserving PDF and class return', async () => {
+  it('keeps "Làm gì tiếp" off and skips /api/student/today for class-assigned Speaking results while preserving PDF and class return', async () => {
     runtime.session = practiceSession({ class_assignment_item_id: 'item-123' });
     render(<SessionResultBehavior />);
 
@@ -115,6 +137,7 @@ describe('D-023 Speaking result next steps & 429 handling', () => {
     expect(classLinks.length).toBeGreaterThanOrEqual(1);
     expect(classLinks.every((link) => link.getAttribute('href') === '/course/assigned')).toBe(true);
     expect(screen.queryByRole('region', { name: 'Làm gì tiếp' })).toBeNull();
+    expect(runtime.getWith.mock.calls.filter(([path]: [string]) => path === '/api/student/today')).toHaveLength(0);
   });
 
   it('renders server message + /account and /help links and keeps pending client_session_id across lost response -> 429 -> retry', async () => {
@@ -178,6 +201,7 @@ describe('D-023 Speaking dashboard 429 & permission-locked links', () => {
 
     const errEl = document.getElementById('prac-topic-error')!;
     await waitFor(() => expect(errEl.textContent).toContain(dailyMessage));
+    expect(errEl.getAttribute('role')).toBe('alert');
     expect(within(errEl).getByRole('link', { name: 'Khoá học và lượt AI' }).getAttribute('href')).toBe('/account');
     expect(within(errEl).getByRole('link', { name: 'Trợ giúp' }).getAttribute('href')).toBe('/help');
 
@@ -185,18 +209,24 @@ describe('D-023 Speaking dashboard 429 & permission-locked links', () => {
     await waitFor(() => expect(errEl.textContent).toContain('Lỗi: ECONNRESET'));
   });
 
-  it('adds /account and /help links inside permission-locked banners while preserving legacy copy', async () => {
+  it('surfaces visible /account and /help links on the Speaking dashboard when permissions are locked (outside hidden panels)', async () => {
     runtime.get.mockImplementation(async (path: string) => {
       if (path === '/auth/me') return { id: USER_ID, email: 'learner@example.test', permissions: [], speaking_course_access: false };
       return [];
     });
 
     render(<><SpeakingShell /><SpeakingBehavior /></>);
-    await waitFor(() => expect(document.querySelectorAll('.perm-locked-banner').length).toBeGreaterThan(0));
+    await waitFor(() => expect(document.querySelector('.perm-locked-dashboard-banner')).toBeTruthy());
 
-    const firstBanner = document.querySelector('.perm-locked-banner') as HTMLElement;
-    expect(firstBanner.textContent).toContain('Gói truy cập của bạn không bao gồm tính năng này. Liên hệ admin để nâng cấp.');
-    expect(within(firstBanner).getByRole('link', { name: 'Khoá học và lượt AI' }).getAttribute('href')).toBe('/account');
-    expect(within(firstBanner).getByRole('link', { name: 'Trợ giúp' }).getAttribute('href')).toBe('/help');
+    const dashBanner = document.querySelector('.perm-locked-dashboard-banner') as HTMLElement;
+    expect(dashBanner.closest('#tab-dashboard.active')).toBeTruthy();
+    expect(dashBanner.closest('.main-tab-panel:not(.active)')).toBeNull();
+    expect(within(dashBanner).getByRole('link', { name: 'Khoá học và lượt AI' }).getAttribute('href')).toBe('/account');
+    expect(within(dashBanner).getByRole('link', { name: 'Trợ giúp' }).getAttribute('href')).toBe('/help');
+
+    const firstPanelBanner = document.querySelector('.perm-locked-banner') as HTMLElement;
+    expect(firstPanelBanner.textContent).toContain('Gói truy cập của bạn không bao gồm tính năng này. Liên hệ admin để nâng cấp.');
+    expect(within(firstPanelBanner).getByRole('link', { name: 'Khoá học và lượt AI' }).getAttribute('href')).toBe('/account');
+    expect(within(firstPanelBanner).getByRole('link', { name: 'Trợ giúp' }).getAttribute('href')).toBe('/help');
   });
 });
