@@ -132,6 +132,8 @@ export function AuthProvider({
   const [status, setStatus] = useState<AuthStatus>('initial-loading');
   const [user, setUser] = useState<AuthUser | null>(null);
   const [sessionGeneration, setSessionGeneration] = useState(0);
+  const statusRef = useRef<AuthStatus>('initial-loading');
+  const hasAttachedOnceRef = useRef(false);
   const sbRef = useRef<any>(null);
   const confirmedAccountRef = useRef<string | null>(null);
   // EXAMROOM-0066 FR-035: the last account seen signed in. Unlike
@@ -161,7 +163,7 @@ export function AuthProvider({
   // Single transition point: every signal (initial getSession, refresh events,
   // cross-tab storage sync, chrome sign-out) funnels through here, so a null
   // session can only ever move us to signed-out — the fail-closed direction.
-  const applySession = useCallback((session: any | null) => {
+  const applySession = useCallback((session: any | null, options?: { forceGeneration?: boolean }) => {
     ++sessionReadRef.current; // A newer auth signal supersedes pending reads.
     const nextAccount = typeof session?.user?.id === 'string' ? session.user.id : null;
     setAuthMeAccount(nextAccount);
@@ -195,6 +197,7 @@ export function AuthProvider({
         // a newer auth signal (logout, account switch) supersedes this probe.
         const read = sessionReadRef.current;
         const store = sessionStore();
+        statusRef.current = 'initial-loading';
         setUser(null);
         setStatus('initial-loading');
         void probeActivation().then((decision) => {
@@ -212,25 +215,31 @@ export function AuthProvider({
           }
           activationSettledRef.current = accountId;
           (window as any).__averAuthRuntimeRevalidating = false;
+          statusRef.current = 'signed-in';
           setSessionGeneration((g) => g + 1);
-          setUser(signedIn);
+          setUser((prev) => (prev && prev.id === signedIn.id && prev.email === signedIn.email ? prev : signedIn));
           setStatus('signed-in');
         });
         return;
       }
       (window as any).__averAuthRuntimeRevalidating = false;
-      setSessionGeneration((g) => g + 1);
-      setUser(signedIn);
+      const shouldBump = Boolean(options?.forceGeneration) || statusRef.current !== 'signed-in' || previousAccount !== accountId;
+      statusRef.current = 'signed-in';
+      if (shouldBump) setSessionGeneration((g) => g + 1);
+      setUser((prev) => (prev && prev.id === signedIn.id && prev.email === signedIn.email ? prev : signedIn));
       setStatus('signed-in');
     } else {
       (window as any).__averAuthRuntimeRevalidating = false;
-      setSessionGeneration((g) => g + 1);
-      setUser(null);
       // The chrome logout redirects to its canonical '/' itself. Pages react to
       // 'signed-out' with a fail-closed replace('/login') that would run after
       // — and override — that redirect, so hold them in the same
       // private-data-free loading state bfcache re-validation uses.
-      setStatus(chromeSignOutRef.current ? 'initial-loading' : 'signed-out');
+      const nextStatus: AuthStatus = chromeSignOutRef.current ? 'initial-loading' : 'signed-out';
+      const shouldBump = Boolean(options?.forceGeneration) || statusRef.current !== nextStatus || previousAccount !== null;
+      statusRef.current = nextStatus;
+      if (shouldBump) setSessionGeneration((g) => g + 1);
+      setUser(null);
+      setStatus(nextStatus);
     }
   }, [activationGate]);
 
@@ -241,6 +250,8 @@ export function AuthProvider({
     const attachClient = async (sb: any) => {
       if (disposed || sbRef.current) return;
       sbRef.current = sb;
+      const isReattach = hasAttachedOnceRef.current;
+      hasAttachedOnceRef.current = true;
 
       // Subscribe before the initial read: logout/account changes must win
       // over an older getSession response.
@@ -252,9 +263,13 @@ export function AuthProvider({
 
       try {
         const { data } = await sb.auth.getSession();
-        if (!disposed && initialRead === sessionReadRef.current) applySession(data?.session ?? null);
+        if (!disposed && initialRead === sessionReadRef.current) {
+          applySession(data?.session ?? null, isReattach ? { forceGeneration: true } : undefined);
+        }
       } catch {
-        if (!disposed && initialRead === sessionReadRef.current) applySession(null); // fail-closed
+        if (!disposed && initialRead === sessionReadRef.current) {
+          applySession(null, isReattach ? { forceGeneration: true } : undefined); // fail-closed
+        }
       }
     };
 
@@ -265,6 +280,7 @@ export function AuthProvider({
       if (!lateSb) return;
       window.removeEventListener('aver:supabase-runtime-ready', onRuntimeReady, true);
       (window as any).__averAuthRuntimeRevalidating = true;
+      statusRef.current = 'initial-loading';
       setStatus('initial-loading');
       void attachClient(lateSb);
     };
@@ -327,15 +343,16 @@ export function AuthProvider({
       // page must fail closed again.
       clearChromeSignOut();
       const read = ++sessionReadRef.current;
+      statusRef.current = 'initial-loading';
       setUser(null);
       setStatus('initial-loading');
       sbRef.current.auth
         .getSession()
         .then(({ data }: any) => {
-          if (!disposed && read === sessionReadRef.current) applySession(data?.session ?? null);
+          if (!disposed && read === sessionReadRef.current) applySession(data?.session ?? null, { forceGeneration: true });
         })
         .catch(() => {
-          if (!disposed && read === sessionReadRef.current) applySession(null);
+          if (!disposed && read === sessionReadRef.current) applySession(null, { forceGeneration: true });
         });
     };
     window.addEventListener('pageshow', onPageShow);
@@ -363,6 +380,7 @@ export function AuthProvider({
       disposed = true;
       (window as any).__averAuthRuntimeRevalidating = false;
       unsubscribe?.();
+      sbRef.current = null;
       window.removeEventListener('aver:supabase-runtime-ready', onRuntimeReady, true);
       clearChromeSignOut();
       document.removeEventListener('av-chrome-signing-out', onChromeSigningOut);

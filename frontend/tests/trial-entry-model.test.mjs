@@ -167,6 +167,26 @@ describe('loadTrialEntry', () => {
   test('config error: paused, and it does not throw', async () => {
     assert.equal((await loadTrialEntry(fakeApi({ configError: { status: 500 } }), false)).view, 'paused');
   });
+
+  test('signal forwards to transport calls and skips /api/trial/status if aborted while public-config is pending', async () => {
+    const controller = new AbortController();
+    const seen = [];
+    const api = {
+      async getWith(path, _hdrs, opts) {
+        seen.push([path, opts]);
+        if (path === '/api/trial/public-config') {
+          controller.abort();
+          return config();
+        }
+        throw new Error(`should not fetch ${path} after abort`);
+      },
+    };
+    const out = await loadTrialEntry(api, true, { signal: controller.signal });
+    assert.deepEqual(out, { view: 'paused', config: null });
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0][0], '/api/trial/public-config');
+    assert.equal(seen[0][1].signal, controller.signal);
+  });
 });
 
 describe('whenApiReady', () => {

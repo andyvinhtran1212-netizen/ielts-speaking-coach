@@ -89,19 +89,26 @@ export const TRIAL_EXHAUSTED_LINE = 'Hôm nay đã hết lượt chấm thử ·
  * `{ view, config }`. Never throws: any failure is the 'paused' look.
  * @param {{ getWith: Function }} api
  * @param {boolean} signedIn
+ * @param {{ signal?: AbortSignal }} [options]
+ * @returns {Promise<{ view: TrialEntryView, config: any }>}
  */
-export async function loadTrialEntry(api, signedIn) {
-  const opts = { noRedirect: true };
+export async function loadTrialEntry(api, signedIn, options = {}) {
+  const signal = options && options.signal ? options.signal : undefined;
+  const configOpts = signal ? { noRedirect: true, signal } : { noRedirect: true };
   let config = null;
   try {
-    config = await api.getWith('/api/trial/public-config', undefined, opts);
+    config = await api.getWith('/api/trial/public-config', undefined, configOpts);
   } catch {
     config = null;
   }
+  if (signal?.aborted) return { view: 'paused', config: null };
   let viewer = null;
   if (signedIn) {
+    const statusOpts = signal
+      ? { noRedirect: true, announceDisplaced: true, signal }
+      : { noRedirect: true, announceDisplaced: true };
     try {
-      const body = await api.getWith('/api/trial/status', undefined, { noRedirect: true, announceDisplaced: true });
+      const body = await api.getWith('/api/trial/status', undefined, statusOpts);
       viewer = body && typeof body === 'object' && typeof body.eligible === 'boolean'
         ? { status: 200, eligible: body.eligible }
         : { status: 0 };
@@ -110,6 +117,7 @@ export async function loadTrialEntry(api, signedIn) {
       viewer = { status: e.status ?? 0, code: e.code, detail: e.detail };
     }
   }
+  if (signal?.aborted) return { view: 'paused', config: null };
   return { view: trialEntryView(config, viewer), config };
 }
 

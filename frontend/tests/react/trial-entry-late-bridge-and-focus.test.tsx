@@ -1,5 +1,5 @@
 // PUBLICSITE-0059 FR-021 (G05-T21 / PR #2822): real AuthProvider late runtime bridge recovery & focus preservation.
-import type { ReactNode } from 'react';
+import { Activity, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -353,5 +353,242 @@ describe('PR #2822 — late runtime bridge recovery and focus retention', () => 
       vi.unstubAllGlobals();
       delete (window as any).__AVER_RUNTIME_CONFIG__;
     }
+  });
+
+  it('aborts Account A in-flight /api/trial/status on switch to Account B so a late 401 session_displaced never signs out Account B', async () => {
+    vi.resetModules();
+    (window as any).__AVER_RUNTIME_CONFIG__ = { apiBase: 'https://api.test' };
+    await import('@/public/js/api.js');
+    let authListener: ((event: string, session: unknown) => void) | null = null;
+    let activeToken = 'tok-a';
+    const signOutSpy = vi.fn(async () => ({ error: null }));
+    const displacedEvents: Event[] = [];
+    const onDisplaced = (e: Event) => { displacedEvents.push(e); };
+    window.addEventListener('aver:session-displaced', onDisplaced);
+
+    Object.defineProperty(window, 'getSupabase', {
+      configurable: true,
+      value: () => ({
+        auth: {
+          getSession: vi.fn(async () => ({
+            data: { session: { user: { id: 'u-a', email: 'a@test.example' }, access_token: activeToken } },
+          })),
+          onAuthStateChange: (cb: (event: string, session: unknown) => void) => {
+            authListener = cb;
+            return { data: { subscription: { unsubscribe: vi.fn() } } };
+          },
+          signOut: signOutSpy,
+        },
+      }),
+    });
+
+    let resolveStatusA!: (resp: Response) => void;
+    let signalA: AbortSignal | undefined;
+    let statusCalls = 0;
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url.endsWith('/api/trial/public-config')) {
+        return Promise.resolve(new Response(JSON.stringify(OPEN_CONFIG), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }));
+      }
+      if (url.endsWith('/api/trial/status')) {
+        statusCalls += 1;
+        if (statusCalls === 1) {
+          signalA = init?.signal;
+          return new Promise<Response>((res) => { resolveStatusA = res; });
+        }
+        return Promise.resolve(new Response(JSON.stringify({ open: true, eligible: false }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }));
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      render(
+        <HomeFrame>
+          <HomeHeroActions coursesHref="/courses" secondaryHref="/library" secondaryLabel="Đọc thử Thư viện miễn phí" />
+        </HomeFrame>,
+      );
+      await flushMicrotasks();
+      expect(statusCalls).toBe(1);
+
+      // User signs in as Account B while Account A's /api/trial/status is still in flight.
+      activeToken = 'tok-b';
+      await act(async () => {
+        authListener?.('SIGNED_IN', {
+          user: { id: 'u-b', email: 'b@test.example' },
+          access_token: 'tok-b',
+        });
+      });
+      await flushMicrotasks();
+      expect(signalA?.aborted).toBe(true);
+      expect(statusCalls).toBe(2);
+
+      // Account A's stale 401 session_displaced resolves late; it must never displace Account B.
+      await act(async () => {
+        resolveStatusA(new Response(
+          JSON.stringify({ detail: { error_code: 'session_displaced', displaced_at: '2026-12-03T10:00:00Z' } }),
+          { status: 401, headers: { 'content-type': 'application/json' } },
+        ));
+      });
+      await flushMicrotasks();
+
+      expect(displacedEvents).toHaveLength(0);
+      expect(signOutSpy).not.toHaveBeenCalled();
+      expect(screen.queryByRole('link', { name: /Chấm thử một bài miễn phí/ })).toBeNull();
+    } finally {
+      window.removeEventListener('aver:session-displaced', onDisplaced);
+      vi.unstubAllGlobals();
+      delete (window as any).__AVER_RUNTIME_CONFIG__;
+    }
+  });
+
+  it('keeps sessionGeneration, trial fetch count, and CTA focus unchanged on same-session SIGNED_IN/TOKEN_REFRESHED echoes', async () => {
+    let authListener: ((event: string, session: unknown) => void) | null = null;
+    const calls: string[] = [];
+    const sessionU1 = { user: { id: 'u-same', email: 'same@test.example' }, access_token: 'tok-1' };
+
+    Object.defineProperty(window, 'getSupabase', {
+      configurable: true,
+      value: () => ({
+        auth: {
+          getSession: vi.fn(async () => ({ data: { session: sessionU1 } })),
+          onAuthStateChange: (cb: (event: string, session: unknown) => void) => {
+            authListener = cb;
+            return { data: { subscription: { unsubscribe: vi.fn() } } };
+          },
+        },
+      }),
+    });
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        getWith: async (path: string) => {
+          calls.push(path);
+          if (path === '/api/trial/public-config') return OPEN_CONFIG;
+          if (path === '/api/trial/status') return { open: true, eligible: true };
+          throw new Error(`unexpected ${path}`);
+        },
+      },
+    });
+
+    render(
+      <HomeFrame>
+        <HomeHeroActions coursesHref="/courses" secondaryHref="/library" secondaryLabel="Đọc thử Thư viện miễn phí" />
+      </HomeFrame>,
+    );
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    expect(calls).toEqual(['/api/trial/public-config', '/api/trial/status']);
+    const trialCta = screen.getByRole('link', { name: /Chấm thử một bài miễn phí/ });
+    trialCta.focus();
+    expect(document.activeElement).toBe(trialCta);
+
+    calls.length = 0;
+    await act(async () => {
+      authListener?.('TOKEN_REFRESHED', { user: { id: 'u-same', email: 'same@test.example' }, access_token: 'tok-2' });
+      authListener?.('SIGNED_IN', { user: { id: 'u-same', email: 'same@test.example' }, access_token: 'tok-2' });
+    });
+    await flushMicrotasks();
+
+    expect(calls).toEqual([]);
+    expect(screen.getByRole('link', { name: /Chấm thử một bài miễn phí/ })).toBe(trialCta);
+    expect(document.activeElement).toBe(trialCta);
+  });
+
+  it('resubscribes onAuthStateChange and revalidates getSession() when React Activity transitions hidden -> visible', async () => {
+    let activeSession: unknown = { user: { id: 'u-act-1', email: 'a1@test.example' }, access_token: 'tok-act-1' };
+    let authListener: ((event: string, session: unknown) => void) | null = null;
+    let subscribeCount = 0;
+    let unsubscribeCount = 0;
+    let getSessionCount = 0;
+
+    Object.defineProperty(window, 'getSupabase', {
+      configurable: true,
+      value: () => ({
+        auth: {
+          getSession: vi.fn(async () => {
+            getSessionCount += 1;
+            return { data: { session: activeSession } };
+          }),
+          onAuthStateChange: (cb: (event: string, session: unknown) => void) => {
+            subscribeCount += 1;
+            authListener = cb;
+            return {
+              data: {
+                subscription: {
+                  unsubscribe: () => {
+                    unsubscribeCount += 1;
+                    if (authListener === cb) authListener = null;
+                  },
+                },
+              },
+            };
+          },
+        },
+      }),
+    });
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        getWith: async (path: string) => {
+          if (path === '/api/trial/public-config') return OPEN_CONFIG;
+          if (path === '/api/trial/status') return { open: true, eligible: false };
+          throw new Error(`unexpected ${path}`);
+        },
+      },
+    });
+
+    const view = render(
+      <Activity mode="visible">
+        <HomeFrame>
+          <HomeHeroActions coursesHref="/courses" secondaryHref="/library" secondaryLabel="Đọc thử Thư viện miễn phí" />
+        </HomeFrame>
+      </Activity>,
+    );
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(subscribeCount).toBe(1);
+    expect(getSessionCount).toBe(1);
+    expect(screen.queryByRole('link', { name: /Chấm thử một bài miễn phí/ })).toBeNull();
+
+    // Hide Activity: cleanup unsubscribes auth listener and resets attachment guard.
+    view.rerender(
+      <Activity mode="hidden">
+        <HomeFrame>
+          <HomeHeroActions coursesHref="/courses" secondaryHref="/library" secondaryLabel="Đọc thử Thư viện miễn phí" />
+        </HomeFrame>
+      </Activity>,
+    );
+    expect(unsubscribeCount).toBe(1);
+
+    // Session is signed out while Activity is hidden; revealing must call getSession() and drop stale signed-in state.
+    activeSession = null;
+    view.rerender(
+      <Activity mode="visible">
+        <HomeFrame>
+          <HomeHeroActions coursesHref="/courses" secondaryHref="/library" secondaryLabel="Đọc thử Thư viện miễn phí" />
+        </HomeFrame>
+      </Activity>,
+    );
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    expect(subscribeCount).toBe(2);
+    expect(getSessionCount).toBe(2);
+    expect(screen.getByRole('link', { name: /Chấm thử một bài miễn phí/ })).toBeTruthy();
+
+    // Newly attached onAuthStateChange listener also handles subsequent sign-in events.
+    await act(async () => {
+      authListener?.('SIGNED_IN', { user: { id: 'u-act-2', email: 'a2@test.example' }, access_token: 'tok-act-2' });
+    });
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(screen.queryByRole('link', { name: /Chấm thử một bài miễn phí/ })).toBeNull();
   });
 });

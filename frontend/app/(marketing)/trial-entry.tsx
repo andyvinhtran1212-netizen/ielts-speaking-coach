@@ -4,7 +4,7 @@
 // `useTrialEntry` reads the public config (and, for a signed-in visitor only,
 // the trial status) after hydration; until then, and on any error, the view is
 // 'paused' — the same HTML the server rendered. Nothing here builds /trial/*.
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import type { AuthStatus } from '@/lib/auth/auth-provider';
 import {
@@ -39,29 +39,45 @@ function viewerKeyFor(status: AuthStatus, userId: string | null, sessionGenerati
 export function useTrialEntry(status: AuthStatus, userId: string | null = null, sessionGeneration = 0): TrialState {
   const viewerKey = viewerKeyFor(status, userId, sessionGeneration);
   const [snapshot, setSnapshot] = useState<{ key: string; state: TrialState } | null>(null);
+  const activeControllerRef = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => {
+    activeControllerRef.current?.abort();
+    activeControllerRef.current = null;
+  }, [status, userId, viewerKey]);
   useEffect(() => {
     if (status === 'initial-loading') {
       setSnapshot(null);
       return;
     }
     setSnapshot((prev) => (prev && prev.key === viewerKey ? prev : null));
+    const controller = new AbortController();
+    activeControllerRef.current = controller;
     let live = true;
     const signedIn = status === 'signed-in' && Boolean(userId);
     const runtimePending = () => status === 'signed-out'
       && Boolean((window as { __averAuthRuntimeRevalidating?: boolean }).__averAuthRuntimeRevalidating);
-    if (runtimePending()) return () => { live = false; };
+    if (runtimePending()) return () => {
+      live = false;
+      controller.abort();
+      if (activeControllerRef.current === controller) activeControllerRef.current = null;
+    };
     const stop = whenApiReady(window as never, (api: { getWith: Function }) => {
-      if (runtimePending()) return;
+      if (runtimePending() || controller.signal.aborted) return;
       // Microtask lets capture-phase AuthProvider recovery on aver:supabase-runtime-ready
       // mark runtimePending and transition status -> 'initial-loading' before dispatching guest fetch.
       queueMicrotask(() => {
-        if (!live || runtimePending()) return;
-        void loadTrialEntry(api, signedIn).then((next) => {
-          if (live) setSnapshot({ key: viewerKey, state: next });
+        if (!live || controller.signal.aborted || runtimePending()) return;
+        void loadTrialEntry(api, signedIn, { signal: controller.signal }).then((next) => {
+          if (live && !controller.signal.aborted) setSnapshot({ key: viewerKey, state: next });
         });
       });
     });
-    return () => { live = false; stop(); };
+    return () => {
+      live = false;
+      controller.abort();
+      if (activeControllerRef.current === controller) activeControllerRef.current = null;
+      stop();
+    };
   }, [status, userId, viewerKey]);
   if (status === 'initial-loading') return PAUSED_TRIAL_STATE;
   return snapshot && snapshot.key === viewerKey ? snapshot.state : PAUSED_TRIAL_STATE;
