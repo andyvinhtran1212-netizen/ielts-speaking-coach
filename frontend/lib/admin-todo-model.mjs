@@ -3,6 +3,7 @@
 // the page and its tests read it. A count the API could not give is null and
 // is drawn as "chưa có", never as 0.
 
+import { appendAsInstructor } from './admin-frame-model.mjs';
 import { routeFor } from './route-registry.mjs';
 
 /**
@@ -24,10 +25,25 @@ export const QUEUE_ROWS = Object.freeze([
   { key: 'classes_unmetered', label: 'Lớp chưa chuyển sang đo lượt', href: '/admin/classes?metering=legacy' },
 ]);
 
-/** A link only when its page is live. */
-export function liveHref(href) {
+/**
+ * FR-104: "Việc của tôi" keeps only teacher-scoped queue rows (no orders,
+ * incidents, feedback, today's exams, or unmetered classes) and teacher hrefs.
+ */
+export const INSTRUCTOR_QUEUE_ROWS = Object.freeze([
+  { key: 'writing_review', label: 'Bài chờ duyệt', href: '/instructor?tab=grading' },
+  { key: 'speaking_mock_pending', label: 'Bài Speaking thi thử chờ chấm', href: null },
+  { key: 'course_tests_awaiting_release', label: 'Bài kiểm tra chờ công bố', href: null },
+  { key: 'assignments_overdue', label: 'Bài giao quá hạn còn người chưa nộp', href: '/instructor?tab=classes' },
+  { key: 'regrade_new', label: 'Yêu cầu chấm lại', href: null },
+  { key: 'care_due_today', label: 'Cần liên hệ hôm nay', href: null },
+  { key: 'entitlements_expiring', label: 'Quyền sắp hết hạn', href: null },
+]);
+
+/** A link only when its page is live (optionally preserving ?as_instructor=). */
+export function liveHref(href, asInstructor = null) {
   if (!href) return null;
-  return routeFor(href.split('?')[0])?.status === 'live' ? href : null;
+  if (routeFor(href.split('?')[0])?.status !== 'live') return null;
+  return appendAsInstructor(href, asInstructor);
 }
 
 const record = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
@@ -57,14 +73,17 @@ function lesson(raw) {
 }
 
 /**
- * `GET /admin/attention` → the page. Null when the body is not that shape.
- * A block the API could not read (`null`) stays null here: the page says
- * "chưa có", never an empty list.
+ * `GET /admin/attention` (admin) or `GET /instructor/attention` (instructor) →
+ * the page model. Null when the body is not that shape. A block the API could
+ * not read (`null`) stays null here: the page says "chưa có", never an empty list.
  */
-export function normalizeAttention(raw) {
+export function normalizeAttention(raw, { role = 'admin' } = {}) {
+  const isInstructor = role === 'instructor';
   const body = record(raw);
-  if (!body || !record(body.queues) || !record(body.ops_week)) return null;
-  const queues = Object.fromEntries(QUEUE_ROWS.map((r) => [r.key, queue(body.queues[r.key])]));
+  const ops = record(body?.ops_week);
+  if (!body || !record(body.queues) || (!isInstructor && !ops)) return null;
+  const rowDefs = isInstructor ? INSTRUCTOR_QUEUE_ROWS : QUEUE_ROWS;
+  const queues = Object.fromEntries(rowDefs.map((r) => [r.key, queue(body.queues[r.key])]));
   const classes = Array.isArray(body.classes_week)
     ? body.classes_week.flatMap((raw) => {
       const c = record(raw);
@@ -93,20 +112,19 @@ export function normalizeAttention(raw) {
       .sort((a, b) => b.reasons.length - a.reasons.length || a.name.localeCompare(b.name, 'vi'))
       .slice(0, 8)
     : null;
-  const ops = body.ops_week;
-  const rate = record(ops.on_time_rate);
+  const rate = ops ? record(ops.on_time_rate) : null;
   const failed = Array.isArray(body.sources_failed) ? body.sources_failed.filter((s) => typeof s === 'string') : [];
   return {
     queues,
     classes,
     learners,
-    ops: {
+    ops: ops ? {
       onTimeRate: rate && typeof rate.value === 'number' && rate.value >= 0 && rate.value <= 1 ? rate.value : null,
       lowestCohortId: rate ? text(rate.lowest_cohort_id) : null,
       inactiveLearners: count(ops.inactive_learners),
       inactiveDays: positiveInt(ops.inactive_days) ?? positiveInt(record(body.thresholds)?.inactive_days),
       reviewWaitHours: typeof ops.review_wait_median_hours === 'number' && ops.review_wait_median_hours >= 0 ? ops.review_wait_median_hours : null,
-    },
+    } : null,
     thresholdsFailed: failed.includes('thresholds'),
     attentionPartial: failed.some((s) => s === 'attention_learners' || s.startsWith('attention_learners.')),
     generatedAt: when(body.generated_at),
@@ -114,19 +132,20 @@ export function normalizeAttention(raw) {
 }
 
 /** Rows to draw: "Kỳ thi hôm nay" only on a day with an exam (or when its read failed). */
-export function visibleRows(data) {
-  return QUEUE_ROWS.filter((r) => {
+export function visibleRows(data, role = 'admin') {
+  const defs = role === 'instructor' ? INSTRUCTOR_QUEUE_ROWS : QUEUE_ROWS;
+  return defs.filter((r) => {
     if (!r.onlyWhenActive) return true;
     const q = data.queues[r.key];
-    return q.state === 'error' || (q.count ?? 0) > 0;
+    return Boolean(q) && (q.state === 'error' || (q.count ?? 0) > 0);
   });
 }
 
 /** "N loại việc đang chờ[, K nguồn chưa tải được]". */
-export function summaryText(data) {
-  const rows = visibleRows(data);
-  const waiting = rows.filter((r) => (data.queues[r.key].count ?? 0) > 0).length;
-  const failed = rows.filter((r) => data.queues[r.key].state === 'error').length;
+export function summaryText(data, role = 'admin') {
+  const rows = visibleRows(data, role);
+  const waiting = rows.filter((r) => (data.queues[r.key]?.count ?? 0) > 0).length;
+  const failed = rows.filter((r) => data.queues[r.key]?.state === 'error').length;
   const head = waiting ? `${waiting} loại việc đang chờ` : 'Không còn việc nào đang chờ';
   return failed ? `${head}, ${failed} nguồn chưa tải được` : head;
 }

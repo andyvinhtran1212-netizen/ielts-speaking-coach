@@ -102,7 +102,7 @@ function Preview({ feedback }: { feedback: any }) {
   );
 }
 
-export function InstructorCompare() {
+export function InstructorCompare({ frameV2 = false }: { frameV2?: boolean }) {
   const { status, user } = useAuth();
   const searchParams = useSearchParams();
   const queryKey = searchParams?.toString() || '';
@@ -276,13 +276,14 @@ export function InstructorCompare() {
   };
 
   const backHref = essayId ? instructorCompareBackHref(essayId, asInstructor) : '/instructor';
+  const MainWrap = frameV2 ? 'div' : 'main';
 
   if (inactive) {
     return (
       <div className="ic-shell">
-        <main className="ic-main">
+        <MainWrap className="ic-main">
           <InstructorInactiveState className="ic-state is-error" />
-        </main>
+        </MainWrap>
       </div>
     );
   }
@@ -294,12 +295,16 @@ export function InstructorCompare() {
         <div className="ic-top-title">So sánh và ghép phiên bản</div>
         <div className="ic-top-actions">
           <div className="ic-overall" aria-label="Điểm tổng hợp xem trước">{overall == null ? 'Band —' : `Band ${overall}`}</div>
-          <QuickSearchButton />
-          <ThemeToggleButton />
+          {frameV2 ? null : (
+            <>
+              <QuickSearchButton />
+              <ThemeToggleButton />
+            </>
+          )}
         </div>
       </header>
 
-      <main className="ic-main">
+      <MainWrap className="ic-main">
         {asInstructor ? (
           <div className="ic-banner is-warning" role="status">
             Đang xem như giảng viên <strong>{asInstructor}</strong>. Mọi hành động được backend ghi audit.
@@ -395,7 +400,7 @@ export function InstructorCompare() {
             </div>
           </>
         ) : null}
-      </main>
+      </MainWrap>
     </div>
   );
 }

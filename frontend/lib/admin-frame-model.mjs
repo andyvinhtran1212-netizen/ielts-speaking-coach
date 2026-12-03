@@ -3,7 +3,13 @@
 // counts into the StaffShell props, and holds the hidden-import banner rules.
 // No React, so node:test covers it.
 
-import { ADMIN_NAV_GROUPS, adminNavMatch, adminRouteFor, isHiddenImportRoute } from './admin-nav-registry.mjs';
+import {
+  ADMIN_NAV_GROUPS,
+  INSTRUCTOR_NAV_ITEMS,
+  adminNavMatch,
+  adminRouteFor,
+  isHiddenImportRoute,
+} from './admin-nav-registry.mjs';
 
 /** The body class the server layout adds when ADMIN_FRAME_V2=1 (aver-admin-chrome.js reads it). */
 export const ADMIN_FRAME_V2_BODY_CLASS = 'av-admin-frame-v2';
@@ -13,6 +19,22 @@ export const ADMIN_SWITCH_TO = Object.freeze([
   { label: 'Sang khu học viên', href: '/home' },
   { label: 'Sang khu giáo viên', href: '/instructor' },
 ]);
+
+/** Role entries in the instructor frame: teachers only switch to learner; admins can also return to /admin. */
+export const INSTRUCTOR_SWITCH_TO = Object.freeze([
+  { label: 'Sang khu học viên', href: '/home' },
+]);
+
+export const INSTRUCTOR_ADMIN_SWITCH_TO = Object.freeze([
+  { label: 'Sang khu học viên', href: '/home' },
+  { label: 'Sang khu quản trị', href: '/admin' },
+]);
+
+export function instructorSwitchTo(profileRole) {
+  return profileRole === 'admin' ? INSTRUCTOR_ADMIN_SWITCH_TO : INSTRUCTOR_SWITCH_TO;
+}
+
+export const INSTRUCTOR_TABS = Object.freeze(['today', 'classes', 'students', 'assign', 'grading']);
 
 /** The FR-013 banner copy. */
 export const HIDDEN_IMPORT_COPY = Object.freeze({
@@ -95,6 +117,81 @@ export function adminCurrentHref(pathname, search = '', groups = ADMIN_NAV_GROUP
   const group = groups.find((g) => g.id === match.groupId);
   const item = group?.items.find((i) => i.id === match.itemId);
   return item?.available ? item.href : null;
+}
+
+/** Single-value `?as_instructor=` from a search string, or null when missing / duplicated. */
+export function readSingleAsInstructor(search = '') {
+  const values = new URLSearchParams(String(search || '').replace(/^\?/, '')).getAll('as_instructor');
+  if (values.length !== 1) return null;
+  const trimmed = values[0].trim();
+  return trimmed || null;
+}
+
+export function hasMultipleAsInstructor(search = '') {
+  return new URLSearchParams(String(search || '').replace(/^\?/, '')).getAll('as_instructor').length > 1;
+}
+
+/** FR-100: Writing awaiting review + Speaking mock awaiting grading for the teacher's classes. */
+export function instructorGradingCount(counts = {}) {
+  const values = [counts?.writing_review, counts?.speaking_mock_pending]
+    .filter((value) => Number.isInteger(value) && value >= 0);
+  return values.length ? values.reduce((sum, value) => sum + value, 0) : null;
+}
+
+export function appendAsInstructor(href, asInstructor = null) {
+  if (!href || !asInstructor) return href;
+  const sep = href.includes('?') ? '&' : '?';
+  return `${href}${sep}as_instructor=${encodeURIComponent(asInstructor)}`;
+}
+
+/** Validated `?tab=` for `/instructor` (FR-101). Unknown values fall back to `defaultTab`. */
+export function instructorTabFromSearch(search = '', defaultTab = 'today') {
+  const raw = new URLSearchParams(String(search || '').replace(/^\?/, '')).get('tab');
+  return raw && INSTRUCTOR_TABS.includes(raw) ? raw : defaultTab;
+}
+
+export function instructorTabHref(tab, search = '') {
+  const safeTab = INSTRUCTOR_TABS.includes(tab) ? tab : 'today';
+  return appendAsInstructor(`/instructor?tab=${safeTab}`, readSingleAsInstructor(search));
+}
+
+/** Endpoint for instructor sidebar queue badges; returns null on duplicate `?as_instructor=`. */
+export function instructorAttentionEndpoint(search = '') {
+  if (hasMultipleAsInstructor(search)) return null;
+  return appendAsInstructor('/instructor/attention', readSingleAsInstructor(search));
+}
+
+/**
+ * StaffShell `nav` for `/instructor*` (FR-100): five flat entries, no group heading.
+ * Preserves `?as_instructor=` across sidebar links when an admin is impersonating.
+ */
+export function instructorStaffNav(counts = {}, search = '') {
+  const asInstructor = hasMultipleAsInstructor(search) ? null : readSingleAsInstructor(search);
+  return [{
+    id: 'instructor',
+    icon: 'home',
+    items: INSTRUCTOR_NAV_ITEMS.map((item) => ({
+      label: item.label,
+      href: appendAsInstructor(item.href, asInstructor),
+      available: true,
+      icon: item.icon,
+      count: item.countKey === 'writing_review' ? instructorGradingCount(counts) : null,
+    })),
+  }];
+}
+
+/** Current instructor sidebar item for `/instructor`, `/instructor/grade`, and `/instructor/compare`. */
+export function instructorCurrentHref(pathname, search = '') {
+  const bare = String(pathname || '/').split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+  const asInstructor = hasMultipleAsInstructor(search) ? null : readSingleAsInstructor(search);
+  if (bare === '/instructor') {
+    return appendAsInstructor(`/instructor?tab=${instructorTabFromSearch(search)}`, asInstructor);
+  }
+  if (bare === '/instructor/grade' || bare.startsWith('/instructor/grade/')
+      || bare === '/instructor/compare' || bare.startsWith('/instructor/compare/')) {
+    return appendAsInstructor('/instructor?tab=grading', asInstructor);
+  }
+  return null;
 }
 
 /** `?embed=1` pages (iframes inside other admin pages) get no frame. */

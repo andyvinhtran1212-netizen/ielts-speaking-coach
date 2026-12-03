@@ -1,0 +1,252 @@
+// ADMINIA-0074 FR-100, FR-101, FR-103, FR-104 (G09-T20 Đợt 1).
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const nav = vi.hoisted(() => ({ pathname: '/instructor', search: '' }));
+const auth = vi.hoisted(() => ({ role: 'instructor', email: 'teacher@example.test' }));
+vi.mock('next/navigation', () => ({
+  usePathname: () => nav.pathname,
+  useSearchParams: () => new URLSearchParams(nav.search),
+}));
+vi.mock('@/lib/auth/shell-sign-out', () => ({ signOutFromShell: vi.fn(() => Promise.resolve()) }));
+vi.mock('@/lib/auth/auth-provider', () => ({
+  useAuth: () => ({ status: 'signed-in', user: { id: 'u-inst', email: auth.email }, signOut: vi.fn() }),
+}));
+vi.mock('@/lib/auth-api', () => ({
+  getAuthorizationIdentity: async () => ({ id: 'u-inst', role: auth.role, email: auth.email }),
+}));
+
+import { AdminFrame } from '@/components/admin/admin-frame';
+import { MIX_CRITERIA } from '@/lib/instructor-compare-model.mjs';
+import { InstructorDashboard } from '@/app/(authed-instructor)/instructor/instructor-dashboard';
+import { InstructorCompare } from '@/app/(authed-instructor-compare)/instructor/compare/instructor-compare';
+import { InstructorGrade } from '@/app/(authed-instructor-grade)/instructor/grade/instructor-grade';
+
+const ok = (count: number | null, extra: Record<string, unknown> = {}) => ({
+  count, oldest_at: null, overdue: false, error: false, unavailable: false, ...extra,
+});
+
+const attentionPayload = () => ({
+  queues: {
+    writing_review: ok(3, { ai_failed: 1 }),
+    speaking_mock_pending: ok(2),
+    course_tests_awaiting_release: ok(null, { unavailable: true }),
+    assignments_overdue: ok(1),
+    regrade_new: ok(0),
+    care_due_today: ok(null, { unavailable: true }),
+    entitlements_expiring: ok(null, { unavailable: true }),
+  },
+  classes_week: [{
+    cohort_id: 'c1', name: 'IELTS 6.5 T2', has_assignment: false, pending_review: 1, last_assignment_id: null,
+    next_lesson: { lesson_id: 'l1', lesson_no: 2, date: '2026-12-05', starts_at: '19:30:00' }, following_lesson: null,
+  }],
+  attention_learners: [
+    { ref: 'u1', name: 'Trần Bình', cohort: { id: 'c1', name: 'IELTS 6.5 T2' }, reasons: [{ code: 'late', text: 'Quá hạn 1 bài' }] },
+  ],
+  sources_failed: [],
+  generated_at: '2026-12-03T07:00:00Z',
+});
+
+const legacyReads: Record<string, unknown> = {
+  '/instructor/cohorts': [{ id: 'c1', name: 'IELTS 6.5 T2', created_at: null }],
+  '/instructor/students': [{ id: 's1', full_name: 'Trần Bình', student_code: 'HV01', cohort_id: 'c1', user_id: 'u1' }],
+  '/instructor/prompts': [{ id: 'p1', title: 'Task 2', task_type: 'task2' }],
+  '/instructor/codes': [],
+  '/instructor/assignments': [],
+  '/instructor/reviews/queue': [],
+};
+
+const api = {
+  get: vi.fn(),
+  getWith: vi.fn(),
+  post: vi.fn(),
+  patch: vi.fn(),
+};
+
+beforeEach(() => {
+  nav.pathname = '/instructor';
+  nav.search = '';
+  auth.role = 'instructor';
+  auth.email = 'teacher@example.test';
+  api.get.mockReset().mockImplementation(async (path: string) => {
+    const bare = path.split('?')[0];
+    if (bare === '/instructor/essays/e1') {
+      return {
+        id: 'e1',
+        status: 'graded',
+        task_type: 'task2',
+        essay_text: 'Sample essay',
+        instructor_note: '',
+        delivered_at: null,
+        is_flagged: false,
+        student: { id: 's1', full_name: 'Trần Bình', student_code: 'HV01', target_band: 7 },
+        feedback: {
+          version: 1,
+          overall_band_score: 6.5,
+          feedback_json: { mistakeAnalysis: [], criteriaFeedback: {} },
+        },
+      };
+    }
+    if (bare === '/instructor/reviews/queue') {
+      return [{ essay_id: 'e1', review: { id: 'r1', status: 'claimed' }, student_email: 'binh@example.com', task_type: 'task2' }];
+    }
+    if (bare === '/instructor/essays/e1/versions') {
+      const criteria = (version: number, band: number) => Object.fromEntries(
+        MIX_CRITERIA.map((key: string) => [key, { bandScore: band, feedback: `${key}-v${version}`, explanation: '' }]),
+      );
+      return {
+        versions: [2, 1].map((version) => ({
+          version,
+          source: 'ai_pro',
+          overall_band_score: 5 + version,
+          created_at: `2026-10-2${version}T00:00:00Z`,
+          feedback_json: {
+            overallBandScore: 5 + version,
+            overallBandScoreSummary: `summary-v${version}`,
+            keyTakeaways: { strengths: [], areasForImprovement: [] },
+            criteriaFeedback: criteria(version, 5 + version),
+            mistakeAnalysis: [],
+            improvedEssay: `essay-v${version}`,
+          },
+        })),
+        budget: { live_count: 2, max: 3, can_compose: true },
+      };
+    }
+    return legacyReads[bare] ?? [];
+  });
+  api.getWith.mockReset().mockImplementation(async (path: string) => {
+    if (path.startsWith('/instructor/attention')) return attentionPayload();
+    if (path === '/admin/settings/thresholds') return { items: [] };
+    return {};
+  });
+  api.post.mockReset().mockResolvedValue({ ok: true });
+  api.patch.mockReset().mockResolvedValue({ ok: true });
+  Object.assign(window, {
+    api,
+    __AVER_RUNTIME_CONFIG__: { environment: 'staging' },
+    WritingRenderers: { SECTION_KEYS: {}, SECTION_RENDERERS: {} },
+  });
+  window.history.replaceState(null, '', '/instructor');
+});
+
+afterEach(() => { cleanup(); });
+
+describe('G09-T20 Đợt 1 — Instructor Shell (FR-100..FR-104)', () => {
+  it('AdminFrame role="instructor" renders 5 flat entries, role label "Giáo viên", Grading sum badge, and teacher-only switch links', async () => {
+    nav.pathname = '/instructor';
+    nav.search = 'tab=classes';
+    render(<AdminFrame role="instructor"><p>Nội dung giáo viên</p></AdminFrame>);
+
+    const sidebar = screen.getAllByRole('navigation', { name: 'Điều hướng giáo viên' })[0];
+    expect(within(sidebar).queryByRole('group')).toBeNull();
+    expect(screen.getByText('Giáo viên')).toBeTruthy();
+
+    await waitFor(() => expect(api.getWith).toHaveBeenCalledWith('/instructor/attention', undefined, undefined));
+    const gradingLink = within(sidebar).getAllByRole('link', { name: /Chấm và duyệt bài/ })[0];
+    expect(gradingLink.textContent).toContain('5');
+    expect(within(sidebar).getAllByRole('link', { name: /Lớp của tôi/ })[0].getAttribute('aria-current')).toBe('page');
+
+    fireEvent.click(screen.getByRole('button', { name: /Tài khoản/ }));
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Sang khu học viên' }).getAttribute('href')).toBe('/home'));
+    expect(screen.queryByRole('link', { name: 'Sang khu quản trị' })).toBeNull();
+  });
+
+  it('AdminFrame role="instructor" exposes Sang khu quản trị for admins and highlights Chấm và duyệt bài on /instructor/grade', async () => {
+    auth.role = 'admin';
+    nav.pathname = '/instructor/grade';
+    nav.search = 'essay_id=e1&as_instructor=gv-2';
+    render(<AdminFrame role="instructor"><p>Grade</p></AdminFrame>);
+
+    await waitFor(() => expect(api.getWith).toHaveBeenCalledWith('/instructor/attention?as_instructor=gv-2', undefined, undefined));
+    const sidebar = screen.getAllByRole('navigation', { name: 'Điều hướng giáo viên' })[0];
+    const grading = within(sidebar).getAllByRole('link', { name: /Chấm và duyệt bài/ })[0];
+    expect(grading.getAttribute('aria-current')).toBe('page');
+    expect(grading.getAttribute('href')).toBe('/instructor?tab=grading&as_instructor=gv-2');
+
+    fireEvent.click(screen.getByRole('button', { name: /Tài khoản/ }));
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Sang khu quản trị' }).getAttribute('href')).toBe('/admin'));
+  });
+
+  it('frameV2 /instructor defaults to Việc của tôi (/instructor/attention), omits ops_week/admin rows and Đăng xuất next to Làm mới', async () => {
+    render(<InstructorDashboard frameV2 />);
+    await screen.findByRole('heading', { name: 'Việc của tôi' });
+    await screen.findByText(/3 loại việc đang chờ/);
+
+    expect(api.getWith).toHaveBeenCalledWith('/instructor/attention', undefined, { signal: expect.any(AbortSignal) });
+    expect(api.get).toHaveBeenCalledTimes(0);
+    expect(screen.queryByText('Vận hành tuần này · 7 ngày qua')).toBeNull();
+    expect(screen.queryByRole('rowheader', { name: 'Đơn đăng ký' })).toBeNull();
+    expect(screen.queryByRole('rowheader', { name: 'Sự cố' })).toBeNull();
+    expect(screen.queryByRole('rowheader', { name: 'Phản hồi' })).toBeNull();
+    expect(screen.queryByRole('rowheader', { name: 'Kỳ thi hôm nay' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Mở hồ sơ' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Làm mới' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Đăng xuất' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Mở lớp' }).getAttribute('href')).toBe('/instructor?tab=classes');
+  });
+
+  it('frameV2 keeps ?tab=students and ?as_instructor= banner on reload without Đăng xuất', async () => {
+    auth.role = 'admin';
+    nav.search = 'tab=students&as_instructor=gv-9';
+    window.history.replaceState(null, '', '/instructor?tab=students&as_instructor=gv-9');
+    render(<InstructorDashboard frameV2 />);
+
+    await screen.findByRole('heading', { name: 'Học viên của tôi' });
+    expect(screen.getByText('Trần Bình')).toBeTruthy();
+    expect(screen.getByText(/Đang xem như giảng viên/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Thoát impersonation' }).getAttribute('href')).toBe('/admin/instructors');
+    expect(screen.getByRole('button', { name: 'Làm mới' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Đăng xuất' })).toBeNull();
+  });
+
+  it('frameV2 /instructor/grade & /instructor/compare hide duplicate QuickSearch/ThemeToggle and return to /instructor?tab=grading', async () => {
+    auth.role = 'admin';
+    nav.pathname = '/instructor/grade';
+    nav.search = 'essay_id=e1&as_instructor=gv-3';
+    window.history.replaceState(null, '', '/instructor/grade?essay_id=e1&as_instructor=gv-3');
+    const viewGrade = render(<InstructorGrade frameV2 />);
+    await waitFor(() => expect(screen.getByRole('link', { name: /Hàng chờ chấm/ }).getAttribute('href')).toBe('/instructor?tab=grading&as_instructor=gv-3'));
+    expect(screen.queryByRole('button', { name: /Tìm nhanh/ })).toBeNull();
+    viewGrade.unmount();
+
+    nav.pathname = '/instructor/compare';
+    nav.search = 'essay_id=e1&as_instructor=gv-3';
+    window.history.replaceState(null, '', '/instructor/compare?essay_id=e1&as_instructor=gv-3');
+    render(<InstructorCompare frameV2 />);
+    await waitFor(() => expect(screen.getByRole('link', { name: /Quay lại bài chấm/ }).getAttribute('href')).toBe('/instructor/grade?essay_id=e1&as_instructor=gv-3'));
+    expect(screen.queryByRole('button', { name: /Tìm nhanh/ })).toBeNull();
+  });
+
+  it('three instructor layouts wrap AdminFrameLoader role="instructor" and add av-admin-frame-v2 + admin-todo-next.css only under ADMIN_FRAME_V2=1', async () => {
+    const prev = process.env.ADMIN_FRAME_V2;
+    try {
+      const { default: InstructorLayout } = await import('@/app/(authed-instructor)/layout');
+      const { default: GradeLayout } = await import('@/app/(authed-instructor-grade)/layout');
+      const { default: CompareLayout } = await import('@/app/(authed-instructor-compare)/layout');
+
+      delete process.env.ADMIN_FRAME_V2;
+      const offMain = await InstructorLayout({ children: <p>X</p> });
+      expect(offMain.props.bodyClass).toBe('av-page');
+      expect(offMain.props.chrome).toBe('none');
+      expect(offMain.props.pageStylesheets).toEqual(['/css/instructor-next.css']);
+
+      process.env.ADMIN_FRAME_V2 = '1';
+      const onMain = await InstructorLayout({ children: <p>X</p> });
+      expect(onMain.props.bodyClass).toBe('av-page av-admin-frame-v2');
+      expect(onMain.props.chrome).toBe('none');
+      expect(onMain.props.pageStylesheets).toEqual(['/css/instructor-next.css', '/css/admin-todo-next.css']);
+      expect(onMain.props.children.props.role).toBe('instructor');
+
+      const onGrade = await GradeLayout({ children: <p>G</p> });
+      expect(onGrade.props.bodyClass).toBe('av-page av-admin-frame-v2');
+      expect(onGrade.props.children.props.role).toBe('instructor');
+
+      const onCompare = await CompareLayout({ children: <p>C</p> });
+      expect(onCompare.props.bodyClass).toBe('av-page av-admin-frame-v2');
+      expect(onCompare.props.children.props.role).toBe('instructor');
+    } finally {
+      if (prev === undefined) delete process.env.ADMIN_FRAME_V2;
+      else process.env.ADMIN_FRAME_V2 = prev;
+    }
+  });
+});

@@ -16,8 +16,9 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 
 import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
+import { QuickSearchButton } from '@/components/staff-quick-search';
 import { StaffShell } from '@/components/ui/shell/staff-shell';
-import { runtimeStaffEnvironment, type StaffEnvironment } from '@/components/ui/shell/staff-nav';
+import { runtimeStaffEnvironment, type StaffEnvironment, type StaffRole } from '@/components/ui/shell/staff-nav';
 import {
   ADMIN_SWITCH_TO,
   HIDDEN_IMPORT_COPY,
@@ -29,10 +30,15 @@ import {
   hiddenImportKey,
   hiddenImportPattern,
   initialsOf,
+  instructorAttentionEndpoint,
+  instructorCurrentHref,
+  instructorStaffNav,
+  instructorSwitchTo,
   isEmbedSearch,
 } from '@/lib/admin-frame-model.mjs';
+import { getAuthorizationIdentity } from '@/lib/auth-api';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { getBrowserJson, postBrowserJsonAt } from '@/lib/browser-api';
+import { getBrowserJson, getBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from './admin-frame.module.css';
@@ -40,16 +46,18 @@ import { ThresholdsProvider } from './thresholds-provider';
 
 type Counts = Record<string, number | null>;
 
-/** Sidebar numbers from GET /admin/attention (plan 5.4). On failure: no numbers, logged. */
-function useAttentionCounts(enabled: boolean): Counts {
+/** Sidebar numbers from GET /admin/attention or GET /instructor/attention. On failure: no numbers, logged. */
+function useAttentionCounts(enabled: boolean, role: StaffRole, endpoint: string | null): Counts {
   const [counts, setCounts] = useState<Counts>({});
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!enabled || !endpoint) return undefined;
     let live = true;
     (async () => {
       try {
         if (!await whenGlobalReady(() => !!window.api?.getWith, 'Admin API')) return;
-        const body = await getBrowserJson('/admin/attention');
+        const body = role === 'instructor'
+          ? await getBrowserJsonAt('/instructor/attention', endpoint)
+          : await getBrowserJson('/admin/attention');
         if (live) setCounts(attentionCounts(body));
       } catch (caught) {
         console.warn('[admin-frame] attention counts unavailable', caught);
@@ -57,7 +65,7 @@ function useAttentionCounts(enabled: boolean): Counts {
       }
     })();
     return () => { live = false; };
-  }, [enabled]);
+  }, [enabled, role, endpoint]);
   return counts;
 }
 
@@ -99,13 +107,21 @@ export function HiddenImportBanner({ pattern, children }: { pattern: string; chi
   );
 }
 
-export function AdminFrame({ children }: { children: ReactNode }) {
+export function AdminFrame({
+  role = 'admin',
+  children,
+}: {
+  role?: StaffRole;
+  children: ReactNode;
+}) {
   const pathname = usePathname() ?? '';
   const search = useSearchParams()?.toString() ?? '';
   const { status, user } = useAuth();
   const embed = isEmbedSearch(search);
-  const counts = useAttentionCounts(!embed && status === 'signed-in');
+  const attentionEndpoint = role === 'instructor' ? instructorAttentionEndpoint(search) : '/admin/attention';
+  const counts = useAttentionCounts(!embed && status === 'signed-in', role, attentionEndpoint);
   const [environment, setEnvironment] = useState<StaffEnvironment>('production');
+  const [profileRole, setProfileRole] = useState<string | null>(null);
   // The frame can mount before /js/runtime-config.js has run (it is outside
   // SupabaseRuntimeBoundary): read now and again when the config is ready, so
   // a staging tab never keeps the production fallback label.
@@ -116,23 +132,48 @@ export function AdminFrame({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('aver:runtime-config-ready', read);
   }, []);
 
-  const nav = useMemo(() => adminStaffNav(counts), [counts]);
-  const current = adminCurrentHref(pathname, search);
-  const hidden = hiddenImportPattern(pathname);
+  useEffect(() => {
+    if (role !== 'instructor' || embed || status !== 'signed-in') {
+      setProfileRole(null);
+      return undefined;
+    }
+    let live = true;
+    (async () => {
+      try {
+        if (!await whenGlobalReady(() => !!window.api?.get, 'Staff profile')) return;
+        const profile = await getAuthorizationIdentity();
+        if (live && typeof profile?.role === 'string') setProfileRole(profile.role);
+      } catch {
+        if (live) setProfileRole(null);
+      }
+    })();
+    return () => { live = false; };
+  }, [role, embed, status]);
+
+  const nav = useMemo(
+    () => (role === 'instructor' ? instructorStaffNav(counts, search) : adminStaffNav(counts)),
+    [role, counts, search],
+  );
+  const current = role === 'instructor'
+    ? instructorCurrentHref(pathname, search)
+    : adminCurrentHref(pathname, search);
+  const hidden = role === 'admin' ? hiddenImportPattern(pathname) : null;
   const content = hidden ? <HiddenImportBanner pattern={hidden}>{children}</HiddenImportBanner> : children;
 
   if (embed) return <>{children}</>;
 
   const email = user?.email ?? '';
+  const switchTo = role === 'instructor' ? instructorSwitchTo(profileRole) : ADMIN_SWITCH_TO;
   return (
     <StaffShell
-      role="admin"
+      role={role}
       scope="shell"
       nav={nav}
       current={current}
       environment={environment}
       user={{ name: email, email, initials: initialsOf(email) }}
-      switchTo={ADMIN_SWITCH_TO}
+      switchTo={switchTo}
+      searchSlot={role === 'instructor' ? <QuickSearchButton /> : undefined}
     >
       <ThresholdsProvider enabled={status === 'signed-in'}>
         <div className={styles.content}>{content}</div>

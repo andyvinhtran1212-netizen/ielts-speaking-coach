@@ -1,10 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
+import { useSearchParams } from 'next/navigation';
 
+import { InstructorTodo } from '@/app/(authed-admin)/(overview)/admin/admin-todo';
 import { Dialog } from '@/components/admin-directory-ui';
 import { QuickSearchButton } from '@/components/staff-quick-search';
 import { ThemeToggleButton } from '@/components/theme-toggle-button';
+import { instructorTabFromSearch } from '@/lib/admin-frame-model.mjs';
 import { getAuthorizationIdentity } from '@/lib/auth-api';
 import { postBrowserJsonAt } from '@/lib/browser-api';
 import { useAuth } from '@/lib/auth/auth-provider';
@@ -37,7 +40,7 @@ import { clearPersistedAuthSession, rememberSignedOutSession } from '@/lib/auth/
 
 import { InstructorInactiveState, useInstructorInactiveGuard } from './instructor-inactive';
 
-type Tab = 'roster' | 'classes' | 'assign' | 'grade';
+type Tab = 'roster' | 'classes' | 'assign' | 'grade' | 'today' | 'students' | 'grading';
 type Banner = { tone: 'success' | 'danger' | 'warning'; message: string } | null;
 type DataState = {
   cohorts: any[];
@@ -76,9 +79,12 @@ function EmptyRow({ columns, children }: { columns: number; children: ReactNode 
   return <tr><td colSpan={columns} className="ins-empty">{children}</td></tr>;
 }
 
-export function InstructorDashboard() {
+export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) {
   const { status, user } = useAuth();
-  const [tab, setTab] = useState<Tab>('roster');
+  const searchParams = useSearchParams();
+  const queryKey = searchParams?.toString() ?? '';
+  const [tab, setTab] = useState<Tab>(() => (frameV2 ? instructorTabFromSearch(queryKey) : 'roster'));
+  const legacyLoadedFor = useRef<string | null>(null);
   const [phase, setPhase] = useState<'loading' | 'ready' | 'denied' | 'error'>('loading');
   const [asInstructor, setAsInstructor] = useState<string | null>(null);
   const [data, setData] = useState<DataState>(EMPTY_DATA);
@@ -181,6 +187,7 @@ export function InstructorDashboard() {
     }
     if (status !== 'signed-in' || !user?.id) return;
     const requestId = ++sequence.current;
+    legacyLoadedFor.current = null;
     resetInactive();
     setPhase('loading');
     setData(EMPTY_DATA);
@@ -204,7 +211,15 @@ export function InstructorDashboard() {
         const requested = readImpersonation();
         const effective = normalizedProfile.role === 'admin' ? requested : null;
         setAsInstructor(effective);
-        await loadAll(effective, requestId, user.id);
+        const initialTab = frameV2 ? instructorTabFromSearch(window.location.search) : 'roster';
+        if (frameV2 && initialTab === 'today') {
+          setPhase('ready');
+          return;
+        }
+        const loaded = await loadAll(effective, requestId, user.id);
+        if (loaded && requestId === sequence.current) {
+          legacyLoadedFor.current = `${user.id}:${effective ?? ''}`;
+        }
       } catch (caught) {
         if (requestId === sequence.current && !deny(caught)) {
           setLoadError(messageOf(caught));
@@ -213,7 +228,19 @@ export function InstructorDashboard() {
       }
     })();
     return () => { sequence.current += 1; drawerSequence.current += 1; };
-  }, [status, user?.id, loadAll, deny, resetInactive]);
+  }, [status, user?.id, loadAll, deny, resetInactive, frameV2]);
+
+  useEffect(() => {
+    if (frameV2) setTab(instructorTabFromSearch(queryKey));
+  }, [frameV2, queryKey]);
+
+  useEffect(() => {
+    if (!frameV2 || phase !== 'ready' || tab === 'today' || status !== 'signed-in' || !user?.id) return;
+    const key = `${user.id}:${asInstructor ?? ''}`;
+    if (legacyLoadedFor.current === key) return;
+    legacyLoadedFor.current = key;
+    void loadAll(asInstructor, undefined, user.id);
+  }, [frameV2, phase, tab, status, user?.id, asInstructor, loadAll]);
 
   const cohortNames = useMemo(() => new Map(data.cohorts.map((cohort) => [cohort.id, cohort.name])), [data.cohorts]);
   const matrix = useMemo(() => buildInstructorMatrix(data.students, data.prompts, data.assignments), [data]);
@@ -473,38 +500,51 @@ export function InstructorDashboard() {
     window.location.replace('/');
   };
 
-  if (inactive) return <main><InstructorInactiveState className="ins-state is-error" drafts={drafts} /></main>;
-  if (phase === 'loading') return <main className="ins-state" role="status">Đang kiểm tra quyền và tải workspace…</main>;
-  if (phase === 'denied') return <main className="ins-state" role="alert"><strong>Bạn không có quyền truy cập trang giảng viên.</strong><a href="/home">Quay lại trang học</a></main>;
-  if (phase === 'error') return <main className="ins-state is-error" role="alert"><strong>Không mở được workspace giảng viên.</strong><span>{loadError}</span><button type="button" onClick={() => window.location.reload()}>Tải lại</button></main>;
+  const MainWrap = frameV2 ? 'div' : 'main';
+
+  if (inactive) return <MainWrap><InstructorInactiveState className="ins-state is-error" drafts={drafts} /></MainWrap>;
+  if (phase === 'loading') return <MainWrap className="ins-state" role="status">Đang kiểm tra quyền và tải workspace…</MainWrap>;
+  if (phase === 'denied') return <MainWrap className="ins-state" role="alert"><strong>Bạn không có quyền truy cập trang giảng viên.</strong><a href="/home">Quay lại trang học</a></MainWrap>;
+  if (phase === 'error') return <MainWrap className="ins-state is-error" role="alert"><strong>Không mở được workspace giảng viên.</strong><span>{loadError}</span><button type="button" onClick={() => window.location.reload()}>Tải lại</button></MainWrap>;
 
   return (
     <>
-      <header className="ins-top">
-        <a href="/home" className="ins-brand">Aver<span>.</span>Learning</a>
-        <span className="ins-role">Giảng viên</span>
-        {/* Beside the brand, not in the actions row: at 360px that row holds four items (PC-J580). */}
-        <QuickSearchButton className="ins-top__search" />
-        <div className="ins-top__actions">
-          <a href="/home">← Về trang học</a>
-          <button type="button" onClick={() => void refresh()} disabled={!!pending}>{pending === 'refresh' ? 'Đang tải…' : 'Làm mới'}</button>
-          <button type="button" onClick={() => void signOut()}>Đăng xuất</button>
-          <ThemeToggleButton />
-        </div>
-      </header>
+      {frameV2 ? null : (
+        <>
+          <header className="ins-top">
+            <a href="/home" className="ins-brand">Aver<span>.</span>Learning</a>
+            <span className="ins-role">Giảng viên</span>
+            {/* Beside the brand, not in the actions row: at 360px that row holds four items (PC-J580). */}
+            <QuickSearchButton className="ins-top__search" />
+            <div className="ins-top__actions">
+              <a href="/home">← Về trang học</a>
+              <button type="button" onClick={() => void refresh()} disabled={!!pending}>{pending === 'refresh' ? 'Đang tải…' : 'Làm mới'}</button>
+              <button type="button" onClick={() => void signOut()}>Đăng xuất</button>
+              <ThemeToggleButton />
+            </div>
+          </header>
 
-      <nav className="ins-tabs" aria-label="Không gian giảng viên">
-        {([['roster', 'Học viên'], ['classes', 'Lớp & Mã'], ['assign', 'Giao bài'], ['grade', 'Chấm bài']] as const).map(([key, label]) => (
-          <button type="button" key={key} className={tab === key ? 'is-active' : ''} onClick={() => setTab(key)}>{label}</button>
-        ))}
-      </nav>
+          <nav className="ins-tabs" aria-label="Không gian giảng viên">
+            {([['roster', 'Học viên'], ['classes', 'Lớp & Mã'], ['assign', 'Giao bài'], ['grade', 'Chấm bài']] as const).map(([key, label]) => (
+              <button type="button" key={key} className={tab === key ? 'is-active' : ''} onClick={() => setTab(key)}>{label}</button>
+            ))}
+          </nav>
+        </>
+      )}
 
-      <main className="ins-main" ref={mainRef}>
+      <MainWrap className="ins-main" ref={mainRef as RefObject<HTMLDivElement & HTMLElement>}>
         {asInstructor && <aside className="ins-banner is-warning"><span>Đang xem như giảng viên <code>{asInstructor}</code>. Mỗi request được backend ghi audit.</span><a href="/admin/instructors">Thoát impersonation</a></aside>}
+        {frameV2 && tab !== 'today' && (
+          <div className="ins-toolbar">
+            <button type="button" onClick={() => void refresh()} disabled={!!pending}>{pending === 'refresh' ? 'Đang tải…' : 'Làm mới'}</button>
+          </div>
+        )}
         {banner && <div className={`ins-banner is-${banner.tone}`} role={banner.tone === 'danger' ? 'alert' : 'status'}>{banner.message}</div>}
         {loadError && <div className="ins-banner is-danger" role="alert"><span>Không thể làm mới; đang giữ snapshot trước đó. {loadError}</span><button type="button" onClick={() => void refresh()}>Thử lại</button></div>}
 
-        {tab === 'roster' && <section aria-labelledby="roster-title">
+        {tab === 'today' && <InstructorTodo asInstructor={asInstructor} onUnauthorized={deny} />}
+
+        {(tab === 'roster' || tab === 'students') && <section aria-labelledby="roster-title">
           <div className="ins-heading"><div><p>Danh sách phụ trách</p><h1 id="roster-title">Học viên của tôi</h1></div><strong>{data.students.length}</strong></div>
           <div className="ins-card ins-table-wrap"><table className="ins-table"><thead><tr><th>Học viên</th><th>Mã HV</th><th>Lớp</th><th>Tài khoản</th></tr></thead><tbody>
             {data.students.length ? data.students.map((student) => <tr key={student.id} className="is-clickable" onClick={() => void openStudent(student.id)}><td><button type="button" className="ins-row-link">{student.fullName}</button></td><td><code>{student.studentCode}</code></td><td>{cohortLabel(student.cohortId, student.cohortHidden, cohortNames)}</td><td><StatusPill tone={student.userId ? 'success' : 'neutral'}>{student.userId ? 'Đã kích hoạt' : 'Chưa kích hoạt'}</StatusPill></td></tr>)
@@ -533,11 +573,11 @@ export function InstructorDashboard() {
           <article className="ins-card"><h2>Ma trận nộp bài</h2><div className="ins-table-wrap"><table className="ins-table"><thead>{matrix.columns.length ? <tr><th>Học viên</th>{matrix.columns.map((column: any) => <th key={column.id}>{column.title}</th>)}</tr> : null}</thead><tbody>{matrix.columns.length ? matrix.rows.map((row: any) => <tr key={row.student.id}><td>{row.student.fullName}</td>{row.cells.map((cell: any, index: number) => { const status = assignmentTone(cell); const deadline = matrixDeadlineLabel(cell); return <td key={matrix.columns[index].id}><StatusPill tone={status.tone}>{status.label}</StatusPill>{deadline && <small className="ins-cell-deadline">{deadline}</small>}</td>; })}</tr>) : <EmptyRow columns={1}>Chưa giao bài nào.</EmptyRow>}</tbody></table></div><p className="ins-note">Trạng thái lấy từ assignment canonical; “Trễ” chỉ áp dụng khi chưa nộp và deadline đã qua.</p></article>
         </section>}
 
-        {tab === 'grade' && <section aria-labelledby="grade-title">
+        {(tab === 'grade' || tab === 'grading') && <section aria-labelledby="grade-title">
           <div className="ins-heading"><div><p>Owner-scoped queue</p><h1 id="grade-title">Hàng chờ chấm</h1></div><strong>{data.queue.length}</strong></div>
           <div className="ins-card ins-table-wrap"><table className="ins-table"><thead><tr><th>Học viên</th><th>Dạng</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>{data.queue.length ? data.queue.map((item) => <tr key={item.reviewId}><td>{item.studentEmail || item.essayId}<small className="ins-cell-meta">{queueRowIdentity(item)}</small></td><td>{item.taskType || '—'}</td><td><StatusPill tone={item.status === 'claimed' ? 'warning' : 'neutral'}>{item.status}</StatusPill></td><td><button type="button" onClick={() => void claimAndGrade(item)} disabled={!!pending}>{pending === `review:${item.reviewId}` ? 'Đang xác nhận…' : item.status === 'claimed' ? 'Chấm tiếp' : 'Nhận chấm'}</button></td></tr>) : <EmptyRow columns={4}>Không có bài chờ chấm.</EmptyRow>}</tbody></table></div>
         </section>}
-      </main>
+      </MainWrap>
 
       <Dialog open={confirmMessage !== null} title={ASSIGNMENT_COPY.confirmTitle} description={confirmMessage} onClose={() => answerConfirm(false)} actions={<><button className="av-button av-button-secondary" type="button" onClick={() => answerConfirm(false)}>{ASSIGNMENT_COPY.confirmCancel}</button><button className="av-button av-button-primary" type="button" onClick={() => answerConfirm(true)}>{ASSIGNMENT_COPY.confirmAccept}</button></>} />
 

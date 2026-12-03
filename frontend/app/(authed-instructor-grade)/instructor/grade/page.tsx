@@ -9,9 +9,10 @@ export const metadata: Metadata = {
 };
 
 export default function InstructorGradePage() {
+  const frameV2 = process.env.ADMIN_FRAME_V2 === '1';
   return (
-    <Suspense fallback={<main className="ig-main"><div className="ig-state" role="status"><span className="ig-spinner" />Đang mở bài chấm…</div></main>}>
-      <InstructorGrade />
+    <Suspense fallback={<div className="ig-main"><div className="ig-state" role="status"><span className="ig-spinner" />Đang mở bài chấm…</div></div>}>
+      <InstructorGrade frameV2={frameV2} />
     </Suspense>
   );
 }
