@@ -99,13 +99,16 @@ check('dark mode giữ tương phản surface', await page.evaluate(() => { cons
 
 // FR-002 (LEGACYJS-0075 W4c): real browser drag-drop .md / .markdown triggers dry-run without committing data.
 const dropFile = async (fileName, mimeType) => {
-  await page.evaluate(({ name, type }) => {
+  const dragoverCancelled = await page.evaluate(({ name, type }) => {
     const zone = document.querySelector('.arc-file');
     const dt = new DataTransfer();
     dt.items.add(new File(['# Title\nBody\n'], name, { type }));
-    zone.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    const dragoverEvent = new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt });
+    const allowed = zone.dispatchEvent(dragoverEvent);
     zone.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    return allowed === false && dragoverEvent.defaultPrevented === true;
   }, { name: fileName, type: mimeType });
+  check(`dragover ngăn mặc định để cho phép thả (${fileName})`, dragoverCancelled);
 };
 
 await dropFile('notes.txt', 'text/plain');

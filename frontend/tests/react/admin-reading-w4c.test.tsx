@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AdminReadingContent } from '@/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content';
@@ -63,7 +63,10 @@ const emptyAttemptsPayload = (overrides: Record<string, unknown> = {}) => ({
   ],
   time_stats: { avg_minutes: 18, median_minutes: 17, count: 5 },
   per_test: [{ test_id: 'AVR-R1', title: '<img src=x onerror=alert(1)>', attempts: 5, auth: 3, anon: 2, avg_band: 6.5 }],
-  recent: [],
+  recent: [
+    { submitted_at: '2026-11-30T10:00:00Z', test_title: 'AVR-R1', who: 'an@aver.test', is_anonymous: false, band: 7.0, time_minutes: 15 },
+    { submitted_at: '2026-11-30T09:00:00Z', test_title: 'AVR-R1', who: 'anon-src-leak', is_anonymous: true, band: 5.5, time_minutes: 20 },
+  ],
   malformed_count: 0,
   lookup_failures: [],
   ...overrides,
@@ -128,6 +131,9 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
       if (url.includes('/import-bundle?dry_run=false')) {
         return { dry_run: false, action: 'created', committed_id: 't-mini', validation_errors: [], warnings: [] };
       }
+      if (url.includes('/import?dry_run=false')) {
+        return { dry_run: false, action: 'created', committed_id: 'p-drop', validation_errors: [], warnings: [] };
+      }
       return {
         dry_run: true,
         parsed_data: { content_type: 'reading_passage', library: 'l2_skill', slug: 'drop-passage', title: 'Dropped Passage', word_count: 320, question_count: 5, glossary_count: 2 },
@@ -145,7 +151,7 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
     expect(await screen.findByText('Chỉ chấp nhận file .md hoặc .markdown.')).toBeTruthy();
     expect(upload).not.toHaveBeenCalled();
 
-    // 2) Dropping .md with empty MIME runs dry_run=true and keeps warnings non-blocking.
+    // 2) Dropping .md with empty MIME runs dry_run=true, preserves FormData file key, and supports dry_run=false commit + canonical readback.
     fireEvent.drop(dropZone, { dataTransfer: { files: [new File(['# A'], 'sample.md', { type: '' })] } });
     expect(await screen.findByText('Sẵn sàng lưu vào thư viện')).toBeTruthy();
     expect(container.querySelector('.arc-issues.is-warning')).toBeTruthy();
@@ -153,6 +159,15 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
     expect((screen.getByRole('button', { name: 'Lưu và xác minh' }) as HTMLButtonElement).disabled).toBe(false);
     expect(upload).toHaveBeenCalledTimes(1);
     expect(upload.mock.calls[0][0]).toBe('/admin/reading/content/import?dry_run=true');
+    expect((upload.mock.calls[0][1] as FormData).get('file')).toBeInstanceOf(File);
+    expect(((upload.mock.calls[0][1] as FormData).get('file') as File).name).toBe('sample.md');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu và xác minh' }));
+    expect(await screen.findByText('Đã tạo “Dropped Passage” và xác minh lại từ thư viện.')).toBeTruthy();
+    expect(upload.mock.calls[1][0]).toBe('/admin/reading/content/import?dry_run=false');
+    expect(((upload.mock.calls[1][1] as FormData).get('file') as File).name).toBe('sample.md');
+    expect(get).toHaveBeenCalledWith(expect.stringContaining('identity=drop-passage'));
+    expect(container.querySelector('.arc-preview')).toBeNull();
 
     // 3) Dropping .markdown with octet-stream MIME returning validation_errors blocks commit.
     upload.mockResolvedValueOnce({
@@ -165,24 +180,33 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
     expect(await screen.findByText('Thiếu slug')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Lưu và xác minh' }) as HTMLButtonElement).disabled).toBe(true);
 
-    // 4) Bundle two-file dry-run + mini checkbox passes &mini=true on commit.
+    // 4) Bundle two-file dry-run + mini checkbox passes test_file/solution_file FormData and &mini=true on commit + ACK banner.
     const bundleInputs = container.querySelector('.arc-bundle-files')?.querySelectorAll('input[type="file"]') as NodeListOf<HTMLInputElement>;
     const testInput = bundleInputs[0];
     const solInput = bundleInputs[1];
     fireEvent.change(testInput, { target: { files: [new File(['# Test'], 'test.md', { type: 'text/markdown' })] } });
-    expect(upload).toHaveBeenCalledTimes(2); // incomplete bundle does not post yet
+    expect(upload).toHaveBeenCalledTimes(3); // incomplete bundle does not post yet
     fireEvent.change(solInput, { target: { files: [new File(['# Sol'], 'sol.md', { type: 'text/markdown' })] } });
     expect(await screen.findByText('Sẵn sàng lưu vào thư viện')).toBeTruthy();
     expect(upload).toHaveBeenCalledWith('/admin/reading/content/import-bundle?dry_run=true', expect.any(FormData));
+    const bundleDryFd = upload.mock.calls[3][1] as FormData;
+    expect((bundleDryFd.get('test_file') as File).name).toBe('test.md');
+    expect((bundleDryFd.get('solution_file') as File).name).toBe('sol.md');
 
     fireEvent.click(screen.getByLabelText('Đây là Mini test (1 passage)'));
     fireEvent.click(screen.getByRole('button', { name: 'Lưu và xác minh' }));
-    await waitFor(() => expect(upload).toHaveBeenCalledWith('/admin/reading/content/import-bundle?dry_run=false&published=true&mini=true', expect.any(FormData)));
-    expect(await screen.findByText(/Mini Bundle Test/)).toBeTruthy();
+    expect(await screen.findByText('Đã tạo “Mini Bundle Test” và xác minh lại từ thư viện.')).toBeTruthy();
+    const bundleCommitCall = upload.mock.calls.find(([u]) => String(u).startsWith('/admin/reading/content/import-bundle?dry_run=false'));
+    expect(bundleCommitCall?.[0]).toBe('/admin/reading/content/import-bundle?dry_run=false&published=true&mini=true');
+    expect(((bundleCommitCall?.[1] as FormData).get('test_file') as File).name).toBe('test.md');
+    expect(((bundleCommitCall?.[1] as FormData).get('solution_file') as File).name).toBe('sol.md');
+    expect(get).toHaveBeenCalledWith(expect.stringContaining('identity=mini-bundle'));
+    expect(container.querySelector('.arc-preview')).toBeNull();
   });
 
   it('recovers library table from empty result to populated result without hidden wrapper state and executes L1/L2 + L3 actions cleanly', async () => {
     const l1 = contentItem({ id: 'id-l1', slug: 'vocab-01', library: 'l1_vocab', title: 'L1 Vocab One' });
+    const l2 = contentItem({ id: 'id-l2', slug: 'skill-01', library: 'l2_skill', title: 'L2 Skill One' });
     const l3 = contentItem({ id: 'id-l3', slug: 'AVR-TEST-1', library: 'l3_test', title: '<img src=x onerror=alert(1)>', is_public: true, locked: false, share_active: false });
     let phase: 'empty' | 'populated' | 'after-delete' = 'empty';
     let l3State = { ...l3 };
@@ -191,8 +215,8 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
       if (url.includes('identity=AVR-TEST-1')) return { items: [l3State], total: 1, limit: 1, offset: 0 };
       if (url.includes('identity=vocab-01')) return phase === 'after-delete' ? { items: [], total: 0, limit: 1, offset: 0 } : { items: [l1], total: 1, limit: 1, offset: 0 };
       if (phase === 'empty') return { items: [], total: 0, limit: 25, offset: 0 };
-      if (phase === 'populated') return { items: [l1, l3State], total: 2, limit: 25, offset: 0 };
-      return { items: [l3State], total: 1, limit: 25, offset: 0 };
+      if (phase === 'populated') return { items: [l1, l2, l3State], total: 3, limit: 25, offset: 0 };
+      return { items: [l2, l3State], total: 2, limit: 25, offset: 0 };
     });
 
     patch.mockImplementation(async () => { l3State = { ...l3State, is_public: false }; return { test_id: 'AVR-TEST-1', is_public: false }; });
@@ -221,17 +245,20 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
     expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeTruthy();
     expect(container.querySelector('.adm-status-pill')).toBeTruthy();
     expect(container.querySelector('.arc-actions')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Xem bài' }).getAttribute('href')).toBe('/reading/vocab/vocab-01');
-    expect(screen.getByRole('link', { name: 'Xem trước' }).getAttribute('href')).toBe('/admin/reading/preview?test_id=AVR-TEST-1&from=reading-content');
-
-    // L1 Edit triggers re-import info without PUT
     const rows = within(container.querySelector('tbody') as HTMLElement).getAllByRole('row');
+    expect(within(rows[0]).getByRole('link', { name: 'Xem bài' }).getAttribute('href')).toBe('/reading/vocab/vocab-01');
+    expect(within(rows[1]).getByRole('link', { name: 'Xem bài' }).getAttribute('href')).toBe('/reading/skill/skill-01');
+    expect(within(rows[2]).getByRole('link', { name: 'Xem trước' }).getAttribute('href')).toBe('/admin/reading/preview?test_id=AVR-TEST-1&from=reading-content');
+
+    // L1 & L3 Edit trigger re-import info (slug vs test_id) without PUT
     fireEvent.click(within(rows[0]).getByRole('button', { name: 'Sửa' }));
     expect(await screen.findByText(/import lại file cùng slug/i)).toBeTruthy();
+    fireEvent.click(within(rows[2]).getByRole('button', { name: 'Sửa' }));
+    expect(await screen.findByText(/import lại file cùng test_id/i)).toBeTruthy();
     expect(put).not.toHaveBeenCalled();
 
     // L3 visibility toggle preserves mock/class warning copy
-    fireEvent.click(within(rows[1]).getByRole('button', { name: 'Ẩn khỏi web' }));
+    fireEvent.click(within(rows[2]).getByRole('button', { name: 'Ẩn khỏi web' }));
     const visDialog = screen.getByRole('dialog');
     expect(within(visDialog).getByText(/mock test hoặc lớp học không thay đổi/i)).toBeTruthy();
     fireEvent.click(within(visDialog).getByRole('button', { name: 'Xác nhận' }));
@@ -239,12 +266,12 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
 
     // L3 lock reveals returned password + old-password-invalid note
     const rowsAfterVis = within(container.querySelector('tbody') as HTMLElement).getAllByRole('row');
-    fireEvent.click(within(rowsAfterVis[1]).getByRole('button', { name: 'Khóa' }));
+    fireEvent.click(within(rowsAfterVis[2]).getByRole('button', { name: 'Khóa' }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
     expect(await screen.findByText(/NEW-PASS-99.*mật khẩu cũ đã hết hiệu lực/i)).toBeTruthy();
 
     // L3 share generates /core-player/launch URL then revokes cleanly
-    fireEvent.click(within(within(container.querySelector('tbody') as HTMLElement).getAllByRole('row')[1]).getByRole('button', { name: 'Chia sẻ' }));
+    fireEvent.click(within(within(container.querySelector('tbody') as HTMLElement).getAllByRole('row')[2]).getByRole('button', { name: 'Chia sẻ' }));
     const shareDialog = screen.getByRole('dialog');
     expect(within(shareDialog).getByText(/Tạo lại link sẽ vô hiệu hóa token cũ ngay lập tức/)).toBeTruthy();
     fireEvent.click(within(shareDialog).getByRole('button', { name: 'Tạo link' }));
@@ -259,7 +286,7 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
     expect(await screen.findByText('Đã xóa nội dung khỏi thư viện.')).toBeTruthy();
 
-    fireEvent.click(within(within(container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Xóa' }));
+    fireEvent.click(within(within(container.querySelector('tbody') as HTMLElement).getAllByRole('row')[1]).getByRole('button', { name: 'Xóa' }));
     expect(within(screen.getByRole('dialog')).getByText(/giữ nguyên đề, câu hỏi và mọi lượt làm bài/i)).toBeTruthy();
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
     expect(await screen.findByText(/Đã archive; giữ nguyên 7 lượt làm bài/)).toBeTruthy();
@@ -377,15 +404,28 @@ describe('AdminReadingAttempts behavioral suite (LEGACYJS-0075 W4c)', () => {
     expect(screen.getByText('Không kết luận từ dữ liệu thiếu')).toBeTruthy();
     expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeTruthy();
 
-    // Stale 7d request must not overwrite newer 90d response
+    // Stale 7d request must not overwrite newer 90d response; assert both ?days= requests, weak skills, & recent auth/anon split
     fireEvent.click(screen.getByRole('button', { name: '7 ngày' }));
     fireEvent.click(screen.getByRole('button', { name: '90 ngày' }));
     expect(await screen.findByText('90-Day Snapshot')).toBeTruthy();
-    resolve7d(emptyAttemptsPayload({
-      window_days: 7,
-      per_test: [{ test_id: 'AVR-7', title: 'Stale 7-Day Snapshot', attempts: 1, auth: 1, anon: 0, avg_band: 5.0 }],
-    }));
-    await waitFor(() => expect(screen.queryByText('Stale 7-Day Snapshot')).toBeNull());
+    expect(get).toHaveBeenCalledWith('/admin/dashboard/reading-attempts?days=7');
+    expect(get).toHaveBeenCalledWith('/admin/dashboard/reading-attempts?days=90');
+    const weakItems = Array.from(view.container.querySelectorAll('.ara-skills li.is-weak'));
+    expect(weakItems).toHaveLength(2);
+    expect(weakItems[0].textContent).toContain('20%');
+    expect(weakItems[1].textContent).toContain('40%');
+    expect(view.container.querySelector('.ara-pill.is-auth')?.textContent).toBe('an@aver.test');
+    expect(view.container.querySelector('.ara-pill.is-anon')?.textContent).toBe('Ẩn danh');
+    expect(screen.queryByText('anon-src-leak')).toBeNull();
+
+    await act(async () => {
+      resolve7d(emptyAttemptsPayload({
+        window_days: 7,
+        per_test: [{ test_id: 'AVR-7', title: 'Stale 7-Day Snapshot', attempts: 1, auth: 1, anon: 0, avg_band: 5.0 }],
+      }));
+      await Promise.resolve();
+    });
+    expect(screen.queryByText('Stale 7-Day Snapshot')).toBeNull();
     expect(screen.getByText('90-Day Snapshot')).toBeTruthy();
     expect(alertSpy).not.toHaveBeenCalled();
   });
