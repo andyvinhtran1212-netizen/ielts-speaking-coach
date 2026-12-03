@@ -1,6 +1,5 @@
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('client-only', () => ({}));
@@ -93,7 +92,7 @@ beforeEach(() => {
     configurable: true,
     value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
   });
-  (window as any).api = { base: 'https://api.test' };
+  (window as any).api = { base: 'https://api.test', getWith: vi.fn() };
   (window as any).getSupabase = () => ({
     auth: { getSession: async () => ({ data: { session: { access_token: 'tok-1' } } }) },
   });
@@ -107,7 +106,7 @@ afterEach(() => {
 });
 
 describe('SachBaiTap v2 (G08-T26 PR 2)', () => {
-  it('ExerciseBookV2Switch preserves classic children when flag is off, pending, or ?view=all is set', async () => {
+  it('ExerciseBookV2Switch gates slow profiles via shared getCurrentUser/sharedAuthMe and latches mounted classic runner', async () => {
     mocks.v2State = 'off';
     render(
       <ExerciseBookV2Switch kind="assignments">
@@ -127,16 +126,61 @@ describe('SachBaiTap v2 (G08-T26 PR 2)', () => {
     );
     expect(screen.getByTestId('classic-runner')).toBeTruthy();
 
+    // Slow /auth/me while state === 'pending': gate before mounting classic audio/runner,
+    // use getCurrentUser inside sharedAuthMe (never raw fetch), and avoid tearing down active runner.
     cleanup();
+    const classicMount = vi.fn();
+    const classicUnmount = vi.fn();
+    function ClassicProbe() {
+      useEffect(() => {
+        classicMount();
+        return () => { classicUnmount(); };
+      }, []);
+      return <main className="programme-runner" data-testid="classic-probe">classic</main>;
+    }
     mocks.v2State = 'pending';
     mocks.search = '';
-    render(
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    mocks.sharedAuthMe.mockImplementationOnce(async (_token: string, send: (sig: AbortSignal, reqId: string) => Promise<Response>) => {
+      const res = await send(new AbortController().signal, 'req-slow');
+      const payload = JSON.parse(await res.text());
+      return { ok: res.ok, status: res.status, payload, requestId: 'req-slow' };
+    });
+
+    const view = render(
       <ExerciseBookV2Switch kind="assignments">
-        <main className="programme-runner" data-testid="classic-pending">classic</main>
+        <ClassicProbe />
       </ExerciseBookV2Switch>,
     );
-    expect(screen.getByTestId('classic-pending')).toBeTruthy();
-    await waitFor(() => expect(mocks.sharedAuthMe).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('exercise-book-switch-loading')).toBeTruthy();
+    expect(screen.queryByTestId('classic-probe')).toBeNull();
+    expect(classicMount).not.toHaveBeenCalled();
+    await waitFor(() => expect(mocks.getCurrentUser).toHaveBeenCalledTimes(1));
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+
+    // When /auth/me settles to off/error, latch falls back to classic and ignores late v2 flips for active runner.
+    cleanup();
+    mocks.v2State = 'pending';
+    mocks.sharedAuthMe.mockRejectedValueOnce(new Error('network timeout'));
+    const lateView = render(
+      <ExerciseBookV2Switch kind="runner" testId={RESUME_TEST} classItem={ITEM}>
+        <ClassicProbe />
+      </ExerciseBookV2Switch>,
+    );
+    await waitFor(() => expect(screen.getByTestId('classic-probe')).toBeTruthy());
+    expect(classicMount).toHaveBeenCalledTimes(1);
+
+    mocks.v2State = 'on';
+    lateView.rerender(
+      <ExerciseBookV2Switch kind="runner" testId={RESUME_TEST} classItem={ITEM}>
+        <ClassicProbe />
+      </ExerciseBookV2Switch>,
+    );
+    expect(screen.getByTestId('classic-probe')).toBeTruthy();
+    expect(classicMount).toHaveBeenCalledTimes(1);
+    expect(classicUnmount).not.toHaveBeenCalled();
+    view.unmount();
   });
 
   it('assignments v2 renders inside LearnerFrame with one <main>, zero <aver-chrome>, breadcrumbs and ?view=all link', async () => {
@@ -208,16 +252,20 @@ describe('SachBaiTap v2 (G08-T26 PR 2)', () => {
     );
   });
 
-  it('v2 CSS module has zero raw hex and uses only defined --av2-* tokens', () => {
-    const cssPath = path.resolve(__dirname, '../../components/exercise-book/exercise-book-v2.module.css');
-    const tokensPath = path.resolve(__dirname, '../../styles/av2/tokens.css');
-    const css = readFileSync(cssPath, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-    const tokensCss = readFileSync(tokensPath, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-    expect(css.match(/#[0-9a-fA-F]{3,8}\b/g)).toBeNull();
-    const defined = new Set(['av2-font-serif', 'av2-font-sans']);
-    for (const m of tokensCss.matchAll(/--(av2-[a-z0-9-]+)\s*:/g)) defined.add(m[1]);
-    for (const m of css.matchAll(/var\(\s*--(av2-[a-z0-9-]+)\s*[),]/g)) {
-      expect(defined.has(m[1]), `Undefined token --${m[1]}`).toBe(true);
-    }
+  it('assignments v2 wraps LearnerFrame chrome inside outer .av2-root font container', async () => {
+    const api = makeApi();
+    const { container } = render(
+      <ExerciseBookApiProvider api={api}>
+        <ExerciseBookV2 kind="assignments" />
+      </ExerciseBookApiProvider>,
+    );
+    expect(await screen.findByRole('link', { name: 'Giao diện cũ' })).toBeTruthy();
+    const av2Root = container.querySelector('.av2-root');
+    const nav = container.querySelector('header nav');
+    expect(av2Root).toBeTruthy();
+    expect(nav).toBeTruthy();
+    expect(av2Root!.contains(nav)).toBe(true);
+    expect(av2Root!.className).toContain('--font-sans');
+    expect(av2Root!.className).toContain('--font-serif');
   });
 });

@@ -3,11 +3,14 @@
 // Chooses between the legacy SachBaiTap tree (default, flag off, or `?view=all`)
 // and the v2 LearnerFrame shell (`learner_v2` on, loaded lazily).
 // `(authed-listening-player)` renders no `<aver-chrome>`, so on a direct open
-// this switch seeds the single-flight `/auth/me` profile once.
+// this switch seeds `/auth/me` via the shared `api.js` single-flight transport
+// while gating UI before mounting a runner so slow profiles never unmount an
+// active attempt or audio playback mid-flight.
 import dynamic from 'next/dynamic';
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import { useLearnerV2, useLocationSearch } from '@/components/learner/skill-hub/use-learner-v2';
+import { getCurrentUser } from '@/lib/auth-api';
 import { sharedAuthMe } from '@/lib/auth/auth-me-single-flight.mjs';
 import { wantsClassicView } from '@/lib/skill-hub-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -23,39 +26,82 @@ export type ExerciseBookV2SwitchProps = ExerciseBookV2Props & {
   children: ReactNode;
 };
 
+type LatchedTree = { accountId: string; tree: 'v2' | 'classic' };
+
 export function ExerciseBookV2Switch({ children, ...rest }: ExerciseBookV2SwitchProps) {
   const { state, accountId } = useLearnerV2();
   const search = useLocationSearch();
+  const forceClassic = wantsClassicView(search);
+  const [latched, setLatched] = useState<LatchedTree | null>(null);
+
+  const activeLatch = !forceClassic && accountId && latched?.accountId === accountId
+    ? latched.tree
+    : null;
+  const resolvedTree: 'v2' | 'classic' | 'pending' = forceClassic
+    ? 'classic'
+    : activeLatch
+      ?? (state === 'pending' ? 'pending' : state === 'on' && accountId ? 'v2' : 'classic');
 
   useEffect(() => {
-    if (state !== 'pending' || !accountId) return undefined;
+    if (forceClassic || !accountId || activeLatch) return;
+    if (state === 'on' || state === 'off') {
+      setLatched({ accountId, tree: state === 'on' ? 'v2' : 'classic' });
+    }
+  }, [forceClassic, accountId, activeLatch, state]);
+
+  useEffect(() => {
+    if (forceClassic || state !== 'pending' || !accountId || activeLatch) return undefined;
     const abort = new AbortController();
+    const fallBackClassic = () => {
+      if (!abort.signal.aborted) setLatched({ accountId, tree: 'classic' });
+    };
     void (async () => {
       const ready = await whenGlobalReady(
-        () => Boolean((window as { api?: { base?: string } }).api?.base && typeof window.getSupabase === 'function'),
+        () => Boolean((window as { api?: { getWith?: unknown } }).api?.getWith && typeof window.getSupabase === 'function'),
         'exercise book /auth/me',
       );
-      if (!ready || abort.signal.aborted) return;
-      const base = (window as { api?: { base?: string } }).api?.base;
+      if (abort.signal.aborted) return;
+      if (!ready) {
+        fallBackClassic();
+        return;
+      }
       const sb = window.getSupabase?.() as
         | { auth?: { getSession?: () => Promise<{ data?: { session?: { access_token?: string } } }> } }
         | undefined;
       const token = (await sb?.auth?.getSession?.())?.data?.session?.access_token;
-      if (!base || !token || abort.signal.aborted) return;
-      await sharedAuthMe(
+      if (abort.signal.aborted) return;
+      if (!token) {
+        fallBackClassic();
+        return;
+      }
+      const record = await sharedAuthMe(
         token,
-        (signal, requestId) =>
-          fetch(`${base}/auth/me`, {
-            headers: { Authorization: `Bearer ${token}`, 'X-Request-ID': requestId },
-            signal,
-          }),
+        async (signal) => {
+          const profile = await getCurrentUser(signal, { noRedirect: true });
+          const serialized = JSON.stringify(profile);
+          return {
+            ok: true,
+            status: 200,
+            text: async () => serialized,
+          } as unknown as Response;
+        },
         { signal: abort.signal },
       );
-    })().catch(() => undefined);
+      if (!record?.ok) fallBackClassic();
+    })().catch(() => {
+      fallBackClassic();
+    });
     return () => abort.abort();
-  }, [state, accountId]);
+  }, [forceClassic, state, accountId, activeLatch]);
 
-  if (state === 'on' && accountId && !wantsClassicView(search)) {
+  if (resolvedTree === 'pending') {
+    return (
+      <main className="av2-root" role="status" aria-busy="true" data-testid="exercise-book-switch-loading">
+        Đang tải…
+      </main>
+    );
+  }
+  if (resolvedTree === 'v2') {
     return <ExerciseBookV2 {...rest} />;
   }
   return <>{children}</>;
