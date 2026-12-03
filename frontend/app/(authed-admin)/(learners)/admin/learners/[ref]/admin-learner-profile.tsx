@@ -67,6 +67,8 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   const search = useSearchParams();
   const query = search?.toString() ?? '';
   const tab = useMemo(() => parseTab(query), [query]);
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
 
   // A read answers for the ref it was made on. While the page is on another
   // ref (client navigation, before its own read is back) nothing of the old
@@ -137,9 +139,11 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
     setOverviewFor((prev) => (prev && prev.ref === learnerRef ? { ...prev, error: null } : null));
     try {
       const out = await getLearnerOverview(learnerRef);
-      if (id === overviewSeq.current) setOverviewFor({ ref: learnerRef, overview: out, error: null });
+      if (id === overviewSeq.current && learnerRef === learnerRefNow.current) {
+        setOverviewFor({ ref: learnerRef, overview: out, error: null });
+      }
     } catch (caught) {
-      if (id !== overviewSeq.current) return;
+      if (id !== overviewSeq.current || learnerRef !== learnerRefNow.current) return;
       console.warn('[admin-learner-profile] overview load failed', caught);
       setOverviewFor({ ref: learnerRef, overview: null, error: messageOf(caught) });
     }
@@ -261,8 +265,10 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
           detail={detail}
           focusComposeTick={careComposeTick}
           onChanged={async (next) => {
+            if (learnerRef !== learnerRefNow.current) return;
             if (next) setBanner(next);
             setOverviewFor((prev) => (prev && prev.ref === learnerRef ? null : prev));
+            if (tabRef.current === 'tong-quan') void loadOverview();
             await loadDetail();
           }}
         />
