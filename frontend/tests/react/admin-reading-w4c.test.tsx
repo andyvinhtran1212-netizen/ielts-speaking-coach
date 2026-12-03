@@ -428,11 +428,44 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
       await waitFor(() => expect(expiredEvents).toHaveLength(2));
       expect(nav.hrefs).toEqual(['/login']);
+      expect(await screen.findByText('Không có quyền xóa (cần đăng nhập admin).')).toBeTruthy();
 
-      // 3) 403 mfa_required is not suppressed by noRedirect and redirects to /admin/mfa.
+      // 3) 403 mfa_required ignores noRedirect suppression when rejectUnauthorized is true and redirects to /admin/mfa.
       fireEvent.click(within(within(realView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Xóa' }));
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
       await waitFor(() => expect(nav.replaced.some((target) => target.startsWith('/admin/mfa?next='))).toBe(true));
+
+      // 4) Rejecting an invalid replacement file (.txt) clears the prior valid preview / Save button so zero stale commits can fire.
+      cleanup();
+      const upload = vi.fn().mockResolvedValue({
+        dry_run: true,
+        parsed_data: { content_type: 'reading_passage', library: 'l2_skill', slug: 'p1', title: 'Valid Preview' },
+        validation_errors: [],
+        warnings: [],
+      });
+      Object.defineProperty(window, 'api', {
+        configurable: true,
+        writable: true,
+        value: {
+          get: vi.fn(async () => ({ items: [l3], total: 1, limit: 25, offset: 0 })),
+          upload,
+        },
+      });
+      const previewView = render(<AdminReadingContent />);
+      await screen.findByText('L3 Conflict Test');
+      const fileInput = previewView.container.querySelector('.arc-file input[type="file"]') as HTMLInputElement;
+      const validMd = new File(['# Sample'], 'sample.md', { type: 'text/markdown' });
+      fireEvent.change(fileInput, { target: { files: [validMd] } });
+      expect(await screen.findByRole('heading', { name: 'Sẵn sàng lưu vào thư viện' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Lưu và xác minh' })).toBeTruthy();
+      expect(upload).toHaveBeenCalledTimes(1);
+
+      const badTxt = new File(['plain'], 'notes.txt', { type: 'text/plain' });
+      fireEvent.change(fileInput, { target: { files: [badTxt] } });
+      expect(await screen.findByText('Chỉ chấp nhận file .md hoặc .markdown.')).toBeTruthy();
+      expect(screen.queryByRole('heading', { name: 'Sẵn sàng lưu vào thư viện' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Lưu và xác minh' })).toBeNull();
+      expect(upload).toHaveBeenCalledTimes(1);
     } finally {
       window.removeEventListener('aver:session-expired', onExpired);
       vi.unstubAllGlobals();

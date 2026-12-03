@@ -20,12 +20,21 @@ const page = await context.newPage();
 const requests = []; const writes = []; const errors = [];
 let failCanonicalReadback = false;
 page.on('pageerror', (error) => errors.push(String(error)));
+page.on('request', (request) => {
+  const url = request.url();
+  if (url.startsWith('data:') || url.startsWith('about:')) return;
+  if (/unpkg\.com|jsdelivr\.net|fonts\.(googleapis|gstatic)\.com/.test(url)) return;
+  const parsed = new URL(url); const method = request.method();
+  if (url.startsWith(BASE) && (parsed.pathname.startsWith('/_next/') || parsed.pathname === '/favicon.ico' || parsed.pathname === '/robots.txt')) return;
+  const entry = `${method} ${parsed.pathname}${parsed.search}`;
+  requests.push(entry);
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && !/^POST \/api\/(analytics\/events|error-logs)$/.test(`${method} ${parsed.pathname}`)) writes.push(entry);
+});
 await page.route('**/*', async (route) => {
   const request = route.request(); const url = request.url();
   if (url.startsWith(BASE) || url.startsWith('data:') || url.startsWith('about:')) return route.continue();
   if (/unpkg\.com|jsdelivr\.net|fonts\.(googleapis|gstatic)\.com/.test(url)) return route.continue();
-  const parsed = new URL(url); const method = request.method(); requests.push(`${method} ${parsed.pathname}${parsed.search}`);
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && !/^POST \/api\/(analytics\/events|error-logs)$/.test(`${method} ${parsed.pathname}`)) writes.push(`${method} ${parsed.pathname}`);
+  const parsed = new URL(url); const method = request.method();
   const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
   if (parsed.pathname === '/auth/me') return json({ id: adminId, email: 'reading-content@local', role: 'admin' });
   if (parsed.pathname === '/admin/reading/content/import' && method === 'POST') {
@@ -125,7 +134,7 @@ const mdImportReqs = mdReqs.filter((value) => value.includes('/import'));
 check(
   'kéo-thả .md (MIME rỗng) gửi đúng 1 dry_run=true và 0 mutation khác',
   mdImportReqs.length === 1 && mdImportReqs[0] === 'POST /admin/reading/content/import?dry_run=true'
-  && mdWrites.length === 1 && mdWrites[0] === 'POST /admin/reading/content/import',
+  && mdWrites.length === 1 && mdWrites[0] === 'POST /admin/reading/content/import?dry_run=true',
 );
 await page.getByRole('button', { name: 'Hủy', exact: true }).click();
 
@@ -137,11 +146,14 @@ const markdownImportReqs = markdownReqs.filter((value) => value.includes('/impor
 check(
   'kéo-thả .markdown (MIME lạ) gửi đúng 1 dry_run=true và 0 mutation khác',
   markdownImportReqs.length === 1 && markdownImportReqs[0] === 'POST /admin/reading/content/import?dry_run=true'
-  && markdownWrites.length === 1 && markdownWrites[0] === 'POST /admin/reading/content/import',
+  && markdownWrites.length === 1 && markdownWrites[0] === 'POST /admin/reading/content/import?dry_run=true',
 );
 await page.getByRole('button', { name: 'Hủy', exact: true }).click();
 const dropWrites = writes.slice(txtWritesBefore);
-check('tổng writes sau 3 lượt kéo-thả và Hủy chỉ gồm đúng 2 POST dry-run import', dropWrites.length === 2 && dropWrites.every((v) => v === 'POST /admin/reading/content/import'));
+check(
+  'tổng writes sau 3 lượt kéo-thả và Hủy chỉ gồm đúng 2 POST dry-run import',
+  dropWrites.length === 2 && dropWrites.every((v) => v === 'POST /admin/reading/content/import?dry_run=true'),
+);
 
 check('không có lỗi JS', errors.length === 0, errors.join(' | '));
 

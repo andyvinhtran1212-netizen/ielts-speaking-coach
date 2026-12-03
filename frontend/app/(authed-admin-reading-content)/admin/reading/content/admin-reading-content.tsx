@@ -109,8 +109,9 @@ export function AdminReadingContent() {
   };
 
   const dryRunSingle = async (file: File) => {
+    setSingleFile(null); setTestFile(null); setSolutionFile(null); setImportMode('single'); setPreview(null); setImportError(null);
     if (!/\.(md|markdown)$/i.test(file.name)) return setImportError('Chỉ chấp nhận file .md hoặc .markdown.');
-    setSingleFile(file); setImportMode('single'); setPreview(null); setImportError(null); setBusy(true);
+    setSingleFile(file); setBusy(true);
     try {
       const form = new FormData(); form.append('file', file);
       const data = normalizeReadingImport(await window.api.upload<unknown>('/admin/reading/content/import?dry_run=true', form), true) as ImportResult | null;
@@ -121,7 +122,7 @@ export function AdminReadingContent() {
   };
 
   const dryRunBundle = async (nextTest: File | null, nextSolution: File | null) => {
-    setTestFile(nextTest); setSolutionFile(nextSolution); setImportMode('bundle'); setPreview(null); setImportError(null);
+    setSingleFile(null); setTestFile(nextTest); setSolutionFile(nextSolution); setImportMode('bundle'); setPreview(null); setImportError(null);
     if (!nextTest || !nextSolution) return;
     if (![nextTest, nextSolution].every((file) => /\.(md|markdown)$/i.test(file.name))) return setImportError('Cả file đề và file giải phải là .md hoặc .markdown.');
     setBusy(true);
