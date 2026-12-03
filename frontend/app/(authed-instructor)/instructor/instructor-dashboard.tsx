@@ -81,7 +81,8 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
   const legacyLoadedFor = useRef<string | null>(null);
   const loadedScopeRef = useRef<string | null>(null);
   const [phase, setPhase] = useState<'loading' | 'ready' | 'denied' | 'error'>('loading');
-  const [accountRole, setAccountRole] = useState<'instructor' | 'admin' | null>(null);
+  const [accountAuth, setAccountAuth] = useState<{ userId: string; role: 'instructor' | 'admin' } | null>(null);
+  const accountRole = status === 'signed-in' && user?.id && accountAuth?.userId === user.id ? accountAuth.role : null;
   const multipleAsInstructor = hasMultipleAsInstructor(queryKey);
   const asInstructor = accountRole === 'admin' && !multipleAsInstructor ? readSingleAsInstructor(queryKey) : null;
   const asInstructorRef = useRef<string | null>(asInstructor);
@@ -96,6 +97,7 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
   const [drawerError, setDrawerError] = useState<string | null>(null);
   const [confirmMessage, setConfirmMessage] = useState<string | null>(null);
   const confirmResolve = useRef<((ok: boolean) => void) | null>(null);
+  const authSequence = useRef(0);
   const sequence = useRef(0);
   const drawerSequence = useRef(0);
   // PC-J114: `pending` is state read from this render's closure, so two events
@@ -186,14 +188,15 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
       return;
     }
     if (status !== 'signed-in' || !user?.id) {
-      setAccountRole(null);
+      setAccountAuth(null);
       return;
     }
     let active = true;
-    const requestId = ++sequence.current;
+    const ownerId = user.id;
+    const authRequestId = ++authSequence.current;
     legacyLoadedFor.current = null;
     loadedScopeRef.current = null;
-    setAccountRole(null);
+    setAccountAuth(null);
     resetInactive();
     setPhase('loading');
     setData(EMPTY_DATA);
@@ -209,20 +212,20 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
         if (!ready) throw new Error('Không tải được công cụ kết nối. Hãy tải lại trang.');
         const normalizedProfile = normalizeInstructorProfile(await getAuthorizationIdentity());
         if (!normalizedProfile) throw new Error('Không xác nhận được vai trò tài khoản.');
-        if (!active || requestId !== sequence.current) return;
+        if (!active || authRequestId !== authSequence.current) return;
         if (!['instructor', 'admin'].includes(normalizedProfile.role)) {
           setPhase('denied');
           return;
         }
-        setAccountRole(normalizedProfile.role as 'instructor' | 'admin');
+        setAccountAuth({ userId: ownerId, role: normalizedProfile.role as 'instructor' | 'admin' });
       } catch (caught) {
-        if (active && requestId === sequence.current && !deny(caught)) {
+        if (active && authRequestId === authSequence.current && !deny(caught)) {
           setLoadError(messageOf(caught));
           setPhase('error');
         }
       }
     })();
-    return () => { active = false; sequence.current += 1; drawerSequence.current += 1; };
+    return () => { active = false; authSequence.current += 1; sequence.current += 1; drawerSequence.current += 1; };
   }, [status, user?.id, deny, resetInactive]);
 
   useEffect(() => {
