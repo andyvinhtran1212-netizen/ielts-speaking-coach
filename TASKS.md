@@ -38,6 +38,6 @@ Xem bảng ở [HANDOFF.md](HANDOFF.md) mục 5. Tám PR cũ (#2595, #2612, #263
 6. Spec nháp còn lại: 0085, 0087, 0088; 0082 M5. [#2849](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2849) Dependabot: đề xuất đóng. SELECT chỉ đọc đếm `vocabulary_bank` lemma NULL.
 7. Chuỗi G09: Go áp 445 rồi 446 trên staging và lệnh merge [#2595](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2595) (HOLD `7208833141` đã được Andy gỡ 30/11 03:29Z).
 8. Dữ liệu sáu khoá (G11-T29), hướng FR-010 của Writing, đường tự luyện Writing "Làm lại cùng đề" (H56).
-9. Lần promote kế lên production (dự kiến thứ Sáu 05/12 20:00 giờ Việt Nam).
+9. Lần promote kế lên production (dự kiến thứ Sáu 04/12 20:00 (lịch Thứ Ba và Thứ Sáu; ngày chưa được anh Andy chốt lại sau 02/12) giờ Việt Nam).
 
 Khi cập nhật hàng mới, tách rõ bốn lớp M, DB, NT, P; mọi SHA và đường dẫn phải khớp dữ liệu quan sát trực tiếp.

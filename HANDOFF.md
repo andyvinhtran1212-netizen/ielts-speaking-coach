@@ -17,7 +17,7 @@ Bốn lớp trạng thái luôn tách riêng: **đã merge**, **đã áp migrati
 | **Production (`main`)** | `7adb42177f5f600950e094b806cbeeed9d33c644` | Gồm `612ba080d9a4` ([#2750](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2750), 30/11) và hotfix MOCKLRONLY-0104 [#2781](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2781) (01/12). Đã áp trên Supabase prod: B1–B6 (`401, 442, 451, 420, 502, 509`) và `510` (01/12). Rollback gần nhất: `b488d4ef7e59` ([#2672](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2672)). |
 | **Staging (`staging`)** | `87b857aaba6df1319bc53392464e21a5834505dc` | Tiến tới liên tục theo PR (nay tạm ngưng). Speaking trên staging chạy chế độ mock. Trạng thái áp migration: mục 2, tách ba mức xác nhận / đội báo / không có dữ liệu. |
 
-Production chưa có: 108 PR đã merge staging kể từ bản cắt `3e0e2d73` (110 merge first-parent trừ hai PR đã lên qua [#2781](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2781)). Số đếm lúc 02:55Z; luôn đếm lại bằng `git rev-list --first-parent --count origin/main..origin/staging`.
+Production chưa có: 108 PR đã merge staging kể từ bản cắt `3e0e2d73` (110 merge first-parent trừ hai PR đã lên qua [#2781](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2781)). Số đếm lúc 02:55Z bằng `git rev-list --first-parent --count 3e0e2d73b712..origin/staging` (cùng kết quả 110 với `origin/main..origin/staging` vì `3e0e2d73` đã nằm trong `main`). Đếm cả commit squash lẫn merge commit của PR, nên không thêm `--merges` (cờ đó chỉ đếm 18 merge commit và bỏ sót 92 PR squash). Hai PR đã lên `main` qua hotfix là #2767 và #2794, trừ tay: 110 − 2 = 108.
 
 ## 2. Migration: file có trong repo và trạng thái áp
 
@@ -67,5 +67,5 @@ Phiếu dở khi dừng: H114 (deflake `test_handled_5xx_error_logs`), chưa có
 2. Merge các PR mục 5 khi đủ cổng, mỗi PR một dòng `merge #N` do Andy gõ.
 3. Gói Go một lần cho staging, gộp mọi migration đang chờ ở mục 2 (dòng lệnh ở `/mnt/project-files/nghiem-thu/GO-STAGING-LINES-20261202.md`; 512 áp trước nghiệm thu Listening). Sau khi áp: nghiệm thu theo thứ tự đo lượt → bài giảng và phiếu kết quả → phòng thi Reading, Writing → trang công khai.
 4. Spec nháp còn lại: 0085, 0087, 0088 (Andy đã duyệt 0079, 0081–0084 lúc 07:09Z; C2/C3 của 0082 đã quyết 02/12 08:08Z, 0082 M5 chờ duyệt lại).
-5. Gói promote kế (dự kiến thứ Sáu 05/12 20:00 giờ Việt Nam): cắt `release/<S>`, gói migration, đọc log 5xx staging, checklist `/mnt/project-files/team/release/CHECKLIST-PROMOTE-KE.md` (mục 3a: thấy log `[lemmatizer] loaded en_core_web_sm` trên staging); các bản nâng thư viện lớn giữ tới đúng lô.
+5. Gói promote kế (dự kiến thứ Sáu 04/12 20:00 (lịch Thứ Ba và Thứ Sáu; ngày chưa được anh Andy chốt lại sau 02/12) giờ Việt Nam): cắt `release/<S>`, gói migration, đọc log 5xx staging, checklist `/mnt/project-files/team/release/CHECKLIST-PROMOTE-KE.md` (mục 3a: thấy log `[lemmatizer] loaded en_core_web_sm` trên staging); các bản nâng thư viện lớn giữ tới đúng lô.
 6. Cuối mỗi ngày làm việc: cập nhật kho tiến độ (cái gì đổi cho người dùng trên staging, cái gì chờ Andy, cái gì đang chặn).
