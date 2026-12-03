@@ -95,7 +95,6 @@ function NextLesson({ lesson }: { lesson: NonNullable<Today['nextLesson']> }) {
   ].filter(Boolean);
   const facts = [
     minutesCopy(lesson.videoSeconds) ? `Video ${minutesCopy(lesson.videoSeconds)}` : null,
-    lesson.practiceItems ? `${lesson.practiceItems} câu luyện` : null,
   ].filter(Boolean);
   return (
     <Section title="Bài tiếp theo trong lộ trình">

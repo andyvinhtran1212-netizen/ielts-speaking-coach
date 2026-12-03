@@ -47,13 +47,14 @@ export function nextStep(ctx) {
 
 /**
  * The exits, in order: review, retry, next. An exit without a target is left out.
- * ctx adds `hasAnnotations`, `retryHref`.
+ * ctx adds `hasAnnotations`, `retryHref`, `retryLabel`.
  */
 export function resultExits(ctx) {
   const exits = [];
   if (ctx?.hasAnnotations === true) exits.push({ key: 'review', label: 'Xem lại', href: '#annotations' });
   const retryHref = safeHref(ctx?.retryHref);
-  if (retryHref) exits.push({ key: 'retry', label: 'Làm lại', href: retryHref });
+  const retryLabel = typeof ctx?.retryLabel === 'string' && ctx.retryLabel.trim() ? ctx.retryLabel.trim() : 'Làm lại';
+  if (retryHref) exits.push({ key: 'retry', label: retryLabel, href: retryHref });
   const next = nextStep(ctx);
   if (next) exits.push({ key: 'next', label: 'Bài tiếp', href: next.href, detail: next.label, source: next.kind });
   return exits;

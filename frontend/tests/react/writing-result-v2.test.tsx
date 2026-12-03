@@ -40,7 +40,7 @@ function delivered(essay: Record<string, unknown> = {}, feedback: Record<string,
 
 let calls: string[] = [];
 
-function mount(body: unknown, node: JSX.Element, assignments: unknown = { has_class: false, assignments: [] }) {
+function mount(body: unknown, node: JSX.Element, assignments: unknown = { has_class: false, assignments: [] }, today: unknown = {}) {
   calls = [];
   const record = (path: string) => { calls.push(path); };
   const get = vi.fn((path: string) => {
@@ -50,6 +50,7 @@ function mount(body: unknown, node: JSX.Element, assignments: unknown = { has_cl
   const getWith = vi.fn((path: string) => {
     record(path);
     if (path === '/api/class/my-assignments') return assignments instanceof Error ? Promise.reject(assignments) : Promise.resolve(assignments);
+    if (path === '/api/student/today') return today instanceof Error ? Promise.reject(today) : Promise.resolve(today);
     return Promise.resolve({});
   });
   Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith, post: vi.fn() } });
@@ -75,6 +76,7 @@ it('flag off: the legacy sheet, with no frame, no fix link, no anchor and no ext
   expect(document.getElementById('annotations')).toBeNull();
   expect(document.querySelector('.av2-root')).toBeNull();
   expect(calls.some((path) => path.includes('/api/class/my-assignments'))).toBe(false);
+  expect(calls.some((path) => path.includes('/api/student/today'))).toBe(false);
 });
 
 it('flag pending: still the legacy sheet', async () => {
@@ -95,11 +97,29 @@ it('flag on, delivered: source line, learn link on a mapped fix only, next steps
   const next = await screen.findByRole('region', { name: 'Làm gì tiếp' });
   expect(within(next).getByRole('link', { name: 'Xem lại' }).getAttribute('href')).toBe('#annotations');
   expect(document.getElementById('annotations')).toBeTruthy();
-  // No same-prompt route for Writing yet: no retry exit, no credit line.
-  expect(within(next).queryByRole('link', { name: 'Làm lại' })).toBeNull();
+  // No same-prompt route for Writing yet: no retry exit ("Viết lại bài này" / "Làm lại"), no credit line.
+  expect(within(next).queryByRole('link', { name: /Làm lại|Viết lại bài này/ })).toBeNull();
   expect(screen.queryByText(/lượt chấm AI/)).toBeNull();
   // Fallback exit: the Writing hub.
   expect(within(next).getByRole('link', { name: 'Bài tiếp' }).getAttribute('href')).toBe('/writing/dashboard');
+});
+
+it('flag on: "Bài tiếp" uses next_lesson from /api/student/today and falls back cleanly on error or null', async () => {
+  learnerV2.state = 'on';
+  const view = mount(delivered({ review_mode: 'ai_instant' }), <WritingResultBehavior />, undefined, {
+    state: 'learning',
+    next_lesson: { title: 'Bài 4: Thân bài Task 2', href: '/course/lesson?id=l4' },
+  });
+  await waitFor(() => {
+    const next = screen.getByRole('region', { name: 'Làm gì tiếp' });
+    expect(within(next).getByRole('link', { name: 'Bài tiếp' }).getAttribute('href')).toBe('/course/lesson?id=l4');
+    expect(within(next).getByText('Bài 4: Thân bài Task 2')).toBeTruthy();
+  });
+  view.unmount();
+
+  mount(delivered({ review_mode: 'ai_instant' }), <WritingResultBehavior />, undefined, new Error('today failed'));
+  const fallback = await screen.findByRole('region', { name: 'Làm gì tiếp' });
+  expect(within(fallback).getByRole('link', { name: 'Bài tiếp' }).getAttribute('href')).toBe('/writing/dashboard');
 });
 
 it('flag on: a missing review_mode claims no return path; the legacy band and tabs stay', async () => {

@@ -79,6 +79,8 @@ it('N counts due-soon work before the cap plus the next lesson (FR-020, FR-021)'
   const lesson = screen.getByRole('region', { name: 'Bài tiếp theo trong lộ trình' });
   expect(within(lesson).getByRole('link', { name: 'Học tiếp từ phút 4' }).getAttribute('href')).toBe('/course/lesson?id=l3');
   expect(within(lesson).getByText('IELTS 6.5 · Chặng 1 · Bài 3 trên 24')).toBeTruthy();
+  expect(within(lesson).getByText('Video 12 phút')).toBeTruthy();
+  expect(within(lesson).queryByText(/câu luyện/)).toBeNull();
 });
 
 it('next_lesson null hides the lesson card (FR-021)', async () => {
