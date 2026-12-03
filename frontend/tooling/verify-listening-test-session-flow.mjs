@@ -372,12 +372,22 @@ await newAttempt.waitFor();
 await newAttempt.getByRole('button', { name: 'Keep current attempt' }).click();
 check('exam room: "Start a new attempt" asks in the page and "Keep" keeps the attempt',
   state.starts === 1 && await page.getByRole('button', { name: 'Resume test' }).isVisible());
+const resumeReadbackSettled = page.waitForResponse((response) => (
+  response.url().includes(`/api/listening/tests/${TEST_ID}/attempts/in-progress`)
+  && response.status() === 200
+));
 await page.getByRole('button', { name: 'Resume test' }).click();
 await page.locator('[data-exam-room-listening]').waitFor();
+await resumeReadbackSettled;
+await page.waitForFunction(() => document.querySelectorAll('[data-exam-room] [aria-busy="true"]').length === 0, null, { timeout: 5000 });
 check('exam room: resume keeps the saved answer', await page.getByLabel('Answer 1').inputValue() === 'library');
 
 await page.getByLabel('Answer 2').fill('blue');
-for (let t = 0; t < 60 && state.answers.get(2) !== 'blue'; t += 1) await page.waitForTimeout(50);
+for (let t = 0; t < 100 && state.answers.get(2) !== 'blue'; t += 1) await page.waitForTimeout(50);
+if (state.answers.get(2) !== 'blue') {
+  throw new Error(`Answer 2 autosave did not reach canonical state (got ${JSON.stringify(state.answers.get(2))})`);
+}
+await page.getByText(/Saved at \d/).first().waitFor({ timeout: 5000 });
 const submitTrigger = page.getByRole('button', { name: 'Submit answers' }).first();
 await page.waitForFunction(() => {
   const buttons = [...document.querySelectorAll('button')].filter((b) => b.textContent?.trim() === 'Submit answers');
