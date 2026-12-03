@@ -60,12 +60,14 @@ interface AuthContextValue {
   status: AuthStatus;
   user: AuthUser | null;
   signOut: () => Promise<void>;
+  sessionGeneration?: number;
 }
 
 const AuthContext = createContext<AuthContextValue>({
   status: 'initial-loading',
   user: null,
   signOut: async () => {},
+  sessionGeneration: 0,
 });
 
 // If the deferred CDN/api.js scripts never arrive (blocked CDN, script error),
@@ -129,6 +131,7 @@ export function AuthProvider({
 }) {
   const [status, setStatus] = useState<AuthStatus>('initial-loading');
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [sessionGeneration, setSessionGeneration] = useState(0);
   const sbRef = useRef<any>(null);
   const confirmedAccountRef = useRef<string | null>(null);
   // EXAMROOM-0066 FR-035: the last account seen signed in. Unlike
@@ -208,14 +211,20 @@ export function AuthProvider({
             setInactiveOpenAccount(accountId);
           }
           activationSettledRef.current = accountId;
+          (window as any).__averAuthRuntimeRevalidating = false;
+          setSessionGeneration((g) => g + 1);
           setUser(signedIn);
           setStatus('signed-in');
         });
         return;
       }
+      (window as any).__averAuthRuntimeRevalidating = false;
+      setSessionGeneration((g) => g + 1);
       setUser(signedIn);
       setStatus('signed-in');
     } else {
+      (window as any).__averAuthRuntimeRevalidating = false;
+      setSessionGeneration((g) => g + 1);
       setUser(null);
       // The chrome logout redirects to its canonical '/' itself. Pages react to
       // 'signed-out' with a fail-closed replace('/login') that would run after
@@ -255,6 +264,7 @@ export function AuthProvider({
       const lateSb = typeof getSb === 'function' ? getSb() : null;
       if (!lateSb) return;
       window.removeEventListener('aver:supabase-runtime-ready', onRuntimeReady, true);
+      (window as any).__averAuthRuntimeRevalidating = true;
       setStatus('initial-loading');
       void attachClient(lateSb);
     };
@@ -351,6 +361,7 @@ export function AuthProvider({
 
     return () => {
       disposed = true;
+      (window as any).__averAuthRuntimeRevalidating = false;
       unsubscribe?.();
       window.removeEventListener('aver:supabase-runtime-ready', onRuntimeReady, true);
       clearChromeSignOut();
@@ -413,7 +424,7 @@ export function AuthProvider({
 
   const inactiveLearner = activationGate && status === 'signed-in' && user && inactiveOpenAccount === user.id;
   return (
-    <AuthContext.Provider value={{ status, user, signOut }}>
+    <AuthContext.Provider value={{ status, user, signOut, sessionGeneration }}>
       {inactiveLearner ? (
         <Suspense fallback={null}>
           <InactiveLearnerPage>{children}</InactiveLearnerPage>

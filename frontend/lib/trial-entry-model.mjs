@@ -101,7 +101,7 @@ export async function loadTrialEntry(api, signedIn) {
   let viewer = null;
   if (signedIn) {
     try {
-      const body = await api.getWith('/api/trial/status', undefined, opts);
+      const body = await api.getWith('/api/trial/status', undefined, { noRedirect: true, announceDisplaced: true });
       viewer = body && typeof body === 'object' && typeof body.eligible === 'boolean'
         ? { status: 200, eligible: body.eligible }
         : { status: 0 };

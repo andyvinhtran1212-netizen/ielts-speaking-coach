@@ -325,13 +325,7 @@
     // through to the throw path below. The default (authed) behaviour is
     // unchanged: bounce to login on 401.
     // A settled fetch can still reach this code after a view has cancelled it.
-    var signal = opts && opts.signal;
-    if (response.status === 401 && !(opts && opts.noRedirect) && !(signal && signal.aborted)) {
-      // ENROLL-0060 G05-T20 (FR-052): another device took this learner's
-      // session. Mirrors lib/auth/session-claim.mjs (SESSION_DISPLACED_EVENT /
-      // DISPLACED_LOGIN_PATH). The AuthProvider claims the event, keeps the
-      // page's drafts, signs out locally and goes to the 8c notice; unclaimed
-      // (a page without the provider) → straight to that notice.
+    async function _handleDisplaced401() {
       var displaced = await _displacedDetail(response);
       // Re-check after awaiting the 401 body so a cancellation fired while
       // parsing cannot announce session_displaced or redirect.
@@ -341,10 +335,19 @@
         abortErr.name = 'AbortError';
         throw abortErr;
       }
-      if (displaced) {
-        _announceDisplaced(displaced);
-        return null;
-      }
+      if (!displaced) return false;
+      _announceDisplaced(displaced);
+      return true;
+    }
+
+    var signal = opts && opts.signal;
+    if (response.status === 401 && !(opts && opts.noRedirect) && !(signal && signal.aborted)) {
+      // ENROLL-0060 G05-T20 (FR-052): another device took this learner's
+      // session. Mirrors lib/auth/session-claim.mjs (SESSION_DISPLACED_EVENT /
+      // DISPLACED_LOGIN_PATH). The AuthProvider claims the event, keeps the
+      // page's drafts, signs out locally and goes to the 8c notice; unclaimed
+      // (a page without the provider) → straight to that notice.
+      if (await _handleDisplaced401()) return null;
       // The canonical login entry lives at the site root (/login). The
       // previous _appRoot+'login.html' build
       // resolved correctly for /pages/X.html but broke for any deeper
@@ -357,6 +360,8 @@
       // Callers awaiting a bodyless write can distinguish the redirect from
       // its successful 204. Preserve the legacy return for other callers.
       if (!(opts && opts.rejectUnauthorized)) return null;
+    } else if (response.status === 401 && opts && opts.noRedirect && opts.announceDisplaced && !(signal && signal.aborted)) {
+      if (await _handleDisplaced401()) return null;
     }
 
     if (!response.ok) {

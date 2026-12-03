@@ -18,6 +18,7 @@ vi.mock('next/navigation', () => ({
 import { HomeFrame } from '@/app/(marketing)/home-frame';
 import { HomeHeroActions } from '@/app/(marketing)/home-hero-actions';
 import { PublicTopNav } from '@/components/ui/shell/public-top-nav';
+import { loadTrialEntry } from '@/lib/trial-entry-model.mjs';
 
 const OPEN_CONFIG = {
   writing: { open: true, reason: null, per_user_daily: { task1: 2, task2: 3 } },
@@ -209,5 +210,148 @@ describe('PR #2822 — late runtime bridge recovery and focus retention', () => 
 
     view.rerender(<PublicTopNav mobileExtraItem={undefined} />);
     expect(document.activeElement).toBe(ctaLink);
+  });
+
+  it('emits zero trial requests while deferred late getSession() is pending, then loads status on settlement', async () => {
+    vi.useFakeTimers();
+    const calls: string[] = [];
+    let resolveSession!: (val: unknown) => void;
+    const deferredSession = new Promise((res) => { resolveSession = res; });
+
+    render(
+      <HomeFrame>
+        <HomeHeroActions coursesHref="/courses" secondaryHref="/library" secondaryLabel="Đọc thử Thư viện miễn phí" />
+      </HomeFrame>,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_500);
+    });
+    expect(calls).toEqual([]);
+
+    Object.defineProperty(window, 'getSupabase', {
+      configurable: true,
+      value: () => ({
+        auth: {
+          getSession: vi.fn(() => deferredSession),
+          onAuthStateChange: () => ({ data: { subscription: { unsubscribe: vi.fn() } } }),
+        },
+      }),
+    });
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        getWith: async (path: string) => {
+          calls.push(path);
+          if (path === '/api/trial/public-config') return OPEN_CONFIG;
+          if (path === '/api/trial/status') return { open: true, eligible: false };
+          throw new Error(`unexpected ${path}`);
+        },
+      },
+    });
+
+    await act(async () => {
+      window.dispatchEvent(new Event('aver:supabase-runtime-ready'));
+    });
+    await flushMicrotasks();
+
+    // Critical: no guest public-config call or guest CTA while getSession() is still pending.
+    expect(calls).toEqual([]);
+    expect(screen.queryByRole('link', { name: /Chấm thử một bài miễn phí/ })).toBeNull();
+
+    await act(async () => {
+      resolveSession({
+        data: { session: { user: { id: 'u-deferred', email: 'def@test.example' }, access_token: 'tok-def' } },
+      });
+    });
+    await flushMicrotasks();
+
+    expect(calls).toEqual(['/api/trial/public-config', '/api/trial/status']);
+    expect(screen.queryByRole('link', { name: /Chấm thử một bài miễn phí/ })).toBeNull();
+  });
+
+  it('re-reads /api/trial/status on persisted pageshow even when the same user remains signed in', async () => {
+    let eligible = true;
+    const calls: string[] = [];
+
+    Object.defineProperty(window, 'getSupabase', {
+      configurable: true,
+      value: () => ({
+        auth: {
+          getSession: vi.fn(async () => ({
+            data: { session: { user: { id: 'u-bfcache', email: 'bf@test.example' }, access_token: 'tok-bf' } },
+          })),
+          onAuthStateChange: () => ({ data: { subscription: { unsubscribe: vi.fn() } } }),
+        },
+      }),
+    });
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        getWith: async (path: string) => {
+          calls.push(path);
+          if (path === '/api/trial/public-config') return OPEN_CONFIG;
+          if (path === '/api/trial/status') return { open: true, eligible };
+          throw new Error(`unexpected ${path}`);
+        },
+      },
+    });
+
+    render(
+      <HomeFrame>
+        <HomeHeroActions coursesHref="/courses" secondaryHref="/library" secondaryLabel="Đọc thử Thư viện miễn phí" />
+      </HomeFrame>,
+    );
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(screen.getByRole('link', { name: /Chấm thử một bài miễn phí/ })).toBeTruthy();
+
+    eligible = false;
+    calls.length = 0;
+
+    await act(async () => {
+      window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+    });
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    expect(calls).toEqual(['/api/trial/public-config', '/api/trial/status']);
+    expect(screen.queryByRole('link', { name: /Chấm thử một bài miễn phí/ })).toBeNull();
+  });
+
+  it('forwards structured 401 session_displaced on /api/trial/status through real api.js while keeping generic 401 paused', async () => {
+    await import('@/public/js/api.js');
+    const displacedEvents: Event[] = [];
+    const onDisplaced = (e: Event) => { e.preventDefault(); displacedEvents.push(e); };
+    window.addEventListener('aver:session-displaced', onDisplaced);
+
+    (window as any).__AVER_RUNTIME_CONFIG__ = { apiBase: 'https://api.test' };
+    Object.defineProperty(window, 'getSupabase', {
+      configurable: true,
+      value: () => ({
+        auth: { getSession: async () => ({ data: { session: { access_token: 'tok-status' } } }) },
+      }),
+    });
+
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(OPEN_CONFIG), { status: 200, headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'Invalid token' }), { status: 401, headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(OPEN_CONFIG), { status: 200, headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: { error_code: 'session_displaced', displaced_at: '2026-12-03T10:00:00Z' } }), { status: 401, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      const genericOut = await loadTrialEntry((window as any).api, true);
+      expect(genericOut.view).toBe('paused');
+      expect(displacedEvents).toHaveLength(0);
+
+      const displacedOut = await loadTrialEntry((window as any).api, true);
+      expect(displacedOut.view).toBe('paused');
+      expect(displacedEvents).toHaveLength(1);
+    } finally {
+      window.removeEventListener('aver:session-displaced', onDisplaced);
+      vi.unstubAllGlobals();
+      delete (window as any).__AVER_RUNTIME_CONFIG__;
+    }
   });
 });

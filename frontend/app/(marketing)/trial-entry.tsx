@@ -24,20 +24,20 @@ const TrialContext = createContext<TrialState>(PAUSED_TRIAL_STATE);
 
 export const TrialEntryProvider = TrialContext.Provider;
 
-function viewerKeyFor(status: AuthStatus, userId: string | null): string {
+function viewerKeyFor(status: AuthStatus, userId: string | null, sessionGeneration = 0): string {
   if (status === 'initial-loading') return 'initial-loading';
-  if (status === 'signed-in' && userId) return `signed-in:${userId}`;
-  return 'signed-out';
+  if (status === 'signed-in' && userId) return `signed-in:${userId}:${sessionGeneration}`;
+  return `signed-out:${sessionGeneration}`;
 }
 
 /**
  * Reads the config once the browser session settles (`status !== 'initial-loading'`),
  * and the trial status only when `status === 'signed-in'` with a user id.
- * Resets synchronously to `'paused'` whenever `(status, userId)` changes so stale
- * guest or prior-account state never leaks across auth transitions.
+ * Resets synchronously to `'paused'` whenever `(status, userId, sessionGeneration)`
+ * changes so stale guest, bfcache, or prior-account state never leaks across transitions.
  */
-export function useTrialEntry(status: AuthStatus, userId: string | null = null): TrialState {
-  const viewerKey = viewerKeyFor(status, userId);
+export function useTrialEntry(status: AuthStatus, userId: string | null = null, sessionGeneration = 0): TrialState {
+  const viewerKey = viewerKeyFor(status, userId, sessionGeneration);
   const [snapshot, setSnapshot] = useState<{ key: string; state: TrialState } | null>(null);
   useEffect(() => {
     if (status === 'initial-loading') {
@@ -47,11 +47,15 @@ export function useTrialEntry(status: AuthStatus, userId: string | null = null):
     setSnapshot((prev) => (prev && prev.key === viewerKey ? prev : null));
     let live = true;
     const signedIn = status === 'signed-in' && Boolean(userId);
+    const runtimePending = () => status === 'signed-out'
+      && Boolean((window as { __averAuthRuntimeRevalidating?: boolean }).__averAuthRuntimeRevalidating);
+    if (runtimePending()) return () => { live = false; };
     const stop = whenApiReady(window as never, (api: { getWith: Function }) => {
+      if (runtimePending()) return;
       // Microtask lets capture-phase AuthProvider recovery on aver:supabase-runtime-ready
-      // transition status -> 'initial-loading' before dispatching a guest public-config fetch.
+      // mark runtimePending and transition status -> 'initial-loading' before dispatching guest fetch.
       queueMicrotask(() => {
-        if (!live) return;
+        if (!live || runtimePending()) return;
         void loadTrialEntry(api, signedIn).then((next) => {
           if (live) setSnapshot({ key: viewerKey, state: next });
         });
