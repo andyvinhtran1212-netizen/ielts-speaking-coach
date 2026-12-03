@@ -18,7 +18,9 @@ import { LearnerShell } from '@/components/ui/shell/learner-shell';
 import type { LearnerUser } from '@/components/ui/shell/account-menu';
 import { learnerInitials } from '@/app/(public-library)/library-frame';
 import { getCurrentUser, type AuthMeWire } from '@/lib/auth-api';
+import { getAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { normalizeAuthMe } from '@/lib/auth-wire-model.mjs';
 
 export type LearnerMe =
   | { status: 'loading'; me: null }
@@ -41,6 +43,11 @@ export function LearnerFrame({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!accountId) return undefined;
+    const cached = normalizeAuthMe(getAuthMeProfile(accountId)) as AuthMeWire | null;
+    if (cached) {
+      setRead({ accountId, result: { status: 'ready', me: cached } });
+      return undefined;
+    }
     const abort = new AbortController();
     getCurrentUser(abort.signal).then(
       (me) => {

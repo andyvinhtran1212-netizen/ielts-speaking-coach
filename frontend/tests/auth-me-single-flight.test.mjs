@@ -193,6 +193,23 @@ describe('sharedAuthMe — single flight per access token', () => {
     assert.equal((await chrome).payload.role, 'instructor');
   });
 
+  it('aborts the underlying request once every active caller withdraws', async () => {
+    const scope = {};
+    const { calls, send } = controlledSend();
+    const a = new AbortController();
+    const b = new AbortController();
+    const reqA = sharedAuthMe('tok-A', send, { scope, signal: a.signal });
+    const reqB = sharedAuthMe('tok-A', send, { scope, signal: b.signal });
+    await tick();
+    a.abort();
+    await assert.rejects(reqA, { name: 'AbortError' });
+    assert.equal(calls[0].signal.aborted, false);
+    b.abort();
+    await assert.rejects(reqB, { name: 'AbortError' });
+    assert.equal(calls[0].signal.aborted, true);
+    assert.equal(scope.__averAuthMeSingleFlight.entry, null);
+  });
+
   it('no token → no sharing (each call sends)', async () => {
     const scope = {};
     const ids = [];

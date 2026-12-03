@@ -1,5 +1,5 @@
 // Real api.js + getCurrentUser + sharedAuthMe regression for ExerciseBookV2Switch auth/account rejections.
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { useEffect } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -167,5 +167,60 @@ describe('ExerciseBookV2Switch real api.js auth/account rejection handling', () 
 
     await waitFor(() => expect(screen.getByTestId('classic-probe')).toBeTruthy());
     expect(classicMount).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts stale account A /auth/me on switch to B so delayed A 401 session_displaced cannot sign out B', async () => {
+    const displacedEvents: Event[] = [];
+    const onDisplaced = (e: Event) => { e.preventDefault(); displacedEvents.push(e); };
+    window.addEventListener('aver:session-displaced', onDisplaced);
+
+    let resolveA!: (res: Response) => void;
+    let signalA: AbortSignal | undefined;
+    let currentToken = 'tok-A';
+    (window as any).getSupabase = () => ({
+      auth: { getSession: async () => ({ data: { session: { access_token: currentToken } } }) },
+    });
+
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) => {
+      if (!signalA) {
+        signalA = init?.signal ?? undefined;
+        return new Promise<Response>((resolve) => { resolveA = resolve; });
+      }
+      return Promise.resolve(new Response(JSON.stringify({ detail: 'transient' }), { status: 503 }));
+    });
+
+    try {
+      const view = render(
+        <ExerciseBookV2Switch kind="assignments">
+          <ClassicProbe />
+        </ExerciseBookV2Switch>,
+      );
+
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      expect(signalA?.aborted).toBe(false);
+
+      mocks.accountId = '00000000-0000-4000-8000-000000000022';
+      currentToken = 'tok-B';
+      view.rerender(
+        <ExerciseBookV2Switch kind="assignments">
+          <ClassicProbe />
+        </ExerciseBookV2Switch>,
+      );
+
+      await waitFor(() => expect(signalA?.aborted).toBe(true));
+
+      await act(async () => {
+        resolveA(new Response(JSON.stringify({ detail: { error_code: 'session_displaced', displaced_at: '2026-12-03T10:00:00Z' } }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        }));
+        await Promise.resolve();
+      });
+
+      await waitFor(() => expect(screen.getByTestId('classic-probe')).toBeTruthy());
+      expect(displacedEvents).toHaveLength(0);
+    } finally {
+      window.removeEventListener('aver:session-displaced', onDisplaced);
+    }
   });
 });

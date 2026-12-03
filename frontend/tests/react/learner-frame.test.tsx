@@ -77,4 +77,16 @@ describe('LearnerFrame', () => {
     expect(screen.queryByRole('link', { name: 'Đổi vai trò: sang Quản trị' })).toBeNull();
     expect(reportError).toHaveBeenCalledWith('learner frame: /auth/me failed', expect.objectContaining({ type: 'learner_frame_profile_failed' }));
   });
+
+  it('reuses the shared /auth/me profile for the active account without a duplicate request', async () => {
+    const { setAuthMeAccount, sharedAuthMe } = await import('@/lib/auth/auth-me-single-flight.mjs');
+    setAuthMeAccount('A');
+    await sharedAuthMe('tok-A', async () => new Response(JSON.stringify(me({ role: 'admin' })), { status: 200 }));
+    await mount();
+    expect(calls).toEqual([]);
+    expect(screen.getByText('ready:Trần Quốc Bảo')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: Trần Quốc Bảo' }));
+    expect(screen.getByRole('link', { name: 'Đổi vai trò: sang Quản trị' })).toBeTruthy();
+    setAuthMeAccount(null);
+  });
 });
