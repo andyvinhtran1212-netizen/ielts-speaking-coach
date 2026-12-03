@@ -269,6 +269,7 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
       if (!(frameV2 && tab === 'today')) setPhase('loading');
     }
     if (!instructorScope.ok) {
+      legacyLoadedFor.current = null;
       setLoadError(
         instructorScope.reason === 'multiple'
           ? 'URL có nhiều as_instructor. Hãy mở lại workspace từ trang Admin.'
@@ -278,10 +279,13 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
       return;
     }
     if (frameV2 && tab === 'today') {
+      setLoadError(null);
       setPhase('ready');
       return;
     }
     if (legacyLoadedFor.current === scopeKey) return;
+    setLoadError(null);
+    setPhase('loading');
     const requestId = ++sequence.current;
     let live = true;
     (async () => {
@@ -335,7 +339,7 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
     try {
       const result = await action();
       if (!isCurrentScope(capturedEpoch, ownerId, targetInstructor)) return false;
-      const refreshed = await loadAll(asInstructor, undefined, ownerId);
+      const refreshed = await loadAll(targetInstructor, undefined, ownerId);
       if (!isCurrentScope(capturedEpoch, ownerId, targetInstructor)) return false;
       if (!refreshed) {
         setBanner({

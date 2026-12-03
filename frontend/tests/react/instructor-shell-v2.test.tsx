@@ -476,4 +476,21 @@ describe('G09-T20 Đợt 1 — Instructor Shell (FR-100..FR-104)', () => {
     await waitFor(() => { expect(sentGives).toHaveLength(3); });
     expect(sentGives[2].requestId).toBe(reqIdA);
   });
+
+  it('recovers cleanly from invalid ?as_instructor= back to valid /instructor?tab=students without getting stuck on error', async () => {
+    nav.search = 'tab=students';
+    const { rerender } = render(<InstructorDashboard frameV2 />);
+    await screen.findByText('Trần Bình');
+
+    // Switch to invalid blank ?as_instructor= -> shows error.
+    nav.search = 'tab=students&as_instructor=';
+    rerender(<InstructorDashboard frameV2 />);
+    expect((await screen.findByRole('alert')).textContent).toContain('URL có as_instructor trống');
+
+    // Recover back to valid unscoped /instructor?tab=students -> reloads and clears error.
+    nav.search = 'tab=students';
+    rerender(<InstructorDashboard frameV2 />);
+    await screen.findByText('Trần Bình');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
 });

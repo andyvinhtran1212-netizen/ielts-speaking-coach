@@ -73,11 +73,12 @@ export function shapeStaffSearch(
 export async function searchStaff(
   door: StaffSearchDoor,
   q: string,
-  options?: { asInstructor?: string | null },
+  options?: { asInstructor?: string | null; signal?: AbortSignal },
 ): Promise<StaffSearchResult> {
   const asInstructor = door === 'instructor' ? (options?.asInstructor ?? null) : null;
+  const reqOpts = options?.signal ? { signal: options.signal } : undefined;
   const raw = door === 'admin'
-    ? await postBrowserJsonAt('/admin/search', '/admin/search', { q })
-    : await postBrowserJsonAt('/instructor/search', appendAsInstructor('/instructor/search', asInstructor), { q });
+    ? await postBrowserJsonAt('/admin/search', '/admin/search', { q }, reqOpts)
+    : await postBrowserJsonAt('/instructor/search', appendAsInstructor('/instructor/search', asInstructor), { q }, reqOpts);
   return shapeStaffSearch(door, raw as Raw, { asInstructor });
 }

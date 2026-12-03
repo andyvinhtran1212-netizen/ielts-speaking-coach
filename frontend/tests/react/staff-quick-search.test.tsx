@@ -28,12 +28,14 @@ const ADMIN_RESULT = {
 };
 
 let post: ReturnType<typeof vi.fn>;
+let postWith: ReturnType<typeof vi.fn>;
 let assign: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.useFakeTimers();
   post = vi.fn(async () => ADMIN_RESULT);
-  Object.assign(window, { api: { post } });
+  postWith = vi.fn(async (endpoint: string, body: unknown, _q?: unknown, opts?: unknown) => post(endpoint, body, opts));
+  Object.assign(window, { api: { post, postWith } });
   assign = vi.fn();
   Object.defineProperty(window, 'location', { configurable: true, value: { ...window.location, assign } });
   globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => setTimeout(() => cb(0), 0)) as typeof requestAnimationFrame;
@@ -97,7 +99,7 @@ describe('StaffQuickSearch', () => {
     await act(async () => { vi.advanceTimersByTime(1); });
     await act(async () => { await Promise.resolve(); });
     expect(post).toHaveBeenCalledTimes(1);
-    expect(post).toHaveBeenCalledWith('/admin/search', { q: 'lan' });
+    expect(post).toHaveBeenCalledWith('/admin/search', { q: 'lan' }, { signal: expect.any(AbortSignal) });
     // Groups in order, empty groups hidden (no Bài nộp, no Đơn đăng ký).
     const groups = screen.getAllByRole('group').map((g) => g.getAttribute('aria-label'));
     expect(groups).toEqual(['Học viên', 'Lớp', 'Đề']);
@@ -129,7 +131,7 @@ describe('StaffQuickSearch', () => {
     render(<StaffQuickSearch door="instructor" />);
     await act(async () => { window.dispatchEvent(new CustomEvent(QUICK_SEARCH_OPEN_EVENT)); });
     await type('lan');
-    expect(post).toHaveBeenCalledWith('/instructor/search', { q: 'lan' });
+    expect(post).toHaveBeenCalledWith('/instructor/search', { q: 'lan' }, { signal: expect.any(AbortSignal) });
     expect(screen.getAllByRole('group').map((g) => g.getAttribute('aria-label'))).toEqual(['Học viên', 'Lớp']);
   });
 
@@ -220,7 +222,7 @@ describe('shapeStaffSearch', () => {
     render(<StaffQuickSearch door="instructor" />);
     await act(async () => { window.dispatchEvent(new CustomEvent(QUICK_SEARCH_OPEN_EVENT)); });
     await type('bình');
-    expect(post).toHaveBeenCalledWith('/instructor/search?as_instructor=gv-7', { q: 'bình' });
+    expect(post).toHaveBeenCalledWith('/instructor/search?as_instructor=gv-7', { q: 'bình' }, { signal: expect.any(AbortSignal) });
     const links = screen.getAllByRole('option').map((el) => el.getAttribute('href'));
     expect(links).toEqual(['/instructor?as_instructor=gv-7', '/instructor/grade?essay_id=e-7&as_instructor=gv-7']);
   });
@@ -323,5 +325,55 @@ describe('shapeStaffSearch', () => {
     });
     rerender(<StaffQuickSearch door="instructor" />);
     expect(screen.queryByText('Học viên B')).toBeNull();
+  });
+
+  it('aborts in-flight searchStaff AbortSignal on scope switch and blocks go() when live scope rejects', async () => {
+    const signals: AbortSignal[] = [];
+    postWith.mockImplementation((_endpoint: string, _body: unknown, _q?: unknown, opts?: { signal?: AbortSignal }) => {
+      if (opts?.signal) signals.push(opts.signal);
+      if (signals.length === 1) return new Promise(() => {});
+      return Promise.resolve({
+        learners: [{ title: 'Học viên C', meta: 'HV-C', href: '/instructor?student=s-c' }],
+        classes: [],
+        submissions: [],
+        sources_failed: [],
+        unavailable: [],
+      });
+    });
+
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...window.location, assign, search: '?as_instructor=gv-a' },
+    });
+    const { rerender } = render(<StaffQuickSearch door="instructor" />);
+    await act(async () => { window.dispatchEvent(new CustomEvent(QUICK_SEARCH_OPEN_EVENT)); });
+    await type('học');
+    expect(signals).toHaveLength(1);
+    expect(signals[0].aborted).toBe(false);
+
+    // Switching scope gv-a -> gv-b aborts the pending AbortSignal.
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...window.location, assign, search: '?as_instructor=gv-b' },
+    });
+    rerender(<StaffQuickSearch door="instructor" />);
+    expect(signals[0].aborted).toBe(true);
+
+    // Next search succeeds in gv-b; if workspace rejects scope while results are open, Enter and click must not navigate.
+    await type('bình');
+    expect(screen.getByText('Học viên C')).toBeTruthy();
+
+    const rejectedHost = document.createElement('div');
+    rejectedHost.setAttribute('data-instructor-scope-rejected', '1');
+    document.body.appendChild(rejectedHost);
+    try {
+      const inputEl = screen.getByRole('combobox');
+      fireEvent.keyDown(inputEl, { key: 'ArrowDown' });
+      fireEvent.keyDown(inputEl, { key: 'Enter' });
+      expect(assign).not.toHaveBeenCalled();
+      expect(screen.queryByRole('dialog')).toBeNull();
+    } finally {
+      rejectedHost.remove();
+    }
   });
 });

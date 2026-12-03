@@ -74,16 +74,23 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
   const input = useRef<HTMLInputElement>(null);
   const seq = useRef(0);
   const timer = useRef<number | undefined>(undefined);
+  const searchAbort = useRef<AbortController | null>(null);
   const activeScopeRef = useRef({ door, asInstructor, scopeBlocked, search });
   activeScopeRef.current = { door, asInstructor, scopeBlocked, search };
   const scopeKey = `${door}:${asInstructor ?? ''}:${scopeBlocked ? '1' : '0'}`;
   const listId = useId();
   const titleId = useId();
 
+  const abortInFlightSearch = () => {
+    searchAbort.current?.abort();
+    searchAbort.current = null;
+  };
+
   const close = () => {
     // A request still in flight must not refill the next opening.
     seq.current += 1;
     window.clearTimeout(timer.current);
+    abortInFlightSearch();
     setOpen(false);
     setQuery('');
     setResult(null);
@@ -98,6 +105,7 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
   useEffect(() => {
     seq.current += 1;
     window.clearTimeout(timer.current);
+    abortInFlightSearch();
     if (scopeBlocked) {
       close();
       return;
@@ -130,7 +138,10 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
     };
   }, [open, door, searchParams]);
 
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  useEffect(() => () => {
+    window.clearTimeout(timer.current);
+    abortInFlightSearch();
+  }, []);
 
   // `result` is cleared on every keystroke, so rows on screen (and what ↑ ↓
   // Enter can pick) always belong to the query in the field.
@@ -142,6 +153,7 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
     const live = activeScopeRef.current;
     const liveSearch = live.search || (typeof window !== 'undefined' ? window.location.search : '');
     if (live.scopeBlocked || isInstructorScopeBlocked(live.door, liveSearch)) {
+      abortInFlightSearch();
       setResult(null);
       setLoading(false);
       setError('Phạm vi giảng viên trong URL không hợp lệ nên không thể tìm nhanh.');
@@ -150,16 +162,33 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
     const id = ++seq.current;
     const target = live.asInstructor;
     const requestDoor = live.door;
-    searchStaff(requestDoor, value, { asInstructor: target }).then(
+    abortInFlightSearch();
+    const controller = new AbortController();
+    searchAbort.current = controller;
+    searchStaff(requestDoor, value, { asInstructor: target, signal: controller.signal }).then(
       (out) => {
+        if (searchAbort.current === controller) searchAbort.current = null;
         const current = activeScopeRef.current;
-        if (id !== seq.current || current.door !== requestDoor || current.asInstructor !== target || current.scopeBlocked) return;
+        if (
+          controller.signal.aborted
+          || id !== seq.current
+          || current.door !== requestDoor
+          || current.asInstructor !== target
+          || current.scopeBlocked
+        ) return;
         setResult(out);
         setLoading(false);
       },
       (err: { status?: number; message?: string }) => {
+        if (searchAbort.current === controller) searchAbort.current = null;
         const current = activeScopeRef.current;
-        if (id !== seq.current || current.door !== requestDoor || current.asInstructor !== target || current.scopeBlocked) return;
+        if (
+          controller.signal.aborted
+          || id !== seq.current
+          || current.door !== requestDoor
+          || current.asInstructor !== target
+          || current.scopeBlocked
+        ) return;
         setResult(null);
         setLoading(false);
         // A refusal is not an empty result: say what happened.
@@ -173,6 +202,7 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
     setActive(-1);
     setError(null);
     window.clearTimeout(timer.current);
+    abortInFlightSearch();
     seq.current += 1;
     // Drop the previous answer at once: a stale row must not be clickable or
     // reachable with Enter while the new query is pending.
@@ -187,6 +217,12 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
   };
 
   const go = (hit: Hit | undefined) => {
+    const live = activeScopeRef.current;
+    const liveSearch = live.search || (typeof window !== 'undefined' ? window.location.search : '');
+    if (live.scopeBlocked || isInstructorScopeBlocked(live.door, liveSearch)) {
+      close();
+      return;
+    }
     const href = hit ? safeStaffHref(hit.href) : null;
     if (!href) return;
     close();

@@ -66,6 +66,8 @@ function AttentionWorkspace({
   const isInstructor = role === 'instructor';
   const endpoint = isInstructor ? instructorApiPath('/instructor/attention', asInstructor) : '/admin/attention';
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
+  const loadKindRef = useRef<Load['kind']>('loading');
+  const refreshEpochRef = useRef(0);
   const [rowTried, setRowTried] = useState<Partial<Record<QueueKey, Date>>>({});
   const [rowBusy, setRowBusy] = useState<Partial<Record<QueueKey, true>>>({});
   const fullRequest = useRef<AbortController | null>(null);
@@ -82,6 +84,7 @@ function AttentionWorkspace({
 
   const refresh = useCallback(async () => {
     cancelRequests();
+    refreshEpochRef.current += 1;
     const request = new AbortController();
     fullRequest.current = request;
     setRowBusy({});
@@ -106,6 +109,7 @@ function AttentionWorkspace({
           }));
         }
         const inactiveDays = data.thresholdsFailed ? null : (data.ops?.inactiveDays ?? extractInactiveDays(rawThresholds));
+        loadKindRef.current = 'ready';
         setLoad({ kind: 'ready', data, inactiveDays, at: new Date() });
       } else {
         console.warn('[admin-todo] foreign shape');
@@ -114,6 +118,7 @@ function AttentionWorkspace({
             detail: { endpoint, failed: true, status: null },
           }));
         }
+        loadKindRef.current = 'error';
         setLoad({ kind: 'error', at: new Date() });
       }
     } catch (caught) {
@@ -125,6 +130,7 @@ function AttentionWorkspace({
       }
       if (onUnauthorized?.(caught)) return;
       console.warn('[admin-todo] load failed', caught);
+      loadKindRef.current = 'error';
       setLoad({ kind: 'error', at: new Date() });
     } finally {
       if (fullRequest.current === request) fullRequest.current = null;
@@ -135,6 +141,7 @@ function AttentionWorkspace({
   useEffect(() => {
     if (endpointRef.current !== endpoint) {
       endpointRef.current = endpoint;
+      loadKindRef.current = 'loading';
       setLoad({ kind: 'loading' });
     }
     void refresh();
@@ -147,7 +154,9 @@ function AttentionWorkspace({
    * A full read or a newer retry of the same row aborts the old retry.
    */
   const reloadRow = async (key: QueueKey) => {
+    if (loadKindRef.current !== 'ready') return;
     rowRequests.current[key]?.abort();
+    const capturedEpoch = refreshEpochRef.current;
     const request = new AbortController();
     rowRequests.current[key] = request;
     setRowBusy((prev) => ({ ...prev, [key]: true }));
@@ -163,8 +172,11 @@ function AttentionWorkspace({
       if (!request.signal.aborted) console.warn('[admin-todo] row reload failed', key, caught);
     }
     if (request.signal.aborted) return;
-    delete rowRequests.current[key];
-    if (fresh) {
+    if (rowRequests.current[key] === request) delete rowRequests.current[key];
+    const stillReady = fullRequest.current === null
+      && capturedEpoch === refreshEpochRef.current
+      && loadKindRef.current === 'ready';
+    if (fresh && stillReady) {
       const row = fresh.queues[key];
       if (rawRow !== undefined) {
         rawQueuesRef.current = { ...rawQueuesRef.current, [key]: rawRow };
@@ -178,7 +190,7 @@ function AttentionWorkspace({
         ? { ...prev, data: { ...prev.data, queues: { ...prev.data.queues, [key]: row } } }
         : prev));
     }
-    setRowTried((prev) => ({ ...prev, [key]: new Date() }));
+    if (stillReady) setRowTried((prev) => ({ ...prev, [key]: new Date() }));
     setRowBusy((prev) => { const next = { ...prev }; delete next[key]; return next; });
   };
 

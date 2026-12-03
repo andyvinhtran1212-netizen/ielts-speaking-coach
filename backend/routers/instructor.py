@@ -93,7 +93,7 @@ def _role_of(user_id: str) -> str | None:
         r = supabase_admin.table("users").select("role").eq("id", str(user_id)).limit(1).execute()
         return (r.data or [{}])[0].get("role")
     except Exception:
-        return None
+        raise HTTPException(503, "Không kiểm tra được quyền truy cập. Vui lòng thử lại.")
 
 
 def _audit_impersonate(admin_id: str, target: str, detail: str) -> None:
@@ -117,8 +117,10 @@ async def _me(authorization: str | None, request: Request | None = None) -> str:
     (seam-3). Validated + audited here and ONLY here — routes never resolve `me`
     themselves, so impersonation can't leak in through a forgotten route."""
     caller = (await require_instructor(authorization))["id"]
-    # Impersonation requested. Admin-only; a non-admin's param is IGNORED (act as
-    # self) — never 500.
+    if request is None or "as_instructor" not in request.query_params:
+        return caller
+    # Impersonation requested. Admin-only; a confirmed non-admin's param is
+    # IGNORED (act as self), while a role-lookup failure fails closed (503).
     if _role_of(caller) != "admin":
         return caller
     as_x = as_instructor_param(request)
