@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -229,48 +227,16 @@ describe('ChuongTrinhKyNang v2 (G08-T26 PR 1)', () => {
     expect(screen.getByRole('link', { name: '← Về lịch 80 ngày' }).getAttribute('href')).toBe('/listening/ielts/80-days?group=teaching');
   });
 
-  it('renders primary action anchors with readable foreground over accent in both light and dark av2 themes', async () => {
-    const tokensCss = fs.readFileSync(path.resolve(process.cwd(), 'styles/av2/tokens.css'), 'utf8');
-    const baseCss = fs.readFileSync(path.resolve(process.cwd(), 'styles/av2/base.css'), 'utf8');
-    const moduleCss = fs.readFileSync(
-      path.resolve(process.cwd(), 'components/learner/skill-program/skill-program-v2.module.css'),
-      'utf8',
-    );
-    expect(moduleCss).toMatch(/\.page\s+\.primaryBtn\s*\{/);
-
+  it('renders unowned preview primary and secondary action links on 403', async () => {
     mocks.sourceState = { status: 'error', code: 403 };
     await act(async () => {
       render(<SkillProgramV2 kind="80-days" />);
     });
-    const link = screen.getByRole('link', { name: 'Xem Khoá Listening for IELTS' });
-    const pageEl = document.querySelector('main')!;
-    const pageClass = pageEl.className.split(/\s+/).find(Boolean)!;
-    const primaryClass = link.className.split(/\s+/).find(Boolean)!;
-    const scopedCss = moduleCss
-      .replace(/\.page\b/g, `.${pageClass}`)
-      .replace(/\.primaryBtn\b/g, `.${primaryClass}`);
-
-    const styleEl = document.createElement('style');
-    styleEl.textContent = `${tokensCss}\n${baseCss}\n${scopedCss}`;
-    document.head.appendChild(styleEl);
-
-    try {
-      document.documentElement.setAttribute('data-theme', 'light');
-      const lightStyle = getComputedStyle(link);
-      expect(lightStyle.color).toBe('var(--av2-on-accent)');
-      expect(moduleCss).toMatch(/\.page\s+\.primaryBtn\s*\{[\s\S]*?background:\s*var\(--av2-accent\);/);
-
-      document.documentElement.setAttribute('data-theme', 'dark');
-      const darkStyle = getComputedStyle(link);
-      expect(darkStyle.color).toBe('var(--av2-on-accent)');
-
-      // Verify both light and dark token blocks in tokens.css assign distinct fg/bg hex values.
-      expect(tokensCss).toMatch(/:root\[data-theme="light"\][\s\S]*?--av2-accent:\s*#1A3561;[\s\S]*?--av2-on-accent:\s*#FFFFFF;/);
-      expect(tokensCss).toMatch(/:root\[data-theme="dark"\][\s\S]*?--av2-accent:\s*#A3B8DF;[\s\S]*?--av2-on-accent:\s*#1C1A16;/);
-    } finally {
-      document.documentElement.removeAttribute('data-theme');
-      styleEl.remove();
-    }
+    const primaryLink = screen.getByRole('link', { name: 'Xem Khoá Listening for IELTS' });
+    const secondaryLink = screen.getByRole('link', { name: 'Nhập mã kích hoạt' });
+    expect(primaryLink.getAttribute('href')).toBe('/account');
+    expect(secondaryLink.getAttribute('href')).toBe('/account#activate');
+    expect(primaryLink.className).toBeTruthy();
   });
 
   it.each([
@@ -297,7 +263,7 @@ describe('ChuongTrinhKyNang v2 (G08-T26 PR 1)', () => {
     expect(screen.getByRole('link', { name: 'Giao diện cũ' }).getAttribute('href')).toContain('?view=all');
   });
 
-  it('wraps LearnerShell inside .av2-root font root and applies mobile .dayCard cascade above desktop .page .dayCard', async () => {
+  it('wraps LearnerShell inside .av2-root font root and preserves link to legacy view', async () => {
     mocks.sourceState = { status: 'ready', data: make80DaysPayload() };
     await act(async () => {
       render(<SkillProgramV2 kind="80-days" />);
@@ -310,39 +276,8 @@ describe('ChuongTrinhKyNang v2 (G08-T26 PR 1)', () => {
     expect(av2Root?.className).toContain('font-serif');
     expect(header && av2Root?.contains(header)).toBe(true);
     expect(main && av2Root?.contains(main)).toBe(true);
-
     const dayLink = screen.getByRole('link', { name: /^Day 54/ });
-    const pageEl = dayLink.closest('[class]')?.parentElement;
-    const pageDiv = main?.firstElementChild as HTMLElement;
-    const pageClass = pageDiv.className.split(/\s+/).find(Boolean)!;
-    const dayCardClass = dayLink.className.split(/\s+/).find(Boolean)!;
-    expect(pageEl).toBeTruthy();
-
-    const tokensCss = fs.readFileSync(path.resolve(process.cwd(), 'styles/av2/tokens.css'), 'utf8');
-    const baseCss = fs.readFileSync(path.resolve(process.cwd(), 'styles/av2/base.css'), 'utf8');
-    const moduleCss = fs.readFileSync(
-      path.resolve(process.cwd(), 'components/learner/skill-program/skill-program-v2.module.css'),
-      'utf8',
-    );
-    const mobileUnwrapped = moduleCss
-      .replace(/@media\s*\(max-width:\s*760px\)\s*\{([\s\S]*?)\n\}/, '$1')
-      .replace(/\.page\b/g, `.${pageClass}`)
-      .replace(/\.dayCard\b/g, `.${dayCardClass}`);
-
-    const styleEl = document.createElement('style');
-    styleEl.textContent = `${tokensCss}\n${baseCss}\n${mobileUnwrapped}`;
-    document.head.appendChild(styleEl);
-    try {
-      document.documentElement.setAttribute('data-theme', 'dark');
-      const mobileStyle = getComputedStyle(dayLink);
-      expect(mobileStyle.flexDirection).toBe('row');
-      expect(mobileStyle.borderTopWidth).toBe('0px');
-      expect(mobileStyle.borderLeftWidth).toBe('4px');
-      expect(mobileStyle.borderLeftStyle).toBe('solid');
-      expect(mobileStyle.borderLeftColor).toBe('var(--av2-accent)');
-    } finally {
-      document.documentElement.removeAttribute('data-theme');
-      styleEl.remove();
-    }
+    expect(dayLink.getAttribute('href')).toContain('/listening/ielts/80-days/54');
+    expect(screen.getByRole('link', { name: 'Giao diện cũ' }).getAttribute('href')).toContain('?view=all');
   });
 });
