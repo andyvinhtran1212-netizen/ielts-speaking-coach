@@ -427,3 +427,131 @@ it('FR-006: the embedded flush reply hands the lease token to the mock runner', 
     Object.defineProperty(window, 'parent', { configurable: true, value: window });
   }
 });
+
+it('H42 (Codex round 9 P2): with the device copy unwritable, a cleared saved answer survives "Use this tab" and is sent as blank', async () => {
+  storedAnswer = 'dog';
+  const input = await openRoom() as HTMLInputElement;
+  expect(input.value).toBe('dog');
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+  api.patchWith.mockRejectedValue(Object.assign(new Error('lost'), { status: 409, detail: { reason: 'lease_lost' } }));
+  fireEvent.change(input, { target: { value: '' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  const take = await screen.findByRole('button', { name: 'Use this tab' });
+  api.patchWith.mockResolvedValue({ attempt_id: 'attempt-a' });
+  const before = api.patchWith.mock.calls.length;
+  fireEvent.click(take);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  await waitFor(() => expect(api.patchWith.mock.calls.length).toBeGreaterThan(before));
+  expect(api.patchWith.mock.calls.at(-1)![1]).toMatchObject({ user_answer: '', base_value: 'dog' });
+  expect((screen.getByLabelText('Answer 1') as HTMLInputElement).value).toBe('');
+});
+
+const leaseCalls = () => api.postWith.mock.calls.filter(([path]) => String(path).endsWith('/write-lease')).length;
+async function openWithLeaseError(error: () => unknown) {
+  api.postWith.mockImplementation(async (path: string) => {
+    if (path.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+    if (path.endsWith('/write-lease')) throw error();
+    return {};
+  });
+  window.history.replaceState(null, '', '/listening/test/session?id=paper-a');
+  const view = render(<ListeningTestSession />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+  await screen.findByLabelText('Answer 1');
+  await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+  return view;
+}
+
+it('H108: a final answer (410, 403, 409) is asked once, says why, and offers Retry', async () => {
+  for (const [status, text] of [[410, /no longer open/], [403, /cannot reach this test/], [409, /Another tab/]] as const) {
+    await openWithLeaseError(() => Object.assign(new Error('x'), { status }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(leaseCalls()).toBe(1);
+    expect(await screen.findByText(text)).toBeTruthy();
+    // A closed test says "go back"; the others can be tried again.
+    expect(screen.queryAllByRole('button', { name: 'Retry' }).length > 0).toBe(status !== 410);
+    cleanup(); vi.clearAllMocks();
+  }
+});
+
+it('H108: a transient failure backs off (3 s, 6 s, 12 s, 24 s, 30 s), then stops and offers Retry', async () => {
+  await openWithLeaseError(() => Object.assign(new Error('boom'), { status: 503 }));
+  expect(leaseCalls()).toBe(1);
+  // Spaced out: nothing for 2 s, the second request by 3.5 s, the third only after 6 s more.
+  await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+  expect(leaseCalls()).toBe(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+  expect(leaseCalls()).toBe(2);
+  await act(async () => { await vi.advanceTimersByTimeAsync(6_500); });
+  expect(leaseCalls()).toBe(3);
+  await act(async () => { await vi.advanceTimersByTimeAsync(300_000); });
+  expect(leaseCalls()).toBe(6);
+  expect(await screen.findByText(/could not confirm your saved answers/)).toBeTruthy();
+  fireEvent.click(screen.getAllByRole('button', { name: 'Retry' })[0]);
+  await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+  expect(leaseCalls()).toBe(7);
+  // Retry restarts the count: the next ask waits 3 s again, not "exhausted" at once.
+  await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+  expect(leaseCalls()).toBe(7);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+  expect(leaseCalls()).toBe(8);
+});
+
+it('H108: offline waits for the online event instead of counting; unmount leaves no timer or listener', async () => {
+  Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
+  const view = await openWithLeaseError(() => new TypeError('offline'));
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+  expect(leaseCalls()).toBe(1);
+  Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+  await act(async () => { window.dispatchEvent(new Event('online')); await vi.advanceTimersByTimeAsync(300); });
+  expect(leaseCalls()).toBe(2);
+  // Failing again while online schedules a backoff timer; unmounting clears it.
+  Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+  view.unmount();
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+  expect(leaseCalls()).toBe(2);
+});
+
+it('H108 (Repo Guard): a lease request still in flight when the room closes schedules no retry and no online listener', async () => {
+  let reject!: (error: unknown) => void;
+  api.postWith.mockImplementation(async (path: string) => {
+    if (path.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+    if (path.endsWith('/write-lease')) return new Promise((_, no) => { reject = no; });
+    return {};
+  });
+  window.history.replaceState(null, '', '/listening/test/session?id=paper-a');
+  const view = render(<ListeningTestSession />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+  await screen.findByLabelText('Answer 1');
+  await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+  expect(leaseCalls()).toBe(1);
+  view.unmount();
+  const add = vi.spyOn(window, 'addEventListener');
+  await act(async () => { reject(Object.assign(new Error('late'), { status: 503 })); await vi.advanceTimersByTimeAsync(120_000); });
+  expect(leaseCalls()).toBe(1);
+  expect(add.mock.calls.some(([type]) => type === 'online')).toBe(false);
+  // Offline variant: the late failure must not leave an `online` listener that restarts the request.
+  Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+  await act(async () => { window.dispatchEvent(new Event('online')); await vi.advanceTimersByTimeAsync(300); });
+  expect(leaseCalls()).toBe(1);
+});
+
+it('H108 (Repo Guard round 2): a lease request that SUCCEEDS after the room closed starts no read-back and replays nothing', async () => {
+  let release!: () => void;
+  api.postWith.mockImplementation(async (path: string) => {
+    if (path.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+    if (path.endsWith('/write-lease')) { await new Promise<void>((r) => { release = r; }); return { lease_token: 'tok-late', expires_in_seconds: 60 }; }
+    return {};
+  });
+  window.history.replaceState(null, '', '/listening/test/session?id=paper-a');
+  const view = render(<ListeningTestSession />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+  await screen.findByLabelText('Answer 1');
+  await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+  const reads = () => api.getWith.mock.calls.filter(([path]) => String(path).includes('/in-progress')).length;
+  const before = reads();
+  view.unmount();
+  await act(async () => { release(); await vi.advanceTimersByTimeAsync(5_000); });
+  expect(reads()).toBe(before);
+  expect(api.patchWith).not.toHaveBeenCalled();
+  expect(leaseCalls()).toBe(1);
+});

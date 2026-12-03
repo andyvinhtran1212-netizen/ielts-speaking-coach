@@ -34,8 +34,12 @@ BEARER = "Bearer fake.jwt.pcj92"
 def _fresh_limiter(monkeypatch):
     # The context-managed TestClient below runs the app lifespan; keep it from
     # starting the reapers / refresher (live Supabase) — only the request matters.
-    monkeypatch.setattr(main.app.router, "on_startup", [])
-    monkeypatch.setattr(main.app.router, "on_shutdown", [])
+    async def _no_startup():
+        return None
+
+    # main.lifespan looks these two up by name when the app lifespan runs.
+    monkeypatch.setattr(main, "startup_event", _no_startup)
+    monkeypatch.setattr(main, "shutdown_event", _no_startup)
     def reset():
         main._handled_5xx_log_windows.clear()
         main._handled_5xx_log_global_window[:] = [float("-inf"), 0, False]

@@ -975,7 +975,13 @@ async def add_vocab_manual(
         from services.lemmatizer import lemmatize, lemma_version
         new_lemma, new_pos = lemmatize(headword)
         new_lemma_version = lemma_version()
-    except Exception:
+    except Exception as lem_err:
+        # H103: stay fail-soft (the word is still saved) but never silently.
+        logger.warning(
+            "[vocab_bank] lemmatize failed (%s: %s) — saving without lemma; "
+            "backfill will retry",
+            type(lem_err).__name__, lem_err,
+        )
         new_lemma, new_pos, new_lemma_version = None, None, None
 
     row = {

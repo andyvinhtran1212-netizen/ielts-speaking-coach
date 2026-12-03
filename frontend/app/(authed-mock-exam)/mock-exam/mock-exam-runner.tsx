@@ -47,7 +47,7 @@ import {
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
-import { MockExamRoom, type MockSubmitTrack } from './mock-exam-room';
+import { MockExamRoom, type MockExamRoomProps, type MockSubmitTrack } from './mock-exam-room';
 import { MockWritingRoom, type MockWritingBridge } from './mock-writing-room';
 
 export type Section = 'listening' | 'reading' | 'writing';
@@ -772,6 +772,7 @@ export function MockExamRunner() {
   const [canWrite, setCanWrite] = useState(false);
   const canWriteRef = useRef(false);
   canWriteRef.current = canWrite;
+  const [guardState, setGuardState] = useState<MockExamRoomProps['guardState']>('pending');
   const noteAuthError = useCallback((caught: unknown) => {
     if (examRoomRef.current && statusOf(caught) === 401) setSession('expired');
   }, []);
@@ -1506,6 +1507,8 @@ export function MockExamRunner() {
         saveLocalCopy={saveLocalCopy}
         canWrite={canWrite}
         onWriteRightChange={setCanWrite}
+        guardState={guardState}
+        onGuardStateChange={setGuardState}
         reloadFromServer={reloadFromServer}
         capture={pendingCapture ? (
           <MockPostTestCapture

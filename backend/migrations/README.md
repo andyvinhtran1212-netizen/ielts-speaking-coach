@@ -19,7 +19,16 @@ and must not be "filled in" by tooling:
 
 ## Finding the next number
 
-Take the next number after the highest `present` or `reserved` row in
+Take a number from **your work package's block** (the `block` rows in
+[`register.tsv`](register.tsv): G04 381–389, G05 390–399, G06 400–419, G07 420–439,
+G09 440–459, G08 460–469, G11 470–479, G12 480–489, G13 490–499, reserve from 500);
+`test_migration_register.py` fails a number outside every block or in another
+package's block. A migration may depend only on a lower number; if it needs an
+object from a higher number, take a new number in a higher block. The test also
+warns once the highest number reaches 900 (the 3-digit limit). Numbers below 381
+predate the blocks and are exempt.
+
+Within your block, take the next number after the highest `present` or `reserved` row in
 [`register.tsv`](register.tsv), add your row (`reserved`, owner = your PR or
 task ID) in the same PR as the file, and change it to `present` when the file
 lands. Do **not** assume the sequence is dense. As of 2026-12-02 the highest is `514`

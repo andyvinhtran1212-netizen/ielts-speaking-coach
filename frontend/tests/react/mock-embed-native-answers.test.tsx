@@ -217,9 +217,13 @@ describe('embedded native players report mock-answers to MockExamRunner (FR-014)
     render(<MockExamRunner />);
     const submitButton = await screen.findByRole('button', { name: 'Submit section' });
     await waitFor(() => expect(submitButton.hasAttribute('disabled')).toBe(false));
-    const frame = document.querySelector('iframe');
-    expect(frame).toBeTruthy();
-    const { parentProxy, posted } = bridgeRunnerIframe(frame!);
+    // The frame mounts only once this tab holds the write right (FR-013); the enabled button is not that signal.
+    const frame = await waitFor(() => {
+      const found = document.querySelector('iframe');
+      expect(found).toBeTruthy();
+      return found as HTMLIFrameElement;
+    });
+    const { parentProxy, posted } = bridgeRunnerIframe(frame);
 
     window.history.replaceState(null, '', '/reading/exam/session?test_id=paper-r&sitting_id=sit-1&mock_embed=1');
     render(<ReadingExamSession />);
@@ -279,9 +283,13 @@ describe('embedded native players report mock-answers to MockExamRunner (FR-014)
     render(<MockExamRunner />);
     const submitButton = await screen.findByRole('button', { name: 'Submit section' });
     await waitFor(() => expect(submitButton.hasAttribute('disabled')).toBe(false));
-    const frame = document.querySelector('iframe');
-    expect(frame).toBeTruthy();
-    bridgeRunnerIframe(frame!);
+    // The frame mounts only once this tab holds the write right (FR-013); the enabled button is not that signal.
+    const frame = await waitFor(() => {
+      const found = document.querySelector('iframe');
+      expect(found).toBeTruthy();
+      return found as HTMLIFrameElement;
+    });
+    bridgeRunnerIframe(frame);
 
     window.history.replaceState(null, '', '/listening/test/session?id=paper-l&sitting_id=sit-1&mock_embed=1');
     render(<ListeningTestSession />);

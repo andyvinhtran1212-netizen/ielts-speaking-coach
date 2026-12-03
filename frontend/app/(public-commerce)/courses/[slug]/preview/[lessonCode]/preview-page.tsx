@@ -13,8 +13,8 @@ import { VideoPlayer } from '@/components/ui/video-player';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { fetchPreviewLearnerHref } from '@/lib/commerce-client';
 import type { PreviewLesson } from '@/lib/commerce-types';
+import { renderLessonBody } from '@/lib/lesson-body';
 import { coursesHref } from '@/lib/public-commerce.mjs';
-import { renderLessonBody } from '@/app/(authed-v2-course)/course/learn/[courseCode]/[lessonCode]/lesson-page';
 
 import styles from './preview-page.module.css';
 

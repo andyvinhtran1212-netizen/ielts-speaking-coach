@@ -23,8 +23,9 @@ Schema dependencies (all confirmed against migrations 009, 033, 056,
   - reading_test_attempts (id, user_id, test_id, status, score,
     grading_details, created_at, submitted_at)
   - dictation_sessions (id, user_id, accuracy, completed_at)
-  - user_vocabulary (id, user_id, mastery_status, is_archived,
-    created_at)
+  - user_vocabulary (id, user_id, is_archived, created_at); mastery_status was
+    dropped in migration 055 — "mastered" comes from flashcard_reviews
+    (interval_days, lapse_count, review_count) via services/mastery thresholds
   - error_logs (id, level, dismissed_at, occurred_at)
   - access_codes (id, code_type, is_active, is_revoked)
 
@@ -54,6 +55,11 @@ from database import supabase_admin
 from models.admin_overview import AdminOverviewOut
 from routers.admin import require_admin
 from services.class_membership_service import active_memberships_for_students
+from services.mastery import (
+    MASTERED_MAX_LAPSE_COUNT,
+    MASTERED_MIN_INTERVAL_DAYS,
+    MASTERED_MIN_REVIEW_COUNT,
+)
 from services.listening_test_grader import scored_question_count
 
 logger = logging.getLogger(__name__)
@@ -349,20 +355,40 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
         "listening_content_count", partial_failures,
     )
 
-    # Vocab — total entries + due-for-review approximation (all
-    # `mastery_status='learning'` non-archived rows; precise SRS window
-    # is computed client-side per Sprint 10.2 mastery–SRS unification).
+    # Vocab — total entries + still-learning words (non-archived words minus
+    # the ones that meet the mastered rule; precise SRS window is computed
+    # client-side per Sprint 10.2 mastery–SRS unification). The
+    # `user_vocabulary.mastery_status` column was dropped in migration 055,
+    # so "mastered" is counted from `flashcard_reviews` with the thresholds
+    # owned by services/mastery.py (derive_mastery_status), never retyped here.
     vocab_total = _safe_count(
         supabase_admin.table("user_vocabulary").select("id", count="exact", head=True),
         "vocab_total", partial_failures,
     )
-    vocab_learning = _safe_count(
+    vocab_active = _safe_count(
         supabase_admin.table("user_vocabulary")
         .select("id", count="exact", head=True)
-        .eq("mastery_status", "learning")
         .eq("is_archived", False),
         "vocab_learning", partial_failures,
     )
+    # The new query runs off the event loop (Repo Guard: no extra sync I/O).
+    vocab_mastered = await run_in_threadpool(
+        _safe_count,
+        supabase_admin.table("flashcard_reviews")
+        .select("id, user_vocabulary!inner(is_archived)", count="exact", head=True)
+        .gte("interval_days", MASTERED_MIN_INTERVAL_DAYS)
+        .lte("lapse_count", MASTERED_MAX_LAPSE_COUNT)
+        .gte("review_count", MASTERED_MIN_REVIEW_COUNT)
+        .eq("user_vocabulary.is_archived", False),
+        "vocab_learning", partial_failures,
+    )
+    if "vocab_learning" in partial_failures:
+        # One of the two counts failed: show 0 like every other failed block
+        # rather than a half-computed number, and report the block once.
+        partial_failures[:] = list(dict.fromkeys(partial_failures))
+        vocab_learning = 0
+    else:
+        vocab_learning = max(vocab_active - vocab_mastered, 0)
 
     # Grammar — proxy for "articles viewed 7d": grammar_recommendations
     # written in last 7d (every practice response writes one set).

@@ -149,7 +149,7 @@ export function writingTipPreview(markdown, limit = 110) {
 export function regradeStatusText(request) {
   if (!request) return '';
   if (request.status === 'pending') {
-    return '⏳ Đã gửi yêu cầu chấm lại — chờ giảng viên phản hồi.';
+    return '⏳ Đã gửi yêu cầu chấm lại — chờ giáo viên phản hồi.';
   }
   if (request.status === 'rejected') {
     return `Yêu cầu chấm lại bị từ chối: ${request.admin_response || '—'}`;

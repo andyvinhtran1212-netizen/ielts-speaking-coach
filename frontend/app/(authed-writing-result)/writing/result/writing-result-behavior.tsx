@@ -50,7 +50,7 @@ const TABS: Array<{ key: TabKey; icon: string; label: string }> = [
   { key: 'loi', icon: '❌', label: 'Lỗi cần sửa' },
   { key: 'nangcao', icon: '🔬', label: 'Phân tích sâu' },
   { key: 'baimau', icon: '📚', label: 'Bài tham khảo' },
-  { key: 'note', icon: '💬', label: 'Giảng viên' },
+  { key: 'note', icon: '💬', label: 'Giáo viên' },
 ];
 
 const OPTIONAL_SECTIONS = new Set([
@@ -117,10 +117,10 @@ function PendingState({ essay }: { essay: any }) {
   return (
     <div id="state-not-delivered" className="state-block" role="status">
       <div id="not-delivered-icon" className="icon" aria-hidden="true">{instructor ? '👤' : '⏳'}</div>
-      <h2 id="not-delivered-title">{instructor ? 'Giảng viên đang review bài' : 'Bài đang được duyệt'}</h2>
+      <h2 id="not-delivered-title">{instructor ? 'Giáo viên đang review bài' : 'Bài đang được duyệt'}</h2>
       <p id="not-delivered-body">{instructor
-        ? 'Bài của bạn đang được giảng viên review trực tiếp. Thời gian thường ~24–48 giờ. Bạn sẽ thấy feedback đầy đủ và tin nhắn từ giảng viên ngay tại đây khi xong.'
-        : 'Giảng viên đang xem lại feedback. Bạn sẽ thấy kết quả khi bài được duyệt xong.'}</p>
+        ? 'Bài của bạn đang được giáo viên review trực tiếp. Thời gian thường ~24–48 giờ. Bạn sẽ thấy feedback đầy đủ và tin nhắn từ giáo viên ngay tại đây khi xong.'
+        : 'Giáo viên đang xem lại feedback. Bạn sẽ thấy kết quả khi bài được duyệt xong.'}</p>
       {instructor ? <p id="not-delivered-meta" className="not-delivered-meta">Đã nộp: {formatWritingDate(essay?.created_at)}</p> : null}
       <BackLink />
     </div>
@@ -132,7 +132,7 @@ function FlaggedState({ essay }: { essay: any }) {
     <div id="state-flagged" className="state-block" role="alert">
       <div className="icon icon-flagged" aria-hidden="true">⚑</div>
       <h2>Bài viết bị đánh dấu cần xem xét</h2>
-      <p id="flagged-message">{essay?.error_message || 'Bài viết bị đánh dấu cần giảng viên xem xét.'}</p>
+      <p id="flagged-message">{essay?.error_message || 'Bài viết bị đánh dấu cần giáo viên xem xét.'}</p>
       <BackLink />
     </div>
   );
@@ -350,7 +350,7 @@ function WritingResultReady({ view, essayId, v2 }: { view: Extract<ResultView, {
                 <span className="separator">·</span>
                 <span id="essay-date">{formatWritingDate(essay.created_at)}</span>
                 {!hideScores ? <><span className="separator">·</span><span id="band-display" className="band-display">{writingBandLabel(feedback, fj)}</span></> : null}
-                {hideScores ? <span id="scores-hidden-note">Giảng viên chọn tập trung vào phản hồi định tính cho bài này (không hiển thị điểm band).</span> : null}
+                {hideScores ? <span id="scores-hidden-note">Giáo viên chọn tập trung vào phản hồi định tính cho bài này (không hiển thị điểm band).</span> : null}
                 {tier !== 'standard' ? <span id="tier-wrap"><span className="separator">·</span><span id="tier-badge" className={`tier-badge tier-${tier}`}>{tier.charAt(0).toUpperCase() + tier.slice(1)}</span></span> : null}
               </p>
             </div>
@@ -362,7 +362,7 @@ function WritingResultReady({ view, essayId, v2 }: { view: Extract<ResultView, {
             {downloadError ? <span id="download-error" className="download-error" role="alert">{downloadError}</span> : null}
             <button id="btn-print" className="btn-icon" title="In bài viết" onClick={() => window.print()}><ActionIcon kind="print" /> In</button>
             {regradeRequest === null ? (
-              <button id="btn-regrade-request" className="btn-icon" title="Yêu cầu giảng viên chấm lại bài này" onClick={() => { setRegradeError(''); setRegradeModal(true); }}>
+              <button id="btn-regrade-request" className="btn-icon" title="Yêu cầu giáo viên chấm lại bài này" onClick={() => { setRegradeError(''); setRegradeModal(true); }}>
                 <ActionIcon kind="regrade" /> Yêu cầu chấm lại
               </button>
             ) : null}
@@ -404,7 +404,7 @@ function WritingResultReady({ view, essayId, v2 }: { view: Extract<ResultView, {
                 {section('lexical', '📚 Từ vựng')}{section('sentence-structure', '🏗 Cấu trúc câu')}{section('coherence', '🧩 Coherence')}{section('idea-development', '💡 Idea Development')}{section('counterargument', '⚖ Counterargument')}
               </TabPanel>
               <TabPanel active={tab === 'baimau'} panel="baimau">{section('improved', '✨ Bài cải thiện (Band 8.0+)')}{section('ai-content', '🤖 AI Detection')}</TabPanel>
-              {hasInstructorNote ? <TabPanel active={tab === 'note'} panel="note"><section id="section-instructor-note" className="grade-section"><header className="section-header"><h2>💬 Note từ giảng viên</h2></header><div className="section-content" dangerouslySetInnerHTML={{ __html: instructorHtml }} /></section></TabPanel> : null}
+              {hasInstructorNote ? <TabPanel active={tab === 'note'} panel="note"><section id="section-instructor-note" className="grade-section"><header className="section-header"><h2>💬 Note từ giáo viên</h2></header><div className="section-content" dangerouslySetInnerHTML={{ __html: instructorHtml }} /></section></TabPanel> : null}
             </div>
             <aside className="essay-column" aria-label="Bài viết đã nộp">
               <section className="essay-section" id={v2 ? 'annotations' : undefined}>
@@ -421,7 +421,7 @@ function WritingResultReady({ view, essayId, v2 }: { view: Extract<ResultView, {
         {tips.length ? <section id="tips-reco" className="tips-reco"><header className="section-header"><h2>💡 Mẹo viết liên quan</h2></header><div id="tips-reco-list" className="tips-reco__list">{tips.map((tip) => <button type="button" className="tips-reco__card" data-tip-id={tip.id} key={tip.id} onClick={() => setSelectedTip(tip)}><span className="tips-reco__card-title">{tip.title || '(Mẹo viết)'}</span><span className="tips-reco__card-preview">{writingTipPreview(tip.body_markdown)}</span></button>)}</div></section> : null}
       </div>
 
-      {regradeModal ? <div id="regrade-modal" className="wr-modal" role="dialog" aria-modal="true" aria-labelledby="regrade-modal-title"><div id="regrade-modal-backdrop" className="wr-modal__backdrop" onClick={() => { if (!regradeSending) setRegradeModal(false); }} /><div ref={regradeDialogRef} className="wr-modal__panel" tabIndex={-1}><h2 id="regrade-modal-title" className="wr-modal__title">Yêu cầu chấm lại</h2><p className="wr-modal__hint">Có gì chưa hài lòng với bài chấm? Bạn nêu rõ lý do để giảng viên xem lại (50–500 ký tự).</p><p className="wr-modal__hint">Giảng viên sẽ xem lại yêu cầu — có thể chấm lại bằng AI hoặc chấm tay, thường trong vài ngày. Sau khi chấm lại, band có thể <strong>tăng, giữ nguyên, hoặc giảm</strong>.</p><textarea ref={regradeReasonRef} id="regrade-reason" className="wr-modal__textarea" rows={5} maxLength={500} placeholder="VD: Tôi nghĩ phần Task Response chưa được đánh giá đúng vì…" value={reason} onChange={(event) => setReason(event.target.value)} /><div className="wr-modal__meta"><span id="regrade-count">{reason.length}</span> / 500 · tối thiểu 50</div>{regradeError ? <div id="regrade-error" className="wr-modal__error">{regradeError}</div> : null}<div className="wr-modal__actions"><button id="regrade-cancel" type="button" className="btn-icon" disabled={regradeSending} onClick={() => setRegradeModal(false)}>Hủy</button><button id="regrade-submit" type="button" className="btn-icon btn-icon--primary" disabled={reason.trim().length < 50 || regradeSending} onClick={submitRegrade}>Gửi yêu cầu</button></div></div></div> : null}
+      {regradeModal ? <div id="regrade-modal" className="wr-modal" role="dialog" aria-modal="true" aria-labelledby="regrade-modal-title"><div id="regrade-modal-backdrop" className="wr-modal__backdrop" onClick={() => { if (!regradeSending) setRegradeModal(false); }} /><div ref={regradeDialogRef} className="wr-modal__panel" tabIndex={-1}><h2 id="regrade-modal-title" className="wr-modal__title">Yêu cầu chấm lại</h2><p className="wr-modal__hint">Có gì chưa hài lòng với bài chấm? Bạn nêu rõ lý do để giáo viên xem lại (50–500 ký tự).</p><p className="wr-modal__hint">Giáo viên sẽ xem lại yêu cầu — có thể chấm lại bằng AI hoặc chấm tay, thường trong vài ngày. Sau khi chấm lại, band có thể <strong>tăng, giữ nguyên, hoặc giảm</strong>.</p><textarea ref={regradeReasonRef} id="regrade-reason" className="wr-modal__textarea" rows={5} maxLength={500} placeholder="VD: Tôi nghĩ phần Task Response chưa được đánh giá đúng vì…" value={reason} onChange={(event) => setReason(event.target.value)} /><div className="wr-modal__meta"><span id="regrade-count">{reason.length}</span> / 500 · tối thiểu 50</div>{regradeError ? <div id="regrade-error" className="wr-modal__error">{regradeError}</div> : null}<div className="wr-modal__actions"><button id="regrade-cancel" type="button" className="btn-icon" disabled={regradeSending} onClick={() => setRegradeModal(false)}>Hủy</button><button id="regrade-submit" type="button" className="btn-icon btn-icon--primary" disabled={reason.trim().length < 50 || regradeSending} onClick={submitRegrade}>Gửi yêu cầu</button></div></div></div> : null}
       {selectedTip ? <div id="tip-reco-modal" className="wr-modal" role="dialog" aria-modal="true" aria-labelledby="tip-reco-title"><div id="tip-reco-backdrop" className="wr-modal__backdrop" onClick={() => setSelectedTip(null)} /><div ref={tipDialogRef} className="wr-modal__panel wr-modal__panel--wide" tabIndex={-1}><button ref={tipCloseRef} id="tip-reco-close" type="button" className="wr-modal__close" aria-label="Đóng" onClick={() => setSelectedTip(null)}>✕</button><h2 id="tip-reco-title" className="wr-modal__title">{selectedTip.title || ''}</h2><div id="tip-reco-body" className="md-body" dangerouslySetInnerHTML={{ __html: renderMarkdown(selectedTip.body_markdown || '') }} /></div></div> : null}
     </>
   );
