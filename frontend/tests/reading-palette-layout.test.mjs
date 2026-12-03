@@ -91,4 +91,22 @@ describe('native Reading existing exam themes keep text and surfaces paired', ()
       } finally { dom.window.close(); }
     });
   }
+
+  for (const examTheme of ['default', 'cream', 'dark', 'yellow-on-blue']) {
+    test(`bottom-bar Review toggle stays light on navy across app dark mode and ${examTheme} exam theme`, () => {
+      const tokensCss = readFileSync(fileURLToPath(new URL('../public/css/aver-design/tokens.css', import.meta.url)), 'utf8');
+      const dom = new JSDOM(
+        `<html data-theme="dark"><head><style>${tokensCss}\n${stylesAtWidth(1280)}</style></head><body class="exam-chrome reading-next-player-page" data-exam-theme="${examTheme}"><footer class="exam-palette"><div class="exam-palette__actions"><label class="reading-next-review-toggle"><input type="checkbox" /> Review</label></div></footer></body></html>`,
+      );
+      try {
+        const { document, getComputedStyle } = dom.window;
+        const toggle = document.querySelector('.reading-next-review-toggle');
+        const palette = document.querySelector('.exam-palette');
+        assert.equal(getComputedStyle(palette).background, 'var(--ielts-navy)');
+        const toggleColor = getComputedStyle(toggle).color;
+        assert.notEqual(toggleColor, 'var(--av-text-on-primary)');
+        assert.equal(toggleColor, 'rgb(255, 255, 255)');
+      } finally { dom.window.close(); }
+    });
+  }
 });

@@ -350,7 +350,7 @@
   padding: 4px 8px;
   border: 1px solid rgba(255, 255, 255, 0.35);
   border-radius: 3px;
-  color: var(--av-text-on-primary);
+  color: white;
   font-size: 12px;
   cursor: pointer;
 }
