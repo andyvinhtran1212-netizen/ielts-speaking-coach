@@ -81,6 +81,7 @@ async function launchChromium() {
 
 const browser = await launchChromium();
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+await context.exposeFunction('__averFixtureAudioReady', () => audioReady);
 await context.addInitScript(([key, value]) => {
   try { localStorage.setItem(key, value); } catch (_) {}
   try {
@@ -88,9 +89,14 @@ await context.addInitScript(([key, value]) => {
     Object.defineProperty(HTMLMediaElement.prototype, 'play', {
       configurable: true,
       value() {
-        return window.__AVER_AUDIO_READY__
-          ? Promise.resolve()
-          : Promise.reject(new DOMException('Fixture audio is unavailable', 'NotSupportedError'));
+        const readyPromise = typeof window.__averFixtureAudioReady === 'function'
+          ? window.__averFixtureAudioReady()
+          : Promise.resolve(Boolean(window.__AVER_AUDIO_READY__));
+        return Promise.resolve(readyPromise).then((ready) => (
+          ready
+            ? Promise.resolve()
+            : Promise.reject(new DOMException('Fixture audio is unavailable', 'NotSupportedError'))
+        ));
       },
     });
   } catch (_) {}
@@ -347,6 +353,10 @@ check('exam room: no "Check your headphones" modal; the player owns Play',
   await page.getByRole('dialog', { name: 'Check your headphones' }).count() === 0
     && await page.getByRole('region', { name: 'Audio controls' }).getByRole('button', { name: /Play/ }).first().isVisible());
 await page.getByRole('region', { name: 'Audio controls' }).getByRole('button', { name: /Play/ }).first().click();
+await page.getByRole('region', { name: 'Audio controls' }).getByText('Playing · cannot be paused').waitFor();
+check('exam room: Play enters active playback with zero audio error',
+  await page.locator('.ft-audio-error').count() === 0
+    && await page.getByRole('region', { name: 'Audio controls' }).getByText('Playing · cannot be paused').isVisible());
 await page.getByLabel('Answer 1').fill('library');
 await page.waitForTimeout(900);
 check('exam room: autosave reaches canonical state and shows "Saved at"',
@@ -385,6 +395,30 @@ await Promise.all([
   abandonBox.getByRole('button', { name: 'Abandon test' }).click(),
 ]);
 check('exam room: "Abandon test" calls the route once and leaves the test', state.abandons === 1 && state.status === 'abandoned');
+
+Object.assign(state, { status: 'not_started', rendererAffinity: null, starts: 0, claims: 0, submits: 0, rejectQ2: false, selfCheck: null, abandons: 0 });
+state.answers.clear(); state.patches.length = 0;
+await page.goto(`${BASE}/listening/test/session?id=${TEST_ID}&mock_embed=1`, { waitUntil: 'domcontentloaded' });
+await page.locator('[data-exam-room-listening]').waitFor();
+await page.getByLabel('Answer 1').waitFor();
+check('exam room (mock_embed=1): hides topbar, timer, submit, leave, and new-attempt controls',
+  await page.locator('.exam-topbar').count() === 0
+    && await page.getByRole('timer').count() === 0
+    && await page.getByRole('button', { name: /Submit answers|Abandon test|Leave test|Start a new attempt/ }).count() === 0);
+await page.getByLabel('Answer 1').fill('archive');
+await page.evaluate(() => {
+  window.__mockFlushed = [];
+  window.addEventListener('message', (event) => {
+    if (event.data && event.data.type === 'mock-flushed') window.__mockFlushed.push(event.data);
+  });
+  window.postMessage({ type: 'mock-flush' }, window.location.origin);
+});
+await page.waitForFunction(() => Array.isArray(window.__mockFlushed) && window.__mockFlushed.length === 1);
+const flushClean = await page.evaluate(() => window.__mockFlushed[0]);
+check('exam room (mock_embed=1): mock-flush saves dirty answer and replies mock-flushed with unsaved=0',
+  flushClean?.type === 'mock-flushed' && flushClean?.section === 'listening' && flushClean?.unsaved === 0
+    && state.answers.get(1) === 'archive');
+
 check('exam room: no window.confirm, alert or prompt (dialog events = 0)', roomDialogs === 0, String(roomDialogs));
 
 check('no uncaught browser error', pageErrors.length === 0, pageErrors[0] || '');
