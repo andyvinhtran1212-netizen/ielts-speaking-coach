@@ -103,6 +103,7 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   const [grantFor, setGrantFor] = useState<{ pair: string; name: string } | null>(null);
   // Bumped after a grant so the "Khoá và quyền" tab reads access again (Codex).
   const [accessReload, setAccessReload] = useState(0);
+  const [careNotesReload, setCareNotesReload] = useState(0);
   const [careComposeTick, setCareComposeTick] = useState(0);
   const overviewSeq = useRef(0);
   // Read through refs: the router object and the query are not stable across renders.
@@ -264,11 +265,13 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
           learnerRef={learnerRef}
           detail={detail}
           focusComposeTick={careComposeTick}
-          onChanged={async (next) => {
+          reloadKey={careNotesReload}
+          onChanged={async (next, opts) => {
             if (learnerRef !== learnerRefNow.current) return;
             if (next) setBanner(next);
             setOverviewFor((prev) => (prev && prev.ref === learnerRef ? null : prev));
             if (tabRef.current === 'tong-quan') void loadOverview();
+            if (tabRef.current === 'ghi-chu' && opts?.reloadNotes) setCareNotesReload((n) => n + 1);
             await loadDetail();
           }}
         />

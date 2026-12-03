@@ -407,6 +407,11 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     fireEvent.click(reloadBtn);
     await screen.findByText('Ghi chú chưa đọc lại');
     expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(false);
+    // Committed note was reconciled into the list and the old draft cleared so a follow-up submit never double-creates.
+    expect(textarea.value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu ghi chú' }));
+    expect(api.postWith).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByText('Ghi chú chưa đọc lại')).toHaveLength(1);
   });
 
   it('refreshes parent summary when recovering a 503 care_note_saved_unreadable edit', async () => {
@@ -489,5 +494,51 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     await waitFor(() => {
       expect(screen.getAllByText(/Nhắc sau chuyển tab/).length).toBeGreaterThanOrEqual(2);
     });
+  });
+
+  it('reloads the reopened Ghi chú tab when a care-note write finishes after leaving and returning', async () => {
+    let resolveCreate: (v: unknown) => void = () => undefined;
+    let notes: Array<Record<string, unknown>> = [initialNote];
+    api.postWith.mockImplementationOnce(() => new Promise((r) => { resolveCreate = r; }));
+    api.getWith.mockImplementation((path: string) => {
+      if (String(path).endsWith('/overview')) {
+        return Promise.resolve({
+          sources_failed: [],
+          alerts: { open: [], checked_off: [], undecided: [] },
+          goal: { admin: { target_band: null, target_date: null }, learner: { target_band: null, exam_date: null }, conflict: false, estimated_band: null },
+          continuity: { weeks: [], streak_days: 0, minutes_this_week: 0, minutes_last_week: 0 },
+          assigned: { on_time: 0, late: 0, missing: 0, undecided: 0, open: [], overdue: [] },
+          scores: { grammar: [], writing: [], speaking: [], mock: [], milestones: null },
+          side: { due_notes: [], courses: null, credits_left: null, credits_carried: null },
+        });
+      }
+      if (String(path).endsWith('/care-notes')) return Promise.resolve({ items: notes });
+      return Promise.resolve(detail());
+    });
+
+    const { rerender } = render(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Mục tiêu ban đầu từ lúc nhập học');
+    fireEvent.change(screen.getByLabelText('Nội dung ghi chú'), { target: { value: 'Bản mới sau khi quay lại tab' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu ghi chú' }));
+
+    // Leave Ghi chú and return before POST settles: reopened tab initially reads stale list.
+    fireEvent.click(screen.getByRole('link', { name: 'Tổng quan' }));
+    rerender(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Mục tiêu và ngày thi');
+
+    fireEvent.click(screen.getByRole('link', { name: 'Ghi chú chăm sóc' }));
+    rerender(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Mục tiêu ban đầu từ lúc nhập học');
+    expect(screen.queryByText('Bản mới sau khi quay lại tab')).toBeNull();
+
+    // Now the in-flight write resolves on the server: reopened tab MUST reload and display the new note.
+    const created = { ...editableNote, id: 'note-reopened', body: 'Bản mới sau khi quay lại tab' };
+    notes = [created, initialNote];
+    await act(async () => {
+      resolveCreate({ note: created });
+      await Promise.resolve();
+    });
+
+    await screen.findByText('Bản mới sau khi quay lại tab');
   });
 });

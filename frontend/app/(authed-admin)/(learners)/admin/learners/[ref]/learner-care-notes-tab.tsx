@@ -28,6 +28,19 @@ import {
 type Banner = { kind: 'success' | 'error'; text: string };
 type Editing = { ctx: string; id: string; body: string; nextAction: string; dueOn: string };
 type ReloadPrompt = { ctx: string; text: string; lockCreate: boolean; lockNotes: boolean };
+type CareNoteChangedOpts = { reloadNotes?: boolean };
+type PendingCreate = {
+  ctx: string;
+  payload: { body: string; next_action?: string | null; due_on?: string | null };
+  priorIds: Set<string> | null;
+};
+
+function matchesSubmittedNote(note: CareNoteWire, payload: PendingCreate['payload']): boolean {
+  if ((note.body ?? '').trim() !== payload.body) return false;
+  if (payload.next_action && (note.next_action ?? null) !== payload.next_action) return false;
+  if (payload.due_on && (note.due_on ?? null) !== payload.due_on) return false;
+  return true;
+}
 
 function isIndeterminateWriteError(caught: unknown): boolean {
   const err = (caught ?? {}) as { status?: unknown; code?: unknown };
@@ -46,12 +59,14 @@ export function LearnerCareNotesTab({
   learnerRef,
   detail,
   focusComposeTick = 0,
+  reloadKey = 0,
   onChanged,
 }: {
   learnerRef: string;
   detail: LearnerDetailWire;
   focusComposeTick?: number;
-  onChanged: (banner: Banner | null) => Promise<void> | void;
+  reloadKey?: number;
+  onChanged: (banner: Banner | null, opts?: CareNoteChangedOpts) => Promise<void> | void;
 }) {
   const ctx = careNotesContext(learnerRef, detail);
   const ctxRef = useRef(ctx);
@@ -65,6 +80,7 @@ export function LearnerCareNotesTab({
   }, []);
 
   const loadSeq = useRef(0);
+  const pendingCreateRef = useRef<PendingCreate | null>(null);
   const composeRef = useRef<HTMLTextAreaElement>(null);
 
   const [notesFor, setNotesFor] = useState<{ ctx: string; items: CareNoteWire[] | null; error: string | null } | null>(null);
@@ -87,6 +103,7 @@ export function LearnerCareNotesTab({
 
   // Reset form and local edit/confirm state when switching learners.
   useEffect(() => {
+    pendingCreateRef.current = null;
     setBody('');
     setNextAction('');
     setDueOn('');
@@ -105,24 +122,25 @@ export function LearnerCareNotesTab({
     if (focusComposeTick > 0) composeRef.current?.focus();
   }, [focusComposeTick]);
 
-  const loadNotes = useCallback(async (signal?: AbortSignal): Promise<boolean> => {
+  const loadNotes = useCallback(async (signal?: AbortSignal): Promise<{ ok: true; items: CareNoteWire[] } | { ok: false }> => {
     const capturedCtx = ctxRef.current;
     const seq = ++loadSeq.current;
     setNotesFor((prev) => (prev && prev.ctx === capturedCtx ? { ...prev, error: null } : null));
     try {
       const out = await getCareNotes(learnerRef, signal);
-      if (signal?.aborted || !mounted.current || ctxRef.current !== capturedCtx || seq !== loadSeq.current) return false;
-      setNotesFor({ ctx: capturedCtx, items: Array.isArray(out?.items) ? out.items : [], error: null });
-      return true;
+      if (signal?.aborted || !mounted.current || ctxRef.current !== capturedCtx || seq !== loadSeq.current) return { ok: false };
+      const nextItems = Array.isArray(out?.items) ? out.items : [];
+      setNotesFor({ ctx: capturedCtx, items: nextItems, error: null });
+      return { ok: true, items: nextItems };
     } catch (caught) {
-      if (signal?.aborted || !mounted.current || ctxRef.current !== capturedCtx || seq !== loadSeq.current) return false;
+      if (signal?.aborted || !mounted.current || ctxRef.current !== capturedCtx || seq !== loadSeq.current) return { ok: false };
       const info = careNoteErrorInfo(caught, 'tải');
       setNotesFor((prev) => ({
         ctx: capturedCtx,
         items: prev && prev.ctx === capturedCtx ? prev.items : null,
         error: info.text,
       }));
-      return false;
+      return { ok: false };
     }
   }, [learnerRef]);
 
@@ -131,6 +149,13 @@ export function LearnerCareNotesTab({
     void loadNotes(ac.signal);
     return () => { ac.abort(); };
   }, [ctx, loadNotes]);
+
+  useEffect(() => {
+    if (reloadKey === 0) return;
+    const ac = new AbortController();
+    void loadNotes(ac.signal);
+    return () => { ac.abort(); };
+  }, [reloadKey, loadNotes]);
 
   const reloadAll = async () => {
     if (busy || reloading) return;
@@ -141,11 +166,29 @@ export function LearnerCareNotesTab({
     setEditError(null);
     setDeleteError(null);
     try {
-      const ok = await loadNotes();
-      if (!ok || !mounted.current || ctxRef.current !== capturedCtx) return;
+      const result = await loadNotes();
+      if (!result.ok || !mounted.current || ctxRef.current !== capturedCtx) return;
+      const pending = pendingCreateRef.current;
+      let reconciled = false;
+      if (pending && pending.ctx === capturedCtx) {
+        reconciled = result.items.some((note) => (
+          (!pending.priorIds || !note.id || !pending.priorIds.has(note.id))
+          && matchesSubmittedNote(note, pending.payload)
+        ));
+        pendingCreateRef.current = null;
+        if (reconciled) {
+          setBody((cur) => (cur.trim() === pending.payload.body ? '' : cur));
+          setNextAction((cur) => ((cur.trim() || null) === (pending.payload.next_action ?? null) ? '' : cur));
+          setDueOn((cur) => ((cur || null) === (pending.payload.due_on ?? null) ? '' : cur));
+        }
+      }
       setReloadPrompt(null);
       setFormError(null);
-      if (hadPrompt) await onChangedRef.current(null);
+      if (hadPrompt) {
+        await onChangedRef.current(
+          reconciled ? { kind: 'success', text: 'Ghi chú vừa rồi đã được lưu và đã hiển thị trong danh sách.' } : null,
+        );
+      }
     } finally {
       if (mounted.current && ctxRef.current === capturedCtx) setReloading(false);
     }
@@ -165,14 +208,18 @@ export function LearnerCareNotesTab({
       return;
     }
     const capturedCtx = ctxRef.current;
+    const priorIds = items !== null
+      ? new Set(items.map((note) => note.id).filter((id): id is string => typeof id === 'string' && id.length > 0))
+      : null;
     setBusy(true);
     setFormError(null);
     setActionError(null);
     try {
       await createCareNote(learnerRef, checked.payload);
       if (ctxRef.current !== capturedCtx) return;
+      pendingCreateRef.current = null;
       if (!mounted.current) {
-        await onChangedRef.current(null);
+        await onChangedRef.current(null, { reloadNotes: true });
         return;
       }
       setBody('');
@@ -180,17 +227,21 @@ export function LearnerCareNotesTab({
       setDueOn('');
       await loadNotes();
       if (ctxRef.current !== capturedCtx) return;
-      await onChangedRef.current(mounted.current ? { kind: 'success', text: 'Đã lưu ghi chú chăm sóc.' } : null);
+      await onChangedRef.current(
+        mounted.current ? { kind: 'success', text: 'Đã lưu ghi chú chăm sóc.' } : null,
+        mounted.current ? undefined : { reloadNotes: true },
+      );
     } catch (caught) {
       if (ctxRef.current !== capturedCtx) return;
       const indeterminate = isIndeterminateWriteError(caught);
       const info = careNoteErrorInfo(caught, 'lưu');
       if (!mounted.current) {
-        if (info.reloadRecommended || indeterminate) await onChangedRef.current(null);
+        if (info.reloadRecommended || indeterminate) await onChangedRef.current(null, { reloadNotes: true });
         return;
       }
       setFormError(info.text);
       if (info.reloadRecommended || indeterminate) {
+        pendingCreateRef.current = { ctx: capturedCtx, payload: checked.payload, priorIds };
         setReloadPrompt({
           ctx: capturedCtx,
           text: info.reloadRecommended ? info.text : `${info.text} Hãy tải lại ghi chú để kiểm tra trước khi gửi lại.`,
@@ -213,20 +264,21 @@ export function LearnerCareNotesTab({
       await updateCareNote(note.id, { done: markDone });
       if (ctxRef.current !== capturedCtx) return;
       if (!mounted.current) {
-        await onChangedRef.current(null);
+        await onChangedRef.current(null, { reloadNotes: true });
         return;
       }
       await loadNotes();
       if (ctxRef.current !== capturedCtx) return;
       await onChangedRef.current(
         mounted.current ? { kind: 'success', text: markDone ? 'Đã đánh dấu xong.' : 'Đã mở lại ghi chú.' } : null,
+        mounted.current ? undefined : { reloadNotes: true },
       );
     } catch (caught) {
       if (ctxRef.current !== capturedCtx) return;
       const indeterminate = isIndeterminateWriteError(caught);
       const info = careNoteErrorInfo(caught, 'cập nhật');
       if (!mounted.current) {
-        if (info.reloadRecommended || indeterminate) await onChangedRef.current(null);
+        if (info.reloadRecommended || indeterminate) await onChangedRef.current(null, { reloadNotes: true });
         return;
       }
       if (info.reloadRecommended || indeterminate) {
@@ -260,19 +312,22 @@ export function LearnerCareNotesTab({
       await updateCareNote(original.id, checked.payload);
       if (ctxRef.current !== capturedCtx) return;
       if (!mounted.current) {
-        await onChangedRef.current(null);
+        await onChangedRef.current(null, { reloadNotes: true });
         return;
       }
       setEditing(null);
       await loadNotes();
       if (ctxRef.current !== capturedCtx) return;
-      await onChangedRef.current(mounted.current ? { kind: 'success', text: 'Đã cập nhật ghi chú chăm sóc.' } : null);
+      await onChangedRef.current(
+        mounted.current ? { kind: 'success', text: 'Đã cập nhật ghi chú chăm sóc.' } : null,
+        mounted.current ? undefined : { reloadNotes: true },
+      );
     } catch (caught) {
       if (ctxRef.current !== capturedCtx) return;
       const indeterminate = isIndeterminateWriteError(caught);
       const info = careNoteErrorInfo(caught, 'sửa');
       if (!mounted.current) {
-        if (info.reloadRecommended || indeterminate) await onChangedRef.current(null);
+        if (info.reloadRecommended || indeterminate) await onChangedRef.current(null, { reloadNotes: true });
         return;
       }
       if (info.reloadRecommended || indeterminate) {
@@ -299,19 +354,22 @@ export function LearnerCareNotesTab({
       await deleteCareNote(noteId);
       if (ctxRef.current !== capturedCtx) return;
       if (!mounted.current) {
-        await onChangedRef.current(null);
+        await onChangedRef.current(null, { reloadNotes: true });
         return;
       }
       setDeleting(null);
       await loadNotes();
       if (ctxRef.current !== capturedCtx) return;
-      await onChangedRef.current(mounted.current ? { kind: 'success', text: 'Đã xoá ghi chú chăm sóc.' } : null);
+      await onChangedRef.current(
+        mounted.current ? { kind: 'success', text: 'Đã xoá ghi chú chăm sóc.' } : null,
+        mounted.current ? undefined : { reloadNotes: true },
+      );
     } catch (caught) {
       if (ctxRef.current !== capturedCtx) return;
       const indeterminate = isIndeterminateWriteError(caught);
       const info = careNoteErrorInfo(caught, 'xoá');
       if (!mounted.current) {
-        if (info.reloadRecommended || indeterminate) await onChangedRef.current(null);
+        if (info.reloadRecommended || indeterminate) await onChangedRef.current(null, { reloadNotes: true });
         return;
       }
       if (indeterminate) {
