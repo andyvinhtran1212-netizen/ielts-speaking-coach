@@ -76,13 +76,22 @@ function setup() {
 const TERMINAL_RECEIPT_STATUS = new Set(['submitted', 'grading', 'graded', 'reviewed', 'delivered', 'failed']);
 const ackBody = (status = 'submitted') => ({ essay_id: 'e-1', assignment_id: ASSIGNMENT, status });
 
-function receiptHelper(essayText: string) {
-  let current: any = null;
+function receiptHelper(essayText?: string) {
+  const rows = new Map<string, any>();
+  const key = (acc: string, asg: string) => `${acc}:${asg}`;
   const helper = {
-    read: () => current,
-    begin: vi.fn((_acc: string, _asg: string, text: string) => {
-      if (!current) current = { account: ACCOUNT, assignmentId: ASSIGNMENT, essayText: essayText ?? text, requestId: '11111111-1111-4111-8111-111111111111' };
-      return current;
+    read: (acc?: string, asg?: string) => (acc && asg ? (rows.get(key(acc, asg)) ?? null) : ([...rows.values()][0] ?? null)),
+    begin: vi.fn((acc: string, asg: string, text: string) => {
+      const existing = rows.get(key(acc, asg));
+      if (existing) return existing;
+      const next = {
+        account: acc,
+        assignmentId: asg,
+        essayText: essayText !== undefined ? essayText : text,
+        requestId: '11111111-1111-4111-8111-111111111111',
+      };
+      rows.set(key(acc, asg), next);
+      return next;
     }),
     normalizeAck: (raw: any, assignmentId: string) => {
       if (!raw || typeof raw !== 'object') return null;
@@ -90,8 +99,11 @@ function receiptHelper(essayText: string) {
       if (raw.assignment_id !== assignmentId || !TERMINAL_RECEIPT_STATUS.has(raw.status)) return null;
       return { isFlagged: raw.is_flagged === true, message: typeof raw.message === 'string' ? raw.message : '' };
     },
-    remove: vi.fn(() => { current = null; }),
-    list: vi.fn(() => (current ? [current] : [])),
+    remove: vi.fn((acc?: string, asg?: string) => {
+      if (acc && asg) rows.delete(key(acc, asg));
+      else rows.clear();
+    }),
+    list: vi.fn(() => [...rows.values()]),
   };
   (window as any).WritingSubmitReceipt = helper;
   return helper;
@@ -323,4 +335,139 @@ it('after discarding the last copy keyboard focus moves to the assignment list',
   renderRetainedDrafts(ms, SUBMITTED);
   fireEvent.click(screen.getByRole('button', { name: 'Đã sao chép, bỏ bản này' }));
   expect(document.activeElement).toBe(document.getElementById('assignments-list'));
+});
+
+it('edits and autosave ack during pending spellcheck are never dropped before helper.begin', async () => {
+  const { ms, api } = setup();
+  open(ms, 'Initial.');
+  ms.allowSoftCheck = true;
+  receiptHelper();
+  const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  api.patchWith.mockResolvedValue({ assignment_id: ASSIGNMENT, updated_at: '2026-11-23T10:05:00+00:00' });
+
+  let resolveSpell: (issues: any[]) => void = () => {};
+  let spellCalls = 0;
+  const softCheck = vi.fn(() => {
+    spellCalls += 1;
+    if (spellCalls === 1) return new Promise<any[]>((res) => { resolveSpell = res; });
+    return Promise.resolve([]);
+  });
+
+  try {
+    const area = document.getElementById('modal-essay-textarea') as HTMLTextAreaElement;
+    area.value = 'Initial.';
+    const submitDone = submitFromModal(ms, false, softCheck);
+    expect(softCheck).toHaveBeenCalledWith('Initial.');
+
+    area.value = 'Initial. Edited during spellcheck.';
+    keepModalLocalDraft(ms);
+    await saveDraft(ms);
+    expect(stored()).toBeNull();
+
+    resolveSpell([]);
+    await submitDone;
+
+    expect(softCheck).toHaveBeenCalledWith('Initial. Edited during spellcheck.');
+    expect(api.postWith).toHaveBeenCalledWith(
+      '/api/writing/my-assignments/' + ASSIGNMENT + '/submit',
+      expect.objectContaining({ essay_text: 'Initial. Edited during spellcheck.' }),
+      expect.anything(),
+    );
+  } finally {
+    confirmSpy.mockRestore();
+  }
+});
+
+it('in-flight loadAssignments resolving after useLayoutEffect cleanup does not re-insert retained-drafts', async () => {
+  const originalLocation = window.location;
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    value: { ...originalLocation, search: '', replace: vi.fn() },
+  });
+  try {
+    keepLocalDraft(window.sessionStorage, { accountId: ACCOUNT, assignmentId: ASSIGNMENT, text: 'Account one unsent.', base: BASE });
+    receiptHelper('x');
+    (window as any).WritingSubmitReceipt.remove();
+
+    const makeDeferred = () => {
+      let resolve: (val: any) => void = () => {};
+      const promise = new Promise((res) => { resolve = res; });
+      return { promise, resolve };
+    };
+    let u1Assignments = makeDeferred();
+    const pendingRead = new Promise(() => {});
+    (window as any).api = {
+      get: vi.fn((path: string) => {
+        if (authState.user?.id === 'u-2') return pendingRead;
+        if (path.includes('/assignments')) return u1Assignments.promise;
+        if (path.includes('/essays')) return Promise.resolve({ essays: [] });
+        if (path.includes('/permissions')) return Promise.resolve({ has_permission: true });
+        return Promise.resolve({ prompts: [] });
+      }),
+    };
+
+    const view = render(<div>
+      <div id="content" />
+      <section><div id="assignments-list" /></section>
+      <div id="essays-list" />
+      <div id="tip-modal" className="hidden"><h2 id="tip-modal-title" /><div id="tip-modal-meta" /><div id="tip-modal-body" /></div>
+      <WritingBehavior />
+    </div>);
+
+    const list = document.getElementById('assignments-list')!;
+    const placeholder = document.createElement('div');
+    placeholder.id = 'retained-drafts';
+    const origRemove = placeholder.remove.bind(placeholder);
+    let removed1 = 0;
+    placeholder.remove = () => {
+      removed1 += 1;
+      origRemove();
+      // Simulate u-1's assignments GET resolving in the window between useLayoutEffect cleanup and passive useEffect.
+      u1Assignments.resolve({ assignments: SUBMITTED });
+    };
+    list.parentElement!.insertBefore(placeholder, list);
+
+    authState.user = { id: 'u-2' };
+    await act(async () => {
+      view.rerender(<div><div id="content" /><section><div id="assignments-list" /></section><div id="essays-list" /><div id="tip-modal" className="hidden"><h2 id="tip-modal-title" /><div id="tip-modal-meta" /><div id="tip-modal-body" /></div><WritingBehavior /></div>);
+      await Promise.resolve();
+    });
+    expect(removed1).toBe(1);
+    expect(panel()).toBeNull();
+
+    // Verify the same guard for signed-out transition (fresh mount so u-1 has an active in-flight GET).
+    cleanup();
+    u1Assignments = makeDeferred();
+    authState.status = 'signed-in';
+    authState.user = { id: ACCOUNT };
+    const view2 = render(<div>
+      <div id="content" />
+      <section><div id="assignments-list" /></section>
+      <div id="essays-list" />
+      <div id="tip-modal" className="hidden"><h2 id="tip-modal-title" /><div id="tip-modal-meta" /><div id="tip-modal-body" /></div>
+      <WritingBehavior />
+    </div>);
+    const list2 = document.getElementById('assignments-list')!;
+    const placeholder2 = document.createElement('div');
+    placeholder2.id = 'retained-drafts';
+    const origRemove2 = placeholder2.remove.bind(placeholder2);
+    let removed2 = 0;
+    placeholder2.remove = () => {
+      removed2 += 1;
+      origRemove2();
+      u1Assignments.resolve({ assignments: SUBMITTED });
+    };
+    list2.parentElement!.insertBefore(placeholder2, list2);
+
+    authState.status = 'signed-out';
+    authState.user = null;
+    await act(async () => {
+      view2.rerender(<div><div id="content" /><section><div id="assignments-list" /></section><div id="essays-list" /><div id="tip-modal" className="hidden"><h2 id="tip-modal-title" /><div id="tip-modal-meta" /><div id="tip-modal-body" /></div><WritingBehavior /></div>);
+      await Promise.resolve();
+    });
+    expect(removed2).toBe(1);
+    expect(panel()).toBeNull();
+  } finally {
+    Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
+  }
 });

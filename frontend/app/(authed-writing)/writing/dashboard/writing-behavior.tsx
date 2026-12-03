@@ -331,7 +331,12 @@ function settleModalLocalDraft(ms: ModalState, assignmentId: string, savedText: 
   const pendingReceipt = (window as any).WritingSubmitReceipt?.read?.(ms.accountId, assignmentId);
   const local = readLocalDraft(storage, ms.accountId, assignmentId);
   if (!local) {
-    if (pendingReceipt && pendingReceipt.essayText !== savedText && savedText.trim()) {
+    if (
+      pendingReceipt
+      && pendingReceipt.essayText !== savedText
+      && savedText.trim()
+      && (!($('modal-essay-textarea')) || ms.assignmentId !== assignmentId || ($('modal-essay-textarea') as HTMLTextAreaElement).value === savedText)
+    ) {
       keepLocalDraft(storage, {
         accountId: ms.accountId, assignmentId, text: savedText, base: ms.draftBase,
       });
@@ -1484,7 +1489,7 @@ function hideSpellPanel() {
   if (panel) panel.classList.add('hidden');
 }
 
-async function submitFromModal(ms: ModalState, force: boolean) {
+async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text: string) => Promise<any[]>) {
   if (!ms.assignmentId || !ms.accountId || !ms.workspaceReady || ms.dead) return;
   if (ms.draftRecovery === 'offered' && !force) return;
   const assignmentId = ms.assignmentId;
@@ -1492,15 +1497,27 @@ async function submitFromModal(ms: ModalState, force: boolean) {
   const generation = ms.openGeneration;
   const isCurrent = () => ms.accountId === accountId && ms.assignmentId === assignmentId && !ms.dead && ms.openGeneration === generation;
   const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
-  const text = textarea ? textarea.value : '';
-  const wc = countWords(text);
+  let text = textarea ? textarea.value : '';
 
   if (!force && ms.allowSoftCheck) {
-    let spellIssues: any[] = [];
-    try { spellIssues = await runSpellCheck(text); } catch (e) { spellIssues = []; }
-    if (!isCurrent()) return;
-    if (spellIssues.length) { showSpellPanel(spellIssues); return; }
+    const checkSpell = softCheck ?? runSpellCheck;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const checkedText = text;
+      let spellIssues: any[] = [];
+      try { spellIssues = await checkSpell(checkedText); } catch (e) { spellIssues = []; }
+      if (!isCurrent()) return;
+      const latestText = textarea ? textarea.value : '';
+      if (latestText !== checkedText) {
+        text = latestText;
+        continue;
+      }
+      if (spellIssues.length) { showSpellPanel(spellIssues); return; }
+      break;
+    }
   }
+
+  text = textarea ? textarea.value : text;
+  const wc = countWords(text);
 
   if (!force) {
     if (wc < 100) {
@@ -1509,6 +1526,7 @@ async function submitFromModal(ms: ModalState, force: boolean) {
     if (!confirm('Sau khi nộp bạn không thể chỉnh sửa. Bạn chắc muốn nộp bài?')) return;
   }
 
+  text = textarea ? textarea.value : text;
   const helper = (window as any).WritingSubmitReceipt;
   const receipt = helper.begin(accountId, assignmentId, text);
   const submitBtn = $('modal-btn-submit') as HTMLButtonElement | null;
@@ -2340,7 +2358,9 @@ export function WritingBehavior() {
   }, [status, bootstrapView]);
 
   useLayoutEffect(() => () => {
-    // Remove read-only content before an account/logout transition can paint.
+    // Remove read-only content and invalidate active loads before paint on account/logout switch.
+    lifecycle.page.generation += 1;
+    lifecycle.page.dead = true;
     lifecycle.page.contentNavigation?.dispose();
     lifecycle.page.contentNavigation = null;
     document.getElementById(RETAINED_DRAFTS_ID)?.remove();
