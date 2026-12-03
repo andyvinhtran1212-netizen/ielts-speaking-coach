@@ -105,7 +105,15 @@ export type CareNotePatchWire = components['schemas']['CareNotePatch'];
 function verifiedCareNote(out: unknown): CareNoteWire {
   if (typeof out === 'object' && out !== null && 'note' in out) {
     const note = (out as { note?: unknown }).note;
-    if (typeof note === 'object' && note !== null && 'body' in note && typeof (note as { body?: unknown }).body === 'string') {
+    if (
+      typeof note === 'object'
+      && note !== null
+      && 'id' in note
+      && typeof (note as { id?: unknown }).id === 'string'
+      && (note as { id: string }).id.trim().length > 0
+      && 'body' in note
+      && typeof (note as { body?: unknown }).body === 'string'
+    ) {
       return note as CareNoteWire;
     }
   }
@@ -113,7 +121,7 @@ function verifiedCareNote(out: unknown): CareNoteWire {
 }
 
 export function getCareNotes(ref: string, signal?: AbortSignal): Promise<CareNotesWire> {
-  return getBrowserJsonAt('/admin/learners/{ref}/care-notes', `${refPath(ref)}/care-notes`, signal);
+  return getBrowserJsonAt('/admin/learners/{ref}/care-notes', `${refPath(ref)}/care-notes`, signal, { rejectUnauthorized: true });
 }
 
 export async function createCareNote(ref: string, body: CareNoteInWire): Promise<CareNoteWire> {

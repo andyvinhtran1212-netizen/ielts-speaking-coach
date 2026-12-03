@@ -49,10 +49,14 @@ export function getBrowserJsonAt<Path extends ApiGetPath>(
   _contractPath: Path,
   endpoint: string,
   signal?: AbortSignal,
-  { noRedirect = false }: { noRedirect?: boolean } = {},
+  { noRedirect = false, rejectUnauthorized = false }: { noRedirect?: boolean; rejectUnauthorized?: boolean } = {},
 ): Promise<ApiGetJson<Path>> {
-  const opts = signal || noRedirect
-    ? { ...(signal ? { signal } : {}), ...(noRedirect ? { noRedirect: true } : {}) }
+  const opts = signal || noRedirect || rejectUnauthorized
+    ? {
+      ...(signal ? { signal } : {}),
+      ...(noRedirect ? { noRedirect: true } : {}),
+      ...(rejectUnauthorized ? { rejectUnauthorized: true } : {}),
+    }
     : undefined;
   return window.api.getWith<ApiGetJson<Path>>(
     endpoint,

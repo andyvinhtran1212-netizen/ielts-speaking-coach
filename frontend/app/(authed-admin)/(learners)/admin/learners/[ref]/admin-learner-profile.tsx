@@ -41,7 +41,12 @@ import { NOTIFY_HANDOFF_KEY, notifyHandoff } from '@/lib/admin-learners-model.mj
 import { assignmentHref } from '@/lib/admin-writing-assignments-model.mjs';
 
 import { LearnerAccessTab } from './learner-access-tab';
-import { LearnerCareNotesTab } from './learner-care-notes-tab';
+import {
+  careNotesContext,
+  emptyCareNotesPersistedState,
+  LearnerCareNotesTab,
+  type CareNotesPersistedState,
+} from './learner-care-notes-tab';
 import { PracticeGrantForm } from '@/components/admin/practice-grant-form';
 
 type Banner = { kind: 'success' | 'error'; text: string } | null;
@@ -95,6 +100,8 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   const learnerRefNow = useRef(learnerRef);
   learnerRefNow.current = learnerRef;
   const admin = useAdminProfile();
+  const adminIdRef = useRef(admin.id);
+  adminIdRef.current = admin.id;
   // FR-045: one learner's re-practice grant. The form reads the learner's G04
   // access itself and leaves out what they already hold.
   // The grant is tied to the admin/learner pair it was opened for (CR
@@ -105,6 +112,32 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   const [accessReload, setAccessReload] = useState(0);
   const [careNotesReload, setCareNotesReload] = useState(0);
   const [careComposeTick, setCareComposeTick] = useState(0);
+  // Lifted care-notes draft, in-flight lock, and indeterminate reload/unverified
+  // state keyed by admin + learner context so switching tabs does not unlock
+  // a pending POST or lose recovery prompts.
+  const activeCareCtx = detail ? careNotesContext(learnerRef, detail) : '';
+  const activeCareKey = detail ? `${admin.id}\0${activeCareCtx}` : '';
+  const activeCareKeyRef = useRef(activeCareKey);
+  activeCareKeyRef.current = activeCareKey;
+  const [careNotesState, setCareNotesState] = useState<{ key: string; value: CareNotesPersistedState } | null>(null);
+  useEffect(() => {
+    setCareNotesState((prev) => (prev && prev.key === activeCareKey ? prev : null));
+  }, [activeCareKey]);
+  const activeCareState = careNotesState && careNotesState.key === activeCareKey
+    ? careNotesState.value
+    : emptyCareNotesPersistedState(activeCareCtx);
+  const updateCareNotesState = useCallback((
+    targetCtx: string,
+    updater: (prev: CareNotesPersistedState) => CareNotesPersistedState,
+  ) => {
+    const currentKey = activeCareKeyRef.current;
+    if (!currentKey || !targetCtx) return;
+    if (`${adminIdRef.current}\0${targetCtx}` !== currentKey) return;
+    setCareNotesState((prev) => {
+      const base = prev && prev.key === currentKey ? prev.value : emptyCareNotesPersistedState(targetCtx);
+      return { key: currentKey, value: updater(base) };
+    });
+  }, []);
   const overviewSeq = useRef(0);
   // Read through refs: the router object and the query are not stable across renders.
   const routerRef = useRef(router);
@@ -266,6 +299,8 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
           detail={detail}
           focusComposeTick={careComposeTick}
           reloadKey={careNotesReload}
+          persistedState={activeCareState}
+          onPersistedStateChange={updateCareNotesState}
           onChanged={async (next, opts) => {
             if (learnerRef !== learnerRefNow.current) return;
             if (next) setBanner(next);

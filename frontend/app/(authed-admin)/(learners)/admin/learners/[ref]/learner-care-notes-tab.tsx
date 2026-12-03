@@ -27,17 +27,46 @@ import {
 
 type Banner = { kind: 'success' | 'error'; text: string };
 type Editing = { ctx: string; id: string; body: string; nextAction: string; dueOn: string };
-type ReloadPrompt = { ctx: string; text: string; lockCreate: boolean; lockNotes: boolean };
 type CareNoteChangedOpts = { reloadNotes?: boolean };
-type UnverifiedCreate = { ctx: string; confirmedNoteId: string | null };
+export type CareNotesReloadPrompt = { ctx: string; text: string; lockCreate: boolean; lockNotes: boolean };
+export type CareNotesPersistedState = {
+  ctx: string;
+  body: string;
+  nextAction: string;
+  dueOn: string;
+  formError: string | null;
+  actionError: string | null;
+  unverifiedCreate: boolean;
+  reloadPrompt: CareNotesReloadPrompt | null;
+  busy: boolean;
+};
+
+export function emptyCareNotesPersistedState(ctx: string): CareNotesPersistedState {
+  return {
+    ctx,
+    body: '',
+    nextAction: '',
+    dueOn: '',
+    formError: null,
+    actionError: null,
+    unverifiedCreate: false,
+    reloadPrompt: null,
+    busy: false,
+  };
+}
 
 function isIndeterminateWriteError(caught: unknown): boolean {
   const err = (caught ?? {}) as { status?: unknown; code?: unknown };
   const code = typeof err.code === 'string' ? err.code : '';
   if (code === 'care_note_saved_unreadable') return true;
-  if (code === 'care_notes_unavailable') return false;
   const status = typeof err.status === 'number' ? err.status : null;
   return status === null || status >= 500;
+}
+
+function reloadPromptText(info: { text: string; reloadRecommended: boolean }, retryVerb = 'thử lại'): string {
+  return info.reloadRecommended
+    ? info.text
+    : `${info.text} Hãy tải lại ghi chú để kiểm tra trước khi ${retryVerb}.`;
 }
 
 export function careNotesContext(learnerRef: string, detail: LearnerDetailWire): string {
@@ -49,12 +78,16 @@ export function LearnerCareNotesTab({
   detail,
   focusComposeTick = 0,
   reloadKey = 0,
+  persistedState,
+  onPersistedStateChange,
   onChanged,
 }: {
   learnerRef: string;
   detail: LearnerDetailWire;
   focusComposeTick?: number;
   reloadKey?: number;
+  persistedState?: CareNotesPersistedState;
+  onPersistedStateChange?: (targetCtx: string, updater: (prev: CareNotesPersistedState) => CareNotesPersistedState) => void;
   onChanged: (banner: Banner | null, opts?: CareNoteChangedOpts) => Promise<void> | void;
 }) {
   const ctx = careNotesContext(learnerRef, detail);
@@ -75,36 +108,47 @@ export function LearnerCareNotesTab({
   const items = notesFor && notesFor.ctx === ctx ? notesFor.items : null;
   const loadError = notesFor && notesFor.ctx === ctx ? notesFor.error : null;
 
-  const [body, setBody] = useState('');
-  const [nextAction, setNextAction] = useState('');
-  const [dueOn, setDueOn] = useState('');
-  const [formError, setFormError] = useState<string | null>(null);
-  const [unverifiedCreate, setUnverifiedCreate] = useState<UnverifiedCreate | null>(null);
+  const [localPersisted, setLocalPersisted] = useState<CareNotesPersistedState>(() => emptyCareNotesPersistedState(ctx));
+  const state = persistedState && persistedState.ctx === ctx
+    ? persistedState
+    : localPersisted.ctx === ctx
+      ? localPersisted
+      : emptyCareNotesPersistedState(ctx);
+  const { body, nextAction, dueOn, formError, actionError, unverifiedCreate, reloadPrompt, busy } = state;
+
+  const updateState = useCallback((
+    targetCtx: string,
+    updater: (prev: CareNotesPersistedState) => CareNotesPersistedState,
+  ) => {
+    if (onPersistedStateChange) {
+      onPersistedStateChange(targetCtx, updater);
+      return;
+    }
+    setLocalPersisted((prev) => {
+      const base = prev.ctx === targetCtx ? prev : emptyCareNotesPersistedState(targetCtx);
+      return updater(base);
+    });
+  }, [onPersistedStateChange]);
+
+  const setBody = (v: string) => updateState(ctxRef.current, (prev) => ({ ...prev, body: v }));
+  const setNextAction = (v: string) => updateState(ctxRef.current, (prev) => ({ ...prev, nextAction: v }));
+  const setDueOn = (v: string) => updateState(ctxRef.current, (prev) => ({ ...prev, dueOn: v }));
+  const setFormError = (v: string | null) => updateState(ctxRef.current, (prev) => ({ ...prev, formError: v }));
 
   const [editing, setEditing] = useState<Editing | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<{ ctx: string; note: CareNoteWire } | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [reloadPrompt, setReloadPrompt] = useState<ReloadPrompt | null>(null);
   const [reloading, setReloading] = useState(false);
-  const [busy, setBusy] = useState(false);
 
-  // Reset form and local edit/confirm state when switching learners.
+  // Reset local edit/confirm state (and local fallback state) when switching learners.
   useEffect(() => {
-    setUnverifiedCreate(null);
-    setBody('');
-    setNextAction('');
-    setDueOn('');
-    setFormError(null);
+    setLocalPersisted(emptyCareNotesPersistedState(ctx));
     setEditing(null);
     setEditError(null);
     setDeleting(null);
     setDeleteError(null);
-    setActionError(null);
-    setReloadPrompt(null);
     setReloading(false);
-    setBusy(false);
   }, [ctx]);
 
   useEffect(() => {
@@ -118,7 +162,10 @@ export function LearnerCareNotesTab({
     try {
       const out = await getCareNotes(learnerRef, signal);
       if (signal?.aborted || !mounted.current || ctxRef.current !== capturedCtx || seq !== loadSeq.current) return { ok: false };
-      const nextItems = Array.isArray(out?.items) ? out.items : [];
+      if (!out || typeof out !== 'object' || Array.isArray(out) || !Array.isArray(out.items)) {
+        throw new Error('Máy chủ trả về danh sách ghi chú không hợp lệ.');
+      }
+      const nextItems = out.items;
       setNotesFor({ ctx: capturedCtx, items: nextItems, error: null });
       return { ok: true, items: nextItems };
     } catch (caught) {
@@ -146,43 +193,35 @@ export function LearnerCareNotesTab({
     return () => { ac.abort(); };
   }, [reloadKey, loadNotes]);
 
+  const activePrompt = reloadPrompt && reloadPrompt.ctx === ctx ? reloadPrompt : null;
+  const activeReload = activePrompt ? activePrompt.text : null;
+  const createLocked = Boolean(activePrompt?.lockCreate || unverifiedCreate);
+  const notesLocked = Boolean(activePrompt?.lockNotes);
+
   const reloadAll = async () => {
     if (busy || reloading) return;
     const capturedCtx = ctxRef.current;
-    const hadPrompt = Boolean(reloadPrompt && reloadPrompt.ctx === capturedCtx);
+    const hadPrompt = Boolean(activePrompt);
     setReloading(true);
-    setActionError(null);
+    updateState(capturedCtx, (prev) => ({ ...prev, actionError: null }));
     setEditError(null);
     setDeleteError(null);
     try {
       const result = await loadNotes();
       if (!result.ok || !mounted.current || ctxRef.current !== capturedCtx) return;
-      const pending = unverifiedCreate && unverifiedCreate.ctx === capturedCtx ? unverifiedCreate : null;
-      let verifiedCreated = false;
-      if (pending?.confirmedNoteId && result.items.some((note) => note.id === pending.confirmedNoteId)) {
-        verifiedCreated = true;
-        setUnverifiedCreate(null);
-        setBody('');
-        setNextAction('');
-        setDueOn('');
-      }
-      setReloadPrompt(null);
-      setFormError(null);
+      updateState(capturedCtx, (prev) => ({
+        ...prev,
+        reloadPrompt: null,
+        formError: null,
+        actionError: null,
+      }));
       if (hadPrompt) {
-        await onChangedRef.current(
-          verifiedCreated ? { kind: 'success', text: 'Ghi chú vừa rồi đã được lưu và đã hiển thị trong danh sách.' } : null,
-        );
+        await onChangedRef.current(null);
       }
     } finally {
       if (mounted.current && ctxRef.current === capturedCtx) setReloading(false);
     }
   };
-
-  const activePrompt = reloadPrompt && reloadPrompt.ctx === ctx ? reloadPrompt : null;
-  const activeReload = activePrompt ? activePrompt.text : null;
-  const activeUnverified = unverifiedCreate && unverifiedCreate.ctx === ctx ? unverifiedCreate : null;
-  const createLocked = Boolean(activePrompt?.lockCreate || activeUnverified);
-  const notesLocked = Boolean(activePrompt?.lockNotes);
 
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -193,20 +232,22 @@ export function LearnerCareNotesTab({
       return;
     }
     const capturedCtx = ctxRef.current;
-    setBusy(true);
-    setFormError(null);
-    setActionError(null);
+    updateState(capturedCtx, (prev) => ({ ...prev, busy: true, formError: null, actionError: null }));
     try {
       await createCareNote(learnerRef, checked.payload);
       if (ctxRef.current !== capturedCtx) return;
-      setUnverifiedCreate(null);
+      updateState(capturedCtx, (prev) => ({
+        ...prev,
+        body: '',
+        nextAction: '',
+        dueOn: '',
+        formError: null,
+        unverifiedCreate: false,
+      }));
       if (!mounted.current) {
         await onChangedRef.current(null, { reloadNotes: true });
         return;
       }
-      setBody('');
-      setNextAction('');
-      setDueOn('');
       await loadNotes();
       if (ctxRef.current !== capturedCtx) return;
       await onChangedRef.current(
@@ -217,25 +258,25 @@ export function LearnerCareNotesTab({
       if (ctxRef.current !== capturedCtx) return;
       const indeterminate = isIndeterminateWriteError(caught);
       const info = careNoteErrorInfo(caught, 'lưu');
-      if (!mounted.current) {
-        if (info.reloadRecommended || indeterminate) await onChangedRef.current(null, { reloadNotes: true });
-        return;
-      }
-      setFormError(info.text);
-      if (info.reloadRecommended || indeterminate) {
-        const noteId = typeof (caught as { noteId?: unknown })?.noteId === 'string'
-          ? (caught as { noteId: string }).noteId
-          : '';
-        setUnverifiedCreate({ ctx: capturedCtx, confirmedNoteId: noteId || null });
-        setReloadPrompt({
+      const nextPrompt = info.reloadRecommended || indeterminate
+        ? {
           ctx: capturedCtx,
-          text: info.reloadRecommended ? info.text : `${info.text} Hãy tải lại ghi chú để kiểm tra trước khi gửi lại.`,
+          text: reloadPromptText(info, 'gửi lại'),
           lockCreate: true,
           lockNotes: true,
-        });
+        }
+        : null;
+      updateState(capturedCtx, (prev) => ({
+        ...prev,
+        formError: info.text,
+        ...(nextPrompt ? { unverifiedCreate: true, reloadPrompt: nextPrompt } : {}),
+      }));
+      if (!mounted.current) {
+        if (nextPrompt) await onChangedRef.current(null);
+        return;
       }
     } finally {
-      if (mounted.current && ctxRef.current === capturedCtx) setBusy(false);
+      updateState(capturedCtx, (prev) => (prev.busy ? { ...prev, busy: false } : prev));
     }
   };
 
@@ -243,8 +284,7 @@ export function LearnerCareNotesTab({
     if (busy || notesLocked || !canToggleDoneNote(note) || !note.id) return;
     const capturedCtx = ctxRef.current;
     const markDone = !note.done_at;
-    setBusy(true);
-    setActionError(null);
+    updateState(capturedCtx, (prev) => ({ ...prev, busy: true, actionError: null }));
     try {
       await updateCareNote(note.id, { done: markDone });
       if (ctxRef.current !== capturedCtx) return;
@@ -262,17 +302,22 @@ export function LearnerCareNotesTab({
       if (ctxRef.current !== capturedCtx) return;
       const indeterminate = isIndeterminateWriteError(caught);
       const info = careNoteErrorInfo(caught, 'cập nhật');
-      if (!mounted.current) {
-        if (info.reloadRecommended || indeterminate) await onChangedRef.current(null, { reloadNotes: true });
-        return;
-      }
       if (info.reloadRecommended || indeterminate) {
-        setReloadPrompt({ ctx: capturedCtx, text: info.text, lockCreate: indeterminate, lockNotes: true });
+        updateState(capturedCtx, (prev) => ({
+          ...prev,
+          reloadPrompt: {
+            ctx: capturedCtx,
+            text: indeterminate ? reloadPromptText(info, 'thử lại') : info.text,
+            lockCreate: indeterminate,
+            lockNotes: true,
+          },
+        }));
+        if (!mounted.current) await onChangedRef.current(null);
       } else {
-        setActionError(info.text);
+        updateState(capturedCtx, (prev) => ({ ...prev, actionError: info.text }));
       }
     } finally {
-      if (mounted.current && ctxRef.current === capturedCtx) setBusy(false);
+      updateState(capturedCtx, (prev) => (prev.busy ? { ...prev, busy: false } : prev));
     }
   };
 
@@ -290,9 +335,8 @@ export function LearnerCareNotesTab({
       return;
     }
     const capturedCtx = ctxRef.current;
-    setBusy(true);
+    updateState(capturedCtx, (prev) => ({ ...prev, busy: true, actionError: null }));
     setEditError(null);
-    setActionError(null);
     try {
       await updateCareNote(original.id, checked.payload);
       if (ctxRef.current !== capturedCtx) return;
@@ -311,20 +355,23 @@ export function LearnerCareNotesTab({
       if (ctxRef.current !== capturedCtx) return;
       const indeterminate = isIndeterminateWriteError(caught);
       const info = careNoteErrorInfo(caught, 'sửa');
-      if (!mounted.current) {
-        if (info.reloadRecommended || indeterminate) await onChangedRef.current(null, { reloadNotes: true });
-        return;
-      }
       if (info.reloadRecommended || indeterminate) {
-        // On 503 care_note_saved_unreadable or 409 note_locked / 404, close blind
-        // edit submission and surface the reload prompt so changes are not re-sent.
-        setEditing(null);
-        setReloadPrompt({ ctx: capturedCtx, text: info.text, lockCreate: indeterminate, lockNotes: true });
-      } else {
+        if (mounted.current) setEditing(null);
+        updateState(capturedCtx, (prev) => ({
+          ...prev,
+          reloadPrompt: {
+            ctx: capturedCtx,
+            text: indeterminate ? reloadPromptText(info, 'thử lại') : info.text,
+            lockCreate: indeterminate,
+            lockNotes: true,
+          },
+        }));
+        if (!mounted.current) await onChangedRef.current(null);
+      } else if (mounted.current) {
         setEditError(info.text);
       }
     } finally {
-      if (mounted.current && ctxRef.current === capturedCtx) setBusy(false);
+      updateState(capturedCtx, (prev) => (prev.busy ? { ...prev, busy: false } : prev));
     }
   };
 
@@ -332,9 +379,8 @@ export function LearnerCareNotesTab({
     if (busy || notesLocked || !deleting || deleting.ctx !== ctx || !deleting.note.id) return;
     const capturedCtx = ctxRef.current;
     const noteId = deleting.note.id;
-    setBusy(true);
+    updateState(capturedCtx, (prev) => ({ ...prev, busy: true, actionError: null }));
     setDeleteError(null);
-    setActionError(null);
     try {
       await deleteCareNote(noteId);
       if (ctxRef.current !== capturedCtx) return;
@@ -353,21 +399,29 @@ export function LearnerCareNotesTab({
       if (ctxRef.current !== capturedCtx) return;
       const indeterminate = isIndeterminateWriteError(caught);
       const info = careNoteErrorInfo(caught, 'xoá');
-      if (!mounted.current) {
-        if (info.reloadRecommended || indeterminate) await onChangedRef.current(null, { reloadNotes: true });
-        return;
-      }
       if (indeterminate) {
-        setDeleting(null);
-        setReloadPrompt({ ctx: capturedCtx, text: info.text, lockCreate: true, lockNotes: true });
+        if (mounted.current) setDeleting(null);
+        updateState(capturedCtx, (prev) => ({
+          ...prev,
+          reloadPrompt: {
+            ctx: capturedCtx,
+            text: reloadPromptText(info, 'thử lại'),
+            lockCreate: true,
+            lockNotes: true,
+          },
+        }));
+        if (!mounted.current) await onChangedRef.current(null);
       } else {
-        setDeleteError(info.text);
+        if (mounted.current) setDeleteError(info.text);
         if (info.reloadRecommended) {
-          setReloadPrompt({ ctx: capturedCtx, text: info.text, lockCreate: false, lockNotes: false });
+          updateState(capturedCtx, (prev) => ({
+            ...prev,
+            reloadPrompt: { ctx: capturedCtx, text: info.text, lockCreate: false, lockNotes: false },
+          }));
         }
       }
     } finally {
-      if (mounted.current && ctxRef.current === capturedCtx) setBusy(false);
+      updateState(capturedCtx, (prev) => (prev.busy ? { ...prev, busy: false } : prev));
     }
   };
 
@@ -414,7 +468,7 @@ export function LearnerCareNotesTab({
             </label>
           </div>
           {formError ? <p className="la-warning" role="alert">{formError}</p> : null}
-          {activeUnverified && !activePrompt ? (
+          {unverifiedCreate && !activePrompt ? (
             <div className="la-warning" role="alert">
               <span>
                 Chưa xác minh được lần gửi vừa rồi đã lưu trên máy chủ hay chưa. Kiểm tra danh sách bên dưới rồi chọn mở khoá để gửi lại hoặc xoá bản nháp này.
@@ -423,7 +477,7 @@ export function LearnerCareNotesTab({
                 type="button"
                 className="adm-btn-secondary"
                 disabled={busy}
-                onClick={() => setUnverifiedCreate(null)}
+                onClick={() => updateState(ctxRef.current, (prev) => ({ ...prev, unverifiedCreate: false }))}
               >
                 Cho phép gửi lại
               </button>{' '}
@@ -431,13 +485,14 @@ export function LearnerCareNotesTab({
                 type="button"
                 className="adm-btn-secondary"
                 disabled={busy}
-                onClick={() => {
-                  setUnverifiedCreate(null);
-                  setBody('');
-                  setNextAction('');
-                  setDueOn('');
-                  setFormError(null);
-                }}
+                onClick={() => updateState(ctxRef.current, (prev) => ({
+                  ...prev,
+                  unverifiedCreate: false,
+                  body: '',
+                  nextAction: '',
+                  dueOn: '',
+                  formError: null,
+                }))}
               >
                 Xoá bản nháp
               </button>

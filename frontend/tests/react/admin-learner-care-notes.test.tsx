@@ -376,7 +376,7 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     expect(screen.queryByRole('button', { name: 'Tải lại ghi chú' })).toBeNull();
   });
 
-  it('keeps compose draft and prevents duplicate POST on indeterminate create failure until reload succeeds', async () => {
+  it('keeps compose draft and prevents duplicate POST on indeterminate network or 503 care_notes_unavailable failure until reload succeeds', async () => {
     let notes = [initialNote];
     api.getWith.mockImplementation((path: string) => {
       if (String(path).endsWith('/care-notes')) return Promise.resolve({ items: notes });
@@ -384,14 +384,16 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     });
     api.postWith.mockImplementationOnce(async () => {
       notes = [{ ...editableNote, id: 'note-committed', body: 'Ghi chú chưa đọc lại' }, ...notes];
-      throw Object.assign(new Error('Đã lưu thay đổi nhưng chưa đọc lại được. Tải lại trang, đừng gửi lại.'), {
-        status: 503,
-        code: 'care_note_saved_unreadable',
-      });
+      throw new TypeError('Failed to fetch');
     });
 
     render(<AdminLearnerProfile learnerRef={U} />);
     await screen.findByText('Mục tiêu ban đầu từ lúc nhập học');
+    expect(api.getWith).toHaveBeenCalledWith(
+      `/admin/learners/${U}/care-notes`,
+      undefined,
+      expect.objectContaining({ rejectUnauthorized: true }),
+    );
 
     const textarea = screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement;
     fireEvent.change(textarea, { target: { value: 'Ghi chú chưa đọc lại' } });
@@ -407,7 +409,6 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     fireEvent.click(reloadBtn);
     const list = await screen.findByRole('list');
     await within(list).findByText('Ghi chú chưa đọc lại');
-    // Without a server-confirmed note ID, keep the draft and anti-duplicate lock in unverified state (no false success).
     expect(textarea.value).toBe('Ghi chú chưa đọc lại');
     expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(/Chưa xác minh được lần gửi vừa rồi/)).toBeTruthy();
@@ -421,6 +422,19 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     expect(textarea.value).toBe('');
     expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(false);
     expect(api.postWith).toHaveBeenCalledTimes(1);
+
+    // Real backend outage shape on POST (503 care_notes_unavailable) must also lock and demand reload.
+    api.postWith.mockRejectedValueOnce(
+      Object.assign(new Error('Chưa kết nối được bảng ghi chú chăm sóc.'), {
+        status: 503,
+        code: 'care_notes_unavailable',
+      }),
+    );
+    fireEvent.change(textarea, { target: { value: 'Ghi chú lúc DB lỗi 503' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu ghi chú' }));
+    await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    expect(textarea.value).toBe('Ghi chú lúc DB lỗi 503');
+    expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('keeps draft and unverified state without claiming success when POST fails before initial load and reload returns an older matching note', async () => {
@@ -596,7 +610,8 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Ghi chú chăm sóc' }));
     rerender(<AdminLearnerProfile learnerRef={U} />);
     await screen.findByText('Mục tiêu ban đầu từ lúc nhập học');
-    expect(screen.queryByText('Bản mới sau khi quay lại tab')).toBeNull();
+    expect(within(screen.getByRole('list')).queryByText('Bản mới sau khi quay lại tab')).toBeNull();
+    expect((screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement).disabled).toBe(true);
 
     // Now the in-flight write resolves on the server: reopened tab MUST reload and display the new note.
     const created = { ...editableNote, id: 'note-reopened', body: 'Bản mới sau khi quay lại tab' };
@@ -606,6 +621,123 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
       await Promise.resolve();
     });
 
-    await screen.findByText('Bản mới sau khi quay lại tab');
+    await within(screen.getByRole('list')).findByText('Bản mới sau khi quay lại tab');
+    expect((screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement).value).toBe('');
+  });
+
+  it('keeps reload lock and prior items intact when GET reload returns null or malformed payload, and rejects missing note id on write', async () => {
+    let listReadAttempt = 0;
+    api.getWith.mockImplementation((path: string) => {
+      if (String(path).endsWith('/care-notes')) {
+        listReadAttempt += 1;
+        if (listReadAttempt === 2) return Promise.resolve(null);
+        if (listReadAttempt === 3) return Promise.resolve({});
+        return Promise.resolve({ items: [editableNote, initialNote] });
+      }
+      return Promise.resolve(detail());
+    });
+    api.postWith.mockResolvedValueOnce({ note: { body: 'Thiếu id' } });
+
+    render(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Đã trao đổi lộ trình Task 2');
+
+    const textarea = screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: 'Thiếu id' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu ghi chú' }));
+
+    const reloadBtn = await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    expect(textarea.value).toBe('Thiếu id');
+    expect(screen.queryByText('Đã lưu ghi chú chăm sóc.')).toBeNull();
+
+    // First reload returns null (e.g. silent 401 redirect without throw): lock and prior list MUST stay intact.
+    fireEvent.click(reloadBtn);
+    await waitFor(() => { expect(listReadAttempt).toBe(2); });
+    expect(screen.getByRole('button', { name: 'Tải lại ghi chú' })).toBeTruthy();
+    expect(screen.getByText('Đã trao đổi lộ trình Task 2')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Second reload returns malformed {}: lock and prior list MUST STILL stay intact.
+    fireEvent.click(screen.getByRole('button', { name: 'Tải lại ghi chú' }));
+    await waitFor(() => { expect(listReadAttempt).toBe(3); });
+    expect(screen.getByRole('button', { name: 'Tải lại ghi chú' })).toBeTruthy();
+    expect(screen.getByText('Đã trao đổi lộ trình Task 2')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('keeps pending POST locked across tab switch and preserves 503 care_notes_unavailable lock/draft after returning', async () => {
+    let rejectCreate: (err: unknown) => void = () => undefined;
+    api.postWith.mockImplementationOnce(() => new Promise((_r, reject) => { rejectCreate = reject; }));
+    api.getWith.mockImplementation((path: string) => {
+      if (String(path).endsWith('/overview')) {
+        return Promise.resolve({
+          sources_failed: [],
+          alerts: { open: [], checked_off: [], undecided: [] },
+          goal: { admin: { target_band: null, target_date: null }, learner: { target_band: null, exam_date: null }, conflict: false, estimated_band: null },
+          continuity: { weeks: [], streak_days: 0, minutes_this_week: 0, minutes_last_week: 0 },
+          assigned: { on_time: 0, late: 0, missing: 0, undecided: 0, open: [], overdue: [] },
+          scores: { grammar: [], writing: [], speaking: [], mock: [], milestones: null },
+          side: { due_notes: [], courses: null, credits_left: null, credits_carried: null },
+        });
+      }
+      if (String(path).endsWith('/care-notes')) return Promise.resolve({ items: [editableNote, initialNote] });
+      return Promise.resolve(detail());
+    });
+
+    const { rerender } = render(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Đã trao đổi lộ trình Task 2');
+
+    fireEvent.change(screen.getByLabelText('Nội dung ghi chú'), { target: { value: 'Nháp qua chuyển tab' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu ghi chú' }));
+
+    // Leave to Tổng quan and return to Ghi chú while POST is still pending.
+    fireEvent.click(screen.getByRole('link', { name: 'Tổng quan' }));
+    rerender(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Mục tiêu và ngày thi');
+
+    fireEvent.click(screen.getByRole('link', { name: 'Ghi chú chăm sóc' }));
+    rerender(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Đã trao đổi lộ trình Task 2');
+
+    // Reopened tab MUST keep draft and in-flight lock so a second click cannot duplicate POST.
+    const reopenedTextarea = screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement;
+    expect(reopenedTextarea.value).toBe('Nháp qua chuyển tab');
+    expect(reopenedTextarea.disabled).toBe(true);
+    const busyBtn = screen.getByRole('button', { name: 'Đang lưu…' }) as HTMLButtonElement;
+    expect(busyBtn.disabled).toBe(true);
+    fireEvent.submit(reopenedTextarea.closest('form') as HTMLFormElement);
+    expect(api.postWith).toHaveBeenCalledTimes(1);
+
+    // When the in-flight POST later fails with 503 care_notes_unavailable, the reopened tab locks & preserves draft.
+    await act(async () => {
+      rejectCreate(Object.assign(new Error('Chưa kết nối được bảng ghi chú chăm sóc.'), {
+        status: 503,
+        code: 'care_notes_unavailable',
+      }));
+      await Promise.resolve();
+    });
+
+    await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    expect((screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement).value).toBe('Nháp qua chuyển tab');
+    expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('treats 503 care_notes_unavailable on PATCH as indeterminate and requires reload before retrying', async () => {
+    api.patch.mockRejectedValueOnce(
+      Object.assign(new Error('Chưa kết nối được bảng ghi chú chăm sóc.'), {
+        status: 503,
+        code: 'care_notes_unavailable',
+      }),
+    );
+
+    render(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Đã trao đổi lộ trình Task 2');
+
+    const card = screen.getByText('Đã trao đổi lộ trình Task 2').closest('.lp-note-card') as HTMLElement;
+    fireEvent.click(within(card).getByRole('button', { name: 'Đánh dấu xong' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByRole('button', { name: 'Tải lại ghi chú' })).toBeTruthy();
+    expect((within(card).getByRole('button', { name: 'Đánh dấu xong' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
