@@ -26,7 +26,16 @@ import {
 } from '@/lib/admin-learner-profile-model.mjs';
 
 type Banner = { kind: 'success' | 'error'; text: string };
-export type EditingCareNote = { ctx: string; id: string; body: string; nextAction: string; dueOn: string };
+export type EditingCareNote = {
+  ctx: string;
+  id: string;
+  body: string;
+  nextAction: string;
+  dueOn: string;
+  origBody: string;
+  origNextAction: string;
+  origDueOn: string;
+};
 type CareNoteChangedOpts = { reloadNotes?: boolean };
 export type CareNotesReloadPrompt = { ctx: string; text: string; lockCreate: boolean; lockNotes: boolean };
 export type CareNotesPersistedState = {
@@ -205,16 +214,26 @@ export function LearnerCareNotesTab({
       setNotesFor({ ctx: capturedCtx, items: nextItems, error: null });
       updateState(capturedCtx, (prev) => {
         if (!prev.acknowledgedCreateId) return prev;
-        if (!nextItems.some((item) => item.id === prev.acknowledgedCreateId)) return prev;
+        if (nextItems.some((item) => item.id === prev.acknowledgedCreateId)) {
+          return {
+            ...prev,
+            body: '',
+            nextAction: '',
+            dueOn: '',
+            formError: null,
+            unverifiedCreate: false,
+            acknowledgedCreateId: null,
+            reloadPrompt: prev.reloadPrompt?.ctx === capturedCtx ? null : prev.reloadPrompt,
+          };
+        }
         return {
           ...prev,
-          body: '',
-          nextAction: '',
-          dueOn: '',
-          formError: null,
-          unverifiedCreate: false,
-          acknowledgedCreateId: null,
-          reloadPrompt: prev.reloadPrompt?.ctx === capturedCtx ? null : prev.reloadPrompt,
+          reloadPrompt: {
+            ctx: capturedCtx,
+            text: 'Đã lưu ghi chú nhưng danh sách vừa đọc chưa có bản ghi mới. Nhấn Tải lại ghi chú để cập nhật danh sách.',
+            lockCreate: true,
+            lockNotes: true,
+          },
         };
       });
       return { ok: true, items: nextItems };
@@ -234,10 +253,15 @@ export function LearnerCareNotesTab({
     }
   }, [learnerRef]);
 
+  const ownerAbortRef = useRef<AbortController | null>(null);
   useEffect(() => {
     const ac = new AbortController();
+    ownerAbortRef.current = ac;
     void loadNotes(ac.signal);
-    return () => { ac.abort(); };
+    return () => {
+      ac.abort();
+      if (ownerAbortRef.current === ac) ownerAbortRef.current = null;
+    };
   }, [ctx, loadNotes]);
 
   useEffect(() => {
@@ -262,7 +286,7 @@ export function LearnerCareNotesTab({
     setEditError(null);
     setDeleteError(null);
     try {
-      const result = await loadNotes();
+      const result = await loadNotes(ownerAbortRef.current?.signal);
       if (!result.ok || !mounted.current || ctxRef.current !== capturedCtx) return;
       const confirmedAckCreate = Boolean(ackIdBefore && result.items.some((item) => item.id === ackIdBefore));
       updateState(capturedCtx, (prev) => {
@@ -270,7 +294,9 @@ export function LearnerCareNotesTab({
         const keepEditing = currentEditing && currentEditing.ctx === capturedCtx
           ? result.items.some((item) => item.id === currentEditing.id && canEditOrDeleteNote(item))
           : false;
-        const clearAck = Boolean(prev.acknowledgedCreateId || ackIdBefore);
+        const confirmedNow = Boolean(prev.acknowledgedCreateId && result.items.some((item) => item.id === prev.acknowledgedCreateId));
+        const clearAck = confirmedAckCreate || confirmedNow;
+        const stillWaitingAck = (Boolean(prev.acknowledgedCreateId) || Boolean(ackIdBefore)) && !clearAck;
         return {
           ...prev,
           ...(clearAck ? {
@@ -280,7 +306,14 @@ export function LearnerCareNotesTab({
             acknowledgedCreateId: null,
             unverifiedCreate: false,
           } : {}),
-          reloadPrompt: null,
+          reloadPrompt: stillWaitingAck
+            ? prev.reloadPrompt ?? {
+                ctx: capturedCtx,
+                text: 'Đã lưu ghi chú nhưng danh sách vừa đọc chưa có bản ghi mới. Nhấn Tải lại ghi chú để cập nhật danh sách.',
+                lockCreate: true,
+                lockNotes: true,
+              }
+            : null,
           formError: null,
           actionError: null,
           editing: keepEditing ? currentEditing : null,
@@ -289,7 +322,7 @@ export function LearnerCareNotesTab({
       });
       if (confirmedAckCreate) {
         await onChangedRef.current({ kind: 'success', text: 'Đã lưu ghi chú chăm sóc.' });
-      } else if (hadPrompt) {
+      } else if (hadPrompt && !ackIdBefore) {
         await onChangedRef.current(null);
       }
     } finally {
@@ -310,23 +343,23 @@ export function LearnerCareNotesTab({
     try {
       const created = await createCareNote(learnerRef, checked.payload);
       if (ctxRef.current !== capturedCtx) return;
+      updateState(capturedCtx, (prev) => ({
+        ...prev,
+        formError: null,
+        unverifiedCreate: false,
+        acknowledgedCreateId: created.id,
+      }));
       if (!mounted.current) {
-        updateState(capturedCtx, (prev) => ({
-          ...prev,
-          body: '',
-          nextAction: '',
-          dueOn: '',
-          formError: null,
-          unverifiedCreate: false,
-          acknowledgedCreateId: null,
-        }));
         await onChangedRef.current(null, { reloadNotes: true });
         return;
       }
-      const readResult = await loadNotes();
+      const readResult = await loadNotes(ownerAbortRef.current?.signal);
       if (ctxRef.current !== capturedCtx) return;
-      if (!readResult.ok) {
-        const msg = 'Đã lưu ghi chú, chưa làm mới danh sách. Nhấn Tải lại ghi chú để cập nhật danh sách.';
+      const confirmed = readResult.ok && readResult.items.some((item) => item.id === created.id);
+      if (!confirmed) {
+        const msg = readResult.ok
+          ? 'Đã lưu ghi chú nhưng danh sách vừa đọc chưa có bản ghi mới. Nhấn Tải lại ghi chú để cập nhật danh sách.'
+          : 'Đã lưu ghi chú, chưa làm mới danh sách. Nhấn Tải lại ghi chú để cập nhật danh sách.';
         updateState(capturedCtx, (prev) => ({
           ...prev,
           formError: null,
@@ -341,15 +374,6 @@ export function LearnerCareNotesTab({
         }));
         return;
       }
-      updateState(capturedCtx, (prev) => ({
-        ...prev,
-        body: '',
-        nextAction: '',
-        dueOn: '',
-        formError: null,
-        unverifiedCreate: false,
-        acknowledgedCreateId: null,
-      }));
       await onChangedRef.current(
         mounted.current ? { kind: 'success', text: 'Đã lưu ghi chú chăm sóc.' } : null,
         mounted.current ? undefined : { reloadNotes: true },
@@ -392,13 +416,17 @@ export function LearnerCareNotesTab({
         await onChangedRef.current(null, { reloadNotes: true });
         return;
       }
-      const readResult = await loadNotes();
+      const readResult = await loadNotes(ownerAbortRef.current?.signal);
       if (ctxRef.current !== capturedCtx) return;
-      if (!readResult.ok) {
-        const msg = 'Đã cập nhật trạng thái nhưng chưa đọc lại được danh sách. Nhấn Tải lại ghi chú trước khi thử lại.';
+      const refreshed = readResult.ok ? readResult.items.find((item) => item.id === note.id) : undefined;
+      const confirmed = Boolean(refreshed && Boolean(refreshed.done_at) === markDone);
+      if (!confirmed) {
+        const msg = readResult.ok
+          ? 'Đã cập nhật trạng thái nhưng danh sách vừa đọc chưa phản ánh thay đổi. Nhấn Tải lại ghi chú trước khi thử lại.'
+          : 'Đã cập nhật trạng thái nhưng chưa đọc lại được danh sách. Nhấn Tải lại ghi chú trước khi thử lại.';
         updateState(capturedCtx, (prev) => ({
           ...prev,
-          actionError: msg,
+          actionError: null,
           reloadPrompt: {
             ctx: capturedCtx,
             text: msg,
@@ -419,6 +447,7 @@ export function LearnerCareNotesTab({
       if (info.reloadRecommended || indeterminate) {
         updateState(capturedCtx, (prev) => ({
           ...prev,
+          actionError: null,
           reloadPrompt: {
             ctx: capturedCtx,
             text: indeterminate ? reloadPromptText(info, 'thử lại') : info.text,
@@ -438,7 +467,12 @@ export function LearnerCareNotesTab({
   const handleSaveEdit = async (event: FormEvent<HTMLFormElement>, original: CareNoteWire) => {
     event.preventDefault();
     if (busy || notesLocked || !editing || editing.ctx !== ctx || !original.id) return;
-    const checked = careNotePayloadForPatch(original, editing);
+    const baseline = {
+      body: editing.origBody,
+      next_action: editing.origNextAction || null,
+      due_on: editing.origDueOn || null,
+    };
+    const checked = careNotePayloadForPatch(baseline, editing);
     if (!checked.ok) {
       setEditError(checked.error);
       return;
@@ -459,13 +493,22 @@ export function LearnerCareNotesTab({
         await onChangedRef.current(null, { reloadNotes: true });
         return;
       }
-      const readResult = await loadNotes();
+      const readResult = await loadNotes(ownerAbortRef.current?.signal);
       if (ctxRef.current !== capturedCtx) return;
-      if (!readResult.ok) {
-        const msg = 'Đã lưu chỉnh sửa nhưng chưa đọc lại được danh sách. Nhấn Tải lại ghi chú trước khi thử lại.';
+      const refreshed = readResult.ok ? readResult.items.find((item) => item.id === original.id) : undefined;
+      const confirmed = Boolean(
+        refreshed
+        && (checked.payload.body === undefined || refreshed.body === checked.payload.body)
+        && (checked.payload.next_action === undefined || (refreshed.next_action ?? null) === checked.payload.next_action)
+        && (checked.payload.due_on === undefined || (refreshed.due_on ?? null) === checked.payload.due_on),
+      );
+      if (!confirmed) {
+        const msg = readResult.ok
+          ? 'Đã lưu chỉnh sửa nhưng danh sách vừa đọc chưa phản ánh thay đổi. Nhấn Tải lại ghi chú trước khi thử lại.'
+          : 'Đã lưu chỉnh sửa nhưng chưa đọc lại được danh sách. Nhấn Tải lại ghi chú trước khi thử lại.';
         updateState(capturedCtx, (prev) => ({
           ...prev,
-          editError: msg,
+          editError: null,
           reloadPrompt: {
             ctx: capturedCtx,
             text: msg,
@@ -487,7 +530,7 @@ export function LearnerCareNotesTab({
       if (info.reloadRecommended || indeterminate) {
         updateState(capturedCtx, (prev) => ({
           ...prev,
-          editError: indeterminate ? null : info.text,
+          editError: null,
           reloadPrompt: {
             ctx: capturedCtx,
             text: indeterminate ? reloadPromptText(info, 'thử lại') : info.text,
@@ -517,14 +560,17 @@ export function LearnerCareNotesTab({
         await onChangedRef.current(null, { reloadNotes: true });
         return;
       }
-      const readResult = await loadNotes();
+      const readResult = await loadNotes(ownerAbortRef.current?.signal);
       if (ctxRef.current !== capturedCtx) return;
+      const confirmed = readResult.ok && !readResult.items.some((item) => item.id === noteId);
       setDeleting(null);
-      if (!readResult.ok) {
-        const msg = 'Đã xoá ghi chú nhưng chưa đọc lại được danh sách. Nhấn Tải lại ghi chú trước khi thử lại.';
+      if (!confirmed) {
+        const msg = readResult.ok
+          ? 'Đã xoá ghi chú nhưng danh sách vừa đọc vẫn còn bản ghi cũ. Nhấn Tải lại ghi chú trước khi thử lại.'
+          : 'Đã xoá ghi chú nhưng chưa đọc lại được danh sách. Nhấn Tải lại ghi chú trước khi thử lại.';
         updateState(capturedCtx, (prev) => ({
           ...prev,
-          actionError: msg,
+          actionError: null,
           reloadPrompt: {
             ctx: capturedCtx,
             text: msg,
@@ -546,6 +592,7 @@ export function LearnerCareNotesTab({
         if (mounted.current) setDeleting(null);
         updateState(capturedCtx, (prev) => ({
           ...prev,
+          actionError: null,
           reloadPrompt: {
             ctx: capturedCtx,
             text: reloadPromptText(info, 'thử lại'),
@@ -561,7 +608,7 @@ export function LearnerCareNotesTab({
         }
         updateState(capturedCtx, (prev) => ({
           ...prev,
-          actionError: info.text,
+          actionError: null,
           reloadPrompt: { ctx: capturedCtx, text: info.text, lockCreate: false, lockNotes: true },
         }));
         if (!mounted.current) await onChangedRef.current(null);
@@ -755,12 +802,18 @@ export function LearnerCareNotesTab({
                                 onClick={() => {
                                   if (!note.id) return;
                                   setEditError(null);
+                                  const origBody = note.body;
+                                  const origNextAction = note.next_action ?? '';
+                                  const origDueOn = note.due_on ?? '';
                                   setEditing({
                                     ctx,
                                     id: note.id,
-                                    body: note.body,
-                                    nextAction: note.next_action ?? '',
-                                    dueOn: note.due_on ?? '',
+                                    body: origBody,
+                                    nextAction: origNextAction,
+                                    dueOn: origDueOn,
+                                    origBody,
+                                    origNextAction,
+                                    origDueOn,
                                   });
                                 }}
                               >

@@ -158,6 +158,15 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   const overviewSeq = useRef(0);
   const detailAbortRef = useRef<AbortController | null>(null);
   const overviewAbortRef = useRef<AbortController | null>(null);
+  const profileMountedRef = useRef(true);
+  useEffect(() => {
+    profileMountedRef.current = true;
+    return () => {
+      profileMountedRef.current = false;
+      detailAbortRef.current?.abort();
+      overviewAbortRef.current?.abort();
+    };
+  }, []);
   // Read through refs: the router object and the query are not stable across renders.
   const routerRef = useRef(router);
   routerRef.current = router;
@@ -169,7 +178,7 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
     // older answer (another profile/admin session, or a reload overtaken by a
     // later one) is dropped.
     const capturedSession = sessionId;
-    if (learnerRef !== learnerRefNow.current || capturedSession !== sessionIdRef.current) return;
+    if (!profileMountedRef.current || learnerRef !== learnerRefNow.current || capturedSession !== sessionIdRef.current) return;
     detailAbortRef.current?.abort();
     const controller = new AbortController();
     detailAbortRef.current = controller;
@@ -179,12 +188,12 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
     try {
       const out = await getLearnerDetail(learnerRef, controller.signal);
       // A reload started on a previous profile or admin session is dropped.
-      if (controller.signal.aborted || id !== detailSeq.current || learnerRef !== learnerRefNow.current || sessionIdRef.current !== capturedSession) return;
+      if (!profileMountedRef.current || controller.signal.aborted || id !== detailSeq.current || learnerRef !== learnerRefNow.current || sessionIdRef.current !== capturedSession) return;
       const canonical = canonicalHref(learnerRef, out.canonical_ref, queryRef.current);
       if (canonical) { routerRef.current.replace(canonical); return; }
       setDetailFor({ session: capturedSession, detail: out });
     } catch (caught) {
-      if (controller.signal.aborted || (caught as { name?: string })?.name === 'AbortError' || id !== detailSeq.current || learnerRef !== learnerRefNow.current || sessionIdRef.current !== capturedSession) return;
+      if (!profileMountedRef.current || controller.signal.aborted || (caught as { name?: string })?.name === 'AbortError' || id !== detailSeq.current || learnerRef !== learnerRefNow.current || sessionIdRef.current !== capturedSession) return;
       console.warn('[admin-learner-profile] detail load failed', caught);
       setErrorFor({ session: capturedSession, text: (caught as { status?: number })?.status === 404 ? 'Không tìm thấy học viên này.' : messageOf(caught) });
     }
@@ -192,7 +201,7 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
 
   const loadOverview = useCallback(async () => {
     const capturedSession = sessionId;
-    if (learnerRef !== learnerRefNow.current || capturedSession !== sessionIdRef.current) return;
+    if (!profileMountedRef.current || learnerRef !== learnerRefNow.current || capturedSession !== sessionIdRef.current) return;
     overviewAbortRef.current?.abort();
     const controller = new AbortController();
     overviewAbortRef.current = controller;
@@ -200,11 +209,11 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
     setOverviewFor((prev) => (prev && prev.session === capturedSession ? { ...prev, error: null } : null));
     try {
       const out = await getLearnerOverview(learnerRef, controller.signal);
-      if (!controller.signal.aborted && id === overviewSeq.current && learnerRef === learnerRefNow.current && sessionIdRef.current === capturedSession) {
+      if (profileMountedRef.current && !controller.signal.aborted && id === overviewSeq.current && learnerRef === learnerRefNow.current && sessionIdRef.current === capturedSession) {
         setOverviewFor({ session: capturedSession, overview: out, error: null });
       }
     } catch (caught) {
-      if (controller.signal.aborted || (caught as { name?: string })?.name === 'AbortError' || id !== overviewSeq.current || learnerRef !== learnerRefNow.current || sessionIdRef.current !== capturedSession) return;
+      if (!profileMountedRef.current || controller.signal.aborted || (caught as { name?: string })?.name === 'AbortError' || id !== overviewSeq.current || learnerRef !== learnerRefNow.current || sessionIdRef.current !== capturedSession) return;
       console.warn('[admin-learner-profile] overview load failed', caught);
       setOverviewFor({ session: capturedSession, overview: null, error: messageOf(caught) });
     }
@@ -354,7 +363,7 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
             persistedState={activeCareState}
             onPersistedStateChange={updateCareNotesState}
             onChanged={async (next, opts) => {
-              if (learnerRef !== learnerRefNow.current || capturedCareKey !== activeCareKeyRef.current || capturedSession !== sessionIdRef.current) return;
+              if (!profileMountedRef.current || learnerRef !== learnerRefNow.current || capturedCareKey !== activeCareKeyRef.current || capturedSession !== sessionIdRef.current) return;
               if (next) setBanner(next);
               setOverviewFor((prev) => (prev && prev.session === capturedSession ? null : prev));
               if (tabRef.current === 'tong-quan') void loadOverview();
