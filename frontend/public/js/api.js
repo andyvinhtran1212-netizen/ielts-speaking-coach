@@ -147,15 +147,18 @@
 
   // Several calls can be refused at once: one announcement per page.
   var _displacedAnnounced = false;
-  function _announceDisplaced(detail) {
+  function _announceDisplaced(detail, originAuth) {
     if (_displacedAnnounced) return;
     _displacedAnnounced = true;
     var claimed = false;
     var at = typeof detail.displaced_at === 'string' ? detail.displaced_at : null;
+    var eventDetail = originAuth
+      ? { displacedAt: at, authEpoch: originAuth.epoch, accountId: originAuth.accountId }
+      : { displacedAt: at };
     try {
       claimed = !window.dispatchEvent(new CustomEvent('aver:session-displaced', {
         cancelable: true,
-        detail: { displacedAt: at },
+        detail: eventDetail,
       }));
     } catch (_) { claimed = false; }
     if (claimed) return;
@@ -257,6 +260,11 @@
       body = versionedSessionBody;
     }
 
+    var _authState = /** @type {any} */ (window).__averAuthSessionState;
+    var _originAuth = _authState
+      ? { epoch: _authState.epoch, accountId: _authState.accountId }
+      : null;
+
     var token;
     if (opts && opts.assertSessionOwner) {
       // Bind owner and credential to one snapshot, immediately before dispatch.
@@ -336,7 +344,11 @@
         throw abortErr;
       }
       if (!displaced) return false;
-      _announceDisplaced(displaced);
+      var _curAuth = /** @type {any} */ (window).__averAuthSessionState;
+      if (_originAuth && (!_curAuth || _curAuth.epoch !== _originAuth.epoch || _curAuth.accountId !== _originAuth.accountId)) {
+        return true;
+      }
+      _announceDisplaced(displaced, _originAuth);
       return true;
     }
 

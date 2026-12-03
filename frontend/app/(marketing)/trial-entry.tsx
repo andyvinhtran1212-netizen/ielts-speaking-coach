@@ -53,11 +53,20 @@ export function useTrialEntry(status: AuthStatus, userId: string | null = null, 
     const controller = new AbortController();
     activeControllerRef.current = controller;
     let live = true;
+    // Abort synchronously when AuthProvider receives a session switch, before React commits
+    // useLayoutEffect cleanup, so an in-flight Account A request cannot emit session_displaced.
+    const onSessionSwitch = () => {
+      live = false;
+      controller.abort();
+      if (activeControllerRef.current === controller) activeControllerRef.current = null;
+    };
+    window.addEventListener('aver:auth-session-switch', onSessionSwitch);
     const signedIn = status === 'signed-in' && Boolean(userId);
     const runtimePending = () => status === 'signed-out'
       && Boolean((window as { __averAuthRuntimeRevalidating?: boolean }).__averAuthRuntimeRevalidating);
     if (runtimePending()) return () => {
       live = false;
+      window.removeEventListener('aver:auth-session-switch', onSessionSwitch);
       controller.abort();
       if (activeControllerRef.current === controller) activeControllerRef.current = null;
     };
@@ -74,6 +83,7 @@ export function useTrialEntry(status: AuthStatus, userId: string | null = null, 
     });
     return () => {
       live = false;
+      window.removeEventListener('aver:auth-session-switch', onSessionSwitch);
       controller.abort();
       if (activeControllerRef.current === controller) activeControllerRef.current = null;
       stop();

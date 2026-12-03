@@ -136,6 +136,11 @@ export function AuthProvider({
   const hasAttachedOnceRef = useRef(false);
   const sbRef = useRef<any>(null);
   const confirmedAccountRef = useRef<string | null>(null);
+  const activeAuthRef = useRef<{ epoch: number; accountId: string | null; email: string | null }>({
+    epoch: 0,
+    accountId: null,
+    email: null,
+  });
   // EXAMROOM-0066 FR-035: the last account seen signed in. Unlike
   // confirmedAccountRef it survives a null session (an expired session is not
   // a sign-out), so an explicit sign-out can still drop that account's copies.
@@ -166,8 +171,30 @@ export function AuthProvider({
   const applySession = useCallback((session: any | null, options?: { forceGeneration?: boolean }) => {
     ++sessionReadRef.current; // A newer auth signal supersedes pending reads.
     const nextAccount = typeof session?.user?.id === 'string' ? session.user.id : null;
+    const nextEmail = typeof session?.user?.email === 'string' ? session.user.email : null;
     setAuthMeAccount(nextAccount);
     const previousAccount = confirmedAccountRef.current;
+    const switchOccurred =
+      previousAccount !== nextAccount
+      || Boolean(options?.forceGeneration)
+      || (Boolean(previousAccount) && (!session || !session.user));
+    if (switchOccurred) {
+      activeAuthRef.current.epoch += 1;
+      activeAuthRef.current = { epoch: activeAuthRef.current.epoch, accountId: nextAccount, email: nextEmail };
+      (window as any).__averAuthSessionState = {
+        owner: activeAuthRef,
+        epoch: activeAuthRef.current.epoch,
+        accountId: nextAccount,
+      };
+      if (nextAccount && previousAccount !== nextAccount) displacedRef.current = false;
+      if (typeof window?.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('aver:auth-session-switch', {
+          detail: { epoch: activeAuthRef.current.epoch, previousAccount, nextAccount },
+        }));
+      }
+    } else {
+      activeAuthRef.current.email = nextEmail;
+    }
     if (previousAccount && previousAccount !== nextAccount) clearLearnerTabDraftAccount(previousAccount);
     else if (!nextAccount) invalidateLearnerTabDraftOwner();
     confirmedAccountRef.current = nextAccount;
@@ -363,14 +390,29 @@ export function AuthProvider({
     // chrome-logout flag) stops their fail-closed replace('/login') from
     // overriding that navigation.
     const onDisplaced = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        displacedAt?: unknown;
+        authEpoch?: unknown;
+        accountId?: unknown;
+      }>).detail;
+      // Ignore stale 401 session_displaced notifications originating from a prior
+      // session before React committed the switch (e.g. Account A -> Account B).
+      if (typeof detail?.authEpoch === 'number' && detail.authEpoch !== activeAuthRef.current.epoch) {
+        event.preventDefault();
+        return;
+      }
+      if (detail?.accountId !== undefined && detail.accountId !== activeAuthRef.current.accountId) {
+        event.preventDefault();
+        return;
+      }
       event.preventDefault();
       if (disposed || displacedRef.current) return;
       displacedRef.current = true;
       chromeSignOutRef.current = true;
-      const at = (event as CustomEvent<{ displacedAt?: unknown }>).detail?.displacedAt;
+      const at = detail?.displacedAt;
       void signOutDisplaced({
         client: sbRef.current,
-        email: userRef.current?.email ?? null,
+        email: activeAuthRef.current.email ?? userRef.current?.email ?? null,
         displacedAt: typeof at === 'string' ? at : null,
       });
     };
@@ -379,6 +421,9 @@ export function AuthProvider({
     return () => {
       disposed = true;
       (window as any).__averAuthRuntimeRevalidating = false;
+      if ((window as any).__averAuthSessionState?.owner === activeAuthRef) {
+        (window as any).__averAuthSessionState = null;
+      }
       unsubscribe?.();
       sbRef.current = null;
       window.removeEventListener('aver:supabase-runtime-ready', onRuntimeReady, true);

@@ -77,6 +77,48 @@ describe('AuthProvider on session_displaced', () => {
     expect(signOut).toHaveBeenCalledTimes(1);
     expect(replace).toHaveBeenCalledTimes(1);
   });
+
+  it('ignores stale-session session_displaced notifications while still honoring the new account notification', async () => {
+    stubLocation();
+    let authListener: ((event: string, session: unknown) => void) | null = null;
+    Object.defineProperty(window, 'getSupabase', {
+      configurable: true,
+      value: () => ({
+        auth: {
+          getSession,
+          signOut,
+          onAuthStateChange: (cb: (event: string, session: unknown) => void) => {
+            authListener = cb;
+            return { data: { subscription: { unsubscribe: vi.fn() } } };
+          },
+        },
+      }),
+    });
+    render(<AuthProvider><View /></AuthProvider>);
+    await screen.findByText('signed-in:A');
+    const staleEpoch = (window as any).__averAuthSessionState.epoch;
+    await act(async () => {
+      authListener?.('SIGNED_IN', { user: { id: 'B', email: 'b@example.com' } });
+      window.dispatchEvent(new CustomEvent(SESSION_DISPLACED_EVENT, {
+        cancelable: true,
+        detail: { displacedAt: '2026-11-23T02:05:00Z', authEpoch: staleEpoch, accountId: 'A' },
+      }));
+      for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0));
+    });
+    await screen.findByText('signed-in:B');
+    expect(signOut).not.toHaveBeenCalled();
+
+    const currentEpoch = (window as any).__averAuthSessionState.epoch;
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(SESSION_DISPLACED_EVENT, {
+        cancelable: true,
+        detail: { displacedAt: '2026-11-23T02:06:00Z', authEpoch: currentEpoch, accountId: 'B' },
+      }));
+      for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(signOut).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith('/login?notice=displaced');
+  });
 });
 
 describe('/login screen 8c', () => {

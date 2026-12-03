@@ -447,6 +447,102 @@ describe('PR #2822 — late runtime bridge recovery and focus retention', () => 
     }
   });
 
+  it('synchronously aborts Account A before React commits on session switch and preserves session_displaced for Account B', async () => {
+    vi.resetModules();
+    (window as any).__AVER_RUNTIME_CONFIG__ = { apiBase: 'https://api.test' };
+    await import('@/public/js/api.js');
+    let authListener: ((event: string, session: unknown) => void) | null = null;
+    let activeToken = 'tok-a';
+    const signOutSpy = vi.fn(async () => ({ error: null }));
+    const displacedEvents: Event[] = [];
+    const onDisplaced = (e: Event) => { displacedEvents.push(e); };
+    window.addEventListener('aver:session-displaced', onDisplaced);
+
+    Object.defineProperty(window, 'getSupabase', {
+      configurable: true,
+      value: () => ({
+        auth: {
+          getSession: vi.fn(async () => ({
+            data: { session: { user: { id: 'u-a', email: 'a@test.example' }, access_token: activeToken } },
+          })),
+          onAuthStateChange: (cb: (event: string, session: unknown) => void) => {
+            authListener = cb;
+            return { data: { subscription: { unsubscribe: vi.fn() } } };
+          },
+          signOut: signOutSpy,
+        },
+      }),
+    });
+
+    let resolveStatusA!: (resp: Response) => void;
+    let resolveStatusB!: (resp: Response) => void;
+    let signalA: AbortSignal | undefined;
+    let statusCalls = 0;
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url.endsWith('/api/trial/public-config')) {
+        return Promise.resolve(new Response(JSON.stringify(OPEN_CONFIG), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }));
+      }
+      if (url.endsWith('/api/trial/status')) {
+        statusCalls += 1;
+        if (statusCalls === 1) {
+          signalA = init?.signal;
+          return new Promise<Response>((res) => { resolveStatusA = res; });
+        }
+        return new Promise<Response>((res) => { resolveStatusB = res; });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      render(
+        <HomeFrame>
+          <HomeHeroActions coursesHref="/courses" secondaryHref="/library" secondaryLabel="Đọc thử Thư viện miễn phí" />
+        </HomeFrame>,
+      );
+      await flushMicrotasks();
+      expect(statusCalls).toBe(1);
+
+      // Switch to Account B OUTSIDE act() so React has not committed useLayoutEffect cleanup yet.
+      activeToken = 'tok-b';
+      authListener?.('SIGNED_IN', {
+        user: { id: 'u-b', email: 'b@test.example' },
+        access_token: 'tok-b',
+      });
+      // Synchronous abort fires immediately at the session-switch receiver, prior to React commit.
+      expect(signalA?.aborted).toBe(true);
+
+      // Account A's delayed 401 session_displaced arrives before commit: must neither fire event nor sign out B.
+      resolveStatusA(new Response(
+        JSON.stringify({ detail: { error_code: 'session_displaced', displaced_at: '2026-12-03T10:00:00Z' } }),
+        { status: 401, headers: { 'content-type': 'application/json' } },
+      ));
+      await flushMicrotasks();
+      expect(displacedEvents).toHaveLength(0);
+      expect(signOutSpy).not.toHaveBeenCalled();
+
+      // Now let React commit Account B and dispatch Account B's /api/trial/status -> real session_displaced still works.
+      await act(async () => { await flushMicrotasks(); });
+      expect(statusCalls).toBe(2);
+      await act(async () => {
+        resolveStatusB(new Response(
+          JSON.stringify({ detail: { error_code: 'session_displaced', displaced_at: '2026-12-03T10:05:00Z' } }),
+          { status: 401, headers: { 'content-type': 'application/json' } },
+        ));
+        await flushMicrotasks();
+      });
+      expect(displacedEvents).toHaveLength(1);
+      expect(signOutSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('aver:session-displaced', onDisplaced);
+      vi.unstubAllGlobals();
+      delete (window as any).__AVER_RUNTIME_CONFIG__;
+    }
+  });
+
   it('keeps sessionGeneration, trial fetch count, and CTA focus unchanged on same-session SIGNED_IN/TOKEN_REFRESHED echoes', async () => {
     let authListener: ((event: string, session: unknown) => void) | null = null;
     const calls: string[] = [];

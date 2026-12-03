@@ -242,6 +242,8 @@ test('actual AuthProvider transitions clear account hints without erasing capabi
     activationGate: false, // W-03 gate is exercised in tests/react/auth-activation-gate.test.tsx
     sessionReadRef: { current: 0 }, confirmedAccountRef: { current: null }, chromeSignOutRef: { current: false },
     statusRef: { current: 'initial-loading' },
+    activeAuthRef: { current: { epoch: 0, accountId: null, email: null } },
+    displacedRef: { current: false },
     inactiveOpenRef: { current: null }, setInactiveOpenAccount() {}, // FR-092 state (G07-T26)
     // EXAMROOM-0066 FR-035 (R162): the exam-room copy sweep runs on window.localStorage, absent here.
     lastSignedInAccountRef: { current: null }, clearForeignLocalCopies,

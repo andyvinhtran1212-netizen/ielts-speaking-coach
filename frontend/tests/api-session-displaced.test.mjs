@@ -139,3 +139,33 @@ test('aborted displaced 401 (during body read or before 401 check) emits no even
     assert.deepEqual([...nav.events, ...nav.replaced, ...nav.href], []);
   }
 });
+
+test('stale-epoch 401 session_displaced after session switch is ignored without blocking current-session displaced notice', async () => {
+  let callIndex = 0;
+  let winRef;
+  const { api, nav, window: win } = load({
+    claim: true,
+    customFetch: async () => {
+      callIndex += 1;
+      if (callIndex === 1) {
+        // Active session switches from A (epoch 1) to B (epoch 2) while request 1 is in flight.
+        winRef.__averAuthSessionState = { epoch: 2, accountId: 'B' };
+      }
+      return new Response(JSON.stringify({ detail: DISPLACED }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+  winRef = win;
+  win.__averAuthSessionState = { epoch: 1, accountId: 'A' };
+  assert.equal(await api.get('/api/trial/status'), null);
+  assert.equal(nav.events.length, 0);
+  assert.deepEqual([...nav.replaced, ...nav.href], []);
+
+  // Subsequent 401 session_displaced on Account B (epoch 2) still fires normally with origin metadata.
+  assert.equal(await api.get('/api/trial/status'), null);
+  assert.equal(nav.events.length, 1);
+  assert.equal(nav.events[0].detail.authEpoch, 2);
+  assert.equal(nav.events[0].detail.accountId, 'B');
+});
