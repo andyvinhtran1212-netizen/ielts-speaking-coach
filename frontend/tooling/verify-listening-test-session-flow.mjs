@@ -358,7 +358,8 @@ check('exam room: Play enters active playback with zero audio error',
   await page.locator('.ft-audio-error').count() === 0
     && await page.getByRole('region', { name: 'Audio controls' }).getByText('Playing · cannot be paused').isVisible());
 await page.getByLabel('Answer 1').fill('library');
-await page.waitForTimeout(900);
+for (let t = 0; t < 60 && state.answers.get(1) !== 'library'; t += 1) await page.waitForTimeout(50);
+await page.getByText(/Saved at \d/).first().waitFor({ timeout: 5000 });
 check('exam room: autosave reaches canonical state and shows "Saved at"',
   state.starts === 1 && state.claims === 1 && state.answers.get(1) === 'library'
     && await page.getByText(/Saved at \d/).first().isVisible());
@@ -376,9 +377,15 @@ await page.locator('[data-exam-room-listening]').waitFor();
 check('exam room: resume keeps the saved answer', await page.getByLabel('Answer 1').inputValue() === 'library');
 
 await page.getByLabel('Answer 2').fill('blue');
-await page.waitForTimeout(900);
-await page.getByRole('button', { name: 'Submit answers' }).first().click();
+for (let t = 0; t < 60 && state.answers.get(2) !== 'blue'; t += 1) await page.waitForTimeout(50);
+const submitTrigger = page.getByRole('button', { name: 'Submit answers' }).first();
+await page.waitForFunction(() => {
+  const buttons = [...document.querySelectorAll('button')].filter((b) => b.textContent?.trim() === 'Submit answers');
+  return buttons.length > 0 && !buttons[0].disabled;
+}, null, { timeout: 5000 });
+await submitTrigger.click();
 const submitBox = page.getByRole('alertdialog', { name: 'Submit test?' });
+await submitBox.waitFor({ timeout: 5000 });
 await submitBox.getByRole('button', { name: 'Submit answers' }).click();
 await page.getByRole('heading', { name: 'Test results' }).waitFor();
 check('exam room: submit through the frame renders the canonical result once', state.submits === 1);
