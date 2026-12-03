@@ -17,14 +17,15 @@
 //   code `/my-class` uses (FR-022), so there is no second URL builder.
 //
 // `home.css` stays loaded under this tree (the layout is a server component and
-// cannot read the flag): the G03 components set their own colours and link
-// decoration, so its global `a` and `box-sizing` rules do not leak in.
+// cannot read the flag): `LearnerFrame` owns the v2 shell and `av2-root av2-body`
+// + `av2FontClass` scope every colour, margin and link rule against `home.css`.
 import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
+import { LearnerFrame } from '@/components/learner/learner-frame';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
@@ -48,6 +49,7 @@ import {
 } from '@/lib/today-v2-model.mjs';
 import { getBrowserJson, postBrowserJsonAt } from '@/lib/browser-api';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { av2FontClass } from '@/styles/av2/fonts';
 
 import styles from './today-v2.module.css';
 
@@ -60,6 +62,8 @@ type Phase =
 
 const LIBRARY = liveHref({ href: '/library', today: null });
 const COURSES = liveHref({ href: '/courses', today: null });
+const COURSE = liveHref({ href: '/course', today: null });
+const TESTS = liveHref({ href: '/tests', today: null });
 const ACTIVATE = liveHref({ href: '/activate', today: null });
 const PROGRESS = liveHref({ href: '/progress', today: null });
 const ASSIGNED = liveHref({ href: '/course/assigned', today: '/my-class' });
@@ -337,6 +341,24 @@ function OrderPending({ today }: { today: Today }) {
 
 // ── page ──────────────────────────────────────────────────────────────────────
 
+function CompletedCourse({ course }: { course: NonNullable<Today['completedCourse']> }) {
+  const courseHref = liveHref({ href: course.href, today: COURSE }) ?? COURSE;
+  return (
+    <section className={styles.block} aria-label="Hoàn thành khoá học">
+      <p className={styles.completedLine}>
+        Đã học xong <strong>{course.courseName}</strong>.
+      </p>
+      {(TESTS || courseHref) ? (
+        <p className={styles.completedLinks}>
+          {TESTS ? <a className={styles.link} href={TESTS}>Thi thử</a> : null}
+          {TESTS && courseHref ? <span aria-hidden="true"> · </span> : null}
+          {courseHref ? <a className={styles.link} href={courseHref}>Về Lộ trình</a> : null}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
 export function TodayV2({ accountId }: { accountId: string }) {
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
@@ -447,6 +469,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
           <>
             <Banner today={t} />
             {t.nextLesson ? <NextLesson lesson={t.nextLesson} /> : null}
+            {!t.nextLesson && t.completedCourse ? <CompletedCourse course={t.completedCourse} /> : null}
             <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
             <NewResults today={t} onRendered={markSeen} />
             <RepeatError today={t} />
@@ -469,8 +492,10 @@ export function TodayV2({ accountId }: { accountId: string }) {
   }
 
   return (
-    <div className={`av2-root ${styles.page}`}>
-      <main className={styles.main} aria-busy={!owned && phase.kind !== 'error' ? true : undefined}>{body}</main>
+    <div className={`av2-root av2-body ${av2FontClass} ${styles.page}`}>
+      <LearnerFrame>
+        <div className={styles.main} aria-busy={!owned && phase.kind !== 'error' ? true : undefined}>{body}</div>
+      </LearnerFrame>
     </div>
   );
 }

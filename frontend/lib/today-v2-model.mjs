@@ -122,6 +122,18 @@ function normalizeNextLesson(value) {
   };
 }
 
+function normalizeCompletedCourse(value) {
+  const row = objectOf(value);
+  const courseName = textOf(row?.course_name);
+  if (!row || !courseName) return null;
+  return {
+    courseCode: textOf(row.course_code) || null,
+    courseName,
+    lessonCount: countOf(row.lesson_count),
+    href: safePath(row.href) || '/course',
+  };
+}
+
 function normalizeMockExam(value) {
   const row = objectOf(value);
   const href = safePath(row?.href);
@@ -141,11 +153,13 @@ export function normalizeToday(value) {
   if (row.banner != null && !BANNERS.has(row.banner)) return null;
   const degraded = listOf(row.degraded).filter((item) => typeof item === 'string');
   const cursor = objectOf(row.new_results_cursor);
+  const nextLesson = normalizeNextLesson(row.next_lesson);
   return {
     name: textOf(objectOf(row.student)?.name),
     state: row.state,
     banner: row.banner ?? null,
-    nextLesson: normalizeNextLesson(row.next_lesson),
+    nextLesson,
+    completedCourse: nextLesson ? null : normalizeCompletedCourse(row.completed_course),
     assigned: listOf(row.assigned),
     dueSoon: countOf(row.assigned_due_soon) ?? 0,
     dueLater: countOf(row.assigned_due_later) ?? 0,

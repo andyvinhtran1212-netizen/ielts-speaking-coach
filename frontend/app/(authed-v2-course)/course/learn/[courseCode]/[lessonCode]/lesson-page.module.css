@@ -26,3 +26,8 @@
 .pagerLink { display: grid; gap: var(--av2-space-1); max-width: 48%; min-width: 0; color: var(--av2-ink); text-decoration: none; font-weight: var(--av2-fw-strong); overflow-wrap: anywhere; }
 .pagerNext { margin-left: auto; text-align: right; }
 .pagerLabel { font-size: var(--av2-fs-13); letter-spacing: 0.08em; text-transform: uppercase; color: var(--av2-muted); font-weight: normal; }
+
+.completed { display: grid; gap: var(--av2-space-3); padding: var(--av2-space-5) var(--av2-space-6); background: var(--av2-tint); border-top: var(--av2-rule-w) solid var(--av2-accent); border-bottom: var(--av2-rule-w) solid var(--av2-accent); }
+.completedTitle.completedTitle { margin: 0; font-family: var(--av2-font-serif); font-size: var(--av2-fs-18); font-weight: var(--av2-fw-strong); color: var(--av2-ink); }
+.completedSummary.completedSummary { margin: 0; font-size: var(--av2-fs-14); color: var(--av2-ink); }
+.completedActions { display: flex; flex-wrap: wrap; gap: var(--av2-space-4); margin-top: var(--av2-space-1); }

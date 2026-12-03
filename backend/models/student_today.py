@@ -51,9 +51,17 @@ class StudentTodayResumeResponse(BaseModel):
     degraded: list[Literal["resume"]]
 
 
+class TodayCompletedCourse(BaseModel):
+    course_code: Optional[str] = None
+    course_name: str
+    lesson_count: int
+    href: str
+
+
 class StudentTodayResponse(BaseModel):
     student: TodayStudent
     next_lesson: Optional[dict[str, Any]] = None
+    completed_course: Optional[TodayCompletedCourse] = None
     # Same element shape as /api/class/my-assignments (routers/class_student).
     assigned: list[dict[str, Any]] = Field(default_factory=list)
     assigned_total_open: int = 0

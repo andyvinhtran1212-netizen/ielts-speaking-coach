@@ -170,3 +170,26 @@ def test_the_home_page_is_unchanged_until_lessons_exist(monkeypatch):
     assert out["next_lesson"] is None
     assert st._next_lesson_tables_exist() is False
     assert st.derive_state(has_class=False, access=[{"kind": "online", "state": "active"}], orders_open=[]) == "learning"
+
+
+def test_completed_course_surfaces_when_all_published_lessons_are_done(two_courses):
+    two_courses.tables["course_lesson_progress"] = [
+        prog(L1, done=True),
+        {**prog(L2, done=True), "completed_at": "2026-11-24T10:00:00+00:00"},
+        {**prog("22222222-0000-0000-0000-000000000006", done=True), "completed_at": "2026-11-22T10:00:00+00:00"},
+    ]
+    next_card, completed = st._course_state_for(USER["id"])
+    assert next_card is None
+    assert completed == {
+        "course_code": "C1",
+        "course_name": "Khoá 1",
+        "lesson_count": 2,
+        "href": "/course?course=C1",
+    }
+
+
+def test_unfinished_second_course_wins_over_completed_first_course(two_courses):
+    two_courses.tables["course_lesson_progress"] = [prog(L1, done=True), prog(L2, done=True)]
+    next_card, completed = st._course_state_for(USER["id"])
+    assert next_card is not None and next_card["course_code"] == "C2"
+    assert completed is None
