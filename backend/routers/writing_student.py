@@ -31,7 +31,7 @@ import hashlib
 import logging
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile
@@ -170,7 +170,7 @@ async def get_current_student(
             status_code=403,
             detail={
                 "code": "student_archived",
-                "message": "Hồ sơ học viên của bạn đã được lưu trữ. Vui lòng liên hệ giảng viên.",
+                "message": "Hồ sơ học viên của bạn đã được lưu trữ. Vui lòng liên hệ giáo viên.",
             },
         )
     if not student:
@@ -469,7 +469,14 @@ class MyEssayFeedbackOut(BaseModel):
 class MyEssayDetailOut(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    essay: dict
+    essay: dict = Field(description=(
+        "The essay row. Besides its columns it carries two read-only keys: "
+        "'review_mode' ('ai_instant' = the AI grade is released at once, "
+        "'teacher_review' = a teacher releases it; null = the setting is empty, "
+        "the class/admin flow; the key is absent when it could not be read) and "
+        "'credit_source' ('online' or 'class': where the grading credit came "
+        "from; null when unknown or the essay holds no credit)."
+    ))
     feedback: Optional[MyEssayFeedbackOut]
     instructor_note: Optional[str]
 
@@ -539,6 +546,35 @@ def _band_source(essay_id: str, current: dict) -> BandSource:
     if picks and _mix_keeps_ai_bands(current, picks, by_version):
         return "ai"
     return "teacher"
+
+
+_REVIEW_MODES = ("ai_instant", "teacher_review")
+
+
+_REVIEW_MODE_UNKNOWN = object()
+
+
+def _essay_review_meta(essay_id: str, student_id: str) -> tuple[Any, Optional[str]]:
+    """``(review_mode, credit_source)`` for one of the student's own essays.
+
+    Separate reads on purpose: ``review_mode`` is a migration-384 column, and
+    adding it to the main projection would turn a missing column into a 500.
+    ``review_mode`` is ``None`` only when the column itself is NULL (the class/admin
+    flow, RESULTSHEET-0065 FR-051); on a failed read or an unrecognised value it is
+    ``_REVIEW_MODE_UNKNOWN`` so the caller leaves the key out and the sheet claims
+    no return path. ``credit_source`` is ``None`` when unknown."""
+    review_mode: Any = _REVIEW_MODE_UNKNOWN
+    try:
+        rows = (
+            supabase_admin.table("writing_essays").select("review_mode")
+            .eq("id", essay_id).eq("student_id", student_id).limit(1).execute().data or []
+        )
+        value = rows[0].get("review_mode") if rows else None
+        if rows and (value is None or value in _REVIEW_MODES):
+            review_mode = value
+    except Exception as exc:
+        logger.info("[writing-student] review_mode unavailable essay=%s: %s", essay_id, exc)
+    return review_mode, credits.fetch_writing_credit_source(essay_id)
 
 
 @router.get("/my-essays/{essay_id}", response_model=MyEssayDetailOut)
@@ -659,6 +695,15 @@ async def get_my_essay(
                 essay_id, e,
             )
 
+    # FR-051 (read only): how the essay is returned and where its credit came
+    # from, so the result sheet can say so. Offloaded (sync DB reads) and never
+    # fatal: a missing column (migration 384 not applied) or any error -> the review_mode key is left out (the sheet then claims no return path), credit_source null.
+    review_mode, essay["credit_source"] = await asyncio.to_thread(
+        _essay_review_meta, essay_id, student["id"],
+    )
+    if review_mode is not _REVIEW_MODE_UNKNOWN:
+        essay["review_mode"] = review_mode
+
     attach_signed_image_urls([essay])   # ownership checked by the SELECT above
     return {
         "essay":           essay,
@@ -715,7 +760,7 @@ async def export_my_essay_docx(
     if owner_result.data[0].get("status") != "delivered":
         raise HTTPException(
             status_code=403,
-            detail="Bài chưa được giảng viên duyệt — chưa thể tải xuống.",
+            detail="Bài chưa được giáo viên duyệt — chưa thể tải xuống.",
         )
 
     # R2b — downloading the graded .docx counts as "seen" → clear the "Mới"
@@ -922,7 +967,7 @@ def _submission_receipt(assignment: dict, *, replayed: bool) -> dict:
             "Bạn vui lòng kiểm tra lại bài viết."
         )
         if is_flagged and explanation else
-        "Bài đã nộp nhưng không được chấm. Bạn vui lòng liên hệ giảng viên."
+        "Bài đã nộp nhưng không được chấm. Bạn vui lòng liên hệ giáo viên."
         if is_flagged else
         "Bài viết đã được nộp. Bạn sẽ nhận kết quả sớm."
     )
@@ -1937,7 +1982,7 @@ async def submit_my_assignment(
         # creating an essay row without context.
         raise HTTPException(
             500,
-            "Đề bài của assignment không khả dụng. Vui lòng liên hệ giảng viên.",
+            "Đề bài của assignment không khả dụng. Vui lòng liên hệ giáo viên.",
         )
 
     # Read draft + paste audit before doing any writes — both branches

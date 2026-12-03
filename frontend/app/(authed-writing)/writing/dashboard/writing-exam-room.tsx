@@ -105,7 +105,7 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
           Không tải được hình đề Task 1. Bạn cần hình để làm bài, hãy thử tải lại hình.
         </Notice>
       ) : null}
-      {s.instructions ? <Notice kind="info"><strong>Lưu ý từ giảng viên</strong> {s.instructions}</Notice> : null}
+      {s.instructions ? <Notice kind="info"><strong>Lưu ý từ giáo viên</strong> {s.instructions}</Notice> : null}
     </div>
   );
 

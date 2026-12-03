@@ -1,11 +1,19 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
+
+import { useLearnerV2 } from '@/components/learner/skill-hub/use-learner-v2';
+import { overallLine } from '@/lib/band-display-model.mjs';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
+
+// The v2 frame is a lazy chunk: with the flag off it is never requested.
+const SourceV2 = dynamic(() => import('./mock-result-v2').then((m) => m.MockSourceV2), { ssr: false });
+const NextStepsV2 = dynamic(() => import('./mock-result-v2').then((m) => m.MockNextStepsV2), { ssr: false });
 
 type BandValue = number | string | null;
 
@@ -30,6 +38,9 @@ interface MockResultPayload {
   overall_min_skills?: number;
   banded_skill_count?: number;
   sitting_skills?: string[] | null;
+  /** RESULTSHEET-0065 plan 5.1: true for a cohort exam or when the learner is on the exam's selected list, false for an open exam or an unselected learner, null when unknown. */
+  is_assigned?: boolean | null;
+  assigned_skills?: string[] | null;
   examiner_comment_vi?: string | null;
   per_skill_notes?: Record<string, unknown>;
   released_at?: string | null;
@@ -302,19 +313,31 @@ function WritingGaps({ tasks }: { tasks: WritingTask[] }) {
   );
 }
 
-function ResultContent({ data, sittingId }: {
+function ResultContent({ data, sittingId, v2 = false }: {
   data: MockResultPayload;
   sittingId: string;
+  v2?: boolean;
 }) {
   const finalBands = data.final_bands || {};
   const scored = SKILLS.filter((skill) => finalBands[skill.key] != null);
-  const displayed = scored.length ? scored : SKILLS;
-  const overall = finalBands.overall;
+  const rawOverall = finalBands.overall;
   // G02-T05 (FR-02-004): an Overall is drawn only once enough skills carry a
   // band. A payload without the readiness fields (older backend) needs all four.
   const minSkills = typeof data.overall_min_skills === 'number' ? data.overall_min_skills : SKILLS.length;
   const bandedCount = typeof data.banded_skill_count === 'number' ? data.banded_skill_count : scored.length;
-  const overallReady = overall != null && overall !== '' && bandedCount >= minSkills;
+  const overallReady = rawOverall != null && rawOverall !== '' && bandedCount >= minSkills;
+  // v2 (plan 5.1): the shared rule decides whether an Overall line exists at all
+  // (assigned, four skills, no mini test) and what it says.
+  const v2Overall = v2
+    ? overallLine({
+      is_assigned: data.is_assigned,
+      assigned_skills: data.assigned_skills,
+      skills: SKILLS.filter((skill) => finalBands[skill.key] != null)
+        .map((skill) => ({ skill: skill.key, band: Number(finalBands[skill.key]) })),
+      overall: rawOverall == null || rawOverall === '' ? undefined : Number(rawOverall),
+      overall_readiness: { banded_skill_count: bandedCount, overall_min_skills: minSkills },
+    })
+    : undefined;
   // Only the skills this sitting ran can be missing. Without that list (older
   // backend, failed lookup) no skill is named rather than guessing one.
   const sittingSkills = Array.isArray(data.sitting_skills) ? data.sitting_skills : null;
@@ -325,6 +348,15 @@ function ResultContent({ data, sittingId }: {
     ? SKILLS.filter((skill) => sittingSkills.includes(skill.key) && finalBands[skill.key] == null).map((skill) => skill.label)
     : [];
   const fewerThanNeeded = sittingSkills != null && sittingSkills.length < minSkills;
+  // This endpoint answers only after the sitting is released, when every band is
+  // locked: a skill without a band here has a final no-band outcome (below the
+  // table, never submitted, too short), never "still being graded". So under v2
+  // the sheet lists banded skills only and shows no Overall line unless the
+  // shared rule yields a band; it never says "Đang chấm" or "còn chờ chấm".
+  const displayed = v2
+    ? SKILLS.filter((skill) => finalBands[skill.key] != null)
+    : (scored.length ? scored : SKILLS);
+  const overall = v2Overall?.kind === 'band' ? v2Overall.value : rawOverall;
   const overallDegrees = overall == null || overall === ''
     ? 0
     : Math.min(9, Math.max(0, Number(overall))) / 9 * 360;
@@ -338,6 +370,7 @@ function ResultContent({ data, sittingId }: {
   return (
     <div className="trf-wrap">
       <a className="trf-back" href="/home"><span aria-hidden="true">←</span> Trang chủ</a>
+      {v2 ? <SourceV2 /> : null}
 
       <section className="trf-card" id="overall">
         <div className="trf-card__head">
@@ -348,7 +381,7 @@ function ResultContent({ data, sittingId }: {
           <p className="trf-stamp">{releasedAt}</p>
         </div>
         <div className="trf-card__body">
-          {overallReady ? (
+          {v2 && v2Overall?.kind !== 'band' ? null : (v2 ? v2Overall?.kind === 'band' : overallReady) ? (
             <div className="trf-ring" role="img" aria-label={`Overall ${fmtBand(overall)}`} style={ringStyle}>
               <div><div><b>{fmtBand(overall)}</b><span>Overall</span></div></div>
             </div>
@@ -396,6 +429,7 @@ function ResultContent({ data, sittingId }: {
       <WritingGaps tasks={data.writing_tasks || []} />
 
       <p className="trf-foot">Kết quả đã được giáo viên/giám khảo xác nhận trước khi công bố.</p>
+      {v2 ? <NextStepsV2 /> : null}
     </div>
   );
 }
@@ -422,6 +456,8 @@ export function MockResultBehavior() {
   const result = resultState?.key === requestKey ? resultState.value : null;
   const error = errorState?.key === requestKey ? errorState.value : null;
   const pending = pendingKey === requestKey;
+  const { state: learnerV2State, accountId: learnerV2Account } = useLearnerV2();
+  const v2 = learnerV2State === 'on' && Boolean(learnerV2Account);
 
   useEffect(() => {
     if (status === 'signed-out') {
@@ -501,6 +537,6 @@ export function MockResultBehavior() {
   if (error) {
     return <div className="trf-wrap"><div className="trf-state trf-state--error">{error}</div></div>;
   }
-  if (result) return <ResultContent data={result} sittingId={sittingId} />;
+  if (result) return <ResultContent data={result} sittingId={sittingId} v2={v2} />;
   return <MockResultLoading />;
 }

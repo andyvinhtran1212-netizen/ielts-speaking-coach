@@ -62,6 +62,13 @@ export interface MockExamRoomProps {
   /** FR-013: this tab holds the write right of the sitting. */
   canWrite: boolean;
   onWriteRightChange(canWrite: boolean): void;
+  /**
+   * The tab guard's own state. While it is `pending` or `acquiring` the tab has not
+   * lost the right to anyone, so the room says it is opening rather than "another
+   * tab". Omitted: treated as settled (a read-only tab shows the other-tab notice).
+   */
+  guardState?: 'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'unsupported';
+  onGuardStateChange?(state: 'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'unsupported'): void;
   reloadFromServer(): Promise<unknown>;
   starting: Section | null;
   startError: string | null;
@@ -124,6 +131,7 @@ export const MOCK_ROOM_COPY = {
   cancelled: { en: 'This test has been cancelled. Contact your examiner for a new attempt.', vi: 'Lượt thi này đã bị huỷ. Hãy liên hệ giám khảo để được cấp lượt mới.' },
   error: { en: 'Unable to open the test', vi: 'Không mở được bài thi.' },
   unavailable: { en: 'Content for this section is unavailable. Contact your invigilator.', vi: 'Chưa mở được nội dung phần này. Hãy báo giám thị.' },
+  opening: { en: 'Opening the test…', vi: 'Đang mở bài thi…' },
   otherTab: { en: 'This test is open in another tab. Continue there, or take over from the notice above.', vi: 'Bài thi đang mở ở một tab khác. Bạn làm tiếp ở tab đó, hoặc giành quyền ở dòng thông báo phía trên.' },
   signIn: { en: 'Your session has expired. Sign in again to continue the test.', vi: 'Phiên đăng nhập đã hết. Bạn đăng nhập lại để làm tiếp.' },
   writingDone: 'Time is up. Your test has been submitted.',
@@ -427,7 +435,11 @@ export function MockExamRoom(props: MockExamRoomProps) {
       <div inert={props.collecting || undefined} aria-busy={props.collecting || undefined}>
         {section === 'writing'
           ? props.renderWriting(onWritingSave)
-          : !props.canWrite
+          : !props.canWrite && (props.guardState === 'pending' || props.guardState === 'acquiring')
+            // FR-013: the guard has not decided yet: this tab has not lost the right to
+            // anyone, so no "other tab" claim and no child yet.
+            ? <p className="me-muted" role="status" aria-busy="true">{MOCK_ROOM_COPY.opening.en}<Vi>{MOCK_ROOM_COPY.opening.vi}</Vi></p>
+            : !props.canWrite
             // FR-013: a read-only tab does not load the child (it keeps its own lock).
             ? <Notice kind="info" lang="en">{MOCK_ROOM_COPY.otherTab.en}<Vi>{MOCK_ROOM_COPY.otherTab.vi}</Vi></Notice>
             : props.frameSrc
@@ -478,7 +490,7 @@ export function MockExamRoom(props: MockExamRoomProps) {
       ownerKey={props.ownerKey}
       session={props.session}
       onSessionExpired={{ saveLocalCopy: props.saveLocalCopy, returnUrl: returnHere() }}
-      tabGuard={{ reloadFromServer: props.reloadFromServer, onWriteRightChange: props.onWriteRightChange }}
+      tabGuard={{ reloadFromServer: props.reloadFromServer, onWriteRightChange: props.onWriteRightChange, onGuardStateChange: props.onGuardStateChange }}
     />
   );
 }

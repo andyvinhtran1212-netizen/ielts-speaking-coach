@@ -1020,7 +1020,7 @@ async def _call_claude(
     The main `grade_response` path now goes through the orchestrator
     via `_invoke_orchestrator`.
     """
-    response = await client.beta.prompt_caching.messages.create(
+    response = await client.messages.create(
         model=_MODEL,
         max_tokens=2048,   # 1024 was too low for test mode: 4× Vietnamese feedbacks + improved_response (150-250w) routinely truncated the JSON
         system=[
@@ -1033,7 +1033,9 @@ async def _call_claude(
         messages=[
             {"role": "user", "content": user_message}
         ],
-        temperature=0.2,   # low temp for consistent, deterministic grading
+        # low temp for consistent, deterministic grading; anthropic>=1 dropped the
+        # `temperature` kwarg, extra_body still reaches models that honour it.
+        extra_body={"temperature": 0.2},
     )
 
     # Log cache usage and persist to ai_usage_logs
@@ -1501,7 +1503,7 @@ async def _regen_grounded_answer(
             client.messages.create(
                 model="claude-haiku-4-5-20251001",
                 max_tokens=300,
-                temperature=0.2,
+                extra_body={"temperature": 0.2},
                 messages=[{"role": "user", "content": prompt}],
             ),
             timeout=_REGEN_TIMEOUT_SECONDS,

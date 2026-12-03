@@ -6,8 +6,10 @@
 // chờ DOMContentLoaded, và request bị abort khi logout, đổi tài khoản, đổi
 // sitting hoặc rời route.
 import { useEffect, useState, type ReactNode } from 'react';
+import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
 
+import { useLearnerV2 } from '@/components/learner/skill-hub/use-learner-v2';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
@@ -50,6 +52,10 @@ interface ResultPayload {
   per_skill_notes?: Record<string, unknown>;
 }
 
+// The v2 frame is a lazy chunk: with the flag off it is never requested.
+const SourceV2 = dynamic(() => import('./speaking-result-v2').then((m) => m.SpeakingSourceV2), { ssr: false });
+const NextStepsV2 = dynamic(() => import('./speaking-result-v2').then((m) => m.SpeakingNextStepsV2), { ssr: false });
+
 const CRITERIA: Array<[keyof SpeakingBands, string, string]> = [
   ['fc', 'Độ trôi chảy & mạch lạc', 'FC'],
   ['lr', 'Vốn từ', 'LR'],
@@ -77,9 +83,10 @@ function PageFrame({ children }: { children: ReactNode }) {
   return <main className="shell spr-wrap">{children}</main>;
 }
 
-function SpeakingResultContent({ speaking, sittingId }: {
+function SpeakingResultContent({ speaking, sittingId, v2 = false }: {
   speaking: SpeakingNote;
   sittingId: string;
+  v2?: boolean;
 }) {
   const meta = speaking.meta || {};
   const metaText = [
@@ -105,6 +112,8 @@ function SpeakingResultContent({ speaking, sittingId }: {
         <div><p className="spr-eyebrow">Speaking · giáo viên chấm trực tiếp</p><h1 className="spr-h1">Nhận xét giúp bạn biết nên luyện gì tiếp</h1><p className="spr-meta">{metaText || 'Báo cáo Speaking cá nhân'}</p></div>
         <span className="spr-hero__mark">Báo cáo giáo viên</span>
       </section>
+
+      {v2 ? <SourceV2 /> : null}
 
       {speaking.intro ? <section className="spr-teacher"><span>Lời nhắn từ giáo viên</span><p>{speaking.intro}</p></section> : null}
 
@@ -166,6 +175,8 @@ function SpeakingResultContent({ speaking, sittingId }: {
           ))}
         </section>
       ) : null}
+
+      {v2 ? <NextStepsV2 /> : null}
     </>
   );
 }
@@ -176,6 +187,8 @@ export function SpeakingResultLoading() {
 
 export function SpeakingResultBehavior() {
   const { status, user } = useAuth();
+  const { state: learnerV2State, accountId: learnerV2Account } = useLearnerV2();
+  const v2 = learnerV2State === 'on' && Boolean(learnerV2Account);
   const searchParams = useSearchParams();
   const sittingId = searchParams?.get('sitting')?.trim() || '';
   const requestKey = status === 'signed-in' && user?.id
@@ -281,7 +294,7 @@ export function SpeakingResultBehavior() {
           </div>
         </div>
       ) : null}
-      {result ? <SpeakingResultContent speaking={result} sittingId={sittingId} /> : null}
+      {result ? <SpeakingResultContent speaking={result} sittingId={sittingId} v2={v2} /> : null}
     </PageFrame>
   );
 }

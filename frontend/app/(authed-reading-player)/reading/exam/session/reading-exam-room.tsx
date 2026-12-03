@@ -19,10 +19,14 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
-// The room brings the av2 tokens the legacy Reading route group does not load.
-import '@/styles/av2/tokens.css';
+// Tokens, base.css and fonts come from LegacyRoomRoot (lazyLegacyRoom in the session).
 
 export const READING_ROOM_SURFACE = 'reading' as const;
+
+/** Shown in the "Start a new attempt" box when the new attempt could not be started (no connection, server error). */
+export const READING_START_FAILED_COPY = 'Could not connect. Your current attempt is still there.';
+/** Shown when the server could not be read back either, so nothing is known about the current attempt (H81). */
+export const READING_START_UNREACHABLE_COPY = 'Could not connect. Check your connection and try again.';
 
 export const READING_OVERDUE_COPY = 'Your previous attempt ran out of time and was not submitted. It has no score.';
 
@@ -138,10 +142,28 @@ export function ReadingRoomPrestart(props: {
   /** `submit_deadline_passed` of the attempt in progress; a missing field is `false`. */
   overdue: boolean;
   onResume(): void;
-  onStart(): void;
+  /**
+   * Start a fresh attempt. A promise resolving `false` means it could not start and the current attempt is
+   * untouched: the box stays open and says so (H64). `'unreachable'` means it could not start and nothing could
+   * be read back either (offline): the box stays open with a neutral message (H81).
+   */
+  onStart(): void | Promise<boolean | 'unreachable'>;
 }) {
   const { title, meta, backHref, resumeAvailable, overdue, onResume, onStart } = props;
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [startFailed, setStartFailed] = useState<false | 'kept' | 'unreachable'>(false);
+  const closeBox = () => { if (!starting) { setConfirmOpen(false); setStartFailed(false); } };
+  const confirmStart = () => {
+    if (starting) return;
+    setStarting(true);
+    setStartFailed(false);
+    // A rejected promise counts as "could not start" like `false`: the box stays open and says so.
+    (async () => onStart())().catch(() => false).then((ok) => {
+      setStarting(false);
+      if (ok === false) setStartFailed('kept'); else if (ok === 'unreachable') setStartFailed('unreachable'); else setConfirmOpen(false);
+    });
+  };
   return (
     <RoomScreen>
       <div className="exam-card">
@@ -162,11 +184,15 @@ export function ReadingRoomPrestart(props: {
         tone="warning"
         lang="en"
         title="Start a new attempt?"
-        body="Your current attempt will be discarded and replaced."
+        body={startFailed
+          ? <>Your current attempt will be discarded and replaced.<br /><strong role="alert">{startFailed === 'unreachable' ? READING_START_UNREACHABLE_COPY : READING_START_FAILED_COPY}</strong></>
+          : 'Your current attempt will be discarded and replaced.'}
         confirmLabel="Start a new attempt"
         cancelLabel="Continue current attempt"
-        onConfirm={() => { setConfirmOpen(false); onStart(); }}
-        onCancel={() => setConfirmOpen(false)}
+        emphasis="cancel"
+        busy={starting}
+        onConfirm={confirmStart}
+        onCancel={closeBox}
       />
     </RoomScreen>
   );
@@ -194,7 +220,11 @@ export function ReadingRoomPassword(props: { wrong: boolean; backHref: string; o
   );
 }
 
-export function ReadingRoomState(props: { kind: 'loading' | 'error'; message?: string; backHref: string; onRetry?(): void }) {
+export const READING_SEALED_COPY = 'Reading answers collected. Waiting for the next section…';
+
+export function ReadingRoomState(props: { kind: 'loading' | 'error' | 'sealed'; message?: string; backHref: string; onRetry?(): void }) {
+  // FR-016: the sealed screen keeps the words the legacy page shows (mock sittings move on from here).
+  if (props.kind === 'sealed') return <RoomScreen><PageState kind="empty" label="Reading" title={READING_SEALED_COPY} /></RoomScreen>;
   if (props.kind === 'loading') return <RoomScreen><PageState kind="loading" title="Loading the test" /></RoomScreen>;
   return (
     <RoomScreen>

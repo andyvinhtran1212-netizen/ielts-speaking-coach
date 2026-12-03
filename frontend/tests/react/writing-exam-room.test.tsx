@@ -297,8 +297,8 @@ it('FR-010: saved → closes at once; unsaved with a readable copy → keep butt
   await writable();
   fireEvent.change(area(), { target: { value: 'unsaved words' } });
   fireEvent.click(document.getElementById('modal-close')!);
-  // The PATCH retries with backoff; the close flow waits for it, so drive it to the box.
-  await waitFor(() => expect(screen.queryByText('Bài còn phần chưa lưu')).toBeTruthy(), { timeout: 20000 });
+  // The PATCH retries with backoff; the close flow waits for it, so wait until the dialog is actually open (showModal ran).
+  await waitFor(() => expect(screen.getByRole('dialog', { name: 'Bài còn phần chưa lưu' })).toBeTruthy(), { timeout: 20000 });
   expect(screen.getByRole('button', { name: 'Đóng, giữ bản trên máy này' })).toBeTruthy();
   expect(screen.getByText('Bản trên máy này chỉ mở lại được trên trình duyệt này.')).toBeTruthy();
   c.dispose();
@@ -310,7 +310,7 @@ it('FR-010: no copy could be written → no keep button, says what is lost', asy
   await writable();
   fireEvent.change(area(), { target: { value: 'unsaved words' } });
   fireEvent.click(document.getElementById('modal-close')!);
-  await waitFor(() => expect(screen.queryByText('Bài còn phần chưa lưu')).toBeTruthy(), { timeout: 20000 });
+  await waitFor(() => expect(screen.getByRole('dialog', { name: 'Bài còn phần chưa lưu' })).toBeTruthy(), { timeout: 20000 });
   expect(screen.queryByRole('button', { name: 'Đóng, giữ bản trên máy này' })).toBeNull();
   expect(screen.getByText(/chưa được lưu ở đâu cả/)).toBeTruthy();
   expect(screen.getAllByRole('button', { name: 'Thử lưu lại' }).length).toBeGreaterThan(0);

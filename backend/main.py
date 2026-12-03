@@ -2,6 +2,7 @@ import logging
 import math
 import os
 import sys
+from contextlib import asynccontextmanager
 from time import monotonic, perf_counter
 
 # listening-fulltest-md-import hotfix — force UTF-8 stdio. Railway/Nixpacks can
@@ -42,6 +43,7 @@ from services.server_timing import (
 )
 from routers.sessions import router as sessions_router
 from routers.courses_public import router as courses_public_router
+from routers.course_learner import router as course_learner_router
 from routers.me_access import router as me_access_router
 from routers.enrollment import router as enrollment_router
 from routers.account_data import router as account_data_router
@@ -182,9 +184,21 @@ init_sentry(settings.SENTRY_DSN, pseudonym_key=settings.SENTRY_PSEUDONYM_KEY)
 # /openapi.json, /docs, /docs/oauth2-redirect and /redoc are closed (404)
 # unless ENABLE_API_DOCS is truthy — local development only. app.openapi()
 # still builds the full schema for CI drift checks. See services/api_docs.py.
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # H85: replaces the deprecated startup/shutdown event decorators.
+    # The two bodies (startup_event / shutdown_event, defined below) are
+    # unchanged and run in the same order: startup, serve, shutdown. They are
+    # looked up when the lifespan runs, so they may be defined after ``app``.
+    await startup_event()
+    yield
+    await shutdown_event()
+
+
 app = FastAPI(
     title="IELTS Speaking Coach",
     version="1.0.0",
+    lifespan=lifespan,
     **api_docs_kwargs(settings.ENABLE_API_DOCS),
 )
 
@@ -339,6 +353,7 @@ app.include_router(admin_instructors_router)
 app.include_router(admin_students_router)
 app.include_router(writing_student_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(courses_public_router, dependencies=_ACTIVE_LEARNER)
+app.include_router(course_learner_router, dependencies=_ACTIVE_LEARNER)  # COURSELESSON-0064 T19b
 app.include_router(me_access_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(enrollment_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(account_data_router, dependencies=_ACTIVE_LEARNER)  # ACCOUNTDATA-0100
@@ -943,7 +958,6 @@ async def permission_error_handler(request: Request, exc: PermissionError):
     )
 
 
-@app.on_event("startup")
 async def startup_event():
     # Plan Phase 0 (B2): fixture mode must FAIL CLOSED on production — abort
     # the process before serving a single request.
@@ -1093,7 +1107,6 @@ async def startup_event():
         )
 
 
-@app.on_event("shutdown")
 async def shutdown_event():
     # Perf (B) — release the shared token-verification keep-alive pool cleanly.
     from routers.auth import close_auth_http_client

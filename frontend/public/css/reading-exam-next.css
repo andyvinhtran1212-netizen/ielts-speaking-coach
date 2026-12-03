@@ -537,6 +537,52 @@ body.reading-next-player-page:is([data-exam-theme="dark"], [data-exam-theme="yel
   .reading-next-match-matrix .reading-next-matrix-letter { display: inline; }
 }
 
+/* EXAMREAD-0067 H80: the room's bars and panes follow the app theme through `--av2-*`, but the legacy `--exam-*`
+ * tokens stay at their light values under the "default" Options palette, and `.exam-tool` is white (written for the
+ * old navy bar). In dark mode that left the passage title and question text dark on dark and Options white on the
+ * cream bar. Dark mode only (same two switches as styles/av2/tokens.css), so light mode is untouched: text, surfaces,
+ * borders, the answered-question tint and the Options button all resolve from `--av2-*`, which flip together. */
+:root[data-theme="dark"] .reading-room-palette[data-room-palette="default"] {
+  --exam-text-primary: var(--av2-ink);
+  --exam-text-secondary: var(--av2-muted);
+  --exam-text-muted: var(--av2-muted);
+  --exam-surface-card: var(--av2-surface);
+  --exam-surface-sunken: var(--av2-tint);
+  --exam-border-subtle: var(--av2-rule);
+  --exam-border-default: var(--av2-rule);
+}
+:root[data-theme="dark"] .reading-room-palette[data-room-palette="default"] :is(.exam-q.is-answered, .exam-gap-box, .exam-gap-box--summary, .exam-diagram-container, .exam-q__option:hover) { background: var(--av2-tint); }
+:root[data-theme="dark"] .reading-room-palette[data-room-palette="default"] :is(.exam-headings-box__roman, .exam-features-box__roman, .exam-endings-box__roman, .exam-word-bank-box__roman, .exam-summary__gnum, .exam-q__select, .exam-q__option-prefix, .exam-q__gap--inline, .exam-questions__part-heading strong) { color: var(--exam-text-primary); }
+:root[data-theme="dark"] .reading-room-palette[data-room-palette="default"] .exam-q__gap--inline { border-bottom-color: var(--exam-text-primary); }
+:root[data-theme="dark"] .reading-room-palette[data-room-palette="default"] :is(.exam-q__gap, .exam-q__select):focus { outline-color: var(--ielts-current-ring); }
+:root[data-theme="dark"] .reading-room-palette[data-room-palette="default"] .exam-q__gap--inline:focus { border-bottom-color: var(--ielts-current-ring); }
+:root[data-theme="dark"] .reading-room-palette[data-room-palette="default"]::highlight(reading-highlight),
+:root[data-theme="dark"] .reading-room-palette[data-room-palette="default"] ::highlight(reading-highlight) { color: var(--ielts-navy); }
+:root[data-theme="dark"] body.exam-chrome [data-exam-room-surface] .exam-tool { color: var(--av2-surface); border-color: var(--av2-surface); }
+:root[data-theme="dark"] body.exam-chrome [data-exam-room-surface] .exam-tool:hover { background: var(--av2-surface); color: var(--av2-ink); }
+:root[data-theme="dark"] body.exam-chrome [data-exam-room-surface] .exam-tool:focus-visible { outline-color: var(--av2-surface); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .reading-room-palette[data-room-palette="default"] {
+    --exam-text-primary: var(--av2-ink);
+    --exam-text-secondary: var(--av2-muted);
+    --exam-text-muted: var(--av2-muted);
+    --exam-surface-card: var(--av2-surface);
+    --exam-surface-sunken: var(--av2-tint);
+    --exam-border-subtle: var(--av2-rule);
+    --exam-border-default: var(--av2-rule);
+  }
+  :root:not([data-theme]) .reading-room-palette[data-room-palette="default"] :is(.exam-q.is-answered, .exam-gap-box, .exam-gap-box--summary, .exam-diagram-container, .exam-q__option:hover) { background: var(--av2-tint); }
+  :root:not([data-theme]) .reading-room-palette[data-room-palette="default"] :is(.exam-headings-box__roman, .exam-features-box__roman, .exam-endings-box__roman, .exam-word-bank-box__roman, .exam-summary__gnum, .exam-q__select, .exam-q__option-prefix, .exam-q__gap--inline, .exam-questions__part-heading strong) { color: var(--exam-text-primary); }
+  :root:not([data-theme]) .reading-room-palette[data-room-palette="default"] .exam-q__gap--inline { border-bottom-color: var(--exam-text-primary); }
+  :root:not([data-theme]) .reading-room-palette[data-room-palette="default"] :is(.exam-q__gap, .exam-q__select):focus { outline-color: var(--ielts-current-ring); }
+  :root:not([data-theme]) .reading-room-palette[data-room-palette="default"] .exam-q__gap--inline:focus { border-bottom-color: var(--ielts-current-ring); }
+  :root:not([data-theme]) .reading-room-palette[data-room-palette="default"]::highlight(reading-highlight),
+  :root:not([data-theme]) .reading-room-palette[data-room-palette="default"] ::highlight(reading-highlight) { color: var(--ielts-navy); }
+  :root:not([data-theme]) body.exam-chrome [data-exam-room-surface] .exam-tool { color: var(--av2-surface); border-color: var(--av2-surface); }
+  :root:not([data-theme]) body.exam-chrome [data-exam-room-surface] .exam-tool:hover { background: var(--av2-surface); color: var(--av2-ink); }
+  :root:not([data-theme]) body.exam-chrome [data-exam-room-surface] .exam-tool:focus-visible { outline-color: var(--av2-surface); }
+}
+
 /* EXAMREAD-0067 FR-004: the exam-room panes carry the chosen Options palette; the shared chrome keeps its own. */
 .reading-room-palette[data-room-palette]:not([data-room-palette="default"]) {
   background: var(--exam-surface-card);
@@ -550,3 +596,11 @@ body.reading-next-player-page:is([data-exam-theme="dark"], [data-exam-theme="yel
   background: var(--exam-surface-sunken);
   border-color: var(--exam-border-default);
 }
+
+/*
+ * EXAMREAD-0067 H64: the exam room (flag `reading`) sits in the body grid of `.exam-chrome`. A grid item's
+ * min-width is its min-content, so the room's top bar (Leave, title, Options + timer) made the page 423px wide
+ * at 390px and scrolled it sideways, cutting the timer and Submit. The room may shrink to the window; the bar
+ * then gives the width back through the title's ellipsis, as the bar was made to do.
+ */
+.reading-next-player-page [data-legacy-room-root] { min-width: 0; }

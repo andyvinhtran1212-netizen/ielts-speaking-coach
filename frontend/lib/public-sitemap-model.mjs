@@ -22,6 +22,17 @@ export const LIBRARY_PUBLIC_PATHS = Object.freeze([
   { path: '/library/speaking', changeFrequency: 'weekly', priority: 0.7 },
 ]);
 
+// PUBLICSITE-0059 FR-019/029 (G05-T16). `/courses*` joins only when the build
+// flag is on (the pages answer 404 otherwise); the legal pages join only when
+// they are indexable (placeholder text stays out, see LEGAL_ROBOTS).
+export const COURSES_PUBLIC_PATH = { path: '/courses', changeFrequency: 'weekly', priority: 0.9 };
+export const LEGAL_PUBLIC_PATHS = Object.freeze([
+  { path: '/terms', changeFrequency: 'yearly', priority: 0.3 },
+  { path: '/privacy', changeFrequency: 'yearly', priority: 0.3 },
+  { path: '/contact', changeFrequency: 'yearly', priority: 0.4 },
+  { path: '/about', changeFrequency: 'yearly', priority: 0.4 },
+]);
+
 const WRITING_SAMPLE_PAGE = '/library/writing-samples/';
 /** Backend index of published sets, `[{slug, updated_at}]` (routers/library.py). */
 export const LIBRARY_SAMPLE_INDEX_PATH = '/api/library/writing-samples/index';
@@ -69,10 +80,22 @@ function timestamp(value) {
  * (`[{slug, updated_at}]`; null when it could not be read → no sample URL).
  *
  * @param {unknown} home
- * @param {{ writingSamples?: unknown, isLive?: (path: string) => boolean }} [library]
+ * `commerce` (default off) adds `/courses` and one URL per entry of `courses`
+ * (`GET /api/courses` items; null/unreadable → none); `legalIndexable`
+ * (default off) adds the four legal pages.
+ *
+ * @param {{ writingSamples?: unknown, isLive?: (path: string) => boolean, commerce?: boolean, courses?: unknown, legalIndexable?: boolean }} [library]
  */
-export function buildPublicSitemap(home, { writingSamples = null, isLive = isLiveRoute } = {}) {
-  const statics = [...STATIC_PUBLIC_PATHS, ...LIBRARY_PUBLIC_PATHS.filter(({ path }) => isLive(path))];
+export function buildPublicSitemap(
+  home,
+  { writingSamples = null, isLive = isLiveRoute, commerce = false, courses = null, legalIndexable = false } = {},
+) {
+  const statics = [
+    ...STATIC_PUBLIC_PATHS,
+    ...LIBRARY_PUBLIC_PATHS.filter(({ path }) => isLive(path)),
+    ...(commerce ? [COURSES_PUBLIC_PATH] : []),
+    ...(legalIndexable ? LEGAL_PUBLIC_PATHS : []),
+  ];
   const entries = statics.map(({ path, ...metadata }) => ({
     url: new URL(path, SITE_ORIGIN).toString(),
     ...metadata,
@@ -117,6 +140,17 @@ export function buildPublicSitemap(home, { writingSamples = null, isLive = isLiv
       priority: 0.6,
       ...(modified ? { lastModified: modified } : {}),
     });
+  }
+
+  // Course detail pages (FR-019), only with the commerce flag on.
+  const items = commerce && Array.isArray(courses) ? courses : [];
+  for (const course of items) {
+    const slug = cleanSegment(course?.slug);
+    if (!slug) continue;
+    const url = new URL(`/courses/${encodeURIComponent(slug)}`, SITE_ORIGIN).toString();
+    if (seen.has(url)) continue;
+    seen.add(url);
+    entries.push({ url, changeFrequency: 'weekly', priority: 0.8 });
   }
 
   return entries;

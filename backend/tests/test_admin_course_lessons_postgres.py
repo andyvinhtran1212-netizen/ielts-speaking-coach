@@ -181,7 +181,7 @@ def test_audit_failure_leaves_the_flags_unchanged_and_a_retry_is_audited(pg):
 def test_noop_and_conflict_write_neither_flags_nor_audit(pg):
     live = pg.lesson(published=True)
     out = pg.patch(live, is_published=True)
-    assert out["changed"] is False
+    assert out["changed"] is False and out["audit_logged"] is False
     assert pg.audit() == []
     off = pg.lesson()
     with pytest.raises(HTTPException) as exc:

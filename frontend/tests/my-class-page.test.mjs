@@ -589,7 +589,7 @@ describe('nút Làm bài biến mất khi quá hạn', () => {
     // Không có gì để xem, và bấm chỉ để nhận 409 sau một vòng gọi mạng.
     const html = itemRow(row({ is_missing: true, state: 'assigned' }), { action: true });
     assert.doesNotMatch(html, /data-action="start"/);
-    assert.match(html, /Liên hệ giảng viên nếu bạn cần được mở lại bài/,
+    assert.match(html, /Liên hệ giáo viên nếu bạn cần được mở lại bài/,
       'khoá bài phải kèm bước tiếp theo, không để học viên ở ngõ cụt');
   });
 

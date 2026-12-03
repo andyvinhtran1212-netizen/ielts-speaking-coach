@@ -19,11 +19,20 @@ and must not be "filled in" by tooling:
 
 ## Finding the next number
 
-Take the next number after the highest `present` or `reserved` row in
+Take a number from **your work package's block** (the `block` rows in
+[`register.tsv`](register.tsv): G04 381–389, G05 390–399, G06 400–419, G07 420–439,
+G09 440–459, G08 460–469, G11 470–479, G12 480–489, G13 490–499, reserve from 500);
+`test_migration_register.py` fails a number outside every block or in another
+package's block. A migration may depend only on a lower number; if it needs an
+object from a higher number, take a new number in a higher block. The test also
+warns once the highest number reaches 900 (the 3-digit limit). Numbers below 381
+predate the blocks and are exempt.
+
+Within your block, take the next number after the highest `present` or `reserved` row in
 [`register.tsv`](register.tsv), add your row (`reserved`, owner = your PR or
 task ID) in the same PR as the file, and change it to `present` when the file
-lands. Do **not** assume the sequence is dense. As of 2026-11-30 the highest is `511`
-(`511` is COURSEACCESS-0055 G04-T06, one live access-code grant per course; `510` is MOCKLRONLY-0104, the mock sitting Writing-not-applicable hotfix; course-give idempotency hotfix is `509`, #2693/#2694); `505` is COURSEACCESS-0055 FR-048
+lands. Do **not** assume the sequence is dense. As of 2026-12-02 the highest is `514`
+(`514` is ACCOUNTDATA-0100 H58, erasure also clears ip_hash on the scrubbed /contact messages and a backfill clears it on rows 513 already scrubbed; `513` is ACCOUNTDATA-0100 H07b, erasure also scrubs the address and name of anonymous /contact messages by verified email; `512` is LISTENLEASE-0105, the Listening answer write lease; `511` is COURSEACCESS-0055 G04-T06, one live access-code grant per course; `510` is MOCKLRONLY-0104, the mock sitting Writing-not-applicable hotfix; course-give idempotency hotfix is `509`, #2693/#2694); `505` is COURSEACCESS-0055 FR-048
 (retention purge RPC, G04-T10b) and `503` is COURSEACCESS-0055 G04-T07
 per-attempt credit settlement (Andy 2026-11-23); 504 and 507 are reserved (506 is COURSELESSON-0064, course lessons); before them `502`
 (COURSEACCESS-0055 G04-T13 pronunciation sample; before it `501`, GRAMMARAUDIT-0019
@@ -33,7 +42,7 @@ band 501+ of the commercialization register); 381 and 382 are reserved for FU-22
 (383, 384, 385, 387, 388, 389 and 502 present; 386 abandoned; Andy,
 2026-11-20, `specs/0055-course-access-credits-enrollment/approval-decision.md`),
 504 is reserved for #2600 and 505 for COURSEACCESS-0055 G04-T10b,
-so the next new migration is `512`. The free numbers below 501 (bands 401–499
+so the next new migration is `515`. The free numbers below 501 (bands 401–499
 and 500) are assigned only by the Leader from the commercialization register;
 the PR that takes one adds its row.
 `383` is `pending_feature course_commerce` (COURSEACCESS-0055 T001, spec label

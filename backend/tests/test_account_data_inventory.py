@@ -74,6 +74,16 @@ def test_owned_course_alerts_are_deleted_without_exporting_unsubscribe_tokens():
     assert alert.action == "delete" and not alert.export
 
 
+def test_anonymous_contact_messages_are_scrubbed_by_verified_email_and_stay_out_of_the_plan():
+    keyed = {(e.table, e.column): e for e in inv.EMAIL_KEYED}
+    assert keyed[("contact_messages", "email")].action == "anonymize"
+    # rows that carry a user_id follow the ordinary user_id entry
+    assert inv.entry_for("contact_messages", "user_id").action == "delete"
+    # not a user-pointing column, so it is not an INVENTORY entry (the plan builder would reject it)
+    assert inv.entry_for("contact_messages", "email") is None
+    assert {e.action for e in inv.EMAIL_KEYED} <= inv.ACTIONS
+
+
 def test_private_review_notes_follow_their_author_on_export_and_erasure():
     note = inv.entry_for("review_notes", "user_id")
     assert note.action == "delete" and note.export

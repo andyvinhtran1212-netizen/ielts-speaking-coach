@@ -101,7 +101,9 @@ it('a 500 keeps everything typed and says so; a retry can succeed', async () => 
   await waitFor(() => expect(screen.getByText(/Nội dung bạn nhập vẫn còn/)).toBeTruthy());
   expect((screen.getByLabelText('Nội dung') as HTMLTextAreaElement).value).toBe('Em muốn hỏi về khoá IELTS 6.5.');
   expect((screen.getByLabelText('Họ tên') as HTMLInputElement).value).toBe('Minh Anh');
-  expect(document.activeElement).toBe(document.querySelector('[data-contact="summary"]'));
+  // Focus moves in an effect after the message is drawn, so it can land a tick after the text appears (seen
+  // under load: 4 of 80 runs read `body`, and the summary was focused 400 ms later). Wait for it; same assertion.
+  await waitFor(() => expect(document.activeElement).toBe(document.querySelector('[data-contact="summary"]')));
   next = null;
   send();
   await waitFor(() => expect(screen.getByText('Đã gửi.')).toBeTruthy());

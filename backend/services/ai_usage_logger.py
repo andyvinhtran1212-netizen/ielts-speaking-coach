@@ -51,7 +51,7 @@ def _token_count(value: Any) -> int:
 def gemini_usage_tokens(usage: object | None) -> dict[str, int]:
     """Normalize Gemini usage across old and new google-generativeai SDKs.
 
-    google-generativeai 0.8.3 does not expose ``thoughts_token_count`` even
+    google-generativeai 0.8.6 does not expose ``thoughts_token_count`` even
     when the wire response contains it. Its ``total_token_count`` does include
     thinking tokens, so derive the missing split without double-counting.
     ``output_tokens`` is candidate output only; callers add thinking separately

@@ -116,7 +116,7 @@ function renderSkillCard(
         + '<span class="lock-tag">🔒 Chưa kích hoạt</span>'
       + '</div>'
       + '<h3>' + meta.name + '</h3>'
-      + '<p class="desc">Quyền Writing chưa được kích hoạt cho tài khoản này. Liên hệ giảng viên để được hỗ trợ.</p>'
+      + '<p class="desc">Quyền Writing chưa được kích hoạt cho tài khoản này. Liên hệ giáo viên để được hỗ trợ.</p>'
       // Live region exists (empty) before the click so screen readers announce
       // the text when it is filled. Replaces the old browser alert box.
       + '<p class="lock-note" role="status"></p>';
@@ -225,7 +225,7 @@ async function loadClassStrip(api: any, cancelled: () => boolean) {
   try {
     // summary=true: dải chỉ đọc một cái tên và hai con số, còn payload đầy đủ
     // mang theo mọi bài học đã publish — không giới hạn, và phình theo những gì
-    // giảng viên viết.
+    // giáo viên viết.
     data = await api.get('/api/class/me?summary=true');
   } catch {
     return;                       // ở yên trạng thái ẩn; trang lớp sẽ báo lỗi

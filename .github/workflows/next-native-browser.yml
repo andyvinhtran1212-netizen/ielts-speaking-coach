@@ -743,6 +743,7 @@ jobs:
               - 'frontend/tooling/nonce-route-table.mjs'
               - 'frontend/tooling/runtime-origins.mjs'
               - 'frontend/playwright.reading-native.config.js'
+              - 'frontend/tests/reading-native/**'
               - 'frontend/playwright.visual.config.js'
               - 'frontend/styles/**'
               - 'frontend/package-lock.json'
@@ -795,7 +796,7 @@ jobs:
         run: |
           echo "no matching paths: this PR touches none of the Next-native gate globs; browser steps skipped."
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         if: env.RUN_BROWSER == 'true'
 
       - uses: actions/setup-node@v7
@@ -1726,7 +1727,7 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:

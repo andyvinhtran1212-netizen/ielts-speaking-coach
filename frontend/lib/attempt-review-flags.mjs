@@ -1,9 +1,9 @@
 import { createListeningSaveCoordinator } from './listening-test-controller.mjs';
 import { secureRandomUuid } from './secure-uuid.mjs';
+import { reviewFlagCopy } from './review-flag-copy.mjs';
 
 const PROTOCOL = 'question-cas-v1';
-export const REVIEW_FLAG_CONFLICT_MESSAGE = 'Đánh dấu xem lại đã được thay đổi ở một tab khác. Bạn hãy kiểm tra lại rồi bấm Thử lại.';
-const IDENTITY_CHANGED = 'Câu hỏi trong bài làm này đã thay đổi. Bạn hãy tải lại bài để kiểm tra.';
+export const REVIEW_FLAG_CONFLICT_MESSAGE = reviewFlagCopy('vi').conflict;
 export class AttemptReviewFlagError extends Error {}
 const fail = (message, status) => Object.assign(new AttemptReviewFlagError(message), { status });
 
@@ -12,7 +12,9 @@ export function createAttemptFlagCoordinator({
   attemptId, read, write, makeOperationId = secureRandomUuid,
   debounceMs = 100, requestTimeoutMs = 15000,
   restoredPending = /** @type {unknown[]} */ ([]),
+  lang = 'vi',
 }) {
+  const copy = reviewFlagCopy(lang);
   const canonical = new Map();
   const desired = new Map();
   const operations = new Map();
@@ -25,21 +27,21 @@ export function createAttemptFlagCoordinator({
   let readGeneration = 0;
   const assertScope = (reply) => {
     if (reply?.attempt_id !== attemptId || reply?.protocol !== PROTOCOL) {
-      throw fail('Chưa xác nhận được các câu đã đánh dấu xem lại cho bài làm này. Bạn hãy bấm Thử lại.', 409);
+      throw fail(copy.scopeUnconfirmed, 409);
     }
   };
   const assertRow = (row) => {
     if (!Number.isInteger(row?.q_num) || row.q_num < 1 || row.q_num > 40
         || typeof row.flagged !== 'boolean' || !Number.isSafeInteger(row.revision)
         || row.revision < 0 || typeof row.question_id !== 'string' || !row.question_id) {
-      throw fail('Chưa đọc được các câu đã đánh dấu xem lại. Bạn hãy bấm Thử lại.', 503);
+      throw fail(copy.rowUnreadable, 503);
     }
   };
   const mergeRow = (row) => {
     assertRow(row);
     const previous = canonical.get(row.q_num);
     if (previous && previous.question_id !== row.question_id) {
-      throw fail(IDENTITY_CHANGED, 409);
+      throw fail(copy.identityChanged, 409);
     }
     if (!previous || row.revision >= previous.revision) canonical.set(row.q_num, row);
   };
@@ -84,7 +86,7 @@ export function createAttemptFlagCoordinator({
         mergeRow(reply);
         if (operations.get(qNum) === request) operations.delete(qNum);
         conflicts.add(qNum);
-        throw fail(REVIEW_FLAG_CONFLICT_MESSAGE, 409);
+        throw fail(copy.conflict, 409);
       }
       if (reply.revision <= request.expected_revision) {
         throw fail('The review mark version has not been confirmed.', 409);
@@ -101,15 +103,15 @@ export function createAttemptFlagCoordinator({
     const reply = await read();
     if (disposed || generation !== readGeneration) return false;
     assertScope(reply);
-    if (!Array.isArray(reply.review_flags)) throw fail('Chưa tải được các câu đã đánh dấu xem lại. Bạn hãy bấm Thử lại.', 503);
+    if (!Array.isArray(reply.review_flags)) throw fail(copy.loadFailed, 503);
     // Validate the whole response before changing any displayed state.
     reply.review_flags.forEach(assertRow);
     if (new Set(reply.review_flags.map((row) => row.q_num)).size !== reply.review_flags.length) {
-      throw fail('Chưa xác nhận được các câu đã đánh dấu xem lại. Bạn hãy bấm Thử lại.', 409);
+      throw fail(copy.unconfirmed, 409);
     }
     if (reply.review_flags.some((row) => canonical.has(row.q_num)
         && canonical.get(row.q_num).question_id !== row.question_id)) {
-      throw fail(IDENTITY_CHANGED, 409);
+      throw fail(copy.identityChanged, 409);
     }
     for (const row of reply.review_flags) {
       mergeRow(row);

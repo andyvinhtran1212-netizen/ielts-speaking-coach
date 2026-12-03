@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 import main
 from routers import courses_public
+from services import course_outline
 from services import entitlements as ent
 
 COURSE = "11111111-1111-1111-1111-111111111111"
@@ -31,7 +32,7 @@ def client():
 
 @pytest.fixture
 def catalog(monkeypatch):
-    state = {"products": [dict(PRODUCT)], "rows": [], "orders": {}, "user": None, "error": False}
+    state = {"products": [dict(PRODUCT)], "rows": [], "orders": {}, "user": None, "error": False, "lessons": []}
 
     def products(slug=None):
         if state["error"]:
@@ -45,6 +46,7 @@ def catalog(monkeypatch):
         return state["user"]
 
     monkeypatch.setattr(courses_public, "fetch_catalog_products", products)
+    monkeypatch.setattr(course_outline, "fetch_published_lessons", lambda course_id, columns=None: state["lessons"])
     monkeypatch.setattr(courses_public, "fetch_course_codes", lambda ids: {COURSE: "IELTS-6"})
     monkeypatch.setattr(courses_public, "get_supabase_user", AsyncMock(side_effect=user))
     monkeypatch.setattr(ent, "fetch_entitlement_rows", lambda uid: state["rows"])
@@ -173,3 +175,93 @@ def test_read_error_is_503(client, catalog):
         res = client.get(path)
         assert res.status_code == 503
         assert res.json()["detail"]["error_code"] == "catalog_unavailable"
+
+
+# ── H06: the outline joint (COURSELESSON-0064 FR-044) ────────────────────
+
+
+def _lesson(no, stage, **kw):
+    base = {"id": f"l{no}", "course_id": COURSE, "stage_no": stage, "stage_title": f"Chặng {stage}",
+            "lesson_no": no, "lesson_code": f"B0{no}", "title": f"Bài {no}", "video_source": None,
+            "video_seconds": None, "practice_bank_id": None, "is_preview": False}
+    return {**base, **kw}
+
+
+def test_published_lessons_become_chapters_and_a_count(client, catalog):
+    catalog["lessons"] = [
+        _lesson(2, 1, video_source="youtube", video_seconds=601, is_preview=True),
+        _lesson(1, 1),
+        _lesson(3, 2, practice_bank_id="bank-1"),
+    ]
+    body = client.get("/api/courses/ielts-6").json()
+    assert body["chapters"] == [
+        {"title": "Chặng 1", "lessons": [
+            {"title": "Bài 1", "kind": "reading", "duration_min": None, "is_preview": False, "preview_href": None},
+            {"title": "Bài 2", "kind": "video", "duration_min": 11, "is_preview": True,
+             "preview_href": "/courses/ielts-6/preview/B02"}]},
+        {"title": "Chặng 2", "lessons": [
+            {"title": "Bài 3", "kind": "practice", "duration_min": None, "is_preview": False, "preview_href": None}]},
+    ]
+    assert client.get("/api/courses").json()["items"][0]["lesson_count"] == 3
+
+
+def test_a_course_without_published_lessons_keeps_null_outline(client, catalog):
+    body = client.get("/api/courses/ielts-6").json()
+    assert body["chapters"] is None and body["lesson_count"] is None
+    assert client.get("/api/courses").json()["items"][0]["lesson_count"] is None
+
+
+def test_outline_never_exposes_body_or_video_ref(client, catalog):
+    catalog["lessons"] = [_lesson(1, 1, body_md="SECRET", video_source="youtube", video_ref="SECRETREF1", video_seconds=60)]
+    raw = client.get("/api/courses/ielts-6").text
+    assert "SECRET" not in raw
+
+
+def test_an_outline_read_failure_is_503_not_a_wrong_catalog(client, catalog, monkeypatch):
+    def boom(course_id, columns=None):
+        raise RuntimeError("db down")
+    monkeypatch.setattr(course_outline, "fetch_published_lessons", boom)
+    assert client.get("/api/courses/ielts-6").status_code == 503
+    assert client.get("/api/courses").status_code == 503
+
+
+class _PgError(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+@pytest.mark.parametrize("code,message", [
+    ("PGRST205", "Could not find the table 'public.course_lessons' in the schema cache"),
+    ("42P01", 'relation "public.course_lessons" does not exist'),
+])
+def test_before_migration_506_the_catalog_keeps_its_g04_shape(client, catalog, monkeypatch, code, message):
+    """Repo Guard HOLD on a0c6230e: a missing course_lessons table is not an outage."""
+    def missing(course_id, columns=None):
+        raise _PgError(code, message)
+    monkeypatch.setattr(course_outline, "fetch_published_lessons", missing)
+    listing = client.get("/api/courses")
+    assert listing.status_code == 200
+    (item,) = listing.json()["items"]
+    assert item["slug"] == "ielts-6" and item["lesson_count"] is None
+    detail = client.get("/api/courses/ielts-6")
+    assert detail.status_code == 200
+    body = detail.json()
+    assert body["slug"] == "ielts-6" and body["lesson_count"] is None and body["chapters"] is None
+
+
+@pytest.mark.parametrize("exc", [
+    _PgError("42501", "permission denied for table course_lessons"),
+    _PgError("PGRST205", "Could not find the table 'public.some_other_table' in the schema cache"),
+    _PgError("42703", "column course_lessons.is_preview does not exist"),
+    _PgError("PGRST204", "Could not find the 'is_preview' column of 'course_lessons' in the schema cache"),
+    _PgError("42883", "function course_lessons_x() does not exist"),
+    _PgError("PGRST205", ""),
+    RuntimeError("connection reset"),
+])
+def test_any_other_outline_read_error_stays_503(client, catalog, monkeypatch, exc):
+    def boom(course_id, columns=None):
+        raise exc
+    monkeypatch.setattr(course_outline, "fetch_published_lessons", boom)
+    assert client.get("/api/courses").status_code == 503
+    assert client.get("/api/courses/ielts-6").status_code == 503

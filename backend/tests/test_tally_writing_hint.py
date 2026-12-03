@@ -101,7 +101,7 @@ def test_only_ONE_place_in_the_backend_turns_essay_cleanliness_into_a_score():
                 continue
             if pat.search(line):
                 offenders.append(f"{f.relative_to(root).as_posix()}:{n}")
-    assert offenders == ["services/quiz_service.py:" + str(_line_of_rule())], \
+    assert offenders == ["services/quiz_service/__init__.py:" + str(_line_of_rule())], \
         f"thêm một nơi tự tính điểm bài viết: {offenders}"
 
 

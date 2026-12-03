@@ -56,6 +56,15 @@ import {
 } from '@/lib/writing-dashboard-bootstrap.mjs';
 import type { WritingBootstrapView } from '@/lib/writing-dashboard-bootstrap.mjs';
 import { writingGreetingParts, writingStudentCode } from '@/lib/writing-dashboard-student.mjs';
+import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
+import {
+  clearLocalDraft,
+  keepLocalDraft,
+  listLocalDrafts,
+  localDraftDecision,
+  readLocalDraft,
+  settleSubmittedLocalDraft,
+} from '@/lib/writing-local-draft.mjs';
 
 /** Trạng thái toàn trang — giữ trong object để cleanup dứt điểm. */
 type ModalState = {
@@ -72,6 +81,10 @@ type ModalState = {
   admission: ReturnType<typeof createWritingAdmissionController> | null;
   /** EXAMWRITE-0068: the exam-room editor while one is open (flag on); null otherwise. */
   room: { controller: WritingRoomController; root: Root; host: HTMLElement } | null;
+  /** `updated_at` of the server draft the textarea text is based on (R119). */
+  draftBase: string | null;
+  /** An unchosen tab copy must survive while the editor displays different text. */
+  draftRecovery: 'offered' | 'receipt_pending' | null;
 };
 
 type PageState = {
@@ -114,6 +127,7 @@ function createModalState(page: PageState): ModalState {
     assignmentId: null, accountId: null, autoSaveTimer: null,
     countdownInterval: null, allowSoftCheck: false, returnFocus: null,
     dead: false, openGeneration: 0, workspaceReady: false, admission: null, room: null,
+    draftBase: null, draftRecovery: null,
   };
 }
 
@@ -251,7 +265,7 @@ function hideSubmissionNotice() {
 // The submit modal is full-screen, so the page-level notice above sits behind
 // it. A blocked paste is reported in the in-modal notice above the textarea
 // (where the learner just pasted); it is cleared on every open/close.
-function showModalNotice(kind: 'warning' | 'error', message: string) {
+function showModalNotice(kind: 'success' | 'warning' | 'error', message: string) {
   const notice = $('modal-notice');
   if (!notice) return;
   notice.className = 'wd-submit-notice is-' + kind;
@@ -285,6 +299,104 @@ function hideDraftSaveError() {
   el.textContent = '';
 }
 
+// R119 (ENROLL-0060 FR-052): the tab-local copy of text the server has not
+// acknowledged yet. See lib/writing-local-draft.mjs for the rules.
+function draftStorage(): Storage | null {
+  try { return window.sessionStorage; } catch { return null; }
+}
+
+/** Keeps the textarea text locally; a blank editor keeps nothing. */
+function keepModalLocalDraft(ms: ModalState): boolean {
+  // The exam-room editor (flag on) keeps its own device copy (exam-room/local-copy); a second copy here would be orphaned.
+  if (ms.room || ms.dead || !ms.workspaceReady || !ms.assignmentId || !ms.accountId || ms.draftRecovery) return false;
+  const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
+  const text = textarea ? textarea.value || '' : '';
+  const storage = draftStorage();
+  if (!text.trim()) {
+    clearLocalDraft(storage, ms.accountId, ms.assignmentId);
+    return false;
+  }
+  // A refused write (too long, quota) keeps the previous copy: it is the best
+  // text this tab still holds and may lack only the newest edits. `false` tells
+  // the sign-out path nothing new was kept, so no draft is claimed as saved.
+  return keepLocalDraft(storage, {
+    accountId: ms.accountId, assignmentId: ms.assignmentId, text, base: ms.draftBase,
+  });
+}
+
+/** After a server ack: drop the copy if it is that text (unless a pending receipt covers older text), else rebase it. */
+function settleModalLocalDraft(ms: ModalState, assignmentId: string, savedText: string, updatedAt: unknown) {
+  if (typeof updatedAt === 'string' && updatedAt) ms.draftBase = updatedAt;
+  const storage = draftStorage();
+  const pendingReceipt = (window as any).WritingSubmitReceipt?.read?.(ms.accountId, assignmentId);
+  const local = readLocalDraft(storage, ms.accountId, assignmentId);
+  if (!local) {
+    if (
+      pendingReceipt
+      && pendingReceipt.essayText !== savedText
+      && savedText.trim()
+      && (!($('modal-essay-textarea')) || ms.assignmentId !== assignmentId || ($('modal-essay-textarea') as HTMLTextAreaElement).value === savedText)
+    ) {
+      keepLocalDraft(storage, {
+        accountId: ms.accountId, assignmentId, text: savedText, base: ms.draftBase,
+      });
+    }
+    return;
+  }
+  if (local.text === savedText && (!pendingReceipt || pendingReceipt.essayText === local.text)) {
+    clearLocalDraft(storage, ms.accountId, assignmentId);
+  } else {
+    keepLocalDraft(storage, {
+      accountId: ms.accountId, assignmentId, text: local.text, base: ms.draftBase,
+    });
+  }
+}
+
+/** The server draft changed after the local copy: offer it, never apply it silently. */
+function offerLocalDraft(ms: ModalState, text: string) {
+  const notice = $('modal-notice');
+  if (!notice) return;
+  showModalNotice(
+    'warning',
+    'Bài này đã được lưu ở nơi khác sau lần bạn viết trên máy này. Chọn bản bạn muốn tiếp tục sửa.',
+  );
+  const generation = ms.openGeneration;
+  const accountId = ms.accountId;
+  const assignmentId = ms.assignmentId;
+  const actions = document.createElement('div');
+  actions.className = 'wd-notice-actions';
+  const addChoice = (label: string, useLocal: boolean) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'wd-notice-action';
+    button.textContent = label;
+    button.addEventListener('click', () => {
+      if (button.disabled || ms.dead || !ms.workspaceReady || ms.openGeneration !== generation || ms.draftRecovery !== 'offered'
+          || ms.accountId !== accountId || ms.assignmentId !== assignmentId) return;
+      const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
+      if (!textarea) return;
+      ms.draftRecovery = null;
+      textarea.readOnly = false;
+      $('modal-btn-save')?.classList.remove('hidden');
+      $('modal-btn-submit')?.classList.remove('hidden');
+      hideModalNotice();
+      if (useLocal) {
+        textarea.value = text;
+        updateModalWordCount();
+        keepModalLocalDraft(ms);
+        scheduleModalAutoSave(ms);
+      } else {
+        clearLocalDraft(draftStorage(), accountId, assignmentId);
+      }
+      textarea.focus();
+    });
+    actions.appendChild(button);
+  };
+  addChoice('Dùng bản viết dở trên máy này', true);
+  addChoice('Tiếp tục với bản đã lưu', false);
+  notice.appendChild(actions);
+}
+
 function statusCode(err: any): number | null {
   const value = Number(err && err.status);
   return Number.isFinite(value) ? value : null;
@@ -315,6 +427,7 @@ async function reconcileSubmission(receipt: any, api: any, requestOptions: Recor
     );
     const ack = helper?.normalizeAck(raw, receipt.assignmentId);
     if (!ack) throw new Error('Biên nhận nộp bài không khớp assignment.');
+    settleSubmittedLocalDraft(draftStorage(), receipt.account, receipt.assignmentId, receipt.essayText);
     helper.remove(receipt.account, receipt.assignmentId);
     return ack;
   } catch (err: any) {
@@ -993,6 +1106,91 @@ function listedAsArchived(assignmentId: string): boolean {
   });
 }
 
+const RETAINED_DRAFTS_ID = 'retained-drafts';
+
+/**
+ * H99: unsent Writing text that outlived its assignment (auto-submit while a
+ * competing copy was unchosen, or typing after an ambiguous submit). Read-only:
+ * it never reopens the submitted assignment. Only this account's copies, only
+ * for assignments that are no longer open and have no pending receipt.
+ */
+function renderRetainedDrafts(ms: ModalState, assignments: any[]) {
+  document.getElementById(RETAINED_DRAFTS_ID)?.remove();
+  const accountId = ms.accountId;
+  const list = $('assignments-list');
+  if (!accountId || !list?.parentElement) return;
+  const helper = (window as any).WritingSubmitReceipt;
+  const byId = new Map<string, any>((assignments || []).map((a: any) => [String(a.id), a]));
+  const items = listLocalDrafts(draftStorage(), accountId).filter((copy) => {
+    const listed = byId.get(copy.assignmentId);
+    if (listed && ACTIVE_ASSIGNMENT_STATES.includes(listed.status)) return false;
+    return !helper?.read(accountId, copy.assignmentId);
+  });
+  if (!items.length) return;
+
+  const panel = document.createElement('section');
+  panel.id = RETAINED_DRAFTS_ID;
+  panel.className = 'wd-submit-notice is-warning';
+  panel.setAttribute('aria-labelledby', 'retained-drafts-title');
+  const title = document.createElement('h3');
+  title.id = 'retained-drafts-title';
+  title.textContent = 'Bản viết dở chưa được nộp';
+  panel.appendChild(title);
+  const hint = document.createElement('p');
+  hint.textContent = 'Bài đã được nộp, nhưng máy này còn giữ đoạn chữ bên dưới. Hãy sao chép nếu bạn cần.';
+  panel.appendChild(hint);
+
+  items.forEach((copy, index) => {
+    const listed = byId.get(copy.assignmentId);
+    const block = document.createElement('div');
+    block.className = 'wd-retained-draft';
+    const label = document.createElement('label');
+    label.htmlFor = 'retained-draft-text-' + index;
+    label.textContent = (listed && (listed.name || listed.writing_prompts?.title)) || 'Bài đã nộp';
+    const area = document.createElement('textarea');
+    area.id = 'retained-draft-text-' + index;
+    area.readOnly = true;
+    area.rows = 6;
+    area.value = copy.text;
+    const actions = document.createElement('div');
+    actions.className = 'wd-notice-actions';
+    const status = document.createElement('span');
+    status.setAttribute('role', 'status');
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'wd-notice-action';
+    copyBtn.textContent = 'Sao chép';
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(copy.text);
+        status.textContent = 'Đã sao chép.';
+      } catch {
+        area.focus();
+        area.select();
+        status.textContent = 'Không sao chép tự động được. Đoạn chữ đã được chọn, hãy nhấn Ctrl+C.';
+      }
+    });
+    const discardBtn = document.createElement('button');
+    discardBtn.type = 'button';
+    discardBtn.className = 'wd-notice-action';
+    discardBtn.textContent = 'Đã sao chép, bỏ bản này';
+    discardBtn.addEventListener('click', () => {
+      if (ms.accountId !== accountId) return;
+      clearLocalDraft(draftStorage(), accountId, copy.assignmentId);
+      renderRetainedDrafts(ms, assignments);
+      // Keep keyboard focus inside the page flow after the block changed.
+      const next = document.querySelector<HTMLElement>('#' + RETAINED_DRAFTS_ID + ' button');
+      if (next) { next.focus(); return; }
+      const target = $('assignments-list');
+      if (target) { target.setAttribute('tabindex', '-1'); target.focus(); }
+    });
+    actions.append(copyBtn, discardBtn, status);
+    block.append(label, area, actions);
+    panel.appendChild(block);
+  });
+  list.parentElement.insertBefore(panel, list);
+}
+
 function renderAssignments(assignments: any[], ms: ModalState) {
   const list = $('assignments-list');
   const empty = $('assignments-empty');
@@ -1094,7 +1292,7 @@ function scheduleModalAutoSave(ms: ModalState) {
 }
 
 async function saveDraft(ms: ModalState) {
-  if (!ms.assignmentId || !ms.workspaceReady || ms.dead) return;
+  if (!ms.assignmentId || !ms.workspaceReady || ms.dead || ms.draftRecovery) return;
   const generation = ms.openGeneration;
   const assignmentId = ms.assignmentId;
   const isCurrent = () => !ms.dead && ms.workspaceReady && ms.openGeneration === generation && ms.assignmentId === assignmentId;
@@ -1108,11 +1306,14 @@ async function saveDraft(ms: ModalState) {
   try {
     const path = '/api/writing/my-assignments/' + encodeURIComponent(assignmentId) + '/draft';
     const body = { draft_text: textarea ? textarea.value || '' : '' };
-    await coreOperationRequest({
-      accountId: ms.accountId, method: 'PATCH', path, input: body,
-      acknowledged: (reply: any) => reply?.assignment_id === assignmentId,
+    const acknowledged = (reply: { assignment_id?: string } | null | undefined) => reply?.assignment_id === assignmentId;
+    const reply: any = await coreOperationRequest({
+      accountId: ms.accountId, method: 'PATCH', path, input: body, acknowledged,
     }, (headers: Record<string, string>) => (window as any).api.patchWith(path, body, headers));
     if (!isCurrent()) return;
+    // The browser transport returns null when a displaced session is sent to login.
+    if (!acknowledged(reply)) throw new Error('Máy chủ chưa xác nhận bản nháp.');
+    settleModalLocalDraft(ms, assignmentId, body.draft_text, reply?.updated_at);
     if (pending) pending.classList.add('hidden');
     if (saved) saved.classList.remove('hidden');
     // A later successful save supersedes an earlier "draft not saved" error.
@@ -1190,6 +1391,7 @@ function startModalCountdown(ms: ModalState, initialSeconds: number) {
 
 function setupAntiPaste(textarea: HTMLTextAreaElement, ms: ModalState, on: ListenerRegistrar) {
   on(textarea, 'paste', async (ev: ClipboardEvent) => {
+    if (ms.draftRecovery) { ev.preventDefault(); return; }
     const clip = ev.clipboardData || (window as any).clipboardData;
     const pasted = clip ? clip.getData('text') : '';
     const len = (pasted || '').length;
@@ -1287,21 +1489,35 @@ function hideSpellPanel() {
   if (panel) panel.classList.add('hidden');
 }
 
-async function submitFromModal(ms: ModalState, force: boolean) {
+async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text: string) => Promise<any[]>) {
   if (!ms.assignmentId || !ms.accountId || !ms.workspaceReady || ms.dead) return;
+  if (ms.draftRecovery === 'offered' && !force) return;
   const assignmentId = ms.assignmentId;
   const accountId = ms.accountId;
-  const isCurrent = () => ms.accountId === accountId && ms.assignmentId === assignmentId && !ms.dead;
+  const generation = ms.openGeneration;
+  const isCurrent = () => ms.accountId === accountId && ms.assignmentId === assignmentId && !ms.dead && ms.openGeneration === generation;
   const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
-  const text = textarea ? textarea.value : '';
-  const wc = countWords(text);
+  let text = textarea ? textarea.value : '';
 
   if (!force && ms.allowSoftCheck) {
-    let spellIssues: any[] = [];
-    try { spellIssues = await runSpellCheck(text); } catch (e) { spellIssues = []; }
-    if (!isCurrent()) return;
-    if (spellIssues.length) { showSpellPanel(spellIssues); return; }
+    const checkSpell = softCheck ?? runSpellCheck;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const checkedText = text;
+      let spellIssues: any[] = [];
+      try { spellIssues = await checkSpell(checkedText); } catch (e) { spellIssues = []; }
+      if (!isCurrent()) return;
+      const latestText = textarea ? textarea.value : '';
+      if (latestText !== checkedText) {
+        text = latestText;
+        continue;
+      }
+      if (spellIssues.length) { showSpellPanel(spellIssues); return; }
+      break;
+    }
   }
+
+  text = textarea ? textarea.value : text;
+  const wc = countWords(text);
 
   if (!force) {
     if (wc < 100) {
@@ -1310,8 +1526,16 @@ async function submitFromModal(ms: ModalState, force: boolean) {
     if (!confirm('Sau khi nộp bạn không thể chỉnh sửa. Bạn chắc muốn nộp bài?')) return;
   }
 
+  text = textarea ? textarea.value : text;
+  const helper = (window as any).WritingSubmitReceipt;
+  const receipt = helper.begin(accountId, assignmentId, text);
   const submitBtn = $('modal-btn-submit') as HTMLButtonElement | null;
   const saveBtn = $('modal-btn-save') as HTMLButtonElement | null;
+  const choiceButtons = ms.draftRecovery === 'offered'
+    ? $('modal-notice')?.querySelectorAll<HTMLButtonElement>('.wd-notice-action') : undefined;
+  // An expiring timer can submit the displayed server text. Leave an unchosen
+  // copy intact and prevent choosing it after this submission was captured.
+  choiceButtons?.forEach((button) => { button.disabled = true; });
   if (submitBtn) submitBtn.disabled = true;
   if (saveBtn) saveBtn.disabled = true;
 
@@ -1320,8 +1544,6 @@ async function submitFromModal(ms: ModalState, force: boolean) {
     ms.autoSaveTimer = null;
   }
 
-  const helper = (window as any).WritingSubmitReceipt;
-  const receipt = helper.begin(accountId, assignmentId, text);
   if (receipt.essayText !== text) {
     showSubmissionNotice(
       'warning',
@@ -1338,6 +1560,9 @@ async function submitFromModal(ms: ModalState, force: boolean) {
     if (!isCurrent()) return;
     const result = helper.normalizeAck(raw, assignmentId);
     if (!result) throw new Error('Phản hồi nộp bài không khớp assignment.');
+    // H99: the server acknowledged `receipt.essayText`. Drop the tab copy only
+    // when it is exactly that text; anything else stays for the recovery list.
+    settleSubmittedLocalDraft(draftStorage(), accountId, assignmentId, receipt.essayText);
     helper.remove(accountId, assignmentId);
 
     if (ms.countdownInterval) {
@@ -1375,12 +1600,18 @@ async function submitFromModal(ms: ModalState, force: boolean) {
       helper.remove(accountId, assignmentId);
       showSubmissionNotice('error', 'Không nộp được bài: ' + ((err && err.message) || 'yêu cầu bị từ chối'));
     } else {
+      if (ms.draftRecovery === 'offered') {
+        ms.draftRecovery = 'receipt_pending';
+        submitBtn?.classList.remove('hidden');
+        showPendingReceiptWithLocalDraft();
+      }
       showSubmissionNotice(
         'warning',
         'Chưa nhận được xác nhận nộp bài. Nội dung đã được giữ lại; bạn có thể thử lại an toàn hoặc tải lại để đối chiếu.'
       );
     }
   } finally {
+    if (isCurrent()) choiceButtons?.forEach((button) => { button.disabled = false; });
     // A successful submit closes the modal and clears assignmentId before
     // finally runs. Re-enable only within the same account lifecycle: a stale
     // callback from the previous account must never mutate the new controls.
@@ -1391,10 +1622,15 @@ async function submitFromModal(ms: ModalState, force: boolean) {
   }
 }
 
+function showPendingReceiptWithLocalDraft() {
+  showModalNotice('warning', 'Đang chờ xác nhận lần nộp trước. Bản viết dở trên máy này vẫn được giữ.');
+}
+
 function closeModal(ms: ModalState) {
   if (ms.room) { closeExamRoom(ms); }
   ms.openGeneration = (ms.openGeneration || 0) + 1;
   ms.workspaceReady = false;
+  ms.draftRecovery = null;
   ms.admission?.dispose();
   ms.admission = null;
   if (ms.countdownInterval) {
@@ -1509,22 +1745,41 @@ function renderModal(data: any, ms: ModalState, freshTimer: any, readOnly: boole
   const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
   // A read-only open (archived class, FR-004) shows the stored draft only.
   const pending = readOnly ? null : (window as any).WritingSubmitReceipt?.read(ms.accountId, ms.assignmentId);
+  // R119: text typed here that the server never acknowledged (for example
+  // the device was signed out because another device took the session).
+  // A pending submit receipt wins; a read-only open shows the server draft.
+  ms.draftBase = typeof draft.updated_at === 'string' && draft.updated_at ? draft.updated_at : null;
+  const local = readOnly ? null : readLocalDraft(draftStorage(), ms.accountId, ms.assignmentId);
+  const localDecision = pending ? 'none' : localDraftDecision(local, draft.draft_text, draft.updated_at);
+  if (!pending && localDecision === 'none' && local) clearLocalDraft(draftStorage(), ms.accountId, ms.assignmentId);
+  ms.draftRecovery = localDecision === 'offer' ? 'offered'
+    : pending && local && pending.essayText !== local.text ? 'receipt_pending' : null;
   if (textarea) {
-    textarea.value = pending ? pending.essayText : (draft.draft_text || '');
-    textarea.readOnly = readOnly;
+    textarea.value = pending
+      ? pending.essayText
+      : (localDecision === 'restore' && local ? local.text : (draft.draft_text || ''));
+    textarea.readOnly = readOnly || ms.draftRecovery !== null;
     textarea.dataset.wordTarget = prompt.task_type === 'task2' ? '250' : '150';
   }
   // workspaceReady gates saveDraft and submitFromModal, so a read-only modal
   // cannot save or submit even if a control is reached.
   ms.workspaceReady = !readOnly;
   updateModalWordCount();
+  if (localDecision === 'restore') {
+    showModalNotice('success', 'Đã khôi phục phần bài bạn viết dở trên máy này. Bài sẽ được lưu lên máy chủ sau vài giây.');
+    scheduleModalAutoSave(ms);
+  } else if (localDecision === 'offer' && local) {
+    offerLocalDraft(ms, local.text);
+  } else if (ms.draftRecovery === 'receipt_pending') {
+    showPendingReceiptWithLocalDraft();
+  }
 
   const archivedEl = $('modal-archived');
   if (archivedEl) archivedEl.classList.toggle('hidden', !readOnly);
   const saveBtnEl = $('modal-btn-save');
-  if (saveBtnEl) saveBtnEl.classList.toggle('hidden', readOnly);
+  if (saveBtnEl) saveBtnEl.classList.toggle('hidden', readOnly || ms.draftRecovery !== null);
   const submitBtnEl = $('modal-btn-submit');
-  if (submitBtnEl) submitBtnEl.classList.toggle('hidden', readOnly);
+  if (submitBtnEl) submitBtnEl.classList.toggle('hidden', readOnly || ms.draftRecovery === 'offered');
   if (readOnly) {
     // No timer, countdown or auto-submit for a read-only give.
     $('modal-timer')?.classList.add('hidden');
@@ -1756,6 +2011,8 @@ async function openSubmitModal(
   ms.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   ms.assignmentId = assignmentId;
   ms.workspaceReady = false;
+  ms.draftRecovery = null;
+  hideSpellPanel();
   // The same modal is reused for inline card entry. Hidden text from a previous
   // assignment is not a draft for this one; persistent receipts remain intact.
   const staleTextarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
@@ -1894,9 +2151,12 @@ async function loadAssignments(api: any, ms: ModalState): Promise<boolean> {
 
     renderDeadlines(active);
     renderAssignments(active, ms);
+    renderRetainedDrafts(ms, all);
     return true;
   } catch (err: any) {
     if (ps.dead || ps.generation !== generation) return true;
+    // A failed read proves nothing about which assignments are still open.
+    document.getElementById(RETAINED_DRAFTS_ID)?.remove();
     const list = $('assignments-list');
     hide('deadlines-surface');
     hide('assignments-loading');
@@ -2098,9 +2358,12 @@ export function WritingBehavior() {
   }, [status, bootstrapView]);
 
   useLayoutEffect(() => () => {
-    // Remove read-only content before an account/logout transition can paint.
+    // Remove read-only content and invalidate active loads before paint on account/logout switch.
+    lifecycle.page.generation += 1;
+    lifecycle.page.dead = true;
     lifecycle.page.contentNavigation?.dispose();
     lifecycle.page.contentNavigation = null;
+    document.getElementById(RETAINED_DRAFTS_ID)?.remove();
   }, [status, user?.id, lifecycle]);
 
   // Cổng fail-closed (ADR-011) — dùng replace() để nút Back không dựng lại trang
@@ -2145,6 +2408,7 @@ export function WritingBehavior() {
       const el = $(id);
       if (el) el.textContent = '';
     });
+    document.getElementById(RETAINED_DRAFTS_ID)?.remove();
     const assignmentsList = $('assignments-list');
     const essaysList = $('essays-list');
     if (assignmentsList) {
@@ -2176,6 +2440,11 @@ export function WritingBehavior() {
       el.addEventListener(ev, fn);
       cleanups.push(() => el.removeEventListener(ev, fn));
     };
+    // R119 (ENROLL-0060 FR-052): when the server says another device took
+    // the session, AuthProvider runs this before the local sign-out. It keeps
+    // the open editor's text in this tab; `false` (nothing open or blank)
+    // keeps /login from claiming a draft was saved.
+    cleanups.push(registerDraftSaver(() => keepModalLocalDraft(ms)));
 
     const isCurrent = () => !ps.dead && ps.generation === generation && ms.accountId === user.id;
     // Wired once `prepare` has the globals; `load` and the tail below reuse them.
@@ -2273,7 +2542,9 @@ export function WritingBehavior() {
 
       if (textarea) {
         on(textarea, 'input', () => {
+          if (ms.draftRecovery) return;
           updateModalWordCount();
+          keepModalLocalDraft(ms);
           scheduleModalAutoSave(ms);
         });
         setupAntiPaste(textarea, ms, on);
@@ -2369,3 +2640,11 @@ export function WritingBehavior() {
 
   return null;
 }
+
+// Test seams (R119): exported here, not on the declarations, so the source
+// extractors in tests/core-operation-integration.test.mjs still see plain
+// function declarations.
+export {
+  createModalState, createPageState, keepModalLocalDraft, reconcileSubmission, renderModal,
+  loadAssignments, renderRetainedDrafts, saveDraft, submitFromModal,
+};

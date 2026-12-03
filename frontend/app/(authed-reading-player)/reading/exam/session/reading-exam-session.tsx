@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, Suspense, createContext, type ComponentProps, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
@@ -37,10 +37,31 @@ import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { clockTime } from '@/lib/exam-room/submit-guard.mjs';
 import { clearLocalCopy, localCopyExpiry, planLocalCopyReplay, readLocalCopy, removeAckedFromCopy, writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
 import type { ExamRoomQuestion, ExamRoomSaveStatus, ExamRoomSection, ExamRoomSession, ExamRoomSubmitOutcome } from '@/components/exam-room/types';
-import { ReadingExamRoom, ReadingRoomPassword, ReadingRoomPrestart, ReadingRoomState, type ReadingAskItem } from './reading-exam-room';
+import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
+import type * as ReadingRoomModule from './reading-exam-room';
+import type { ReadingAskItem } from './reading-exam-room';
 
 type AnswerMap = Map<number, string>;
 type SaveState = Map<number, 'pending' | 'retrying' | 'failed'>;
+// EXAMREAD-0067 H49.5: the room is loaded on first use (same pattern as the Writing/Quiz rooms), so a
+// Reading page with the flag off never downloads the frame, tokens, base.css or fonts. LegacyRoomRoot
+// (inside lazyLegacyRoom) brings av2-root, the font classes, tokens.css and base.css.
+function lazyReadingRoomPiece<P extends object>(load: () => Promise<ComponentType<P>>): ComponentType<P> {
+  const Piece = lazyLegacyRoom<P>(load);
+  function ReadingRoomPiece(props: P) {
+    return <Suspense fallback={<main className="exam-state-shell" role="status"><p className="exam-state-msg">Loading the test</p></main>}><Piece {...props} /></Suspense>;
+  }
+  return ReadingRoomPiece;
+}
+const ReadingExamRoom = lazyReadingRoomPiece<ComponentProps<typeof ReadingRoomModule.ReadingExamRoom>>(
+  () => import('./reading-exam-room').then((m) => m.ReadingExamRoom));
+const ReadingRoomPassword = lazyReadingRoomPiece<ComponentProps<typeof ReadingRoomModule.ReadingRoomPassword>>(
+  () => import('./reading-exam-room').then((m) => m.ReadingRoomPassword));
+const ReadingRoomPrestart = lazyReadingRoomPiece<ComponentProps<typeof ReadingRoomModule.ReadingRoomPrestart>>(
+  () => import('./reading-exam-room').then((m) => m.ReadingRoomPrestart));
+const ReadingRoomState = lazyReadingRoomPiece<ComponentProps<typeof ReadingRoomModule.ReadingRoomState>>(
+  () => import('./reading-exam-room').then((m) => m.ReadingRoomState));
+
 type ExamPhase = 'loading' | 'error' | 'prestart' | 'inprogress' | 'submitting' | 'capture' | 'results' | 'sealed';
 
 type Passage = {
@@ -169,6 +190,7 @@ function InlineGap({ question, value, onChange }: {
   value: string;
   onChange(value: string): void;
 }) {
+  const writable = useContext(ReadingWriteContext);
   const prompt = String(question.prompt || '');
   const match = /_{2,}/.exec(prompt);
   if (!match) return null;
@@ -182,6 +204,7 @@ function InlineGap({ question, value, onChange }: {
         autoComplete="off"
         className="exam-q__gap exam-q__gap--inline reading-next-inline-gap"
         name={`q-${question.q_num}`}
+        readOnly={!writable}
         value={value}
         onChange={(event) => onChange(event.target.value)}
       />
@@ -197,12 +220,17 @@ function rendersInlinePrompt(question: Question, options: Option[]) {
     && !(type === 'summary_completion' && options.length);
 }
 
+// EXAMREAD-0067 FR-017 (0066): a tab that is not the writer shows its answer fields read-only (the frame also
+// disables the panes; this puts the state on the fields themselves). The legacy page is always writable.
+const ReadingWriteContext = createContext(true);
+
 function QuestionControl({ question, value, onChange, includePrompt = true }: {
   question: Question;
   value: string;
   includePrompt?: boolean;
   onChange(value: string): void;
 }) {
+  const writable = useContext(ReadingWriteContext);
   const type = question.question_type || '';
   const options = questionOptions(question);
   const inline = includePrompt && rendersInlinePrompt(question, options);
@@ -214,7 +242,7 @@ function QuestionControl({ question, value, onChange, includePrompt = true }: {
       : ['YES', 'NO', 'NOT GIVEN'];
     return <div className="exam-q__options exam-q__options--claims" role="radiogroup" aria-label={`Answer ${question.q_num}`}>
       {choices.map((choice) => <label className="exam-q__option exam-q__option--claim" key={choice}>
-        <input type="radio" name={`q-${question.q_num}`} value={choice} checked={value === choice} onChange={() => onChange(choice)} />
+        <input type="radio" name={`q-${question.q_num}`} value={choice} checked={value === choice} disabled={!writable} onChange={() => onChange(choice)} />
         <span className="exam-q__option-text">{choice}</span>
       </label>)}
     </div>;
@@ -225,7 +253,7 @@ function QuestionControl({ question, value, onChange, includePrompt = true }: {
       const answer = optionValue(option);
       const prefix = optionPrefix(option);
       return <label className="exam-q__option" key={answer}>
-        <input type="radio" name={`q-${question.q_num}`} value={answer} checked={value === answer} onChange={() => onChange(answer)} />
+        <input type="radio" name={`q-${question.q_num}`} value={answer} checked={value === answer} disabled={!writable} onChange={() => onChange(answer)} />
         {prefix ? <span className="exam-q__option-prefix">{prefix}</span> : null}
         <span className="exam-q__option-text">{optionBodyText(option)}</span>
       </label>;
@@ -246,7 +274,7 @@ function QuestionControl({ question, value, onChange, includePrompt = true }: {
             type="checkbox"
             value={answer}
             checked={checked}
-            disabled={locked}
+            disabled={locked || !writable}
             onChange={(event) => {
               const next = new Set(selected);
               if (event.target.checked) next.add(answer); else next.delete(answer);
@@ -275,7 +303,7 @@ function QuestionControl({ question, value, onChange, includePrompt = true }: {
   }
   if (selectOptions) {
     return (
-      <select className="exam-q__select" aria-label={`Answer ${question.q_num}`} value={value} onChange={(event) => onChange(event.target.value)}>
+      <select className="exam-q__select" aria-label={`Answer ${question.q_num}`} value={value} disabled={!writable} onChange={(event) => onChange(event.target.value)}>
         <option value="">— Select —</option>
         {selectOptions.map((option) => <option value={option} key={option}>{option}</option>)}
       </select>
@@ -289,6 +317,7 @@ function QuestionControl({ question, value, onChange, includePrompt = true }: {
       className="exam-q__gap"
       name={`q-${question.q_num}`}
       placeholder="Type your answer…"
+      readOnly={!writable}
       value={value}
       onChange={(event) => onChange(event.target.value)}
     />
@@ -490,6 +519,7 @@ function FlowingCompletionRun({ run, answers, saveStates, flagged, flagReady, cu
 }
 
 function DiagramImageRun({ run, answers, saveStates, flagged, flagReady, currentQuestion, onAnswer, onFlag, onCurrent }: Omit<QuestionRunProps, 'part'>) {
+  const writable = useContext(ReadingWriteContext);
   const first = run[0];
   const type = String(first.question_type || '');
   return <div className="exam-diagram-container" data-question-type={type}>
@@ -514,6 +544,7 @@ function DiagramImageRun({ run, answers, saveStates, flagged, flagReady, current
         autoComplete="off"
         className="exam-diagram-row__input"
         name={`q-${question.q_num}`}
+        readOnly={!writable}
         value={answers.get(question.q_num) || ''}
         onChange={(event) => onAnswer(question.q_num, event.target.value)}
       />
@@ -524,6 +555,7 @@ function DiagramImageRun({ run, answers, saveStates, flagged, flagReady, current
 }
 
 function MatchingMatrixRun({ run, answers, saveStates, flagged, flagReady, currentQuestion, onAnswer, onFlag, onCurrent }: Omit<QuestionRunProps, 'part'>) {
+  const writable = useContext(ReadingWriteContext);
   const options = questionOptions(run[0]);
   return <div className="reading-next-match-matrix-wrap" role="region" aria-label={`Answer choices for questions ${run[0].q_num} to ${run.at(-1)?.q_num}`} tabIndex={0}>
     <table className="reading-next-match-matrix">
@@ -539,7 +571,7 @@ function MatchingMatrixRun({ run, answers, saveStates, flagged, flagReady, curre
         {options.map((option) => {
           const value = optionValue(option);
           return <td key={value}><label aria-label={`Question ${question.q_num}: ${value}`} onFocus={(event) => event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })}>
-            <input type="radio" name={`q-${question.q_num}`} value={value} checked={answers.get(question.q_num) === value} onChange={() => onAnswer(question.q_num, value)} />
+            <input type="radio" name={`q-${question.q_num}`} value={value} checked={answers.get(question.q_num) === value} disabled={!writable} onChange={() => onAnswer(question.q_num, value)} />
             <span className="reading-next-matrix-letter" aria-hidden="true">{value}</span>
           </label></td>;
         })}
@@ -550,6 +582,7 @@ function MatchingMatrixRun({ run, answers, saveStates, flagged, flagReady, curre
 }
 
 function GroupedMcqRun({ run, answers, saveStates, flagged, flagReady, onAnswer, onFlag }: Omit<QuestionRunProps, 'part' | 'currentQuestion' | 'onCurrent'>) {
+  const writable = useContext(ReadingWriteContext);
   const first = run[0];
   const options = questionOptions(first);
   const choose = groupedReadingMcqChoiceCount(run);
@@ -571,7 +604,7 @@ function GroupedMcqRun({ run, answers, saveStates, flagged, flagReady, onAnswer,
           const value = optionValue(option);
           const checked = selected.has(value);
           return <label className="exam-q__option exam-q__option--checkbox" key={value}>
-            <input type="checkbox" value={value} checked={checked} disabled={!checked && selected.size >= choose} onChange={(event) => update(value, event.target.checked)} />
+            <input type="checkbox" value={value} checked={checked} disabled={!writable || (!checked && selected.size >= choose)} onChange={(event) => update(value, event.target.checked)} />
             {optionPrefix(option) ? <span className="exam-q__option-prefix">{optionPrefix(option)}</span> : null}
             <span className="exam-q__option-text">{optionBodyText(option)}</span>
           </label>;
@@ -795,6 +828,7 @@ export function ReadingExamSession() {
     ownerScope: params?.share ? `share:${params.share}:${anonCapability() || ''}` : user?.id || '',
     enabled: !!attempt && (params?.share ? true : status === 'signed-in') && !['results', 'sealed', 'capture'].includes(phase),
     headers: params?.share ? anonHeaders : undefined,
+    lang: roomOn ? 'en' : 'vi',
   });
   const flagged = params?.adminPreview ? previewFlags : flagApi.flagged;
   const flagReady = !!params?.adminPreview || (phase === 'inprogress' && flagApi.ready);
@@ -1032,13 +1066,33 @@ export function ReadingExamSession() {
     setPhase('inprogress');
   }, [params?.sittingId]);
 
+  /**
+   * Set when a new-attempt start ended `'unreachable'` (H81): neither the start nor the read-back got an answer,
+   * so the server may already have replaced the attempt held here. Until the server has been read again, this
+   * attempt is unverified and must not be entered for writing.
+   */
+  const unverifiedAttemptRef = useRef(false);
   const resume = useCallback(() => {
     if (!attempt) return;
-    void enterAttempt(attempt, answersRef.current).catch((caught: any) => {
+    const run = async () => {
+      if (unverifiedAttemptRef.current) {
+        // Read the canonical attempt first; an unreadable server throws into the "Unable to resume" screen below
+        // (with Retry), so the learner never writes into an attempt the server may have closed. Answers come from
+        // the server's rows, never from the attempt held before.
+        const live = await boot() as { inProgress?: (Attempt & { answers: any[] }) | null } | undefined;
+        if (!live) return;
+        unverifiedAttemptRef.current = false;
+        if (!live.inProgress) return; // boot left the prestart screen for the server's state (no attempt to resume)
+        await enterAttempt(live.inProgress, answersFromRows(live.inProgress.answers));
+        return;
+      }
+      await enterAttempt(attempt, answersRef.current);
+    };
+    void run().catch(() => {
       setError("Unable to resume the test. Check your connection and try again.");
       setPhase('error');
     });
-  }, [attempt, enterAttempt]);
+  }, [attempt, boot, enterAttempt]);
 
   // FR-005: an attempt past its submit deadline can no longer be sent, so its device copy goes (once per attempt).
   const overdueClearedRef = useRef<string | null>(null);
@@ -1049,9 +1103,21 @@ export function ReadingExamSession() {
     clearLocalCopy(deviceStorage(), copyScope);
   }, [attempt, copyScope, deviceStorage, phase, resumeAvailable, roomOn]);
 
-  const startFresh = useCallback(async () => {
-    if (!params) return;
-    setPhase('loading');
+  /**
+   * `previousId` is the attempt shown now, used to tell "still the old one" from "replaced" when a reply is lost.
+   * `keepScreen` (the "Start a new attempt" box over a running attempt, H64): nothing is replaced on screen until
+   * the server has acknowledged the new attempt. A failure before that returns `false` and leaves the current
+   * attempt, the screen and its box in place; the box says so. Returns `true` once the new attempt is entered.
+   * Returns `'unreachable'` when the start failed AND the server could not be read back either, both for lack of a
+   * connection (no HTTP status): nothing is known, the old attempt has not been left, so the box stays open with a
+   * neutral message instead of the "Unable to start" screen (H81).
+   */
+  const startFresh = useCallback(async (opts?: { keepScreen?: boolean; previousId?: string }): Promise<boolean | 'unreachable'> => {
+    if (!params) return false;
+    const keepScreen = opts?.keepScreen === true;
+    const previousId = opts?.previousId;
+    let created = false;
+    if (!keepScreen) setPhase('loading');
     try {
       let response: any;
       if (params.share) {
@@ -1082,18 +1148,39 @@ export function ReadingExamSession() {
           { ...passwordHeaders(), ...headers },
         ));
       }
+      created = true;
+      if (keepScreen) setPhase('loading');
       const confirmed = await boot();
       if (!confirmed?.inProgress || confirmed.inProgress.attempt_id !== String(response.attempt_id)) {
         throw new Error('Unable to confirm the new attempt.');
       }
       await enterAttempt(confirmed.inProgress, answersFromRows(confirmed.inProgress.answers));
+      return true;
     } catch (caught: any) {
+      if (keepScreen && !created) {
+        // Not acknowledged is not "not done": the request may have reached the server and only its reply been
+        // lost, which already replaced the old attempt. Read the canonical attempt before saying it is still there.
+        try {
+          const live = await boot() as { inProgress?: (Attempt & { answers: any[] }) | null } | undefined;
+          if (live?.inProgress?.attempt_id && live.inProgress.attempt_id === previousId) return false;
+          if (live?.inProgress) {
+            await enterAttempt(live.inProgress, answersFromRows(live.inProgress.answers));
+            return true;
+          }
+        } catch (readError: any) {
+          // No connection at all (neither reply carries an HTTP status): the page is still the old attempt's, so
+          // do not replace it with the error screen. A reply with a status (4xx/5xx) keeps the error screen below.
+          if (typeof caught?.status !== 'number' && typeof readError?.status !== 'number') return 'unreachable';
+          /* unknown: the error screen below re-reads the server on Retry */
+        }
+      }
       const shareStartRateLimitMessage = 'Bạn đã mở bài đọc quá nhiều lần. Vui lòng thử lại sau 1 phút.';
       const detail = caught?.detail;
       setError(params.share && caught?.status === 429 && detail?.error === 'rate_limit_exceeded'
         ? (typeof detail.message === 'string' && detail.message.trim() ? detail.message : shareStartRateLimitMessage)
         : "Unable to start the test. Check your connection and try again.");
       setPhase('error');
+      return false;
     }
   }, [admissionRequired, anonHeaders, boot, enterAttempt, params, passwordHeaders, resumeAvailable, user?.id]);
 
@@ -1262,11 +1349,27 @@ export function ReadingExamSession() {
   // its stored result and is never POSTed again.
   const retryCountRef = useRef(0);
   const retryBusyRef = useRef(false);
+  // The live retry of the effect below (null while no automatic submit is waiting) and whether the network came back
+  // at a moment nobody was listening: during the 'submitting' state or between a render and its effects (FR-010).
+  const retryNowRef = useRef<(() => void) | null>(null);
+  const onlineMissedRef = useRef(false);
+  const submitOutcomeRef = useRef(submitOutcome);
+  submitOutcomeRef.current = submitOutcome;
+  useEffect(() => {
+    if (!roomOn) return undefined;
+    const onOnline = () => {
+      if (retryNowRef.current) retryNowRef.current();
+      else if (submitOutcomeRef.current === 'unconfirmed' || submitOutcomeRef.current === 'submitting') onlineMissedRef.current = true;
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [roomOn]);
   useEffect(() => {
     // The count survives the 'submitting' state a retry itself sets; any other outcome starts a new sequence.
     if (!roomOn || (submitOutcome !== 'unconfirmed' && submitOutcome !== 'submitting')) { retryCountRef.current = 0; return undefined; }
     if (submitOutcome === 'submitting') return undefined;
     const retry = async () => {
+      onlineMissedRef.current = false;
       if (retryBusyRef.current) return;
       retryBusyRef.current = true;
       try {
@@ -1293,9 +1396,9 @@ export function ReadingExamSession() {
       }
     };
     const id = window.setInterval(() => void retry(), 5000);
-    const onOnline = () => void retry();
-    window.addEventListener('online', onOnline);
-    return () => { window.clearInterval(id); window.removeEventListener('online', onOnline); };
+    retryNowRef.current = () => void retry();
+    if (onlineMissedRef.current) void retry();
+    return () => { window.clearInterval(id); retryNowRef.current = null; };
   }, [pastGrace, readAttemptState, recoverSubmitted, roomOn, submitOutcome, submitRoom]);
 
   const flushRoom = useCallback(async () => {
@@ -1535,8 +1638,12 @@ export function ReadingExamSession() {
       resumeAvailable={resumeAvailable}
       overdue={resumeAvailable && attempt?.submit_deadline_passed === true}
       onResume={resume}
-      onStart={() => void startFresh()} />;
-    if (phase === 'sealed') return <ReadingRoomState kind="loading" backHref={backHref} />;
+      onStart={async () => {
+        const outcome = await startFresh({ keepScreen: resumeAvailable && attempt?.submit_deadline_passed !== true, previousId: attempt?.attempt_id });
+        unverifiedAttemptRef.current = outcome === 'unreachable';
+        return outcome;
+      }} />;
+    if (phase === 'sealed') return <ReadingRoomState kind="sealed" backHref={backHref} />;
     if (!['inprogress', 'submitting'].includes(phase) || !test) return null;
 
     const sections: ExamRoomSection[] = passages.map((passage) => {
@@ -1560,7 +1667,7 @@ export function ReadingExamSession() {
     const preview = !!params.adminPreview;
     const isFullTest = roomFullTest;
     return (
-      <>
+      <ReadingWriteContext.Provider value={writeAllowed}>
         <ReadingExamRoom
           title={test.title}
           subtitle={`Passage ${currentPart} of ${passages.length || 1}`}
@@ -1633,11 +1740,11 @@ export function ReadingExamSession() {
             {preview ? <p role="status"><strong>Admin preview</strong> — preview only. Answers stay in this tab and no test attempt or result is saved.{' '}
               <a href={`/reading/review?admin_test_id=${encodeURIComponent(test.test_id)}`}>Review answers</a>{' '}
               <a href={backHref}>Back to tests</a></p> : null}
-            {!preview ? <AttemptReviewFlagStatus ready={flagApi.ready} states={flagApi.states} error={flagApi.error} onRetry={flagApi.retry} /> : null}
+            {!preview ? <AttemptReviewFlagStatus ready={flagApi.ready} states={flagApi.states} error={flagApi.error} onRetry={flagApi.retry} lang="en" /> : null}
           </>}
         />
         {selectionMenu ? <div className="reading-next-selection-tools" style={{ left: selectionMenu.x, top: selectionMenu.y }} role="toolbar" aria-label="Selected text tools"><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={applyHighlight}>Highlight</button>{highlightRangesRef.current.length ? <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={clearHighlights}>Clear all</button> : null}</div> : null}
-      </>
+      </ReadingWriteContext.Provider>
     );
   }
 

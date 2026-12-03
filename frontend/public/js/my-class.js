@@ -163,7 +163,7 @@ function itemRow(a, { action }) {
       ? `<button class="av-button av-button-primary" data-action="start" data-item="${esc(a.item_id)}">${isPartial ? 'Tiếp tục bài' : 'Làm bài'}</button>`
       : '';
   const closedNextStep = a.is_missing && !canReview
-    ? '<p class="mc-item-next-step">Hạn nộp đã đóng. Liên hệ giảng viên nếu bạn cần được mở lại bài.</p>'
+    ? '<p class="mc-item-next-step">Hạn nộp đã đóng. Liên hệ giáo viên nếu bạn cần được mở lại bài.</p>'
     : '';
   return `<article class="mc-item${a.is_missing ? ' is-missing' : ''}">
     <div class="mc-item-main">

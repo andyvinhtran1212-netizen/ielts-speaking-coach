@@ -34,6 +34,16 @@ by `next.config.ts` before public-file serving and are guarded by the compiled
 config and 139-rule golden tests in `gate-f-retirement-redirects.test.mjs`.
 Both HTML URL redirects were also verified with production GET requests.
 
+PUBLICSITE-0059 G05-T16 changed the `/pricing` contract on purpose: with the
+build flag `AVER_PUBLIC_COMMERCE='1'` the Next owner now answers 307 to
+`/courses`; with it off (default) it still answers 307 to `/`.
+`pricing-next-behavior.test.mjs` replaced its single `redirect('/')` source
+assertion and single-target execution test with per-flag execution tests of the
+real page (off values undefined/''/'0'/'true' → `/`, '1' → `/courses`) plus a
+verifier test for both targets, and its ledger-row regex follows the new row
+text. `verify-pricing-redirect-flow.mjs` takes the expected target from
+`AVER_PUBLIC_COMMERCE`.
+
 The two dedicated suites also pass in an isolated checkout without `public`.
 Wave 5 also moves only the Pricing inputs in the shared anti-flash, theme and
 payment-copy suites to the same archive; all 209 cases and other source reads
@@ -776,3 +786,16 @@ API/endpoint-integration → `replace-by-e2e`, pure response-schema →
 `replace-by-types`, DOM/page rendering (fragile source-pin) →
 `port-to-component-test`, legacy-structure / doc-audit → `keep-until-route-retired`
 (retire after the owning route cuts over, not before).
+
+## Wording replacement — 2026-12-02 (G02-T03 / H90)
+
+Two source-reading assertions pinned learner copy by regex over TSX text. The
+copy changed from "giảng viên" to "giáo viên", so they were replaced in the same
+PR by rendering tests in `frontend/tests/react/learner-teacher-wording.test.tsx`:
+
+| Removed assertion | Replacement (renders the screen) |
+|---|---|
+| `admin-writing-assignment-entrypoints.test.mjs`: Writing empty hint "Khi … giao đề" | `WritingShell` shows "Khi giáo viên giao đề, bạn sẽ thấy ở đây." |
+| `my-class-next-behavior.test.mjs`: overdue next step "Hạn nộp đã đóng…" | `MyClassWorkspace` with an overdue task shows "Hạn nộp đã đóng. Liên hệ giáo viên nếu bạn cần được mở lại bài."; with no tasks shows the empty-state sentence |
+
+`my-class-page.test.mjs` already renders `itemRow(...)` HTML, so it stays.

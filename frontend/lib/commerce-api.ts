@@ -7,7 +7,7 @@ import 'server-only';
 import { cache } from 'react';
 
 import { getPublicJson } from './backend';
-import type { CourseCatalog, CourseDetail } from './commerce-types';
+import type { CourseCatalog, CourseDetail, PreviewLesson } from './commerce-types';
 
 /** All public courses, guest view. Throws when the backend fails (error boundary). */
 async function fetchCatalog(): Promise<CourseCatalog> {
@@ -25,3 +25,12 @@ async function fetchCourse(slug: string): Promise<CourseDetail | null> {
 // generateMetadata and the page body share one fetch per request (ADR-008).
 export const getCatalog = cache(fetchCatalog);
 export const getCourse = cache(fetchCourse);
+
+/** One public preview lesson, guest view; null = the API's single `preview_not_found` (the page calls notFound()). */
+async function fetchPreviewLesson(slug: string, lessonCode: string): Promise<PreviewLesson | null> {
+  return getPublicJson<PreviewLesson>(
+    `/api/courses/${encodeURIComponent(slug)}/preview/${encodeURIComponent(lessonCode)}`,
+  );
+}
+
+export const getPreviewLesson = cache(fetchPreviewLesson);

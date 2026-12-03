@@ -54,6 +54,13 @@ CREATE TABLE IF NOT EXISTS public.course_lesson_progress (
   user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   lesson_id uuid NOT NULL REFERENCES public.course_lessons(id) ON DELETE CASCADE,
   video_position_seconds int NOT NULL DEFAULT 0 CHECK (video_position_seconds >= 0),
+  -- Ordering of position writes, issued by the server (no device clock): each `opened` write
+  -- bumps open_epoch and hands it to that page session; the session's saves carry
+  -- (position_epoch, position_seq) and only a larger pair moves the resume point. A late write from
+  -- an older page session, or a second tab, never replaces a newer one; rewinds inside a session work.
+  open_epoch bigint NOT NULL DEFAULT 0 CHECK (open_epoch >= 0),
+  position_epoch bigint NOT NULL DEFAULT 0 CHECK (position_epoch >= 0),
+  position_seq bigint NOT NULL DEFAULT 0 CHECK (position_seq >= 0),
   max_position_seconds int NOT NULL DEFAULT 0 CHECK (max_position_seconds >= 0),
   completed_at timestamptz,
   opened_at timestamptz,  -- null until the lesson page rendered and sent opened: true

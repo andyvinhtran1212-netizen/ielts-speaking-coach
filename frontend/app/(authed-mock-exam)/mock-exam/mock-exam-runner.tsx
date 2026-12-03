@@ -47,7 +47,7 @@ import {
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
-import { MockExamRoom, type MockSubmitTrack } from './mock-exam-room';
+import { MockExamRoom, type MockExamRoomProps, type MockSubmitTrack } from './mock-exam-room';
 import { MockWritingRoom, type MockWritingBridge } from './mock-writing-room';
 
 export type Section = 'listening' | 'reading' | 'writing';
@@ -772,6 +772,7 @@ export function MockExamRunner() {
   const [canWrite, setCanWrite] = useState(false);
   const canWriteRef = useRef(false);
   canWriteRef.current = canWrite;
+  const [guardState, setGuardState] = useState<MockExamRoomProps['guardState']>('pending');
   const noteAuthError = useCallback((caught: unknown) => {
     if (examRoomRef.current && statusOf(caught) === 401) setSession('expired');
   }, []);
@@ -1033,6 +1034,9 @@ export function MockExamRunner() {
 
   // Resolves with the child's `unsaved` count (a finite number ≥ 0); anything
   // else, a timeout or no frame rejects (FR-004 `mock-flushed` contract).
+  // LISTENLEASE-0105 FR-006: the guarded Listening attempt's write-lease token,
+  // reported by the embedded child with its `mock-flushed` reply.
+  const embedLeaseTokenRef = useRef<string | null>(null);
   const requestEmbedFlush = useCallback((section: Section) => new Promise<number>((resolve, reject) => {
     const frame = frameRef.current;
     if (!frame?.contentWindow) { reject(new Error('mock-embed-not-ready')); return; }
@@ -1053,6 +1057,8 @@ export function MockExamRunner() {
         finish(new Error('mock-embed-invalid-flush-response'));
         return;
       }
+      const token = event.data?.leaseToken;
+      embedLeaseTokenRef.current = typeof token === 'string' && token ? token : null;
       finish(undefined, unsaved);
     };
     window.addEventListener('message', message);
@@ -1170,7 +1176,8 @@ export function MockExamRunner() {
     const domainPath = section === 'reading'
       ? `/api/reading/test/attempts/${encodeURIComponent(attemptId)}/submit`
       : `/api/listening/tests/attempts/${encodeURIComponent(attemptId)}/submit`;
-    const body = section === 'reading' ? { answers: [] } : {};
+    const body = section === 'reading' ? { answers: [] }
+      : (embedLeaseTokenRef.current ? { lease_token: embedLeaseTokenRef.current } : {});
     await coreOperationRequest({
       accountId: user?.id, method: 'POST', path: domainPath, input: { body, sitting_id: sittingId, section },
       acknowledged: (reply: any) => reply?.attempt_id === attemptId || (reply?.received === true && reply?.sealed === true),
@@ -1500,6 +1507,8 @@ export function MockExamRunner() {
         saveLocalCopy={saveLocalCopy}
         canWrite={canWrite}
         onWriteRightChange={setCanWrite}
+        guardState={guardState}
+        onGuardStateChange={setGuardState}
         reloadFromServer={reloadFromServer}
         capture={pendingCapture ? (
           <MockPostTestCapture

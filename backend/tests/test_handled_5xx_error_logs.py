@@ -34,8 +34,12 @@ BEARER = "Bearer fake.jwt.pcj92"
 def _fresh_limiter(monkeypatch):
     # The context-managed TestClient below runs the app lifespan; keep it from
     # starting the reapers / refresher (live Supabase) — only the request matters.
-    monkeypatch.setattr(main.app.router, "on_startup", [])
-    monkeypatch.setattr(main.app.router, "on_shutdown", [])
+    async def _no_startup():
+        return None
+
+    # main.lifespan looks these two up by name when the app lifespan runs.
+    monkeypatch.setattr(main, "startup_event", _no_startup)
+    monkeypatch.setattr(main, "shutdown_event", _no_startup)
     def reset():
         main._handled_5xx_log_windows.clear()
         main._handled_5xx_log_global_window[:] = [float("-inf"), 0, False]
@@ -339,13 +343,18 @@ def test_outage_across_many_routes_is_capped_globally(payloads, clock, caplog):
 def test_saturated_in_flight_inserts_are_skipped_and_counted(clock, monkeypatch, caplog):
     # Supabase hangs: every insert holds its executor worker until released.
     release = threading.Event()
+    all_in_flight = threading.Event()
+    started_lock = threading.Lock()
     started: list[dict] = []
+    limit = main._HANDLED_5XX_LOG_MAX_IN_FLIGHT
 
     def hanging_insert(payload):
-        started.append(payload)
+        with started_lock:
+            started.append(payload)
+            if len(started) == limit:
+                all_in_flight.set()
         release.wait(10)
     monkeypatch.setattr(main, "_insert_error_log_safely", hanging_insert)
-    limit = main._HANDLED_5XX_LOG_MAX_IN_FLIGHT
 
     async def run():
         for i in range(limit + 6):
@@ -354,6 +363,10 @@ def test_saturated_in_flight_inserts_are_skipped_and_counted(clock, monkeypatch,
             assert resp.status_code == 503
         assert len(main._handled_5xx_log_tasks) == limit
         assert main._handled_5xx_log_dropped["in_flight"] == 6
+        # Yield to the event loop and wait until all `limit` workers are held
+        # in flight inside `hanging_insert` before releasing them.
+        assert await asyncio.to_thread(all_in_flight.wait, 5)
+        assert len(main._handled_5xx_log_tasks) == limit
         release.set()
         await asyncio.gather(*list(main._handled_5xx_log_tasks))
         await asyncio.sleep(0)
@@ -366,7 +379,8 @@ def test_saturated_in_flight_inserts_are_skipped_and_counted(clock, monkeypatch,
     with caplog.at_level(logging.WARNING):
         asyncio.run(run())
     assert len(started) == limit + 1
-    assert [row["url"] for row in started] == [f"/r{i}" for i in range(limit)] + ["/r5"]
+    assert {row["url"] for row in started[:limit]} == {f"/r{i}" for i in range(limit)}
+    assert started[limit]["url"] == "/r5"
     assert main._handled_5xx_log_global_window[1] == limit + 1
     assert caplog.text.count("handled-5xx capture saturated (in_flight)") == 1
 

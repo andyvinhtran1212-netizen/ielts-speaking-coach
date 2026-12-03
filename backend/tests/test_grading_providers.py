@@ -57,7 +57,7 @@ def _build_claude_provider(side_effect=None, return_value=None):
     from services.grading_providers.claude import ClaudeHaikuProvider
 
     fake_client = MagicMock()
-    fake_client.beta.prompt_caching.messages.create = AsyncMock(
+    fake_client.messages.create = AsyncMock(
         side_effect=side_effect,
         return_value=return_value if side_effect is None else None,
     )
@@ -154,7 +154,7 @@ async def test_claude_success_returns_text_and_logs_usage(monkeypatch):
     monkeypatch.setattr(usage_logger, "log_claude_async", _log)
 
     fake_client = MagicMock()
-    fake_client.beta.prompt_caching.messages.create = AsyncMock(
+    fake_client.messages.create = AsyncMock(
         return_value=_fake_anthropic_response('{"band": 6.5}'),
     )
     provider = ClaudeHaikuProvider(client=fake_client)
@@ -213,7 +213,7 @@ async def test_claude_empty_body_is_non_retryable():
     from services.grading_providers import NonRetryableError
 
     fake_client = MagicMock()
-    fake_client.beta.prompt_caching.messages.create = AsyncMock(
+    fake_client.messages.create = AsyncMock(
         return_value=SimpleNamespace(content=[], usage=None),
     )
     from services.grading_providers.claude import ClaudeHaikuProvider
@@ -251,19 +251,19 @@ async def test_sonnet_5_disables_thinking_and_omits_temperature(monkeypatch):
         SimpleNamespace(type="text", text='{"band": 7}'),
     ]
     client = MagicMock()
-    client.beta.prompt_caching.messages.create = AsyncMock(return_value=response)
+    client.messages.create = AsyncMock(return_value=response)
 
     text = await ClaudeSonnetProvider(client=client).invoke("sys", "user")
 
-    kwargs = client.beta.prompt_caching.messages.create.call_args.kwargs
+    kwargs = client.messages.create.call_args.kwargs
     assert "temperature" not in kwargs
     assert kwargs["extra_body"] == {"thinking": {"type": "disabled"}}
-    # Bind against the actually installed anthropic 0.39.0 method signature,
+    # Bind against the actually installed anthropic method signature,
     # not a permissive mock, so unsupported kwargs fail this test.
     import anthropic
     real_create = anthropic.AsyncAnthropic(
         api_key="test-key",
-    ).beta.prompt_caching.messages.create
+    ).messages.create
     inspect.signature(real_create).bind(**kwargs)
     assert text == '{"band": 7}'
 

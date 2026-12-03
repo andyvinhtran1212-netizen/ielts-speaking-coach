@@ -6710,6 +6710,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/courses/{slug}/preview/{lesson_code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Preview Lesson
+         * @description COURSELESSON-0064 plan 5.4 (FR-049): a stranger may read one lesson the course marks as a preview.
+         *     No token needed; a token only adds ``learner_href`` for a learner who already has the course. The
+         *     per-IP budget (60 a minute) is enforced by ``RequestSafetyMiddleware``; nothing here logs the body or
+         *     the video reference.
+         */
+        get: operations["get_preview_lesson_api_courses__slug__preview__lesson_code__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/courses/{slug}": {
         parameters: {
             query?: never;
@@ -6725,6 +6748,57 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/course/{course_code}/lessons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Course Lessons */
+        get: operations["course_lessons_api_course__course_code__lessons_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/course/{course_code}/lessons/{lesson_code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Course Lesson */
+        get: operations["course_lesson_api_course__course_code__lessons__lesson_code__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/course/lessons/{lesson_id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Save Progress */
+        patch: operations["save_progress_api_course_lessons__lesson_id__progress_patch"];
         trace?: never;
     };
     "/api/me/courses": {
@@ -9488,6 +9562,54 @@ export interface paths {
          * @description Claim a stable Listening player on first boot; never move it later.
          */
         post: operations["claim_listening_attempt_renderer_affinity_api_listening_tests_attempts__attempt_id__renderer_affinity_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/listening/tests/attempts/{attempt_id}/write-lease": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take Listening Write Lease
+         * @description LISTENLEASE-0105 FR-002/FR-003: take (or re-take) the write lease.
+         *
+         *     Only the owner's in-progress, self-saving Listening test attempt. The first
+         *     take puts the attempt in guarded mode, which only
+         *     ``LISTENING_WRITE_GUARD_ENABLED`` admits: with the setting off an attempt
+         *     that is not yet guarded answers 404 and stays legacy, while a guarded one
+         *     can always re-take. A new token replaces any earlier one.
+         */
+        post: operations["take_listening_write_lease_api_listening_tests_attempts__attempt_id__write_lease_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/listening/tests/attempts/{attempt_id}/write-lease/renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Renew Listening Write Lease
+         * @description Renew succeeds only while the caller's token is still the stored one,
+         *     even if it expired. Once another tab took the lease the old token never
+         *     renews: 409 ``lease_lost``.
+         */
+        post: operations["renew_listening_write_lease_api_listening_tests_attempts__attempt_id__write_lease_renew_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -17621,10 +17743,7 @@ export interface components {
         };
         /** Body_admin_import_drill_commit_admin_listening_drills_import_commit_post */
         Body_admin_import_drill_commit_admin_listening_drills_import_commit_post: {
-            /**
-             * Source Json
-             * Format: binary
-             */
+            /** Source Json */
             source_json: string;
             /** Timings */
             timings?: string | null;
@@ -17635,10 +17754,7 @@ export interface components {
         };
         /** Body_admin_import_drill_dry_run_admin_listening_drills_import_post */
         Body_admin_import_drill_dry_run_admin_listening_drills_import_post: {
-            /**
-             * Source Json
-             * Format: binary
-             */
+            /** Source Json */
             source_json: string;
             /** Timings */
             timings?: string | null;
@@ -17647,122 +17763,68 @@ export interface components {
         };
         /** Body_admin_import_exam_admin_exams_import_post */
         Body_admin_import_exam_admin_exams_import_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_admin_import_fulltest_commit_admin_listening_import_fulltest_commit_post */
         Body_admin_import_fulltest_commit_admin_listening_import_fulltest_commit_post: {
-            /**
-             * Question Paper
-             * Format: binary
-             */
+            /** Question Paper */
             question_paper: string;
-            /**
-             * Solution
-             * Format: binary
-             */
+            /** Solution */
             solution: string;
-            /**
-             * Timings
-             * Format: binary
-             */
+            /** Timings */
             timings: string;
-            /**
-             * Audio
-             * Format: binary
-             */
+            /** Audio */
             audio: string;
         };
         /** Body_admin_import_fulltest_dry_run_admin_listening_import_fulltest_post */
         Body_admin_import_fulltest_dry_run_admin_listening_import_fulltest_post: {
-            /**
-             * Question Paper
-             * Format: binary
-             */
+            /** Question Paper */
             question_paper: string;
-            /**
-             * Solution
-             * Format: binary
-             */
+            /** Solution */
             solution: string;
-            /**
-             * Timings
-             * Format: binary
-             */
+            /** Timings */
             timings: string;
         };
         /** Body_admin_sync_drill_admin_listening_drills__drill_id__sync_post */
         Body_admin_sync_drill_admin_listening_drills__drill_id__sync_post: {
-            /**
-             * Source Json
-             * Format: binary
-             */
+            /** Source Json */
             source_json: string;
-            /**
-             * Solution
-             * Format: binary
-             */
+            /** Solution */
             solution: string;
-            /**
-             * Timings
-             * Format: binary
-             */
+            /** Timings */
             timings: string;
-            /**
-             * Audio
-             * Format: binary
-             */
+            /** Audio */
             audio: string;
         };
         /** Body_admin_upload_diagram_image_admin_reading_questions__question_id__upload_diagram_image_post */
         Body_admin_upload_diagram_image_admin_reading_questions__question_id__upload_diagram_image_post: {
-            /**
-             * Image File
-             * Format: binary
-             */
+            /** Image File */
             image_file: string;
         };
         /** Body_admin_upload_map_image_admin_listening_exercises__exercise_id__upload_map_image_post */
         Body_admin_upload_map_image_admin_listening_exercises__exercise_id__upload_map_image_post: {
-            /**
-             * Image File
-             * Format: binary
-             */
+            /** Image File */
             image_file: string;
         };
         /** Body_admin_upload_test_full_audio_admin_listening_tests__test_id__audio_full_post */
         Body_admin_upload_test_full_audio_admin_listening_tests__test_id__audio_full_post: {
-            /**
-             * Audio
-             * Format: binary
-             */
+            /** Audio */
             audio: string;
         };
         /** Body_admin_upload_test_section_audio_admin_listening_tests__test_id__audio_section__section_num__post */
         Body_admin_upload_test_section_audio_admin_listening_tests__test_id__audio_section__section_num__post: {
-            /**
-             * Audio
-             * Format: binary
-             */
+            /** Audio */
             audio: string;
         };
         /** Body_extract_essay_file_admin_writing_extract_text_post */
         Body_extract_essay_file_admin_writing_extract_text_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_extract_essay_text_api_writing_extract_text_post */
         Body_extract_essay_text_api_writing_extract_text_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_grade_response_endpoint_sessions__session_id__responses_post */
@@ -17774,7 +17836,6 @@ export interface components {
             question_id: string;
             /**
              * Audio File
-             * Format: binary
              * @description Audio recording (MP3 / WAV / WebM / OGG / MP4/M4A)
              */
             audio_file: string;
@@ -17785,56 +17846,37 @@ export interface components {
         };
         /** Body_import_bank_admin_quiz_import_post */
         Body_import_bank_admin_quiz_import_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_import_content_admin_writing_content_import_post */
         Body_import_content_admin_writing_content_import_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_import_reading_content_admin_reading_content_import_post */
         Body_import_reading_content_admin_reading_content_import_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_import_reading_test_bundle_admin_reading_content_import_bundle_post */
         Body_import_reading_test_bundle_admin_reading_content_import_bundle_post: {
-            /**
-             * Test File
-             * Format: binary
-             */
+            /** Test File */
             test_file: string;
-            /**
-             * Solution File
-             * Format: binary
-             */
+            /** Solution File */
             solution_file: string;
         };
         /** Body_import_students_csv_admin_students_import_post */
         Body_import_students_csv_admin_students_import_post: {
             /**
              * File
-             * Format: binary
              * @description UTF-8 CSV with student_code, full_name (required)
              */
             file: string;
         };
         /** Body_import_vocab_word_admin_vocabulary_import_post */
         Body_import_vocab_word_admin_vocabulary_import_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_submit_pronunciation_api_quiz_course_pronunciation_submit_post */
@@ -17863,10 +17905,7 @@ export interface components {
         };
         /** Body_upload_image_admin_writing_prompts_upload_image_post */
         Body_upload_image_admin_writing_prompts_upload_image_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** BulkAddTopicsRequest */
@@ -22210,6 +22249,11 @@ export interface components {
             /** Marks */
             marks: components["schemas"]["LibraryMark"][];
         };
+        /** ListeningAttemptAbandonRequest */
+        ListeningAttemptAbandonRequest: {
+            /** Lease Token */
+            lease_token?: unknown;
+        };
         /**
          * ListeningAttemptAbandonResponse
          * @description EXAMLISTENT-0070 FR-012: the attempt is closed with no result.
@@ -22366,6 +22410,16 @@ export interface components {
             context_source?: components["schemas"]["ReviewContextReference"] | null;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * ListeningAttemptSubmitRequest
+         * @description Optional body of the first submit. ``lease_token`` is required only for
+         *     an attempt in guarded mode (LISTENLEASE-0105 FR-006); a legacy attempt and a
+         *     receipt retry send nothing.
+         */
+        ListeningAttemptSubmitRequest: {
+            /** Lease Token */
+            lease_token?: unknown;
         };
         /** ListeningContentListItem */
         ListeningContentListItem: {
@@ -23229,6 +23283,27 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** ListeningWriteLeaseRenewRequest */
+        ListeningWriteLeaseRenewRequest: {
+            /** Lease Token */
+            lease_token: string;
+        };
+        /** ListeningWriteLeaseRenewResponse */
+        ListeningWriteLeaseRenewResponse: {
+            /** Expires In Seconds */
+            expires_in_seconds: number;
+        };
+        /**
+         * ListeningWriteLeaseTakeResponse
+         * @description LISTENLEASE-0105 FR-002/FR-003: the opaque token of the tab that now
+         *     holds the write right, and how long it stays valid while idle.
+         */
+        ListeningWriteLeaseTakeResponse: {
+            /** Lease Token */
+            lease_token: string;
+            /** Expires In Seconds */
+            expires_in_seconds: number;
+        };
         /** LoginEventOut */
         LoginEventOut: {
             /** At */
@@ -23426,7 +23501,10 @@ export interface components {
         };
         /** MyEssayDetailOut */
         MyEssayDetailOut: {
-            /** Essay */
+            /**
+             * Essay
+             * @description The essay row. Besides its columns it carries two read-only keys: 'review_mode' ('ai_instant' = the AI grade is released at once, 'teacher_review' = a teacher releases it; null = the setting is empty, the class/admin flow; the key is absent when it could not be read) and 'credit_source' ('online' or 'class': where the grading credit came from; null when unknown or the essay holds no credit).
+             */
             essay: {
                 [key: string]: unknown;
             };
@@ -24255,6 +24333,19 @@ export interface components {
              * @default 0
              */
             review_count: number;
+        };
+        /** ProgressPatch */
+        ProgressPatch: {
+            /** Video Position Seconds */
+            video_position_seconds?: number | null;
+            /** Position Epoch */
+            position_epoch?: number | null;
+            /** Position Seq */
+            position_seq?: number | null;
+            /** Completed */
+            completed?: boolean | null;
+            /** Opened */
+            opened?: boolean | null;
         };
         /**
          * PromptAnalysisReview
@@ -27317,12 +27408,23 @@ export interface components {
             /** Explanation Vi */
             explanation_vi: string;
         };
-        /** TestAttemptAnswerPatchRequest */
+        /**
+         * TestAttemptAnswerPatchRequest
+         * @description One answer save. ``base_value`` and ``lease_token`` (LISTENLEASE-0105)
+         *     are read only for an attempt in guarded mode; a legacy attempt ignores them
+         *     entirely. ``base_value`` is the value the client last saw stored for this
+         *     question (``null`` = no answer); whether it was sent is told apart from
+         *     ``null`` by ``model_fields_set``.
+         */
         TestAttemptAnswerPatchRequest: {
             /** Q Num */
             q_num: number;
             /** User Answer */
             user_answer: string;
+            /** Base Value */
+            base_value?: unknown;
+            /** Lease Token */
+            lease_token?: unknown;
         };
         /** TestAudioAssembleRequest */
         TestAudioAssembleRequest: {
@@ -27697,6 +27799,10 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+            /** Input */
+            input?: unknown;
+            /** Context */
+            ctx?: Record<string, never>;
         };
         /** VersionCreateRequest */
         VersionCreateRequest: {
@@ -40711,6 +40817,40 @@ export interface operations {
             };
         };
     };
+    get_preview_lesson_api_courses__slug__preview__lesson_code__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                lesson_code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_course_api_courses__slug__get: {
         parameters: {
             query?: never;
@@ -40731,6 +40871,116 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    course_lessons_api_course__course_code__lessons_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                course_code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    course_lesson_api_course__course_code__lessons__lesson_code__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                course_code: string;
+                lesson_code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_progress_api_course_lessons__lesson_id__progress_patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                lesson_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProgressPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -45543,6 +45793,76 @@ export interface operations {
             };
         };
     };
+    take_listening_write_lease_api_listening_tests_attempts__attempt_id__write_lease_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                attempt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListeningWriteLeaseTakeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    renew_listening_write_lease_api_listening_tests_attempts__attempt_id__write_lease_renew_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                attempt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListeningWriteLeaseRenewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListeningWriteLeaseRenewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     patch_listening_test_attempt_answer_api_listening_tests_attempts__attempt_id__answers_patch: {
         parameters: {
             query?: never;
@@ -45730,7 +46050,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ListeningAttemptSubmitRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -45765,7 +46089,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ListeningAttemptAbandonRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

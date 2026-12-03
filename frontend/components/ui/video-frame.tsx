@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 
 import { cx } from './cx';
 import { Icon } from './icon/icon';
@@ -45,6 +45,10 @@ export type VideoFrameProps = {
   lockedNote?: ReactNode;
   /** Self-hosted, `playing`: the page's own player (this component never creates a `<video>`). */
   children?: ReactNode;
+  /** YouTube: the page's handle on the iframe (the player checks `event.source` against it). */
+  embedRef?: Ref<HTMLIFrameElement>;
+  /** YouTube: the iframe finished loading (the player starts listening here). */
+  onEmbedLoad?: () => void;
   onPlay?: () => void;
   onRestart?: () => void;
   onRetry?: () => void;
@@ -120,6 +124,8 @@ export function VideoFrame({
   lockedHref,
   lockedNote,
   children,
+  embedRef,
+  onEmbedLoad,
   onPlay,
   onRestart,
   onRetry,
@@ -138,6 +144,8 @@ export function VideoFrame({
     const watch = safeYoutubeWatch(watchUrl, embedUrl);
     area = src ? (
       <iframe
+        ref={embedRef}
+        onLoad={onEmbedLoad}
         src={src}
         title={title}
         className={styles.embed}
