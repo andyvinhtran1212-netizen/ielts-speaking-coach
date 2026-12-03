@@ -1283,19 +1283,25 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     );
   });
 
-  it('keeps draft and unverifiedCreate lock if loadNotes read-back fails right after POST succeeds', async () => {
+  it('tracks acknowledged note.id when loadNotes fails after valid POST ACK, omits Cho phép gửi lại, and reconciles on reload with only 1 POST', async () => {
     let notesReads = 0;
+    const createdNote = {
+      ...editableNote,
+      id: 'note-created-unread',
+      body: 'Nháp sau readback lỗi',
+      next_action: null,
+      due_on: null,
+    };
     api.getWith.mockImplementation((path: string) => {
       if (String(path).endsWith('/care-notes')) {
         notesReads += 1;
+        if (notesReads === 1) return Promise.resolve({ items: [editableNote, initialNote] });
         if (notesReads === 2) return Promise.reject(Object.assign(new Error('503 readback failed'), { status: 503 }));
-        return Promise.resolve({ items: [editableNote, initialNote] });
+        return Promise.resolve({ items: [createdNote, editableNote, initialNote] });
       }
       return Promise.resolve(detail());
     });
-    api.postWith.mockResolvedValueOnce({
-      note: { ...editableNote, id: 'note-created-unread', body: 'Nháp sau readback lỗi', next_action: null, due_on: null },
-    });
+    api.postWith.mockResolvedValueOnce({ note: createdNote });
 
     render(<AdminLearnerProfile learnerRef={U} />);
     await screen.findByText('Đã trao đổi lộ trình Task 2');
@@ -1304,10 +1310,21 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     fireEvent.change(textarea, { target: { value: 'Nháp sau readback lỗi' } });
     fireEvent.click(screen.getByRole('button', { name: 'Lưu ghi chú' }));
 
-    await screen.findByRole('button', { name: 'Tải lại ghi chú' });
-    expect(screen.getAllByText(/chưa đọc lại được danh sách/i).length).toBeGreaterThanOrEqual(1);
+    const reloadBtn = await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    expect(screen.getByText(/Đã lưu ghi chú, chưa làm mới danh sách/i)).toBeTruthy();
+    expect(screen.queryByText(/Chưa xác minh được lần gửi vừa rồi/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cho phép gửi lại' })).toBeNull();
     expect(textarea.value).toBe('Nháp sau readback lỗi');
     expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByText('Đã lưu ghi chú chăm sóc.')).toBeNull();
+
+    // Reload finds matching acknowledged note.id -> displays it, clears draft/lock, never sends a second POST.
+    fireEvent.click(reloadBtn);
+    await within(screen.getByRole('list')).findByText('Nháp sau readback lỗi');
+    await screen.findByText('Đã lưu ghi chú chăm sóc.');
+    expect(screen.queryByRole('button', { name: 'Tải lại ghi chú' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cho phép gửi lại' })).toBeNull();
+    expect((screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement).value).toBe('');
+    expect(api.postWith).toHaveBeenCalledTimes(1);
   });
 });
