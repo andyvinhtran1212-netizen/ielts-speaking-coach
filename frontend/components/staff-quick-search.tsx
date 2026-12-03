@@ -74,6 +74,9 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
   const input = useRef<HTMLInputElement>(null);
   const seq = useRef(0);
   const timer = useRef<number | undefined>(undefined);
+  const activeScopeRef = useRef({ door, asInstructor, scopeBlocked, search });
+  activeScopeRef.current = { door, asInstructor, scopeBlocked, search };
+  const scopeKey = `${door}:${asInstructor ?? ''}:${scopeBlocked ? '1' : '0'}`;
   const listId = useId();
   const titleId = useId();
 
@@ -93,8 +96,17 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
   useDialogFocus({ open, onClose: close, dialogRef: dialog, initialFocusRef: input });
 
   useEffect(() => {
-    if (open && scopeBlocked) close();
-  }, [open, scopeBlocked]);
+    seq.current += 1;
+    window.clearTimeout(timer.current);
+    if (scopeBlocked) {
+      close();
+      return;
+    }
+    setResult(null);
+    setLoading(false);
+    setError(null);
+    setActive(-1);
+  }, [scopeKey, scopeBlocked]);
 
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -127,22 +139,27 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
   const failedLabels = result?.failed ?? [];
 
   const run = (value: string) => {
-    const liveSearch = searchParams?.toString() || (typeof window !== 'undefined' ? window.location.search : '');
-    if (isInstructorScopeBlocked(door, liveSearch)) {
+    const live = activeScopeRef.current;
+    const liveSearch = live.search || (typeof window !== 'undefined' ? window.location.search : '');
+    if (live.scopeBlocked || isInstructorScopeBlocked(live.door, liveSearch)) {
       setResult(null);
       setLoading(false);
       setError('Phạm vi giảng viên trong URL không hợp lệ nên không thể tìm nhanh.');
       return;
     }
     const id = ++seq.current;
-    searchStaff(door, value, { asInstructor }).then(
+    const target = live.asInstructor;
+    const requestDoor = live.door;
+    searchStaff(requestDoor, value, { asInstructor: target }).then(
       (out) => {
-        if (id !== seq.current) return;
+        const current = activeScopeRef.current;
+        if (id !== seq.current || current.door !== requestDoor || current.asInstructor !== target || current.scopeBlocked) return;
         setResult(out);
         setLoading(false);
       },
       (err: { status?: number; message?: string }) => {
-        if (id !== seq.current) return;
+        const current = activeScopeRef.current;
+        if (id !== seq.current || current.door !== requestDoor || current.asInstructor !== target || current.scopeBlocked) return;
         setResult(null);
         setLoading(false);
         // A refusal is not an empty result: say what happened.

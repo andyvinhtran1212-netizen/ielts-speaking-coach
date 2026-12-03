@@ -53,18 +53,25 @@ function useAttentionCounts(enabled: boolean, role: StaffRole, endpoint: string 
   const [counts, setCounts] = useState<Counts>({});
   const [forbidden, setForbidden] = useState(false);
   useEffect(() => {
+    setCounts({});
     setForbidden(false);
     if (!enabled || !endpoint) {
-      setCounts({});
       return undefined;
     }
     let live = true;
+    let workspaceUpdated = false;
     const onUpdated = (event: Event) => {
       if (role !== 'instructor' || !live) return;
-      const detail = (event as CustomEvent<{ endpoint?: string; body?: unknown }>).detail;
+      const detail = (event as CustomEvent<{ endpoint?: string; body?: unknown; failed?: boolean; status?: number | null }>).detail;
       if (detail?.endpoint === endpoint) {
-        setCounts(attentionCounts(detail.body));
-        setForbidden(false);
+        workspaceUpdated = true;
+        if (detail.failed) {
+          setCounts({});
+          setForbidden(detail.status === 403);
+        } else {
+          setCounts(attentionCounts(detail.body));
+          setForbidden(false);
+        }
       }
     };
     window.addEventListener(INSTRUCTOR_ATTENTION_UPDATED_EVENT, onUpdated);
@@ -74,13 +81,14 @@ function useAttentionCounts(enabled: boolean, role: StaffRole, endpoint: string 
         const body = role === 'instructor'
           ? await getBrowserJsonAt('/instructor/attention', endpoint)
           : await getBrowserJson('/admin/attention');
-        if (live) {
+        if (live && !workspaceUpdated) {
           setCounts(attentionCounts(body));
           setForbidden(false);
         }
       } catch (caught) {
+        if (!live) return;
         console.warn('[admin-frame] attention counts unavailable', caught);
-        if (live) {
+        if (!workspaceUpdated) {
           setCounts({});
           setForbidden(role === 'instructor' && (caught as { status?: number })?.status === 403);
         }

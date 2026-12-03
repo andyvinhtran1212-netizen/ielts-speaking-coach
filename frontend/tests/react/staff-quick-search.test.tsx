@@ -256,4 +256,72 @@ describe('shapeStaffSearch', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(post).not.toHaveBeenCalled();
   });
+
+  it('clears loaded results and discards in-flight or debounced searches when switching ?as_instructor= A -> B -> none', async () => {
+    let releaseA!: (val: unknown) => void;
+    let calls = 0;
+    post.mockImplementation(() => {
+      calls += 1;
+      if (calls === 1) {
+        return Promise.resolve({
+          learners: [{ title: 'Học viên A', meta: 'HV-A', href: '/instructor?student=s-a' }],
+          classes: [],
+          submissions: [],
+          sources_failed: [],
+          unavailable: [],
+        });
+      }
+      if (calls === 2) {
+        return new Promise((resolve) => { releaseA = resolve; });
+      }
+      return Promise.resolve({
+        learners: [{ title: 'Học viên B', meta: 'HV-B', href: '/instructor?student=s-b' }],
+        classes: [],
+        submissions: [],
+        sources_failed: [],
+        unavailable: [],
+      });
+    });
+
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...window.location, assign, search: '?as_instructor=gv-a' },
+    });
+    const { rerender } = render(<StaffQuickSearch door="instructor" />);
+    await act(async () => { window.dispatchEvent(new CustomEvent(QUICK_SEARCH_OPEN_EVENT)); });
+    await type('học');
+    expect(screen.getByText('Học viên A')).toBeTruthy();
+
+    // Start second search under gv-a (still pending), then switch to gv-b mid-flight
+    await type('an');
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...window.location, assign, search: '?as_instructor=gv-b' },
+    });
+    rerender(<StaffQuickSearch door="instructor" />);
+    expect(screen.queryByText('Học viên A')).toBeNull();
+
+    // Delayed response from gv-a must never render into gv-b's view
+    await act(async () => {
+      releaseA({
+        learners: [{ title: 'Trả trễ từ A', meta: 'HV-LATE', href: '/instructor?student=s-late' }],
+        classes: [],
+        submissions: [],
+        sources_failed: [],
+        unavailable: [],
+      });
+    });
+    expect(screen.queryByText('Trả trễ từ A')).toBeNull();
+
+    await type('bình');
+    expect(screen.getByText('Học viên B')).toBeTruthy();
+
+    // Switching gv-b -> none also clears gv-b's rows immediately
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...window.location, assign, search: '' },
+    });
+    rerender(<StaffQuickSearch door="instructor" />);
+    expect(screen.queryByText('Học viên B')).toBeNull();
+  });
 });

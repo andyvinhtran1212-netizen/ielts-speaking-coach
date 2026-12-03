@@ -58,6 +58,7 @@ describe('/instructor/grade canonical model', () => {
     assert.throws(() => readInstructorGradeQuery(new URLSearchParams('essay_id=e1&essay_id=e2')), /nhiều essay_id/);
     assert.throws(() => readInstructorGradeQuery(new URLSearchParams('essay_id=e1&review_id=r1&review_id=r2')), /nhiều review_id/);
     assert.throws(() => readInstructorGradeQuery(new URLSearchParams('essay_id=e1&as_instructor=i1&as_instructor=i2')), /nhiều as_instructor/);
+    assert.throws(() => readInstructorGradeQuery(new URLSearchParams('essay_id=e1&as_instructor=')), /as_instructor trống/);
   });
 
   test('normalizes a canonical essay and rejects identity, status, band, or feedback drift', () => {

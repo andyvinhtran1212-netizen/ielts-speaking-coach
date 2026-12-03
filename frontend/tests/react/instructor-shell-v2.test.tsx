@@ -1,5 +1,5 @@
 // ADMINIA-0074 FR-100, FR-101, FR-103, FR-104 (G09-T20 Đợt 1).
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const nav = vi.hoisted(() => ({ pathname: '/instructor', search: '' }));
@@ -329,5 +329,76 @@ describe('G09-T20 Đợt 1 — Instructor Shell (FR-100..FR-104)', () => {
       expect(api.get.mock.calls.some(([path]) => String(path) === '/instructor/students?as_instructor=gv-2')).toBe(true);
     });
     expect(screen.getByText(/Đang xem như giảng viên/)).toBeTruthy();
+  });
+
+  it('rejects blank and duplicate ?as_instructor= with data-instructor-scope-rejected="1" on /instructor/grade & /instructor/compare', async () => {
+    auth.role = 'admin';
+    for (const bad of ['essay_id=e1&as_instructor=', 'essay_id=e1&as_instructor=a&as_instructor=b']) {
+      nav.search = bad;
+      const g = render(<InstructorGrade frameV2 />);
+      await waitFor(() => expect(document.querySelector('[data-instructor-scope-rejected="1"]')).toBeTruthy());
+      g.unmount();
+
+      const c = render(<InstructorCompare frameV2 />);
+      await waitFor(() => expect(document.querySelector('[data-instructor-scope-rejected="1"]')).toBeTruthy());
+      c.unmount();
+    }
+  });
+
+  it('clears stale InstructorTodo rows on A -> B switch and guards AdminFrame badge against slow initial reads and failed refreshes', async () => {
+    auth.role = 'admin';
+    const payloadWith = (writing: number, speaking: number) => ({
+      queues: {
+        writing_review: { count: writing, oldest_at: null, overdue: false, error: false, unavailable: false, ai_failed: 0 },
+        speaking_mock_pending: { count: speaking, oldest_at: null, overdue: false, error: false, unavailable: false },
+        course_tests_awaiting_release: { count: 0, oldest_at: null, overdue: false, error: false, unavailable: false },
+        assignments_overdue: { count: 0, oldest_at: null, overdue: false, error: false, unavailable: false },
+        regrade_new: { count: 0, oldest_at: null, overdue: false, error: false, unavailable: false },
+        care_due_today: { count: 0, oldest_at: null, overdue: false, error: false, unavailable: false },
+        entitlements_expiring: { count: 0, oldest_at: null, overdue: false, error: false, unavailable: false },
+      },
+      classes_week: [],
+      attention_learners: [{ ref: 'u-a', name: `Học viên (${writing})`, cohort: 'A', reasons: [{ code: 'r1', text: 'Cần chú ý' }] }],
+      sources_failed: [],
+      generated_at: '2026-12-03T07:00:00Z',
+    });
+
+    let releaseFrameInitial!: (v: unknown) => void;
+    let attentionCalls = 0;
+    let failNext = false;
+    api.getWith.mockImplementation((path: string) => {
+      if (String(path).startsWith('/instructor/attention')) {
+        attentionCalls += 1;
+        if (failNext) return Promise.reject(new Error('network down'));
+        if (attentionCalls === 1) return new Promise((resolve) => { releaseFrameInitial = resolve; });
+        if (attentionCalls === 2) return Promise.resolve(payloadWith(6, 1));
+        if (String(path).includes('as_instructor=gv-2')) return new Promise(() => {});
+        return Promise.resolve(payloadWith(2, 1));
+      }
+      return Promise.resolve({ items: [] });
+    });
+
+    nav.search = 'tab=today&as_instructor=gv-1';
+    const { rerender } = render(<AdminFrame role="instructor"><InstructorDashboard frameV2 /></AdminFrame>);
+    await screen.findByText('Học viên (6)');
+    const sidebar = screen.getAllByRole('navigation', { name: 'Điều hướng giáo viên' })[0];
+    expect(within(sidebar).getAllByRole('link', { name: /Chấm và duyệt bài/ })[0].textContent).toContain('7');
+
+    // Slow initial AdminFrame fetch returning stale (1 + 0 = 1) must NOT overwrite fresher workspace count (7)
+    await act(async () => { releaseFrameInitial(payloadWith(1, 0)); });
+    expect(within(sidebar).getAllByRole('link', { name: /Chấm và duyệt bài/ })[0].textContent).toContain('7');
+
+    // Failed refresh must clear stale badge counts
+    failNext = true;
+    fireEvent.click(await screen.findByRole('button', { name: 'Làm mới' }));
+    await waitFor(() => {
+      expect(within(sidebar).getAllByRole('link', { name: /Chấm và duyệt bài/ })[0].textContent).not.toContain('7');
+    });
+    failNext = false;
+
+    // Switching gv-1 -> gv-2 while gv-2 is pending clears old rows and badge immediately
+    nav.search = 'tab=today&as_instructor=gv-2';
+    rerender(<AdminFrame role="instructor"><InstructorDashboard frameV2 /></AdminFrame>);
+    expect(screen.queryByText('Học viên (6)')).toBeNull();
   });
 });

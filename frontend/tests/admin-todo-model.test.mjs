@@ -73,6 +73,7 @@ test('exams_today shows only on a day with an exam or when it failed; summary co
   assert.equal(summaryText(busy), '2 loại việc đang chờ, 1 nguồn chưa tải được');
   const failed = normalizeAttention(body({ exams_today: ok(null, { error: true }) }));
   assert.equal(visibleRows(failed)[0].key, 'exams_today');
+  assert.equal(summaryText(failed), 'Các mục đọc được đều trống, 1 nguồn chưa tải được');
 });
 
 test('links only to live pages; text helpers', () => {

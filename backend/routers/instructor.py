@@ -78,6 +78,7 @@ from services.instructor_access import (
 from services.instructor_workflow import ConflictError, NotFoundError
 from services.writing_assignment_delete_guard import delete_unstarted_assignment
 from services.writing_give_status import writing_give_timing
+from services.staff_scope import as_instructor_param
 from services.writing_render import render_feedback_html, render_plain_text
 from services.writing_word_exporter import render_essay_to_docx
 
@@ -116,12 +117,12 @@ async def _me(authorization: str | None, request: Request | None = None) -> str:
     (seam-3). Validated + audited here and ONLY here — routes never resolve `me`
     themselves, so impersonation can't leak in through a forgotten route."""
     caller = (await require_instructor(authorization))["id"]
-    as_x = request.query_params.get("as_instructor") if request is not None else None
-    if not as_x:
-        return caller
     # Impersonation requested. Admin-only; a non-admin's param is IGNORED (act as
     # self) — never 500.
     if _role_of(caller) != "admin":
+        return caller
+    as_x = as_instructor_param(request)
+    if not as_x:
         return caller
     # The target must be a real instructor (else 403 — no impersonating non-GVs).
     if _role_of(as_x) != "instructor":

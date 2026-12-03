@@ -864,3 +864,12 @@ def test_admin_impersonate_missing_user_403():
                        headers={'Authorization': 'Bearer x'})
     assert r.status_code == 403, r.text
     assert st['governance_audit'] == []
+
+
+@pytest.mark.parametrize('query', ['as_instructor=', f'as_instructor={A}&as_instructor={B}'])
+def test_admin_blank_or_duplicate_as_instructor_403(query):
+    store = _seed()
+    with _as(ADM, store) as (client, st):
+        r = client.get('/instructor/students?' + query, headers={'Authorization': 'Bearer x'})
+    assert r.status_code == 403, r.text
+    assert st['governance_audit'] == []

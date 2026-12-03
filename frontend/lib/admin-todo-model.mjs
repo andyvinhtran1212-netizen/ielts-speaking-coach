@@ -149,7 +149,7 @@ export function summaryText(data, role = 'admin') {
   const unavailable = rows.filter((r) => data.queues[r.key]?.state === 'unavailable').length;
   const head = waiting
     ? `${waiting} loại việc đang chờ`
-    : unavailable
+    : (failed || unavailable)
       ? 'Các mục đọc được đều trống'
       : 'Không còn việc nào đang chờ';
   const notes = [];

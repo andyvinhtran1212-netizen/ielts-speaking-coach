@@ -33,11 +33,11 @@ import { instructorApiPath } from '@/lib/instructor-dashboard-model.mjs';
 type Role = 'admin' | 'instructor';
 type Load = { kind: 'loading' } | { kind: 'error'; at: Date } | { kind: 'ready'; data: Attention; inactiveDays: number | null; at: Date };
 
-async function readAttention(endpoint: string, role: Role, signal: AbortSignal): Promise<Attention | null> {
+async function readAttentionRaw(endpoint: string, role: Role, signal: AbortSignal): Promise<{ raw: unknown; data: Attention | null }> {
   const raw = role === 'instructor'
     ? await getBrowserJsonAt('/instructor/attention', endpoint, signal)
     : await getBrowserJson('/admin/attention', undefined, signal);
-  return normalizeAttention(raw, { role });
+  return { raw, data: normalizeAttention(raw, { role }) };
 }
 
 export function AdminTodo() {
@@ -70,6 +70,8 @@ function AttentionWorkspace({
   const [rowBusy, setRowBusy] = useState<Partial<Record<QueueKey, true>>>({});
   const fullRequest = useRef<AbortController | null>(null);
   const rowRequests = useRef<Partial<Record<QueueKey, AbortController>>>({});
+  const rawQueuesRef = useRef<Record<string, unknown>>({});
+  const endpointRef = useRef(endpoint);
 
   const cancelRequests = useCallback(() => {
     fullRequest.current?.abort();
@@ -83,6 +85,7 @@ function AttentionWorkspace({
     const request = new AbortController();
     fullRequest.current = request;
     setRowBusy({});
+    rawQueuesRef.current = {};
     try {
       const [rawAttention, rawThresholds] = await Promise.all([
         isInstructor
@@ -93,21 +96,33 @@ function AttentionWorkspace({
           : getBrowserJson('/admin/settings/thresholds', undefined, request.signal).catch(() => null),
       ]);
       if (request.signal.aborted) return;
-      if (isInstructor && typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent(INSTRUCTOR_ATTENTION_UPDATED_EVENT, {
-          detail: { endpoint, body: rawAttention },
-        }));
-      }
       const data = normalizeAttention(rawAttention, { role });
       if (data) {
+        const rawQueues = (rawAttention as { queues?: Record<string, unknown> } | null)?.queues;
+        rawQueuesRef.current = rawQueues && typeof rawQueues === 'object' ? { ...rawQueues } : {};
+        if (isInstructor && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent(INSTRUCTOR_ATTENTION_UPDATED_EVENT, {
+            detail: { endpoint, body: rawAttention },
+          }));
+        }
         const inactiveDays = data.thresholdsFailed ? null : (data.ops?.inactiveDays ?? extractInactiveDays(rawThresholds));
         setLoad({ kind: 'ready', data, inactiveDays, at: new Date() });
       } else {
         console.warn('[admin-todo] foreign shape');
+        if (isInstructor && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent(INSTRUCTOR_ATTENTION_UPDATED_EVENT, {
+            detail: { endpoint, failed: true, status: null },
+          }));
+        }
         setLoad({ kind: 'error', at: new Date() });
       }
     } catch (caught) {
       if (request.signal.aborted) return;
+      if (isInstructor && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(INSTRUCTOR_ATTENTION_UPDATED_EVENT, {
+          detail: { endpoint, failed: true, status: (caught as { status?: number })?.status ?? null },
+        }));
+      }
       if (onUnauthorized?.(caught)) return;
       console.warn('[admin-todo] load failed', caught);
       setLoad({ kind: 'error', at: new Date() });
@@ -118,10 +133,14 @@ function AttentionWorkspace({
   }, [cancelRequests, endpoint, isInstructor, onUnauthorized, role]);
 
   useEffect(() => {
+    if (endpointRef.current !== endpoint) {
+      endpointRef.current = endpoint;
+      setLoad({ kind: 'loading' });
+    }
     void refresh();
     // The account-keyed AdminAccessGate also unmounts this view on a session change.
     return cancelRequests;
-  }, [cancelRequests, refresh]);
+  }, [cancelRequests, endpoint, refresh]);
 
   /**
    * "Tải lại dòng này": reads again and takes only that row from the answer.
@@ -133,8 +152,12 @@ function AttentionWorkspace({
     rowRequests.current[key] = request;
     setRowBusy((prev) => ({ ...prev, [key]: true }));
     let fresh: Attention | null = null;
+    let rawRow: unknown = undefined;
     try {
-      fresh = await readAttention(endpoint, role, request.signal);
+      const read = await readAttentionRaw(endpoint, role, request.signal);
+      fresh = read.data;
+      const rawQueues = (read.raw as { queues?: Record<string, unknown> } | null)?.queues;
+      if (rawQueues && typeof rawQueues === 'object') rawRow = rawQueues[key];
     } catch (caught) {
       if (!request.signal.aborted && onUnauthorized?.(caught)) return;
       if (!request.signal.aborted) console.warn('[admin-todo] row reload failed', key, caught);
@@ -143,6 +166,14 @@ function AttentionWorkspace({
     delete rowRequests.current[key];
     if (fresh) {
       const row = fresh.queues[key];
+      if (rawRow !== undefined) {
+        rawQueuesRef.current = { ...rawQueuesRef.current, [key]: rawRow };
+        if (isInstructor && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent(INSTRUCTOR_ATTENTION_UPDATED_EVENT, {
+            detail: { endpoint, body: { queues: rawQueuesRef.current } },
+          }));
+        }
+      }
       setLoad((prev) => (prev.kind === 'ready'
         ? { ...prev, data: { ...prev.data, queues: { ...prev.data.queues, [key]: row } } }
         : prev));

@@ -240,6 +240,12 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
       legacyLoadedFor.current = null;
       sequence.current += 1;
       drawerSequence.current += 1;
+      confirmResolve.current?.(false);
+      confirmResolve.current = null;
+      setConfirmMessage(null);
+      giveRequest.current = null;
+      submittingRef.current = false;
+      setPending(null);
       setData(EMPTY_DATA);
       setBanner(null);
       setLoadError(null);
@@ -398,17 +404,18 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
       if (submittingRef.current) return false;
       submittingRef.current = true;
       const ownerId = accountRef.current;
+      const targetInstructor = asInstructorRef.current;
       setPending('assignment');
       let proceed = false;
       try {
         proceed = await confirm();
       } finally {
-        if (ownerId === accountRef.current) {
+        if (ownerId === accountRef.current && targetInstructor === asInstructorRef.current) {
           setPending(null);
           submittingRef.current = false;
         }
       }
-      return proceed && ownerId === accountRef.current ? send() : false;
+      return proceed && ownerId === accountRef.current && targetInstructor === asInstructorRef.current ? send() : false;
     };
     if (target === 'cohort') {
       const cohortId = String(values.get('cohort_id') || '');
@@ -575,7 +582,7 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
         {banner && <div className={`ins-banner is-${banner.tone}`} role={banner.tone === 'danger' ? 'alert' : 'status'}>{banner.message}</div>}
         {loadError && <div className="ins-banner is-danger" role="alert"><span>Không thể làm mới; đang giữ snapshot trước đó. {loadError}</span><button type="button" onClick={() => void refresh()}>Thử lại</button></div>}
 
-        {tab === 'today' && <InstructorTodo asInstructor={asInstructor} onUnauthorized={deny} />}
+        {tab === 'today' && <InstructorTodo key={asInstructor ?? ''} asInstructor={asInstructor} onUnauthorized={deny} />}
 
         {(tab === 'roster' || tab === 'students') && <section aria-labelledby="roster-title">
           <div className="ins-heading"><div><p>Danh sách phụ trách</p><h1 id="roster-title">Học viên của tôi</h1></div><strong>{data.students.length}</strong></div>

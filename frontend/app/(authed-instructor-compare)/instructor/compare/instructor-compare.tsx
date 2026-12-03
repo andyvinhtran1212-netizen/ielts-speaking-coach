@@ -17,6 +17,7 @@ import {
   instructorVersionLabel,
   normalizeInstructorVersions,
 } from '@/lib/instructor-compare-model.mjs';
+import { parseAsInstructorScope } from '@/lib/admin-frame-model.mjs';
 import {
   instructorApiPath,
   normalizeInstructorProfile,
@@ -49,12 +50,18 @@ function messageOf(caught: unknown) {
 
 function readCompareQuery(params: URLSearchParams) {
   const essayIds = params.getAll('essay_id');
-  const targets = params.getAll('as_instructor');
   if (essayIds.length !== 1 || !essayIds[0]?.trim()) {
     throw new Error(essayIds.length > 1 ? 'URL có nhiều essay_id.' : 'Thiếu essay_id.');
   }
-  if (targets.length > 1) throw new Error('URL có nhiều as_instructor. Hãy mở lại workspace từ trang Admin.');
-  return { essayId: essayIds[0].trim(), requestedInstructor: targets[0]?.trim() || null };
+  const scope = parseAsInstructorScope(params.toString());
+  if (!scope.ok) {
+    throw new Error(
+      scope.reason === 'multiple'
+        ? 'URL có nhiều as_instructor. Hãy mở lại workspace từ trang Admin.'
+        : 'URL có as_instructor trống. Hãy mở lại workspace từ trang Admin.',
+    );
+  }
+  return { essayId: essayIds[0].trim(), requestedInstructor: scope.target };
 }
 
 function ChevronLeft() {
@@ -120,6 +127,7 @@ export function InstructorCompare({ frameV2 = false }: { frameV2?: boolean }) {
   const accountKey = status === 'signed-in' && user?.id ? user.id : '';
   const accountRef = useRef(accountKey);
   accountRef.current = accountKey;
+  const scopeRejected = !parseAsInstructorScope(queryKey).ok;
   // FR-014: an inactive 403 after load replaces the page; the picks stay in state.
   const { inactive, inactiveRef, deny, reset: resetInactive } = useInstructorInactiveGuard();
 
@@ -313,8 +321,8 @@ export function InstructorCompare({ frameV2 = false }: { frameV2?: boolean }) {
         {banner ? <div className={`ic-banner is-${banner.tone}`} role={banner.tone === 'success' ? 'status' : 'alert'}>{banner.message}</div> : null}
 
         {phase === 'loading' ? <div className="ic-state" role="status"><span className="ic-spinner" />Đang tải các phiên bản…</div> : null}
-        {phase === 'denied' ? <div className="ic-state is-error" role="alert"><h1>Không có quyền truy cập</h1><p>Bạn không có quyền truy cập trang giảng viên.</p></div> : null}
-        {phase === 'error' ? <div className="ic-state is-error" role="alert"><h1>Không tải được phiên bản</h1><p>{loadError}</p><a href="/instructor">Về workspace giảng viên</a></div> : null}
+        {phase === 'denied' ? <div className="ic-state is-error" role="alert" data-instructor-scope-rejected="1"><h1>Không có quyền truy cập</h1><p>Bạn không có quyền truy cập trang giảng viên.</p></div> : null}
+        {phase === 'error' ? <div className="ic-state is-error" role="alert" data-instructor-scope-rejected={scopeRejected ? '1' : undefined}><h1>Không tải được phiên bản</h1><p>{loadError}</p><a href="/instructor">Về workspace giảng viên</a></div> : null}
         {phase === 'insufficient' ? <div className="ic-state is-error" role="alert"><h1>Chưa đủ phiên bản để so sánh</h1><p>Bài này chỉ có một phiên bản. Hãy quay lại màn hình chấm bài.</p><a href={backHref}>Quay lại bài chấm</a></div> : null}
 
         {phase === 'ready' && snapshot ? (
