@@ -1,6 +1,6 @@
 # Công việc dự án
 
-Đối chiếu ngày **02/12/2026 16:25** (giờ Việt Nam, 09:25Z): production `main@7adb4217`, staging `9cb02668`. Danh sách PR thời gian thực: [PR đang mở](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pulls?q=is%3Apr+is%3Aopen). Hàng phiếu H (đang làm, chờ Andy, đã đóng) đọc ở [HANG-PHIEU.md](https://github.com/andyvinhtran1212-netizen/aver-tien-do/blob/main/HANG-PHIEU.md) trong kho tiến độ.
+Đối chiếu ngày **03/12/2026 09:50** (giờ Việt Nam, 02:50Z): production `main@7adb4217`, staging `87b857aa`. **Đội đang tạm ngưng theo lệnh anh Andy 03/12 02:44Z; chỉ chạy lại khi anh ra lệnh.** Phần nhóm tính năng bên dưới là ảnh chụp 02/12 09:25Z; các PR merge sau đó xem [nhật ký cuối ngày 03/12](https://github.com/andyvinhtran1212-netizen/aver-tien-do/blob/main/NHAT-KY-CUOI-NGAY.md). Danh sách PR thời gian thực: [PR đang mở](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pulls?q=is%3Apr+is%3Aopen). Hàng phiếu H (đang làm, chờ Andy, đã đóng) đọc ở [HANG-PHIEU.md](https://github.com/andyvinhtran1212-netizen/aver-tien-do/blob/main/HANG-PHIEU.md) trong kho tiến độ.
 
 Mỗi nhóm ghi bốn lớp: **M** = đã merge staging, **DB** = migration đã áp staging, **NT** = đã nghiệm thu trên staging, **P** = đã lên production. Hiện **chưa nhóm nào đạt NT**; bảng nghiệm thu từng nhóm do thread "Lập bảng nghiệm thu và gói Go staging" giữ.
 
@@ -30,11 +30,14 @@ Xem bảng ở [HANDOFF.md](HANDOFF.md) mục 5. Tám PR cũ (#2595, #2612, #263
 
 ## Chờ Andy (xếp theo mức chặn)
 
-1. Gói Go staging (migration đang chờ) và các lệnh áp tương ứng.
-2. Gỡ HOLD `7267180082` (#2764) và `7267503549` (#2765), rồi merge [#2764](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2764) và [#2765](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2765).
-3. Spec nháp còn lại: 0085, 0087, 0088 (Andy đã duyệt 0079, 0081–0084 lúc 07:09Z qua [#2842](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2842); không tính 0045, 0046, 0048 cũng đang nháp).
-4. Chuỗi G09: Go áp 445 rồi 446 trên staging và lệnh merge [#2595](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2595) (HOLD `7208833141` đã được Andy gỡ 30/11 03:29Z; [#2612](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2612), [#2631](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2631), [#2661](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2661) còn nháp).
-5. Dữ liệu sáu khoá (G11-T29), G02-T03, hướng FR-010 của Writing, đường tự luyện Writing cho "Làm lại cùng đề" (H56).
-6. Lần promote kế lên production.
+1. Merge khi coordinator báo đủ cổng: [#2874](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2874), [#2873](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2873), [#2872](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2872), [#2871](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2871), [#2870](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2870), mỗi PR một dòng `merge #N`.
+2. Gói Go staging (migration đang chờ: 371, 390, 445, 446, 480, 506, 507, 511, 512, 513, 514) và các lệnh áp tương ứng.
+3. C21: đường dẫn Quick Check (spec 0062 câu hỏi mở 2). Đề xuất `/practice/quick-check` và `/progress?tab=quick-check`.
+4. C22: smoke thật Haiku 5.5 trên staging (tối đa 20 lượt) sau khi [#2868](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2868) merge.
+5. C19/C20: bật `AVER_PUBLIC_COMMERCE` và đặt cùng giá trị `AVER_SERVER_TO_SERVER_TOKEN` trên Railway và Vercel staging; production cần số thật sáu khoá trước.
+6. Spec nháp còn lại: 0085, 0087, 0088; 0082 M5. [#2849](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2849) Dependabot: đề xuất đóng. SELECT chỉ đọc đếm `vocabulary_bank` lemma NULL.
+7. Chuỗi G09: Go áp 445 rồi 446 trên staging và lệnh merge [#2595](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/pull/2595) (HOLD `7208833141` đã được Andy gỡ 30/11 03:29Z).
+8. Dữ liệu sáu khoá (G11-T29), hướng FR-010 của Writing, đường tự luyện Writing "Làm lại cùng đề" (H56).
+9. Lần promote kế lên production (dự kiến thứ Sáu 05/12 20:00 giờ Việt Nam).
 
 Khi cập nhật hàng mới, tách rõ bốn lớp M, DB, NT, P; mọi SHA và đường dẫn phải khớp dữ liệu quan sát trực tiếp.
