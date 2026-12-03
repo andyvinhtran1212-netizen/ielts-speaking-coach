@@ -10,7 +10,7 @@ import {
   READING_LIBRARY_LABEL, canonicalReadingShareUrl, formatReadingContentDate,
   normalizeDeleteAck, normalizeLockAck, normalizeReadingContentList,
   normalizeReadingVisibilityAck,
-  normalizeReadingImport, normalizeShareAck, readingPreviewRows,
+  normalizeReadingImport, normalizeShareAck, readingPreviewDetails, readingPreviewRows,
 } from '@/lib/admin-reading-content-model.mjs';
 import { readingPreviewHref } from '@/lib/admin-reading-preview-model.mjs';
 
@@ -21,8 +21,18 @@ type ImportResult = { dryRun: boolean; parsed: Record<string, unknown> | null; v
 type Action = null | { kind: 'delete' | 'exam' | 'lock'; row: Row };
 type Banner = null | { kind: 'success' | 'error' | 'info'; text: string };
 const PAGE_SIZE = 25;
+const statusOf = (error: unknown) => typeof error === 'object' && error !== null && 'status' in error ? Number((error as { status?: unknown }).status) : 0;
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error || 'Lỗi không xác định');
 const previewRows = readingPreviewRows as (parsed: unknown, bundleSummary?: unknown) => Array<{ label: string; value: string }>;
+const previewDetails = readingPreviewDetails as (parsed: unknown) => {
+  isTest: boolean;
+  passages: Array<{ order: number; slug: string | null; title: string; wordCount: number | null; questionCount: number }>;
+  totalPassageQuestions: number;
+  glossary: Array<{ term: string; definition: string }>;
+  glossaryMore: number;
+  excerpt: string | null;
+  bodyLength: number;
+};
 
 export function AdminReadingContent() {
   const profile = useAdminProfile();
@@ -185,7 +195,28 @@ export function AdminReadingContent() {
         setBanner({ kind: 'success', text: ack.action === 'archived' ? `Đã archive; giữ nguyên ${ack.attemptsPreserved} lượt làm bài.` : 'Đã xóa nội dung khỏi thư viện.' });
       }
       setAction(null); await load(library, offset, false);
-    } catch (error) { setBanner({ kind: 'error', text: messageOf(error) }); }
+    } catch (error) {
+      if (action.kind === 'delete') {
+        const status = statusOf(error);
+        if (status === 404) {
+          setAction(null);
+          setBanner({ kind: 'error', text: `Bài ${row.slug} không tìm thấy (có thể đã bị xóa).` });
+          await load(library, offset, false);
+          return;
+        }
+        if (status === 409) {
+          setAction(null);
+          setBanner({ kind: 'error', text: row.library === 'l3_test' ? `Không thể xóa đề “${row.title}” vì xung đột dữ liệu (${messageOf(error)}).` : 'Bài này thuộc một L3 Full Test — hãy xóa qua tab "L3 Test".' });
+          return;
+        }
+        if (status === 401 || status === 403) {
+          setAction(null);
+          setBanner({ kind: 'error', text: 'Không có quyền xóa (cần đăng nhập admin).' });
+          return;
+        }
+      }
+      setBanner({ kind: 'error', text: messageOf(error) });
+    }
     finally { setBusy(false); }
   };
 
@@ -250,12 +281,36 @@ export function AdminReadingContent() {
       </div>
       {busy && !preview && <div className="arc-import-state" role="status">Đang phân tích nội dung…</div>}
       {importError && <div className="arc-import-state is-error" role="alert">{importError}</div>}
-      {preview && <div className="arc-preview"><div className="arc-preview__head"><div><p>KẾT QUẢ DRY-RUN</p><h3>{preview.validationErrors.length ? 'Cần sửa file trước khi lưu' : 'Sẵn sàng lưu vào thư viện'}</h3></div><span className={`adm-status-pill ${preview.validationErrors.length ? 'is-failed' : 'is-live'}`}>{preview.validationErrors.length ? `${preview.validationErrors.length} LỖI` : 'VALID'}</span></div>
-        {!!preview.validationErrors.length && <ul className="arc-issues is-error">{preview.validationErrors.map((issue, index) => <li key={`${issue.field}:${index}`}><code>{issue.field}</code> {issue.message}</li>)}</ul>}
-        {!!preview.warnings.length && <div className="arc-issues is-warning"><strong>{preview.warnings.length} cảnh báo không chặn lưu</strong><ul>{preview.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></div>}
-        <dl className="arc-kv">{previewRows(preview.parsed, preview.bundleSummary).map((row) => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}</dl>
-        <div className="arc-preview__actions"><button className="btn-secondary" type="button" disabled={busy} onClick={resetImport}>Hủy</button><button className="btn-primary" type="button" disabled={busy || !!preview.validationErrors.length} onClick={() => void commitImport()}>{busy ? 'Đang đối chiếu…' : 'Lưu và xác minh'}</button></div>
-      </div>}
+      {preview && (() => {
+        const details = preview.validationErrors.length ? null : previewDetails(preview.parsed);
+        const hasStructured = Boolean(details && (details.passages.length || details.glossary.length || details.excerpt));
+        return <div className="arc-preview"><div className="arc-preview__head"><div><p>KẾT QUẢ DRY-RUN</p><h3>{preview.validationErrors.length ? 'Cần sửa file trước khi lưu' : 'Sẵn sàng lưu vào thư viện'}</h3></div><span className={`adm-status-pill ${preview.validationErrors.length ? 'is-failed' : 'is-live'}`}>{preview.validationErrors.length ? `${preview.validationErrors.length} LỖI` : 'VALID'}</span></div>
+          {!!preview.validationErrors.length && <ul className="arc-issues is-error">{preview.validationErrors.map((issue, index) => <li key={`${issue.field}:${index}`}><code>{issue.field}</code> {issue.message}</li>)}</ul>}
+          {!!preview.warnings.length && <div className="arc-issues is-warning"><strong>{preview.warnings.length} cảnh báo không chặn lưu</strong><ul>{preview.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></div>}
+          <dl className="arc-kv">{previewRows(preview.parsed, preview.bundleSummary).map((row) => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}</dl>
+          {hasStructured && details && <div className="arc-preview-details">
+            {details.isTest && details.passages.length > 0 && <section className="arc-preview-section" aria-label="Cấu trúc bài test">
+              <h4>Cấu trúc bài test</h4>
+              <table className="arc-preview-table"><thead><tr><th>Part</th><th>Slug</th><th>Tiêu đề</th><th>Từ</th><th>Câu hỏi</th></tr></thead><tbody>
+                {details.passages.map((p) => <tr key={`${p.order}:${p.slug || p.title}`}><td>Part {p.order}</td><td><code>{p.slug || '—'}</code></td><td>{p.title}</td><td>{p.wordCount ?? '—'}</td><td>{p.questionCount}</td></tr>)}
+                <tr className="arc-preview-total"><td colSpan={4}>Tổng câu hỏi đã đọc</td><td>{details.totalPassageQuestions}</td></tr>
+              </tbody></table>
+            </section>}
+            {!details.isTest && details.glossary.length > 0 && <section className="arc-preview-section" aria-label="Từ vựng glossary">
+              <h4>Glossary ({details.glossary.length + details.glossaryMore})</h4>
+              <ul className="arc-preview-glossary">
+                {details.glossary.map((item, idx) => <li key={`${item.term}:${idx}`}><strong>{item.term}</strong>{item.definition ? ` — ${item.definition}` : ''}</li>)}
+                {details.glossaryMore > 0 && <li className="arc-preview-more">+{details.glossaryMore} mục khác</li>}
+              </ul>
+            </section>}
+            {!details.isTest && details.excerpt && <section className="arc-preview-section" aria-label="Trích đoạn bài đọc">
+              <h4>Đoạn văn ({details.bodyLength.toLocaleString('vi-VN')} ký tự)</h4>
+              <pre className="arc-preview-excerpt">{details.excerpt}</pre>
+            </section>}
+          </div>}
+          <div className="arc-preview__actions"><button className="btn-secondary" type="button" disabled={busy} onClick={resetImport}>Hủy</button><button className="btn-primary" type="button" disabled={busy || !!preview.validationErrors.length} onClick={() => void commitImport()}>{busy ? 'Đang đối chiếu…' : 'Lưu và xác minh'}</button></div>
+        </div>;
+      })()}
     </section>
 
     <section className="arc-library" aria-labelledby="arc-library-title"><div className="arc-section-head"><div><p>02 · Canonical library</p><h2 id="arc-library-title">Nội dung đã lưu</h2></div><button className="btn-secondary" type="button" disabled={loading || busy} onClick={() => void load(library, offset)}>{loading ? 'Đang tải…' : 'Làm mới'}</button></div>
@@ -264,7 +319,7 @@ export function AdminReadingContent() {
       {!!current?.malformed && <div className="arc-read-error is-warning" role="status">Đã loại {current.malformed} dòng sai contract; tổng từ server vẫn giữ nguyên.</div>}
       {loading && !current && <div className="arc-empty" role="status">Đang đọc thư viện…</div>}
       {current && !current.rows.length && <div className="arc-empty"><strong>Chưa có nội dung trong nhóm này</strong><span>Import file ở phía trên để bắt đầu.</span></div>}
-      {!!current?.rows.length && <div className="arc-table-wrap" role="region" aria-label="Bảng nội dung Reading" tabIndex={0}><table className="arc-table"><thead><tr><th>Nội dung</th><th>Thư viện</th><th>Trạng thái</th><th>Cập nhật</th><th>Thao tác</th></tr></thead><tbody>{current.rows.map((row) => <tr key={row.id}><td data-label="Nội dung"><strong>{row.title}</strong><code>{row.slug}</code><small>{[row.skillFocus, row.difficultyLevel].filter(Boolean).join(' · ') || 'Chưa có mô tả kỹ năng'}</small></td><td data-label="Thư viện"><span className="arc-library-pill">{READING_LIBRARY_LABEL[row.library]}</span>{row.library === 'l3_test' && <small>{row.isPublic ? 'Công khai trên web' : 'Đang ẩn'}</small>}</td><td data-label="Trạng thái"><span className={`adm-status-pill is-${row.status === 'published' ? 'live' : row.status === 'archived' ? 'failed' : 'new'}`}>{row.status}</span>{row.contentAuditStatus && <small title={row.contentAuditedAt ? `Audit ${formatReadingContentDate(row.contentAuditedAt)}` : undefined}>{['passed', 'passed_after_fix'].includes(row.contentAuditStatus) ? '✓ Nội dung đã audit' : '⚠ Audit cần xử lý'}</small>}{row.locked && <small>🔒 Có mật khẩu</small>}{row.shareActive && <small>🔗 Đang chia sẻ</small>}</td><td data-label="Cập nhật"><time dateTime={row.updatedAt || undefined}>{formatReadingContentDate(row.updatedAt)}</time></td><td data-label="Thao tác"><div className="arc-actions">{row.library === 'l3_test' ? <><a href={readingPreviewHref(row.slug, null, context)} target="_blank" rel="noreferrer">Xem trước</a><button type="button" disabled={busy} onClick={() => setAction({ kind: 'exam', row })}>{row.isPublic ? 'Ẩn khỏi web' : 'Mở công khai'}</button><button type="button" disabled={busy} onClick={() => setAction({ kind: 'lock', row })}>{row.locked ? 'Mở khóa' : 'Khóa'}</button><button type="button" disabled={busy} onClick={() => { setShareRow(row); setShareUrl(''); setShareReadbackWarning(null); }}>Chia sẻ</button></> : <a href={row.library === 'l1_vocab' ? `/reading/vocab/${encodeURIComponent(row.slug)}` : `/reading/skill/${encodeURIComponent(row.slug)}`} target="_blank" rel="noreferrer">Xem bài</a>}<button type="button" onClick={() => { document.querySelector('.arc-import')?.scrollIntoView({ behavior: 'smooth' }); setBanner({ kind: 'info', text: `Để sửa “${row.title}”, import lại file cùng ${row.library === 'l3_test' ? 'test_id' : 'slug'}; backend sẽ cập nhật idempotent.` }); }}>Sửa</button><button className="is-danger" type="button" disabled={busy} onClick={() => setAction({ kind: 'delete', row })}>Xóa</button></div></td></tr>)}</tbody></table></div>}
+      {!!current?.rows.length && <div className="arc-table-wrap" role="region" aria-label="Bảng nội dung Reading" tabIndex={0}><table className="arc-table"><thead><tr><th>Nội dung</th><th>Thư viện</th><th>Trạng thái</th><th>Cập nhật</th><th>Thao tác</th></tr></thead><tbody>{current.rows.map((row) => <tr key={row.id}><td data-label="Nội dung"><strong>{row.title}</strong><code>{row.slug}</code><small>{[row.skillFocus, row.difficultyLevel].filter(Boolean).join(' · ') || 'Chưa có mô tả kỹ năng'}</small></td><td data-label="Thư viện"><span className="arc-library-pill">{READING_LIBRARY_LABEL[row.library]}</span>{row.library === 'l3_test' && <small>{row.isPublic ? 'Công khai trên web' : 'Đang ẩn'}</small>}</td><td data-label="Trạng thái"><span className={`adm-status-pill is-${row.status === 'published' ? 'live' : row.status === 'archived' ? 'failed' : 'new'}`}>{row.status}</span>{row.contentAuditStatus && <small title={row.contentAuditedAt ? `Audit ${formatReadingContentDate(row.contentAuditedAt)}` : undefined}>{['passed', 'passed_after_fix'].includes(row.contentAuditStatus) ? '✓ Nội dung đã audit' : '⚠ Audit cần xử lý'}</small>}{row.locked && <small>🔒 Có mật khẩu</small>}{row.shareActive && <small>🔗 Đang chia sẻ</small>}</td><td data-label="Cập nhật"><time dateTime={row.updatedAt || undefined}>{formatReadingContentDate(row.updatedAt)}</time></td><td data-label="Thao tác"><div className="arc-actions">{row.library === 'l3_test' ? <><a href={readingPreviewHref(row.slug, null, context)} target="_blank" rel="noreferrer">Xem trước</a><button type="button" disabled={busy} onClick={() => setAction({ kind: 'exam', row })}>{row.isPublic ? 'Ẩn khỏi web' : 'Mở công khai'}</button><button type="button" disabled={busy} onClick={() => setAction({ kind: 'lock', row })}>{row.locked ? 'Mở khóa' : 'Khóa'}</button><button type="button" disabled={busy} onClick={() => { setShareRow(row); setShareUrl(''); setShareReadbackWarning(null); }}>Chia sẻ</button></> : <a href={row.library === 'l1_vocab' ? `/reading/vocab/${encodeURIComponent(row.slug)}` : `/reading/skill/${encodeURIComponent(row.slug)}`} target="_blank" rel="noreferrer">Xem bài</a>}<button type="button" onClick={() => { document.querySelector('.arc-import')?.scrollIntoView({ behavior: 'smooth' }); setBanner({ kind: 'info', text: `Để sửa “${row.title}”, import lại file cùng ${row.library === 'l3_test' ? 'test_id; backend sẽ cập nhật idempotent và giữ nguyên ảnh sơ đồ đã tải' : 'slug; backend sẽ cập nhật idempotent'}.` }); }}>Sửa</button><button className="is-danger" type="button" disabled={busy} onClick={() => setAction({ kind: 'delete', row })}>Xóa</button></div></td></tr>)}</tbody></table></div>}
       {current && current.total > PAGE_SIZE && <nav className="arc-pagination" aria-label="Phân trang thư viện"><button type="button" disabled={loading || offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>← Trước</button><span>Trang {page}/{maxPage} · {current.total} nội dung</span><button type="button" disabled={loading || offset + PAGE_SIZE >= current.total} onClick={() => setOffset(offset + PAGE_SIZE)}>Sau →</button></nav>}
     </section>
 

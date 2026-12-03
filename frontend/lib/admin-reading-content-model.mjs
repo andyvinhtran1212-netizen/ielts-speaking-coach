@@ -110,6 +110,59 @@ export function readingPreviewRows(parsed, bundleSummary = null) {
   return rows.map(([label, raw]) => ({ label, value: raw == null || raw === '' ? '—' : String(raw) }));
 }
 
+export function readingPreviewDetails(parsed) {
+  const value = objectOf(parsed);
+  if (!value) return { isTest: false, passages: [], totalPassageQuestions: 0, glossary: [], glossaryMore: 0, excerpt: null, bodyLength: 0 };
+  const isTest = value.content_type === 'reading_full_test';
+  if (isTest) {
+    const passages = Array.isArray(value.passages)
+      ? value.passages.map((item, index) => {
+        const p = objectOf(item);
+        if (!p) return null;
+        return {
+          order: Number.isFinite(Number(p.passage_order)) ? Number(p.passage_order) : index + 1,
+          slug: nullableText(p.slug),
+          title: textOf(p.title) || textOf(p.slug) || `Passage ${p.passage_order ?? index + 1}`,
+          wordCount: Number.isFinite(Number(p.word_count)) ? Number(p.word_count) : null,
+          questionCount: Number.isFinite(Number(p.question_count)) ? Number(p.question_count) : 0,
+        };
+      }).filter(Boolean).sort((a, b) => a.order - b.order)
+      : [];
+    return {
+      isTest: true,
+      passages,
+      totalPassageQuestions: passages.reduce((sum, p) => sum + p.questionCount, 0),
+      glossary: [],
+      glossaryMore: 0,
+      excerpt: null,
+      bodyLength: 0,
+    };
+  }
+  const allGlossary = Array.isArray(value.glossary)
+    ? value.glossary.map((item) => {
+      if (typeof item === 'string') {
+        const term = textOf(item);
+        return term ? { term, definition: '' } : null;
+      }
+      const g = objectOf(item);
+      const term = textOf(g?.term || g?.word || g?.lemma);
+      const definition = textOf(g?.definition || g?.meaning || g?.vi || g?.gloss);
+      return term ? { term, definition } : null;
+    }).filter(Boolean)
+    : [];
+  const rawBody = textOf(value.body_markdown);
+  const excerpt = rawBody ? (rawBody.length > 280 ? `${rawBody.slice(0, 280)}…` : rawBody) : null;
+  return {
+    isTest: false,
+    passages: [],
+    totalPassageQuestions: 0,
+    glossary: allGlossary.slice(0, 8),
+    glossaryMore: Math.max(0, allGlossary.length - 8),
+    excerpt,
+    bodyLength: rawBody.length,
+  };
+}
+
 export function normalizeExamOnlyAck(raw, testId, expected) {
   const value = objectOf(raw);
   return value && textOf(value.test_id) === testId && value.exam_only === expected;

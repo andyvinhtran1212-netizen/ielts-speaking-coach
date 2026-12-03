@@ -111,18 +111,34 @@ const dropFile = async (fileName, mimeType) => {
   check(`dragover ngăn mặc định để cho phép thả (${fileName})`, dragoverCancelled);
 };
 
+const txtReqBefore = requests.length; const txtWritesBefore = writes.length;
 await dropFile('notes.txt', 'text/plain');
 await page.getByText('Chỉ chấp nhận file .md hoặc .markdown.', { exact: true }).waitFor();
-check('kéo-thả file .txt bị từ chối và không gửi import', !requests.some((value) => value.includes('/admin/reading/content/import')));
+const txtReqs = requests.slice(txtReqBefore); const txtWrites = writes.slice(txtWritesBefore);
+check('kéo-thả file .txt bị từ chối với delta import/write bằng 0', !txtReqs.some((value) => value.includes('/import')) && txtWrites.length === 0);
 
+const mdReqBefore = requests.length; const mdWritesBefore = writes.length;
 await dropFile('sample.md', '');
 await page.getByRole('heading', { name: 'Sẵn sàng lưu vào thư viện', exact: true }).waitFor();
-check('kéo-thả .md (MIME rỗng) chạy dry-run không commit', requests.filter((value) => value === 'POST /admin/reading/content/import?dry_run=true').length === 1 && !writes.some((value) => value.includes('import') && requests.some((req) => req.includes('dry_run=false'))));
+const mdReqs = requests.slice(mdReqBefore); const mdWrites = writes.slice(mdWritesBefore);
+check(
+  'kéo-thả .md (MIME rỗng) gửi đúng 1 dry_run=true và 0 mutation khác',
+  mdReqs.filter((value) => value === 'POST /admin/reading/content/import?dry_run=true').length === 1
+  && !mdReqs.some((value) => value.includes('dry_run=false'))
+  && mdWrites.length === 1 && mdWrites[0] === 'POST /admin/reading/content/import',
+);
 await page.getByRole('button', { name: 'Hủy', exact: true }).click();
 
+const markdownReqBefore = requests.length; const markdownWritesBefore = writes.length;
 await dropFile('sample.markdown', 'application/octet-stream');
 await page.getByRole('heading', { name: 'Sẵn sàng lưu vào thư viện', exact: true }).waitFor();
-check('kéo-thả .markdown (MIME lạ) chạy dry-run thành công', requests.filter((value) => value === 'POST /admin/reading/content/import?dry_run=true').length === 2);
+const markdownReqs = requests.slice(markdownReqBefore); const markdownWrites = writes.slice(markdownWritesBefore);
+check(
+  'kéo-thả .markdown (MIME lạ) gửi đúng 1 dry_run=true và 0 mutation khác',
+  markdownReqs.filter((value) => value === 'POST /admin/reading/content/import?dry_run=true').length === 1
+  && !markdownReqs.some((value) => value.includes('dry_run=false'))
+  && markdownWrites.length === 1 && markdownWrites[0] === 'POST /admin/reading/content/import',
+);
 
 check('không có lỗi JS', errors.length === 0, errors.join(' | '));
 

@@ -8,10 +8,12 @@ import { formatReadingCount, normalizeReadingAttemptsPayload } from '../lib/admi
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
+const CLIENT = read('app', '(authed-admin)/(reading-attempts)', 'admin', 'dashboard', 'reading-attempts', 'admin-reading-attempts.tsx');
 const PAGE = read('app', '(authed-admin)/(reading-attempts)', 'admin', 'dashboard', 'reading-attempts', 'page.tsx');
 const LAYOUT = read('app', '(authed-admin)', 'layout.tsx') + read('app', '(authed-admin)', '(reading-attempts)', 'layout.tsx');
 const CSS = read('public', 'css', 'admin-reading-attempts-next.css');
 const CHROME = read('public', 'js', 'components', 'aver-admin-chrome.js');
+const OVERVIEW = read('app', '(authed-admin)', '(overview)', 'admin', 'admin-overview.tsx');
 const WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
 
 function fixture(overrides = {}) {
@@ -29,15 +31,24 @@ function fixture(overrides = {}) {
 }
 
 describe('/admin/dashboard/reading-attempts native contract', () => {
-  test('owns the canonical route with admin gate, stylesheet, and admin chrome link', () => {
+  test('owns the canonical route with admin gate, read-only API, stylesheet, and overview/chrome links', () => {
     assert.match(PAGE, /<AdminAccessGate>/);
     assert.match(PAGE, /<Suspense fallback=/);
     assert.match(PAGE, /subsection="reading-attempts"/);
+    assert.match(CLIENT, /\/admin\/dashboard\/reading-attempts\?days=\$\{nextDays\}/);
+    assert.doesNotMatch(CLIENT, /window\.api\.(post|put|patch|delete)/);
+    assert.match(CLIENT, /snapshot\?\.key === currentKey/);
+    assert.match(CLIENT, /router\.replace\(target, \{ scroll: false \}\)/);
+    assert.doesNotMatch(CLIENT, /history\.replaceState/);
     assert.match(LAYOUT, /admin-reading-attempts-next\.css/);
     assert.match(CHROME, /href:\s*'\/admin\/dashboard\/reading-attempts'/);
+    assert.match(OVERVIEW, /href="\/admin\/dashboard\/reading-attempts"/);
   });
 
-  test('has responsive CSS rules and CI browser ownership (UI behavior tested in React Vitest)', () => {
+  test('has responsive/accessibility rules and CI browser ownership (UI behavior tested in React Vitest)', () => {
+    assert.match(CLIENT, /aria-label=\{`Phân bố band/);
+    assert.match(CLIENT, /className="ara-sr-table"/);
+    assert.match(CLIENT, /role="region" aria-label="Bảng lượt làm theo đề" tabIndex=\{0\}/);
     assert.match(CSS, /@media\(max-width:768px\)/);
     assert.match(CSS, /\.ara-table td::before\{content:attr\(data-label\)/);
     assert.match(WORKFLOW, /frontend\/app\/\(authed-admin\)\/\(reading-attempts\)\/\*\*/);

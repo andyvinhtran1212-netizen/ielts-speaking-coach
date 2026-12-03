@@ -122,7 +122,12 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
       if (url.includes('/import-bundle?dry_run=true')) {
         return {
           dry_run: true,
-          parsed_data: { content_type: 'reading_full_test', library: 'l3_test', test_id: 'mini-bundle', title: 'Mini Bundle Test', module: 'academic', time_limit_minutes: 20, passage_count: 1, total_questions: 13 },
+          parsed_data: {
+            content_type: 'reading_full_test', library: 'l3_test', test_id: 'mini-bundle', title: 'Mini Bundle Test', module: 'academic', time_limit_minutes: 20, passage_count: 1, total_questions: 13,
+            passages: [
+              { passage_order: 1, slug: 'mini-p1', title: 'Passage One Preview', word_count: 720, question_count: 13 },
+            ],
+          },
           bundle_summary: { matched: 13 },
           validation_errors: [],
           warnings: [],
@@ -136,7 +141,12 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
       }
       return {
         dry_run: true,
-        parsed_data: { content_type: 'reading_passage', library: 'l2_skill', slug: 'drop-passage', title: 'Dropped Passage', word_count: 320, question_count: 5, glossary_count: 2 },
+        parsed_data: {
+          content_type: 'reading_passage', library: 'l2_skill', slug: 'drop-passage', title: 'Dropped Passage',
+          word_count: 320, question_count: 5,
+          glossary: [{ term: 'photosynthesis', definition: 'quang hợp' }],
+          body_markdown: 'Plants convert sunlight into chemical energy.',
+        },
         validation_errors: [],
         warnings: ['Non-blocking warning note'],
       };
@@ -151,9 +161,12 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
     expect(await screen.findByText('Chỉ chấp nhận file .md hoặc .markdown.')).toBeTruthy();
     expect(upload).not.toHaveBeenCalled();
 
-    // 2) Dropping .md with empty MIME runs dry_run=true, preserves FormData file key, and supports dry_run=false commit + canonical readback.
+    // 2) Dropping .md with empty MIME runs dry_run=true, renders structured glossary + body excerpt before commit, and supports dry_run=false commit + canonical readback.
     fireEvent.drop(dropZone, { dataTransfer: { files: [new File(['# A'], 'sample.md', { type: '' })] } });
     expect(await screen.findByText('Sẵn sàng lưu vào thư viện')).toBeTruthy();
+    expect(screen.getByText('photosynthesis')).toBeTruthy();
+    expect(screen.getByText(/quang hợp/)).toBeTruthy();
+    expect(screen.getByText(/Plants convert sunlight into chemical energy\./)).toBeTruthy();
     expect(container.querySelector('.arc-issues.is-warning')).toBeTruthy();
     expect(screen.getByText('Non-blocking warning note')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Lưu và xác minh' }) as HTMLButtonElement).disabled).toBe(false);
@@ -169,18 +182,20 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
     expect(get).toHaveBeenCalledWith(expect.stringContaining('identity=drop-passage'));
     expect(container.querySelector('.arc-preview')).toBeNull();
 
-    // 3) Dropping .markdown with octet-stream MIME returning validation_errors blocks commit.
+    // 3) Dropping .markdown with octet-stream MIME returning validation_errors blocks commit and hides structured details.
     upload.mockResolvedValueOnce({
       dry_run: true,
-      parsed_data: null,
+      parsed_data: { content_type: 'reading_passage', library: 'l2_skill', title: 'Broken', body_markdown: 'Should not preview', glossary: [{ term: 'hidden_term', definition: 'hidden' }] },
       validation_errors: [{ field: 'slug', message: 'Thiếu slug' }],
       warnings: [],
     });
     fireEvent.drop(dropZone, { dataTransfer: { files: [new File(['# B'], 'bad.markdown', { type: 'application/octet-stream' })] } });
     expect(await screen.findByText('Thiếu slug')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Lưu và xác minh' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(container.querySelector('.arc-preview-details')).toBeNull();
+    expect(screen.queryByText('Should not preview')).toBeNull();
 
-    // 4) Bundle two-file dry-run + mini checkbox passes test_file/solution_file FormData and &mini=true on commit + ACK banner.
+    // 4) Bundle two-file dry-run renders multi-passage L3 breakdown before commit, then passes test_file/solution_file FormData and &mini=true on commit + ACK banner.
     const bundleInputs = container.querySelector('.arc-bundle-files')?.querySelectorAll('input[type="file"]') as NodeListOf<HTMLInputElement>;
     const testInput = bundleInputs[0];
     const solInput = bundleInputs[1];
@@ -188,6 +203,8 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
     expect(upload).toHaveBeenCalledTimes(3); // incomplete bundle does not post yet
     fireEvent.change(solInput, { target: { files: [new File(['# Sol'], 'sol.md', { type: 'text/markdown' })] } });
     expect(await screen.findByText('Sẵn sàng lưu vào thư viện')).toBeTruthy();
+    expect(screen.getByText('Passage One Preview')).toBeTruthy();
+    expect(screen.getByText('mini-p1')).toBeTruthy();
     expect(upload).toHaveBeenCalledWith('/admin/reading/content/import-bundle?dry_run=true', expect.any(FormData));
     const bundleDryFd = upload.mock.calls[3][1] as FormData;
     expect((bundleDryFd.get('test_file') as File).name).toBe('test.md');
@@ -250,11 +267,11 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
     expect(within(rows[1]).getByRole('link', { name: 'Xem bài' }).getAttribute('href')).toBe('/reading/skill/skill-01');
     expect(within(rows[2]).getByRole('link', { name: 'Xem trước' }).getAttribute('href')).toBe('/admin/reading/preview?test_id=AVR-TEST-1&from=reading-content');
 
-    // L1 & L3 Edit trigger re-import info (slug vs test_id) without PUT
+    // L1 & L3 Edit trigger re-import info (slug vs test_id + L3 keeps diagram images) without PUT
     fireEvent.click(within(rows[0]).getByRole('button', { name: 'Sửa' }));
     expect(await screen.findByText(/import lại file cùng slug/i)).toBeTruthy();
     fireEvent.click(within(rows[2]).getByRole('button', { name: 'Sửa' }));
-    expect(await screen.findByText(/import lại file cùng test_id/i)).toBeTruthy();
+    expect(await screen.findByText(/import lại file cùng test_id.*giữ nguyên ảnh sơ đồ đã tải/i)).toBeTruthy();
     expect(put).not.toHaveBeenCalled();
 
     // L3 visibility toggle preserves mock/class warning copy
@@ -290,6 +307,31 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
     expect(within(screen.getByRole('dialog')).getByText(/giữ nguyên đề, câu hỏi và mọi lượt làm bài/i)).toBeTruthy();
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
     expect(await screen.findByText(/Đã archive; giữ nguyên 7 lượt làm bài/)).toBeTruthy();
+  });
+
+  it('surfaces 401/403/404/409 delete errors cleanly with canonical 404 reload', async () => {
+    const l2 = contentItem({ id: 'id-l2', slug: 'skill-err', library: 'l2_skill', title: 'Skill Item' });
+    get.mockResolvedValue({ items: [l2], total: 1, limit: 25, offset: 0 });
+    del
+      .mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { status: 403 }))
+      .mockRejectedValueOnce(Object.assign(new Error('Conflict'), { status: 409 }))
+      .mockRejectedValueOnce(Object.assign(new Error('Not Found'), { status: 404 }))
+      .mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { status: 401 }));
+
+    const { container } = render(<AdminReadingContent />);
+    await screen.findByText('Skill Item');
+
+    for (const expectedText of [
+      /Không có quyền xóa \(cần đăng nhập admin\)\./,
+      /thuộc một L3 Full Test/,
+      /Bài skill-err không tìm thấy/,
+      /Không có quyền xóa \(cần đăng nhập admin\)\./,
+    ]) {
+      const rowBtn = within(within(container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Xóa' });
+      fireEvent.click(rowBtn);
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+      expect(await screen.findByText(expectedText)).toBeTruthy();
+    }
   });
 });
 
@@ -353,6 +395,22 @@ describe('AdminReadingPreview behavioral suite (LEGACYJS-0075 W4c)', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xóa ảnh' }));
     expect(await screen.findByText('Đã xóa ảnh Q1')).toBeTruthy();
     expect(del).toHaveBeenCalledWith('/admin/reading/questions/q-1/diagram-image');
+
+    // Definitive 401/403/404/409 errors on upload/delete surface role="alert" without re-submitting or wiping snapshot.
+    upload.mockRejectedValueOnce(Object.assign(new Error('Admin forbidden'), { status: 403 }));
+    fireEvent.change(fileInput, { target: { files: [new File([new Uint8Array(150)], 'diag2.png', { type: 'image/png' })] } });
+    const uploadAlert = await screen.findByRole('alert');
+    expect(uploadAlert.textContent).toContain('Upload bị từ chối');
+    expect(uploadAlert.textContent).toContain('Admin forbidden');
+  });
+
+  it('surfaces definitive 401/404 preview read failures clearly', async () => {
+    mocks.params = new URLSearchParams('test_id=AVR-MISSING');
+    get.mockRejectedValueOnce(Object.assign(new Error('404 Không tìm thấy đề'), { status: 404 }));
+    render(<AdminReadingPreview />);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Không tải được đề');
+    expect(alert.textContent).toContain('404 Không tìm thấy đề');
   });
 });
 
