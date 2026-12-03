@@ -4,7 +4,7 @@
 // and no GET writes; a lesson without a playable video offers "Đánh dấu đã đọc" and
 // the server answers `completed`; 403 required / expired, 404, 503 are said in words.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import LessonPage from '@/app/(authed-v2-course)/course/learn/[courseCode]/[lessonCode]/lesson-page';
 import { documentNavigation } from '@/lib/tree-replace';
@@ -291,4 +291,82 @@ it.each([
   expect(screen.queryByText('Đã hoàn thành')).toBeNull();
   // once refused for good the mark button is gone, so no further PATCH can be sent from it
   expect(screen.queryByRole('button', { name: 'Đánh dấu đã đọc' })).toBeNull();
+});
+
+// H102: the three "mark as done" buttons, one per lesson shape. Each is the same `markRead` path, so a refusal
+// or a server error must read the same from any of them.
+const MARK_CASES = [
+  ['a video the API does not release', { ...LESSON, video: { source: 'private_host', ref: null, seconds: 60, available: false } }, 'Đánh dấu đã đọc'],
+  ['a YouTube video with no recorded duration', { ...LESSON, video: { source: 'youtube', ref: 'dQw4w9WgXcQ', seconds: null, available: true } }, 'Đánh dấu đã học xong'],
+  ['a reading lesson', { ...LESSON, video: null }, 'Đánh dấu đã đọc'],
+] as const;
+
+function installMark(lesson: unknown, onComplete: () => unknown) {
+  install(lesson);
+  patchWith.mockImplementation(async (_path: unknown, body: { completed?: boolean }) => {
+    if (body.completed) return onComplete();
+    return { video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: false };
+  });
+}
+// The page tells the server it was drawn (`opened`) before anything else; press a button only after that has landed.
+async function mountAndSettle() {
+  mount();
+  await waitFor(() => expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { opened: true }));
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+}
+const completedCalls = () => patchWith.mock.calls.filter(([, body]) => (body as { completed?: boolean }).completed === true);
+
+describe.each(MARK_CASES)('%s: the mark button', (_name, lesson, label) => {
+  it.each([
+    [403, 'course_access_expired', { can_renew: true }, 'Tiến độ không được lưu nữa.', 'Gia hạn khoá học'],
+    [403, 'course_access_required', {}, 'Tiến độ không được lưu nữa.', 'Xem các khoá học'],
+    [404, 'lesson_not_found', {}, 'Bài học này không còn nữa.', 'Xem các khoá học'],
+  ])('a refusal for good (%i %s) shows the notice and every mark button goes away', async (status, code, extra, title, link) => {
+    installMark(lesson, () => { throw httpError(status, code, extra); });
+    await mountAndSettle();
+    fireEvent.click(await screen.findByRole('button', { name: label }));
+    expect(await screen.findByText(title)).toBeTruthy();
+    expect(screen.getByRole('link', { name: link }).getAttribute('href')).toBe('/courses');
+    expect(screen.queryByText('Chưa lưu được tiến độ.')).toBeNull();
+    expect(screen.queryByRole('button', { name: label })).toBeNull();
+    expect(completedCalls().length).toBe(1);
+  });
+
+  it('a server error says so, keeps the button, and pressing it again writes once more and clears the notice', async () => {
+    let calls = 0;
+    installMark(lesson, () => {
+      calls += 1;
+      if (calls === 1) throw httpError(503, 'course_access_unavailable');
+      return { video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: true };
+    });
+    await mountAndSettle();
+    fireEvent.click(await screen.findByRole('button', { name: label }));
+    expect(await screen.findByText('Chưa lưu được tiến độ.')).toBeTruthy();
+    expect(completedCalls().length).toBe(1);                         // not retried by itself
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    await screen.findByText('Đã hoàn thành');
+    expect(screen.queryByText('Chưa lưu được tiến độ.')).toBeNull();
+    expect(completedCalls().length).toBe(2);                         // one write per press
+  });
+});
+
+it('a 503 on the lesson load retried by the button loads once more and sends `opened` once, not twice', async () => {
+  let loads = 0;
+  getWith = vi.fn(async (path: string) => {
+    if (path.endsWith('/lessons')) return OUTLINE;
+    loads += 1;
+    if (loads === 1) throw httpError(503, 'course_access_unavailable');
+    return LESSON;
+  });
+  patchWith = vi.fn(async () => ({ video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: false }));
+  Object.defineProperty(window, 'api', { configurable: true, value: { getWith, patchWith, patch: patchWith } });
+  mount();
+  await screen.findByText('Chưa mở được bài, thử lại');
+  expect(patchWith).not.toHaveBeenCalled();                          // nothing is written for a lesson that did not load
+  fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+  await screen.findByRole('heading', { name: 'Thì quá khứ', level: 1 });
+  await waitFor(() => expect(patchWith.mock.calls.filter(([, body]) => (body as { opened?: boolean }).opened).length).toBe(1));
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  expect(loads).toBe(2);
+  expect(patchWith.mock.calls.filter(([, body]) => (body as { opened?: boolean }).opened).length).toBe(1);
 });

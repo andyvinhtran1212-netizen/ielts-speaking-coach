@@ -202,7 +202,7 @@ export function HomeShell() {
       <footer className="page-footer">
         <span>
           Cần trợ giúp?{' '}
-          <a className="aver-link" href="mailto:hello@averlearning.com">Liên hệ giảng viên →</a>
+          <a className="aver-link" href="mailto:hello@averlearning.com">Liên hệ giáo viên →</a>
         </span>
         <span className="version">Aver Learning</span>
       </footer>

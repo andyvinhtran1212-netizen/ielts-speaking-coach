@@ -1,7 +1,18 @@
 # Migration number register (G01-T06). One row per used, held or abandoned number.
 # state: present = file exists; reserved = held, owner required; abandoned = never reuse.
-# Next number = highest present or reserved number + 1. Add your reserved row in the PR that adds the file.
+# state block = number range granted to one work package (MIGNUM-0058 / G10-T23): number is `lo-hi`, owner is the package prefix (rows whose owner starts with it fit), spec lists the spec-ID prefixes that may also use it (`*` = any). Take a number from your package's block; numbers below 381 are historical.
+# Next number = highest present or reserved number + 1 (take it inside your own block). Add your reserved row in the PR that adds the file.
 number	filename	state	owner	spec	note
+381-389	-	block	G04	FU-2281,BLACKEYE-0052,COURSEACCESS-	G04 course access, credits and enrollment (COURSEACCESS-0055).
+390-399	-	block	G05	PUBLICSITE-,ENROLL-	G05 public site and enrollment flow.
+400-419	-	block	G06	LIBRARY-	G06 public library.
+420-439	-	block	G07	LEARNERCORE-,COURSELESSON-,RESULTSHEET-	G07 learner core, course lessons, result sheet.
+440-459	-	block	G09	ADMINIA-,MOCKORG-,CLASSRESULT-,CONTENTBATCH-	G09 admin information architecture and content tools.
+460-469	-	block	G08	EXAMROOM-,EXAMREAD-,EXAMWRITE-,EXAMLISTENP-,EXAMLISTENT-,EXAMMOCK-,EXAMSPEAK-,EXAMDRILL-	G08 exam rooms.
+470-479	-	block	G11	NOTIFY-,TRIALCAP-,COURSETESTRELEASE-	GOI-11 notifications, trial caps, course test release.
+480-489	-	block	G12	SCOREPAIR-	GOI-12.
+490-499	-	block	G13	-	GOI-13 (no spec prefix assigned yet; owner G13-... only).
+500-999	-	block	RESERVE	*	Reserve band, assigned on request; any owner. A highest number >= 900 triggers the 3-digit warning (FR-004).
 001	001_add_audio_storage_path.sql	present	-	-	-
 002	002_topic_question_library.sql	present	-	-	-
 003	003_admin_session_tracking.sql	present	-	-	-

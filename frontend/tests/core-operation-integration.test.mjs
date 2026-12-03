@@ -132,6 +132,8 @@ test('actual Writing draft uses the exact textarea snapshot and preserves retry 
     setTimeout() {},
     showDraftSaveError: (message) => { saveError.shown = true; saveError.text = message; },
     hideDraftSaveError: () => { saveError.shown = false; saveError.text = ''; },
+    // R119: the tab-local copy is covered in tests/react/writing-local-draft.test.tsx.
+    settleModalLocalDraft() {},
     window: { api: { patchWith: async (path, body, headers) => {
       calls.push({ path, body, headers });
       if (calls.length === 1) throw new Error('offline');
@@ -181,6 +183,7 @@ test('actual Writing submit forwards its existing receipt unchanged across lost 
     const submit = actualHandler('writing', 'submitFromModal', {
       $: id => id === 'modal-essay-textarea' ? { value: 'Unsaved new editor text' } : null,
       countWords: () => 300, showSubmissionNotice() {}, coreOperationHeaders,
+      clearLocalDraft() {}, draftStorage: () => null,
       reconcileSubmission: async () => null, statusCode: () => 0, isDefinitiveSubmitRejection: () => false,
       closeModal: () => { closed++; ms.assignmentId = null; }, loadAssignments: async () => {}, loadEssays: async () => {},
       window: { WritingSubmitReceipt: { begin: () => receipt, normalizeAck: () => ({ isFlagged: false }), remove: () => { removed++; } },
@@ -260,6 +263,8 @@ for (const section of ['reading', 'listening']) {
     const scope = { user: h.user, coreOperationRequest: h.request,
       stateRef: { current: { sitting: { id: sittingId } } },
       flushEmbed: async value => assert.equal(value, section),
+      // LISTENLEASE-0105: the runner's closure now also reads the embedded room's lease token (none here).
+      embedLeaseTokenRef: { current: null },
       loadState: async () => ({ sitting: { readingAttemptId: h.attempt.attempt_id, listeningAttemptId: h.attempt.attempt_id } }),
       window: { api: {
         postWith: async (...args) => { calls.push(['domain', ...args]); return { received: true, sealed: true }; },

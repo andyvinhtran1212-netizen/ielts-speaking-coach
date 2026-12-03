@@ -597,7 +597,7 @@
   // ── Section 14 — Instructor note (string) ─────────────────────────
   function renderInstructorNoteValue(note) {
     if (!note || !String(note).trim()) {
-      return '<p class="empty-state">— Giảng viên chưa để lại note —</p>';
+      return '<p class="empty-state">— Giáo viên chưa để lại note —</p>';
     }
     return '<div class="instructor-note-block">' + renderString(String(note)) + '</div>';
   }

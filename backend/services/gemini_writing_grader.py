@@ -986,7 +986,7 @@ class GeminiWritingGrader:
         Sprint 19.3.5 — `image` (bytes, mime_type) is sent as a multimodal
         inline Part alongside the text when present (Task 1 Academic chart).
         The legacy google.generativeai SDK accepts a `[text, {mime_type,
-        data}]` contents list (verified on 0.8.3).
+        data}]` contents list (verified on 0.8.6).
 
         Robustness: when `parse_schema` is set, the response is VALIDATED against
         it inside the retry loop (parse → discard). A parse failure (truncated /

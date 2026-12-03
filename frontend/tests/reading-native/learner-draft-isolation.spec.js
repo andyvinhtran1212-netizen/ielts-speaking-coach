@@ -81,6 +81,13 @@ test('G-U03 native A logout/Back/B and storage faults never revive private draft
   await page.goto('/');
   await page.evaluate(() => window.__emitReadingNativeAuth(null));
   await page.goBack();
+  // The restored Reading page boots signed-out and replaces itself with /login (reading-detail.tsx). Wait for that
+  // navigation to finish: without it the next evaluate races the redirect ("Execution context was destroyed") and the
+  // two assertions below could pass while the page is still loading.
+  await page.waitForURL(/\/login(?:[/?#]|$)/);
+  // /login boots its own session check; emitting the B session while that is pending lets it redirect away from under
+  // the next goto (net::ERR_ABORTED). The signed-out login action appearing means the boot has settled.
+  await expect(page.getByRole('button', { name: 'Đăng nhập bằng Google', exact: true })).toBeVisible();
   await expect(text()).toHaveCount(0);
   await expect(page.getByText('private A — never visible to B', { exact: true })).toHaveCount(0);
   // A fresh B signal uses only the local SDK seam; no external sign-in exists.

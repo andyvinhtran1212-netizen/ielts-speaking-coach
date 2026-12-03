@@ -5,8 +5,6 @@
 // "Bài trước"/"Bài sau" as real links. The server decides access and whether the
 // video plays; the page saves the position (every 15 s while playing, on pause and
 // on leaving) and tells the server once that the lesson was drawn (`opened`).
-import DOMPurify from 'dompurify';
-import { Marked } from 'marked';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AccessDenied } from '@/components/ui/access-denied';
@@ -17,7 +15,6 @@ import { PageState } from '@/components/ui/page-state';
 import { VideoPlayer } from '@/components/ui/video-player';
 import { fetchCourseTitle, fetchLesson, saveProgress } from '@/lib/course-learner-api';
 import {
-  headingIds,
   lessonFailure,
   lessonHref,
   normalizeLesson,
@@ -25,6 +22,7 @@ import {
   type Lesson,
   type LessonFailure,
 } from '@/lib/course-learner-model.mjs';
+import { renderLessonBody } from '@/lib/lesson-body';
 
 import styles from './lesson-page.module.css';
 
@@ -32,27 +30,6 @@ type Phase =
   | { kind: 'loading' }
   | { kind: 'ready'; lesson: Lesson }
   | { kind: 'failed'; failure: LessonFailure };
-
-/** Markdown → safe HTML. Raw HTML in the text is dropped; headings get the anchors of `tableOfContents`. */
-export function renderLessonBody(markdown: string): string {
-  const ids = headingIds(markdown);
-  let next = 0;
-  const marked = new Marked({ gfm: true, breaks: false });
-  marked.use({
-    renderer: {
-      html: () => '',
-      heading(text: string, level: number) {
-        if (level === 2 || level === 3) {
-          const id = ids[next++];
-          return `<h${level}${id ? ` id="${id}"` : ''}>${text}</h${level}>\n`;
-        }
-        return `<h${level}>${text}</h${level}>\n`;
-      },
-    },
-  });
-  const html = marked.parse(markdown, { async: false }) as string;
-  return DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'form', 'input'] });
-}
 
 export default function LessonPage({ courseCode, lessonCode }: { courseCode: string; lessonCode: string }) {
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
