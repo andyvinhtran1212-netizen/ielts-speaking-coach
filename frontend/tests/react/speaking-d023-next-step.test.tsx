@@ -117,23 +117,37 @@ describe('D-023 Speaking result next steps & 429 handling', () => {
     expect(screen.queryByRole('region', { name: 'Làm gì tiếp' })).toBeNull();
   });
 
-  it('renders server message + /account and /help links (and clears pending retry key) on retry HTTP 429', async () => {
+  it('renders server message + /account and /help links and keeps pending client_session_id across lost response -> 429 -> retry', async () => {
     const quotaMessage = 'Bạn đã dùng hết 5 lượt của mã kích hoạt. Liên hệ quản trị viên để được cấp thêm lượt.';
-    runtime.post.mockRejectedValueOnce(Object.assign(new Error(quotaMessage), {
-      status: 429,
-      detail: quotaMessage,
-    }));
+    const clientIds: string[] = [];
+    let attempt = 0;
+    runtime.post.mockImplementation(async (_path: string, body: { client_session_id?: string }) => {
+      clientIds.push(String(body.client_session_id || ''));
+      attempt += 1;
+      if (attempt === 1) throw new Error('Network timeout');
+      if (attempt === 2) throw Object.assign(new Error(quotaMessage), { status: 429, detail: quotaMessage });
+      return { session_id: 's-recovered' };
+    });
     render(<SessionResultBehavior />);
 
     const retryBtn = await screen.findByRole('button', { name: 'Luyện lại chủ đề này' });
     fireEvent.click(retryBtn);
+    await waitFor(() => expect(clientIds).toHaveLength(1));
+    expect(window.sessionStorage.getItem(`aver:result-retry:${USER_ID}:s1`)).toBe(clientIds[0]);
 
+    fireEvent.click(retryBtn);
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain(quotaMessage);
     expect(within(alert).getByRole('link', { name: 'Khoá học và lượt AI' }).getAttribute('href')).toBe('/account');
     expect(within(alert).getByRole('link', { name: 'Trợ giúp' }).getAttribute('href')).toBe('/help');
-    expect(screen.queryByText(/Chưa xác nhận được phiên mới/)).toBeNull();
-    expect(window.sessionStorage.getItem(`aver:result-retry:${USER_ID}:s1`)).toBeNull();
+    expect(window.sessionStorage.getItem(`aver:result-retry:${USER_ID}:s1`)).toBe(clientIds[0]);
+
+    fireEvent.click(retryBtn);
+    await waitFor(() => expect(clientIds).toHaveLength(3));
+    expect(clientIds[0]).toBeTruthy();
+    expect(clientIds[1]).toBe(clientIds[0]);
+    expect(clientIds[2]).toBe(clientIds[0]);
+    await waitFor(() => expect(window.sessionStorage.getItem(`aver:result-retry:${USER_ID}:s1`)).toBeNull());
   });
 
   it('keeps indeterminate network retry toast and idempotency key for non-429 errors', async () => {

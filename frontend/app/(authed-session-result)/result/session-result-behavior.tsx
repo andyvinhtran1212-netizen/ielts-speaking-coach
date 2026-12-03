@@ -1109,6 +1109,7 @@ function ResultContent({ view, requestKey, vocabBankEnabled }: { view: any; requ
     retryInFlight.current = true;
     setRetryBusy(true);
     setRetryRateLimit(null);
+    setToast(null);
     const storageKey = `aver:result-retry:${requestKey}`;
     if (!retryRequestId.current) {
       try {
@@ -1141,10 +1142,9 @@ function ResultContent({ view, requestKey, vocabBankEnabled }: { view: any; requ
         setRetryBusy(false);
         const rateLimit = speakingRateLimitNotice(caught);
         if (rateLimit) {
-          // 429 refused creation before a session existed; clear the pending key
-          // so retrying after top-up or quota reset starts cleanly.
-          retryRequestId.current = '';
-          try { sessionStorage.removeItem(storageKey); } catch (_) { /* storage unavailable */ }
+          // Keep retryRequestId + sessionStorage intact on 429 so a lost-response
+          // first attempt followed by 429 resolves the same client_session_id once
+          // quota recovers instead of opening a duplicate session.
           setRetryRateLimit(rateLimit);
           return;
         }
