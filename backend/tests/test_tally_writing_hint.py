@@ -131,7 +131,8 @@ def test_the_rule_is_fed_by_BANK_SHAPE_never_by_a_row_field():
     import routers.admin_class_assignments as adm
 
     sigs = []
-    for src in (inspect.getsource(qs), inspect.getsource(adm)):
+    for src in (*(inspect.getsource(sub) for sub in qs._SUBMODULES),
+                inspect.getsource(qs), inspect.getsource(adm)):
         sigs += re.findall(r"has_mcq=([^,\n]+)", src)
     assert sigs, "không thấy nơi gọi nào"
     for arg in sigs:
