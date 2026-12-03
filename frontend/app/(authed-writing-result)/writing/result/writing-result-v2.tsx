@@ -7,13 +7,13 @@
 // - Waiting essays show the progress steps instead of the old card (FR-052).
 // - A delivered sheet gets "Nguồn chấm" (FR-051), "Làm gì tiếp" (FR-050) and a
 //   learn link on each "việc cần sửa" row (FR-056).
-// - "Bài tiếp" is the Writing hub for now: an open assignment is offered only when
-//   a destination opens that very item, and the dashboard opens one only through
-//   an admission-controlled flow (`assignment_id` alone does not start it), so
-//   no assignment is advertised (nextStep skips the source without `assignmentHref`).
-// - "Làm lại" has no same-prompt route for Writing yet (spec plan 5.4, CHƯA
-//   KIỂM): `WRITING_RETRY_HREF` stays `null`, so the exit, its credit line and
-//   the empty-credits notice are left out until a route exists. Nothing is guessed.
+// - "Bài tiếp" reads `/api/student/today` for the learner's `next_lesson`,
+//   falling back to the Writing hub when absent or unavailable. Open assignments
+//   are still omitted here because the dashboard only opens one through an
+//   admission-controlled flow (`nextStep` skips assignments without `assignmentHref`).
+// - "Làm lại" ("Viết lại bài này") has no same-prompt route for Writing yet
+//   (spec plan 5.4, CHƯA KIỂM): `WRITING_RETRY_HREF` stays `null`, so the exit,
+//   its credit line and the empty-credits notice stay hidden until D-020.
 // - `review_mode` and `credit_source` come from `GET /my-essays/{id}` (RESULTSHEET-0065
 //   FR-051). `review_mode: null` is the column's own NULL (class/admin flow: the
 //   teacher reviews first); a key that is absent means the backend could not read it,
@@ -29,6 +29,7 @@ import { ResultGradingSource } from '@/components/ui/result/result-grading-sourc
 import { ResultNextSteps } from '@/components/ui/result/result-next-steps';
 import { ResultPendingReview } from '@/components/ui/result/result-pending-review';
 import { RetryCreditLine } from '@/components/ui/result/retry-credit-line';
+import { useTodayNextLesson } from '@/components/ui/result/use-today-next-lesson';
 import styles from '@/components/ui/result/result-sheet.module.css';
 import { getBrowserJson } from '@/lib/browser-api';
 import { normalizeMyCourses } from '@/lib/account-model.mjs';
@@ -68,6 +69,7 @@ export function WritingSourceV2({ feedback, essay }: { feedback: any; essay: any
 
 export function WritingNextStepsV2({ hasAnnotations }: { hasAnnotations: boolean }) {
   const [balance, setBalance] = useState<number | null>(null);
+  const nextLesson = useTodayNextLesson();
 
   useEffect(() => {
     if (!WRITING_RETRY_HREF) return undefined;
@@ -87,7 +89,9 @@ export function WritingNextStepsV2({ hasAnnotations }: { hasAnnotations: boolean
     skill: 'writing',
     hasAnnotations,
     retryHref: WRITING_RETRY_HREF,
-  }), [hasAnnotations]);
+    retryLabel: 'Viết lại bài này',
+    nextLesson,
+  }), [hasAnnotations, nextLesson]);
 
   const retryExtra = WRITING_RETRY_HREF ? (
     <>
