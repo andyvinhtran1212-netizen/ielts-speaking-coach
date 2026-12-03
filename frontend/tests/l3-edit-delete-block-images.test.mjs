@@ -24,46 +24,14 @@ const REPO = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 
 // LEGACYJS-0075 W4c: admin-reading.js and admin-reading-preview.js are deleted;
-// L3 edit/delete and block diagram preview live in Next.
+// Next L3 edit/delete and block diagram preview UI are executed in tests/react/admin-reading-w4c.test.tsx.
 import { diagramRole } from '../lib/admin-reading-preview-model.mjs';
 
-const listClient    = read('frontend/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx');
-const previewClient = read('frontend/app/(authed-admin-reading-preview)/admin/reading/preview/admin-reading-preview.tsx');
-const previewModel  = read('frontend/lib/admin-reading-preview-model.mjs');
-const examJs        = read('frontend/js/reading-exam.js');
-const router        = read('backend/routers/admin_reading.py');
+const examJs = read('frontend/js/reading-exam.js');
+const router = read('backend/routers/admin_reading.py');
 
 
-describe('A — L3 edit action (re-import by test_id)', () => {
-  test('L3 row renders edit and delete actions keyed on row.slug (= test_id)', () => {
-    assert.match(listClient, /row\.library === 'l3_test' \? <><a href=\{readingPreviewHref\(row\.slug,\s*null,\s*context\)\}/);
-    assert.match(listClient, />Sửa</);
-    assert.match(listClient, /setAction\(\{ kind: 'delete', row \}\)\}>Xóa</);
-  });
-
-  test('modal and handler cover delete / exam / lock and L1/L2 actions', () => {
-    assert.match(listClient, /const runAction = async \(\)/);
-    assert.match(listClient, /action\.kind === 'exam'/);
-    assert.match(listClient, /action\.kind === 'lock'/);
-    assert.match(listClient, /row\.library === 'l1_vocab' \? `\/reading\/vocab\//);
-  });
-
-  test('edit = re-import: reveals import panel + backend preserves uploaded images', () => {
-    assert.match(listClient, /document\.querySelector\('\.arc-import'\)\?\.scrollIntoView/);
-    assert.match(listClient, /import lại file cùng \$\{row\.library === 'l3_test' \? 'test_id' : 'slug'\}; backend sẽ cập nhật idempotent/);
-    assert.doesNotMatch(listClient, /window\.api\.put\b|window\.api\[['"]put['"]\]/);
-  });
-});
-
-
-describe('B — block-level image upload UX (admin preview)', () => {
-  test('one control per run: QuestionCard gates upload control to role?.lead', () => {
-    assert.match(previewClient, /const role = diagramRole\(passageQuestions,\s*index\)/);
-    assert.match(previewClient, /const canManageImage = Boolean\(role\?\.lead && question\.id\)/);
-    assert.match(previewClient, /\{role && !role\.lead && <p className="arp-shared-image">Dùng chung ảnh sơ đồ với Q\{role\.leadQNum\}/);
-    assert.match(previewClient, /\{role\?\.lead && <section className="arp-image-workflow"/);
-  });
-
+describe('B — block-level diagramRole detection (React UI executed in admin-reading-w4c.test.tsx)', () => {
   test('diagramRole groups consecutive same-type runs and assigns lead to first question', () => {
     const qs = [
       { qNum: 1, type: 'diagram_label_completion' },
@@ -73,12 +41,6 @@ describe('B — block-level image upload UX (admin preview)', () => {
     assert.deepEqual(diagramRole(qs, 0), { lead: true, leadQNum: 1 });
     assert.deepEqual(diagramRole(qs, 1), { lead: false, leadQNum: 1 });
     assert.deepEqual(diagramRole(qs, 2), { lead: true, leadQNum: 3 });
-    assert.match(previewModel, /export function diagramRole\(questions,\s*index\)/);
-  });
-
-  test('QuestionCard delegates run detection via questionsByPassage + diagramRole', () => {
-    assert.match(previewClient, /const passageQuestions = useMemo\(\(\) => passage && test \? questionsByPassage\(test,\s*passage\.id\)/);
-    assert.match(previewClient, /passageQuestions\.map\(\(question,\s*index\) => <QuestionCard/);
   });
 });
 

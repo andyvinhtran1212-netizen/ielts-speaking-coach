@@ -28,8 +28,11 @@ const read = (rel) => readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 // ── D1: admin preview page exists + wires the admin endpoint ─────────
 
 // LEGACYJS-0075 W4c: admin-reading-preview.js and admin-reading.js are deleted;
-// D1 preview and D2 delete live in Next owners.
-describe('Sprint 20.15 D1 — admin preview page', () => {
+// D1 preview & D2 delete behaviors live in React tests/react/admin-reading-w4c.test.tsx.
+import { normalizeDeleteAck } from '../lib/admin-reading-content-model.mjs';
+import { normalizeReadingAdminPreview } from '../lib/admin-reading-preview-model.mjs';
+
+describe('Sprint 20.15 D1 — admin preview fixture & normalizer contract', () => {
   test('preview.html fixture exists and links the preview js + chrome', () => {
     const html = read('frontend/pages/admin/reading/preview.html');
     assert.match(html, /<aver-admin-chrome[^>]*active="reading"/);
@@ -38,73 +41,35 @@ describe('Sprint 20.15 D1 — admin preview page', () => {
     assert.match(html, /id="ar-preview-meta"/);
   });
 
-  test('Next preview client calls the admin endpoint (NOT the student endpoint)', () => {
-    const client = read('frontend/app/(authed-admin-reading-preview)/admin/reading/preview/admin-reading-preview.tsx');
-    assert.match(
-      client,
-      /window\.api\.get<unknown>\(`\/admin\/reading\/content\/tests\/\$\{encodeURIComponent\(testId\)\}`\)/,
-    );
-    assert.ok(
-      !/api\.get\(['"]\/api\/reading\/test\//.test(client),
-      'preview must not use the student detail endpoint (it strips answer keys)',
-    );
-  });
-
-  test('Next preview client renders answer + alternatives + explanation per question', () => {
-    const client = read('frontend/app/(authed-admin-reading-preview)/admin/reading/preview/admin-reading-preview.tsx');
-    assert.match(client, /function AnswerList/);
-    assert.match(client, /function SolutionInspector/);
-    assert.match(client, /Đáp án canonical[\s\S]{0,120}<AnswerList values=\{question\.answers\}/);
-    assert.match(client, /Đáp án thay thế[\s\S]{0,120}<AnswerList values=\{question\.alternatives\}/);
-    assert.match(client, /Lời giải[\s\S]{0,120}<SolutionInspector question=\{question\}/);
-  });
-
-  test('Next preview client distinguishes definitive client rejections from transient load errors', () => {
-    const client = read('frontend/app/(authed-admin-reading-preview)/admin/reading/preview/admin-reading-preview.tsx');
-    assert.match(client, /const definitive = \(status: number\) => status >= 400 && status < 500/);
-    assert.match(client, /Không tải được đề/);
-    assert.match(client, /Thử lại/);
+  test('normalizeReadingAdminPreview preserves answer keys, alternatives and solution explanation', () => {
+    const out = normalizeReadingAdminPreview({
+      id: 't1',
+      test_id: 'AVR-D1',
+      title: 'Preview Test',
+      passage_count: 1,
+      total_questions: 1,
+      passages: [{ id: 'p1', passage_order: 1, title: 'P1', body_markdown: 'Body' }],
+      questions: [{ id: 'q1', q_num: 1, passage_id: 'p1', question_type: 'short_answer', prompt: 'Q1', answer: { answer: 'ans', alternatives: ['alt'] }, explanation: 'Because' }],
+    });
+    assert.ok(out);
+    assert.deepEqual(out.test.questions[0].answers, ['ans']);
+    assert.deepEqual(out.test.questions[0].alternatives, ['alt']);
+    assert.equal(out.test.questions[0].explanation, 'Because');
   });
 });
 
 
 // ── D2: per-row Delete action on the admin list ──────────────────────
 
-describe('Sprint 20.15 D2 — per-row delete action', () => {
-  const client = read('frontend/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx');
-
-  test('L3 delete gated on library (test rows everywhere); preview link present', () => {
-    assert.match(
-      client,
-      /row\.library === 'l3_test' \? <><a href=\{readingPreviewHref\(row\.slug,\s*null,\s*context\)\}/,
-    );
-    assert.match(client, /setAction\(\{ kind: 'delete', row \}\)\}>Xóa</);
+describe('Sprint 20.15 D2 — per-row delete ACK & fixture', () => {
+  test('normalizeDeleteAck distinguishes physical delete vs archive with attempts_preserved', () => {
+    assert.deepEqual(normalizeDeleteAck({ action: 'deleted', test_id: 'AVR-D2' }, { library: 'l3_test', slug: 'AVR-D2' }), { action: 'deleted', attemptsPreserved: 0 });
+    assert.deepEqual(normalizeDeleteAck({ action: 'archived', test_id: 'AVR-D2', attempts_preserved: 5 }, { library: 'l3_test', slug: 'AVR-D2' }), { action: 'archived', attemptsPreserved: 5 });
   });
 
-  test('delete handler confirms in dialog before firing the DELETE', () => {
-    assert.match(client, /action\.kind === 'delete' \? 'Xóa nội dung\?'/);
-    assert.match(client, /onClick=\{\(\) => void runAction\(\)\}>\{busy \? 'Đang xác minh…' : 'Xác nhận'\}/);
-  });
-
-  test('delete handler calls window.api.delete on the admin endpoint', () => {
-    assert.match(
-      client,
-      /window\.api\.delete<unknown>\(row\.library === 'l3_test' \? `\/admin\/reading\/content\/tests\/\$\{encodeURIComponent\(row\.slug\)\}`/,
-    );
-  });
-
-  test('delete handler surfaces both action types (deleted vs archived)', () => {
-    assert.match(client, /normalizeDeleteAck/);
-    assert.match(client, /ack\.action === 'archived'/);
-    assert.match(client, /ack\.attemptsPreserved/);
-    assert.match(client, /giữ nguyên \$\{ack\.attemptsPreserved\} lượt làm bài/);
-    assert.match(client, /Đã xóa nội dung khỏi thư viện\./);
-  });
-
-  test('list table header has an Actions column', () => {
+  test('retired content.html fixture keeps Actions column', () => {
     const html = read('frontend/pages/admin/reading/content.html');
     assert.match(html, /<th>Actions<\/th>/);
-    assert.match(client, /<th>Thao tác<\/th>/);
   });
 });
 

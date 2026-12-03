@@ -1,0 +1,392 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { AdminReadingContent } from '@/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content';
+import { AdminReadingPreview } from '@/app/(authed-admin-reading-preview)/admin/reading/preview/admin-reading-preview';
+import { AdminReadingAttempts } from '@/app/(authed-admin)/(reading-attempts)/admin/dashboard/reading-attempts/admin-reading-attempts';
+
+const mocks = vi.hoisted(() => ({
+  params: new URLSearchParams(),
+  replace: vi.fn(),
+}));
+
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => mocks.params,
+  useRouter: () => ({ replace: mocks.replace, push: vi.fn() }),
+}));
+vi.mock('@/components/admin-access-gate', () => ({
+  useAdminProfile: () => ({ id: 'admin-1' }),
+}));
+
+const contentItem = (overrides: Record<string, unknown> = {}) => ({
+  id: 'id-1',
+  slug: 'item-1',
+  library: 'l2_skill',
+  title: 'Reading Skill One',
+  status: 'published',
+  difficulty_level: 'B2',
+  skill_focus: 'scanning',
+  topic_tags: [],
+  exam_only: false,
+  is_public: true,
+  locked: false,
+  share_active: false,
+  share_expires_at: null,
+  content_audit_status: 'passed',
+  content_audited_at: '2026-12-01T00:00:00Z',
+  updated_at: '2026-12-01T00:00:00Z',
+  created_at: '2026-12-01T00:00:00Z',
+  ...overrides,
+});
+
+const emptyAttemptsPayload = (overrides: Record<string, unknown> = {}) => ({
+  ok: true,
+  data_status: 'complete',
+  window_days: 30,
+  window_start: '2026-11-01T00:00:00Z',
+  snapshot_to: '2026-12-01T00:00:00Z',
+  computed_at: '2026-12-01T00:05:00Z',
+  totals: {
+    submitted_all_time: 12,
+    submitted_window: 5,
+    auth_attempts: 3,
+    anon_attempts: 2,
+    auth_distinct_users: 2,
+    anon_distinct_sources: 2,
+    truncated: false,
+  },
+  band_distribution: [{ band: 6.5, count: 3 }],
+  skill_performance: [
+    { skill_tag: 'inference', correct: 2, total: 10, accuracy: 0.2 },
+    { skill_tag: 'detail', correct: 4, total: 10, accuracy: 0.4 },
+    { skill_tag: 'main_idea', correct: 9, total: 10, accuracy: 0.9 },
+  ],
+  time_stats: { avg_minutes: 18, median_minutes: 17, count: 5 },
+  per_test: [{ test_id: 'AVR-R1', title: '<img src=x onerror=alert(1)>', attempts: 5, auth: 3, anon: 2, avg_band: 6.5 }],
+  recent: [],
+  malformed_count: 0,
+  lookup_failures: [],
+  ...overrides,
+});
+
+let get: ReturnType<typeof vi.fn>;
+let post: ReturnType<typeof vi.fn>;
+let patch: ReturnType<typeof vi.fn>;
+let del: ReturnType<typeof vi.fn>;
+let upload: ReturnType<typeof vi.fn>;
+let put: ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+  mocks.params = new URLSearchParams();
+  mocks.replace.mockReset();
+  window.history.replaceState(null, '', '/admin/reading/content');
+  Element.prototype.scrollIntoView = vi.fn();
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  });
+  get = vi.fn();
+  post = vi.fn();
+  patch = vi.fn();
+  del = vi.fn();
+  upload = vi.fn();
+  put = vi.fn();
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: { get, post, patch, delete: del, upload, put },
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  window.history.replaceState(null, '', '/');
+});
+
+describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
+  it('supports drag-drop .md/.markdown (MIME-independent dry-run only), rejects .txt, enforces non-blocking warnings vs blocking errors, and supports mini bundle upload', async () => {
+    get.mockImplementation(async (url: string) => {
+      if (url.includes('identity=drop-passage')) {
+        return { items: [contentItem({ id: 'p-drop', slug: 'drop-passage', title: 'Dropped Passage' })], total: 1, limit: 1, offset: 0 };
+      }
+      if (url.includes('identity=mini-bundle')) {
+        return { items: [contentItem({ id: 't-mini', slug: 'mini-bundle', library: 'l3_test', title: 'Mini Bundle Test' })], total: 1, limit: 1, offset: 0 };
+      }
+      return { items: [], total: 0, limit: 25, offset: 0 };
+    });
+
+    upload.mockImplementation(async (url: string) => {
+      if (url.includes('/import-bundle?dry_run=true')) {
+        return {
+          dry_run: true,
+          parsed_data: { content_type: 'reading_full_test', library: 'l3_test', test_id: 'mini-bundle', title: 'Mini Bundle Test', module: 'academic', time_limit_minutes: 20, passage_count: 1, total_questions: 13 },
+          bundle_summary: { matched: 13 },
+          validation_errors: [],
+          warnings: [],
+        };
+      }
+      if (url.includes('/import-bundle?dry_run=false')) {
+        return { dry_run: false, action: 'created', committed_id: 't-mini', validation_errors: [], warnings: [] };
+      }
+      return {
+        dry_run: true,
+        parsed_data: { content_type: 'reading_passage', library: 'l2_skill', slug: 'drop-passage', title: 'Dropped Passage', word_count: 320, question_count: 5, glossary_count: 2 },
+        validation_errors: [],
+        warnings: ['Non-blocking warning note'],
+      };
+    });
+
+    const { container } = render(<AdminReadingContent />);
+    await screen.findByText('Chưa có nội dung trong nhóm này');
+    const dropZone = container.querySelector('.arc-file') as HTMLElement;
+
+    // 1) Dropping .txt rejects before any upload call.
+    fireEvent.drop(dropZone, { dataTransfer: { files: [new File(['bad'], 'bad.txt', { type: 'text/plain' })] } });
+    expect(await screen.findByText('Chỉ chấp nhận file .md hoặc .markdown.')).toBeTruthy();
+    expect(upload).not.toHaveBeenCalled();
+
+    // 2) Dropping .md with empty MIME runs dry_run=true and keeps warnings non-blocking.
+    fireEvent.drop(dropZone, { dataTransfer: { files: [new File(['# A'], 'sample.md', { type: '' })] } });
+    expect(await screen.findByText('Sẵn sàng lưu vào thư viện')).toBeTruthy();
+    expect(container.querySelector('.arc-issues.is-warning')).toBeTruthy();
+    expect(screen.getByText('Non-blocking warning note')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Lưu và xác minh' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(upload.mock.calls[0][0]).toBe('/admin/reading/content/import?dry_run=true');
+
+    // 3) Dropping .markdown with octet-stream MIME returning validation_errors blocks commit.
+    upload.mockResolvedValueOnce({
+      dry_run: true,
+      parsed_data: null,
+      validation_errors: [{ field: 'slug', message: 'Thiếu slug' }],
+      warnings: [],
+    });
+    fireEvent.drop(dropZone, { dataTransfer: { files: [new File(['# B'], 'bad.markdown', { type: 'application/octet-stream' })] } });
+    expect(await screen.findByText('Thiếu slug')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Lưu và xác minh' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // 4) Bundle two-file dry-run + mini checkbox passes &mini=true on commit.
+    const bundleInputs = container.querySelector('.arc-bundle-files')?.querySelectorAll('input[type="file"]') as NodeListOf<HTMLInputElement>;
+    const testInput = bundleInputs[0];
+    const solInput = bundleInputs[1];
+    fireEvent.change(testInput, { target: { files: [new File(['# Test'], 'test.md', { type: 'text/markdown' })] } });
+    expect(upload).toHaveBeenCalledTimes(2); // incomplete bundle does not post yet
+    fireEvent.change(solInput, { target: { files: [new File(['# Sol'], 'sol.md', { type: 'text/markdown' })] } });
+    expect(await screen.findByText('Sẵn sàng lưu vào thư viện')).toBeTruthy();
+    expect(upload).toHaveBeenCalledWith('/admin/reading/content/import-bundle?dry_run=true', expect.any(FormData));
+
+    fireEvent.click(screen.getByLabelText('Đây là Mini test (1 passage)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu và xác minh' }));
+    await waitFor(() => expect(upload).toHaveBeenCalledWith('/admin/reading/content/import-bundle?dry_run=false&published=true&mini=true', expect.any(FormData)));
+    expect(await screen.findByText(/Mini Bundle Test/)).toBeTruthy();
+  });
+
+  it('recovers library table from empty result to populated result without hidden wrapper state and executes L1/L2 + L3 actions cleanly', async () => {
+    const l1 = contentItem({ id: 'id-l1', slug: 'vocab-01', library: 'l1_vocab', title: 'L1 Vocab One' });
+    const l3 = contentItem({ id: 'id-l3', slug: 'AVR-TEST-1', library: 'l3_test', title: '<img src=x onerror=alert(1)>', is_public: true, locked: false, share_active: false });
+    let phase: 'empty' | 'populated' | 'after-delete' = 'empty';
+    let l3State = { ...l3 };
+
+    get.mockImplementation(async (url: string) => {
+      if (url.includes('identity=AVR-TEST-1')) return { items: [l3State], total: 1, limit: 1, offset: 0 };
+      if (url.includes('identity=vocab-01')) return phase === 'after-delete' ? { items: [], total: 0, limit: 1, offset: 0 } : { items: [l1], total: 1, limit: 1, offset: 0 };
+      if (phase === 'empty') return { items: [], total: 0, limit: 25, offset: 0 };
+      if (phase === 'populated') return { items: [l1, l3State], total: 2, limit: 25, offset: 0 };
+      return { items: [l3State], total: 1, limit: 25, offset: 0 };
+    });
+
+    patch.mockImplementation(async () => { l3State = { ...l3State, is_public: false }; return { test_id: 'AVR-TEST-1', is_public: false }; });
+    post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+      if (url.endsWith('/lock')) { l3State = { ...l3State, locked: true }; return { test_id: 'AVR-TEST-1', locked: true, password: 'NEW-PASS-99' }; }
+      if (body.revoke) { l3State = { ...l3State, share_active: false, share_expires_at: null }; return { test_id: 'AVR-TEST-1', revoked: true }; }
+      l3State = { ...l3State, share_active: true, share_expires_at: '2026-12-10T00:00:00Z' };
+      return { test_id: 'AVR-TEST-1', share: { token: 'tok 1+2', expires_at: '2026-12-10T00:00:00Z' } };
+    });
+    del.mockImplementation(async (url: string) => {
+      if (url.includes('/passages/')) { phase = 'after-delete'; return { action: 'deleted', slug: 'vocab-01' }; }
+      l3State = { ...l3State, status: 'archived' };
+      return { action: 'archived', test_id: 'AVR-TEST-1', attempts_preserved: 7 };
+    });
+
+    const { container } = render(<AdminReadingContent />);
+    expect(await screen.findByText('Chưa có nội dung trong nhóm này')).toBeTruthy();
+    expect(container.querySelector('.arc-table-wrap')).toBeNull();
+
+    // Empty -> populated recovery on refresh
+    phase = 'populated';
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    expect(await screen.findByRole('region', { name: 'Bảng nội dung Reading' })).toBeTruthy();
+
+    // Escaped title & L1/L2 links vs L3 preview link + shared admin primitives
+    expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeTruthy();
+    expect(container.querySelector('.adm-status-pill')).toBeTruthy();
+    expect(container.querySelector('.arc-actions')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Xem bài' }).getAttribute('href')).toBe('/reading/vocab/vocab-01');
+    expect(screen.getByRole('link', { name: 'Xem trước' }).getAttribute('href')).toBe('/admin/reading/preview?test_id=AVR-TEST-1&from=reading-content');
+
+    // L1 Edit triggers re-import info without PUT
+    const rows = within(container.querySelector('tbody') as HTMLElement).getAllByRole('row');
+    fireEvent.click(within(rows[0]).getByRole('button', { name: 'Sửa' }));
+    expect(await screen.findByText(/import lại file cùng slug/i)).toBeTruthy();
+    expect(put).not.toHaveBeenCalled();
+
+    // L3 visibility toggle preserves mock/class warning copy
+    fireEvent.click(within(rows[1]).getByRole('button', { name: 'Ẩn khỏi web' }));
+    const visDialog = screen.getByRole('dialog');
+    expect(within(visDialog).getByText(/mock test hoặc lớp học không thay đổi/i)).toBeTruthy();
+    fireEvent.click(within(visDialog).getByRole('button', { name: 'Xác nhận' }));
+    expect(await screen.findByText('Đã ẩn đề khỏi kho tự luyện.')).toBeTruthy();
+
+    // L3 lock reveals returned password + old-password-invalid note
+    const rowsAfterVis = within(container.querySelector('tbody') as HTMLElement).getAllByRole('row');
+    fireEvent.click(within(rowsAfterVis[1]).getByRole('button', { name: 'Khóa' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+    expect(await screen.findByText(/NEW-PASS-99.*mật khẩu cũ đã hết hiệu lực/i)).toBeTruthy();
+
+    // L3 share generates /core-player/launch URL then revokes cleanly
+    fireEvent.click(within(within(container.querySelector('tbody') as HTMLElement).getAllByRole('row')[1]).getByRole('button', { name: 'Chia sẻ' }));
+    const shareDialog = screen.getByRole('dialog');
+    expect(within(shareDialog).getByText(/Tạo lại link sẽ vô hiệu hóa token cũ ngay lập tức/)).toBeTruthy();
+    fireEvent.click(within(shareDialog).getByRole('button', { name: 'Tạo link' }));
+    const urlInput = await within(shareDialog).findByRole('textbox', { name: 'Sao chép link mới ngay' }) as HTMLInputElement;
+    expect(urlInput.value).toContain('/core-player/launch?surface=reading_exam&share=tok%201%2B2');
+    fireEvent.click(within(shareDialog).getByRole('button', { name: 'Hủy link' }));
+    expect(await screen.findByText(/Đã hủy liên kết/)).toBeTruthy();
+
+    // L1 physical delete vs L3 archive delete preserving attempts
+    fireEvent.click(within(within(container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Xóa' }));
+    expect(within(screen.getByRole('dialog')).getByText(/phục hồi bằng re-import/i)).toBeTruthy();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+    expect(await screen.findByText('Đã xóa nội dung khỏi thư viện.')).toBeTruthy();
+
+    fireEvent.click(within(within(container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Xóa' }));
+    expect(within(screen.getByRole('dialog')).getByText(/giữ nguyên đề, câu hỏi và mọi lượt làm bài/i)).toBeTruthy();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+    expect(await screen.findByText(/Đã archive; giữ nguyên 7 lượt làm bài/)).toBeTruthy();
+  });
+});
+
+describe('AdminReadingPreview behavioral suite (LEGACYJS-0075 W4c)', () => {
+  it('renders error retry, diagram upload/delete canonical readback, follower shared note, and IMG-PROMPT clipboard copy', async () => {
+    mocks.params = new URLSearchParams('test_id=AVR-DIAG');
+    Object.defineProperty(window, 'renderMarkdown', { configurable: true, value: (s: string) => s });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+
+    let imgPath: string | null = null;
+    const makePreviewPayload = () => ({
+      id: 't1',
+      test_id: 'AVR-DIAG',
+      title: 'Diagram Test',
+      passage_count: 1,
+      total_questions: 2,
+      passages: [{
+        id: 'p1',
+        passage_order: 1,
+        title: 'Passage 1',
+        body_markdown: 'Passage body',
+        img_prompts: [{ id: 'img-1', type: 'diagram', qrange: '1-2', prompt: 'Draw water turbine' }],
+      }],
+      questions: [
+        {
+          id: 'q-1', q_num: 1, passage_id: 'p1', question_type: 'diagram_label_completion', prompt: 'Turbine inlet',
+          answer: { answer: 'valve' }, explanation: 'See diagram',
+          payload: { template: imgPath ? { image_storage_path: imgPath } : {} },
+        },
+        {
+          id: 'q-2', q_num: 2, passage_id: 'p1', question_type: 'diagram_label_completion', prompt: 'Turbine outlet',
+          answer: { answer: 'pipe' }, explanation: null,
+          payload: { template: {} },
+        },
+      ],
+    });
+
+    get.mockRejectedValueOnce(new Error('backend offline')).mockImplementation(async () => makePreviewPayload());
+    upload.mockImplementation(async () => { imgPath = 'diagrams/q-1.png'; return { image_storage_path: 'diagrams/q-1.png', question_id: 'q-1' }; });
+    del.mockImplementation(async () => { imgPath = null; return { deleted: true, question_id: 'q-1' }; });
+
+    const { container } = render(<AdminReadingPreview />);
+    expect(await screen.findByText(/backend offline/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+
+    expect(await screen.findByText('Turbine inlet')).toBeTruthy();
+    expect(screen.getByText('Dùng chung ảnh sơ đồ với Q1; quản lý ảnh ở câu đầu block.')).toBeTruthy();
+    expect(container.querySelector('.arp-imgprompt')).toBeTruthy();
+    expect(screen.getByText('Draw water turbine')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy prompt' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('Draw water turbine'));
+
+    const fileInput = screen.getByLabelText('Tải ảnh sơ đồ cho câu 1') as HTMLInputElement;
+    fireEvent.change(fileInput, { target: { files: [new File([new Uint8Array(150)], 'diag.png', { type: 'image/png' })] } });
+    expect(await screen.findByText('Đã cập nhật ảnh Q1')).toBeTruthy();
+    expect(upload).toHaveBeenCalledWith('/admin/reading/questions/q-1/upload-diagram-image', expect.any(FormData));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa ảnh' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xóa ảnh' }));
+    expect(await screen.findByText('Đã xóa ảnh Q1')).toBeTruthy();
+    expect(del).toHaveBeenCalledWith('/admin/reading/questions/q-1/diagram-image');
+  });
+});
+
+describe('AdminReadingAttempts behavioral suite (LEGACYJS-0075 W4c)', () => {
+  it('handles unavailable, partial lower bounds, error clear on reload, XSS safety, and stale sequence suppression', async () => {
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    let resolve7d!: (v: unknown) => void;
+    const p7d = new Promise((r) => { resolve7d = r; });
+
+    get
+      .mockRejectedValueOnce(new Error('503 temporary'))
+      .mockResolvedValueOnce(emptyAttemptsPayload({
+        data_status: 'unavailable',
+        ok: false,
+        totals: { submitted_all_time: null, submitted_window: null, auth_attempts: null, anon_attempts: null, auth_distinct_users: null, anon_distinct_sources: null, truncated: false },
+        band_distribution: [],
+        skill_performance: [],
+        time_stats: { avg_minutes: null, median_minutes: null, count: 0 },
+        per_test: [],
+        lookup_failures: ['window_count'],
+      }))
+      .mockResolvedValueOnce(emptyAttemptsPayload({
+        data_status: 'partial',
+        totals: { submitted_all_time: 50, submitted_window: 5, auth_attempts: 3, anon_attempts: 2, auth_distinct_users: 2, anon_distinct_sources: 2, truncated: true },
+        lookup_failures: ['window_count'],
+      }))
+      .mockImplementationOnce(async () => p7d)
+      .mockResolvedValueOnce(emptyAttemptsPayload({
+        window_days: 90,
+        per_test: [{ test_id: 'AVR-90', title: '90-Day Snapshot', attempts: 9, auth: 9, anon: 0, avg_band: 7.0 }],
+      }));
+
+    const view = render(<AdminReadingAttempts />);
+    mocks.replace.mockImplementation((nextUrl: string) => {
+      const qIndex = nextUrl.indexOf('?');
+      mocks.params = new URLSearchParams(qIndex >= 0 ? nextUrl.slice(qIndex + 1) : '');
+      view.rerender(<AdminReadingAttempts />);
+    });
+    expect(await screen.findByRole('alert')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+    expect(await screen.findByText(/Dữ liệu lượt làm bài hiện không khả dụng/)).toBeTruthy();
+    expect(screen.getByText(/dấu — không có nghĩa là 0/)).toBeTruthy();
+    expect(screen.queryByText(/503 temporary/)).toBeNull();
+
+    // Partial lower-bound state + XSS escaping + weakest skills
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    expect(await screen.findByText('Snapshot chưa đầy đủ.')).toBeTruthy();
+    expect(screen.getByText('Không kết luận từ dữ liệu thiếu')).toBeTruthy();
+    expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeTruthy();
+
+    // Stale 7d request must not overwrite newer 90d response
+    fireEvent.click(screen.getByRole('button', { name: '7 ngày' }));
+    fireEvent.click(screen.getByRole('button', { name: '90 ngày' }));
+    expect(await screen.findByText('90-Day Snapshot')).toBeTruthy();
+    resolve7d(emptyAttemptsPayload({
+      window_days: 7,
+      per_test: [{ test_id: 'AVR-7', title: 'Stale 7-Day Snapshot', attempts: 1, auth: 1, anon: 0, avg_band: 5.0 }],
+    }));
+    await waitFor(() => expect(screen.queryByText('Stale 7-Day Snapshot')).toBeNull());
+    expect(screen.getByText('90-Day Snapshot')).toBeTruthy();
+    expect(alertSpy).not.toHaveBeenCalled();
+  });
+});

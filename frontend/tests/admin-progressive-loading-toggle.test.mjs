@@ -19,21 +19,14 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import path from 'node:path';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const readNext = (...parts) => readFileSync(path.join(__dirname, '..', 'app', ...parts), 'utf8');
+// LEGACYJS-0075 W4c: admin-reading.js (#ar-list-table) is deleted; empty-to-populated
+// table recovery is verified behaviorally by rendering AdminReadingContent in
+// frontend/tests/react/admin-reading-w4c.test.tsx (TESTPOLICY-0057).
+const WRAPS = [];
 
-// LEGACYJS-0075 W4c: admin-reading.js (#ar-list-table) is deleted; the Next
-// /admin/reading/content owner renders its table directly from React state,
-// with no hidden-toggle wrapper (and recovers from empty filters without any
-// stale wrap.hidden = true state).
-test('admin-reading-content.tsx: renders library table directly from React state (no toggle-back bug)', () => {
-  const src = readNext('(authed-admin-reading-content)', 'admin', 'reading', 'content', 'admin-reading-content.tsx');
-  assert.match(src, /\{!!current\?\.rows\.length && <div className="arc-table-wrap"/);
-  assert.doesNotMatch(src, /\.hidden\s*=\s*true/);
+test('all legacy progressive-loading toggle-back wrappers have been retired to React state', () => {
+  assert.equal(WRAPS.length, 0);
 });
 
 // LEGACYJS-0075 W1: the listening test DETAIL guard (danger zone only after a

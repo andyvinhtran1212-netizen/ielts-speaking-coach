@@ -64,14 +64,8 @@ describe('migration — mechanical, timing preserved', () => {
   // admin-vocab-d1/-exercises/-lemmas/-stats and admin-writing-queue are
   // deleted; their Next owners use the inline StatusBanner (pinned below).
   // LEGACYJS-0075 W4c: admin-reading-attempts.js is deleted; its Next owner
-  // keeps load errors as an inline role="alert" banner (pinned below).
-  test('Next reading-attempts surface keeps inline load-error banner without timer', () => {
-    const r = read('app', '(authed-admin)', '(reading-attempts)', 'admin', 'dashboard', 'reading-attempts', 'admin-reading-attempts.tsx');
-    assert.match(r, /\{error && <div className="ara-banner is-error" role="alert">/);
-    assert.equal((r.match(/setError\(null\)/g) || []).length, 1, 'only a new load clears the error');
-    assert.doesNotMatch(r, /setTimeout\([^)]*setError/);
-    assert.doesNotMatch(r, /(?<![.\w])alert\(/);
-  });
+  // (AdminReadingAttempts) keeps load errors as an inline role="alert" banner
+  // without timers/alerts — executed in tests/react/admin-reading-w4c.test.tsx.
 
   // LEGACYJS-0075 W3b: admin-classes.js is deleted. The Next class directory
   // and class detail panels report through the shared inline StatusBanner

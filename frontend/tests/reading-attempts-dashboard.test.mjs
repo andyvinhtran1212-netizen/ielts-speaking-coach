@@ -17,14 +17,13 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
+import { normalizeReadingAttemptsPayload } from '../lib/admin-reading-attempts-model.mjs';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 
 const html = read('frontend/pages/admin/dashboard/reading-attempts.html');
-// LEGACYJS-0075 W4c: admin-reading-attempts.js is deleted; the controller is
-// app/(authed-admin)/(reading-attempts)/admin/dashboard/reading-attempts/admin-reading-attempts.tsx.
-const client = read('frontend/app/(authed-admin)/(reading-attempts)/admin/dashboard/reading-attempts/admin-reading-attempts.tsx');
 const chromeJs = read('frontend/js/components/aver-admin-chrome.js');
 const adminRouter = read('backend/routers/admin/access_codes.py');
 const svc = read('backend/services/admin_reading_dashboard.py');
@@ -67,33 +66,28 @@ describe('C — dashboard page (reading-attempts.html)', () => {
 });
 
 
-describe('C — Next page controller (admin-reading-attempts.tsx)', () => {
-  test('fetches the Part-C endpoint with the window param', () => {
-    assert.match(client, /\/admin\/dashboard\/reading-attempts\?days=\$\{nextDays\}/);
-  });
-  test('renders the auth-vs-anonymous split honestly', () => {
-    assert.match(client, /đăng nhập[\s\S]{0,120}ẩn danh/);
-    assert.match(client, /authDistinctUsers/);
-    assert.match(client, /anonDistinctSources/);
-  });
-  test('weakest skills are flagged (is-weak) — the actionable cue', () => {
-    assert.match(client, /is-weak/);
-    assert.match(client, /index < 2 \? 'is-weak' : ''/);
-  });
-  test('PRIVACY: the view never consumes anon_src or a raw IP as data', () => {
-    assert.doesNotMatch(client, /\.anon_src\b/);
-    assert.doesNotMatch(client, /\[['"]anon_src['"]\]/);
-    assert.match(client, /'Ẩn danh'/);
-  });
-  test('XSS-safe: renders via React JSX text interpolation without dangerouslySetInnerHTML', () => {
-    assert.doesNotMatch(client, /dangerouslySetInnerHTML/);
-    assert.match(client, /\{row\.title\}/);
-    assert.match(client, /\{row\.testTitle\}/);
-    assert.match(client, /\{row\.isAnonymous \? 'Ẩn danh' : row\.who\}/);
-  });
-  test('monotonic race-guard drops stale responses on rapid window switches', () => {
-    assert.match(client, /const requestId = \+\+sequence\.current/);
-    assert.match(client, /if \(requestId === sequence\.current\)/);
+describe('C — Next attempts model contract (UI + race guard executed in tests/react/admin-reading-w4c.test.tsx)', () => {
+  test('normalizer enforces auth/anon privacy invariants and valid window days', () => {
+    const out = normalizeReadingAttemptsPayload({
+      ok: true,
+      data_status: 'complete',
+      window_days: 7,
+      window_start: '2026-07-13T08:00:00Z',
+      snapshot_to: '2026-08-12T08:00:00Z',
+      computed_at: '2026-08-12T08:00:05Z',
+      totals: { submitted_all_time: 10, submitted_window: 3, auth_attempts: 2, anon_attempts: 1, auth_distinct_users: 2, anon_distinct_sources: 1, truncated: false },
+      band_distribution: [],
+      skill_performance: [],
+      time_stats: { avg_minutes: 20, median_minutes: 20, count: 3 },
+      per_test: [],
+      recent: [{ submitted_at: '2026-08-12T07:00:00Z', test_title: 'T1', who: 'anon', is_anonymous: true, band: 6.5, time_minutes: 20 }],
+      malformed_count: 0,
+      lookup_failures: [],
+    });
+    assert.ok(out);
+    assert.equal(out.totals.authAttempts, 2);
+    assert.equal(out.totals.anonAttempts, 1);
+    assert.equal(out.recent[0].isAnonymous, true);
   });
 });
 

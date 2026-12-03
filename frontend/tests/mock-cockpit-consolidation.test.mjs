@@ -113,18 +113,15 @@ describe('chrome nhúng — không lộ tiêu đề lần hai', () => {
   });
 });
 
-describe('nút chuyển đề 2 chiều', () => {
-  // LEGACYJS-0075 W4c: admin-reading.js is deleted; Reading visibility lives in Next.
-  const READING_CLIENT = app(
-    '(authed-admin-reading-content)', 'admin', 'reading', 'content', 'admin-reading-content.tsx',
-  );
+import { normalizeReadingVisibilityAck } from '../lib/admin-reading-content-model.mjs';
 
-  test('Reading Next library dùng visibility canonical', () => {
-    assert.match(READING_CLIENT, /\/admin\/reading\/content\/tests\/\$\{encodeURIComponent\(row\.slug\)\}\/visibility/);
-    assert.match(READING_CLIENT, /Ẩn khỏi web/);
-    assert.match(READING_CLIENT, /Mở công khai/);
-    assert.match(READING_CLIENT, /\{\s*is_public:\s*next\s*\}/);
-    assert.doesNotMatch(READING_CLIENT, /\{\s*exam_only:\s*next\s*\}/);
+describe('nút chuyển đề 2 chiều', () => {
+  // LEGACYJS-0075 W4c: admin-reading.js is deleted; Reading visibility UI &
+  // modal copy are exercised in tests/react/admin-reading-w4c.test.tsx.
+  test('Reading visibility ACK contract normalizes canonical {test_id, is_public}', () => {
+    assert.equal(normalizeReadingVisibilityAck({ test_id: 'AVR-1', is_public: false }, 'AVR-1', false), true);
+    assert.equal(normalizeReadingVisibilityAck({ test_id: 'AVR-1', is_public: true }, 'AVR-1', false), false);
+    assert.equal(normalizeReadingVisibilityAck({ test_id: 'OTHER', is_public: false }, 'AVR-1', false), false);
   });
 
   test('Writing vẫn dùng contract exam_only riêng', () => {
@@ -135,20 +132,8 @@ describe('nút chuyển đề 2 chiều', () => {
     assert.match(src, /Trả về thư viện/);
   });
 
-  test('xác nhận nói rõ visibility độc lập với mock/lớp', () => {
-    assert.match(READING_CLIENT, /mock test/);
-    assert.match(READING_CLIENT, /lớp học/);
+  test('xác nhận nói rõ visibility độc lập với mock/lớp (Reading flow trong admin-reading-w4c.test.tsx)', () => {
     assert.match(LIBRARY, /Việc gán mock test và giao lớp không thay đổi\./);
-  });
-
-  test('KHÔNG chép luật chặn sang trình duyệt', () => {
-    const toggleAction = READING_CLIENT.slice(
-      READING_CLIENT.indexOf("action.kind === 'exam'"),
-      READING_CLIENT.indexOf("else if (action.kind === 'lock')"),
-    );
-    assert.ok(toggleAction.length > 0);
-    assert.doesNotMatch(toggleAction, /status\s*!==\s*'archived'/);
-    assert.doesNotMatch(READING_CLIENT, /disabled=\{[^}]*archived/);
   });
 
   test('bảng Đề kỳ thi mở public qua endpoint canonical', () => {

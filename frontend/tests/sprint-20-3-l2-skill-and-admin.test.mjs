@@ -159,23 +159,8 @@ describe('Sprint 20.3 — admin Reading content page', () => {
 });
 
 
-// LEGACYJS-0075 W4c: admin-reading.js is deleted; admin upload & library fetch
-// live in app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx.
-describe('Sprint 20.3 — admin Reading JS (Next admin-reading-content.tsx)', () => {
-  const client = read('frontend/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx');
-  test('uploads to the import endpoint with both dry_run modes', () => {
-    assert.match(client, /\/admin\/reading\/content\/import\?dry_run=true/);
-    assert.match(client, /\/admin\/reading\/content\/import\?dry_run=false/);
-    assert.match(client, /window\.api\.upload/);
-  });
-  test('fetches the admin list endpoint with library filter', () => {
-    assert.match(client, /\/admin\/reading\/content\?\$\{query\}/);
-    assert.match(client, /query\.set\('library',\s*targetLibrary\)/);
-  });
-  test('renders via React JSX escaping without dangerouslySetInnerHTML', () => {
-    assert.doesNotMatch(client, /dangerouslySetInnerHTML/);
-  });
-});
+// LEGACYJS-0075 W4c: admin-reading.js is deleted; admin upload, dry-run,
+// library filtering, and React XSS escaping are exercised in tests/react/admin-reading-w4c.test.tsx.
 
 
 describe('Sprint 20.3 — aver-admin chrome ships a Reading section', () => {

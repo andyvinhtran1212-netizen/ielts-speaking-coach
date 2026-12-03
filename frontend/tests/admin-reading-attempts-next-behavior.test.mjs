@@ -8,12 +8,10 @@ import { formatReadingCount, normalizeReadingAttemptsPayload } from '../lib/admi
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
-const CLIENT = read('app', '(authed-admin)/(reading-attempts)', 'admin', 'dashboard', 'reading-attempts', 'admin-reading-attempts.tsx');
 const PAGE = read('app', '(authed-admin)/(reading-attempts)', 'admin', 'dashboard', 'reading-attempts', 'page.tsx');
 const LAYOUT = read('app', '(authed-admin)', 'layout.tsx') + read('app', '(authed-admin)', '(reading-attempts)', 'layout.tsx');
 const CSS = read('public', 'css', 'admin-reading-attempts-next.css');
 const CHROME = read('public', 'js', 'components', 'aver-admin-chrome.js');
-const OVERVIEW = read('app', '(authed-admin)', '(overview)', 'admin', 'admin-overview.tsx');
 const WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
 
 function fixture(overrides = {}) {
@@ -31,37 +29,32 @@ function fixture(overrides = {}) {
 }
 
 describe('/admin/dashboard/reading-attempts native contract', () => {
-  test('owns the canonical route with admin gate and read-only API', () => {
+  test('owns the canonical route with admin gate, stylesheet, and admin chrome link', () => {
     assert.match(PAGE, /<AdminAccessGate>/);
     assert.match(PAGE, /<Suspense fallback=/);
     assert.match(PAGE, /subsection="reading-attempts"/);
-    assert.match(CLIENT, /\/admin\/dashboard\/reading-attempts\?days=\$\{nextDays\}/);
-    assert.doesNotMatch(CLIENT, /window\.api\.(post|put|patch|delete)/);
-    assert.match(CLIENT, /snapshot\?\.key === currentKey/);
-    assert.match(CLIENT, /router\.replace\(target, \{ scroll: false \}\)/);
-    assert.doesNotMatch(CLIENT, /history\.replaceState/);
     assert.match(LAYOUT, /admin-reading-attempts-next\.css/);
     assert.match(CHROME, /href:\s*'\/admin\/dashboard\/reading-attempts'/);
-    assert.match(OVERVIEW, /href="\/admin\/dashboard\/reading-attempts"/);
   });
 
-  test('has responsive/accessibility evidence and CI browser ownership', () => {
-    assert.match(CLIENT, /aria-label=\{`Phân bố band/);
-    assert.match(CLIENT, /className="ara-sr-table"/);
-    assert.match(CLIENT, /role="region" aria-label="Bảng lượt làm theo đề" tabIndex=\{0\}/);
+  test('has responsive CSS rules and CI browser ownership (UI behavior tested in React Vitest)', () => {
     assert.match(CSS, /@media\(max-width:768px\)/);
     assert.match(CSS, /\.ara-table td::before\{content:attr\(data-label\)/);
     assert.match(WORKFLOW, /frontend\/app\/\(authed-admin\)\/\(reading-attempts\)\/\*\*/);
     assert.match(WORKFLOW, /verify-admin-reading-attempts-flow\.mjs/);
   });
 
-  test('Next surface preserves unavailable and partial truth', () => {
-    assert.match(CLIENT, /payload\?\.status === 'unavailable'/);
-    assert.match(CLIENT, /formatReadingCount\(row\.attempts,\s*lowerBound\)/);
-    assert.match(CLIENT, /Không kết luận từ dữ liệu thiếu/);
-    assert.match(CLIENT, /dấu — không có nghĩa là 0/);
-    assert.match(CLIENT, /LOOKUP_FAILURE_LABEL/);
-    assert.match(CLIENT, /formatReadingCount\(payload\.totals\.anonDistinctSources,\s*lowerBound,\s*true\)/);
+  test('model formatting preserves unavailable dashes and partial lower-bound markers', () => {
+    const unavailable = normalizeReadingAttemptsPayload(fixture({
+      ok: false, data_status: 'unavailable',
+      totals: { submitted_all_time: 90, submitted_window: null, auth_attempts: null, anon_attempts: null, auth_distinct_users: null, anon_distinct_sources: null, truncated: false },
+      band_distribution: [], skill_performance: [], per_test: [], recent: [],
+      time_stats: { avg_minutes: null, median_minutes: null, count: 0 },
+    }));
+    assert.equal(unavailable.status, 'unavailable');
+    assert.equal(formatReadingCount(unavailable.totals.submittedWindow, false), '—');
+    assert.equal(formatReadingCount(12, true), '≥ 12');
+    assert.equal(formatReadingCount(3, true, true), '≈ ≥ 3');
   });
 });
 

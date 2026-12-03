@@ -14,18 +14,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { readingPreviewHref } from '../lib/admin-reading-preview-model.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 
-let dashHtml, listClient, previewModel, readingRouter;
+let dashHtml, readingRouter;
 before(() => {
   // dashboard-consolidation — the ops Dashboard merged into the unified Tổng quan.
   dashHtml      = read('frontend/pages/admin/index.html');
-  // LEGACYJS-0075 W4c: admin-reading.js is deleted; L3 actions live in Next.
-  listClient    = read('frontend/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx');
-  previewModel  = read('frontend/lib/admin-reading-preview-model.mjs');
   readingRouter = read('backend/routers/admin_reading.py');
 });
 
@@ -75,15 +73,9 @@ describe('Item 2 — L3 grouped as test rows (consistent + 404-safe)', () => {
     assert.match(readingRouter, /_l3_test_rows\(status, fetch_count - 1\)/); // splice in bounded test rows
   });
 
-  test('frontend previews L3 by its test_id (row.slug), gated on row.library', () => {
-    assert.match(listClient, /row\.library === 'l3_test' \? <><a href=\{readingPreviewHref\(row\.slug,\s*null,\s*context\)\}/);
-    assert.match(previewModel, /\/admin\/reading\/preview\?/);
-    // the obsolete tab-gating + parent_test_id mechanism is gone
-    assert.ok(!/parent_test_id/.test(listClient), 'parent_test_id no longer used');
-  });
-
-  test('delete gated on library — no footgun (no passage rows to mis-delete a test from)', () => {
-    assert.match(listClient, /row\.library === 'l3_test' \? `\/admin\/reading\/content\/tests\/\$\{encodeURIComponent\(row\.slug\)\}`/);
+  test('readingPreviewHref builds L3 preview URL by test_id (UI behavior verified in admin-reading-w4c.test.tsx)', () => {
+    const href = readingPreviewHref('cam20-test1', null, { library: 'l3_test', page: 2 });
+    assert.equal(href, '/admin/reading/preview?test_id=cam20-test1&from=reading-content&library=l3_test&page=2');
   });
 
   test('#363 404-safety holds: L3 slug IS the test_id (backend), never a passage slug', () => {

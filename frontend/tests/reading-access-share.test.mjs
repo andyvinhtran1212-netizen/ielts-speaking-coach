@@ -17,6 +17,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
+import { canonicalReadingShareUrl, normalizeShareAck } from '../lib/admin-reading-content-model.mjs';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
@@ -24,11 +26,6 @@ const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 const apiJs = read('frontend/js/api.js');
 const examJs = read('frontend/js/reading-exam.js');
 const reviewJs = read('frontend/js/reading-review.js');
-// LEGACYJS-0075 W4c: admin-reading.js is deleted; admin share link modal lives
-// in app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx
-// and lib/admin-reading-content-model.mjs.
-const adminClient = read('frontend/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx');
-const adminModel = read('frontend/lib/admin-reading-content-model.mjs');
 const adminCss = read('frontend/css/admin-reading.css');
 const adminRouter = read('backend/routers/admin_reading.py');
 const studentRouter = read('backend/routers/reading_student.py');
@@ -157,24 +154,17 @@ describe('B2 — review page: anonymous ownership via anon_id', () => {
 });
 
 
-describe('B2 — admin: generate / rotate / revoke link control', () => {
-  test('L3 row renders a share button and indicator reflecting row.shareActive', () => {
-    assert.match(adminClient, /row\.shareActive && <small>🔗 Đang chia sẻ<\/small>/);
-    assert.match(adminClient, /setShareRow\(row\); setShareUrl\(''\); setShareReadbackWarning\(null\)/);
-    assert.match(adminClient, />Chia sẻ</);
+describe('B2 — admin: generate / rotate / revoke link control (modal executed in admin-reading-w4c.test.tsx)', () => {
+  test('share ACK model validates generate and revoke responses strictly', () => {
+    assert.deepEqual(normalizeShareAck({ test_id: 'AVR-1', share: { token: 'tok-1', expires_at: '2026-12-10T00:00:00Z' } }, 'AVR-1'), { token: 'tok-1', expiresAt: '2026-12-10T00:00:00Z' });
+    assert.deepEqual(normalizeShareAck({ test_id: 'AVR-1', revoked: true }, 'AVR-1', true), { revoked: true });
+    assert.equal(normalizeShareAck({ test_id: 'OTHER', share: { token: 'tok-1' } }, 'AVR-1'), null);
   });
-  test('generate/rotate posts expires_in_days; revoke posts {revoke:true}', () => {
-    assert.match(adminClient, /`\/admin\/reading\/content\/tests\/\$\{encodeURIComponent\(shareRow\.slug\)\}\/share`,\s*\{\s*expires_in_days:\s*shareDays\s*\}/);
-    assert.match(adminClient, /`\/admin\/reading\/content\/tests\/\$\{encodeURIComponent\(shareRow\.slug\)\}\/share`,\s*\{\s*revoke:\s*true\s*\}/);
-  });
-  test('the link is built for the student admission player via canonicalReadingShareUrl', () => {
-    assert.match(adminClient, /canonicalReadingShareUrl\(ack\.token,\s*window\.location\)/);
-    assert.match(adminModel, /export function canonicalReadingShareUrl\(token,\s*locationLike\)/);
-    assert.match(adminModel, /const admissionPath = '\/core-player\/launch'/);
-    assert.match(adminModel, /\?surface=reading_exam&share=\$\{encodeURIComponent\(cleanToken\)\}/);
-  });
-  test('the modal warns that generating/rotating kills the old link', () => {
-    assert.match(adminClient, /Tạo lại link sẽ vô hiệu hóa token cũ ngay lập tức/);
+  test('canonicalReadingShareUrl targets /core-player/launch admission player', () => {
+    assert.equal(
+      canonicalReadingShareUrl('tok+1', { protocol: 'https:', hostname: 'averlearning.com', port: '' }),
+      'https://www.averlearning.com/core-player/launch?surface=reading_exam&share=tok%2B1',
+    );
   });
   test('modal CSS is token-clean + theme-aware (injected modal styled)', () => {
     assert.match(adminCss, /\.ar-modal\s*\{/);

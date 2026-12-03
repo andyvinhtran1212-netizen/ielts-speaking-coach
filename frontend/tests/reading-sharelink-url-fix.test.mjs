@@ -14,17 +14,7 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import path from 'node:path';
 import { canonicalReadingShareUrl } from '../lib/admin-reading-content-model.mjs';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO = path.join(__dirname, '..', '..');
-const ADMIN_CLIENT = readFileSync(
-  path.join(REPO, 'frontend/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx'),
-  'utf8',
-);
 
 const TOKEN = 'AbC123_token-XYZ';
 const EXAM_PATH = '/core-player/launch';
@@ -35,8 +25,8 @@ function shareUrlFor(location, token) {
 
 
 describe('reading-sharelink-url-fix — canonical, well-formed share URL', () => {
-  test('Next admin page delegates share link formatting to canonicalReadingShareUrl', () => {
-    assert.match(ADMIN_CLIENT, /canonicalReadingShareUrl\(ack\.token,\s*window\.location\)/);
+  test('UI wiring to canonicalReadingShareUrl is exercised in tests/react/admin-reading-w4c.test.tsx', () => {
+    assert.ok(shareUrlFor({ protocol: 'https:', hostname: 'www.averlearning.com', port: '' }, 't 1').includes('share=t%201'));
   });
 
   test('apex host (no www) is upgraded to the canonical www host', () => {

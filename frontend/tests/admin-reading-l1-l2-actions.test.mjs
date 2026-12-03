@@ -17,67 +17,26 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
+import { READING_LIBRARY_LABEL, normalizeDeleteAck } from '../lib/admin-reading-content-model.mjs';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 
-// LEGACYJS-0075 W4c: admin-reading.js is deleted; L1/L2 actions live in
-// app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx
-// and lib/admin-reading-content-model.mjs.
-const client = read('frontend/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx');
-const model = read('frontend/lib/admin-reading-content-model.mjs');
 const router = read('backend/routers/admin_reading.py');
 
 
-describe('A — L1/L2 row actions (Next library table)', () => {
-  test('L1/L2 rows get actions outside the l3_test branch (not the L3 test path)', () => {
-    assert.match(client, /row\.library === 'l3_test' \? <><a href=\{readingPreviewHref\(row\.slug,\s*null,\s*context\)\}/);
-    assert.match(model, /READING_LIBRARY_LABEL[\s\S]{0,80}l1_vocab[\s\S]{0,80}l2_skill/);
+describe('A/B/C — L1/L2 & L3 delete ACK separation (UI flows executed in tests/react/admin-reading-w4c.test.tsx)', () => {
+  test('library labels preserve strict L1/L2 vs L3 separation', () => {
+    assert.equal(READING_LIBRARY_LABEL.l1_vocab, 'L1 Vocab');
+    assert.equal(READING_LIBRARY_LABEL.l2_skill, 'L2 Skill');
+    assert.equal(READING_LIBRARY_LABEL.l3_test, 'L3 Test');
   });
 
-  test('preview opens the STUDENT page by slug (L1 → vocab, L2 → skill)', () => {
-    assert.match(client, /row\.library === 'l1_vocab' \? `\/reading\/vocab\/\$\{encodeURIComponent\(row\.slug\)\}` : `\/reading\/skill\/\$\{encodeURIComponent\(row\.slug\)\}`/);
-    assert.match(client, />Xem bài</);
-  });
-
-  test('edit + delete buttons target the row (slug for L1/L2, test_id for L3)', () => {
-    assert.match(client, />Sửa</);
-    assert.match(client, /setAction\(\{ kind: 'delete', row \}\)\}>Xóa</);
-  });
-});
-
-
-describe('B — handlers (dispatch + edit + delete)', () => {
-  test('action modal dispatches delete / exam / lock handlers', () => {
-    assert.match(client, /const runAction = async \(\)/);
-    assert.match(client, /action\.kind === 'exam'/);
-    assert.match(client, /action\.kind === 'lock'/);
-    assert.match(client, /\} else \{[\s\S]{0,200}normalizeDeleteAck/);
-  });
-
-  test('edit = re-import: reveals the import panel + names slug/test_id (no inline editor)', () => {
-    assert.match(client, /document\.querySelector\('\.arc-import'\)\?\.scrollIntoView/);
-    assert.match(client, /import lại file cùng \$\{row\.library === 'l3_test' \? 'test_id' : 'slug'\}/);
-    assert.doesNotMatch(client, /window\.api\.put\b|window\.api\[['"]put['"]\]/);
-  });
-
-  test('delete confirms via modal, then DELETEs the slug endpoint for L1/L2', () => {
-    assert.match(client, /action\.kind === 'delete' \? 'Xóa nội dung\?'/);
-    assert.match(client, /Passage và câu hỏi L1\/L2 sẽ bị xóa vật lý; có thể phục hồi bằng re-import\./);
-    assert.match(client, /row\.library === 'l3_test' \? `\/admin\/reading\/content\/tests\/\$\{encodeURIComponent\(row\.slug\)\}` : `\/admin\/reading\/content\/passages\/\$\{encodeURIComponent\(row\.slug\)\}`/);
-  });
-
-  test('delete surfaces errors safely and requires canonical readback verification', () => {
-    assert.match(client, /await findCanonical\(row\.library as Exclude<Library, ''>,\s*row\.slug\)/);
-    assert.match(client, /catch \(error\) \{ setBanner\(\{ kind: 'error', text: messageOf\(error\) \}\); \}/);
-  });
-});
-
-
-describe('C — L3 actions unchanged (no regression)', () => {
-  test('L3 delete still uses the attempt-safe test_id endpoint (library-gated)', () => {
-    assert.match(client, /row\.library === 'l3_test' \? `\/admin\/reading\/content\/tests\/\$\{encodeURIComponent\(row\.slug\)\}`/);
-    assert.match(model, /if \(item\.library === 'l3_test'\)[\s\S]{0,120}\['deleted', 'archived'\]/);
+  test('normalizeDeleteAck enforces slug match for L1/L2 and test_id match for L3 archived/deleted', () => {
+    assert.deepEqual(normalizeDeleteAck({ action: 'deleted', slug: 'p1' }, { library: 'l1_vocab', slug: 'p1' }), { action: 'deleted', attemptsPreserved: 0 });
+    assert.equal(normalizeDeleteAck({ action: 'archived', slug: 'p1' }, { library: 'l1_vocab', slug: 'p1' }), null);
+    assert.deepEqual(normalizeDeleteAck({ action: 'archived', test_id: 't1', attempts_preserved: 4 }, { library: 'l3_test', slug: 't1' }), { action: 'archived', attemptsPreserved: 4 });
   });
 });
 

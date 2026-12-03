@@ -23,6 +23,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { READING_DIAGRAM_TYPES, diagramRole } from '../lib/admin-reading-preview-model.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.join(__dirname, '..', '..');
@@ -156,12 +157,10 @@ describe('Sprint 20.14f-α — diagram CSS ships', () => {
 // diagram/flow question shows its upload/delete controls inline (and the admin
 // preview endpoint works on draft tests too, unlike the old student-endpoint
 // manager). These assertions now target the preview page.
-// LEGACYJS-0075 W4c: admin-reading-preview.js is deleted; diagram manager
-// lives in Next admin-reading-preview.tsx + lib/admin-reading-preview-model.mjs.
+// LEGACYJS-0075 W4c: admin-reading-preview.js is deleted; inline diagram
+// upload/delete controls & canonical readback are executed in tests/react/admin-reading-w4c.test.tsx.
 describe('Sprint 20.14f-α — diagram manager (folded into per-test preview)', () => {
   const contentHtml = read('frontend/pages/admin/reading/content.html');
-  const previewClient = read('frontend/app/(authed-admin-reading-preview)/admin/reading/preview/admin-reading-preview.tsx');
-  const previewModel = read('frontend/lib/admin-reading-preview-model.mjs');
   const adminCss = read('frontend/css/admin-reading.css');
 
   test('standalone diagram-manager toolbar removed from content.html', () => {
@@ -169,31 +168,10 @@ describe('Sprint 20.14f-α — diagram manager (folded into per-test preview)', 
     assert.doesNotMatch(contentHtml, /id="ar-diagram-load"/);
   });
 
-  test('preview model gates controls to diagram_label + flow_chart question_types', () => {
-    assert.match(
-      previewModel,
-      /READING_DIAGRAM_TYPES\s*=\s*new Set\(\[[\s\S]{0,120}diagram_label_completion[\s\S]{0,80}flow_chart_completion/,
-    );
-  });
-
-  test('preview UI renders upload/delete controls on lead question with canonical question id', () => {
-    assert.match(previewClient, /const canManageImage = Boolean\(role\?\.lead && question\.id\)/);
-    assert.match(previewClient, /onUpload\(question,\s*file\)/);
-    assert.match(previewClient, /onDelete\(question\)/);
-  });
-
-  test('preview client posts uploads to the correct admin endpoint', () => {
-    assert.match(
-      previewClient,
-      /window\.api\.upload<unknown>\(`\/admin\/reading\/questions\/\$\{encodeURIComponent\(question\.id\)\}\/upload-diagram-image`/,
-    );
-  });
-
-  test('preview client calls DELETE endpoint for diagram removal', () => {
-    assert.match(
-      previewClient,
-      /window\.api\.delete<unknown>\(`\/admin\/reading\/questions\/\$\{encodeURIComponent\(question\.id\)\}\/diagram-image`\)/,
-    );
+  test('preview model gates controls to diagram_label + flow_chart question_types and run lead', () => {
+    assert.ok(READING_DIAGRAM_TYPES.has('diagram_label_completion'));
+    assert.ok(READING_DIAGRAM_TYPES.has('flow_chart_completion'));
+    assert.deepEqual(diagramRole([{ qNum: 4, type: 'diagram_label_completion' }], 0), { lead: true, leadQNum: 4 });
   });
 
   test('admin CSS still ships .ar-diagram-card + .ar-diagram-thumb styles (reused by preview)', () => {

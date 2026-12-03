@@ -22,9 +22,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 
-// LEGACYJS-0075 W4c: admin-reading.js is deleted; L1/L2/L3 row actions live
-// in app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx.
-const listClient = read('frontend/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx');
+// LEGACYJS-0075 W4c: admin-reading.js is deleted; L1/L2/L3 row actions & modal
+// behavior are executed in tests/react/admin-reading-w4c.test.tsx.
+import { normalizeDeleteAck } from '../lib/admin-reading-content-model.mjs';
+import { readingPreviewHref } from '../lib/admin-reading-preview-model.mjs';
+
 const router = read('backend/routers/admin_reading.py');
 
 
@@ -48,27 +50,10 @@ describe('backend — "Tất cả" groups L3 into test rows', () => {
 });
 
 
-describe('frontend — L3 gets the same 3 actions as L1/L2, gated on library', () => {
-  test('L3 row → preview + Sửa + Xoá, gated on row.library (not the active tab)', () => {
-    const blockStart = listClient.indexOf("row.library === 'l3_test' ?");
-    const blockEnd = listClient.indexOf("onClick={() => { document.querySelector('.arc-import')", blockStart);
-    const block = listClient.slice(blockStart, blockEnd);
-    assert.ok(blockStart > -1 && block.length > 0, 'L3 action block precedes shared Sửa/Xóa');
-    assert.match(block, /readingPreviewHref\(row\.slug,\s*null,\s*context\)/);
-    assert.match(block, />Xem trước</);
-    assert.match(listClient.slice(blockEnd, blockEnd + 600), />Sửa</);
-    assert.match(listClient.slice(blockEnd, blockEnd + 600), />Xóa</);
-  });
-
-  test('L3 actions all key on row.slug (= test_id) — 404-safe (#363)', () => {
-    assert.match(listClient, /readingPreviewHref\(row\.slug,\s*null,\s*context\)/);
-    assert.match(listClient, /row\.library === 'l3_test' \? `\/admin\/reading\/content\/tests\/\$\{encodeURIComponent\(row\.slug\)\}` : `\/admin\/reading\/content\/passages\/\$\{encodeURIComponent\(row\.slug\)\}`/);
-    assert.ok(!/parent_test_id/.test(listClient));
-  });
-
-  test('L1/L2 actions unchanged (preview-by-slug + edit + delete)', () => {
-    assert.match(listClient, /row\.library === 'l1_vocab' \? `\/reading\/vocab\/\$\{encodeURIComponent\(row\.slug\)\}` : `\/reading\/skill\/\$\{encodeURIComponent\(row\.slug\)\}`/);
-    assert.match(listClient, /import lại file cùng \$\{row\.library === 'l3_test' \? 'test_id' : 'slug'\}/);
-    assert.match(listClient, /\/admin\/reading\/content\/passages\/\$\{encodeURIComponent\(row\.slug\)\}/);
+describe('frontend — L3 vs L1/L2 action models (React DOM verified in admin-reading-w4c.test.tsx)', () => {
+  test('readingPreviewHref and normalizeDeleteAck key L3 on test_id (row.slug) and L1/L2 on slug (#363)', () => {
+    assert.equal(readingPreviewHref('AVR-L3-1', null, { library: 'l3_test', page: 1 }), '/admin/reading/preview?test_id=AVR-L3-1&from=reading-content&library=l3_test');
+    assert.deepEqual(normalizeDeleteAck({ action: 'archived', test_id: 'AVR-L3-1', attempts_preserved: 2 }, { library: 'l3_test', slug: 'AVR-L3-1' }), { action: 'archived', attemptsPreserved: 2 });
+    assert.deepEqual(normalizeDeleteAck({ action: 'deleted', slug: 'vocab-1' }, { library: 'l1_vocab', slug: 'vocab-1' }), { action: 'deleted', attemptsPreserved: 0 });
   });
 });

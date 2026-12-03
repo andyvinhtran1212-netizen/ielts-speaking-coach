@@ -28,6 +28,23 @@ await page.route('**/*', async (route) => {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && !/^POST \/api\/(analytics\/events|error-logs)$/.test(`${method} ${parsed.pathname}`)) writes.push(`${method} ${parsed.pathname}`);
   const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
   if (parsed.pathname === '/auth/me') return json({ id: adminId, email: 'reading-content@local', role: 'admin' });
+  if (parsed.pathname === '/admin/reading/content/import' && method === 'POST') {
+    if (parsed.searchParams.get('dry_run') !== 'true') return json({ detail: 'commit must not run during drag-drop dry-run' }, 400);
+    return json({
+      dry_run: true,
+      parsed_data: {
+        content_type: 'reading_passage',
+        library: 'l2_skill',
+        slug: 'drop-sample',
+        title: 'Dropped Markdown Passage',
+        word_count: 350,
+        question_count: 5,
+        glossary_count: 2,
+      },
+      validation_errors: [],
+      warnings: [],
+    });
+  }
   if (parsed.pathname === '/admin/reading/content') {
     const limit = Number(parsed.searchParams.get('limit') || 25); const offset = Number(parsed.searchParams.get('offset') || 0);
     if (parsed.searchParams.has('identity') && failCanonicalReadback) return json({ detail: 'readback unavailable' }, 503);
@@ -79,6 +96,31 @@ check('desktop không tràn ngang', await page.evaluate(() => document.documentE
 await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' }); await page.reload({ waitUntil: 'domcontentloaded' });
 await page.getByRole('heading', { name: 'Thư viện nội dung Reading', exact: true }).waitFor();
 check('dark mode giữ tương phản surface', await page.evaluate(() => { const node = document.querySelector('.arc-library'); const style = getComputedStyle(node); return style.backgroundColor !== style.color; }));
+
+// FR-002 (LEGACYJS-0075 W4c): real browser drag-drop .md / .markdown triggers dry-run without committing data.
+const dropFile = async (fileName, mimeType) => {
+  await page.evaluate(({ name, type }) => {
+    const zone = document.querySelector('.arc-file');
+    const dt = new DataTransfer();
+    dt.items.add(new File(['# Title\nBody\n'], name, { type }));
+    zone.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    zone.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+  }, { name: fileName, type: mimeType });
+};
+
+await dropFile('notes.txt', 'text/plain');
+await page.getByText('Chỉ chấp nhận file .md hoặc .markdown.', { exact: true }).waitFor();
+check('kéo-thả file .txt bị từ chối và không gửi import', !requests.some((value) => value.includes('/admin/reading/content/import')));
+
+await dropFile('sample.md', '');
+await page.getByRole('heading', { name: 'Sẵn sàng lưu vào thư viện', exact: true }).waitFor();
+check('kéo-thả .md (MIME rỗng) chạy dry-run không commit', requests.filter((value) => value === 'POST /admin/reading/content/import?dry_run=true').length === 1 && !writes.some((value) => value.includes('import') && requests.some((req) => req.includes('dry_run=false'))));
+await page.getByRole('button', { name: 'Hủy', exact: true }).click();
+
+await dropFile('sample.markdown', 'application/octet-stream');
+await page.getByRole('heading', { name: 'Sẵn sàng lưu vào thư viện', exact: true }).waitFor();
+check('kéo-thả .markdown (MIME lạ) chạy dry-run thành công', requests.filter((value) => value === 'POST /admin/reading/content/import?dry_run=true').length === 2);
+
 check('không có lỗi JS', errors.length === 0, errors.join(' | '));
 
 await browser.close();

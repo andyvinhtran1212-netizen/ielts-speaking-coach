@@ -18,69 +18,37 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
+import { READING_DIAGRAM_TYPES, readingPreviewHref } from '../lib/admin-reading-preview-model.mjs';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 
-let listClient, previewClient, previewModel, previewHtml, contentHtml;
+let previewHtml, contentHtml;
 before(() => {
-  // LEGACYJS-0075 W4c: admin-reading.js and admin-reading-preview.js are
-  // deleted; Next owners live in (authed-admin-reading-content) and
-  // (authed-admin-reading-preview).
-  listClient    = read('frontend/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx');
-  previewClient = read('frontend/app/(authed-admin-reading-preview)/admin/reading/preview/admin-reading-preview.tsx');
-  previewModel  = read('frontend/lib/admin-reading-preview-model.mjs');
-  previewHtml   = read('frontend/pages/admin/reading/preview.html');
-  contentHtml   = read('frontend/pages/admin/reading/content.html');
+  previewHtml = read('frontend/pages/admin/reading/preview.html');
+  contentHtml = read('frontend/pages/admin/reading/content.html');
 });
 
 
-describe('Item 1 — preview link never passes a passage slug as test_id', () => {
-  test('L3 actions gated on row.library (now safe: L3 is a test row everywhere)', () => {
-    assert.match(
-      listClient,
-      /row\.library === 'l3_test' \? <><a href=\{readingPreviewHref\(row\.slug,\s*null,\s*context\)\}/,
-    );
-    assert.ok(!/parent_test_id/.test(listClient),
-      'parent_test_id no longer needed (no L3 passage rows to resolve)');
-  });
-
-  test('preview link uses the test_id (row.slug) — never a passage slug (#363)', () => {
-    assert.match(listClient, /readingPreviewHref\(row\.slug,\s*null,\s*context\)/);
-    assert.match(previewModel, /const query = new URLSearchParams\(\{\s*test_id:\s*textOf\(testId\)\s*\}\)/);
-  });
-
-  test('preview client reads the admin test endpoint (works on drafts) by test_id', () => {
-    assert.match(previewClient, /\/admin\/reading\/content\/tests\/\$\{encodeURIComponent\(testId\)\}/);
-    assert.ok(!/\/api\/reading\/test\//.test(previewClient));
+describe('Item 1 — preview link never passes a passage slug as test_id (Next UI exercised in admin-reading-w4c.test.tsx)', () => {
+  test('readingPreviewHref builds query with test_id and optional passage context (#363)', () => {
+    assert.equal(readingPreviewHref('AVR-TEST-9', null, { library: 'l3_test', page: 1 }), '/admin/reading/preview?test_id=AVR-TEST-9&from=reading-content&library=l3_test');
+    assert.equal(readingPreviewHref('AVR-TEST-9', 12), '/admin/reading/preview?test_id=AVR-TEST-9#q12');
   });
 });
 
 
-describe('Item 2 — diagram/flow image manager folded into the preview', () => {
-  test('preview renders inline upload/delete controls per diagram/flow block (keyed by question.id)', () => {
-    assert.match(previewClient, /const canManageImage = Boolean\(role\?\.lead && question\.id\)/);
-    assert.match(previewModel, /READING_DIAGRAM_TYPES = new Set\(\['diagram_label_completion',\s*'flow_chart_completion'\]\)/);
-    assert.match(previewClient, /onUpload\(question,\s*file\)/);
-  });
-
-  test('preview calls the existing 20.14f-α upload + delete endpoints', () => {
-    assert.match(previewClient, /window\.api\.upload<unknown>\(`\/admin\/reading\/questions\/\$\{encodeURIComponent\(question\.id\)\}\/upload-diagram-image`/);
-    assert.match(previewClient, /window\.api\.delete<unknown>\(`\/admin\/reading\/questions\/\$\{encodeURIComponent\(question\.id\)\}\/diagram-image`\)/);
-  });
-
-  test('preview re-fetches the test after upload/delete (signed preview refreshes)', () => {
-    assert.match(previewClient, /const load = useCallback/);
-    assert.match(previewClient, /const refreshed = await load\(false\)/);
+describe('Item 2 — diagram/flow image manager folded into preview', () => {
+  test('READING_DIAGRAM_TYPES includes diagram_label_completion and flow_chart_completion', () => {
+    assert.deepEqual([...READING_DIAGRAM_TYPES].sort(), ['diagram_label_completion', 'flow_chart_completion']);
   });
 
   test('preview.html fixture links admin-reading.css (reuses .ar-diagram-* styles)', () => {
     assert.match(previewHtml, /css\/admin-reading\.css/);
   });
 
-  test('standalone "type a test_id" diagram manager absent from content.html + Next list', () => {
+  test('standalone "type a test_id" diagram manager absent from content.html', () => {
     assert.doesNotMatch(contentHtml, /id="ar-diagram-test-id"/);
-    assert.ok(!/loadDiagrams/.test(listClient), 'standalone loadDiagrams() absent');
-    assert.ok(!/ar-diagram-test-id/.test(listClient), 'standalone diagram wiring absent');
   });
 });
