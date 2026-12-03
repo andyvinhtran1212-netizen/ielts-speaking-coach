@@ -1107,6 +1107,18 @@ body.av-page .hover\:text-white:hover {
   color: var(--av-text-muted);
   line-height: var(--av-lh-normal);
 }
+.wd-empty__actions {
+  margin-top: var(--av-space-4);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--av-space-3);
+}
+.wd-empty__actions a {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
 
 
 /* ── Deliverable 1 — reduced-motion guard for the refinement micro-
