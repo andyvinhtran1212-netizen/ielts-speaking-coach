@@ -232,6 +232,14 @@ it('no course with commerce enabled keeps "Xem các khoá" alongside live librar
   expect(within(onlineGroup).getByRole('link', { name: 'Xem các khoá' }).getAttribute('href')).toBe('/courses');
 });
 
+it('omits "Xem khoá" links for other_products when AVER_PUBLIC_COMMERCE is off', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '');
+  mount(payload({ other_products: [{ slug: 'writing-course', title: 'Writing', status: 'open' }] }));
+  const onlineGroup = await screen.findByRole('region', { name: 'Khoá online của bạn' });
+  expect(within(onlineGroup).queryByRole('link', { name: 'Xem khoá' })).toBeNull();
+  expect(within(onlineGroup).getByRole('link', { name: 'Đọc thư viện miễn phí' }).getAttribute('href')).toBe('/library');
+});
+
 it('?course= picks a course on the page; "Xem bài học" replaces the query', async () => {
   search.value = 'course=G2';
   mount(payload({ online: [online('G1'), online('G2')], has_online: true, selected: 'G1' }));

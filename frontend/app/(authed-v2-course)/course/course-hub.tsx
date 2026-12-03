@@ -143,7 +143,10 @@ function OnlineGroup({ course, current, collapsed, onToggle, onSelect }: {
     );
   }
   const others = course.degraded.has('other_products') ? null : course.others
-    .map((item) => ({ ...item, href: liveHref({ href: `/courses/${encodeURIComponent(item.slug)}`, today: null }) }))
+    .map((item) => {
+      const target = coursesHref(item.slug);
+      return { ...item, href: target ? liveHref({ href: target, today: null }) : null };
+    })
     .filter((item) => item.href);
   return (
     <Group title="Khoá online của bạn" note={ONLINE_NOTE} collapsed={collapsed} onToggle={onToggle}>

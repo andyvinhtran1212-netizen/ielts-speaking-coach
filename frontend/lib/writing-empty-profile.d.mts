@@ -1,6 +1,6 @@
 export const WRITING_UNASSIGNED_PROFILE_TITLE: string;
 
-export function writingActivationHref(): '/activate' | '/login';
+export function writingActivationHref(): '/activate' | null;
 
 export function isWritingUnassignedProfileError(err: unknown): boolean;
 
