@@ -32,7 +32,7 @@ function ResultsSkeleton() {
   return <SubpageSkeleton id="search-skeleton" rows={4} />;
 }
 
-async function SearchResults({ searchParams }: { searchParams: SearchParams }) {
+export async function SearchResults({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
   const raw = typeof params.q === 'string' ? params.q : '';
   const query = raw.trim();

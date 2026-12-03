@@ -17,9 +17,12 @@ export function readingReviewParams(search) {
   const adminTestId = text(params.get('admin_test_id')) || null;
   const anonId = adminTestId ? null : (text(params.get('anon')) || null);
   const requestedOrigin = text(params.get('from'));
-  const from = ORIGINS.has(requestedOrigin) ? requestedOrigin : 'full';
+  const hasExplicitOrigin = ORIGINS.has(requestedOrigin);
+  const from = hasExplicitOrigin ? requestedOrigin : 'full';
   const sittingId = from === 'mock' ? (text(params.get('sitting')) || null) : null;
-  return Object.freeze({ attemptId, adminTestId, anonId, from, sittingId });
+  const parsed = { attemptId, adminTestId, anonId, from, sittingId };
+  Object.defineProperty(parsed, 'fromSpecified', { value: hasExplicitOrigin, enumerable: false });
+  return Object.freeze(parsed);
 }
 
 export function readingReviewBackTarget(params) {
@@ -142,6 +145,7 @@ export function normalizeReadingReview(payload) {
   return Object.freeze({
     attemptId: payload.attempt_id == null ? null : text(payload.attempt_id),
     status: 'submitted',
+    testType: text(payload.test_type) === 'mini' ? 'mini' : 'full',
     practiceReview: payload.test_type === 'mini',
     selfPracticeEligible: payload.self_practice_eligible === true,
     testId: text(payload.test_id),
@@ -251,7 +255,11 @@ export function readingReviewNextActions(data, params) {
     && data.selfPracticeEligible === true
     && !params?.anonId
     && !['mock', 'admin', 'my-class'].includes(params?.from || '');
-  const retryOrigin = params?.from === 'mini' ? 'mini' : 'full';
+  const hasExplicitOrigin = params?.fromSpecified ?? Boolean(params?.from);
+  const inferredOrigin = (data.testType === 'mini' || data.practiceReview) ? 'mini' : 'full';
+  const retryOrigin = hasExplicitOrigin
+    ? (params.from === 'mini' ? 'mini' : 'full')
+    : inferredOrigin;
   return {
     retry: canRetry ? {
       href: `/core-player/launch?surface=reading_exam&test_id=${encodeURIComponent(text(data.testId))}&from=${retryOrigin}`,

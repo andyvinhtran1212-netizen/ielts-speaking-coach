@@ -9,14 +9,21 @@ vi.mock('next/font/google', () => ({
   Source_Serif_4: () => ({ variable: '--font-serif', className: 'font-serif' }),
 }));
 
+const getSearchMock = vi.fn();
+vi.mock('@/lib/grammar-api', () => ({
+  getSearch: (...args: unknown[]) => getSearchMock(...args),
+}));
+
 import { ReadingVocabShell } from '@/app/(authed-reading)/reading/vocab/page-shell';
 import { ReadingSkillShell } from '@/app/(authed-reading)/reading/skill/page-shell';
 import { ReadingTestShell } from '@/app/(authed-reading)/reading/test/page-shell';
 import { ReadingMiniTestShell } from '@/app/(authed-reading)/reading/mini-test/page-shell';
+import { SearchResults } from '@/app/(public-content)/grammar/search/page';
 import { GrammarSearchBody } from '@/app/(public-content)/grammar/search/grammar-search-view';
 
 afterEach(() => {
   cleanup();
+  getSearchMock.mockReset();
 });
 
 describe('D-017 rendered Reading library navigation labels', () => {
@@ -98,5 +105,60 @@ describe('D-017 rendered Grammar search "khoá" wording', () => {
     expect(useSelect.value).toBe('writing');
     const clearLink = within(form).getByRole('link', { name: 'Xóa bộ lọc' });
     expect(clearLink.getAttribute('href')).toBe('/grammar/search?q=tenses');
+  });
+
+  it('SearchResults resolves searchParams, filters mocked getSearch results by level and use, and skips getSearch on empty query', async () => {
+    render(await SearchResults({ searchParams: Promise.resolve({}) }));
+    expect(getSearchMock).not.toHaveBeenCalled();
+    expect(screen.getByText('Nhập từ khoá để tìm kiếm.')).toBeTruthy();
+
+    cleanup();
+    getSearchMock.mockResolvedValueOnce([
+      {
+        slug: 'present-perfect',
+        category: 'tenses',
+        title: 'Present Perfect',
+        level: 'intermediate',
+        writing_relevance: 'high',
+        speaking_relevance: 'medium',
+        reading_time: 5,
+        summary: 'Links past to present.',
+      },
+      {
+        slug: 'past-simple',
+        category: 'tenses',
+        title: 'Past Simple',
+        level: 'beginner',
+        writing_relevance: 'high',
+        reading_time: 4,
+      },
+      {
+        slug: 'hedging-spoken',
+        category: 'spoken-style',
+        title: 'Hedging Spoken',
+        level: 'intermediate',
+        writing_relevance: 'low',
+        speaking_relevance: 'high',
+        reading_time: 3,
+      },
+    ]);
+
+    render(
+      await SearchResults({
+        searchParams: Promise.resolve({ q: '  tenses  ', level: 'intermediate', use: 'writing' }),
+      }),
+    );
+
+    expect(getSearchMock).toHaveBeenCalledWith('tenses');
+    expect(screen.getByText('1 kết quả')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Present Perfect' })).toBeTruthy();
+    expect(screen.queryByText('Past Simple')).toBeNull();
+    expect(screen.queryByText('Hedging Spoken')).toBeNull();
+
+    const form = screen.getByRole('search', { name: 'Tìm và lọc bài Grammar' });
+    expect((within(form).getByLabelText('Từ khoá') as HTMLInputElement).value).toBe('  tenses  ');
+    expect((within(form).getByLabelText('Trình độ') as HTMLSelectElement).value).toBe('intermediate');
+    expect((within(form).getByLabelText('Mục tiêu') as HTMLSelectElement).value).toBe('writing');
+    expect(within(form).getByRole('link', { name: 'Xóa bộ lọc' }).getAttribute('href')).toBe('/grammar/search?q=tenses');
   });
 });

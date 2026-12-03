@@ -137,6 +137,21 @@ describe('native Reading review model', () => {
       readingReviewNextActions(publicPaper, readingReviewParams('?attempt_id=a1&from=mini'))?.retry?.href,
       '/core-player/launch?surface=reading_exam&test_id=RD-1&from=mini',
     );
+    // D-017 Medium #2: mini-test opened from Reading history (without ?from=) preserves mini origin,
+    // while explicit ?from=full / ?from=mini overrides stay respected.
+    const miniPaper = normalizeReadingReview(payload({ test_id: 'RD-MINI', test_type: 'mini', self_practice_eligible: true }));
+    assert.equal(
+      readingReviewNextActions(miniPaper, readingReviewParams('?attempt_id=a1'))?.retry?.href,
+      '/core-player/launch?surface=reading_exam&test_id=RD-MINI&from=mini',
+    );
+    assert.equal(
+      readingReviewNextActions(miniPaper, null)?.retry?.href,
+      '/core-player/launch?surface=reading_exam&test_id=RD-MINI&from=mini',
+    );
+    assert.equal(
+      readingReviewNextActions(miniPaper, readingReviewParams('?attempt_id=a1&from=full'))?.retry?.href,
+      '/core-player/launch?surface=reading_exam&test_id=RD-MINI&from=full',
+    );
 
     // Private class paper (or missing eligibility flag) hides retry regardless of ?from=.
     const privateClassPaper = normalizeReadingReview(payload({ test_id: 'RD-PRIV', self_practice_eligible: false }));

@@ -125,6 +125,24 @@ describe('progress model (FR-077)', () => {
       result: 'Band 7.0',
       warning: 'Một phần số liệu Reading chưa tải được, số trên có thể thiếu.',
     });
+    assert.deepEqual(readingRow({
+      skill: 'reading',
+      catalog: [{ group: 'test', label: 'Đề đầy đủ', count: 10, done: 0, href: '/reading/test' }],
+      history: [{ title: 'Private class paper', result: { band: 7.0, correct: 31, total: 40, pending: false }, href: '/reading/review?attempt_id=1' }],
+      degraded: [],
+    }), {
+      done: 'Chưa làm bài công khai nào',
+      result: 'Band 7.0',
+    });
+    assert.deepEqual(readingRow({
+      skill: 'reading',
+      catalog: [{ group: 'test', label: 'Đề đầy đủ', count: 10, done: 0, href: '/reading/test' }],
+      history: [],
+      degraded: [],
+    }), {
+      done: 'Chưa làm bài nào',
+      result: null,
+    });
     assert.equal(readingRow({ skill: 'reading', catalog: [], history: [], degraded: ['catalog'] }), null);
     assert.equal(readingRow(null), null);
   });

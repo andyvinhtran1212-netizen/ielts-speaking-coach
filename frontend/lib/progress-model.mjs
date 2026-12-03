@@ -76,7 +76,11 @@ export function readingRow(raw) {
   const facts = {
     done: catalogUnavailable
       ? 'Chưa đọc được số bài đã làm'
-      : done ? `${done} bài đã làm` : 'Chưa làm bài nào',
+      : done
+        ? `${done} bài đã làm`
+        : hub.history.length > 0
+          ? 'Chưa làm bài công khai nào'
+          : 'Chưa làm bài nào',
     result: latest ? resultCopy(latest.result) : null,
   };
   return hub.degraded.size > 0
