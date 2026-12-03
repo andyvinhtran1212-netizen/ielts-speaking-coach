@@ -44,6 +44,28 @@ await page.route('**/*', async (route) => {
       total: 1, total_complete: true, limit: 25, offset: 0, remaining: 1, remaining_today_classes: 1, overdue_hours: 24,
     });
   }
+  if (method === 'GET' && path === '/admin/instructor/queue') {
+    return json([{
+      review: {
+        id: 'r1',
+        essay_id: 'e1',
+        status: claimState,
+        claimed_by: claimedBy,
+        claimed_at: claimedBy ? now : null,
+        delivered_at: null,
+        instructor_note: null,
+        created_at: now,
+        updated_at: now,
+      },
+      essay_id: 'e1',
+      student_email: 'lan@local',
+      student_level: 3,
+      task_type: 'task2',
+      submitted_at: now,
+      age_hours: 1,
+      is_overdue: false,
+    }]);
+  }
   if (method === 'POST' && path === '/admin/instructor/reviews/r1/claim') {
     claimState = 'claimed'; claimedBy = adminId; claimedByName = 'admin-writing-instructor@local';
     return json({ id: 'r1', essay_id: 'e1', status: 'claimed', claimed_by: adminId });
