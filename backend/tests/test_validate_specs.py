@@ -2076,6 +2076,103 @@ def test_migration_path_requires_approved_high_risk_change(tmp_path: Path) -> No
     ) == []
 
 
+def test_migration_special_character_paths_reject_downgrade_and_match_preflight(
+    tmp_path: Path,
+) -> None:
+    root = _valid_repo(tmp_path, status="approved", risk="high")
+    _write(root / "backend/tests/test_example.py", "def test_works(): pass\n")
+    subprocess.run(["git", "add", "backend/tests/test_example.py"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "add test ref"], cwd=root, check=True)
+    base_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    subprocess.run(["git", "checkout", "-qb", "topic-special-mig"], cwd=root, check=True)
+    special_migrations = [
+        "supabase/migrations/audit\rname.sql",
+        "supabase/migrations/audit\nname.sql",
+        "backend/migrations/tệp mẫu.sql",
+    ]
+    for rel in special_migrations:
+        _write(root / rel, "-- migration\n")
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "special char migrations"], cwd=root, check=True)
+    head_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    preflight_script = REPO_ROOT / "scripts" / "hooks" / "pr-metadata-preflight.py"
+    preflight_out = subprocess.run(
+        [
+            "python3",
+            str(preflight_script),
+            "--root",
+            str(root),
+            "--base",
+            base_sha,
+            "--head",
+            head_sha,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert "Suggested Change class: high-risk" in preflight_out
+    joined_lines = [
+        line.split("Joined: ", 1)[1].strip()
+        for line in preflight_out.splitlines()
+        if "Joined: implementation=" in line
+    ]
+    assert len(joined_lines) == 1
+    implementation = joined_lines[0]
+    assert f"{head_sha[:12]}:supabase/migrations/audit\\x0dname.sql" in implementation
+    assert f"{head_sha[:12]}:supabase/migrations/audit\\x0aname.sql" in implementation
+    assert f"{head_sha[:12]}:backend/migrations/tệp mẫu.sql" in implementation
+
+    _, specs = validator.validate_repository(root)
+    for downgraded_class, spec_ref in (("small", "N/A"), ("feature", "FEAT-0001")):
+        downgrade_errors = validator.validate_pull_request(
+            _event(
+                root=root,
+                change_class=downgraded_class,
+                spec=spec_ref,
+                base_sha=base_sha,
+                head_sha=head_sha,
+                coverage=f"- FR-001 -> kind=test; ref=backend/tests/test_example.py::test_works; {implementation}",
+            ),
+            specs,
+            root,
+        )
+        assert any(
+            "migration paths require change class 'high-risk'" in error
+            and "supabase/migrations/audit\\x0dname.sql" in error
+            and "supabase/migrations/audit\\x0aname.sql" in error
+            and "backend/migrations/tệp mẫu.sql" in error
+            for error in downgrade_errors
+        )
+
+    assert validator.validate_pull_request(
+        _event(
+            root=root,
+            change_class="high-risk",
+            spec="FEAT-0001",
+            base_sha=base_sha,
+            head_sha=head_sha,
+            coverage=f"- FR-001 -> kind=test; ref=backend/tests/test_example.py::test_works; {implementation}",
+        ),
+        specs,
+        root,
+    ) == []
+
+
 def test_migration_classification_uses_topic_changes_from_merge_base(
     tmp_path: Path,
 ) -> None:

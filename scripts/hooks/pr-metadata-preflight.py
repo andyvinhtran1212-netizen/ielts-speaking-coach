@@ -3,18 +3,25 @@
 from __future__ import annotations
 
 import argparse
-import re
+import importlib.util
 import subprocess
 import sys
 from pathlib import Path
+
+_GIT_PATHS_SPEC = importlib.util.spec_from_file_location(
+    "_aver_git_paths", Path(__file__).resolve().parent / "lib" / "git_paths.py"
+)
+assert _GIT_PATHS_SPEC and _GIT_PATHS_SPEC.loader
+_git_paths = importlib.util.module_from_spec(_GIT_PATHS_SPEC)
+_GIT_PATHS_SPEC.loader.exec_module(_git_paths)
+
+HIGH_RISK_PATH_RE = _git_paths.HIGH_RISK_PATH_RE
 
 BASE_CANDIDATES = (
     "refs/remotes/origin/staging",
     "refs/remotes/swarm-sync/staging",
     "staging",
 )
-
-HIGH_RISK_PATH_RE = re.compile(r"^(?:backend|supabase)/migrations/.*\.sql\Z", re.DOTALL)
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -35,19 +42,8 @@ def _git_bytes(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     )
 
 
-def _decode_z_paths(raw: bytes) -> list[str]:
-    paths: list[str] = []
-    for part in raw.split(b"\x00"):
-        if part:
-            paths.append(part.decode("utf-8", errors="surrogateescape"))
-    return paths
-
-
-def _safe_display(value: str) -> str:
-    return "".join(
-        f"\\x{ord(ch):02x}" if ord(ch) < 0x20 or ord(ch) == 0x7F else ch
-        for ch in value
-    )
+_decode_z_paths = _git_paths.decode_z_paths
+_safe_display = _git_paths.safe_display_path
 
 
 def resolve_base(root: Path, explicit_base: str | None) -> str | None:
@@ -92,15 +88,13 @@ def collect_topic_units(root: Path, base_sha: str, head_sha: str) -> list[str]:
 def net_changed_paths(root: Path, base_sha: str, head_sha: str) -> list[str]:
     merge_base = _git(root, "merge-base", base_sha, head_sha)
     diff_base = merge_base.stdout.strip() if merge_base.returncode == 0 and merge_base.stdout.strip() else base_sha
-    diff = _git_bytes(root, "-c", "diff.renames=false", "diff", "--no-renames", "--name-only", "-z", diff_base, head_sha)
-    if diff.returncode != 0:
-        return []
-    return _decode_z_paths(diff.stdout)
+    ok, paths = _git_paths.git_net_changed_paths(root, diff_base, head_sha)
+    return paths if ok else []
 
 
 def recommended_change_class(root: Path, base_sha: str, head_sha: str) -> str:
     for path in net_changed_paths(root, base_sha, head_sha):
-        if HIGH_RISK_PATH_RE.fullmatch(path):
+        if _git_paths.is_high_risk_path(path):
             return "high-risk"
     return "small (or feature/hotfix matching spec risk)"
 

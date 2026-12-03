@@ -29,6 +29,7 @@ const RESOLVER = path.join(ROOT, 'scripts/hooks/lib/resolve-python.sh');
 const HOOK = path.join(ROOT, 'scripts/hooks/pre-push');
 const INSTALL = path.join(ROOT, 'scripts/hooks/install.sh');
 const PREFLIGHT = path.join(ROOT, 'scripts/hooks/pr-metadata-preflight.py');
+const GIT_PATHS = path.join(ROOT, 'scripts/hooks/lib/git_paths.py');
 
 const run = (cwd) => execFileSync('bash', [RESOLVER], { cwd, encoding: 'utf8' }).trim();
 
@@ -344,6 +345,7 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
       [HOOK, 'pre-push'],
       [INSTALL, 'install.sh'],
       [RESOLVER, 'lib/resolve-python.sh'],
+      [GIT_PATHS, 'lib/git_paths.py'],
       [PREFLIGHT, 'pr-metadata-preflight.py'],
     ]) {
       copyFileSync(source, path.join(hookDir, relative));

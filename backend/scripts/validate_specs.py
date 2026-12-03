@@ -10,6 +10,7 @@ classification fields in the PR template.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import subprocess
@@ -22,6 +23,12 @@ import yaml
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+_GIT_PATHS_SPEC = importlib.util.spec_from_file_location(
+    "_aver_git_paths", REPO_ROOT / "scripts" / "hooks" / "lib" / "git_paths.py"
+)
+assert _GIT_PATHS_SPEC and _GIT_PATHS_SPEC.loader
+_git_paths = importlib.util.module_from_spec(_GIT_PATHS_SPEC)
+_GIT_PATHS_SPEC.loader.exec_module(_git_paths)
 FEATURE_DIR_RE = re.compile(r"^(?P<number>\d{4})-[a-z0-9]+(?:-[a-z0-9]+)*$")
 SPEC_ID_RE = re.compile(r"^[A-Z][A-Z0-9]*-(?P<number>\d{4})$")
 REQUIREMENT_MARKER_RE = re.compile(
@@ -56,7 +63,7 @@ IMPLEMENTABLE_SPEC_STATUSES = {"approved", "implementing", "verified", "shipped"
 ALLOWED_EVIDENCE_RESULTS = {"PENDING", "PASS", "MANUAL", "N/A"}
 REQUIRED_FEATURE_FILES = ("spec.md", "plan.md", "tasks.md", "verification.md")
 HIGH_RISK_REQUIRED_FILES = ("ui-states.md", "rollout.md")
-HIGH_RISK_PATH_RE = re.compile(r"^(?:backend|supabase)/migrations/.*\.sql$")
+HIGH_RISK_PATH_RE = _git_paths.HIGH_RISK_PATH_RE
 LEGACY_SPEC_DIRS = {"general"}
 REQUIRED_FOUNDATION_FILES = (
     "README.md",
@@ -1070,24 +1077,10 @@ def _git_changed_paths(
     if merge_base.returncode != 0 or not merge_base.stdout.strip():
         return False, "", []
     merge_base_sha = merge_base.stdout.strip()
-    result = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(root),
-            "diff",
-            "--no-renames",
-            "--name-only",
-            merge_base_sha,
-            head_sha,
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode != 0:
+    ok, paths = _git_paths.git_net_changed_paths(root, merge_base_sha, head_sha)
+    if not ok:
         return False, "", []
-    return True, merge_base_sha, [path for path in result.stdout.splitlines() if path]
+    return True, merge_base_sha, paths
 
 
 def _git_requirement_approval_commit(
@@ -1174,10 +1167,7 @@ def _implementation_units(
 
 
 def _safe_topic_path_display(value: str) -> str:
-    return "".join(
-        f"\\x{ord(ch):02x}" if ord(ch) < 0x20 or ord(ch) == 0x7F else ch
-        for ch in value
-    )
+    return _git_paths.safe_display_path(value)
 
 
 def _topic_revision_paths(
@@ -1233,10 +1223,7 @@ def _topic_revision_paths(
         if paths.returncode != 0:
             return False, []
         changed_paths: set[str] = set()
-        for raw_part in paths.stdout.split(b"\x00"):
-            if not raw_part:
-                continue
-            rel = raw_part.decode("utf-8", errors="surrogateescape")
+        for rel in _git_paths.decode_z_paths(paths.stdout):
             if not rel.startswith("specs/"):
                 changed_paths.add(_safe_topic_path_display(rel))
         if changed_paths:
@@ -1343,11 +1330,11 @@ def validate_pull_request(
         if not diff_resolved:
             errors.append("pull request: cannot resolve base/head SHAs to classify changed paths")
         else:
-            high_risk_paths = sorted(path for path in changed_paths if HIGH_RISK_PATH_RE.fullmatch(path))
+            high_risk_paths = sorted(path for path in changed_paths if _git_paths.is_high_risk_path(path))
             if high_risk_paths and change_class != "high-risk":
                 errors.append(
                     "pull request: migration paths require change class 'high-risk': "
-                    + ", ".join(high_risk_paths)
+                    + ", ".join(_git_paths.safe_display_path(path) for path in high_risk_paths)
                 )
 
     constitution_path = "specs/_meta/constitution.md"
