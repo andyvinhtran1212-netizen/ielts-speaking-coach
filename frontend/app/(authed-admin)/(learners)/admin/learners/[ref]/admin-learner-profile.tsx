@@ -156,6 +156,8 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
     });
   }, []);
   const overviewSeq = useRef(0);
+  const detailAbortRef = useRef<AbortController | null>(null);
+  const overviewAbortRef = useRef<AbortController | null>(null);
   // Read through refs: the router object and the query are not stable across renders.
   const routerRef = useRef(router);
   routerRef.current = router;
@@ -168,18 +170,21 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
     // later one) is dropped.
     const capturedSession = sessionId;
     if (learnerRef !== learnerRefNow.current || capturedSession !== sessionIdRef.current) return;
+    detailAbortRef.current?.abort();
+    const controller = new AbortController();
+    detailAbortRef.current = controller;
     const id = ++detailSeq.current;
     setErrorFor(null);
     setDetailFor((prev) => (prev && prev.session === capturedSession ? prev : null));
     try {
-      const out = await getLearnerDetail(learnerRef);
+      const out = await getLearnerDetail(learnerRef, controller.signal);
       // A reload started on a previous profile or admin session is dropped.
-      if (id !== detailSeq.current || learnerRef !== learnerRefNow.current || sessionIdRef.current !== capturedSession) return;
+      if (controller.signal.aborted || id !== detailSeq.current || learnerRef !== learnerRefNow.current || sessionIdRef.current !== capturedSession) return;
       const canonical = canonicalHref(learnerRef, out.canonical_ref, queryRef.current);
       if (canonical) { routerRef.current.replace(canonical); return; }
       setDetailFor({ session: capturedSession, detail: out });
     } catch (caught) {
-      if (id !== detailSeq.current || learnerRef !== learnerRefNow.current || sessionIdRef.current !== capturedSession) return;
+      if (controller.signal.aborted || (caught as { name?: string })?.name === 'AbortError' || id !== detailSeq.current || learnerRef !== learnerRefNow.current || sessionIdRef.current !== capturedSession) return;
       console.warn('[admin-learner-profile] detail load failed', caught);
       setErrorFor({ session: capturedSession, text: (caught as { status?: number })?.status === 404 ? 'Không tìm thấy học viên này.' : messageOf(caught) });
     }
@@ -188,23 +193,32 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   const loadOverview = useCallback(async () => {
     const capturedSession = sessionId;
     if (learnerRef !== learnerRefNow.current || capturedSession !== sessionIdRef.current) return;
+    overviewAbortRef.current?.abort();
+    const controller = new AbortController();
+    overviewAbortRef.current = controller;
     const id = ++overviewSeq.current;
     setOverviewFor((prev) => (prev && prev.session === capturedSession ? { ...prev, error: null } : null));
     try {
-      const out = await getLearnerOverview(learnerRef);
-      if (id === overviewSeq.current && learnerRef === learnerRefNow.current && sessionIdRef.current === capturedSession) {
+      const out = await getLearnerOverview(learnerRef, controller.signal);
+      if (!controller.signal.aborted && id === overviewSeq.current && learnerRef === learnerRefNow.current && sessionIdRef.current === capturedSession) {
         setOverviewFor({ session: capturedSession, overview: out, error: null });
       }
     } catch (caught) {
-      if (id !== overviewSeq.current || learnerRef !== learnerRefNow.current || sessionIdRef.current !== capturedSession) return;
+      if (controller.signal.aborted || (caught as { name?: string })?.name === 'AbortError' || id !== overviewSeq.current || learnerRef !== learnerRefNow.current || sessionIdRef.current !== capturedSession) return;
       console.warn('[admin-learner-profile] overview load failed', caught);
       setOverviewFor({ session: capturedSession, overview: null, error: messageOf(caught) });
     }
   }, [learnerRef, sessionId]);
 
-  useEffect(() => { void loadDetail(); }, [loadDetail]);
+  useEffect(() => {
+    void loadDetail();
+    return () => { detailAbortRef.current?.abort(); };
+  }, [loadDetail]);
   const loaded = detail !== null;
-  useEffect(() => { if (tab === 'tong-quan' && loaded) void loadOverview(); }, [tab, loaded, loadOverview]);
+  useEffect(() => {
+    if (tab === 'tong-quan' && loaded) void loadOverview();
+    return () => { overviewAbortRef.current?.abort(); };
+  }, [tab, loaded, loadOverview]);
 
   const failed = new Set(overview?.sources_failed ?? []);
   const alerts = alertsView(overview?.alerts);

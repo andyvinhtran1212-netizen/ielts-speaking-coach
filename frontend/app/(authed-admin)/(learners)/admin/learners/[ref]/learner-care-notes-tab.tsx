@@ -281,6 +281,35 @@ export function LearnerCareNotesTab({
     try {
       await createCareNote(learnerRef, checked.payload);
       if (ctxRef.current !== capturedCtx) return;
+      if (!mounted.current) {
+        updateState(capturedCtx, (prev) => ({
+          ...prev,
+          body: '',
+          nextAction: '',
+          dueOn: '',
+          formError: null,
+          unverifiedCreate: false,
+        }));
+        await onChangedRef.current(null, { reloadNotes: true });
+        return;
+      }
+      const readResult = await loadNotes();
+      if (ctxRef.current !== capturedCtx) return;
+      if (!readResult.ok) {
+        const msg = 'Đã lưu ghi chú nhưng chưa đọc lại được danh sách. Nhấn Tải lại ghi chú trước khi thử lại.';
+        updateState(capturedCtx, (prev) => ({
+          ...prev,
+          formError: msg,
+          unverifiedCreate: true,
+          reloadPrompt: {
+            ctx: capturedCtx,
+            text: msg,
+            lockCreate: true,
+            lockNotes: true,
+          },
+        }));
+        return;
+      }
       updateState(capturedCtx, (prev) => ({
         ...prev,
         body: '',
@@ -289,12 +318,6 @@ export function LearnerCareNotesTab({
         formError: null,
         unverifiedCreate: false,
       }));
-      if (!mounted.current) {
-        await onChangedRef.current(null, { reloadNotes: true });
-        return;
-      }
-      await loadNotes();
-      if (ctxRef.current !== capturedCtx) return;
       await onChangedRef.current(
         mounted.current ? { kind: 'success', text: 'Đã lưu ghi chú chăm sóc.' } : null,
         mounted.current ? undefined : { reloadNotes: true },
@@ -337,8 +360,22 @@ export function LearnerCareNotesTab({
         await onChangedRef.current(null, { reloadNotes: true });
         return;
       }
-      await loadNotes();
+      const readResult = await loadNotes();
       if (ctxRef.current !== capturedCtx) return;
+      if (!readResult.ok) {
+        const msg = 'Đã cập nhật trạng thái nhưng chưa đọc lại được danh sách. Nhấn Tải lại ghi chú trước khi thử lại.';
+        updateState(capturedCtx, (prev) => ({
+          ...prev,
+          actionError: msg,
+          reloadPrompt: {
+            ctx: capturedCtx,
+            text: msg,
+            lockCreate: false,
+            lockNotes: true,
+          },
+        }));
+        return;
+      }
       await onChangedRef.current(
         mounted.current ? { kind: 'success', text: markDone ? 'Đã đánh dấu xong.' : 'Đã mở lại ghi chú.' } : null,
         mounted.current ? undefined : { reloadNotes: true },
@@ -390,9 +427,23 @@ export function LearnerCareNotesTab({
         await onChangedRef.current(null, { reloadNotes: true });
         return;
       }
-      setEditing(null);
-      await loadNotes();
+      const readResult = await loadNotes();
       if (ctxRef.current !== capturedCtx) return;
+      if (!readResult.ok) {
+        const msg = 'Đã lưu chỉnh sửa nhưng chưa đọc lại được danh sách. Nhấn Tải lại ghi chú trước khi thử lại.';
+        updateState(capturedCtx, (prev) => ({
+          ...prev,
+          editError: msg,
+          reloadPrompt: {
+            ctx: capturedCtx,
+            text: msg,
+            lockCreate: false,
+            lockNotes: true,
+          },
+        }));
+        return;
+      }
+      setEditing(null);
       await onChangedRef.current(
         mounted.current ? { kind: 'success', text: 'Đã cập nhật ghi chú chăm sóc.' } : null,
         mounted.current ? undefined : { reloadNotes: true },
@@ -434,9 +485,23 @@ export function LearnerCareNotesTab({
         await onChangedRef.current(null, { reloadNotes: true });
         return;
       }
-      setDeleting(null);
-      await loadNotes();
+      const readResult = await loadNotes();
       if (ctxRef.current !== capturedCtx) return;
+      setDeleting(null);
+      if (!readResult.ok) {
+        const msg = 'Đã xoá ghi chú nhưng chưa đọc lại được danh sách. Nhấn Tải lại ghi chú trước khi thử lại.';
+        updateState(capturedCtx, (prev) => ({
+          ...prev,
+          actionError: msg,
+          reloadPrompt: {
+            ctx: capturedCtx,
+            text: msg,
+            lockCreate: false,
+            lockNotes: true,
+          },
+        }));
+        return;
+      }
       await onChangedRef.current(
         mounted.current ? { kind: 'success', text: 'Đã xoá ghi chú chăm sóc.' } : null,
         mounted.current ? undefined : { reloadNotes: true },
@@ -457,14 +522,19 @@ export function LearnerCareNotesTab({
           },
         }));
         if (!mounted.current) await onChangedRef.current(null);
-      } else {
-        if (mounted.current) setDeleteError(info.text);
-        if (info.reloadRecommended) {
-          updateState(capturedCtx, (prev) => ({
-            ...prev,
-            reloadPrompt: { ctx: capturedCtx, text: info.text, lockCreate: false, lockNotes: false },
-          }));
+      } else if (info.reloadRecommended) {
+        if (mounted.current) {
+          setDeleting(null);
+          setDeleteError(null);
         }
+        updateState(capturedCtx, (prev) => ({
+          ...prev,
+          actionError: info.text,
+          reloadPrompt: { ctx: capturedCtx, text: info.text, lockCreate: false, lockNotes: true },
+        }));
+        if (!mounted.current) await onChangedRef.current(null);
+      } else if (mounted.current) {
+        setDeleteError(info.text);
       }
     } finally {
       updateState(capturedCtx, (prev) => (prev.busy ? { ...prev, busy: false } : prev));

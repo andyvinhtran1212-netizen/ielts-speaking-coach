@@ -102,19 +102,36 @@ export type CareNoteWire = CareNotesWire['items'][number];
 export type CareNoteInWire = components['schemas']['CareNoteIn'];
 export type CareNotePatchWire = components['schemas']['CareNotePatch'];
 
-function verifiedCareNote(out: unknown): CareNoteWire {
+type ExpectedCareNoteFields = {
+  id?: string;
+  body?: string | null;
+  next_action?: string | null;
+  due_on?: string | null;
+  done?: boolean | null;
+};
+
+function verifiedCareNote(out: unknown, expected?: ExpectedCareNoteFields): CareNoteWire {
   if (typeof out === 'object' && out !== null && 'note' in out) {
-    const note = (out as { note?: unknown }).note;
+    const note = (out as { note?: unknown }).note as Record<string, unknown> | null | undefined;
     if (
       typeof note === 'object'
       && note !== null
       && 'id' in note
-      && typeof (note as { id?: unknown }).id === 'string'
-      && (note as { id: string }).id.trim().length > 0
+      && typeof note.id === 'string'
+      && note.id.trim().length > 0
       && 'body' in note
-      && typeof (note as { body?: unknown }).body === 'string'
+      && typeof note.body === 'string'
     ) {
-      return note as CareNoteWire;
+      const idOk = expected?.id === undefined || note.id === expected.id;
+      const bodyOk = expected?.body == null || note.body === expected.body;
+      const nextActionOk = expected?.next_action === undefined
+        || (note.next_action ?? null) === (expected.next_action || null);
+      const dueOnOk = expected?.due_on === undefined
+        || (note.due_on ?? null) === (expected.due_on || null);
+      const doneOk = expected?.done == null || Boolean(note.done_at) === expected.done;
+      if (idOk && bodyOk && nextActionOk && dueOnOk && doneOk) {
+        return note as unknown as CareNoteWire;
+      }
     }
   }
   throw new Error('Máy chủ chưa xác nhận việc lưu ghi chú. Tải lại danh sách trước khi thử lại.');
@@ -125,8 +142,17 @@ export function getCareNotes(ref: string, signal?: AbortSignal): Promise<CareNot
 }
 
 export async function createCareNote(ref: string, body: CareNoteInWire): Promise<CareNoteWire> {
-  const out = await postBrowserJsonAtWith('/admin/learners/{ref}/care-notes', `${refPath(ref)}/care-notes`, body);
-  return verifiedCareNote(out);
+  const out = await postBrowserJsonAtWith(
+    '/admin/learners/{ref}/care-notes',
+    `${refPath(ref)}/care-notes`,
+    body,
+    { rejectUnauthorized: true },
+  );
+  return verifiedCareNote(out, {
+    body: body.body,
+    ...(body.next_action !== undefined ? { next_action: body.next_action } : {}),
+    ...(body.due_on !== undefined ? { due_on: body.due_on } : {}),
+  });
 }
 
 export async function updateCareNote(noteId: string, body: CareNotePatchWire): Promise<CareNoteWire> {
@@ -134,8 +160,15 @@ export async function updateCareNote(noteId: string, body: CareNotePatchWire): P
     '/admin/care-notes/{note_id}',
     `/admin/care-notes/${encodeURIComponent(noteId)}`,
     body,
+    { rejectUnauthorized: true },
   );
-  return verifiedCareNote(out);
+  return verifiedCareNote(out, {
+    id: noteId,
+    ...(body.body !== undefined ? { body: body.body } : {}),
+    ...(body.next_action !== undefined ? { next_action: body.next_action } : {}),
+    ...(body.due_on !== undefined ? { due_on: body.due_on } : {}),
+    ...(body.done !== undefined ? { done: body.done } : {}),
+  });
 }
 
 export function deleteCareNote(noteId: string): Promise<ApiDeleteJson<'/admin/care-notes/{note_id}'>> {

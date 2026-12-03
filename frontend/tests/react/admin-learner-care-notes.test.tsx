@@ -84,6 +84,7 @@ const api = {
   postWith: vi.fn(),
   post: vi.fn(),
   patch: vi.fn(),
+  patchWith: vi.fn(),
   deleteWith: vi.fn(),
 };
 
@@ -100,7 +101,8 @@ beforeEach(() => {
   });
   api.postWith.mockReset();
   api.post.mockReset();
-  api.patch.mockReset();
+  api.patchWith.mockReset();
+  api.patchWith.mockReset();
   api.deleteWith.mockReset().mockResolvedValue(null);
   Object.assign(window, { api });
 });
@@ -172,7 +174,7 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
       `/admin/learners/${U}/care-notes`,
       { body: 'Nhắc nộp bài Writing', next_action: 'Gọi kiểm tra', due_on: '2026-11-25' },
       undefined,
-      undefined,
+      { rejectUnauthorized: true },
     );
     expect(await screen.findByText('Nhắc nộp bài Writing')).toBeTruthy();
     expect((screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement).value).toBe('');
@@ -186,7 +188,7 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
       }
       return Promise.resolve(detail());
     });
-    api.patch.mockImplementation(async (_path: string, body: { done?: boolean }) => {
+    api.patchWith.mockImplementation(async (_path: string, body: { done?: boolean }) => {
       doneAt = body.done ? '2026-11-17T05:00:00Z' : null;
       return { note: { ...lockedNote, done_at: doneAt } };
     });
@@ -195,16 +197,16 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     await screen.findByText('Ghi chú quá hạn 24h');
     fireEvent.click(screen.getByRole('button', { name: 'Đánh dấu xong' }));
     await screen.findByText('Đã đánh dấu xong.');
-    expect(api.patch).toHaveBeenCalledWith('/admin/care-notes/note-2', { done: true });
+    expect(api.patchWith).toHaveBeenCalledWith('/admin/care-notes/note-2', { done: true }, undefined, { rejectUnauthorized: true });
     await screen.findByRole('button', { name: 'Mở lại' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Mở lại' }));
     await screen.findByText('Đã mở lại ghi chú.');
-    expect(api.patch).toHaveBeenLastCalledWith('/admin/care-notes/note-2', { done: false });
+    expect(api.patchWith).toHaveBeenLastCalledWith('/admin/care-notes/note-2', { done: false }, undefined, { rejectUnauthorized: true });
   });
 
   it('edits inline cleanly and surfaces 503 care_note_saved_unreadable without retrying', async () => {
-    api.patch.mockRejectedValueOnce(
+    api.patchWith.mockRejectedValueOnce(
       Object.assign(new Error('Đã lưu thay đổi nhưng chưa đọc lại được. Tải lại trang, đừng gửi lại.'), {
         status: 503,
         code: 'care_note_saved_unreadable',
@@ -223,10 +225,10 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     expect(alert.textContent).toContain('Đã lưu thay đổi nhưng chưa đọc lại được. Tải lại trang, đừng gửi lại.');
     expect(within(alert).getByRole('button', { name: 'Tải lại ghi chú' })).toBeTruthy();
     expect(screen.queryByText('Đã cập nhật ghi chú chăm sóc.')).toBeNull();
-    expect(api.patch).toHaveBeenCalledTimes(1);
+    expect(api.patchWith).toHaveBeenCalledTimes(1);
   });
 
-  it('requires confirm before deleting and displays 409 note_locked on delete refusal', async () => {
+  it('requires confirm before deleting and closes modal + locks actions on 409 note_locked until reload', async () => {
     render(<AdminLearnerProfile learnerRef={U} />);
     await screen.findByText('Đã trao đổi lộ trình Task 2');
 
@@ -240,7 +242,10 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
       Object.assign(new Error('Ghi chú đã hết hạn xoá.'), { status: 409, code: 'note_locked' }),
     );
     fireEvent.click(within(dlg).getByRole('button', { name: 'Xoá ghi chú' }));
-    await within(dlg).findByText('Ghi chú đã hết hạn xoá.');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const reloadBtn = await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    expect(screen.getAllByText('Ghi chú đã hết hạn xoá.').length).toBeGreaterThanOrEqual(1);
+    expect((within(card).getByRole('button', { name: 'Xoá' }) as HTMLButtonElement).disabled).toBe(true);
     expect(api.deleteWith).toHaveBeenCalledWith(
       '/admin/care-notes/note-1',
       undefined,
@@ -248,8 +253,12 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
       { noRedirect: false, rejectUnauthorized: true, signal: undefined },
     );
 
+    fireEvent.click(reloadBtn);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Tải lại ghi chú' })).toBeNull());
+    fireEvent.click(within(card).getByRole('button', { name: 'Xoá' }));
+    const dlg2 = screen.getByRole('dialog');
     api.deleteWith.mockResolvedValueOnce(null);
-    fireEvent.click(within(dlg).getByRole('button', { name: 'Xoá ghi chú' }));
+    fireEvent.click(within(dlg2).getByRole('button', { name: 'Xoá ghi chú' }));
     await screen.findByText('Đã xoá ghi chú chăm sóc.');
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -271,7 +280,7 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
       if (String(path).endsWith('/care-notes')) return Promise.resolve({ items: [editableNote] });
       return Promise.resolve(detail());
     });
-    api.patch.mockResolvedValueOnce({ note: { ...editableNote, body: 'Đã cập nhật nội dung' } });
+    api.patchWith.mockResolvedValueOnce({ note: { ...editableNote, body: 'Đã cập nhật nội dung' } });
 
     const { rerender } = render(<AdminLearnerProfile learnerRef={U} />);
     await screen.findByRole('link', { name: 'Thêm ghi chú' });
@@ -286,14 +295,14 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     fireEvent.click(within(card).getByRole('button', { name: 'Sửa' }));
     // Unchanged save closes without network call
     fireEvent.click(within(card).getByRole('button', { name: 'Lưu thay đổi' }));
-    expect(api.patch).not.toHaveBeenCalled();
+    expect(api.patchWith).not.toHaveBeenCalled();
 
     // Changed body sends minimal patch payload
     fireEvent.click(within(card).getByRole('button', { name: 'Sửa' }));
     fireEvent.change(within(card).getByLabelText('Sửa nội dung ghi chú'), { target: { value: 'Đã cập nhật nội dung' } });
     fireEvent.click(within(card).getByRole('button', { name: 'Lưu thay đổi' }));
     await screen.findByText('Đã cập nhật ghi chú chăm sóc.');
-    expect(api.patch).toHaveBeenCalledWith('/admin/care-notes/note-1', { body: 'Đã cập nhật nội dung' });
+    expect(api.patchWith).toHaveBeenCalledWith('/admin/care-notes/note-1', { body: 'Đã cập nhật nội dung' }, undefined, { rejectUnauthorized: true });
   });
 
   it('drops late care-note creation result after switching to another learner', async () => {
@@ -337,7 +346,7 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
       }
       return Promise.resolve(detail());
     });
-    api.patch.mockImplementationOnce(async () => {
+    api.patchWith.mockImplementationOnce(async () => {
       serverDoneAt = '2026-11-17T06:00:00Z';
       throw Object.assign(new Error('Đã lưu thay đổi nhưng chưa đọc lại được. Tải lại trang, đừng gửi lại.'), {
         status: 503,
@@ -359,7 +368,7 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
 
     // Clicking locked action does not fire a duplicate PATCH.
     fireEvent.click(within(card).getByRole('button', { name: 'Đánh dấu xong' }));
-    expect(api.patch).toHaveBeenCalledTimes(1);
+    expect(api.patchWith).toHaveBeenCalledTimes(1);
 
     // First reload fails: reconcile lock and banner MUST remain intact.
     fireEvent.click(within(alert).getByRole('button', { name: 'Tải lại ghi chú' }));
@@ -487,7 +496,7 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
 
     // Admin sees the POST was not recorded and explicitly unlocks to retry once.
     api.postWith.mockResolvedValueOnce({
-      note: { ...editableNote, id: 'note-retried', body: 'Ghi chú trùng nội dung cũ' },
+      note: { ...editableNote, id: 'note-retried', body: 'Ghi chú trùng nội dung cũ', next_action: null, due_on: null },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Cho phép gửi lại' }));
     expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(false);
@@ -505,7 +514,7 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
         author: 'Cô Hà', at: '2026-11-17T03:00:00Z', text: currentBody,
       }));
     });
-    api.patch.mockImplementationOnce(async (_path: string, body: { body?: string }) => {
+    api.patchWith.mockImplementationOnce(async (_path: string, body: { body?: string }) => {
       currentBody = body.body ?? currentBody;
       throw Object.assign(new Error('Đã lưu thay đổi nhưng chưa đọc lại được. Tải lại trang, đừng gửi lại.'), {
         status: 503,
@@ -614,7 +623,7 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     expect((screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement).disabled).toBe(true);
 
     // Now the in-flight write resolves on the server: reopened tab MUST reload and display the new note.
-    const created = { ...editableNote, id: 'note-reopened', body: 'Bản mới sau khi quay lại tab' };
+    const created = { ...editableNote, id: 'note-reopened', body: 'Bản mới sau khi quay lại tab', next_action: null, due_on: null };
     notes = [created, initialNote];
     await act(async () => {
       resolveCreate({ note: created });
@@ -742,7 +751,7 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
   });
 
   it('treats 503 care_notes_unavailable on PATCH as indeterminate and requires reload before retrying', async () => {
-    api.patch.mockRejectedValueOnce(
+    api.patchWith.mockRejectedValueOnce(
       Object.assign(new Error('Chưa kết nối được bảng ghi chú chăm sóc.'), {
         status: 503,
         code: 'care_notes_unavailable',
@@ -829,7 +838,7 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
   });
 
   it('preserves inline edit draft across indeterminate PATCH error, tab switch, and reload without duplicate PATCH', async () => {
-    api.patch.mockRejectedValueOnce(
+    api.patchWith.mockRejectedValueOnce(
       Object.assign(new Error('Chưa kết nối được bảng ghi chú chăm sóc.'), {
         status: 503,
         code: 'care_notes_unavailable',
@@ -875,7 +884,7 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     const returnedEdit = await screen.findByLabelText('Sửa nội dung ghi chú') as HTMLTextAreaElement;
     expect(returnedEdit.value).toBe('Bản sửa cần giữ lại sau 503');
     expect((screen.getByRole('button', { name: 'Lưu thay đổi' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(api.patch).toHaveBeenCalledTimes(1);
+    expect(api.patchWith).toHaveBeenCalledTimes(1);
 
     // Reload unchanged note: edit draft stays open and unlocked so admin can retry cleanly.
     fireEvent.click(screen.getByRole('button', { name: 'Tải lại ghi chú' }));
@@ -915,7 +924,7 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
 
   it('rejects partial care note rows missing is_initial or editable so an active edit draft is never wiped', async () => {
     let listRead = 0;
-    api.patch.mockRejectedValueOnce(new Error('503 timeout'));
+    api.patchWith.mockRejectedValueOnce(new Error('503 timeout'));
     api.getWith.mockImplementation((path: string) => {
       if (String(path).endsWith('/overview')) {
         return Promise.resolve({
@@ -1000,7 +1009,7 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
 
     // Switch to Tổng quan, trigger an unmounted write while switching back to Ghi chú: reloadKey GET holds resend disabled!
     let resolveDone: (v: unknown) => void = () => undefined;
-    api.patch.mockImplementationOnce(() => new Promise((resolve) => { resolveDone = resolve; }));
+    api.patchWith.mockImplementationOnce(() => new Promise((resolve) => { resolveDone = resolve; }));
     const card = screen.getByText('Đã trao đổi lộ trình Task 2').closest('.lp-note-card') as HTMLElement;
     fireEvent.click(within(card).getByRole('button', { name: 'Đánh dấu xong' }));
     fireEvent.click(screen.getByRole('link', { name: 'Tổng quan' }));
@@ -1100,7 +1109,7 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     expect(draftSecondA.value).toBe('');
     fireEvent.change(draftSecondA, { target: { value: 'Nháp A lần 2' } });
     await act(async () => {
-      resolveCreateA({ note: { ...editableNote, id: 'note-old-a', body: 'Nháp A lần 1' } });
+      resolveCreateA({ note: { ...editableNote, id: 'note-old-a', body: 'Nháp A lần 1', next_action: null, due_on: null } });
       await Promise.resolve();
     });
     expect((screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement).value).toBe('Nháp A lần 2');
@@ -1108,7 +1117,7 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
 
     // Verify loadDetail fired by admin-1 write drops if admin swaps admin-1 -> admin-2 while detail GET is pending.
     holdDetailRead = true;
-    api.postWith.mockResolvedValueOnce({ note: { ...editableNote, id: 'note-new-a', body: 'Nháp A lần 2' } });
+    api.postWith.mockResolvedValueOnce({ note: { ...editableNote, id: 'note-new-a', body: 'Nháp A lần 2', next_action: null, due_on: null } });
     fireEvent.click(screen.getByRole('button', { name: 'Lưu ghi chú' }));
     await waitFor(() => expect(heldDetailReads).toBe(1));
 
@@ -1177,5 +1186,128 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     expect(screen.queryByText('Hồ sơ Của Admin 2')).toBeNull();
     await waitFor(() => expect(detailReads).toBe(3));
     await screen.findByText('Học viên Đổi Lần 3');
+  });
+
+  it('aborts in-flight getLearnerDetail AbortSignal when admin switches on same URL and ignores late 401/AbortError', async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    let rejectAdmin1: (err: unknown) => void = () => undefined;
+    let resolveAdmin2: (v: unknown) => void = () => undefined;
+    let reads = 0;
+
+    api.getWith.mockImplementation((path: string, _query?: unknown, opts?: { signal?: AbortSignal }) => {
+      if (String(path).endsWith('/care-notes')) return Promise.resolve({ items: [editableNote, initialNote] });
+      if (String(path).endsWith('/overview')) {
+        return Promise.resolve({
+          sources_failed: [],
+          alerts: { open: [], checked_off: [], undecided: [] },
+          goal: { admin: { target_band: null, target_date: null }, learner: { target_band: null, exam_date: null }, conflict: false, estimated_band: null },
+          continuity: { weeks: [], streak_days: 0, minutes_this_week: 0, minutes_last_week: 0 },
+          assigned: { on_time: 0, late: 0, missing: 0, undecided: 0, open: [], overdue: [] },
+          scores: { grammar: [], writing: [], speaking: [], mock: [], milestones: null },
+          side: { due_notes: [], courses: null, credits_left: null, credits_carried: null },
+        });
+      }
+      reads += 1;
+      signals.push(opts?.signal);
+      if (reads === 1) return new Promise((_r, reject) => { rejectAdmin1 = reject; });
+      return new Promise((resolve) => { resolveAdmin2 = resolve; });
+    });
+
+    const { rerender } = render(<AdminLearnerProfile learnerRef={U} />);
+    await waitFor(() => expect(reads).toBe(1));
+    expect(signals[0]?.aborted).toBe(false);
+
+    me.id = 'admin-2';
+    rerender(<AdminLearnerProfile learnerRef={U} />);
+    await waitFor(() => expect(reads).toBe(2));
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
+
+    // Late 401/AbortError from aborted admin-1 read must not render an error or replace admin-2 loading state.
+    await act(async () => {
+      rejectAdmin1(Object.assign(new Error('Unauthorized'), { status: 401, name: 'AbortError' }));
+      await Promise.resolve();
+    });
+    expect(screen.queryByText(/Chưa tải được hồ sơ/)).toBeNull();
+    expect(screen.getByText('Đang tải…')).toBeTruthy();
+
+    await act(async () => {
+      resolveAdmin2(detail(U, 'Hồ sơ Admin 2 Sau Abort'));
+      await Promise.resolve();
+    });
+    await screen.findByText('Hồ sơ Admin 2 Sau Abort');
+  });
+
+  it('rejects PATCH returning mismatched note.id and surfaces 401 auth errors on POST/PATCH without indeterminate null', async () => {
+    api.patchWith.mockResolvedValueOnce({ note: { ...editableNote, id: 'wrong-note-id', body: 'Đã sửa' } });
+
+    render(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Đã trao đổi lộ trình Task 2');
+
+    const card = screen.getByText('Đã trao đổi lộ trình Task 2').closest('.lp-note-card') as HTMLElement;
+    fireEvent.click(within(card).getByRole('button', { name: 'Sửa' }));
+    fireEvent.change(within(card).getByLabelText('Sửa nội dung ghi chú'), { target: { value: 'Đã sửa' } });
+    fireEvent.click(within(card).getByRole('button', { name: 'Lưu thay đổi' }));
+
+    await screen.findByText(/Máy chủ chưa xác nhận việc lưu ghi chú/);
+    expect(screen.queryByText('Đã cập nhật ghi chú chăm sóc.')).toBeNull();
+    expect((within(card).getByLabelText('Sửa nội dung ghi chú') as HTMLTextAreaElement).value).toBe('Đã sửa');
+    expect(api.patchWith).toHaveBeenCalledWith(
+      '/admin/care-notes/note-1',
+      { body: 'Đã sửa' },
+      undefined,
+      { rejectUnauthorized: true },
+    );
+
+    const reloadBtn = await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    fireEvent.click(reloadBtn);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Tải lại ghi chú' })).toBeNull());
+
+    // 401 auth rejection on PATCH surfaces auth notice cleanly (edit form stays open after reloadAll).
+    api.patchWith.mockRejectedValueOnce(Object.assign(new Error('Phiên đăng nhập đã hết hạn.'), { status: 401 }));
+    fireEvent.change(within(card).getByLabelText('Sửa nội dung ghi chú'), { target: { value: 'Thử 401 PATCH' } });
+    fireEvent.click(within(card).getByRole('button', { name: 'Lưu thay đổi' }));
+    await screen.findByText(/Phiên đăng nhập đã hết hạn\./);
+    fireEvent.click(within(card).getByRole('button', { name: 'Huỷ' }));
+
+    // 401 auth rejection on POST surfaces auth notice cleanly with rejectUnauthorized: true.
+    api.postWith.mockRejectedValueOnce(Object.assign(new Error('Phiên đăng nhập đã hết hạn.'), { status: 401 }));
+    fireEvent.change(screen.getByLabelText('Nội dung ghi chú'), { target: { value: 'Thử 401 POST' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu ghi chú' }));
+    await screen.findByText(/Phiên đăng nhập đã hết hạn\./);
+    expect(api.postWith).toHaveBeenLastCalledWith(
+      `/admin/learners/${U}/care-notes`,
+      { body: 'Thử 401 POST', next_action: null, due_on: null },
+      undefined,
+      { rejectUnauthorized: true },
+    );
+  });
+
+  it('keeps draft and unverifiedCreate lock if loadNotes read-back fails right after POST succeeds', async () => {
+    let notesReads = 0;
+    api.getWith.mockImplementation((path: string) => {
+      if (String(path).endsWith('/care-notes')) {
+        notesReads += 1;
+        if (notesReads === 2) return Promise.reject(Object.assign(new Error('503 readback failed'), { status: 503 }));
+        return Promise.resolve({ items: [editableNote, initialNote] });
+      }
+      return Promise.resolve(detail());
+    });
+    api.postWith.mockResolvedValueOnce({
+      note: { ...editableNote, id: 'note-created-unread', body: 'Nháp sau readback lỗi', next_action: null, due_on: null },
+    });
+
+    render(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Đã trao đổi lộ trình Task 2');
+
+    const textarea = screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: 'Nháp sau readback lỗi' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu ghi chú' }));
+
+    await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    expect(screen.getAllByText(/chưa đọc lại được danh sách/i).length).toBeGreaterThanOrEqual(1);
+    expect(textarea.value).toBe('Nháp sau readback lỗi');
+    expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText('Đã lưu ghi chú chăm sóc.')).toBeNull();
   });
 });
