@@ -105,10 +105,22 @@ resolve_push_base() {
 }
 
 SKIP_PYTEST=1
-TOUCHED_SPECS=0
 HAS_REFS=0
-FIRST_LOCAL_OID=""
 IS_TOPIC_PUSH=1
+SPEC_OIDS=()
+TOPIC_OIDS=()
+
+add_unique_oid() {
+  local oid="$1"
+  shift
+  local existing
+  for existing in "$@"; do
+    if [ "$existing" = "$oid" ]; then
+      return 1
+    fi
+  done
+  return 0
+}
 
 if [ "${PREPUSH_FORCE:-0}" = "1" ]; then
   SKIP_PYTEST=0
@@ -119,12 +131,12 @@ if [ ! -t 0 ]; then
     [ -z "$local_ref" ] && continue
     remote_oid="${remote_oid:-$ZERO_OID}"
     HAS_REFS=1
-    [ -z "$FIRST_LOCAL_OID" ] && FIRST_LOCAL_OID="$local_oid"
 
-    case "$local_ref" in refs/tags/*) SKIP_PYTEST=0; IS_TOPIC_PUSH=0 ;; esac
+    ref_is_topic=1
+    case "$local_ref" in refs/tags/*) SKIP_PYTEST=0; IS_TOPIC_PUSH=0; ref_is_topic=0 ;; esac
     case "$remote_ref" in
-      refs/tags/*) SKIP_PYTEST=0; IS_TOPIC_PUSH=0 ;;
-      refs/heads/staging|refs/heads/main) SKIP_PYTEST=0; IS_TOPIC_PUSH=0 ;;
+      refs/tags/*) SKIP_PYTEST=0; IS_TOPIC_PUSH=0; ref_is_topic=0 ;;
+      refs/heads/staging|refs/heads/main) SKIP_PYTEST=0; IS_TOPIC_PUSH=0; ref_is_topic=0 ;;
     esac
     if [ "$local_oid" = "$ZERO_OID" ] || [ "$local_ref" = "(delete)" ]; then
       SKIP_PYTEST=0
@@ -132,13 +144,26 @@ if [ ! -t 0 ]; then
       continue
     fi
 
+    if [ "$ref_is_topic" -eq 1 ] && add_unique_oid "$local_oid" "${TOPIC_OIDS[@]+"${TOPIC_OIDS[@]}"}"; then
+      TOPIC_OIDS+=("$local_oid")
+    fi
+
     if ! range_base=$(resolve_push_base "$local_oid" "$remote_oid"); then
       SKIP_PYTEST=0
+      # Fail closed: unknown diff range may touch specs/, so require snapshot validation too.
+      if add_unique_oid "$local_oid" "${SPEC_OIDS[@]+"${SPEC_OIDS[@]}"}"; then
+        SPEC_OIDS+=("$local_oid")
+      fi
       continue
     fi
 
-    diff_files=$(git -C "$PROJ" -c core.quotepath=false diff --name-only "$range_base" "$local_oid" 2>/dev/null) || {
+    # Disable rename detection so moving a backend or excluded file into an
+    # allowlisted frontend path still sees the deleted protected source path.
+    diff_files=$(git -C "$PROJ" -c core.quotepath=false -c diff.renames=false diff --no-renames --name-only "$range_base" "$local_oid" 2>/dev/null) || {
       SKIP_PYTEST=0
+      if add_unique_oid "$local_oid" "${SPEC_OIDS[@]+"${SPEC_OIDS[@]}"}"; then
+        SPEC_OIDS+=("$local_oid")
+      fi
       continue
     }
     if [ -z "$diff_files" ]; then
@@ -146,13 +171,17 @@ if [ ! -t 0 ]; then
       continue
     fi
 
+    ref_touched_specs=0
     while IFS= read -r changed_path; do
       [ -z "$changed_path" ] && continue
-      case "$changed_path" in specs/*) TOUCHED_SPECS=1 ;; esac
+      case "$changed_path" in specs/*) ref_touched_specs=1 ;; esac
       if ! is_safe_skip_path "$changed_path"; then
         SKIP_PYTEST=0
       fi
     done <<< "$diff_files"
+    if [ "$ref_touched_specs" -eq 1 ] && add_unique_oid "$local_oid" "${SPEC_OIDS[@]+"${SPEC_OIDS[@]}"}"; then
+      SPEC_OIDS+=("$local_oid")
+    fi
   done
 fi
 
@@ -161,8 +190,8 @@ if [ "$HAS_REFS" -eq 0 ]; then
   IS_TOPIC_PUSH=0
 fi
 
-# K-08: validate canonical specs whenever specs/ is modified in the pushed diff.
-if [ "$TOUCHED_SPECS" -eq 1 ] && [ -f "$PROJ/backend/scripts/validate_specs.py" ]; then
+# K-08: validate the exact committed snapshot of EVERY pushed local_oid that touched specs/.
+if [ "${#SPEC_OIDS[@]}" -gt 0 ] && [ -f "$PROJ/backend/scripts/validate_specs.py" ]; then
   SPEC_PY=""
   if SPEC_PY=$("$RESOLVER" 2>/dev/null) && "$SPEC_PY" -c 'import yaml' 2>/dev/null; then
     :
@@ -172,18 +201,54 @@ if [ "$TOUCHED_SPECS" -eq 1 ] && [ -f "$PROJ/backend/scripts/validate_specs.py" 
     echo "DỪNG: thay đổi specs/ nhưng không tìm thấy Python + PyYAML để chạy validate_specs.py."
     exit 1
   fi
-  echo "pre-push: running validate_specs.py (specs/ touched)..."
-  if ! "$SPEC_PY" "$PROJ/backend/scripts/validate_specs.py" --root "$PROJ"; then
-    echo "BLOCKED: spec validation failed — fix specs/ before pushing."
-    exit 1
-  fi
+
+  SPEC_WORKTREES=()
+  cleanup_spec_worktrees() {
+    local wt
+    for wt in "${SPEC_WORKTREES[@]+"${SPEC_WORKTREES[@]}"}"; do
+      (
+        unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+        git -C "$PROJ" worktree remove --force "$wt" >/dev/null 2>&1 || true
+      )
+      rm -rf "$wt" >/dev/null 2>&1 || true
+    done
+  }
+  trap cleanup_spec_worktrees EXIT
+
+  for spec_oid in "${SPEC_OIDS[@]}"; do
+    snap_dir=$(mktemp -d "${TMPDIR:-/tmp}/prepush-spec-XXXXXX") || {
+      echo "BLOCKED: cannot create temp directory to validate specs snapshot ($spec_oid)."
+      exit 1
+    }
+    SPEC_WORKTREES+=("$snap_dir")
+    if ! (
+      unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+      git -C "$PROJ" worktree add --detach --quiet "$snap_dir" "$spec_oid"
+    ); then
+      echo "BLOCKED: cannot materialize snapshot for $spec_oid to run validate_specs.py."
+      exit 1
+    fi
+    validator="$PROJ/backend/scripts/validate_specs.py"
+    if [ -f "$snap_dir/backend/scripts/validate_specs.py" ]; then
+      validator="$snap_dir/backend/scripts/validate_specs.py"
+    fi
+    echo "pre-push: running validate_specs.py on snapshot ${spec_oid:0:12} (specs/ touched)..."
+    if ! "$SPEC_PY" "$validator" --root "$snap_dir"; then
+      echo "BLOCKED: spec validation failed ($spec_oid) — fix specs/ before pushing."
+      exit 1
+    fi
+  done
+  cleanup_spec_worktrees
+  trap - EXIT
 fi
 
 # K-08: print topic commit/path units and PR metadata checklist on topic pushes.
-if [ "$IS_TOPIC_PUSH" -eq 1 ] && [ -n "$FIRST_LOCAL_OID" ] && [ -f "$HOOK_DIR/pr-metadata-preflight.py" ]; then
+if [ "$IS_TOPIC_PUSH" -eq 1 ] && [ "${#TOPIC_OIDS[@]}" -gt 0 ] && [ -f "$HOOK_DIR/pr-metadata-preflight.py" ]; then
   PREFLIGHT_PY=$(command -v python3 || true)
   if [ -n "$PREFLIGHT_PY" ]; then
-    "$PREFLIGHT_PY" "$HOOK_DIR/pr-metadata-preflight.py" --root "$PROJ" --head "$FIRST_LOCAL_OID" || true
+    for topic_oid in "${TOPIC_OIDS[@]}"; do
+      "$PREFLIGHT_PY" "$HOOK_DIR/pr-metadata-preflight.py" --root "$PROJ" --head "$topic_oid" || true
+    done
   fi
 fi
 

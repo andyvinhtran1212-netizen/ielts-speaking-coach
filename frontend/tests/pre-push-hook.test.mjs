@@ -347,13 +347,23 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
       chmodSync(path.join(hookDir, relative), 0o755);
     }
 
+    mkdirSync(path.join(main, 'frontend/lib'), { recursive: true });
     mkdirSync(path.join(main, 'backend/scripts'), { recursive: true });
     writeFileSync(path.join(main, 'backend/.gitkeep'), '');
+    writeFileSync(path.join(main, 'backend/main.py'), 'print("ok")\n');
+    writeFileSync(path.join(main, 'frontend/lib/admin-grammar-revision-model.ts'), 'export const rev = 1;\n');
     writeFileSync(path.join(main, 'backend/scripts/validate_specs.py'), [
-      'import os, pathlib, sys',
+      'import argparse, os, pathlib, sys',
+      'parser = argparse.ArgumentParser()',
+      'parser.add_argument("--root", default=".")',
+      'args, _ = parser.parse_known_args()',
+      'root = pathlib.Path(args.root)',
       'marker = os.environ.get("HOOK_SPEC_MARKER")',
-      'if marker: pathlib.Path(marker).write_text("ran", encoding="utf-8")',
+      'if marker:',
+      '    prev = pathlib.Path(marker).read_text(encoding="utf-8") if pathlib.Path(marker).exists() else ""',
+      '    pathlib.Path(marker).write_text(prev + str(root) + "\\n", encoding="utf-8")',
       'if os.environ.get("HOOK_SPEC_FAIL") == "1": sys.exit(1)',
+      'if (root / "specs/0099-demo/broken.flag").exists(): sys.exit(1)',
       'sys.exit(0)',
     ].join('\n'));
     git(main, 'add', '.');
@@ -533,6 +543,90 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
         cwd: main, env, input: '', encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'],
       });
       assert.equal(existsSync(pytestMarker), true, 'empty stdin must fail closed and run pytest');
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  test('disables rename detection so renames out of protected/excluded paths run pytest', () => {
+    const { temp, main, env, git, resetMarkers, pytestMarker } = setupFastPathRepo();
+    try {
+      git(main, 'checkout', '-qb', 'topic/rename-backend');
+      git(main, 'mv', 'backend/main.py', 'frontend/lib/moved-main.mjs');
+      git(main, 'commit', '-qm', 'rename backend file into allowlisted frontend path');
+      execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/rename-backend'], {
+        cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.equal(existsSync(pytestMarker), true, 'renaming backend file into frontend/lib must run pytest');
+
+      resetMarkers();
+      git(main, 'checkout', '-qb', 'topic/rename-excluded', 'staging');
+      git(main, 'mv', 'frontend/lib/admin-grammar-revision-model.ts', 'frontend/lib/renamed-model.ts');
+      git(main, 'commit', '-qm', 'rename excluded frontend file');
+      execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/rename-excluded'], {
+        cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.equal(existsSync(pytestMarker), true, 'renaming excluded frontend file must run pytest');
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  test('validates exact committed snapshot for non-checked-out refs and multi-ref pushes', () => {
+    const { temp, main, remote, env, git, commitFiles, resetMarkers, specMarker } = setupFastPathRepo();
+    try {
+      // Branch 1: clean spec change.
+      git(main, 'checkout', '-qb', 'topic/clean-spec', 'staging');
+      commitFiles({ 'specs/0099-demo/spec.md': '# Clean\n' }, 'clean spec');
+
+      // Branch 2 (non-checked-out when pushing from staging): invalid spec change.
+      git(main, 'checkout', '-qb', 'topic/broken-spec', 'staging');
+      commitFiles({
+        'specs/0099-demo/spec.md': '# Broken\n',
+        'specs/0099-demo/broken.flag': 'invalid\n',
+      }, 'broken spec');
+
+      // Return HEAD to clean staging checkout while pushing non-checked-out topic/broken-spec.
+      git(main, 'checkout', '-q', 'staging');
+      assert.throws(() => execFileSync('git', ['push', 'origin', 'topic/broken-spec:refs/heads/topic/broken-spec'], {
+        cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      }), (err) => {
+        assert.match(String(err.stdout), /BLOCKED: spec validation failed/);
+        return true;
+      });
+      assert.equal(existsSync(specMarker), true);
+      assert.throws(() => git(remote, 'rev-parse', '--verify', 'refs/heads/topic/broken-spec'));
+
+      // Multi-ref push combining a clean branch and a broken branch must reject the whole push.
+      resetMarkers();
+      assert.throws(() => execFileSync('git', [
+        'push', 'origin',
+        'topic/clean-spec:refs/heads/topic/clean-spec',
+        'topic/broken-spec:refs/heads/topic/broken-spec',
+      ], {
+        cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      }), (err) => {
+        assert.match(String(err.stdout), /BLOCKED: spec validation failed/);
+        return true;
+      });
+      assert.throws(() => git(remote, 'rev-parse', '--verify', 'refs/heads/topic/clean-spec'));
+      assert.throws(() => git(remote, 'rev-parse', '--verify', 'refs/heads/topic/broken-spec'));
+
+      // Multi-ref push of two clean spec branches succeeds and validates both snapshots.
+      git(main, 'checkout', '-qb', 'topic/clean-spec-2', 'staging');
+      commitFiles({ 'specs/0098-demo/spec.md': '# Clean 2\n' }, 'clean spec 2');
+      git(main, 'checkout', '-q', 'staging');
+      resetMarkers();
+      execFileSync('git', [
+        'push', 'origin',
+        'topic/clean-spec:refs/heads/topic/clean-spec',
+        'topic/clean-spec-2:refs/heads/topic/clean-spec-2',
+      ], {
+        cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.equal(existsSync(specMarker), true);
+      assert.equal(git(remote, 'rev-parse', 'refs/heads/topic/clean-spec'), git(main, 'rev-parse', 'topic/clean-spec'));
+      assert.equal(git(remote, 'rev-parse', 'refs/heads/topic/clean-spec-2'), git(main, 'rev-parse', 'topic/clean-spec-2'));
     } finally {
       rmSync(temp, { recursive: true, force: true });
     }
