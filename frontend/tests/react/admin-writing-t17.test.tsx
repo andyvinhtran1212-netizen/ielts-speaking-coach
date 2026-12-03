@@ -96,7 +96,7 @@ describe('G09-T17 server redirects (FR-060, FR-061)', () => {
       AdminWritingInstructorQueuePage({
         searchParams: Promise.resolve({ embed: '1', mocklane: '1', cohort_id: 'c1', q: 'Lan' }),
       }),
-    ).rejects.toThrow('NEXT_REDIRECT:/admin/writing/queue?mocklane=1&cohort_id=c1&embed=1&q=Lan');
+    ).rejects.toThrow('NEXT_REDIRECT:/admin/writing/queue?mocklane=1&cohort_id=c1&review_view=all_active&embed=1&q=Lan');
 
     await expect(
       AdminWritingInstructorQueuePage({
@@ -132,7 +132,7 @@ describe('G09-T17 server redirects (FR-060, FR-061)', () => {
       AdminWritingInstructorQueuePage({
         searchParams: Promise.resolve({ view: 'my_claims', mocklane: '1', embed: '1' }),
       }),
-    ).rejects.toThrow('NEXT_REDIRECT:/admin/writing/queue?mocklane=1&embed=1&queue_status=graded');
+    ).rejects.toThrow('NEXT_REDIRECT:/admin/writing/queue?mocklane=1&review_view=my_claims&embed=1&queue_status=graded');
   });
 
   it('redirects /admin/writing/status bookmarks to /admin/writing/grade?panel=status and guards missing id', async () => {
@@ -141,6 +141,12 @@ describe('G09-T17 server redirects (FR-060, FR-061)', () => {
         searchParams: Promise.resolve({ essay_id: 'e-9', from: 'queue', cohort_id: 'c1' }),
       }),
     ).rejects.toThrow('NEXT_REDIRECT:/admin/writing/grade?essay_id=e-9&panel=status&from=queue&cohort_id=c1');
+
+    await expect(
+      AdminWritingStatusPage({
+        searchParams: Promise.resolve({ essay_id: 'e-9', from: 'instructor', view: 'my_claims', cohort_id: 'c1' }),
+      }),
+    ).rejects.toThrow('NEXT_REDIRECT:/admin/writing/grade?essay_id=e-9&panel=status&from=instructor&view=my_claims&cohort_id=c1');
 
     await expect(
       AdminWritingStatusPage({
@@ -227,14 +233,26 @@ describe('G09-T17 unified queue UI (FR-060, FR-064, FR-066, FR-068, FR-069)', ()
       word_count: 280, created_at: '2026-12-03T07:00:00Z',
       review: { id: 'rev-1', status: 'queued', claimed_by: null, claimed_by_name: null, claimed_at: null },
     };
-    let readCall = 0;
-    (getAdminWritingQueuePage as any).mockImplementation(async () => {
-      readCall += 1;
-      if (readCall === 2) throw new Error('network error');
-      return { items: [baseRow], total: 1, total_complete: true, limit: 25, offset: 0, remaining: 1, remaining_today_classes: 0, overdue_hours: 24 };
+    (getAdminWritingQueuePage as any).mockResolvedValue({
+      items: [baseRow], total: 1, total_complete: true, limit: 25, offset: 0, remaining: 1, remaining_today_classes: 0, overdue_hours: 24,
     });
     const post = vi.fn().mockResolvedValue({ id: 'rev-1', status: 'claimed' });
-    Object.defineProperty(window, 'api', { configurable: true, value: { post, get: vi.fn() } });
+    let readCall = 0;
+    const get = vi.fn(async (url: string) => {
+      if (!url.includes('/admin/instructor/queue')) throw new Error(`unexpected ${url}`);
+      readCall += 1;
+      if (readCall === 1) throw new Error('network error');
+      return [{
+        review: {
+          id: 'rev-1', essay_id: 'essay-1', status: 'queued', claimed_by: null,
+          claimed_at: null, delivered_at: null, instructor_note: null,
+          created_at: '2026-12-03T07:00:00Z', updated_at: '2026-12-03T07:01:00Z',
+        },
+        essay_id: 'essay-1', student_email: 'minh@example.com', student_level: 3,
+        task_type: 'task2', submitted_at: '2026-12-03T07:00:00Z', age_hours: 1, is_overdue: false,
+      }];
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { post, get } });
 
     render(<AdminWritingQueue />);
     fireEvent.click(await screen.findByRole('button', { name: 'Nhận chấm' }));
@@ -326,20 +344,12 @@ describe('G09-T17 grade workspace enhancements (FR-061, FR-065, FR-067, FR-069)'
     expect(post).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Hủy' }));
 
-    // Ctrl+Enter shares the Trả bài confirm dialog before delivering and navigating to essay-2.
-    confirmSpy.mockReturnValueOnce(false);
+    // Ctrl+Enter delivers immediately WITHOUT window.confirm and navigates to essay-2 (FR-065 / Q19).
+    confirmSpy.mockClear();
     await act(async () => {
       fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true });
     });
-    expect(confirmSpy).toHaveBeenCalledWith('Trả bài này cho học viên?');
-    expect(post).not.toHaveBeenCalled();
-    expect(nav.locationHref).toBe('');
-
-    confirmSpy.mockReturnValueOnce(true);
-    await act(async () => {
-      fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true });
-    });
-    expect(confirmSpy).toHaveBeenCalledTimes(2);
+    expect(confirmSpy).not.toHaveBeenCalled();
     expect(post).toHaveBeenCalledWith('/admin/writing/essays/essay-1/mark-delivered', {
       method: 'google_docs_paste',
       hide_subbands: false,
@@ -478,7 +488,7 @@ describe('G09-T17 grade workspace enhancements (FR-061, FR-065, FR-067, FR-069)'
     await act(async () => {
       fireEvent.keyDown(noteInput, { key: 'Enter', ctrlKey: true });
     });
-    expect(confirmSpy).toHaveBeenCalledWith('Deliver bài này cho học viên?');
+    expect(confirmSpy).not.toHaveBeenCalled();
     expect(post).toHaveBeenCalledWith('/admin/instructor/reviews/rev-inst/deliver', { instructor_note: 'Updated note for student' });
     expect(JSON.parse(sessionStorage.getItem('gradeQueue') || '{}').remaining).toBe(6);
     expect(nav.locationHref).toBe('/admin/writing/grade?essay_id=essay-next&from=queue');
@@ -545,7 +555,7 @@ describe('G09-T17 grade workspace enhancements (FR-061, FR-065, FR-067, FR-069)'
     expect(alert.textContent).toMatch(/chưa có chi tiết lỗi/i);
   });
 
-  it('refuses false claim/release success when reloaded row is missing or lacks review', async () => {
+  it('refuses false claim/release success when canonical readback is missing or lacks expected state', async () => {
     nav.params = new URLSearchParams();
     (getAdminCohorts as any).mockResolvedValue({ cohorts: [] });
     const baseRow = {
@@ -554,29 +564,33 @@ describe('G09-T17 grade workspace enhancements (FR-061, FR-065, FR-067, FR-069)'
       word_count: 280, created_at: '2026-12-03T07:00:00Z',
       review: { id: 'rev-1', status: 'claimed', claimed_by: 'admin-1', claimed_by_name: 'Admin 1', claimed_at: '2026-12-03T07:05:00Z' },
     };
-    let readCall = 0;
-    (getAdminWritingQueuePage as any).mockImplementation(async () => {
-      readCall += 1;
-      if (readCall === 2) {
-        return { items: [], total: 0, total_complete: true, limit: 25, offset: 0, remaining: 0, remaining_today_classes: 0, overdue_hours: 24 };
-      }
-      if (readCall >= 4) {
-        return { items: [{ ...baseRow, review: null }], total: 1, total_complete: true, limit: 25, offset: 0, remaining: 1, remaining_today_classes: 0, overdue_hours: 24 };
-      }
-      return { items: [baseRow], total: 1, total_complete: true, limit: 25, offset: 0, remaining: 1, remaining_today_classes: 0, overdue_hours: 24 };
+    (getAdminWritingQueuePage as any).mockResolvedValue({
+      items: [baseRow], total: 1, total_complete: true, limit: 25, offset: 0, remaining: 1, remaining_today_classes: 0, overdue_hours: 24,
     });
     const post = vi.fn().mockResolvedValue({ id: 'rev-1', status: 'queued' });
-    Object.defineProperty(window, 'api', { configurable: true, value: { post, get: vi.fn() } });
+    let readCall = 0;
+    const get = vi.fn(async (url: string) => {
+      if (!url.includes('/admin/instructor/queue')) throw new Error(`unexpected ${url}`);
+      readCall += 1;
+      if (readCall === 1) return [];
+      return [{
+        review: {
+          id: 'rev-1', essay_id: 'essay-1', status: 'claimed', claimed_by: 'admin-1',
+          claimed_at: '2026-12-03T07:05:00Z', delivered_at: null, instructor_note: null,
+          created_at: '2026-12-03T07:00:00Z', updated_at: '2026-12-03T07:06:00Z',
+        },
+        essay_id: 'essay-1', student_email: 'minh@example.com', student_level: 3,
+        task_type: 'task2', submitted_at: '2026-12-03T07:00:00Z', age_hours: 1, is_overdue: false,
+      }];
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { post, get } });
 
     render(<AdminWritingQueue />);
     fireEvent.click(await screen.findByRole('button', { name: 'Thả bài' }));
-    expect(await screen.findByText(/không còn ở trang hiện tại để xác nhận/i)).toBeTruthy();
+    expect(await screen.findByText(/chưa đọc lại được trạng thái/i)).toBeTruthy();
     expect(screen.queryByText('Đã trả bài về hàng chờ.')).toBeNull();
 
-    // Next reload brings row back with review: null -> release still cannot report success.
-    readCall = 2; // reloadQueue below gets readCall 3 (row with review) and post-release gets readCall 4 (review: null)
-    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Thả bài' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Thả bài' }));
     expect(await screen.findByText(/chưa xác nhận bài đã được thả về hàng chờ/i)).toBeTruthy();
     expect(screen.queryByText('Đã trả bài về hàng chờ.')).toBeNull();
   });
@@ -670,5 +684,100 @@ describe('G09-T17 grade workspace enhancements (FR-061, FR-065, FR-067, FR-069)'
     const pushedUrl = String(nav.push.mock.calls.at(-1)?.[0] || '');
     expect(pushedUrl).toContain('status=reviewed');
     expect(pushedUrl).not.toContain('review_view=');
+  });
+
+  it('confirms claim in queued and release in my_claims via canonical readback even after row leaves filtered page', async () => {
+    (getAdminCohorts as any).mockResolvedValue({ cohorts: [] });
+    const queuedRow = {
+      id: 'essay-q1', student_id: 'stu-1', student_full_name: 'Lê Minh', student_code: 'S1',
+      task_type: 'task2', status: 'graded', analysis_level: 3, selected_model: 'gemini-2.5-pro',
+      word_count: 280, created_at: '2026-12-03T07:00:00Z',
+      review: { id: 'rev-q1', status: 'queued', claimed_by: null, claimed_by_name: null, claimed_at: null },
+    };
+    const claimedRow = {
+      ...queuedRow,
+      review: { id: 'rev-q1', status: 'claimed', claimed_by: 'admin-1', claimed_by_name: 'Admin 1', claimed_at: '2026-12-03T07:05:00Z' },
+    };
+    let queueReads = 0;
+    (getAdminWritingQueuePage as any).mockImplementation(async (params: URLSearchParams) => {
+      queueReads += 1;
+      const view = params.get('review_view');
+      if (view === 'queued') {
+        return queueReads === 1
+          ? { items: [queuedRow], total: 1, total_complete: true, limit: 25, offset: 0, remaining: 1, remaining_today_classes: 0, overdue_hours: 48 }
+          : { items: [], total: 0, total_complete: true, limit: 25, offset: 0, remaining: 0, remaining_today_classes: 0, overdue_hours: 48 };
+      }
+      return queueReads === 3
+        ? { items: [claimedRow], total: 1, total_complete: true, limit: 25, offset: 0, remaining: 1, remaining_today_classes: 0, overdue_hours: 48 }
+        : { items: [], total: 0, total_complete: true, limit: 25, offset: 0, remaining: 0, remaining_today_classes: 0, overdue_hours: 48 };
+    });
+
+    const post = vi.fn().mockResolvedValue({ ok: true });
+    let currentStatus: 'claimed' | 'queued' = 'claimed';
+    const get = vi.fn(async (url: string) => {
+      if (!url.includes('/admin/instructor/queue')) throw new Error(`unexpected ${url}`);
+      return [{
+        review: {
+          id: 'rev-q1', essay_id: 'essay-q1', status: currentStatus,
+          claimed_by: currentStatus === 'claimed' ? 'admin-1' : null,
+          claimed_at: currentStatus === 'claimed' ? '2026-12-03T07:05:00Z' : null,
+          delivered_at: null, instructor_note: null,
+          created_at: '2026-12-03T07:00:00Z', updated_at: '2026-12-03T07:06:00Z',
+        },
+        essay_id: 'essay-q1', student_email: 'minh@example.com', student_level: 3,
+        task_type: 'task2', submitted_at: '2026-12-03T07:00:00Z', age_hours: 1, is_overdue: false,
+      }];
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { post, get } });
+
+    nav.params = new URLSearchParams({ status: 'all', review_view: 'queued' });
+    const view = render(<AdminWritingQueue />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Nhận chấm' }));
+    expect(await screen.findByText('Đã nhận chấm bài này.')).toBeTruthy();
+    expect(screen.queryByText('Lê Minh')).toBeNull();
+
+    view.unmount();
+    currentStatus = 'queued';
+    nav.params = new URLSearchParams({ status: 'all', review_view: 'my_claims' });
+    render(<AdminWritingQueue />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Thả bài' }));
+    expect(await screen.findByText('Đã trả bài về hàng chờ.')).toBeTruthy();
+    expect(screen.queryByText('Lê Minh')).toBeNull();
+  });
+
+  it('delivers instructor essay immediately via Ctrl+Enter without window.confirm and advances to next', async () => {
+    nav.params = new URLSearchParams({ essay_id: 'essay-inst', from: 'queue', status: 'all', review_view: 'my_claims' });
+    sessionStorage.setItem('gradeQueue', JSON.stringify({
+      accountId: 'admin-1', contextKey: 'status=all&review_view=my_claims',
+      ids: ['essay-inst', 'essay-next'], i: 0, remaining: 3, remainingTodayClasses: 1,
+    }));
+    const get = vi.fn(async (url: string) => {
+      if (url.includes('/admin/instructor/queue')) {
+        return [{
+          review: {
+            id: 'rev-inst-1', essay_id: 'essay-inst', status: 'claimed', claimed_by: 'admin-1',
+            claimed_at: '2026-12-03T07:05:00Z', delivered_at: null, instructor_note: null,
+            created_at: '2026-12-03T07:00:00Z', updated_at: '2026-12-03T07:06:00Z',
+          },
+          essay_id: 'essay-inst', student_email: 'u1@example.com', student_level: 3,
+          task_type: 'task2', submitted_at: '2026-12-03T07:00:00Z', age_hours: 1, is_overdue: false,
+        }];
+      }
+      if (url.includes('/essay-queue')) return { items: [], total: 0, remaining: 2, remaining_today_classes: 1 };
+      return { ...BASE_ESSAY, id: 'essay-inst', grading_tier: 'instructor', status: 'reviewed' };
+    });
+    const post = vi.fn().mockResolvedValue({ status: 'delivered' });
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, post } });
+
+    render(<AdminWritingGradeBehavior />);
+    await screen.findByText('Good coherence.');
+
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true });
+    });
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledWith('/admin/instructor/reviews/rev-inst-1/deliver', { instructor_note: null });
+    expect(nav.locationHref).toBe('/admin/writing/grade?essay_id=essay-next&from=queue&status=all&review_view=my_claims');
   });
 });

@@ -608,7 +608,7 @@ export function AdminWritingGradeBehavior() {
       updateStoredCounts(null, null);
     }
   };
-  const executeStandardDeliver = async ({ saveIfNeeded }: { saveIfNeeded: boolean }): Promise<boolean> => {
+  const executeStandardDeliver = async ({ saveIfNeeded, skipConfirm = false }: { saveIfNeeded: boolean; skipConfirm?: boolean }): Promise<boolean> => {
     if (isMock) return false;
     const needsSave = saveIfNeeded && (dirty || detail.status === 'graded');
     if (!needsSave && dirty) {
@@ -616,7 +616,7 @@ export function AdminWritingGradeBehavior() {
       return false;
     }
     if (needsSave ? !actions.canSave : !actions.canDeliver) return false;
-    if (!window.confirm('Trả bài này cho học viên?')) return false;
+    if (!skipConfirm && !window.confirm('Trả bài này cho học viên?')) return false;
     try {
       if (needsSave && !await saveAll()) return false;
       const result = await runMutation('deliver', () => window.api.post<any>(
@@ -649,13 +649,13 @@ export function AdminWritingGradeBehavior() {
       return null;
     } catch (caught) { return messageOf(caught); }
   };
-  const executeInstructorDeliver = async (note: string, { saveIfDirty }: { saveIfDirty: boolean }): Promise<boolean> => {
+  const executeInstructorDeliver = async (note: string, { saveIfDirty, skipConfirm = false }: { saveIfDirty: boolean; skipConfirm?: boolean }): Promise<boolean> => {
     const review = (instructor as any).review;
     if (isMock || !review || instructor.kind !== 'mine') {
       if (!isMock) setMessage('warn', 'Hãy nhận chấm bài trước khi trả cho học viên.');
       return false;
     }
-    if (saveBlocked || (!saveIfDirty && dirty) || !window.confirm('Deliver bài này cho học viên?')) return false;
+    if (saveBlocked || (!saveIfDirty && dirty) || (!skipConfirm && !window.confirm('Deliver bài này cho học viên?'))) return false;
     try {
       if (saveIfDirty && dirty && !await saveAll()) return false;
       const trimmedNote = note.trim() || null;
@@ -715,9 +715,9 @@ export function AdminWritingGradeBehavior() {
     const ok = tier === 'instructor'
       ? await executeInstructorDeliver(
         (document.getElementById('instructor-note-input') as HTMLTextAreaElement | null)?.value ?? view.workspace.instructorNote,
-        { saveIfDirty: true },
+        { saveIfDirty: true, skipConfirm: true },
       )
-      : await executeStandardDeliver({ saveIfNeeded: true });
+      : await executeStandardDeliver({ saveIfNeeded: true, skipConfirm: true });
     if (!ok) return;
     window.location.href = queue?.nextId
       ? writingNavigationHref('grade', { ...navigation, essayId: queue.nextId })

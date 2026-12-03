@@ -37,7 +37,7 @@ describe('Admin Writing Instructor Queue native model', () => {
 
   test('pins URL state and forwards cockpit flags to native grade', () => {
     assert.deepEqual(instructorQueueFilters({ view: 'bad', embed: '1', mocklane: '1' }), { view: 'all_active', embed: '1', mocklane: '1' });
-    assert.equal(instructorQueueHref({ view: 'my_claims', embed: '1', mocklane: '1' }), '/admin/writing/queue?mocklane=1&embed=1&queue_status=graded');
+    assert.equal(instructorQueueHref({ view: 'my_claims', embed: '1', mocklane: '1' }), '/admin/writing/queue?mocklane=1&review_view=my_claims&embed=1&queue_status=graded');
     assert.equal(instructorQueueHref({ view: 'delivered', embed: '1' }), '/admin/writing/queue?status=delivered&review_view=delivered&embed=1');
     assert.equal(instructorQueueHref({ view: 'all_active' }), '/admin/writing/queue?status=all&review_view=all_active');
     assert.equal(instructorQueueHref({}), '/admin/writing/queue?status=all&review_view=all_active');

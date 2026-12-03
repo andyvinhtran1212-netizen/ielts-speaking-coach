@@ -2582,3 +2582,41 @@ def test_list_essays_page_overdue_fails_closed_without_threshold_and_never_uses_
         assert execute_mock.await_args.args[1]["claimed_by"] == "admin-1"
     finally:
         essay_service.set_queue_pg_engine(None)
+
+
+@pytest.mark.parametrize("failing_table", ["writing_feedback_current", "instructor_reviews"])
+def test_list_essays_page_fallback_fails_closed_503_on_enrichment_or_review_read_error(failing_table):
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    base_fake = _PagedPostgrestSupabase(responses={
+        ("writing_essays", "select"): [{
+            "id": "e-1", "student_id": "s-1", "task_type": "task2", "status": "graded",
+            "analysis_level": 3, "selected_model": "m", "word_count": 260,
+            "created_at": "2026-09-14T00:00:00Z", "delivered_at": None,
+            "error_message": None, "sitting_id": None, "grading_skipped_at": None,
+        }],
+        ("writing_assignments", "select"): [],
+        ("writing_feedback_current", "select"): [],
+        ("students", "select"): [{"id": "s-1", "full_name": "Lan", "student_code": "S1"}],
+        ("student_cohort_memberships", "select"): [],
+        ("class_lessons", "select"): [],
+        ("instructor_reviews", "select"): [],
+    })
+
+    class _FailingTableWrapper:
+        def __init__(self, inner, bad_table):
+            self._inner = inner
+            self._bad = bad_table
+
+        def table(self, name):
+            if name == self._bad:
+                raise RuntimeError(f"{name} unreachable")
+            return self._inner.table(name)
+
+        def rpc(self, *args, **kwargs):
+            return self._inner.rpc(*args, **kwargs)
+
+    with patch.object(essay_service, "supabase_admin", _FailingTableWrapper(base_fake, failing_table)):
+        with pytest.raises(HTTPException) as exc:
+            essay_service.list_essays_page(sort="next_lesson", overdue=False, overdue_hours=24, now=fixed_now)
+
+    assert exc.value.status_code == 503

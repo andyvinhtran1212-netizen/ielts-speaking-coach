@@ -34,7 +34,7 @@ export function normalizeWritingQueueContext(raw = {}) {
     cohortId: text(field(raw, 'cohortId', 'cohort_id')).slice(0, 128),
     mockExamId,
     aiFailed: flag(field(raw, 'aiFailed', 'ai_failed')),
-    reviewView: !mock && INSTRUCTOR_VIEWS.has(requestedReviewView) ? requestedReviewView : '',
+    reviewView: INSTRUCTOR_VIEWS.has(requestedReviewView) ? requestedReviewView : '',
     sort,
     overdue: flag(field(raw, 'overdue')),
     embed: flag(field(raw, 'embed')),
@@ -86,13 +86,12 @@ export function instructorViewToQueueContext(raw = {}) {
 
   let lane = mocklane ? 'mock' : 'all';
   let queueStatus = '';
-  let reviewView = '';
+  const reviewView = view;
   if (mocklane) {
     if (view === 'delivered') queueStatus = 'delivered';
     else if (view === 'queued' || view === 'my_claims') queueStatus = 'graded';
-  } else {
-    reviewView = view;
-    if (view === 'delivered') lane = 'delivered';
+  } else if (view === 'delivered') {
+    lane = 'delivered';
   }
 
   return normalizeWritingQueueContext({ lane, queueStatus, reviewView, cohortId, embed, query });

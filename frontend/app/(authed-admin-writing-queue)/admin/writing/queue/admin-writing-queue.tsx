@@ -8,6 +8,7 @@ import { useAdminProfile } from '@/components/admin-access-gate';
 import { getAdminCohorts } from '@/lib/admin-cohorts-api';
 import { getAdminWritingQueuePage } from '@/lib/admin-writing-queue-api';
 import { Dialog, messageOf, StatusBanner } from '@/components/admin-directory-ui';
+import { instructorReconcilePath, normalizeInstructorQueue } from '@/lib/admin-writing-instructor-queue-model.mjs';
 import {
   isWritingEssayOverdue,
   normalizeBulkDelivery,
@@ -332,20 +333,25 @@ export function AdminWritingQueue() {
     setBanner(null);
     try {
       await window.api.post<unknown>(`/admin/instructor/reviews/${encodeURIComponent(row.review.id)}/${action}`, {});
-      const loaded = await loadQueue(filters, true);
-      if (!loaded) {
+      let reconciled: { rows: { review: { id: string; status: string; claimedBy: string | null } }[] } | null = null;
+      try {
+        reconciled = normalizeInstructorQueue(
+          await window.api.get<unknown>(instructorReconcilePath({ essayId: row.id })),
+        ) as { rows: { review: { id: string; status: string; claimedBy: string | null } }[] } | null;
+      } catch {
+        reconciled = null;
+      }
+      const canonical = reconciled?.rows.find((item) => item.review.id === row.review?.id);
+      if (!reconciled || !canonical) {
         throw new Error('Yêu cầu đã được tiếp nhận nhưng chưa đọc lại được trạng thái từ máy chủ. Hãy tải lại trước khi thao tác tiếp.');
       }
-      const refreshedRow = loaded.find((item) => item.id === row.id);
-      if (!refreshedRow) {
-        throw new Error('Đã tải lại hàng chờ nhưng bài không còn ở trang hiện tại để xác nhận trạng thái mới.');
+      if (action === 'claim' && (canonical.review.status !== 'claimed' || canonical.review.claimedBy !== account)) {
+        throw new Error('Đã tải lại từ máy chủ nhưng chưa xác nhận quyền nhận chấm thuộc tài khoản hiện tại.');
       }
-      if (action === 'claim' && (refreshedRow.review?.status !== 'claimed' || refreshedRow.review?.claimedBy !== account)) {
-        throw new Error('Đã tải lại hàng chờ nhưng chưa xác nhận quyền nhận chấm thuộc tài khoản hiện tại.');
+      if (action === 'release' && (canonical.review.status !== 'queued' || canonical.review.claimedBy)) {
+        throw new Error('Đã tải lại từ máy chủ nhưng chưa xác nhận bài đã được thả về hàng chờ.');
       }
-      if (action === 'release' && (!refreshedRow.review || refreshedRow.review.status !== 'queued' || refreshedRow.review.claimedBy)) {
-        throw new Error('Đã tải lại hàng chờ nhưng chưa xác nhận bài đã được thả về hàng chờ.');
-      }
+      await loadQueue(filters, true);
       if (profileId.current === account && currentViewKey.current === view && mutationSequence.current === operationId) {
         setBanner({
           kind: 'success',

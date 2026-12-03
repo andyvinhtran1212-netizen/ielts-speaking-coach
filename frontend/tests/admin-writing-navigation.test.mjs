@@ -47,13 +47,13 @@ describe('canonical Writing navigation', () => {
 
   test('Instructor and direct entries route through unified queue or workspace return', () => {
     const instructor = normalizeWritingNavigation(new URLSearchParams('essay_id=e1&from=instructor&view=my_claims&embed=1&mocklane=1'));
-    assert.equal(writingNavigationHref('queue', instructor), '/admin/writing/queue?mocklane=1&embed=1&queue_status=graded');
+    assert.equal(writingNavigationHref('queue', instructor), '/admin/writing/queue?mocklane=1&review_view=my_claims&embed=1&queue_status=graded');
     assert.equal(writingNavigationHref('queue', new URLSearchParams('from=instructor&view=delivered&cohort_id=c1&q=Lan')), '/admin/writing/queue?status=delivered&cohort_id=c1&review_view=delivered&q=Lan');
     assert.equal(writingNavigationHref('queue', new URLSearchParams('from=instructor&view=all_active')), '/admin/writing/queue?status=all&review_view=all_active');
     assert.equal(writingNavigationHref('queue', new URLSearchParams('from=instructor')), '/admin/writing/queue?status=all&review_view=all_active');
     assert.equal(writingNavigationHref('queue', new URLSearchParams('from=instructor&view=queued&cohort_id=c1')), '/admin/writing/queue?status=all&cohort_id=c1&review_view=queued');
     assert.equal(writingNavigationHref('queue', new URLSearchParams('from=instructor&view=my_claims&cohort_id=c1')), '/admin/writing/queue?status=all&cohort_id=c1&review_view=my_claims');
-    assert.equal(writingNavigationHref('queue', new URLSearchParams('from=instructor&view=delivered&embed=1&mocklane=1')), '/admin/writing/queue?mocklane=1&embed=1&queue_status=delivered');
+    assert.equal(writingNavigationHref('queue', new URLSearchParams('from=instructor&view=delivered&embed=1&mocklane=1')), '/admin/writing/queue?mocklane=1&review_view=delivered&embed=1&queue_status=delivered');
     assert.equal(writingNavigationHref('grade', instructor), '/admin/writing/grade?essay_id=e1&from=instructor&view=my_claims&embed=1&mocklane=1');
     assert.equal(writingNavigationHref('grade', new URLSearchParams('essay_id=e1&from=instructor&view=queued&cohort_id=c1&q=Lan')), '/admin/writing/grade?essay_id=e1&from=instructor&view=queued&cohort_id=c1&q=Lan');
     const direct = normalizeWritingNavigation(new URLSearchParams('id=e1&from=https%3A%2F%2Fevil.test&status=reviewed'));

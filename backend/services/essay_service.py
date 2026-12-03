@@ -1744,7 +1744,12 @@ def _student_cohort_and_next_lesson(
     return cohort_map, next_date_map
 
 
-def _instructor_reviews_for_essays(essay_ids: list[str], *, chunk_size: int = 25) -> dict[str, dict]:
+def _instructor_reviews_for_essays(
+    essay_ids: list[str],
+    *,
+    chunk_size: int = 25,
+    raise_on_error: bool = False,
+) -> dict[str, dict]:
     if not essay_ids:
         return {}
     reviews: list[dict] = []
@@ -1759,6 +1764,8 @@ def _instructor_reviews_for_essays(essay_ids: list[str], *, chunk_size: int = 25
             reviews.extend(rows)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[essays] instructor_reviews lookup failed: %s", exc)
+        if raise_on_error:
+            raise
         return {}
 
     claimers = sorted({str(r["claimed_by"]) for r in reviews if r.get("claimed_by")})
@@ -1772,6 +1779,8 @@ def _instructor_reviews_for_essays(essay_ids: list[str], *, chunk_size: int = 25
                         claimer_names[uid] = (u.get("display_name") or "").strip() or u.get("email") or None
         except Exception as exc:  # noqa: BLE001
             logger.warning("[essays] claimer lookup failed: %s", exc)
+            if raise_on_error:
+                raise
 
     out: dict[str, dict] = {}
     for r in reviews:
@@ -1797,6 +1806,7 @@ def _attach_queue_t17_fields(
     now: datetime,
     chunk_size: int = 25,
     raise_on_lesson_error: bool = False,
+    raise_on_review_error: bool = False,
 ) -> list[dict]:
     if not rows:
         return rows
@@ -1819,10 +1829,14 @@ def _attach_queue_t17_fields(
                         fb_map[eid] = f["created_at"]
         except Exception as exc:  # noqa: BLE001
             logger.warning("[essays] feedback created_at lookup failed: %s", exc)
+            if raise_on_review_error:
+                raise
     cohort_map, next_date_map = _student_cohort_and_next_lesson(
         student_ids, today_iso, chunk_size=chunk_size, raise_on_error=raise_on_lesson_error,
     )
-    review_map = _instructor_reviews_for_essays(essay_ids, chunk_size=chunk_size)
+    review_map = _instructor_reviews_for_essays(
+        essay_ids, chunk_size=chunk_size, raise_on_error=raise_on_review_error,
+    )
     for r in rows:
         sid = str(r.get("student_id") or "")
         eid = str(r.get("id") or "")
@@ -2599,19 +2613,26 @@ def _list_essays_page_python(
                 r["student_full_name"] = stu.get("full_name", "")
                 r["student_code"] = stu.get("student_code", "")
         page_fb_created: dict[str, str] = {}
-        page_rows = _enrich_essay_queue_rows(
-            page_rows,
-            scope_snapshot=(matched_students_map is not None),
-            feedback_created_out=page_fb_created,
-        )
-        _attach_queue_t17_fields(
-            page_rows,
-            feedback_created_map=page_fb_created,
-            overdue_hours=overdue_hours,
-            now=now,
-            chunk_size=max(1, min(limit, 25)),
-            raise_on_lesson_error=is_waiting_scope,
-        )
+        try:
+            page_rows = _enrich_essay_queue_rows(
+                page_rows,
+                scope_snapshot=(matched_students_map is not None),
+                feedback_created_out=page_fb_created,
+            )
+            _attach_queue_t17_fields(
+                page_rows,
+                feedback_created_map=page_fb_created,
+                overdue_hours=overdue_hours,
+                now=now,
+                chunk_size=max(1, min(limit, 25)),
+                raise_on_lesson_error=is_waiting_scope,
+                raise_on_review_error=True,
+            )
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("[essays] fallback queue page enrichment failed")
+            raise HTTPException(503, "Không thể tải đầy đủ chi tiết hàng chờ viết từ cơ sở dữ liệu.") from exc
 
     return {
         "items": page_rows,
@@ -2722,15 +2743,22 @@ def list_essays_page(
     chunk_size = max(1, min(limit, 25))
     fb_created: dict[str, str] = {}
     is_waiting_scope = (status in (None, "graded", "reviewed")) and not ai_failed and review_view != "delivered"
-    items = _enrich_essay_queue_rows(essay_rows, scope_snapshot=True, feedback_created_out=fb_created) if essay_rows else []
-    _attach_queue_t17_fields(
-        items,
-        feedback_created_map=fb_created,
-        overdue_hours=overdue_hours,
-        now=effective_now,
-        chunk_size=chunk_size,
-        raise_on_lesson_error=is_waiting_scope,
-    )
+    try:
+        items = _enrich_essay_queue_rows(essay_rows, scope_snapshot=True, feedback_created_out=fb_created) if essay_rows else []
+        _attach_queue_t17_fields(
+            items,
+            feedback_created_map=fb_created,
+            overdue_hours=overdue_hours,
+            now=effective_now,
+            chunk_size=chunk_size,
+            raise_on_lesson_error=is_waiting_scope,
+            raise_on_review_error=True,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("[essays] queue page enrichment failed")
+        raise HTTPException(503, "Không thể tải đầy đủ chi tiết hàng chờ viết từ cơ sở dữ liệu.") from exc
 
     today_iso = _vn_today_iso(effective_now)
     if not is_waiting_scope:

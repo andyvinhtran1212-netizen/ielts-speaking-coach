@@ -34,8 +34,11 @@ const raw = {
 
 describe('Admin Writing Status native model', () => {
   test('normalizes query flags and preserves clean native hops', () => {
-    assert.deepEqual(normalizeWritingStatusQuery({ id: ' e1 ', embed: '1', mocklane: true, queue_status: 'failed', cohort_id: ' c1 ', overdue: '1', q: ' Lan ' }), { essayId: 'e1', source: 'queue', embed: true, mocklane: true, lane: 'mock', page: 1, pageSize: 25, queueStatus: 'failed', cohortId: 'c1', overdue: true, query: 'Lan' });
+    assert.deepEqual(normalizeWritingStatusQuery({ id: ' e1 ', embed: '1', mocklane: true, queue_status: 'failed', cohort_id: ' c1 ', overdue: '1', q: ' Lan ' }), { essayId: 'e1', source: 'queue', embed: true, mocklane: true, lane: 'mock', page: 1, pageSize: 25, queueStatus: 'failed', reviewView: '', instructorView: 'all_active', cohortId: 'c1', overdue: true, query: 'Lan' });
     assert.equal(normalizeWritingStatusQuery({ id: 'e1', mocklane: true, queue_status: 'hostile' }).queueStatus, '');
+    assert.equal(writingStatusHref('grade', normalizeWritingStatusQuery({ essay_id: 'e1', from: 'instructor', view: 'my_claims', cohort_id: 'c1', q: 'Lan' })), '/admin/writing/grade?essay_id=e1&from=instructor&view=my_claims&cohort_id=c1&q=Lan');
+    assert.equal(writingStatusHref('queue', normalizeWritingStatusQuery({ essay_id: 'e1', from: 'instructor', view: 'my_claims', cohort_id: 'c1', q: 'Lan' })), '/admin/writing/queue?status=all&cohort_id=c1&review_view=my_claims&q=Lan');
+    assert.equal(writingStatusHref('queue', normalizeWritingStatusQuery({ essay_id: 'e1', from: 'queue', status: 'all', review_view: 'queued' })), '/admin/writing/queue?status=all&review_view=queued');
     assert.equal(writingStatusHref('grade', { essayId: 'e/1', embed: true, mocklane: true }), '/admin/writing/grade?essay_id=e%2F1&from=queue&mocklane=1&embed=1');
     assert.equal(writingStatusHref('grade', { essayId: 'e/1', embed: true, mocklane: true, queueStatus: 'pending' }), '/admin/writing/grade?essay_id=e%2F1&from=queue&mocklane=1&embed=1&queue_status=pending');
     assert.equal(writingStatusHref('queue', { essayId: 'e1', embed: false, mocklane: false }), '/admin/writing/queue?status=grading');
