@@ -26,6 +26,7 @@ from services import admin_dashboard, ai_usage_logger, class_archive_service, te
 from services.recording_audio import attach_playback_urls, recording_path
 from services.claude_grader import grade_response as _claude_grade
 from services.grading_telemetry import log_fallback_events
+from services.model_retirement import ModelRetiredError
 from services.whisper import transcribe_from_bytes
 
 from routers.admin import (  # noqa: E402 — defined above this block in the package
@@ -588,7 +589,11 @@ async def _run_regrade_response(
             raise HTTPException(502, f"Response {response_id}: không thể tải audio. Vui lòng thử lại.") from None
 
         ext = ("." + audio_path.rsplit(".", 1)[-1]) if "." in audio_path else ".webm"
-        stt = await transcribe_from_bytes(audio_bytes, filename=f"audio{ext}")
+        try:
+            stt = await transcribe_from_bytes(audio_bytes, filename=f"audio{ext}")
+        except ModelRetiredError as e:
+            logger.error("[admin] regrade STT model retired response=%s: %s", response_id, e)
+            raise HTTPException(502, f"Response {response_id}: dịch vụ nhận dạng giọng nói tạm ngừng.") from None
         transcript = stt.get("transcript", "").strip()
         ai_usage_logger.schedule_usage_log(ai_usage_logger.log_whisper_async(
             user_id=user_id,

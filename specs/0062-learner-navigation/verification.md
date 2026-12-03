@@ -52,5 +52,7 @@ Ca biên phải có test (gói 9.4, phần thuộc spec này): URL cũ kèm quer
 
 ## Release evidence
 
-- Staging SHA and checks: ghi SHA staging sau merge từng đợt, kết quả CI tích hợp và Staging E2E đúng SHA.
-- Production verification: sau promote, `curl -sI https://www.averlearning.com/<đường cũ>` cho từng dòng của đợt, chỉ đọc (không đăng nhập, không nộp bài).
+- Local verification (`origin/staging` @ `462a5bef23ab`, 03/12/2026; T03s, T06–T11 đã merge qua #2460/#2512/#2523/#2533/#2559; T12a/T12b/T15u/T23/T24 còn mở):
+  - Vitest `0059/0061/0062/0063` (`9/9` files): `104/104` passed (`0` failed).
+- Staging SHA and checks: PENDING (chờ phần dời route còn lại + nghiệm thu `NT` trên staging).
+- Production verification: PENDING (sau promote, `curl -sI https://www.averlearning.com/<đường cũ>` cho từng dòng của đợt, chỉ đọc — không đăng nhập, không nộp bài).

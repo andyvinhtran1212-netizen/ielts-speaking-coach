@@ -1281,3 +1281,71 @@ def refresh_course_completion(
             completion_mode=completion_mode,
         )
     raise HTTPException(500, "Sổ hoàn thành đang bị ghi tranh chấp — thử lại")
+
+
+def _lab_revision_done(sub: dict | None) -> bool:
+    items = (sub or {}).get("items") or []
+    return bool(items) and all("revision" in i for i in items)
+
+
+def _lab_segments(q: dict) -> dict:
+    seg = q.get("segments")
+    lab = seg.get("sentence_lab") if isinstance(seg, dict) else None
+    return lab if isinstance(lab, dict) else {}
+
+
+# Khóa chỉ dành cho máy chủ trong bản chụp lượt nộp (dấu vân tay khóa chấm).
+_LAB_SERVER_ONLY = frozenset({"key_sha"})
+
+
+def _lab_public_items(items: list, *, reveal: bool) -> list:
+    """Bản chụp trả cho học viên. Đáp án tham khảo (`explain`) chỉ đi kèm khi
+    lượt sửa đã chốt — trước đó học viên còn phải tự viết lại."""
+    hidden = _LAB_SERVER_ONLY if reveal else _LAB_SERVER_ONLY | {"explain"}
+    return [{k: v for k, v in (i or {}).items() if k not in hidden} for i in items]
+
+
+def _writing_row_is_broken(sub) -> bool:
+    """Dòng nộp này có phải một lượt bị MÁY CHỦ làm hỏng không?
+
+    Chỉ MỘT câu `ok=None` cũng nghĩa là bản chấm chưa hoàn tất. Nếu coi một mẻ
+    3 câu thành công là đủ để chốt mẻ 12 câu hỏng, trang sẽ khoá bài và ghi
+    3/15 như thể đó là năng lực của học viên.
+
+    Ba nơi phải nói cùng một câu, nếu không đường chấm lại có mà không tới
+    được: `course_writing_state` (trang khoá khung viết), `save_course_writing_
+    draft` (chặn lưu nháp), và `submit_course_writing` (nhận chấm lại). Bản
+    trước chỉ sửa nơi thứ ba, nên sau khi tải lại trang em ấy vẫn bị khoá
+    (codex #971).
+    """
+    items = (sub or {}).get("items") or []
+    return bool(items) and any(i.get("ok") is None for i in items)
+
+
+_REPORT_PAGE = 1000
+_REPORT_IDS = 100
+
+
+def _report_pages(table: str, cols: str, shape, *, order: str = "id", db=None):
+    """Đọc hết bảng theo trang. Trả về danh sách đầy đủ.
+
+    `db` để nơi gọi chỉ ra ĐÚNG client nó đang dùng. Mặc định lấy client toàn
+    cục của module này — nhưng một hàm nhận `db` để GHI mà lại ĐỌC bằng client
+    toàn cục thì hai nửa của cùng một việc chạy trên hai kết nối, và một chốt
+    thử patch client của router sẽ lặng lẽ gọi ra Supabase thật (codex vòng 5).
+
+    `range()` KHÔNG ĐI MỘT MÌNH được: không có `ORDER BY` thì Postgres không hứa
+    hẹn gì về thứ tự giữa hai truy vấn, nên trang thứ hai không neo vào trang
+    thứ nhất — dòng bị lặp hoặc bị bỏ, và báo cáo vẫn trông đầy đủ. Một lớp 30
+    em × 100 câu vượt 1000 dòng dễ dàng (codex PR 945).
+    """
+    out: list[dict] = []
+    start = 0
+    while True:
+        rows = (shape((db or supabase_admin).table(table).select(cols))
+                .order(order)
+                .range(start, start + _REPORT_PAGE - 1).execute().data) or []
+        out.extend(rows)
+        if len(rows) < _REPORT_PAGE:
+            return out
+        start += _REPORT_PAGE

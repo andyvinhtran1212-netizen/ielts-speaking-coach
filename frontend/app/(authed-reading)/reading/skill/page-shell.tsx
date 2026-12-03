@@ -7,16 +7,19 @@ interface ReadingSkillShellProps {
   children: ReactNode;
   focusCount?: number | string;
   totalCount?: number | string;
+  embedded?: boolean;
 }
 
 export function ReadingSkillShell({
   children,
   focusCount = '—',
   totalCount = '—',
+  embedded = false,
 }: ReadingSkillShellProps) {
+  const ShellTag = embedded ? 'div' : 'main';
   return (
     <div className="shell">
-      <main className="rv-shell">
+      <ShellTag className="rv-shell">
         <header className="rv-header rv-header--skill">
           <div className="rv-header__copy">
             <Link className="rv-back" href="/home">← Trang chủ</Link>
@@ -40,7 +43,7 @@ export function ReadingSkillShell({
         </nav>
 
         {children}
-      </main>
+      </ShellTag>
     </div>
   );
 }

@@ -117,7 +117,7 @@ function normalizeTotal(payload: unknown, shown: number): number {
     : shown;
 }
 
-export function ReadingSkillBehavior() {
+export function ReadingSkillBehavior({ embedded = false }: { embedded?: boolean } = {}) {
   const { status, user } = useAuth();
 
   useEffect(() => {
@@ -125,10 +125,10 @@ export function ReadingSkillBehavior() {
   }, [status]);
 
   const accountKey = status === 'signed-in' && user?.id ? user.id : null;
-  return <ReadingSkillLibrary accountKey={accountKey} key={accountKey || status} />;
+  return <ReadingSkillLibrary accountKey={accountKey} key={accountKey || status} embedded={embedded} />;
 }
 
-function ReadingSkillLibrary({ accountKey }: { accountKey: string | null }) {
+function ReadingSkillLibrary({ accountKey, embedded }: { accountKey: string | null; embedded: boolean }) {
   const params = useSearchParams();
   const context = readingSkillContext(params || undefined);
   const { difficulty, skill, q, batches } = context;
@@ -234,7 +234,7 @@ function ReadingSkillLibrary({ accountKey }: { accountKey: string | null }) {
   const hasFilters = Boolean(difficulty || skill || q);
 
   return (
-    <ReadingSkillShell focusCount={focusCount ?? '—'} totalCount={total ?? '—'}>
+    <ReadingSkillShell focusCount={focusCount ?? '—'} totalCount={total ?? '—'} embedded={embedded}>
       <section className="rv-library" aria-labelledby="rv-library-title">
         <header className="rv-library__toolbar">
           <div>

@@ -43,13 +43,26 @@ export function LearnerFrame({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!accountId) return undefined;
-    const cached = normalizeAuthMe(getAuthMeProfile(accountId)) as AuthMeWire | null;
-    if (cached) {
-      setRead({ accountId, result: { status: 'ready', me: cached } });
+    // PC-J147: when a V2 switch or <aver-chrome> already resolved /auth/me for
+    // this account, reuse it instead of sending a second /auth/me request.
+    const sharedProfile = normalizeAuthMe(getAuthMeProfile(accountId)) as AuthMeWire | null;
+    if (sharedProfile) {
+      setRead({ accountId, result: { status: 'ready', me: sharedProfile } });
       return undefined;
     }
     const abort = new AbortController();
-    getCurrentUser(abort.signal).then(
+    const resolveUser = async (): Promise<AuthMeWire> => {
+      const flight = (globalThis as { __averAuthMeSingleFlight?: { entry?: { promise?: Promise<unknown> } | null } })
+        .__averAuthMeSingleFlight?.entry;
+      if (flight?.promise) {
+        await flight.promise.catch(() => null);
+        if (abort.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+        const settled = normalizeAuthMe(getAuthMeProfile(accountId)) as AuthMeWire | null;
+        if (settled) return settled;
+      }
+      return getCurrentUser(abort.signal);
+    };
+    resolveUser().then(
       (me) => {
         if (!abort.signal.aborted) setRead({ accountId, result: { status: 'ready', me } });
       },

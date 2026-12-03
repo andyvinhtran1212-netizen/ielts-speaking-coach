@@ -40,8 +40,17 @@ import httpx
 from openai import AsyncOpenAI
 
 from config import settings
+from services.model_retirement import ModelRetiredError, guard_model
 
 logger = logging.getLogger(__name__)
+
+
+def _guard_stt_model(model: str) -> None:
+    try:
+        guard_model(model)
+    except ModelRetiredError:
+        logger.error("[stt] config_invalid model=%s", model)
+        raise
 
 _STT_TIMEOUT_SECONDS = 120.0
 
@@ -147,11 +156,13 @@ async def transcribe_audio(audio_file_path: str) -> dict:
     if not os.path.isfile(audio_file_path):
         raise FileNotFoundError(f"File không tồn tại: {audio_file_path}")
 
+    model = _stt_model()
+    _guard_stt_model(model)
+
     client = _get_client()
 
     logger.info("Whisper: bắt đầu transcribe %s", audio_file_path)
 
-    model = _stt_model()
     with open(audio_file_path, "rb") as f:
         response = await client.audio.transcriptions.create(
             model=model,
@@ -217,7 +228,6 @@ async def transcribe_from_bytes(audio_bytes: bytes, filename: str = "audio.webm"
     from services import provider_fixtures
     if provider_fixtures.fixture_mode_enabled():
         return provider_fixtures.fixture_transcription(filename)
-    client = _get_client()
 
     size_mb = len(audio_bytes) / (1024 * 1024)
     logger.info("Whisper: transcribe_from_bytes — %.2f MB, filename=%s", size_mb, filename)
@@ -228,9 +238,12 @@ async def transcribe_from_bytes(audio_bytes: bytes, filename: str = "audio.webm"
             "Whisper API giới hạn 25 MB mỗi request."
         )
 
+    model = _stt_model()
+    _guard_stt_model(model)
+
+    client = _get_client()
     buffer = io.BytesIO(audio_bytes)
 
-    model = _stt_model()
     # audit #8 — request word-level timestamps when enabled (verbose_json only).
     # MUST include "segment" too: the API returns ONLY the requested granularities,
     # so asking for word alone would drop response.segments — which the reliability

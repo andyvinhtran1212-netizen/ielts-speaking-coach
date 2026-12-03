@@ -15,7 +15,7 @@ type State = { status: 'loading' } | { status: 'error' } | { status: 'ready'; le
 function row(value: unknown): Record<string, unknown> { return value && typeof value === 'object' ? value as Record<string, unknown> : {}; }
 const PURPOSE: Record<string, string> = { practice: 'Luyện tập', transfer: 'Vận dụng', checkpoint: 'Kiểm tra' };
 
-export function ListeningLessonDetail({ lessonId }: { lessonId: string }) {
+export function ListeningLessonDetail({ lessonId, embedded = false }: { lessonId: string; embedded?: boolean }) {
   const { status, user } = useAuth();
   const params = useSearchParams();
   const [state, setState] = useState<State>({ status: 'loading' });
@@ -37,7 +37,8 @@ export function ListeningLessonDetail({ lessonId }: { lessonId: string }) {
   }, [lessonId, status, user?.id]);
 
   const programmeHref = state.status === 'ready' ? listeningProgrammeReturnHref(state.lesson.programmeId, params || undefined) : '/listening';
-  return <main className="shell listening-lesson-detail">
+  const ShellTag = embedded ? 'div' : 'main';
+  return <ShellTag className="shell listening-lesson-detail">
     <a className="listening-back" href={programmeHref}>← Thư viện chương trình</a>
     {state.status === 'loading' ? <div className="listening-state" role="status">Đang tải bài học…</div> : null}
     {state.status === 'error' ? <div className="listening-state is-error" role="alert"><p>Không tải được bài học.</p><button type="button" onClick={() => window.location.reload()}>Thử lại</button></div> : null}
@@ -55,5 +56,5 @@ export function ListeningLessonDetail({ lessonId }: { lessonId: string }) {
         }) : <div className="listening-state"><p>Chưa có bài nghe được xuất bản.</p></div>}
       </section>
     </> : null}
-  </main>;
+  </ShellTag>;
 }

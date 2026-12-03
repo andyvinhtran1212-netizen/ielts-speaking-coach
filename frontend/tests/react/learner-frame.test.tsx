@@ -13,6 +13,7 @@ const getWith = vi.fn(async (path: string) => {
 });
 
 import { LearnerFrame, useLearnerMe } from '@/components/learner/learner-frame';
+import { setAuthMeAccount, sharedAuthMe } from '@/lib/auth/auth-me-single-flight.mjs';
 import { AuthProvider } from '@/lib/auth/auth-provider';
 
 const reportError = vi.fn();
@@ -48,6 +49,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  setAuthMeAccount(null);
+  delete (globalThis as any).__averAuthMeSingleFlight;
   delete (window as any).getSupabase;
   delete (window as any).aver;
   delete (window as any).api;
@@ -78,15 +81,42 @@ describe('LearnerFrame', () => {
     expect(reportError).toHaveBeenCalledWith('learner frame: /auth/me failed', expect.objectContaining({ type: 'learner_frame_profile_failed' }));
   });
 
-  it('reuses the shared /auth/me profile for the active account without a duplicate request', async () => {
-    const { setAuthMeAccount, sharedAuthMe } = await import('@/lib/auth/auth-me-single-flight.mjs');
+  it('reuses settled or in-flight auth-me-single-flight profile for the same account without duplicate /auth/me', async () => {
     setAuthMeAccount('A');
-    await sharedAuthMe('tok-A', async () => new Response(JSON.stringify(me({ role: 'admin' })), { status: 200 }));
+    let resolveFlight!: (response: Response) => void;
+    const inflightResponse = new Promise<Response>((resolve) => { resolveFlight = resolve; });
+    const sharedPromise = sharedAuthMe('tok-a', () => inflightResponse);
+
+    render(<AuthProvider><LearnerFrame><Probe /></LearnerFrame></AuthProvider>);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(calls).toEqual([]);
+
+    await act(async () => {
+      resolveFlight(new Response(JSON.stringify(me({ role: 'admin', display_name: 'Từ Single Flight' })), { status: 200 }));
+      await sharedPromise;
+    });
+    expect(calls).toEqual([]);
+    expect(screen.getByText('ready:Từ Single Flight')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: Từ Single Flight' }));
+    expect(screen.getByRole('link', { name: 'Đổi vai trò: sang Quản trị' })).toBeTruthy();
+
+    // A second mount for the same account reuses the already-published profile immediately.
+    cleanup();
     await mount();
     expect(calls).toEqual([]);
-    expect(screen.getByText('ready:Trần Quốc Bảo')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: Trần Quốc Bảo' }));
-    expect(screen.getByRole('link', { name: 'Đổi vai trò: sang Quản trị' })).toBeTruthy();
-    setAuthMeAccount(null);
+    expect(screen.getByText('ready:Từ Single Flight')).toBeTruthy();
+
+    // A different account does not reuse A's cached profile.
+    cleanup();
+    Object.assign(window, {
+      getSupabase: () => ({ auth: {
+        getSession: async () => ({ data: { session: { user: { id: 'B', email: 'b@example.com' } } } }),
+        onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+      } }),
+    });
+    reply = { status: 200, body: me({ id: 'B', email: 'b@example.com', display_name: 'Tài khoản B' }) };
+    await mount();
+    expect(calls).toEqual(['/auth/me']);
+    expect(screen.getByText('ready:Tài khoản B')).toBeTruthy();
   });
 });

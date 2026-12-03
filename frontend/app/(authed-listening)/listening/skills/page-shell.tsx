@@ -6,15 +6,18 @@ export function ListeningSkillsShell({
   doneCount,
   totalCount,
   typeCount,
+  embedded = false,
 }: {
   children: ReactNode;
   doneCount: number | null;
   totalCount: number | null;
   typeCount: number | null;
+  embedded?: boolean;
 }) {
+  const ShellTag = embedded ? 'div' : 'main';
   return (
     <div className="shell">
-      <main className="ls-shell">
+      <ShellTag className="ls-shell">
         <header className="ls-header">
           <Link className="ls-back" href="/listening">← Quay lại Listening</Link>
           <p className="eyebrow">LUYỆN THEO DẠNG CÂU HỎI</p>
@@ -42,7 +45,7 @@ export function ListeningSkillsShell({
         </header>
 
         {children}
-      </main>
+      </ShellTag>
     </div>
   );
 }

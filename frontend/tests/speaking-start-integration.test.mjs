@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { createSpeakingStartController } from '../lib/speaking-start-intent.mjs';
 import { coreOperationHeaders } from '../lib/core-operation-intent.mjs';
+import { speakingRateLimitNotice } from '../lib/speaking-error-notice.mjs';
 
 const source = readFileSync(new URL('../app/(authed-speaking)/speaking/speaking-behavior.tsx', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('behavior.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -34,15 +35,16 @@ function harness() {
   const rows = new Map();
   const store = { getItem: key => rows.get(key) ?? null, setItem: (key, value) => rows.set(key, String(value)), removeItem: key => rows.delete(key) };
   const elements = new Map();
-  const element = id => { if (!elements.has(id)) elements.set(id, { value: '', textContent: '', disabled: false,
+  const element = id => { if (!elements.has(id)) elements.set(id, { value: '', textContent: '', href: '', style: {}, disabled: false,
     children: [], appendChild(child) { this.children.push(child); } }); return elements.get(id); };
   const account = { user: { id: randomUUID() }, access_token: 'test-only-token' };
   const window = { sessionStorage: store, location: { href: '' },
     getSupabase: () => ({ auth: { getSession: async () => ({ data: { session: account } }) } }) };
-  const handlers = new Function('window', 'document', 'sessionStorage', 'createSpeakingStartController', 'admitCorePlayer', 'coreOperationHeaders', compiled)(
+  const handlers = new Function('window', 'document', 'sessionStorage', 'createSpeakingStartController', 'admitCorePlayer', 'coreOperationHeaders', 'speakingRateLimitNotice', compiled)(
     window, { getElementById: element, createElement: () => element(Symbol()) }, store, createSpeakingStartController,
     (surface, params) => `/practice?session_id=${params.session_id}`,
     coreOperationHeaders,
+    speakingRateLimitNotice,
   );
   return { handlers, window, element, rows, account, state: () => ({ dead: false, starter: null }) };
 }
@@ -185,4 +187,29 @@ test('actual api.js cannot replace the pinned account token during its own auth 
   assert.equal(h.window.location.href, '');
   assert.match(h.element('error').textContent, /đăng nhập đã thay đổi/);
   assert.equal(h.rows.size, 1);
+});
+
+test('actual topic handler shows server message and recovery links on HTTP 429', async () => {
+  const h = harness();
+  const err429 = Object.assign(new Error('Bạn đã dùng hết 5 lượt của mã kích hoạt.'), {
+    status: 429,
+    detail: 'Bạn đã dùng hết 5 lượt của mã kích hoạt.',
+  });
+  await h.handlers.startFromTopic({
+    topic: 'Library',
+    mode: 'practice',
+    part: 1,
+    errorId: 'error',
+    btn: h.element('button'),
+    idleLabel: 'Start',
+    api: { postWith: async () => { throw err429; } },
+    st: h.state(),
+  });
+  const errEl = h.element('error');
+  assert.equal(errEl.children[0].textContent, 'Bạn đã dùng hết 5 lượt của mã kích hoạt. ');
+  const anchors = errEl.children.filter((child) => Boolean(child.href));
+  assert.deepEqual(anchors.map((a) => [a.href, a.textContent]), [
+    ['/account', 'Khoá học và lượt AI'],
+    ['/help', 'Trợ giúp'],
+  ]);
 });

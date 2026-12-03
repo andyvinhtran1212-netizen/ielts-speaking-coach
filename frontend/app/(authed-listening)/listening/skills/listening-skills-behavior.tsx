@@ -176,7 +176,7 @@ function SkillIcon({ name }: { name: string }) {
   );
 }
 
-export function ListeningSkillsBehavior() {
+export function ListeningSkillsBehavior({ embedded = false }: { embedded?: boolean } = {}) {
   const { status, user } = useAuth();
 
   useEffect(() => {
@@ -184,10 +184,10 @@ export function ListeningSkillsBehavior() {
   }, [status]);
 
   const accountKey = status === 'signed-in' && user?.id ? user.id : null;
-  return <ListeningSkillsLibrary accountKey={accountKey} key={accountKey || status} />;
+  return <ListeningSkillsLibrary accountKey={accountKey} key={accountKey || status} embedded={embedded} />;
 }
 
-function ListeningSkillsLibrary({ accountKey }: { accountKey: string | null }) {
+function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string | null; embedded: boolean }) {
   const [activeSkill, setActiveSkill] = useState('');
   const [filter, setFilter] = useState<'all' | 'new' | 'done'>('all');
   const [state, setState] = useState<LoadState>({ status: 'loading' });
@@ -262,6 +262,7 @@ function ListeningSkillsLibrary({ accountKey }: { accountKey: string | null }) {
       doneCount={ready ? doneCount : null}
       totalCount={ready ? drills.length : null}
       typeCount={ready ? typeCount : null}
+      embedded={embedded}
     >
       {state.status === 'loading' ? (
         <div className="empty-state" id="state-loading" role="status">
