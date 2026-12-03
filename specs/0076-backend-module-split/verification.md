@@ -87,3 +87,10 @@ trong `rollout.md`: `NameError`, `AttributeError`, `PydanticUserError`, và 500 
 `/api/listening/*`, `/admin/listening/*`. Nếu staging đổi deployment trong lúc theo dõi, mốc và
 log ghi riêng theo từng deployment, và chỉ log của deployment chạy SHA đem promote mới được dùng
 làm bằng chứng cho SHA đó.
+
+## T010 PR3 — `services/quiz_service/read_play.py` (K-32)
+
+- Moved shared mastery/archive/assignment/completion closure (`39` definitions including `_bank_has_writing_for_play`, `_student_question`, `bank_has_writing`, `_ensure_timed_course_session`, `course_hand_in_score`, `_COURSE_SECTION_LABELS`, `COURSE_WEIGHT_POLICY_HYBRID_QUESTION_COUNT_V1`, `course_required_sections`, `refresh_course_completion`) into `backend/services/quiz_service/_common.py` so `read_play.py` imports solely from `._common` with zero back-dependency on `__init__.py`.
+- Split read/play + course-section read helpers (`31` definitions, former lines `216-1887`) verbatim into `backend/services/quiz_service/read_play.py` and re-exported into `backend/services/quiz_service/__init__.py` (`_SUBMODULES = (_common, read_play)`).
+- Updated submodule path references without adding allowlist entries in `backend/tests/test_no_raw_input_echo.py`, `backend/tests/test_class_archive_learner_reads.py`, `backend/tests/test_tally_writing_hint.py`, and `backend/tests/sync_in_async_allowlist.tsv`.
+- Local verification: `pytest` (`724 passed` across package seams, raw-input echo, class archive learner reads, tally writing hint, no-sync-io-in-async, reconcile course items, quiz bank cache, activation gate, quiz_service, and quiz routes nonblocking), OpenAPI schema generation (`684` paths, `802` schemas), and `git diff --check`.

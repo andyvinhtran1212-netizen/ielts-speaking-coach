@@ -11,12 +11,29 @@ module (see __init__.py).
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import logging
 import re
+import uuid
 
 from fastapi import HTTPException
 
 from config import settings
+from services.maintenance_guard import block_new_work_unless_resuming
+from services.class_assignment_service import (
+    assignment_timer_state,
+    is_accepting_submissions,
+    is_assignment_open,
+    _at,
+    item_submission_patch,
+    mark_item_submitted,
+)
+from services.class_archive_service import (
+    COHORT_ARCHIVED_CODE,
+    cohort_archived_error,
+    is_cohort_archived,
+)
+from services.class_membership_service import active_cohort_ids_for_student
 
 from database import supabase_admin
 from services.quiz_bank_cache import VersionedContentCache
@@ -173,3 +190,1094 @@ def _bank_questions_for_play(bank_id: str, version) -> tuple[list[dict], bool]:
         ).data or []
         return rows, any(q.get("type") == "writing" for q in rows)
     return _bank_content_cache.get(bank_id, version, load)
+
+
+def _bank_has_writing_for_play(bank_id: str, version) -> bool | None:
+    """`bank_has_writing` answered from the same versioned content the payload
+    uses; ``None`` (unknown) when that read fails, like `bank_has_writing`."""
+    if version is None:
+        return bank_has_writing(bank_id)
+    try:
+        return _bank_questions_for_play(bank_id, version)[1]
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[quiz] không đếm được câu tự luận bank=%s: %s — giữ "
+                       "trạng thái CHƯA BIẾT", bank_id, exc)
+        return None
+
+
+def _student_question(row: dict, *, course: bool) -> dict:
+    out = {k: v for k, v in row.items() if k in _STUDENT_QUESTION_FIELDS}
+    if course:
+        for field in _COURSE_WITHHELD_FIELDS:
+            out.pop(field, None)
+    return out
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+# ── Cổng "thuộc bài" (mastery gate) ──────────────────────────────────────────
+# Dưới ngưỡng thì chưa kết luận được là thuộc: học viên làm bài KIỂM TRA LẠI —
+# mẫu nhỏ bốc ngẫu nhiên, trộn thứ tự câu VÀ trộn thứ tự đáp án — tới khi đạt.
+# Ngưỡng/cỡ mẫu chỉnh được theo TỪNG BÀI GIAO (content_config), đây là mặc định.
+PASS_PCT_DEFAULT = 80
+
+
+RETAKE_SIZE_DEFAULT = 20
+
+
+NEAR_PASS_GAP = 10
+
+
+COURSE_COMPLETION_MASTERY = "mastery"
+
+
+COURSE_COMPLETION_SINGLE_ATTEMPT = "single_attempt"
+
+
+def course_completion_mode(assignment: dict | None) -> str:
+    """Return the safe completion policy for an assignment snapshot.
+
+    Legacy rows and unknown hand-edited JSON stay on the long-running mastery
+    contract.  Only the exact, server-issued value opts into terminal one-sitting
+    behavior.
+    """
+    cfg = (assignment or {}).get("content_config") or {}
+    return (COURSE_COMPLETION_SINGLE_ATTEMPT
+            if cfg.get("completion_mode") == COURSE_COMPLETION_SINGLE_ATTEMPT
+            else COURSE_COMPLETION_MASTERY)
+
+
+def mastery_config(assignment: dict | None) -> dict:
+    """Ngưỡng đạt + cỡ mẫu kiểm tra lại của một bài giao, đã kẹp về dải lành.
+
+    Kẹp chứ không tin: content_config là jsonb tự do, một lần nhập tay `800`
+    thay vì `80` sẽ biến bài tập thành không thể đạt — và không ai biết vì sao.
+    """
+    cfg = (assignment or {}).get("content_config") or {}
+
+    def _clamp(raw, lo, hi, default):
+        try:
+            v = int(raw)
+        except (TypeError, ValueError):
+            return default
+        return max(lo, min(hi, v))
+
+    return {
+        "pass_pct":    _clamp(cfg.get("pass_pct"), 50, 100, PASS_PCT_DEFAULT),
+        "retake_size": _clamp(cfg.get("retake_size"), 5, 100, RETAKE_SIZE_DEFAULT),
+    }
+
+
+def near_pass_pct(pass_pct: int) -> int:
+    """Floor of the near-pass band: pass=75 means near-pass=65..74.9."""
+    return max(0, int(pass_pct) - NEAR_PASS_GAP)
+
+
+def mastery_next_action(pct: float, pass_pct: int) -> str:
+    """Return `passed`, `retake`, or `retry_full` for a graded attempt."""
+    if pct >= pass_pct:
+        return "passed"
+    if pct >= near_pass_pct(pass_pct):
+        return "retake"
+    return "retry_full"
+
+
+def _course_max_pct_after_quiz_retake(sections: dict | None) -> float | None:
+    """Điểm trần nếu revision chỉ thay điểm Quiz bằng 100%.
+
+    Revision ngắn không nộp lại Writing/Reading/Listening/Pronunciation. Vì
+    vậy tổng điểm gần đạt chưa chắc có thể vượt ngưỡng bằng revision; trả về
+    ``None`` khi snapshot cũ thiếu trọng số để giữ hành vi legacy an toàn.
+    """
+    if not isinstance(sections, dict) or len(sections) < 2:
+        return None
+    quiz = sections.get("quiz")
+    if not isinstance(quiz, dict):
+        return None
+
+    maximum = 0.0
+    for name, result in sections.items():
+        if not isinstance(result, dict):
+            return None
+        try:
+            weight = float(result.get("weight"))
+            pct = 100.0 if name == "quiz" else float(result.get("pct"))
+        except (TypeError, ValueError):
+            return None
+        maximum += pct * weight / 100
+    return round(maximum, 1)
+
+
+def course_mastery_next_action(
+    pct: float, pass_pct: int, sections: dict | None = None,
+) -> str:
+    """Quyết định bước tiếp theo, có xét trần của revision nhiều phần."""
+    action = mastery_next_action(pct, pass_pct)
+    if action != "retake":
+        return action
+    maximum = _course_max_pct_after_quiz_retake(sections)
+    if maximum is not None and maximum < float(pass_pct):
+        return "retry_full"
+    return action
+
+
+def _course_retry_reason(attempt: dict | None, pass_pct: int) -> str | None:
+    """Lý do máy đọc được để UI giải thích đúng một full retry gần ngưỡng."""
+    if not attempt or attempt.get("pct") is None:
+        return None
+    pct = float(attempt.get("pct") or 0)
+    if (mastery_next_action(pct, pass_pct) == "retake"
+            and course_mastery_next_action(
+                pct, pass_pct, attempt.get("sections"),
+            ) == "retry_full"):
+        return "section_ceiling"
+    return None
+
+
+def _recorded_next_action(attempt: dict | None, pass_pct: int) -> str | None:
+    """Read the stored decision, deriving it only for legacy attempt rows.
+
+    New rows persist ``next_action`` so a later config edit cannot retroactively
+    turn a full-retry decision into a short-retake entitlement.
+    """
+    if not attempt:
+        return None
+    if attempt.get("completed") is False or attempt.get("pct") is None:
+        return None
+    action = attempt.get("next_action")
+    if action in {"passed", "retake", "retry_full", "timed_out", "completed"}:
+        return action
+    return course_mastery_next_action(
+        float(attempt.get("pct") or 0), pass_pct, attempt.get("sections"),
+    )
+
+
+def _course_attempt_history(attempts: list[dict], pass_pct: int) -> list[dict]:
+    """Learner-safe summary of the canonical mastery ledger.
+
+    The UI needs to explain the sequence ``full run → revision → next step``.
+    Returning a small explicit shape here prevents it from inferring history
+    from quiz sessions (which include abandoned/incomplete rows) or exposing the
+    raw mastery JSON contract to the browser.
+    """
+    history = []
+    for number, attempt in enumerate(attempts or [], start=1):
+        sessions = attempt.get("sessions") or []
+        try:
+            pct = (round(float(attempt.get("pct")), 1)
+                   if attempt.get("pct") is not None else None)
+        except (TypeError, ValueError):
+            pct = None
+        sections = []
+        for key, result in (attempt.get("sections") or {}).items():
+            if key not in _COURSE_SECTION_LABELS or not isinstance(result, dict):
+                continue
+            sections.append({
+                "key": key, "label": _COURSE_SECTION_LABELS[key],
+                "pct": result.get("pct"),
+                "duration_sec": int(result.get("duration_sec") or 0),
+                "weight": result.get("weight"),
+                "carried": result.get("carried") is True,
+            })
+        history.append({
+            "number": number,
+            "phase": "retake" if attempt.get("phase") == "retake" else "run",
+            "pct": pct,
+            "at": attempt.get("at"),
+            "session_count": len({str(s) for s in sessions if s}),
+            "next_action": _recorded_next_action(attempt, pass_pct),
+            "completed": attempt.get("completed", pct is not None),
+            "duration_sec": int(attempt.get("duration_sec") or 0),
+            "sections": sections,
+        })
+    return history
+
+
+def _archived_cohort_rows(cohort_ids) -> dict[str, dict]:
+    """Archived class rows (CLASSARCHIVE-0030 Definitions) among ``cohort_ids``.
+
+    ``select("*")`` keeps a pre-337 schema readable (no class is archived
+    there). A legacy inactive class is not archived. A DB error propagates.
+    """
+    ids = sorted({str(value) for value in cohort_ids if value})
+    if not ids:
+        return {}
+    rows = (supabase_admin.table("cohorts").select("*").in_("id", ids)
+            .execute().data) or []
+    return {str(row["id"]): row for row in rows
+            if isinstance(row, dict) and row.get("id") and is_cohort_archived(row)}
+
+
+def _course_archive_lane(item: dict, assignment: dict,
+                         cohort_row: dict | None) -> str | None:
+    """Variant A for a Course item of an archived class (research.md §5).
+
+    ``None``: the class is not archived (active or legacy inactive).
+    ``"finish"``: a TIMED item whose clock opened before ``archived_at`` and
+    that is not handed in. It may keep answering and be finalised (FR-004);
+    it may not open a retake or a full retry.
+    ``"closed"``: everything else; no new start, answer or submission.
+    """
+    if not is_cohort_archived(cohort_row):
+        return None
+    opened = _at((item or {}).get("opened_at"))
+    archived = _at(cohort_row.get("archived_at"))
+    timed = assignment_timer_state(item, assignment).get("is_timed")
+    if (timed and opened is not None and archived is not None and opened < archived
+            and not (item or {}).get("submitted_at")):
+        return "finish"
+    return "closed"
+
+
+def archive_lane_refuses(lane: str | None, kind: str) -> bool:
+    """Whether an archive lane refuses a session of ``kind`` (FR-004).
+
+    ``kind`` is the quiz session kind (``"run"`` / ``"retake"``) or
+    ``"retry_full"``. The "finish" lane may only keep its run going; a retake or
+    a full retry is a new start. This is the one rule for the session start
+    (``_ensure_timed_course_session``) and the /class start navigation
+    (``course_start_archive_refused``).
+    """
+    return lane == "closed" or (lane == "finish" and kind != "run")
+
+
+def _assignment_item_for(
+    bank_id: str, user_id: str, *, allow_submitted_review: bool = False,
+    assignment_item_id: str | None = None,
+    allow_expired_timed_finalize: bool = False,
+    allow_expired_timed_review: bool = False,
+    allow_reaper_finalize: bool = False,
+    allow_archived_class: bool = False,
+) -> dict | None:
+    """Mục bài giao CÒN HIỆU LỰC của học viên này cho bank ấy, hoặc None.
+
+    ĐÚNG BA ĐIỀU KIỆN mà `POST /api/class/assignments/{item}/start` đã đòi, và
+    dùng lại CHÍNH hai hàm ấy chứ không chép luật:
+
+      · bài giao còn mở      (`is_assignment_open` — chưa lưu trữ, đã tới ngày)
+      · còn nhận bài         (`is_accepting_submissions` — chưa quá hạn), HOẶC
+        đã nộp và caller chỉ xin quyền đọc kết quả (`allow_submitted_review`)
+      · thuộc một lớp đang học (rời lớp thì mất quyền, dù dòng mục còn đó)
+
+    Thiếu các cổng này thì một bookmark còn trả về TOÀN BỘ câu hỏi kèm đáp án
+    mãi mãi. Sau hạn chỉ có ngoại lệ hẹp cho mục ĐÃ NỘP và caller read-only;
+    lưu trữ hoặc chuyển lớp vẫn chặn tuyệt đối. Cổng ở đây phải nói cùng một câu
+    với lệnh mở bài, nếu không thì lệnh kia chỉ là một gợi ý.
+
+    Lớp đã lưu trữ (CLASSARCHIVE-0030): membership still owns the item, so the
+    learner keeps reading results. Every returned item carries
+    ``class_archived`` and ``class_archive_lane`` (``_course_archive_lane``).
+    Without ``allow_archived_class``, a read-only review lane
+    (``allow_submitted_review`` / ``allow_expired_timed_review``) or the reaper
+    lane, a "closed" item is refused with the learner 409 ``cohort_archived``;
+    only the timed "finish" lane passes.
+    """
+    try:
+        asg = (supabase_admin.table("class_assignments").select("*")
+               .eq("content_id", bank_id).execute().data) or []
+        if not asg:
+            return None
+        student = (supabase_admin.table("students").select("id, cohort_id")
+                   .eq("user_id", user_id).execute().data) or []
+        if not student:
+            return None
+        # include_archived: an archived class's member still owns its items
+        # (results stay readable); the archive lane is decided below.
+        cohorts = {
+            cohort_id
+            for row in student
+            for cohort_id in active_cohort_ids_for_student(
+                supabase_admin, row, include_archived=True)
+        }
+        owned = [
+            a for a in asg
+            if (
+                a.get("cohort_id") in cohorts and is_assignment_open(a)
+            ) or (
+                # The background reaper must finish an already-opened timed
+                # item even if the learner has since left the cohort or the
+                # assignment was archived.  The explicit item id is still
+                # joined below to a students row owned by this user and to an
+                # assignment whose content_id matched ``bank_id`` above.
+                allow_reaper_finalize
+                and assignment_item_id
+                and a.get("status") in {"published", "archived"}
+            )
+        ]
+        if not owned:
+            return None
+        sids = [s["id"] for s in student]
+        item_query = (supabase_admin.table("class_assignment_items")
+                      .select("id, assignment_id, student_id, submitted_at, "
+                              "passed_at, mastery, updated_at, opened_at, "
+                              "timed_limit_minutes, timed_expires_at")
+                      .in_("assignment_id", [a["id"] for a in owned])
+                      .in_("student_id", sids))
+        if assignment_item_id:
+            item_query = item_query.eq("id", assignment_item_id)
+        rows = (item_query.execute().data) or []
+        if not rows:
+            return None
+        owned_by_id = {a["id"]: a for a in owned}
+        def eligible_for_access(row: dict) -> bool:
+            assignment = owned_by_id.get(row.get("assignment_id")) or {}
+            if is_accepting_submissions(assignment):
+                return True
+            if allow_submitted_review and row.get("submitted_at"):
+                return True
+            # Narrow timed lane: only an explicitly named item whose canonical
+            # window was actually opened may cross a passed class deadline.
+            # Callers separately choose server finalization or locked review.
+            timer = assignment_timer_state(row, assignment)
+            return bool(
+                (allow_expired_timed_finalize or allow_expired_timed_review
+                 or allow_reaper_finalize)
+                and assignment_item_id
+                and row.get("opened_at")
+                and timer.get("is_timed")
+                and timer.get("is_expired")
+            )
+
+        eligible = [row for row in rows if eligible_for_access(row)]
+        if not eligible:
+            return None
+        archived_rows = _archived_cohort_rows(
+            owned_by_id[row["assignment_id"]].get("cohort_id") for row in eligible)
+        lanes = {
+            row["id"]: _course_archive_lane(
+                row, owned_by_id[row["assignment_id"]],
+                archived_rows.get(str(owned_by_id[row["assignment_id"]].get("cohort_id") or "")),
+            )
+            for row in eligible
+        }
+        if not (allow_archived_class or allow_reaper_finalize
+                or allow_submitted_review or allow_expired_timed_review):
+            open_rows = [row for row in eligible if lanes[row["id"]] != "closed"]
+            if not open_rows:
+                raise cohort_archived_error(learner=True)
+            eligible = open_rows
+        if not assignment_item_id and len(eligible) > 1:
+            # Bank-only bookmarks prefer unfinished work, then the newest
+            # assignment. Stable sorting keeps item id ascending for ties.
+            eligible.sort(key=lambda row: row["id"])
+            eligible.sort(key=lambda row: (
+                not (row.get("submitted_at") or row.get("passed_at")),
+                _at(owned_by_id[row["assignment_id"]].get("created_at"))
+                or datetime.min.replace(tzinfo=timezone.utc),
+            ), reverse=True)
+        # Carry the deadline already read above to the player. Authorization is
+        # still checked again when the stage is finalized.
+        item = dict(eligible[0])
+        assignment = owned_by_id.get(item.get("assignment_id")) or {}
+        item["class_archive_lane"] = lanes.get(item["id"])
+        item["class_archived"] = item["class_archive_lane"] is not None
+        item["due_at"] = assignment.get("due_at")
+        item["accepting"] = bool(is_accepting_submissions(assignment))
+        # Retry decisions must use the assignment snapshot, not a possibly
+        # stale/missing threshold copied into the learner ledger.
+        item["content_config"] = assignment.get("content_config") or {}
+        return item
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        # Không đọc được thì TỪ CHỐI. Mở cửa khi chốt hỏng là biến một lỗi tạm
+        # thời thành một lần lộ nội dung.
+        logger.warning("[quiz] assignment check failed bank=%s: %s", bank_id, exc)
+        return None
+
+
+def _assignment_item_for_review(
+    bank_id: str, user_id: str, assignment_item_id: str | None = None,
+) -> dict | None:
+    """Live item first; narrow read-only fallbacks after the deadline."""
+    current = (_assignment_item_for(
+        bank_id, user_id, assignment_item_id=assignment_item_id, allow_archived_class=True,
+    ) if assignment_item_id else _assignment_item_for(
+        bank_id, user_id, allow_archived_class=True))
+    if current:
+        return current
+    if assignment_item_id:
+        submitted = _assignment_item_for(
+            bank_id, user_id, allow_submitted_review=True,
+            assignment_item_id=assignment_item_id, allow_archived_class=True,
+        )
+        if submitted:
+            return submitted
+        # A timed item whose personal cutoff is the assignment deadline can be
+        # pending server reconciliation while still unsubmitted.  The explicit
+        # item id, active cohort ownership, published assignment, and opened
+        # timer remain mandatory; this only lets the player render the locked
+        # pending state and cannot create a post-cutoff session.
+        return _assignment_item_for(
+            bank_id, user_id, allow_expired_timed_review=True,
+            assignment_item_id=assignment_item_id, allow_archived_class=True,
+        )
+    return _assignment_item_for(bank_id, user_id, allow_submitted_review=True,
+                                allow_archived_class=True)
+
+
+def course_section_attempt_no(item: dict | None) -> int:
+    """Lượt full-session đang sở hữu các submission nhiều phần.
+
+    Revision chỉ làm lại quiz nên không tăng số này. Ledger cũ chưa có trường
+    tường minh được suy từ số dòng ``phase=run``; migration 230 backfill các
+    submission bằng cùng một luật để lần deploy không làm mất dấu bài hiện tại.
+    """
+    mastery = ((item or {}).get("mastery") or {})
+    try:
+        explicit = int(mastery.get("active_section_attempt_no") or 0)
+    except (TypeError, ValueError):
+        explicit = 0
+    if explicit > 0:
+        return explicit
+    attempts = mastery.get("attempts") or []
+    runs = sum(1 for attempt in attempts
+               if (attempt or {}).get("phase", "run") == "run")
+    return max(1, runs)
+
+
+def _course_rows_for_attempt(rows: list[dict], attempt_no: int) -> list[dict]:
+    """Filter rows while keeping pre-migration in-memory fixtures compatible."""
+    return [row for row in rows
+            if int(row.get("attempt_no") or 1) == int(attempt_no)]
+
+
+def _ensure_timed_course_session(
+    item: dict | None, *, user_id: str, bank_id: str, code: str | None,
+    kind: str = "run", create_if_missing: bool = False,
+    allow_expired_existing: bool = False,
+) -> tuple[dict | None, str | None]:
+    """Atomically anchor a timed assignment and create its first quiz session.
+
+    The bank payload contains the answers, so this must complete *before* a timed
+    bank read releases questions.  Migration 263 performs the item update and
+    session insert in one transaction: a failed insert cannot leave a clock with
+    no session that can later be submitted as timed out.
+
+    ``allow_expired_existing`` is used only by the bank read.  Once a learner has
+    already opened the assessment, a reload after expiry may still read it to
+    finalize/review the canonical timed-out attempt; it never creates a new
+    session after the boundary.
+    """
+    if not item:
+        return item, None
+    assignment = {
+        "content_config": item.get("content_config") or {},
+        "due_at": item.get("due_at"),
+    }
+    timer = assignment_timer_state(item, assignment)
+    if not timer.get("is_timed"):
+        return item, None
+    if timer.get("invalid"):
+        raise HTTPException(409, "Cấu hình thời gian của bài không hợp lệ.")
+    # CLASSARCHIVE-0030 FR-004: in an archived class the clock never starts
+    # (a new start) and no retake opens; only a window opened before the
+    # archive is resumed ("finish" lane). The 264/270 RPC reads memberships,
+    # not the class state, so this Python gate is the enforcement.
+    if archive_lane_refuses(item.get("class_archive_lane"), kind):
+        raise cohort_archived_error(learner=True)
+    if item.get("opened_at") and timer.get("is_expired"):
+        if not allow_expired_existing:
+            raise HTTPException(409, "Đã hết thời gian làm bài.")
+        return item, None
+
+    # FR-016 maintenance: this RPC is the one place a timed assignment's clock
+    # starts and its first session is created -- for the /sessions start and
+    # also for the bank read (`get_bank_for_play`), which anchors an unopened
+    # assignment even with create_if_missing=False. An assignment that was
+    # already opened is running work and still resumes; an unopened one is new.
+    block_new_work_unless_resuming(lambda: bool(item.get("opened_at")))
+
+    try:
+        rows = (supabase_admin.rpc(
+            "quiz_start_timed_course_session", {
+                "p_item_id": item["id"],
+                "p_user_id": user_id,
+                "p_bank_id": bank_id,
+                "p_code": code,
+                "p_kind": kind,
+                "p_create_if_missing": create_if_missing,
+            },
+        ).execute().data) or []
+    except Exception as exc:  # noqa: BLE001
+        detail = str(exc)
+        if "timed_course_assignment_expired" in detail:
+            if allow_expired_existing and item.get("opened_at"):
+                # The bank GET may begin just before the cutoff and reach this
+                # final locked RPC just after it. Re-read canonical state so the
+                # response renders the now-locked pending/result screen instead
+                # of turning that harmless race into a load error. Reuse the
+                # full review gate so a concurrent archive or cohort transfer
+                # still revokes access.
+                try:
+                    refreshed = _assignment_item_for_review(
+                        bank_id, user_id, assignment_item_id=str(item["id"]),
+                    )
+                    refreshed_assignment = {
+                        "due_at": (refreshed or {}).get("due_at"),
+                        "content_config": (refreshed or {}).get("content_config") or {},
+                    }
+                    if refreshed and assignment_timer_state(
+                        refreshed, refreshed_assignment,
+                    ).get("is_expired"):
+                        return refreshed, None
+                except Exception as refresh_exc:  # noqa: BLE001
+                    logger.warning(
+                        "[quiz] expired timer refresh failed item=%s: %s",
+                        item.get("id"), refresh_exc,
+                    )
+            raise HTTPException(409, "Đã hết thời gian làm bài.") from exc
+        if "timed_course_limit_invalid" in detail:
+            raise HTTPException(409, "Cấu hình thời gian của bài không hợp lệ.") from exc
+        if "timed_course_item_not_accessible" in detail:
+            raise HTTPException(409, "Bài giao không còn hiệu lực.") from exc
+        if "timed_course_item_passed" in detail:
+            raise HTTPException(409, "Bài này đã đạt, không cần mở lượt mới.") from exc
+        if ("timed_course_session_not_entitled" in detail
+                or "timed_course_session_kind_invalid" in detail):
+            raise HTTPException(422, "Kết quả hiện tại không cho phép mở lượt này.") from exc
+        raise HTTPException(
+            500, "Chưa khởi động được đồng hồ làm bài. Hãy thử lại.",
+        ) from exc
+    row = rows[0] if rows else {}
+    started_at = row.get("timer_started_at")
+    session_id = row.get("session_id")
+    if not started_at:
+        raise HTTPException(500, "Chưa khởi động được đồng hồ làm bài. Hãy thử lại.")
+    # The RPC takes the assignment lock and snapshots the immutable duration and
+    # cutoff.  The preflight ``item`` may have been read before an admin duration
+    # edit or a concurrent first open, so never release questions with that stale
+    # timer.  Re-read the row written under the lock and fail closed if the
+    # canonical snapshot cannot be observed; a reload can safely recover the
+    # already-created session.
+    try:
+        snapshots = (supabase_admin.table("class_assignment_items")
+                     .select("opened_at, timed_limit_minutes, timed_expires_at")
+                     .eq("id", item["id"]).limit(1).execute().data) or []
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            500, "Chưa xác nhận được đồng hồ làm bài. Hãy tải lại.",
+        ) from exc
+    snapshot = snapshots[0] if snapshots else {}
+    if (not snapshot.get("opened_at")
+            or snapshot.get("timed_limit_minutes") is None
+            or not snapshot.get("timed_expires_at")):
+        raise HTTPException(500, "Chưa xác nhận được đồng hồ làm bài. Hãy tải lại.")
+    return {**item, **snapshot, "state": "opened"}, session_id
+
+
+def course_hand_in_score(*, has_mcq: bool, clean, total) -> float | None:
+    """Điểm ghi sổ khi chốt/đồng bộ một mục bài-theo-buổi TỪ BÀI TỰ LUẬN.
+
+    `None` = ĐỪNG chạm cột điểm.
+
+    ── Cảnh hỏng đã xảy ra trên prod ───────────────────────────────────────
+    Cột `score` có BỐN người ghi mang HAI nghĩa, và người ghi sau thắng:
+
+      · `course_verdict` ghi `score = pct` (tỉ lệ đúng trắc nghiệm), và
+        `passed_at` được xét trên CHÍNH con số ấy — nhưng nó không ghi
+        `submitted_at`
+      · `submit_course_writing`, `reconcile_course_items`, `assignment_tally`,
+        `regrade_failed_course_writing` ghi độ sạch bài viết
+
+    `mark_item_submitted` luỹ đẳng theo `submitted_at`, KHÔNG theo `score`, nên
+    lượt sau xoá sạch kết quả của lượt trước. Đo trên prod 07/08: 11/11 mục đã
+    nộp mang dấu `course_writing`, 0 mang dấu trắc nghiệm; 6/11 dòng TỰ MÂU
+    THUẪN (đã đạt mà điểm dưới ngưỡng). Em Dương Dương hiện "10% · đã đạt"
+    (thật 95%), em Hà Linh hiện "0%" (thật 65%).
+
+    ── Luật khoá vào HÌNH DẠNG BỘ ĐỀ, không vào trạng thái dòng ────────────
+    Bộ đề có trắc nghiệm ⇒ điểm của mục LÀ kết quả trắc nghiệm, và chỉ
+    `course_verdict` được ghi nó. Bộ đề chỉ-có-viết ⇒ độ sạch bài viết đúng là
+    kết quả duy nhất.
+
+    Hỏi "dòng này đã có mastery chưa" thì đúng về nghĩa nhưng dựng một cuộc
+    ĐUA: lượt nộp tự luận đọc dòng TRƯỚC khi gọi model chấm, rồi ghi SAU — và
+    một lượt xét kết quả chạy xen vào giữa (hai tab) sẽ bị ghi đè y như cũ. Hình
+    dạng bộ đề là nội dung tĩnh, đọc lúc nào cũng thế, nên không có cửa sổ nào
+    để lọt (codex cục bộ 07/08).
+
+    Nhận `has_mcq` chứ không nhận `bank_id`: nơi gọi nào cũng đã có sẵn hình
+    dạng bộ đề (hoặc đọc theo lô), và một hàm thuần thì thử được mọi nhánh mà
+    không cần dựng cơ sở dữ liệu.
+    """
+    if has_mcq:
+        return None
+    if not total:
+        return None
+    return round(int(clean or 0) / int(total) * 100, 1)
+
+
+def bank_has_writing(bank_id: str | None, *, memo: dict | None = None) -> bool | None:
+    """Bộ đề này có câu TỰ LUẬN không; ``None`` khi chưa đọc được.
+
+    KHÔNG có cache dài hạn. Bộ nhập bài tập theo buổi cập nhật lại ĐÚNG
+    `bank_id` rồi thay bộ câu hỏi, nên một giá trị nhớ từ trước re-import sẽ sai
+    — và sai theo hai chiều đều tệ: nhớ "có" thì bài kẹt vĩnh viễn khi phần tự
+    luận bị bỏ; nhớ "không" thì chốt sổ trước phần viết vừa thêm (codex cục bộ
+    06/08). Bộ nhập chạy ở tiến trình khác nên không xoá cache hộ được.
+
+    `memo` là chỗ nhớ trong MỘT lượt gọi — trang lớp hỏi cùng một bank cho nhiều
+    mục, và một lượt đọc là đủ cho cả trang. Cả trạng thái ``None`` cũng được
+    nhớ trong lượt ấy: một truy vấn hỏng không nên bị lặp lại cho từng học viên.
+    """
+    if not bank_id:
+        return False
+    if memo is not None and bank_id in memo:
+        return memo[bank_id]
+    try:
+        has = bool((supabase_admin.table("quiz_questions").select("id", count="exact")
+                    .eq("bank_id", bank_id).eq("type", "writing")
+                    .limit(1).execute()).count or 0)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[quiz] không đếm được câu tự luận bank=%s: %s — giữ "
+                       "trạng thái CHƯA BIẾT", bank_id, exc)
+        if memo is not None:
+            memo[bank_id] = None
+        return None
+    if memo is not None:
+        memo[bank_id] = has
+    return has
+
+
+_COURSE_SECTION_LABELS = {
+    "quiz": "Trắc nghiệm",
+    "writing": "Viết câu",
+    "reading": "Đọc hiểu",
+    "listening": "Nghe hiểu",
+    "pronunciation": "Phát âm",
+}
+
+
+COURSE_WEIGHT_POLICY_HYBRID_QUESTION_COUNT_V1 = "hybrid_question_count_v1"
+
+
+_COURSE_WEIGHT_EQUAL_SHARE = 0.5
+
+
+def _normalize_course_weights(
+    raw: dict[str, float], required: list[str],
+) -> dict[str, float]:
+    """Chuẩn hoá về đúng 100%, kể cả sau khi làm tròn từng phần."""
+    total = sum(raw.values()) or 1
+    normalized = {name: round(raw[name] / total * 100, 2)
+                  for name in required}
+    if required:
+        last = required[-1]
+        normalized[last] = round(
+            normalized[last] + 100 - sum(normalized.values()), 2)
+    return normalized
+
+
+def _snapshotted_course_sections(assignment: dict | None) -> list[str] | None:
+    """Các phần đã được giao; ``None`` nghĩa là assignment legacy dùng bank live."""
+    cfg = (assignment or {}).get("content_config") or {}
+    if cfg.get("weight_policy") != COURSE_WEIGHT_POLICY_HYBRID_QUESTION_COUNT_V1:
+        return None
+    counts = cfg.get("section_counts")
+    if not isinstance(counts, dict) or not counts:
+        raise HTTPException(500, "Bài giao thiếu bản chụp cấu trúc tính điểm.")
+    unknown = set(counts) - set(_COURSE_SECTION_LABELS)
+    valid = []
+    for name in _COURSE_SECTION_LABELS:
+        if name not in counts:
+            continue
+        try:
+            amount = float(counts[name])
+        except (TypeError, ValueError):
+            amount = 0
+        if amount <= 0:
+            raise HTTPException(500, "Bản chụp cấu trúc tính điểm không hợp lệ.")
+        valid.append(name)
+    if unknown or not valid:
+        raise HTTPException(500, "Bản chụp cấu trúc tính điểm không hợp lệ.")
+    return valid
+
+
+def _course_section_weights(assignment: dict, required: list[str]) -> dict[str, float]:
+    """Đọc trọng số đã chụp; bài legacy vắng cấu hình giữ phép chia đều cũ."""
+    configured = ((assignment.get("content_config") or {}).get("section_weights")
+                  if assignment else None)
+    configured = configured if isinstance(configured, dict) else {}
+    raw: dict[str, float] = {}
+    valid_override = bool(configured) and all(name in configured for name in required)
+    for name in required:
+        try:
+            value = float(configured.get(name)) if valid_override else 1
+        except (TypeError, ValueError):
+            valid_override = False
+            break
+        if not 0 < value <= 100:
+            valid_override = False
+            break
+        raw[name] = value
+    if not valid_override:
+        if _snapshotted_course_sections(assignment) is not None:
+            # Assignment policy mới luôn có một bản chụp đầy đủ. Rơi về chia
+            # đều ở đây sẽ âm thầm đổi luật chấm, chính điều snapshot phải chặn.
+            raise HTTPException(500, "Bài giao thiếu bản chụp trọng số hợp lệ.")
+        raw = {name: 1 for name in required}
+    return _normalize_course_weights(raw, required)
+
+
+def _course_live_required_sections(bank_id: str) -> list[str]:
+    """Required sections for legacy assignments that predate shape snapshots."""
+    try:
+        bank_rows = (supabase_admin.table("quiz_banks").select("meta")
+                     .eq("id", bank_id).limit(1).execute().data) or []
+        questions = (supabase_admin.table("quiz_questions")
+                     .select("id, type, counts_toward_mastery")
+                     .eq("bank_id", bank_id).limit(2000).execute().data) or []
+        pronunciation_sets = (supabase_admin.table("course_pronunciation_sets")
+                              .select("id").eq("bank_id", bank_id)
+                              .eq("is_active", True).limit(1).execute().data) or []
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[quiz] read course structure failed: %s", exc, exc_info=True)
+        raise HTTPException(500, "Lỗi đọc cấu trúc bài tập. Vui lòng thử lại.") from None
+
+    meta = (bank_rows[0].get("meta") or {}) if bank_rows else {}
+    required: list[str] = []
+    if any(_is_course_quiz_question(q) for q in questions):
+        required.append("quiz")
+    if any(q.get("type") == "writing" for q in questions):
+        required.append("writing")
+    reading = meta.get("short_reading")
+    if (isinstance(reading, dict) and isinstance(reading.get("answers"), list)
+            and reading.get("answers")):
+        required.append("reading")
+    listening = meta.get("short_listening")
+    solution = listening.get("solution") if isinstance(listening, dict) else None
+    if (isinstance(solution, dict) and isinstance(solution.get("answers"), list)
+            and solution.get("answers")):
+        required.append("listening")
+    if pronunciation_sets:
+        required.append("pronunciation")
+    return required
+
+
+def course_required_sections(
+    assignment: dict | None, bank_id: str | None = None,
+) -> list[str]:
+    """Một mẫu số phần bắt buộc dùng chung cho mọi mặt admin.
+
+    Bài mới giữ snapshot trong ``content_config``. Bài cũ trước snapshot phải
+    đọc hình dạng bank hiện tại; nếu tally dùng ``[]`` còn attempt-report dùng
+    bank thật thì hai tab sẽ cho hai mẫu số khác nhau về cùng một bài.
+    """
+    snap = _snapshotted_course_sections(assignment)
+    if snap:
+        return snap
+    resolved_bank_id = bank_id or (assignment or {}).get("content_id")
+    return _course_live_required_sections(resolved_bank_id) if resolved_bank_id else []
+
+
+def _course_completion_evidence(
+    *, bank_id: str, item_id: str, user_id: str, attempt: dict | None,
+    assignment: dict | None = None, attempt_no: int = 1,
+) -> tuple[list[str], dict[str, dict], dict[str, str | None]]:
+    """Đọc hình dạng đề và kết quả canonical của từng phần cho đúng item."""
+    # Assignment mới dùng hình dạng đã chụp tại lúc giao. Chỉ assignment legacy
+    # mới tiếp tục đọc live shape để giữ nguyên contract trước policy này.
+    required = course_required_sections(assignment, bank_id)
+
+    results: dict[str, dict] = {}
+    artifacts: dict[str, str | None] = {"quiz": None, "writing": None}
+    quiz = ((attempt or {}).get("sections") or {}).get("quiz")
+    if isinstance(quiz, dict) and quiz.get("completed"):
+        results["quiz"] = dict(quiz)
+        artifacts["quiz"] = next(iter((attempt or {}).get("sessions") or []), None)
+
+    try:
+        all_writing_rows = (supabase_admin.table("course_writing_submissions")
+                            .select("id, total, clean, duration_sec, graded_at, attempt_no")
+                            .eq("class_assignment_item_id", item_id)
+                            .execute().data) or []
+        writing_rows = _course_rows_for_attempt(all_writing_rows, attempt_no)
+        all_section_rows = (supabase_admin.table("course_section_submissions")
+                            .select("section, total, correct, score, duration_sec, "
+                                    "submitted_at, attempt_no")
+                            .eq("class_assignment_item_id", item_id).execute().data) or []
+        section_rows = _course_rows_for_attempt(all_section_rows, attempt_no)
+        all_pronunciation_rows = (supabase_admin.table("course_pronunciation_submissions")
+                              .select("id, pronunciation_score, duration_sec, graded_at, "
+                                      "created_at, attempt_no")
+                              .eq("class_assignment_item_id", item_id)
+                              .eq("status", "completed")
+                              .order("created_at", desc=True)
+                              .execute().data) or []
+        pronunciation_rows = _course_rows_for_attempt(
+            all_pronunciation_rows, attempt_no,
+        )[:1]
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[quiz] read course section results failed: %s", exc, exc_info=True)
+        raise HTTPException(500, "Lỗi đọc kết quả các phần. Vui lòng thử lại.") from None
+
+    if writing_rows:
+        row = writing_rows[0]
+        total = int(row.get("total") or 0)
+        clean = int(row.get("clean") or 0)
+        if total:
+            writing_pct = course_hand_in_score(
+                has_mcq=False, clean=clean, total=total)
+            results["writing"] = {
+                "completed": True, "correct": clean, "total": total,
+                "pct": writing_pct,
+                "duration_sec": int(row.get("duration_sec") or 0),
+                "completed_at": row.get("graded_at"),
+            }
+            artifacts["writing"] = row.get("id")
+    for row in section_rows:
+        name = row.get("section")
+        if name in {"reading", "listening"}:
+            results[name] = {
+                "completed": True,
+                "correct": int(row.get("correct") or 0),
+                "total": int(row.get("total") or 0),
+                "pct": round(float(row.get("score") or 0), 1),
+                "duration_sec": int(row.get("duration_sec") or 0),
+                "completed_at": row.get("submitted_at"),
+            }
+    if pronunciation_rows and pronunciation_rows[0].get("pronunciation_score") is not None:
+        row = pronunciation_rows[0]
+        results["pronunciation"] = {
+            "completed": True, "correct": None, "total": None,
+            "pct": round(float(row.get("pronunciation_score")), 1),
+            "duration_sec": int(row.get("duration_sec") or 0),
+            "completed_at": row.get("graded_at"),
+        }
+    return required, results, artifacts
+
+
+def _course_completion_payload(
+    *, attempt: dict, attempts: list[dict], cfg: dict, required: list[str],
+    results: dict[str, dict], weights: dict[str, float], passed_before: bool = False,
+    completion_mode: str = COURSE_COMPLETION_MASTERY,
+) -> dict:
+    sections = [{
+        "key": name,
+        "label": _COURSE_SECTION_LABELS[name],
+        "required": True,
+        "completed": name in results,
+        "pct": (results.get(name) or {}).get("pct"),
+        "correct": (results.get(name) or {}).get("correct"),
+        "total": (results.get(name) or {}).get("total"),
+        "duration_sec": int((results.get(name) or {}).get("duration_sec") or 0),
+        "weight": weights.get(name),
+        "carried": (results.get(name) or {}).get("carried") is True,
+    } for name in required]
+    complete = bool(required) and all(row["completed"] for row in sections)
+    pct = attempt.get("pct") if complete else None
+    action = ("passed" if passed_before else _recorded_next_action(
+        attempt, cfg["pass_pct"],
+    )) if complete else None
+    result_only = completion_mode == COURSE_COMPLETION_SINGLE_ATTEMPT
+    passed = None if result_only else bool(complete and action == "passed")
+    return {
+        "completed": complete,
+        "passed": passed if complete else None,
+        "pct": float(pct) if pct is not None else None,
+        "threshold": None if result_only else cfg["pass_pct"],
+        "near_threshold": None if result_only else near_pass_pct(cfg["pass_pct"]),
+        "next_action": action,
+        "completion_mode": completion_mode,
+        "result_only": result_only,
+        "retry_reason": (_course_retry_reason(attempt, cfg["pass_pct"])
+                         if action == "retry_full" else None),
+        "phase": attempt.get("phase") or "run",
+        "retake_size": None if result_only else cfg["retake_size"],
+        "retakes": sum(1 for row in attempts if row.get("phase") == "retake"),
+        "remaining": [row["key"] for row in sections if not row["completed"]],
+        "sections": sections,
+        "duration_sec": int(attempt.get("duration_sec") or 0),
+        "history": _course_attempt_history(attempts, cfg["pass_pct"]),
+        "timed_out": attempt.get("timed_out") is True,
+    }
+
+
+def _ensure_course_result_receipt(
+    item: dict, *, artifact_kind: str, artifact_id: str | None,
+    score: float | int | None, error_message: str,
+) -> None:
+    """Repair the durable hand-in receipt after a terminal ledger write.
+
+    The mastery/result ledger and ``submitted_at`` are necessarily two writes.
+    A network or database interruption between them must not leave a completed
+    one-sitting assignment permanently sealed.  Replays use the canonical
+    artifact already stored in the ledger/evidence, never a client-provided id.
+    """
+    if item.get("submitted_at"):
+        return
+    if artifact_id and mark_item_submitted(
+        supabase_admin, item_id=item["id"], artifact_kind=artifact_kind,
+        artifact_id=artifact_id, score=score,
+    ):
+        return
+    try:
+        check = (supabase_admin.table("class_assignment_items")
+                 .select("submitted_at").eq("id", item["id"])
+                 .limit(1).execute().data) or []
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[quiz] read course result receipt failed: %s", exc, exc_info=True)
+        raise HTTPException(500, error_message) from None
+    if not check or not check[0].get("submitted_at"):
+        raise HTTPException(500, error_message)
+
+
+def refresh_course_completion(
+    *, user_id: str, bank_id: str, item_id: str,
+    assignment_id: str | None = None,
+) -> dict:
+    """Cập nhật checklist; chỉ kết luận và thu bài khi mọi phần đã hoàn thành."""
+    for _cas in range(3):
+        try:
+            item_rows = (supabase_admin.table("class_assignment_items")
+                         .select("id, assignment_id, passed_at, submitted_at, score, mastery, updated_at")
+                         .eq("id", item_id).limit(1).execute().data) or []
+            if not item_rows:
+                raise HTTPException(404, "Không tìm thấy mục bài giao")
+            item = item_rows[0]
+            resolved_assignment_id = item.get("assignment_id") or assignment_id
+            if not resolved_assignment_id:
+                raise HTTPException(500, "Mục bài giao thiếu assignment_id")
+            assignment_rows = (supabase_admin.table("class_assignments")
+                               .select("id, content_config")
+                               .eq("id", resolved_assignment_id).limit(1)
+                               .execute().data) or []
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[quiz] read course completion ledger failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi đọc sổ hoàn thành. Vui lòng thử lại.") from None
+
+        assignment = assignment_rows[0] if assignment_rows else {}
+        cfg = mastery_config(assignment)
+        completion_mode = course_completion_mode(assignment)
+        mastery = dict(item.get("mastery") or {})
+        attempts = list(mastery.get("attempts") or [])
+        attempt_no = course_section_attempt_no(item)
+        attempt = attempts[-1] if attempts else None
+        if (mastery.get("section_attempt_pending") is True
+                and (not attempt or int(attempt.get("attempt_no") or 0) != attempt_no)):
+            attempt = None
+        required, results, artifacts = _course_completion_evidence(
+            bank_id=bank_id, item_id=item_id, user_id=user_id, attempt=attempt,
+            assignment=assignment, attempt_no=attempt_no,
+        )
+        if not attempt:
+            # Bank không có trắc nghiệm vẫn cần một lượt hợp nhất. Bank có quiz
+            # phải chờ verdict server-side tạo section quiz trước.
+            if "quiz" in required:
+                attempt = {"phase": "run", "sessions": [], "sections": {},
+                           "attempt_no": attempt_no, "completed": False,
+                           "pct": None, "at": None}
+                return _course_completion_payload(
+                    attempt=attempt, attempts=attempts, cfg=cfg, required=required,
+                    results=results, weights=_course_section_weights(assignment, required),
+                    completion_mode=completion_mode,
+                )
+            attempt = {"phase": "run", "sessions": [], "sections": {},
+                       "attempt_no": attempt_no, "completed": False,
+                       "pct": None, "at": None}
+            attempts.append(attempt)
+
+        # Một lượt đã chốt là lịch sử bất biến. Gọi lại do retry mạng chỉ đọc
+        # kết quả ấy, không thay điểm bằng submission phát âm mới hơn.
+        if attempt.get("completed") is True and attempt.get("pct") is not None:
+            snap = attempt.get("sections") or {}
+            payload = _course_completion_payload(
+                attempt=attempt, attempts=attempts, cfg=cfg, required=required,
+                results=snap, weights={k: float((v or {}).get("weight") or 0)
+                                       for k, v in snap.items()},
+                passed_before=bool(item.get("passed_at")),
+                completion_mode=completion_mode,
+            )
+            if (completion_mode == COURSE_COMPLETION_SINGLE_ATTEMPT
+                    and _recorded_next_action(attempt, cfg["pass_pct"]) == "completed"):
+                artifact_id = artifacts.get("quiz") or artifacts.get("writing")
+                _ensure_course_result_receipt(
+                    item,
+                    artifact_kind=("quiz_session" if artifacts.get("quiz")
+                                   else "course_writing"),
+                    artifact_id=artifact_id, score=payload.get("pct"),
+                    error_message="Kết quả đã chấm nhưng chưa thu được bài; hãy thử lại",
+                )
+            return payload
+
+        weights = _course_section_weights(assignment, required)
+        snapshot: dict[str, dict] = {}
+        for name in required:
+            if name in results:
+                snapshot[name] = {**results[name], "weight": weights[name]}
+        complete = bool(required) and all(name in snapshot for name in required)
+        attempt["sections"] = snapshot
+        attempt["completed"] = complete
+        if complete:
+            pct = round(sum(float(snapshot[name]["pct"]) * weights[name] / 100
+                            for name in required), 1)
+            attempt["pct"] = pct
+            attempt["at"] = _now()
+            attempt["duration_sec"] = sum(int(snapshot[name].get("duration_sec") or 0)
+                                          for name in required)
+            attempt["next_action"] = (
+                "completed"
+                if completion_mode == COURSE_COMPLETION_SINGLE_ATTEMPT
+                else course_mastery_next_action(pct, cfg["pass_pct"], snapshot)
+            )
+        else:
+            attempt["pct"] = None
+            attempt["at"] = None
+            attempt["duration_sec"] = sum(int(v.get("duration_sec") or 0)
+                                          for v in snapshot.values())
+            attempt.pop("next_action", None)
+
+        next_mastery = {**mastery, "threshold": cfg["pass_pct"], "attempts": attempts}
+        if complete:
+            next_mastery["section_attempt_pending"] = False
+        patch = {
+            "mastery": next_mastery,
+            "updated_at": _now(),
+        }
+        already_passed = bool(item.get("passed_at"))
+        if complete and not already_passed:
+            patch["score"] = attempt["pct"]
+            if attempt["next_action"] == "passed":
+                patch["passed_at"] = attempt["at"]
+        try:
+            q = (supabase_admin.table("class_assignment_items")
+                 .update(patch).eq("id", item_id))
+            if item.get("updated_at") is not None:
+                q = q.eq("updated_at", item["updated_at"])
+            changed = q.execute().data or []
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[quiz] write course completion ledger failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi ghi sổ hoàn thành. Vui lòng thử lại.") from None
+        if not changed:
+            continue
+
+        passed = already_passed or (complete and attempt.get("next_action") == "passed")
+        terminal_single_attempt = bool(
+            complete
+            and completion_mode == COURSE_COMPLETION_SINGLE_ATTEMPT
+            and attempt.get("next_action") == "completed"
+        )
+        if (passed or terminal_single_attempt) and not item.get("submitted_at"):
+            artifact_id = artifacts.get("quiz") or artifacts.get("writing")
+            artifact_kind = "quiz_session" if artifacts.get("quiz") else "course_writing"
+            if not artifact_id or not mark_item_submitted(
+                supabase_admin, item_id=item_id, artifact_kind=artifact_kind,
+                artifact_id=artifact_id, score=float(attempt["pct"]),
+            ):
+                # Phân biệt no-op do một request song song đã chốt với lỗi ghi.
+                check = (supabase_admin.table("class_assignment_items")
+                         .select("submitted_at").eq("id", item_id).limit(1)
+                         .execute().data) or []
+                if not check or not check[0].get("submitted_at"):
+                    raise HTTPException(500, "Đã tính điểm nhưng chưa thu được bài; hãy thử lại")
+        return _course_completion_payload(
+            attempt=attempt, attempts=attempts, cfg=cfg, required=required,
+            results=snapshot, weights=weights, passed_before=already_passed,
+            completion_mode=completion_mode,
+        )
+    raise HTTPException(500, "Sổ hoàn thành đang bị ghi tranh chấp — thử lại")
