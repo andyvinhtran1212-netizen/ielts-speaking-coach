@@ -71,7 +71,7 @@ const cors = {
   'access-control-allow-origin': BASE,
   'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS',
   'access-control-allow-headers': 'authorization,content-type',
-  'access-control-expose-headers': 'x-fixture-lease-seq',
+  'access-control-expose-headers': 'x-fixture-lease-seq, x-fixture-lease-fulfilled-seq, x-fixture-held-q2',
 };
 
 async function launchChromium() {
@@ -110,6 +110,7 @@ const unhandledProductionRequests = [];
 const leaseMismatchErrors = [];
 let interceptedApiRequests = 0;
 let inProgressDelayMs = 0;
+let leaseSeqFulfilled = 0;
 let onNextWriteLease = null;
 let holdQ2Patch422 = null;
 page.on('pageerror', (error) => pageErrors.push(String(error)));
@@ -186,6 +187,7 @@ await page.route('**/*', async (route) => {
   if (request.method() === 'GET' && url.pathname === `/api/listening/tests/${TEST_ID}/attempts/in-progress`) {
     interceptedApiRequests += 1;
     const leaseSeqAtRequest = state.leaseSeq;
+    const leaseFulfilledAtRequest = leaseSeqFulfilled;
     const attempt = state.status === 'in_progress' ? {
       attempt_id: ATTEMPT_ID, started_at: state.startedAt,
       renderer_affinity: state.rendererAffinity,
@@ -196,7 +198,11 @@ await page.route('**/*', async (route) => {
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({ attempt }),
-      headers: { ...cors, 'x-fixture-lease-seq': String(leaseSeqAtRequest) },
+      headers: {
+        ...cors,
+        'x-fixture-lease-seq': String(leaseSeqAtRequest),
+        'x-fixture-lease-fulfilled-seq': String(leaseFulfilledAtRequest),
+      },
     });
   }
   if (request.method() === 'POST' && url.pathname === `/api/listening/tests/${TEST_ID}/attempts`) {
@@ -243,13 +249,20 @@ await page.route('**/*', async (route) => {
     state.patches.push({ q_num: qNum, user_answer: userAnswer });
     state.coreWrites.push({ method: 'PATCH', path: url.pathname, q_num: qNum, user_answer: userAnswer });
     if (qNum === 2 && state.rejectQ2) {
+      let heldTag = false;
       if (holdQ2Patch422 && userAnswer === holdQ2Patch422.expectedAnswer) {
         const gate = holdQ2Patch422;
         holdQ2Patch422 = null;
+        heldTag = true;
         gate.notifyArrived();
         await gate.waitRelease;
       }
-      return route.fulfill({ status: 422, contentType: 'application/json', body: '{"detail":"fixture rejects q2"}', headers: cors });
+      return route.fulfill({
+        status: 422,
+        contentType: 'application/json',
+        body: '{"detail":"fixture rejects q2"}',
+        headers: heldTag ? { ...cors, 'x-fixture-held-q2': '1' } : cors,
+      });
     }
     if (body.user_answer) state.answers.set(qNum, String(body.user_answer));
     else state.answers.delete(qNum);
@@ -266,9 +279,11 @@ await page.route('**/*', async (route) => {
     || url.pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/write-lease/renew`
   )) {
     interceptedApiRequests += 1;
+    let fulfilledTakeSeq = null;
     if (url.pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/write-lease`) {
       state.leaseSeq += 1;
       state.leaseToken = `fixture-lease-token-${state.leaseSeq}`;
+      fulfilledTakeSeq = state.leaseSeq;
       if (typeof onNextWriteLease === 'function') {
         const hook = onNextWriteLease;
         onNextWriteLease = null;
@@ -284,7 +299,7 @@ await page.route('**/*', async (route) => {
         });
       }
     }
-    return route.fulfill({
+    await route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
@@ -292,6 +307,8 @@ await page.route('**/*', async (route) => {
       }),
       headers: { ...cors, 'x-fixture-lease-seq': String(state.leaseSeq) },
     });
+    if (fulfilledTakeSeq !== null) leaseSeqFulfilled = fulfilledTakeSeq;
+    return;
   }
   if (request.method() === 'POST' && url.pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/abandon`) {
     interceptedApiRequests += 1;
@@ -437,16 +454,20 @@ function armPostLeaseReadback(requireAnswerValue = null) {
     const seq = Number(await response.headerValue('x-fixture-lease-seq'));
     return Number.isInteger(seq) && seq > leaseBefore;
   }, { timeout: 10000 });
+  leaseSettled.catch(() => {});
   const rawReadbackSettled = page.waitForResponse(async (response) => {
     if (response.request().method() !== 'GET') return false;
     if (new URL(response.url()).pathname !== `/api/listening/tests/${TEST_ID}/attempts/in-progress`) return false;
     if (response.status() !== 200) return false;
     const seq = Number(await response.headerValue('x-fixture-lease-seq'));
+    const fulfilledSeq = Number(await response.headerValue('x-fixture-lease-fulfilled-seq'));
     if (!Number.isInteger(seq) || seq <= leaseBefore) return false;
+    // Reject any concurrent GET /in-progress emitted before POST /write-lease settled in the browser.
+    if (!Number.isInteger(fulfilledSeq) || fulfilledSeq <= leaseBefore) return false;
     const settledLeaseResponse = await leaseSettled;
     const targetLeaseSeq = Number(await settledLeaseResponse.headerValue('x-fixture-lease-seq'));
-    if (seq !== targetLeaseSeq) {
-      readbackError = new Error(`Expected post-lease readback x-fixture-lease-seq=${targetLeaseSeq}, got ${seq}`);
+    if (seq !== targetLeaseSeq || fulfilledSeq !== targetLeaseSeq) {
+      readbackError = new Error(`Expected post-lease readback x-fixture-lease-seq=${targetLeaseSeq} (fulfilled=${fulfilledSeq}), got ${seq}`);
       return true;
     }
     let payload;
@@ -469,11 +490,13 @@ function armPostLeaseReadback(requireAnswerValue = null) {
     }
     return true;
   }, { timeout: 10000 });
+  rawReadbackSettled.catch(() => {});
   const readbackSettled = (async () => {
     const response = await rawReadbackSettled;
     if (readbackError) throw readbackError;
     return response;
   })();
+  readbackSettled.catch(() => {});
   return { leaseSettled, readbackSettled };
 }
 
@@ -728,6 +751,7 @@ try {
     if (response.request().method() !== 'PATCH') return false;
     if (new URL(response.url()).pathname !== `/api/listening/tests/attempts/${ATTEMPT_ID}/answers`) return false;
     if (response.status() !== 422) return false;
+    if (response.headers()['x-fixture-held-q2'] !== '1') return false;
     try {
       const body = JSON.parse(response.request().postData() || '{}');
       return body?.q_num === 2 && body?.user_answer === 'stuck';
@@ -737,7 +761,7 @@ try {
   }, { timeout: 10000 });
   // Prevent Node unhandledRejection if q2Arrived times out before q2Patch422 is awaited.
   q2Patch422.catch(() => {});
-  await page.evaluate(() => {
+  await page.evaluate((targetPath) => {
     const origFetch = window.fetch.bind(window);
     const origPostMessage = window.postMessage.bind(window);
     window.__origFixtureFetch = origFetch;
@@ -749,15 +773,18 @@ try {
       const rawUrl = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
       const method = String(args[1]?.method || (typeof args[0] === 'object' ? args[0]?.method : '') || 'GET').toUpperCase();
       let isTargetQ2 = false;
-      if (method === 'PATCH' && rawUrl.includes('/answers')) {
+      if (method === 'PATCH') {
         try {
-          const rawBody = args[1]?.body ?? (args[0] instanceof Request ? await args[0].clone().text() : null);
-          const parsed = typeof rawBody === 'string' ? JSON.parse(rawBody) : null;
-          isTargetQ2 = parsed?.q_num === 2 && parsed?.user_answer === 'stuck';
+          const parsedUrl = new URL(rawUrl, window.location.origin);
+          if (parsedUrl.pathname === targetPath) {
+            const rawBody = args[1]?.body ?? (args[0] instanceof Request ? await args[0].clone().text() : null);
+            const parsed = typeof rawBody === 'string' ? JSON.parse(rawBody) : null;
+            isTargetQ2 = parsed?.q_num === 2 && parsed?.user_answer === 'stuck';
+          }
         } catch {}
       }
       const res = await origFetch(...args);
-      if (isTargetQ2 && res.status === 422) {
+      if (isTargetQ2 && res.status === 422 && res.headers.get('x-fixture-held-q2') === '1') {
         window.__q2Patch422Settled = true;
       }
       return res;
@@ -772,15 +799,17 @@ try {
       }
       return origPostMessage(...pmArgs);
     };
-    window.addEventListener('message', (event) => {
+    const onMockFlushed = (event) => {
       if (event.data && event.data.type === 'mock-flushed') {
         window.__mockFlushed.push({
           ...event.data,
           after422Settled: Boolean(window.__q2Patch422Settled),
         });
       }
-    });
-  });
+    };
+    window.__fixtureMockFlushedHandler = onMockFlushed;
+    window.addEventListener('message', onMockFlushed);
+  }, `/api/listening/tests/attempts/${ATTEMPT_ID}/answers`);
   await page.getByLabel('Answer 2').fill('stuck');
   await page.evaluate(() => {
     window.postMessage({ type: 'mock-flush' }, window.location.origin);
@@ -820,6 +849,10 @@ try {
     if (window.__origFixturePostMessage) {
       window.postMessage = window.__origFixturePostMessage;
       delete window.__origFixturePostMessage;
+    }
+    if (window.__fixtureMockFlushedHandler) {
+      window.removeEventListener('message', window.__fixtureMockFlushedHandler);
+      delete window.__fixtureMockFlushedHandler;
     }
   }).catch(() => {});
 }
