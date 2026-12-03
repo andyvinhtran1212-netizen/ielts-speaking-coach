@@ -107,11 +107,13 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
   const activeLockTokenRef = useRef(0);
   const nextLockTokenRef = useRef(0);
   // INSTRUCTORGIVE-0044: one request_id per give intent (account, target, path
-  // and body). Preserved per intent across scope switches unless the give
-  // succeeds or the signed-in account changes, so switching A -> B -> A retains
-  // the unverified retry idempotency key.
+  // and body). Re-sending the same give after an error or a lost response
+  // reuses the id, so the backend replays instead of giving twice; a success
+  // or any change to the give starts a new id. `giveRequests` keeps per-intent
+  // IDs across scope switches (A -> B -> A) until that intent succeeds or account changes.
+  const giveRequest = useRef<{ intent: string; id: string } | null>(null);
   const giveRequests = useRef<Map<string, string>>(new Map());
-  const prevGiveAccountRef = useRef<string>('');
+  const confirmScopeRef = useRef<{ epoch: number; ownerId: string; target: string | null } | null>(null);
   const accountKey = status === 'signed-in' && user?.id ? user.id : '';
   const accountRef = useRef(accountKey);
   accountRef.current = accountKey;
@@ -183,15 +185,15 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
   }, [status]);
 
   useEffect(() => {
+    giveRequest.current = null;
+    giveRequests.current.clear();
+  }, [accountKey]);
+
+  useEffect(() => {
     // An account change cancels an open give confirmation; it belonged to the previous account.
     confirmResolve.current?.(false);
     confirmResolve.current = null;
     setConfirmMessage(null);
-    const nextAccountKey = status === 'signed-in' && user?.id ? user.id : '';
-    if (prevGiveAccountRef.current !== nextAccountKey) {
-      prevGiveAccountRef.current = nextAccountKey;
-      giveRequests.current.clear();
-    }
     if (status === 'signed-out') {
       window.location.replace('/login');
       return;
@@ -321,19 +323,19 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
   };
 
   const mutate = async (key: string, action: () => Promise<unknown>, success: string | ((result: unknown) => NonNullable<Banner>)) => {
-    if (pending || submittingRef.current) return false;
+    if (pending || submittingRef.current) return;
+    submittingRef.current = true;
     const lockToken = ++nextLockTokenRef.current;
     const capturedEpoch = scopeEpochRef.current;
     const ownerId = accountRef.current;
     const targetInstructor = asInstructorRef.current;
     activeLockTokenRef.current = lockToken;
-    submittingRef.current = true;
     setPending(key);
     setBanner(null);
     try {
       const result = await action();
       if (!isCurrentScope(capturedEpoch, ownerId, targetInstructor)) return false;
-      const refreshed = await loadAll(targetInstructor, undefined, ownerId);
+      const refreshed = await loadAll(asInstructor, undefined, ownerId);
       if (!isCurrentScope(capturedEpoch, ownerId, targetInstructor)) return false;
       if (!refreshed) {
         setBanner({
@@ -358,8 +360,10 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
     } finally {
       if (activeLockTokenRef.current === lockToken) {
         activeLockTokenRef.current = 0;
-        setPending(null);
-        submittingRef.current = false;
+        if (ownerId === accountRef.current) {
+          setPending(null);
+          submittingRef.current = false;
+        }
       }
     }
   };
@@ -434,32 +438,24 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
     // W-06: re-giving is allowed (ALLOW + WARN) but must be a deliberate choice.
     const confirmRegive = async (existing: unknown) => !existing || askConfirm(duplicateGiveConfirmMessage(existing, promptTitle, target as 'cohort' | 'student'));
     let sentIntent = '';
-    const resetOnSuccess = (ok: boolean | undefined) => {
-      if (ok) {
-        if (sentIntent) giveRequests.current.delete(sentIntent);
-        if (isCurrentScope(capturedEpochAtSubmit, capturedOwnerAtSubmit, capturedTargetAtSubmit)) {
-          form.reset();
-          setAssignmentTarget('cohort');
-        }
-      }
-    };
+    const resetOnSuccess = (ok: boolean | undefined) => { if (ok) { giveRequest.current = null; if (sentIntent) giveRequests.current.delete(sentIntent); if (isCurrentScope(capturedEpochAtSubmit, capturedOwnerAtSubmit, capturedTargetAtSubmit)) { form.reset(); setAssignmentTarget('cohort'); } } };
     const withRequestId = (path: string, body: Record<string, unknown>) => {
       const intent = JSON.stringify([capturedOwnerAtSubmit, capturedTargetAtSubmit, path, body]);
-      let id = giveRequests.current.get(intent);
-      if (!id) {
-        id = crypto.randomUUID();
-        giveRequests.current.set(intent, id);
-      }
+      const savedId = giveRequests.current.get(intent);
+      if (savedId) giveRequest.current = { intent, id: savedId };
+      if (giveRequest.current?.intent !== intent) giveRequest.current = { intent, id: crypto.randomUUID() };
+      giveRequests.current.set(intent, giveRequest.current.id);
       sentIntent = intent;
-      return { ...body, request_id: id };
+      return { ...body, request_id: giveRequest.current.id };
     };
     // Keep other mutation buttons disabled while the lock spans confirmation.
     // Both are handed to mutate() in the same tick after the account check.
     const submitGive = async (confirm: () => Promise<boolean>, send: () => Promise<boolean | undefined>) => {
-      if (pending || submittingRef.current) return false;
+      if (submittingRef.current) return false;
+      submittingRef.current = true;
       const confirmToken = ++nextLockTokenRef.current;
       activeLockTokenRef.current = confirmToken;
-      submittingRef.current = true;
+      confirmScopeRef.current = { epoch: capturedEpochAtSubmit, ownerId: capturedOwnerAtSubmit, target: capturedTargetAtSubmit };
       setPending('assignment');
       let proceed = false;
       try {
@@ -467,8 +463,10 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
       } finally {
         if (activeLockTokenRef.current === confirmToken) {
           activeLockTokenRef.current = 0;
-          setPending(null);
-          submittingRef.current = false;
+          if (isCurrentScope(capturedEpochAtSubmit, capturedOwnerAtSubmit, capturedTargetAtSubmit)) {
+            setPending(null);
+            submittingRef.current = false;
+          }
         }
       }
       return proceed && isCurrentScope(capturedEpochAtSubmit, capturedOwnerAtSubmit, capturedTargetAtSubmit) ? send() : false;
@@ -485,9 +483,9 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
         // BL-18: members may hold the prompt from another give (individual, other
         // class, admin). Ask with the same overlap the result banner reports,
         // unless the re-give of this class was just confirmed above.
-        if (!sameClassGive && !(await confirmCohortOverlap(promptId, cohortId, promptTitle, capturedEpochAtSubmit, capturedOwnerAtSubmit, capturedTargetAtSubmit))) return false;
+        if (!sameClassGive && !(await confirmCohortOverlap(promptId, cohortId, promptTitle))) return false;
         return true;
-      }, () => mutate('assignment', () => window.api.post(instructorApiPath('/instructor/assignments/fan-out', capturedTargetAtSubmit), withRequestId('/instructor/assignments/fan-out', body)), fanOutResultBanner)).then(resetOnSuccess);
+      }, () => mutate('assignment', () => window.api.post(requestPath('/instructor/assignments/fan-out'), withRequestId('/instructor/assignments/fan-out', body)), fanOutResultBanner)).then(resetOnSuccess);
       return;
     }
     const studentId = String(values.get('student_id') || '');
@@ -499,30 +497,27 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
     void submitGive(async () => {
       if (!(await confirmRegive(existingGive))) return false;
       return true;
-    }, () => mutate('assignment', () => window.api.post(instructorApiPath('/instructor/assignments', capturedTargetAtSubmit), withRequestId('/instructor/assignments', body)), ASSIGNMENT_COPY.studentSuccess)).then(resetOnSuccess);
+    }, () => mutate('assignment', () => window.api.post(requestPath('/instructor/assignments'), withRequestId('/instructor/assignments', body)), ASSIGNMENT_COPY.studentSuccess)).then(resetOnSuccess);
   };
 
-  const confirmCohortOverlap = async (
-    promptId: string,
-    cohortId: string,
-    promptTitle: string,
-    capturedEpoch: number,
-    ownerId: string,
-    targetInstructor: string | null,
-  ) => {
+  const confirmCohortOverlap = async (promptId: string, cohortId: string, promptTitle: string) => {
+    const scope = confirmScopeRef.current ?? {
+      epoch: scopeEpochRef.current,
+      ownerId: accountRef.current,
+      target: asInstructorRef.current,
+    };
     try {
       const preview = normalizeDuplicatesPreview(await postBrowserJsonAt(
         '/instructor/assignments/duplicates-preview',
-        instructorApiPath('/instructor/assignments/duplicates-preview', targetInstructor),
-        { prompt_ids: [promptId], cohort_id: cohortId },
+        requestPath('/instructor/assignments/duplicates-preview'), { prompt_ids: [promptId], cohort_id: cohortId },
       ));
-      if (!isCurrentScope(capturedEpoch, ownerId, targetInstructor)) return false;
+      if (!isCurrentScope(scope.epoch, scope.ownerId, scope.target)) return false;
       const message = preview ? cohortOverlapConfirmMessage(preview, promptTitle) : null;
       // An unreadable preview does not block the give: its result banner still
       // reports duplicates_warning from the write itself.
       return !message || await askConfirm(message);
     } catch (caught) {
-      return isCurrentScope(capturedEpoch, ownerId, targetInstructor) && !deny(caught);
+      return isCurrentScope(scope.epoch, scope.ownerId, scope.target) && !deny(caught);
     }
   };
 
