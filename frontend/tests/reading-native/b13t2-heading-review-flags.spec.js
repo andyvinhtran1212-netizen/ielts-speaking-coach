@@ -185,7 +185,7 @@ test.describe('C13R2-05 B13-T2 review marks', () => {
     // The server can have applied the keepalive write while its ACK was lost
     // on reload. Keep retrying until the restored client receipt is cleared
     // by an ACK too, even when the server already has the mark.
-    const retry = page.locator('.exam-review-flag-status').getByRole('button', { name: 'Thử lại' });
+    const retry = page.locator('.exam-review-flag-status').getByRole('button', { name: ROOM_ON ? 'Retry' : 'Thử lại' });
     await expect.poll(async () => {
       if (await retry.isVisible()) await retry.click();
       const pending = await page.evaluate((key) => sessionStorage.getItem(key), `aver:review-flags:${OWNER_A}:reading:${ATTEMPT_A1}`);
@@ -207,7 +207,7 @@ test.describe('C13R2-05 B13-T2 review marks', () => {
     server.state.failWrites = true;
     await showQuestion(page, 18);
     await flagControl(page, 18).click();
-    await expect(page.locator('.exam-review-flag-status')).toContainText('Chưa lưu được đánh dấu xem lại ở 1 câu');
+    await expect(page.locator('.exam-review-flag-status')).toContainText(ROOM_ON ? 'Could not save the review mark on 1 question' : 'Chưa lưu được đánh dấu xem lại ở 1 câu');
     expect(await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith('aver:review-flags:')))).toEqual(
       [`aver:review-flags:${OWNER_A}:reading:${ATTEMPT_A1}`],
     );
