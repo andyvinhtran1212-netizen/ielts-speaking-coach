@@ -449,3 +449,98 @@ it('last lesson completed does not show course completion when outline stages ar
   expect(screen.getByRole('link', { name: /Bài trước/ }).getAttribute('href')).toBe('/course/learn/C1/B01');
   expect(screen.queryByRole('heading', { name: 'Bạn đã học xong khoá' })).toBeNull();
 });
+
+it('in-session completion refreshes the outline before showing course completion (new lesson hides banner)', async () => {
+  const UNFINISHED_LAST = {
+    ...LESSON,
+    lesson_id: 'l2', lesson_code: 'B02', next: null, video: null,
+    progress: { video_position_seconds: 0, completed: false },
+  };
+  const INITIAL_OUTLINE = {
+    ...OUTLINE,
+    stages: [{
+      stage_no: 1, title: 'Chặng 1',
+      lessons: [
+        { lesson_id: 'l1', lesson_code: 'B01', lesson_no: 1, title: 'Bài 1', kind: 'video', video_seconds: 120, has_practice: false, state: 'done' },
+        { lesson_id: 'l2', lesson_code: 'B02', lesson_no: 2, title: 'Thì quá khứ', kind: 'reading', video_seconds: null, has_practice: false, state: 'todo' },
+      ],
+    }],
+  };
+  const REFRESHED_WITH_NEW_LESSON = {
+    ...OUTLINE,
+    stages: [{
+      stage_no: 1, title: 'Chặng 1',
+      lessons: [
+        { lesson_id: 'l1', lesson_code: 'B01', lesson_no: 1, title: 'Bài 1', kind: 'video', video_seconds: 120, has_practice: false, state: 'done' },
+        { lesson_id: 'l2', lesson_code: 'B02', lesson_no: 2, title: 'Thì quá khứ', kind: 'reading', video_seconds: null, has_practice: false, state: 'done' },
+        { lesson_id: 'l3', lesson_code: 'B03', lesson_no: 3, title: 'Bài mới', kind: 'reading', video_seconds: null, has_practice: false, state: 'todo' },
+      ],
+    }],
+  };
+
+  let outlineReads = 0;
+  getWith = vi.fn(async (path: string) => {
+    if (path.endsWith('/lessons')) {
+      outlineReads += 1;
+      return outlineReads === 1 ? INITIAL_OUTLINE : REFRESHED_WITH_NEW_LESSON;
+    }
+    return UNFINISHED_LAST;
+  });
+  patchWith = vi.fn(async (_path: unknown, body: { completed?: boolean }) => ({
+    video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: Boolean(body.completed),
+  }));
+  Object.defineProperty(window, 'api', { configurable: true, value: { getWith, patchWith, patch: patchWith } });
+  await mountAndSettle();
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Đánh dấu đã đọc' }));
+  await screen.findByText('Đã hoàn thành');
+  await waitFor(() => expect(outlineReads).toBe(2));
+  expect(screen.queryByRole('heading', { name: 'Bạn đã học xong khoá' })).toBeNull();
+});
+
+it('in-session completion renders course completion once refreshed outline confirms current lesson is final and all done', async () => {
+  const UNFINISHED_LAST = {
+    ...LESSON,
+    lesson_id: 'l2', lesson_code: 'B02', next: null, video: null,
+    progress: { video_position_seconds: 0, completed: false },
+  };
+  const INITIAL_OUTLINE = {
+    ...OUTLINE,
+    stages: [{
+      stage_no: 1, title: 'Chặng 1',
+      lessons: [
+        { lesson_id: 'l1', lesson_code: 'B01', lesson_no: 1, title: 'Bài 1', kind: 'video', video_seconds: 120, has_practice: false, state: 'done' },
+        { lesson_id: 'l2', lesson_code: 'B02', lesson_no: 2, title: 'Thì quá khứ', kind: 'reading', video_seconds: null, has_practice: false, state: 'todo' },
+      ],
+    }],
+  };
+  const CONFIRMED_ALL_DONE = {
+    ...OUTLINE,
+    stages: [{
+      stage_no: 1, title: 'Chặng 1',
+      lessons: [
+        { lesson_id: 'l1', lesson_code: 'B01', lesson_no: 1, title: 'Bài 1', kind: 'video', video_seconds: 120, has_practice: false, state: 'done' },
+        { lesson_id: 'l2', lesson_code: 'B02', lesson_no: 2, title: 'Thì quá khứ', kind: 'reading', video_seconds: null, has_practice: false, state: 'done' },
+      ],
+    }],
+  };
+
+  let outlineReads = 0;
+  getWith = vi.fn(async (path: string) => {
+    if (path.endsWith('/lessons')) {
+      outlineReads += 1;
+      return outlineReads === 1 ? INITIAL_OUTLINE : CONFIRMED_ALL_DONE;
+    }
+    return UNFINISHED_LAST;
+  });
+  patchWith = vi.fn(async (_path: unknown, body: { completed?: boolean }) => ({
+    video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: Boolean(body.completed),
+  }));
+  Object.defineProperty(window, 'api', { configurable: true, value: { getWith, patchWith, patch: patchWith } });
+  await mountAndSettle();
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Đánh dấu đã đọc' }));
+  expect(await screen.findByRole('heading', { name: 'Bạn đã học xong khoá', level: 2 })).toBeTruthy();
+  expect(screen.getByText('Đã học 2 trên 2 bài của Grammar nền tảng.')).toBeTruthy();
+  expect(outlineReads).toBe(2);
+});

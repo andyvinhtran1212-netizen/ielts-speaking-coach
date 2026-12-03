@@ -534,6 +534,7 @@ def test_get_route_returns_completed_course_when_course_done(monkeypatch, api):
     res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
     assert res.status_code == 200, res.text
     body = res.json()
+    assert body["state"] == "learning"
     assert body["next_lesson"] is None
     assert body["completed_course"] == {
         "course_code": "W1",
@@ -541,6 +542,7 @@ def test_get_route_returns_completed_course_when_course_done(monkeypatch, api):
         "lesson_count": 12,
         "href": "/course?course=W1",
     }
+    assert st._format_completed_course({"course_code": "W 1&x", "course_title": "A", "lesson_count": 1})["href"] == "/course?course=W+1%26x"
 
 
 def test_resume_view_reads_only_the_current_learner_without_reconciling(monkeypatch, api):

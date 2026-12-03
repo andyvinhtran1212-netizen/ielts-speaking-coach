@@ -412,7 +412,7 @@ def _format_completed_course(found: Optional[Dict[str, Any]]) -> Optional[Dict[s
         "course_code": code,
         "course_name": title,
         "lesson_count": int(found.get("lesson_count") or 0),
-        "href": f"/course?course={code}" if code else "/course",
+        "href": f"/course?{urlencode({'course': code})}" if code else "/course",
     }
 
 
@@ -591,6 +591,8 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
     else:
         next_lesson_val = take("next_lesson", None)
         completed_course_val = take("completed_course", None) if next_lesson_val is None else None
+    if state in ("no_course", "order_pending") and (next_lesson_val is not None or completed_course_val is not None):
+        state = "learning"
     return {
         "student": {"name": name},
         "next_lesson": next_lesson_val,
