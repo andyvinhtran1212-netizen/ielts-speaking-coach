@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 import { DayWorkspace } from '@/app/(authed-listening)/listening/ielts/80-days/[day]/source-day';
+import { liveHref } from '@/components/ui/shell/learner-sections';
 import {
   sourceCollectionContext,
   sourceCollectionHref,
@@ -23,6 +24,10 @@ import { useListeningSource } from '@/lib/use-listening-source';
 
 import styles from './skill-program-v2.module.css';
 
+const ACCOUNT_HREF = liveHref({ href: '/account', today: null });
+const ACTIVATE_HREF = liveHref({ href: '/activate', today: null });
+const LIBRARY_HREF = liveHref({ href: '/library', today: null });
+
 function UnownedPreview() {
   return (
     <>
@@ -41,8 +46,9 @@ function UnownedPreview() {
             Khoá bạn đang học không gồm chương trình này. Nếu bạn học lớp offline, hãy hỏi giáo viên xem lớp có được mở chương trình này không.
           </p>
           <div className={styles.todayActions}>
-            <a className={styles.primaryBtn} href="/account">Xem Khoá Listening for IELTS</a>
-            <a className={styles.secondaryBtn} href="/account#activate">Nhập mã kích hoạt</a>
+            {ACCOUNT_HREF ? <a className={styles.primaryBtn} href={ACCOUNT_HREF}>Xem khoá trong Tài khoản</a> : null}
+            {ACTIVATE_HREF ? <a className={styles.secondaryBtn} href={ACTIVATE_HREF}>Nhập mã kích hoạt</a> : null}
+            {LIBRARY_HREF ? <a className={styles.secondaryBtn} href={LIBRARY_HREF}>Đọc thư viện miễn phí</a> : null}
           </div>
         </div>
         <div>

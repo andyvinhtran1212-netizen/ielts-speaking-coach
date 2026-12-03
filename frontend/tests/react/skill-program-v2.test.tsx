@@ -227,15 +227,16 @@ describe('ChuongTrinhKyNang v2 (G08-T26 PR 1)', () => {
     expect(screen.getByRole('link', { name: '← Về lịch 80 ngày' }).getAttribute('href')).toBe('/listening/ielts/80-days?group=teaching');
   });
 
-  it('renders unowned preview primary and secondary action links on 403', async () => {
+  it('renders unowned preview with live account and library links without dead /account#activate fragment on 403', async () => {
     mocks.sourceState = { status: 'error', code: 403 };
     await act(async () => {
       render(<SkillProgramV2 kind="80-days" />);
     });
-    const primaryLink = screen.getByRole('link', { name: 'Xem Khoá Listening for IELTS' });
-    const secondaryLink = screen.getByRole('link', { name: 'Nhập mã kích hoạt' });
+    const primaryLink = screen.getByRole('link', { name: 'Xem khoá trong Tài khoản' });
+    const secondaryLink = screen.getByRole('link', { name: 'Đọc thư viện miễn phí' });
     expect(primaryLink.getAttribute('href')).toBe('/account');
-    expect(secondaryLink.getAttribute('href')).toBe('/account#activate');
+    expect(secondaryLink.getAttribute('href')).toBe('/library');
+    expect(screen.queryByRole('link', { name: 'Nhập mã kích hoạt' })).toBeNull();
     expect(primaryLink.className).toBeTruthy();
   });
 
