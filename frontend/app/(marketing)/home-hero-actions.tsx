@@ -25,15 +25,9 @@ export function HomeHeroActions({ coursesHref, secondaryHref, secondaryLabel }: 
   const secondary = trial ? 'secondary' : coursesHref || signedIn ? 'secondary' : 'primary';
   return (
     <>
-      {coursesHref ? <Button href={coursesHref} variant={signedIn ? 'secondary' : 'primary'} size="lg">Xem các khoá học</Button> : null}
-      {trial ? (
-        <>
-          <Button href={TRIAL_HREF} variant={coursesHref || signedIn ? 'secondary' : 'primary'} size="lg">Chấm thử một bài miễn phí</Button>
-          <Button href={secondaryHref} variant="text" size="lg">Đọc thử Thư viện</Button>
-        </>
-      ) : (
-        <Button href={secondaryHref} variant={secondary} size="lg">{secondaryLabel}</Button>
-      )}
+      {coursesHref ? <Button key="courses" href={coursesHref} variant={signedIn ? 'secondary' : 'primary'} size="lg">Xem các khoá học</Button> : null}
+      {trial ? <Button key="trial" href={TRIAL_HREF} variant={coursesHref || signedIn ? 'secondary' : 'primary'} size="lg">Chấm thử một bài miễn phí</Button> : null}
+      <Button key="library" href={secondaryHref} variant={trial ? 'text' : secondary} size="lg">{trial ? 'Đọc thử Thư viện' : secondaryLabel}</Button>
     </>
   );
 }

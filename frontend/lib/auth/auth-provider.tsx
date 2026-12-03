@@ -229,13 +229,8 @@ export function AuthProvider({
     let disposed = false;
     let unsubscribe: (() => void) | null = null;
 
-    (async () => {
-      const sb = await waitForSupabase();
-      if (disposed) return;
-      if (!sb) {
-        applySession(null); // fail-closed: auth stack unavailable
-        return;
-      }
+    const attachClient = async (sb: any) => {
+      if (disposed || sbRef.current) return;
       sbRef.current = sb;
 
       // Subscribe before the initial read: logout/account changes must win
@@ -252,6 +247,27 @@ export function AuthProvider({
       } catch {
         if (!disposed && initialRead === sessionReadRef.current) applySession(null); // fail-closed
       }
+    };
+
+    const onRuntimeReady = () => {
+      if (disposed || sbRef.current) return;
+      const getSb = (window as any).getSupabase;
+      const lateSb = typeof getSb === 'function' ? getSb() : null;
+      if (!lateSb) return;
+      window.removeEventListener('aver:supabase-runtime-ready', onRuntimeReady, true);
+      setStatus('initial-loading');
+      void attachClient(lateSb);
+    };
+
+    (async () => {
+      const sb = await waitForSupabase();
+      if (disposed) return;
+      if (!sb) {
+        applySession(null); // fail-closed while bridge absent; recover if bridge arrives later
+        window.addEventListener('aver:supabase-runtime-ready', onRuntimeReady, true);
+        return;
+      }
+      await attachClient(sb);
 
       // supabase-js v2 covers refresh outcomes AND cross-tab sync (storage
       // events on its localStorage key): TOKEN_REFRESHED keeps signed-in,
@@ -336,6 +352,7 @@ export function AuthProvider({
     return () => {
       disposed = true;
       unsubscribe?.();
+      window.removeEventListener('aver:supabase-runtime-ready', onRuntimeReady, true);
       clearChromeSignOut();
       document.removeEventListener('av-chrome-signing-out', onChromeSigningOut);
       document.removeEventListener('av-chrome-signed-out', onChromeSignedOut);

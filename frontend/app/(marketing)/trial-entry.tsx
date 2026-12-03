@@ -48,8 +48,13 @@ export function useTrialEntry(status: AuthStatus, userId: string | null = null):
     let live = true;
     const signedIn = status === 'signed-in' && Boolean(userId);
     const stop = whenApiReady(window as never, (api: { getWith: Function }) => {
-      void loadTrialEntry(api, signedIn).then((next) => {
-        if (live) setSnapshot({ key: viewerKey, state: next });
+      // Microtask lets capture-phase AuthProvider recovery on aver:supabase-runtime-ready
+      // transition status -> 'initial-loading' before dispatching a guest public-config fetch.
+      queueMicrotask(() => {
+        if (!live) return;
+        void loadTrialEntry(api, signedIn).then((next) => {
+          if (live) setSnapshot({ key: viewerKey, state: next });
+        });
       });
     });
     return () => { live = false; stop(); };
