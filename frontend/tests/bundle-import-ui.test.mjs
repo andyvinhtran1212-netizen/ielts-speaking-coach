@@ -20,67 +20,76 @@ const REPO = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 
 const html = read('frontend/pages/admin/reading/content.html');
-const js = read('frontend/js/admin-reading.js');
+// LEGACYJS-0075 W4c: admin-reading.js is deleted; bundle & single import live
+// in app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx
+// and lib/admin-reading-content-model.mjs.
+const adminClient = read('frontend/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx');
+const adminModel = read('frontend/lib/admin-reading-content-model.mjs');
 const router = read('backend/routers/admin_reading.py');
 
 
 describe('A — bundle UI markup (đề + giải inputs)', () => {
-  test('content.html has two labelled file inputs in a bundle section', () => {
+  test('content.html fixture keeps two labelled file inputs in a bundle section', () => {
     assert.match(html, /class="ar-bundle"/);
     assert.match(html, /id="ar-bundle-test"[^>]*type="file"/);
     assert.match(html, /id="ar-bundle-solution"[^>]*type="file"/);
     assert.match(html, /Import full test/);
+  });
+  test('Next page keeps two labelled file inputs (File đề + File giải)', () => {
+    assert.match(adminClient, /<label>File đề<input type="file"/);
+    assert.match(adminClient, /<label>File giải<input type="file"/);
+    assert.match(adminClient, /Full test đề \+ giải/);
   });
 });
 
 
 describe('B — bundle JS flow (dry-run → preview → commit)', () => {
   test('picking both files runs a dry-run preview against /import-bundle', () => {
-    assert.match(js, /function pickBundleFile\(which, file\)/);
-    assert.match(js, /STATE\.testFile && STATE\.solutionFile[\s\S]{0,80}runBundlePreview/);
-    assert.match(js, /import-bundle\?dry_run=true/);
-    // both files posted under the endpoint's field names
-    assert.match(js, /fd\.append\('test_file', STATE\.testFile\)/);
-    assert.match(js, /fd\.append\('solution_file', STATE\.solutionFile\)/);
+    const start = adminClient.indexOf('const dryRunBundle =');
+    const fn = adminClient.slice(start, adminClient.indexOf('const commitImport =', start));
+    assert.match(fn, /if \(!nextTest \|\| !nextSolution\) return/);
+    assert.match(fn, /\/admin\/reading\/content\/import-bundle\?dry_run=true/);
+    assert.match(fn, /form\.append\('test_file',\s*nextTest\)/);
+    assert.match(fn, /form\.append\('solution_file',\s*nextSolution\)/);
   });
 
   test('commit routes by mode to the bundle endpoint (published)', () => {
-    assert.match(js, /STATE\.mode === 'bundle'\)\s*\{\s*runBundleCommit\(\)/);
-    assert.match(js, /import-bundle\?dry_run=false&published=true/);
+    const start = adminClient.indexOf('const commitImport =');
+    const fn = adminClient.slice(start, adminClient.indexOf('const runAction =', start));
+    assert.match(fn, /if \(importMode === 'bundle'\)/);
+    assert.match(fn, /\/admin\/reading\/content\/import-bundle\?dry_run=false&published=true/);
   });
 
-  test('one file only → helpful info nudge, not an error', () => {
-    const fn = js.slice(js.indexOf('function pickBundleFile'),
-                        js.indexOf('function _bundleFormData'));
-    // the nudge is an 'info' status (not 'error'), naming the missing file
-    assert.match(fn, /Chọn thêm file ' \+ need[\s\S]{0,40}'info'/);
-    assert.match(fn, /need = STATE\.testFile \? 'GIẢI/);
+  test('one file only → keeps partial selection until both files chosen (no dry-run error)', () => {
+    const start = adminClient.indexOf('const dryRunBundle =');
+    const fn = adminClient.slice(start, adminClient.indexOf('const commitImport =', start));
+    assert.match(fn, /setTestFile\(nextTest\); setSolutionFile\(nextSolution\)/);
+    assert.match(fn, /if \(!nextTest \|\| !nextSolution\) return;/);
   });
 
   test('preview surfaces the bundle_summary (translation / IMG-PROMPT / solution)', () => {
-    assert.match(js, /res\.bundle_summary/);
-    assert.match(js, /bản dịch[\s\S]{0,40}passages_with_translation/);
-    assert.match(js, /IMG-PROMPT[\s\S]{0,40}img_prompt_blocks/);
-    assert.match(js, /giải chi tiết[\s\S]{0,40}questions_with_solution/);
+    assert.match(adminModel, /const summary = objectOf\(bundleSummary\)/);
+    assert.match(adminModel, /'Passage có bản dịch',\s*summary\.passages_with_translation/);
+    assert.match(adminModel, /'Cụm IMG-PROMPT',\s*summary\.img_prompt_blocks/);
+    assert.match(adminModel, /'Câu có giải chi tiết',\s*summary\.questions_with_solution/);
+    assert.match(adminClient, /previewRows\(preview\.parsed,\s*preview\.bundleSummary\)/);
   });
 
   test('resetImport clears the bundle state + inputs', () => {
-    const fn = js.slice(js.indexOf('function resetImport'));
-    assert.match(fn, /STATE\.testFile = null/);
-    assert.match(fn, /STATE\.solutionFile = null/);
-    assert.match(fn, /STATE\.mode = 'single'/);
-    assert.match(fn, /ar-bundle-test'\)\.value = ''/);
+    const start = adminClient.indexOf('const resetImport =');
+    const fn = adminClient.slice(start, adminClient.indexOf('const dryRunSingle =', start));
+    assert.match(fn, /setSingleFile\(null\); setTestFile\(null\); setSolutionFile\(null\); setMini\(false\)/);
+    assert.match(fn, /setImportMode\('single'\)/);
   });
 });
 
 
 describe('C — single-file YAML import intact (no regression)', () => {
   test('single-file pick still posts to /import (not the bundle endpoint)', () => {
-    assert.match(js, /function pickFile\(file\)/);
-    assert.match(js, /content\/import\?dry_run=true/);
-    // pickFile sets single mode so the shared commit routes correctly
-    const fn = js.slice(js.indexOf('function pickFile'), js.indexOf('function resetImport'));
-    assert.match(fn, /STATE\.mode = 'single'/);
+    const start = adminClient.indexOf('const dryRunSingle =');
+    const fn = adminClient.slice(start, adminClient.indexOf('const dryRunBundle =', start));
+    assert.match(fn, /\/admin\/reading\/content\/import\?dry_run=true/);
+    assert.match(fn, /setImportMode\('single'\)/);
   });
 });
 

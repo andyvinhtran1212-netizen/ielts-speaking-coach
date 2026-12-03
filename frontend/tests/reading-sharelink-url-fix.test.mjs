@@ -7,12 +7,9 @@
  * './pages/…') yields a host that doesn't match the TLS cert →
  * ERR_CONNECTION_CLOSED.
  *
- * This is a REAL-OUTPUT test (Lesson 20): it evaluates the actual admin-reading
- * share-URL builder in a node:vm sandbox with a controlled window.location and
- * asserts the generated URL is well-formed (canonical host, no trailing dot,
- * root-absolute exam path, ?share=token). A malformed host can't regress
- * silently. (No jsdom dependency — the module's eval-time footprint is just
- * `window` + a `document.addEventListener` stub.)
+ * LEGACYJS-0075 W4c: admin-reading.js is deleted; the Next admin owner
+ * calls canonicalReadingShareUrl(token, window.location) from
+ * lib/admin-reading-content-model.mjs (admitting to /core-player/launch).
  */
 
 import { test, describe } from 'node:test';
@@ -20,36 +17,28 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import vm from 'node:vm';
+import { canonicalReadingShareUrl } from '../lib/admin-reading-content-model.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(__dirname, '..', '..');
-const SRC = readFileSync(path.join(REPO, 'frontend/js/admin-reading.js'), 'utf8');
-
-// Evaluate admin-reading.js in an isolated context with a fake window.location,
-// then call the exposed share-URL builder. Returns the ACTUAL generated URL.
-function shareUrlFor(location, token) {
-  const win = { __AR_SHARE_TEST__: true, location };
-  const sandbox = {
-    window: win,
-    document: { addEventListener() {}, getElementById() { return null; }, querySelector() { return null; } },
-    navigator: {},
-    localStorage: { getItem() { return null; }, setItem() {} },
-    console,
-  };
-  vm.createContext(sandbox);
-  vm.runInContext(SRC, sandbox);
-  const helpers = sandbox.window.__AR_SHARE_HELPERS__;
-  assert.ok(helpers && typeof helpers.shareUrl === 'function',
-    'admin-reading.js must expose the share-URL builder under the test hook');
-  return helpers.shareUrl(token);
-}
+const ADMIN_CLIENT = readFileSync(
+  path.join(REPO, 'frontend/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx'),
+  'utf8',
+);
 
 const TOKEN = 'AbC123_token-XYZ';
-const EXAM_PATH = '/pages/reading-exam.html';
+const EXAM_PATH = '/core-player/launch';
+
+function shareUrlFor(location, token) {
+  return canonicalReadingShareUrl(token, location);
+}
 
 
 describe('reading-sharelink-url-fix — canonical, well-formed share URL', () => {
+  test('Next admin page delegates share link formatting to canonicalReadingShareUrl', () => {
+    assert.match(ADMIN_CLIENT, /canonicalReadingShareUrl\(ack\.token,\s*window\.location\)/);
+  });
+
   test('apex host (no www) is upgraded to the canonical www host', () => {
     const url = shareUrlFor(
       { protocol: 'https:', hostname: 'averlearning.com', port: '', origin: 'https://averlearning.com' },
@@ -58,6 +47,7 @@ describe('reading-sharelink-url-fix — canonical, well-formed share URL', () =>
     assert.equal(u.protocol, 'https:');
     assert.equal(u.hostname, 'www.averlearning.com');
     assert.equal(u.pathname, EXAM_PATH);
+    assert.equal(u.searchParams.get('surface'), 'reading_exam');
     assert.equal(u.searchParams.get('share'), TOKEN);
   });
 
@@ -80,13 +70,14 @@ describe('reading-sharelink-url-fix — canonical, well-formed share URL', () =>
     const u = new URL(url);
     assert.equal(u.hostname, 'www.averlearning.com');
     assert.equal(u.pathname, EXAM_PATH);
+    assert.equal(u.searchParams.get('surface'), 'reading_exam');
   });
 
   test('already-canonical www host is unchanged', () => {
     const url = shareUrlFor(
       { protocol: 'https:', hostname: 'www.averlearning.com', port: '', origin: 'https://www.averlearning.com' },
       TOKEN);
-    assert.equal(url, 'https://www.averlearning.com' + EXAM_PATH + '?share=' + TOKEN);
+    assert.equal(url, 'https://www.averlearning.com' + EXAM_PATH + '?surface=reading_exam&share=' + TOKEN);
   });
 
   test('localhost dev origin (with port) is preserved for local testing', () => {
@@ -98,12 +89,10 @@ describe('reading-sharelink-url-fix — canonical, well-formed share URL', () =>
     assert.equal(u.hostname, 'localhost');
     assert.equal(u.port, '5500');
     assert.equal(u.pathname, EXAM_PATH);
+    assert.equal(u.searchParams.get('surface'), 'reading_exam');
   });
 
   test('the URL is root-absolute (exam path independent of admin page depth)', () => {
-    // The admin page lives at /pages/admin/reading/content.html; the share URL
-    // must point at the site-root exam page, not a path resolved against the
-    // admin depth (the old relative api.url() bug).
     const url = shareUrlFor(
       { protocol: 'https:', hostname: 'www.averlearning.com', port: '', origin: 'https://www.averlearning.com' },
       TOKEN);

@@ -24,7 +24,11 @@ const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 const apiJs = read('frontend/js/api.js');
 const examJs = read('frontend/js/reading-exam.js');
 const reviewJs = read('frontend/js/reading-review.js');
-const adminJs = read('frontend/js/admin-reading.js');
+// LEGACYJS-0075 W4c: admin-reading.js is deleted; admin share link modal lives
+// in app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx
+// and lib/admin-reading-content-model.mjs.
+const adminClient = read('frontend/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx');
+const adminModel = read('frontend/lib/admin-reading-content-model.mjs');
 const adminCss = read('frontend/css/admin-reading.css');
 const adminRouter = read('backend/routers/admin_reading.py');
 const studentRouter = read('backend/routers/reading_student.py');
@@ -154,26 +158,23 @@ describe('B2 — review page: anonymous ownership via anon_id', () => {
 
 
 describe('B2 — admin: generate / rotate / revoke link control', () => {
-  test('L3 row renders a share button reflecting it.share_active', () => {
-    assert.match(adminJs, /data-action="share-test"[\s\S]{0,160}data-share-active="/);
-    assert.match(adminJs, /it\.share_active \? '🔗 Đang chia sẻ' : '🔗 Link'/);
-    assert.match(adminJs, /action === 'share-test'\)\s*return handleShareTest/);
+  test('L3 row renders a share button and indicator reflecting row.shareActive', () => {
+    assert.match(adminClient, /row\.shareActive && <small>🔗 Đang chia sẻ<\/small>/);
+    assert.match(adminClient, /setShareRow\(row\); setShareUrl\(''\); setShareReadbackWarning\(null\)/);
+    assert.match(adminClient, />Chia sẻ</);
   });
   test('generate/rotate posts expires_in_days; revoke posts {revoke:true}', () => {
-    assert.match(adminJs, /\/admin\/reading\/content\/tests\/' \+ encodeURIComponent\(testId\) \+ '\/share'/);
-    assert.match(adminJs, /\{ expires_in_days: days \}/);
-    assert.match(adminJs, /\{ revoke: true \}/);
+    assert.match(adminClient, /`\/admin\/reading\/content\/tests\/\$\{encodeURIComponent\(shareRow\.slug\)\}\/share`,\s*\{\s*expires_in_days:\s*shareDays\s*\}/);
+    assert.match(adminClient, /`\/admin\/reading\/content\/tests\/\$\{encodeURIComponent\(shareRow\.slug\)\}\/share`,\s*\{\s*revoke:\s*true\s*\}/);
   });
-  test('the link is built for the student exam page in share mode', () => {
-    assert.match(adminJs, /function _shareUrl\(token\)/);
-    // reading-sharelink-url-fix — canonical absolute origin + root-absolute path
-    // (no relative api.url(); the well-formed-output assertions live in
-    // reading-sharelink-url-fix.test.mjs).
-    assert.match(adminJs, /_canonicalOrigin\(\)\s*\+\s*'\/pages\/reading-exam\.html\?share=' \+ encodeURIComponent\(token\)/);
+  test('the link is built for the student admission player via canonicalReadingShareUrl', () => {
+    assert.match(adminClient, /canonicalReadingShareUrl\(ack\.token,\s*window\.location\)/);
+    assert.match(adminModel, /export function canonicalReadingShareUrl\(token,\s*locationLike\)/);
+    assert.match(adminModel, /const admissionPath = '\/core-player\/launch'/);
+    assert.match(adminModel, /\?surface=reading_exam&share=\$\{encodeURIComponent\(cleanToken\)\}/);
   });
   test('the modal warns that generating/rotating kills the old link', () => {
-    assert.match(adminJs, /hủy liên kết cũ ngay lập tức/);
-    assert.match(adminJs, /liên kết cũ.{0,40}chết/i);
+    assert.match(adminClient, /Tạo lại link sẽ vô hiệu hóa token cũ ngay lập tức/);
   });
   test('modal CSS is token-clean + theme-aware (injected modal styled)', () => {
     assert.match(adminCss, /\.ar-modal\s*\{/);

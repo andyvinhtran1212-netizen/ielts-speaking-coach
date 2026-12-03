@@ -21,78 +21,63 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 
-const js = read('frontend/js/admin-reading.js');
+// LEGACYJS-0075 W4c: admin-reading.js is deleted; L1/L2 actions live in
+// app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx
+// and lib/admin-reading-content-model.mjs.
+const client = read('frontend/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx');
+const model = read('frontend/lib/admin-reading-content-model.mjs');
 const router = read('backend/routers/admin_reading.py');
 
 
-describe('A — L1/L2 row actions (frontend renderList)', () => {
-  test('L1/L2 rows get actions gated on library + slug (not the L3 test path)', () => {
-    assert.match(
-      js,
-      /\(it\.library === 'l1_vocab' \|\| it\.library === 'l2_skill'\) && it\.slug/,
-    );
+describe('A — L1/L2 row actions (Next library table)', () => {
+  test('L1/L2 rows get actions outside the l3_test branch (not the L3 test path)', () => {
+    assert.match(client, /row\.library === 'l3_test' \? <><a href=\{readingPreviewHref\(row\.slug,\s*null,\s*context\)\}/);
+    assert.match(model, /READING_LIBRARY_LABEL[\s\S]{0,80}l1_vocab[\s\S]{0,80}l2_skill/);
   });
 
   test('preview opens the STUDENT page by slug (L1 → vocab, L2 → skill)', () => {
-    assert.match(js, /it\.library === 'l1_vocab'[\s\S]{0,80}'reading-vocab-passage'\s*:\s*'reading-skill-exercise'/);
-    assert.match(js, /href="\/pages\/' \+ passagePage \+ '\.html\?slug='/);
-    // never a test_id link for the L1/L2 branch
-    assert.match(js, /passagePage[\s\S]{0,200}\?slug=/);
+    assert.match(client, /row\.library === 'l1_vocab' \? `\/reading\/vocab\/\$\{encodeURIComponent\(row\.slug\)\}` : `\/reading\/skill\/\$\{encodeURIComponent\(row\.slug\)\}`/);
+    assert.match(client, />Xem bài</);
   });
 
-  test('edit + delete buttons carry the slug (not a test_id)', () => {
-    assert.match(js, /data-action="edit-passage" data-slug="/);
-    assert.match(js, /data-action="delete-passage" data-slug="/);
+  test('edit + delete buttons target the row (slug for L1/L2, test_id for L3)', () => {
+    assert.match(client, />Sửa</);
+    assert.match(client, /setAction\(\{ kind: 'delete', row \}\)\}>Xóa</);
   });
 });
 
 
 describe('B — handlers (dispatch + edit + delete)', () => {
-  test('handleListClick dispatches on data-action to the right handler', () => {
-    assert.match(js, /closest\('button\[data-action\]'\)/);
-    assert.match(js, /action === 'delete-test'[\s\S]{0,80}handleDeleteTest/);
-    assert.match(js, /action === 'edit-passage'[\s\S]{0,80}handleEditPassage/);
-    assert.match(js, /action === 'delete-passage'[\s\S]{0,80}handleDeletePassage/);
+  test('action modal dispatches delete / exam / lock handlers', () => {
+    assert.match(client, /const runAction = async \(\)/);
+    assert.match(client, /action\.kind === 'exam'/);
+    assert.match(client, /action\.kind === 'lock'/);
+    assert.match(client, /\} else \{[\s\S]{0,200}normalizeDeleteAck/);
   });
 
-  test('edit = re-import: reveals the import panel + names the slug (no inline editor)', () => {
-    const fn = js.slice(js.indexOf('function handleEditPassage'));
-    assert.match(fn, /scrollIntoView/);
-    assert.match(fn, /tải lên lại file \.md/);
-    // it must NOT call any passage UPDATE endpoint directly (editing = re-upload)
-    assert.ok(!/api(\[['"]put['"]\]|\.put)/.test(fn.slice(0, fn.indexOf('function handleDeletePassage'))),
-      'edit must route through the import flow, not a direct PUT');
+  test('edit = re-import: reveals the import panel + names slug/test_id (no inline editor)', () => {
+    assert.match(client, /document\.querySelector\('\.arc-import'\)\?\.scrollIntoView/);
+    assert.match(client, /import lại file cùng \$\{row\.library === 'l3_test' \? 'test_id' : 'slug'\}/);
+    assert.doesNotMatch(client, /window\.api\.put\b|window\.api\[['"]put['"]\]/);
   });
 
-  test('delete confirms, then DELETEs the slug endpoint', () => {
-    const fn = js.slice(js.indexOf('function handleDeletePassage'));
-    assert.match(fn, /window\.confirm/);
-    assert.match(
-      fn,
-      /window\.api\[['"]delete['"]\]\([\s\S]{0,80}'\/admin\/reading\/content\/passages\/' \+ encodeURIComponent\(slug\)/,
-    );
-    // recoverable-by-reimport messaging in the confirm
-    assert.match(fn, /import lại file \.md/);
+  test('delete confirms via modal, then DELETEs the slug endpoint for L1/L2', () => {
+    assert.match(client, /action\.kind === 'delete' \? 'Xóa nội dung\?'/);
+    assert.match(client, /Passage và câu hỏi L1\/L2 sẽ bị xóa vật lý; có thể phục hồi bằng re-import\./);
+    assert.match(client, /row\.library === 'l3_test' \? `\/admin\/reading\/content\/tests\/\$\{encodeURIComponent\(row\.slug\)\}` : `\/admin\/reading\/content\/passages\/\$\{encodeURIComponent\(row\.slug\)\}`/);
   });
 
-  test('delete handles 404 / 409 (L3-slug) / 401-403 distinctly', () => {
-    const fn = js.slice(js.indexOf('function handleDeletePassage'));
-    assert.match(fn, /status === 404/);
-    assert.match(fn, /status === 409[\s\S]{0,120}L3 Full Test/);
-    assert.match(fn, /status === 401 \|\| status === 403/);
+  test('delete surfaces errors safely and requires canonical readback verification', () => {
+    assert.match(client, /await findCanonical\(row\.library as Exclude<Library, ''>,\s*row\.slug\)/);
+    assert.match(client, /catch \(error\) \{ setBanner\(\{ kind: 'error', text: messageOf\(error\) \}\); \}/);
   });
 });
 
 
 describe('C — L3 actions unchanged (no regression)', () => {
-  test('L3 delete still uses the attempt-safe test_id endpoint (now library-gated)', () => {
-    // l3-action-consistency: L3 is a test row everywhere → delete gated on
-    // it.library (not the active tab), still keyed on the test_id endpoint.
-    assert.match(js, /it\.library === 'l3_test' && it\.slug[\s\S]{0,1800}data-action="delete-test"/);
-    assert.match(
-      js,
-      /window\.api\[['"]delete['"]\]\([\s\S]{0,80}'\/admin\/reading\/content\/tests\/' \+ encodeURIComponent\(testId\)/,
-    );
+  test('L3 delete still uses the attempt-safe test_id endpoint (library-gated)', () => {
+    assert.match(client, /row\.library === 'l3_test' \? `\/admin\/reading\/content\/tests\/\$\{encodeURIComponent\(row\.slug\)\}`/);
+    assert.match(model, /if \(item\.library === 'l3_test'\)[\s\S]{0,120}\['deleted', 'archived'\]/);
   });
 });
 

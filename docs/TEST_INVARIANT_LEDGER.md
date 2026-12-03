@@ -79,6 +79,45 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## LEGACYJS-0075 W4c — 2026-12-03
+
+Spec `specs/0075-legacy-public-js-retirement` T005 (`G10-T07-W4c` / `K-51`) deletes the
+final 3 admin Reading scripts in `frontend/public/js/` (1,569 lines):
+`admin-reading.js` (859), `admin-reading-preview.js` (444) and
+`admin-reading-attempts.js` (266). Their pages are Next routes under
+`frontend/app/(authed-admin)/(reading)/`, `(authed-admin)/(reading-attempts)/`,
+`(authed-admin-reading-content)/` and `(authed-admin-reading-preview)/` with
+their `lib/admin-reading-*-model.mjs` models; no Next code, kept `public/js` file
+or browser flow loads these scripts. The CI path filter drops `frontend/public/js/admin-reading-attempts.js`, and
+`tooling/verify-admin-reading-attempts-flow.mjs` drops its rollback-page block
+(CI already ran it with `--next-only`, now a no-op). Retired HTML fixtures stay
+(ADR-005); HTML assertions on them are kept. One row per test edited (FR-002):
+
+| Test file | Assertions removed (only those reading a deleted script) | Disposition | Replacement that holds the invariant now |
+|---|---|---|---|
+| `reading-attempts-dashboard.test.mjs` | controller pins on `admin-reading-attempts.js` | port | `admin-reading-attempts.tsx`: fetches `/admin/dashboard/reading-attempts?days=${nextDays}`, auth/anon split, weakest `is-weak`, privacy no `anon_src`, React JSX escaping (no `dangerouslySetInnerHTML`), `sequence.current` stale race guard; HTML fixture + backend pins kept |
+| `admin-reading-attempts-next-behavior.test.mjs` | `ROLLBACK` (`admin-reading-attempts.js`) unavailable/partial pins | port | `admin-reading-attempts.tsx`: `payload?.status === 'unavailable'`, `formatReadingCount(row.attempts, lowerBound)`, `'Không kết luận từ dữ liệu thiếu'`, `'dấu — không có nghĩa là 0'`, `LOOKUP_FAILURE_LABEL`, `formatReadingCount(..., true)` |
+| `reading-access-lock.test.mjs` | `adminJs` lock button + `handleLockTest` pins | port | `admin-reading-content.tsx`: `row.locked ? 'Mở khóa' : 'Khóa'`, POST `/admin/reading/content/tests/${slug}/lock`, `ack.password`, old-password-invalid copy; student + backend pins kept |
+| `reading-mini-test.test.mjs` | `ADMIN_JS` (`#ar-bundle-mini` / `&mini=true`) pins | port | `admin-reading-content.tsx`: `checked={mini}`, `'Đây là Mini test (1 passage)'`, `&mini=true` when checked; HTML fixture + student mini-test pins kept |
+| `reading-access-share.test.mjs` | `adminJs` share row + modal + `_shareUrl` pins | port | `admin-reading-content.tsx` + `canonicalReadingShareUrl` (`admin-reading-content-model.mjs`): POST `/share` with `expires_in_days` / `revoke: true`, `'Tạo lại link sẽ vô hiệu hóa token cũ ngay lập tức'`; student + backend pins kept |
+| `reading-sharelink-url-fix.test.mjs` | `vm.runInContext` sandbox on `admin-reading.js` | port | executes `canonicalReadingShareUrl` directly across all 7 host/dot/port/encoding invariants and verifies `admin-reading-content.tsx` calls `canonicalReadingShareUrl(ack.token, window.location)` (**Next path:** targets `/core-player/launch?surface=reading_exam&share=` instead of legacy `/pages/reading-exam.html?share=`) |
+| `bundle-import-ui.test.mjs` | `pickBundleFile` / `runBundlePreview` / `pickFile` pins on `admin-reading.js` | port | `admin-reading-content.tsx` (`dryRunBundle`, `dryRunSingle`, `commitImport`, `resetImport`) + `readingPreviewRows` (`admin-reading-content-model.mjs`); HTML fixture + backend pins kept |
+| `sprint-20-8-admin-polish-and-cleanup.test.mjs` | `pickFile`, `READING_LIBRARY_LABEL` and `renderPreview` pins on `admin-reading.js` | port | `admin-reading-content.tsx` (`dryRunSingle` extension-only `/\.(md\|markdown)$/i`, `dryRunBundle`, `.arc-kv` preview) + `READING_LIBRARY_LABEL` & `readingPreviewRows` in `admin-reading-content-model.mjs` |
+| `admin-reading-l1-l2-actions.test.mjs` | `renderList` / `handleListClick` / `handleEditPassage` / `handleDeletePassage` pins on `admin-reading.js` | port | `admin-reading-content.tsx`: slug-based `/reading/vocab/` & `/reading/skill/` links, `Sửa` re-import scroll/banner (no `PUT`), modal `DELETE /passages/{slug}` with `normalizeDeleteAck` & canonical `findCanonical` readback; backend pins kept |
+| `sprint-20-3-l2-skill-and-admin.test.mjs` | `admin-reading.js` upload/list/`escapeHtml` pins | port | `admin-reading-content.tsx`: `window.api.upload` `/import?dry_run=true`/`false`, `/admin/reading/content?`, JSX text escaping without `dangerouslySetInnerHTML` |
+| `admin-polish.test.mjs` | `listJs` L3 preview & library-gated delete pins | port | `admin-reading-content.tsx` + `readingPreviewHref` (`admin-reading-preview-model.mjs`): `row.library === 'l3_test'`, no `parent_test_id`; dashboard HTML + backend pins kept |
+| `mock-cockpit-consolidation.test.mjs` | `PUBLIC_LIBRARIES` check on `js/admin-reading.js` | port | `admin-reading-content.tsx`: canonical `/visibility` `{ is_public: next }`, `'Ẩn khỏi web'` / `'Mở công khai'`, modal copy noting mock/class unchanged, toggle action free of client-side `archived` block |
+| `l3-edit-delete-block-images.test.mjs` | `listJs` L3 edit + `previewJs` `renderDiagramBlock`/`renderQuestionsForPassage` pins | port | `admin-reading-content.tsx` (L3 `Sửa` re-import, no `PUT`) + `admin-reading-preview.tsx` (`QuestionCard`, `role?.lead`, `questionsByPassage`) + executed `diagramRole` (`admin-reading-preview-model.mjs`); student + backend pins kept |
+| `reading-rich-imgprompt.test.mjs` | `previewJs` `_qrangeLow`/`_promptForLead`/`renderImgPrompt` pins | port | executes `imagePromptForQuestion` (`admin-reading-preview-model.mjs`) and pins `admin-reading-preview.tsx` `.arp-imgprompt`, `navigator.clipboard.writeText(prompt.prompt)`, upload/shared-note UI + `admin-reading-preview-next.css` |
+| `web-readiness-p1-warnings.test.mjs` | `READING_JS` `#ar-warnings` banner pins | port | executes `normalizeReadingImport` (`warnings`) + pins `admin-reading-content.tsx` `.arc-issues.is-warning` and non-blocking commit (`disabled={busy \|\| !!preview.validationErrors.length}`) |
+| `design-fix-1-admin-primitives.test.mjs` | `readingJs` `ar-status-pill` / `adm-action-group` pins | port | `admin-reading-content.tsx`: emits shared `adm-status-pill is-...` and `<div className="arc-actions">`; fixture HTML + `admin-reading.css` pins kept |
+| `admin-toast.test.mjs` | last `showBanner` / `clearBanner` pins on `admin-reading-attempts.js` | port | `admin-reading-attempts.tsx`: inline `<div className="ara-banner is-error" role="alert">` cleared only on `setError(null)` in `load`, zero timers/native dialogs |
+| `reading-admin-preview-fix.test.mjs` | `listJs` / `previewJs` pins | port | `admin-reading-content.tsx` + `admin-reading-preview.tsx` + `admin-reading-preview-model.mjs` (`readingPreviewHref`, `READING_DIAGRAM_TYPES`, `/upload-diagram-image`, `/diagram-image`, canonical readback `load(false)`, no `ar-diagram-test-id`) |
+| `sprint-20-14f-alpha-diagram-image.test.mjs` | `previewJs` diagram upload/delete pins | port | `admin-reading-preview.tsx` + `admin-reading-preview-model.mjs` (`READING_DIAGRAM_TYPES`, `QuestionCard` upload/delete on lead, `/upload-diagram-image`, `/diagram-image`); CSS, docs & backend pins kept |
+| `l3-action-consistency.test.mjs` | `listJs` L3 vs L1/L2 action pins | port | `admin-reading-content.tsx`: `row.library === 'l3_test'` → `readingPreviewHref` + `Sửa` + `Xóa` on `row.slug`, no `parent_test_id`, L1/L2 slug actions; backend pins kept |
+| `admin-progressive-loading-toggle.test.mjs` | last `WRAPS` entry `admin-reading.js` (`#ar-list-table`) | port | `admin-reading-content.tsx`: renders `.arc-table-wrap` directly from React state `current?.rows.length` with no `.hidden = true` toggle |
+| `sprint-20-15-admin-reading-mgmt.test.mjs` | `previewJs` & `admin-reading.js` D1/D2 pins | port | `admin-reading-preview.tsx` (`AnswerList`, `SolutionInspector`, `/admin/reading/content/tests/...`, error retry) + `admin-reading-content.tsx` (modal delete + `normalizeDeleteAck` `archived`/`attemptsPreserved` vs `deleted` copy); fixture HTML & backend pins kept |
+
 ## LEGACYJS-0075 W4b — 2026-11-23
 
 Spec `specs/0075-legacy-public-js-retirement` T005 (G10-T07-W4b) deletes 11

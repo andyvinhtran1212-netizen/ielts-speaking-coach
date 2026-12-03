@@ -20,7 +20,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 
-const adminJs = read('frontend/js/admin-reading.js');
+// LEGACYJS-0075 W4c: admin-reading.js is deleted; admin lock/unlock UI lives
+// in app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx.
+const adminClient = read('frontend/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx');
 const examJs = read('frontend/js/reading-exam.js');
 const apiJs = read('frontend/js/api.js');
 const router = read('backend/routers/admin_reading.py');
@@ -28,17 +30,18 @@ const studentRouter = read('backend/routers/reading_student.py');
 
 
 describe('A — admin lock/unlock control', () => {
-  test('L3 row renders a lock button reflecting it.locked', () => {
-    assert.match(adminJs, /data-action="lock-test"[\s\S]{0,120}data-locked="/);
-    assert.match(adminJs, /it\.locked \? '🔒 Đang khoá' : '🔓 Khoá'/);
-    assert.match(adminJs, /action === 'lock-test'\)\s*return handleLockTest/);
+  test('L3 row renders a lock button reflecting row.locked', () => {
+    assert.match(adminClient, /setAction\(\{ kind: 'lock', row \}\)\}>\{row\.locked \? 'Mở khóa' : 'Khóa'\}/);
+    assert.match(adminClient, /row\.locked && <small>🔒 Có mật khẩu<\/small>/);
   });
-  test('handleLockTest posts {locked} + surfaces the NEW password (old dies)', () => {
-    const fn = adminJs.slice(adminJs.indexOf('function handleLockTest'));
-    assert.match(fn, /'\/admin\/reading\/content\/tests\/' \+ encodeURIComponent\(testId\) \+ '\/lock'/);
-    assert.match(fn, /\{ locked: wantLock \}/);
-    assert.match(fn, /res\.password/);
-    assert.match(fn, /mật khẩu cũ/i);   // warns the old password dies
+  test('runAction lock posts {locked} + surfaces the NEW password (old dies)', () => {
+    const start = adminClient.indexOf("else if (action.kind === 'lock')");
+    const end = adminClient.indexOf('} else {', start);
+    const fn = adminClient.slice(start, end);
+    assert.match(fn, /`\/admin\/reading\/content\/tests\/\$\{encodeURIComponent\(row\.slug\)\}\/lock`/);
+    assert.match(fn, /\{ locked: next \}/);
+    assert.match(fn, /ack\.password/);
+    assert.match(fn, /mật khẩu cũ đã hết hiệu lực/i);
   });
 });
 

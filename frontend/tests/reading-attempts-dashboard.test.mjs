@@ -22,7 +22,9 @@ const REPO = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 
 const html = read('frontend/pages/admin/dashboard/reading-attempts.html');
-const js = read('frontend/js/admin-reading-attempts.js');
+// LEGACYJS-0075 W4c: admin-reading-attempts.js is deleted; the controller is
+// app/(authed-admin)/(reading-attempts)/admin/dashboard/reading-attempts/admin-reading-attempts.tsx.
+const client = read('frontend/app/(authed-admin)/(reading-attempts)/admin/dashboard/reading-attempts/admin-reading-attempts.tsx');
 const chromeJs = read('frontend/js/components/aver-admin-chrome.js');
 const adminRouter = read('backend/routers/admin/access_codes.py');
 const svc = read('backend/services/admin_reading_dashboard.py');
@@ -65,35 +67,33 @@ describe('C — dashboard page (reading-attempts.html)', () => {
 });
 
 
-describe('C — page controller (admin-reading-attempts.js)', () => {
+describe('C — Next page controller (admin-reading-attempts.tsx)', () => {
   test('fetches the Part-C endpoint with the window param', () => {
-    assert.match(js, /\/admin\/dashboard\/reading-attempts\?days='\s*\+\s*encodeURIComponent\(win\)/);
+    assert.match(client, /\/admin\/dashboard\/reading-attempts\?days=\$\{nextDays\}/);
   });
   test('renders the auth-vs-anonymous split honestly', () => {
-    assert.match(js, /đăng nhập[\s\S]{0,120}ẩn danh/);
-    assert.match(js, /auth_distinct_users/);
-    assert.match(js, /anon_distinct_sources/);
+    assert.match(client, /đăng nhập[\s\S]{0,120}ẩn danh/);
+    assert.match(client, /authDistinctUsers/);
+    assert.match(client, /anonDistinctSources/);
   });
   test('weakest skills are flagged (is-weak) — the actionable cue', () => {
-    assert.match(js, /is-weak/);
-    assert.match(js, /weakKeys/);
+    assert.match(client, /is-weak/);
+    assert.match(client, /index < 2 \? 'is-weak' : ''/);
   });
   test('PRIVACY: the view never consumes anon_src or a raw IP as data', () => {
-    // No property access on a (non-existent) anon_src field — the backend never
-    // sends it. An explanatory comment mentioning the word is fine.
-    assert.doesNotMatch(js, /\.anon_src\b/);
-    assert.doesNotMatch(js, /\[['"]anon_src['"]\]/);
-    assert.match(js, /Ẩn danh/);   // anonymous rows render as a label, not an identifier
+    assert.doesNotMatch(client, /\.anon_src\b/);
+    assert.doesNotMatch(client, /\[['"]anon_src['"]\]/);
+    assert.match(client, /'Ẩn danh'/);
   });
-  test('XSS-safe: escapeHtml exists and wraps interpolated values', () => {
-    assert.match(js, /function escapeHtml/);
-    assert.match(js, /escapeHtml\(p\.title\)/);
-    assert.match(js, /escapeHtml\(r\.test_title\)/);
-    assert.match(js, /escapeHtml\(r\.who\)/);
+  test('XSS-safe: renders via React JSX text interpolation without dangerouslySetInnerHTML', () => {
+    assert.doesNotMatch(client, /dangerouslySetInnerHTML/);
+    assert.match(client, /\{row\.title\}/);
+    assert.match(client, /\{row\.testTitle\}/);
+    assert.match(client, /\{row\.isAnonymous \? 'Ẩn danh' : row\.who\}/);
   });
   test('monotonic race-guard drops stale responses on rapid window switches', () => {
-    assert.match(js, /_reqId/);
-    assert.match(js, /myId\s*!==\s*_reqId/);
+    assert.match(client, /const requestId = \+\+sequence\.current/);
+    assert.match(client, /if \(requestId === sequence\.current\)/);
   });
 });
 

@@ -63,8 +63,14 @@ describe('migration — mechanical, timing preserved', () => {
   // LEGACYJS-0075 W4b: admin-error-logs, admin-speaking-sessions/-topics,
   // admin-vocab-d1/-exercises/-lemmas/-stats and admin-writing-queue are
   // deleted; their Next owners use the inline StatusBanner (pinned below).
-  test('remaining showBanner delegates to showToast', () => {
-    for (const f of ['admin-reading-attempts.js']) delegates(f);
+  // LEGACYJS-0075 W4c: admin-reading-attempts.js is deleted; its Next owner
+  // keeps load errors as an inline role="alert" banner (pinned below).
+  test('Next reading-attempts surface keeps inline load-error banner without timer', () => {
+    const r = read('app', '(authed-admin)', '(reading-attempts)', 'admin', 'dashboard', 'reading-attempts', 'admin-reading-attempts.tsx');
+    assert.match(r, /\{error && <div className="ara-banner is-error" role="alert">/);
+    assert.equal((r.match(/setError\(null\)/g) || []).length, 1, 'only a new load clears the error');
+    assert.doesNotMatch(r, /setTimeout\([^)]*setError/);
+    assert.doesNotMatch(r, /(?<![.\w])alert\(/);
   });
 
   // LEGACYJS-0075 W3b: admin-classes.js is deleted. The Next class directory
@@ -103,9 +109,6 @@ describe('migration — mechanical, timing preserved', () => {
     assert.match(o, /\{opsError && <div className="db-banner" role="alert">\{opsError\}<\/div>\}/);
     assert.equal((o.match(/setOpsError\(null\)/g) || []).length, 1, 'only a new load clears the error');
     assert.doesNotMatch(o, /setTimeout\([^)]*setOpsError/);
-  });
-  test('hideBanner/clearBanner now clear toasts', () => {
-    assert.match(read('js', 'admin-reading-attempts.js'), /function clearBanner[\s\S]*?clearToasts\(\)/);
   });
 });
 

@@ -26,30 +26,27 @@ const exists = (rel) => existsSync(path.join(REPO_ROOT, rel));
 
 // ── A1 — Drag-drop .md acceptance (extension-only) ────────────────────
 
-describe('Sprint 20.8 A1 — admin-reading.js drag-drop .md file acceptance', () => {
-  const js = read('frontend/js/admin-reading.js');
+// LEGACYJS-0075 W4c: admin-reading.js is deleted; A1, A4 map, and A2 preview
+// live in app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx
+// and lib/admin-reading-content-model.mjs.
 
-  test('pickFile() exists', () => {
-    assert.match(js, /function pickFile\s*\(/);
+describe('Sprint 20.8 A1 — Next admin Reading drag-drop .md file acceptance', () => {
+  const client = read('frontend/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx');
+
+  test('dryRunSingle() exists', () => {
+    assert.match(client, /const dryRunSingle = async \(file: File\)/);
   });
 
   test('rejection regex checks ONLY the extension (not the MIME)', () => {
-    // The 20.8 fix replaces `file.name + ' ' + file.type` with the name alone.
-    // Regression-guard: no concatenated test against file.type, no
-    // `^text\/markdown$` alternative.
-    assert.ok(!/file\.name\s*\+\s*['"]\s+['"]\s*\+\s*\(?\s*file\.type/.test(js),
-      'pickFile must not concatenate file.name + file.type into the validator regex');
-    assert.match(js, /\/\\\.\(md\|markdown\)\$\/i/,
-      'pickFile must use the case-insensitive extension regex /\\.(md|markdown)$/i');
+    assert.ok(!/file\.name\s*\+\s*['"]\s+['"]\s*\+\s*\(?\s*file\.type/.test(client),
+      'dryRunSingle must not concatenate file.name + file.type into the validator regex');
+    assert.match(client, /\/\\\.\(md\|markdown\)\$\/i\.test\(file\.name\)/,
+      'dryRunSingle must use the case-insensitive extension regex /\\.(md|markdown)$/i');
   });
 
-  test('preserves the dragover/drop wiring (regression guard)', () => {
-    assert.match(js, /dz\.addEventListener\('drop'/);
-    assert.match(js, /e\.dataTransfer\.files/);
-  });
-
-  test('preserves the file-input change handler (regression guard)', () => {
-    assert.match(js, /input\.addEventListener\('change'/);
+  test('preserves single and bundle file-input change handlers (regression guard)', () => {
+    assert.match(client, /onChange=\{\(event\) => \{ const file = event\.target\.files\?\.\[0\]; if \(file\) void dryRunSingle\(file\); \}\}/);
+    assert.match(client, /dryRunBundle/);
   });
 });
 
@@ -88,12 +85,12 @@ describe('Sprint 20.8 A4 — admin content page library filter includes L3', () 
 });
 
 
-describe('Sprint 20.8 A4 — admin-reading.js library label map', () => {
-  const js = read('frontend/js/admin-reading.js');
+describe('Sprint 20.8 A4 — admin-reading-content-model.mjs library label map', () => {
+  const model = read('frontend/lib/admin-reading-content-model.mjs');
   test('friendly labels exist for all three libraries', () => {
-    assert.match(js, /l1_vocab:\s*'L1 Vocab'/);
-    assert.match(js, /l2_skill:\s*'L2 Skill'/);
-    assert.match(js, /l3_test:\s*'L3 Test'/);
+    assert.match(model, /l1_vocab:\s*'L1 Vocab'/);
+    assert.match(model, /l2_skill:\s*'L2 Skill'/);
+    assert.match(model, /l3_test:\s*'L3 Test'/);
   });
 });
 
@@ -119,29 +116,28 @@ describe('Sprint 20.8 A5 — content_format_v2 reference', () => {
 // ── A2 — Structured-content preview wiring ───────────────────────────
 
 describe('Sprint 20.8 A2 — structured preview container + renderer wiring', () => {
-  const html = read('frontend/pages/admin/reading/content.html');
-  const js   = read('frontend/js/admin-reading.js');
+  const html   = read('frontend/pages/admin/reading/content.html');
+  const client = read('frontend/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx');
+  const model  = read('frontend/lib/admin-reading-content-model.mjs');
 
-  test('preview container #ar-structure is present in the import panel', () => {
+  test('preview container #ar-structure is present in the retired HTML fixture', () => {
     assert.match(html, /id="ar-structure"\s+class="ar-structure"\s+hidden/);
   });
 
-  test('renderPreview reads the structure container and conditionally fills it', () => {
-    assert.match(js, /\$\('ar-structure'\)/);
-    // Only renders on a CLEAN dry-run (errs.length must short-circuit it).
-    assert.match(js, /if\s*\(\s*errs\.length\s*\|\|\s*!struct\s*\)/);
+  test('Next dry-run preview renders summary kv and disables commit on validation errors', () => {
+    assert.match(client, /<dl className="arc-kv">\{previewRows\(preview\.parsed,\s*preview\.bundleSummary\)/);
+    assert.match(client, /disabled=\{busy \|\| !!preview\.validationErrors\.length\}/);
   });
 
-  test('L3 branch renders a passage-summary table (Part / Slug / Title / Words / Câu hỏi)', () => {
-    assert.match(js, /Cấu trúc bài test/);
-    assert.match(js, /Part /);
-    assert.match(js, /passage_order/);
-    assert.match(js, /question_count/);
+  test('L3 branch renders test passage_count and total_questions summary rows', () => {
+    assert.match(model, /const isTest = value\.content_type === 'reading_full_test'/);
+    assert.match(model, /'Số passage',\s*value\.passage_count/);
+    assert.match(model, /'Tổng câu hỏi',\s*value\.total_questions/);
   });
 
-  test('L1/L2 branch renders glossary + body excerpt blocks', () => {
-    assert.match(js, /Glossary/);
-    assert.match(js, /ar-struct__body/);
+  test('L1/L2 branch renders glossary + question_count summary rows', () => {
+    assert.match(model, /'Glossary'/);
+    assert.match(model, /'Câu hỏi',\s*value\.question_count/);
   });
 });
 

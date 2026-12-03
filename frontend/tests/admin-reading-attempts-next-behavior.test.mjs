@@ -12,7 +12,6 @@ const CLIENT = read('app', '(authed-admin)/(reading-attempts)', 'admin', 'dashbo
 const PAGE = read('app', '(authed-admin)/(reading-attempts)', 'admin', 'dashboard', 'reading-attempts', 'page.tsx');
 const LAYOUT = read('app', '(authed-admin)', 'layout.tsx') + read('app', '(authed-admin)', '(reading-attempts)', 'layout.tsx');
 const CSS = read('public', 'css', 'admin-reading-attempts-next.css');
-const ROLLBACK = read('public', 'js', 'admin-reading-attempts.js');
 const CHROME = read('public', 'js', 'components', 'aver-admin-chrome.js');
 const OVERVIEW = read('app', '(authed-admin)', '(overview)', 'admin', 'admin-overview.tsx');
 const WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
@@ -56,13 +55,13 @@ describe('/admin/dashboard/reading-attempts native contract', () => {
     assert.match(WORKFLOW, /verify-admin-reading-attempts-flow\.mjs/);
   });
 
-  test('rollback surface preserves unavailable and partial truth', () => {
-    assert.match(ROLLBACK, /d\.data_status === 'unavailable'/);
-    assert.match(ROLLBACK, /fmtCount\(p\.attempts, partial\)/);
-    assert.match(ROLLBACK, /Không kết luận từ dữ liệu thiếu/);
-    assert.match(ROLLBACK, /dấu — không có nghĩa là 0/);
-    assert.match(ROLLBACK, /LOOKUP_FAILURE_LABEL/);
-    assert.match(ROLLBACK, /fmtApproxCount\(t\.anon_distinct_sources, partial\)/);
+  test('Next surface preserves unavailable and partial truth', () => {
+    assert.match(CLIENT, /payload\?\.status === 'unavailable'/);
+    assert.match(CLIENT, /formatReadingCount\(row\.attempts,\s*lowerBound\)/);
+    assert.match(CLIENT, /Không kết luận từ dữ liệu thiếu/);
+    assert.match(CLIENT, /dấu — không có nghĩa là 0/);
+    assert.match(CLIENT, /LOOKUP_FAILURE_LABEL/);
+    assert.match(CLIENT, /formatReadingCount\(payload\.totals\.anonDistinctSources,\s*lowerBound,\s*true\)/);
   });
 });
 

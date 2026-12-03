@@ -27,8 +27,10 @@ const read = (rel) => readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 
 // ── D1: admin preview page exists + wires the admin endpoint ─────────
 
+// LEGACYJS-0075 W4c: admin-reading-preview.js and admin-reading.js are deleted;
+// D1 preview and D2 delete live in Next owners.
 describe('Sprint 20.15 D1 — admin preview page', () => {
-  test('preview.html exists and links the preview js + chrome', () => {
+  test('preview.html fixture exists and links the preview js + chrome', () => {
     const html = read('frontend/pages/admin/reading/preview.html');
     assert.match(html, /<aver-admin-chrome[^>]*active="reading"/);
     assert.match(html, /src="\/js\/admin-reading-preview\.js"/);
@@ -36,35 +38,32 @@ describe('Sprint 20.15 D1 — admin preview page', () => {
     assert.match(html, /id="ar-preview-meta"/);
   });
 
-  test('preview JS calls the admin endpoint (NOT the student endpoint)', () => {
-    const js = read('frontend/js/admin-reading-preview.js');
-    // The admin endpoint INCLUDES answer keys; the student endpoint
-    // strips them. Preview must use admin so verification works.
+  test('Next preview client calls the admin endpoint (NOT the student endpoint)', () => {
+    const client = read('frontend/app/(authed-admin-reading-preview)/admin/reading/preview/admin-reading-preview.tsx');
     assert.match(
-      js,
-      /window\.api\.get\(\s*['"]\/admin\/reading\/content\/tests\/['"]\s*\+\s*encodeURIComponent\(testId\)/,
+      client,
+      /window\.api\.get<unknown>\(`\/admin\/reading\/content\/tests\/\$\{encodeURIComponent\(testId\)\}`\)/,
     );
     assert.ok(
-      !/api\.get\(['"]\/api\/reading\/test\//.test(js),
+      !/api\.get\(['"]\/api\/reading\/test\//.test(client),
       'preview must not use the student detail endpoint (it strips answer keys)',
     );
   });
 
-  test('preview JS renders answer + alternatives + explanation per question', () => {
-    const js = read('frontend/js/admin-reading-preview.js');
-    assert.match(js, /function\s+renderAnswer\s*\(\s*q\s*\)/);
-    assert.match(js, /function\s+renderAlternatives\s*\(\s*q\s*\)/);
-    // Explanation is conditional but the keys list always includes
-    // the "Đáp án" + "Đáp án thay thế" rows.
-    assert.match(js, /Đáp án[\s\S]{0,400}renderAnswer\(q\)/);
-    assert.match(js, /Đáp án thay thế[\s\S]{0,400}renderAlternatives\(q\)/);
+  test('Next preview client renders answer + alternatives + explanation per question', () => {
+    const client = read('frontend/app/(authed-admin-reading-preview)/admin/reading/preview/admin-reading-preview.tsx');
+    assert.match(client, /function AnswerList/);
+    assert.match(client, /function SolutionInspector/);
+    assert.match(client, /Đáp án canonical[\s\S]{0,120}<AnswerList values=\{question\.answers\}/);
+    assert.match(client, /Đáp án thay thế[\s\S]{0,120}<AnswerList values=\{question\.alternatives\}/);
+    assert.match(client, /Lời giải[\s\S]{0,120}<SolutionInspector question=\{question\}/);
   });
 
-  test('preview JS handles 404 / 401 / 403 with friendly messages', () => {
-    const js = read('frontend/js/admin-reading-preview.js');
-    assert.match(js, /e\.status\s*===\s*404[\s\S]{0,200}không tìm thấy/);
-    assert.match(js, /e\.status\s*===\s*401/);
-    assert.match(js, /e\.status\s*===\s*403/);
+  test('Next preview client distinguishes definitive client rejections from transient load errors', () => {
+    const client = read('frontend/app/(authed-admin-reading-preview)/admin/reading/preview/admin-reading-preview.tsx');
+    assert.match(client, /const definitive = \(status: number\) => status >= 400 && status < 500/);
+    assert.match(client, /Không tải được đề/);
+    assert.match(client, /Thử lại/);
   });
 });
 
@@ -72,59 +71,40 @@ describe('Sprint 20.15 D1 — admin preview page', () => {
 // ── D2: per-row Delete action on the admin list ──────────────────────
 
 describe('Sprint 20.15 D2 — per-row delete action', () => {
-  const js = read('frontend/js/admin-reading.js');
+  const client = read('frontend/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx');
 
   test('L3 delete gated on library (test rows everywhere); preview link present', () => {
-    // l3-action-consistency: L3 is now grouped into ONE test row per test
-    // (slug === test_id) in EVERY view, so delete is gated on it.library
-    // (no passage rows leak → no footgun) and keys on the test_id (it.slug).
     assert.match(
-      js,
-      /it\.library === 'l3_test' && it\.slug[\s\S]{0,1800}data-action="delete-test"/,
+      client,
+      /row\.library === 'l3_test' \? <><a href=\{readingPreviewHref\(row\.slug,\s*null,\s*context\)\}/,
     );
-    assert.match(js, /href="\/pages\/admin\/reading\/preview\.html\?test_id=['"]/);
+    assert.match(client, /setAction\(\{ kind: 'delete', row \}\)\}>Xóa</);
   });
 
-  test('delete handler confirms before firing the DELETE', () => {
-    assert.match(js, /function\s+handleListClick\s*\(/);
-    // anchor on the delete handler itself (other handlers — e.g. lock — also
-    // confirm; reading-access-tracking added handleLockTest to the dispatcher).
-    assert.match(
-      js,
-      /function\s+handleDeleteTest\s*\([\s\S]{0,400}window\.confirm/,
-    );
+  test('delete handler confirms in dialog before firing the DELETE', () => {
+    assert.match(client, /action\.kind === 'delete' \? 'Xóa nội dung\?'/);
+    assert.match(client, /onClick=\{\(\) => void runAction\(\)\}>\{busy \? 'Đang xác minh…' : 'Xác nhận'\}/);
   });
 
-  test('delete handler calls window.api["delete"] on the admin endpoint', () => {
+  test('delete handler calls window.api.delete on the admin endpoint', () => {
     assert.match(
-      js,
-      /window\.api\[['"]delete['"]\]\(\s*['"]\/admin\/reading\/content\/tests\/['"]\s*\+\s*encodeURIComponent\(testId\)/,
+      client,
+      /window\.api\.delete<unknown>\(row\.library === 'l3_test' \? `\/admin\/reading\/content\/tests\/\$\{encodeURIComponent\(row\.slug\)\}`/,
     );
   });
 
   test('delete handler surfaces both action types (deleted vs archived)', () => {
-    // The toast text branches on the server's response so the admin
-    // knows whether the test was hard-deleted or soft-archived.
-    // First pin: handler reads `res.action` AND `res.attempts_preserved`
-    // off the response.
-    assert.match(js, /res\.action/);
-    assert.match(js, /res\.attempts_preserved/);
-    // Second pin: branch on the archived vs deleted action with the
-    // attempt-count preservation messaging on the archived path.
-    assert.match(js, /action\s*===\s*['"]archived['"][\s\S]{0,400}preserved/);
-    assert.match(js, /vĩnh viễn/);
-  });
-
-  test('delete handler is wired via tbody event delegation (survives re-render)', () => {
-    assert.match(
-      js,
-      /listTbody[\s\S]{0,100}addEventListener\(\s*['"]click['"]\s*,\s*handleListClick\)/,
-    );
+    assert.match(client, /normalizeDeleteAck/);
+    assert.match(client, /ack\.action === 'archived'/);
+    assert.match(client, /ack\.attemptsPreserved/);
+    assert.match(client, /giữ nguyên \$\{ack\.attemptsPreserved\} lượt làm bài/);
+    assert.match(client, /Đã xóa nội dung khỏi thư viện\./);
   });
 
   test('list table header has an Actions column', () => {
     const html = read('frontend/pages/admin/reading/content.html');
     assert.match(html, /<th>Actions<\/th>/);
+    assert.match(client, /<th>Thao tác<\/th>/);
   });
 });
 

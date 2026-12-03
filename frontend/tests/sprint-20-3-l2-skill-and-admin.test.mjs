@@ -159,19 +159,21 @@ describe('Sprint 20.3 — admin Reading content page', () => {
 });
 
 
-describe('Sprint 20.3 — admin Reading JS (admin-reading.js)', () => {
-  const js = read('frontend/js/admin-reading.js');
+// LEGACYJS-0075 W4c: admin-reading.js is deleted; admin upload & library fetch
+// live in app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx.
+describe('Sprint 20.3 — admin Reading JS (Next admin-reading-content.tsx)', () => {
+  const client = read('frontend/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx');
   test('uploads to the import endpoint with both dry_run modes', () => {
-    assert.match(js, /\/admin\/reading\/content\/import\?dry_run=true/);
-    assert.match(js, /\/admin\/reading\/content\/import\?dry_run=false/);
-    assert.match(js, /window\.api\.upload/);
+    assert.match(client, /\/admin\/reading\/content\/import\?dry_run=true/);
+    assert.match(client, /\/admin\/reading\/content\/import\?dry_run=false/);
+    assert.match(client, /window\.api\.upload/);
   });
   test('fetches the admin list endpoint with library filter', () => {
-    assert.match(js, /\/admin\/reading\/content\?/);
-    assert.match(js, /libraryFilter/);
+    assert.match(client, /\/admin\/reading\/content\?\$\{query\}/);
+    assert.match(client, /query\.set\('library',\s*targetLibrary\)/);
   });
-  test('escapes interpolated row + error content', () => {
-    assert.match(js, /function escapeHtml/);
+  test('renders via React JSX escaping without dangerouslySetInnerHTML', () => {
+    assert.doesNotMatch(client, /dangerouslySetInnerHTML/);
   });
 });
 

@@ -24,36 +24,17 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const readJs = (name) => readFileSync(path.join(__dirname, '..', 'js', name), 'utf8');
+const readNext = (...parts) => readFileSync(path.join(__dirname, '..', 'app', ...parts), 'utf8');
 
-// (js file, wrapper id) — every admin list/table wrapper whose render path
-// toggles visibility by empty/non-empty result.
-const WRAPS = [
-  ['admin-reading.js', 'ar-list-table'],
-];
-
-for (const [file, wrap] of WRAPS) {
-  test(`${file}: #${wrap} recovers visibility on success (no toggle-back bug)`, () => {
-    const src = readJs(file);
-    const e = wrap.replace(/-/g, '\\-');
-    const hideTrue    = new RegExp(`['"]${e}['"]\\)\\.hidden\\s*=\\s*true`).test(src);
-    const revealFalse = new RegExp(`['"]${e}['"]\\)\\.hidden\\s*=\\s*false`).test(src);
-    const conditional = new RegExp(`['"]${e}['"]\\)\\.hidden\\s*=\\s*[^;\\n]*\\blength\\b`).test(src);
-
-    // Sanity: the module actually controls this wrapper's visibility.
-    assert.ok(
-      hideTrue || revealFalse || conditional,
-      `${file} references #${wrap} but never toggles its visibility`,
-    );
-    // The bug: hide-on-empty with no reveal-on-success.
-    if (hideTrue) {
-      assert.ok(
-        revealFalse || conditional,
-        `${file} hides #${wrap} on empty but never reveals it on success — progressive-loading toggle-back bug (PR #611)`,
-      );
-    }
-  });
-}
+// LEGACYJS-0075 W4c: admin-reading.js (#ar-list-table) is deleted; the Next
+// /admin/reading/content owner renders its table directly from React state,
+// with no hidden-toggle wrapper (and recovers from empty filters without any
+// stale wrap.hidden = true state).
+test('admin-reading-content.tsx: renders library table directly from React state (no toggle-back bug)', () => {
+  const src = readNext('(authed-admin-reading-content)', 'admin', 'reading', 'content', 'admin-reading-content.tsx');
+  assert.match(src, /\{!!current\?\.rows\.length && <div className="arc-table-wrap"/);
+  assert.doesNotMatch(src, /\.hidden\s*=\s*true/);
+});
 
 // LEGACYJS-0075 W1: the listening test DETAIL guard (danger zone only after a
 // successful fetch) moved to admin-listening-test-detail-next-behavior.test.mjs

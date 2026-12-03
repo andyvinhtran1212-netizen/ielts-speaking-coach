@@ -21,7 +21,9 @@ const TEST_JS   = read('js', 'reading-test.js');
 const EXAM_HTML = read('pages', 'reading-exam.html');
 const EXAM_JS   = read('js', 'reading-exam.js');
 const ADMIN_HTML = read('pages', 'admin', 'reading', 'content.html');
-const ADMIN_JS   = read('js', 'admin-reading.js');
+// LEGACYJS-0075 W4c: admin-reading.js is deleted; admin mini-test toggle lives
+// in app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content.tsx.
+const ADMIN_NEXT = read('app', '(authed-admin-reading-content)', 'admin', 'reading', 'content', 'admin-reading-content.tsx');
 
 
 describe('Mini test — student list page reuses the full-test exam', () => {
@@ -74,11 +76,12 @@ describe('Mini test — reading-exam display strings are param-ized (no hardcode
 
 
 describe('Mini test — admin import toggle', () => {
-  it('bundle import form has a Mini-test checkbox', () => {
+  it('bundle import form fixture keeps the Mini-test checkbox', () => {
     assert.match(ADMIN_HTML, /id="ar-bundle-mini"/);
   });
-  it('commit passes mini=true when checked (else full via backend default)', () => {
-    assert.match(ADMIN_JS, /ar-bundle-mini/);
-    assert.match(ADMIN_JS, /'&mini=true'/);
+  it('Next admin commit passes mini=true when checked (else full via backend default)', () => {
+    assert.match(ADMIN_NEXT, /Đây là Mini test \(1 passage\)/);
+    assert.match(ADMIN_NEXT, /checked=\{mini\}/);
+    assert.match(ADMIN_NEXT, /\$\{mini \? '&mini=true' : ''\}/);
   });
 });

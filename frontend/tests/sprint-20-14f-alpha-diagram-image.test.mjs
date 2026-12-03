@@ -156,9 +156,12 @@ describe('Sprint 20.14f-α — diagram CSS ships', () => {
 // diagram/flow question shows its upload/delete controls inline (and the admin
 // preview endpoint works on draft tests too, unlike the old student-endpoint
 // manager). These assertions now target the preview page.
+// LEGACYJS-0075 W4c: admin-reading-preview.js is deleted; diagram manager
+// lives in Next admin-reading-preview.tsx + lib/admin-reading-preview-model.mjs.
 describe('Sprint 20.14f-α — diagram manager (folded into per-test preview)', () => {
   const contentHtml = read('frontend/pages/admin/reading/content.html');
-  const previewJs = read('frontend/js/admin-reading-preview.js');
+  const previewClient = read('frontend/app/(authed-admin-reading-preview)/admin/reading/preview/admin-reading-preview.tsx');
+  const previewModel = read('frontend/lib/admin-reading-preview-model.mjs');
   const adminCss = read('frontend/css/admin-reading.css');
 
   test('standalone diagram-manager toolbar removed from content.html', () => {
@@ -166,30 +169,30 @@ describe('Sprint 20.14f-α — diagram manager (folded into per-test preview)', 
     assert.doesNotMatch(contentHtml, /id="ar-diagram-load"/);
   });
 
-  test('preview JS gates controls to diagram_label + flow_chart question_types', () => {
+  test('preview model gates controls to diagram_label + flow_chart question_types', () => {
     assert.match(
-      previewJs,
-      /DIAGRAM_TYPES\s*=\s*\{[\s\S]{0,120}diagram_label_completion[\s\S]{0,80}flow_chart_completion/,
+      previewModel,
+      /READING_DIAGRAM_TYPES\s*=\s*new Set\(\[[\s\S]{0,120}diagram_label_completion[\s\S]{0,80}flow_chart_completion/,
     );
   });
 
-  test('preview JS renders upload/delete controls keyed by the question id', () => {
-    assert.match(previewJs, /data-q-id="/);
-    assert.match(previewJs, /renderDiagramControls/);
+  test('preview UI renders upload/delete controls on lead question with canonical question id', () => {
+    assert.match(previewClient, /const canManageImage = Boolean\(role\?\.lead && question\.id\)/);
+    assert.match(previewClient, /onUpload\(question,\s*file\)/);
+    assert.match(previewClient, /onDelete\(question\)/);
   });
 
-  test('preview JS posts uploads to the correct admin endpoint', () => {
+  test('preview client posts uploads to the correct admin endpoint', () => {
     assert.match(
-      previewJs,
-      /window\.api\.upload\(\s*['"]\/admin\/reading\/questions\/['"]\s*\+\s*encodeURIComponent\(qId\)\s*\+\s*['"]\/upload-diagram-image['"]/,
+      previewClient,
+      /window\.api\.upload<unknown>\(`\/admin\/reading\/questions\/\$\{encodeURIComponent\(question\.id\)\}\/upload-diagram-image`/,
     );
   });
 
-  test('preview JS calls DELETE via bracket notation (reserved word safe)', () => {
-    // window.api.delete via `['delete']` because `delete` is a JS reserved word.
+  test('preview client calls DELETE endpoint for diagram removal', () => {
     assert.match(
-      previewJs,
-      /window\.api\[['"]delete['"]\]\(\s*['"]\/admin\/reading\/questions\/['"]\s*\+\s*encodeURIComponent\(qId\)\s*\+\s*['"]\/diagram-image['"]/,
+      previewClient,
+      /window\.api\.delete<unknown>\(`\/admin\/reading\/questions\/\$\{encodeURIComponent\(question\.id\)\}\/diagram-image`\)/,
     );
   });
 
