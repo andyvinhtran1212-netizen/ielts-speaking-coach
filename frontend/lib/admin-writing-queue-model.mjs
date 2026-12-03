@@ -48,11 +48,14 @@ export function writingQueueApiQuery(filters, options = {}) {
   });
   const limit = Math.min(100, Math.max(1, Number(options.limit) || 25));
   const offset = Math.max(0, Number(options.offset) || 0);
-  const params = new URLSearchParams({ limit: String(limit), offset: String(offset), mock: normalized.lane === 'mock' || Boolean(normalized.mockExamId) ? 'true' : 'false' });
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset), mock: normalized.lane === 'mock' ? 'true' : 'false' });
   if (normalized.queueStatus) params.set('status', normalized.queueStatus);
   else if (!['all', 'mock'].includes(normalized.lane) && !normalized.aiFailed) params.set('status', normalized.lane);
   if (normalized.cohortId) params.set('cohort_id', normalized.cohortId);
-  if (normalized.mockExamId) params.set('mock_exam_id', normalized.mockExamId);
+  if (normalized.mockExamId) {
+    params.set('mock_exam_id', normalized.mockExamId);
+    params.set('mock', 'true');
+  }
   if (normalized.aiFailed) params.set('ai_failed', '1');
   if (normalized.sort && normalized.sort !== 'recent') params.set('sort', normalized.sort);
   const query = options.query === undefined ? normalized.query : stringOf(options.query).slice(0, 100);

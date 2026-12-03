@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
+import { writingQueueApiPath, writingQueueApiQuery } from '../lib/admin-writing-queue-model.mjs';
+
 const FRONTEND = join(import.meta.dirname, '..');
 const read = (...parts) => readFileSync(join(FRONTEND, ...parts), 'utf8');
 const API = read('lib', 'admin-writing-queue-api.ts');
@@ -27,9 +29,21 @@ describe('admin Writing queue read contract', () => {
   });
 
   test('one canonical query builder still owns queue filtering', () => {
+    const graded = writingQueueApiQuery({ lane: 'graded', cohortId: 'cohort-1' });
+    assert.equal(graded.get('mock'), 'false');
+    assert.equal(graded.get('status'), 'graded');
+    assert.equal(graded.get('cohort_id'), 'cohort-1');
+
+    const mockLane = writingQueueApiQuery({ lane: 'mock' });
+    assert.equal(mockLane.get('mock'), 'true');
+    assert.equal(mockLane.has('status'), false);
+
+    const byMockExam = writingQueueApiQuery({ lane: 'graded', mockExamId: 'exam-42' });
+    assert.equal(byMockExam.get('mock'), 'true');
+    assert.equal(byMockExam.get('mock_exam_id'), 'exam-42');
+
+    const filters = { lane: 'mock', cohortId: 'cohort-1', mockExamId: 'exam-42' };
+    assert.equal(writingQueueApiPath(filters), `/admin/writing/essay-queue?${writingQueueApiQuery(filters)}`);
     assert.match(MODEL, /export function writingQueueApiQuery/);
-    assert.match(MODEL, /mock: normalized\.lane === 'mock' \? 'true' : 'false'/);
-    assert.match(MODEL, /params\.set\('cohort_id', normalized\.cohortId\)/);
-    assert.match(MODEL, /writingQueueApiPath\(filters\)[\s\S]*writingQueueApiQuery\(filters\)/);
   });
 });

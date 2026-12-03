@@ -814,3 +814,11 @@ PR by rendering tests in `frontend/tests/react/learner-teacher-wording.test.tsx`
 | `my-class-next-behavior.test.mjs`: overdue next step "Hạn nộp đã đóng…" | `MyClassWorkspace` with an overdue task shows "Hạn nộp đã đóng. Liên hệ giáo viên nếu bạn cần được mở lại bài."; with no tasks shows the empty-state sentence |
 
 `my-class-page.test.mjs` already renders `itemRow(...)` HTML, so it stays.
+
+## Source-regex replacement — 2026-12-03 (G09-T17 / PR #2885)
+
+`admin-writing-queue-openapi-contract.test.mjs` pinned query-builder implementation details by regex over `admin-writing-queue-model.mjs` source (`mock: normalized.lane === 'mock' ? 'true' : 'false'`, `cohort_id`, `writingQueueApiPath`). Replaced with direct behavioral assertions on `writingQueueApiQuery` and `writingQueueApiPath`:
+
+| Removed assertion | Replacement (calls `writingQueueApiQuery` / `writingQueueApiPath` directly) |
+|---|---|
+| `admin-writing-queue-openapi-contract.test.mjs:31-33`: regex over `MODEL` for `mock` ternary, `cohort_id`, and `writingQueueApiPath` | Calls `writingQueueApiQuery` for `lane='graded'` (`mock=false`, `status=graded`, `cohort_id`), `lane='mock'` (`mock=true`, no `status`), `{ lane: 'graded', mockExamId: 'exam-42' }` (`mock=true`, `mock_exam_id=exam-42`), and asserts `writingQueueApiPath(filters)` equals `/admin/writing/essay-queue?${writingQueueApiQuery(filters)}` |
