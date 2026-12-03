@@ -246,7 +246,7 @@ test('actual AuthProvider transitions clear account hints without erasing capabi
     lastSignedInAccountRef: { current: null }, clearForeignLocalCopies,
     clearLearnerTabDraftAccount: account => clearLearnerTabDraftAccount(account, browser),
     invalidateLearnerTabDraftOwner: () => invalidateLearnerTabDraftOwner(browser),
-    setUser() {}, setStatus: value => states.push(value) });
+    setUser() {}, setSessionGeneration() {}, setStatus: value => states.push(value) });
   transition({ user: { id: userId } });
   assert.equal(rows.size, 3);
   assert.ok([...rows.keys()].some(key => key.includes(userId)));
