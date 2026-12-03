@@ -234,12 +234,12 @@ export function AuthProvider({
       // 'signed-out' with a fail-closed replace('/login') that would run after
       // — and override — that redirect, so hold them in the same
       // private-data-free loading state bfcache re-validation uses.
-      const nextStatus: AuthStatus = chromeSignOutRef.current ? 'initial-loading' : 'signed-out';
-      const shouldBump = Boolean(options?.forceGeneration) || statusRef.current !== nextStatus || previousAccount !== null;
-      statusRef.current = nextStatus;
+      const prevStatus = statusRef.current;
+      statusRef.current = chromeSignOutRef.current ? 'initial-loading' : 'signed-out';
+      const shouldBump = Boolean(options?.forceGeneration) || prevStatus !== statusRef.current || previousAccount !== null;
       if (shouldBump) setSessionGeneration((g) => g + 1);
       setUser(null);
-      setStatus(nextStatus);
+      setStatus(chromeSignOutRef.current ? 'initial-loading' : 'signed-out');
     }
   }, [activationGate]);
 
