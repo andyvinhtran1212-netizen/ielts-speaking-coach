@@ -571,7 +571,7 @@ EXPECTED_CALLERS = {
     "services/mock_exam_service.py::_user_in_archived_cohort": "include_archived",
     # Membership still owns the item (results stay readable); the archive lane
     # is decided per item in ``_assignment_item_for``.
-    "services/quiz_service/__init__.py::_assignment_item_for": "include_archived",
+    "services/quiz_service/_common.py::_assignment_item_for": "include_archived",
     # E6 owner stamping is roster repair; E1 skips archived classes itself.
     "scripts/backfill_class_enrollment_roster.py::main": "include_archived",
     # LEARNERCORE-0063 Today: the assigned block, same reader as my_assignments.

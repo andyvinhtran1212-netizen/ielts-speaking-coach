@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 import zipfile
 from pathlib import Path
@@ -608,7 +609,7 @@ def test_revision_refused_for_non_lab_banks():
 
 
 def test_play_path_strips_the_guide_from_bank_meta():
-    src = open(qs.__file__, encoding="utf-8").read()
+    src = inspect.getsource(qs.get_bank_for_play)
     assert 'meta["sentence_lab"] = {k: v for k, v in lab.items() if k != "guide"}' in src
 
 
