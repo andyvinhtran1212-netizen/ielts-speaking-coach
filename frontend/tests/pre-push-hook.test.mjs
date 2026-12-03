@@ -385,7 +385,7 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
       'if [ "${1:-}" = "-m" ] && [ "${2:-}" = "pytest" ]; then',
       '  if [ -n "${HOOK_PYTEST_LOG:-}" ]; then echo "$(pwd)::$*" >> "$HOOK_PYTEST_LOG"; fi',
       '  if [ -n "${HOOK_PYTEST_MARKER:-}" ]; then echo "ran" > "$HOOK_PYTEST_MARKER"; fi',
-      '  if [ -f "broken.flag" ]; then exit 1; fi',
+      '  if grep -q "BROKEN_SENTINEL" "main.py" 2>/dev/null; then exit 1; fi',
       '  exit "${HOOK_PYTEST_EXIT:-0}"',
       'fi',
       'exec python3 "$@"',
@@ -779,7 +779,7 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
       // on the pushed snapshot, leaving remote untouched and cleaning up temp worktrees.
       resetMarkers();
       git(main, 'checkout', '-qb', 'topic/broken-backend', 'staging');
-      commitFiles({ 'backend/broken.flag': '1\n', 'backend/main.py': 'broken()\n' }, 'broken backend ref');
+      commitFiles({ 'backend/main.py': 'BROKEN_SENTINEL\n' }, 'broken backend ref');
       git(main, 'checkout', '-q', 'staging');
       assert.throws(() => execFileSync('git', ['push', 'origin', 'topic/broken-backend:refs/heads/topic/broken-backend'], {
         cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
@@ -794,8 +794,7 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
       resetMarkers();
       git(main, 'checkout', '-qb', 'topic/clean-backend-dirty-wt', 'staging');
       commitFiles({ 'backend/main.py': 'print("clean committed")\n' }, 'clean backend commit');
-      writeFileSync(path.join(main, 'backend/main.py'), 'dirty-uncommitted\n');
-      writeFileSync(path.join(main, 'backend/broken.flag'), 'uncommitted-broken\n');
+      writeFileSync(path.join(main, 'backend/main.py'), 'BROKEN_SENTINEL\n');
       const dirtyWtLog = path.join(temp, 'dirty-wt-pytest.log');
       execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/clean-backend-dirty-wt'], {
         cwd: main, env: { ...env, HOOK_PYTEST_LOG: dirtyWtLog }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
@@ -803,7 +802,6 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
       const dirtyCwd = readFileSync(dirtyWtLog, 'utf8').trim().split('::')[0];
       assert.match(path.basename(path.dirname(dirtyCwd)), /^prepush-pytest-/, 'dirty checkout must run pytest in clean detached snapshot');
       assert.equal(existsSync(path.dirname(dirtyCwd)), false, 'dirty checkout snapshot worktree must be cleaned up');
-      rmSync(path.join(main, 'backend/broken.flag'));
       git(main, 'checkout', '--', 'backend/main.py');
 
       // 11. pr-metadata-preflight.py: net diff supabase/migrations -> high-risk, reverted -> small, -z excludes tab/non-ASCII specs.
