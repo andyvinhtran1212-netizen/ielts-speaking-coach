@@ -462,7 +462,7 @@ function armPostLeaseReadback(requireAnswerValue = null) {
     const seq = Number(await response.headerValue('x-fixture-lease-seq'));
     const fulfilledSeq = Number(await response.headerValue('x-fixture-lease-fulfilled-seq'));
     if (!Number.isInteger(seq) || seq <= leaseBefore) return false;
-    // Reject any concurrent GET /in-progress emitted before POST /write-lease settled in the browser.
+    // Ignore any GET /in-progress emitted before POST /write-lease settled in the browser.
     if (!Number.isInteger(fulfilledSeq) || fulfilledSeq <= leaseBefore) return false;
     const settledLeaseResponse = await leaseSettled;
     const targetLeaseSeq = Number(await settledLeaseResponse.headerValue('x-fixture-lease-seq'));
@@ -717,7 +717,9 @@ const flushClean = await page.evaluate(() => window.__mockFlushed[0]);
 const embedAnswer1Stuck = await page.getByLabel('Answer 1').inputValue() === 'archive';
 check('exam room (mock_embed=1): mock-flush saves dirty answer and replies mock-flushed with unsaved=0',
   embedAnswer1Stuck
-    && flushClean?.type === 'mock-flushed' && flushClean?.section === 'listening' && flushClean?.unsaved === 0
+    && flushClean?.type === 'mock-flushed' && flushClean?.section === 'listening'
+    && typeof flushClean?.unsaved === 'number' && Number.isFinite(flushClean.unsaved) && flushClean.unsaved === 0
+    && typeof flushClean?.leaseToken === 'string' && flushClean.leaseToken === state.leaseToken
     && state.answers.get(1) === 'archive');
 
 state.status = 'not_started';
@@ -866,7 +868,9 @@ check('exam room (mock_embed=1): mock-flush reports unsaved > 0 after failing Q2
     && flushDispatched?.after422SettledAtDispatch === true
     && flushUnsaved?.after422Settled === true
     && embedAnswer2Stuck
-    && flushUnsaved?.type === 'mock-flushed' && flushUnsaved?.section === 'listening' && flushUnsaved?.unsaved > 0
+    && flushUnsaved?.type === 'mock-flushed' && flushUnsaved?.section === 'listening'
+    && typeof flushUnsaved?.unsaved === 'number' && Number.isFinite(flushUnsaved.unsaved) && flushUnsaved.unsaved > 0
+    && typeof flushUnsaved?.leaseToken === 'string' && flushUnsaved.leaseToken === state.leaseToken
     && state.patches.some((patch) => patch.q_num === 2 && patch.user_answer === 'stuck')
     && !state.answers.has(2));
 state.rejectQ2 = false;

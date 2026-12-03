@@ -207,7 +207,7 @@ async function launchChromium() {
 // room on (runtime config `examRoomSurfaces: ['listening']`). The room has
 // its own bars (drawn by FocusShell around the room), so its fixed controls
 // are those buttons by name.
-const ROOM_CONTROL_NAMES = ['Submit answers', 'Leave test', 'Abandon test', 'Previous question', 'Next question', 'Review'];
+const ROOM_CONTROL_NAMES = ['Submit answers', 'Leave test', 'Abandon test', 'Previous question', 'Next question', 'Review', 'Flag for review', 'Remove flag'];
 
 // Runs in the page. Returns human-readable offences for the active Part.
 function measureLayout(roomControlNames = null) {
@@ -219,6 +219,7 @@ function measureLayout(roomControlNames = null) {
     const text = (el.innerText || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 40);
     return `${el.tagName.toLowerCase()}${cls}${text ? ` "${text}"` : ''}`;
   };
+  const controlName = (el) => (el.getAttribute('aria-label') || el.innerText || '').replace(/[‹›▶]/g, '').trim();
   for (const [name, el] of [['document', document.documentElement], ['body', document.body],
     ['shell', document.querySelector('.listening-next-shell')], ['paper', document.querySelector('#listening-paper')]]) {
     if (el && el.scrollWidth > el.clientWidth + 1) offences.push(`${name} scrolls sideways (${el.scrollWidth} > ${el.clientWidth})`);
@@ -246,17 +247,31 @@ function measureLayout(roomControlNames = null) {
   }
   const controls = Array.isArray(roomControlNames)
     ? [...document.querySelectorAll('button')].filter((el) => {
-      const name = (el.getAttribute('aria-label') || el.innerText || '').replace(/[‹›▶]/g, '').trim();
+      const name = controlName(el);
       const style = getComputedStyle(el);
       const isNavControl = Boolean(el.closest('nav') && (el.hasAttribute('data-q') || /^Part \d+:/.test(name)));
-      return (roomControlNames.includes(name) || isNavControl) && el.getClientRects().length > 0 && style.visibility !== 'hidden'
+      const isFlagToggle = el.hasAttribute('aria-pressed') && (name === 'Flag for review' || name === 'Remove flag');
+      return (roomControlNames.includes(name) || isNavControl || isFlagToggle)
+        && el.getClientRects().length > 0 && style.visibility !== 'hidden'
         && !el.closest('dialog:not([open])') && !el.closest('#listening-paper');
     })
     : roomControlNames === 'embedded' ? [] : [...document.querySelectorAll('.listening-next-palette-label, .listening-next-nav-btn, .listening-next-review, .listening-next-palette .btn-submit-final, .listening-next-topbar button')];
   // Embedded, the room draws no bars (0066 FR-023), so it has no fixed controls.
   if (!controls.length && roomControlNames !== 'embedded') offences.push('no fixed palette controls rendered');
-  if (Array.isArray(roomControlNames) && vw >= 1024 && !controls.some((el) => el.hasAttribute('data-q'))) {
-    offences.push('no desktop navigator [data-q] controls rendered');
+  if (Array.isArray(roomControlNames)) {
+    const names = new Set(controls.map(controlName));
+    if (!names.has('Submit answers')) offences.push('missing visible "Submit answers" control');
+    if (!names.has('Leave test')) offences.push('missing visible "Leave test" control');
+    if (!controls.some((el) => el.hasAttribute('aria-pressed') && (controlName(el) === 'Flag for review' || controlName(el) === 'Remove flag'))) {
+      offences.push('missing visible flag toggle control');
+    }
+    if (vw >= 1024) {
+      if (!controls.some((el) => el.hasAttribute('data-q'))) offences.push('no desktop navigator [data-q] controls rendered');
+    } else {
+      for (const expected of ['Previous question', 'Next question', 'Review']) {
+        if (!names.has(expected)) offences.push(`missing visible "${expected}" compact navigator control`);
+      }
+    }
   }
   for (const el of controls) {
     const rect = el.getBoundingClientRect();
