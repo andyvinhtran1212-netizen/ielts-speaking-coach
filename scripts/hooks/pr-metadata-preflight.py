@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -12,6 +13,8 @@ BASE_CANDIDATES = (
     "refs/remotes/swarm-sync/staging",
     "staging",
 )
+
+HIGH_RISK_PATH_RE = re.compile(r"^(?:backend|supabase)/migrations/.*\.sql$")
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -50,21 +53,30 @@ def collect_topic_units(root: Path, base_sha: str, head_sha: str) -> list[str]:
             *(["--cc"] if parent_count > 1 else []),
             "--no-commit-id",
             "--name-only",
+            "-z",
             "-r",
             rev,
         )
         if diff.returncode != 0:
             continue
-        for rel in diff.stdout.splitlines():
+        for rel in diff.stdout.split("\0"):
             if rel and not rel.startswith("specs/"):
                 units.append(f"{rev[:12]}:{rel}")
     return units
 
 
-def recommended_change_class(units: list[str]) -> str:
-    for unit in units:
-        _, _, path = unit.partition(":")
-        if path.startswith("backend/migrations/"):
+def net_changed_paths(root: Path, base_sha: str, head_sha: str) -> list[str]:
+    merge_base = _git(root, "merge-base", base_sha, head_sha)
+    diff_base = merge_base.stdout.strip() if merge_base.returncode == 0 and merge_base.stdout.strip() else base_sha
+    diff = _git(root, "-c", "diff.renames=false", "diff", "--no-renames", "--name-only", "-z", diff_base, head_sha)
+    if diff.returncode != 0:
+        return []
+    return [rel for rel in diff.stdout.split("\0") if rel]
+
+
+def recommended_change_class(root: Path, base_sha: str, head_sha: str) -> str:
+    for path in net_changed_paths(root, base_sha, head_sha):
+        if HIGH_RISK_PATH_RE.fullmatch(path):
             return "high-risk"
     return "small (or feature/hotfix matching spec risk)"
 
@@ -90,7 +102,7 @@ def main() -> int:
         return 0
 
     print(f"K-08 PR metadata preflight (base {base_sha[:12]}..{head_sha[:12]}):")
-    print(f"  - Suggested Change class: {recommended_change_class(units)}")
+    print(f"  - Suggested Change class: {recommended_change_class(root, base_sha, head_sha)}")
     print("  - Required metadata lines: 'Change class: <class>' and 'Spec: <SPEC-ID | N/A>'")
     print("  - For hotfix/small/content: require non-empty '## Problem', '## Expected behavior', '## Scope', '## Verification'")
     print("  - For feature/high-risk: require approved Spec + '## Requirement coverage' with 'implementation=<sha12>:<path>'")

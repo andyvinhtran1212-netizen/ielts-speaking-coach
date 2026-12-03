@@ -119,6 +119,8 @@ IS_TOPIC_PUSH=1
 SPEC_OIDS=()
 SPEC_DIFF_OIDS=()
 TOPIC_OIDS=()
+PYTEST_OIDS=()
+FRONTEND_LOCKDOWN_OIDS=()
 
 add_unique_oid() {
   local oid="$1"
@@ -132,10 +134,6 @@ add_unique_oid() {
   return 0
 }
 
-if [ "${PREPUSH_FORCE:-0}" = "1" ]; then
-  SKIP_PYTEST=0
-fi
-
 if [ ! -t 0 ]; then
   while local_ref="" local_oid="" remote_ref="" remote_oid="" && read -r local_ref local_oid remote_ref remote_oid; do
     [ -z "$local_ref" ] && continue
@@ -143,10 +141,15 @@ if [ ! -t 0 ]; then
     HAS_REFS=1
 
     ref_is_topic=1
-    case "$local_ref" in refs/tags/*) SKIP_PYTEST=0; IS_TOPIC_PUSH=0; ref_is_topic=0 ;; esac
+    ref_skip=1
+    ref_lockdown=0
+    if [ "${PREPUSH_FORCE:-0}" = "1" ]; then
+      ref_skip=0
+    fi
+    case "$local_ref" in refs/tags/*) ref_skip=0; IS_TOPIC_PUSH=0; ref_is_topic=0 ;; esac
     case "$remote_ref" in
-      refs/tags/*) SKIP_PYTEST=0; IS_TOPIC_PUSH=0; ref_is_topic=0 ;;
-      refs/heads/staging|refs/heads/main) SKIP_PYTEST=0; IS_TOPIC_PUSH=0; ref_is_topic=0 ;;
+      refs/tags/*) ref_skip=0; IS_TOPIC_PUSH=0; ref_is_topic=0 ;;
+      refs/heads/staging|refs/heads/main) ref_skip=0; IS_TOPIC_PUSH=0; ref_is_topic=0 ;;
     esac
     if [ "$local_oid" = "$ZERO_OID" ] || [ "$local_ref" = "(delete)" ]; then
       SKIP_PYTEST=0
@@ -159,10 +162,14 @@ if [ ! -t 0 ]; then
     fi
 
     if ! range_base=$(resolve_push_base "$local_oid" "$remote_oid"); then
-      SKIP_PYTEST=0
+      ref_skip=0
       # Fail closed: unknown diff range may touch specs/, so require snapshot validation too.
       if add_unique_oid "$local_oid" "${SPEC_OIDS[@]+"${SPEC_OIDS[@]}"}"; then
         SPEC_OIDS+=("$local_oid")
+      fi
+      SKIP_PYTEST=0
+      if add_unique_oid "$local_oid" "${PYTEST_OIDS[@]+"${PYTEST_OIDS[@]}"}"; then
+        PYTEST_OIDS+=("$local_oid")
       fi
       continue
     fi
@@ -185,10 +192,15 @@ if [ ! -t 0 ]; then
           [ -z "$changed_path" ] && continue
           saw_diff_file=1
           if ! is_safe_skip_path "$changed_path"; then
-            SKIP_PYTEST=0
+            ref_skip=0
           fi
           case "$changed_path" in
-            specs/*) need_spec=1 ;;
+            frontend/*.ts|frontend/*.tsx|frontend/*.js|frontend/*.mjs)
+              ref_lockdown=1
+              ;;
+            specs/*)
+              need_spec=1
+              ;;
           esac
           ;;
       esac
@@ -198,7 +210,17 @@ if [ ! -t 0 ]; then
       printf 'S:%s\0' "${PIPESTATUS[0]}"
     )
     if [ "$diff_ok" -eq 0 ] || [ "$saw_diff_file" -eq 0 ]; then
+      ref_skip=0
+    fi
+    if [ "$ref_skip" -eq 0 ]; then
       SKIP_PYTEST=0
+      if add_unique_oid "$local_oid" "${PYTEST_OIDS[@]+"${PYTEST_OIDS[@]}"}"; then
+        PYTEST_OIDS+=("$local_oid")
+      fi
+    elif [ "$ref_lockdown" -eq 1 ]; then
+      if add_unique_oid "$local_oid" "${FRONTEND_LOCKDOWN_OIDS[@]+"${FRONTEND_LOCKDOWN_OIDS[@]}"}"; then
+        FRONTEND_LOCKDOWN_OIDS+=("$local_oid")
+      fi
     fi
     if [ "$diff_ok" -eq 0 ] || [ "$need_spec" -eq 1 ]; then
       if add_unique_oid "$local_oid" "${SPEC_OIDS[@]+"${SPEC_OIDS[@]}"}"; then
@@ -216,6 +238,51 @@ if [ "$HAS_REFS" -eq 0 ]; then
   IS_TOPIC_PUSH=0
 fi
 
+TEMP_WORKTREES=()
+cleanup_temp_worktrees() {
+  local wt
+  for wt in "${TEMP_WORKTREES[@]+"${TEMP_WORKTREES[@]}"}"; do
+    (
+      unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+      git -C "$PROJ" worktree remove --force "$wt" >/dev/null 2>&1 || true
+    )
+    rm -rf "$wt" >/dev/null 2>&1 || true
+  done
+  TEMP_WORKTREES=()
+}
+trap cleanup_temp_worktrees EXIT
+
+TARGET_ROOT=""
+materialize_target_root() {
+  local oid="$1"
+  local label="$2"
+  local head_oid=""
+  head_oid=$(git -C "$PROJ" rev-parse --verify -q HEAD 2>/dev/null || true)
+  local dirty=0
+  if ! git -C "$PROJ" diff --quiet HEAD -- backend frontend 2>/dev/null \
+     || ! git -C "$PROJ" diff --cached --quiet -- backend frontend 2>/dev/null; then
+    dirty=1
+  fi
+  if [ -n "$head_oid" ] && [ "$head_oid" = "$oid" ] && [ "$dirty" -eq 0 ]; then
+    TARGET_ROOT="$PROJ"
+    return 0
+  fi
+  local snap_dir
+  snap_dir=$(mktemp -d "${TMPDIR:-/tmp}/prepush-${label}-XXXXXX") || {
+    echo "BLOCKED: cannot create temp directory for ${label} snapshot ($oid)."
+    exit 1
+  }
+  TEMP_WORKTREES+=("$snap_dir")
+  if ! (
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+    git -C "$PROJ" worktree add --detach --quiet "$snap_dir" "$oid"
+  ); then
+    echo "BLOCKED: cannot materialize snapshot for $oid (${label})."
+    exit 1
+  fi
+  TARGET_ROOT="$snap_dir"
+}
+
 # K-08: validate the exact committed snapshot of EVERY pushed local_oid that touched specs/.
 if [ "${#SPEC_OIDS[@]}" -gt 0 ]; then
   SPEC_PY=""
@@ -228,25 +295,12 @@ if [ "${#SPEC_OIDS[@]}" -gt 0 ]; then
     exit 1
   fi
 
-  SPEC_WORKTREES=()
-  cleanup_spec_worktrees() {
-    local wt
-    for wt in "${SPEC_WORKTREES[@]+"${SPEC_WORKTREES[@]}"}"; do
-      (
-        unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
-        git -C "$PROJ" worktree remove --force "$wt" >/dev/null 2>&1 || true
-      )
-      rm -rf "$wt" >/dev/null 2>&1 || true
-    done
-  }
-  trap cleanup_spec_worktrees EXIT
-
   for spec_oid in "${SPEC_OIDS[@]}"; do
     snap_dir=$(mktemp -d "${TMPDIR:-/tmp}/prepush-spec-XXXXXX") || {
       echo "BLOCKED: cannot create temp directory to validate specs snapshot ($spec_oid)."
       exit 1
     }
-    SPEC_WORKTREES+=("$snap_dir")
+    TEMP_WORKTREES+=("$snap_dir")
     if ! (
       unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
       git -C "$PROJ" worktree add --detach --quiet "$snap_dir" "$spec_oid"
@@ -279,8 +333,7 @@ if [ "${#SPEC_OIDS[@]}" -gt 0 ]; then
       exit 1
     fi
   done
-  cleanup_spec_worktrees
-  trap - EXIT
+  cleanup_temp_worktrees
 fi
 
 # K-08: print topic commit/path units and PR metadata checklist on topic pushes.
@@ -293,30 +346,71 @@ if [ "$IS_TOPIC_PUSH" -eq 1 ] && [ "${#TOPIC_OIDS[@]}" -gt 0 ] && [ -f "$HOOK_DI
   fi
 fi
 
+run_pytest_in_root() {
+  local root_dir="$1"
+  shift
+  local py_bin="$("$RESOLVER")" || {
+    echo "DỪNG: không tìm thấy pytest."
+    echo "      Đây KHÔNG phải test đỏ — bộ test chưa chạy lần nào."
+    echo "      Cài venv ở backend/, hoặc: PATH=\"\$(git rev-parse --show-toplevel)/backend/venv/bin:\$PATH\" git push …"
+    exit 1
+  }
+  echo "pre-push: running backend pytest ($py_bin)..."
+  # `cd` vào backend của cây đích (worktree snapshot của ref sắp đẩy hay checkout sạch).
+  (
+    cd "$root_dir/backend" || { echo "DỪNG: không vào được $root_dir/backend"; exit 1; }
+    "$py_bin" -m pytest "$@" 2>&1
+  )
+  local rc=$?
+  if [ $rc -eq 5 ]; then
+    echo "DỪNG: pytest không thu thập được test nào (exit 5) — không phải 'xanh'."
+    exit 1
+  fi
+  if [ $rc -ne 0 ]; then
+    echo "BLOCKED: backend tests red — fix before pushing."
+    exit 1
+  fi
+}
+
+LOCKDOWN_TESTS=(
+  "tests/test_migration_320_client_write_lockdown.py"
+  "tests/test_migration_345_admin_inline_policies.py"
+  "tests/test_migration_347_listening_tests_client_revoke.py"
+  "tests/test_migration_351_dashboard_rpcs_client_revoke.py"
+)
+
+if [ "${#FRONTEND_LOCKDOWN_OIDS[@]}" -gt 0 ]; then
+  for fe_oid in "${FRONTEND_LOCKDOWN_OIDS[@]}"; do
+    materialize_target_root "$fe_oid" "lockdown"
+    if [ ! -d "$TARGET_ROOT/backend" ]; then
+      echo "DỪNG: không vào được $TARGET_ROOT/backend"
+      exit 1
+    fi
+    lockdown_files=()
+    for rel in "${LOCKDOWN_TESTS[@]}"; do
+      if [ -f "$TARGET_ROOT/backend/$rel" ]; then
+        lockdown_files+=("$rel")
+      fi
+    done
+    if [ "${#lockdown_files[@]}" -gt 0 ]; then
+      echo "pre-push: running frontend PostgREST lockdown checks (${#lockdown_files[@]} test file(s)) on ${fe_oid:0:12}..."
+      run_pytest_in_root "$TARGET_ROOT" "${lockdown_files[@]}" -q
+    fi
+  done
+  cleanup_temp_worktrees
+fi
+
 if [ "$SKIP_PYTEST" -eq 1 ]; then
   echo "pre-push: skipping full backend pytest (frontend UI/model/test or topic spec .md only); CI still runs all backend shards."
   exit 0
 fi
 
-PY="$("$RESOLVER")" || {
-  echo "DỪNG: không tìm thấy pytest."
-  echo "      Đây KHÔNG phải test đỏ — bộ test chưa chạy lần nào."
-  echo "      Cài venv ở backend/, hoặc: PATH=\"\$(git rev-parse --show-toplevel)/backend/venv/bin:\$PATH\" git push …"
-  exit 1
-}
-
-echo "pre-push: running backend pytest ($PY)..."
-# `cd` vào backend của CÂY LÀM VIỆC hiện tại (worktree hay clone chính): test
-# phải chạy trên MÃ SẮP ĐẨY, không phải mã của clone chính.
-cd "$PROJ/backend" || { echo "DỪNG: không vào được $PROJ/backend"; exit 1; }
-"$PY" -m pytest tests/ -q --ignore=tests/test_d1_e2e.py 2>&1
-rc=$?
-
-if [ $rc -eq 5 ]; then
-  echo "DỪNG: pytest không thu thập được test nào (exit 5) — không phải 'xanh'."
-  exit 1
-fi
-if [ $rc -ne 0 ]; then
-  echo "BLOCKED: backend tests red — fix before pushing."
-  exit 1
+if [ "${#PYTEST_OIDS[@]}" -gt 0 ]; then
+  for pytest_oid in "${PYTEST_OIDS[@]}"; do
+    materialize_target_root "$pytest_oid" "pytest"
+    run_pytest_in_root "$TARGET_ROOT" tests/ -q --ignore=tests/test_d1_e2e.py
+  done
+  cleanup_temp_worktrees
+else
+  run_pytest_in_root "$PROJ" tests/ -q --ignore=tests/test_d1_e2e.py
 fi
