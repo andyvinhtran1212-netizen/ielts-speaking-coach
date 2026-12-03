@@ -38,6 +38,12 @@ const LANES: { id: string; lane: QueueLane; aiFailed?: boolean; label: string; d
 ];
 const TASK_LABELS: Record<string, string> = { task1_academic: 'Task 1 · Academic', task1_general: 'Task 1 · General', task2: 'Task 2' };
 const STATUS_LABELS: Record<string, string> = { pending: 'Chờ chấm', grading: 'Đang chấm', graded: 'Cần duyệt', reviewed: 'Chờ trả', delivered: 'Đã trả', failed: 'Chấm lỗi' };
+const REVIEW_VIEW_LABELS: Record<string, string> = {
+  all_active: 'Hàng review đang xử lý',
+  queued: 'Chờ nhận chấm',
+  my_claims: 'Bài bạn đang giữ',
+  delivered: 'Đã trả qua hàng review',
+};
 const GRADING_POLL_MS = 8000;
 const QUEUE_KEY = 'gradeQueue';
 
@@ -101,6 +107,7 @@ export function AdminWritingQueue() {
       cohort_id: params?.get('cohort_id') || '',
       mock_exam_id: params?.get('mock_exam_id') || '',
       ai_failed: params?.get('ai_failed') || '',
+      review_view: params?.get('review_view') || '',
       sort: rawSort,
       overdue: params?.get('overdue') || '',
       mocklane: params?.get('mocklane') || '',
@@ -254,7 +261,7 @@ export function AdminWritingQueue() {
   const activeTab = LANES.find((item) => (filters.aiFailed ? item.id === 'ai_failed' : !item.aiFailed && item.lane === filters.lane)) || LANES[0];
   const selectedCohortKnown = !filters.cohortId || cohorts.some((cohort) => cohort.id === filters.cohortId);
 
-  useEffect(() => { setSelected(new Set()); }, [filters.cohortId, filters.mockExamId, filters.lane, filters.aiFailed, filters.sort, filters.overdue, filters.queueStatus, filters.query]);
+  useEffect(() => { setSelected(new Set()); }, [filters.cohortId, filters.mockExamId, filters.lane, filters.aiFailed, filters.reviewView, filters.sort, filters.overdue, filters.queueStatus, filters.query]);
   const changePage = (next: number, correction = false) => {
     const safe = Math.max(1, next);
     const search = writingQueueSearch({ ...filters, page: safe });
@@ -277,6 +284,7 @@ export function AdminWritingQueue() {
     mockExamId: item.lane === 'mock' ? filters.mockExamId : '',
     queueStatus: item.lane === 'mock' ? filters.queueStatus : '',
     aiFailed: Boolean(item.aiFailed),
+    reviewView: '',
     overdue: false,
   });
   const setCohort = (cohortId: string) => navigate({ ...filters, cohortId });
@@ -451,7 +459,7 @@ export function AdminWritingQueue() {
 
     <section className="awq-workspace" aria-labelledby="awq-workspace-title">
       <header className="awq-workspace__head">
-        <div><p className="awq-eyebrow">Chế độ xem hiện tại</p><h2 id="awq-workspace-title">{activeTab.label}</h2><p>{activeTab.description}{shouldPollWritingQueue(filters) ? ' · tự làm mới mỗi 8 giây khi tab đang mở' : ''}</p></div>
+        <div><p className="awq-eyebrow">Chế độ xem hiện tại</p><h2 id="awq-workspace-title">{filters.reviewView && REVIEW_VIEW_LABELS[filters.reviewView] ? `${activeTab.label} · ${REVIEW_VIEW_LABELS[filters.reviewView]}` : activeTab.label}</h2><p>{activeTab.description}{shouldPollWritingQueue(filters) ? ' · tự làm mới mỗi 8 giây khi tab đang mở' : ''}</p></div>
         <div className="awq-count"><strong>{totalComplete ? total : '—'}</strong><span>{totalComplete ? (filters.overdue ? 'bài quá hạn' : 'bài khớp bộ lọc') : 'tổng chưa xác nhận'}</span></div>
       </header>
 

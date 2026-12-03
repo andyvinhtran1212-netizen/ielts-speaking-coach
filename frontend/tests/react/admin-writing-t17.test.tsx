@@ -102,13 +102,31 @@ describe('G09-T17 server redirects (FR-060, FR-061)', () => {
       AdminWritingInstructorQueuePage({
         searchParams: Promise.resolve({ view: 'delivered', cohort_id: 'c1', q: 'Lan' }),
       }),
-    ).rejects.toThrow('NEXT_REDIRECT:/admin/writing/queue?status=delivered&cohort_id=c1&q=Lan');
+    ).rejects.toThrow('NEXT_REDIRECT:/admin/writing/queue?status=delivered&cohort_id=c1&review_view=delivered&q=Lan');
 
     await expect(
       AdminWritingInstructorQueuePage({
         searchParams: Promise.resolve({ view: 'all_active' }),
       }),
-    ).rejects.toThrow('NEXT_REDIRECT:/admin/writing/queue?status=all');
+    ).rejects.toThrow('NEXT_REDIRECT:/admin/writing/queue?status=all&review_view=all_active');
+
+    await expect(
+      AdminWritingInstructorQueuePage({
+        searchParams: Promise.resolve({ cohort_id: 'c1', q: 'Lan' }),
+      }),
+    ).rejects.toThrow('NEXT_REDIRECT:/admin/writing/queue?status=all&cohort_id=c1&review_view=all_active&q=Lan');
+
+    await expect(
+      AdminWritingInstructorQueuePage({
+        searchParams: Promise.resolve({ view: 'queued', cohort_id: 'c1' }),
+      }),
+    ).rejects.toThrow('NEXT_REDIRECT:/admin/writing/queue?status=all&cohort_id=c1&review_view=queued');
+
+    await expect(
+      AdminWritingInstructorQueuePage({
+        searchParams: Promise.resolve({ view: 'my_claims' }),
+      }),
+    ).rejects.toThrow('NEXT_REDIRECT:/admin/writing/queue?status=all&review_view=my_claims');
 
     await expect(
       AdminWritingInstructorQueuePage({
@@ -589,5 +607,68 @@ describe('G09-T17 grade workspace enhancements (FR-061, FR-065, FR-067, FR-069)'
     const stored = JSON.parse(sessionStorage.getItem('gradeQueue') || '{}');
     expect(stored.remaining).toBeUndefined();
     expect(stored.remainingTodayClasses).toBeUndefined();
+  });
+
+  it('does not infer overdue badges from assignment deadline when SLA threshold is unavailable', async () => {
+    nav.params = new URLSearchParams({ status: 'graded' });
+    (getAdminCohorts as any).mockResolvedValue({ cohorts: [] });
+    (getAdminWritingQueuePage as any).mockResolvedValue({
+      items: [{
+        id: 'essay-no-threshold',
+        student_id: 'stu-1',
+        student_full_name: 'Lê Minh',
+        student_code: 'S1',
+        task_type: 'task2',
+        status: 'graded',
+        analysis_level: 3,
+        selected_model: 'gemini-2.5-pro',
+        word_count: 280,
+        created_at: '2026-12-03T07:00:00Z',
+        deadline: '2020-01-01T00:00:00Z',
+        overdue: null,
+        review: null,
+      }],
+      total: 1,
+      total_complete: true,
+      limit: 25,
+      offset: 0,
+      remaining: 1,
+      remaining_today_classes: 0,
+      overdue_hours: null,
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { post: vi.fn(), get: vi.fn() } });
+
+    render(<AdminWritingQueue />);
+    expect(await screen.findByText('Lê Minh')).toBeTruthy();
+    expect(screen.queryByText(/Quá hạn/)).toBeNull();
+  });
+
+  it('sends review_view from unified queue URL and clears it when switching tabs', async () => {
+    nav.params = new URLSearchParams({ status: 'all', review_view: 'my_claims' });
+    (getAdminCohorts as any).mockResolvedValue({ cohorts: [] });
+    (getAdminWritingQueuePage as any).mockClear();
+    (getAdminWritingQueuePage as any).mockResolvedValue({
+      items: [],
+      total: 0,
+      total_complete: true,
+      limit: 25,
+      offset: 0,
+      remaining: 0,
+      remaining_today_classes: 0,
+      overdue_hours: 48,
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { post: vi.fn(), get: vi.fn() } });
+
+    render(<AdminWritingQueue />);
+    expect(await screen.findByRole('heading', { name: /Bài bạn đang giữ/ })).toBeTruthy();
+    const sentQuery = (getAdminWritingQueuePage as any).mock.calls[0]?.[0] as URLSearchParams;
+    expect(sentQuery.get('review_view')).toBe('my_claims');
+    expect(sentQuery.has('status')).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: /Chờ trả/ }));
+    expect(nav.push).toHaveBeenCalled();
+    const pushedUrl = String(nav.push.mock.calls.at(-1)?.[0] || '');
+    expect(pushedUrl).toContain('status=reviewed');
+    expect(pushedUrl).not.toContain('review_view=');
   });
 });

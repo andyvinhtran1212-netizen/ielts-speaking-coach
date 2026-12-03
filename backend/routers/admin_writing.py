@@ -400,6 +400,7 @@ async def list_essay_queue(
     mock: Optional[bool]       = Query(default=None),
     mock_exam_id: Optional[UUID] = Query(default=None),
     ai_failed: bool            = Query(default=False),
+    review_view: Optional[str] = Query(default=None, max_length=32),
     sort: Optional[str]        = Query(default=None, max_length=32),
     q: Optional[str]           = Query(default=None, max_length=100),
     overdue: bool              = Query(default=False),
@@ -412,11 +413,15 @@ async def list_essay_queue(
     Kept separate from the legacy list response so existing API consumers keep
     their array contract while the admin queue gets a truthful total.
     """
-    await require_admin(authorization)
+    admin = await require_admin(authorization)
     try:
         overdue_hours = (await ops_thresholds.get()).get("writing_review_hours")
-    except ops_thresholds.ThresholdsUnavailable:
+    except ops_thresholds.ThresholdsUnavailable as exc:
+        if overdue:
+            raise HTTPException(503, "Không thể tải ngưỡng quá hạn chấm bài từ hệ thống.") from exc
         overdue_hours = None
+    if overdue and overdue_hours is None:
+        raise HTTPException(503, "Không thể tải ngưỡng quá hạn chấm bài từ hệ thống.")
     extra = {}
     if sort is not None:
         extra["sort"] = sort
@@ -424,6 +429,10 @@ async def list_essay_queue(
         extra["mock_exam_id"] = str(mock_exam_id)
     if ai_failed:
         extra["ai_failed"] = True
+    if review_view is not None:
+        extra["review_view"] = review_view
+        if review_view == "my_claims":
+            extra["claimed_by"] = str((admin or {}).get("id") or "")
     if overdue_hours is not None:
         extra["overdue_hours"] = overdue_hours
     if essay_service.should_use_pg_queue():

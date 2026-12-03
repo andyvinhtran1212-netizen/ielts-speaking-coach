@@ -407,10 +407,11 @@ def test_list_essays_no_filters_passes_none():
 def test_paginated_queue_passes_server_search_and_pagination():
     payload = {"items": [_queue_row()], "total": 251, "limit": 25, "offset": 200, "total_complete": True}
     with patch("routers.admin_writing.require_admin",
-               new=AsyncMock(return_value=_ADMIN_USER)), patch(
-        "routers.admin_writing.essay_service.list_essays_page",
-        return_value=payload,
-    ) as mock_page:
+               new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.ops_thresholds.get",
+               new=AsyncMock(return_value={"writing_review_hours": 48})), \
+         patch("routers.admin_writing.essay_service.list_essays_page",
+               return_value=payload) as mock_page:
         r = _client().get(
             "/admin/writing/essay-queue?status=graded&q=Nguyen&limit=25&offset=200&overdue=true",
             headers=_ADMIN_AUTH,
@@ -420,7 +421,41 @@ def test_paginated_queue_passes_server_search_and_pagination():
     assert mock_page.call_args.kwargs == {
         "status": "graded", "cohort_id": None, "mock": None,
         "query": "Nguyen", "overdue": True, "limit": 25, "offset": 200,
+        "overdue_hours": 48,
     }
+
+
+def test_paginated_queue_fails_closed_503_when_overdue_threshold_unavailable():
+    from services import ops_thresholds
+
+    payload = {"items": [_queue_row()], "total": 1, "limit": 25, "offset": 0, "total_complete": True}
+    with patch("routers.admin_writing.require_admin",
+               new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.ops_thresholds.get",
+               new=AsyncMock(side_effect=ops_thresholds.ThresholdsUnavailable("down"))), \
+         patch("routers.admin_writing.essay_service.list_essays_page",
+               return_value=payload) as mock_page:
+        overdue_resp = _client().get("/admin/writing/essay-queue?overdue=true", headers=_ADMIN_AUTH)
+        assert overdue_resp.status_code == 503
+        mock_page.assert_not_called()
+
+        normal_resp = _client().get("/admin/writing/essay-queue?status=graded", headers=_ADMIN_AUTH)
+        assert normal_resp.status_code == 200
+        assert "overdue_hours" not in mock_page.call_args.kwargs
+
+
+def test_paginated_queue_passes_review_view_and_authenticated_admin_id():
+    payload = {"items": [], "total": 0, "limit": 25, "offset": 0, "total_complete": True}
+    with patch("routers.admin_writing.require_admin",
+               new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.ops_thresholds.get",
+               new=AsyncMock(return_value={"writing_review_hours": 48})), \
+         patch("routers.admin_writing.essay_service.list_essays_page",
+               return_value=payload) as mock_page:
+        r = _client().get("/admin/writing/essay-queue?review_view=my_claims", headers=_ADMIN_AUTH)
+    assert r.status_code == 200, r.text
+    assert mock_page.call_args.kwargs["review_view"] == "my_claims"
+    assert mock_page.call_args.kwargs["claimed_by"] == _ADMIN_USER["id"]
 
 
 @pytest.mark.parametrize("suffix, expected_limit, expected_status", [

@@ -24,6 +24,7 @@ export function normalizeWritingQueueContext(raw = {}) {
   let lane = mock ? 'mock' : hasStatus && (requested === '' || requested === 'all') ? 'all' : requested || 'graded';
   if (!LANES.has(lane)) lane = 'graded';
   const requestedStatus = text(field(raw, 'queueStatus', 'queue_status'));
+  const requestedReviewView = text(field(raw, 'reviewView', 'review_view'));
   const requestedSort = text(field(raw, 'sort'));
   const sort = SORTS.has(requestedSort) ? requestedSort : '';
   return {
@@ -33,6 +34,7 @@ export function normalizeWritingQueueContext(raw = {}) {
     cohortId: text(field(raw, 'cohortId', 'cohort_id')).slice(0, 128),
     mockExamId,
     aiFailed: flag(field(raw, 'aiFailed', 'ai_failed')),
+    reviewView: !mock && INSTRUCTOR_VIEWS.has(requestedReviewView) ? requestedReviewView : '',
     sort,
     overdue: flag(field(raw, 'overdue')),
     embed: flag(field(raw, 'embed')),
@@ -49,6 +51,7 @@ export function writingQueueSearch(raw = {}) {
   if (context.cohortId) params.set('cohort_id', context.cohortId);
   if (context.mockExamId) params.set('mock_exam_id', context.mockExamId);
   if (context.aiFailed) params.set('ai_failed', '1');
+  if (context.reviewView) params.set('review_view', context.reviewView);
   if (context.sort) params.set('sort', context.sort);
   if (context.overdue) params.set('overdue', '1');
   if (context.embed) params.set('embed', '1');
@@ -75,23 +78,24 @@ export function normalizeWritingNavigation(raw = {}) {
 
 export function instructorViewToQueueContext(raw = {}) {
   const mocklane = flag(field(raw, 'mocklane')) || field(raw, 'lane') === 'mock';
-  const view = text(field(raw, 'view', 'instructorView'));
+  const requestedView = text(field(raw, 'view', 'instructorView', 'review_view', 'reviewView'));
+  const view = INSTRUCTOR_VIEWS.has(requestedView) ? requestedView : 'all_active';
   const cohortId = text(field(raw, 'cohortId', 'cohort_id')).slice(0, 128);
   const query = text(field(raw, 'query', 'q')).slice(0, 100);
   const embed = flag(field(raw, 'embed'));
 
-  let lane = mocklane ? 'mock' : 'graded';
+  let lane = mocklane ? 'mock' : 'all';
   let queueStatus = '';
+  let reviewView = '';
   if (mocklane) {
     if (view === 'delivered') queueStatus = 'delivered';
     else if (view === 'queued' || view === 'my_claims') queueStatus = 'graded';
   } else {
+    reviewView = view;
     if (view === 'delivered') lane = 'delivered';
-    else if (view === 'all_active') lane = 'all';
-    else if (view === 'queued' || view === 'my_claims') lane = 'graded';
   }
 
-  return normalizeWritingQueueContext({ lane, queueStatus, cohortId, embed, query });
+  return normalizeWritingQueueContext({ lane, queueStatus, reviewView, cohortId, embed, query });
 }
 
 export function writingNavigationHref(kind, raw = {}) {
@@ -101,8 +105,8 @@ export function writingNavigationHref(kind, raw = {}) {
     if (context.source === 'instructor') {
       const search = writingQueueSearch(instructorViewToQueueContext({
         view: field(raw, 'view', 'instructorView'),
-        cohort_id: field(raw, 'cohortId', 'cohort_id'),
-        q: field(raw, 'query', 'q'),
+        cohort_id: context.queue.cohortId,
+        q: context.queue.query,
         embed: context.embed,
         mocklane: context.mocklane,
       }));
@@ -122,6 +126,8 @@ export function writingNavigationHref(kind, raw = {}) {
   } else if (context.source === 'instructor') {
     params.set('from', 'instructor');
     if (context.instructorView !== 'all_active') params.set('view', context.instructorView);
+    if (context.queue.cohortId) params.set('cohort_id', context.queue.cohortId);
+    if (context.queue.query) params.set('q', context.queue.query);
     if (context.embed) params.set('embed', '1');
     if (context.mocklane) params.set('mocklane', '1');
   } else {

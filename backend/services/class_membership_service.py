@@ -15,8 +15,21 @@ _ID_CHUNK = 100
 def _paged(query_factory) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
     start = 0
+    seen_pages: set[str] = set()
+    seen_ids: set[str] = set()
     while True:
         page = query_factory().order("id").range(start, start + _PAGE - 1).execute().data or []
+        if page:
+            page_sig = repr(page)
+            if page_sig in seen_pages:
+                raise RuntimeError("Paginated query repeated page.")
+            seen_pages.add(page_sig)
+            for row in page:
+                if isinstance(row, dict) and row.get("id") is not None:
+                    row_id = str(row["id"])
+                    if row_id in seen_ids:
+                        raise RuntimeError("Paginated query returned overlapping row.")
+                    seen_ids.add(row_id)
         rows.extend(page)
         if len(page) < _PAGE:
             return rows

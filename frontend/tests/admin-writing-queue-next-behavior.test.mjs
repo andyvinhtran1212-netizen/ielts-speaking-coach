@@ -39,18 +39,19 @@ const row = { id: 'e1', student_id: 's1', student_full_name: '<img onerror=x>', 
 
 describe('Admin Writing Queue native model', () => {
   test('normalizes restorable filters and canonical API scope', () => {
-    assert.deepEqual(normalizeWritingQueueFilters({ status: 'reviewed', cohort_id: ' c1 ', overdue: '1', embed: '1', q: ' Lan ' }), { lane: 'reviewed', page: 1, pageSize: 25, cohortId: 'c1', mockExamId: '', aiFailed: false, sort: '', overdue: true, embed: true, queueStatus: '', query: 'Lan' });
+    assert.deepEqual(normalizeWritingQueueFilters({ status: 'reviewed', cohort_id: ' c1 ', overdue: '1', embed: '1', q: ' Lan ' }), { lane: 'reviewed', page: 1, pageSize: 25, cohortId: 'c1', mockExamId: '', aiFailed: false, reviewView: '', sort: '', overdue: true, embed: true, queueStatus: '', query: 'Lan' });
     assert.equal(writingQueueSearch({ lane: 'reviewed', cohortId: 'c1', overdue: true, embed: false }), 'status=reviewed&cohort_id=c1&overdue=1');
     assert.equal(writingQueueSearch({ lane: 'reviewed', cohortId: 'c1', overdue: true, embed: false, query: 'Lan Anh' }), 'status=reviewed&cohort_id=c1&overdue=1&q=Lan+Anh');
     assert.equal(writingQueueSearch({ lane: 'mock', cohortId: '', overdue: false, embed: true }), 'mocklane=1&embed=1');
     assert.equal(writingQueueSearch({ lane: 'mock', cohortId: '', overdue: false, embed: true, queueStatus: 'failed' }), 'mocklane=1&embed=1&queue_status=failed');
     assert.equal(writingQueueApiPath({ lane: 'all', cohortId: 'c/1' }), '/admin/writing/essay-queue?limit=25&offset=0&mock=false&cohort_id=c%2F1');
+    assert.equal(writingQueueApiPath({ lane: 'all', reviewView: 'my_claims' }), '/admin/writing/essay-queue?limit=25&offset=0&mock=false&review_view=my_claims');
     assert.equal(writingQueueApiPath({ lane: 'mock', cohortId: '' }), '/admin/writing/essay-queue?limit=25&offset=0&mock=true');
     assert.equal(writingQueueApiPath({ lane: 'mock', cohortId: '', queueStatus: 'pending' }), '/admin/writing/essay-queue?limit=25&offset=0&mock=true&status=pending');
     assert.equal(writingQueueApiPath({ lane: 'graded', sort: 'next_lesson', aiFailed: true, mockExamId: 'exam-1' }), '/admin/writing/essay-queue?limit=25&offset=0&mock=true&mock_exam_id=exam-1&ai_failed=1&sort=next_lesson');
     assert.equal(writingQueueSearch({ lane: 'graded', sort: 'recent' }), 'sort=recent');
     assert.deepEqual(normalizeWritingQueueFilters(new URLSearchParams('mock_exam_id=exam-1&sort=recent')), {
-      lane: 'mock', page: 1, pageSize: 25, cohortId: '', mockExamId: 'exam-1', aiFailed: false, sort: 'recent', overdue: false, embed: false, queueStatus: '', query: '',
+      lane: 'mock', page: 1, pageSize: 25, cohortId: '', mockExamId: 'exam-1', aiFailed: false, reviewView: '', sort: 'recent', overdue: false, embed: false, queueStatus: '', query: '',
     });
     assert.equal(normalizeWritingQueueFilters({ status: 'evil' }).lane, 'graded');
   });
@@ -73,6 +74,7 @@ describe('Admin Writing Queue native model', () => {
 
   test('pins overdue, Mock minimum and navigation semantics', () => {
     assert.equal(isWritingEssayOverdue(row, Date.parse('2026-08-13T00:00:00Z')), true);
+    assert.equal(isWritingEssayOverdue({ ...row, overdue: null }, Date.parse('2026-08-13T00:00:00Z')), false);
     assert.equal(isWritingEssayOverdue({ ...row, status: 'delivered' }, Date.parse('2026-08-13T00:00:00Z')), false);
     assert.deepEqual([writingMockMinimum('task1_academic'), writingMockMinimum('task2')], [150, 250]);
     assert.equal(writingQueueDestination({ ...row, status: 'grading' }, { lane: 'graded', embed: false }), '/admin/writing/grade?essay_id=e1&panel=status&from=queue');

@@ -6,6 +6,7 @@ export type QueueFilters = {
   cohortId: string;
   mockExamId: string;
   aiFailed: boolean;
+  reviewView: string;
   sort: string;
   overdue: boolean;
   embed: boolean;

@@ -25,13 +25,14 @@ export function writingQueueFetchKey(filters) {
     cohortId: filters?.cohortId,
     mockExamId: filters?.mockExamId,
     aiFailed: filters?.aiFailed,
+    reviewView: filters?.reviewView,
     sort: filters?.sort,
     overdue: filters?.overdue,
     queueStatus: filters?.queueStatus,
     query: filters?.query,
     page: filters?.page,
   });
-  return `${normalized.lane}\u0000${normalized.cohortId}\u0000${normalized.mockExamId}\u0000${normalized.aiFailed ? '1' : '0'}\u0000${normalized.sort}\u0000${normalized.queueStatus}\u0000${normalized.overdue ? '1' : '0'}\u0000${normalized.query}`;
+  return `${normalized.lane}\u0000${normalized.cohortId}\u0000${normalized.mockExamId}\u0000${normalized.aiFailed ? '1' : '0'}\u0000${normalized.reviewView}\u0000${normalized.sort}\u0000${normalized.queueStatus}\u0000${normalized.overdue ? '1' : '0'}\u0000${normalized.query}`;
 }
 
 export function writingQueueApiQuery(filters, options = {}) {
@@ -41,6 +42,7 @@ export function writingQueueApiQuery(filters, options = {}) {
     cohortId: filters?.cohortId,
     mockExamId: filters?.mockExamId,
     aiFailed: filters?.aiFailed,
+    reviewView: filters?.reviewView,
     sort: filters?.sort,
     overdue: filters?.overdue,
     queueStatus: filters?.queueStatus,
@@ -57,6 +59,7 @@ export function writingQueueApiQuery(filters, options = {}) {
     params.set('mock', 'true');
   }
   if (normalized.aiFailed) params.set('ai_failed', '1');
+  if (normalized.reviewView) params.set('review_view', normalized.reviewView);
   if (normalized.sort && normalized.sort !== 'recent') params.set('sort', normalized.sort);
   const query = options.query === undefined ? normalized.query : stringOf(options.query).slice(0, 100);
   if (query) params.set('q', query);
@@ -219,6 +222,7 @@ export function writingMockMinimum(taskType) {
 export function isWritingEssayOverdue(row, now = Date.now()) {
   if (row?.status === 'delivered') return false;
   if (typeof row?.overdue === 'boolean') return row.overdue;
+  if (row && Object.hasOwn(row, 'overdue')) return false;
   return Boolean(row?.deadline) && Date.parse(row.deadline) < now;
 }
 
