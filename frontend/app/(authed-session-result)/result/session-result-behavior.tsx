@@ -1469,15 +1469,7 @@ export function SessionResultBehavior() {
       />
       {loading ? <LoadingFrame>Đang tải kết quả…</LoadingFrame> : null}
       {error ? <ErrorState message={error} /> : null}
-      {result ? (
-        <ResultContent
-          key={requestKey || ''}
-          requestKey={requestKey || ''}
-          view={result}
-          vocabBankEnabled={vocabBankEnabled}
-          learnerV2Enabled={learnerV2Enabled}
-        />
-      ) : null}
+      {result ? <ResultContent key={requestKey || ''} requestKey={requestKey || ''} view={result} vocabBankEnabled={vocabBankEnabled} learnerV2Enabled={learnerV2Enabled} /> : null}
     </>
   );
 }
