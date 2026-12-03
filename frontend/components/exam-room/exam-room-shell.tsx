@@ -305,6 +305,13 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
 
   // ---- leave (FR-011) --------------------------------------------------
   const [leaveUnsaved, setLeaveUnsaved] = useState<number | null>(null);
+  // A jump from the navigator (cell, section chip, review sheet, ‹ ›) brings the
+  // questions tab to the front when the room is narrow (EXAMROOM-0066).
+  const [revealQuestions, setRevealQuestions] = useState(0);
+  const jumpTo = useCallback((q: number) => {
+    setRevealQuestions((n) => n + 1);
+    onJump?.(q);
+  }, [onJump]);
   // A proctor lock (exit.locked) also closes the abandon box, unless an abandon is already running.
   useEffect(() => { if (exit.locked && !abandoning) setAbandonOpen(false); }, [exit.locked, abandoning]);
   const hasUnsavedWork = useCallback(() => unsavedRef.current > 0 || exitRef.current.losesWork(), []);
@@ -366,6 +373,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
         rightLabel={layout.rightLabel}
         separatorLabel={`${layout.leftLabel} / ${layout.rightLabel}`}
         locked={inputsLocked}
+        revealRight={revealQuestions}
       />
     )
     : <div className={styles.single}><fieldset className={styles.work} disabled={inputsLocked}>{layout.body}</fieldset></div>;
@@ -463,7 +471,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
           currentQ={currentQ}
           width={width}
           strings={strings}
-          onJump={onJump}
+          onJump={onJump ? jumpTo : undefined}
           onToggleFlag={inputsLocked ? undefined : onToggleFlag}
           flagsReady={flagsReady}
         />
