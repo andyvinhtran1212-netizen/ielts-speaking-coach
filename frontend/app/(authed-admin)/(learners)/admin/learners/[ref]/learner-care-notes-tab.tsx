@@ -26,7 +26,7 @@ import {
 } from '@/lib/admin-learner-profile-model.mjs';
 
 type Banner = { kind: 'success' | 'error'; text: string };
-type Editing = { ctx: string; id: string; body: string; nextAction: string; dueOn: string };
+export type EditingCareNote = { ctx: string; id: string; body: string; nextAction: string; dueOn: string };
 type CareNoteChangedOpts = { reloadNotes?: boolean };
 export type CareNotesReloadPrompt = { ctx: string; text: string; lockCreate: boolean; lockNotes: boolean };
 export type CareNotesPersistedState = {
@@ -39,6 +39,8 @@ export type CareNotesPersistedState = {
   unverifiedCreate: boolean;
   reloadPrompt: CareNotesReloadPrompt | null;
   busy: boolean;
+  editing: EditingCareNote | null;
+  editError: string | null;
 };
 
 export function emptyCareNotesPersistedState(ctx: string): CareNotesPersistedState {
@@ -52,7 +54,24 @@ export function emptyCareNotesPersistedState(ctx: string): CareNotesPersistedSta
     unverifiedCreate: false,
     reloadPrompt: null,
     busy: false,
+    editing: null,
+    editError: null,
   };
+}
+
+function isValidCareNoteRow(item: unknown): item is CareNoteWire {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+  const row = item as Record<string, unknown>;
+  const validId = row.id === null
+    ? row.is_initial === true
+    : typeof row.id === 'string' && row.id.trim().length > 0;
+  if (!validId || typeof row.body !== 'string') return false;
+  if (row.is_initial !== undefined && typeof row.is_initial !== 'boolean') return false;
+  if (row.editable !== undefined && typeof row.editable !== 'boolean') return false;
+  for (const key of ['author_name', 'created_at', 'done_at', 'next_action', 'due_on'] as const) {
+    if (row[key] !== undefined && row[key] !== null && typeof row[key] !== 'string') return false;
+  }
+  return true;
 }
 
 function isIndeterminateWriteError(caught: unknown): boolean {
@@ -76,6 +95,7 @@ export function careNotesContext(learnerRef: string, detail: LearnerDetailWire):
 export function LearnerCareNotesTab({
   learnerRef,
   detail,
+  stateKey,
   focusComposeTick = 0,
   reloadKey = 0,
   persistedState,
@@ -84,13 +104,14 @@ export function LearnerCareNotesTab({
 }: {
   learnerRef: string;
   detail: LearnerDetailWire;
+  stateKey?: string;
   focusComposeTick?: number;
   reloadKey?: number;
   persistedState?: CareNotesPersistedState;
   onPersistedStateChange?: (targetCtx: string, updater: (prev: CareNotesPersistedState) => CareNotesPersistedState) => void;
   onChanged: (banner: Banner | null, opts?: CareNoteChangedOpts) => Promise<void> | void;
 }) {
-  const ctx = careNotesContext(learnerRef, detail);
+  const ctx = stateKey || careNotesContext(learnerRef, detail);
   const ctxRef = useRef(ctx);
   ctxRef.current = ctx;
   const onChangedRef = useRef(onChanged);
@@ -114,7 +135,18 @@ export function LearnerCareNotesTab({
     : localPersisted.ctx === ctx
       ? localPersisted
       : emptyCareNotesPersistedState(ctx);
-  const { body, nextAction, dueOn, formError, actionError, unverifiedCreate, reloadPrompt, busy } = state;
+  const {
+    body,
+    nextAction,
+    dueOn,
+    formError,
+    actionError,
+    unverifiedCreate,
+    reloadPrompt,
+    busy,
+    editing,
+    editError,
+  } = state;
 
   const updateState = useCallback((
     targetCtx: string,
@@ -134,18 +166,16 @@ export function LearnerCareNotesTab({
   const setNextAction = (v: string) => updateState(ctxRef.current, (prev) => ({ ...prev, nextAction: v }));
   const setDueOn = (v: string) => updateState(ctxRef.current, (prev) => ({ ...prev, dueOn: v }));
   const setFormError = (v: string | null) => updateState(ctxRef.current, (prev) => ({ ...prev, formError: v }));
+  const setEditing = (v: EditingCareNote | null) => updateState(ctxRef.current, (prev) => ({ ...prev, editing: v }));
+  const setEditError = (v: string | null) => updateState(ctxRef.current, (prev) => ({ ...prev, editError: v }));
 
-  const [editing, setEditing] = useState<Editing | null>(null);
-  const [editError, setEditError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<{ ctx: string; note: CareNoteWire } | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [reloading, setReloading] = useState(false);
 
-  // Reset local edit/confirm state (and local fallback state) when switching learners.
+  // Reset local confirmation/fallback state when switching learners or admins.
   useEffect(() => {
     setLocalPersisted(emptyCareNotesPersistedState(ctx));
-    setEditing(null);
-    setEditError(null);
     setDeleting(null);
     setDeleteError(null);
     setReloading(false);
@@ -162,7 +192,7 @@ export function LearnerCareNotesTab({
     try {
       const out = await getCareNotes(learnerRef, signal);
       if (signal?.aborted || !mounted.current || ctxRef.current !== capturedCtx || seq !== loadSeq.current) return { ok: false };
-      if (!out || typeof out !== 'object' || Array.isArray(out) || !Array.isArray(out.items)) {
+      if (!out || typeof out !== 'object' || Array.isArray(out) || !Array.isArray(out.items) || !out.items.every(isValidCareNoteRow)) {
         throw new Error('Máy chủ trả về danh sách ghi chú không hợp lệ.');
       }
       const nextItems = out.items;
@@ -209,12 +239,20 @@ export function LearnerCareNotesTab({
     try {
       const result = await loadNotes();
       if (!result.ok || !mounted.current || ctxRef.current !== capturedCtx) return;
-      updateState(capturedCtx, (prev) => ({
-        ...prev,
-        reloadPrompt: null,
-        formError: null,
-        actionError: null,
-      }));
+      updateState(capturedCtx, (prev) => {
+        const currentEditing = prev.editing;
+        const keepEditing = currentEditing && currentEditing.ctx === capturedCtx
+          ? result.items.some((item) => item.id === currentEditing.id && canEditOrDeleteNote(item))
+          : false;
+        return {
+          ...prev,
+          reloadPrompt: null,
+          formError: null,
+          actionError: null,
+          editing: keepEditing ? currentEditing : null,
+          editError: keepEditing ? prev.editError : null,
+        };
+      });
       if (hadPrompt) {
         await onChangedRef.current(null);
       }
@@ -356,9 +394,9 @@ export function LearnerCareNotesTab({
       const indeterminate = isIndeterminateWriteError(caught);
       const info = careNoteErrorInfo(caught, 'sửa');
       if (info.reloadRecommended || indeterminate) {
-        if (mounted.current) setEditing(null);
         updateState(capturedCtx, (prev) => ({
           ...prev,
+          editError: indeterminate ? null : info.text,
           reloadPrompt: {
             ctx: capturedCtx,
             text: indeterminate ? reloadPromptText(info, 'thử lại') : info.text,
@@ -367,8 +405,8 @@ export function LearnerCareNotesTab({
           },
         }));
         if (!mounted.current) await onChangedRef.current(null);
-      } else if (mounted.current) {
-        setEditError(info.text);
+      } else {
+        updateState(capturedCtx, (prev) => ({ ...prev, editError: info.text }));
       }
     } finally {
       updateState(capturedCtx, (prev) => (prev.busy ? { ...prev, busy: false } : prev));
@@ -476,7 +514,7 @@ export function LearnerCareNotesTab({
               <button
                 type="button"
                 className="adm-btn-secondary"
-                disabled={busy}
+                disabled={busy || reloading || items === null || Boolean(loadError)}
                 onClick={() => updateState(ctxRef.current, (prev) => ({ ...prev, unverifiedCreate: false }))}
               >
                 Cho phép gửi lại
@@ -546,7 +584,7 @@ export function LearnerCareNotesTab({
                     </span>
                     {statusText ? <span>{statusText}</span> : null}
                   </div>
-                  {isEditingThis && activeEditing ? (
+                  {isEditingThis && activeEditing && canMutateContent ? (
                     <form className="lp-note-form" onSubmit={(e) => void handleSaveEdit(e, note)} noValidate>
                       <label className="acd-field">
                         <span>Sửa nội dung ghi chú</span>
@@ -554,7 +592,7 @@ export function LearnerCareNotesTab({
                           rows={3}
                           maxLength={CARE_NOTE_BODY_MAX}
                           value={activeEditing.body}
-                          disabled={busy}
+                          disabled={busy || notesLocked}
                           onChange={(e) => { setEditing({ ...activeEditing, body: e.target.value }); if (editError) setEditError(null); }}
                         />
                       </label>
@@ -565,7 +603,7 @@ export function LearnerCareNotesTab({
                             type="text"
                             maxLength={CARE_NOTE_NEXT_ACTION_MAX}
                             value={activeEditing.nextAction}
-                            disabled={busy}
+                            disabled={busy || notesLocked}
                             onChange={(e) => { setEditing({ ...activeEditing, nextAction: e.target.value }); if (editError) setEditError(null); }}
                           />
                         </label>
@@ -574,7 +612,7 @@ export function LearnerCareNotesTab({
                           <input
                             type="date"
                             value={activeEditing.dueOn}
-                            disabled={busy}
+                            disabled={busy || notesLocked}
                             onChange={(e) => { setEditing({ ...activeEditing, dueOn: e.target.value }); if (editError) setEditError(null); }}
                           />
                         </label>

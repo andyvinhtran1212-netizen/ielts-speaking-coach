@@ -125,16 +125,15 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   }, [activeCareKey]);
   const activeCareState = careNotesState && careNotesState.key === activeCareKey
     ? careNotesState.value
-    : emptyCareNotesPersistedState(activeCareCtx);
+    : emptyCareNotesPersistedState(activeCareKey);
   const updateCareNotesState = useCallback((
-    targetCtx: string,
+    targetKey: string,
     updater: (prev: CareNotesPersistedState) => CareNotesPersistedState,
   ) => {
     const currentKey = activeCareKeyRef.current;
-    if (!currentKey || !targetCtx) return;
-    if (`${adminIdRef.current}\0${targetCtx}` !== currentKey) return;
+    if (!currentKey || !targetKey || targetKey !== currentKey) return;
     setCareNotesState((prev) => {
-      const base = prev && prev.key === currentKey ? prev.value : emptyCareNotesPersistedState(targetCtx);
+      const base = prev && prev.key === currentKey ? prev.value : emptyCareNotesPersistedState(targetKey);
       return { key: currentKey, value: updater(base) };
     });
   }, []);
@@ -293,24 +292,28 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
 
       {tab === 'khoa-va-quyen' ? (
         <LearnerAccessTab learnerRef={learnerRef} detail={detail} reloadKey={accessReload} onChanged={async (next) => { if (next) setBanner(next); await loadDetail(); }} />
-      ) : tab === 'ghi-chu' ? (
-        <LearnerCareNotesTab
-          learnerRef={learnerRef}
-          detail={detail}
-          focusComposeTick={careComposeTick}
-          reloadKey={careNotesReload}
-          persistedState={activeCareState}
-          onPersistedStateChange={updateCareNotesState}
-          onChanged={async (next, opts) => {
-            if (learnerRef !== learnerRefNow.current) return;
-            if (next) setBanner(next);
-            setOverviewFor((prev) => (prev && prev.ref === learnerRef ? null : prev));
-            if (tabRef.current === 'tong-quan') void loadOverview();
-            if (tabRef.current === 'ghi-chu' && opts?.reloadNotes) setCareNotesReload((n) => n + 1);
-            await loadDetail();
-          }}
-        />
-      ) : tab !== 'tong-quan' ? (
+      ) : tab === 'ghi-chu' ? (() => {
+        const capturedCareKey = activeCareKey;
+        return (
+          <LearnerCareNotesTab
+            learnerRef={learnerRef}
+            detail={detail}
+            stateKey={capturedCareKey}
+            focusComposeTick={careComposeTick}
+            reloadKey={careNotesReload}
+            persistedState={activeCareState}
+            onPersistedStateChange={updateCareNotesState}
+            onChanged={async (next, opts) => {
+              if (learnerRef !== learnerRefNow.current || capturedCareKey !== activeCareKeyRef.current) return;
+              if (next) setBanner(next);
+              setOverviewFor((prev) => (prev && prev.ref === learnerRef ? null : prev));
+              if (tabRef.current === 'tong-quan') void loadOverview();
+              if (tabRef.current === 'ghi-chu' && opts?.reloadNotes) setCareNotesReload((n) => n + 1);
+              await loadDetail();
+            }}
+          />
+        );
+      })() : tab !== 'tong-quan' ? (
         <section className="lp-pending" aria-label={PROFILE_TABS.find((t) => t.id === tab)?.label}>
           <p className="la-note" role="status">Chưa mở. {TAB_PENDING[tab]}</p>
         </section>

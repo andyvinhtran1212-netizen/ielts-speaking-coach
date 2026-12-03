@@ -625,13 +625,15 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     expect((screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement).value).toBe('');
   });
 
-  it('keeps reload lock and prior items intact when GET reload returns null or malformed payload, and rejects missing note id on write', async () => {
+  it('keeps reload lock and prior items intact when GET reload returns null, malformed payload, or invalid row element, and enforces rejectUnauthorized on care-notes GET', async () => {
     let listReadAttempt = 0;
     api.getWith.mockImplementation((path: string) => {
       if (String(path).endsWith('/care-notes')) {
         listReadAttempt += 1;
         if (listReadAttempt === 2) return Promise.resolve(null);
         if (listReadAttempt === 3) return Promise.resolve({});
+        if (listReadAttempt === 4) return Promise.resolve({ items: [null] });
+        if (listReadAttempt === 5) return Promise.reject(Object.assign(new Error('Hết phiên'), { status: 401 }));
         return Promise.resolve({ items: [editableNote, initialNote] });
       }
       return Promise.resolve(detail());
@@ -640,6 +642,11 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
 
     render(<AdminLearnerProfile learnerRef={U} />);
     await screen.findByText('Đã trao đổi lộ trình Task 2');
+    expect(api.getWith).toHaveBeenCalledWith(
+      `/admin/learners/${U}/care-notes`,
+      undefined,
+      expect.objectContaining({ rejectUnauthorized: true }),
+    );
 
     const textarea = screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement;
     fireEvent.change(textarea, { target: { value: 'Thiếu id' } });
@@ -661,6 +668,19 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     await waitFor(() => { expect(listReadAttempt).toBe(3); });
     expect(screen.getByRole('button', { name: 'Tải lại ghi chú' })).toBeTruthy();
     expect(screen.getByText('Đã trao đổi lộ trình Task 2')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Third reload returns malformed row element { items: [null] }: lock and prior list MUST STILL stay intact.
+    fireEvent.click(screen.getByRole('button', { name: 'Tải lại ghi chú' }));
+    await waitFor(() => { expect(listReadAttempt).toBe(4); });
+    expect(screen.getByRole('button', { name: 'Tải lại ghi chú' })).toBeTruthy();
+    expect(screen.getByText('Đã trao đổi lộ trình Task 2')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Fourth reload rejects 401 directly: lock stays intact and error surfaces cleanly.
+    fireEvent.click(screen.getByRole('button', { name: 'Tải lại ghi chú' }));
+    await waitFor(() => { expect(listReadAttempt).toBe(5); });
+    expect(screen.getByRole('button', { name: 'Tải lại ghi chú' })).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -739,5 +759,156 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     expect(within(alert).getByRole('button', { name: 'Tải lại ghi chú' })).toBeTruthy();
     expect((within(card).getByRole('button', { name: 'Đánh dấu xong' }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('keeps "Cho phép gửi lại" disabled on tab return until the care-notes list finishes loading without error', async () => {
+    let notesAttempt = 0;
+    let resolveReturnedNotes: (v: unknown) => void = () => undefined;
+    let rejectRetryNotes: (e: unknown) => void = () => undefined;
+    api.postWith.mockRejectedValueOnce(new TypeError('network down'));
+    api.getWith.mockImplementation((path: string) => {
+      if (String(path).endsWith('/overview')) {
+        return Promise.resolve({
+          sources_failed: [],
+          alerts: { open: [], checked_off: [], undecided: [] },
+          goal: { admin: { target_band: null, target_date: null }, learner: { target_band: null, exam_date: null }, conflict: false, estimated_band: null },
+          continuity: { weeks: [], streak_days: 0, minutes_this_week: 0, minutes_last_week: 0 },
+          assigned: { on_time: 0, late: 0, missing: 0, undecided: 0, open: [], overdue: [] },
+          scores: { grammar: [], writing: [], speaking: [], mock: [], milestones: null },
+          side: { due_notes: [], courses: null, credits_left: null, credits_carried: null },
+        });
+      }
+      if (String(path).endsWith('/care-notes')) {
+        notesAttempt += 1;
+        if (notesAttempt === 3) return new Promise((r) => { resolveReturnedNotes = r; });
+        if (notesAttempt === 4) return new Promise((_r, rej) => { rejectRetryNotes = rej; });
+        return Promise.resolve({ items: [editableNote, initialNote] });
+      }
+      return Promise.resolve(detail());
+    });
+
+    const { rerender } = render(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Đã trao đổi lộ trình Task 2');
+
+    fireEvent.change(screen.getByLabelText('Nội dung ghi chú'), { target: { value: 'Nháp chưa xác minh' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu ghi chú' }));
+    const reloadBtn = await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    fireEvent.click(reloadBtn);
+    await screen.findByRole('button', { name: 'Cho phép gửi lại' });
+
+    // Switch to Tổng quan and return: list GET #3 is pending so unlock button MUST stay disabled.
+    fireEvent.click(screen.getByRole('link', { name: 'Tổng quan' }));
+    rerender(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Mục tiêu và ngày thi');
+
+    fireEvent.click(screen.getByRole('link', { name: 'Ghi chú chăm sóc' }));
+    rerender(<AdminLearnerProfile learnerRef={U} />);
+    const unlockBtn = await screen.findByRole('button', { name: 'Cho phép gửi lại' }) as HTMLButtonElement;
+    expect(unlockBtn.disabled).toBe(true);
+
+    // If GET #3 resolves, unlock button enables; trigger reload #4 and fail it -> must stay disabled again.
+    await act(async () => {
+      resolveReturnedNotes({ items: [editableNote, initialNote] });
+      await Promise.resolve();
+    });
+    expect((screen.getByRole('button', { name: 'Cho phép gửi lại' }) as HTMLButtonElement).disabled).toBe(false);
+
+    // Simulate failed GET after another tab return.
+    fireEvent.click(screen.getByRole('link', { name: 'Tổng quan' }));
+    rerender(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Mục tiêu và ngày thi');
+    fireEvent.click(screen.getByRole('link', { name: 'Ghi chú chăm sóc' }));
+    rerender(<AdminLearnerProfile learnerRef={U} />);
+    expect((screen.getByRole('button', { name: 'Cho phép gửi lại' }) as HTMLButtonElement).disabled).toBe(true);
+
+    await act(async () => {
+      rejectRetryNotes(new TypeError('load failed'));
+      await Promise.resolve();
+    });
+    expect((screen.getByRole('button', { name: 'Cho phép gửi lại' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('preserves inline edit draft across indeterminate PATCH error, tab switch, and reload without duplicate PATCH', async () => {
+    api.patch.mockRejectedValueOnce(
+      Object.assign(new Error('Chưa kết nối được bảng ghi chú chăm sóc.'), {
+        status: 503,
+        code: 'care_notes_unavailable',
+      }),
+    );
+    api.getWith.mockImplementation((path: string) => {
+      if (String(path).endsWith('/overview')) {
+        return Promise.resolve({
+          sources_failed: [],
+          alerts: { open: [], checked_off: [], undecided: [] },
+          goal: { admin: { target_band: null, target_date: null }, learner: { target_band: null, exam_date: null }, conflict: false, estimated_band: null },
+          continuity: { weeks: [], streak_days: 0, minutes_this_week: 0, minutes_last_week: 0 },
+          assigned: { on_time: 0, late: 0, missing: 0, undecided: 0, open: [], overdue: [] },
+          scores: { grammar: [], writing: [], speaking: [], mock: [], milestones: null },
+          side: { due_notes: [], courses: null, credits_left: null, credits_carried: null },
+        });
+      }
+      if (String(path).endsWith('/care-notes')) return Promise.resolve({ items: [editableNote, initialNote] });
+      return Promise.resolve(detail());
+    });
+
+    const { rerender } = render(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Đã trao đổi lộ trình Task 2');
+
+    const card = screen.getByText('Đã trao đổi lộ trình Task 2').closest('.lp-note-card') as HTMLElement;
+    fireEvent.click(within(card).getByRole('button', { name: 'Sửa' }));
+
+    const editTextarea = screen.getByLabelText('Sửa nội dung ghi chú') as HTMLTextAreaElement;
+    fireEvent.change(editTextarea, { target: { value: 'Bản sửa cần giữ lại sau 503' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+
+    await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    expect((screen.getByLabelText('Sửa nội dung ghi chú') as HTMLTextAreaElement).value).toBe('Bản sửa cần giữ lại sau 503');
+    expect((screen.getByRole('button', { name: 'Lưu thay đổi' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Switch tabs and come back: draft still persisted and save still locked.
+    fireEvent.click(screen.getByRole('link', { name: 'Tổng quan' }));
+    rerender(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Mục tiêu và ngày thi');
+    fireEvent.click(screen.getByRole('link', { name: 'Ghi chú chăm sóc' }));
+    rerender(<AdminLearnerProfile learnerRef={U} />);
+
+    const returnedEdit = await screen.findByLabelText('Sửa nội dung ghi chú') as HTMLTextAreaElement;
+    expect(returnedEdit.value).toBe('Bản sửa cần giữ lại sau 503');
+    expect((screen.getByRole('button', { name: 'Lưu thay đổi' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(api.patch).toHaveBeenCalledTimes(1);
+
+    // Reload unchanged note: edit draft stays open and unlocked so admin can retry cleanly.
+    fireEvent.click(screen.getByRole('button', { name: 'Tải lại ghi chú' }));
+    await waitFor(() => {
+      expect((screen.getByRole('button', { name: 'Lưu thay đổi' }) as HTMLButtonElement).disabled).toBe(false);
+    });
+    expect((screen.getByLabelText('Sửa nội dung ghi chú') as HTMLTextAreaElement).value).toBe('Bản sửa cần giữ lại sau 503');
+  });
+
+  it('drops stale in-flight POST and onChanged updates when admin identity swaps on a mounted profile', async () => {
+    let resolveCreate: (v: unknown) => void = () => undefined;
+    api.postWith.mockImplementationOnce(() => new Promise((r) => { resolveCreate = r; }));
+
+    const { rerender } = render(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Đã trao đổi lộ trình Task 2');
+
+    fireEvent.change(screen.getByLabelText('Nội dung ghi chú'), { target: { value: 'Nháp admin 1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu ghi chú' }));
+
+    // Swap signed-in admin identity while mounted on the same learnerRef, then write new draft.
+    me.id = 'admin-2';
+    rerender(<AdminLearnerProfile learnerRef={U} />);
+    const draftAdmin2 = screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement;
+    expect(draftAdmin2.value).toBe('');
+    expect(draftAdmin2.disabled).toBe(false);
+    fireEvent.change(draftAdmin2, { target: { value: 'Nháp riêng admin 2' } });
+
+    await act(async () => {
+      resolveCreate({ note: { ...editableNote, id: 'note-admin-1', body: 'Nháp admin 1' } });
+      await Promise.resolve();
+    });
+
+    expect((screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement).value).toBe('Nháp riêng admin 2');
+    expect(screen.queryByText('Đã lưu ghi chú chăm sóc.')).toBeNull();
   });
 });
