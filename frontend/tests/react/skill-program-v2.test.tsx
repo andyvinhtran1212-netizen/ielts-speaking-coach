@@ -297,7 +297,7 @@ describe('ChuongTrinhKyNang v2 (G08-T26 PR 1)', () => {
     expect(screen.getByRole('link', { name: 'Giao diện cũ' }).getAttribute('href')).toContain('?view=all');
   });
 
-  it('wraps LearnerShell inside .av2-root font root and scopes mobile .dayCard overrides under .page', async () => {
+  it('wraps LearnerShell inside .av2-root font root and applies mobile .dayCard cascade above desktop .page .dayCard', async () => {
     mocks.sourceState = { status: 'ready', data: make80DaysPayload() };
     await act(async () => {
       render(<SkillProgramV2 kind="80-days" />);
@@ -311,16 +311,38 @@ describe('ChuongTrinhKyNang v2 (G08-T26 PR 1)', () => {
     expect(header && av2Root?.contains(header)).toBe(true);
     expect(main && av2Root?.contains(main)).toBe(true);
 
+    const dayLink = screen.getByRole('link', { name: /^Day 54/ });
+    const pageEl = dayLink.closest('[class]')?.parentElement;
+    const pageDiv = main?.firstElementChild as HTMLElement;
+    const pageClass = pageDiv.className.split(/\s+/).find(Boolean)!;
+    const dayCardClass = dayLink.className.split(/\s+/).find(Boolean)!;
+    expect(pageEl).toBeTruthy();
+
+    const tokensCss = fs.readFileSync(path.resolve(process.cwd(), 'styles/av2/tokens.css'), 'utf8');
+    const baseCss = fs.readFileSync(path.resolve(process.cwd(), 'styles/av2/base.css'), 'utf8');
     const moduleCss = fs.readFileSync(
       path.resolve(process.cwd(), 'components/learner/skill-program/skill-program-v2.module.css'),
       'utf8',
     );
-    const mobileBlockMatch = moduleCss.match(/@media\s*\(max-width:\s*760px\)\s*\{[\s\S]*$/);
-    expect(mobileBlockMatch).toBeTruthy();
-    const mobileCss = mobileBlockMatch![0];
-    expect(mobileCss).toMatch(/\.page\s+\.dayCard\s*\{[\s\S]*?border-top:\s*0;[\s\S]*?border-left:\s*4px solid var\(--av2-rule\);[\s\S]*?flex-direction:\s*row;/);
-    for (const status of ['done', 'today', 'open', 'res']) {
-      expect(mobileCss).toContain(`.page .dayCard[data-status="${status}"]`);
+    const mobileUnwrapped = moduleCss
+      .replace(/@media\s*\(max-width:\s*760px\)\s*\{([\s\S]*?)\n\}/, '$1')
+      .replace(/\.page\b/g, `.${pageClass}`)
+      .replace(/\.dayCard\b/g, `.${dayCardClass}`);
+
+    const styleEl = document.createElement('style');
+    styleEl.textContent = `${tokensCss}\n${baseCss}\n${mobileUnwrapped}`;
+    document.head.appendChild(styleEl);
+    try {
+      document.documentElement.setAttribute('data-theme', 'dark');
+      const mobileStyle = getComputedStyle(dayLink);
+      expect(mobileStyle.flexDirection).toBe('row');
+      expect(mobileStyle.borderTopWidth).toBe('0px');
+      expect(mobileStyle.borderLeftWidth).toBe('4px');
+      expect(mobileStyle.borderLeftStyle).toBe('solid');
+      expect(mobileStyle.borderLeftColor).toBe('var(--av2-accent)');
+    } finally {
+      document.documentElement.removeAttribute('data-theme');
+      styleEl.remove();
     }
   });
 });

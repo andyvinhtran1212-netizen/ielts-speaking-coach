@@ -568,7 +568,9 @@
   .page .dayCard {
     min-height: var(--av2-control-md);
     border-top: 0;
-    border-left: 4px solid var(--av2-rule);
+    border-left-width: 4px;
+    border-left-style: solid;
+    border-left-color: var(--av2-rule);
     border-bottom: var(--av2-rule-w) solid var(--av2-rule);
     flex-direction: row;
     align-items: center;
