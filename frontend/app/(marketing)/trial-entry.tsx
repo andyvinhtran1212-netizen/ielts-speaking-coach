@@ -6,6 +6,7 @@
 // 'paused' — the same HTML the server rendered. Nothing here builds /trial/*.
 import { createContext, useContext, useEffect, useState } from 'react';
 
+import type { AuthStatus } from '@/lib/auth/auth-provider';
 import {
   TRIAL_EXHAUSTED_LINE,
   trialDailyLimitText,
@@ -17,21 +18,44 @@ import {
 
 type TrialState = { view: TrialEntryView; config: unknown };
 
-const TrialContext = createContext<TrialState>({ view: 'paused', config: null });
+const PAUSED_TRIAL_STATE: TrialState = { view: 'paused', config: null };
+
+const TrialContext = createContext<TrialState>(PAUSED_TRIAL_STATE);
 
 export const TrialEntryProvider = TrialContext.Provider;
 
-/** Reads the config once; the status only when `signedIn`. Waits for the browser transport; any failure keeps 'paused'. */
-export function useTrialEntry(signedIn: boolean): TrialState {
-  const [state, setState] = useState<TrialState>({ view: 'paused', config: null });
+function viewerKeyFor(status: AuthStatus, userId: string | null): string {
+  if (status === 'initial-loading') return 'initial-loading';
+  if (status === 'signed-in' && userId) return `signed-in:${userId}`;
+  return 'signed-out';
+}
+
+/**
+ * Reads the config once the browser session settles (`status !== 'initial-loading'`),
+ * and the trial status only when `status === 'signed-in'` with a user id.
+ * Resets synchronously to `'paused'` whenever `(status, userId)` changes so stale
+ * guest or prior-account state never leaks across auth transitions.
+ */
+export function useTrialEntry(status: AuthStatus, userId: string | null = null): TrialState {
+  const viewerKey = viewerKeyFor(status, userId);
+  const [snapshot, setSnapshot] = useState<{ key: string; state: TrialState } | null>(null);
   useEffect(() => {
+    if (status === 'initial-loading') {
+      setSnapshot(null);
+      return;
+    }
+    setSnapshot((prev) => (prev && prev.key === viewerKey ? prev : null));
     let live = true;
+    const signedIn = status === 'signed-in' && Boolean(userId);
     const stop = whenApiReady(window as never, (api: { getWith: Function }) => {
-      void loadTrialEntry(api, signedIn).then((next) => { if (live) setState(next); });
+      void loadTrialEntry(api, signedIn).then((next) => {
+        if (live) setSnapshot({ key: viewerKey, state: next });
+      });
     });
     return () => { live = false; stop(); };
-  }, [signedIn]);
-  return state;
+  }, [status, userId, viewerKey]);
+  if (status === 'initial-loading') return PAUSED_TRIAL_STATE;
+  return snapshot && snapshot.key === viewerKey ? snapshot.state : PAUSED_TRIAL_STATE;
 }
 
 export function useTrialView(): TrialEntryView {

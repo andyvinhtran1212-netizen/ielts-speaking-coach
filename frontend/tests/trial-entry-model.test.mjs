@@ -68,10 +68,13 @@ describe('trialEntryView', () => {
     assert.equal(trialEntryView(config(), { status: 200 }), 'open');
   });
 
-  test('another failure of the status read does not hide the entry', () => {
-    assert.equal(trialEntryView(config(), { status: 500 }), 'open');
-    assert.equal(trialEntryView(config(), { status: 403, code: 'something_else' }), 'open');
-    assert.equal(trialEntryView(config(), { status: 0 }), 'open');
+  test('indeterminate status failures fail closed to paused for signed-in viewer', () => {
+    assert.equal(trialEntryView(config(), { status: 401 }), 'paused');
+    assert.equal(trialEntryView(config(), { status: 403, code: 'something_else' }), 'paused');
+    assert.equal(trialEntryView(config(), { status: 429 }), 'paused');
+    assert.equal(trialEntryView(config(), { status: 500 }), 'paused');
+    assert.equal(trialEntryView(config(), { status: 503 }), 'paused');
+    assert.equal(trialEntryView(config(), { status: 0 }), 'paused');
   });
 });
 
@@ -145,9 +148,13 @@ describe('loadTrialEntry', () => {
     assert.equal((await loadTrialEntry(fakeApi({ statusBody: { open: true, eligible: false } }), true)).view, 'hidden');
   });
 
-  test('signed in, 403 with string detail: hidden; any other status error keeps the entry', async () => {
+  test('signed in, 403 trial_not_eligible hides; 401/403-other/429/503 fail closed to paused; malformed 200 fails closed to paused', async () => {
     assert.equal((await loadTrialEntry(fakeApi({ statusError: { status: 403, detail: 'trial_not_eligible' } }), true)).view, 'hidden');
-    assert.equal((await loadTrialEntry(fakeApi({ statusError: { status: 503, detail: 'trial_unavailable' } }), true)).view, 'open');
+    assert.equal((await loadTrialEntry(fakeApi({ statusError: { status: 401, detail: 'unauthorized' } }), true)).view, 'paused');
+    assert.equal((await loadTrialEntry(fakeApi({ statusError: { status: 403, detail: 'account_suspended' } }), true)).view, 'paused');
+    assert.equal((await loadTrialEntry(fakeApi({ statusError: { status: 429, detail: 'trial_read_limit' } }), true)).view, 'paused');
+    assert.equal((await loadTrialEntry(fakeApi({ statusError: { status: 503, detail: 'trial_unavailable' } }), true)).view, 'paused');
+    assert.equal((await loadTrialEntry(fakeApi({ statusBody: null }), true)).view, 'paused');
   });
 
   test('config error: paused, and it does not throw', async () => {

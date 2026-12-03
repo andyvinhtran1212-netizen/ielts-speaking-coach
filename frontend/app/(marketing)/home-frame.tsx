@@ -28,7 +28,7 @@ export function useHomeSignedIn(): boolean {
 function Frame({ children }: { children: ReactNode }) {
   const { status, user } = useAuth();
   const signedIn = status === 'signed-in' && !!user;
-  const trial = useTrialEntry(signedIn);
+  const trial = useTrialEntry(status, user?.id ?? null);
   const menuItem = trialMenuItem(trial.view);
   if (!signedIn || !user) {
     return (
