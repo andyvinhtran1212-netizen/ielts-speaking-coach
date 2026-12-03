@@ -12,6 +12,7 @@ import { Breadcrumb } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
+import { liveHref } from '@/components/ui/shell/learner-sections';
 import { VideoPlayer } from '@/components/ui/video-player';
 import { fetchCourseTitle, fetchLesson, saveProgress } from '@/lib/course-learner-api';
 import {
@@ -31,9 +32,14 @@ type Phase =
   | { kind: 'ready'; lesson: Lesson }
   | { kind: 'failed'; failure: LessonFailure };
 
+type OutlineLesson = { id: string; code: string; done: boolean };
+const TESTS_HREF = liveHref({ href: '/tests', today: null });
+const COURSE_HREF = liveHref({ href: '/course', today: null });
+
 export default function LessonPage({ courseCode, lessonCode }: { courseCode: string; lessonCode: string }) {
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   const [courseTitle, setCourseTitle] = useState<string | null>(null);
+  const [outlineLessons, setOutlineLessons] = useState<OutlineLesson[] | null>(null);
   const [done, setDone] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const [sessionOpen, setSessionOpen] = useState(false);
@@ -46,6 +52,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
   useEffect(() => {
     const controller = new AbortController();
     setPhase({ kind: 'loading' });
+    setOutlineLessons(null);
     (async () => {
       try {
         const lesson = normalizeLesson(await fetchLesson(courseCode, lessonCode, controller.signal));
@@ -58,19 +65,47 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
         setPhase({ kind: 'failed', failure: lessonFailure(caught) });
       }
     })();
-    // The course name is decoration: its failure never fails the lesson.
+    // The course name and outline are secondary: their failure never fails the lesson.
     fetchCourseTitle(courseCode, controller.signal)
       .then((raw) => {
-        const title = (raw as { course?: { title?: unknown } } | null)?.course?.title;
-        if (!controller.signal.aborted && typeof title === 'string' && title) setCourseTitle(title);
+        if (controller.signal.aborted) return;
+        const data = raw as {
+          course?: { title?: unknown };
+          stages?: Array<{ lessons?: Array<{ lesson_id?: unknown; lesson_code?: unknown; state?: unknown }> }>;
+        } | null;
+        const title = data?.course?.title;
+        if (typeof title === 'string' && title) setCourseTitle(title);
+        const stages = Array.isArray(data?.stages) ? data.stages : [];
+        const lessons = stages.flatMap((stage) => (
+          Array.isArray(stage?.lessons)
+            ? stage.lessons
+              .filter((item) => typeof item?.lesson_code === 'string' && item.lesson_code)
+              .map((item) => ({
+                id: typeof item.lesson_id === 'string' ? item.lesson_id : '',
+                code: String(item.lesson_code),
+                done: item.state === 'done',
+              }))
+            : []
+        ));
+        setOutlineLessons(lessons);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!controller.signal.aborted) setOutlineLessons([]);
+      });
     return () => controller.abort();
   }, [courseCode, lessonCode, attempt]);
 
   const lesson = phase.kind === 'ready' ? phase.lesson : null;
   useEffect(() => { setHtml(lesson ? renderLessonBody(lesson.body) : ''); }, [lesson]);
   const toc = useMemo(() => (lesson ? tableOfContents(lesson.body) : []), [lesson]);
+  const courseProgress = useMemo(() => {
+    if (!lesson || lesson.next || !done || outlineLessons === null) return null;
+    if (outlineLessons.length === 0) return { total: 0 };
+    const allDone = outlineLessons.every((item) => (
+      item.code === lesson.code || (item.id && item.id === lesson.id) ? done : item.done
+    ));
+    return allDone ? { total: outlineLessons.length } : null;
+  }, [lesson, done, outlineLessons]);
 
   // FR-045: "opened" is sent once the lesson page has drawn, never by a GET. The server answers
   // with this page session's epoch; every position save carries it, so the server can order
@@ -257,6 +292,23 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
         <div className={styles.markRead}>
           <Button variant="primary" onClick={() => void markRead()}>Đánh dấu đã đọc</Button>
         </div>
+      ) : null}
+
+      {courseProgress ? (
+        <section className={styles.completed} aria-labelledby="course-completed-title">
+          <h2 id="course-completed-title" className={styles.completedTitle}>Bạn đã học xong khoá</h2>
+          <p className={styles.completedSummary}>
+            {courseProgress.total > 0
+              ? `Đã học ${courseProgress.total} trên ${courseProgress.total} bài của ${courseTitle ?? courseCode}.`
+              : `Bạn đã hoàn thành bài cuối cùng của ${courseTitle ?? courseCode}.`}
+          </p>
+          {(TESTS_HREF || COURSE_HREF) ? (
+            <div className={styles.completedActions}>
+              {TESTS_HREF ? <Button href={TESTS_HREF} variant="primary">Thi thử</Button> : null}
+              {COURSE_HREF ? <Button href={COURSE_HREF} variant="secondary">Về Lộ trình</Button> : null}
+            </div>
+          ) : null}
+        </section>
       ) : null}
 
       <nav className={styles.pager} aria-label="Bài trước và bài sau">

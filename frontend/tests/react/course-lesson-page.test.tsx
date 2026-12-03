@@ -370,3 +370,64 @@ it('a 503 on the lesson load retried by the button loads once more and sends `op
   expect(loads).toBe(2);
   expect(patchWith.mock.calls.filter(([, body]) => (body as { opened?: boolean }).opened).length).toBe(1);
 });
+
+it('last lesson completed shows course completion block with Thi thử & Về Lộ trình while keeping Bài trước', async () => {
+  const LAST = {
+    ...LESSON,
+    lesson_id: 'l2', lesson_code: 'B02', next: null,
+    progress: { video_position_seconds: 0, completed: true },
+  };
+  const ALL_DONE_OUTLINE = {
+    ...OUTLINE,
+    stages: [{
+      stage_no: 1, title: 'Chặng 1',
+      lessons: [
+        { lesson_id: 'l1', lesson_code: 'B01', lesson_no: 1, title: 'Bài 1', kind: 'video', video_seconds: 120, has_practice: false, state: 'done' },
+        { lesson_id: 'l2', lesson_code: 'B02', lesson_no: 2, title: 'Thì quá khứ', kind: 'video', video_seconds: 600, has_practice: false, state: 'done' },
+      ],
+    }],
+  };
+  getWith = vi.fn(async (path: string) => (path.endsWith('/lessons') ? ALL_DONE_OUTLINE : LAST));
+  patchWith = vi.fn(async () => ({ video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: true }));
+  Object.defineProperty(window, 'api', { configurable: true, value: { getWith, patchWith, patch: patchWith } });
+  mount();
+
+  expect(await screen.findByRole('heading', { name: 'Bạn đã học xong khoá', level: 2 })).toBeTruthy();
+  expect(screen.getByText('Đã học 2 trên 2 bài của Grammar nền tảng.')).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Thi thử' }).getAttribute('href')).toBe('/tests');
+  expect(screen.getByRole('link', { name: 'Về Lộ trình' }).getAttribute('href')).toBe('/course');
+  expect(screen.getByRole('link', { name: /Bài trước/ }).getAttribute('href')).toBe('/course/learn/C1/B01');
+  expect(screen.queryByRole('button', { name: /Bắt đầu luyện/ })).toBeNull();
+});
+
+it('last lesson completed does not show course completion when an earlier lesson is still unfinished', async () => {
+  const LAST = { ...LESSON, lesson_id: 'l2', lesson_code: 'B02', next: null, progress: { video_position_seconds: 0, completed: true } };
+  const PARTIAL_OUTLINE = {
+    ...OUTLINE,
+    stages: [{
+      stage_no: 1, title: 'Chặng 1',
+      lessons: [
+        { lesson_id: 'l1', lesson_code: 'B01', lesson_no: 1, title: 'Bài 1', kind: 'video', video_seconds: 120, has_practice: false, state: 'todo' },
+        { lesson_id: 'l2', lesson_code: 'B02', lesson_no: 2, title: 'Thì quá khứ', kind: 'video', video_seconds: 600, has_practice: false, state: 'done' },
+      ],
+    }],
+  };
+  getWith = vi.fn(async (path: string) => (path.endsWith('/lessons') ? PARTIAL_OUTLINE : LAST));
+  patchWith = vi.fn(async () => ({ video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: true }));
+  Object.defineProperty(window, 'api', { configurable: true, value: { getWith, patchWith, patch: patchWith } });
+  mount();
+
+  await screen.findByRole('heading', { name: 'Thì quá khứ', level: 1 });
+  await waitFor(() => expect(screen.getByRole('link', { name: /Bài trước/ })).toBeTruthy());
+  expect(screen.queryByRole('heading', { name: 'Bạn đã học xong khoá' })).toBeNull();
+});
+
+it('last lesson completed keeps stages: [] outline fallback cleanly', async () => {
+  const LAST = { ...LESSON, lesson_id: 'l2', lesson_code: 'B02', next: null, progress: { video_position_seconds: 0, completed: true } };
+  install(LAST, { video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: true });
+  mount();
+
+  expect(await screen.findByRole('heading', { name: 'Bạn đã học xong khoá', level: 2 })).toBeTruthy();
+  expect(screen.getByText('Bạn đã hoàn thành bài cuối cùng của Grammar nền tảng.')).toBeTruthy();
+  expect(screen.queryByText(/0 trên 0/)).toBeNull();
+});

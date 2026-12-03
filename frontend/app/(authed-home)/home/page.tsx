@@ -39,16 +39,14 @@ export const metadata: Metadata = {
 
 export default function HomePage() {
   return (
-    <>
+    // LEARNERCORE-0063 FR-075: the legacy tree unchanged unless learner_v2 is on.
+    <HomeTreeSwitch>
       {/* Chrome chung. Layout chỉ NẠP script; phần tử phải do từng trang dựng —
           bài học PR #897, thiếu dòng này là mất toàn bộ điều hướng mà build vẫn xanh. */}
       {/* @ts-ignore */}
       <aver-chrome active="home" />
-      {/* LEARNERCORE-0063 FR-075: the legacy tree unchanged unless learner_v2 is on. */}
-      <HomeTreeSwitch>
-        <HomeShell />
-        <HomeBehavior />
-      </HomeTreeSwitch>
-    </>
+      <HomeShell />
+      <HomeBehavior />
+    </HomeTreeSwitch>
   );
 }

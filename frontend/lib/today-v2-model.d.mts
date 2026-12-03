@@ -16,12 +16,16 @@ export type TodayNextLesson = {
   courseName: string | null; stageNo: number | null; lessonNo: number | null; lessonCount: number | null;
   title: string; videoSeconds: number | null; practiceItems: number | null; resumeSeconds: number | null; href: string;
 };
+export type TodayCompletedCourse = {
+  courseCode: string | null; courseName: string; lessonCount: number | null; href: string;
+};
 export type TodayMockExam = { title: string; href: string; state: string; closesAt: string | null };
 export type Today = {
   name: string;
   state: TodayState;
   banner: TodayBanner | null;
   nextLesson: TodayNextLesson | null;
+  completedCourse: TodayCompletedCourse | null;
   assigned: unknown[];
   dueSoon: number;
   dueLater: number;
