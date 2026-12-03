@@ -13,6 +13,7 @@ const getWith = vi.fn(async (path: string) => {
 });
 
 import { LearnerFrame, useLearnerMe } from '@/components/learner/learner-frame';
+import { setAuthMeAccount, sharedAuthMe } from '@/lib/auth/auth-me-single-flight.mjs';
 import { AuthProvider } from '@/lib/auth/auth-provider';
 
 const reportError = vi.fn();
@@ -48,6 +49,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  setAuthMeAccount(null);
+  delete (globalThis as any).__averAuthMeSingleFlight;
   delete (window as any).getSupabase;
   delete (window as any).aver;
   delete (window as any).api;
@@ -76,5 +79,42 @@ describe('LearnerFrame', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: bao@example.com' }));
     expect(screen.queryByRole('link', { name: 'Đổi vai trò: sang Quản trị' })).toBeNull();
     expect(reportError).toHaveBeenCalledWith('learner frame: /auth/me failed', expect.objectContaining({ type: 'learner_frame_profile_failed' }));
+  });
+
+  it('reuses settled or in-flight auth-me-single-flight profile for the same account without duplicate /auth/me', async () => {
+    setAuthMeAccount('A');
+    let resolveFlight!: (response: Response) => void;
+    const inflightResponse = new Promise<Response>((resolve) => { resolveFlight = resolve; });
+    const sharedPromise = sharedAuthMe('tok-a', () => inflightResponse);
+
+    render(<AuthProvider><LearnerFrame><Probe /></LearnerFrame></AuthProvider>);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(calls).toEqual([]);
+
+    await act(async () => {
+      resolveFlight(new Response(JSON.stringify(me({ display_name: 'Từ Single Flight' })), { status: 200 }));
+      await sharedPromise;
+    });
+    expect(calls).toEqual([]);
+    expect(screen.getByText('ready:Từ Single Flight')).toBeTruthy();
+
+    // A second mount for the same account reuses the already-published profile immediately.
+    cleanup();
+    await mount();
+    expect(calls).toEqual([]);
+    expect(screen.getByText('ready:Từ Single Flight')).toBeTruthy();
+
+    // A different account does not reuse A's cached profile.
+    cleanup();
+    Object.assign(window, {
+      getSupabase: () => ({ auth: {
+        getSession: async () => ({ data: { session: { user: { id: 'B', email: 'b@example.com' } } } }),
+        onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+      } }),
+    });
+    reply = { status: 200, body: me({ id: 'B', email: 'b@example.com', display_name: 'Tài khoản B' }) };
+    await mount();
+    expect(calls).toEqual(['/auth/me']);
+    expect(screen.getByText('ready:Tài khoản B')).toBeTruthy();
   });
 });

@@ -18,7 +18,9 @@ import { LearnerShell } from '@/components/ui/shell/learner-shell';
 import type { LearnerUser } from '@/components/ui/shell/account-menu';
 import { learnerInitials } from '@/app/(public-library)/library-frame';
 import { getCurrentUser, type AuthMeWire } from '@/lib/auth-api';
+import { getAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { normalizeAuthMe } from '@/lib/auth-wire-model.mjs';
 
 export type LearnerMe =
   | { status: 'loading'; me: null }
@@ -41,8 +43,26 @@ export function LearnerFrame({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!accountId) return undefined;
+    // PC-J147: when a V2 switch or <aver-chrome> already resolved /auth/me for
+    // this account, reuse it instead of sending a second /auth/me request.
+    const sharedProfile = normalizeAuthMe(getAuthMeProfile(accountId)) as AuthMeWire | null;
+    if (sharedProfile) {
+      setRead({ accountId, result: { status: 'ready', me: sharedProfile } });
+      return undefined;
+    }
     const abort = new AbortController();
-    getCurrentUser(abort.signal).then(
+    const resolveUser = async (): Promise<AuthMeWire> => {
+      const flight = (globalThis as { __averAuthMeSingleFlight?: { entry?: { promise?: Promise<unknown> } | null } })
+        .__averAuthMeSingleFlight?.entry;
+      if (flight?.promise) {
+        await flight.promise.catch(() => null);
+        if (abort.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+        const settled = normalizeAuthMe(getAuthMeProfile(accountId)) as AuthMeWire | null;
+        if (settled) return settled;
+      }
+      return getCurrentUser(abort.signal);
+    };
+    resolveUser().then(
       (me) => {
         if (!abort.signal.aborted) setRead({ accountId, result: { status: 'ready', me } });
       },

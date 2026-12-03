@@ -23,7 +23,7 @@ export function ListeningSourceDay({ day }: { day: number }) {
   </main>;
 }
 
-function DayWorkspace({ data }: { data: ListeningSourceDayWire }) {
+export function DayWorkspace({ data }: { data: ListeningSourceDayWire }) {
   const parts = data.parts.filter((part) => part.source_position_count > 0);
   const first = parts[0]?.part_id || '';
   const [selected, setSelected] = useState(first);
