@@ -36,6 +36,7 @@ import {
   instructorStaffNav,
   instructorSwitchTo,
   isEmbedSearch,
+  parseAsInstructorScope,
 } from '@/lib/admin-frame-model.mjs';
 import { getAuthorizationIdentity } from '@/lib/auth-api';
 import { useAuth } from '@/lib/auth/auth-provider';
@@ -48,9 +49,11 @@ import { ThresholdsProvider } from './thresholds-provider';
 type Counts = Record<string, number | null>;
 
 /** Sidebar numbers from GET /admin/attention or GET /instructor/attention. On failure: no numbers, logged. */
-function useAttentionCounts(enabled: boolean, role: StaffRole, endpoint: string | null): Counts {
+function useAttentionCounts(enabled: boolean, role: StaffRole, endpoint: string | null): { counts: Counts; forbidden: boolean } {
   const [counts, setCounts] = useState<Counts>({});
+  const [forbidden, setForbidden] = useState(false);
   useEffect(() => {
+    setForbidden(false);
     if (!enabled || !endpoint) {
       setCounts({});
       return undefined;
@@ -61,6 +64,7 @@ function useAttentionCounts(enabled: boolean, role: StaffRole, endpoint: string 
       const detail = (event as CustomEvent<{ endpoint?: string; body?: unknown }>).detail;
       if (detail?.endpoint === endpoint) {
         setCounts(attentionCounts(detail.body));
+        setForbidden(false);
       }
     };
     window.addEventListener(INSTRUCTOR_ATTENTION_UPDATED_EVENT, onUpdated);
@@ -70,10 +74,16 @@ function useAttentionCounts(enabled: boolean, role: StaffRole, endpoint: string 
         const body = role === 'instructor'
           ? await getBrowserJsonAt('/instructor/attention', endpoint)
           : await getBrowserJson('/admin/attention');
-        if (live) setCounts(attentionCounts(body));
+        if (live) {
+          setCounts(attentionCounts(body));
+          setForbidden(false);
+        }
       } catch (caught) {
         console.warn('[admin-frame] attention counts unavailable', caught);
-        if (live) setCounts({});
+        if (live) {
+          setCounts({});
+          setForbidden(role === 'instructor' && (caught as { status?: number })?.status === 403);
+        }
       }
     })();
     return () => {
@@ -81,7 +91,7 @@ function useAttentionCounts(enabled: boolean, role: StaffRole, endpoint: string 
       window.removeEventListener(INSTRUCTOR_ATTENTION_UPDATED_EVENT, onUpdated);
     };
   }, [enabled, role, endpoint]);
-  return counts;
+  return { counts, forbidden };
 }
 
 function readOpened(key: string) {
@@ -130,11 +140,12 @@ export function AdminFrame({
   children: ReactNode;
 }) {
   const pathname = usePathname() ?? '';
-  const search = useSearchParams()?.toString() ?? '';
+  const search = useSearchParams()?.toString() || (typeof window !== 'undefined' ? window.location.search : '');
   const { status, user } = useAuth();
   const embed = isEmbedSearch(search);
+  const instructorScope = role === 'instructor' ? parseAsInstructorScope(search) : { ok: true, target: null, reason: null };
   const attentionEndpoint = role === 'instructor' ? instructorAttentionEndpoint(search) : '/admin/attention';
-  const counts = useAttentionCounts(!embed && status === 'signed-in', role, attentionEndpoint);
+  const { counts, forbidden: attentionForbidden } = useAttentionCounts(!embed && status === 'signed-in', role, attentionEndpoint);
   const [environment, setEnvironment] = useState<StaffEnvironment>('production');
   const [profileRole, setProfileRole] = useState<string | null>(null);
   // The frame can mount before /js/runtime-config.js has run (it is outside
@@ -188,7 +199,7 @@ export function AdminFrame({
       environment={environment}
       user={{ name: email, email, initials: initialsOf(email) }}
       switchTo={switchTo}
-      searchSlot={role === 'instructor' ? <QuickSearchButton /> : undefined}
+      searchSlot={role === 'instructor' && instructorScope.ok && !attentionForbidden ? <QuickSearchButton /> : undefined}
     >
       <ThresholdsProvider enabled={status === 'signed-in'}>
         <div className={styles.content}>{content}</div>

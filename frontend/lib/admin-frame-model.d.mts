@@ -23,6 +23,8 @@ export function hiddenImportEvent(pattern: string): { event_name: string; event_
 export function attentionCounts(body: unknown): Record<string, number | null>;
 export function adminStaffNav(counts?: Record<string, number | null>): StaffNavGroup[];
 export function adminCurrentHref(pathname: string, search?: string): string | null;
+export type AsInstructorScope = { ok: boolean; target: string | null; reason: 'multiple' | 'empty' | null };
+export function parseAsInstructorScope(search?: string): AsInstructorScope;
 export function readSingleAsInstructor(search?: string): string | null;
 export function hasMultipleAsInstructor(search?: string): boolean;
 export function instructorGradingCount(counts?: Record<string, number | null>): number | null;

@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Iterable, Optional
 from uuid import UUID
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
 from database import supabase_admin
 from routers.admin import _staff_role_row, require_instructor
@@ -85,6 +85,18 @@ async def _teacher_cohorts(user_id: str) -> frozenset[str]:
 
 
 _NOT_A_TEACHER = "Không thể xem như: tài khoản không phải giảng viên."
+
+
+def as_instructor_param(request: Optional[Request]) -> Optional[str]:
+    """Read ``?as_instructor=`` for an admin request, rejecting ambiguous/empty params instead of widening scope."""
+    if request is None:
+        return None
+    values = request.query_params.getlist("as_instructor")
+    if not values:
+        return None
+    if len(values) > 1 or not str(values[0]).strip():
+        raise HTTPException(403, _NOT_A_TEACHER)
+    return str(values[0])
 
 
 async def scope_as_instructor(admin: StaffScope, target: str) -> StaffScope:

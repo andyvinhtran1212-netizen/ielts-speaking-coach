@@ -112,6 +112,39 @@ describe('AdminFrame', () => {
     expect(screen.getByText('Nội dung trang')).toBeTruthy();
     expect(api.getWith).not.toHaveBeenCalled();
   });
+
+  it('hides instructor QuickSearchButton when ?as_instructor= is duplicate, blank, or rejected with 403, while keeping admin-no-target search open', async () => {
+    nav.pathname = '/instructor';
+    nav.search = 'as_instructor=a&as_instructor=b';
+    const dupView = render(<AdminFrame role="instructor"><p>Nội dung</p></AdminFrame>);
+    expect(screen.queryByRole('button', { name: /Tìm nhanh/ })).toBeNull();
+    expect(api.getWith).not.toHaveBeenCalled();
+    dupView.unmount();
+
+    nav.search = 'as_instructor=';
+    const emptyView = render(<AdminFrame role="instructor"><p>Nội dung</p></AdminFrame>);
+    expect(screen.queryByRole('button', { name: /Tìm nhanh/ })).toBeNull();
+    expect(api.getWith).not.toHaveBeenCalled();
+    emptyView.unmount();
+
+    nav.search = 'as_instructor=bad-target';
+    api.getWith.mockImplementation((path: string) => {
+      if (String(path).startsWith('/instructor/attention')) {
+        return Promise.reject(Object.assign(new Error('Forbidden'), { status: 403 }));
+      }
+      return Promise.resolve(attention({}));
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const deniedView = render(<AdminFrame role="instructor"><p>Nội dung</p></AdminFrame>);
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Tìm nhanh/ })).toBeNull());
+    warn.mockRestore();
+    deniedView.unmount();
+
+    nav.search = '';
+    const normalView = render(<AdminFrame role="instructor"><p>Nội dung</p></AdminFrame>);
+    expect(screen.getByRole('button', { name: /Tìm nhanh/ })).toBeTruthy();
+    normalView.unmount();
+  });
 });
 
 describe('hidden import banner (FR-013)', () => {

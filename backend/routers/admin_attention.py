@@ -26,7 +26,7 @@ from models.admin_attention import AdminAttentionOut, InstructorAttentionOut, In
 from routers.admin import require_admin
 from routers.instructor import _audit_impersonate
 from services import ops_thresholds, staff_attention, test_data_visibility
-from services.staff_scope import resolve_staff_scope, scope_as_instructor
+from services.staff_scope import as_instructor_param, resolve_staff_scope, scope_as_instructor
 
 logger = logging.getLogger(__name__)
 
@@ -58,13 +58,14 @@ async def admin_attention(authorization: Optional[str] = Header(default=None)):
 async def instructor_attention(request: Request, authorization: Optional[str] = Header(default=None)):
     scope = await resolve_staff_scope(authorization)
     caller = scope
-    as_x = request.query_params.get("as_instructor")
-    if as_x and scope.is_admin:
-        # "Xem như giáo viên": only that teacher's classes. A bad target is
+    if scope.is_admin:
+        # "Xem như giáo viên": only that teacher's classes. An ambiguous/bad target is
         # refused (403/503), never the admin's every-class list. A teacher's
         # ?as_instructor is ignored, as on every /instructor/* route.
-        scope = await scope_as_instructor(scope, as_x)
-        await asyncio.to_thread(_audit_impersonate, caller.user_id, scope.user_id, request.url.path)
+        as_x = as_instructor_param(request)
+        if as_x is not None:
+            scope = await scope_as_instructor(scope, as_x)
+            await asyncio.to_thread(_audit_impersonate, caller.user_id, scope.user_id, request.url.path)
     hide = await asyncio.to_thread(test_data_visibility.hide_for, user_id=caller.user_id, is_admin=caller.is_admin)
     out = await _build(cohort_ids=scope.cohort_ids, viewer_id=None if scope.is_admin else scope.user_id,
                        hide_test=hide)

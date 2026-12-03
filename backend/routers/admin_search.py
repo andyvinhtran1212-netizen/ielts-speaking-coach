@@ -25,7 +25,7 @@ from models.admin_search import AdminSearchOut, InstructorSearchOut, SearchIn
 from routers.admin import require_admin
 from routers.instructor import _audit_impersonate
 from services import admin_search, test_data_visibility
-from services.staff_scope import resolve_staff_scope, scope_as_instructor
+from services.staff_scope import as_instructor_param, resolve_staff_scope, scope_as_instructor
 
 logger = logging.getLogger(__name__)
 
@@ -70,10 +70,11 @@ async def search_instructor(
 ):
     scope = await resolve_staff_scope(authorization)
     caller = scope
-    as_x = request.query_params.get("as_instructor") if request is not None else None
-    if as_x and scope.is_admin:
-        scope = await scope_as_instructor(scope, as_x)
-        await asyncio.to_thread(_audit_impersonate, caller.user_id, scope.user_id, request.url.path)
+    if scope.is_admin:
+        as_x = as_instructor_param(request)
+        if as_x is not None:
+            scope = await scope_as_instructor(scope, as_x)
+            await asyncio.to_thread(_audit_impersonate, caller.user_id, scope.user_id, request.url.path)
     q = _query(body.q)
     hide = await asyncio.to_thread(test_data_visibility.hide_for, user_id=caller.user_id, is_admin=caller.is_admin)
     out = await _run(q, role=scope.role, cohort_ids=scope.cohort_ids, hide=hide,

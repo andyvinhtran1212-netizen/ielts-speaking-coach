@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useSearchParams } from 'next/navigation';
 
-import { readSingleAsInstructor } from '@/lib/admin-frame-model.mjs';
+import { parseAsInstructorScope } from '@/lib/admin-frame-model.mjs';
 
 import {
   STAFF_SEARCH_DEBOUNCE_MS,
@@ -51,10 +51,19 @@ function isTyping(target: EventTarget | null) {
   return el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName);
 }
 
+function isInstructorScopeBlocked(door: QuickSearchDoor, search: string): boolean {
+  if (door !== 'instructor') return false;
+  if (!parseAsInstructorScope(search).ok) return true;
+  if (typeof document !== 'undefined' && document.querySelector('[data-instructor-scope-rejected="1"]')) return true;
+  return false;
+}
+
 export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
   const searchParams = useSearchParams();
   const search = searchParams?.toString() || (typeof window !== 'undefined' ? window.location.search : '');
-  const asInstructor = door === 'instructor' ? readSingleAsInstructor(search) : null;
+  const scope = door === 'instructor' ? parseAsInstructorScope(search) : { ok: true, target: null, reason: null };
+  const asInstructor = scope.ok ? scope.target : null;
+  const scopeBlocked = isInstructorScopeBlocked(door, search);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [result, setResult] = useState<StaffSearchResult | null>(null);
@@ -84,21 +93,30 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
   useDialogFocus({ open, onClose: close, dialogRef: dialog, initialFocusRef: input });
 
   useEffect(() => {
+    if (open && scopeBlocked) close();
+  }, [open, scopeBlocked]);
+
+  useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key.toLowerCase() !== 'k' || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
       // In a field the shortcut stays the browser's/field's (FR-075, T19).
-      if (open || isTyping(event.target)) return;
+      const liveSearch = searchParams?.toString() || (typeof window !== 'undefined' ? window.location.search : '');
+      if (open || isTyping(event.target) || isInstructorScopeBlocked(door, liveSearch)) return;
       event.preventDefault();
       setOpen(true);
     };
-    const onOpen = () => setOpen(true);
+    const onOpen = () => {
+      const liveSearch = searchParams?.toString() || (typeof window !== 'undefined' ? window.location.search : '');
+      if (isInstructorScopeBlocked(door, liveSearch)) return;
+      setOpen(true);
+    };
     document.addEventListener('keydown', onKey);
     window.addEventListener(QUICK_SEARCH_OPEN_EVENT, onOpen);
     return () => {
       document.removeEventListener('keydown', onKey);
       window.removeEventListener(QUICK_SEARCH_OPEN_EVENT, onOpen);
     };
-  }, [open]);
+  }, [open, door, searchParams]);
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
@@ -109,6 +127,13 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
   const failedLabels = result?.failed ?? [];
 
   const run = (value: string) => {
+    const liveSearch = searchParams?.toString() || (typeof window !== 'undefined' ? window.location.search : '');
+    if (isInstructorScopeBlocked(door, liveSearch)) {
+      setResult(null);
+      setLoading(false);
+      setError('Phạm vi giảng viên trong URL không hợp lệ nên không thể tìm nhanh.');
+      return;
+    }
     const id = ++seq.current;
     searchStaff(door, value, { asInstructor }).then(
       (out) => {

@@ -13,6 +13,7 @@ import {
   instructorSwitchTo,
   instructorTabFromSearch,
   instructorTabHref,
+  parseAsInstructorScope,
 } from '../lib/admin-frame-model.mjs';
 import {
   INSTRUCTOR_QUEUE_ROWS,
@@ -57,11 +58,16 @@ describe('G09-T20 instructor frame model (FR-100..FR-104)', () => {
     assert.equal(instructorCurrentHref('/home', ''), null);
   });
 
-  it('gates switchTo links by server role and fails closed on duplicate as_instructor', () => {
+  it('gates switchTo links by server role and fails closed on duplicate or empty as_instructor', () => {
     assert.deepEqual(instructorSwitchTo('instructor'), INSTRUCTOR_SWITCH_TO);
     assert.deepEqual(instructorSwitchTo('admin'), INSTRUCTOR_ADMIN_SWITCH_TO);
+    assert.deepEqual(parseAsInstructorScope('?tab=today'), { ok: true, target: null, reason: null });
+    assert.deepEqual(parseAsInstructorScope('?as_instructor=gv%201'), { ok: true, target: 'gv 1', reason: null });
+    assert.deepEqual(parseAsInstructorScope('?as_instructor='), { ok: false, target: null, reason: 'empty' });
+    assert.deepEqual(parseAsInstructorScope('?as_instructor=a&as_instructor=b'), { ok: false, target: null, reason: 'multiple' });
     assert.equal(instructorAttentionEndpoint('?tab=today'), '/instructor/attention');
     assert.equal(instructorAttentionEndpoint('?as_instructor=gv%2F1'), '/instructor/attention?as_instructor=gv%2F1');
+    assert.equal(instructorAttentionEndpoint('?as_instructor='), null);
     assert.equal(instructorAttentionEndpoint('?as_instructor=a&as_instructor=b'), null);
   });
 

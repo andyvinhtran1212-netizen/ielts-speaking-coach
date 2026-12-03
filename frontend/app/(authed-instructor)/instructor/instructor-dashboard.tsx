@@ -7,7 +7,7 @@ import { InstructorTodo } from '@/app/(authed-admin)/(overview)/admin/admin-todo
 import { Dialog } from '@/components/admin-directory-ui';
 import { QuickSearchButton } from '@/components/staff-quick-search';
 import { ThemeToggleButton } from '@/components/theme-toggle-button';
-import { hasMultipleAsInstructor, instructorTabFromSearch, readSingleAsInstructor } from '@/lib/admin-frame-model.mjs';
+import { instructorTabFromSearch, parseAsInstructorScope } from '@/lib/admin-frame-model.mjs';
 import { getAuthorizationIdentity } from '@/lib/auth-api';
 import { postBrowserJsonAt } from '@/lib/browser-api';
 import { useAuth } from '@/lib/auth/auth-provider';
@@ -76,15 +76,15 @@ function EmptyRow({ columns, children }: { columns: number; children: ReactNode 
 export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) {
   const { status, user } = useAuth();
   const searchParams = useSearchParams();
-  const queryKey = searchParams?.toString() ?? '';
+  const queryKey = searchParams?.toString() || (typeof window !== 'undefined' ? window.location.search : '');
   const [tab, setTab] = useState<Tab>(() => (frameV2 ? instructorTabFromSearch(queryKey) : 'roster'));
   const legacyLoadedFor = useRef<string | null>(null);
   const loadedScopeRef = useRef<string | null>(null);
   const [phase, setPhase] = useState<'loading' | 'ready' | 'denied' | 'error'>('loading');
   const [accountAuth, setAccountAuth] = useState<{ userId: string; role: 'instructor' | 'admin' } | null>(null);
   const accountRole = status === 'signed-in' && user?.id && accountAuth?.userId === user.id ? accountAuth.role : null;
-  const multipleAsInstructor = hasMultipleAsInstructor(queryKey);
-  const asInstructor = accountRole === 'admin' && !multipleAsInstructor ? readSingleAsInstructor(queryKey) : null;
+  const instructorScope = parseAsInstructorScope(queryKey);
+  const asInstructor = accountRole === 'admin' && instructorScope.ok ? instructorScope.target : null;
   const asInstructorRef = useRef<string | null>(asInstructor);
   asInstructorRef.current = asInstructor;
   const [data, setData] = useState<DataState>(EMPTY_DATA);
@@ -248,8 +248,12 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
       setDrawerError(null);
       if (!(frameV2 && tab === 'today')) setPhase('loading');
     }
-    if (multipleAsInstructor) {
-      setLoadError('URL có nhiều as_instructor. Hãy mở lại workspace từ trang Admin.');
+    if (!instructorScope.ok) {
+      setLoadError(
+        instructorScope.reason === 'multiple'
+          ? 'URL có nhiều as_instructor. Hãy mở lại workspace từ trang Admin.'
+          : 'URL có as_instructor trống. Hãy mở lại workspace từ trang Admin.',
+      );
       setPhase('error');
       return;
     }
@@ -267,7 +271,7 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
       }
     })();
     return () => { live = false; sequence.current += 1; };
-  }, [status, user?.id, accountRole, asInstructor, multipleAsInstructor, frameV2, tab, loadAll]);
+  }, [status, user?.id, accountRole, asInstructor, instructorScope.ok, instructorScope.reason, frameV2, tab, loadAll]);
 
   const cohortNames = useMemo(() => new Map(data.cohorts.map((cohort) => [cohort.id, cohort.name])), [data.cohorts]);
   const matrix = useMemo(() => buildInstructorMatrix(data.students, data.prompts, data.assignments), [data]);
@@ -529,11 +533,12 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
   };
 
   const MainWrap = frameV2 ? 'div' : 'main';
+  const scopeRejected = !instructorScope.ok || phase === 'denied' || (phase === 'error' && Boolean(asInstructor));
 
   if (inactive) return <MainWrap><InstructorInactiveState className="ins-state is-error" drafts={drafts} /></MainWrap>;
   if (phase === 'loading') return <MainWrap className="ins-state" role="status">Đang kiểm tra quyền và tải workspace…</MainWrap>;
-  if (phase === 'denied') return <MainWrap className="ins-state" role="alert"><strong>Bạn không có quyền truy cập trang giảng viên.</strong><a href="/home">Quay lại trang học</a></MainWrap>;
-  if (phase === 'error') return <MainWrap className="ins-state is-error" role="alert"><strong>Không mở được workspace giảng viên.</strong><span>{loadError}</span><button type="button" onClick={() => window.location.reload()}>Tải lại</button></MainWrap>;
+  if (phase === 'denied') return <MainWrap className="ins-state" role="alert" data-instructor-scope-rejected="1"><strong>Bạn không có quyền truy cập trang giảng viên.</strong><a href="/home">Quay lại trang học</a></MainWrap>;
+  if (phase === 'error') return <MainWrap className="ins-state is-error" role="alert" data-instructor-scope-rejected={scopeRejected ? '1' : undefined}><strong>Không mở được workspace giảng viên.</strong><span>{loadError}</span><button type="button" onClick={() => window.location.reload()}>Tải lại</button></MainWrap>;
 
   return (
     <>

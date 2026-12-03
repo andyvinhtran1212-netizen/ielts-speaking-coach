@@ -224,4 +224,36 @@ describe('shapeStaffSearch', () => {
     const links = screen.getAllByRole('option').map((el) => el.getAttribute('href'));
     expect(links).toEqual(['/instructor?as_instructor=gv-7', '/instructor/grade?essay_id=e-7&as_instructor=gv-7']);
   });
+
+  it.each([
+    ['duplicate ?as_instructor=', '?tab=today&as_instructor=a&as_instructor=b'],
+    ['empty ?as_instructor=', '?tab=today&as_instructor='],
+  ])('refuses to open or call /instructor/search when URL has %s', async (_label, search) => {
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...window.location, assign, search },
+    });
+    render(<StaffQuickSearch door="instructor" />);
+    await act(async () => { window.dispatchEvent(new CustomEvent(QUICK_SEARCH_OPEN_EVENT)); });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true }); });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('does not open or send requests on instructor door when screen rejected scope', async () => {
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...window.location, assign, search: '?as_instructor=bad-id' },
+    });
+    render(
+      <>
+        <main data-instructor-scope-rejected="1">Không mở được workspace giảng viên.</main>
+        <StaffQuickSearch door="instructor" />
+      </>,
+    );
+    await act(async () => { window.dispatchEvent(new CustomEvent(QUICK_SEARCH_OPEN_EVENT)); });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
 });

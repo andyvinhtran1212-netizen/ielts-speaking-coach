@@ -341,6 +341,22 @@ def test_instructor_search_scopes_to_impersonated_teacher_and_rejects_bad_target
     assert bad.status_code == 403
     assert len(audits) == 2
 
+    ambiguous = client.post(
+        f"/instructor/search?as_instructor={U_TEACH_B}&as_instructor={U_TEACH}",
+        json={"q": "Tue"},
+        headers={"Authorization": "Bearer x"},
+    )
+    assert ambiguous.status_code == 403
+    assert len(audits) == 2
+
+    blank = client.post(
+        "/instructor/search?as_instructor=",
+        json={"q": "Tue"},
+        headers={"Authorization": "Bearer x"},
+    )
+    assert blank.status_code == 403
+    assert len(audits) == 2
+
     def refuse(*_a):
         raise HTTPException(500, "Không ghi được governance_audit — từ chối impersonation")
 

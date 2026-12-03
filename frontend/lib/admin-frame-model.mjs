@@ -120,16 +120,29 @@ export function adminCurrentHref(pathname, search = '', groups = ADMIN_NAV_GROUP
   return item?.available ? item.href : null;
 }
 
-/** Single-value `?as_instructor=` from a search string, or null when missing / duplicated. */
-export function readSingleAsInstructor(search = '') {
+/**
+ * Validate `?as_instructor=` across InstructorDashboard, AdminFrame, and StaffQuickSearch.
+ * - `{ ok: true, target: null, reason: null }`: no param (normal admin/teacher mode)
+ * - `{ ok: true, target: '<id>', reason: null }`: single non-empty instructor id
+ * - `{ ok: false, target: null, reason: 'multiple' | 'empty' }`: invalid/ambiguous selection (fail closed)
+ */
+export function parseAsInstructorScope(search = '') {
   const values = new URLSearchParams(String(search || '').replace(/^\?/, '')).getAll('as_instructor');
-  if (values.length !== 1) return null;
+  if (values.length === 0) return { ok: true, target: null, reason: null };
+  if (values.length > 1) return { ok: false, target: null, reason: 'multiple' };
   const trimmed = values[0].trim();
-  return trimmed || null;
+  if (!trimmed) return { ok: false, target: null, reason: 'empty' };
+  return { ok: true, target: trimmed, reason: null };
+}
+
+/** Single-value `?as_instructor=` from a search string, or null when missing / invalid. */
+export function readSingleAsInstructor(search = '') {
+  const scope = parseAsInstructorScope(search);
+  return scope.ok ? scope.target : null;
 }
 
 export function hasMultipleAsInstructor(search = '') {
-  return new URLSearchParams(String(search || '').replace(/^\?/, '')).getAll('as_instructor').length > 1;
+  return parseAsInstructorScope(search).reason === 'multiple';
 }
 
 /** FR-100: Writing awaiting review + Speaking mock awaiting grading for the teacher's classes. */
@@ -159,10 +172,11 @@ export function instructorTabHref(tab, search = '') {
   return appendAsInstructor(`/instructor?tab=${safeTab}`, readSingleAsInstructor(search));
 }
 
-/** Endpoint for instructor sidebar queue badges; returns null on duplicate `?as_instructor=`. */
+/** Endpoint for instructor sidebar queue badges; returns null on invalid `?as_instructor=`. */
 export function instructorAttentionEndpoint(search = '') {
-  if (hasMultipleAsInstructor(search)) return null;
-  return appendAsInstructor('/instructor/attention', readSingleAsInstructor(search));
+  const scope = parseAsInstructorScope(search);
+  if (!scope.ok) return null;
+  return appendAsInstructor('/instructor/attention', scope.target);
 }
 
 /**
@@ -170,7 +184,7 @@ export function instructorAttentionEndpoint(search = '') {
  * Preserves `?as_instructor=` across sidebar links when an admin is impersonating.
  */
 export function instructorStaffNav(counts = {}, search = '') {
-  const asInstructor = hasMultipleAsInstructor(search) ? null : readSingleAsInstructor(search);
+  const asInstructor = readSingleAsInstructor(search);
   return [{
     id: 'instructor',
     icon: 'home',
@@ -187,7 +201,7 @@ export function instructorStaffNav(counts = {}, search = '') {
 /** Current instructor sidebar item for `/instructor`, `/instructor/grade`, and `/instructor/compare`. */
 export function instructorCurrentHref(pathname, search = '') {
   const bare = String(pathname || '/').split(/[?#]/)[0].replace(/\/+$/, '') || '/';
-  const asInstructor = hasMultipleAsInstructor(search) ? null : readSingleAsInstructor(search);
+  const asInstructor = readSingleAsInstructor(search);
   if (bare === '/instructor') {
     return appendAsInstructor(`/instructor?tab=${instructorTabFromSearch(search)}`, asInstructor);
   }
