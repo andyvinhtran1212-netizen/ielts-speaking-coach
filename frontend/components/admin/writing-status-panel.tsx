@@ -105,9 +105,9 @@ export function WritingStatusPanel({
       if (!normalized) throw new Error('Phản hồi trạng thái bài viết không đúng định dạng.');
       setError(null);
       setSnapshot({ key: requestKey, data: normalized, readAt: new Date().toISOString() });
-      const wasActive = prevStatus.current === 'pending' || prevStatus.current === 'grading';
+      const prevBefore = prevStatus.current;
       prevStatus.current = normalized.status;
-      if (wasActive && isWritingStatusTerminal(normalized.status) && normalized.status !== 'failed') {
+      if ((prevBefore === null || prevBefore === 'pending' || prevBefore === 'grading') && isWritingStatusTerminal(normalized.status)) {
         onTerminalReady?.(normalized.status);
       }
       return normalized;

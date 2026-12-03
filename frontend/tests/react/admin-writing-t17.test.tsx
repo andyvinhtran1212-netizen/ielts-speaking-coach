@@ -220,12 +220,28 @@ describe('G09-T17 grade workspace enhancements (FR-061, FR-065, FR-067, FR-069)'
     expect(screen.getByRole('link', { name: 'Hồ sơ học viên ↗' }).getAttribute('href')).toBe('/admin/learners/u-u1');
     expect(await screen.findByText('Nhận xét đã được duyệt')).toBeTruthy();
 
-    // Typing J inside an input must NOT navigate away.
+    // Typing J or pressing Ctrl+Enter inside an input or modal dialog must NOT navigate or deliver.
     const ratingInput = document.createElement('input');
     document.body.appendChild(ratingInput);
     fireEvent.keyDown(ratingInput, { key: 'j' });
+    await act(async () => {
+      fireEvent.keyDown(ratingInput, { key: 'Enter', ctrlKey: true });
+    });
     expect(nav.locationHref).toBe('');
+    expect(post).not.toHaveBeenCalled();
     ratingInput.remove();
+
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    const dialogBtn = document.createElement('button');
+    dialog.appendChild(dialogBtn);
+    document.body.appendChild(dialog);
+    await act(async () => {
+      fireEvent.keyDown(dialogBtn, { key: 'Enter', ctrlKey: true });
+    });
+    expect(nav.locationHref).toBe('');
+    expect(post).not.toHaveBeenCalled();
+    dialog.remove();
 
     // Pressing J on window moves to essay-2; K moves to essay-0.
     fireEvent.keyDown(window, { key: 'j' });
@@ -234,18 +250,83 @@ describe('G09-T17 grade workspace enhancements (FR-061, FR-065, FR-067, FR-069)'
     fireEvent.keyDown(window, { key: 'k' });
     expect(nav.locationHref).toBe('/admin/writing/grade?essay_id=essay-0&from=queue');
 
-    // Ctrl+Enter delivers immediately without confirm dialog and goes to essay-2.
+    // Ctrl+Enter while regrade modal is open must NOT deliver or confirm.
     nav.locationHref = '';
     confirmSpy.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: '🔄 Chấm lại' }));
     await act(async () => {
       fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true });
     });
     expect(confirmSpy).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy' }));
+
+    // Ctrl+Enter shares the Trả bài confirm dialog before delivering and navigating to essay-2.
+    confirmSpy.mockReturnValueOnce(false);
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true });
+    });
+    expect(confirmSpy).toHaveBeenCalledWith('Trả bài này cho học viên?');
+    expect(post).not.toHaveBeenCalled();
+    expect(nav.locationHref).toBe('');
+
+    confirmSpy.mockReturnValueOnce(true);
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true });
+    });
+    expect(confirmSpy).toHaveBeenCalledTimes(2);
     expect(post).toHaveBeenCalledWith('/admin/writing/essays/essay-1/mark-delivered', {
       method: 'google_docs_paste',
       hide_subbands: false,
     });
     expect(nav.locationHref).toBe('/admin/writing/grade?essay_id=essay-2&from=queue');
+  });
+
+  it('refreshes grade workspace immediately when initial detail is pending and first status response is terminal', async () => {
+    nav.params = new URLSearchParams({ essay_id: 'essay-race', from: 'queue' });
+    let detailCalls = 0;
+    const get = vi.fn(async (url: string) => {
+      if (url.includes('/status')) {
+        return {
+          essay_id: 'essay-race', status: 'graded', error_message: null, eta_seconds: 60,
+          grading_tier: 'standard', created_at: '2026-12-03T08:00:00Z',
+          attempt_count: 1, max_attempts: 3, attempt_failures: 0, last_failure: null,
+        };
+      }
+      detailCalls += 1;
+      if (detailCalls === 1) {
+        return { ...BASE_ESSAY, id: 'essay-race', status: 'pending', feedback: null };
+      }
+      return { ...BASE_ESSAY, id: 'essay-race', status: 'graded' };
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, post: vi.fn() } });
+
+    render(<AdminWritingGradeBehavior />);
+
+    expect(await screen.findByText('Good coherence.')).toBeTruthy();
+    expect(detailCalls).toBeGreaterThanOrEqual(2);
+  });
+
+  it('preserves explicit sort=recent and resolves mock_exam_id without mocklane=1', async () => {
+    nav.params = new URLSearchParams({ mock_exam_id: 'exam-99' });
+    (getAdminCohorts as any).mockResolvedValue({ cohorts: [] });
+    (getAdminWritingQueuePage as any).mockResolvedValue({
+      items: [], total: 0, total_complete: true, limit: 25, offset: 0,
+      remaining: 0, remaining_today_classes: 0, overdue_hours: 24,
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { post: vi.fn(), get: vi.fn() } });
+
+    render(<AdminWritingQueue />);
+
+    await waitFor(() => {
+      expect(getAdminWritingQueuePage).toHaveBeenCalled();
+    });
+    const sent = (getAdminWritingQueuePage as any).mock.calls.at(-1)?.[0] as URLSearchParams;
+    expect(sent.get('mock')).toBe('true');
+    expect(sent.get('mock_exam_id')).toBe('exam-99');
+
+    fireEvent.change(screen.getByLabelText('Sắp xếp'), { target: { value: 'recent' } });
+    expect(nav.push).toHaveBeenLastCalledWith('/admin/writing/queue?mocklane=1&mock_exam_id=exam-99&sort=recent', { scroll: false });
   });
 
   it('hides manual/revoke deliver controls on mock essays and renders empty learner fallbacks (FR-067, FR-069)', async () => {

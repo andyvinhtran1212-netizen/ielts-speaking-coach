@@ -95,7 +95,7 @@ export function AdminWritingQueue() {
   const router = useRouter();
   const params = useSearchParams();
   const filters = useMemo(() => {
-    const rawSort = params?.has('sort') ? params.get('sort') || '' : 'next_lesson';
+    const rawSort = params?.has('sort') ? params.get('sort') || 'recent' : 'next_lesson';
     return normalizeWritingQueueFilters({
       status: params?.has('status') ? params.get('status') : undefined,
       cohort_id: params?.get('cohort_id') || '',
@@ -430,7 +430,7 @@ export function AdminWritingQueue() {
       <div className={`awq-toolbar${filters.embed ? ' is-embedded' : ''}`}>
         <label className="awq-search"><span>Tìm học viên</span><input type="search" maxLength={100} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tên hoặc mã học viên…" /></label>
         <label><span>Lớp học</span><select value={filters.cohortId} onChange={(event) => setCohort(event.target.value)} disabled={Boolean(busyId || (cohortError && !cohorts.length))}><option value="">Tất cả lớp</option>{!selectedCohortKnown && <option value={filters.cohortId}>Lớp không còn trong danh mục · {filters.cohortId}</option>}{cohorts.map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}</select></label>
-        <label><span>Sắp xếp</span><select value={filters.sort} onChange={(event) => setSort(event.target.value)} disabled={Boolean(busyId)}><option value="next_lesson">Lớp có buổi học sớm nhất trước</option><option value="">Mới nhất</option></select></label>
+        <label><span>Sắp xếp</span><select value={filters.sort || 'recent'} onChange={(event) => setSort(event.target.value)} disabled={Boolean(busyId)}><option value="next_lesson">Lớp có buổi học sớm nhất trước</option><option value="recent">Mới nhất</option></select></label>
         {filters.lane === 'mock' && <label><span>Trạng thái</span><select value={filters.queueStatus || 'all'} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">Tất cả</option>{Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
         <label className="awq-overdue"><input type="checkbox" checked={filters.overdue} disabled={Boolean(busyId)} onChange={(event) => setOverdue(event.target.checked)} /><span><strong>Chỉ bài quá hạn</strong><small>Theo ngưỡng đã cài đặt</small></span></label>
         <button type="button" className="adm-btn-secondary" disabled={Boolean(loading || busyId)} onClick={() => void loadQueue(filters)}>{loading ? 'Đang tải…' : 'Làm mới'}</button>

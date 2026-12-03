@@ -47,7 +47,11 @@ describe('Admin Writing Queue native model', () => {
     assert.equal(writingQueueApiPath({ lane: 'all', cohortId: 'c/1' }), '/admin/writing/essay-queue?limit=25&offset=0&mock=false&cohort_id=c%2F1');
     assert.equal(writingQueueApiPath({ lane: 'mock', cohortId: '' }), '/admin/writing/essay-queue?limit=25&offset=0&mock=true');
     assert.equal(writingQueueApiPath({ lane: 'mock', cohortId: '', queueStatus: 'pending' }), '/admin/writing/essay-queue?limit=25&offset=0&mock=true&status=pending');
-    assert.equal(writingQueueApiPath({ lane: 'graded', sort: 'next_lesson', aiFailed: true, mockExamId: 'exam-1' }), '/admin/writing/essay-queue?limit=25&offset=0&mock=false&mock_exam_id=exam-1&ai_failed=1&sort=next_lesson');
+    assert.equal(writingQueueApiPath({ lane: 'graded', sort: 'next_lesson', aiFailed: true, mockExamId: 'exam-1' }), '/admin/writing/essay-queue?limit=25&offset=0&mock=true&mock_exam_id=exam-1&ai_failed=1&sort=next_lesson');
+    assert.equal(writingQueueSearch({ lane: 'graded', sort: 'recent' }), 'sort=recent');
+    assert.deepEqual(normalizeWritingQueueFilters(new URLSearchParams('mock_exam_id=exam-1&sort=recent')), {
+      lane: 'mock', page: 1, pageSize: 25, cohortId: '', mockExamId: 'exam-1', aiFailed: false, sort: 'recent', overdue: false, embed: false, queueStatus: '', query: '',
+    });
     assert.equal(normalizeWritingQueueFilters({ status: 'evil' }).lane, 'graded');
   });
 

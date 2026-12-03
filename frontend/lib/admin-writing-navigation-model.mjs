@@ -17,20 +17,21 @@ const pageNumber = (value) => {
 };
 
 export function normalizeWritingQueueContext(raw = {}) {
-  const mock = flag(field(raw, 'mocklane')) || field(raw, 'lane') === 'mock';
+  const mockExamId = text(field(raw, 'mockExamId', 'mock_exam_id')).slice(0, 128);
   const requested = text(field(raw, 'lane', 'status'));
   const hasStatus = field(raw, 'lane', 'status') !== undefined;
+  const mock = flag(field(raw, 'mocklane')) || field(raw, 'lane') === 'mock' || (Boolean(mockExamId) && !hasStatus);
   let lane = mock ? 'mock' : hasStatus && (requested === '' || requested === 'all') ? 'all' : requested || 'graded';
   if (!LANES.has(lane)) lane = 'graded';
   const requestedStatus = text(field(raw, 'queueStatus', 'queue_status'));
   const requestedSort = text(field(raw, 'sort'));
-  const sort = SORTS.has(requestedSort) && requestedSort !== 'recent' ? requestedSort : '';
+  const sort = SORTS.has(requestedSort) ? requestedSort : '';
   return {
     lane,
     page: pageNumber(field(raw, 'page')),
     pageSize: String(field(raw, 'pageSize', 'page_size')) === '50' ? 50 : 25,
     cohortId: text(field(raw, 'cohortId', 'cohort_id')).slice(0, 128),
-    mockExamId: text(field(raw, 'mockExamId', 'mock_exam_id')).slice(0, 128),
+    mockExamId,
     aiFailed: flag(field(raw, 'aiFailed', 'ai_failed')),
     sort,
     overdue: flag(field(raw, 'overdue')),

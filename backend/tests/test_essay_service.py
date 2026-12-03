@@ -1900,6 +1900,112 @@ def test_paginated_queue_rejects_invalid_sort():
     assert exc.value.status_code == 400
 
 
+def test_paginated_queue_1200_essays_enriches_only_selected_page_and_bounds_db_calls():
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    essays = [
+        {
+            "id": f"e-{i:04d}",
+            "student_id": f"stu-{i:04d}",
+            "task_type": "task2",
+            "status": "graded",
+            "analysis_level": 3,
+            "selected_model": "gemini-2.5-pro",
+            "word_count": 260,
+            "created_at": f"2026-09-{(i % 20) + 1:02d}T00:00:00Z",
+            "delivered_at": None,
+            "error_message": None,
+            "sitting_id": None,
+            "grading_skipped_at": None,
+        }
+        for i in range(1200)
+    ]
+    fake = _FakeSupabase(responses={
+        ("writing_essays", "select"): essays,
+        ("writing_feedback", "select"): [],
+        ("class_lessons", "select"): [{"cohort_id": "c-1", "lesson_date": "2026-09-16"}],
+        ("student_cohort_memberships", "select"): [
+            {"student_id": f"stu-{i:04d}", "cohort_id": "c-1", "is_active": True}
+            for i in range(1200)
+        ],
+        ("cohorts", "select"): [{"id": "c-1", "name": "Lớp A"}],
+        ("students", "select"): [
+            {"id": f"stu-{i:04d}", "full_name": f"Student {i}", "student_code": f"S-{i}"}
+            for i in range(25, 50)
+        ],
+    })
+    with patch.object(essay_service, "supabase_admin", fake):
+        out = essay_service.list_essays_page(sort="next_lesson", limit=25, offset=25, overdue_hours=48, now=fixed_now)
+
+    assert out["total"] == 1200
+    assert len(out["items"]) == 25
+    # Enrichment tables are queried once and only for the 25 selected page rows, never per-lane chunks.
+    assert sum(1 for c in fake.calls if c["table"] == "students") == 1
+    assert sum(1 for c in fake.calls if c["table"] == "cohorts") == 1
+    assert sum(1 for c in fake.calls if c["table"] == "instructor_reviews") == 1
+    assert sum(1 for c in fake.calls if c["table"] == "writing_assignments") == 1
+    assert len(fake.calls) <= 12
+
+
+def test_alist_essays_page_pg_executes_single_bounded_sql_query(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    fake_payload = {
+        "total": 1500,
+        "remaining": 1400,
+        "remaining_today_classes": 120,
+        "items": [
+            {
+                "id": "e-1",
+                "student_id": "stu-1",
+                "task_type": "task1_academic",
+                "status": "graded",
+                "analysis_level": 3,
+                "selected_model": "gemini-2.5-pro",
+                "word_count": 190,
+                "created_at": "2026-09-10T00:00:00Z",
+                "delivered_at": None,
+                "error_message": None,
+                "sitting_id": None,
+                "grading_skipped_at": None,
+                "student_full_name": "Lan",
+                "student_code": "L1",
+                "deadline": None,
+                "band": 6.5,
+                "feedback_json": {"overallBandScoreSummary": "⚠️ Chấm không có hình."},
+                "waited_from": "2026-09-11T00:00:00Z",
+                "next_lesson_date": "2026-09-15",
+                "cohort": {"id": "c1", "name": "Lớp T3-T5"},
+                "review": None,
+            }
+        ],
+    }
+    execute_mock = AsyncMock(return_value=MagicMock(scalar_one=lambda: fake_payload))
+    conn_ctx = MagicMock()
+    conn_ctx.__aenter__ = AsyncMock(return_value=MagicMock(execute=execute_mock))
+    conn_ctx.__aexit__ = AsyncMock(return_value=False)
+    fake_engine = MagicMock(connect=lambda: conn_ctx)
+
+    monkeypatch.setattr(essay_service.settings, "DATABASE_URL", "postgresql://u:p@localhost/db")
+    essay_service.set_queue_pg_engine(fake_engine, loop_id=0)
+    try:
+        out = asyncio.run(essay_service.alist_essays_page_pg(
+            sort="next_lesson", limit=25, offset=0, overdue_hours=48, now=fixed_now,
+        ))
+    finally:
+        essay_service.set_queue_pg_engine(None)
+
+    assert execute_mock.await_count == 1
+    assert out["total"] == 1500
+    assert out["remaining"] == 1400
+    assert out["remaining_today_classes"] == 120
+    assert len(out["items"]) == 1
+    assert out["items"][0]["task1_image_missing"] is True
+    assert out["items"][0]["overdue"] is True
+    assert "feedback_json" not in out["items"][0]
+
+
 def test_get_essay_with_feedback_attaches_compact_learner_summary():
     fake = _FakeSupabase(responses={
         ("writing_essays", "select"): [

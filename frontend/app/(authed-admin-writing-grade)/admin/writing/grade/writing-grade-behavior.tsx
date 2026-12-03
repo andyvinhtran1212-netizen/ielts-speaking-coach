@@ -437,16 +437,17 @@ export function AdminWritingGradeBehavior() {
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (!shortcutsRef.current.enabled) return;
+      if (!shortcutsRef.current.enabled || event.defaultPrevented) return;
+      if (!document.getElementById('state-ready') || document.querySelector('[role="dialog"], [aria-modal="true"]')) return;
+      const target = (event.target as HTMLElement | null) || (document.activeElement as HTMLElement | null);
+      const tag = target?.tagName || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable || target?.closest?.('[role="dialog"], [aria-modal="true"]')) return;
       if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
         event.preventDefault();
         shortcutsRef.current.deliverAndNext();
         return;
       }
       if (event.ctrlKey || event.metaKey || event.altKey) return;
-      const target = event.target as HTMLElement | null;
-      const tag = target?.tagName || '';
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
       if (event.key === 'j' || event.key === 'J') {
         event.preventDefault();
         shortcutsRef.current.goNext();
@@ -613,18 +614,19 @@ export function AdminWritingGradeBehavior() {
           setMessage('warn', 'Hãy nhận chấm bài trước khi trả cho học viên.');
           return;
         }
+        if (!window.confirm('Deliver bài này cho học viên?')) return;
         if (dirty) {
           const ok = await saveAll();
           if (!ok) return;
         }
         await runMutation('instructor-deliver', () => window.api.post(`/admin/instructor/reviews/${encodeURIComponent(review.id)}/deliver`, { instructor_note: null }));
       } else {
-        if (dirty || detail.status === 'graded') {
-          if (!actions.canSave) return;
+        const needsSave = dirty || detail.status === 'graded';
+        if (needsSave ? !actions.canSave : !actions.canDeliver) return;
+        if (!window.confirm('Trả bài này cho học viên?')) return;
+        if (needsSave) {
           const ok = await saveAll();
           if (!ok) return;
-        } else if (!actions.canDeliver) {
-          return;
         }
         await runMutation('deliver', () => window.api.post<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}/mark-delivered`, { method: 'google_docs_paste', hide_subbands: hideScores }));
       }
@@ -646,7 +648,7 @@ export function AdminWritingGradeBehavior() {
     window.location.href = writingNavigationHref('grade', { ...navigation, essayId: queueContext.prevId });
   };
   shortcutsRef.current = {
-    enabled: !regradeOpen && !saveBlocked,
+    enabled: !regradeOpen && !saveBlocked && editing === null,
     deliverAndNext: () => { void deliverAndNext(); },
     goNext,
     goPrev,

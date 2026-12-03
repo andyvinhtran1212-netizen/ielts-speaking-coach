@@ -426,7 +426,19 @@ async def list_essay_queue(
         extra["ai_failed"] = True
     if overdue_hours is not None:
         extra["overdue_hours"] = overdue_hours
-    return essay_service.list_essays_page(
+    if essay_service.should_use_pg_queue():
+        return await essay_service.alist_essays_page_pg(
+            status=status,
+            cohort_id=str(cohort_id) if cohort_id else None,
+            mock=mock,
+            query=q,
+            overdue=overdue,
+            limit=limit,
+            offset=offset,
+            **extra,
+        )
+    return await asyncio.to_thread(
+        essay_service.list_essays_page,
         status=status,
         cohort_id=str(cohort_id) if cohort_id else None,
         mock=mock,

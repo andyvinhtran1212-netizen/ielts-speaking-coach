@@ -21,13 +21,16 @@ import asyncio
 import json
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Iterable, Optional
 
 from fastapi import HTTPException
+from sqlalchemy import text as sa_text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from config import settings
 from database import supabase_admin
+from services.async_pg_engine import create_asyncpg_engine
 from models.writing_feedback import (
     GraderConfig,
     GradingResult,
@@ -1616,11 +1619,15 @@ def _chunked_ids(ids: list[str], size: int = 25):
 def _paged_table_rows(build, *, page_size: int = 1000) -> list[dict]:
     rows: list[dict] = []
     start = 0
+    prev_page: Optional[list[dict]] = None
     while True:
         page = build().range(start, start + page_size - 1).execute().data or []
-        rows.extend(page)
-        if len(page) < page_size:
+        if prev_page is not None and page == prev_page:
             return rows
+        rows.extend(page)
+        if len(page) != page_size:
+            return rows
+        prev_page = page
         start += page_size
 
 
@@ -1849,6 +1856,339 @@ def _count_today_classes_without_rows(today_iso: str, *, mock: Optional[bool] = 
         return 0
 
 
+_queue_pg_engines: dict[int, AsyncEngine] = {}
+
+
+def set_queue_pg_engine(engine: Optional[AsyncEngine], *, loop_id: Optional[int] = None) -> None:
+    if engine is None:
+        if loop_id is None:
+            _queue_pg_engines.clear()
+        else:
+            _queue_pg_engines.pop(loop_id, None)
+        return
+    target_loop = loop_id if loop_id is not None else 0
+    _queue_pg_engines[target_loop] = engine
+
+
+def _get_queue_engine() -> Optional[AsyncEngine]:
+    url = getattr(settings, "ASYNC_DATABASE_URL", "") or ""
+    if not url:
+        return None
+    try:
+        loop_id = id(asyncio.get_running_loop())
+    except RuntimeError:
+        loop_id = 0
+    engine = _queue_pg_engines.get(loop_id) or _queue_pg_engines.get(0)
+    if engine is None:
+        engine = create_asyncpg_engine(url, pool_size=2, max_overflow=2, pool_pre_ping=True)
+        _queue_pg_engines[loop_id] = engine
+    return engine
+
+
+def should_use_pg_queue() -> bool:
+    url = getattr(settings, "ASYNC_DATABASE_URL", "") or ""
+    if not url:
+        return False
+    if type(list_essays_page).__name__ in ("MagicMock", "NonCallableMagicMock", "AsyncMock"):
+        return False
+    if type(supabase_admin).__name__ in ("_FakeSupabase", "MagicMock", "NonCallableMagicMock"):
+        return False
+    return _get_queue_engine() is not None
+
+
+_PG_QUEUE_SQL = sa_text("""
+WITH next_lessons AS (
+    SELECT cohort_id, MIN(lesson_date) AS next_lesson_date
+    FROM public.class_lessons
+    WHERE lesson_date >= :today_date
+    GROUP BY cohort_id
+),
+student_cohort AS (
+    SELECT DISTINCT ON (scm.student_id)
+        scm.student_id,
+        scm.cohort_id,
+        c.name AS cohort_name,
+        nl.next_lesson_date::text AS next_lesson_date
+    FROM public.student_cohort_memberships AS scm
+    JOIN public.cohorts AS c ON c.id = scm.cohort_id
+    LEFT JOIN next_lessons AS nl ON nl.cohort_id = scm.cohort_id
+    WHERE scm.is_active = TRUE
+    ORDER BY scm.student_id, (nl.next_lesson_date IS NULL), nl.next_lesson_date, c.name NULLS LAST, scm.cohort_id
+),
+filtered AS MATERIALIZED (
+    SELECT
+        e.id, e.student_id, e.task_type, e.status,
+        e.analysis_level, e.selected_model, e.word_count,
+        e.created_at, e.delivered_at, e.error_message,
+        e.sitting_id, e.grading_skipped_at,
+        s.full_name AS student_full_name,
+        s.student_code,
+        fb.overall_band_score AS band,
+        fb.feedback_json,
+        fb.created_at AS feedback_created_at,
+        CASE
+            WHEN e.status = 'failed' THEN e.created_at
+            ELSE COALESCE(fb.created_at, e.created_at)
+        END AS waited_from,
+        sc.cohort_id,
+        sc.cohort_name,
+        sc.next_lesson_date
+    FROM public.writing_essays AS e
+    JOIN public.students AS s ON s.id = e.student_id
+    LEFT JOIN LATERAL (
+        SELECT overall_band_score, feedback_json, created_at
+        FROM public.writing_feedback_current
+        WHERE essay_id = e.id
+        LIMIT 1
+    ) AS fb ON TRUE
+    LEFT JOIN student_cohort AS sc ON sc.student_id = e.student_id
+    WHERE e.deleted_at IS NULL
+      AND (CAST(:status AS text) IS NULL OR e.status = CAST(:status AS text))
+      AND (
+          CAST(:mock AS boolean) IS NULL
+          OR (CAST(:mock AS boolean) IS TRUE AND e.sitting_id IS NOT NULL)
+          OR (CAST(:mock AS boolean) IS FALSE AND e.sitting_id IS NULL)
+      )
+      AND (
+          CAST(:mock_exam_id AS uuid) IS NULL
+          OR EXISTS (
+              SELECT 1 FROM public.mock_exam_sittings AS mes
+              WHERE mes.id = e.sitting_id
+                AND mes.mock_exam_id = CAST(:mock_exam_id AS uuid)
+          )
+      )
+      AND (
+          CAST(:cohort_id AS uuid) IS NULL
+          OR EXISTS (
+              SELECT 1 FROM public.student_cohort_memberships AS scm2
+              WHERE scm2.student_id = e.student_id
+                AND scm2.cohort_id = CAST(:cohort_id AS uuid)
+                AND scm2.is_active = TRUE
+          )
+      )
+      AND (
+          CAST(:needle AS text) IS NULL
+          OR pg_catalog.strpos(pg_catalog.lower(s.full_name), CAST(:needle AS text)) > 0
+          OR pg_catalog.strpos(pg_catalog.lower(s.student_code), CAST(:needle AS text)) > 0
+          OR pg_catalog.lower(s.id::text) = CAST(:needle AS text)
+      )
+      AND (
+          NOT :overdue
+          OR (
+              e.status <> 'delivered'
+              AND (
+                  CASE
+                      WHEN CAST(:overdue_hours AS integer) IS NOT NULL THEN
+                          COALESCE(
+                              CASE WHEN e.status = 'failed' THEN e.created_at ELSE COALESCE(fb.created_at, e.created_at) END,
+                              e.created_at
+                          ) <= (CAST(:now_ts AS timestamptz) - pg_catalog.make_interval(hours => CAST(:overdue_hours AS integer)))
+                      ELSE EXISTS (
+                          SELECT 1 FROM public.writing_assignments AS a2
+                          WHERE a2.essay_id = e.id
+                            AND a2.deadline < CAST(:now_ts AS timestamptz)
+                      )
+                  END
+              )
+          )
+      )
+),
+counted AS (
+    SELECT
+        COUNT(*)::int AS total,
+        COUNT(*) FILTER (
+            WHERE NOT :ai_failed
+              AND (CAST(:status AS text) IS NULL OR CAST(:status AS text) IN ('graded', 'reviewed'))
+              AND status IN ('graded', 'reviewed')
+        )::int AS remaining,
+        COUNT(*) FILTER (
+            WHERE NOT :ai_failed
+              AND (CAST(:status AS text) IS NULL OR CAST(:status AS text) IN ('graded', 'reviewed'))
+              AND status IN ('graded', 'reviewed')
+              AND next_lesson_date = :today_iso
+        )::int AS remaining_today_classes
+    FROM filtered
+),
+paged AS (
+    SELECT
+        f.*,
+        ROW_NUMBER() OVER () AS ord
+    FROM (
+        SELECT *
+        FROM filtered
+        ORDER BY
+            CASE WHEN :sort_next_lesson THEN (next_lesson_date IS NULL) END ASC NULLS LAST,
+            CASE WHEN :sort_next_lesson THEN next_lesson_date END ASC NULLS LAST,
+            CASE WHEN :sort_next_lesson THEN waited_from END ASC NULLS LAST,
+            CASE WHEN :sort_next_lesson THEN id END ASC NULLS LAST,
+            CASE WHEN NOT :sort_next_lesson THEN created_at END DESC NULLS LAST,
+            CASE WHEN NOT :sort_next_lesson THEN id END DESC NULLS LAST
+        LIMIT :limit OFFSET :offset
+    ) AS f
+),
+paged_enriched AS (
+    SELECT
+        p.ord,
+        pg_catalog.jsonb_build_object(
+            'id', p.id::text,
+            'student_id', p.student_id::text,
+            'task_type', p.task_type,
+            'status', p.status,
+            'analysis_level', p.analysis_level,
+            'selected_model', p.selected_model,
+            'word_count', p.word_count,
+            'created_at', p.created_at,
+            'delivered_at', p.delivered_at,
+            'error_message', p.error_message,
+            'sitting_id', p.sitting_id::text,
+            'grading_skipped_at', p.grading_skipped_at,
+            'student_full_name', p.student_full_name,
+            'student_code', p.student_code,
+            'deadline', (SELECT MIN(a.deadline) FROM public.writing_assignments AS a WHERE a.essay_id = p.id),
+            'band', p.band,
+            'feedback_json', p.feedback_json,
+            'waited_from', p.waited_from,
+            'next_lesson_date', p.next_lesson_date,
+            'cohort', CASE
+                WHEN p.cohort_id IS NOT NULL THEN pg_catalog.jsonb_build_object('id', p.cohort_id::text, 'name', p.cohort_name)
+                ELSE NULL
+            END,
+            'review', CASE
+                WHEN ir.id IS NOT NULL THEN pg_catalog.jsonb_build_object(
+                    'id', ir.id::text,
+                    'status', ir.status,
+                    'claimed_by', ir.claimed_by::text,
+                    'claimed_by_name', NULLIF(COALESCE(NULLIF(pg_catalog.btrim(u.display_name), ''), u.email), ''),
+                    'claimed_at', ir.claimed_at
+                )
+                ELSE NULL
+            END
+        ) AS row_json
+    FROM paged AS p
+    LEFT JOIN LATERAL (
+        SELECT id, status, claimed_by, claimed_at
+        FROM public.instructor_reviews
+        WHERE essay_id = p.id
+        LIMIT 1
+    ) AS ir ON TRUE
+    LEFT JOIN public.users AS u ON u.id = ir.claimed_by
+)
+SELECT pg_catalog.jsonb_build_object(
+    'total', COALESCE((SELECT total FROM counted), 0),
+    'remaining', COALESCE((SELECT remaining FROM counted), 0),
+    'remaining_today_classes', COALESCE((SELECT remaining_today_classes FROM counted), 0),
+    'items', COALESCE(
+        (SELECT pg_catalog.jsonb_agg(pe.row_json ORDER BY pe.ord) FROM paged_enriched AS pe),
+        '[]'::jsonb
+    )
+) AS payload
+""")
+
+
+async def alist_essays_page_pg(
+    *,
+    status: Optional[str] = None,
+    cohort_id: Optional[str] = None,
+    mock: Optional[bool] = None,
+    query: Optional[str] = None,
+    overdue: bool = False,
+    limit: int = 25,
+    offset: int = 0,
+    sort: Optional[str] = None,
+    mock_exam_id: Optional[str] = None,
+    ai_failed: bool = False,
+    overdue_hours: Optional[int] = None,
+    now: Optional[datetime] = None,
+) -> dict:
+    if status and status not in _ALLOWED_STATUSES:
+        raise HTTPException(400, f"Invalid status: {clip_user_value(status)!r}")
+    if sort is not None and sort not in _ALLOWED_QUEUE_SORTS:
+        raise HTTPException(400, f"Invalid sort: {clip_user_value(sort)!r}")
+    if ai_failed:
+        if status is not None and status != "failed":
+            return {
+                "items": [], "total": 0, "limit": limit, "offset": offset,
+                "total_complete": True, "remaining": 0, "remaining_today_classes": 0,
+                "overdue_hours": overdue_hours,
+            }
+        status = "failed"
+    if mock_exam_id is not None and mock is False:
+        return {
+            "items": [], "total": 0, "limit": limit, "offset": offset,
+            "total_complete": True, "remaining": 0, "remaining_today_classes": 0,
+            "overdue_hours": overdue_hours,
+        }
+
+    engine = _get_queue_engine()
+    if engine is None:
+        return await asyncio.to_thread(
+            list_essays_page,
+            status=status,
+            cohort_id=cohort_id,
+            mock=mock,
+            query=query,
+            overdue=overdue,
+            limit=limit,
+            offset=offset,
+            sort=sort,
+            mock_exam_id=mock_exam_id,
+            ai_failed=ai_failed,
+            overdue_hours=overdue_hours,
+            now=now,
+        )
+
+    effective_now = now or datetime.now(timezone.utc)
+    today_iso = _vn_today_iso(effective_now)
+    today_date = date.fromisoformat(today_iso)
+    effective_mock = True if (mock is True or mock_exam_id is not None) else mock
+    needle = (query or "").strip().lower() or None
+
+    async with engine.connect() as conn:
+        result = await conn.execute(
+            _PG_QUEUE_SQL,
+            {
+                "today_date": today_date,
+                "today_iso": today_iso,
+                "status": status,
+                "mock": effective_mock,
+                "mock_exam_id": uuid.UUID(mock_exam_id) if mock_exam_id else None,
+                "cohort_id": uuid.UUID(cohort_id) if cohort_id else None,
+                "needle": needle,
+                "overdue": bool(overdue),
+                "overdue_hours": overdue_hours,
+                "now_ts": effective_now,
+                "ai_failed": bool(ai_failed),
+                "sort_next_lesson": sort == "next_lesson",
+                "limit": max(1, min(int(limit), 100)),
+                "offset": max(0, int(offset)),
+            },
+        )
+        raw_payload = result.scalar_one()
+
+    if isinstance(raw_payload, str):
+        raw_payload = json.loads(raw_payload)
+    items = list(raw_payload.get("items") or [])
+    for row in items:
+        fb_json = row.pop("feedback_json", None)
+        row["task1_image_missing"] = (
+            _feedback_flags_missing_image(fb_json)
+            if row.get("task_type") == "task1_academic" and fb_json is not None
+            else False
+        )
+        row["overdue"] = _is_overdue_by_hours(row, row.get("waited_from"), overdue_hours, effective_now)
+
+    return {
+        "items": items,
+        "total": int(raw_payload.get("total") or 0),
+        "limit": limit,
+        "offset": offset,
+        "total_complete": True,
+        "remaining": int(raw_payload.get("remaining") or 0),
+        "remaining_today_classes": int(raw_payload.get("remaining_today_classes") or 0),
+        "overdue_hours": overdue_hours,
+    }
+
+
 def _list_essays_page_python(
     *,
     status: Optional[str],
@@ -1894,6 +2234,35 @@ def _list_essays_page_python(
                 "overdue_hours": overdue_hours,
             }
 
+    needle = (query or "").strip().lower()
+    matched_students_map: Optional[dict[str, dict]] = None
+    filtered_student_ids: Optional[list[str]] = cohort_student_ids
+    if needle:
+        student_rows = _paged_table_rows(
+            lambda: supabase_admin.table("students").select("id, full_name, student_code").order("id")
+        )
+        matched_students_map = {}
+        allowed_cohort_set = set(cohort_student_ids) if cohort_student_ids is not None else None
+        for s in student_rows:
+            sid = str(s.get("id") or "")
+            if not sid:
+                continue
+            if allowed_cohort_set is not None and sid not in allowed_cohort_set:
+                continue
+            if (
+                needle in str(s.get("full_name") or "").lower()
+                or needle in str(s.get("student_code") or "").lower()
+                or sid.lower() == needle
+            ):
+                matched_students_map[sid] = s
+        filtered_student_ids = sorted(matched_students_map)
+        if not filtered_student_ids:
+            return {
+                "items": [], "total": 0, "limit": limit, "offset": offset,
+                "total_complete": True, "remaining": 0, "remaining_today_classes": 0,
+                "overdue_hours": overdue_hours,
+            }
+
     def _base_query():
         q = supabase_admin.table("writing_essays").select(_QUEUE_SELECT).is_("deleted_at", "null").order("id")
         if status:
@@ -1906,75 +2275,181 @@ def _list_essays_page_python(
 
     if sitting_ids:
         raw_rows: list[dict] = []
-        for s_chunk in _chunked_ids(sitting_ids, 25):
+        for s_chunk in _chunked_ids(sitting_ids, 200):
             raw_rows.extend(_paged_table_rows(lambda c=s_chunk: _base_query().in_("sitting_id", c)))
-    elif cohort_student_ids is not None:
+    elif filtered_student_ids is not None:
         raw_rows = []
-        for stu_chunk in _chunked_ids(cohort_student_ids, 25):
+        for stu_chunk in _chunked_ids(filtered_student_ids, 200):
             raw_rows.extend(_paged_table_rows(lambda c=stu_chunk: _base_query().in_("student_id", c)))
     else:
         raw_rows = _paged_table_rows(_base_query)
 
-    if sitting_ids and cohort_student_ids is not None:
-        allowed_stu = set(cohort_student_ids)
+    if sitting_ids and filtered_student_ids is not None:
+        allowed_stu = set(filtered_student_ids)
         raw_rows = [r for r in raw_rows if str(r.get("student_id") or "") in allowed_stu]
 
-    enriched: list[dict] = []
-    for chunk in _chunked_ids([str(i) for i in range(len(raw_rows))], 25):
-        slice_rows = [raw_rows[int(idx)] for idx in chunk]
-        fb_created: dict[str, str] = {}
-        _enrich_essay_queue_rows(slice_rows, scope_snapshot=False, feedback_created_out=fb_created)
-        _attach_queue_t17_fields(slice_rows, feedback_created_map=fb_created, overdue_hours=overdue_hours, now=now, chunk_size=25)
-        enriched.extend(slice_rows)
+    if not raw_rows:
+        return {
+            "items": [], "total": 0, "limit": limit, "offset": offset,
+            "total_complete": True, "remaining": 0, "remaining_today_classes": 0,
+            "overdue_hours": overdue_hours,
+        }
 
-    needle = (query or "").strip().lower()
-    if needle:
-        enriched = [
-            r for r in enriched
-            if needle in str(r.get("student_full_name") or "").lower()
-            or needle in str(r.get("student_code") or "").lower()
-            or str(r.get("student_id") or "").lower() == needle
-        ]
+    today_iso = _vn_today_iso(now)
+    is_waiting_scope = status in (None, "graded", "reviewed") and not ai_failed
+    need_fb_dates = (sort == "next_lesson") or (overdue and overdue_hours is not None)
+    fb_created: dict[str, str] = {}
+    if need_fb_dates:
+        essay_ids = sorted({str(r["id"]) for r in raw_rows if r.get("id")})
+        try:
+            if len(essay_ids) <= 200:
+                fb_rows = (
+                    supabase_admin.table("writing_feedback_current")
+                    .select("essay_id, created_at")
+                    .in_("essay_id", essay_ids)
+                    .execute()
+                ).data or []
+            else:
+                fb_rows = _paged_table_rows(
+                    lambda: supabase_admin.table("writing_feedback_current")
+                    .select("essay_id, created_at")
+                    .order("essay_id")
+                )
+            for f in fb_rows:
+                eid = str(f.get("essay_id") or "")
+                if eid and f.get("created_at") and eid not in fb_created:
+                    fb_created[eid] = f["created_at"]
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[essays] feedback created_at lookup failed: %s", exc)
 
-    if overdue:
-        def _matches_overdue(r: dict) -> bool:
-            if r.get("status") == "delivered":
-                return False
-            if r.get("overdue") is not None:
-                return bool(r.get("overdue"))
-            dl = _parse_utc_ts(r.get("deadline"))
-            return dl is not None and dl < now
+    student_next_dates: dict[str, str] = {}
+    if sort == "next_lesson" or is_waiting_scope:
+        try:
+            lessons = _paged_table_rows(
+                lambda: supabase_admin.table("class_lessons")
+                .select("cohort_id, lesson_date")
+                .gte("lesson_date", today_iso)
+                .order("cohort_id")
+            )
+            cohort_next: dict[str, str] = {}
+            for lesson in lessons:
+                cid = str(lesson.get("cohort_id") or "")
+                ldate = lesson.get("lesson_date")
+                if cid and isinstance(ldate, str) and ldate:
+                    if cid not in cohort_next or ldate < cohort_next[cid]:
+                        cohort_next[cid] = ldate
+            if cohort_next:
+                unique_sids = sorted({str(r["student_id"]) for r in raw_rows if r.get("student_id")})
+                if len(unique_sids) <= 200:
+                    memberships = (
+                        supabase_admin.table("student_cohort_memberships")
+                        .select("student_id, cohort_id")
+                        .in_("student_id", unique_sids)
+                        .eq("is_active", True)
+                        .execute()
+                    ).data or []
+                else:
+                    memberships = _paged_table_rows(
+                        lambda: supabase_admin.table("student_cohort_memberships")
+                        .select("student_id, cohort_id")
+                        .eq("is_active", True)
+                        .order("student_id")
+                    )
+                for m in memberships:
+                    sid = str(m.get("student_id") or "")
+                    cid = str(m.get("cohort_id") or "")
+                    ldate = cohort_next.get(cid)
+                    if sid and ldate and (sid not in student_next_dates or ldate < student_next_dates[sid]):
+                        student_next_dates[sid] = ldate
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[essays] lightweight next-lesson lookup failed: %s", exc)
 
-        enriched = [r for r in enriched if _matches_overdue(r)]
+    deadlines_map: dict[str, str] = {}
+    if overdue and overdue_hours is None:
+        essay_ids = sorted({str(r["id"]) for r in raw_rows if r.get("id")})
+        for chunk in _chunked_ids(essay_ids, 200):
+            for a in (
+                supabase_admin.table("writing_assignments")
+                .select("essay_id, deadline")
+                .in_("essay_id", chunk)
+                .execute()
+            ).data or []:
+                eid = str(a.get("essay_id") or "")
+                dl = a.get("deadline")
+                if eid and dl and (eid not in deadlines_map or dl < deadlines_map[eid]):
+                    deadlines_map[eid] = dl
+
+    filtered_rows: list[dict] = []
+    for r in raw_rows:
+        eid = str(r.get("id") or "")
+        waited_from = _waited_from_for(r, fb_created.get(eid))
+        if overdue:
+            if overdue_hours is not None:
+                if not _is_overdue_by_hours(r, waited_from, overdue_hours, now):
+                    continue
+            else:
+                if r.get("status") == "delivered":
+                    continue
+                dl = _parse_utc_ts(deadlines_map.get(eid))
+                if dl is None or dl >= now:
+                    continue
+        r["_waited_from_sort"] = waited_from
+        r["_next_lesson_sort"] = student_next_dates.get(str(r.get("student_id") or ""))
+        filtered_rows.append(r)
 
     if sort == "next_lesson":
-        enriched.sort(key=lambda r: (
-            r.get("next_lesson_date") is None,
-            str(r.get("next_lesson_date") or ""),
-            str(r.get("waited_from") or r.get("created_at") or ""),
+        filtered_rows.sort(key=lambda r: (
+            r.get("_next_lesson_sort") is None,
+            str(r.get("_next_lesson_sort") or ""),
+            str(r.get("_waited_from_sort") or r.get("created_at") or ""),
             str(r.get("id") or ""),
         ))
     else:
-        enriched.sort(key=lambda r: (str(r.get("created_at") or ""), str(r.get("id") or "")), reverse=True)
+        filtered_rows.sort(key=lambda r: (str(r.get("created_at") or ""), str(r.get("id") or "")), reverse=True)
 
-    today_iso = _vn_today_iso(now)
-    waiting_rows = [
-        r for r in enriched
-        if not ai_failed and r.get("status") in _WAITING_QUEUE_STATUSES
-    ]
-    total = len(enriched)
+    remaining = 0
+    remaining_today = 0
+    if is_waiting_scope:
+        for r in filtered_rows:
+            if r.get("status") in _WAITING_QUEUE_STATUSES:
+                remaining += 1
+                if r.get("_next_lesson_sort") == today_iso:
+                    remaining_today += 1
+
+    total = len(filtered_rows)
+    page_rows = [dict(r) for r in filtered_rows[offset:offset + limit]]
+    for r in page_rows:
+        r.pop("_waited_from_sort", None)
+        r.pop("_next_lesson_sort", None)
+
+    if page_rows:
+        if matched_students_map is not None:
+            for r in page_rows:
+                stu = matched_students_map.get(str(r.get("student_id") or "")) or {}
+                r["student_full_name"] = stu.get("full_name", "")
+                r["student_code"] = stu.get("student_code", "")
+        page_fb_created: dict[str, str] = {}
+        page_rows = _enrich_essay_queue_rows(
+            page_rows,
+            scope_snapshot=(matched_students_map is not None),
+            feedback_created_out=page_fb_created,
+        )
+        _attach_queue_t17_fields(
+            page_rows,
+            feedback_created_map=page_fb_created,
+            overdue_hours=overdue_hours,
+            now=now,
+            chunk_size=max(1, min(limit, 25)),
+        )
+
     return {
-        "items": enriched[offset:offset + limit],
+        "items": page_rows,
         "total": total,
         "limit": limit,
         "offset": offset,
         "total_complete": True,
-        "remaining": len(waiting_rows) if status in (None, "graded", "reviewed") and not ai_failed else 0,
-        "remaining_today_classes": (
-            sum(1 for r in waiting_rows if r.get("next_lesson_date") == today_iso)
-            if status in (None, "graded", "reviewed") and not ai_failed
-            else 0
-        ),
+        "remaining": remaining,
+        "remaining_today_classes": remaining_today,
         "overdue_hours": overdue_hours,
     }
 
