@@ -7,7 +7,7 @@ import {
   postBrowserJsonAt,
   postBrowserJsonAtWith,
 } from '@/lib/browser-api';
-import type { ApiGetJson, ApiPostJson } from '@/lib/openapi-contract';
+import type { ApiDeleteJson, ApiGetJson, ApiPatchJson, ApiPostJson } from '@/lib/openapi-contract';
 import type { components } from '@/types/api';
 
 export type LearnerDirectoryWire = ApiGetJson<'/admin/learners'>;
@@ -91,6 +91,49 @@ export function removeFromCohort(cohortId: string, studentId: string) {
   return deleteBrowserJsonAt(
     '/admin/cohorts/{cohort_id}/students/{student_id}',
     `/admin/cohorts/${encodeURIComponent(cohortId)}/students/${encodeURIComponent(studentId)}`,
+    undefined,
+    { rejectUnauthorized: true },
+  );
+}
+
+// Ghi chú chăm sóc (ADMINIA-0074 FR-032; G09-T11 / G09-T35).
+export type CareNotesWire = ApiGetJson<'/admin/learners/{ref}/care-notes'>;
+export type CareNoteWire = CareNotesWire['items'][number];
+export type CareNoteInWire = components['schemas']['CareNoteIn'];
+export type CareNotePatchWire = components['schemas']['CareNotePatch'];
+
+function verifiedCareNote(out: unknown): CareNoteWire {
+  if (typeof out === 'object' && out !== null && 'note' in out) {
+    const note = (out as { note?: unknown }).note;
+    if (typeof note === 'object' && note !== null && 'body' in note && typeof (note as { body?: unknown }).body === 'string') {
+      return note as CareNoteWire;
+    }
+  }
+  throw new Error('Máy chủ chưa xác nhận việc lưu ghi chú. Tải lại danh sách trước khi thử lại.');
+}
+
+export function getCareNotes(ref: string, signal?: AbortSignal): Promise<CareNotesWire> {
+  return getBrowserJsonAt('/admin/learners/{ref}/care-notes', `${refPath(ref)}/care-notes`, signal);
+}
+
+export async function createCareNote(ref: string, body: CareNoteInWire): Promise<CareNoteWire> {
+  const out = await postBrowserJsonAtWith('/admin/learners/{ref}/care-notes', `${refPath(ref)}/care-notes`, body);
+  return verifiedCareNote(out);
+}
+
+export async function updateCareNote(noteId: string, body: CareNotePatchWire): Promise<CareNoteWire> {
+  const out: ApiPatchJson<'/admin/care-notes/{note_id}'> = await patchBrowserJsonAt(
+    '/admin/care-notes/{note_id}',
+    `/admin/care-notes/${encodeURIComponent(noteId)}`,
+    body,
+  );
+  return verifiedCareNote(out);
+}
+
+export function deleteCareNote(noteId: string): Promise<ApiDeleteJson<'/admin/care-notes/{note_id}'>> {
+  return deleteBrowserJsonAt(
+    '/admin/care-notes/{note_id}',
+    `/admin/care-notes/${encodeURIComponent(noteId)}`,
     undefined,
     { rejectUnauthorized: true },
   );
