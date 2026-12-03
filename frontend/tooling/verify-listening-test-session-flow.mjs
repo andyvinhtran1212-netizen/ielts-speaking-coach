@@ -43,8 +43,6 @@ const state = {
   selfCheck: null,
   abandons: 0,
   leaseSeq: 0,
-  postLeaseReadbacks: 0,
-  lastReadbackLeaseSeq: 0,
 };
 // EXAMLISTENT-0070 T003: the second half runs the same fixture with the exam
 // room on (runtime config `examRoomSurfaces: ['listening']`, the production
@@ -193,10 +191,6 @@ await page.route('**/*', async (route) => {
       answers: [...state.answers].map(([q_num, user_answer]) => ({ q_num, user_answer })),
     } : null;
     if (inProgressDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, inProgressDelayMs));
-    if (attempt && leaseSeqAtRequest > 0 && leaseSeqAtRequest === state.leaseSeq) {
-      state.postLeaseReadbacks += 1;
-      state.lastReadbackLeaseSeq = leaseSeqAtRequest;
-    }
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -511,6 +505,9 @@ examRoomOn = true;
 Object.assign(state, { status: 'not_started', rendererAffinity: null, starts: 0, claims: 0, submits: 0, rejectQ2: false, selfCheck: null, abandons: 0 });
 state.answers.clear(); state.patches.length = 0; state.coreWrites.length = 0;
 const roomUrl = `${BASE}/listening/test/session?id=${TEST_ID}`;
+inProgressDelayMs = 80;
+onNextWriteLease = () => { state.answers.set(1, 'start-seeded'); };
+const { leaseSettled: startLeaseSettled, readbackSettled: startReadbackSettled } = armPostLeaseReadback('start-seeded');
 await page.goto(roomUrl, { waitUntil: 'domcontentloaded' });
 await page.locator('[data-exam-room-prestart]').waitFor();
 check('exam room: English pre-start screen with the existing rules',
@@ -518,6 +515,9 @@ check('exam room: English pre-start screen with the existing rules',
     && await page.getByText('The recording plays once. You cannot rewind or restart it.').isVisible());
 await page.getByRole('button', { name: 'Start test' }).click();
 await page.locator('[data-exam-room-listening]').waitFor();
+await Promise.all([startLeaseSettled, startReadbackSettled]);
+inProgressDelayMs = 0;
+await waitForRoomHydratedAnswer('start-seeded');
 const roomText = await page.locator('body').innerText();
 check('exam room: "Listening · <title>" and "Part 1 of 1", FocusShell header, no email, no countdown',
   roomText.includes('Listening · Native Listening fixture') && /Part 1 of 1/.test(roomText)
@@ -679,11 +679,17 @@ holdQ2Patch422 = {
   notifyArrived: notifyQ2Arrived,
   waitRelease: q2WaitRelease,
 };
-const q2Patch422 = page.waitForResponse((response) => (
-  response.request().method() === 'PATCH'
-  && new URL(response.url()).pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/answers`
-  && response.status() === 422
-));
+const q2Patch422 = page.waitForResponse((response) => {
+  if (response.request().method() !== 'PATCH') return false;
+  if (new URL(response.url()).pathname !== `/api/listening/tests/attempts/${ATTEMPT_ID}/answers`) return false;
+  if (response.status() !== 422) return false;
+  try {
+    const body = JSON.parse(response.request().postData() || '{}');
+    return body?.q_num === 2 && body?.user_answer === 'stuck';
+  } catch {
+    return false;
+  }
+});
 await page.getByLabel('Answer 2').fill('stuck');
 await page.evaluate(() => {
   window.__mockFlushed = [];
@@ -693,6 +699,8 @@ await page.evaluate(() => {
   window.postMessage({ type: 'mock-flush' }, window.location.origin);
 });
 await q2Arrived;
+// Give the page event loop time to handle mock-flush while the exact Q2 'stuck' PATCH stays held.
+await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 80)));
 const earlyFlushedCount = await page.evaluate(() => window.__mockFlushed.length);
 releaseQ2Patch();
 const q2Response = await q2Patch422;
