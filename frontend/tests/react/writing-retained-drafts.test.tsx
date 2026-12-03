@@ -1,7 +1,14 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+const authState: { status: string; user: { id: string } | null } = {
+  status: 'signed-in',
+  user: { id: 'u-1' },
+};
+vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => authState }));
+
 import {
+  WritingBehavior,
   createModalState,
   createPageState,
   keepModalLocalDraft,
@@ -9,6 +16,7 @@ import {
   reconcileSubmission,
   renderModal,
   renderRetainedDrafts,
+  saveDraft,
   submitFromModal,
 } from '@/app/(authed-writing)/writing/dashboard/writing-behavior';
 import { resetDraftSavers } from '@/lib/auth/draft-savers.mjs';
@@ -25,6 +33,8 @@ const SUBMITTED = [{ id: ASSIGNMENT, status: 'submitted', name: 'Task 2 practice
 beforeEach(() => {
   window.sessionStorage.clear();
   resetDraftSavers();
+  authState.status = 'signed-in';
+  authState.user = { id: ACCOUNT };
 });
 afterEach(() => {
   cleanup();
@@ -48,22 +58,40 @@ function setup() {
   const ms = createModalState(createPageState());
   ms.accountId = ACCOUNT;
   ms.assignmentId = ASSIGNMENT;
-  const api = {
+  const api: {
+    patchWith: ReturnType<typeof vi.fn>;
+    postWith: ReturnType<typeof vi.fn>;
+    get: ReturnType<typeof vi.fn>;
+    getWith: ReturnType<typeof vi.fn>;
+  } = {
     patchWith: vi.fn(),
-    postWith: vi.fn(async () => ({})),
+    postWith: vi.fn(async () => ackBody()),
     get: vi.fn(async () => ({ assignments: [], essays: [] })),
-    getWith: vi.fn(),
+    getWith: vi.fn(async (path: string) => api.get(path)),
   };
   (window as any).api = api;
   return { ms, api };
 }
 
+const TERMINAL_RECEIPT_STATUS = new Set(['submitted', 'grading', 'graded', 'reviewed', 'delivered', 'failed']);
+const ackBody = (status = 'submitted') => ({ essay_id: 'e-1', assignment_id: ASSIGNMENT, status });
+
 function receiptHelper(essayText: string) {
+  let current: any = null;
   const helper = {
-    read: () => null as any,
-    begin: vi.fn(() => ({ account: ACCOUNT, assignmentId: ASSIGNMENT, essayText, requestId: 'req-1' })),
-    normalizeAck: () => ({ isFlagged: false }),
-    remove: vi.fn(),
+    read: () => current,
+    begin: vi.fn((_acc: string, _asg: string, text: string) => {
+      if (!current) current = { account: ACCOUNT, assignmentId: ASSIGNMENT, essayText: essayText ?? text, requestId: '11111111-1111-4111-8111-111111111111' };
+      return current;
+    }),
+    normalizeAck: (raw: any, assignmentId: string) => {
+      if (!raw || typeof raw !== 'object') return null;
+      if (typeof raw.essay_id !== 'string' || !raw.essay_id) return null;
+      if (raw.assignment_id !== assignmentId || !TERMINAL_RECEIPT_STATUS.has(raw.status)) return null;
+      return { isFlagged: raw.is_flagged === true, message: typeof raw.message === 'string' ? raw.message : '' };
+    },
+    remove: vi.fn(() => { current = null; }),
+    list: vi.fn(() => (current ? [current] : [])),
   };
   (window as any).WritingSubmitReceipt = helper;
   return helper;
@@ -103,9 +131,9 @@ it('control: a copy that is exactly the acknowledged text is dropped', async () 
 it('P1: reconciling an older receipt after reload keeps a newer copy and drops an identical one', async () => {
   const { ms, api } = setup();
   const helper = receiptHelper('Old.');
-  (api as any).get.mockResolvedValue({ submitted: true });
+  (api as any).get.mockResolvedValue(ackBody());
   keepLocalDraft(window.sessionStorage, { accountId: ACCOUNT, assignmentId: ASSIGNMENT, text: 'Old. Newer.', base: BASE });
-  const receipt = { account: ACCOUNT, assignmentId: ASSIGNMENT, essayText: 'Old.', requestId: 'req-1' };
+  const receipt = { account: ACCOUNT, assignmentId: ASSIGNMENT, essayText: 'Old.', requestId: '11111111-1111-4111-8111-111111111111' };
 
   expect(await reconcileSubmission(receipt, api)).toBeTruthy();
   expect(helper.remove).toHaveBeenCalledWith(ACCOUNT, ASSIGNMENT);
@@ -193,11 +221,87 @@ it('P1: a submit whose reply was lost and is then reconciled keeps text typed af
   (document.getElementById('modal-essay-textarea') as HTMLTextAreaElement).value = 'Old. Typed while the reply was lost.';
   keepModalLocalDraft(ms);
   api.postWith.mockRejectedValueOnce(new Error('lost reply'));
-  api.get.mockResolvedValue({ submitted: true });
+  api.get.mockResolvedValue(ackBody());
 
   await submitFromModal(ms, true);
 
   expect(stored()?.text).toBe('Old. Typed while the reply was lost.');
+});
+
+it('autosave ack while a pending submit receipt holds older text keeps the newer text for retained drafts', async () => {
+  const { ms, api } = setup();
+  open(ms, 'Old.');
+  receiptHelper('Old.');
+  let rejectPost: (err: Error) => void = () => {};
+  api.postWith.mockImplementationOnce(() => new Promise((_res, rej) => { rejectPost = rej; }));
+  api.patchWith.mockResolvedValue({ assignment_id: ASSIGNMENT, updated_at: '2026-11-23T10:05:00+00:00' });
+  api.get.mockImplementation(async (path: string) => (path.includes('/submission?') ? ackBody() : { assignments: SUBMITTED, essays: [] }));
+
+  const area = document.getElementById('modal-essay-textarea') as HTMLTextAreaElement;
+  area.value = 'Old.';
+  const submitDone = submitFromModal(ms, true);
+
+  area.value = 'Old. Typed while submit POST is in flight.';
+  keepModalLocalDraft(ms);
+  await saveDraft(ms);
+  expect(stored()?.text).toBe('Old. Typed while submit POST is in flight.');
+
+  rejectPost(new Error('lost reply'));
+  await submitDone;
+
+  expect(ms.assignmentId).toBeNull();
+  expect(stored()?.text).toBe('Old. Typed while submit POST is in flight.');
+  expect((screen.getByLabelText('Task 2 practice') as HTMLTextAreaElement).value).toBe('Old. Typed while submit POST is in flight.');
+});
+
+it('account switch and sign-out remove the retained-drafts panel synchronously before paint', async () => {
+  const originalLocation = window.location;
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    value: { ...originalLocation, search: '', replace: vi.fn() },
+  });
+  try {
+    keepLocalDraft(window.sessionStorage, { accountId: ACCOUNT, assignmentId: ASSIGNMENT, text: 'Account one unsent.', base: BASE });
+    receiptHelper('x');
+    (window as any).WritingSubmitReceipt.remove();
+    const pendingRead = new Promise(() => {});
+    (window as any).api = {
+      get: vi.fn((path: string) => {
+        if (authState.user?.id === 'u-2') return pendingRead;
+        if (path.includes('/assignments')) return Promise.resolve({ assignments: SUBMITTED });
+        if (path.includes('/essays')) return Promise.resolve({ essays: [] });
+        if (path.includes('/permissions')) return Promise.resolve({ has_permission: true });
+        return Promise.resolve({ prompts: [] });
+      }),
+    };
+
+    const view = render(<div>
+      <div id="content" />
+      <section><div id="assignments-list" /></section>
+      <div id="essays-list" />
+      <div id="tip-modal" className="hidden"><h2 id="tip-modal-title" /><div id="tip-modal-meta" /><div id="tip-modal-body" /></div>
+      <WritingBehavior />
+    </div>);
+    await vi.waitFor(() => expect(panel()).not.toBeNull());
+
+    authState.user = { id: 'u-2' };
+    act(() => { view.rerender(<div><div id="content" /><section><div id="assignments-list" /></section><div id="essays-list" /><div id="tip-modal" className="hidden"><h2 id="tip-modal-title" /><div id="tip-modal-meta" /><div id="tip-modal-body" /></div><WritingBehavior /></div>); });
+    expect(panel()).toBeNull();
+
+    // Re-attach panel for signed-out transition check.
+    const list = document.getElementById('assignments-list')!;
+    const p = document.createElement('div');
+    p.id = 'retained-drafts';
+    list.parentElement!.insertBefore(p, list);
+    expect(panel()).not.toBeNull();
+
+    authState.status = 'signed-out';
+    authState.user = null;
+    act(() => { view.rerender(<div><div id="content" /><section><div id="assignments-list" /></section><div id="essays-list" /><div id="tip-modal" className="hidden"><h2 id="tip-modal-title" /><div id="tip-modal-meta" /><div id="tip-modal-body" /></div><WritingBehavior /></div>); });
+    expect(panel()).toBeNull();
+  } finally {
+    Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
+  }
 });
 
 it('a failed assignment list read removes the retained-drafts block instead of leaving a stale one', async () => {

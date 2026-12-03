@@ -324,13 +324,21 @@ function keepModalLocalDraft(ms: ModalState): boolean {
   });
 }
 
-/** After a server ack: drop the copy if it is that text, else rebase it. */
+/** After a server ack: drop the copy if it is that text (unless a pending receipt covers older text), else rebase it. */
 function settleModalLocalDraft(ms: ModalState, assignmentId: string, savedText: string, updatedAt: unknown) {
   if (typeof updatedAt === 'string' && updatedAt) ms.draftBase = updatedAt;
   const storage = draftStorage();
+  const pendingReceipt = (window as any).WritingSubmitReceipt?.read?.(ms.accountId, assignmentId);
   const local = readLocalDraft(storage, ms.accountId, assignmentId);
-  if (!local) return;
-  if (local.text === savedText) {
+  if (!local) {
+    if (pendingReceipt && pendingReceipt.essayText !== savedText && savedText.trim()) {
+      keepLocalDraft(storage, {
+        accountId: ms.accountId, assignmentId, text: savedText, base: ms.draftBase,
+      });
+    }
+    return;
+  }
+  if (local.text === savedText && (!pendingReceipt || pendingReceipt.essayText === local.text)) {
     clearLocalDraft(storage, ms.accountId, assignmentId);
   } else {
     keepLocalDraft(storage, {
@@ -2335,6 +2343,7 @@ export function WritingBehavior() {
     // Remove read-only content before an account/logout transition can paint.
     lifecycle.page.contentNavigation?.dispose();
     lifecycle.page.contentNavigation = null;
+    document.getElementById(RETAINED_DRAFTS_ID)?.remove();
   }, [status, user?.id, lifecycle]);
 
   // Cổng fail-closed (ADR-011) — dùng replace() để nút Back không dựng lại trang
