@@ -76,7 +76,7 @@ function Hub() {
     <VocabularyNav active={view} />
     {view === 'today' && <>
       <section className="vs-hero" aria-labelledby="vs-today"><p className="vs-eyebrow">Bước tiếp theo</p><h2 id="vs-today">{resumable ? 'Tiếp tục phiên đang học' : 'Chọn bộ từ để bắt đầu'}</h2>
-        <p>{resumable ? `${resumable.title} · đã làm ${resumable.answered}/${resumable.total}` : 'Bộ từ được giáo viên chuẩn bị cho khóa/lớp của bạn. Mở một bộ để chọn cách học.'}</p>
+        <p>{resumable ? `${resumable.title} · đã làm ${resumable.answered}/${resumable.total}` : 'Bộ từ được giáo viên chuẩn bị cho khoá/lớp của bạn. Mở một bộ để chọn cách học.'}</p>
         <Link className="av-button av-button-primary" href={resumable ? `/vocabulary/study/${resumable.id}` : '/vocabulary/hub?view=sets'}>{resumable ? 'Tiếp tục học' : 'Xem bộ từ của lớp'}</Link>
       </section>
       {catalog.error && <VocabError message={catalog.error} retry={catalog.retry} />}
@@ -86,8 +86,8 @@ function Hub() {
       <section className="vs-stats" aria-label="Lịch sử từ vựng cá nhân"><div><strong>{stats?.saved ?? '—'}</strong>Từ đã lưu</div><div><strong>{stats?.recalled ?? '—'}</strong>Từ đạt Quick Check</div><div><strong>{stats?.quizzes ?? '—'}</strong>Phiên Quick Check</div></section>
       {statsError && <p className="vs-meta" role="status">Chưa tải được lịch sử từ vựng cá nhân.</p>}
     </>}
-    {view === 'sets' && <section><h2>Bộ từ theo lớp</h2><p className="vs-meta">Khóa học và lớp học là phạm vi được phân; CEFR trên mỗi từ là độ khó ngôn ngữ.</p>
-      <label>Lọc theo khóa học<select value={course} onChange={e => setCourse(e.target.value)}><option value="">Tất cả bộ được phân</option>{data?.courses.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+    {view === 'sets' && <section><h2>Bộ từ theo lớp</h2><p className="vs-meta">Khoá học và lớp học là phạm vi được phân; CEFR trên mỗi từ là độ khó ngôn ngữ.</p>
+      <label>Lọc theo khoá học<select value={course} onChange={e => setCourse(e.target.value)}><option value="">Tất cả bộ được phân</option>{data?.courses.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
       {catalog.error ? <VocabError message={catalog.error} retry={catalog.retry} /> : !data ? <p role="status">Đang tải bộ từ…</p> : sets.length ? <div className="vs-grid">{sets.map(s => <SetTile key={s.id} set={s} courseNames={names(s.course_ids, s.cohort_ids)} />)}</div> : <p className="vs-empty">Chưa có bộ từ trong lựa chọn này.</p>}
     </section>}
     {view === 'review' && <>

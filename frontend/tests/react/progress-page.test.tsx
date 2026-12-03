@@ -26,6 +26,12 @@ const DATA: Record<string, unknown> = {
     { id: 'e1', status: 'delivered', overall_band_score: 6.5 },
   ] },
   '/api/listening/overview': { programmes: [{ completed_form_count: 3 }, { completed_form_count: 2 }], recent: [{ checked_count: 10, correct_count: 7 }] },
+  '/api/student/skill-hub': {
+    skill: 'reading',
+    catalog: [{ group: 'test', label: 'Đề đầy đủ', count: 10, done: 3, href: '/reading/test' }, { group: 'mini', label: 'Đề ngắn', count: 5, done: 1, href: '/reading/mini-test' }],
+    history: [{ submitted_at: '2026-11-28T10:00:00Z', title: 'Cam 19 Test 1', kind: 'full', source: 'auto', result: { band: 7.5, correct: 34, total: 40, pending: false }, href: '/reading/review?attempt_id=r1' }],
+    degraded: [],
+  },
   '/api/quiz/progress': { banks: [], recent_sessions: [{ total_questions: 20, total_correct: 18 }], totals: { sessions: 9 } },
 };
 
@@ -93,9 +99,12 @@ describe('/progress', () => {
     expect(screen.getByText('Gần nhất: Band 6.5 · 1 bài đang chấm')).toBeTruthy();
     expect(screen.getByText('5 bài trong lộ trình nghe')).toBeTruthy();
     expect(screen.getByText('Gần nhất: Đúng 7 trên 10 câu')).toBeTruthy();
+    expect(screen.getByText('4 bài đã làm')).toBeTruthy();
+    expect(screen.getByText('Gần nhất: Band 7.5')).toBeTruthy();
     expect(screen.getByText('9 lượt luyện')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Reading' })).toBeTruthy();
     expect(urls).toContain('/sessions?status=completed&page=1&page_size=5');
+    expect(urls).toContain('/api/student/skill-hub?skill=reading');
     expect(urls).toContain('/api/quiz/progress?skill_area=vocab');
     expect(document.body.textContent).not.toMatch(/0\/0|—/);
   });

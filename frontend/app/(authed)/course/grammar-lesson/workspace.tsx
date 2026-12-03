@@ -128,7 +128,7 @@ export function AssignedGrammarLesson() {
     </section>
     <section className="agl-card" aria-labelledby="practice-title"><h2 id="practice-title">2. Luyện tập</h2>
       {lesson.status === 'scheduled' && <p role="status">Bài chưa đến giờ mở.</p>}
-      {lesson.status === 'paused' && <p role="status">Bài đang tạm khóa. Tiến độ đã lưu vẫn được giữ lại.</p>}
+      {lesson.status === 'paused' && <p role="status">Bài đang tạm khoá. Tiến độ đã lưu vẫn được giữ lại.</p>}
       {lesson.status === 'expired' && <p role="status">Bài đã hết hạn. Những câu đã làm vẫn được giữ để xem lại.</p>}
       {lesson.status === 'completed' && <p className="agl-result" role="status">Đã hoàn thành: {lesson.correct_count}/{objectiveCount} câu đúng ({Math.round(lesson.correct_count / objectiveCount * 100)}%){Boolean(lesson.writing_count) && ` phần trắc nghiệm. Phần viết: đã lưu ${lesson.writing_answered_count}/${lesson.writing_count} câu, chưa chấm điểm`}. Xem lại phần chữa bài bên dưới.</p>}
       {lesson.status === 'not_started' && <button className="av-button av-button-primary" type="button" onClick={() => void start()} disabled={busy || !hasTeaching}>{busy ? 'Đang mở…' : 'Bắt đầu luyện tập'}</button>}

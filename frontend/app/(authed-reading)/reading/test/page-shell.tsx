@@ -28,10 +28,10 @@ export function ReadingTestShell({ children, totalCount = '—' }: ReadingTestSh
 
         {/* Library switcher: L1 ↔ L2 ↔ L3 (Sprint 20.6 adds the Full Test entry). Changed /pages/reading-vocab.html → /reading/vocab */}
         <nav className="rv-libnav" aria-label="Reading libraries">
-          <Link className="rv-libnav__link" href="/reading/vocab">Vocab Reading</Link>
-          <Link className="rv-libnav__link" href="/reading/skill">Skill Practice</Link>
-          <a className="rv-libnav__link is-active" aria-current="page">Full Tests</a>
-          <Link className="rv-libnav__link" href="/reading/mini-test">Mini Tests</Link>
+          <Link className="rv-libnav__link" href="/reading/vocab">Đọc theo từ vựng</Link>
+          <Link className="rv-libnav__link" href="/reading/skill">Luyện theo dạng</Link>
+          <a className="rv-libnav__link is-active" aria-current="page">Đề đầy đủ</a>
+          <Link className="rv-libnav__link" href="/reading/mini-test">Đề ngắn</Link>
         </nav>
 
         {children}

@@ -185,7 +185,7 @@
       el.innerHTML =
         '<div class="col-span-3 py-12 text-center">' +
         '<p class="text-white/40 mb-2">Không tìm thấy kết quả cho ' + q + '</p>' +
-        '<p class="text-white/30 text-sm">Thử từ khóa khác: ' +
+        '<p class="text-white/30 text-sm">Thử từ khoá khác: ' +
         '<a href="?q=present+perfect" class="text-teal-light hover:underline">present perfect</a>, ' +
         '<a href="?q=conditionals" class="text-teal-light hover:underline">conditionals</a>, ' +
         '<a href="?q=passive" class="text-teal-light hover:underline">passive voice</a>' +
@@ -957,7 +957,7 @@
     if (!q) {
       if (headingEl) headingEl.textContent = 'Tìm kiếm Grammar';
       if (countEl)   countEl.textContent = '';
-      if (listEl)    listEl.innerHTML = '<p class="text-white/40 text-sm col-span-3 py-8 text-center">Nhập từ khóa để tìm kiếm.</p>';
+      if (listEl)    listEl.innerHTML = '<p class="text-white/40 text-sm col-span-3 py-8 text-center">Nhập từ khoá để tìm kiếm.</p>';
       _show('search-container');
       _hide('search-skeleton');
       return;

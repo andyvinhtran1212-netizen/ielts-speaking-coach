@@ -33,10 +33,10 @@ export function ReadingSkillShell({
 
         {/* Library switcher: L1 ↔ L2 ↔ L3 (Sprint 20.6 adds the Full Test entry). Changed /pages/reading-vocab.html → /reading/vocab */}
         <nav className="rv-libnav" aria-label="Reading libraries">
-          <Link className="rv-libnav__link" href="/reading/vocab">Vocab Reading</Link>
-          <a className="rv-libnav__link is-active" aria-current="page">Skill Practice</a>
-          <Link className="rv-libnav__link" href="/reading/test">Full Tests</Link>
-          <Link className="rv-libnav__link" href="/reading/mini-test">Mini Tests</Link>
+          <Link className="rv-libnav__link" href="/reading/vocab">Đọc theo từ vựng</Link>
+          <a className="rv-libnav__link is-active" aria-current="page">Luyện theo dạng</a>
+          <Link className="rv-libnav__link" href="/reading/test">Đề đầy đủ</Link>
+          <Link className="rv-libnav__link" href="/reading/mini-test">Đề ngắn</Link>
         </nav>
 
         {children}

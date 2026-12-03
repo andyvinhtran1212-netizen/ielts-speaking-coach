@@ -235,3 +235,24 @@ export function grammarKnowledgeHref(ref) {
   const anchor = text(ref.anchor);
   return `/grammar/${encodeURIComponent(text(ref.category))}/${encodeURIComponent(text(ref.slug))}${anchor ? `#${encodeURIComponent(anchor)}` : ''}`;
 }
+
+/**
+ * Footer "Làm gì tiếp" links after a submitted Reading review (XemLaiBaiLam.dc.html, D-017).
+ * Never emits a "Bài tiếp" guess or a retry link for admin previews, anon shares, or mock sittings.
+ */
+export function readingReviewNextActions(data, params) {
+  if (!data || data.preview) return null;
+  const backTarget = readingReviewBackTarget(params);
+  const backLabel = !params?.from || params.from === 'full' || params.from === 'mini'
+    ? 'Về danh sách đề'
+    : backTarget.label.replace(/^←\s*/, 'Về ');
+  const canRetry = Boolean(text(data.testId)) && !params?.anonId && params?.from !== 'mock';
+  return {
+    retry: canRetry ? {
+      href: `/core-player/launch?surface=reading_exam&test_id=${encodeURIComponent(text(data.testId))}`,
+      label: 'Làm lại bài này',
+      note: 'Lượt mới không xoá lượt này; câu trả lời cũ không điền sẵn.',
+    } : null,
+    back: { href: backTarget.href, label: backLabel },
+  };
+}

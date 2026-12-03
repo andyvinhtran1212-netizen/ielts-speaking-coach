@@ -42,7 +42,7 @@ describe('/grammar/search native ownership', () => {
   });
 
   test('giữ đủ empty/result contract và React tự escape query/backend text', () => {
-    assert.match(PAGE, /Nhập từ khóa để tìm kiếm\./);
+    assert.match(PAGE, /Nhập từ khoá để tìm kiếm\./);
     assert.match(PAGE, /Kết quả cho/);
     assert.match(PAGE, /articles\.length \? `\$\{articles\.length\} kết quả`/);
     assert.match(CARDS, /Không tìm thấy kết quả cho/);

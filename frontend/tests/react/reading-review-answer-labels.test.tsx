@@ -136,4 +136,22 @@ it('keeps an admin preview without filters or outcome totals', async () => {
   expect(await screen.findByText(/^2 câu trong đề · /)).toBeTruthy();
   expect(screen.queryByRole('group', { name: 'Lọc kết quả câu hỏi' })).toBeNull();
   expect(screen.queryByText(/câu bỏ trống/)).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Làm gì tiếp' })).toBeNull();
+});
+
+it('renders "Làm gì tiếp" retry and library links on submitted student reviews without guessing a next paper', async () => {
+  getWith.mockResolvedValue({
+    attempt_id: 'label-fixture', status: 'submitted', test_id: 'RD-NEXT-1', title: 'Reading next',
+    score: 1, max_score: 2, band_estimate: 5, skill_breakdown: {},
+    passages: [{ passage_order: 1, title: 'Source', body_markdown: 'Source text.' }],
+    review: [
+      { q_num: 1, passage_order: 1, correct: true, user_answer: 'A', expected: 'A', prompt: 'One' },
+      { q_num: 2, passage_order: 1, correct: false, user_answer: 'B', expected: 'C', prompt: 'Two' },
+    ],
+  });
+  render(<ReadingReviewWorkspace />);
+  const nextSection = await screen.findByRole('region', { name: 'Làm gì tiếp' });
+  expect(within(nextSection).getByRole('link', { name: 'Làm lại bài này' }).getAttribute('href')).toBe('/core-player/launch?surface=reading_exam&test_id=RD-NEXT-1');
+  expect(within(nextSection).getByRole('link', { name: 'Về danh sách đề' }).getAttribute('href')).toBe('/reading/test');
+  expect(within(nextSection).queryByText(/Bài tiếp/)).toBeNull();
 });

@@ -16,6 +16,7 @@ import {
   isContentExpired,
   isFeatureDisabled,
   listeningRow,
+  readingRow,
   speakingRow,
   vocabRow,
   writingRow,
@@ -102,6 +103,20 @@ describe('progress model (FR-077)', () => {
     assert.equal(listeningRow({ programmes: [{ completed_form_count: 1 }], recent: [] }).warning, undefined);
     assert.deepEqual(vocabRow({ totals: { sessions: 0 }, recent_sessions: [] }), { done: 'Chưa luyện lượt nào', result: null });
     assert.equal(vocabRow({}), null);
+    assert.deepEqual(readingRow({
+      skill: 'reading',
+      catalog: [{ group: 'test', label: 'Đề đầy đủ', count: 10, done: 3, href: '/reading/test' }],
+      history: [{ title: 'T1', result: { band: 7.0, correct: 31, total: 40, pending: false }, href: '/reading/review?attempt_id=1' }],
+      degraded: [],
+    }), { done: '3 bài đã làm', result: 'Band 7.0' });
+    assert.deepEqual(readingRow({
+      skill: 'reading',
+      catalog: [{ group: 'mini', label: 'Đề ngắn', count: 5, done: 1, href: '/reading/mini-test' }],
+      history: [{ title: 'M1', result: { band: null, correct: 11, total: 13, pending: false }, href: '/reading/review?attempt_id=2' }],
+      degraded: ['history'],
+    }), { done: '1 bài đã làm', result: 'Đúng 11 trên 13 câu', warning: 'Một phần số liệu Reading chưa tải được, số trên có thể thiếu.' });
+    assert.equal(readingRow({ skill: 'reading', catalog: [], history: [], degraded: ['catalog'] }), null);
+    assert.equal(readingRow(null), null);
   });
 
   test('goal, kill switch and content_expired detection', () => {

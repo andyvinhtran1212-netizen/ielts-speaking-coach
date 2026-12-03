@@ -59,7 +59,7 @@ function NoResults({ query }: { query: string }) {
     <div className={styles.empty}>
       <p className={styles.itemText}>Không tìm thấy kết quả cho &quot;<strong>{query}</strong>&quot;.</p>
       <p className={styles.itemMeta}>
-        Thử từ khóa khác:{' '}
+        Thử từ khoá khác:{' '}
         {SUGGESTIONS.map((s, i) => (
           <span key={s.q}>
             {i ? ', ' : null}
@@ -134,7 +134,7 @@ async function SearchResults({ searchParams }: { searchParams: SearchParams }) {
       <div id="search-results-list">
         {query
           ? <ResultList articles={articles} query={query} />
-          : <p className={styles.empty}>Nhập từ khóa để tìm kiếm.</p>}
+          : <p className={styles.empty}>Nhập từ khoá để tìm kiếm.</p>}
       </div>
     </main>
   );
