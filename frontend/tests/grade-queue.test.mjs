@@ -65,9 +65,9 @@ describe('queue.html — status tabs + overdue overlay (cross-cutting)', () => {
     assert.equal(Q.shouldPollWritingQueue(F({ status: 'graded' })), false);
     assert.match(JS, /if \(!shouldPollWritingQueue\(filters\)\) return;\s*const timer = window\.setInterval\(/);
   });
-  test('F1: in-flight rows (pending/grading) open the status poller, not grade', () => {
-    assert.match(Q.writingQueueDestination({ id: 'e1', status: 'grading' }, F({})), /^\/admin\/writing\/status\?essay_id=e1&/);
-    assert.match(Q.writingQueueDestination({ id: 'e1', status: 'pending' }, F({})), /^\/admin\/writing\/status\?essay_id=e1&/);
+  test('F1: in-flight rows (pending/grading) open the status poller inside grade', () => {
+    assert.match(Q.writingQueueDestination({ id: 'e1', status: 'grading' }, F({})), /^\/admin\/writing\/grade\?essay_id=e1&panel=status&/);
+    assert.match(Q.writingQueueDestination({ id: 'e1', status: 'pending' }, F({})), /^\/admin\/writing\/grade\?essay_id=e1&panel=status&/);
   });
 });
 
@@ -82,8 +82,8 @@ describe('queue.html — table + row → grade.html + queue-context', () => {
     assert.match(Q.writingQueueDestination({ id: 'e 1', status: 'graded' }, F({})), /^\/admin\/writing\/grade\?essay_id=e\+1&/);
     assert.match(JS, /window\.location\.href = writingQueueDestination\(row, filters\)/);
   });
-  test('writes sessionStorage queue-context {ids,i,status} on open (for PR-3)', () => {
-    assert.match(JS, /sessionStorage\.setItem\(QUEUE_KEY, JSON\.stringify\(\{ accountId: profile\.id, contextKey: writingQueueSearch\(filters\), ids, i: ids\.indexOf\(row\.id\) \}\)\)/);
+  test('writes sessionStorage queue-context {ids,i,remaining} on open (for grade nav + counter)', () => {
+    assert.match(JS, /sessionStorage\.setItem\(QUEUE_KEY, JSON\.stringify\(\{\s*accountId: profile\.id,\s*contextKey: writingQueueSearch\(filters\),\s*ids,\s*i: ids\.indexOf\(row\.id\),\s*remaining,\s*remainingTodayClasses,\s*\}\)\)/);
     assert.match(JS, /const ids = visibleRows\.map\(\(item\) => item\.id\)/);
     assert.match(JS, /const QUEUE_KEY = 'gradeQueue'/);
   });
@@ -112,7 +112,7 @@ describe('queue.html — bulk-deliver (reviewed-only, partial-success, refetch)'
   });
   test('bulk POSTs to bulk-mark-delivered then refetches canonical', () => {
     assert.match(JS, /'\/admin\/writing\/essays\/bulk-mark-delivered', \{ essay_ids: action\.ids \}/);
-    assert.match(JS, /const canonical = await loadQueue\(filters, true\)/);
+    assert.match(JS, /const loaded = await loadQueue\(filters, true\)/);
   });
   test('bulk UI enabled ONLY on the reviewed lane', () => {
     assert.match(JS, /const bulkable = filters\.lane === 'reviewed'/);
@@ -122,7 +122,7 @@ describe('queue.html — bulk-deliver (reviewed-only, partial-success, refetch)'
     assert.deepEqual(Q.normalizeBulkDelivery({ delivered: ['a'], skipped: [{ id: 'b' }], delivered_count: 1, skipped_count: 1 }, ['a', 'b']),
       { delivered: ['a'], skipped: [{ id: 'b', status: null, reason: null }] });
     assert.equal(Q.normalizeBulkDelivery({ delivered: ['a'], skipped: [], delivered_count: 2, skipped_count: 0 }, ['a']), null);
-    assert.match(JS, /Đã trả \$\{result\.delivered\.length\} bài; \$\{result\.skipped\.length\} bài bị backend bỏ qua/);
+    assert.match(JS, /Đã trả \$\{result\.delivered\.length\} bài; \$\{result\.skipped\.length\} bài bị máy chủ bỏ qua/);
   });
   test('select-all + per-row checkbox feed a selection Set', () => {
     assert.match(HTML, /id="q-select-all"/);
@@ -141,7 +141,7 @@ describe('queue.html — Mock (bài thi) review lane', () => {
   test('every lane sends &mock= — regular lanes exclude, Mock lane includes', () => {
     assert.match(Q.writingQueueApiPath(F({ status: 'graded' })), /&mock=false/);
     assert.equal(Q.writingQueueApiPath(F({ mocklane: '1' })), '/admin/writing/essay-queue?limit=25&offset=0&mock=true');
-    assert.match(JS, /const setLane = \(lane: QueueLane\) => navigate\(\{ \.\.\.filters, lane, overdue: false \}\)/);
+    assert.match(JS, /const setFilterTab = \(item: typeof LANES\[number\]\) => navigate\(\{[\s\S]*?lane: item\.lane,[\s\S]*?overdue: false/);
   });
   test('bulk-deliver never offered on the Mock lane', () => {
     assert.match(JS, /const bulkable = filters\.lane === 'reviewed'/);   // the mock lane is never 'reviewed'
@@ -154,7 +154,7 @@ describe('queue.html — Mock (bài thi) review lane', () => {
   test('pending mock essay offers grade-anyway + skip; actions intercept row-open', () => {
     // Actions are their own buttons (rows open only through their own button),
     // each behind a confirm dialog.
-    assert.match(JS, /filters\.lane === 'mock' && row\.status === 'pending' && !row\.gradingSkippedAt && <>/);
+    assert.match(JS, /\(filters\.lane === 'mock' \|\| Boolean\(row\.sittingId\)\) && row\.status === 'pending' && !row\.gradingSkippedAt/);
     assert.match(JS, /onClick=\{\(\) => setConfirm\(\{ kind: 'grade', row \}\)\}/);
     assert.match(JS, /\{short && <button[^>]*onClick=\{\(\) => setConfirm\(\{ kind: 'skip', row \}\)\}>Bỏ qua<\/button>\}/);
   });

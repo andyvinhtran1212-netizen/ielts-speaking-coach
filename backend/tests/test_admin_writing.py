@@ -442,6 +442,31 @@ def test_paginated_queue_enforces_bounded_page_size(suffix, expected_limit, expe
         assert mock_page.call_args.kwargs["limit"] == expected_limit
 
 
+def test_paginated_queue_passes_t17_sort_mock_exam_and_ai_failed():
+    payload = {
+        "items": [], "total": 0, "limit": 25, "offset": 0, "total_complete": True,
+        "remaining": 0, "remaining_today_classes": 0, "overdue_hours": 48,
+    }
+    mock_exam = "00000000-0000-0000-0000-0000000000e1"
+    with patch("routers.admin_writing.require_admin",
+               new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.ops_thresholds.get",
+               new=AsyncMock(return_value={"writing_review_hours": 48})), \
+         patch("routers.admin_writing.essay_service.list_essays_page",
+               return_value=payload) as mock_page:
+        r = _client().get(
+            f"/admin/writing/essay-queue?sort=next_lesson&mock_exam_id={mock_exam}&ai_failed=1",
+            headers=_ADMIN_AUTH,
+        )
+    assert r.status_code == 200, r.text
+    assert mock_page.call_args.kwargs == {
+        "status": None, "cohort_id": None, "mock": None,
+        "query": None, "overdue": False, "limit": 25, "offset": 0,
+        "sort": "next_lesson", "mock_exam_id": mock_exam, "ai_failed": True,
+        "overdue_hours": 48,
+    }
+
+
 def test_get_essay_returns_detail():
     detail = {"id": _ESSAY_ID, "status": "graded", "feedback": {"overall_band_score": 7.0}}
     with patch("routers.admin_writing.require_admin",

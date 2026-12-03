@@ -16529,10 +16529,17 @@ export interface components {
             cohort_lookup_failed: boolean;
             code_summary: components["schemas"]["AdminUserCodeSummaryOut"];
         };
+        /** AdminWritingQueueCohortOut */
+        AdminWritingQueueCohortOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+        };
         /** AdminWritingQueuePageOut */
         AdminWritingQueuePageOut: {
             /** Items */
-            items: components["schemas"]["AdminWritingQueueRowOut"][];
+            items: components["schemas"]["AdminWritingQueuePageRowOut"][];
             /** Total */
             total: number;
             /** Limit */
@@ -16541,6 +16548,88 @@ export interface components {
             offset: number;
             /** Total Complete */
             total_complete: boolean;
+            /**
+             * Remaining
+             * @default 0
+             */
+            remaining: number;
+            /**
+             * Remaining Today Classes
+             * @default 0
+             */
+            remaining_today_classes: number;
+            /** Overdue Hours */
+            overdue_hours?: number | null;
+        };
+        /** AdminWritingQueuePageRowOut */
+        AdminWritingQueuePageRowOut: {
+            /** Id */
+            id: string;
+            /** Student Id */
+            student_id: string;
+            /**
+             * Task Type
+             * @enum {string}
+             */
+            task_type: "task1_academic" | "task1_general" | "task2";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "grading" | "graded" | "reviewed" | "delivered" | "failed";
+            /** Analysis Level */
+            analysis_level: number;
+            /** Selected Model */
+            selected_model: string;
+            /** Word Count */
+            word_count: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Delivered At */
+            delivered_at?: string | null;
+            /** Error Message */
+            error_message?: string | null;
+            /** Sitting Id */
+            sitting_id?: string | null;
+            /** Grading Skipped At */
+            grading_skipped_at?: string | null;
+            /** Student Full Name */
+            student_full_name?: string | null;
+            /** Student Code */
+            student_code?: string | null;
+            /** Band */
+            band?: number | null;
+            /** Deadline */
+            deadline?: string | null;
+            /** Task1 Image Missing */
+            task1_image_missing: boolean;
+            cohort?: components["schemas"]["AdminWritingQueueCohortOut"] | null;
+            /** Waited From */
+            waited_from?: string | null;
+            /** Next Lesson Date */
+            next_lesson_date?: string | null;
+            /** Overdue */
+            overdue?: boolean | null;
+            review?: components["schemas"]["AdminWritingQueueReviewOut"] | null;
+        };
+        /** AdminWritingQueueReviewOut */
+        AdminWritingQueueReviewOut: {
+            /** Id */
+            id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "claimed" | "edited" | "delivered" | "released";
+            /** Claimed By */
+            claimed_by?: string | null;
+            /** Claimed By Name */
+            claimed_by_name?: string | null;
+            /** Claimed At */
+            claimed_at?: string | null;
         };
         /** AdminWritingQueueRowOut */
         AdminWritingQueueRowOut: {
@@ -36684,6 +36773,9 @@ export interface operations {
                 status?: string | null;
                 cohort_id?: string | null;
                 mock?: boolean | null;
+                mock_exam_id?: string | null;
+                ai_failed?: boolean;
+                sort?: string | null;
                 q?: string | null;
                 overdue?: boolean;
                 limit?: number;

@@ -120,7 +120,7 @@ describe('/admin/writing/grade — state + persistence contract', () => {
     assert.match(BEHAVIOR, /instructor-context-warning/);
     assert.match(BEHAVIOR, /Không tải được trạng thái instructor/);
     assert.match(BEHAVIOR, /Lỗi deliver: \$\{messageOf\(caught\)\}/);
-    assert.match(BEHAVIOR, /Lỗi release: \$\{messageOf\(caught\)\}/);
+    assert.match(BEHAVIOR, /Lỗi thả bài: \$\{messageOf\(caught\)\}/);
     assert.match(BEHAVIOR, /Lỗi lưu note: \$\{messageOf\(caught\)\}/);
     assert.match(LEGACY, /panel\.classList\.remove\('hidden', 'locked', 'delivered'\)/);
   });

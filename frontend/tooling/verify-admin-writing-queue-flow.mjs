@@ -71,6 +71,11 @@ await page.route('**/*', async (route) => {
     const row = [...regular, ...mockRows].find((item) => item.id === statusRead[1]);
     return row ? json({ essay_id: row.id, status: row.status }) : json({ detail: 'not found' }, 404);
   }
+  const detailRead = parsed.pathname.match(/^\/admin\/writing\/essays\/([^/]+)$/);
+  if (method === 'GET' && detailRead) {
+    const row = [...regular, ...mockRows].find((item) => item.id === detailRead[1]);
+    return row ? json({ id: row.id, status: row.status, task_type: row.task_type, essay_text: 'Sample essay.', created_at: row.created_at, student: { full_name: row.student_full_name, student_code: row.student_code }, feedback: null }) : json({ detail: 'not found' }, 404);
+  }
   const skip = parsed.pathname.match(/^\/admin\/mock-exams\/writing\/essays\/([^/]+)\/skip-grading$/);
   if (method === 'POST' && skip) {
     mockRows = mockRows.map((row) => row.id === skip[1] ? { ...row, grading_skipped_at: now.toISOString() } : row);
@@ -81,7 +86,7 @@ await page.route('**/*', async (route) => {
 await stubAdminMfaStatus(page);
 
 await page.goto(`${BASE}/admin/writing/queue?status=reviewed`, { waitUntil: 'domcontentloaded' });
-await page.getByRole('heading', { name: 'Hàng chờ chấm', exact: true }).waitFor();
+await page.getByRole('heading', { name: 'Bài chờ duyệt', exact: true }).waitFor();
 await page.getByText('Learner Two', { exact: true }).waitFor();
 check('admin gate và reviewed lane dùng đúng canonical scope', requests.some((item) => item.path === '/auth/me') && requests.some((item) => item.path === QUEUE_PATH && item.search.includes('status=reviewed') && item.search.includes('mock=false')));
 check('hostile API text được escape trong bảng và lớp', await page.locator('.awq-table img').count() === 0 && await page.locator('.awq-toolbar img').count() === 0 && await page.evaluate(() => !window.__queueXss));
@@ -108,7 +113,7 @@ check('bulk action mở dialog có focus trap thay vì confirm()', await page.ge
 const readsBeforeBulk = listReads;
 await page.getByRole('button', { name: 'Trả bài đã chọn' }).last().click();
 await page.getByText('Đã trả 2 bài và đồng bộ lại từ máy chủ.', { exact: true }).waitFor();
-check('bulk success chỉ hiện sau canonical readback', listReads > readsBeforeBulk && await page.getByText('Lane này đang trống', { exact: true }).count() === 1);
+check('bulk success chỉ hiện sau canonical readback', listReads > readsBeforeBulk && await page.getByText('Mục này đang trống', { exact: true }).count() === 1);
 
 await page.getByRole('button', { name: /^Đã trả/ }).click();
 await page.waitForURL((url) => url.searchParams.get('status') === 'delivered');
@@ -118,7 +123,7 @@ await page.getByRole('button', { name: 'Làm mới' }).click();
 await page.getByText('Đang hiển thị snapshot gần nhất.', { exact: true }).waitFor();
 check('refresh lỗi giữ snapshot đúng filter và báo dữ liệu cũ', await page.getByText('Learner Two', { exact: true }).count() === 1);
 
-await page.getByRole('button', { name: /^Mock Writing/ }).click();
+await page.getByRole('button', { name: /^Thi thử/ }).click();
 await page.waitForURL((url) => url.searchParams.get('mocklane') === '1');
 await page.getByText('Mock Short Grade', { exact: true }).waitFor();
 const pendingRead = page.waitForResponse((response) => new URL(response.url()).pathname === QUEUE_PATH && new URL(response.url()).searchParams.get('status') === 'pending');
@@ -148,7 +153,7 @@ await gradingRead;
 await page.getByText('Mock Short Grade', { exact: true }).waitFor();
 const gradingReadsBeforePoll = requests.filter((item) => item.path === QUEUE_PATH && item.search.includes('status=grading')).length;
 mockRows = mockRows.map((row) => row.id === 'm1' ? { ...row, status: 'graded' } : row);
-await page.getByText('Lane này đang trống', { exact: true }).waitFor({ timeout: 12000 });
+await page.getByText('Mục này đang trống', { exact: true }).waitFor({ timeout: 12000 });
 check('nhóm Mock đang chấm tự poll và loại bài đã chuyển sang graded', requests.filter((item) => item.path === QUEUE_PATH && item.search.includes('status=grading')).length > gradingReadsBeforePoll);
 const restoredMockRead = page.waitForResponse((response) => new URL(response.url()).pathname === QUEUE_PATH && !new URL(response.url()).searchParams.has('status'));
 await mockStatusFilter.selectOption('all');
@@ -181,7 +186,7 @@ check('bài Pending trang 2 được xác minh bằng essay ID rồi làm mới 
 
 await page.setViewportSize({ width: 1440, height: 900 });
 const desktop = await page.evaluate(() => ({ overflow: document.documentElement.scrollWidth > innerWidth, lanes: getComputedStyle(document.querySelector('.awq-lanes')).gridTemplateColumns.split(' ').length, table: getComputedStyle(document.querySelector('.awq-table')).display }));
-check('desktop giữ sáu lane, bảng và không tràn ngang', !desktop.overflow && desktop.lanes === 6 && desktop.table === 'table', JSON.stringify(desktop));
+check('desktop giữ bảy lane, bảng và không tràn ngang', !desktop.overflow && desktop.lanes === 7 && desktop.table === 'table', JSON.stringify(desktop));
 await page.setViewportSize({ width: 768, height: 900 });
 check('tablet hàng chờ không tràn viewport', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 await page.setViewportSize({ width: 390, height: 844 });
@@ -221,10 +226,10 @@ await page.goBack();
 await page.getByText('Fifty-first Pending', { exact: true }).waitFor();
 check('đổi cỡ trang reset về trang 1; Back khôi phục trang 2 cỡ 50', new URL(page.url()).searchParams.get('page') === '2' && new URL(page.url()).searchParams.get('page_size') === '50' && await page.getByLabel('Số dòng').inputValue() === '50');
 await page.locator('tr', { hasText: 'Fifty-first Pending' }).getByRole('button', { name: 'Xem tiến trình' }).click();
-await page.waitForURL((url) => url.pathname === '/admin/writing/status');
+await page.waitForURL((url) => url.pathname === '/admin/writing/grade' && url.searchParams.get('panel') === 'status');
 const statusUrl = new URL(page.url());
-check('Queue mở Status với toàn bộ context URL', statusUrl.searchParams.get('from') === 'queue' && statusUrl.searchParams.get('mocklane') === '1' && statusUrl.searchParams.get('embed') === '1' && statusUrl.searchParams.get('queue_status') === 'pending' && statusUrl.searchParams.get('page') === '2' && statusUrl.searchParams.get('page_size') === '50');
-await page.getByRole('link', { name: 'Quay lại Queue' }).click();
+check('Queue mở Status trong workspace chấm với toàn bộ context URL', statusUrl.searchParams.get('from') === 'queue' && statusUrl.searchParams.get('mocklane') === '1' && statusUrl.searchParams.get('embed') === '1' && statusUrl.searchParams.get('queue_status') === 'pending' && statusUrl.searchParams.get('page') === '2' && statusUrl.searchParams.get('page_size') === '50');
+await page.locator('#btn-back-queue').click();
 await page.getByText('Fifty-first Pending', { exact: true }).waitFor();
 check('Status quay lại đúng trang 2 cỡ 50', new URL(page.url()).searchParams.get('page') === '2' && new URL(page.url()).searchParams.get('page_size') === '50');
 check('không có write ngoài contract', unexpectedWrites.length === 0, unexpectedWrites.join(', '));

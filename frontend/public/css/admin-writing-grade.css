@@ -77,6 +77,75 @@
 
 .band-score { color: var(--av-primary); font-weight: var(--av-fw-semibold); font-family: var(--av-font-mono); }
 
+.grade-queue-count {
+  margin: 0 0 2px;
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-semibold);
+  color: var(--av-primary);
+}
+.grade-learner-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: var(--av-radius-md);
+  background: var(--av-surface-sunken);
+  border: 1px solid var(--av-border-subtle);
+  font-size: var(--av-fs-xs);
+  color: var(--av-text-secondary);
+}
+.grade-learner-strip a {
+  color: var(--av-primary);
+  font-weight: var(--av-fw-semibold);
+  text-decoration: none;
+}
+.grade-learner-strip a:hover { text-decoration: underline; }
+.grade-shortcut-hint {
+  font-size: 11px;
+  color: var(--av-text-muted);
+}
+.status-panel__body { display: flex; flex-direction: column; gap: 10px; padding-top: 4px; }
+.status-panel__row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.status-panel__progress {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--av-surface-sunken);
+  overflow: hidden;
+}
+.status-panel__progress > span {
+  display: block;
+  height: 100%;
+  background: var(--av-primary);
+  transition: width .2s ease;
+}
+.status-panel__steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.status-panel__steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--av-radius-md);
+  border: 1px solid var(--av-border-subtle);
+  background: var(--av-surface-sunken);
+  font-size: var(--av-fs-xs);
+}
+.status-panel__steps li.is-current { border-color: var(--av-primary); }
+.status-panel__steps li.is-complete > span { color: var(--av-success); font-weight: 700; }
+.status-panel__steps li.is-failed { border-color: var(--av-error); }
+.status-panel__steps strong, .status-panel__steps small { display: block; }
+@media (max-width: 768px) {
+  .status-panel__steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 
 /* ── Pills + badges (header) ──────────────────────────────────────── */
 

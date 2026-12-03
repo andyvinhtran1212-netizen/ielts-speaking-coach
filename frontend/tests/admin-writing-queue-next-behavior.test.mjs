@@ -39,7 +39,7 @@ const row = { id: 'e1', student_id: 's1', student_full_name: '<img onerror=x>', 
 
 describe('Admin Writing Queue native model', () => {
   test('normalizes restorable filters and canonical API scope', () => {
-    assert.deepEqual(normalizeWritingQueueFilters({ status: 'reviewed', cohort_id: ' c1 ', overdue: '1', embed: '1', q: ' Lan ' }), { lane: 'reviewed', page: 1, pageSize: 25, cohortId: 'c1', overdue: true, embed: true, queueStatus: '', query: 'Lan' });
+    assert.deepEqual(normalizeWritingQueueFilters({ status: 'reviewed', cohort_id: ' c1 ', overdue: '1', embed: '1', q: ' Lan ' }), { lane: 'reviewed', page: 1, pageSize: 25, cohortId: 'c1', mockExamId: '', aiFailed: false, sort: '', overdue: true, embed: true, queueStatus: '', query: 'Lan' });
     assert.equal(writingQueueSearch({ lane: 'reviewed', cohortId: 'c1', overdue: true, embed: false }), 'status=reviewed&cohort_id=c1&overdue=1');
     assert.equal(writingQueueSearch({ lane: 'reviewed', cohortId: 'c1', overdue: true, embed: false, query: 'Lan Anh' }), 'status=reviewed&cohort_id=c1&overdue=1&q=Lan+Anh');
     assert.equal(writingQueueSearch({ lane: 'mock', cohortId: '', overdue: false, embed: true }), 'mocklane=1&embed=1');
@@ -47,6 +47,7 @@ describe('Admin Writing Queue native model', () => {
     assert.equal(writingQueueApiPath({ lane: 'all', cohortId: 'c/1' }), '/admin/writing/essay-queue?limit=25&offset=0&mock=false&cohort_id=c%2F1');
     assert.equal(writingQueueApiPath({ lane: 'mock', cohortId: '' }), '/admin/writing/essay-queue?limit=25&offset=0&mock=true');
     assert.equal(writingQueueApiPath({ lane: 'mock', cohortId: '', queueStatus: 'pending' }), '/admin/writing/essay-queue?limit=25&offset=0&mock=true&status=pending');
+    assert.equal(writingQueueApiPath({ lane: 'graded', sort: 'next_lesson', aiFailed: true, mockExamId: 'exam-1' }), '/admin/writing/essay-queue?limit=25&offset=0&mock=false&mock_exam_id=exam-1&ai_failed=1&sort=next_lesson');
     assert.equal(normalizeWritingQueueFilters({ status: 'evil' }).lane, 'graded');
   });
 
@@ -60,6 +61,7 @@ describe('Admin Writing Queue native model', () => {
     assert.deepEqual(normalizeWritingQueuePage({ items: [row], total: 301, total_complete: true, limit: 25, offset: 200 }), {
       rows: [normalizeWritingQueueList([row]).rows[0]], malformedCount: 0, returnedCount: 1,
       total: 301, totalComplete: true, limit: 25, offset: 200,
+      remaining: 301, remainingTodayClasses: 0, overdueHours: null,
     });
     assert.equal(normalizeWritingQueuePage({ items: [], total: -1, limit: 25, offset: 0 }), null);
     assert.deepEqual(normalizeWritingQueueCohorts({ cohorts: [{ id: 'c1', name: 'Lớp 1' }, { id: '', name: 'bad' }] }), { rows: [{ id: 'c1', name: 'Lớp 1' }], malformedCount: 1 });
@@ -69,10 +71,10 @@ describe('Admin Writing Queue native model', () => {
     assert.equal(isWritingEssayOverdue(row, Date.parse('2026-08-13T00:00:00Z')), true);
     assert.equal(isWritingEssayOverdue({ ...row, status: 'delivered' }, Date.parse('2026-08-13T00:00:00Z')), false);
     assert.deepEqual([writingMockMinimum('task1_academic'), writingMockMinimum('task2')], [150, 250]);
-    assert.equal(writingQueueDestination({ ...row, status: 'grading' }, { lane: 'graded', embed: false }), '/admin/writing/status?essay_id=e1&from=queue');
+    assert.equal(writingQueueDestination({ ...row, status: 'grading' }, { lane: 'graded', embed: false }), '/admin/writing/grade?essay_id=e1&panel=status&from=queue');
     assert.equal(writingQueueDestination({ ...row, status: 'pending', grading_skipped_at: '2026-08-13T00:00:00Z', gradingSkippedAt: '2026-08-13T00:00:00Z' }, { lane: 'mock', embed: false }), '/admin/writing/grade?essay_id=e1&from=queue&mocklane=1');
     assert.equal(writingQueueDestination(row, { lane: 'mock', embed: true }), '/admin/writing/grade?essay_id=e1&from=queue&mocklane=1&embed=1');
-    assert.equal(writingQueueDestination({ ...row, status: 'pending', gradingSkippedAt: null }, { lane: 'mock', embed: true, queueStatus: 'pending' }), '/admin/writing/status?essay_id=e1&from=queue&mocklane=1&embed=1&queue_status=pending');
+    assert.equal(writingQueueDestination({ ...row, status: 'pending', gradingSkippedAt: null }, { lane: 'mock', embed: true, queueStatus: 'pending' }), '/admin/writing/grade?essay_id=e1&panel=status&from=queue&mocklane=1&embed=1&queue_status=pending');
     assert.equal(writingQueueDestination({ ...row, status: 'failed' }, { lane: 'mock', embed: true, queueStatus: 'failed' }), '/admin/writing/grade?essay_id=e1&from=queue&mocklane=1&embed=1&queue_status=failed');
     assert.equal(writingQueueDestination({ ...row, status: 'failed' }, { lane: 'mock', embed: true, queueStatus: 'failed', cohortId: 'c/1', overdue: true }), '/admin/writing/grade?essay_id=e1&from=queue&mocklane=1&cohort_id=c%2F1&overdue=1&embed=1&queue_status=failed');
     assert.equal(writingQueueDestination({ ...row, status: 'failed' }, { lane: 'mock', embed: true, query: 'Lan Anh' }), '/admin/writing/grade?essay_id=e1&from=queue&mocklane=1&embed=1&q=Lan+Anh');

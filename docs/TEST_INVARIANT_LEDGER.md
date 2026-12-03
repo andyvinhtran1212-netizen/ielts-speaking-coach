@@ -79,6 +79,21 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## ADMINIA-0074 G09-T17 — 2026-12-03
+
+Spec `specs/0074-admin-ia` task `G09-T17` merges `/admin/writing/instructor-queue` into `/admin/writing/queue` ("Bài chờ duyệt"), embeds the status monitor in `/admin/writing/grade?panel=status` via `frontend/components/admin/writing-status-panel.tsx`, deletes superseded React component files `admin-writing-instructor-queue.tsx` and `admin-writing-status.tsx` (leaving both routes as 307 server redirects), adds plain-Vietnamese claim/release controls (`Nhận chấm`/`Thả bài`), cohort next-lesson sorting, queue remaining counters, `Ctrl+Enter`/`J`/`K` shortcuts, compact learner summary strip, and mock-deliver hiding (`FR-060, FR-061, FR-064..FR-069`). Retired HTML fixtures stay untouched; behavior coverage lives in Vitest (`frontend/tests/react/admin-writing-t17.test.tsx`) and model/redirect tests. One row per edited test file:
+
+| Test file | Assertions removed or updated | Disposition | Replacement that holds the invariant now |
+|---|---|---|---|
+| `admin-writing-instructor-queue-next-behavior.test.mjs` | removed component-source pins on deleted `admin-writing-instructor-queue.tsx` and `/admin/writing/instructor-queue` sidebar/hub links | port | server `redirect('/admin/writing/queue...')` verification in `page.tsx` + executed `AdminWritingInstructorQueuePage` and claim/release RTL tests in `tests/react/admin-writing-t17.test.tsx`; unified queue/grade `Nhận chấm`/`Thả bài` pins and `Claim atomic`/`Hàng đợi Instructor`/`Release claim` absence guard |
+| `admin-writing-status-next-behavior.test.mjs` | removed component-source pins on deleted `admin-writing-status.tsx` and standalone `/admin/writing/status` href assertion | port | server `redirect('/admin/writing/grade?...&panel=status...')` verification in `page.tsx` + executed `AdminWritingStatusPage` and inline panel tests in `tests/react/admin-writing-t17.test.tsx`; `WritingStatusPanel` polling/read-only/progress-estimate/stale-readback pins |
+| `admin-writing-navigation.test.mjs` | updated `from=instructor` queue href expectation and removed deleted `admin-writing-status.tsx` file read | port | executed round-trip with `mockExamId`/`aiFailed`/`sort`, `/admin/writing/queue?...` return on `from=instructor`, and `status/page.tsx` contract pin |
+| `admin-writing-next-behavior.test.mjs` | removed `/admin/writing/instructor-queue` tile count (10 → 9) on `/admin/writing` hub | retire | 9 remaining canonical destination assertions + negative match guaranteeing `/admin/writing/instructor-queue` link stays absent |
+| `admin-writing-queue-next-behavior.test.mjs` | updated `normalizeWritingQueueFilters`, `normalizeWritingQueuePage`, and `writingQueueDestination` snapshots to include `sort`, `aiFailed`, `mockExamId`, `remaining`, `remainingTodayClasses`, `overdueHours`, and `?panel=status` | port | executed model normalization + `sort=next_lesson&ai_failed=1` API path assertions |
+| `grade-queue.test.mjs` | updated source pins for `?panel=status`, `setFilterTab`, `loadQueue` canonical variable, Vietnamese `'máy chủ'` copy, mock pending condition, and `remaining` fields in `gradeQueue` sessionStorage | port | equivalent Next queue pins + full Vitest DOM interactions (`AdminWritingQueue`) in `tests/react/admin-writing-t17.test.tsx` |
+| `mock-tests-cockpit.test.mjs` | updated `setLane` pin and `writingQueueDestination` pending target (`/admin/writing/grade?...&panel=status`) | port | equivalent `setFilterTab` pin + executed cockpit `embed`/`mocklane` destination assertions |
+| `admin-writing-grade-next-behavior.test.mjs` | updated `'Lỗi release:'` regex pin to plain-Vietnamese `'Lỗi thả bài:'` | port | `'Lỗi thả bài:'` pin + `tests/react/admin-writing-t17.test.tsx` tests covering shortcuts, learner summary strip, inline status panel, and mock deliver hiding |
+
 ## LEGACYJS-0075 W4b — 2026-11-23
 
 Spec `specs/0075-legacy-public-js-retirement` T005 (G10-T07-W4b) deletes 11

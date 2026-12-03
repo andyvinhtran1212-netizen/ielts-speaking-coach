@@ -1,6 +1,7 @@
 const LANES = new Set(['grading', 'graded', 'reviewed', 'delivered', 'all', 'mock']);
 const STATUSES = new Set(['pending', 'grading', 'graded', 'reviewed', 'delivered', 'failed']);
 const INSTRUCTOR_VIEWS = new Set(['all_active', 'queued', 'my_claims', 'delivered']);
+const SORTS = new Set(['recent', 'next_lesson']);
 const text = (value) => typeof value === 'string' ? value.trim() : '';
 const flag = (value) => value === true || value === '1';
 const field = (raw, ...names) => {
@@ -22,11 +23,16 @@ export function normalizeWritingQueueContext(raw = {}) {
   let lane = mock ? 'mock' : hasStatus && (requested === '' || requested === 'all') ? 'all' : requested || 'graded';
   if (!LANES.has(lane)) lane = 'graded';
   const requestedStatus = text(field(raw, 'queueStatus', 'queue_status'));
+  const requestedSort = text(field(raw, 'sort'));
+  const sort = SORTS.has(requestedSort) && requestedSort !== 'recent' ? requestedSort : '';
   return {
     lane,
     page: pageNumber(field(raw, 'page')),
     pageSize: String(field(raw, 'pageSize', 'page_size')) === '50' ? 50 : 25,
     cohortId: text(field(raw, 'cohortId', 'cohort_id')).slice(0, 128),
+    mockExamId: text(field(raw, 'mockExamId', 'mock_exam_id')).slice(0, 128),
+    aiFailed: flag(field(raw, 'aiFailed', 'ai_failed')),
+    sort,
     overdue: flag(field(raw, 'overdue')),
     embed: flag(field(raw, 'embed')),
     queueStatus: lane === 'mock' && STATUSES.has(requestedStatus) ? requestedStatus : '',
@@ -40,6 +46,9 @@ export function writingQueueSearch(raw = {}) {
   if (context.lane === 'mock') params.set('mocklane', '1');
   else if (context.lane !== 'graded') params.set('status', context.lane);
   if (context.cohortId) params.set('cohort_id', context.cohortId);
+  if (context.mockExamId) params.set('mock_exam_id', context.mockExamId);
+  if (context.aiFailed) params.set('ai_failed', '1');
+  if (context.sort) params.set('sort', context.sort);
   if (context.overdue) params.set('overdue', '1');
   if (context.embed) params.set('embed', '1');
   if (context.queueStatus) params.set('queue_status', context.queueStatus);
@@ -69,10 +78,9 @@ export function writingNavigationHref(kind, raw = {}) {
   if (kind === 'queue') {
     if (context.source === 'instructor') {
       const params = new URLSearchParams();
-      if (context.instructorView !== 'all_active') params.set('view', context.instructorView);
       if (context.embed) params.set('embed', '1');
       if (context.mocklane) params.set('mocklane', '1');
-      return `/admin/writing/instructor-queue${params.size ? `?${params}` : ''}`;
+      return `/admin/writing/queue${params.size ? `?${params}` : ''}`;
     }
     if (context.source !== 'queue') return '/admin/writing/queue?status=grading';
     const search = writingQueueSearch(context.queue);
@@ -80,6 +88,7 @@ export function writingNavigationHref(kind, raw = {}) {
   }
   if ((kind !== 'status' && kind !== 'grade') || !context.essayId) return '/admin/writing';
   const params = new URLSearchParams({ essay_id: context.essayId });
+  if (kind === 'status') params.set('panel', 'status');
   if (context.source === 'queue') {
     params.set('from', 'queue');
     const search = writingQueueSearch(context.queue);
@@ -93,5 +102,5 @@ export function writingNavigationHref(kind, raw = {}) {
     if (context.embed) params.set('embed', '1');
     if (context.mocklane) params.set('mocklane', '1');
   }
-  return `/admin/writing/${kind}?${params}`;
+  return `/admin/writing/grade?${params}`;
 }

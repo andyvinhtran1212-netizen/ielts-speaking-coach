@@ -26,7 +26,7 @@ from database import supabase_admin
 from models.admin_writing_queue import AdminWritingQueuePageOut, AdminWritingQueueRowOut
 from models.writing_feedback import WritingFeedback
 from routers.admin import require_admin
-from services import essay_service, instructor_workflow, writing_assignment_status_sync
+from services import essay_service, instructor_workflow, ops_thresholds, writing_assignment_status_sync
 from services.core_attempt_outcomes import observe_writing_batch
 from services.core_writing_observation import note_writing_mutation, observe_writing_partial_failure
 from services.errors import clip_user_value, validation_error_details
@@ -398,6 +398,9 @@ async def list_essay_queue(
     status: Optional[str]      = Query(default=None, max_length=32),
     cohort_id: Optional[UUID]  = Query(default=None),
     mock: Optional[bool]       = Query(default=None),
+    mock_exam_id: Optional[UUID] = Query(default=None),
+    ai_failed: bool            = Query(default=False),
+    sort: Optional[str]        = Query(default=None, max_length=32),
     q: Optional[str]           = Query(default=None, max_length=100),
     overdue: bool              = Query(default=False),
     limit: int                 = Query(default=25, ge=1, le=100),
@@ -410,6 +413,19 @@ async def list_essay_queue(
     their array contract while the admin queue gets a truthful total.
     """
     await require_admin(authorization)
+    try:
+        overdue_hours = (await ops_thresholds.get()).get("writing_review_hours")
+    except ops_thresholds.ThresholdsUnavailable:
+        overdue_hours = None
+    extra = {}
+    if sort is not None:
+        extra["sort"] = sort
+    if mock_exam_id is not None:
+        extra["mock_exam_id"] = str(mock_exam_id)
+    if ai_failed:
+        extra["ai_failed"] = True
+    if overdue_hours is not None:
+        extra["overdue_hours"] = overdue_hours
     return essay_service.list_essays_page(
         status=status,
         cohort_id=str(cohort_id) if cohort_id else None,
@@ -418,6 +434,7 @@ async def list_essay_queue(
         overdue=overdue,
         limit=limit,
         offset=offset,
+        **extra,
     )
 
 

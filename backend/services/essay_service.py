@@ -1502,6 +1502,11 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
 # ── Read paths ───────────────────────────────────────────────────────
 
 _ALLOWED_STATUSES = {"pending", "grading", "graded", "reviewed", "delivered", "failed"}
+_ALLOWED_QUEUE_SORTS = {"recent", "next_lesson"}
+_WAITING_QUEUE_STATUSES = {"graded", "reviewed"}
+_VN_TZ = timezone(timedelta(hours=7))
+_RECENT_SUMMARY_BANDS = 4
+_RECURRING_SUMMARY_WINDOW = 10
 _QUEUE_SELECT = (
     "id, student_id, task_type, status, analysis_level, selected_model, "
     "word_count, created_at, delivered_at, error_message, sitting_id, "
@@ -1589,6 +1594,391 @@ def list_essays(
     return _enrich_essay_queue_rows(rows)
 
 
+def _parse_utc_ts(value: object) -> Optional[datetime]:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _vn_today_iso(now: datetime) -> str:
+    return now.astimezone(_VN_TZ).date().isoformat()
+
+
+def _chunked_ids(ids: list[str], size: int = 25):
+    for offset in range(0, len(ids), size):
+        yield ids[offset:offset + size]
+
+
+def _paged_table_rows(build, *, page_size: int = 1000) -> list[dict]:
+    rows: list[dict] = []
+    start = 0
+    while True:
+        page = build().range(start, start + page_size - 1).execute().data or []
+        rows.extend(page)
+        if len(page) < page_size:
+            return rows
+        start += page_size
+
+
+def _waited_from_for(essay: dict, feedback_created_at: Optional[str]) -> Optional[str]:
+    # FR-068: overdue wait starts when AI finished grading; failed essays wait from submit.
+    if essay.get("status") == "failed":
+        return essay.get("created_at")
+    return feedback_created_at or essay.get("created_at")
+
+
+def _is_overdue_by_hours(
+    essay: dict,
+    waited_from: Optional[str],
+    overdue_hours: Optional[int],
+    now: datetime,
+) -> Optional[bool]:
+    if essay.get("status") == "delivered":
+        return False
+    if overdue_hours is None:
+        return None
+    anchor = _parse_utc_ts(waited_from) or _parse_utc_ts(essay.get("created_at"))
+    if anchor is None:
+        return None
+    return (now - anchor) >= timedelta(hours=overdue_hours)
+
+
+def _student_cohort_and_next_lesson(
+    student_ids: list[str],
+    today_iso: str,
+    *,
+    chunk_size: int = 25,
+) -> tuple[dict[str, dict], dict[str, str]]:
+    if not student_ids:
+        return {}, {}
+    memberships: list[dict] = []
+    try:
+        for chunk in _chunked_ids(sorted(set(student_ids)), chunk_size):
+            rows = (
+                supabase_admin.table("student_cohort_memberships")
+                .select("student_id, cohort_id, created_at")
+                .in_("student_id", chunk)
+                .eq("is_active", True)
+                .execute()
+            ).data or []
+            memberships.extend(rows)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[essays] cohort membership lookup failed: %s", exc)
+        return {}, {}
+
+    cohort_ids = sorted({str(m["cohort_id"]) for m in memberships if m.get("cohort_id")})
+    if not cohort_ids:
+        return {}, {}
+
+    cohort_names: dict[str, Optional[str]] = {}
+    next_dates: dict[str, str] = {}
+    try:
+        for chunk in _chunked_ids(cohort_ids, chunk_size):
+            for c in (supabase_admin.table("cohorts").select("id, name").in_("id", chunk).execute().data or []):
+                if c.get("id"):
+                    cohort_names[str(c["id"])] = c.get("name")
+            for lesson in (
+                supabase_admin.table("class_lessons")
+                .select("cohort_id, lesson_date")
+                .in_("cohort_id", chunk)
+                .gte("lesson_date", today_iso)
+                .execute()
+            ).data or []:
+                cid = str(lesson.get("cohort_id") or "")
+                ldate = lesson.get("lesson_date")
+                if cid and isinstance(ldate, str) and ldate:
+                    if cid not in next_dates or ldate < next_dates[cid]:
+                        next_dates[cid] = ldate
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[essays] class lesson lookup failed: %s", exc)
+
+    by_student: dict[str, list[tuple[bool, str, str, str]]] = {}
+    for m in memberships:
+        sid = str(m.get("student_id") or "")
+        cid = str(m.get("cohort_id") or "")
+        if not sid or not cid:
+            continue
+        ldate = next_dates.get(cid)
+        cname = cohort_names.get(cid)
+        by_student.setdefault(sid, []).append((ldate is None, ldate or "", str(cname or ""), cid))
+
+    cohort_map: dict[str, dict] = {}
+    next_date_map: dict[str, str] = {}
+    for sid, candidates in by_student.items():
+        candidates.sort()
+        _, ldate, _, cid = candidates[0]
+        cohort_map[sid] = {"id": cid, "name": cohort_names.get(cid)}
+        if ldate:
+            next_date_map[sid] = ldate
+    return cohort_map, next_date_map
+
+
+def _instructor_reviews_for_essays(essay_ids: list[str], *, chunk_size: int = 25) -> dict[str, dict]:
+    if not essay_ids:
+        return {}
+    reviews: list[dict] = []
+    try:
+        for chunk in _chunked_ids(sorted(set(essay_ids)), chunk_size):
+            rows = (
+                supabase_admin.table("instructor_reviews")
+                .select("id, essay_id, status, claimed_by, claimed_at")
+                .in_("essay_id", chunk)
+                .execute()
+            ).data or []
+            reviews.extend(rows)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[essays] instructor_reviews lookup failed: %s", exc)
+        return {}
+
+    claimers = sorted({str(r["claimed_by"]) for r in reviews if r.get("claimed_by")})
+    claimer_names: dict[str, Optional[str]] = {}
+    if claimers:
+        try:
+            for chunk in _chunked_ids(claimers, chunk_size):
+                for u in (supabase_admin.table("users").select("id, display_name, email").in_("id", chunk).execute().data or []):
+                    uid = str(u.get("id") or "")
+                    if uid:
+                        claimer_names[uid] = (u.get("display_name") or "").strip() or u.get("email") or None
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[essays] claimer lookup failed: %s", exc)
+
+    out: dict[str, dict] = {}
+    for r in reviews:
+        eid = str(r.get("essay_id") or "")
+        if not eid or eid in out:
+            continue
+        cb = str(r["claimed_by"]) if r.get("claimed_by") else None
+        out[eid] = {
+            "id": str(r["id"]),
+            "status": r.get("status"),
+            "claimed_by": cb,
+            "claimed_by_name": claimer_names.get(cb) if cb else None,
+            "claimed_at": r.get("claimed_at"),
+        }
+    return out
+
+
+def _attach_queue_t17_fields(
+    rows: list[dict],
+    *,
+    feedback_created_map: Optional[dict[str, str]] = None,
+    overdue_hours: Optional[int],
+    now: datetime,
+    chunk_size: int = 25,
+) -> list[dict]:
+    if not rows:
+        return rows
+    today_iso = _vn_today_iso(now)
+    student_ids = [str(r["student_id"]) for r in rows if r.get("student_id")]
+    essay_ids = [str(r["id"]) for r in rows if r.get("id")]
+    fb_map = feedback_created_map
+    if fb_map is None:
+        fb_map = {}
+        try:
+            for chunk in _chunked_ids(sorted(set(essay_ids)), chunk_size):
+                for f in (
+                    supabase_admin.table("writing_feedback_current")
+                    .select("essay_id, created_at")
+                    .in_("essay_id", chunk)
+                    .execute()
+                ).data or []:
+                    eid = str(f.get("essay_id") or "")
+                    if eid and f.get("created_at") and eid not in fb_map:
+                        fb_map[eid] = f["created_at"]
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[essays] feedback created_at lookup failed: %s", exc)
+    cohort_map, next_date_map = _student_cohort_and_next_lesson(student_ids, today_iso, chunk_size=chunk_size)
+    review_map = _instructor_reviews_for_essays(essay_ids, chunk_size=chunk_size)
+    for r in rows:
+        sid = str(r.get("student_id") or "")
+        eid = str(r.get("id") or "")
+        waited_from = _waited_from_for(r, fb_map.get(eid))
+        r["cohort"] = cohort_map.get(sid)
+        r["waited_from"] = waited_from
+        r["next_lesson_date"] = next_date_map.get(sid)
+        r["overdue"] = _is_overdue_by_hours(r, waited_from, overdue_hours, now)
+        r["review"] = review_map.get(eid)
+    return rows
+
+
+def _count_today_classes_without_rows(today_iso: str, *, mock: Optional[bool] = None, cohort_id: Optional[str] = None) -> int:
+    try:
+        lessons = (
+            supabase_admin.table("class_lessons")
+            .select("cohort_id")
+            .eq("lesson_date", today_iso)
+            .execute()
+        ).data or []
+        today_cohorts = sorted({str(r["cohort_id"]) for r in lessons if r.get("cohort_id")})
+        if cohort_id:
+            today_cohorts = [c for c in today_cohorts if c == cohort_id]
+        if not today_cohorts:
+            return 0
+        members = []
+        for chunk in _chunked_ids(today_cohorts, 25):
+            members.extend(
+                supabase_admin.table("student_cohort_memberships")
+                .select("student_id")
+                .in_("cohort_id", chunk)
+                .eq("is_active", True)
+                .execute().data or []
+            )
+        today_students = sorted({str(m["student_id"]) for m in members if m.get("student_id")})
+        if not today_students:
+            return 0
+        count = 0
+        for chunk in _chunked_ids(today_students, 25):
+            q = (
+                supabase_admin.table("writing_essays")
+                .select("id")
+                .in_("student_id", chunk)
+                .in_("status", list(_WAITING_QUEUE_STATUSES))
+                .is_("deleted_at", "null")
+            )
+            if mock is True:
+                q = q.not_.is_("sitting_id", "null")
+            elif mock is False:
+                q = q.is_("sitting_id", "null")
+            count += len(q.execute().data or [])
+        return count
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _list_essays_page_python(
+    *,
+    status: Optional[str],
+    cohort_id: Optional[str],
+    mock: Optional[bool],
+    mock_exam_id: Optional[str],
+    query: Optional[str],
+    overdue: bool,
+    sort: Optional[str],
+    limit: int,
+    offset: int,
+    overdue_hours: Optional[int],
+    ai_failed: bool,
+    now: datetime,
+) -> dict:
+    if mock_exam_id is not None:
+        if mock is False:
+            return {
+                "items": [], "total": 0, "limit": limit, "offset": offset,
+                "total_complete": True, "remaining": 0, "remaining_today_classes": 0,
+                "overdue_hours": overdue_hours,
+            }
+        sitting_rows = _paged_table_rows(
+            lambda: supabase_admin.table("mock_exam_sittings").select("id").eq("mock_exam_id", mock_exam_id).order("id")
+        )
+        sitting_ids = [str(s["id"]) for s in sitting_rows if s.get("id")]
+        if not sitting_ids:
+            return {
+                "items": [], "total": 0, "limit": limit, "offset": offset,
+                "total_complete": True, "remaining": 0, "remaining_today_classes": 0,
+                "overdue_hours": overdue_hours,
+            }
+    else:
+        sitting_ids = []
+
+    cohort_student_ids: Optional[list[str]] = None
+    if cohort_id:
+        cohort_student_ids = active_student_ids_for_cohort(supabase_admin, cohort_id)
+        if not cohort_student_ids:
+            return {
+                "items": [], "total": 0, "limit": limit, "offset": offset,
+                "total_complete": True, "remaining": 0, "remaining_today_classes": 0,
+                "overdue_hours": overdue_hours,
+            }
+
+    def _base_query():
+        q = supabase_admin.table("writing_essays").select(_QUEUE_SELECT).is_("deleted_at", "null").order("id")
+        if status:
+            q = q.eq("status", status)
+        if mock is True or mock_exam_id is not None:
+            q = q.not_.is_("sitting_id", "null")
+        elif mock is False:
+            q = q.is_("sitting_id", "null")
+        return q
+
+    if sitting_ids:
+        raw_rows: list[dict] = []
+        for s_chunk in _chunked_ids(sitting_ids, 25):
+            raw_rows.extend(_paged_table_rows(lambda c=s_chunk: _base_query().in_("sitting_id", c)))
+    elif cohort_student_ids is not None:
+        raw_rows = []
+        for stu_chunk in _chunked_ids(cohort_student_ids, 25):
+            raw_rows.extend(_paged_table_rows(lambda c=stu_chunk: _base_query().in_("student_id", c)))
+    else:
+        raw_rows = _paged_table_rows(_base_query)
+
+    if sitting_ids and cohort_student_ids is not None:
+        allowed_stu = set(cohort_student_ids)
+        raw_rows = [r for r in raw_rows if str(r.get("student_id") or "") in allowed_stu]
+
+    enriched: list[dict] = []
+    for chunk in _chunked_ids([str(i) for i in range(len(raw_rows))], 25):
+        slice_rows = [raw_rows[int(idx)] for idx in chunk]
+        fb_created: dict[str, str] = {}
+        _enrich_essay_queue_rows(slice_rows, scope_snapshot=False, feedback_created_out=fb_created)
+        _attach_queue_t17_fields(slice_rows, feedback_created_map=fb_created, overdue_hours=overdue_hours, now=now, chunk_size=25)
+        enriched.extend(slice_rows)
+
+    needle = (query or "").strip().lower()
+    if needle:
+        enriched = [
+            r for r in enriched
+            if needle in str(r.get("student_full_name") or "").lower()
+            or needle in str(r.get("student_code") or "").lower()
+            or str(r.get("student_id") or "").lower() == needle
+        ]
+
+    if overdue:
+        def _matches_overdue(r: dict) -> bool:
+            if r.get("status") == "delivered":
+                return False
+            if r.get("overdue") is not None:
+                return bool(r.get("overdue"))
+            dl = _parse_utc_ts(r.get("deadline"))
+            return dl is not None and dl < now
+
+        enriched = [r for r in enriched if _matches_overdue(r)]
+
+    if sort == "next_lesson":
+        enriched.sort(key=lambda r: (
+            r.get("next_lesson_date") is None,
+            str(r.get("next_lesson_date") or ""),
+            str(r.get("waited_from") or r.get("created_at") or ""),
+            str(r.get("id") or ""),
+        ))
+    else:
+        enriched.sort(key=lambda r: (str(r.get("created_at") or ""), str(r.get("id") or "")), reverse=True)
+
+    today_iso = _vn_today_iso(now)
+    waiting_rows = [
+        r for r in enriched
+        if not ai_failed and r.get("status") in _WAITING_QUEUE_STATUSES
+    ]
+    total = len(enriched)
+    return {
+        "items": enriched[offset:offset + limit],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "total_complete": True,
+        "remaining": len(waiting_rows) if status in (None, "graded", "reviewed") and not ai_failed else 0,
+        "remaining_today_classes": (
+            sum(1 for r in waiting_rows if r.get("next_lesson_date") == today_iso)
+            if status in (None, "graded", "reviewed") and not ai_failed
+            else 0
+        ),
+        "overdue_hours": overdue_hours,
+    }
+
+
 def list_essays_page(
     *,
     status: Optional[str] = None,
@@ -1598,15 +1988,50 @@ def list_essays_page(
     overdue: bool = False,
     limit: int = 25,
     offset: int = 0,
+    sort: Optional[str] = None,
+    mock_exam_id: Optional[str] = None,
+    ai_failed: bool = False,
+    overdue_hours: Optional[int] = None,
+    now: Optional[datetime] = None,
 ) -> dict:
     """Server-paginated admin queue with a truthful exact match count.
 
     PostgreSQL composes every filter, exact total, and page-row snapshot in
-    one statement. Later feedback enrichment stays bounded by ``limit`` without
-    re-reading essay membership after statuses or soft deletes may change.
+    one statement on the default lane. When ``sort='next_lesson'``,
+    ``mock_exam_id`` or threshold-backed ``overdue`` is requested, the bounded
+    service filter/sort path computes exact next-lesson order and SLA wait
+    state against ``writing_review_hours``.
     """
     if status and status not in _ALLOWED_STATUSES:
         raise HTTPException(400, f"Invalid status: {clip_user_value(status)!r}")
+    if sort is not None and sort not in _ALLOWED_QUEUE_SORTS:
+        raise HTTPException(400, f"Invalid sort: {clip_user_value(sort)!r}")
+
+    effective_now = now or datetime.now(timezone.utc)
+    if ai_failed:
+        if status is not None and status != "failed":
+            return {
+                "items": [], "total": 0, "limit": limit, "offset": offset,
+                "total_complete": True, "remaining": 0, "remaining_today_classes": 0,
+                "overdue_hours": overdue_hours,
+            }
+        status = "failed"
+
+    if sort == "next_lesson" or mock_exam_id is not None or (overdue and overdue_hours is not None):
+        return _list_essays_page_python(
+            status=status,
+            cohort_id=cohort_id,
+            mock=mock,
+            mock_exam_id=mock_exam_id,
+            query=query,
+            overdue=overdue,
+            sort=sort,
+            limit=limit,
+            offset=offset,
+            overdue_hours=overdue_hours,
+            ai_failed=ai_failed,
+            now=effective_now,
+        )
 
     receipt = supabase_admin.rpc("fn_admin_writing_queue_page", {
         "p_status": status,
@@ -1638,16 +2063,43 @@ def list_essays_page(
                    for row, essay_id in zip(essay_rows, essay_ids))
             or total < len(essay_ids)):
         raise RuntimeError("Writing queue page receipt is malformed.")
+
+    chunk_size = max(1, min(limit, 25))
+    fb_created: dict[str, str] = {}
+    items = _enrich_essay_queue_rows(essay_rows, scope_snapshot=True, feedback_created_out=fb_created) if essay_rows else []
+    _attach_queue_t17_fields(items, feedback_created_map=fb_created, overdue_hours=overdue_hours, now=effective_now, chunk_size=chunk_size)
+
+    today_iso = _vn_today_iso(effective_now)
+    is_waiting_scope = (status in (None, "graded", "reviewed")) and not ai_failed
+    remaining = total if is_waiting_scope else 0
+    if not is_waiting_scope:
+        remaining_today = 0
+    elif total <= len(items):
+        remaining_today = sum(
+            1 for r in items
+            if r.get("status") in _WAITING_QUEUE_STATUSES and r.get("next_lesson_date") == today_iso
+        )
+    else:
+        remaining_today = _count_today_classes_without_rows(today_iso, mock=mock, cohort_id=cohort_id)
+
     return {
-        "items": _enrich_essay_queue_rows(essay_rows, scope_snapshot=True) if essay_rows else [],
+        "items": items,
         "total": total,
         "limit": limit,
         "offset": offset,
         "total_complete": True,
+        "remaining": remaining,
+        "remaining_today_classes": remaining_today,
+        "overdue_hours": overdue_hours,
     }
 
 
-def _enrich_essay_queue_rows(rows: list[dict], *, scope_snapshot: bool = False) -> list[dict]:
+def _enrich_essay_queue_rows(
+    rows: list[dict],
+    *,
+    scope_snapshot: bool = False,
+    feedback_created_out: Optional[dict[str, str]] = None,
+) -> list[dict]:
     """Batch-enrich only the rows that belong to the requested page.
 
     A page RPC already snapshots student identity and earliest deadline with
@@ -1676,9 +2128,10 @@ def _enrich_essay_queue_rows(rows: list[dict], *, scope_snapshot: bool = False) 
     t1a_ids = {e["id"] for e in rows if e.get("task_type") == "task1_academic"}
     band_map: dict = {}
     image_missing_map: dict = {}
+    feedback_created_map: dict = {}
     fr = (
         supabase_admin.table("writing_feedback_current")
-        .select("essay_id, overall_band_score, feedback_json")
+        .select("essay_id, overall_band_score, feedback_json, created_at")
         .in_("essay_id", essay_ids).execute()
     )
     for f in (fr.data or []):
@@ -1687,6 +2140,10 @@ def _enrich_essay_queue_rows(rows: list[dict], *, scope_snapshot: bool = False) 
             continue
         if eid not in band_map:
             band_map[eid] = f.get("overall_band_score")
+        if eid not in feedback_created_map and f.get("created_at"):
+            feedback_created_map[eid] = f.get("created_at")
+            if feedback_created_out is not None:
+                feedback_created_out[eid] = f.get("created_at")
         if eid in t1a_ids and eid not in image_missing_map:
             image_missing_map[eid] = _feedback_flags_missing_image(f.get("feedback_json"))
 
@@ -1819,6 +2276,120 @@ def resolve_prompt_facts_for_grading(essay_id: str, essay: dict) -> Optional[dic
     return reviewed_prompt_facts_for_essay(essay_id)
 
 
+def _grade_learner_summary(student_id: Optional[str], student_row: Optional[dict]) -> dict:
+    """Compact learner summary strip for the grading workspace (FR-067).
+
+    Best-effort read over existing tables: failures degrade individual fields to
+    None/empty rather than blocking the essay detail load.
+    """
+    uid = str(student_row.get("user_id") or "") if isinstance(student_row, dict) else ""
+    target_band: Optional[float] = None
+    raw_target = student_row.get("target_band") if isinstance(student_row, dict) else None
+    if raw_target is not None:
+        try:
+            target_band = round(float(raw_target), 1)
+        except (TypeError, ValueError):
+            target_band = None
+    if target_band is None and uid:
+        try:
+            urows = (
+                supabase_admin.table("users")
+                .select("target_band")
+                .eq("id", uid)
+                .limit(1)
+                .execute()
+            ).data or []
+            if urows and urows[0].get("target_band") is not None:
+                target_band = round(float(urows[0]["target_band"]), 1)
+        except Exception:  # noqa: BLE001
+            target_band = None
+
+    recent_bands: list[float] = []
+    if student_id:
+        try:
+            brows = (
+                supabase_admin.table("writing_essays")
+                .select(
+                    "id, status, is_flagged, delivered_at, "
+                    "writing_feedback:writing_feedback_current(overall_band_score)"
+                )
+                .eq("student_id", str(student_id))
+                .eq("status", "delivered")
+                .is_("deleted_at", "null")
+                .is_("sitting_id", "null")
+                .order("delivered_at", desc=True)
+                .limit(12)
+                .execute()
+            ).data or []
+            for row in brows:
+                if row.get("is_flagged"):
+                    continue
+                fb = row.get("writing_feedback")
+                fb = fb[0] if isinstance(fb, list) and fb else fb
+                score = fb.get("overall_band_score") if isinstance(fb, dict) else None
+                if score is not None:
+                    try:
+                        recent_bands.append(round(float(score), 1))
+                    except (TypeError, ValueError):
+                        continue
+                if len(recent_bands) >= _RECENT_SUMMARY_BANDS:
+                    break
+        except Exception:  # noqa: BLE001
+            recent_bands = []
+
+    top_recurring_error: Optional[dict] = None
+    if student_id:
+        try:
+            frows = (
+                supabase_admin.table("writing_feedback_current")
+                .select("essay_id, feedback_json, writing_essays!inner(student_id)")
+                .eq("writing_essays.student_id", str(student_id))
+                .is_("writing_essays.deleted_at", "null")
+                .order("created_at", desc=True)
+                .limit(_RECURRING_SUMMARY_WINDOW)
+                .execute()
+            ).data or []
+            essay_sets: dict[str, set[str]] = {}
+            for idx, r in enumerate(frows):
+                eid = str(r.get("essay_id") or f"row-{idx}")
+                fj = r.get("feedback_json")
+                if isinstance(fj, str):
+                    try:
+                        fj = json.loads(fj)
+                    except (TypeError, ValueError):
+                        fj = None
+                if not isinstance(fj, dict):
+                    continue
+                for m in fj.get("mistakeAnalysis") or []:
+                    if not isinstance(m, dict):
+                        continue
+                    mtype = str(m.get("mistakeType") or "").strip()
+                    if mtype:
+                        essay_sets.setdefault(mtype, set()).add(eid)
+            repeated = [
+                (mtype, len(eids)) for mtype, eids in essay_sets.items() if len(eids) >= 2
+            ]
+            if repeated:
+                repeated.sort(key=lambda item: (-item[1], item[0]))
+                top_recurring_error = {
+                    "mistake_type": repeated[0][0],
+                    "essays": repeated[0][1],
+                }
+        except Exception:  # noqa: BLE001
+            top_recurring_error = None
+
+    profile_href = (
+        f"/admin/learners/u-{uid}" if uid else
+        (f"/admin/learners/s-{student_id}" if student_id else None)
+    )
+    return {
+        "recent_bands": recent_bands,
+        "target_band": target_band,
+        "top_recurring_error": top_recurring_error,
+        "profile_href": profile_href,
+    }
+
+
 def get_essay_with_feedback(essay_id: str) -> dict:
     """Return one essay row + feedback (when graded) + student summary."""
     er = (
@@ -1854,12 +2425,13 @@ def get_essay_with_feedback(essay_id: str) -> dict:
 
     sr = (
         supabase_admin.table("students")
-        .select("id, student_code, full_name, target_band")
+        .select("id, user_id, student_code, full_name, target_band")
         .eq("id", essay["student_id"])
         .limit(1)
         .execute()
     )
     essay["student"] = sr.data[0] if sr.data else None
+    essay["learner_summary"] = _grade_learner_summary(essay.get("student_id"), essay["student"])
 
     # Admin grade-quality rating (migration 116) — surfaced with the detail so
     # the grade page can show the current rating/note without an extra hop.

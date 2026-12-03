@@ -173,6 +173,14 @@ class _FakeQuery:
         self._filters.append(("lt", col, val))
         return self
 
+    def gte(self, col, val):
+        self._filters.append(("gte", col, val))
+        return self
+
+    @property
+    def not_(self):
+        return self
+
     def ilike(self, col, val):
         self._filters.append(("ilike", col, val))
         return self
@@ -1787,6 +1795,134 @@ def test_paginated_queue_rejects_mismatched_row_snapshot():
         RuntimeError, match="receipt is malformed",
     ):
         essay_service.list_essays_page()
+
+
+def test_paginated_queue_sorts_by_next_lesson_then_wait_and_counts_today_classes():
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)  # 13:00 VN (2026-09-15)
+    e_later_class = {
+        "id": "e-later", "student_id": "stu-later", "task_type": "task2", "status": "graded",
+        "analysis_level": 3, "selected_model": "gemini-2.5-pro", "word_count": 280,
+        "created_at": "2026-09-10T00:00:00Z", "delivered_at": None, "error_message": None,
+        "sitting_id": None, "grading_skipped_at": None,
+    }
+    e_today_newer = {
+        "id": "e-today-2", "student_id": "stu-today", "task_type": "task2", "status": "graded",
+        "analysis_level": 3, "selected_model": "gemini-2.5-pro", "word_count": 280,
+        "created_at": "2026-09-13T00:00:00Z", "delivered_at": None, "error_message": None,
+        "sitting_id": None, "grading_skipped_at": None,
+    }
+    e_today_older = {
+        "id": "e-today-1", "student_id": "stu-today", "task_type": "task2", "status": "graded",
+        "analysis_level": 3, "selected_model": "gemini-2.5-pro", "word_count": 280,
+        "created_at": "2026-09-12T00:00:00Z", "delivered_at": None, "error_message": None,
+        "sitting_id": None, "grading_skipped_at": None,
+    }
+    e_no_class = {
+        "id": "e-none", "student_id": "stu-none", "task_type": "task2", "status": "reviewed",
+        "analysis_level": 3, "selected_model": "gemini-2.5-pro", "word_count": 280,
+        "created_at": "2026-09-11T00:00:00Z", "delivered_at": None, "error_message": None,
+        "sitting_id": None, "grading_skipped_at": None,
+    }
+    fake = _FakeSupabase(responses={
+        ("writing_essays", "select"): [e_later_class, e_today_newer, e_today_older, e_no_class],
+        ("students", "select"): [
+            {"id": "stu-later", "full_name": "B Later", "student_code": "B1"},
+            {"id": "stu-today", "full_name": "A Today", "student_code": "A1"},
+            {"id": "stu-none", "full_name": "C None", "student_code": "C1"},
+        ],
+        ("writing_feedback", "select"): [
+            {"essay_id": "e-later", "overall_band_score": 6.5, "feedback_json": {}, "created_at": "2026-09-12T00:00:00Z"},
+            {"essay_id": "e-today-2", "overall_band_score": 6.5, "feedback_json": {}, "created_at": "2026-09-14T10:00:00Z"},
+            {"essay_id": "e-today-1", "overall_band_score": 7.0, "feedback_json": {}, "created_at": "2026-09-13T01:00:00Z"},
+        ],
+        ("student_cohort_memberships", "select"): [
+            {"student_id": "stu-today", "cohort_id": "c-today", "is_active": True},
+            {"student_id": "stu-later", "cohort_id": "c-later", "is_active": True},
+        ],
+        ("cohorts", "select"): [
+            {"id": "c-today", "name": "Lớp Hôm Nay"},
+            {"id": "c-later", "name": "Lớp Thứ Bảy"},
+        ],
+        ("class_lessons", "select"): [
+            {"cohort_id": "c-today", "lesson_date": "2026-09-15"},
+            {"cohort_id": "c-later", "lesson_date": "2026-09-19"},
+        ],
+        ("instructor_reviews", "select"): [
+            {"id": "rev-1", "essay_id": "e-today-1", "status": "claimed", "claimed_by": "adm-1", "claimed_at": "2026-09-14T00:00:00Z"},
+        ],
+        ("users", "select"): [{"id": "adm-1", "display_name": "Cô Lan", "email": "lan@aver.test"}],
+    })
+    with patch.object(essay_service, "supabase_admin", fake):
+        out = essay_service.list_essays_page(sort="next_lesson", overdue_hours=48, now=fixed_now)
+
+    assert [row["id"] for row in out["items"]] == ["e-today-1", "e-today-2", "e-later", "e-none"]
+    assert out["remaining"] == 4
+    assert out["remaining_today_classes"] == 2
+    assert out["overdue_hours"] == 48
+    assert out["items"][0]["cohort"] == {"id": "c-today", "name": "Lớp Hôm Nay"}
+    assert out["items"][0]["next_lesson_date"] == "2026-09-15"
+    assert out["items"][0]["waited_from"] == "2026-09-13T01:00:00Z"
+    assert out["items"][0]["overdue"] is True
+    assert out["items"][1]["overdue"] is False
+    assert out["items"][0]["review"]["claimed_by_name"] == "Cô Lan"
+
+
+def test_paginated_queue_ai_failed_is_filter_not_added_and_uses_created_at_anchor():
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    failed_row = {
+        "id": "e-fail", "student_id": _STUDENT_ID, "task_type": "task2", "status": "failed",
+        "analysis_level": 3, "selected_model": "gemini-2.5-pro", "word_count": 200,
+        "created_at": "2026-09-12T00:00:00Z", "delivered_at": None, "error_message": "boom",
+        "sitting_id": None, "grading_skipped_at": None,
+        "student_full_name": "Nguyen Fail", "student_code": "F-1", "deadline": None,
+    }
+    fake = _FakeSupabase(responses={
+        ("fn_admin_writing_queue_page", "rpc"): {
+            "essay_ids": ["e-fail"], "essay_rows": [failed_row], "total": 1,
+        },
+        ("writing_feedback", "select"): [],
+    })
+    with patch.object(essay_service, "supabase_admin", fake):
+        out = essay_service.list_essays_page(ai_failed=True, overdue_hours=48, now=fixed_now)
+
+    rpc_call = next(call for call in fake.calls if call["op"] == "rpc")
+    assert rpc_call["payload"]["p_status"] == "failed"
+    assert out["total"] == 1
+    assert out["remaining"] == 0
+    assert out["remaining_today_classes"] == 0
+    assert out["items"][0]["waited_from"] == "2026-09-12T00:00:00Z"
+    assert out["items"][0]["overdue"] is True
+
+
+def test_paginated_queue_rejects_invalid_sort():
+    with pytest.raises(HTTPException) as exc:
+        essay_service.list_essays_page(sort="bogus")
+    assert exc.value.status_code == 400
+
+
+def test_get_essay_with_feedback_attaches_compact_learner_summary():
+    fake = _FakeSupabase(responses={
+        ("writing_essays", "select"): [
+            {"id": _ESSAY_ID, "student_id": _STUDENT_ID, "task_type": "task2", "prompt_image_url": None},
+            {"id": "d1", "status": "delivered", "is_flagged": False, "writing_feedback": {"overall_band_score": 6.5}},
+            {"id": "d2", "status": "delivered", "is_flagged": True, "writing_feedback": {"overall_band_score": 8.0}},
+            {"id": "d3", "status": "delivered", "is_flagged": False, "writing_feedback": {"overall_band_score": 6.0}},
+        ],
+        ("writing_feedback", "select"): [
+            {"essay_id": _ESSAY_ID, "version": 1, "feedback_json": {"mistakeAnalysis": [{"mistakeType": "Article Usage"}]}},
+            {"essay_id": "d1", "version": 1, "feedback_json": {"mistakeAnalysis": [{"mistakeType": "Article Usage"}, {"mistakeType": "Tense"}]}},
+            {"essay_id": "d3", "version": 1, "feedback_json": {"mistakeAnalysis": [{"mistakeType": "Tense"}]}},
+        ],
+        ("students", "select"): [{"id": _STUDENT_ID, "user_id": "u-123", "full_name": "Lan", "student_code": "L1", "target_band": 7.5}],
+    })
+    with patch.object(essay_service, "supabase_admin", fake):
+        out = essay_service.get_essay_with_feedback(_ESSAY_ID)
+    assert out["learner_summary"] == {
+        "recent_bands": [6.5, 6.0],
+        "target_band": 7.5,
+        "top_recurring_error": {"mistake_type": "Article Usage", "essays": 2},
+        "profile_href": "/admin/learners/u-u-123",
+    }
 
 
 def test_feedback_flags_missing_image_degrades_on_bad_json():

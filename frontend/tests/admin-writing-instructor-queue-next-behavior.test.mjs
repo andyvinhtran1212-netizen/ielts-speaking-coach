@@ -12,9 +12,8 @@ import {
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
 const PAGE = read('app', '(authed-admin-writing-instructor-queue)', 'admin', 'writing', 'instructor-queue', 'page.tsx');
-const COMPONENT = read('app', '(authed-admin-writing-instructor-queue)', 'admin', 'writing', 'instructor-queue', 'admin-writing-instructor-queue.tsx');
-const LAYOUT = read('app', '(authed-admin-writing-instructor-queue)', 'layout.tsx');
-const CSS = read('public', 'css', 'admin-writing-instructor-queue-next.css');
+const QUEUE_COMPONENT = read('app', '(authed-admin-writing-queue)', 'admin', 'writing', 'queue', 'admin-writing-queue.tsx');
+const GRADE_COMPONENT = read('app', '(authed-admin-writing-grade)', 'admin', 'writing', 'grade', 'writing-grade-behavior.tsx');
 const CONFIG = read('next.config.ts'); const CHROME = read('public', 'js', 'components', 'aver-admin-chrome.js');
 const HUB = read('app', '(authed-admin)/(writing)', 'admin', 'writing', 'page.tsx'); const LEDGER = read('..', 'docs', 'ROUTE_LEDGER.md');
 const WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
@@ -38,7 +37,7 @@ describe('Admin Writing Instructor Queue native model', () => {
 
   test('pins URL state and forwards cockpit flags to native grade', () => {
     assert.deepEqual(instructorQueueFilters({ view: 'bad', embed: '1', mocklane: '1' }), { view: 'all_active', embed: '1', mocklane: '1' });
-    assert.equal(instructorQueueHref({ view: 'my_claims', embed: '1', mocklane: '1' }), '/admin/writing/instructor-queue?view=my_claims&embed=1&mocklane=1');
+    assert.equal(instructorQueueHref({ view: 'my_claims', embed: '1', mocklane: '1' }), '/admin/writing/queue?embed=1&mocklane=1');
     assert.equal(instructorGradeHref('e1', { embed: '1', mocklane: '1' }), '/admin/writing/grade?essay_id=e1&from=instructor&embed=1&mocklane=1');
     assert.equal(instructorGradeHref('e1', { view: 'my_claims', embed: '1' }), '/admin/writing/grade?essay_id=e1&from=instructor&view=my_claims&embed=1');
   });
@@ -78,38 +77,27 @@ describe('Admin Writing Instructor Queue native model', () => {
   });
 });
 
-describe('/admin/writing/instructor-queue native ownership and safety', () => {
-  test('owns clean route while preserving direct rollback HTML', () => {
-    assert.match(PAGE, /AdminWritingInstructorQueuePage/); assert.match(PAGE, /<AdminAccessGate>/);
+describe('/admin/writing/instructor-queue server redirect & unified queue controls', () => {
+  test('redirects to /admin/writing/queue preserving filter params while direct legacy HTML remains rollback', () => {
+    assert.match(PAGE, /redirect\(`\/admin\/writing\/queue\$\{query\.size \? `\?\$\{query\}` : ''\}`\)/);
     assert.doesNotMatch(CONFIG, /source:\s*['"]\/admin\/writing\/instructor-queue['"]/);
     assert.ok(existsSync(join(ROOT, 'public', 'pages', 'admin', 'writing', 'instructor-queue.html')));
-    assert.match(CHROME, /slug:\s*'instructor-queue'[^\n]+href:\s*'\/admin\/writing\/instructor-queue'/);
-    assert.match(HUB, /Hàng đợi Instructor[^\n]+href: '\/admin\/writing\/instructor-queue'[^\n]+status: 'Quản lý'/); assert.match(LEDGER, /`\/admin\/writing\/instructor-queue`[^\n]+authed-admin-writing-instructor-queue[^\n]+native React ownership/);
+    assert.doesNotMatch(CHROME, /slug:\s*'instructor-queue'/);
+    assert.doesNotMatch(HUB, /\/admin\/writing\/instructor-queue|Hàng đợi Instructor/);
+    assert.match(LEDGER, /`\/admin\/writing\/instructor-queue`[^\n]+G09-T17 server redirect to `\/admin\/writing\/queue`/);
   });
 
-  test('never replays POST during reconciliation and keeps stale truth visible', () => {
-    assert.match(COMPONENT, /instructorReconcilePath\(operation\)/); assert.match(COMPONENT, /không gửi lại POST/i); assert.match(COMPONENT, /awiq-pending:/);
-    assert.match(COMPONENT, /normalizeClaimAck/); assert.match(COMPONENT, /normalizeReleaseAck/); assert.match(COMPONENT, /claimReadback/); assert.match(COMPONENT, /releaseReadback/);
-    assert.match(COMPONENT, /accountRef\.current !== account/); assert.match(COMPONENT, /Claim chưa được ghi nhận/); assert.match(COMPONENT, /Workflow đã đi tiếp/);
-    assert.match(COMPONENT, /status === 403\) await reconcile/); assert.match(instructorReconcilePath({ essayId: 'e1' }), /status=released/);
-    assert.match(COMPONENT, /pendingRef\.current/); assert.match(COMPONENT, /mutationsBlocked=\{mutationsBlocked\}/); assert.match(COMPONENT, /disabled=\{mutationsBlocked\}/);
-    assert.doesNotMatch(COMPONENT, /Đã trả gần đây/);
-    assert.match(COMPONENT, /snapshot cũ/); assert.match(COMPONENT, /sai contract/); assert.doesNotMatch(COMPONENT, /window\.confirm|window\.alert|\bconfirm\(/);
+  test('moves claim/release controls into /admin/writing/queue and grade using plain Vietnamese (FR-064)', () => {
+    assert.match(QUEUE_COMPONENT, /\/admin\/instructor\/reviews\/\$\{encodeURIComponent\(row\.review\.id\)\}\/\$\{action\}/);
+    assert.match(QUEUE_COMPONENT, /Nhận chấm/);
+    assert.match(QUEUE_COMPONENT, /Thả bài/);
+    assert.match(GRADE_COMPONENT, /\/admin\/instructor\/reviews\/\$\{encodeURIComponent\(review\.id\)\}\/claim/);
+    assert.match(GRADE_COMPONENT, /↩ Thả bài/);
+    assert.doesNotMatch(QUEUE_COMPONENT, /Claim atomic|Hàng đợi Instructor|Release claim/);
+    assert.doesNotMatch(GRADE_COMPONENT, /Claim atomic|Hàng đợi instructor|Release claim/);
   });
 
-  test('refresh, view change and opening release clear a stale success banner (PC-J35)', () => {
-    assert.match(COMPONENT, /const refreshQueue = \(\) => \{ setBanner\(dismissSuccessBanner\); void loadQueue\(\); \}/);
-    assert.equal((COMPONENT.match(/onClick=\{refreshQueue\}/g) || []).length, 2);
-    assert.doesNotMatch(COMPONENT, /onClick=\{\(\) => void loadQueue\(\)\}/);
-    assert.match(COMPONENT, /const navigate = useCallback\(\(view: string\) => \{ setBanner\(dismissSuccessBanner\);/);
-    assert.match(COMPONENT, /onRelease=\{\(\) => \{ setBanner\(dismissSuccessBanner\); setReleaseTarget\(row\); \}\}/);
-    // The success banner set inside reconcile() survives its own follow-up loadQueue().
-    assert.doesNotMatch(COMPONENT.slice(COMPONENT.indexOf('const loadQueue'), COMPONENT.indexOf('const reconcile')), /setBanner/);
-  });
-
-  test('uses governed accessible responsive interaction and parity fixture', () => {
-    for (const style of ['admin-components.css', 'admin-buttons.css', 'admin-status.css', 'admin-writing-instructor-queue-next.css']) assert.ok(LAYOUT.includes(style));
-    assert.match(CSS, /min-height:44px/); assert.match(CSS, /@media\(max-width:720px\)/); assert.match(CSS, /@media\(max-width:430px\)/); assert.match(CSS, /:focus-visible/); assert.match(CSS, /@media\(prefers-reduced-motion:reduce\)/);
+  test('keeps CI browser verifier wired for redirect verification', () => {
     assert.match(WORKFLOW, /verify-admin-writing-instructor-queue-flow\.mjs/);
   });
 });
