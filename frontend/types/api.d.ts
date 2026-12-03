@@ -36775,6 +36775,7 @@ export interface operations {
                 mock?: boolean | null;
                 mock_exam_id?: string | null;
                 ai_failed?: boolean;
+                review_view?: string | null;
                 sort?: string | null;
                 q?: string | null;
                 overdue?: boolean;
