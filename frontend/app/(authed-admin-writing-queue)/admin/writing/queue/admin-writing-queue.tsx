@@ -327,13 +327,14 @@ export function AdminWritingQueue() {
         throw new Error('Yêu cầu đã được tiếp nhận nhưng chưa đọc lại được trạng thái từ máy chủ. Hãy tải lại trước khi thao tác tiếp.');
       }
       const refreshedRow = loaded.find((item) => item.id === row.id);
-      if (refreshedRow) {
-        if (action === 'claim' && (refreshedRow.review?.status !== 'claimed' || refreshedRow.review?.claimedBy !== account)) {
-          throw new Error('Đã tải lại hàng chờ nhưng chưa xác nhận quyền nhận chấm thuộc tài khoản hiện tại.');
-        }
-        if (action === 'release' && refreshedRow.review && (refreshedRow.review.status !== 'queued' || refreshedRow.review.claimedBy)) {
-          throw new Error('Đã tải lại hàng chờ nhưng chưa xác nhận bài đã được thả về hàng chờ.');
-        }
+      if (!refreshedRow) {
+        throw new Error('Đã tải lại hàng chờ nhưng bài không còn ở trang hiện tại để xác nhận trạng thái mới.');
+      }
+      if (action === 'claim' && (refreshedRow.review?.status !== 'claimed' || refreshedRow.review?.claimedBy !== account)) {
+        throw new Error('Đã tải lại hàng chờ nhưng chưa xác nhận quyền nhận chấm thuộc tài khoản hiện tại.');
+      }
+      if (action === 'release' && (!refreshedRow.review || refreshedRow.review.status !== 'queued' || refreshedRow.review.claimedBy)) {
+        throw new Error('Đã tải lại hàng chờ nhưng chưa xác nhận bài đã được thả về hàng chờ.');
       }
       if (profileId.current === account && currentViewKey.current === view && mutationSequence.current === operationId) {
         setBanner({

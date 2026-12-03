@@ -427,9 +427,14 @@ describe('G09-T17 grade workspace enhancements (FR-061, FR-065, FR-067, FR-069)'
     expect(nav.locationHref).toBe('/admin/writing/grade?essay_id=essay-next&from=queue');
     nav.locationHref = '';
 
-    fireEvent.change(screen.getByLabelText('Tin nhắn cho học viên (tùy chọn)'), { target: { value: 'Updated note for student' } });
+    const noteInput = screen.getByLabelText('Tin nhắn cho học viên (tùy chọn)') as HTMLTextAreaElement;
+    noteInput.focus();
+    fireEvent.change(noteInput, { target: { value: 'Updated note for student' } });
+    // Plain J inside focused note input must not navigate, while Ctrl+Enter submits note and advances (FR-065).
+    fireEvent.keyDown(noteInput, { key: 'j' });
+    expect(nav.locationHref).toBe('');
     await act(async () => {
-      fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true });
+      fireEvent.keyDown(noteInput, { key: 'Enter', ctrlKey: true });
     });
     expect(confirmSpy).toHaveBeenCalledWith('Deliver bài này cho học viên?');
     expect(post).toHaveBeenCalledWith('/admin/instructor/reviews/rev-inst/deliver', { instructor_note: 'Updated note for student' });
@@ -496,5 +501,69 @@ describe('G09-T17 grade workspace enhancements (FR-061, FR-065, FR-067, FR-069)'
     render(<AdminWritingGradeBehavior />);
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toMatch(/chưa có chi tiết lỗi/i);
+  });
+
+  it('refuses false claim/release success when reloaded row is missing or lacks review', async () => {
+    nav.params = new URLSearchParams();
+    (getAdminCohorts as any).mockResolvedValue({ cohorts: [] });
+    const baseRow = {
+      id: 'essay-1', student_id: 'stu-1', student_full_name: 'Lê Minh', student_code: 'S1',
+      task_type: 'task2', status: 'graded', analysis_level: 3, selected_model: 'gemini-2.5-pro',
+      word_count: 280, created_at: '2026-12-03T07:00:00Z',
+      review: { id: 'rev-1', status: 'claimed', claimed_by: 'admin-1', claimed_by_name: 'Admin 1', claimed_at: '2026-12-03T07:05:00Z' },
+    };
+    let readCall = 0;
+    (getAdminWritingQueuePage as any).mockImplementation(async () => {
+      readCall += 1;
+      if (readCall === 2) {
+        return { items: [], total: 0, total_complete: true, limit: 25, offset: 0, remaining: 0, remaining_today_classes: 0, overdue_hours: 24 };
+      }
+      if (readCall >= 4) {
+        return { items: [{ ...baseRow, review: null }], total: 1, total_complete: true, limit: 25, offset: 0, remaining: 1, remaining_today_classes: 0, overdue_hours: 24 };
+      }
+      return { items: [baseRow], total: 1, total_complete: true, limit: 25, offset: 0, remaining: 1, remaining_today_classes: 0, overdue_hours: 24 };
+    });
+    const post = vi.fn().mockResolvedValue({ id: 'rev-1', status: 'queued' });
+    Object.defineProperty(window, 'api', { configurable: true, value: { post, get: vi.fn() } });
+
+    render(<AdminWritingQueue />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Thả bài' }));
+    expect(await screen.findByText(/không còn ở trang hiện tại để xác nhận/i)).toBeTruthy();
+    expect(screen.queryByText('Đã trả bài về hàng chờ.')).toBeNull();
+
+    // Next reload brings row back with review: null -> release still cannot report success.
+    readCall = 2; // reloadQueue below gets readCall 3 (row with review) and post-release gets readCall 4 (review: null)
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Thả bài' }));
+    expect(await screen.findByText(/chưa xác nhận bài đã được thả về hàng chờ/i)).toBeTruthy();
+    expect(screen.queryByText('Đã trả bài về hàng chờ.')).toBeNull();
+  });
+
+  it('clears stale session queue counts when /essay-queue refresh fails after deliver', async () => {
+    nav.params = new URLSearchParams({ essay_id: 'essay-std', from: 'queue' });
+    sessionStorage.setItem('gradeQueue', JSON.stringify({
+      accountId: 'admin-1', contextKey: '', ids: ['essay-std', 'essay-next'], i: 0,
+      remaining: 5, remainingTodayClasses: 2,
+    }));
+    const get = vi.fn(async (url: string) => {
+      if (url.includes('/essay-queue')) throw new Error('queue refresh timeout');
+      return { ...BASE_ESSAY, id: 'essay-std', status: 'reviewed' };
+    });
+    const post = vi.fn().mockResolvedValue({ status: 'delivered' });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, post } });
+
+    render(<AdminWritingGradeBehavior />);
+    expect(await screen.findByText(/còn 5 bài · 2 bài của lớp học hôm nay/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '✓ Trả bài cho học viên' }));
+    });
+    await waitFor(() => {
+      expect(screen.getByText('Đã trả bài cho học viên.')).toBeTruthy();
+    });
+    expect(screen.queryByText(/còn \d+ bài · \d+ bài của lớp học hôm nay/)).toBeNull();
+    const stored = JSON.parse(sessionStorage.getItem('gradeQueue') || '{}');
+    expect(stored.remaining).toBeUndefined();
+    expect(stored.remainingTodayClasses).toBeUndefined();
   });
 });

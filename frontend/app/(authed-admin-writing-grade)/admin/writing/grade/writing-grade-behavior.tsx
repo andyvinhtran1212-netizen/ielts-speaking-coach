@@ -299,7 +299,11 @@ export function AdminWritingGradeBehavior() {
   const [regradeOpen, setRegradeOpen] = useState(false);
   const [promptImage, setPromptImage] = useState('');
   const [statusPanelOpen, setStatusPanelOpen] = useState(() => params?.get('panel') === 'status');
-  const [queueCountsOverride, setQueueCountsOverride] = useState<{ key: string; remaining: number; remainingTodayClasses: number } | null>(null);
+  const [queueCountsOverride, setQueueCountsOverride] = useState<
+    | { key: string; remaining: number; remainingTodayClasses: number; unavailable?: false }
+    | { key: string; unavailable: true }
+    | null
+  >(null);
   const mutationRef = useRef(new Set<string>());
   const shortcutsRef = useRef<{
     enabled: boolean;
@@ -454,13 +458,16 @@ export function AdminWritingGradeBehavior() {
       if (!shortcutsRef.current.enabled || event.defaultPrevented) return;
       if (!document.getElementById('state-ready') || hasOpenDialog()) return;
       const target = (event.target as HTMLElement | null) || (document.activeElement as HTMLElement | null);
-      const tag = target?.tagName || '';
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable || target?.closest?.('[role="dialog"], [aria-modal="true"]')) return;
+      if (target?.closest?.('[role="dialog"], [aria-modal="true"]')) return;
       if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-        event.preventDefault();
-        shortcutsRef.current.deliverAndNext();
+        if (target?.closest?.('#state-ready') || target === document.body || !target?.tagName) {
+          event.preventDefault();
+          shortcutsRef.current.deliverAndNext();
+        }
         return;
       }
+      const tag = target?.tagName || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === 'j' || event.key === 'J') {
         event.preventDefault();
@@ -496,10 +503,11 @@ export function AdminWritingGradeBehavior() {
     : (detail.queue_summary && typeof detail.queue_summary.remaining === 'number'
       ? { remaining: detail.queue_summary.remaining, remainingTodayClasses: detail.queue_summary.remaining_today_classes ?? 0 }
       : null);
-  const queueCounts = queueCountsOverride?.key === requestKey ? {
-    remaining: queueCountsOverride.remaining,
-    remainingTodayClasses: queueCountsOverride.remainingTodayClasses,
-  } : baseQueueCounts;
+  const queueCounts = queueCountsOverride?.key === requestKey
+    ? (queueCountsOverride.unavailable
+      ? null
+      : { remaining: queueCountsOverride.remaining, remainingTodayClasses: queueCountsOverride.remainingTodayClasses })
+    : baseQueueCounts;
 
   const openEditor = (section: any) => {
     const value = feedback[sectionKeyMap[section.key]];
@@ -554,15 +562,15 @@ export function AdminWritingGradeBehavior() {
       });
     } catch (caught) { setMessage('error', `Download failed: ${messageOf(caught)}`); }
   };
-  const syncQueueCountsAfterDeliver = async (previousStatus: string | undefined) => {
+  const syncQueueCountsAfterDeliver = async () => {
     const contextKey = writingQueueSearch(navigation.queue);
-    const wasWaiting = previousStatus === 'graded' || previousStatus === 'reviewed';
-    let nextRemaining = queueCounts ? (wasWaiting ? Math.max(0, queueCounts.remaining - 1) : queueCounts.remaining) : null;
-    let nextToday = queueCounts ? queueCounts.remainingTodayClasses : 0;
-
-    const persistCounts = (rem: number, today: number) => {
+    const updateStoredCounts = (rem: number | null, today: number | null) => {
       if (activeIdentity.current && activeIdentity.current.startsWith(`${requestKey}:`)) {
-        setQueueCountsOverride({ key: requestKey, remaining: rem, remainingTodayClasses: today });
+        setQueueCountsOverride(
+          rem != null && today != null
+            ? { key: requestKey, remaining: rem, remainingTodayClasses: today }
+            : { key: requestKey, unavailable: true },
+        );
       }
       if (typeof sessionStorage === 'undefined') return;
       try {
@@ -570,29 +578,34 @@ export function AdminWritingGradeBehavior() {
         if (!raw) return;
         const parsed = JSON.parse(raw);
         if (parsed?.accountId === admin.id && parsed?.contextKey === contextKey) {
-          sessionStorage.setItem(QUEUE_KEY, JSON.stringify({
-            ...parsed,
-            remaining: rem,
-            remainingTodayClasses: today,
-          }));
+          if (rem != null && today != null) {
+            sessionStorage.setItem(QUEUE_KEY, JSON.stringify({
+              ...parsed,
+              remaining: rem,
+              remainingTodayClasses: today,
+            }));
+          } else {
+            const cleared = { ...parsed };
+            delete cleared.remaining;
+            delete cleared.remainingTodayClasses;
+            sessionStorage.setItem(QUEUE_KEY, JSON.stringify(cleared));
+          }
         }
       } catch {
         // ignore invalid storage payload
       }
     };
 
-    if (nextRemaining != null) persistCounts(nextRemaining, nextToday);
-    if (navigation.source === 'queue') {
-      try {
-        const fresh = await window.api.get<any>(`/admin/writing/essay-queue?${writingQueueApiQuery(navigation.queue)}`);
-        if (typeof fresh?.remaining === 'number') {
-          nextRemaining = fresh.remaining;
-          nextToday = typeof fresh.remaining_today_classes === 'number' ? fresh.remaining_today_classes : nextToday;
-          persistCounts(nextRemaining, nextToday);
-        }
-      } catch {
-        // keep optimistic decremented queue counts when refresh is unavailable
+    if (navigation.source !== 'queue') return;
+    try {
+      const fresh = await window.api.get<any>(`/admin/writing/essay-queue?${writingQueueApiQuery(navigation.queue)}`);
+      if (typeof fresh?.remaining === 'number' && typeof fresh?.remaining_today_classes === 'number') {
+        updateStoredCounts(fresh.remaining, fresh.remaining_today_classes);
+      } else {
+        updateStoredCounts(null, null);
       }
+    } catch {
+      updateStoredCounts(null, null);
     }
   };
   const executeStandardDeliver = async ({ saveIfNeeded }: { saveIfNeeded: boolean }): Promise<boolean> => {
@@ -610,9 +623,8 @@ export function AdminWritingGradeBehavior() {
         `/admin/writing/essays/${encodeURIComponent(essayId)}/mark-delivered`,
         { method: 'google_docs_paste', hide_subbands: hideScores },
       ));
-      const previousStatus = detail.status;
       updateWorkspace((current) => ({ ...current, detail: { ...current.detail, status: result.status, hide_subbands: hideScores } }));
-      await syncQueueCountsAfterDeliver(previousStatus);
+      await syncQueueCountsAfterDeliver();
       setMessage('success', 'Đã trả bài cho học viên.');
       return true;
     } catch (caught) {
@@ -651,8 +663,7 @@ export function AdminWritingGradeBehavior() {
         `/admin/instructor/reviews/${encodeURIComponent(review.id)}/deliver`,
         { instructor_note: trimmedNote },
       ));
-      const previousStatus = detail.status;
-      await syncQueueCountsAfterDeliver(previousStatus);
+      await syncQueueCountsAfterDeliver();
       setMessage('success', 'Đã deliver. Học viên có thể xem bài.');
       return true;
     } catch (caught) {

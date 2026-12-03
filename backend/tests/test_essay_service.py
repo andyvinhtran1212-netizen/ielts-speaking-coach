@@ -2013,6 +2013,173 @@ def test_list_essays_page_postgrest_counts_filtered_waiting_and_today_on_multi_p
     assert out["remaining_today_classes"] == 1
 
 
+def test_list_essays_page_postgrest_paginates_today_class_count_past_1000_row_cap():
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    today_essays = [
+        {
+            "id": f"e-{i:04d}",
+            "student_id": "s-today",
+            "task_type": "task2",
+            "status": "graded",
+            "analysis_level": 3,
+            "selected_model": "m",
+            "word_count": 260,
+            "created_at": "2026-09-14T00:00:00Z",
+            "delivered_at": None,
+            "error_message": None,
+            "sitting_id": None,
+            "grading_skipped_at": None,
+        }
+        for i in range(1250)
+    ]
+
+    class _PagedPostgrestQuery(_FakeQuery):
+        def __init__(self, parent, table):
+            super().__init__(parent, table)
+            self._orders: list[tuple] = []
+            self._range = None
+
+        def order(self, *a, **kw):
+            self._orders.append(a)
+            return self
+
+        def execute(self):
+            rows = list(self._parent.responses.get((self._table, self._op), []))
+            for op, col, val in self._filters:
+                if op == "eq":
+                    rows = [r for r in rows if r.get(col) == val]
+                elif op == "gte":
+                    rows = [r for r in rows if str(r.get(col) or "") >= str(val)]
+                elif op == "in_":
+                    allowed = set(val)
+                    rows = [r for r in rows if r.get(col) in allowed]
+                elif op == "is_" and val == "null":
+                    rows = [r for r in rows if r.get(col) is None]
+            if self._orders and self._orders[0]:
+                order_col = self._orders[0][0]
+                rows.sort(key=lambda r: str(r.get(order_col) or ""))
+            if self._range is not None:
+                start, end = self._range
+                rows = rows[start:end + 1]
+            rows = rows[:1000]  # Enforce PostgREST default 1,000-row response cap.
+            self._parent.calls.append({
+                "table": self._table,
+                "op": self._op,
+                "payload": self._payload,
+                "filters": list(self._filters),
+                "select": self._select,
+                "orders": list(self._orders),
+                "range": self._range,
+            })
+            return MagicMock(data=rows, count=len(rows))
+
+    class _PagedPostgrestSupabase(_FakeSupabase):
+        def table(self, name: str):
+            if name == "writing_feedback_current":
+                name = "writing_feedback"
+            return _PagedPostgrestQuery(self, name)
+
+    fake = _PagedPostgrestSupabase(responses={
+        ("fn_admin_writing_queue_page", "rpc"): {
+            "essay_ids": ["e-0001"],
+            "essay_rows": [{**today_essays[1], "student_full_name": "Lan Today", "student_code": "S1", "deadline": None}],
+            "total": 1250,
+        },
+        ("class_lessons", "select"): [{"id": "l-1", "cohort_id": "c-today", "lesson_date": "2026-09-15"}],
+        ("student_cohort_memberships", "select"): [{"id": "m-1", "student_id": "s-today", "cohort_id": "c-today", "is_active": True}],
+        ("writing_essays", "select"): today_essays,
+        ("writing_feedback", "select"): [],
+        ("cohorts", "select"): [{"id": "c-today", "name": "Hôm nay"}],
+    })
+    with patch.object(essay_service, "supabase_admin", fake):
+        out = essay_service.list_essays_page(status="graded", limit=1, offset=1, now=fixed_now)
+
+    assert out["total_complete"] is True
+    assert out["total"] == 1250
+    assert out["remaining"] == 1250
+    assert out["remaining_today_classes"] == 1250
+    essay_count_calls = [c for c in fake.calls if c["table"] == "writing_essays"]
+    assert [c["range"] for c in essay_count_calls] == [(0, 999), (1000, 1999)]
+    assert all(c["orders"] == [("id",)] for c in essay_count_calls)
+
+
+@pytest.mark.parametrize("status_arg", ["graded", None])
+def test_list_essays_page_postgrest_today_class_count_error_raises_503_instead_of_zero(status_arg):
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    sample_essay = {
+        "id": "e-1", "student_id": "s-today", "task_type": "task2", "status": "graded",
+        "analysis_level": 3, "selected_model": "m", "word_count": 260,
+        "created_at": "2026-09-14T00:00:00Z", "delivered_at": None,
+        "error_message": None, "sitting_id": None, "grading_skipped_at": None,
+    }
+
+    class _FailingCountQuery(_FakeQuery):
+        def execute(self):
+            if self._table == "class_lessons":
+                raise RuntimeError("postgrest read timeout")
+            return super().execute()
+
+    class _FailingCountSupabase(_FakeSupabase):
+        def table(self, name: str):
+            if name == "writing_feedback_current":
+                name = "writing_feedback"
+            return _FailingCountQuery(self, name)
+
+    fake = _FailingCountSupabase(responses={
+        ("fn_admin_writing_queue_page", "rpc"): {
+            "essay_ids": ["e-1"],
+            "essay_rows": [{**sample_essay, "student_full_name": "Lan Today", "student_code": "S1", "deadline": None}],
+            "total": 2,
+        },
+        ("writing_essays", "select"): [sample_essay],
+        ("writing_feedback", "select"): [],
+    })
+    with patch.object(essay_service, "supabase_admin", fake), pytest.raises(HTTPException) as exc:
+        essay_service.list_essays_page(status=status_arg, limit=1, offset=1, now=fixed_now)
+    assert exc.value.status_code == 503
+
+
+def test_count_today_classes_without_rows_counts_learner_with_lesson_in_other_cohort():
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    sample_essay = {
+        "id": "e-1", "student_id": "s-multi", "task_type": "task2", "status": "graded",
+        "analysis_level": 3, "selected_model": "m", "word_count": 260,
+        "created_at": "2026-09-14T00:00:00Z", "delivered_at": None,
+        "error_message": None, "sitting_id": None, "grading_skipped_at": None,
+    }
+
+    class _FilterAwareQuery(_FakeQuery):
+        def execute(self):
+            rows = list(self._parent.responses.get((self._table, self._op), []))
+            for op, col, val in self._filters:
+                if op == "eq":
+                    rows = [r for r in rows if r.get(col) == val]
+                elif op == "in_":
+                    allowed = set(val)
+                    rows = [r for r in rows if r.get(col) in allowed]
+                elif op == "is_" and val == "null":
+                    rows = [r for r in rows if r.get(col) is None]
+            return MagicMock(data=rows, count=len(rows))
+
+    class _FilterAwareSupabase(_FakeSupabase):
+        def table(self, name: str):
+            return _FilterAwareQuery(self, name)
+
+    fake = _FilterAwareSupabase(responses={
+        ("class_lessons", "select"): [{"id": "l-b", "cohort_id": "cohort-b", "lesson_date": "2026-09-15"}],
+        ("student_cohort_memberships", "select"): [
+            {"id": "m-a", "student_id": "s-multi", "cohort_id": "cohort-a", "is_active": True},
+            {"id": "m-b", "student_id": "s-multi", "cohort_id": "cohort-b", "is_active": True},
+        ],
+        ("writing_essays", "select"): [sample_essay],
+    })
+    with patch.object(essay_service, "supabase_admin", fake):
+        count = essay_service._count_today_classes_without_rows(
+            "2026-09-15", status="graded", cohort_id="cohort-a", now=fixed_now,
+        )
+    assert count == 1
+
+
 def test_alist_essays_page_pg_executes_single_bounded_sql_query(monkeypatch):
     import asyncio
     from unittest.mock import AsyncMock

@@ -1825,40 +1825,45 @@ def _count_today_classes_without_rows(
 ) -> int:
     """Count waiting essays with a class lesson today, short-circuiting if no cohort meets today."""
     try:
-        lessons = (
-            supabase_admin.table("class_lessons")
+        lessons = _paged_table_rows(
+            lambda: supabase_admin.table("class_lessons")
             .select("cohort_id")
             .eq("lesson_date", today_iso)
-            .execute()
-        ).data or []
+            .order("id")
+        )
         today_cohorts = sorted({str(r["cohort_id"]) for r in lessons if r.get("cohort_id")})
-        if cohort_id:
-            today_cohorts = [c for c in today_cohorts if c == cohort_id]
         if not today_cohorts:
             return 0
         members = []
         for chunk in _chunked_ids(today_cohorts, 25):
             members.extend(
-                supabase_admin.table("student_cohort_memberships")
-                .select("student_id")
-                .in_("cohort_id", chunk)
-                .eq("is_active", True)
-                .execute().data or []
+                _paged_table_rows(
+                    lambda c=chunk: supabase_admin.table("student_cohort_memberships")
+                    .select("student_id")
+                    .in_("cohort_id", c)
+                    .eq("is_active", True)
+                    .order("id")
+                )
             )
         today_students = sorted({str(m["student_id"]) for m in members if m.get("student_id")})
         if not today_students:
             return 0
+        if cohort_id:
+            cohort_students = set(active_student_ids_for_cohort(supabase_admin, cohort_id))
+            today_students = [sid for sid in today_students if sid in cohort_students]
+            if not today_students:
+                return 0
 
         needle = (query or "").strip().lower()
         if needle:
             matched_students: set[str] = set()
             for stu_chunk in _chunked_ids(today_students, 200):
-                for s in (
-                    supabase_admin.table("students")
+                for s in _paged_table_rows(
+                    lambda c=stu_chunk: supabase_admin.table("students")
                     .select("id, full_name, student_code")
-                    .in_("id", stu_chunk)
-                    .execute()
-                ).data or []:
+                    .in_("id", c)
+                    .order("id")
+                ):
                     sid = str(s.get("id") or "")
                     if sid and (
                         needle in str(s.get("full_name") or "").lower()
@@ -1872,20 +1877,31 @@ def _count_today_classes_without_rows(
 
         statuses = [status] if status in _WAITING_QUEUE_STATUSES else list(_WAITING_QUEUE_STATUSES)
         candidate_rows: list[dict] = []
+        seen_essay_ids: set[str] = set()
         select_cols = "id, status, created_at" if overdue else "id"
         for chunk in _chunked_ids(today_students, 25):
-            q = (
-                supabase_admin.table("writing_essays")
-                .select(select_cols)
-                .in_("student_id", chunk)
-                .in_("status", statuses)
-                .is_("deleted_at", "null")
-            )
-            if mock is True:
-                q = q.not_.is_("sitting_id", "null")
-            elif mock is False:
-                q = q.is_("sitting_id", "null")
-            candidate_rows.extend(q.execute().data or [])
+            def _build_essay_count_query(c=chunk):
+                q = (
+                    supabase_admin.table("writing_essays")
+                    .select(select_cols)
+                    .in_("student_id", c)
+                    .in_("status", statuses)
+                    .is_("deleted_at", "null")
+                    .order("id")
+                )
+                if mock is True:
+                    q = q.not_.is_("sitting_id", "null")
+                elif mock is False:
+                    q = q.is_("sitting_id", "null")
+                return q
+
+            for row in _paged_table_rows(_build_essay_count_query):
+                eid = str(row.get("id") or "")
+                if eid:
+                    if eid in seen_essay_ids:
+                        continue
+                    seen_essay_ids.add(eid)
+                candidate_rows.append(row)
 
         if not overdue or not candidate_rows:
             return len(candidate_rows)
@@ -1895,12 +1911,12 @@ def _count_today_classes_without_rows(
         if overdue_hours is not None:
             fb_created: dict[str, str] = {}
             for chunk in _chunked_ids(essay_ids, 200):
-                for f in (
-                    supabase_admin.table("writing_feedback_current")
+                for f in _paged_table_rows(
+                    lambda c=chunk: supabase_admin.table("writing_feedback_current")
                     .select("essay_id, created_at")
-                    .in_("essay_id", chunk)
-                    .execute()
-                ).data or []:
+                    .in_("essay_id", c)
+                    .order("essay_id")
+                ):
                     eid = str(f.get("essay_id") or "")
                     if eid and f.get("created_at") and eid not in fb_created:
                         fb_created[eid] = f["created_at"]
@@ -1911,12 +1927,12 @@ def _count_today_classes_without_rows(
 
         deadlines_map: dict[str, str] = {}
         for chunk in _chunked_ids(essay_ids, 200):
-            for a in (
-                supabase_admin.table("writing_assignments")
+            for a in _paged_table_rows(
+                lambda c=chunk: supabase_admin.table("writing_assignments")
                 .select("essay_id, deadline")
-                .in_("essay_id", chunk)
-                .execute()
-            ).data or []:
+                .in_("essay_id", c)
+                .order("id")
+            ):
                 eid = str(a.get("essay_id") or "")
                 dl = a.get("deadline")
                 if eid and dl and (eid not in deadlines_map or dl < deadlines_map[eid]):
@@ -1925,9 +1941,11 @@ def _count_today_classes_without_rows(
             1 for r in candidate_rows
             if (dl := _parse_utc_ts(deadlines_map.get(str(r.get("id") or "")))) is not None and dl < effective_now
         )
+    except HTTPException:
+        raise
     except Exception as exc:  # noqa: BLE001
-        logger.warning("[essays] today-class queue count failed: %s", exc)
-        return 0
+        logger.exception("[essays] today-class queue count failed")
+        raise HTTPException(503, "Không thể đếm bài của lớp học hôm nay từ cơ sở dữ liệu.") from exc
 
 
 _queue_pg_engines: dict[int, AsyncEngine] = {}
@@ -2388,18 +2406,21 @@ def _list_essays_page_python(
         essay_ids = sorted({str(r["id"]) for r in raw_rows if r.get("id")})
         try:
             for chunk in _chunked_ids(essay_ids, 200):
-                fb_rows = (
-                    supabase_admin.table("writing_feedback_current")
+                fb_rows = _paged_table_rows(
+                    lambda c=chunk: supabase_admin.table("writing_feedback_current")
                     .select("essay_id, created_at")
-                    .in_("essay_id", chunk)
-                    .execute()
-                ).data or []
+                    .in_("essay_id", c)
+                    .order("essay_id")
+                )
                 for f in fb_rows:
                     eid = str(f.get("essay_id") or "")
                     if eid and f.get("created_at") and eid not in fb_created:
                         fb_created[eid] = f["created_at"]
+        except HTTPException:
+            raise
         except Exception as exc:  # noqa: BLE001
-            logger.warning("[essays] feedback created_at lookup failed: %s", exc)
+            logger.exception("[essays] feedback created_at lookup failed")
+            raise HTTPException(503, "Không thể tải thời điểm chờ chấm của hàng chờ Writing.") from exc
 
     student_next_dates: dict[str, str] = {}
     if sort == "next_lesson" or is_waiting_scope:
@@ -2408,7 +2429,7 @@ def _list_essays_page_python(
                 lambda: supabase_admin.table("class_lessons")
                 .select("cohort_id, lesson_date")
                 .gte("lesson_date", today_iso)
-                .order("cohort_id")
+                .order("id")
             )
             cohort_next: dict[str, str] = {}
             for lesson in lessons:
@@ -2422,13 +2443,13 @@ def _list_essays_page_python(
                 memberships: list[dict] = []
                 for chunk in _chunked_ids(unique_sids, 200):
                     memberships.extend(
-                        (
-                            supabase_admin.table("student_cohort_memberships")
+                        _paged_table_rows(
+                            lambda c=chunk: supabase_admin.table("student_cohort_memberships")
                             .select("student_id, cohort_id")
-                            .in_("student_id", chunk)
+                            .in_("student_id", c)
                             .eq("is_active", True)
-                            .execute()
-                        ).data or []
+                            .order("id")
+                        )
                     )
                 for m in memberships:
                     sid = str(m.get("student_id") or "")
@@ -2436,19 +2457,22 @@ def _list_essays_page_python(
                     ldate = cohort_next.get(cid)
                     if sid and ldate and (sid not in student_next_dates or ldate < student_next_dates[sid]):
                         student_next_dates[sid] = ldate
+        except HTTPException:
+            raise
         except Exception as exc:  # noqa: BLE001
-            logger.warning("[essays] lightweight next-lesson lookup failed: %s", exc)
+            logger.exception("[essays] lightweight next-lesson lookup failed")
+            raise HTTPException(503, "Không thể đếm bài của lớp học hôm nay từ cơ sở dữ liệu.") from exc
 
     deadlines_map: dict[str, str] = {}
     if overdue and overdue_hours is None:
         essay_ids = sorted({str(r["id"]) for r in raw_rows if r.get("id")})
         for chunk in _chunked_ids(essay_ids, 200):
-            for a in (
-                supabase_admin.table("writing_assignments")
+            for a in _paged_table_rows(
+                lambda c=chunk: supabase_admin.table("writing_assignments")
                 .select("essay_id, deadline")
-                .in_("essay_id", chunk)
-                .execute()
-            ).data or []:
+                .in_("essay_id", c)
+                .order("id")
+            ):
                 eid = str(a.get("essay_id") or "")
                 dl = a.get("deadline")
                 if eid and dl and (eid not in deadlines_map or dl < deadlines_map[eid]):
