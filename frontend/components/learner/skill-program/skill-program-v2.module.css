@@ -565,7 +565,7 @@
     gap: 0;
   }
 
-  .dayCard {
+  .page .dayCard {
     min-height: var(--av2-control-md);
     border-top: 0;
     border-left: 4px solid var(--av2-rule);
@@ -573,6 +573,24 @@
     flex-direction: row;
     align-items: center;
     gap: var(--av2-space-5);
+  }
+
+  .page .dayCard[data-status="done"] {
+    border-left-color: var(--av2-ink);
+  }
+
+  .page .dayCard[data-status="today"] {
+    border-left-color: var(--av2-accent);
+  }
+
+  .page .dayCard[data-status="open"] {
+    border-left-style: dotted;
+    border-left-color: var(--av2-accent);
+  }
+
+  .page .dayCard[data-status="res"] {
+    border-left-style: dashed;
+    border-left-color: var(--av2-muted);
   }
 
   .dayCardMeta {

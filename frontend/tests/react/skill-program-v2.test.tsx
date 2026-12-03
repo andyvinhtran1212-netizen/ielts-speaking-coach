@@ -296,4 +296,31 @@ describe('ChuongTrinhKyNang v2 (G08-T26 PR 1)', () => {
     expect(document.querySelectorAll('aver-chrome').length).toBe(0);
     expect(screen.getByRole('link', { name: 'Giao diện cũ' }).getAttribute('href')).toContain('?view=all');
   });
+
+  it('wraps LearnerShell inside .av2-root font root and scopes mobile .dayCard overrides under .page', async () => {
+    mocks.sourceState = { status: 'ready', data: make80DaysPayload() };
+    await act(async () => {
+      render(<SkillProgramV2 kind="80-days" />);
+    });
+    const av2Root = document.querySelector('.av2-root');
+    const header = document.querySelector('header');
+    const main = document.querySelector('main');
+    expect(av2Root).toBeTruthy();
+    expect(av2Root?.className).toContain('font-sans');
+    expect(av2Root?.className).toContain('font-serif');
+    expect(header && av2Root?.contains(header)).toBe(true);
+    expect(main && av2Root?.contains(main)).toBe(true);
+
+    const moduleCss = fs.readFileSync(
+      path.resolve(process.cwd(), 'components/learner/skill-program/skill-program-v2.module.css'),
+      'utf8',
+    );
+    const mobileBlockMatch = moduleCss.match(/@media\s*\(max-width:\s*760px\)\s*\{[\s\S]*$/);
+    expect(mobileBlockMatch).toBeTruthy();
+    const mobileCss = mobileBlockMatch![0];
+    expect(mobileCss).toMatch(/\.page\s+\.dayCard\s*\{[\s\S]*?border-top:\s*0;[\s\S]*?border-left:\s*4px solid var\(--av2-rule\);[\s\S]*?flex-direction:\s*row;/);
+    for (const status of ['done', 'today', 'open', 'res']) {
+      expect(mobileCss).toContain(`.page .dayCard[data-status="${status}"]`);
+    }
+  });
 });

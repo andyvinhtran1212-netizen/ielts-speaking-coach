@@ -36,9 +36,10 @@ export function SkillProgramV2(props: SkillProgramV2Props) {
   });
 
   return (
-    <LearnerFrame>
-      <div className={`av2-root ${av2FontClass} ${styles.page}`}>
-        <div className={styles.inner}>
+    <div className={`av2-root ${av2FontClass}`}>
+      <LearnerFrame>
+        <div className={styles.page}>
+          <div className={styles.inner}>
           <div className={styles.topBar}>
             <Breadcrumb items={meta.crumbs} />
             <a className={styles.classicLink} href={meta.classicHref}>Giao diện cũ</a>
@@ -99,6 +100,7 @@ export function SkillProgramV2(props: SkillProgramV2Props) {
           </Suspense>
         </div>
       </div>
-    </LearnerFrame>
+      </LearnerFrame>
+    </div>
   );
 }
