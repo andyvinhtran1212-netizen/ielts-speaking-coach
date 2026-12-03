@@ -10,6 +10,7 @@ import {
   normalizeListeningContentFilters, normalizeListeningContentList,
   normalizeListeningExerciseCoverage, normalizeListeningTestAudio,
 } from '@/lib/admin-listening-content-model.mjs';
+import { embedSkillHref } from '@/lib/admin-content-skill-model.mjs';
 
 type Status = 'all' | 'draft' | 'published' | 'archived';
 type ExerciseType = 'dictation' | 'gist' | 'true_false' | 'mcq';
@@ -25,11 +26,15 @@ const messageOf = (caught: unknown) => caught instanceof Error ? caught.message 
 const statusClass = (status: string) => status === 'published' ? 'is-live' : status === 'archived' ? 'is-failed' : 'is-new';
 const audioLabel = { ready: 'Sẵn sàng', test_ready: 'Ở test bundle', checking: 'Đang kiểm tra', unknown: 'Không đọc được', rendering: 'Đang render', failed: 'Render lỗi', missing: 'Thiếu audio' } as const;
 
-export function AdminListeningContent() {
+export function AdminListeningContent({ embedded = false }: { embedded?: boolean } = {}) {
   const profile = useAdminProfile();
   const router = useRouter();
   const params = useSearchParams();
   const filters = normalizeListeningContentFilters({ status: params?.get('status'), page: params?.get('page') }) as { status: Status; page: number };
+  const hrefFor = useCallback((status: Status, page: number) => {
+    const target = listeningContentListHref(status, page);
+    return embedded ? embedSkillHref('listening', target) : target;
+  }, [embedded]);
   const offset = (filters.page - 1) * PAGE_SIZE;
   const key = `${profile.id}:${filters.status}:${offset}`;
   const scope = useRef(key);
@@ -52,7 +57,8 @@ export function AdminListeningContent() {
       if (request !== sequence.current || scope.current !== owner) return;
       const lastPage = Math.max(1, Math.ceil(normalized.total / PAGE_SIZE));
       if (!normalized.rows.length && filters.page > lastPage) {
-        router.replace(listeningContentListHref(filters.status, lastPage));
+        if (embedded) router.replace(hrefFor(filters.status, lastPage));
+        else router.replace(listeningContentListHref(filters.status, lastPage));
         return;
       }
       const next: Snapshot = { key: owner, rows: normalized.rows, total: normalized.total, malformedCount: normalized.malformedCount, readAt: new Date().toISOString() };
@@ -96,14 +102,16 @@ export function AdminListeningContent() {
     return () => { sequence.current += 1; };
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const chooseStatus = (status: Status) => router.push(listeningContentListHref(status, 1));
+  const chooseStatus = (status: Status) => router.push(hrefFor(status, 1));
   const maxPage = current ? Math.max(1, Math.ceil(current.total / PAGE_SIZE)) : 1;
 
   return <main className="alc-shell">
-    <header className="alc-hero">
-      <div><p className="alc-eyebrow">Listening · Content operations</p><h1>Kho nội dung Listening</h1><p>Đối chiếu trạng thái phát hành, nguồn audio và độ phủ bốn dạng bài trên dữ liệu canonical trước khi mở từng editor.</p></div>
-      <div className="alc-hero__actions"><a href="/admin/listening/tests"><span>Cambridge tests</span><span aria-hidden="true">→</span></a><a href="/listening/tests" target="_blank" rel="noreferrer"><span>Xem phía học viên</span><span aria-hidden="true">↗</span></a></div>
-    </header>
+    {!embedded && (
+      <header className="alc-hero">
+        <div><p className="alc-eyebrow">Listening · Content operations</p><h1>Kho nội dung Listening</h1><p>Đối chiếu trạng thái phát hành, nguồn audio và độ phủ bốn dạng bài trên dữ liệu canonical trước khi mở từng editor.</p></div>
+        <div className="alc-hero__actions"><a href="/admin/listening/tests"><span>Cambridge tests</span><span aria-hidden="true">→</span></a><a href="/listening/tests" target="_blank" rel="noreferrer"><span>Xem phía học viên</span><span aria-hidden="true">↗</span></a></div>
+      </header>
+    )}
 
     <section className="alc-flow" aria-labelledby="alc-flow-title"><div><p className="alc-eyebrow">Authoring map</p><h2 id="alc-flow-title">Một dòng nội dung, bốn lớp kiểm định</h2><p>Mở detail để đọc transcript và trạng thái; từng editor giữ nguyên identity <code>content_id</code>.</p></div><ol><li><span>1</span><strong>Audio</strong><small>file, thời lượng, nguồn</small></li><li><span>2</span><strong>Metadata</strong><small>accent, CEFR, section</small></li><li><span>3</span><strong>Exercises</strong><small>dictation, gist, T/F, MCQ</small></li><li><span>4</span><strong>Publish</strong><small>draft → learner library</small></li></ol></section>
 
@@ -120,7 +128,7 @@ export function AdminListeningContent() {
         const rowCoverage = coverage[row.id];
         return <tr key={row.id} data-content-id={row.id}><td data-label="Nội dung"><a className="alc-title" href={`/admin/listening/content/${encodeURIComponent(row.id)}`}>{row.title}</a><code>{row.id}</code><small>{row.topicTags.slice(0, 3).join(' · ') || 'Chưa có topic tags'}</small></td><td data-label="Phân loại"><strong>{[row.cefr, row.accent].filter(Boolean).join(' · ') || 'Chưa phân loại'}</strong><small>{row.ieltsSection ? `IELTS Section ${row.ieltsSection}` : row.sectionNum ? `Test section ${row.sectionNum}` : row.sourceType || 'Không rõ nguồn'}</small>{row.isPremium && <span className="alc-premium">Premium</span>}</td><td data-label="Audio"><span className={`alc-audio is-${audio}`}>{audioLabel[audio]}</span><small>{row.testId && audio !== 'ready' ? `test ${row.testId}` : formatListeningDuration(row.durationSeconds)}</small></td><td data-label="Trạng thái"><span className={`adm-status-pill ${statusClass(row.status)}`}>{LISTENING_STATUS_LABEL[row.status]}</span><time dateTime={row.updatedAt || row.createdAt || undefined}>{formatListeningContentDate(row.updatedAt || row.createdAt)}</time></td><td data-label="Exercises"><ExerciseCoverage state={rowCoverage} /></td><td data-label="Thao tác"><div className="alc-actions"><a href={`/admin/listening/content/${encodeURIComponent(row.id)}`}>Chi tiết</a><a href={`/admin/listening/content/${encodeURIComponent(row.id)}/edit`}>Metadata</a><a href={`/admin/listening/segments?content_id=${encodeURIComponent(row.id)}`}>Dict</a><a href={`/admin/listening/gist?content_id=${encodeURIComponent(row.id)}`}>Gist</a><a href={`/admin/listening/tf?content_id=${encodeURIComponent(row.id)}`}>T/F</a><a href={`/admin/listening/mcq?content_id=${encodeURIComponent(row.id)}`}>MCQ</a></div></td></tr>;
       })}</tbody></table></div>}
-      {current && current.total > PAGE_SIZE && <nav className="alc-pagination" aria-label="Phân trang nội dung"><button type="button" disabled={loading || filters.page === 1} onClick={() => router.push(listeningContentListHref(filters.status, filters.page - 1))}>← Trước</button><span>Trang {filters.page}/{maxPage} · {current.total} nội dung</span><button type="button" disabled={loading || offset + PAGE_SIZE >= current.total} onClick={() => router.push(listeningContentListHref(filters.status, filters.page + 1))}>Sau →</button></nav>}
+      {current && current.total > PAGE_SIZE && <nav className="alc-pagination" aria-label="Phân trang nội dung"><button type="button" disabled={loading || filters.page === 1} onClick={() => router.push(hrefFor(filters.status, filters.page - 1))}>← Trước</button><span>Trang {filters.page}/{maxPage} · {current.total} nội dung</span><button type="button" disabled={loading || offset + PAGE_SIZE >= current.total} onClick={() => router.push(hrefFor(filters.status, filters.page + 1))}>Sau →</button></nav>}
     </section>
   </main>;
 }

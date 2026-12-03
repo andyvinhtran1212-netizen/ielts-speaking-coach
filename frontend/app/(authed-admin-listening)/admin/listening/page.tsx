@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
 
 import { AdminAccessGate } from '@/components/admin-access-gate';
+import { ContentSkillPage } from '@/components/admin/content/content-skill-page';
 import { AdminListeningContent } from './admin-listening-content';
 
 export const metadata: Metadata = {
@@ -10,5 +12,16 @@ export const metadata: Metadata = {
 };
 
 export default function AdminListeningPage() {
+  if (process.env.ADMIN_FRAME_V2 === '1') {
+    return (
+      <aver-admin-chrome active="listening">
+        <AdminAccessGate>
+          <Suspense fallback={<div className="adm-access-state adm-access-state--loading" role="status">Đang mở nội dung Listening…</div>}>
+            <ContentSkillPage skill="listening" />
+          </Suspense>
+        </AdminAccessGate>
+      </aver-admin-chrome>
+    );
+  }
   return <aver-admin-chrome active="listening" subsection="content"><AdminAccessGate><AdminListeningContent /></AdminAccessGate></aver-admin-chrome>;
 }

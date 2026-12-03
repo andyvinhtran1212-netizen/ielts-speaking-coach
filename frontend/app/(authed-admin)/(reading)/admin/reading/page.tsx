@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
 
 import { AdminAccessGate } from '@/components/admin-access-gate';
+import { ContentSkillPage } from '@/components/admin/content/content-skill-page';
 
 export const metadata: Metadata = {
   title: 'Reading operations · Admin',
@@ -45,6 +47,17 @@ const workspaces = [
 ] as const;
 
 export default function AdminReadingPage() {
+  if (process.env.ADMIN_FRAME_V2 === '1') {
+    return (
+      <aver-admin-chrome active="reading">
+        <AdminAccessGate>
+          <Suspense fallback={<div className="adm-access-state adm-access-state--loading" role="status">Đang mở nội dung Reading…</div>}>
+            <ContentSkillPage skill="reading" />
+          </Suspense>
+        </AdminAccessGate>
+      </aver-admin-chrome>
+    );
+  }
   return (
     <aver-admin-chrome active="reading">
       <AdminAccessGate>

@@ -10,6 +10,7 @@ import {
   normalizeListeningTestFilters, normalizeListeningTestList,
   normalizeListeningTestMutationReadback,
 } from '@/lib/admin-listening-content-model.mjs';
+import { contentSkillHref } from '@/lib/admin-content-skill-model.mjs';
 import { consumeListeningTestDeleteReceipt, listeningTestDeleteReceiptKey } from '@/lib/admin-listening-test-detail-model.mjs';
 
 type Status = 'all' | 'draft' | 'published' | 'archived';
@@ -30,11 +31,27 @@ const TYPE_LABEL = { full: 'Full test', mini: 'Mini test', drill: 'Skill drill',
 const messageOf = (caught: unknown) => caught instanceof Error ? caught.message : String(caught || 'Lỗi không xác định');
 const statusClass = (status: string) => status === 'published' ? 'is-live' : status === 'archived' ? 'is-failed' : 'is-new';
 
-export function AdminListeningTests() {
+export function AdminListeningTests({ embedded = false }: { embedded?: boolean } = {}) {
   const profile = useAdminProfile();
   const router = useRouter();
   const params = useSearchParams();
-  const filters = normalizeListeningTestFilters({ status: params?.get('status'), type: params?.get('type'), search: params?.get('search'), page: params?.get('page') }) as { status: Status; type: TestType; search: string; page: number };
+  const filters = normalizeListeningTestFilters({
+    status: params?.get('status'),
+    type: embedded ? params?.get('test_type') : params?.get('type'),
+    search: params?.get('search'),
+    page: params?.get('page'),
+  }) as { status: Status; type: TestType; search: string; page: number };
+  const hrefFor = (next: { status: Status; type: TestType; search: string; page: number }) => (
+    embedded
+      ? contentSkillHref('listening', 'items', {
+          type: 'tests',
+          status: next.status !== 'all' ? next.status : undefined,
+          test_type: next.type !== 'all' ? next.type : undefined,
+          search: next.search || undefined,
+          page: next.page > 1 ? String(next.page) : undefined,
+        })
+      : listeningTestListHref(next)
+  );
   const [searchDraft, setSearchDraft] = useState(filters.search);
   const offset = (filters.page - 1) * PAGE_SIZE;
   const key = `${profile.id}:${filters.status}:${filters.type}:${filters.search}:${offset}`;
@@ -60,9 +77,9 @@ export function AdminListeningTests() {
   }, [profile.id]);
   useEffect(() => {
     if (searchDraft === filters.search) return;
-    const timer = window.setTimeout(() => router.replace(listeningTestListHref({ ...filters, search: searchDraft, page: 1 })), 350);
+    const timer = window.setTimeout(() => router.replace(hrefFor({ ...filters, search: searchDraft, page: 1 })), 350);
     return () => window.clearTimeout(timer);
-  }, [filters, router, searchDraft]);
+  }, [embedded, filters, router, searchDraft]);
 
   const load = useCallback(async (preserve = true) => {
     const request = ++sequence.current;
@@ -74,7 +91,7 @@ export function AdminListeningTests() {
       if (!normalized) throw new Error('Phản hồi danh sách test không đúng contract canonical.');
       if (request !== sequence.current || scope.current !== owner) return;
       const lastPage = Math.max(1, Math.ceil(normalized.total / PAGE_SIZE));
-      if (!normalized.rows.length && filters.page > lastPage) { router.replace(listeningTestListHref({ ...filters, page: lastPage })); return; }
+      if (!normalized.rows.length && filters.page > lastPage) { router.replace(hrefFor({ ...filters, page: lastPage })); return; }
       setSnapshot({ key: owner, rows: normalized.rows, total: normalized.total, malformedCount: normalized.malformedCount, readAt: new Date().toISOString() });
       return true;
     } catch (caught) {
@@ -88,7 +105,7 @@ export function AdminListeningTests() {
     return () => { sequence.current += 1; };
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const setFilter = (patch: Partial<typeof filters>) => router.push(listeningTestListHref({ ...filters, ...patch, page: 1 }));
+  const setFilter = (patch: Partial<typeof filters>) => router.push(hrefFor({ ...filters, ...patch, page: 1 }));
   const mutate = async () => {
     if (!action || busy) return;
     const target = action; const owner = key;
@@ -111,7 +128,9 @@ export function AdminListeningTests() {
 
   const maxPage = current ? Math.max(1, Math.ceil(current.total / PAGE_SIZE)) : 1;
   return <main className="alt-shell">
-    <header className="alt-hero"><div><p className="alc-eyebrow">Listening · Test operations</p><h1>Kho test Listening</h1><p>Đối chiếu cấu trúc section, audio và chọn đề công khai hoặc ẩn độc lập với mock test.</p></div><div className="alt-hero__actions"><a className="adm-btn-primary" href="/admin/listening/import-fulltest">Import full test</a><a className="adm-btn-secondary" href="/admin/listening/import-drills">Import skill drill</a><a className="adm-btn-secondary" href="/admin/listening/audit">Audit chất lượng</a></div></header>
+    {!embedded && (
+      <header className="alt-hero"><div><p className="alc-eyebrow">Listening · Test operations</p><h1>Kho test Listening</h1><p>Đối chiếu cấu trúc section, audio và chọn đề công khai hoặc ẩn độc lập với mock test.</p></div><div className="alt-hero__actions"><a className="adm-btn-primary" href="/admin/listening/import-fulltest">Import full test</a><a className="adm-btn-secondary" href="/admin/listening/import-drills">Import skill drill</a><a className="adm-btn-secondary" href="/admin/listening/audit">Audit chất lượng</a></div></header>
+    )}
     <section className="alt-boundary" aria-labelledby="alt-boundary-title"><div><p className="alc-eyebrow">Phạm vi phân phối</p><h2 id="alt-boundary-title">Phát hành và hiển thị web là hai trạng thái riêng</h2></div><div><span className="adm-status-pill is-live">Đã phát hành</span><p>Đã qua cổng audio và có thể được phân phối.</p></div><div><span className="alt-scope is-exam">Đang ẩn</span><p>Vẫn có thể gán mock test hoặc giao riêng cho lớp.</p></div></section>
     <section className="alt-library" aria-labelledby="alt-list-title">
       <div className="alt-section-head"><div><p>Canonical inventory</p><h2 id="alt-list-title">Test bundles đã lưu</h2><span>{current ? `${current.total} test · đọc lúc ${formatListeningContentDate(current.readAt)}` : 'Đang đọc từ backend…'}</span></div><button className="adm-btn-secondary" type="button" disabled={loading || busy} onClick={() => void load()}>{loading ? 'Đang tải…' : 'Làm mới'}</button></div>
@@ -124,7 +143,7 @@ export function AdminListeningTests() {
       {loading && !current && <div className="alt-state" role="status">Đang đọc kho test…</div>}
       {current && !current.rows.length && <div className="alt-state"><strong>Không có test phù hợp</strong><span>Thử bộ lọc khác hoặc import một pack mới.</span></div>}
       {!!current?.rows.length && <div className="alt-table-wrap" role="region" aria-label="Bảng test Listening" tabIndex={0}><table className="alt-table"><thead><tr><th>Test</th><th>Loại & phạm vi</th><th>Cấu trúc</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>{current.rows.map((row) => <TestRow key={row.id} row={row} busy={busy} onAction={setAction} />)}</tbody></table></div>}
-      {current && current.total > PAGE_SIZE && <nav className="alt-pagination" aria-label="Phân trang test"><button type="button" disabled={loading || busy || filters.page === 1} onClick={() => router.push(listeningTestListHref({ ...filters, page: filters.page - 1 }))}>← Trước</button><span>Trang {filters.page}/{maxPage} · {current.total} test</span><button type="button" disabled={loading || busy || offset + PAGE_SIZE >= current.total} onClick={() => router.push(listeningTestListHref({ ...filters, page: filters.page + 1 }))}>Sau →</button></nav>}
+      {current && current.total > PAGE_SIZE && <nav className="alt-pagination" aria-label="Phân trang test"><button type="button" disabled={loading || busy || filters.page === 1} onClick={() => router.push(hrefFor({ ...filters, page: filters.page - 1 }))}>← Trước</button><span>Trang {filters.page}/{maxPage} · {current.total} test</span><button type="button" disabled={loading || busy || offset + PAGE_SIZE >= current.total} onClick={() => router.push(hrefFor({ ...filters, page: filters.page + 1 }))}>Sau →</button></nav>}
     </section>
     <Dialog open={Boolean(action)} title={dialogTitle(action)} description={dialogDescription(action)} busy={busy} onClose={() => setAction(null)} actions={<><button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => setAction(null)}>Hủy</button><button className={action?.kind === 'status' && action.status === 'archived' ? 'adm-btn-danger' : 'adm-btn-primary'} type="button" disabled={busy} onClick={() => void mutate()}>{busy ? 'Đang đối chiếu…' : 'Xác nhận thay đổi'}</button></>} />
   </main>;

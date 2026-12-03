@@ -19,6 +19,7 @@ import {
 } from '@/lib/admin-writing-prompts-model.mjs';
 
 import { WRITING_COURSES, promptCourses, promptContentTags, tagsWithCourses, promptCourseFilter, promptTagsEqual } from '@/lib/writing-prompt-courses.mjs';
+import { embedSkillHref } from '@/lib/admin-content-skill-model.mjs';
 
 import type { AnalysisDraft, Difficulty, PromptAction, PromptDraft, TaskType, WritingPrompt } from './admin-writing-prompts-types';
 
@@ -90,7 +91,7 @@ function actionCopy(action: PromptAction | null) {
     : { title: 'Dành riêng cho kỳ thi?', description: 'Đề sẽ biến mất khỏi ngân hàng tự luyện của học viên nhưng vẫn hoạt động trong Mock Exam.', button: 'Chuyển sang đề thi', danger: false };
 }
 
-export function AdminWritingPrompts() {
+export function AdminWritingPrompts({ embedded = false, secondaryCreate = false }: { embedded?: boolean; secondaryCreate?: boolean } = {}) {
   const profile = useAdminProfile();
   const router = useRouter();
   const params = useSearchParams();
@@ -126,8 +127,9 @@ export function AdminWritingPrompts() {
   useEffect(() => () => { if (localImagePreview) URL.revokeObjectURL(localImagePreview); }, [localImagePreview]);
 
   const navigate = useCallback((next: Partial<Filters>) => {
-    router.replace(promptsPageHref({ ...filters, ...next }), { scroll: false });
-  }, [filters, router]);
+    const target = promptsPageHref({ ...filters, ...next });
+    router.replace(embedded ? embedSkillHref('writing', target) : target, { scroll: false });
+  }, [embedded, filters, router]);
 
   const readAll = useCallback(async () => {
     const base = { taskType: filters.taskType, difficulty: filters.difficulty };
@@ -344,10 +346,14 @@ export function AdminWritingPrompts() {
   const copy = actionCopy(confirming);
 
   return <main className="awp-shell">
-    <header className="awp-header">
-      <div><p className="acd-eyebrow">Writing · Quản lý nội dung</p><h1>Kho đề Writing</h1><p>Phân bổ đề cho Course 1–5, tái sử dụng cho các lớp sau và duyệt dữ kiện hình trước khi chấm bài.</p></div>
-      <div className="awp-header__actions"><a className="adm-btn-secondary" href="/admin/writing">← Không gian Writing</a><button className="adm-btn-primary" type="button" onClick={() => openEditor(null)}>Tạo đề</button></div>
-    </header>
+    {!embedded ? (
+      <header className="awp-header">
+        <div><p className="acd-eyebrow">Writing · Quản lý nội dung</p><h1>Kho đề Writing</h1><p>Phân bổ đề cho Course 1–5, tái sử dụng cho các lớp sau và duyệt dữ kiện hình trước khi chấm bài.</p></div>
+        <div className="awp-header__actions"><a className="adm-btn-secondary" href="/admin/writing">← Không gian Writing</a><button className="adm-btn-primary" type="button" onClick={() => openEditor(null)}>Tạo đề</button></div>
+      </header>
+    ) : (
+      <div className="awp-header__actions"><button className={secondaryCreate ? 'adm-btn-secondary' : 'adm-btn-primary'} type="button" onClick={() => openEditor(null)}>Tạo đề lẻ</button></div>
+    )}
 
     <section className="awp-overview" aria-label="Tổng quan kho đề theo bộ lọc máy chủ">
       <div><span>Đang hoạt động</span><strong>{counts.active}</strong><small>Trong bộ lọc máy chủ</small></div>

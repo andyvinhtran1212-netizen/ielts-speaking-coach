@@ -5,6 +5,7 @@ export default function AdminReadingLayout({ children }: { children: ReactNode }
   return (
     <>
       <link rel="stylesheet" href="/css/admin-reading-hub-next.css" />
+      {process.env.ADMIN_FRAME_V2 === '1' && <link rel="stylesheet" href="/css/admin-reading-content-next.css" />}
       {children}
     </>
   );
