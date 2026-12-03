@@ -45,6 +45,22 @@ export function classifyLeaseError(error) {
   return { kind: 'other' };
 }
 
+/** Backoff of the first lease request: 3 s, 6 s, 12 s, 24 s, 30 s, then it stops and offers "Retry". */
+export const INITIAL_LEASE_RETRY_DELAYS_MS = [3000, 6000, 12000, 24000, 30000];
+
+/**
+ * What the room does after the FIRST lease request failed (`attempt` = failures so far, from 1).
+ * Only a transient failure is worth another request, spaced out and capped; every other
+ * answer is final and says why. Offline waits for the `online` event instead of counting.
+ */
+export function planInitialLeaseRetry(error, attempt, online = true) {
+  const kind = classifyLeaseError(error).kind;
+  if (kind !== 'transient') return { action: 'stop', kind: kind === 'closed' ? 'closed' : (Number(error?.status) === 409 ? 'tab' : 'other') };
+  if (!online) return { action: 'wait-online' };
+  if (attempt > INITIAL_LEASE_RETRY_DELAYS_MS.length) return { action: 'exhausted' };
+  return { action: 'wait', delayMs: INITIAL_LEASE_RETRY_DELAYS_MS[attempt - 1] };
+}
+
 /** The PATCH body of a guarded save: the token and the value this save replaces. */
 export function guardedSaveBody({ qNum, value, base, token }) {
   return { q_num: qNum, user_answer: value, base_value: blank(base) ? null : base, lease_token: token };
