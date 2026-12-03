@@ -119,6 +119,10 @@ const writingFrame = page.frameLocator('iframe.mts-frame');
 await writingFrame.getByRole('button', { name: 'Mở bài', exact: true }).click();
 await writingFrame.locator('#state-ready').waitFor();
 check('Writing Queue → Mở bài giữ embed, không lồng trang quản trị', await page.locator('iframe').count() === 1 && await writingFrame.locator('iframe, .mts-shell, aver-admin-chrome:not([embed])').count() === 0);
+// The essay card rises 6px (grade-rise, public/css/admin-writing-grade.css) when it first
+// shows. Scrolling to its heading while that runs lands the heading up to 6px above the
+// viewport once the animation ends, so wait for the page's own animations to finish.
+await writingFrame.locator('#section-essay').evaluate((node) => Promise.all(node.ownerDocument.getAnimations().map((animation) => animation.finished.catch(() => null))));
 for (const width of [1440, 1024, 390]) {
   await page.setViewportSize({ width, height: 900 });
   await writingFrame.locator('#section-essay h2').evaluate((node) => node.scrollIntoView({ block: 'start', behavior: 'instant' }));
