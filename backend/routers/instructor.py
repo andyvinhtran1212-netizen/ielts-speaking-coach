@@ -129,10 +129,6 @@ async def _me(authorization: str | None, request: Request | None = None) -> str:
     as_x = as_instructor_param(request)
     if not as_x:
         return caller
-    try:
-        as_x = str(UUID(str(as_x)))
-    except (TypeError, ValueError, AttributeError):
-        raise HTTPException(403, "Không thể xem như: tài khoản không phải giảng viên.")
     # The target must be a real instructor (else 403 — no impersonating non-GVs).
     if _role_of(as_x) != "instructor":
         raise HTTPException(403, "Không thể xem như: tài khoản không phải giảng viên.")

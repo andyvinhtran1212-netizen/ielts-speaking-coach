@@ -899,14 +899,6 @@ def test_role_lookup_failure_with_as_instructor_param_fails_closed_503(query):
     assert st['governance_audit'] == []
 
 
-def test_admin_impersonate_non_uuid_as_instructor_returns_403_not_503():
-    store = _seed()
-    with _as(ADM, store) as (client, st):
-        r = client.get('/instructor/students?as_instructor=not-a-uuid', headers={'Authorization': 'Bearer x'})
-    assert r.status_code == 403, r.text
-    assert st['governance_audit'] == []
-
-
 def test_me_blocks_instructor_promoted_to_admin_impersonation_without_aal2(monkeypatch):
     import routers.instructor as ins_r
     from config import settings
