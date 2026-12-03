@@ -154,6 +154,9 @@ describe('SachBaiTap v2 (G08-T26 PR 2)', () => {
     expect(document.querySelectorAll('main').length).toBe(1);
     expect(document.querySelectorAll('aver-chrome').length).toBe(0);
     expect(document.querySelectorAll('.av2-root').length).toBe(1);
+    const root = document.querySelector('.av2-root');
+    const nav = document.querySelector('header nav');
+    expect(root && nav && root.contains(nav)).toBe(true);
     expect(screen.getByRole('link', { name: 'Giao diện cũ' }).getAttribute('href')).toBe('/listening/exercise-book?view=all');
     expect(screen.getByRole('link', { name: 'Lớp học' }).getAttribute('href')).toBe('/course/assigned');
     const resumeLink = screen.getByRole('link', { name: 'Làm tiếp' });

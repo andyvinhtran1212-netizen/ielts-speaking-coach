@@ -64,21 +64,23 @@ export function ExerciseBookV2(props: ExerciseBookV2Props) {
   const meta = routeMeta(props, search);
 
   return (
-    <LearnerFrame>
-      <div className={`av2-root ${av2FontClass} ${styles.page}`}>
-        <div className={styles.inner}>
-          <div className={styles.topBar}>
-            <Breadcrumb items={meta.crumbs} />
-            <a className={styles.classicLink} href={meta.classicHref}>Giao diện cũ</a>
-          </div>
+    <div className={`av2-root ${av2FontClass}`}>
+      <LearnerFrame>
+        <div className={styles.page}>
+          <div className={styles.inner}>
+            <div className={styles.topBar}>
+              <Breadcrumb items={meta.crumbs} />
+              <a className={styles.classicLink} href={meta.classicHref}>Giao diện cũ</a>
+            </div>
 
-          {props.kind === 'assignments' ? <ExerciseBookAssignments embedded /> : null}
-          {props.kind === 'runner' ? (
-            <ExerciseBookRunner embedded testId={props.testId} classItem={props.classItem} />
-          ) : null}
-          {props.kind === 'review' ? <LearnerReview embedded attemptId={props.attemptId} /> : null}
+            {props.kind === 'assignments' ? <ExerciseBookAssignments embedded /> : null}
+            {props.kind === 'runner' ? (
+              <ExerciseBookRunner embedded testId={props.testId} classItem={props.classItem} />
+            ) : null}
+            {props.kind === 'review' ? <LearnerReview embedded attemptId={props.attemptId} /> : null}
+          </div>
         </div>
-      </div>
-    </LearnerFrame>
+      </LearnerFrame>
+    </div>
   );
 }
