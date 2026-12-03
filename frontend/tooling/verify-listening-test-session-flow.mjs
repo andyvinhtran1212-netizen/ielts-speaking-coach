@@ -274,12 +274,15 @@ await page.route('**/*', async (route) => {
         onNextWriteLease = null;
         hook();
       }
-    } else if (!state.leaseToken) {
-      leaseMismatchErrors.push('write-lease/renew: called without active lease');
-      return route.fulfill({
-        status: 409, contentType: 'application/json',
-        body: JSON.stringify({ detail: { reason: 'lease_required' } }), headers: cors,
-      });
+    } else {
+      const body = request.postDataJSON() || {};
+      if (!state.leaseToken || body.lease_token !== state.leaseToken) {
+        leaseMismatchErrors.push(`write-lease/renew: missing or invalid lease_token (${JSON.stringify(body.lease_token)}, expected ${JSON.stringify(state.leaseToken)})`);
+        return route.fulfill({
+          status: 409, contentType: 'application/json',
+          body: JSON.stringify({ detail: { reason: 'lease_lost' } }), headers: cors,
+        });
+      }
     }
     return route.fulfill({
       status: 200,
@@ -426,16 +429,13 @@ for (const mode of ['mixed', 'all']) {
 
 function armPostLeaseReadback(requireAnswerValue = null) {
   const leaseBefore = state.leaseSeq;
-  let targetLeaseSeq = null;
   let readbackError = null;
   const leaseSettled = page.waitForResponse(async (response) => {
     if (response.request().method() !== 'POST') return false;
     if (new URL(response.url()).pathname !== `/api/listening/tests/attempts/${ATTEMPT_ID}/write-lease`) return false;
     if (response.status() !== 200) return false;
     const seq = Number(await response.headerValue('x-fixture-lease-seq'));
-    if (!Number.isInteger(seq) || seq <= leaseBefore) return false;
-    targetLeaseSeq = seq;
-    return true;
+    return Number.isInteger(seq) && seq > leaseBefore;
   }, { timeout: 10000 });
   const rawReadbackSettled = page.waitForResponse(async (response) => {
     if (response.request().method() !== 'GET') return false;
@@ -443,7 +443,8 @@ function armPostLeaseReadback(requireAnswerValue = null) {
     if (response.status() !== 200) return false;
     const seq = Number(await response.headerValue('x-fixture-lease-seq'));
     if (!Number.isInteger(seq) || seq <= leaseBefore) return false;
-    if (targetLeaseSeq === null) await leaseSettled;
+    const settledLeaseResponse = await leaseSettled;
+    const targetLeaseSeq = Number(await settledLeaseResponse.headerValue('x-fixture-lease-seq'));
     if (seq !== targetLeaseSeq) {
       readbackError = new Error(`Expected post-lease readback x-fixture-lease-seq=${targetLeaseSeq}, got ${seq}`);
       return true;
@@ -716,34 +717,60 @@ holdQ2Patch422 = {
   notifyArrived: notifyQ2Arrived,
   waitRelease: q2WaitRelease,
 };
-const q2Patch422 = page.waitForResponse((response) => {
-  if (response.request().method() !== 'PATCH') return false;
-  if (new URL(response.url()).pathname !== `/api/listening/tests/attempts/${ATTEMPT_ID}/answers`) return false;
-  if (response.status() !== 422) return false;
-  try {
-    const body = JSON.parse(response.request().postData() || '{}');
-    return body?.q_num === 2 && body?.user_answer === 'stuck';
-  } catch {
-    return false;
-  }
-}, { timeout: 10000 });
 let earlyFlushedCount = -1;
+let earlyDispatchedCount = -1;
 let flushedReplies = [];
+let dispatchedReplies = [];
 let embedAnswer2Stuck = false;
+let q2ArrivalTimer = null;
 try {
+  const q2Patch422 = page.waitForResponse((response) => {
+    if (response.request().method() !== 'PATCH') return false;
+    if (new URL(response.url()).pathname !== `/api/listening/tests/attempts/${ATTEMPT_ID}/answers`) return false;
+    if (response.status() !== 422) return false;
+    try {
+      const body = JSON.parse(response.request().postData() || '{}');
+      return body?.q_num === 2 && body?.user_answer === 'stuck';
+    } catch {
+      return false;
+    }
+  }, { timeout: 10000 });
+  // Prevent Node unhandledRejection if q2Arrived times out before q2Patch422 is awaited.
+  q2Patch422.catch(() => {});
   await page.evaluate(() => {
     const origFetch = window.fetch.bind(window);
+    const origPostMessage = window.postMessage.bind(window);
     window.__origFixtureFetch = origFetch;
+    window.__origFixturePostMessage = origPostMessage;
     window.__q2Patch422Settled = false;
     window.__mockFlushed = [];
+    window.__mockFlushedDispatched = [];
     window.fetch = async (...args) => {
-      const res = await origFetch(...args);
       const rawUrl = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
       const method = String(args[1]?.method || (typeof args[0] === 'object' ? args[0]?.method : '') || 'GET').toUpperCase();
-      if (method === 'PATCH' && rawUrl.includes('/answers') && res.status === 422) {
+      let isTargetQ2 = false;
+      if (method === 'PATCH' && rawUrl.includes('/answers')) {
+        try {
+          const rawBody = args[1]?.body ?? (args[0] instanceof Request ? await args[0].clone().text() : null);
+          const parsed = typeof rawBody === 'string' ? JSON.parse(rawBody) : null;
+          isTargetQ2 = parsed?.q_num === 2 && parsed?.user_answer === 'stuck';
+        } catch {}
+      }
+      const res = await origFetch(...args);
+      if (isTargetQ2 && res.status === 422) {
         window.__q2Patch422Settled = true;
       }
       return res;
+    };
+    window.postMessage = (...pmArgs) => {
+      const msg = pmArgs[0];
+      if (msg && msg.type === 'mock-flushed') {
+        window.__mockFlushedDispatched.push({
+          ...msg,
+          after422SettledAtDispatch: Boolean(window.__q2Patch422Settled),
+        });
+      }
+      return origPostMessage(...pmArgs);
     };
     window.addEventListener('message', (event) => {
       if (event.data && event.data.type === 'mock-flushed') {
@@ -760,18 +787,29 @@ try {
   });
   await Promise.race([
     q2Arrived,
-    new Promise((_, reject) => setTimeout(() => reject(new Error('Timed out waiting for held Q2 422 PATCH')), 10000)),
+    new Promise((_, reject) => {
+      q2ArrivalTimer = setTimeout(() => reject(new Error('Timed out waiting for held Q2 422 PATCH')), 10000);
+    }),
   ]);
   // Give the page event loop time to handle mock-flush while the exact Q2 'stuck' PATCH stays held.
   await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 80)));
-  earlyFlushedCount = await page.evaluate(() => window.__mockFlushed.length);
+  ({ earlyFlushedCount, earlyDispatchedCount } = await page.evaluate(() => ({
+    earlyFlushedCount: window.__mockFlushed.length,
+    earlyDispatchedCount: window.__mockFlushedDispatched.length,
+  })));
   releaseQ2Patch();
   const q2Response = await q2Patch422;
   await q2Response.finished();
   await page.waitForFunction(() => Array.isArray(window.__mockFlushed) && window.__mockFlushed.length >= 1, null, { timeout: 10000 });
-  flushedReplies = await page.evaluate(() => window.__mockFlushed);
+  // Allow any duplicate reply on the event loop to arrive before asserting single-reply count.
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  ({ flushedReplies, dispatchedReplies } = await page.evaluate(() => ({
+    flushedReplies: window.__mockFlushed,
+    dispatchedReplies: window.__mockFlushedDispatched,
+  })));
   embedAnswer2Stuck = await page.getByLabel('Answer 2').inputValue() === 'stuck';
 } finally {
+  if (q2ArrivalTimer !== null) clearTimeout(q2ArrivalTimer);
   holdQ2Patch422 = null;
   releaseQ2Patch?.();
   await page.evaluate(() => {
@@ -779,12 +817,20 @@ try {
       window.fetch = window.__origFixtureFetch;
       delete window.__origFixtureFetch;
     }
+    if (window.__origFixturePostMessage) {
+      window.postMessage = window.__origFixturePostMessage;
+      delete window.__origFixturePostMessage;
+    }
   }).catch(() => {});
 }
 const flushUnsaved = flushedReplies[0];
+const flushDispatched = dispatchedReplies[0];
 check('exam room (mock_embed=1): mock-flush reports unsaved > 0 after failing Q2 PATCH',
   earlyFlushedCount === 0
+    && earlyDispatchedCount === 0
     && flushedReplies.length === 1
+    && dispatchedReplies.length === 1
+    && flushDispatched?.after422SettledAtDispatch === true
     && flushUnsaved?.after422Settled === true
     && embedAnswer2Stuck
     && flushUnsaved?.type === 'mock-flushed' && flushUnsaved?.section === 'listening' && flushUnsaved?.unsaved > 0
