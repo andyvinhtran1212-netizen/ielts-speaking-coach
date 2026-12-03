@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 import { DayWorkspace } from '@/app/(authed-listening)/listening/ielts/80-days/[day]/source-day';
@@ -15,6 +15,8 @@ import {
   PREVIEW_WEEK1_DAYS,
   SKILL_PROGRAM_STAGES,
   normalize80DaysCollection,
+  sourceGroupFromStage,
+  stageFromSourceGroup,
   type SkillProgramStage,
 } from '@/lib/skill-program-v2-model.mjs';
 import { useListeningSource } from '@/lib/use-listening-source';
@@ -63,9 +65,14 @@ export function SkillProgram80Days() {
   const { state, retry } = useListeningSource<ListeningSourceCollectionWire>('/api/listening/source-collections/80-days');
   const searchParams = useSearchParams();
   const context = sourceCollectionContext(searchParams);
-  const [stage, setStage] = useState<SkillProgramStage>('all');
+  const [stage, setStage] = useState<SkillProgramStage>(() => stageFromSourceGroup(context.group));
   const [query, setQuery] = useState(context.query);
   const [openWeeks, setOpenWeeks] = useState<Record<number, boolean>>({});
+
+  useEffect(() => {
+    setStage(stageFromSourceGroup(context.group));
+    setQuery(context.query);
+  }, [context.group, context.query]);
 
   if (state.status === 'loading') {
     return (
@@ -93,17 +100,25 @@ export function SkillProgram80Days() {
     );
   }
 
-  const effectiveContext = { group: context.group, query };
+  const activeGroup = sourceGroupFromStage(stage);
+  const effectiveContext = { group: activeGroup, query };
   const model = normalize80DaysCollection(state.data, {
     stage,
     openWeeks,
     context: effectiveContext,
   });
 
+  const handleStageChange = (nextStage: SkillProgramStage) => {
+    setStage(nextStage);
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', sourceCollectionHref({ group: sourceGroupFromStage(nextStage), query }));
+    }
+  };
+
   const handleQueryChange = (nextQuery: string) => {
     setQuery(nextQuery);
     if (typeof window !== 'undefined') {
-      window.history.replaceState(null, '', sourceCollectionHref({ group: context.group, query: nextQuery }));
+      window.history.replaceState(null, '', sourceCollectionHref({ group: activeGroup, query: nextQuery }));
     }
   };
 
@@ -209,7 +224,7 @@ export function SkillProgram80Days() {
                 type="button"
                 className={styles.stageTab}
                 aria-pressed={stage === item.key}
-                onClick={() => setStage(item.key)}
+                onClick={() => handleStageChange(item.key)}
               >
                 {item.label}
               </button>

@@ -60,6 +60,8 @@ export type SkillProgramRouteKind =
 export const SKILL_PROGRAM_STAGES: ReadonlyArray<{ key: SkillProgramStage; label: string }>;
 export const PREVIEW_WEEK1_DAYS: ReadonlyArray<{ day: number; title: string }>;
 
+export function stageFromSourceGroup(group?: string | null): SkillProgramStage;
+export function sourceGroupFromStage(stage?: SkillProgramStage | string | null): string;
 export function stageOfDay(dayNumber: number, group?: string): Exclude<SkillProgramStage, 'all'>;
 export function classify80Day(row: unknown): Exclude<DayCellStatus, 'today'>;
 export function normalize80DaysCollection(

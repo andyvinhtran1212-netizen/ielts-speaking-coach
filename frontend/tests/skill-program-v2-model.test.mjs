@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   classify80Day,
   normalize80DaysCollection,
   skillProgramRouteMeta,
+  sourceGroupFromStage,
+  stageFromSourceGroup,
   stageOfDay,
 } from '../lib/skill-program-v2-model.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 function makeCollection(overrides = {}) {
   const days = [];
@@ -109,5 +116,27 @@ describe('skill-program-v2-model', () => {
     assert.equal(skillProgramRouteMeta('listening-skills').classicHref, '/listening/skills?view=all');
     assert.equal(skillProgramRouteMeta('reading-skill').classicHref, '/reading/skill?view=all');
     assert.equal(skillProgramRouteMeta('reading-skill-detail', { slug: 'sk-1' }).classicHref, '/reading/skill/sk-1?view=all');
+  });
+
+  test('maps source groups <-> stages cleanly and keeps primaryBtn/dayCard above .av2-root a', () => {
+    assert.equal(stageFromSourceGroup('short_practice'), 'short');
+    assert.equal(stageFromSourceGroup('teaching'), 'skill');
+    assert.equal(stageFromSourceGroup('vocabulary'), 'vocab');
+    assert.equal(stageFromSourceGroup('mock'), 'mock');
+    assert.equal(stageFromSourceGroup('unknown'), 'all');
+
+    assert.equal(sourceGroupFromStage('short'), 'short_practice');
+    assert.equal(sourceGroupFromStage('skill'), 'teaching');
+    assert.equal(sourceGroupFromStage('vocab'), 'vocabulary');
+    assert.equal(sourceGroupFromStage('mock'), 'mock');
+    assert.equal(sourceGroupFromStage('all'), 'all');
+
+    const css = fs.readFileSync(
+      path.resolve(HERE, '../components/learner/skill-program/skill-program-v2.module.css'),
+      'utf8',
+    );
+    assert.match(css, /\.page\s+\.primaryBtn\s*\{[\s\S]*?background:\s*var\(--av2-accent\);[\s\S]*?color:\s*var\(--av2-on-accent\);/);
+    assert.match(css, /\.page\s+\.secondaryBtn\s*\{[\s\S]*?color:\s*var\(--av2-ink\);/);
+    assert.match(css, /\.page\s+\.dayCard\s*\{[\s\S]*?color:\s*var\(--av2-ink\);/);
   });
 });

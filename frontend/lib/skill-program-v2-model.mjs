@@ -3,6 +3,30 @@
 
 const SOURCE_GROUPS = new Set(['short_practice', 'teaching', 'vocabulary', 'mock']);
 
+const GROUP_TO_STAGE = Object.freeze({
+  all: 'all',
+  short_practice: 'short',
+  teaching: 'skill',
+  vocabulary: 'vocab',
+  mock: 'mock',
+});
+
+const STAGE_TO_GROUP = Object.freeze({
+  all: 'all',
+  short: 'short_practice',
+  skill: 'teaching',
+  vocab: 'vocabulary',
+  mock: 'mock',
+});
+
+export function stageFromSourceGroup(group) {
+  return GROUP_TO_STAGE[group] || 'all';
+}
+
+export function sourceGroupFromStage(stage) {
+  return STAGE_TO_GROUP[stage] || 'all';
+}
+
 function sourceDayHref(day, context = {}) {
   const params = new URLSearchParams();
   if (SOURCE_GROUPS.has(context.group)) params.set('group', context.group);

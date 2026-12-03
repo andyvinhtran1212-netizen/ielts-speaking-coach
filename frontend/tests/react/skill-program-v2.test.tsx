@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -176,9 +178,99 @@ describe('ChuongTrinhKyNang v2 (G08-T26 PR 1)', () => {
     expect(screen.getByRole('button', { name: /Gập tuần/ })).toBeTruthy();
 
     // Filter to Vocabulary stage (Day 61-70)
+    const replaceSpy = vi.spyOn(window.history, 'replaceState');
     fireEvent.click(screen.getByRole('button', { name: 'Từ vựng · 61–70' }));
     expect(screen.getByRole('button', { name: 'Từ vựng · 61–70' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByText('Tuần 9')).toBeTruthy();
+    expect(replaceSpy).toHaveBeenLastCalledWith(null, '', '/listening/ielts/80-days?group=vocabulary');
+    expect(screen.getByRole('link', { name: /Day 61/ }).getAttribute('href')).toBe('/listening/ielts/80-days/61?group=vocabulary');
+    replaceSpy.mockRestore();
+  });
+
+  it('preserves ?group= stage filter from URL on initial render and across day <-> calendar round-trips', async () => {
+    mocks.sourceState = { status: 'ready', data: make80DaysPayload() };
+    mocks.searchParams = new URLSearchParams('group=vocabulary');
+    await act(async () => {
+      render(<SkillProgramV2 kind="80-days" />);
+    });
+    expect(screen.getByRole('button', { name: 'Từ vựng · 61–70' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('Tuần 9')).toBeTruthy();
+    expect(screen.queryByText('Tuần 1')).toBeNull();
+    expect(screen.getByRole('link', { name: /Day 61/ }).getAttribute('href')).toBe('/listening/ielts/80-days/61?group=vocabulary');
+
+    // Switch stage -> URL & day links update to ?group=teaching; entering Day keeps return href with ?group=teaching.
+    const replaceSpy = vi.spyOn(window.history, 'replaceState');
+    fireEvent.click(screen.getByRole('button', { name: 'Luyện kỹ năng · 51–60' }));
+    expect(replaceSpy).toHaveBeenLastCalledWith(null, '', '/listening/ielts/80-days?group=teaching');
+    expect(screen.getByRole('link', { name: 'Làm tiếp Day 54' }).getAttribute('href')).toBe('/listening/ielts/80-days/54?group=teaching');
+    replaceSpy.mockRestore();
+
+    cleanup();
+    mocks.pathname = '/listening/ielts/80-days/54';
+    mocks.searchParams = new URLSearchParams('group=teaching');
+    mocks.sourceState = {
+      status: 'ready',
+      data: {
+        day_number: 54,
+        title: 'Student services building',
+        group: 'teaching',
+        audio_status: 'available',
+        manifest_sha256: 'sha-54',
+        lesson_id: 'lesson-54',
+        sources: [],
+        blocks: [],
+        parts: [],
+        forms: [],
+      },
+    };
+    await act(async () => {
+      render(<SkillProgramV2 kind="80-day" day={54} />);
+    });
+    expect(screen.getByRole('link', { name: '← Về lịch 80 ngày' }).getAttribute('href')).toBe('/listening/ielts/80-days?group=teaching');
+  });
+
+  it('renders primary action anchors with readable foreground over accent in both light and dark av2 themes', async () => {
+    const tokensCss = fs.readFileSync(path.resolve(process.cwd(), 'styles/av2/tokens.css'), 'utf8');
+    const baseCss = fs.readFileSync(path.resolve(process.cwd(), 'styles/av2/base.css'), 'utf8');
+    const moduleCss = fs.readFileSync(
+      path.resolve(process.cwd(), 'components/learner/skill-program/skill-program-v2.module.css'),
+      'utf8',
+    );
+    expect(moduleCss).toMatch(/\.page\s+\.primaryBtn\s*\{/);
+
+    mocks.sourceState = { status: 'error', code: 403 };
+    await act(async () => {
+      render(<SkillProgramV2 kind="80-days" />);
+    });
+    const link = screen.getByRole('link', { name: 'Xem Khoá Listening for IELTS' });
+    const pageEl = document.querySelector('main')!;
+    const pageClass = pageEl.className.split(/\s+/).find(Boolean)!;
+    const primaryClass = link.className.split(/\s+/).find(Boolean)!;
+    const scopedCss = moduleCss
+      .replace(/\.page\b/g, `.${pageClass}`)
+      .replace(/\.primaryBtn\b/g, `.${primaryClass}`);
+
+    const styleEl = document.createElement('style');
+    styleEl.textContent = `${tokensCss}\n${baseCss}\n${scopedCss}`;
+    document.head.appendChild(styleEl);
+
+    try {
+      document.documentElement.setAttribute('data-theme', 'light');
+      const lightStyle = getComputedStyle(link);
+      expect(lightStyle.color).toBe('var(--av2-on-accent)');
+      expect(moduleCss).toMatch(/\.page\s+\.primaryBtn\s*\{[\s\S]*?background:\s*var\(--av2-accent\);/);
+
+      document.documentElement.setAttribute('data-theme', 'dark');
+      const darkStyle = getComputedStyle(link);
+      expect(darkStyle.color).toBe('var(--av2-on-accent)');
+
+      // Verify both light and dark token blocks in tokens.css assign distinct fg/bg hex values.
+      expect(tokensCss).toMatch(/:root\[data-theme="light"\][\s\S]*?--av2-accent:\s*#1A3561;[\s\S]*?--av2-on-accent:\s*#FFFFFF;/);
+      expect(tokensCss).toMatch(/:root\[data-theme="dark"\][\s\S]*?--av2-accent:\s*#A3B8DF;[\s\S]*?--av2-on-accent:\s*#1C1A16;/);
+    } finally {
+      document.documentElement.removeAttribute('data-theme');
+      styleEl.remove();
+    }
   });
 
   it.each([
