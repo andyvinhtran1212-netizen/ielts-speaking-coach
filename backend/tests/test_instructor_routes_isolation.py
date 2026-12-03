@@ -897,3 +897,26 @@ def test_role_lookup_failure_with_as_instructor_param_fails_closed_503(query):
             r = client.get('/instructor/students?' + query, headers={'Authorization': 'Bearer x'})
     assert r.status_code == 503, r.text
     assert st['governance_audit'] == []
+
+
+def test_admin_impersonate_non_uuid_as_instructor_returns_403_not_503():
+    store = _seed()
+    with _as(ADM, store) as (client, st):
+        r = client.get('/instructor/students?as_instructor=not-a-uuid', headers={'Authorization': 'Bearer x'})
+    assert r.status_code == 403, r.text
+    assert st['governance_audit'] == []
+
+
+def test_me_blocks_instructor_promoted_to_admin_impersonation_without_aal2(monkeypatch):
+    import routers.instructor as ins_r
+    from config import settings
+
+    store = _seed()
+    monkeypatch.setattr(settings, 'ADMIN_AAL2_ENFORCE', True)
+    with _as(A, store) as (client, st):
+        # Role flips A -> admin between require_instructor and _role_of(caller) inside _me.
+        next(u for u in store['users'] if u['id'] == A)['role'] = 'admin'
+        r = client.get(f'/instructor/students?as_instructor={B}', headers={'Authorization': 'Bearer x'})
+    assert r.status_code == 403, r.text
+    assert r.json()['detail']['code'] == 'mfa_required'
+    assert st['governance_audit'] == []

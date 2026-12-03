@@ -13,6 +13,10 @@ import {
 import { shapeStaffSearch } from '@/lib/staff-search';
 
 vi.mock('client-only', () => ({}));
+const authState = vi.hoisted(() => ({ user: null as { id: string; email: string | null } | null }));
+vi.mock('@/lib/auth/auth-provider', () => ({
+  useAuth: () => ({ status: authState.user ? 'signed-in' : 'initial-loading', user: authState.user, signOut: vi.fn() }),
+}));
 
 const ADMIN_RESULT = {
   learners: [
@@ -33,6 +37,7 @@ let assign: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.useFakeTimers();
+  authState.user = null;
   post = vi.fn(async () => ADMIN_RESULT);
   postWith = vi.fn(async (endpoint: string, body: unknown, _q?: unknown, opts?: unknown) => post(endpoint, body, opts));
   Object.assign(window, { api: { post, postWith } });
@@ -213,8 +218,8 @@ describe('shapeStaffSearch', () => {
       value: { ...window.location, assign, search: '?tab=today&as_instructor=gv-7' },
     });
     post.mockResolvedValueOnce({
-      learners: [{ title: 'Trần Bình', meta: 'HV7', href: '/instructor' }],
-      classes: [],
+      learners: [{ title: 'Trần Bình', meta: 'HV7', href: '/instructor?tab=students' }],
+      classes: [{ title: 'Lớp 7', meta: 'C7', href: '/instructor?tab=classes' }],
       submissions: [{ title: 'Essay 7', meta: 'Task 2', href: '/instructor/grade?essay_id=e-7' }],
       sources_failed: [],
       unavailable: [],
@@ -224,7 +229,11 @@ describe('shapeStaffSearch', () => {
     await type('bình');
     expect(post).toHaveBeenCalledWith('/instructor/search?as_instructor=gv-7', { q: 'bình' }, { signal: expect.any(AbortSignal) });
     const links = screen.getAllByRole('option').map((el) => el.getAttribute('href'));
-    expect(links).toEqual(['/instructor?as_instructor=gv-7', '/instructor/grade?essay_id=e-7&as_instructor=gv-7']);
+    expect(links).toEqual([
+      '/instructor?tab=students&as_instructor=gv-7',
+      '/instructor?tab=classes&as_instructor=gv-7',
+      '/instructor/grade?essay_id=e-7&as_instructor=gv-7',
+    ]);
   });
 
   it.each([
@@ -375,5 +384,55 @@ describe('shapeStaffSearch', () => {
     } finally {
       rejectedHost.remove();
     }
+  });
+
+  it('clears results and aborts in-flight search when authenticated user changes at the same URL', async () => {
+    const signals: AbortSignal[] = [];
+    let resolveUserA: (v: unknown) => void = () => {};
+    postWith.mockImplementation((_endpoint: string, _body: unknown, _q?: unknown, opts?: { signal?: AbortSignal }) => {
+      if (opts?.signal) signals.push(opts.signal);
+      if (signals.length === 1) {
+        return Promise.resolve({
+          learners: [{ title: 'Học viên A', meta: 'HV-A', href: '/instructor?tab=students' }],
+          classes: [],
+          submissions: [],
+          sources_failed: [],
+          unavailable: [],
+        });
+      }
+      return new Promise((resolve) => { resolveUserA = resolve; });
+    });
+
+    authState.user = { id: 'user-a', email: 'a@example.test' };
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...window.location, assign, search: '?tab=today' },
+    });
+    const { rerender } = render(<StaffQuickSearch door="instructor" />);
+    await act(async () => { window.dispatchEvent(new CustomEvent(QUICK_SEARCH_OPEN_EVENT)); });
+    await type('học');
+    expect(screen.getByText('Học viên A')).toBeTruthy();
+
+    await type('lớp');
+    expect(signals).toHaveLength(2);
+    expect(signals[1].aborted).toBe(false);
+
+    // Same-URL account switch A -> B clears results and aborts pending search A.
+    authState.user = { id: 'user-b', email: 'b@example.test' };
+    rerender(<StaffQuickSearch door="instructor" />);
+    expect(signals[1].aborted).toBe(true);
+    expect(screen.queryByText('Học viên A')).toBeNull();
+
+    await act(async () => {
+      resolveUserA({
+        learners: [{ title: 'Rò từ A', meta: 'HV-A', href: '/instructor?tab=students' }],
+        classes: [],
+        submissions: [],
+        sources_failed: [],
+        unavailable: [],
+      });
+      await Promise.resolve();
+    });
+    expect(screen.queryByText('Rò từ A')).toBeNull();
   });
 });

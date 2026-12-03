@@ -27,6 +27,7 @@ from fastapi import HTTPException, Request
 
 from database import supabase_admin
 from routers.admin import _staff_role_row, require_instructor
+from services.staff_guard import apply_admin_assurance
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,7 @@ async def resolve_staff_scope(authorization: str | None) -> StaffScope:
         raise _unavailable() from exc
     role = (role_rows[0] or {}).get("role") if role_rows else None
     if role == "admin":
+        apply_admin_assurance(auth_user, authorization)
         return StaffScope(role="admin", user_id=user_id, cohort_ids=None)
     if role != "instructor":
         # require_instructor just admitted this caller; a role that changed

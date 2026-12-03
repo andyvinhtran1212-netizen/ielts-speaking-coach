@@ -133,8 +133,10 @@ def test_a_teacher_sees_only_their_classes(db, monkeypatch):
 
     b = _teacher(monkeypatch, db, U_TEACH_B, "minh")
     assert b["learners"] == [{"title": "Trần Văn Minh", "meta": "HV002 · Sat–Sun 09:00",
-                              "href": "/instructor"}]
+                              "href": "/instructor?tab=students"}]
     assert [r["href"] for r in b["submissions"]] == ["/instructor/grade?essay_id=e-minh"]
+    b_cls = _teacher(monkeypatch, db, U_TEACH_B, "sat")
+    assert [r["href"] for r in b_cls["classes"]] == ["/instructor?tab=classes"]
     assert _teacher(monkeypatch, db, U_TEACH_B, "lan")["learners"] == []
 
 
@@ -367,3 +369,22 @@ def test_instructor_search_scopes_to_impersonated_teacher_and_rejects_bad_target
         headers={"Authorization": "Bearer x"},
     )
     assert fail_closed.status_code == 500
+
+
+def test_instructor_search_teacher_ignores_as_instructor_param_and_keeps_own_scope(db, monkeypatch):
+    from fastapi.testclient import TestClient
+    from main import app
+
+    audits: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(mod, "_audit_impersonate", lambda admin, target, detail: audits.append((admin, target, detail)))
+
+    _as(monkeypatch, db, U_TEACH)
+    client = TestClient(app)
+    res = client.post(
+        f"/instructor/search?as_instructor={U_TEACH_B}",
+        json={"q": "lan"},
+        headers={"Authorization": "Bearer x"},
+    )
+    assert res.status_code == 200
+    assert _titles(res.json(), "learners") == ["Nguyễn Thị Lan"]
+    assert audits == []

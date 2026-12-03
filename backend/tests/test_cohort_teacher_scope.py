@@ -292,3 +292,24 @@ def test_teacher_helpers_ignore_rows_read_before_441(db):
     names, failed = mod._teacher_names([None, None])
     assert names == {} and failed is False
     assert mod._teacher_of({"id": COHORT_A}, names) is None
+
+
+@pytest.mark.asyncio
+async def test_resolve_staff_scope_blocks_instructor_promoted_to_admin_without_aal2(monkeypatch, db):
+    from config import settings
+
+    async def require_instructor(_auth):
+        # Simulated initial guard read saw instructor (skipped MFA), then role flips to admin before scope read.
+        return {"id": TEACHER_A, "factors": []}
+
+    async def role_row(uid):
+        assert uid == TEACHER_A
+        return _Resp([{"role": "admin"}])
+
+    monkeypatch.setattr(settings, "ADMIN_AAL2_ENFORCE", True)
+    monkeypatch.setattr(staff_scope, "require_instructor", require_instructor)
+    monkeypatch.setattr(staff_scope, "_staff_role_row", role_row)
+    with pytest.raises(HTTPException) as caught:
+        await staff_scope.resolve_staff_scope("Bearer aal1-token")
+    assert caught.value.status_code == 403
+    assert caught.value.detail["code"] == "mfa_required"

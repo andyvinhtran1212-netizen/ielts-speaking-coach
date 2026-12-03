@@ -91,7 +91,7 @@ def learners(needle: str, *, cohort_ids: Optional[frozenset[str]], hide_test: bo
         # Neither console has a learner profile page yet (G09-T11 builds
         # /admin/learners/{ref}): both open on their roster. No name or code
         # goes into the URL, which access logs keep.
-        href = "/admin/students" if cohort_ids is None else "/instructor"
+        href = "/admin/students" if cohort_ids is None else "/instructor?tab=students"
         rows.append(_row(p.name, meta, href))
     return rows, people
 
@@ -113,7 +113,7 @@ def classes(needle: str, *, cohort_ids: Optional[frozenset[str]]) -> list[dict]:
     # Open classes first, then by name.
     found.sort(key=lambda r: (r.get("is_active") is False, directory.fold(r.get("name")), str(r["id"])))
     return [_row(r.get("name"), _join(r.get("code_prefix"), None if r.get("is_active", True) else "Đã lưu trữ"),
-                 f"/admin/classes/{_q(r['id'])}" if cohort_ids is None else "/instructor")
+                 f"/admin/classes/{_q(r['id'])}" if cohort_ids is None else "/instructor?tab=classes")
             for r in found[:GROUP_LIMIT]]
 
 

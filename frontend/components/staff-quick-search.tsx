@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 import { parseAsInstructorScope } from '@/lib/admin-frame-model.mjs';
+import { useAuth } from '@/lib/auth/auth-provider';
 
 import {
   STAFF_SEARCH_DEBOUNCE_MS,
@@ -59,6 +60,8 @@ function isInstructorScopeBlocked(door: QuickSearchDoor, search: string): boolea
 }
 
 export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
+  const { user } = useAuth();
+  const accountId = user?.id ?? null;
   const searchParams = useSearchParams();
   const search = searchParams?.toString() || (typeof window !== 'undefined' ? window.location.search : '');
   const scope = door === 'instructor' ? parseAsInstructorScope(search) : { ok: true, target: null, reason: null };
@@ -75,9 +78,9 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
   const seq = useRef(0);
   const timer = useRef<number | undefined>(undefined);
   const searchAbort = useRef<AbortController | null>(null);
-  const activeScopeRef = useRef({ door, asInstructor, scopeBlocked, search });
-  activeScopeRef.current = { door, asInstructor, scopeBlocked, search };
-  const scopeKey = `${door}:${asInstructor ?? ''}:${scopeBlocked ? '1' : '0'}`;
+  const activeScopeRef = useRef({ accountId, door, asInstructor, scopeBlocked, search });
+  activeScopeRef.current = { accountId, door, asInstructor, scopeBlocked, search };
+  const scopeKey = `${accountId ?? ''}:${door}:${asInstructor ?? ''}:${scopeBlocked ? '1' : '0'}`;
   const listId = useId();
   const titleId = useId();
 
@@ -160,6 +163,7 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
       return;
     }
     const id = ++seq.current;
+    const requestAccountId = live.accountId;
     const target = live.asInstructor;
     const requestDoor = live.door;
     abortInFlightSearch();
@@ -172,6 +176,7 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
         if (
           controller.signal.aborted
           || id !== seq.current
+          || current.accountId !== requestAccountId
           || current.door !== requestDoor
           || current.asInstructor !== target
           || current.scopeBlocked
@@ -185,6 +190,7 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
         if (
           controller.signal.aborted
           || id !== seq.current
+          || current.accountId !== requestAccountId
           || current.door !== requestDoor
           || current.asInstructor !== target
           || current.scopeBlocked

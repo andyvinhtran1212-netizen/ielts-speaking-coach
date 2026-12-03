@@ -3,20 +3,31 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const nav = vi.hoisted(() => ({ pathname: '/admin/writing/grade', search: '' }));
+const authUser = vi.hoisted(() => ({ id: 'u1', email: 'andy@example.test' }));
+const authProfile = vi.hoisted(() => ({ fn: null as null | (() => Promise<{ id: string; role: string; email: string }>) }));
 vi.mock('next/navigation', () => ({
   usePathname: () => nav.pathname,
   useSearchParams: () => new URLSearchParams(nav.search),
 }));
 vi.mock('@/lib/auth/shell-sign-out', () => ({ signOutFromShell: vi.fn(() => Promise.resolve()) }));
 vi.mock('@/lib/auth/auth-provider', () => ({
-  useAuth: () => ({ status: 'signed-in', user: { id: 'u1', email: 'andy@example.test' }, signOut: vi.fn() }),
+  useAuth: () => ({ status: 'signed-in', user: { id: authUser.id, email: authUser.email }, signOut: vi.fn() }),
 }));
+vi.mock('@/lib/auth-api', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/auth-api')>('@/lib/auth-api');
+  return {
+    ...actual,
+    getAuthorizationIdentity: (...args: Parameters<typeof actual.getAuthorizationIdentity>) => (
+      authProfile.fn ? authProfile.fn() : actual.getAuthorizationIdentity(...args)
+    ),
+  };
+});
 
 import { AdminFrame } from '@/components/admin/admin-frame';
 import { ADMIN_ROUTES } from '@/lib/admin-nav-registry.mjs';
 import { ADMIN_FRAME_V2_BODY_CLASS, HIDDEN_IMPORT_COPY } from '@/lib/admin-frame-model.mjs';
 
-const api = { getWith: vi.fn(), post: vi.fn() };
+const api = { get: vi.fn(), getWith: vi.fn(), post: vi.fn() };
 
 function attention(queues: Record<string, unknown>) {
   return { queues, generated_at: '2026-11-23T10:00:00Z' };
@@ -31,6 +42,9 @@ const sidebar = () => screen.getAllByRole('navigation', { name: 'Điều hướn
 beforeEach(() => {
   nav.pathname = '/admin/writing/grade';
   nav.search = '';
+  authUser.id = 'u1';
+  authUser.email = 'andy@example.test';
+  authProfile.fn = null;
   window.localStorage.clear();
   window.sessionStorage.clear();
   api.getWith.mockReset().mockResolvedValue(attention({
@@ -103,6 +117,95 @@ describe('AdminFrame', () => {
     fireEvent.click(screen.getByRole('button', { name: /andy@example.test|Tài khoản/ }));
     expect(screen.getByRole('link', { name: 'Sang khu học viên' }).getAttribute('href')).toBe('/home');
     expect(screen.getByRole('link', { name: 'Sang khu giáo viên' }).getAttribute('href')).toBe('/instructor');
+  });
+
+  it('drops prior user attention counts and admin switch link on same-URL A -> B account switch', async () => {
+    nav.pathname = '/instructor';
+    nav.search = 'tab=today';
+    authUser.id = 'admin-a';
+    authUser.email = 'admin-a@example.test';
+
+    let resolveAttPendingA: (v: unknown) => void = () => {};
+    let resolveProfPendingA: (v: { id: string; role: string; email: string }) => void = () => {};
+    let resolveAttB: (v: unknown) => void = () => {};
+    let resolveProfB: (v: { id: string; role: string; email: string }) => void = () => {};
+    let attCalls = 0;
+    let profCalls = 0;
+
+    api.getWith.mockImplementation((path: string) => {
+      if (path !== '/instructor/attention') return Promise.resolve({ items: [] });
+      attCalls += 1;
+      if (attCalls === 1) {
+        return Promise.resolve(attention({
+          writing_review: { count: 4, oldest_at: null, overdue: false, error: false, unavailable: false },
+          speaking_mock_pending: { count: 3, oldest_at: null, overdue: false, error: false, unavailable: false },
+        }));
+      }
+      if (attCalls === 2) return new Promise((resolve) => { resolveAttB = resolve; });
+      if (attCalls === 3) return new Promise((resolve) => { resolveAttPendingA = resolve; });
+      return Promise.resolve(attention({
+        writing_review: { count: 1, oldest_at: null, overdue: false, error: false, unavailable: false },
+        speaking_mock_pending: { count: 0, oldest_at: null, overdue: false, error: false, unavailable: false },
+      }));
+    });
+    authProfile.fn = () => {
+      profCalls += 1;
+      if (profCalls === 1) return Promise.resolve({ id: 'admin-a', role: 'admin', email: 'admin-a@example.test' });
+      if (profCalls === 2) return new Promise((resolve) => { resolveProfB = resolve; });
+      if (profCalls === 3) return new Promise((resolve) => { resolveProfPendingA = resolve; });
+      return Promise.resolve({ id: 'teacher-b2', role: 'instructor', email: 'teacher-b2@example.test' });
+    };
+
+    const view = render(<AdminFrame role="instructor"><p>Nội dung</p></AdminFrame>);
+    const navEl = () => screen.getAllByRole('navigation')[0];
+    await waitFor(() => {
+      expect(within(navEl()).getAllByRole('link', { name: /Chấm và duyệt bài/ })[0].textContent).toContain('7');
+    });
+    fireEvent.click(screen.getByRole('button', { name: /admin-a@example\.test/ }));
+    expect(screen.getByRole('link', { name: 'Sang khu quản trị' })).toBeTruthy();
+
+    // Part 1: Switching A -> B clears A's counts and admin switch link immediately while B is still loading.
+    authUser.id = 'teacher-b';
+    authUser.email = 'teacher-b@example.test';
+    view.rerender(<AdminFrame role="instructor"><p>Nội dung</p></AdminFrame>);
+    expect(within(navEl()).getAllByRole('link', { name: /Chấm và duyệt bài/ })[0].textContent).not.toMatch(/\d/);
+    expect(screen.queryByRole('link', { name: 'Sang khu quản trị' })).toBeNull();
+    await waitFor(() => expect(attCalls).toBe(2));
+    await waitFor(() => expect(profCalls).toBe(2));
+    await act(async () => {
+      resolveAttB(attention({
+        writing_review: { count: 2, oldest_at: null, overdue: false, error: false, unavailable: false },
+        speaking_mock_pending: { count: 0, oldest_at: null, overdue: false, error: false, unavailable: false },
+      }));
+      resolveProfB({ id: 'teacher-b', role: 'instructor', email: 'teacher-b@example.test' });
+    });
+    await waitFor(() => {
+      expect(within(navEl()).getAllByRole('link', { name: /Chấm và duyệt bài/ })[0].textContent).toContain('2');
+    });
+
+    // Part 2: Pending A2 read + identity probe settle AFTER switching to B2 -> stale A2 responses must be dropped.
+    authUser.id = 'admin-a2';
+    authUser.email = 'admin-a2@example.test';
+    view.rerender(<AdminFrame role="instructor"><p>Nội dung</p></AdminFrame>);
+    await waitFor(() => expect(attCalls).toBe(3));
+    await waitFor(() => expect(profCalls).toBe(3));
+    authUser.id = 'teacher-b2';
+    authUser.email = 'teacher-b2@example.test';
+    view.rerender(<AdminFrame role="instructor"><p>Nội dung</p></AdminFrame>);
+    await waitFor(() => {
+      expect(within(navEl()).getAllByRole('link', { name: /Chấm và duyệt bài/ })[0].textContent).toContain('1');
+    });
+    await act(async () => {
+      resolveAttPendingA(attention({
+        writing_review: { count: 99, oldest_at: null, overdue: false, error: false, unavailable: false },
+        speaking_mock_pending: { count: 0, oldest_at: null, overdue: false, error: false, unavailable: false },
+      }));
+      resolveProfPendingA({ id: 'admin-a2', role: 'admin', email: 'admin-a2@example.test' });
+      await Promise.resolve();
+    });
+    expect(within(navEl()).getAllByRole('link', { name: /Chấm và duyệt bài/ })[0].textContent).toContain('1');
+    expect(within(navEl()).getAllByRole('link', { name: /Chấm và duyệt bài/ })[0].textContent).not.toContain('99');
+    expect(screen.queryByRole('link', { name: 'Sang khu quản trị' })).toBeNull();
   });
 
   it('draws no frame for ?embed=1', () => {

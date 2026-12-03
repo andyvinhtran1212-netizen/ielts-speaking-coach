@@ -49,7 +49,12 @@ import { ThresholdsProvider } from './thresholds-provider';
 type Counts = Record<string, number | null>;
 
 /** Sidebar numbers from GET /admin/attention or GET /instructor/attention. On failure: no numbers, logged. */
-function useAttentionCounts(enabled: boolean, role: StaffRole, endpoint: string | null): { counts: Counts; forbidden: boolean } {
+function useAttentionCounts(
+  enabled: boolean,
+  role: StaffRole,
+  endpoint: string | null,
+  accountId: string | null,
+): { counts: Counts; forbidden: boolean } {
   const [counts, setCounts] = useState<Counts>({});
   const [forbidden, setForbidden] = useState(false);
   useEffect(() => {
@@ -98,7 +103,7 @@ function useAttentionCounts(enabled: boolean, role: StaffRole, endpoint: string 
       live = false;
       window.removeEventListener(INSTRUCTOR_ATTENTION_UPDATED_EVENT, onUpdated);
     };
-  }, [enabled, role, endpoint]);
+  }, [enabled, role, endpoint, accountId]);
   return { counts, forbidden };
 }
 
@@ -150,10 +155,11 @@ export function AdminFrame({
   const pathname = usePathname() ?? '';
   const search = useSearchParams()?.toString() || (typeof window !== 'undefined' ? window.location.search : '');
   const { status, user } = useAuth();
+  const accountId = user?.id ?? null;
   const embed = isEmbedSearch(search);
   const instructorScope = role === 'instructor' ? parseAsInstructorScope(search) : { ok: true, target: null, reason: null };
   const attentionEndpoint = role === 'instructor' ? instructorAttentionEndpoint(search) : '/admin/attention';
-  const { counts, forbidden: attentionForbidden } = useAttentionCounts(!embed && status === 'signed-in', role, attentionEndpoint);
+  const { counts, forbidden: attentionForbidden } = useAttentionCounts(!embed && status === 'signed-in', role, attentionEndpoint, accountId);
   const [environment, setEnvironment] = useState<StaffEnvironment>('production');
   const [profileRole, setProfileRole] = useState<string | null>(null);
   // The frame can mount before /js/runtime-config.js has run (it is outside
@@ -167,8 +173,8 @@ export function AdminFrame({
   }, []);
 
   useEffect(() => {
+    setProfileRole(null);
     if (role !== 'instructor' || embed || status !== 'signed-in') {
-      setProfileRole(null);
       return undefined;
     }
     let live = true;
@@ -182,7 +188,7 @@ export function AdminFrame({
       }
     })();
     return () => { live = false; };
-  }, [role, embed, status]);
+  }, [role, embed, status, accountId]);
 
   const nav = useMemo(
     () => (role === 'instructor' ? instructorStaffNav(counts, search) : adminStaffNav(counts)),
