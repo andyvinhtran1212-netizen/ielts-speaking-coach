@@ -423,6 +423,7 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
       assert.equal(existsSync(pytestMarker), false, 'pytest must be skipped for pure frontend UI/model/test diff');
       assert.equal(existsSync(specMarker), false, 'validate_specs.py not needed when specs/ untouched');
       assert.match(out, /skipping full backend pytest/);
+      assert.match(out, /## Problem.*## Expected behavior.*## Scope.*## Verification/);
       assert.match(out, new RegExp(`${sha.slice(0, 12)}:frontend/app/demo/page\\.tsx`));
       assert.match(out, /Joined: implementation=/);
     } finally {

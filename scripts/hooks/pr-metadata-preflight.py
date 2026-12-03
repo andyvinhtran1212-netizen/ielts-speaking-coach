@@ -92,7 +92,8 @@ def main() -> int:
     print(f"K-08 PR metadata preflight (base {base_sha[:12]}..{head_sha[:12]}):")
     print(f"  - Suggested Change class: {recommended_change_class(units)}")
     print("  - Required metadata lines: 'Change class: <class>' and 'Spec: <SPEC-ID | N/A>'")
-    print("  - Implementation units for '## Requirement coverage' (if citing a feature spec):")
+    print("  - For hotfix/small/content: require non-empty '## Problem', '## Expected behavior', '## Scope', '## Verification'")
+    print("  - For feature/high-risk: require approved Spec + '## Requirement coverage' with 'implementation=<sha12>:<path>'")
     for unit in units:
         print(f"      {unit}")
     print(f"  - Joined: implementation={','.join(units)}")
