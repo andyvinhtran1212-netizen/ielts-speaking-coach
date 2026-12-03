@@ -2,19 +2,28 @@
 
 ## Requirement coverage
 
-Mọi dòng đang ở trạng thái `PENDING`, vì spec còn `draft`. Cột bằng chứng ghi bằng chứng **dự kiến** của từng task.
+Mọi PR cài đặt `T18, T28, T19a, T19b, T29` đã merge vào `staging` (đối chiếu trên `staging@462a5bef23ab`), nên bằng chứng kiểm thử tự động (`pytest` unit, `node --test`, `vitest`) ở bảng dưới chuyển sang `PASS`. **Lưu ý bắt buộc:** áp **migration `506` trên staging**, chạy **`import_course_lessons.py --execute`** trên staging và **kiểm thử live `NT` trên staging (Kịch bản 1–6 + ảnh 1280/390)** đều đang **`CHƯA ÁP / Red Zone`** (spec giữ `status: approved`, chưa kết luận nghiệm thu live).
 
 | Requirement | Evidence | Result |
 | --- | --- | --- |
-| FR-040 | kind=test; ref=planned React test for lesson page breadcrumb, table of contents, prev/next among published lessons, sanitized Markdown (T19b); journey=staging scenario 1 | PENDING |
-| FR-041 | kind=test; ref=planned video-player tests (youtube-nocookie src, private_host → API ref null + available false, "Video chưa sẵn sàng", startAt), 15 s and pagehide saves (T19b); CSP test frame-src (T19a); journey=staging scenario 2 | PENDING |
-| FR-042 | kind=test; ref=planned pytest 403 course_access_required / course_access_expired without body_md, video or title; has_course_access error → 503 (T19b) | PENDING |
-| FR-044 | kind=test; ref=planned pytest public_outline (no body_md/video_ref, 0 published → null) and _outline_for wiring (T19b); journey=staging scenario 6 lesson_count=3 | PENDING |
-| FR-045 | kind=test; ref=planned pytest lesson states done/current/next/todo, coming_soon, next_lesson None and value, finished course skipped to next, all done → None, adapter to 0063 shape with lesson watched to 125 s (T19b) | PENDING |
-| FR-046 | kind=test; ref=planned pytest rewind saved, max monotonic, ratio 0.9, early completed ignored, reading completed accepted, private_host completed accepted and still done after reload, concurrent writes keep max, own row only, GET writes nothing (T19b) | PENDING |
-| FR-047 | kind=test; ref=planned backend/tests/test_import_course_lessons.py dry-run no writes, --execute idempotent, duplicate lesson_no aborts, flags never changed (T28) | PENDING |
-| FR-048 | kind=test; ref=planned pytest admin-only, unpublish clears preview, preview on unpublished → 409, governance_audit row; PG CHECK course_lessons_preview_published (T18, T28) | PENDING |
-| FR-049 | kind=test; ref=planned pytest preview 404 cases, guest 200, learner_href for entitled user, private_host lesson never returns ref to guest / unpublished / expired access, flag off → notFound (T29); screenshot 1280/390 | PENDING |
+| FR-040 | kind=test; ref=frontend/tests/react/course-lesson-page.test.tsx (34 passed), frontend/tests/react/lesson-body.test.tsx (13 passed), backend/tests/test_course_learner.py, frontend/tests/course-learner-model.test.mjs (T19b #2821/#2826/#2859; staging journey 1 CHƯA ÁP / Red Zone) | PASS |
+| FR-041 | kind=test; ref=frontend/tests/react/video-player.test.tsx (7 passed), frontend/tests/course-learner-model.test.mjs, frontend/tests/post-migration-security-headers.test.mjs (`COURSELESSON-0064 T19a` #2779, frame-src youtube-nocookie.com), backend/tests/test_course_learner.py (staging journey 2 CHƯA ÁP / Red Zone) | PASS |
+| FR-042 | kind=test; ref=backend/tests/test_course_learner.py (403 required/expired no leak, 503 on has_course_access error), frontend/tests/course-learner-model.test.mjs, frontend/tests/react/course-lesson-page.test.tsx | PASS |
+| FR-044 | kind=test; ref=backend/tests/test_course_outline.py & backend/tests/test_courses_public_api.py (`public_outline` + `_outline_for`, 0 published -> null, no body_md/video_ref leak; staging journey 6 CHƯA ÁP / Red Zone) | PASS |
+| FR-045 | kind=test; ref=backend/tests/test_course_outline.py & backend/tests/test_course_learner.py (done/current/next/todo, coming_soon, next_lesson adapter to 0063) | PASS |
+| FR-046 | kind=test; ref=backend/tests/test_course_learner.py & backend/tests/test_course_learner_postgres.py (unit PASS; 16 PG17 cases skip locally without PostgreSQL, guarded by CI PG17 shard; monotonic max, 0.9 threshold, reading/private_host completed) | PASS |
+| FR-047 | kind=test; ref=backend/tests/test_import_course_lessons.py (dry-run no writes, --execute idempotent, duplicate lesson_no abort, flags preserved; staging `--execute` CHƯA ÁP / Red Zone) | PASS |
+| FR-048 | kind=test; ref=backend/tests/test_admin_course_lessons.py, backend/tests/test_admin_course_lessons_postgres.py & backend/tests/test_migration_506_course_lessons.py (unit + static PASS; 18 PG17 cases skip locally without PostgreSQL; staging migration 506 CHƯA ÁP / Red Zone) | PASS |
+| FR-049 | kind=test; ref=backend/tests/test_course_preview.py, frontend/tests/course-preview-proxy.test.mjs, frontend/tests/react/course-preview-page.test.tsx (6 passed), frontend/tests/react/course-preview-href.test.tsx (6 passed), frontend/tests/react/course-preview-ssr.test.tsx (1 passed) (T29 #2834/#2840/#2854; live staging 1280/390 NT CHƯA ÁP / Red Zone) | PASS |
+
+## Đối chiếu PR & chạy kiểm thử tươi (`staging@462a5bef23ab`)
+
+- **PR đã vào `staging` (`COURSELESSON-0064`):** `#2468` (`a9abadf48` spec readiness), `#2620` (`4d76f1f64` migration 506 reserve), `#2787` (`54084e599` T18 migration 506 SQL + rollback, chưa áp staging), `#2779` (`00c0915a1` T19a CSP `frame-src`), `#2806` (`842021ea7` T28 import + admin flags) + `#2812` (`0b94a6100` Low fixes), `#2821` (`89de929ae` T19b backend API + outline), `#2826` (`995b9fade` T19b frontend lesson + video player) + `#2836` (`8882ba85e` Low fix), `#2834` (`a0246926c` T29 preview API), `#2840` (`7ab48e011` T29 preview page), `#2859` (`95b9bd32f` `renderLessonBody` + tests), `#2854` (`a6ab1d6ec` preview server-to-server bypass).
+- **Chạy tươi trên `staging@462a5bef23ab` (2026-12-03):**
+  - Backend `pytest`: `tests/test_course_preview.py`, `test_migration_506_course_lessons.py`, `test_course_learner.py`, `test_course_outline.py`, `test_admin_course_lessons.py`, `test_import_course_lessons.py`, `test_courses_public_api.py`, `test_admin_course_lessons_postgres.py`, `test_course_learner_postgres.py` → **`162 passed, 34 skipped`** (`34 skipped`: `Local PostgreSQL unavailable` trên 12 ca `test_migration_506_course_lessons.py`, 6 ca `test_admin_course_lessons_postgres.py`, 16 ca `test_course_learner_postgres.py`; các ca này chạy qua PostgreSQL 17 thật trên CI shard `Tests / Backend PG17`).
+  - Frontend `node --test`: `tests/post-migration-security-headers.test.mjs`, `tests/course-learner-model.test.mjs`, `tests/course-preview-proxy.test.mjs`, `tests/gate-f-asset-inventory.test.mjs` → **`49 passed, 0 failed, 0 skipped`**.
+  - Frontend `vitest`: `tests/react/course-preview-href.test.tsx` (`6`), `course-preview-page.test.tsx` (`6`), `course-preview-ssr.test.tsx` (`1`), `lesson-body.test.tsx` (`13`), `video-player.test.tsx` (`7`), `course-lesson-page.test.tsx` (`34`) → **`6 passed (6 files) / 67 passed (67 tests)`**.
+- **Ranh giới Red Zone / Chưa nghiệm thu live:** **Migration `506` (`506_course_lessons.sql`) trên staging, lệnh nạp thử `import_course_lessons.py --execute`, và kiểm thử live `NT` trên `https://staging.averlearning.com` (Kịch bản 1–6 + ảnh 1280/390) hiện `CHƯA ÁP / Red Zone`**, chờ anh Andy duyệt áp migration `506` trên staging.
 
 ## Kịch bản staging
 
