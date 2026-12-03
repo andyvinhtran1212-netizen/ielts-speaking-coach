@@ -401,4 +401,79 @@ describe('G09-T20 Đợt 1 — Instructor Shell (FR-100..FR-104)', () => {
     rerender(<AdminFrame role="instructor"><InstructorDashboard frameV2 /></AdminFrame>);
     expect(screen.queryByText('Học viên (6)')).toBeNull();
   });
+
+  it('isolates in-flight assign mutation locks and banners across scope switch A -> B -> A and preserves unverified request_id', async () => {
+    auth.role = 'admin';
+    nav.pathname = '/instructor';
+    nav.search = 'tab=assign&as_instructor=gv-1';
+    const sentGives: Array<{ path: string; requestId: string }> = [];
+    let resolveGiveA!: (v: unknown) => void;
+    let resolveGiveB!: (v: unknown) => void;
+    let giveCall = 0;
+
+    api.post.mockImplementation((path: string, body: Record<string, unknown>) => {
+      if (path.includes('/duplicates-preview')) return Promise.resolve({ duplicates: 0 });
+      if (path.includes('/assignments/fan-out')) {
+        giveCall += 1;
+        sentGives.push({ path, requestId: String(body.request_id || '') });
+        if (giveCall === 1) return new Promise((resolve) => { resolveGiveA = resolve; });
+        if (giveCall === 2) return new Promise((resolve) => { resolveGiveB = resolve; });
+        return Promise.resolve({ created: 1, existing_count: 0, member_count: 1 });
+      }
+      return Promise.resolve({ ok: true });
+    });
+
+    const { rerender } = render(<InstructorDashboard frameV2 />);
+    await screen.findByRole('heading', { name: 'Giao một đề bài' });
+    const giveCard = () => screen.getByRole('heading', { name: 'Giao một đề bài' }).closest('article') as HTMLElement;
+
+    // Start give in scope gv-1 (remains pending).
+    fireEvent.change(within(giveCard()).getByLabelText('Đề bài'), { target: { value: 'p1' } });
+    fireEvent.change(within(giveCard()).getByLabelText('Lớp'), { target: { value: 'c1' } });
+    fireEvent.click(within(giveCard()).getByRole('button', { name: 'Giao bài' }));
+    await waitFor(() => { expect(sentGives).toHaveLength(1); });
+    const reqIdA = sentGives[0].requestId;
+    expect(reqIdA.length).toBeGreaterThan(0);
+
+    // Switch to scope gv-2 while gv-1 give is still in flight; gv-2 must be unlocked to start its own give.
+    nav.search = 'tab=assign&as_instructor=gv-2';
+    rerender(<InstructorDashboard frameV2 />);
+    await waitFor(() => {
+      expect((within(giveCard()).getByRole('button', { name: 'Giao bài' }) as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.change(within(giveCard()).getByLabelText('Đề bài'), { target: { value: 'p1' } });
+    fireEvent.change(within(giveCard()).getByLabelText('Lớp'), { target: { value: 'c1' } });
+    fireEvent.click(within(giveCard()).getByRole('button', { name: 'Giao bài' }));
+    await waitFor(() => { expect(sentGives).toHaveLength(2); });
+    const reqIdB = sentGives[1].requestId;
+    expect(reqIdB).not.toBe(reqIdA);
+    expect((within(giveCard()).getByRole('button', { name: 'Đang giao…' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Stale A response settles while B is STILL pending: must NOT unlock B or show A's banner on B.
+    await act(async () => {
+      resolveGiveA({ created: 1, existing_count: 0, member_count: 1 });
+      await Promise.resolve();
+    });
+    expect((within(giveCard()).getByRole('button', { name: 'Đang giao…' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole('status')).toBeNull();
+
+    // Now B settles cleanly: B unlocks and displays its banner.
+    await act(async () => {
+      resolveGiveB({ created: 1, existing_count: 0, member_count: 1 });
+      await Promise.resolve();
+    });
+    await screen.findByRole('status');
+
+    // Returning to gv-1 and re-submitting the unverified give MUST reuse reqIdA.
+    nav.search = 'tab=assign&as_instructor=gv-1';
+    rerender(<InstructorDashboard frameV2 />);
+    await waitFor(() => {
+      expect((within(giveCard()).getByRole('button', { name: 'Giao bài' }) as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.change(within(giveCard()).getByLabelText('Đề bài'), { target: { value: 'p1' } });
+    fireEvent.change(within(giveCard()).getByLabelText('Lớp'), { target: { value: 'c1' } });
+    fireEvent.click(within(giveCard()).getByRole('button', { name: 'Giao bài' }));
+    await waitFor(() => { expect(sentGives).toHaveLength(3); });
+    expect(sentGives[2].requestId).toBe(reqIdA);
+  });
 });

@@ -103,11 +103,15 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
   // PC-J114: `pending` is state read from this render's closure, so two events
   // before the next render both pass it. This ref locks synchronously.
   const submittingRef = useRef(false);
+  const scopeEpochRef = useRef(0);
+  const activeLockTokenRef = useRef(0);
+  const nextLockTokenRef = useRef(0);
   // INSTRUCTORGIVE-0044: one request_id per give intent (account, target, path
-  // and body). Re-sending the same give after an error or a lost response
-  // reuses the id, so the backend replays instead of giving twice; a success
-  // or any change to the give starts a new id.
-  const giveRequest = useRef<{ intent: string; id: string } | null>(null);
+  // and body). Preserved per intent across scope switches unless the give
+  // succeeds or the signed-in account changes, so switching A -> B -> A retains
+  // the unverified retry idempotency key.
+  const giveRequests = useRef<Map<string, string>>(new Map());
+  const prevGiveAccountRef = useRef<string>('');
   const accountKey = status === 'signed-in' && user?.id ? user.id : '';
   const accountRef = useRef(accountKey);
   accountRef.current = accountKey;
@@ -183,6 +187,11 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
     confirmResolve.current?.(false);
     confirmResolve.current = null;
     setConfirmMessage(null);
+    const nextAccountKey = status === 'signed-in' && user?.id ? user.id : '';
+    if (prevGiveAccountRef.current !== nextAccountKey) {
+      prevGiveAccountRef.current = nextAccountKey;
+      giveRequests.current.clear();
+    }
     if (status === 'signed-out') {
       window.location.replace('/login');
       return;
@@ -196,6 +205,8 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
     const authRequestId = ++authSequence.current;
     legacyLoadedFor.current = null;
     loadedScopeRef.current = null;
+    scopeEpochRef.current += 1;
+    activeLockTokenRef.current = 0;
     setAccountAuth(null);
     resetInactive();
     setPhase('loading');
@@ -238,12 +249,13 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
     if (loadedScopeRef.current !== scopeKey) {
       loadedScopeRef.current = scopeKey;
       legacyLoadedFor.current = null;
+      scopeEpochRef.current += 1;
+      activeLockTokenRef.current = 0;
       sequence.current += 1;
       drawerSequence.current += 1;
       confirmResolve.current?.(false);
       confirmResolve.current = null;
       setConfirmMessage(null);
-      giveRequest.current = null;
       submittingRef.current = false;
       setPending(null);
       setData(EMPTY_DATA);
@@ -282,23 +294,47 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
   const cohortNames = useMemo(() => new Map(data.cohorts.map((cohort) => [cohort.id, cohort.name])), [data.cohorts]);
   const matrix = useMemo(() => buildInstructorMatrix(data.students, data.prompts, data.assignments), [data]);
 
+  const isCurrentScope = (capturedEpoch: number, ownerId: string, targetInstructor: string | null) => (
+    capturedEpoch === scopeEpochRef.current
+    && ownerId === accountRef.current
+    && targetInstructor === asInstructorRef.current
+  );
+
   const refresh = async () => {
+    if (pending || submittingRef.current) return;
+    const lockToken = ++nextLockTokenRef.current;
+    const capturedEpoch = scopeEpochRef.current;
     const ownerId = accountRef.current;
+    const targetInstructor = asInstructorRef.current;
+    activeLockTokenRef.current = lockToken;
+    submittingRef.current = true;
     setPending('refresh');
-    await loadAll(asInstructor, undefined, ownerId);
-    if (ownerId === accountRef.current) setPending(null);
+    try {
+      await loadAll(targetInstructor, undefined, ownerId);
+    } finally {
+      if (activeLockTokenRef.current === lockToken && isCurrentScope(capturedEpoch, ownerId, targetInstructor)) {
+        activeLockTokenRef.current = 0;
+        setPending(null);
+        submittingRef.current = false;
+      }
+    }
   };
 
   const mutate = async (key: string, action: () => Promise<unknown>, success: string | ((result: unknown) => NonNullable<Banner>)) => {
-    if (pending || submittingRef.current) return;
-    submittingRef.current = true;
+    if (pending || submittingRef.current) return false;
+    const lockToken = ++nextLockTokenRef.current;
+    const capturedEpoch = scopeEpochRef.current;
     const ownerId = accountRef.current;
+    const targetInstructor = asInstructorRef.current;
+    activeLockTokenRef.current = lockToken;
+    submittingRef.current = true;
     setPending(key);
     setBanner(null);
     try {
       const result = await action();
-      if (ownerId !== accountRef.current) return false;
-      const refreshed = await loadAll(asInstructor, undefined, ownerId);
+      if (!isCurrentScope(capturedEpoch, ownerId, targetInstructor)) return false;
+      const refreshed = await loadAll(targetInstructor, undefined, ownerId);
+      if (!isCurrentScope(capturedEpoch, ownerId, targetInstructor)) return false;
       if (!refreshed) {
         setBanner({
           tone: 'warning',
@@ -309,8 +345,9 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
       setBanner(typeof success === 'function' ? success(result) : { tone: 'success', message: success });
       return true;
     } catch (caught) {
-      if (ownerId !== accountRef.current || deny(caught)) return false;
-      const refreshed = await loadAll(asInstructor, undefined, ownerId);
+      if (!isCurrentScope(capturedEpoch, ownerId, targetInstructor) || deny(caught)) return false;
+      const refreshed = await loadAll(targetInstructor, undefined, ownerId);
+      if (!isCurrentScope(capturedEpoch, ownerId, targetInstructor)) return false;
       setBanner({
         tone: 'danger',
         message: refreshed
@@ -319,7 +356,8 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
       });
       return false;
     } finally {
-      if (ownerId === accountRef.current) {
+      if (activeLockTokenRef.current === lockToken) {
+        activeLockTokenRef.current = 0;
         setPending(null);
         submittingRef.current = false;
       }
@@ -390,32 +428,50 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
     };
     if (!promptId) return missing('prompt_id', 'Chưa chọn đề bài.');
     const promptTitle = data.prompts.find((prompt) => prompt.id === promptId)?.title || '';
+    const capturedEpochAtSubmit = scopeEpochRef.current;
+    const capturedOwnerAtSubmit = accountRef.current;
+    const capturedTargetAtSubmit = asInstructorRef.current;
     // W-06: re-giving is allowed (ALLOW + WARN) but must be a deliberate choice.
     const confirmRegive = async (existing: unknown) => !existing || askConfirm(duplicateGiveConfirmMessage(existing, promptTitle, target as 'cohort' | 'student'));
-    const resetOnSuccess = (ok: boolean | undefined) => { if (ok) { giveRequest.current = null; form.reset(); setAssignmentTarget('cohort'); } };
+    let sentIntent = '';
+    const resetOnSuccess = (ok: boolean | undefined) => {
+      if (ok) {
+        if (sentIntent) giveRequests.current.delete(sentIntent);
+        if (isCurrentScope(capturedEpochAtSubmit, capturedOwnerAtSubmit, capturedTargetAtSubmit)) {
+          form.reset();
+          setAssignmentTarget('cohort');
+        }
+      }
+    };
     const withRequestId = (path: string, body: Record<string, unknown>) => {
-      const intent = JSON.stringify([accountRef.current, asInstructor, path, body]);
-      if (giveRequest.current?.intent !== intent) giveRequest.current = { intent, id: crypto.randomUUID() };
-      return { ...body, request_id: giveRequest.current.id };
+      const intent = JSON.stringify([capturedOwnerAtSubmit, capturedTargetAtSubmit, path, body]);
+      let id = giveRequests.current.get(intent);
+      if (!id) {
+        id = crypto.randomUUID();
+        giveRequests.current.set(intent, id);
+      }
+      sentIntent = intent;
+      return { ...body, request_id: id };
     };
     // Keep other mutation buttons disabled while the lock spans confirmation.
     // Both are handed to mutate() in the same tick after the account check.
     const submitGive = async (confirm: () => Promise<boolean>, send: () => Promise<boolean | undefined>) => {
-      if (submittingRef.current) return false;
+      if (pending || submittingRef.current) return false;
+      const confirmToken = ++nextLockTokenRef.current;
+      activeLockTokenRef.current = confirmToken;
       submittingRef.current = true;
-      const ownerId = accountRef.current;
-      const targetInstructor = asInstructorRef.current;
       setPending('assignment');
       let proceed = false;
       try {
         proceed = await confirm();
       } finally {
-        if (ownerId === accountRef.current && targetInstructor === asInstructorRef.current) {
+        if (activeLockTokenRef.current === confirmToken) {
+          activeLockTokenRef.current = 0;
           setPending(null);
           submittingRef.current = false;
         }
       }
-      return proceed && ownerId === accountRef.current && targetInstructor === asInstructorRef.current ? send() : false;
+      return proceed && isCurrentScope(capturedEpochAtSubmit, capturedOwnerAtSubmit, capturedTargetAtSubmit) ? send() : false;
     };
     if (target === 'cohort') {
       const cohortId = String(values.get('cohort_id') || '');
@@ -429,9 +485,9 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
         // BL-18: members may hold the prompt from another give (individual, other
         // class, admin). Ask with the same overlap the result banner reports,
         // unless the re-give of this class was just confirmed above.
-        if (!sameClassGive && !(await confirmCohortOverlap(promptId, cohortId, promptTitle))) return false;
+        if (!sameClassGive && !(await confirmCohortOverlap(promptId, cohortId, promptTitle, capturedEpochAtSubmit, capturedOwnerAtSubmit, capturedTargetAtSubmit))) return false;
         return true;
-      }, () => mutate('assignment', () => window.api.post(requestPath('/instructor/assignments/fan-out'), withRequestId('/instructor/assignments/fan-out', body)), fanOutResultBanner)).then(resetOnSuccess);
+      }, () => mutate('assignment', () => window.api.post(instructorApiPath('/instructor/assignments/fan-out', capturedTargetAtSubmit), withRequestId('/instructor/assignments/fan-out', body)), fanOutResultBanner)).then(resetOnSuccess);
       return;
     }
     const studentId = String(values.get('student_id') || '');
@@ -443,27 +499,30 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
     void submitGive(async () => {
       if (!(await confirmRegive(existingGive))) return false;
       return true;
-    }, () => mutate('assignment', () => window.api.post(requestPath('/instructor/assignments'), withRequestId('/instructor/assignments', body)), ASSIGNMENT_COPY.studentSuccess)).then(resetOnSuccess);
+    }, () => mutate('assignment', () => window.api.post(instructorApiPath('/instructor/assignments', capturedTargetAtSubmit), withRequestId('/instructor/assignments', body)), ASSIGNMENT_COPY.studentSuccess)).then(resetOnSuccess);
   };
 
-  const confirmCohortOverlap = async (promptId: string, cohortId: string, promptTitle: string) => {
-    if (pending) return false;
-    const ownerId = accountRef.current;
-    setPending('assignment');
+  const confirmCohortOverlap = async (
+    promptId: string,
+    cohortId: string,
+    promptTitle: string,
+    capturedEpoch: number,
+    ownerId: string,
+    targetInstructor: string | null,
+  ) => {
     try {
       const preview = normalizeDuplicatesPreview(await postBrowserJsonAt(
         '/instructor/assignments/duplicates-preview',
-        requestPath('/instructor/assignments/duplicates-preview'), { prompt_ids: [promptId], cohort_id: cohortId },
+        instructorApiPath('/instructor/assignments/duplicates-preview', targetInstructor),
+        { prompt_ids: [promptId], cohort_id: cohortId },
       ));
-      if (ownerId !== accountRef.current) return false;
+      if (!isCurrentScope(capturedEpoch, ownerId, targetInstructor)) return false;
       const message = preview ? cohortOverlapConfirmMessage(preview, promptTitle) : null;
       // An unreadable preview does not block the give: its result banner still
       // reports duplicates_warning from the write itself.
       return !message || await askConfirm(message);
     } catch (caught) {
-      return ownerId === accountRef.current && !deny(caught);
-    } finally {
-      if (ownerId === accountRef.current) setPending(null);
+      return isCurrentScope(capturedEpoch, ownerId, targetInstructor) && !deny(caught);
     }
   };
 
@@ -499,35 +558,46 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
   }, [drawerStudentId]);
 
   const claimAndGrade = async (item: any) => {
-    if (pending) return;
+    if (pending || submittingRef.current) return;
+    const lockToken = ++nextLockTokenRef.current;
+    const capturedEpoch = scopeEpochRef.current;
     const ownerId = accountRef.current;
+    const targetInstructor = asInstructorRef.current;
+    activeLockTokenRef.current = lockToken;
+    submittingRef.current = true;
     setPending(`review:${item.reviewId}`);
     setBanner(null);
     try {
       if (item.status !== 'claimed') {
-        await window.api.post(requestPath(`/instructor/reviews/${encodeURIComponent(item.reviewId)}/claim`), {});
+        await window.api.post(instructorApiPath(`/instructor/reviews/${encodeURIComponent(item.reviewId)}/claim`, targetInstructor), {});
       }
-      if (ownerId !== accountRef.current) return;
-      const refreshed = await loadAll(asInstructor, undefined, ownerId);
+      if (!isCurrentScope(capturedEpoch, ownerId, targetInstructor)) return;
+      const refreshed = await loadAll(targetInstructor, undefined, ownerId);
+      if (!isCurrentScope(capturedEpoch, ownerId, targetInstructor)) return;
       const reconciled = refreshed?.queue.find((row) => row.reviewId === item.reviewId && row.status === 'claimed');
       if (!reconciled) {
         setBanner({ tone: 'warning', message: 'Chưa xác nhận được quyền chấm từ dữ liệu canonical. Hệ thống không tự gửi lại yêu cầu nhận bài.' });
-        setPending(null);
         return;
       }
-      window.location.assign(instructorGradeHref(item.essayId, item.reviewId, asInstructor));
+      window.location.assign(instructorGradeHref(item.essayId, item.reviewId, targetInstructor));
     } catch (caught: any) {
-      if (ownerId !== accountRef.current || deny(caught)) return;
-      const refreshed = await loadAll(asInstructor, undefined, ownerId);
+      if (!isCurrentScope(capturedEpoch, ownerId, targetInstructor) || deny(caught)) return;
+      const refreshed = await loadAll(targetInstructor, undefined, ownerId);
+      if (!isCurrentScope(capturedEpoch, ownerId, targetInstructor)) return;
       const reconciled = refreshed?.queue.find((row) => row.reviewId === item.reviewId && row.status === 'claimed');
       if (reconciled) {
-        window.location.assign(instructorGradeHref(item.essayId, item.reviewId, asInstructor));
+        window.location.assign(instructorGradeHref(item.essayId, item.reviewId, targetInstructor));
         return;
       }
       const prefix = caught?.status === 403 ? 'Bài này không thuộc bạn.'
         : caught?.status === 409 ? 'Bài đã được người khác nhận chấm.' : messageOf(caught);
       setBanner({ tone: 'danger', message: prefix });
-      setPending(null);
+    } finally {
+      if (activeLockTokenRef.current === lockToken) {
+        activeLockTokenRef.current = 0;
+        setPending(null);
+        submittingRef.current = false;
+      }
     }
   };
 
