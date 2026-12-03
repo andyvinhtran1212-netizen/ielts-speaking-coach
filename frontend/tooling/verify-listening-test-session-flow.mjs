@@ -39,9 +39,12 @@ const state = {
   startedAt: '2026-08-11T15:00:00.000Z',
   answers: new Map(),
   rendererAffinity: null,
-  starts: 0, claims: 0, patches: [], submits: 0, rejectQ2: true,
+  starts: 0, claims: 0, patches: [], coreWrites: [], submits: 0, rejectQ2: true,
   selfCheck: null,
   abandons: 0,
+  leaseSeq: 0,
+  postLeaseReadbacks: 0,
+  lastReadbackLeaseSeq: 0,
 };
 // EXAMLISTENT-0070 T003: the second half runs the same fixture with the exam
 // room on (runtime config `examRoomSurfaces: ['listening']`, the production
@@ -107,6 +110,7 @@ const unhandledProductionRequests = [];
 const leaseMismatchErrors = [];
 let interceptedApiRequests = 0;
 let inProgressDelayMs = 0;
+let onNextWriteLease = null;
 page.on('pageerror', (error) => pageErrors.push(String(error)));
 page.on('dialog', async (dialog) => { if (examRoomOn) roomDialogs += 1; await dialog.accept(); });
 
@@ -180,23 +184,30 @@ await page.route('**/*', async (route) => {
   }
   if (request.method() === 'GET' && url.pathname === `/api/listening/tests/${TEST_ID}/attempts/in-progress`) {
     interceptedApiRequests += 1;
+    const leaseSeqAtRequest = state.leaseSeq;
     if (inProgressDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, inProgressDelayMs));
     const attempt = state.status === 'in_progress' ? {
       attempt_id: ATTEMPT_ID, started_at: state.startedAt,
       renderer_affinity: state.rendererAffinity,
       answers: [...state.answers].map(([q_num, user_answer]) => ({ q_num, user_answer })),
     } : null;
+    if (attempt && leaseSeqAtRequest > 0 && leaseSeqAtRequest === state.leaseSeq) {
+      state.postLeaseReadbacks += 1;
+      state.lastReadbackLeaseSeq = leaseSeqAtRequest;
+    }
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ attempt }), headers: cors });
   }
   if (request.method() === 'POST' && url.pathname === `/api/listening/tests/${TEST_ID}/attempts`) {
     interceptedApiRequests += 1;
     state.starts += 1; state.status = 'in_progress'; state.answers.clear(); state.rendererAffinity = null;
+    state.coreWrites.push({ method: 'POST', path: url.pathname, q_num: null, user_answer: null });
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ attempt_id: ATTEMPT_ID, status: 'in_progress' }), headers: cors });
   }
   if (request.method() === 'POST' && url.pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/renderer-affinity`) {
     interceptedApiRequests += 1;
     const body = request.postDataJSON();
     state.claims += 1;
+    state.coreWrites.push({ method: 'POST', path: url.pathname, q_num: null, user_answer: null });
     if (state.rendererAffinity === null) state.rendererAffinity = String(body.renderer_affinity || '');
     return route.fulfill({
       status: 200, contentType: 'application/json',
@@ -226,7 +237,9 @@ await page.route('**/*', async (route) => {
         });
       }
     }
-    state.patches.push({ q_num: qNum, user_answer: String(body.user_answer || '') });
+    const userAnswer = String(body.user_answer || '');
+    state.patches.push({ q_num: qNum, user_answer: userAnswer });
+    state.coreWrites.push({ method: 'PATCH', path: url.pathname, q_num: qNum, user_answer: userAnswer });
     if (qNum === 2 && state.rejectQ2) {
       return route.fulfill({ status: 422, contentType: 'application/json', body: '{"detail":"fixture rejects q2"}', headers: cors });
     }
@@ -245,6 +258,14 @@ await page.route('**/*', async (route) => {
     || url.pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/write-lease/renew`
   )) {
     interceptedApiRequests += 1;
+    if (url.pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/write-lease`) {
+      state.leaseSeq += 1;
+      if (typeof onNextWriteLease === 'function') {
+        const hook = onNextWriteLease;
+        onNextWriteLease = null;
+        hook();
+      }
+    }
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
       attempt_id: ATTEMPT_ID, lease_token: 'fixture-lease-token', expires_in_seconds: 60,
     }), headers: cors });
@@ -280,6 +301,7 @@ await page.route('**/*', async (route) => {
       }
     }
     state.submits += 1; state.status = 'submitted';
+    state.coreWrites.push({ method: 'POST', path: url.pathname, q_num: null, user_answer: null });
     const perQuestion = [1, 2].map((q_num) => ({
       q_num, user_answer: state.answers.get(q_num) || '', expected: q_num === 1 ? 'library' : 'blue',
       correct: state.answers.get(q_num) === (q_num === 1 ? 'library' : 'blue'),
@@ -381,10 +403,83 @@ for (const mode of ['mixed', 'all']) {
       && await selfCheckSlots.count() === (mode === 'all' ? 2 : 1)
       && await selfCheckSlots.evaluateAll(slots => slots.every(slot => !/is-wrong|is-correct|is-empty/.test(slot.className))));
 }
+
+function armPostLeaseReadback(requireAnswerValue = null) {
+  const leaseBefore = state.leaseSeq;
+  const readbacksBefore = state.postLeaseReadbacks;
+  const leaseSettled = page.waitForResponse((response) => (
+    response.request().method() === 'POST'
+    && response.url().includes(`/api/listening/tests/attempts/${ATTEMPT_ID}/write-lease`)
+    && response.status() === 200
+    && state.leaseSeq > leaseBefore
+  ));
+  const readbackSettled = page.waitForResponse(async (response) => {
+    if (response.request().method() !== 'GET') return false;
+    if (!response.url().includes(`/api/listening/tests/${TEST_ID}/attempts/in-progress`)) return false;
+    if (response.status() !== 200) return false;
+    if (state.leaseSeq <= leaseBefore || state.lastReadbackLeaseSeq <= leaseBefore || state.postLeaseReadbacks <= readbacksBefore) {
+      return false;
+    }
+    const payload = await response.json().catch(() => null);
+    if (payload?.attempt?.attempt_id !== ATTEMPT_ID) return false;
+    if (requireAnswerValue !== null) {
+      return Boolean(payload.attempt.answers?.some((row) => row.q_num === 1 && row.user_answer === requireAnswerValue));
+    }
+    return true;
+  });
+  return { leaseSettled, readbackSettled };
+}
+
+async function runSharedStartFillSubmit(isRoom) {
+  Object.assign(state, {
+    status: 'not_started', rendererAffinity: null, starts: 0, claims: 0,
+    submits: 0, rejectQ2: false, selfCheck: null, abandons: 0,
+  });
+  state.answers.clear();
+  state.patches.length = 0;
+  state.coreWrites.length = 0;
+  const roomPromises = isRoom ? armPostLeaseReadback() : null;
+  await page.goto(`${BASE}/listening/test/session?id=${TEST_ID}`, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('button', { name: 'Start test' }).click();
+  if (isRoom) {
+    await page.locator('[data-exam-room-listening]').waitFor();
+    await Promise.all([roomPromises.leaseSettled, roomPromises.readbackSettled]);
+    await page.waitForFunction(() => (
+      document.querySelectorAll('[data-exam-room] [aria-busy="true"]').length === 0
+      && !document.querySelector('[data-exam-room] input:disabled, [data-exam-room] textarea:disabled')
+    ), null, { timeout: 5000 });
+    await page.getByRole('region', { name: 'Audio controls' }).getByRole('button', { name: /Play/ }).first().click();
+  } else {
+    await page.getByRole('dialog', { name: 'Check your headphones' }).getByRole('button', { name: /Play$/ }).click();
+  }
+  await page.getByLabel('Answer 1').fill('library');
+  for (let t = 0; t < 100 && state.answers.get(1) !== 'library'; t += 1) await page.waitForTimeout(50);
+  await page.getByLabel('Answer 2').fill('blue');
+  for (let t = 0; t < 100 && state.answers.get(2) !== 'blue'; t += 1) await page.waitForTimeout(50);
+  await page.waitForFunction(() => {
+    const buttons = [...document.querySelectorAll('button')].filter((b) => b.textContent?.trim() === 'Submit answers');
+    return buttons.length > 0 && !buttons[0].disabled;
+  }, null, { timeout: 5000 });
+  await page.getByRole('button', { name: 'Submit answers' }).first().click();
+  const confirmDialog = isRoom ? page.getByRole('alertdialog', { name: 'Submit test?' }) : page.getByRole('dialog');
+  await confirmDialog.waitFor({ timeout: 5000 });
+  await confirmDialog.getByRole('button', { name: 'Submit answers' }).click();
+  await page.getByRole('heading', { name: 'Test results' }).waitFor();
+  return {
+    starts: state.starts,
+    claims: state.claims,
+    rendererAffinity: state.rendererAffinity,
+    submits: state.submits,
+    answers: Object.fromEntries([...state.answers].sort((a, b) => a[0] - b[0])),
+    coreWrites: state.coreWrites.map((entry) => ({ ...entry })),
+  };
+}
+
+const legacyParity = await runSharedStartFillSubmit(false);
 // ---- EXAMLISTENT-0070 T003: the same journey with the exam room on ------
 examRoomOn = true;
 Object.assign(state, { status: 'not_started', rendererAffinity: null, starts: 0, claims: 0, submits: 0, rejectQ2: false, selfCheck: null, abandons: 0 });
-state.answers.clear(); state.patches.length = 0;
+state.answers.clear(); state.patches.length = 0; state.coreWrites.length = 0;
 const roomUrl = `${BASE}/listening/test/session?id=${TEST_ID}`;
 await page.goto(roomUrl, { waitUntil: 'domcontentloaded' });
 await page.locator('[data-exam-room-prestart]').waitFor();
@@ -424,17 +519,8 @@ await newAttempt.getByRole('button', { name: 'Keep current attempt' }).click();
 check('exam room: "Start a new attempt" asks in the page and "Keep" keeps the attempt',
   state.starts === 1 && await page.getByRole('button', { name: 'Resume test' }).isVisible());
 inProgressDelayMs = 80;
-state.answers.set(1, 'archive-resumed');
-const resumeLeaseSettled = page.waitForResponse((response) => (
-  response.request().method() === 'POST'
-  && response.url().includes(`/api/listening/tests/attempts/${ATTEMPT_ID}/write-lease`)
-  && response.status() === 200
-));
-const resumeReadbackSettled = page.waitForResponse((response) => (
-  response.request().method() === 'GET'
-  && response.url().includes(`/api/listening/tests/${TEST_ID}/attempts/in-progress`)
-  && response.status() === 200
-));
+onNextWriteLease = () => { state.answers.set(1, 'archive-resumed'); };
+const { leaseSettled: resumeLeaseSettled, readbackSettled: resumeReadbackSettled } = armPostLeaseReadback('archive-resumed');
 await page.getByRole('button', { name: 'Resume test' }).click();
 await page.locator('[data-exam-room-listening]').waitFor();
 await Promise.all([resumeLeaseSettled, resumeReadbackSettled]);
@@ -476,17 +562,27 @@ const roomOutcome = {
   submits: state.submits,
   answers: Object.fromEntries([...state.answers].sort((a, b) => a[0] - b[0])),
 };
+const roomParity = await runSharedStartFillSubmit(true);
 check('exam room: FR-001 core write parity matches flag-off',
   roomOutcome.starts === legacyOutcome.starts
     && roomOutcome.claims === legacyOutcome.claims
     && roomOutcome.rendererAffinity === legacyOutcome.rendererAffinity
     && roomOutcome.submits === legacyOutcome.submits
-    && JSON.stringify(roomOutcome.answers) === JSON.stringify(legacyOutcome.answers));
+    && JSON.stringify(roomOutcome.answers) === JSON.stringify(legacyOutcome.answers)
+    && roomParity.starts === legacyParity.starts
+    && roomParity.claims === legacyParity.claims
+    && roomParity.rendererAffinity === legacyParity.rendererAffinity
+    && roomParity.submits === legacyParity.submits
+    && JSON.stringify(roomParity.answers) === JSON.stringify(legacyParity.answers)
+    && roomParity.coreWrites.length >= 5
+    && JSON.stringify(roomParity.coreWrites) === JSON.stringify(legacyParity.coreWrites));
 
 state.status = 'not_started';
+const abandonLease = armPostLeaseReadback();
 await page.goto(roomUrl, { waitUntil: 'domcontentloaded' });
 await page.getByRole('button', { name: 'Start test' }).click();
 await page.locator('[data-exam-room-listening]').waitFor();
+await Promise.all([abandonLease.leaseSettled, abandonLease.readbackSettled]);
 await page.getByRole('button', { name: 'Abandon test' }).first().click();
 const abandonBox = page.getByRole('alertdialog', { name: 'Abandon this test?' });
 await abandonBox.waitFor();
@@ -498,19 +594,12 @@ check('exam room: "Abandon test" calls the route once and leaves the test', stat
 
 Object.assign(state, { status: 'not_started', rendererAffinity: null, starts: 0, claims: 0, submits: 0, rejectQ2: false, selfCheck: null, abandons: 0 });
 state.answers.clear(); state.patches.length = 0;
-const embedLeaseSettled = page.waitForResponse((response) => (
-  response.request().method() === 'POST'
-  && response.url().includes(`/api/listening/tests/attempts/${ATTEMPT_ID}/write-lease`)
-  && response.status() === 200
-));
-const embedReadbackSettled = page.waitForResponse((response) => (
-  response.request().method() === 'GET'
-  && response.url().includes(`/api/listening/tests/${TEST_ID}/attempts/in-progress`)
-  && response.status() === 200
-));
+inProgressDelayMs = 80;
+const { leaseSettled: embedLeaseSettled, readbackSettled: embedReadbackSettled } = armPostLeaseReadback();
 await page.goto(`${BASE}/listening/test/session?id=${TEST_ID}&mock_embed=1`, { waitUntil: 'domcontentloaded' });
 await page.locator('[data-exam-room-listening]').waitFor();
 await Promise.all([embedLeaseSettled, embedReadbackSettled]);
+inProgressDelayMs = 0;
 await page.waitForFunction(() => (
   document.querySelectorAll('[data-exam-room] [aria-busy="true"]').length === 0
   && !document.querySelector('[data-exam-room] input:disabled, [data-exam-room] textarea:disabled')
@@ -523,6 +612,7 @@ check('exam room (mock_embed=1): omits FocusShell header, bare bar, topbar, time
     && await page.getByRole('timer').count() === 0
     && await page.getByRole('button', { name: /Submit answers|Abandon test|Leave test|Start a new attempt/ }).count() === 0);
 await page.getByLabel('Answer 1').fill('archive');
+const embedAnswer1Stuck = await page.getByLabel('Answer 1').inputValue() === 'archive';
 await page.evaluate(() => {
   window.__mockFlushed = [];
   window.addEventListener('message', (event) => {
@@ -533,30 +623,30 @@ await page.evaluate(() => {
 await page.waitForFunction(() => Array.isArray(window.__mockFlushed) && window.__mockFlushed.length === 1);
 const flushClean = await page.evaluate(() => window.__mockFlushed[0]);
 check('exam room (mock_embed=1): mock-flush saves dirty answer and replies mock-flushed with unsaved=0',
-  flushClean?.type === 'mock-flushed' && flushClean?.section === 'listening' && flushClean?.unsaved === 0
+  embedAnswer1Stuck
+    && flushClean?.type === 'mock-flushed' && flushClean?.section === 'listening' && flushClean?.unsaved === 0
     && state.answers.get(1) === 'archive');
 
 state.status = 'not_started';
 state.rejectQ2 = true;
 state.answers.clear(); state.patches.length = 0;
-const embedFailLeaseSettled = page.waitForResponse((response) => (
-  response.request().method() === 'POST'
-  && response.url().includes(`/api/listening/tests/attempts/${ATTEMPT_ID}/write-lease`)
-  && response.status() === 200
-));
-const embedFailReadbackSettled = page.waitForResponse((response) => (
-  response.request().method() === 'GET'
-  && response.url().includes(`/api/listening/tests/${TEST_ID}/attempts/in-progress`)
-  && response.status() === 200
-));
+inProgressDelayMs = 80;
+const { leaseSettled: embedFailLeaseSettled, readbackSettled: embedFailReadbackSettled } = armPostLeaseReadback();
 await page.goto(`${BASE}/listening/test/session?id=${TEST_ID}&mock_embed=1`, { waitUntil: 'domcontentloaded' });
 await page.locator('[data-exam-room-listening]').waitFor();
 await Promise.all([embedFailLeaseSettled, embedFailReadbackSettled]);
+inProgressDelayMs = 0;
 await page.waitForFunction(() => (
   document.querySelectorAll('[data-exam-room] [aria-busy="true"]').length === 0
   && !document.querySelector('[data-exam-room] input:disabled, [data-exam-room] textarea:disabled')
 ), null, { timeout: 5000 });
+const q2Patch422 = page.waitForResponse((response) => (
+  response.request().method() === 'PATCH'
+  && response.url().includes(`/api/listening/tests/attempts/${ATTEMPT_ID}/answers`)
+  && response.status() === 422
+));
 await page.getByLabel('Answer 2').fill('stuck');
+const embedAnswer2Stuck = await page.getByLabel('Answer 2').inputValue() === 'stuck';
 await page.evaluate(() => {
   window.__mockFlushed = [];
   window.addEventListener('message', (event) => {
@@ -564,10 +654,14 @@ await page.evaluate(() => {
   });
   window.postMessage({ type: 'mock-flush' }, window.location.origin);
 });
-await page.waitForFunction(() => Array.isArray(window.__mockFlushed) && window.__mockFlushed.length === 1);
+await Promise.all([
+  q2Patch422,
+  page.waitForFunction(() => Array.isArray(window.__mockFlushed) && window.__mockFlushed.length === 1),
+]);
 const flushUnsaved = await page.evaluate(() => window.__mockFlushed[0]);
 check('exam room (mock_embed=1): mock-flush reports unsaved > 0 after failing Q2 PATCH',
-  flushUnsaved?.type === 'mock-flushed' && flushUnsaved?.section === 'listening' && flushUnsaved?.unsaved > 0
+  embedAnswer2Stuck
+    && flushUnsaved?.type === 'mock-flushed' && flushUnsaved?.section === 'listening' && flushUnsaved?.unsaved > 0
     && state.patches.some((patch) => patch.q_num === 2 && patch.user_answer === 'stuck')
     && !state.answers.has(2));
 state.rejectQ2 = false;
