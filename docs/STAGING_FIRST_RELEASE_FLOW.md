@@ -25,10 +25,13 @@ merge the same feature independently into both branches.
 5. Do not promote a red or incomplete staging release. Fix it with another PR
    to `staging`, or rerun an infrastructure-only failure after the environment
    is healthy.
-6. Once exact-SHA staging evidence is green, open one PR with head `staging`
-   and base `main`. The required **Staging promotion gate** rejects any other
-   source branch, a stale staging head, skipped E2E or missing/failed integrated
-   checks.
+6. Once exact-SHA staging evidence is green for a commit `S`, push
+   `release/<S>` and open one PR with that head and base `main` (see "Pinned
+   release cut"). `staging` may move past `S`; the PR stays on `S`. A PR with
+   head `staging` and base `main` is still accepted by the gate, but only while `staging` has
+   not moved, so the pinned cut is the normal path. The required **Staging
+   promotion gate** rejects any other source branch, a head that is not the
+   pinned commit, skipped E2E or missing/failed integrated checks.
 7. Merge the promotion PR. Vercel/Railway production deploy from `main`; verify
    the production release marker and the affected user journey.
 
@@ -70,6 +73,76 @@ and unavailable ancestry still fail exact-release verification. Browser failures
 already recorded remain failures even if deployment changes before final
 verification.
 
+## Promotion gates: the fixed list (owner decision 30/11/2026)
+
+Staging stays: its database, its hosting and the live smoke. The process around
+a promotion is limited to the list below. In 18–30/11/2026 the two real defects
+found before production (#2457, `/admin/courses` 500 after migration 383; #2675,
+Listening 500 on a malformed id) came from reading staging logs and from a real
+request against staging. Neither came from waiting. The promotions of that
+period took about 54 hours (#2450 to #2672) and about 24 hours (#2750) from the
+promotion PR to production.
+
+A reviewer or agent does not add a gate outside this list to a promotion PR. A
+new concern becomes one of two things: a defect with a reproduction, fixed by a
+PR to `staging` and picked up by a new cut; or one question to the owner with a
+recommended answer.
+
+**Always required**
+
+1. A pinned cut `release/<S>` and a green **Staging promotion gate** (exact-SHA
+   integrated checks and a live staging smoke that really ran).
+2. Staging log read for `S`: every HTTP 5xx and every traceback on Railway
+   staging since the previous production cut is explained or fixed. The read
+   covers the time the delta has actually been on staging; there is no fixed
+   waiting period.
+3. Migration package: the ordered file list with SHA-256, the read-only
+   production pre-check per file, the rollback file, and the compatibility
+   class of each file (pre-code, backend-coupled, or deferred behind a flag
+   that is off).
+4. Recovery baseline: the serving frontend and backend deployments before the
+   window and the latest recoverable backup timestamp.
+5. After deploy: release marker, `/health`, **Production release drift**, and
+   the affected journey on production.
+
+**Required only when the diff since the last promotion touches the area**
+
+| The diff changes | Gate |
+| --- | --- |
+| AI provider routing, model ids or prices | One real provider call on staging with its usage row at the expected price |
+| An environment variable or runtime flag that production code reads | Read-only check of that variable or flag on production |
+| Auth, session, cookies, CORS or CSP | Sign-in on staging for each role the change touches |
+| A learner or public page the smoke suite does not cover | One manual check for this release, and a smoke case added in the same train |
+
+**Removed**
+
+- Freezing `staging` during a promotion. The pinned cut already fixes the
+  scope; `staging` keeps taking its daily lots.
+- The fixed 48-hour staging log window.
+- Manual holds for pages the smoke suite already covers.
+- Re-running a suite that is green on `S` when nothing changed.
+
+**Owner approvals: one package, one Go**
+
+The operator sends one approval package: `S`, the migration list with hashes,
+the window, the conditional gates that apply and their evidence. The order is
+fixed and no step is skipped:
+
+1. The owner approves the package. This authorises the read-only production
+   pre-checks the package lists, and nothing else.
+2. The operator runs those pre-checks, records the results and compares them
+   with the package.
+3. The operator confirms that the promotion PR head and `release/<S>` are still
+   `S` and that the promotion gate is green against current `main`. The
+   `staging` head may differ from `S`.
+4. The owner gives the final "Go". It authorises, as one sequence, applying the
+   listed migrations, merging the promotion PR and the post-deploy checks.
+
+Stop before step 4 if a pre-check shows drift, if `main` moved so the gate is
+no longer green, or if the package changed; send a corrected package. Anything outside the package needs
+its own approval: an extra migration, a rollback, a flag change, ending a
+database session, or use of a production backup.
+
 ## Database migrations
 
 Migrations are deployed separately from Git refs:
@@ -79,7 +152,8 @@ Migrations are deployed separately from Git refs:
    `staging` and verify it there.
 3. Before promoting code that requires the schema, apply the same migration to
    production with the repository's advisory-locked runner.
-4. Promote `staging` to `main` immediately after the production schema check.
+4. Promote the cut `release/<S>` to `main` immediately after the production
+   schema check.
 5. Destructive cleanup is a later release only after old code no longer reads
    the retired shape.
 
