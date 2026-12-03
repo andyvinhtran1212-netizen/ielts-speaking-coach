@@ -146,8 +146,9 @@ export function AuthProvider({
   // a sign-out), so an explicit sign-out can still drop that account's copies.
   const lastSignedInAccountRef = useRef<string | null>(null);
   const sessionReadRef = useRef(0);
-  // Set while the user-initiated <aver-chrome> logout owns the navigation.
+  // Set while the user-initiated <aver-chrome> logout or displaced sign-out owns the navigation.
   const chromeSignOutRef = useRef(false);
+  const chromeExplicitSignOutRef = useRef(false);
   // ENROLL-0060 G05-T20: set once a displaced sign-out has started.
   const displacedRef = useRef(false);
   const userRef = useRef<AuthUser | null>(null);
@@ -186,7 +187,10 @@ export function AuthProvider({
         epoch: activeAuthRef.current.epoch,
         accountId: nextAccount,
       };
-      if (nextAccount && previousAccount !== nextAccount) displacedRef.current = false;
+      if (nextAccount && previousAccount !== nextAccount) {
+        displacedRef.current = false;
+        chromeSignOutRef.current = false;
+      }
       if (typeof window?.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
         window.dispatchEvent(new CustomEvent('aver:auth-session-switch', {
           detail: { epoch: activeAuthRef.current.epoch, previousAccount, nextAccount },
@@ -333,13 +337,17 @@ export function AuthProvider({
     let chromeSignOutFallback: ReturnType<typeof setTimeout> | null = null;
     const clearChromeSignOut = () => {
       chromeSignOutRef.current = false;
+      chromeExplicitSignOutRef.current = false;
       if (chromeSignOutFallback !== null) clearTimeout(chromeSignOutFallback);
       chromeSignOutFallback = null;
     };
     // Announced before the revoke; it never navigates, so the review #762
     // ordering (revoke settles before any sign-out navigation) still holds.
     const onChromeSigningOut = () => {
-      if (!disposed) chromeSignOutRef.current = true;
+      if (!disposed) {
+        chromeExplicitSignOutRef.current = true;
+        chromeSignOutRef.current = true;
+      }
     };
     const onChromeSignedOut = () => {
       if (disposed) return;
@@ -409,11 +417,40 @@ export function AuthProvider({
       if (disposed || displacedRef.current) return;
       displacedRef.current = true;
       chromeSignOutRef.current = true;
+      const expectedEpoch = activeAuthRef.current.epoch;
+      const expectedAccountId = activeAuthRef.current.accountId;
       const at = detail?.displacedAt;
       void signOutDisplaced({
         client: sbRef.current,
         email: activeAuthRef.current.email ?? userRef.current?.email ?? null,
         displacedAt: typeof at === 'string' ? at : null,
+        authEpoch: expectedEpoch,
+        accountId: expectedAccountId,
+        isSessionCurrent: (phase) => {
+          if (disposed) return false;
+          const current = activeAuthRef.current;
+          if (current.epoch === expectedEpoch && current.accountId === expectedAccountId) {
+            return true;
+          }
+          return (
+            phase === 'before-cleanup'
+            && expectedAccountId !== null
+            && current.accountId === null
+            && current.epoch === expectedEpoch + 1
+          );
+        },
+        onAbort: () => {
+          if (
+            !disposed
+            && !chromeExplicitSignOutRef.current
+            && activeAuthRef.current.accountId === null
+            && statusRef.current === 'initial-loading'
+          ) {
+            chromeSignOutRef.current = false;
+            statusRef.current = 'signed-out';
+            setStatus('signed-out');
+          }
+        },
       });
     };
     window.addEventListener(SESSION_DISPLACED_EVENT, onDisplaced);
