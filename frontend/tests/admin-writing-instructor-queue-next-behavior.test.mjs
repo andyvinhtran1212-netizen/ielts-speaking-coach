@@ -37,7 +37,9 @@ describe('Admin Writing Instructor Queue native model', () => {
 
   test('pins URL state and forwards cockpit flags to native grade', () => {
     assert.deepEqual(instructorQueueFilters({ view: 'bad', embed: '1', mocklane: '1' }), { view: 'all_active', embed: '1', mocklane: '1' });
-    assert.equal(instructorQueueHref({ view: 'my_claims', embed: '1', mocklane: '1' }), '/admin/writing/queue?embed=1&mocklane=1');
+    assert.equal(instructorQueueHref({ view: 'my_claims', embed: '1', mocklane: '1' }), '/admin/writing/queue?mocklane=1&embed=1&queue_status=graded');
+    assert.equal(instructorQueueHref({ view: 'delivered', embed: '1' }), '/admin/writing/queue?status=delivered&embed=1');
+    assert.equal(instructorQueueHref({ view: 'all_active' }), '/admin/writing/queue?status=all');
     assert.equal(instructorGradeHref('e1', { embed: '1', mocklane: '1' }), '/admin/writing/grade?essay_id=e1&from=instructor&embed=1&mocklane=1');
     assert.equal(instructorGradeHref('e1', { view: 'my_claims', embed: '1' }), '/admin/writing/grade?essay_id=e1&from=instructor&view=my_claims&embed=1');
   });
@@ -79,7 +81,8 @@ describe('Admin Writing Instructor Queue native model', () => {
 
 describe('/admin/writing/instructor-queue server redirect & unified queue controls', () => {
   test('redirects to /admin/writing/queue preserving filter params while direct legacy HTML remains rollback', () => {
-    assert.match(PAGE, /redirect\(`\/admin\/writing\/queue\$\{query\.size \? `\?\$\{query\}` : ''\}`\)/);
+    assert.match(PAGE, /writingQueueSearch\(instructorViewToQueueContext\(params\)\)/);
+    assert.match(PAGE, /redirect\(`\/admin\/writing\/queue\$\{search \? `\?\$\{search\}` : ''\}`\)/);
     assert.doesNotMatch(CONFIG, /source:\s*['"]\/admin\/writing\/instructor-queue['"]/);
     assert.ok(existsSync(join(ROOT, 'public', 'pages', 'admin', 'writing', 'instructor-queue.html')));
     assert.doesNotMatch(CHROME, /slug:\s*'instructor-queue'/);

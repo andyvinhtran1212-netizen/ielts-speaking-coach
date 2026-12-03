@@ -1623,7 +1623,7 @@ def _paged_table_rows(build, *, page_size: int = 1000) -> list[dict]:
     while True:
         page = build().range(start, start + page_size - 1).execute().data or []
         if prev_page is not None and page == prev_page:
-            return rows
+            raise RuntimeError("Paginated query repeated identical page.")
         rows.extend(page)
         if len(page) != page_size:
             return rows
@@ -1659,22 +1659,25 @@ def _student_cohort_and_next_lesson(
     today_iso: str,
     *,
     chunk_size: int = 25,
+    raise_on_error: bool = False,
 ) -> tuple[dict[str, dict], dict[str, str]]:
     if not student_ids:
         return {}, {}
     memberships: list[dict] = []
     try:
         for chunk in _chunked_ids(sorted(set(student_ids)), chunk_size):
-            rows = (
-                supabase_admin.table("student_cohort_memberships")
-                .select("student_id, cohort_id, created_at")
-                .in_("student_id", chunk)
+            rows = _paged_table_rows(
+                lambda c=chunk: supabase_admin.table("student_cohort_memberships")
+                .select("id, student_id, cohort_id, created_at")
+                .in_("student_id", c)
                 .eq("is_active", True)
-                .execute()
-            ).data or []
+                .order("id")
+            )
             memberships.extend(rows)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[essays] cohort membership lookup failed: %s", exc)
+        if raise_on_error:
+            raise HTTPException(503, "Không thể tải số bài của lớp học hôm nay.") from exc
         return {}, {}
 
     cohort_ids = sorted({str(m["cohort_id"]) for m in memberships if m.get("cohort_id")})
@@ -1688,13 +1691,13 @@ def _student_cohort_and_next_lesson(
             for c in (supabase_admin.table("cohorts").select("id, name").in_("id", chunk).execute().data or []):
                 if c.get("id"):
                     cohort_names[str(c["id"])] = c.get("name")
-            for lesson in (
-                supabase_admin.table("class_lessons")
-                .select("cohort_id, lesson_date")
-                .in_("cohort_id", chunk)
+            for lesson in _paged_table_rows(
+                lambda c=chunk: supabase_admin.table("class_lessons")
+                .select("id, cohort_id, lesson_date")
+                .in_("cohort_id", c)
                 .gte("lesson_date", today_iso)
-                .execute()
-            ).data or []:
+                .order("id")
+            ):
                 cid = str(lesson.get("cohort_id") or "")
                 ldate = lesson.get("lesson_date")
                 if cid and isinstance(ldate, str) and ldate:
@@ -1702,6 +1705,8 @@ def _student_cohort_and_next_lesson(
                         next_dates[cid] = ldate
     except Exception as exc:  # noqa: BLE001
         logger.warning("[essays] class lesson lookup failed: %s", exc)
+        if raise_on_error:
+            raise HTTPException(503, "Không thể tải số bài của lớp học hôm nay.") from exc
 
     by_student: dict[str, list[tuple[bool, str, str, str]]] = {}
     for m in memberships:
@@ -1776,6 +1781,7 @@ def _attach_queue_t17_fields(
     overdue_hours: Optional[int],
     now: datetime,
     chunk_size: int = 25,
+    raise_on_lesson_error: bool = False,
 ) -> list[dict]:
     if not rows:
         return rows
@@ -1798,7 +1804,9 @@ def _attach_queue_t17_fields(
                         fb_map[eid] = f["created_at"]
         except Exception as exc:  # noqa: BLE001
             logger.warning("[essays] feedback created_at lookup failed: %s", exc)
-    cohort_map, next_date_map = _student_cohort_and_next_lesson(student_ids, today_iso, chunk_size=chunk_size)
+    cohort_map, next_date_map = _student_cohort_and_next_lesson(
+        student_ids, today_iso, chunk_size=chunk_size, raise_on_error=raise_on_lesson_error,
+    )
     review_map = _instructor_reviews_for_essays(essay_ids, chunk_size=chunk_size)
     for r in rows:
         sid = str(r.get("student_id") or "")
@@ -1827,7 +1835,7 @@ def _count_today_classes_without_rows(
     try:
         lessons = _paged_table_rows(
             lambda: supabase_admin.table("class_lessons")
-            .select("cohort_id")
+            .select("id, cohort_id")
             .eq("lesson_date", today_iso)
             .order("id")
         )
@@ -1839,7 +1847,7 @@ def _count_today_classes_without_rows(
             members.extend(
                 _paged_table_rows(
                     lambda c=chunk: supabase_admin.table("student_cohort_memberships")
-                    .select("student_id")
+                    .select("id, student_id")
                     .in_("cohort_id", c)
                     .eq("is_active", True)
                     .order("id")
@@ -1929,7 +1937,7 @@ def _count_today_classes_without_rows(
         for chunk in _chunked_ids(essay_ids, 200):
             for a in _paged_table_rows(
                 lambda c=chunk: supabase_admin.table("writing_assignments")
-                .select("essay_id, deadline")
+                .select("id, essay_id, deadline")
                 .in_("essay_id", c)
                 .order("id")
             ):
@@ -2427,7 +2435,7 @@ def _list_essays_page_python(
         try:
             lessons = _paged_table_rows(
                 lambda: supabase_admin.table("class_lessons")
-                .select("cohort_id, lesson_date")
+                .select("id, cohort_id, lesson_date")
                 .gte("lesson_date", today_iso)
                 .order("id")
             )
@@ -2445,7 +2453,7 @@ def _list_essays_page_python(
                     memberships.extend(
                         _paged_table_rows(
                             lambda c=chunk: supabase_admin.table("student_cohort_memberships")
-                            .select("student_id, cohort_id")
+                            .select("id, student_id, cohort_id")
                             .in_("student_id", c)
                             .eq("is_active", True)
                             .order("id")
@@ -2469,7 +2477,7 @@ def _list_essays_page_python(
         for chunk in _chunked_ids(essay_ids, 200):
             for a in _paged_table_rows(
                 lambda c=chunk: supabase_admin.table("writing_assignments")
-                .select("essay_id, deadline")
+                .select("id, essay_id, deadline")
                 .in_("essay_id", c)
                 .order("id")
             ):
@@ -2550,6 +2558,7 @@ def _list_essays_page_python(
             overdue_hours=overdue_hours,
             now=now,
             chunk_size=max(1, min(limit, 25)),
+            raise_on_lesson_error=is_waiting_scope,
         )
 
     return {
@@ -2651,11 +2660,18 @@ def list_essays_page(
 
     chunk_size = max(1, min(limit, 25))
     fb_created: dict[str, str] = {}
+    is_waiting_scope = (status in (None, "graded", "reviewed")) and not ai_failed
     items = _enrich_essay_queue_rows(essay_rows, scope_snapshot=True, feedback_created_out=fb_created) if essay_rows else []
-    _attach_queue_t17_fields(items, feedback_created_map=fb_created, overdue_hours=overdue_hours, now=effective_now, chunk_size=chunk_size)
+    _attach_queue_t17_fields(
+        items,
+        feedback_created_map=fb_created,
+        overdue_hours=overdue_hours,
+        now=effective_now,
+        chunk_size=chunk_size,
+        raise_on_lesson_error=is_waiting_scope,
+    )
 
     today_iso = _vn_today_iso(effective_now)
-    is_waiting_scope = (status in (None, "graded", "reviewed")) and not ai_failed
     if not is_waiting_scope:
         remaining = 0
         remaining_today = 0

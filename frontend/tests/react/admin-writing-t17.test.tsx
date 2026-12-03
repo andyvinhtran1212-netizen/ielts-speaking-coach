@@ -96,7 +96,25 @@ describe('G09-T17 server redirects (FR-060, FR-061)', () => {
       AdminWritingInstructorQueuePage({
         searchParams: Promise.resolve({ embed: '1', mocklane: '1', cohort_id: 'c1', q: 'Lan' }),
       }),
-    ).rejects.toThrow('NEXT_REDIRECT:/admin/writing/queue?embed=1&mocklane=1&cohort_id=c1&q=Lan');
+    ).rejects.toThrow('NEXT_REDIRECT:/admin/writing/queue?mocklane=1&cohort_id=c1&embed=1&q=Lan');
+
+    await expect(
+      AdminWritingInstructorQueuePage({
+        searchParams: Promise.resolve({ view: 'delivered', cohort_id: 'c1', q: 'Lan' }),
+      }),
+    ).rejects.toThrow('NEXT_REDIRECT:/admin/writing/queue?status=delivered&cohort_id=c1&q=Lan');
+
+    await expect(
+      AdminWritingInstructorQueuePage({
+        searchParams: Promise.resolve({ view: 'all_active' }),
+      }),
+    ).rejects.toThrow('NEXT_REDIRECT:/admin/writing/queue?status=all');
+
+    await expect(
+      AdminWritingInstructorQueuePage({
+        searchParams: Promise.resolve({ view: 'my_claims', mocklane: '1', embed: '1' }),
+      }),
+    ).rejects.toThrow('NEXT_REDIRECT:/admin/writing/queue?mocklane=1&embed=1&queue_status=graded');
   });
 
   it('redirects /admin/writing/status bookmarks to /admin/writing/grade?panel=status and guards missing id', async () => {
@@ -356,6 +374,12 @@ describe('G09-T17 grade workspace enhancements (FR-061, FR-065, FR-067, FR-069)'
 
     fireEvent.change(screen.getByLabelText('Sắp xếp'), { target: { value: 'recent' } });
     expect(nav.push).toHaveBeenLastCalledWith('/admin/writing/queue?mocklane=1&mock_exam_id=exam-99&sort=recent', { scroll: false });
+
+    fireEvent.click(screen.getByRole('button', { name: /^Cần duyệt/ }));
+    expect(nav.push).toHaveBeenLastCalledWith('/admin/writing/queue?sort=next_lesson', { scroll: false });
+
+    fireEvent.click(screen.getByRole('button', { name: /^Tất cả/ }));
+    expect(nav.push).toHaveBeenLastCalledWith('/admin/writing/queue?status=all&sort=next_lesson', { scroll: false });
   });
 
   it('hides manual/revoke deliver controls on mock essays and renders empty learner fallbacks (FR-067, FR-069)', async () => {

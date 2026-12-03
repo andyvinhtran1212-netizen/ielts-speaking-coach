@@ -254,7 +254,7 @@ export function AdminWritingQueue() {
   const activeTab = LANES.find((item) => (filters.aiFailed ? item.id === 'ai_failed' : !item.aiFailed && item.lane === filters.lane)) || LANES[0];
   const selectedCohortKnown = !filters.cohortId || cohorts.some((cohort) => cohort.id === filters.cohortId);
 
-  useEffect(() => { setSelected(new Set()); }, [filters.cohortId, filters.lane, filters.aiFailed, filters.sort, filters.overdue, filters.queueStatus, filters.query]);
+  useEffect(() => { setSelected(new Set()); }, [filters.cohortId, filters.mockExamId, filters.lane, filters.aiFailed, filters.sort, filters.overdue, filters.queueStatus, filters.query]);
   const changePage = (next: number, correction = false) => {
     const safe = Math.max(1, next);
     const search = writingQueueSearch({ ...filters, page: safe });
@@ -274,6 +274,8 @@ export function AdminWritingQueue() {
   const setFilterTab = (item: typeof LANES[number]) => navigate({
     ...filters,
     lane: item.lane,
+    mockExamId: item.lane === 'mock' ? filters.mockExamId : '',
+    queueStatus: item.lane === 'mock' ? filters.queueStatus : '',
     aiFailed: Boolean(item.aiFailed),
     overdue: false,
   });

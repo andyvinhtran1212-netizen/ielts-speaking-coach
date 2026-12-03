@@ -73,15 +73,40 @@ export function normalizeWritingNavigation(raw = {}) {
   };
 }
 
+export function instructorViewToQueueContext(raw = {}) {
+  const mocklane = flag(field(raw, 'mocklane')) || field(raw, 'lane') === 'mock';
+  const view = text(field(raw, 'view', 'instructorView'));
+  const cohortId = text(field(raw, 'cohortId', 'cohort_id')).slice(0, 128);
+  const query = text(field(raw, 'query', 'q')).slice(0, 100);
+  const embed = flag(field(raw, 'embed'));
+
+  let lane = mocklane ? 'mock' : 'graded';
+  let queueStatus = '';
+  if (mocklane) {
+    if (view === 'delivered') queueStatus = 'delivered';
+    else if (view === 'queued' || view === 'my_claims') queueStatus = 'graded';
+  } else {
+    if (view === 'delivered') lane = 'delivered';
+    else if (view === 'all_active') lane = 'all';
+    else if (view === 'queued' || view === 'my_claims') lane = 'graded';
+  }
+
+  return normalizeWritingQueueContext({ lane, queueStatus, cohortId, embed, query });
+}
+
 export function writingNavigationHref(kind, raw = {}) {
   const context = normalizeWritingNavigation(raw);
   if (kind === 'workspace') return '/admin/writing';
   if (kind === 'queue') {
     if (context.source === 'instructor') {
-      const params = new URLSearchParams();
-      if (context.embed) params.set('embed', '1');
-      if (context.mocklane) params.set('mocklane', '1');
-      return `/admin/writing/queue${params.size ? `?${params}` : ''}`;
+      const search = writingQueueSearch(instructorViewToQueueContext({
+        view: field(raw, 'view', 'instructorView'),
+        cohort_id: field(raw, 'cohortId', 'cohort_id'),
+        q: field(raw, 'query', 'q'),
+        embed: context.embed,
+        mocklane: context.mocklane,
+      }));
+      return `/admin/writing/queue${search ? `?${search}` : ''}`;
     }
     if (context.source !== 'queue') return '/admin/writing/queue?status=grading';
     const search = writingQueueSearch(context.queue);

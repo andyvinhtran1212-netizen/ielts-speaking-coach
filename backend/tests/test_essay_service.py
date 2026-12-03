@@ -2013,6 +2013,62 @@ def test_list_essays_page_postgrest_counts_filtered_waiting_and_today_on_multi_p
     assert out["remaining_today_classes"] == 1
 
 
+class _PagedPostgrestQuery(_FakeQuery):
+    def __init__(self, parent, table, *, project_select: bool = False):
+        super().__init__(parent, table)
+        self._orders: list[tuple] = []
+        self._range = None
+        self._project_select = project_select
+
+    def order(self, *a, **kw):
+        self._orders.append(a)
+        return self
+
+    def execute(self):
+        rows = list(self._parent.responses.get((self._table, self._op), []))
+        for op, col, val in self._filters:
+            if op == "eq":
+                rows = [r for r in rows if r.get(col) == val]
+            elif op == "gte":
+                rows = [r for r in rows if str(r.get(col) or "") >= str(val)]
+            elif op == "in_":
+                allowed = set(val)
+                rows = [r for r in rows if r.get(col) in allowed]
+            elif op == "is_" and val == "null":
+                rows = [r for r in rows if r.get(col) is None]
+        if self._orders and self._orders[0]:
+            order_col = self._orders[0][0]
+            rows.sort(key=lambda r: str(r.get(order_col) or ""))
+        if self._range is not None:
+            start, end = self._range
+            rows = rows[start:end + 1]
+        rows = rows[:1000]  # Enforce PostgREST default 1,000-row response cap.
+        if self._project_select and self._select and self._select != "*":
+            cols = [c.strip() for c in self._select.split(",") if c.strip()]
+            rows = [{k: r.get(k) for k in cols if k in r} for r in rows]
+        self._parent.calls.append({
+            "table": self._table,
+            "op": self._op,
+            "payload": self._payload,
+            "filters": list(self._filters),
+            "select": self._select,
+            "orders": list(self._orders),
+            "range": self._range,
+        })
+        return MagicMock(data=rows, count=len(rows))
+
+
+class _PagedPostgrestSupabase(_FakeSupabase):
+    def __init__(self, responses=None, *, project_select: bool = False):
+        super().__init__(responses=responses)
+        self._project_select = project_select
+
+    def table(self, name: str):
+        if name == "writing_feedback_current":
+            name = "writing_feedback"
+        return _PagedPostgrestQuery(self, name, project_select=self._project_select)
+
+
 def test_list_essays_page_postgrest_paginates_today_class_count_past_1000_row_cap():
     fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
     today_essays = [
@@ -2032,52 +2088,6 @@ def test_list_essays_page_postgrest_paginates_today_class_count_past_1000_row_ca
         }
         for i in range(1250)
     ]
-
-    class _PagedPostgrestQuery(_FakeQuery):
-        def __init__(self, parent, table):
-            super().__init__(parent, table)
-            self._orders: list[tuple] = []
-            self._range = None
-
-        def order(self, *a, **kw):
-            self._orders.append(a)
-            return self
-
-        def execute(self):
-            rows = list(self._parent.responses.get((self._table, self._op), []))
-            for op, col, val in self._filters:
-                if op == "eq":
-                    rows = [r for r in rows if r.get(col) == val]
-                elif op == "gte":
-                    rows = [r for r in rows if str(r.get(col) or "") >= str(val)]
-                elif op == "in_":
-                    allowed = set(val)
-                    rows = [r for r in rows if r.get(col) in allowed]
-                elif op == "is_" and val == "null":
-                    rows = [r for r in rows if r.get(col) is None]
-            if self._orders and self._orders[0]:
-                order_col = self._orders[0][0]
-                rows.sort(key=lambda r: str(r.get(order_col) or ""))
-            if self._range is not None:
-                start, end = self._range
-                rows = rows[start:end + 1]
-            rows = rows[:1000]  # Enforce PostgREST default 1,000-row response cap.
-            self._parent.calls.append({
-                "table": self._table,
-                "op": self._op,
-                "payload": self._payload,
-                "filters": list(self._filters),
-                "select": self._select,
-                "orders": list(self._orders),
-                "range": self._range,
-            })
-            return MagicMock(data=rows, count=len(rows))
-
-    class _PagedPostgrestSupabase(_FakeSupabase):
-        def table(self, name: str):
-            if name == "writing_feedback_current":
-                name = "writing_feedback"
-            return _PagedPostgrestQuery(self, name)
 
     fake = _PagedPostgrestSupabase(responses={
         ("fn_admin_writing_queue_page", "rpc"): {
@@ -2349,3 +2359,80 @@ def test_reviewed_prompt_facts_none_when_no_assignment():
     fake = _FakeSupabase(responses={("writing_assignments", "select"): []})
     with patch.object(essay_service, "supabase_admin", fake):
         assert essay_service.reviewed_prompt_facts_for_essay(_ESSAY_ID) is None
+
+
+def test_list_essays_page_next_lesson_paginates_2500_identical_cohort_lessons_and_memberships():
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    essays = [{
+        "id": "e-0000", "student_id": "stu-0000", "task_type": "task2", "status": "graded",
+        "analysis_level": 3, "selected_model": "m", "word_count": 260,
+        "created_at": "2026-09-14T00:00:00Z", "delivered_at": None,
+        "error_message": None, "sitting_id": None, "grading_skipped_at": None,
+    }]
+    lessons = [
+        {"id": f"l-{i:04d}", "cohort_id": "c-1", "lesson_date": "2026-09-16"}
+        for i in range(2500)
+    ]
+    memberships = [
+        {"id": f"m-{i:04d}", "student_id": "stu-0000", "cohort_id": "c-1", "is_active": True, "created_at": "2026-09-01T00:00:00Z"}
+        for i in range(1201)
+    ]
+    fake = _PagedPostgrestSupabase(
+        responses={
+            ("writing_essays", "select"): essays,
+            ("writing_feedback", "select"): [],
+            ("class_lessons", "select"): lessons,
+            ("student_cohort_memberships", "select"): memberships,
+            ("cohorts", "select"): [{"id": "c-1", "name": "Lớp A"}],
+            ("students", "select"): [{"id": "stu-0000", "full_name": "Lan", "student_code": "S-0"}],
+        },
+        project_select=True,
+    )
+    with patch.object(essay_service, "supabase_admin", fake):
+        out = essay_service.list_essays_page(sort="next_lesson", now=fixed_now)
+
+    assert out["total"] == 1
+    assert out["items"][0]["next_lesson_date"] == "2026-09-16"
+    lesson_ranges = [c["range"] for c in fake.calls if c["table"] == "class_lessons"]
+    membership_ranges = [c["range"] for c in fake.calls if c["table"] == "student_cohort_memberships"]
+    assert lesson_ranges == [(0, 999), (1000, 1999), (2000, 2999), (0, 999), (1000, 1999), (2000, 2999)]
+    assert membership_ranges == [(0, 999), (1000, 1999), (0, 999), (1000, 1999)]
+
+
+@pytest.mark.parametrize("failing_table", ["student_cohort_memberships", "class_lessons"])
+def test_list_essays_page_single_page_cohort_or_lesson_failure_raises_503(failing_table):
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    sample_essay = {
+        "id": "e-1", "student_id": "s-1", "task_type": "task2", "status": "graded",
+        "analysis_level": 3, "selected_model": "m", "word_count": 260,
+        "created_at": "2026-09-14T00:00:00Z", "delivered_at": None,
+        "error_message": None, "sitting_id": None, "grading_skipped_at": None,
+    }
+
+    class _FailingLookupQuery(_FakeQuery):
+        def execute(self):
+            if self._table == failing_table:
+                raise RuntimeError("postgrest timeout")
+            return super().execute()
+
+    class _FailingLookupSupabase(_FakeSupabase):
+        def table(self, name: str):
+            if name == "writing_feedback_current":
+                name = "writing_feedback"
+            return _FailingLookupQuery(self, name)
+
+    fake = _FailingLookupSupabase(responses={
+        ("fn_admin_writing_queue_page", "rpc"): {
+            "essay_ids": ["e-1"],
+            "essay_rows": [{**sample_essay, "student_full_name": "Lan", "student_code": "S1", "deadline": None}],
+            "total": 1,
+        },
+        ("writing_feedback", "select"): [],
+        ("student_cohort_memberships", "select"): [
+            {"id": "m-1", "student_id": "s-1", "cohort_id": "c-1", "is_active": True, "created_at": "2026-09-01T00:00:00Z"}
+        ],
+        ("cohorts", "select"): [{"id": "c-1", "name": "Lớp A"}],
+    })
+    with patch.object(essay_service, "supabase_admin", fake), pytest.raises(HTTPException) as exc:
+        essay_service.list_essays_page(status="graded", limit=25, offset=0, now=fixed_now)
+    assert exc.value.status_code == 503
