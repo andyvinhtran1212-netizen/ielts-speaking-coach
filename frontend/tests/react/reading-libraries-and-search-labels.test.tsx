@@ -71,4 +71,32 @@ describe('D-017 rendered Grammar search "khoá" wording', () => {
     expect(screen.getByText(/Thử từ khoá khác:/)).toBeTruthy();
     expect(document.body.textContent).not.toContain('từ khóa');
   });
+
+  it('renders canonical GET search form with q, level, use inputs and clear-filter link', () => {
+    render(
+      <GrammarSearchBody
+        title='Kết quả cho "tenses"'
+        raw="tenses"
+        query="tenses"
+        level="intermediate"
+        use="writing"
+        countText="1 kết quả"
+        articles={[]}
+      />,
+    );
+    const form = screen.getByRole('search', { name: 'Tìm và lọc bài Grammar' });
+    expect(form.getAttribute('method')).toBe('get');
+    expect(form.getAttribute('action')).toBe('/grammar/search');
+    const qInput = within(form).getByLabelText('Từ khoá') as HTMLInputElement;
+    const levelSelect = within(form).getByLabelText('Trình độ') as HTMLSelectElement;
+    const useSelect = within(form).getByLabelText('Mục tiêu') as HTMLSelectElement;
+    expect(qInput.name).toBe('q');
+    expect(qInput.value).toBe('tenses');
+    expect(levelSelect.name).toBe('level');
+    expect(levelSelect.value).toBe('intermediate');
+    expect(useSelect.name).toBe('use');
+    expect(useSelect.value).toBe('writing');
+    const clearLink = within(form).getByRole('link', { name: 'Xóa bộ lọc' });
+    expect(clearLink.getAttribute('href')).toBe('/grammar/search?q=tenses');
+  });
 });
