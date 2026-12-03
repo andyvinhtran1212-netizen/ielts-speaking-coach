@@ -265,6 +265,7 @@ describe('hook pre-push của repo', () => {
           chmodSync(path.join(hookDir, relative), 0o755);
         }
         mkdirSync(path.join(main, 'backend'));
+        writeFileSync(path.join(main, '.gitignore'), 'backend/venv/\n');
         writeFileSync(path.join(main, 'backend/.gitkeep'), '');
         git(main, 'add', '.');
         git(main, 'commit', '-qm', 'hook fixture');
@@ -349,8 +350,18 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
 
     mkdirSync(path.join(main, 'frontend/lib'), { recursive: true });
     mkdirSync(path.join(main, 'backend/scripts'), { recursive: true });
+    mkdirSync(path.join(main, 'backend/tests'), { recursive: true });
+    writeFileSync(path.join(main, '.gitignore'), 'backend/venv/\n');
     writeFileSync(path.join(main, 'backend/.gitkeep'), '');
     writeFileSync(path.join(main, 'backend/main.py'), 'print("ok")\n');
+    for (const lockdownRel of [
+      'backend/tests/test_migration_320_client_write_lockdown.py',
+      'backend/tests/test_migration_345_admin_inline_policies.py',
+      'backend/tests/test_migration_347_listening_tests_client_revoke.py',
+      'backend/tests/test_migration_351_dashboard_rpcs_client_revoke.py',
+    ]) {
+      writeFileSync(path.join(main, lockdownRel), 'def test_ok(): pass\n');
+    }
     writeFileSync(path.join(main, 'frontend/lib/admin-grammar-revision-model.ts'), 'export const rev = 1;\n');
     writeFileSync(path.join(main, 'backend/scripts/validate_specs.py'), [
       'import argparse, os, pathlib, sys',
@@ -418,7 +429,7 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
   }
 
   test('skips full pytest on pure frontend UI/model/test diff and prints K-08 preflight units', () => {
-    const { temp, main, env, git, commitFiles, pytestMarker, specMarker } = setupFastPathRepo();
+    const { temp, main, env, git, commitFiles, specMarker } = setupFastPathRepo();
     try {
       git(main, 'checkout', '-qb', 'topic/fe-only');
       const sha = commitFiles({
@@ -429,10 +440,11 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
         'frontend/tests/react/btn.test.tsx': 'export {};\n',
         'frontend/tests/helper.test.mjs': 'export {};\n',
       });
+      const feLog = path.join(temp, 'fe-only.log');
       const out = execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/fe-only'], {
-        cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+        cwd: main, env: { ...env, HOOK_PYTEST_LOG: feLog }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
       });
-      assert.equal(existsSync(pytestMarker), false, 'pytest must be skipped for pure frontend UI/model/test diff');
+      assert.doesNotMatch(readFileSync(feLog, 'utf8'), /tests\/ -q/, 'full pytest must be skipped for pure frontend UI/model/test diff');
       assert.equal(existsSync(specMarker), false, 'validate_specs.py not needed when specs/ untouched');
       assert.match(out, /skipping full backend pytest/);
       assert.match(out, /## Problem.*## Expected behavior.*## Scope.*## Verification/);
@@ -827,15 +839,7 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
       assert.match(revertedOut, /:frontend\/lib\/demo\.mjs/);
 
       // 12. SKIP_PYTEST=1 on frontend source diff runs the 4 fast PostgREST-lockdown backend tests when present.
-      git(main, 'checkout', '-qb', 'topic/fe-lockdown', 'staging');
-      commitFiles({
-        'backend/tests/test_migration_320_client_write_lockdown.py': 'def test_ok(): pass\n',
-        'backend/tests/test_migration_345_admin_inline_policies.py': 'def test_ok(): pass\n',
-        'backend/tests/test_migration_347_listening_tests_client_revoke.py': 'def test_ok(): pass\n',
-        'backend/tests/test_migration_351_dashboard_rpcs_client_revoke.py': 'def test_ok(): pass\n',
-      }, 'seed lockdown tests in base');
-      git(main, 'push', '--no-verify', '-q', 'origin', 'HEAD:staging');
-      git(main, 'checkout', '-qb', 'topic/fe-lockdown-diff', 'topic/fe-lockdown');
+      git(main, 'checkout', '-qb', 'topic/fe-lockdown-diff', 'staging');
       commitFiles({ 'frontend/lib/ui-only.mjs': 'export const v = 1;\n' }, 'frontend change needing lockdown tests');
       const lockdownLog = path.join(temp, 'lockdown.log');
       const feOut = execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/fe-lockdown-diff'], {
@@ -857,6 +861,60 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
         return true;
       });
       assert.throws(() => git(remote, 'rev-parse', '--verify', 'refs/heads/topic/fe-lockdown-fail'));
+
+      // 13. Untracked file in backend/ while HEAD == pushed oid forces detached prepush-pytest-* snapshot.
+      resetMarkers();
+      git(main, 'checkout', '-qb', 'topic/untracked-backend', 'staging');
+      commitFiles({ 'frontend/lib/admin-grammar-revision-model.ts': 'export const rev = 2;\n' }, 'protected ts file');
+      const untrackedDir = path.join(main, 'backend');
+      const untrackedFile = path.join(untrackedDir, `untracked-${process.pid}.py`);
+      writeFileSync(untrackedFile, 'assert False\n');
+      const untrackedLog = path.join(temp, 'untracked.log');
+      execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/untracked-backend'], {
+        cwd: main, env: { ...env, HOOK_PYTEST_LOG: untrackedLog }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      const untrackedCwd = readFileSync(untrackedLog, 'utf8').trim().split('::')[0];
+      assert.match(path.basename(path.dirname(untrackedCwd)), /^prepush-pytest-/, 'untracked backend file must force clean snapshot');
+      assert.equal(existsSync(path.dirname(untrackedCwd)), false);
+      rmSync(untrackedFile);
+
+      // 14. Missing one of the 4 PostgREST lockdown tests on a frontend fast-path push must fail closed.
+      git(main, 'checkout', '-q', 'staging');
+      git(main, 'rm', '-q', 'backend/tests/test_migration_345_admin_inline_policies.py');
+      git(main, 'commit', '-qm', 'base missing one lockdown test');
+      git(main, 'push', '--no-verify', '-q', 'origin', 'HEAD:staging');
+      git(main, 'checkout', '-qb', 'topic/missing-lockdown', 'staging');
+      commitFiles({ 'frontend/lib/ui-partial-lockdown.mjs': 'export const p = 1;\n' }, 'frontend change without 345 lockdown');
+      assert.throws(() => execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/missing-lockdown'], {
+        cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      }), (err) => {
+        assert.match(String(err.stdout), /BLOCKED: missing PostgREST lockdown test\(s\)/);
+        assert.match(String(err.stdout), /test_migration_345_admin_inline_policies\.py/);
+        return true;
+      });
+      assert.throws(() => git(remote, 'rev-parse', '--verify', 'refs/heads/topic/missing-lockdown'));
+
+      // 15. Missing pytest interpreter reports "Đây KHÔNG phải test đỏ", never "BLOCKED: backend tests red".
+      rmSync(path.join(main, 'backend/venv'), { recursive: true, force: true });
+      const noPyBin = path.join(temp, 'no-pytest-bin');
+      mkdirSync(noPyBin, { recursive: true });
+      writeFileSync(path.join(noPyBin, 'python3'), '#!/usr/bin/env bash\nexit 1\n');
+      writeFileSync(path.join(noPyBin, 'python'), '#!/usr/bin/env bash\nexit 1\n');
+      chmodSync(path.join(noPyBin, 'python3'), 0o755);
+      chmodSync(path.join(noPyBin, 'python'), 0o755);
+      git(main, 'checkout', '-qb', 'topic/no-pytest-bin', 'staging');
+      commitFiles({ 'backend/main.py': 'print("no pytest")\n' }, 'backend change without pytest');
+      assert.throws(() => execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/no-pytest-bin'], {
+        cwd: main,
+        env: { ...env, PATH: `${noPyBin}:/usr/bin:/bin` },
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }), (err) => {
+        const out = String(err.stdout) + String(err.stderr);
+        assert.match(out, /Đây KHÔNG phải test đỏ/);
+        assert.doesNotMatch(out, /BLOCKED: backend tests red/);
+        return true;
+      });
     } finally {
       try { chmodSync(roTmp, 0o755); } catch {}
       rmSync(temp, { recursive: true, force: true });

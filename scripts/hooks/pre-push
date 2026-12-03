@@ -260,7 +260,8 @@ materialize_target_root() {
   head_oid=$(git -C "$PROJ" rev-parse --verify -q HEAD 2>/dev/null || true)
   local dirty=0
   if ! git -C "$PROJ" diff --quiet HEAD -- backend frontend 2>/dev/null \
-     || ! git -C "$PROJ" diff --cached --quiet -- backend frontend 2>/dev/null; then
+     || ! git -C "$PROJ" diff --cached --quiet -- backend frontend 2>/dev/null \
+     || [ -n "$(git -C "$PROJ" ls-files --others --exclude-standard -- backend frontend 2>/dev/null)" ]; then
     dirty=1
   fi
   if [ -n "$head_oid" ] && [ "$head_oid" = "$oid" ] && [ "$dirty" -eq 0 ]; then
@@ -349,7 +350,8 @@ fi
 run_pytest_in_root() {
   local root_dir="$1"
   shift
-  local py_bin="$("$RESOLVER")" || {
+  local py_bin
+  py_bin=$("$RESOLVER") || {
     echo "DỪNG: không tìm thấy pytest."
     echo "      Đây KHÔNG phải test đỏ — bộ test chưa chạy lần nào."
     echo "      Cài venv ở backend/, hoặc: PATH=\"\$(git rev-parse --show-toplevel)/backend/venv/bin:\$PATH\" git push …"
@@ -387,11 +389,18 @@ if [ "${#FRONTEND_LOCKDOWN_OIDS[@]}" -gt 0 ]; then
       exit 1
     fi
     lockdown_files=()
+    missing_lockdown=()
     for rel in "${LOCKDOWN_TESTS[@]}"; do
       if [ -f "$TARGET_ROOT/backend/$rel" ]; then
         lockdown_files+=("$rel")
+      else
+        missing_lockdown+=("$rel")
       fi
     done
+    if [ "${#missing_lockdown[@]}" -gt 0 ] && [ "$SKIP_PYTEST" -eq 1 ]; then
+      echo "BLOCKED: missing PostgREST lockdown test(s) on ${fe_oid:0:12}: ${missing_lockdown[*]}"
+      exit 1
+    fi
     if [ "${#lockdown_files[@]}" -gt 0 ]; then
       echo "pre-push: running frontend PostgREST lockdown checks (${#lockdown_files[@]} test file(s)) on ${fe_oid:0:12}..."
       run_pytest_in_root "$TARGET_ROOT" "${lockdown_files[@]}" -q
