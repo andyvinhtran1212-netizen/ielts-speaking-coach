@@ -248,13 +248,16 @@ function measureLayout(roomControlNames = null) {
     ? [...document.querySelectorAll('button')].filter((el) => {
       const name = (el.getAttribute('aria-label') || el.innerText || '').replace(/[‹›▶]/g, '').trim();
       const style = getComputedStyle(el);
-      const isNavControl = Boolean(el.closest('[data-exam-room] nav') && (el.hasAttribute('data-q') || /^Part \d+:/.test(name)));
+      const isNavControl = Boolean(el.closest('nav') && (el.hasAttribute('data-q') || /^Part \d+:/.test(name)));
       return (roomControlNames.includes(name) || isNavControl) && el.getClientRects().length > 0 && style.visibility !== 'hidden'
         && !el.closest('dialog:not([open])') && !el.closest('#listening-paper');
     })
     : roomControlNames === 'embedded' ? [] : [...document.querySelectorAll('.listening-next-palette-label, .listening-next-nav-btn, .listening-next-review, .listening-next-palette .btn-submit-final, .listening-next-topbar button')];
   // Embedded, the room draws no bars (0066 FR-023), so it has no fixed controls.
   if (!controls.length && roomControlNames !== 'embedded') offences.push('no fixed palette controls rendered');
+  if (Array.isArray(roomControlNames) && vw >= 1024 && !controls.some((el) => el.hasAttribute('data-q'))) {
+    offences.push('no desktop navigator [data-q] controls rendered');
+  }
   for (const el of controls) {
     const rect = el.getBoundingClientRect();
     if (rect.left < -1 || rect.top < -1 || rect.right > vw + 1 || rect.bottom > vh + 1 || !rect.width) {
