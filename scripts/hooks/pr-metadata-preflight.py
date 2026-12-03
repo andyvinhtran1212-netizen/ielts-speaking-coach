@@ -26,6 +26,30 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _git_bytes(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        ["git", "-C", str(root), *args],
+        capture_output=True,
+        text=False,
+        check=False,
+    )
+
+
+def _decode_z_paths(raw: bytes) -> list[str]:
+    paths: list[str] = []
+    for part in raw.split(b"\x00"):
+        if part:
+            paths.append(part.decode("utf-8", errors="surrogateescape"))
+    return paths
+
+
+def _safe_display(value: str) -> str:
+    return "".join(
+        f"\\x{ord(ch):02x}" if ord(ch) < 0x20 or ord(ch) == 0x7F else ch
+        for ch in value
+    )
+
+
 def resolve_base(root: Path, explicit_base: str | None) -> str | None:
     if explicit_base:
         res = _git(root, "rev-parse", "--verify", "-q", f"{explicit_base}^{{commit}}")
@@ -47,7 +71,7 @@ def collect_topic_units(root: Path, base_sha: str, head_sha: str) -> list[str]:
             continue
         parents = _git(root, "rev-list", "--parents", "-n", "1", rev)
         parent_count = max(0, len(parents.stdout.split()) - 1)
-        diff = _git(
+        diff = _git_bytes(
             root,
             "diff-tree",
             *(["--cc"] if parent_count > 1 else []),
@@ -59,19 +83,19 @@ def collect_topic_units(root: Path, base_sha: str, head_sha: str) -> list[str]:
         )
         if diff.returncode != 0:
             continue
-        for rel in diff.stdout.split("\0"):
-            if rel and not rel.startswith("specs/"):
-                units.append(f"{rev[:12]}:{rel}")
+        for rel in _decode_z_paths(diff.stdout):
+            if not rel.startswith("specs/"):
+                units.append(f"{rev[:12]}:{_safe_display(rel)}")
     return units
 
 
 def net_changed_paths(root: Path, base_sha: str, head_sha: str) -> list[str]:
     merge_base = _git(root, "merge-base", base_sha, head_sha)
     diff_base = merge_base.stdout.strip() if merge_base.returncode == 0 and merge_base.stdout.strip() else base_sha
-    diff = _git(root, "-c", "diff.renames=false", "diff", "--no-renames", "--name-only", "-z", diff_base, head_sha)
+    diff = _git_bytes(root, "-c", "diff.renames=false", "diff", "--no-renames", "--name-only", "-z", diff_base, head_sha)
     if diff.returncode != 0:
         return []
-    return [rel for rel in diff.stdout.split("\0") if rel]
+    return _decode_z_paths(diff.stdout)
 
 
 def recommended_change_class(root: Path, base_sha: str, head_sha: str) -> str:

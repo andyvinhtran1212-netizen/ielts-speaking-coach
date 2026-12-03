@@ -256,18 +256,6 @@ TARGET_ROOT=""
 materialize_target_root() {
   local oid="$1"
   local label="$2"
-  local head_oid=""
-  head_oid=$(git -C "$PROJ" rev-parse --verify -q HEAD 2>/dev/null || true)
-  local dirty=0
-  if ! git -C "$PROJ" diff --quiet HEAD -- backend frontend 2>/dev/null \
-     || ! git -C "$PROJ" diff --cached --quiet -- backend frontend 2>/dev/null \
-     || [ -n "$(git -C "$PROJ" ls-files --others --exclude-standard -- backend frontend 2>/dev/null)" ]; then
-    dirty=1
-  fi
-  if [ -n "$head_oid" ] && [ "$head_oid" = "$oid" ] && [ "$dirty" -eq 0 ]; then
-    TARGET_ROOT="$PROJ"
-    return 0
-  fi
   local snap_dir
   snap_dir=$(mktemp -d "${TMPDIR:-/tmp}/prepush-${label}-XXXXXX") || {
     echo "BLOCKED: cannot create temp directory for ${label} snapshot ($oid)."
@@ -282,6 +270,18 @@ materialize_target_root() {
     exit 1
   fi
   TARGET_ROOT="$snap_dir"
+}
+
+oid_in_list() {
+  local target="$1"
+  shift
+  local item
+  for item in "$@"; do
+    if [ "$item" = "$target" ]; then
+      return 0
+    fi
+  done
+  return 1
 }
 
 # K-08: validate the exact committed snapshot of EVERY pushed local_oid that touched specs/.
@@ -360,6 +360,7 @@ run_pytest_in_root() {
   echo "pre-push: running backend pytest ($py_bin)..."
   # `cd` vào backend của cây đích (worktree snapshot của ref sắp đẩy hay checkout sạch).
   (
+    unset PYTEST_ADDOPTS
     cd "$root_dir/backend" || { echo "DỪNG: không vào được $root_dir/backend"; exit 1; }
     "$py_bin" -m pytest "$@" 2>&1
   )
@@ -383,6 +384,9 @@ LOCKDOWN_TESTS=(
 
 if [ "${#FRONTEND_LOCKDOWN_OIDS[@]}" -gt 0 ]; then
   for fe_oid in "${FRONTEND_LOCKDOWN_OIDS[@]}"; do
+    if oid_in_list "$fe_oid" "${PYTEST_OIDS[@]+"${PYTEST_OIDS[@]}"}"; then
+      continue
+    fi
     materialize_target_root "$fe_oid" "lockdown"
     if [ ! -d "$TARGET_ROOT/backend" ]; then
       echo "DỪNG: không vào được $TARGET_ROOT/backend"
@@ -397,14 +401,14 @@ if [ "${#FRONTEND_LOCKDOWN_OIDS[@]}" -gt 0 ]; then
         missing_lockdown+=("$rel")
       fi
     done
-    if [ "${#missing_lockdown[@]}" -gt 0 ] && [ "$SKIP_PYTEST" -eq 1 ]; then
+    if [ "${#missing_lockdown[@]}" -gt 0 ]; then
       echo "BLOCKED: missing PostgREST lockdown test(s) on ${fe_oid:0:12}: ${missing_lockdown[*]}"
       exit 1
     fi
-    if [ "${#lockdown_files[@]}" -gt 0 ]; then
-      echo "pre-push: running frontend PostgREST lockdown checks (${#lockdown_files[@]} test file(s)) on ${fe_oid:0:12}..."
-      run_pytest_in_root "$TARGET_ROOT" "${lockdown_files[@]}" -q
-    fi
+    echo "pre-push: running frontend PostgREST lockdown checks (${#lockdown_files[@]} test file(s)) on ${fe_oid:0:12}..."
+    for rel in "${lockdown_files[@]}"; do
+      run_pytest_in_root "$TARGET_ROOT" "$rel" -q
+    done
   done
   cleanup_temp_worktrees
 fi

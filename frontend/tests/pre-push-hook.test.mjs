@@ -297,7 +297,9 @@ describe('hook pre-push của repo', () => {
         const head = git(cwd, 'rev-parse', 'HEAD');
         git(cwd, 'push', 'origin', 'HEAD:refs/heads/verified');
         assert.equal(git(remote, 'rev-parse', 'refs/heads/verified'), head);
-        assert.equal(realpathSync(readFileSync(env.HOOK_TEST_CWD, 'utf8').trim()), realpathSync(path.join(cwd, 'backend')));
+        const ranBackend = readFileSync(env.HOOK_TEST_CWD, 'utf8').trim();
+        assert.equal(path.basename(ranBackend), 'backend');
+        assert.match(path.basename(path.dirname(ranBackend)), /^prepush-pytest-/);
         assert.equal(git(main, 'config', '--local', 'core.bare'), 'false');
         assert.equal(git(main, 'config', '--local', 'user.name'), 'Hook Owner');
         assert.equal(git(main, 'config', '--local', 'user.email'), 'hook-owner@example.test');
@@ -658,16 +660,19 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
     const roTmp = path.join(temp, 'ro-tmp');
     mkdirSync(roTmp, { mode: 0o555 });
     try {
-      // 1. Unwritable TMPDIR on protected diff must still run pytest (never fail-open).
+      // 1. Unwritable TMPDIR on protected diff must fail closed (never fail-open or reuse un-isolated tree).
       git(main, 'checkout', '-qb', 'topic/ro-tmp', 'staging');
       commitFiles({ 'backend/main.py': 'print("ro-tmp")\n' }, 'backend change');
-      execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/ro-tmp'], {
+      assert.throws(() => execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/ro-tmp'], {
         cwd: main,
         env: { ...env, TMPDIR: roTmp },
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
+      }), (err) => {
+        assert.match(String(err.stdout), /BLOCKED: cannot create temp directory for pytest snapshot/);
+        return true;
       });
-      assert.equal(existsSync(pytestMarker), true, 'unwritable TMPDIR must still classify and run pytest');
+      assert.throws(() => git(remote, 'rev-parse', '--verify', 'refs/heads/topic/ro-tmp'));
 
       // 2. Nonzero remote_oid absent locally must fail closed (do not fall back to staging).
       resetMarkers();
@@ -838,17 +843,22 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
       assert.doesNotMatch(revertedOut, /specs\//);
       assert.match(revertedOut, /:frontend\/lib\/demo\.mjs/);
 
-      // 12. SKIP_PYTEST=1 on frontend source diff runs the 4 fast PostgREST-lockdown backend tests when present.
+      // 12. SKIP_PYTEST=1 on frontend source diff runs all 4 fast PostgREST-lockdown backend tests even under hostile PYTEST_ADDOPTS.
       git(main, 'checkout', '-qb', 'topic/fe-lockdown-diff', 'staging');
       commitFiles({ 'frontend/lib/ui-only.mjs': 'export const v = 1;\n' }, 'frontend change needing lockdown tests');
       const lockdownLog = path.join(temp, 'lockdown.log');
       const feOut = execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/fe-lockdown-diff'], {
-        cwd: main, env: { ...env, HOOK_PYTEST_LOG: lockdownLog }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+        cwd: main,
+        env: { ...env, HOOK_PYTEST_LOG: lockdownLog, PYTEST_ADDOPTS: '-k test_migration_320_client_write_lockdown' },
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
       });
       assert.match(feOut, /skipping full backend pytest/);
       assert.match(feOut, /running frontend PostgREST lockdown checks/);
       const ranArgs = readFileSync(lockdownLog, 'utf8');
       assert.match(ranArgs, /test_migration_320_client_write_lockdown\.py/);
+      assert.match(ranArgs, /test_migration_345_admin_inline_policies\.py/);
+      assert.match(ranArgs, /test_migration_347_listening_tests_client_revoke\.py/);
       assert.match(ranArgs, /test_migration_351_dashboard_rpcs_client_revoke\.py/);
       assert.doesNotMatch(ranArgs, /tests\/ -q/);
 
@@ -862,21 +872,24 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
       });
       assert.throws(() => git(remote, 'rev-parse', '--verify', 'refs/heads/topic/fe-lockdown-fail'));
 
-      // 13. Untracked file in backend/ while HEAD == pushed oid forces detached prepush-pytest-* snapshot.
+      // 13. Gitignored file under backend/tests/ or dirty scripts/ while HEAD == pushed oid still runs in detached snapshot.
       resetMarkers();
       git(main, 'checkout', '-qb', 'topic/untracked-backend', 'staging');
-      commitFiles({ 'frontend/lib/admin-grammar-revision-model.ts': 'export const rev = 2;\n' }, 'protected ts file');
-      const untrackedDir = path.join(main, 'backend');
-      const untrackedFile = path.join(untrackedDir, `untracked-${process.pid}.py`);
-      writeFileSync(untrackedFile, 'assert False\n');
+      commitFiles({
+        '.gitignore': 'backend/venv/\nbackend/tests/local_ignored_*.py\n',
+        'frontend/lib/admin-grammar-revision-model.ts': 'export const rev = 2;\n',
+      }, 'protected ts file');
+      const ignoredFile = path.join(main, 'backend/tests', `local_ignored_${process.pid}.py`);
+      writeFileSync(ignoredFile, 'assert False\n');
       const untrackedLog = path.join(temp, 'untracked.log');
       execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/untracked-backend'], {
         cwd: main, env: { ...env, HOOK_PYTEST_LOG: untrackedLog }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
       });
-      const untrackedCwd = readFileSync(untrackedLog, 'utf8').trim().split('::')[0];
-      assert.match(path.basename(path.dirname(untrackedCwd)), /^prepush-pytest-/, 'untracked backend file must force clean snapshot');
+      const untrackedCwd = readFileSync(untrackedLog, 'utf8').trim().split('\n')[0].split('::')[0];
+      assert.match(path.basename(path.dirname(untrackedCwd)), /^prepush-pytest-/, 'gitignored backend file must stay isolated from snapshot');
+      assert.equal(existsSync(path.join(path.dirname(untrackedCwd), 'backend/tests', `local_ignored_${process.pid}.py`)), false);
       assert.equal(existsSync(path.dirname(untrackedCwd)), false);
-      rmSync(untrackedFile);
+      rmSync(ignoredFile);
 
       // 14. Missing one of the 4 PostgREST lockdown tests on a frontend fast-path push must fail closed.
       git(main, 'checkout', '-q', 'staging');
@@ -893,6 +906,36 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
         return true;
       });
       assert.throws(() => git(remote, 'rev-parse', '--verify', 'refs/heads/topic/missing-lockdown'));
+
+      // 14b. Mixed multi-ref push (frontend branch missing lockdown + backend branch with SKIP_PYTEST=0) still blocks the frontend branch.
+      const feMissingOid = git(main, 'rev-parse', 'HEAD');
+      git(main, 'checkout', '-qb', 'topic/be-with-lockdown', 'staging');
+      commitFiles({
+        'backend/tests/test_migration_345_admin_inline_policies.py': 'def test_ok(): pass\n',
+        'backend/main.py': 'print("ok")\n',
+      }, 'backend change');
+      const beOid = git(main, 'rev-parse', 'HEAD');
+      assert.throws(() => execFileSync('git', [
+        'push', 'origin',
+        `${feMissingOid}:refs/heads/topic/mixed-fe-missing`,
+        `${beOid}:refs/heads/topic/mixed-be-ok`,
+      ], { cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }), (err) => {
+        assert.match(String(err.stdout), /BLOCKED: missing PostgREST lockdown test\(s\)/);
+        return true;
+      });
+      assert.throws(() => git(remote, 'rev-parse', '--verify', 'refs/heads/topic/mixed-fe-missing'));
+
+      // 14c. pr-metadata-preflight preserves \\r in -z NUL output so migration paths cannot evade high-risk classification.
+      git(main, 'checkout', '-qb', 'topic/cr-migration-path', 'staging');
+      mkdirSync(path.join(main, 'supabase/migrations'), { recursive: true });
+      writeFileSync(path.join(main, 'supabase/migrations', 'audit\rname.sql'), '-- cr test\n');
+      git(main, 'add', '-A');
+      git(main, 'commit', '-qm', 'cr migration path');
+      const crOut = execFileSync('python3', [PREFLIGHT, '--root', main, '--base', 'staging', '--head', 'HEAD'], {
+        cwd: main, env, encoding: 'utf8',
+      });
+      assert.match(crOut, /Suggested Change class: high-risk/);
+      assert.match(crOut, /supabase\/migrations\/audit\\x0dname\.sql/);
 
       // 15. Missing pytest interpreter reports "Đây KHÔNG phải test đỏ", never "BLOCKED: backend tests red".
       rmSync(path.join(main, 'backend/venv'), { recursive: true, force: true });
