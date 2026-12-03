@@ -859,17 +859,21 @@ describe('G09-T17 grade workspace enhancements (FR-061, FR-065, FR-067, FR-069)'
     expect((screen.getByRole('button', { name: 'Nhận chấm' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('flushes active inline feedback edit on Ctrl+Enter before delivering without confirm and blocks invalid JSON draft', async () => {
+  it('flushes active inline feedback edit on Ctrl+Enter before delivering without confirm (even from graded status) and blocks invalid JSON draft', async () => {
     nav.params = new URLSearchParams({ essay_id: 'essay-inline', from: 'queue', status: 'graded' });
     sessionStorage.setItem('gradeQueue', JSON.stringify({
       accountId: 'admin-1', contextKey: '', ids: ['essay-inline', 'essay-after'], i: 0,
     }));
     const updatedFeedback = { ...BASE_ESSAY.feedback.feedback_json };
+    let essayStatus = 'graded';
     const get = vi.fn(async (url: string) => {
       if (url.includes('/essay-queue')) return { items: [], total: 0, remaining: 0, remaining_today_classes: 0 };
-      return { ...BASE_ESSAY, id: 'essay-inline', feedback: { ...BASE_ESSAY.feedback, feedback_json: updatedFeedback } };
+      return { ...BASE_ESSAY, id: 'essay-inline', status: essayStatus, feedback: { ...BASE_ESSAY.feedback, feedback_json: updatedFeedback } };
     });
-    const patch = vi.fn().mockResolvedValue({ ok: true });
+    const patch = vi.fn(async () => {
+      essayStatus = 'reviewed';
+      return { ok: true };
+    });
     const post = vi.fn().mockResolvedValue({ status: 'delivered' });
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
     Object.defineProperty(window, 'api', { configurable: true, value: { get, patch, post } });
@@ -904,10 +908,55 @@ describe('G09-T17 grade workspace enhancements (FR-061, FR-065, FR-067, FR-069)'
     expect(patch).toHaveBeenCalledTimes(1);
     expect(patch.mock.calls[0][0]).toBe('/admin/writing/essays/essay-inline/feedback');
     expect(Object.values(patch.mock.calls[0][1])).toContain('Edited inline summary');
+    expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith(
       '/admin/writing/essays/essay-inline/mark-delivered',
       { method: 'google_docs_paste', hide_subbands: false },
     );
     expect(nav.locationHref).toBe('/admin/writing/grade?essay_id=essay-after&from=queue');
+  });
+
+  it('saves unedited graded essay first via single save->deliver flow on Ctrl+Enter and requires reviewed post-save status', async () => {
+    nav.params = new URLSearchParams({ essay_id: 'essay-unedited-graded', from: 'queue', status: 'graded' });
+    sessionStorage.setItem('gradeQueue', JSON.stringify({
+      accountId: 'admin-1', contextKey: '', ids: ['essay-unedited-graded', 'essay-next'], i: 0,
+    }));
+    let postSaveStatus = 'graded';
+    const get = vi.fn(async (url: string) => {
+      if (url.includes('/essay-queue')) return { items: [], total: 0, remaining: 0, remaining_today_classes: 0 };
+      return { ...BASE_ESSAY, id: 'essay-unedited-graded', status: postSaveStatus };
+    });
+    const patch = vi.fn(async () => ({ ok: true }));
+    const post = vi.fn().mockResolvedValue({ status: 'delivered' });
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, patch, post } });
+
+    render(<AdminWritingGradeBehavior />);
+    await screen.findByText('Good coherence.');
+
+    // If canonical readback remains 'graded', deliver must NOT fire.
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true });
+    });
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(post).not.toHaveBeenCalled();
+    expect(nav.locationHref).toBe('');
+
+    // When save transitions server status to 'reviewed', Ctrl+Enter delivers once without confirm.
+    patch.mockImplementationOnce(async () => {
+      postSaveStatus = 'reviewed';
+      return { ok: true };
+    });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true });
+    });
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(patch).toHaveBeenCalledTimes(2);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith(
+      '/admin/writing/essays/essay-unedited-graded/mark-delivered',
+      { method: 'google_docs_paste', hide_subbands: false },
+    );
+    expect(nav.locationHref).toBe('/admin/writing/grade?essay_id=essay-next&from=queue');
   });
 });

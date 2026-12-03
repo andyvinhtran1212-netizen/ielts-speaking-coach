@@ -414,12 +414,12 @@ export function AdminWritingGradeBehavior() {
     try { return await action(); } finally { mutationRef.current.delete(name); }
   }, []);
 
-  const saveAll = useCallback(async (feedbackOverride?: Record<string, unknown>) => {
-    if (!workspace || workspace.saveState || mutationRef.current.has('save')) return false;
+  const saveFeedback = useCallback(async (feedbackOverride?: Record<string, unknown>): Promise<any | null> => {
+    if (!workspace || workspace.saveState || mutationRef.current.has('save')) return null;
     const reviewKind = workspace.instructor.kind;
     const instructorWritable = reviewKind === 'missing' || reviewKind === 'mine';
     if (!adminGradeActionState(workspace.detail.status).canSave || !instructorWritable) {
-      setMessage('error', `Không thể lưu bài ở trạng thái ${workspace.detail.status}.`); return false;
+      setMessage('error', `Không thể lưu bài ở trạng thái ${workspace.detail.status}.`); return null;
     }
     const payload = feedbackOverride ?? workspace.feedback;
     let written = false;
@@ -434,21 +434,27 @@ export function AdminWritingGradeBehavior() {
         }
         return canonical;
       });
-      if (activeIdentity.current !== saveIdentity) return false;
+      if (activeIdentity.current !== saveIdentity) return null;
       // The save response is an acknowledgement, not the canonical feedback.
       // Read back the derived overall, trajectory and status before proceeding.
       updateWorkspace((current) => ({ ...current, detail, feedback: { ...detail.feedback.feedback_json }, dirty: false, saveState: undefined }));
       setLastSaved(`Lưu lúc ${new Date().toLocaleTimeString()}`);
-      setMessage('success', 'Đã lưu chỉnh sửa.'); return true;
+      setMessage('success', 'Đã lưu chỉnh sửa.');
+      return detail;
     } catch (caught) {
-      if (activeIdentity.current !== saveIdentity) return false;
+      if (activeIdentity.current !== saveIdentity) return null;
       updateWorkspace((current) => ({ ...current, saveState: written ? 'refresh-failed' : undefined }));
       setMessage('error', written
         ? `Đã lưu, nhưng chưa tải lại được kết quả. Tải lại kết quả trước khi tiếp tục: ${messageOf(caught)}`
         : `Save failed: ${messageOf(caught)}`);
-      return false;
+      return null;
     }
   }, [essayId, runMutation, saveIdentity, setMessage, updateWorkspace, workspace]);
+
+  const saveAll = useCallback(
+    async (feedbackOverride?: Record<string, unknown>) => Boolean(await saveFeedback(feedbackOverride)),
+    [saveFeedback],
+  );
 
   const panelParam = params?.get('panel') === 'status';
   useEffect(() => {
@@ -612,17 +618,34 @@ export function AdminWritingGradeBehavior() {
       updateStoredCounts(null, null);
     }
   };
-  const executeStandardDeliver = async ({ saveIfNeeded, skipConfirm = false }: { saveIfNeeded: boolean; skipConfirm?: boolean }): Promise<boolean> => {
+  const executeStandardDeliver = async ({
+    saveIfNeeded,
+    skipConfirm = false,
+    feedbackOverride,
+  }: {
+    saveIfNeeded: boolean;
+    skipConfirm?: boolean;
+    feedbackOverride?: Record<string, unknown>;
+  }): Promise<boolean> => {
     if (isMock) return false;
-    const needsSave = saveIfNeeded && (dirty || detail.status === 'graded');
-    if (!needsSave && dirty) {
+    const needsSave = saveIfNeeded && (Boolean(feedbackOverride) || dirty || detail.status === 'graded');
+    if (!needsSave && (dirty || Boolean(feedbackOverride))) {
       setMessage('error', 'Có chỉnh sửa chưa lưu. Bấm Lưu & duyệt trước khi trả bài.');
       return false;
     }
     if (needsSave ? !actions.canSave : !actions.canDeliver) return false;
     if (!skipConfirm && !window.confirm('Trả bài này cho học viên?')) return false;
     try {
-      if (needsSave && !await saveAll()) return false;
+      let confirmedDetail = detail;
+      if (needsSave) {
+        const savedDetail = await saveFeedback(feedbackOverride);
+        if (!savedDetail) return false;
+        confirmedDetail = savedDetail;
+      }
+      if (!adminGradeActionState(confirmedDetail.status).canDeliver) {
+        setMessage('error', `Không thể trả bài ở trạng thái ${confirmedDetail.status}.`);
+        return false;
+      }
       const result = await runMutation('deliver', () => window.api.post<any>(
         `/admin/writing/essays/${encodeURIComponent(essayId)}/mark-delivered`,
         { method: 'google_docs_paste', hide_subbands: hideScores },
@@ -653,15 +676,30 @@ export function AdminWritingGradeBehavior() {
       return null;
     } catch (caught) { return messageOf(caught); }
   };
-  const executeInstructorDeliver = async (note: string, { saveIfDirty, skipConfirm = false }: { saveIfDirty: boolean; skipConfirm?: boolean }): Promise<boolean> => {
+  const executeInstructorDeliver = async (
+    note: string,
+    {
+      saveIfDirty,
+      skipConfirm = false,
+      feedbackOverride,
+    }: {
+      saveIfDirty: boolean;
+      skipConfirm?: boolean;
+      feedbackOverride?: Record<string, unknown>;
+    },
+  ): Promise<boolean> => {
     const review = (instructor as any).review;
     if (isMock || !review || instructor.kind !== 'mine') {
       if (!isMock) setMessage('warn', 'Hãy nhận chấm bài trước khi trả cho học viên.');
       return false;
     }
-    if (saveBlocked || (!saveIfDirty && dirty) || (!skipConfirm && !window.confirm('Deliver bài này cho học viên?'))) return false;
+    const needsSave = saveIfDirty && (Boolean(feedbackOverride) || dirty);
+    if (saveBlocked || (!needsSave && (dirty || Boolean(feedbackOverride))) || (!skipConfirm && !window.confirm('Deliver bài này cho học viên?'))) return false;
     try {
-      if (saveIfDirty && dirty && !await saveAll()) return false;
+      if (needsSave) {
+        const savedDetail = await saveFeedback(feedbackOverride);
+        if (!savedDetail) return false;
+      }
       const trimmedNote = note.trim() || null;
       await runMutation('instructor-deliver', () => window.api.post(
         `/admin/instructor/reviews/${encodeURIComponent(review.id)}/deliver`,
@@ -739,17 +777,12 @@ export function AdminWritingGradeBehavior() {
         : returnHref;
       return;
     }
-    let saveIfPending = dirty;
-    if (feedbackOverride) {
-      if (!await saveAll(feedbackOverride)) return;
-      saveIfPending = false;
-    }
     const ok = tier === 'instructor'
       ? await executeInstructorDeliver(
         noteOverride ?? (document.getElementById('instructor-note-input') as HTMLTextAreaElement | null)?.value ?? view.workspace.instructorNote,
-        { saveIfDirty: saveIfPending, skipConfirm: true },
+        { saveIfDirty: true, skipConfirm: true, feedbackOverride },
       )
-      : await executeStandardDeliver({ saveIfNeeded: saveIfPending, skipConfirm: true });
+      : await executeStandardDeliver({ saveIfNeeded: true, skipConfirm: true, feedbackOverride });
     if (!ok) return;
     window.location.href = queue?.nextId
       ? writingNavigationHref('grade', { ...navigation, essayId: queue.nextId })
