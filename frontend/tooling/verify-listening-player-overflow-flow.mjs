@@ -26,6 +26,7 @@ const SHOT_DIR = option('--screenshots');
 const BASE = args.find((arg, index) => !arg.startsWith('--') && !args[index - 1]?.startsWith('--')) || 'http://localhost:3000';
 const SB = process.env.SUPABASE_URL || 'https://huwsmtubwulikhlmcirx.supabase.co';
 const PRODUCTION_BACKEND = 'https://ielts-speaking-coach-production.up.railway.app';
+const FORCE_PRODUCTION_RUNTIME = process.env.VERIFY_PRODUCTION_RUNTIME === '1';
 const ATTEMPT_ID = '11111111-1111-4111-8111-111111111126';
 const FAKE_USER_ID = '00000000-0000-0000-0000-000000000126';
 // Student delivery, the admin draft preview (how QA opens unpublished papers)
@@ -57,7 +58,10 @@ function synthetic(id, title, sections) {
   return {
     id, test_id: id, title, test_type: 'full', programme_id: 'ielts', scoring_policy: 'diagnostic',
     replay_policy: null, themes: {}, audio_url: 'https://audio.fixture/ready.wav', audio_duration_seconds: 120,
-    cue_points: [], sections: sections.map((exercises, index) => ({ section_num: index + 1, title: `Part ${index + 1}`, exercises })),
+    cue_points: sections.slice(1).map((_, index) => ({
+      type: 'section_start', section_num: index + 2, timestamp_seconds: (index + 1) * 10,
+    })),
+    sections: sections.map((exercises, index) => ({ section_num: index + 1, title: `Part ${index + 1}`, exercises })),
   };
 }
 const opts = (letters, text) => letters.split('').map((label) => ({ label, text: text(label) }));
@@ -244,7 +248,8 @@ function measureLayout(roomControlNames = null) {
     ? [...document.querySelectorAll('button')].filter((el) => {
       const name = (el.getAttribute('aria-label') || el.innerText || '').replace(/[‹›▶]/g, '').trim();
       const style = getComputedStyle(el);
-      return roomControlNames.includes(name) && el.getClientRects().length > 0 && style.visibility !== 'hidden'
+      const isNavControl = Boolean(el.closest('[data-exam-room] nav') && (el.hasAttribute('data-q') || /^Part \d+:/.test(name)));
+      return (roomControlNames.includes(name) || isNavControl) && el.getClientRects().length > 0 && style.visibility !== 'hidden'
         && !el.closest('dialog:not([open])') && !el.closest('#listening-paper');
     })
     : roomControlNames === 'embedded' ? [] : [...document.querySelectorAll('.listening-next-palette-label, .listening-next-nav-btn, .listening-next-review, .listening-next-palette .btn-submit-final, .listening-next-topbar button')];
@@ -296,6 +301,17 @@ for (const examRoom of [false, true]) for (const viewport of VIEWPORTS) {
     const url = new URL(request.url());
     if (url.origin === 'https://audio.fixture') return route.fulfill({ status: 200, contentType: 'audio/wav', body: silentWav() });
     if (url.origin === 'https://img.fixture') return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: fixtureImage() });
+    if (FORCE_PRODUCTION_RUNTIME && request.method() === 'GET' && url.pathname === '/js/runtime-config.js') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/javascript',
+        body: `window.__AVER_RUNTIME_CONFIG__ = Object.freeze(${JSON.stringify({
+          environment: 'production', apiBase: PRODUCTION_BACKEND,
+          supabaseUrl: SB, supabaseAnonKey: null, release: null, gitRef: null,
+          examRoomSurfaces: examRoom ? ['listening'] : [],
+        })});`,
+      });
+    }
     if (request.method() === 'GET' && request.url().startsWith(BASE) && url.pathname === '/js/runtime-config.js') {
       const original = await route.fetch();
       const body = `${await original.text()}${listeningRoomConfigSuffix(examRoom)}`;
@@ -308,10 +324,20 @@ for (const examRoom of [false, true]) for (const viewport of VIEWPORTS) {
     const json = (body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body), headers: cors });
     if (request.method() === 'GET' && url.pathname === '/auth/me') return json({ id: FAKE_USER_ID, display_name: 'Listening overflow fixture' });
     if (request.method() === 'GET' && url.pathname === '/auth/check-active') return json({ is_active: true }); // W-03 probe
+    const withCues = (fixture) => (Array.isArray(fixture.cue_points) && fixture.cue_points.length
+      ? fixture
+      : {
+        ...fixture,
+        cue_points: (fixture.sections || []).slice(1).map((section, idx) => ({
+          type: 'section_start',
+          section_num: Number(section.section_num || idx + 2),
+          timestamp_seconds: (idx + 1) * 10,
+        })),
+      });
     const previewMatch = url.pathname.match(/^\/admin\/listening\/tests\/([^/]+)\/player-preview$/);
-    if (request.method() === 'GET' && previewMatch && byId.has(decodeURIComponent(previewMatch[1]))) return json(byId.get(decodeURIComponent(previewMatch[1])));
+    if (request.method() === 'GET' && previewMatch && byId.has(decodeURIComponent(previewMatch[1]))) return json(withCues(byId.get(decodeURIComponent(previewMatch[1]))));
     const testMatch = url.pathname.match(/^\/api\/listening\/tests\/([^/]+)$/);
-    if (request.method() === 'GET' && testMatch && byId.has(decodeURIComponent(testMatch[1]))) return json(byId.get(decodeURIComponent(testMatch[1])));
+    if (request.method() === 'GET' && testMatch && byId.has(decodeURIComponent(testMatch[1]))) return json(withCues(byId.get(decodeURIComponent(testMatch[1]))));
     const inProgress = url.pathname.match(/^\/api\/listening\/tests\/([^/]+)\/attempts\/in-progress$/);
     if (request.method() === 'GET' && inProgress) {
       return json({ attempt: started.has(decodeURIComponent(inProgress[1])) ? {
@@ -355,15 +381,28 @@ for (const examRoom of [false, true]) for (const viewport of VIEWPORTS) {
     // The mock embed enters its attempt automatically; the other modes start explicitly.
     if (mode.name === 'student') await page.getByRole('button', { name: 'Start test' }).click().catch(bootFailure);
     if (!examRoom) await page.getByRole('dialog', { name: 'Check your headphones' }).getByRole('button', { name: /Play$/ }).click().catch(bootFailure);
-    else if (mode.name !== 'mock embed') await page.locator('[data-exam-room-listening]').waitFor().catch(bootFailure);
+    else await page.locator('[data-exam-room-listening]').waitFor().catch(bootFailure);
     await page.locator('#listening-paper .ielts-section').waitFor().catch(bootFailure);
     const room = examRoom ? ' exam room' : '';
+    const cues = Array.isArray(fixture.cue_points) && fixture.cue_points.length
+      ? fixture.cue_points
+      : (fixture.sections || []).slice(1).map((section, idx) => ({
+        type: 'section_start', section_num: Number(section.section_num || idx + 2), timestamp_seconds: (idx + 1) * 10,
+      }));
     for (const section of fixture.sections) {
       const partNum = Number(section.section_num);
-      // Embedded, the room has no bars and no question strip (0066 FR-023): Parts
-      // follow the audio cues, so only the Part on screen is measured.
-      if (examRoom && mode.name === 'mock embed' && partNum !== Number(fixture.sections[0]?.section_num)) continue;
-      if (examRoom) {
+      if (examRoom && mode.name === 'mock embed') {
+        if (partNum !== Number(fixture.sections[0]?.section_num)) {
+          const cue = cues.find((c) => c?.type === 'section_start' && Number(c.section_num) === partNum);
+          const cueSeconds = Number(cue?.timestamp_seconds ?? (partNum - 1) * 10);
+          await page.evaluate((t) => {
+            const audio = document.querySelector('audio');
+            if (!audio) return;
+            Object.defineProperty(audio, 'currentTime', { configurable: true, writable: true, value: t });
+            audio.dispatchEvent(new Event('timeupdate'));
+          }, cueSeconds);
+        }
+      } else if (examRoom) {
         // The frame's question strip jumps by question; the first question of a Part switches to it.
         const firstQ = Number((section.exercises || []).flatMap((exercise) => exercise.payload?.questions || exercise.payload?.items || [])[0]?.q_num || 0);
         const jumped = firstQ ? await page.evaluate((q) => {
