@@ -167,27 +167,35 @@ if [ ! -t 0 ]; then
       continue
     fi
 
-    # Disable rename detection and NUL-delimit paths so deletions/moves and
-    # special characters (tabs, quotes, spaces) never bypass classification.
+    # Disable rename detection and NUL-delimit records framed with explicit record tags
+    # (`P:<path>` vs `S:<git_exit_code>`) so valid filenames (including `S:0` or control-like
+    # names) can never collide with or terminate the status signal early.
     saw_diff_file=0
     diff_ok=0
     need_spec=0
-    while IFS= read -r -d '' changed_path; do
-      if [ "$changed_path" = "__PRE_PUSH_DIFF_OK__" ]; then
-        diff_ok=1
-        break
-      fi
-      [ -z "$changed_path" ] && continue
-      saw_diff_file=1
-      if ! is_safe_skip_path "$changed_path"; then
-        SKIP_PYTEST=0
-      fi
-      case "$changed_path" in
-        specs/*) need_spec=1 ;;
+    while IFS= read -r -d '' diff_record; do
+      case "$diff_record" in
+        S:*)
+          if [ "${diff_record#S:}" = "0" ]; then
+            diff_ok=1
+          fi
+          ;;
+        P:*)
+          changed_path="${diff_record#P:}"
+          [ -z "$changed_path" ] && continue
+          saw_diff_file=1
+          if ! is_safe_skip_path "$changed_path"; then
+            SKIP_PYTEST=0
+          fi
+          case "$changed_path" in
+            specs/*) need_spec=1 ;;
+          esac
+          ;;
       esac
     done < <(
-      git -C "$PROJ" -c diff.renames=false diff --no-renames --name-only -z "$range_base" "$local_oid" 2>/dev/null &&
-        printf '__PRE_PUSH_DIFF_OK__\0'
+      git -C "$PROJ" -c diff.renames=false diff --no-renames --name-only -z "$range_base" "$local_oid" 2>/dev/null |
+        while IFS= read -r -d '' p; do printf 'P:%s\0' "$p"; done
+      printf 'S:%s\0' "${PIPESTATUS[0]}"
     )
     if [ "$diff_ok" -eq 0 ] || [ "$saw_diff_file" -eq 0 ]; then
       SKIP_PYTEST=0

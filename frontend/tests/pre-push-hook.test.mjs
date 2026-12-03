@@ -756,6 +756,22 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
         return true;
       });
       assert.throws(() => git(remote, 'rev-parse', '--verify', 'refs/heads/topic/missing-validator-both'));
+
+      // 8. Control-like filenames (`__PRE_PUSH_DIFF_OK__`, `S:0`, `P:S:0`, `specs/.../S:0.md`)
+      // must never terminate NUL-framed diff scanning early or skip pytest/spec validation.
+      resetMarkers();
+      git(main, 'checkout', '-qb', 'topic/control-like-names', 'staging');
+      commitFiles({
+        __PRE_PUSH_DIFF_OK__: 'sentinel-named file\n',
+        'S:0': 'status-framed-named file\n',
+        'specs/0099-demo/S:0.md': '# Control-named spec\n',
+        'backend/requirements.txt': '# trigger pytest\n',
+      }, 'control-like paths alongside spec and backend edits');
+      execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/control-like-names'], {
+        cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.equal(existsSync(pytestMarker), true, 'control-like filenames must not abort pytest check');
+      assert.equal(existsSync(specMarker), true, 'control-like filenames before specs/ must not abort spec validation');
     } finally {
       try { chmodSync(roTmp, 0o755); } catch {}
       rmSync(temp, { recursive: true, force: true });
