@@ -10,9 +10,9 @@ const { ATTEMPT, completionBundle, installReadingHarness } = require('./reading-
 const ROOM = '/reading/exam/session?test_id=RD-NATIVE-1&exam_room=on';
 const AA = 4.5;
 
-/** WCAG contrast of the element's text colour against what is behind it, measured in the page. */
-function measure(selector) {
-  return (page) => page.evaluate((sel) => {
+/** Compute WCAG contrast ratio of a foreground CSS property (e.g. color, borderBottomColor, outlineColor) over the resolved background. */
+function measureProperty(selector, property = 'color') {
+  return (page) => page.evaluate(({ sel, prop }) => {
     const parse = (value) => (value.match(/[\d.]+/g) || []).map(Number);
     const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
     const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
@@ -26,11 +26,22 @@ function measure(selector) {
     }
     let bg = [255, 255, 255];
     for (const layer of layers.reverse()) bg = over(layer, bg);
-    const fgRaw = parse(getComputedStyle(el).color);
+    const fgRaw = parse(getComputedStyle(el)[prop]);
+    if (fgRaw.length < 3) return null;
     const fg = over(fgRaw, bg);
     const [hi, lo] = [lum(fg), lum(bg)].sort((x, y) => y - x);
     return { ratio: (hi + 0.05) / (lo + 0.05), fg, bg };
-  }, selector);
+  }, { sel: selector, prop: property });
+}
+
+const measure = (selector) => measureProperty(selector, 'color');
+
+async function focusViaKeyboard(page, selector) {
+  const loc = page.locator(selector).first();
+  await page.keyboard.press('Tab');
+  await loc.focus();
+  const focused = await loc.evaluate((el) => document.activeElement === el && el.matches(':focus-visible'));
+  expect(focused, `${selector} has keyboard focus-visible`).toBe(true);
 }
 
 const TARGETS = {
@@ -59,22 +70,10 @@ for (const width of [1280, 390]) {
         await page.getByRole('button', { name: 'Continue' }).click();
         await expect(page.locator('[data-exam-room]').first()).toBeVisible();
         // Keyboard focus ring of Options (WCAG 1.4.11, 3:1): the ring colour over the bar behind it.
-        await page.locator('button.exam-tool').focus();
-        await page.keyboard.press('Shift+Tab');
-        await page.keyboard.press('Tab');
-        const ring = await page.evaluate(() => {
-          const el = document.querySelector('button.exam-tool');
-          const parse = (v) => (v.match(/[\d.]+/g) || []).map(Number);
-          const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
-          const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-          let bg = [255, 255, 255];
-          for (let e = el; e; e = e.parentElement) { const c = parse(getComputedStyle(e).backgroundColor); if (c.length >= 3 && (c[3] ?? 1) >= 1) { bg = c; break; } }
-          const ringColour = parse(getComputedStyle(el).outlineColor);
-          const [hi, lo] = [lum(ringColour), lum(bg)].sort((x, y) => y - x);
-          return { focused: document.activeElement === el, ratio: (hi + 0.05) / (lo + 0.05), ringColour, bg };
-        });
-        expect(ring.focused, 'Options has keyboard focus').toBe(true);
-        expect(ring.ratio, `Options focus ring ${JSON.stringify(ring.ringColour)} on ${JSON.stringify(ring.bg)}`).toBeGreaterThanOrEqual(3);
+        await focusViaKeyboard(page, 'button.exam-tool');
+        const ring = await measureProperty('button.exam-tool', 'outlineColor')(page);
+        expect(ring, 'Options focus ring resolves').not.toBeNull();
+        expect(ring.ratio, `Options focus ring ${JSON.stringify(ring.fg.map(Math.round))} on ${JSON.stringify(ring.bg.map(Math.round))}`).toBeGreaterThanOrEqual(3);
         for (const [name, selector] of Object.entries(palette === 'default' ? { ...TARGETS, ...DEFAULT_ONLY } : TARGETS)) {
           const m = await measure(selector)(page);
           expect(m, `${name} is on the page`).not.toBeNull();
@@ -86,23 +85,57 @@ for (const width of [1280, 390]) {
 }
 
 // Completion formats (summary, notes, table, form, flow chart, diagram) sit in `.exam-gap-box*` boxes whose background
-// the default palette's tokens do not reach; their text must stay legible in dark mode with the default palette.
+// the default palette's tokens do not reach; their text, inline gap underline and focus rings must stay legible in dark mode.
 for (const width of [1280, 390]) {
   for (const scheme of ['light', 'dark']) {
-    test(`${width}px, ${scheme} mode, default palette: completion boxes reach AA`, async ({ page }) => {
+    test(`${width}px, ${scheme} mode, default palette: completion boxes, inline blanks and focus rings reach AA / 3:1`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
       await page.emulateMedia({ colorScheme: scheme });
+      const base = completionBundle();
       await installReadingHarness(page, {
         route: ROOM,
-        bundle: completionBundle(),
+        bundle: {
+          ...base,
+          total_questions: base.questions.length + 1,
+          questions: [
+            ...base.questions,
+            { q_num: base.questions.length + 1, passage_order: 1, question_type: 'sentence_completion', prompt: 'An inline ____ blank.' },
+          ],
+        },
         inProgress: { attempt_id: ATTEMPT, started_at: new Date().toISOString(), time_limit_minutes: 60, renderer_affinity: 'next', answers: [] },
       });
       await page.getByRole('button', { name: 'Continue' }).click();
       await expect(page.locator('[data-exam-room]').first()).toBeVisible();
-      for (const [name, selector] of Object.entries({ 'completion box': '.exam-gap-box', 'summary box': '.exam-gap-box--summary' })) {
+      const qTab = page.getByRole('tab', { name: 'Questions' });
+      if (await qTab.isVisible()) await qTab.click();
+      for (const [name, selector] of Object.entries({
+        'completion box': '.exam-gap-box',
+        'summary box': '.exam-gap-box--summary',
+        'summary gap number': '.exam-summary__gnum',
+        'summary select': '.exam-q__select',
+        'inline blank': '.exam-q__gap--inline',
+      })) {
         const m = await measure(selector)(page);
         expect(m, `${name} is on the page`).not.toBeNull();
         expect(m.ratio, `${name}: text ${JSON.stringify(m.fg.map(Math.round))} on ${JSON.stringify(m.bg.map(Math.round))}`).toBeGreaterThanOrEqual(AA);
+      }
+      const underline = await measureProperty('.exam-q__gap--inline', 'borderBottomColor')(page);
+      expect(underline, 'inline blank underline resolves').not.toBeNull();
+      expect(underline.ratio, `inline blank underline ${JSON.stringify(underline.fg.map(Math.round))} on ${JSON.stringify(underline.bg.map(Math.round))}`).toBeGreaterThanOrEqual(3);
+      for (const [name, selector] of Object.entries({
+        'gap input': '.exam-q__gap',
+        'inline blank': '.exam-q__gap--inline',
+        'summary select': '.exam-q__select',
+      })) {
+        await focusViaKeyboard(page, selector);
+        const focusRing = await measureProperty(selector, 'outlineColor')(page);
+        expect(focusRing, `${name} focus ring resolves`).not.toBeNull();
+        expect(focusRing.ratio, `${name} focus ring ${JSON.stringify(focusRing.fg.map(Math.round))} on ${JSON.stringify(focusRing.bg.map(Math.round))}`).toBeGreaterThanOrEqual(3);
+        if (selector === '.exam-q__gap--inline') {
+          const focusedUnderline = await measureProperty('.exam-q__gap--inline', 'borderBottomColor')(page);
+          expect(focusedUnderline, 'focused inline blank underline resolves').not.toBeNull();
+          expect(focusedUnderline.ratio, `focused inline blank underline ${JSON.stringify(focusedUnderline.fg.map(Math.round))} on ${JSON.stringify(focusedUnderline.bg.map(Math.round))}`).toBeGreaterThanOrEqual(3);
+        }
       }
     });
   }
