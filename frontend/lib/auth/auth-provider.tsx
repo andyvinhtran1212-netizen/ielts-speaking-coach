@@ -31,7 +31,7 @@ import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
 import { clearCoreOperationIntents } from '@/lib/core-operation-intent.mjs';
 import { clearLearnerTabDraftAccount, invalidateLearnerTabDraftOwner } from '@/lib/learner-tab-drafts.mjs';
-import { clearPersistedAuthSession } from '@/lib/auth/sign-out-state.mjs';
+import { clearPersistedAuthSession, sessionIdOf } from '@/lib/auth/sign-out-state.mjs';
 import { SESSION_DISPLACED_EVENT } from '@/lib/auth/session-claim.mjs';
 import { signOutDisplaced } from '@/lib/auth/displaced-sign-out';
 import { clearForeignLocalCopies, clearOwnerLocalCopies } from '@/lib/exam-room/local-copy.mjs';
@@ -108,6 +108,8 @@ async function probeActivation() {
   }
 }
 
+let nextAuthEpoch = 0;
+
 function InactiveLearnerPage({ children }: { children: ReactNode }) {
   const routerPath = usePathname();
   const pathname = routerPath ?? (typeof window === 'undefined' ? '' : window.location.pathname);
@@ -136,10 +138,17 @@ export function AuthProvider({
   const hasAttachedOnceRef = useRef(false);
   const sbRef = useRef<any>(null);
   const confirmedAccountRef = useRef<string | null>(null);
-  const activeAuthRef = useRef<{ epoch: number; accountId: string | null; email: string | null }>({
+  const confirmedSessionIdRef = useRef<string | null>(null);
+  const activeAuthRef = useRef<{
+    epoch: number;
+    accountId: string | null;
+    email: string | null;
+    sessionId: string | null;
+  }>({
     epoch: 0,
     accountId: null,
     email: null,
+    sessionId: null,
   });
   // EXAMROOM-0066 FR-035: the last account seen signed in. Unlike
   // confirmedAccountRef it survives a null session (an expired session is not
@@ -173,35 +182,61 @@ export function AuthProvider({
     ++sessionReadRef.current; // A newer auth signal supersedes pending reads.
     const nextAccount = typeof session?.user?.id === 'string' ? session.user.id : null;
     const nextEmail = typeof session?.user?.email === 'string' ? session.user.email : null;
+    const nextSessionId = sessionIdOf(session?.access_token);
     setAuthMeAccount(nextAccount);
     const previousAccount = confirmedAccountRef.current;
+    const previousSessionId = confirmedSessionIdRef.current;
+    const sessionIdentityChanged = Boolean(
+      nextAccount
+      && previousAccount === nextAccount
+      && previousSessionId
+      && nextSessionId
+      && previousSessionId !== nextSessionId,
+    );
     const switchOccurred =
       previousAccount !== nextAccount
+      || sessionIdentityChanged
       || Boolean(options?.forceGeneration)
       || (Boolean(previousAccount) && (!session || !session.user));
     if (switchOccurred) {
-      activeAuthRef.current.epoch += 1;
-      activeAuthRef.current = { epoch: activeAuthRef.current.epoch, accountId: nextAccount, email: nextEmail };
+      const epoch = ++nextAuthEpoch;
+      activeAuthRef.current = {
+        epoch,
+        accountId: nextAccount,
+        email: nextEmail,
+        sessionId: nextSessionId,
+      };
       (window as any).__averAuthSessionState = {
         owner: activeAuthRef,
-        epoch: activeAuthRef.current.epoch,
+        epoch,
         accountId: nextAccount,
+        sessionId: nextSessionId,
       };
-      if (nextAccount && previousAccount !== nextAccount) {
+      if (nextAccount && (previousAccount !== nextAccount || sessionIdentityChanged)) {
         displacedRef.current = false;
         chromeSignOutRef.current = false;
       }
       if (typeof window?.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
         window.dispatchEvent(new CustomEvent('aver:auth-session-switch', {
-          detail: { epoch: activeAuthRef.current.epoch, previousAccount, nextAccount },
+          detail: { epoch, previousAccount, nextAccount, sessionId: nextSessionId },
         }));
       }
     } else {
       activeAuthRef.current.email = nextEmail;
+      if (nextSessionId && !activeAuthRef.current.sessionId) {
+        activeAuthRef.current.sessionId = nextSessionId;
+        if ((window as any).__averAuthSessionState?.owner === activeAuthRef) {
+          (window as any).__averAuthSessionState = {
+            ...(window as any).__averAuthSessionState,
+            sessionId: nextSessionId,
+          };
+        }
+      }
     }
     if (previousAccount && previousAccount !== nextAccount) clearLearnerTabDraftAccount(previousAccount);
     else if (!nextAccount) invalidateLearnerTabDraftOwner();
     confirmedAccountRef.current = nextAccount;
+    confirmedSessionIdRef.current = nextAccount ? nextSessionId : null;
     if (inactiveOpenRef.current && inactiveOpenRef.current !== nextAccount) {
       inactiveOpenRef.current = null;
       setInactiveOpenAccount(null);
@@ -254,7 +289,7 @@ export function AuthProvider({
         return;
       }
       (window as any).__averAuthRuntimeRevalidating = false;
-      const shouldBump = Boolean(options?.forceGeneration) || statusRef.current !== 'signed-in' || previousAccount !== accountId;
+      const shouldBump = Boolean(options?.forceGeneration) || statusRef.current !== 'signed-in' || previousAccount !== accountId || sessionIdentityChanged;
       statusRef.current = 'signed-in';
       if (shouldBump) setSessionGeneration((g) => g + 1);
       setUser((prev) => (prev && prev.id === signedIn.id && prev.email === signedIn.email ? prev : signedIn));
@@ -274,6 +309,22 @@ export function AuthProvider({
     }
   }, [activationGate]);
 
+  useLayoutEffect(() => {
+    if (hasAttachedOnceRef.current && (window as any).__averAuthSessionState?.owner !== activeAuthRef) {
+      statusRef.current = 'initial-loading';
+      setStatus((prev) => (prev === 'initial-loading' ? prev : 'initial-loading'));
+      setUser((prev) => (prev === null ? prev : null));
+    }
+    return () => {
+      if ((window as any).__averAuthSessionState?.owner === activeAuthRef) {
+        (window as any).__averAuthSessionState = null;
+      }
+      statusRef.current = 'initial-loading';
+      setStatus('initial-loading');
+      setUser(null);
+    };
+  }, []);
+
   useEffect(() => {
     let disposed = false;
     let unsubscribe: (() => void) | null = null;
@@ -283,11 +334,15 @@ export function AuthProvider({
       sbRef.current = sb;
       const isReattach = hasAttachedOnceRef.current;
       hasAttachedOnceRef.current = true;
+      let reattachForcePending = isReattach;
 
       // Subscribe before the initial read: logout/account changes must win
       // over an older getSession response.
       const { data: sub } = sb.auth.onAuthStateChange((_event: string, session: any) => {
-        if (!disposed) applySession(session ?? null);
+        if (disposed) return;
+        const force = reattachForcePending;
+        reattachForcePending = false;
+        applySession(session ?? null, force ? { forceGeneration: true } : undefined);
       });
       unsubscribe = () => sub?.subscription?.unsubscribe?.();
       const initialRead = ++sessionReadRef.current;
@@ -295,11 +350,15 @@ export function AuthProvider({
       try {
         const { data } = await sb.auth.getSession();
         if (!disposed && initialRead === sessionReadRef.current) {
-          applySession(data?.session ?? null, isReattach ? { forceGeneration: true } : undefined);
+          const force = reattachForcePending;
+          reattachForcePending = false;
+          applySession(data?.session ?? null, force ? { forceGeneration: true } : undefined);
         }
       } catch {
         if (!disposed && initialRead === sessionReadRef.current) {
-          applySession(null, isReattach ? { forceGeneration: true } : undefined); // fail-closed
+          const force = reattachForcePending;
+          reattachForcePending = false;
+          applySession(null, force ? { forceGeneration: true } : undefined); // fail-closed
         }
       }
     };
@@ -402,6 +461,7 @@ export function AuthProvider({
         displacedAt?: unknown;
         authEpoch?: unknown;
         accountId?: unknown;
+        sessionId?: unknown;
       }>).detail;
       // Ignore stale 401 session_displaced notifications originating from a prior
       // session before React committed the switch (e.g. Account A -> Account B).
@@ -413,12 +473,21 @@ export function AuthProvider({
         event.preventDefault();
         return;
       }
+      if (
+        typeof detail?.sessionId === 'string'
+        && activeAuthRef.current.sessionId
+        && detail.sessionId !== activeAuthRef.current.sessionId
+      ) {
+        event.preventDefault();
+        return;
+      }
       event.preventDefault();
       if (disposed || displacedRef.current) return;
       displacedRef.current = true;
       chromeSignOutRef.current = true;
       const expectedEpoch = activeAuthRef.current.epoch;
       const expectedAccountId = activeAuthRef.current.accountId;
+      const expectedSessionId = activeAuthRef.current.sessionId;
       const at = detail?.displacedAt;
       void signOutDisplaced({
         client: sbRef.current,
@@ -426,10 +495,12 @@ export function AuthProvider({
         displacedAt: typeof at === 'string' ? at : null,
         authEpoch: expectedEpoch,
         accountId: expectedAccountId,
+        sessionId: expectedSessionId,
         isSessionCurrent: (phase) => {
           if (disposed) return false;
           const current = activeAuthRef.current;
-          if (current.epoch === expectedEpoch && current.accountId === expectedAccountId) {
+          const sameSid = !expectedSessionId || !current.sessionId || current.sessionId === expectedSessionId;
+          if (current.epoch === expectedEpoch && current.accountId === expectedAccountId && sameSid) {
             return true;
           }
           return (

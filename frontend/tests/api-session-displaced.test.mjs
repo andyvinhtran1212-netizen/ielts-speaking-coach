@@ -169,3 +169,74 @@ test('stale-epoch 401 session_displaced after session switch is ignored without 
   assert.equal(nav.events[0].detail.authEpoch, 2);
   assert.equal(nav.events[0].detail.accountId, 'B');
 });
+
+function fakeJwt(claims) {
+  const b64 = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+  return `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64(claims)}.sig`;
+}
+
+test('M1: displaced announcement scope resets across sessions while still deduping within the same session', async () => {
+  const { api, nav, window: win } = load({
+    claim: false,
+    customFetch: async () => new Response(JSON.stringify({ detail: DISPLACED }), {
+      status: 401,
+      headers: { 'content-type': 'application/json' },
+    }),
+  });
+  const owner = {};
+  win.__averAuthSessionState = { owner, epoch: 1, accountId: 'A', sessionId: 'sid-a' };
+  await api.get('/api/me');
+  // Same-session duplicate is still suppressed.
+  await api.get('/api/me');
+  assert.equal(nav.replaced.length, 1);
+
+  // Switch to B (both via explicit switch or just new session state): B still gets announced once.
+  win.__averAuthSessionState = { owner, epoch: 2, accountId: 'B', sessionId: 'sid-b' };
+  await api.get('/api/me');
+  await api.get('/api/me');
+  assert.equal(nav.replaced.length, 2);
+});
+
+test('M2: stale 401 from same account with prior session_id or prior provider owner is rejected', async () => {
+  let callIndex = 0;
+  let winRef;
+  const owner1 = { id: 1 };
+  const owner2 = { id: 2 };
+  const sid1Token = fakeJwt({ sub: 'same-user', session_id: 'sid-1' });
+  const sid2Token = fakeJwt({ sub: 'same-user', session_id: 'sid-2' });
+  let currentToken = sid1Token;
+
+  const { api, nav, window: win } = load({
+    claim: true,
+    customFetch: async () => {
+      callIndex += 1;
+      if (callIndex === 1) {
+        // Same user re-logs in -> new JWT session_id while request 1 was in flight.
+        currentToken = sid2Token;
+        winRef.__averAuthSessionState = { owner: owner1, epoch: 2, accountId: 'same-user', sessionId: 'sid-2' };
+      } else if (callIndex === 2) {
+        // Provider remounted -> new owner object even for same account & session.
+        winRef.__averAuthSessionState = { owner: owner2, epoch: 3, accountId: 'same-user', sessionId: 'sid-2' };
+      }
+      return new Response(JSON.stringify({ detail: DISPLACED }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+  win.getSupabase = () => ({ auth: { getSession: async () => ({ data: { session: { access_token: currentToken } } }) } });
+  winRef = win;
+
+  win.__averAuthSessionState = { owner: owner1, epoch: 1, accountId: 'same-user', sessionId: 'sid-1' };
+  assert.equal(await api.get('/api/trial/status'), null);
+  assert.equal(nav.events.length, 0);
+
+  // Request 2 started under owner1/sid-2, settled after provider remounted to owner2 -> also ignored.
+  assert.equal(await api.get('/api/trial/status'), null);
+  assert.equal(nav.events.length, 0);
+
+  // Request 3 started under owner2/sid-2 and settled under owner2/sid-2 -> fires normally.
+  assert.equal(await api.get('/api/trial/status'), null);
+  assert.equal(nav.events.length, 1);
+  assert.equal(nav.events[0].detail.sessionId, 'sid-2');
+});

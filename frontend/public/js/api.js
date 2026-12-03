@@ -145,15 +145,47 @@
     } catch (_) { return null; }
   }
 
-  // Several calls can be refused at once: one announcement per page.
-  var _displacedAnnounced = false;
+  function _jwtSessionId(accessToken) {
+    try {
+      var payload = String(accessToken || '').split('.')[1];
+      if (!payload) return null;
+      var claims = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
+      return typeof claims.session_id === 'string' && claims.session_id ? claims.session_id : null;
+    } catch (_) { return null; }
+  }
+
+  // Several calls can be refused at once: one announcement per displaced session.
+  var _displacedAnnouncedKey = null;
+  function _displacedScopeKey(originAuth) {
+    if (!originAuth) return '__none__';
+    if (originAuth.hasProvider || originAuth.sessionId) {
+      return String(originAuth.epoch == null ? '' : originAuth.epoch)
+        + '|' + String(originAuth.accountId == null ? '' : originAuth.accountId)
+        + '|' + String(originAuth.sessionId == null ? '' : originAuth.sessionId);
+    }
+    return '__no_provider__';
+  }
+  try {
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('aver:auth-session-switch', function () {
+        _displacedAnnouncedKey = null;
+      });
+    }
+  } catch (_) {}
+
   function _announceDisplaced(detail, originAuth) {
-    if (_displacedAnnounced) return;
-    _displacedAnnounced = true;
+    var scopeKey = _displacedScopeKey(originAuth);
+    if (_displacedAnnouncedKey === scopeKey) return;
+    _displacedAnnouncedKey = scopeKey;
     var claimed = false;
     var at = typeof detail.displaced_at === 'string' ? detail.displaced_at : null;
-    var eventDetail = originAuth
-      ? { displacedAt: at, authEpoch: originAuth.epoch, accountId: originAuth.accountId }
+    var eventDetail = (originAuth && (originAuth.hasProvider || originAuth.sessionId))
+      ? {
+          displacedAt: at,
+          authEpoch: originAuth.epoch,
+          accountId: originAuth.accountId,
+          sessionId: originAuth.sessionId,
+        }
       : { displacedAt: at };
     try {
       claimed = !window.dispatchEvent(new CustomEvent('aver:session-displaced', {
@@ -262,8 +294,20 @@
 
     var _authState = /** @type {any} */ (window).__averAuthSessionState;
     var _originAuth = _authState
-      ? { epoch: _authState.epoch, accountId: _authState.accountId }
-      : null;
+      ? {
+          hasProvider: true,
+          owner: _authState.owner || null,
+          epoch: _authState.epoch,
+          accountId: _authState.accountId,
+          sessionId: _authState.sessionId || null,
+        }
+      : {
+          hasProvider: false,
+          owner: null,
+          epoch: null,
+          accountId: undefined,
+          sessionId: null,
+        };
 
     var token;
     if (opts && opts.assertSessionOwner) {
@@ -277,6 +321,8 @@
         ? _lastToken
         : await _getAuthToken();
     }
+    var _tokenSid = _jwtSessionId(token);
+    if (_tokenSid && !_originAuth.sessionId) _originAuth.sessionId = _tokenSid;
     var headers = /** @type {Record<string, string>} */ ({});
 
     // ADR-012 §2 — correlation id browser → FastAPI (middleware echoes it;
@@ -345,7 +391,17 @@
       }
       if (!displaced) return false;
       var _curAuth = /** @type {any} */ (window).__averAuthSessionState;
-      if (_originAuth && (!_curAuth || _curAuth.epoch !== _originAuth.epoch || _curAuth.accountId !== _originAuth.accountId)) {
+      if (_originAuth.hasProvider) {
+        if (
+          !_curAuth
+          || (_originAuth.owner && _curAuth.owner !== _originAuth.owner)
+          || _curAuth.epoch !== _originAuth.epoch
+          || _curAuth.accountId !== _originAuth.accountId
+          || (_originAuth.sessionId && _curAuth.sessionId && _curAuth.sessionId !== _originAuth.sessionId)
+        ) {
+          return true;
+        }
+      } else if (_originAuth.sessionId && _curAuth && _curAuth.sessionId && _curAuth.sessionId !== _originAuth.sessionId) {
         return true;
       }
       _announceDisplaced(displaced, _originAuth);
@@ -480,8 +536,8 @@
     // which can hold a "/"), plus opts ({noRedirect:true} on public pages).
     /** @template T @param {string} path @param {*} [body] @param {Record<string,string>} [hdrs] @param {*} [opts] @returns {Promise<T>} */
     deleteWith: function (path, body, hdrs, opts) { return _apiRequest('DELETE', path, body, false, hdrs, opts); },
-    // U-07: sign-out drops the keepalive token so no later request reuses it.
-    clearAuthCache: function () { _lastToken = null; },
+    // U-07: sign-out drops the keepalive token and displaced notice key cleanly.
+    clearAuthCache: function () { _lastToken = null; _displacedAnnouncedKey = null; },
   };
 
   // Expose only what the page scripts need

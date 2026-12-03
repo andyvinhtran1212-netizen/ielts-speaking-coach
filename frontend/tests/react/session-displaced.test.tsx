@@ -4,6 +4,7 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { GoTrueClient } from '@supabase/auth-js';
 import { AuthProvider, useAuth } from '@/lib/auth/auth-provider';
 import { registerDraftSaver, resetDraftSavers } from '@/lib/auth/draft-savers.mjs';
 import { rememberDisplaced, SESSION_DISPLACED_EVENT } from '@/lib/auth/session-claim.mjs';
@@ -40,6 +41,7 @@ beforeEach(() => {
   getSession.mockImplementation(async () => ({ data: { session: { user: { id: 'A', email: 'minhanh@example.com' } } } }));
   Object.defineProperty(window, 'getSupabase', {
     configurable: true,
+    writable: true,
     value: () => ({ auth: { getSession, signOut, onAuthStateChange: () => ({ data: { subscription: { unsubscribe: vi.fn() } } }) } }),
   });
 });
@@ -105,6 +107,7 @@ describe('AuthProvider on session_displaced', () => {
     await screen.findByText('signed-in:A');
     const staleEpoch = (window as any).__averAuthSessionState.epoch;
     await act(async () => {
+      getSession.mockImplementation(async () => ({ data: { session: { user: { id: 'B', email: 'b@example.com' } } } }));
       authListener?.('SIGNED_IN', { user: { id: 'B', email: 'b@example.com' } });
       window.dispatchEvent(new CustomEvent(SESSION_DISPLACED_EVENT, {
         cancelable: true,
@@ -166,6 +169,7 @@ describe('AuthProvider on session_displaced', () => {
     expect(signOut).not.toHaveBeenCalled();
 
     // Session switches to Account B before Account A's draft flush settles.
+    getSession.mockImplementation(async () => ({ data: { session: { user: { id: 'B', email: 'b@example.com' } } } }));
     await act(async () => {
       authListener?.('SIGNED_IN', { user: { id: 'B', email: 'b@example.com' } });
       await new Promise((r) => setTimeout(r, 0));
@@ -243,6 +247,7 @@ describe('AuthProvider on session_displaced', () => {
     expect(delayedSignOut).toHaveBeenCalledTimes(1);
 
     await act(async () => {
+      getSession.mockImplementation(async () => ({ data: { session: { user: { id: 'B', email: 'b@example.com' } } } }));
       authListener?.('SIGNED_IN', { user: { id: 'B', email: 'b@example.com' } });
       resolveSignOut();
       for (let i = 0; i < 6; i += 1) await new Promise((r) => setTimeout(r, 0));
@@ -255,6 +260,7 @@ describe('AuthProvider on session_displaced', () => {
 
     // Unchanged session whose local signOut emits SIGNED_OUT(null) still completes cleanup + 8c redirect.
     delayedSignOut.mockImplementationOnce(async () => {
+      getSession.mockImplementation(async () => ({ data: { session: null } }));
       authListener?.('SIGNED_OUT', null);
       return { error: null };
     });
@@ -269,6 +275,121 @@ describe('AuthProvider on session_displaced', () => {
     expect(clearAuthCache).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem('sb-test-auth-token')).toBeNull();
     expect(replace).toHaveBeenCalledWith('/login?notice=displaced');
+  });
+
+  it('M1+M3: preserves real GoTrueClient B persisted session when A revoke suspends, and still announces B displacement afterwards', async () => {
+    stubLocation();
+    vi.resetModules();
+    delete (window as any).api;
+    (window as any).__AVER_RUNTIME_CONFIG__ = { apiBase: 'https://api.test' };
+    await import('@/public/js/api.js');
+
+    const b64 = (obj: Record<string, unknown>) =>
+      btoa(JSON.stringify(obj)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const makeJwt = (sub: string, sessionId: string) =>
+      `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub, session_id: sessionId, exp: Math.floor(Date.now() / 1000) + 3600 })}.sig`;
+
+    const tokenA = makeJwt('user-A', 'sid-A');
+    const tokenB = makeJwt('user-B', 'sid-B');
+    let resolveLogoutA!: () => void;
+    let logoutCalled = 0;
+
+    const customFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/auth/v1/logout')) {
+        logoutCalled += 1;
+        await new Promise<void>((resolve) => { resolveLogoutA = resolve; });
+        return new Response(null, { status: 204 });
+      }
+      if (url.includes('/auth/v1/user')) {
+        const auth = String((init?.headers as Record<string, string>)?.Authorization || '');
+        const id = auth.includes(tokenB) ? 'user-B' : 'user-A';
+        return new Response(JSON.stringify({ id, email: `${id}@example.com` }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      // API calls return 401 session_displaced
+      return new Response(
+        JSON.stringify({ detail: { error_code: 'session_displaced', displaced_at: '2026-12-03T10:00:00Z' } }),
+        { status: 401, headers: { 'content-type': 'application/json' } },
+      );
+    });
+    vi.stubGlobal('fetch', customFetch);
+
+    const realClient = new GoTrueClient({
+      url: 'https://example.supabase.co/auth/v1',
+      storageKey: 'sb-real-displaced-auth-token',
+      storage: window.localStorage,
+      autoRefreshToken: false,
+      persistSession: true,
+      detectSessionInUrl: false,
+      fetch: customFetch as any,
+    });
+    await realClient.setSession({ access_token: tokenA, refresh_token: 'ref-A' });
+
+    const navReplace = vi.fn();
+    Object.defineProperty(window, 'getSupabase', {
+      configurable: true,
+      writable: true,
+      value: () => ({ auth: realClient }),
+    });
+    const realWin = window;
+    vi.stubGlobal('window', new Proxy(realWin, {
+      get: (target, key) => (key === 'location'
+        ? {
+            get pathname() { return realWin.location.pathname; },
+            get search() { return realWin.location.search; },
+            get hash() { return realWin.location.hash; },
+            get origin() { return realWin.location.origin; },
+            replace: navReplace,
+          }
+        : Reflect.get(target, key, target)),
+      set: (target, key, value) => Reflect.set(target, key, value, target),
+    }));
+
+    render(<AuthProvider><View /></AuthProvider>);
+    await screen.findByText('signed-in:user-A');
+
+    // A hits 401 session_displaced via real api.js -> GoTrueClient.admin.signOut(/logout) hangs.
+    await act(async () => {
+      await (window as any).api.get('/api/me');
+      for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(logoutCalled).toBe(1);
+
+    // While A's /logout is suspended, B signs in via real GoTrueClient.setSession.
+    await act(async () => {
+      await realClient.setSession({ access_token: tokenB, refresh_token: 'ref-B' });
+      for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0));
+    });
+    await screen.findByText('signed-in:user-B');
+
+    // Now A's /logout settles: GoTrueClient's B persisted session MUST survive intact!
+    await act(async () => {
+      resolveLogoutA();
+      for (let i = 0; i < 6; i += 1) await new Promise((r) => setTimeout(r, 0));
+    });
+
+    const afterA = await realClient.getSession();
+    expect(afterA.data.session?.user?.id).toBe('user-B');
+    expect(afterA.data.session?.access_token).toBe(tokenB);
+    expect(localStorage.getItem('sb-real-displaced-auth-token')).toContain(tokenB);
+    expect(navReplace).not.toHaveBeenCalled();
+
+    // Now B genuinely receives 401 session_displaced (M1): api.js STILL announces B cleanly and logs out B!
+    await act(async () => {
+      const apiPromise = (window as any).api.get('/api/me');
+      for (let i = 0; i < 6; i += 1) await new Promise((r) => setTimeout(r, 0));
+      resolveLogoutA?.();
+      await apiPromise;
+      for (let i = 0; i < 6; i += 1) await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(navReplace).toHaveBeenCalledWith('/login?notice=displaced');
+    expect(localStorage.getItem('sb-real-displaced-auth-token')).toBeNull();
+    delete (window as any).__AVER_RUNTIME_CONFIG__;
+    delete (window as any).api;
   });
 });
 

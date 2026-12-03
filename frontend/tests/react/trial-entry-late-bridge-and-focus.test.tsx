@@ -543,16 +543,22 @@ describe('PR #2822 — late runtime bridge recovery and focus retention', () => 
     }
   });
 
-  it('keeps sessionGeneration, trial fetch count, and CTA focus unchanged on same-session SIGNED_IN/TOKEN_REFRESHED echoes', async () => {
+  it('keeps sessionGeneration, trial fetch count, and CTA focus unchanged on same-session echoes, yet aborts on new same-user session_id', async () => {
+    const b64 = (obj: Record<string, unknown>) =>
+      btoa(JSON.stringify(obj)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const makeJwt = (sub: string, sessionId: string) =>
+      `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub, session_id: sessionId })}.sig`;
+
     let authListener: ((event: string, session: unknown) => void) | null = null;
     const calls: string[] = [];
-    const sessionU1 = { user: { id: 'u-same', email: 'same@test.example' }, access_token: 'tok-1' };
+    const signals: AbortSignal[] = [];
+    const sessionU1Sid1 = { user: { id: 'u-same', email: 'same@test.example' }, access_token: makeJwt('u-same', 'sid-1') };
 
     Object.defineProperty(window, 'getSupabase', {
       configurable: true,
       value: () => ({
         auth: {
-          getSession: vi.fn(async () => ({ data: { session: sessionU1 } })),
+          getSession: vi.fn(async () => ({ data: { session: sessionU1Sid1 } })),
           onAuthStateChange: (cb: (event: string, session: unknown) => void) => {
             authListener = cb;
             return { data: { subscription: { unsubscribe: vi.fn() } } };
@@ -563,8 +569,9 @@ describe('PR #2822 — late runtime bridge recovery and focus retention', () => 
     Object.defineProperty(window, 'api', {
       configurable: true,
       value: {
-        getWith: async (path: string) => {
+        getWith: async (path: string, _hdrs?: unknown, opts?: { signal?: AbortSignal }) => {
           calls.push(path);
+          if (opts?.signal) signals.push(opts.signal);
           if (path === '/api/trial/public-config') return OPEN_CONFIG;
           if (path === '/api/trial/status') return { open: true, eligible: true };
           throw new Error(`unexpected ${path}`);
@@ -585,16 +592,124 @@ describe('PR #2822 — late runtime bridge recovery and focus retention', () => 
     trialCta.focus();
     expect(document.activeElement).toBe(trialCta);
 
+    // Same session_id refresh: preserves focus and triggers zero extra fetches.
     calls.length = 0;
     await act(async () => {
-      authListener?.('TOKEN_REFRESHED', { user: { id: 'u-same', email: 'same@test.example' }, access_token: 'tok-2' });
-      authListener?.('SIGNED_IN', { user: { id: 'u-same', email: 'same@test.example' }, access_token: 'tok-2' });
+      authListener?.('TOKEN_REFRESHED', { user: { id: 'u-same', email: 'same@test.example' }, access_token: makeJwt('u-same', 'sid-1') });
+      authListener?.('SIGNED_IN', { user: { id: 'u-same', email: 'same@test.example' }, access_token: makeJwt('u-same', 'sid-1') });
     });
     await flushMicrotasks();
 
     expect(calls).toEqual([]);
     expect(screen.getByRole('link', { name: /Chấm thử một bài miễn phí/ })).toBe(trialCta);
     expect(document.activeElement).toBe(trialCta);
+
+    // Same user with a brand-new login session_id: triggers switch, updates sessionId, and refreshes trial state.
+    const prevEpoch = (window as any).__averAuthSessionState.epoch;
+    await act(async () => {
+      authListener?.('SIGNED_IN', { user: { id: 'u-same', email: 'same@test.example' }, access_token: makeJwt('u-same', 'sid-2') });
+    });
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    expect((window as any).__averAuthSessionState.epoch).toBeGreaterThan(prevEpoch);
+    expect((window as any).__averAuthSessionState.sessionId).toBe('sid-2');
+    expect(calls).toEqual(['/api/trial/public-config', '/api/trial/status']);
+  });
+
+  it('M4: pauses stale trial CTA on Activity reveal before getSession resolves, and republishes state + refreshes once when INITIAL_SESSION settles first', async () => {
+    const activeSession = { user: { id: 'u-act-1', email: 'a1@test.example' }, access_token: 'tok-act-1' };
+    let authListener: ((event: string, session: unknown) => void) | null = null;
+    let resolveRevealGetSession!: (v: unknown) => void;
+    let getSessionCount = 0;
+    let eligible = true;
+    const statusCalls: string[] = [];
+
+    Object.defineProperty(window, 'getSupabase', {
+      configurable: true,
+      value: () => ({
+        auth: {
+          getSession: vi.fn(() => {
+            getSessionCount += 1;
+            if (getSessionCount === 1) return Promise.resolve({ data: { session: activeSession } });
+            return new Promise((resolve) => { resolveRevealGetSession = resolve; });
+          }),
+          onAuthStateChange: (cb: (event: string, session: unknown) => void) => {
+            authListener = cb;
+            return { data: { subscription: { unsubscribe: vi.fn() } } };
+          },
+        },
+      }),
+    });
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        getWith: async (path: string) => {
+          if (path === '/api/trial/public-config') return OPEN_CONFIG;
+          if (path === '/api/trial/status') {
+            statusCalls.push(path);
+            return { open: true, eligible };
+          }
+          throw new Error(`unexpected ${path}`);
+        },
+      },
+    });
+
+    const view = render(
+      <Activity mode="visible">
+        <HomeFrame>
+          <HomeHeroActions coursesHref="/courses" secondaryHref="/library" secondaryLabel="Đọc thử Thư viện miễn phí" />
+        </HomeFrame>
+      </Activity>,
+    );
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(screen.getByRole('link', { name: /Chấm thử một bài miễn phí/ })).toBeTruthy();
+    expect(statusCalls).toHaveLength(1);
+
+    // Hide Activity -> clears live session state and transitions to paused/initial-loading.
+    view.rerender(
+      <Activity mode="hidden">
+        <HomeFrame>
+          <HomeHeroActions coursesHref="/courses" secondaryHref="/library" secondaryLabel="Đọc thử Thư viện miễn phí" />
+        </HomeFrame>
+      </Activity>,
+    );
+    expect((window as any).__averAuthSessionState).toBeNull();
+
+    // Reveal Activity while deferred getSession() is still pending: stale CTA must stay hidden (paused).
+    eligible = false;
+    statusCalls.length = 0;
+    view.rerender(
+      <Activity mode="visible">
+        <HomeFrame>
+          <HomeHeroActions coursesHref="/courses" secondaryHref="/library" secondaryLabel="Đọc thử Thư viện miễn phí" />
+        </HomeFrame>
+      </Activity>,
+    );
+    expect(screen.queryByRole('link', { name: /Chấm thử một bài miễn phí/ })).toBeNull();
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByRole('link', { name: /Chấm thử một bài miễn phí/ })).toBeNull();
+    expect(statusCalls).toHaveLength(0);
+
+    // INITIAL_SESSION fires BEFORE getSession() resolves: must restore __averAuthSessionState & trigger 1 fresh trial-status read.
+    await act(async () => {
+      authListener?.('INITIAL_SESSION', activeSession);
+    });
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    expect((window as any).__averAuthSessionState?.accountId).toBe('u-act-1');
+    expect(statusCalls).toHaveLength(1);
+    expect(screen.queryByRole('link', { name: /Chấm thử một bài miễn phí/ })).toBeNull();
+
+    // Deferred getSession() later settles with the same session -> zero duplicate /api/trial/status read.
+    await act(async () => {
+      resolveRevealGetSession({ data: { session: activeSession } });
+    });
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(statusCalls).toHaveLength(1);
   });
 
   it('resubscribes onAuthStateChange and revalidates getSession() when React Activity transitions hidden -> visible', async () => {
