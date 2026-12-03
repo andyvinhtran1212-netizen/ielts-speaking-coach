@@ -28,6 +28,7 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const RESOLVER = path.join(ROOT, 'scripts/hooks/lib/resolve-python.sh');
 const HOOK = path.join(ROOT, 'scripts/hooks/pre-push');
 const INSTALL = path.join(ROOT, 'scripts/hooks/install.sh');
+const PREFLIGHT = path.join(ROOT, 'scripts/hooks/pr-metadata-preflight.py');
 
 const run = (cwd) => execFileSync('bash', [RESOLVER], { cwd, encoding: 'utf8' }).trim();
 
@@ -314,4 +315,225 @@ describe('hook pre-push của repo', () => {
       }
     });
   }
+});
+
+describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata preflight', () => {
+  function setupFastPathRepo() {
+    const temp = mkdtempSync(path.join(tmpdir(), 'hook-fastpath-'));
+    const main = path.join(temp, 'main');
+    const remote = path.join(temp, 'remote.git');
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+    for (const key of Object.keys(env)) {
+      if (key.startsWith('GIT_') && !['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM'].includes(key)) delete env[key];
+    }
+    const git = (cwd, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+
+    mkdirSync(main);
+    git(temp, 'init', '--bare', '-q', remote);
+    git(main, 'init', '-qb', 'staging');
+    git(main, 'config', 'user.name', 'Hook Owner');
+    git(main, 'config', 'user.email', 'hook-owner@example.test');
+    git(main, 'remote', 'add', 'origin', remote);
+
+    const hookDir = path.join(main, 'scripts/hooks');
+    mkdirSync(path.join(hookDir, 'lib'), { recursive: true });
+    for (const [source, relative] of [
+      [HOOK, 'pre-push'],
+      [INSTALL, 'install.sh'],
+      [RESOLVER, 'lib/resolve-python.sh'],
+      [PREFLIGHT, 'pr-metadata-preflight.py'],
+    ]) {
+      copyFileSync(source, path.join(hookDir, relative));
+      chmodSync(path.join(hookDir, relative), 0o755);
+    }
+
+    mkdirSync(path.join(main, 'backend/scripts'), { recursive: true });
+    writeFileSync(path.join(main, 'backend/.gitkeep'), '');
+    writeFileSync(path.join(main, 'backend/scripts/validate_specs.py'), [
+      'import os, pathlib, sys',
+      'marker = os.environ.get("HOOK_SPEC_MARKER")',
+      'if marker: pathlib.Path(marker).write_text("ran", encoding="utf-8")',
+      'if os.environ.get("HOOK_SPEC_FAIL") == "1": sys.exit(1)',
+      'sys.exit(0)',
+    ].join('\n'));
+    git(main, 'add', '.');
+    git(main, 'commit', '-qm', 'base staging');
+    git(main, 'push', '--no-verify', '-q', 'origin', 'staging');
+
+    execFileSync('bash', [path.join(hookDir, 'install.sh')], { cwd: main, env });
+
+    const pyDir = path.join(main, 'backend/venv/bin');
+    mkdirSync(pyDir, { recursive: true });
+    const python = path.join(pyDir, 'python');
+    writeFileSync(python, [
+      '#!/usr/bin/env bash',
+      'set -euo pipefail',
+      'if [ "${1:-}" = "-c" ]; then',
+      '  if [ "${2:-}" = "import yaml" ] || [ "${2:-}" = "import pytest" ]; then exit 0; fi',
+      '  exit 0',
+      'fi',
+      'if [ "${1:-}" = "-m" ] && [ "${2:-}" = "pytest" ]; then',
+      '  if [ -n "${HOOK_PYTEST_MARKER:-}" ]; then echo "ran" > "$HOOK_PYTEST_MARKER"; fi',
+      '  exit "${HOOK_PYTEST_EXIT:-0}"',
+      'fi',
+      'exec python3 "$@"',
+    ].join('\n'));
+    chmodSync(python, 0o755);
+
+    const pytestMarker = path.join(temp, 'pytest.marker');
+    const specMarker = path.join(temp, 'spec.marker');
+    env.HOOK_PYTEST_MARKER = pytestMarker;
+    env.HOOK_SPEC_MARKER = specMarker;
+
+    const commitFiles = (files, msg = 'topic change') => {
+      for (const [rel, body] of Object.entries(files)) {
+        const abs = path.join(main, rel);
+        mkdirSync(path.dirname(abs), { recursive: true });
+        writeFileSync(abs, body);
+      }
+      git(main, 'add', ...Object.keys(files));
+      git(main, 'commit', '-qm', msg);
+      return git(main, 'rev-parse', 'HEAD');
+    };
+
+    const resetMarkers = () => {
+      for (const m of [pytestMarker, specMarker]) {
+        if (existsSync(m)) rmSync(m);
+      }
+    };
+
+    return { temp, main, remote, env, git, commitFiles, resetMarkers, pytestMarker, specMarker };
+  }
+
+  test('skips full pytest on pure frontend UI/model/test diff and prints K-08 preflight units', () => {
+    const { temp, main, env, git, commitFiles, pytestMarker, specMarker } = setupFastPathRepo();
+    try {
+      git(main, 'checkout', '-qb', 'topic/fe-only');
+      const sha = commitFiles({
+        'frontend/app/demo/page.tsx': 'export default function Page() { return null; }\n',
+        'frontend/components/btn.tsx': 'export const Btn = () => null;\n',
+        'frontend/lib/helper.mjs': 'export const x = 1;\n',
+        'frontend/public/css/demo.css': '.demo { color: red; }\n',
+        'frontend/tests/react/btn.test.tsx': 'export {};\n',
+        'frontend/tests/helper.test.mjs': 'export {};\n',
+      });
+      const out = execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/fe-only'], {
+        cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.equal(existsSync(pytestMarker), false, 'pytest must be skipped for pure frontend UI/model/test diff');
+      assert.equal(existsSync(specMarker), false, 'validate_specs.py not needed when specs/ untouched');
+      assert.match(out, /skipping full backend pytest/);
+      assert.match(out, new RegExp(`${sha.slice(0, 12)}:frontend/app/demo/page\\.tsx`));
+      assert.match(out, /Joined: implementation=/);
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  test('runs validate_specs.py and skips pytest on topic spec .md diff, blocking on invalid specs', () => {
+    const { temp, main, remote, env, git, commitFiles, resetMarkers, pytestMarker, specMarker } = setupFastPathRepo();
+    try {
+      git(main, 'checkout', '-qb', 'topic/spec-only');
+      commitFiles({ 'specs/0099-demo/spec.md': '# Demo\n' });
+      const out = execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/spec-only'], {
+        cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.equal(existsSync(specMarker), true, 'validate_specs.py must run when specs/ changes');
+      assert.equal(existsSync(pytestMarker), false, 'pytest must be skipped for topic spec .md diff');
+      assert.match(out, /skipping full backend pytest/);
+
+      resetMarkers();
+      commitFiles({ 'specs/0099-demo/plan.md': '# Plan\n' }, 'second spec edit');
+      assert.throws(() => execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/spec-only'], {
+        cwd: main, env: { ...env, HOOK_SPEC_FAIL: '1' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      }), (err) => {
+        assert.match(String(err.stdout), /BLOCKED: spec validation failed/);
+        return true;
+      });
+      assert.notEqual(
+        git(remote, 'rev-parse', 'refs/heads/topic/spec-only'),
+        git(main, 'rev-parse', 'HEAD'),
+      );
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  for (const [label, relPath] of [
+    ['frontend/types/api.d.ts', 'frontend/types/api.d.ts'],
+    ['frontend/lib/admin-grammar-revision-model.ts', 'frontend/lib/admin-grammar-revision-model.ts'],
+    ['frontend/tests/fixtures/data.json', 'frontend/tests/fixtures/data.json'],
+    ['specs/README.md', 'specs/README.md'],
+    ['specs/_meta/rules.md', 'specs/_meta/rules.md'],
+    ['specs/_templates/spec.md', 'specs/_templates/spec.md'],
+    ['specs/0019-grammar-audit-remediation/source-scope.json', 'specs/0019-grammar-audit-remediation/source-scope.json'],
+    ['specs/0032-admin-aal2-staff-guard/rollout.md', 'specs/0032-admin-aal2-staff-guard/rollout.md'],
+    ['backend/app.py', 'backend/app.py'],
+    ['docs/note.md', 'docs/note.md'],
+  ]) {
+    test(`fails closed and runs pytest when ${label} changes`, () => {
+      const { temp, main, env, git, commitFiles, pytestMarker } = setupFastPathRepo();
+      try {
+        git(main, 'checkout', '-qb', 'topic/fail-closed');
+        commitFiles({ [relPath]: 'changed\n' });
+        execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/fail-closed'], {
+          cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        assert.equal(existsSync(pytestMarker), true, `pytest must run for ${label}`);
+      } finally {
+        rmSync(temp, { recursive: true, force: true });
+      }
+    });
+  }
+
+  test('fails closed for staging/main pushes, tags, deletes, PREPUSH_FORCE=1, and direct empty stdin', () => {
+    const { temp, main, env, git, commitFiles, resetMarkers, pytestMarker } = setupFastPathRepo();
+    try {
+      git(main, 'checkout', '-qb', 'topic/guards');
+      commitFiles({ 'frontend/app/safe/page.tsx': 'export default function P() { return null; }\n' });
+
+      // PREPUSH_FORCE=1 overrides skip even on frontend-only diff.
+      execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/guards'], {
+        cwd: main, env: { ...env, PREPUSH_FORCE: '1' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.equal(existsSync(pytestMarker), true, 'PREPUSH_FORCE=1 must run pytest');
+
+      // Pushing frontend-only diff directly to staging/main must run pytest.
+      resetMarkers();
+      execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/staging'], {
+        cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.equal(existsSync(pytestMarker), true, 'push to staging must run pytest');
+
+      resetMarkers();
+      execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/main'], {
+        cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.equal(existsSync(pytestMarker), true, 'push to main must run pytest');
+
+      // Tag push must run pytest.
+      resetMarkers();
+      git(main, 'tag', 'v1.0.0');
+      execFileSync('git', ['push', 'origin', 'v1.0.0'], {
+        cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.equal(existsSync(pytestMarker), true, 'tag push must run pytest');
+
+      // Delete push must run pytest.
+      resetMarkers();
+      execFileSync('git', ['push', 'origin', '--delete', 'topic/guards'], {
+        cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.equal(existsSync(pytestMarker), true, 'delete push must run pytest');
+
+      // Direct invocation with empty stdin fails closed and runs pytest.
+      resetMarkers();
+      execFileSync('bash', [path.join(main, 'scripts/hooks/pre-push')], {
+        cwd: main, env, input: '', encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      assert.equal(existsSync(pytestMarker), true, 'empty stdin must fail closed and run pytest');
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  });
 });

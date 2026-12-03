@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Print K-08 PR metadata checklist and exact <sha12>:<path> units for topic branches."""
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+from pathlib import Path
+
+BASE_CANDIDATES = (
+    "refs/remotes/origin/staging",
+    "refs/remotes/swarm-sync/staging",
+    "staging",
+)
+
+
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-C", str(root), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def resolve_base(root: Path, explicit_base: str | None) -> str | None:
+    if explicit_base:
+        res = _git(root, "rev-parse", "--verify", "-q", f"{explicit_base}^{{commit}}")
+        return res.stdout.strip() if res.returncode == 0 else None
+    for candidate in BASE_CANDIDATES:
+        res = _git(root, "rev-parse", "--verify", "-q", f"{candidate}^{{commit}}")
+        if res.returncode == 0:
+            return res.stdout.strip()
+    return None
+
+
+def collect_topic_units(root: Path, base_sha: str, head_sha: str) -> list[str]:
+    rev_list = _git(root, "rev-list", "--reverse", head_sha, "--not", base_sha)
+    if rev_list.returncode != 0:
+        return []
+    units: list[str] = []
+    for rev in rev_list.stdout.splitlines():
+        if not rev:
+            continue
+        parents = _git(root, "rev-list", "--parents", "-n", "1", rev)
+        parent_count = max(0, len(parents.stdout.split()) - 1)
+        diff = _git(
+            root,
+            "diff-tree",
+            *(["--cc"] if parent_count > 1 else []),
+            "--no-commit-id",
+            "--name-only",
+            "-r",
+            rev,
+        )
+        if diff.returncode != 0:
+            continue
+        for rel in diff.stdout.splitlines():
+            if rel and not rel.startswith("specs/"):
+                units.append(f"{rev[:12]}:{rel}")
+    return units
+
+
+def recommended_change_class(units: list[str]) -> str:
+    for unit in units:
+        _, _, path = unit.partition(":")
+        if path.startswith("backend/migrations/"):
+            return "high-risk"
+    return "small (or feature/hotfix matching spec risk)"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path("."))
+    parser.add_argument("--base", default=None)
+    parser.add_argument("--head", default="HEAD")
+    args = parser.parse_args()
+
+    root = args.root.resolve()
+    head_res = _git(root, "rev-parse", "--verify", "-q", f"{args.head}^{{commit}}")
+    if head_res.returncode != 0:
+        return 0
+    head_sha = head_res.stdout.strip()
+    base_sha = resolve_base(root, args.base)
+    if not base_sha:
+        return 0
+
+    units = collect_topic_units(root, base_sha, head_sha)
+    if not units:
+        return 0
+
+    print(f"K-08 PR metadata preflight (base {base_sha[:12]}..{head_sha[:12]}):")
+    print(f"  - Suggested Change class: {recommended_change_class(units)}")
+    print("  - Required metadata lines: 'Change class: <class>' and 'Spec: <SPEC-ID | N/A>'")
+    print("  - Implementation units for '## Requirement coverage' (if citing a feature spec):")
+    for unit in units:
+        print(f"      {unit}")
+    print(f"  - Joined: implementation={','.join(units)}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
