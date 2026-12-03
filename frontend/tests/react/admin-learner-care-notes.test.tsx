@@ -898,7 +898,8 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     // Swap signed-in admin identity while mounted on the same learnerRef, then write new draft.
     me.id = 'admin-2';
     rerender(<AdminLearnerProfile learnerRef={U} />);
-    const draftAdmin2 = screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement;
+    expect(screen.getByText('Đang tải…')).toBeTruthy();
+    const draftAdmin2 = await screen.findByLabelText('Nội dung ghi chú') as HTMLTextAreaElement;
     expect(draftAdmin2.value).toBe('');
     expect(draftAdmin2.disabled).toBe(false);
     fireEvent.change(draftAdmin2, { target: { value: 'Nháp riêng admin 2' } });
@@ -1056,7 +1057,8 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
 
   it('drops A -> B -> A stale POST and A -> B loadDetail callbacks on mounted profile swaps', async () => {
     let resolveCreateA: (v: unknown) => void = () => undefined;
-    let detailCall = 0;
+    let holdDetailRead = false;
+    let heldDetailReads = 0;
     let resolveDetailA: (v: unknown) => void = () => undefined;
 
     api.postWith.mockImplementationOnce(() => new Promise((r) => { resolveCreateA = r; }));
@@ -1073,8 +1075,11 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
           side: { due_notes: [], courses: null, credits_left: null, credits_carried: null },
         });
       }
-      detailCall += 1;
-      if (detailCall === 2) return new Promise((r) => { resolveDetailA = r; });
+      if (holdDetailRead) {
+        holdDetailRead = false;
+        heldDetailReads += 1;
+        return new Promise((r) => { resolveDetailA = r; });
+      }
       return Promise.resolve(detail());
     });
 
@@ -1091,7 +1096,7 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     rerender(<AdminLearnerProfile learnerRef={U} />);
 
     // Write a new draft in the second admin-1 generation, then settle the old admin-1 POST: must be ignored!
-    const draftSecondA = screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement;
+    const draftSecondA = await screen.findByLabelText('Nội dung ghi chú') as HTMLTextAreaElement;
     expect(draftSecondA.value).toBe('');
     fireEvent.change(draftSecondA, { target: { value: 'Nháp A lần 2' } });
     await act(async () => {
@@ -1102,9 +1107,10 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     expect(screen.queryByText('Đã lưu ghi chú chăm sóc.')).toBeNull();
 
     // Verify loadDetail fired by admin-1 write drops if admin swaps admin-1 -> admin-2 while detail GET is pending.
+    holdDetailRead = true;
     api.postWith.mockResolvedValueOnce({ note: { ...editableNote, id: 'note-new-a', body: 'Nháp A lần 2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Lưu ghi chú' }));
-    await waitFor(() => expect(detailCall).toBe(2));
+    await waitFor(() => expect(heldDetailReads).toBe(1));
 
     me.id = 'admin-2';
     rerender(<AdminLearnerProfile learnerRef={U} />);
@@ -1113,5 +1119,63 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
       await Promise.resolve();
     });
     expect(screen.queryByText('Học viên Cũ Của Admin A')).toBeNull();
+  });
+
+  it('reloads same-URL profile when admin session changes while initial loadDetail is pending and drops stale response', async () => {
+    let detailReads = 0;
+    let resolveAdmin1: (v: unknown) => void = () => undefined;
+    let resolveAdmin2: (v: unknown) => void = () => undefined;
+
+    api.getWith.mockImplementation((path: string) => {
+      if (String(path).endsWith('/care-notes')) return Promise.resolve({ items: [editableNote, initialNote] });
+      if (String(path).endsWith('/overview')) {
+        return Promise.resolve({
+          sources_failed: [],
+          alerts: { open: [], checked_off: [], undecided: [] },
+          goal: { admin: { target_band: null, target_date: null }, learner: { target_band: null, exam_date: null }, conflict: false, estimated_band: null },
+          continuity: { weeks: [], streak_days: 0, minutes_this_week: 0, minutes_last_week: 0 },
+          assigned: { on_time: 0, late: 0, missing: 0, undecided: 0, open: [], overdue: [] },
+          scores: { grammar: [], writing: [], speaking: [], mock: [], milestones: null },
+          side: { due_notes: [], courses: null, credits_left: null, credits_carried: null },
+        });
+      }
+      detailReads += 1;
+      if (detailReads === 1) return new Promise((resolve) => { resolveAdmin1 = resolve; });
+      if (detailReads === 2) return new Promise((resolve) => { resolveAdmin2 = resolve; });
+      return Promise.resolve(detail(U, 'Học viên Đổi Lần 3'));
+    });
+
+    const { rerender } = render(<AdminLearnerProfile learnerRef={U} />);
+    expect(screen.getByText('Đang tải…')).toBeTruthy();
+    await waitFor(() => expect(detailReads).toBe(1));
+
+    // Switch admin while initial loadDetail is still pending on the same learnerRef URL.
+    me.id = 'admin-2';
+    rerender(<AdminLearnerProfile learnerRef={U} />);
+    await waitFor(() => expect(detailReads).toBe(2));
+    expect(screen.getByText('Đang tải…')).toBeTruthy();
+
+    // Old admin-1 read resolves first -> must be dropped so admin-2 stays loading for its own response.
+    await act(async () => {
+      resolveAdmin1(detail(U, 'Hồ sơ Của Admin 1'));
+      await Promise.resolve();
+    });
+    expect(screen.queryByText('Hồ sơ Của Admin 1')).toBeNull();
+    expect(screen.getByText('Đang tải…')).toBeTruthy();
+
+    // New admin-2 read resolves -> renders admin-2 profile cleanly instead of staying stuck on Đang tải….
+    await act(async () => {
+      resolveAdmin2(detail(U, 'Hồ sơ Của Admin 2'));
+      await Promise.resolve();
+    });
+    await screen.findByText('Hồ sơ Của Admin 2');
+    expect(screen.queryByText('Hồ sơ Của Admin 1')).toBeNull();
+
+    // Switching back to admin-1 clears the admin-2 snapshot and triggers a fresh loadDetail for the URL.
+    me.id = 'admin-1';
+    rerender(<AdminLearnerProfile learnerRef={U} />);
+    expect(screen.queryByText('Hồ sơ Của Admin 2')).toBeNull();
+    await waitFor(() => expect(detailReads).toBe(3));
+    await screen.findByText('Học viên Đổi Lần 3');
   });
 });
