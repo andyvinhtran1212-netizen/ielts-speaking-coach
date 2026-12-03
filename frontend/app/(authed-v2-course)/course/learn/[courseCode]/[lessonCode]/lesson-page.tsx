@@ -32,14 +32,14 @@ type Phase =
   | { kind: 'ready'; lesson: Lesson }
   | { kind: 'failed'; failure: LessonFailure };
 
-type OutlineLesson = { id: string; code: string; done: boolean };
+type OutlineLesson = { id: string; code: string; done: boolean; lessonNo: number | null };
 const TESTS_HREF = liveHref({ href: '/tests', today: null });
 const COURSE_HREF = liveHref({ href: '/course', today: null });
 
 function parseOutlinePayload(raw: unknown): { title: string | null; lessons: OutlineLesson[] } {
   const data = raw as {
     course?: { title?: unknown };
-    stages?: Array<{ lessons?: Array<{ lesson_id?: unknown; lesson_code?: unknown; state?: unknown }> }>;
+    stages?: Array<{ lessons?: Array<{ lesson_id?: unknown; lesson_code?: unknown; lesson_no?: unknown; state?: unknown }> }>;
   } | null;
   const title = typeof data?.course?.title === 'string' && data.course.title ? data.course.title : null;
   const stages = Array.isArray(data?.stages) ? data.stages : [];
@@ -51,6 +51,7 @@ function parseOutlinePayload(raw: unknown): { title: string | null; lessons: Out
           id: typeof item.lesson_id === 'string' ? item.lesson_id : '',
           code: String(item.lesson_code),
           done: item.state === 'done',
+          lessonNo: typeof item.lesson_no === 'number' && Number.isFinite(item.lesson_no) ? item.lesson_no : null,
         }))
       : []
   ));
@@ -122,12 +123,17 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
   const toc = useMemo(() => (lesson ? tableOfContents(lesson.body) : []), [lesson]);
   const courseProgress = useMemo(() => {
     if (!lesson || lesson.next || !done || !outlineLessons || outlineLessons.length === 0) return null;
-    const finalItem = outlineLessons[outlineLessons.length - 1];
+    let finalItem = outlineLessons[outlineLessons.length - 1];
+    let maxLessonNo = Number.NEGATIVE_INFINITY;
+    for (const item of outlineLessons) {
+      if (item.lessonNo !== null && item.lessonNo >= maxLessonNo) {
+        maxLessonNo = item.lessonNo;
+        finalItem = item;
+      }
+    }
     const isFinalLesson = finalItem.code === lesson.code || (Boolean(finalItem.id) && finalItem.id === lesson.id);
     if (!isFinalLesson) return null;
-    const allDone = outlineLessons.every((item) => (
-      item.code === lesson.code || (item.id && item.id === lesson.id) ? done : item.done
-    ));
+    const allDone = outlineLessons.every((item) => item.done);
     return allDone ? { total: outlineLessons.length } : null;
   }, [lesson, done, outlineLessons]);
 
