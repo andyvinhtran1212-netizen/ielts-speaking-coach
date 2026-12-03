@@ -5,5 +5,5 @@
 - [ ] T003 (G08-T14) Bước cờ bật trong journey `verify-listening-test-session-flow.mjs` và `verify-listening-player-overflow-flow.mjs`; chạy journey cũ ở cờ tắt; sửa và liệt kê test đọc nguồn vỡ có chủ ý. `depends: T002` `owns: frontend/tooling/verify-listening-test-session-flow.mjs, frontend/tooling/verify-listening-player-overflow-flow.mjs`
 - [x] T004 (G08-T23, phần Listening) Route `POST /api/listening/tests/attempts/{attempt_id}/abandon`, sinh lại `types/api.d.ts`, nút "Abandon test" cho đề tự chọn; pytest và journey. `depends: T002` `owns: backend/routers/listening/attempts.py, backend/tests/test_listening_abandon_attempt.py, frontend/types/api.d.ts`
 - [ ] T005 (G08-T13) Nghiệm thu trên staging: chỉ sau khi anh Andy chọn nguồn dữ liệu thử (câu hỏi mở 3); bật cờ trên staging chỉ khi anh Andy gõ duyệt trực tiếp (đổi env/DB staging), chạy Scenario 1–6. `depends: T003, T004`
-- [x] T006 Review độc lập (CR/SA, `/ui-review`) và cập nhật `verification.md`. `depends: T003, T004`
+- [ ] T006 Review độc lập (CR/SA, `/ui-review`) và cập nhật `verification.md`. `depends: T003, T004`
 - [ ] T007 Production: chỉ khi anh Andy nói rõ; giữ nhánh cờ tắt tới khi anh nghiệm thu (gỡ nhánh cũ là G08-T21). `depends: T005, T006`

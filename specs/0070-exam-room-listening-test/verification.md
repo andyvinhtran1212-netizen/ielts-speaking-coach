@@ -80,7 +80,7 @@ Review độc lập lần 1, ngày 23/11/2026 (R142), người review không ph�
 
 ## Release evidence
 
-- Local verification (`origin/staging` @ `462a5bef23ab`, 03/12/2026; T001, T002, T004, T006 đã merge qua #2549/#2639; T003 đang mở ở PR #2879):
+- Local verification (`origin/staging` @ `462a5bef23ab`, 03/12/2026; T001, T002, T004 đã merge qua #2549/#2639; T003 đang mở ở PR #2879; T006 chờ review lần 2 sau T003):
   - Vitest `0066..0073` (`25/25` files, kèm `library-frame.test.tsx` = `26/26`, gồm `listening-test-room*.test.tsx`): `458/458` passed (`452/452` cho riêng `0066..0073`).
   - `node --test` (`exam-room-*.test.mjs` + `writing-draft*.test.mjs`): `89/89` passed (`0` failed, `0` skipped).
   - Backend pytest (`tests/*abandon*`, `tests/*library*`, `tests/*learner_starter*`, gồm `test_listening_abandon_attempt.py`): `354 passed, 33 skipped` (`33` skip trong `test_library_schema.py` do chưa cấu hình PostgreSQL cục bộ).
