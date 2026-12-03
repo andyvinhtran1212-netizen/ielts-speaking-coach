@@ -249,4 +249,85 @@ describe('G09-T20 Đợt 1 — Instructor Shell (FR-100..FR-104)', () => {
       else process.env.ADMIN_FRAME_V2 = prev;
     }
   });
+
+  it('frameV2 hides enrollment-code panel and /instructor/codes fetch on classes/students tabs while legacy preserves them (FR-104)', async () => {
+    nav.search = 'tab=classes';
+    const viewV2 = render(<InstructorDashboard frameV2 />);
+    await screen.findByRole('heading', { name: 'Lớp của tôi', level: 1 });
+    expect(screen.queryByRole('heading', { name: 'Mã ghi danh học viên' })).toBeNull();
+    expect(api.get.mock.calls.some(([path]) => String(path).includes('/instructor/codes'))).toBe(false);
+    viewV2.unmount();
+
+    api.get.mockClear();
+    nav.search = '';
+    render(<InstructorDashboard frameV2={false} />);
+    await screen.findByRole('heading', { name: 'Học viên của tôi', level: 1 });
+    fireEvent.click(screen.getByRole('button', { name: 'Lớp & Mã' }));
+    await screen.findByRole('heading', { name: 'Lớp & Mã ghi danh', level: 1 });
+    expect(screen.getByRole('heading', { name: 'Mã ghi danh học viên' })).toBeTruthy();
+    expect(api.get.mock.calls.some(([path]) => String(path).includes('/instructor/codes'))).toBe(true);
+  });
+
+  it('InstructorTodo Làm mới updates AdminFrame sidebar grading badge and hides partial badge when speaking queue is unavailable', async () => {
+    let writingCount = 3;
+    let speakingPending: number | null = 2;
+    api.getWith.mockImplementation((path: string) => {
+      if (String(path).startsWith('/instructor/attention')) {
+        return Promise.resolve({
+          queues: {
+            writing_review: { count: writingCount, oldest_at: null, overdue: false, error: false, unavailable: false, ai_failed: 0 },
+            speaking_mock_pending: speakingPending === null
+              ? { count: null, oldest_at: null, overdue: false, error: false, unavailable: true }
+              : { count: speakingPending, oldest_at: null, overdue: false, error: false, unavailable: false },
+            course_tests_awaiting_release: { count: 0, oldest_at: null, overdue: false, error: false, unavailable: false },
+            assignments_overdue: { count: 0, oldest_at: null, overdue: false, error: false, unavailable: false },
+            regrade_new: { count: 0, oldest_at: null, overdue: false, error: false, unavailable: false },
+            care_due_today: { count: 0, oldest_at: null, overdue: false, error: false, unavailable: false },
+            entitlements_expiring: { count: 0, oldest_at: null, overdue: false, error: false, unavailable: false },
+          },
+          classes_week: [],
+          attention_learners: [],
+          sources_failed: [],
+          generated_at: '2026-12-03T07:00:00Z',
+        });
+      }
+      return Promise.resolve({ items: [] });
+    });
+
+    render(<AdminFrame role="instructor"><InstructorDashboard frameV2 /></AdminFrame>);
+    const sidebar = screen.getAllByRole('navigation', { name: 'Điều hướng giáo viên' })[0];
+    await waitFor(() => {
+      expect(within(sidebar).getAllByRole('link', { name: /Chấm và duyệt bài/ })[0].textContent).toContain('5');
+    });
+    const refreshBtn = await screen.findByRole('button', { name: 'Làm mới' });
+
+    writingCount = 4;
+    speakingPending = 4;
+    fireEvent.click(refreshBtn);
+    await waitFor(() => {
+      expect(within(sidebar).getAllByRole('link', { name: /Chấm và duyệt bài/ })[0].textContent).toContain('8');
+    });
+
+    speakingPending = null;
+    fireEvent.click(refreshBtn);
+    await waitFor(() => {
+      expect(within(sidebar).getAllByRole('link', { name: /Chấm và duyệt bài/ })[0].textContent).not.toContain('4');
+    });
+  });
+
+  it('reloads InstructorDashboard when same-document ?as_instructor= query changes', async () => {
+    auth.role = 'admin';
+    nav.search = 'tab=students&as_instructor=gv-1';
+    const { rerender } = render(<InstructorDashboard frameV2 />);
+    await screen.findByText('Trần Bình');
+    expect(api.get.mock.calls.some(([path]) => String(path) === '/instructor/students?as_instructor=gv-1')).toBe(true);
+
+    api.get.mockClear();
+    nav.search = 'tab=students&as_instructor=gv-2';
+    rerender(<InstructorDashboard frameV2 />);
+    await waitFor(() => {
+      expect(api.get.mock.calls.some(([path]) => String(path) === '/instructor/students?as_instructor=gv-2')).toBe(true);
+    });
+    expect(screen.getByText(/Đang xem như giảng viên/)).toBeTruthy();
+  });
 });

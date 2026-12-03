@@ -25,7 +25,8 @@ import {
 describe('G09-T20 instructor frame model (FR-100..FR-104)', () => {
   it('builds 5 flat sidebar items with Writing + Speaking pending sum and preserves ?as_instructor=', () => {
     assert.equal(instructorGradingCount({ writing_review: 3, speaking_mock_pending: 2 }), 5);
-    assert.equal(instructorGradingCount({ writing_review: 3, speaking_mock_pending: null }), 3);
+    assert.equal(instructorGradingCount({ writing_review: 3, speaking_mock_pending: null }), null);
+    assert.equal(instructorGradingCount({ writing_review: null, speaking_mock_pending: 2 }), null);
     assert.equal(instructorGradingCount({ writing_review: null, speaking_mock_pending: null }), null);
 
     const nav = instructorStaffNav({ writing_review: 4, speaking_mock_pending: 1 }, '?tab=classes&as_instructor=gv%20a');
@@ -99,7 +100,27 @@ describe('G09-T20 instructor frame model (FR-100..FR-104)', () => {
     assert.ok(data);
     assert.equal(data.ops, null);
     assert.equal(visibleRows(data, 'instructor').length, 7);
-    assert.equal(summaryText(data, 'instructor'), '2 loại việc đang chờ');
+    assert.equal(summaryText(data, 'instructor'), '2 loại việc đang chờ, 4 nguồn chưa có dữ liệu');
     assert.equal(liveHref('/instructor?tab=classes', 'gv 1'), '/instructor?tab=classes&as_instructor=gv%201');
+
+    const emptyKnownWithUnavailable = normalizeAttention({
+      queues: {
+        writing_review: ok(0, { ai_failed: 0 }),
+        speaking_mock_pending: ok(null, { unavailable: true }),
+        course_tests_awaiting_release: ok(null, { unavailable: true }),
+        assignments_overdue: ok(0),
+        regrade_new: ok(0),
+        care_due_today: ok(null, { unavailable: true }),
+        entitlements_expiring: ok(null, { unavailable: true }),
+      },
+      classes_week: [],
+      attention_learners: [],
+      sources_failed: [],
+      generated_at: '2026-12-03T07:00:00Z',
+    }, { role: 'instructor' });
+    assert.ok(emptyKnownWithUnavailable);
+    const summary = summaryText(emptyKnownWithUnavailable, 'instructor');
+    assert.equal(summary.includes('Không còn việc nào đang chờ'), false);
+    assert.equal(summary, 'Các mục đọc được đều trống, 4 nguồn chưa có dữ liệu');
   });
 });

@@ -19,12 +19,13 @@ import asyncio
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Request
 
 from models.admin_search import AdminSearchOut, InstructorSearchOut, SearchIn
 from routers.admin import require_admin
+from routers.instructor import _audit_impersonate
 from services import admin_search, test_data_visibility
-from services.staff_scope import resolve_staff_scope
+from services.staff_scope import resolve_staff_scope, scope_as_instructor
 
 logger = logging.getLogger(__name__)
 
@@ -62,12 +63,21 @@ async def search_admin(body: SearchIn, authorization: Optional[str] = Header(def
 
 
 @router.post("/instructor/search", response_model=InstructorSearchOut)
-async def search_instructor(body: SearchIn, authorization: Optional[str] = Header(default=None)):
+async def search_instructor(
+    body: SearchIn,
+    authorization: Optional[str] = Header(default=None),
+    request: Request = None,  # type: ignore[assignment]
+):
     scope = await resolve_staff_scope(authorization)
+    caller = scope
+    as_x = request.query_params.get("as_instructor") if request is not None else None
+    if as_x and scope.is_admin:
+        scope = await scope_as_instructor(scope, as_x)
+        await asyncio.to_thread(_audit_impersonate, caller.user_id, scope.user_id, request.url.path)
     q = _query(body.q)
-    hide = await asyncio.to_thread(test_data_visibility.hide_for, user_id=scope.user_id, is_admin=scope.is_admin)
+    hide = await asyncio.to_thread(test_data_visibility.hide_for, user_id=caller.user_id, is_admin=caller.is_admin)
     out = await _run(q, role=scope.role, cohort_ids=scope.cohort_ids, hide=hide,
-                     viewer_id=scope.user_id)
+                     viewer_id=None if scope.is_admin else scope.user_id)
     # An admin on the teacher door still gets the teacher shape.
     shaped = {k: out[k] for k in InstructorSearchOut.model_fields}
     shaped["unavailable"] = []   # orders are not part of this door

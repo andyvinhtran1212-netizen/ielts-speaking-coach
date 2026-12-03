@@ -204,4 +204,24 @@ describe('shapeStaffSearch', () => {
     expect(out.groups).toEqual([]);
     expect(out.failed).toEqual(['Đề']);
   });
+
+  it('preserves ?as_instructor= in POST /instructor/search and returned /instructor links (ADMINIA-0074 FR-102/103)', async () => {
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...window.location, assign, search: '?tab=today&as_instructor=gv-7' },
+    });
+    post.mockResolvedValueOnce({
+      learners: [{ title: 'Trần Bình', meta: 'HV7', href: '/instructor' }],
+      classes: [],
+      submissions: [{ title: 'Essay 7', meta: 'Task 2', href: '/instructor/grade?essay_id=e-7' }],
+      sources_failed: [],
+      unavailable: [],
+    });
+    render(<StaffQuickSearch door="instructor" />);
+    await act(async () => { window.dispatchEvent(new CustomEvent(QUICK_SEARCH_OPEN_EVENT)); });
+    await type('bình');
+    expect(post).toHaveBeenCalledWith('/instructor/search?as_instructor=gv-7', { q: 'bình' });
+    const links = screen.getAllByRole('option').map((el) => el.getAttribute('href'));
+    expect(links).toEqual(['/instructor?as_instructor=gv-7', '/instructor/grade?essay_id=e-7&as_instructor=gv-7']);
+  });
 });

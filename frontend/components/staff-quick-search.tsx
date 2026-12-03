@@ -1,6 +1,9 @@
 'use client';
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useSearchParams } from 'next/navigation';
+
+import { readSingleAsInstructor } from '@/lib/admin-frame-model.mjs';
 
 import {
   STAFF_SEARCH_DEBOUNCE_MS,
@@ -49,6 +52,9 @@ function isTyping(target: EventTarget | null) {
 }
 
 export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
+  const searchParams = useSearchParams();
+  const search = searchParams?.toString() || (typeof window !== 'undefined' ? window.location.search : '');
+  const asInstructor = door === 'instructor' ? readSingleAsInstructor(search) : null;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [result, setResult] = useState<StaffSearchResult | null>(null);
@@ -104,7 +110,7 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
 
   const run = (value: string) => {
     const id = ++seq.current;
-    searchStaff(door, value).then(
+    searchStaff(door, value, { asInstructor }).then(
       (out) => {
         if (id !== seq.current) return;
         setResult(out);

@@ -3,6 +3,7 @@ import type { StaffNavGroup, StaffRoleSwitch } from '@/components/ui/shell/staff
 export type InstructorTab = 'today' | 'classes' | 'students' | 'assign' | 'grading';
 
 export const ADMIN_FRAME_V2_BODY_CLASS: 'av-admin-frame-v2';
+export const INSTRUCTOR_ATTENTION_UPDATED_EVENT: 'aver:instructor-attention-updated';
 export const ADMIN_SWITCH_TO: readonly StaffRoleSwitch[];
 export const INSTRUCTOR_SWITCH_TO: readonly StaffRoleSwitch[];
 export const INSTRUCTOR_ADMIN_SWITCH_TO: readonly StaffRoleSwitch[];

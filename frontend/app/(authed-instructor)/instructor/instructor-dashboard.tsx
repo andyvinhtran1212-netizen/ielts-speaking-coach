@@ -7,7 +7,7 @@ import { InstructorTodo } from '@/app/(authed-admin)/(overview)/admin/admin-todo
 import { Dialog } from '@/components/admin-directory-ui';
 import { QuickSearchButton } from '@/components/staff-quick-search';
 import { ThemeToggleButton } from '@/components/theme-toggle-button';
-import { instructorTabFromSearch } from '@/lib/admin-frame-model.mjs';
+import { hasMultipleAsInstructor, instructorTabFromSearch, readSingleAsInstructor } from '@/lib/admin-frame-model.mjs';
 import { getAuthorizationIdentity } from '@/lib/auth-api';
 import { postBrowserJsonAt } from '@/lib/browser-api';
 import { useAuth } from '@/lib/auth/auth-provider';
@@ -59,12 +59,6 @@ function messageOf(caught: unknown) {
   return caught instanceof Error ? caught.message : String(caught || 'Lỗi không xác định.');
 }
 
-function readImpersonation() {
-  const values = new URLSearchParams(window.location.search).getAll('as_instructor');
-  if (values.length > 1) throw new Error('URL có nhiều as_instructor. Hãy mở lại workspace từ trang Admin.');
-  return values[0]?.trim() || null;
-}
-
 function formatDate(value: string | null) {
   if (!value) return '—';
   const parsed = new Date(value);
@@ -85,8 +79,13 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
   const queryKey = searchParams?.toString() ?? '';
   const [tab, setTab] = useState<Tab>(() => (frameV2 ? instructorTabFromSearch(queryKey) : 'roster'));
   const legacyLoadedFor = useRef<string | null>(null);
+  const loadedScopeRef = useRef<string | null>(null);
   const [phase, setPhase] = useState<'loading' | 'ready' | 'denied' | 'error'>('loading');
-  const [asInstructor, setAsInstructor] = useState<string | null>(null);
+  const [accountRole, setAccountRole] = useState<'instructor' | 'admin' | null>(null);
+  const multipleAsInstructor = hasMultipleAsInstructor(queryKey);
+  const asInstructor = accountRole === 'admin' && !multipleAsInstructor ? readSingleAsInstructor(queryKey) : null;
+  const asInstructorRef = useRef<string | null>(asInstructor);
+  asInstructorRef.current = asInstructor;
   const [data, setData] = useState<DataState>(EMPTY_DATA);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [banner, setBanner] = useState<Banner>(null);
@@ -123,13 +122,13 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
     requestId = ++sequence.current,
     ownerId = accountRef.current,
   ) => {
-    if (!ownerId || ownerId !== accountRef.current) return null;
+    if (!ownerId || ownerId !== accountRef.current || target !== asInstructorRef.current) return null;
     setLoadError(null);
     const paths = [
       '/instructor/cohorts',
       '/instructor/students',
       '/instructor/prompts',
-      '/instructor/codes',
+      ...(frameV2 ? [] : ['/instructor/codes']),
       '/instructor/assignments',
       '/instructor/reviews/queue',
     ].map((path) => instructorApiPath(path, target));
@@ -143,30 +142,31 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
         if (result.status === 'rejected') throw result.reason;
         return result.value;
       });
+      const offset = frameV2 ? 0 : 1;
       const normalized: DataState = {
         cohorts: normalizeInstructorCohorts(raw[0]),
         students: normalizeInstructorStudents(raw[1]),
         prompts: normalizeInstructorPrompts(raw[2]),
-        codes: normalizeInstructorCodes(raw[3]),
-        assignments: normalizeInstructorAssignments(raw[4]),
-        queue: normalizeInstructorQueue(raw[5]),
+        codes: frameV2 ? [] : normalizeInstructorCodes(raw[3]),
+        assignments: normalizeInstructorAssignments(raw[3 + offset]),
+        queue: normalizeInstructorQueue(raw[4 + offset]),
       } as DataState;
       if (Object.values(normalized).some((value) => value === null)) {
         throw new Error('Backend trả dữ liệu giảng viên không đúng định dạng.');
       }
-      if (requestId !== sequence.current || ownerId !== accountRef.current) return null;
+      if (requestId !== sequence.current || ownerId !== accountRef.current || target !== asInstructorRef.current) return null;
       setData(normalized);
       setPhase('ready');
       return normalized;
     } catch (caught) {
       if (ownerId === accountRef.current && deny(caught)) return null;
-      if (requestId === sequence.current && ownerId === accountRef.current) {
+      if (requestId === sequence.current && ownerId === accountRef.current && target === asInstructorRef.current) {
         setLoadError(messageOf(caught));
         setPhase((current) => current === 'ready' ? current : 'error');
       }
       return null;
     }
-  }, [deny]);
+  }, [deny, frameV2]);
 
   // W-12: a token refresh that never settles (GoTrue down/hanging) keeps the
   // provider in initial-loading; fail closed to /login instead of waiting forever.
@@ -185,9 +185,15 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
       window.location.replace('/login');
       return;
     }
-    if (status !== 'signed-in' || !user?.id) return;
+    if (status !== 'signed-in' || !user?.id) {
+      setAccountRole(null);
+      return;
+    }
+    let active = true;
     const requestId = ++sequence.current;
     legacyLoadedFor.current = null;
+    loadedScopeRef.current = null;
+    setAccountRole(null);
     resetInactive();
     setPhase('loading');
     setData(EMPTY_DATA);
@@ -203,44 +209,62 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
         if (!ready) throw new Error('Không tải được công cụ kết nối. Hãy tải lại trang.');
         const normalizedProfile = normalizeInstructorProfile(await getAuthorizationIdentity());
         if (!normalizedProfile) throw new Error('Không xác nhận được vai trò tài khoản.');
-        if (requestId !== sequence.current) return;
+        if (!active || requestId !== sequence.current) return;
         if (!['instructor', 'admin'].includes(normalizedProfile.role)) {
           setPhase('denied');
           return;
         }
-        const requested = readImpersonation();
-        const effective = normalizedProfile.role === 'admin' ? requested : null;
-        setAsInstructor(effective);
-        const initialTab = frameV2 ? instructorTabFromSearch(window.location.search) : 'roster';
-        if (frameV2 && initialTab === 'today') {
-          setPhase('ready');
-          return;
-        }
-        const loaded = await loadAll(effective, requestId, user.id);
-        if (loaded && requestId === sequence.current) {
-          legacyLoadedFor.current = `${user.id}:${effective ?? ''}`;
-        }
+        setAccountRole(normalizedProfile.role as 'instructor' | 'admin');
       } catch (caught) {
-        if (requestId === sequence.current && !deny(caught)) {
+        if (active && requestId === sequence.current && !deny(caught)) {
           setLoadError(messageOf(caught));
           setPhase('error');
         }
       }
     })();
-    return () => { sequence.current += 1; drawerSequence.current += 1; };
-  }, [status, user?.id, loadAll, deny, resetInactive, frameV2]);
+    return () => { active = false; sequence.current += 1; drawerSequence.current += 1; };
+  }, [status, user?.id, deny, resetInactive]);
 
   useEffect(() => {
     if (frameV2) setTab(instructorTabFromSearch(queryKey));
   }, [frameV2, queryKey]);
 
   useEffect(() => {
-    if (!frameV2 || phase !== 'ready' || tab === 'today' || status !== 'signed-in' || !user?.id) return;
-    const key = `${user.id}:${asInstructor ?? ''}`;
-    if (legacyLoadedFor.current === key) return;
-    legacyLoadedFor.current = key;
-    void loadAll(asInstructor, undefined, user.id);
-  }, [frameV2, phase, tab, status, user?.id, asInstructor, loadAll]);
+    if (status !== 'signed-in' || !user?.id || !accountRole) return;
+    const scopeKey = `${user.id}:${asInstructor ?? ''}`;
+    if (loadedScopeRef.current !== scopeKey) {
+      loadedScopeRef.current = scopeKey;
+      legacyLoadedFor.current = null;
+      sequence.current += 1;
+      drawerSequence.current += 1;
+      setData(EMPTY_DATA);
+      setBanner(null);
+      setLoadError(null);
+      setDrawerStudentId(null);
+      setDrawerSummary(null);
+      setDrawerError(null);
+      if (!(frameV2 && tab === 'today')) setPhase('loading');
+    }
+    if (multipleAsInstructor) {
+      setLoadError('URL có nhiều as_instructor. Hãy mở lại workspace từ trang Admin.');
+      setPhase('error');
+      return;
+    }
+    if (frameV2 && tab === 'today') {
+      setPhase('ready');
+      return;
+    }
+    if (legacyLoadedFor.current === scopeKey) return;
+    const requestId = ++sequence.current;
+    let live = true;
+    (async () => {
+      const loaded = await loadAll(asInstructor, requestId, user.id);
+      if (live && loaded && requestId === sequence.current) {
+        legacyLoadedFor.current = scopeKey;
+      }
+    })();
+    return () => { live = false; sequence.current += 1; };
+  }, [status, user?.id, accountRole, asInstructor, multipleAsInstructor, frameV2, tab, loadAll]);
 
   const cohortNames = useMemo(() => new Map(data.cohorts.map((cohort) => [cohort.id, cohort.name])), [data.cohorts]);
   const matrix = useMemo(() => buildInstructorMatrix(data.students, data.prompts, data.assignments), [data]);
@@ -313,6 +337,7 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
 
   const mintCodes = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (frameV2) return;
     const values = new FormData(event.currentTarget);
     const cohortId = String(values.get('cohort_id') || '').trim();
     const count = Math.max(1, Math.min(50, Number(values.get('count')) || 1));
@@ -548,19 +573,21 @@ export function InstructorDashboard({ frameV2 = false }: { frameV2?: boolean }) 
           <div className="ins-heading"><div><p>Danh sách phụ trách</p><h1 id="roster-title">Học viên của tôi</h1></div><strong>{data.students.length}</strong></div>
           <div className="ins-card ins-table-wrap"><table className="ins-table"><thead><tr><th>Học viên</th><th>Mã HV</th><th>Lớp</th><th>Tài khoản</th></tr></thead><tbody>
             {data.students.length ? data.students.map((student) => <tr key={student.id} className="is-clickable" onClick={() => void openStudent(student.id)}><td><button type="button" className="ins-row-link">{student.fullName}</button></td><td><code>{student.studentCode}</code></td><td>{cohortLabel(student.cohortId, student.cohortHidden, cohortNames)}</td><td><StatusPill tone={student.userId ? 'success' : 'neutral'}>{student.userId ? 'Đã kích hoạt' : 'Chưa kích hoạt'}</StatusPill></td></tr>)
-              : <EmptyRow columns={4}>Chưa có học viên. Tạo mã ghi danh ở tab “Lớp & Mã”.</EmptyRow>}
+              : <EmptyRow columns={4}>{frameV2 ? 'Chưa có học viên trong các lớp bạn phụ trách.' : 'Chưa có học viên. Tạo mã ghi danh ở tab “Lớp & Mã”.'}</EmptyRow>}
           </tbody></table></div>
         </section>}
 
         {tab === 'classes' && <section aria-labelledby="classes-title">
-          <div className="ins-heading"><div><p>Quản lý roster</p><h1 id="classes-title">Lớp & Mã ghi danh</h1></div></div>
+          <div className="ins-heading"><div><p>Quản lý roster</p><h1 id="classes-title">{frameV2 ? 'Lớp của tôi' : 'Lớp & Mã ghi danh'}</h1></div></div>
           <div className="ins-grid">
             <article className="ins-card"><h2>Lớp của tôi</h2><form className="ins-form-row" onSubmit={createCohort}><label><span>Tên lớp mới</span><input name="name" required placeholder="VD: Lớp IELTS tối T2-4" /></label><button type="submit" disabled={!!pending}>{pending === 'cohort' ? 'Đang tạo…' : 'Tạo lớp'}</button></form>
               <div className="ins-table-wrap"><table className="ins-table"><thead><tr><th>Lớp</th><th>Ngày tạo</th></tr></thead><tbody>{data.cohorts.length ? data.cohorts.map((cohort) => <tr key={cohort.id}><td>{cohort.name}</td><td>{formatDate(cohort.createdAt)}</td></tr>) : <EmptyRow columns={2}>Chưa có lớp.</EmptyRow>}</tbody></table></div>
             </article>
-            <article className="ins-card"><h2>Mã ghi danh học viên</h2><p className="ins-note">Mã cấp quyền học viên; backend luôn chặn cấp role giảng viên.</p><form className="ins-form-row" onSubmit={mintCodes}><label><span>Gắn vào lớp</span><select name="cohort_id"><option value="">Không gắn lớp</option>{data.cohorts.map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}</select></label><label><span>Số mã</span><input name="count" type="number" min="1" max="50" defaultValue="1" /></label><button type="submit" disabled={!!pending}>{pending === 'codes' ? 'Đang tạo…' : 'Tạo mã'}</button></form>
-              <div className="ins-table-wrap"><table className="ins-table"><thead><tr><th>Mã</th><th>Trạng thái</th><th>Lớp</th></tr></thead><tbody>{data.codes.length ? data.codes.map((code) => <tr key={code.id}><td><code className="ins-code">{code.code}</code></td><td><StatusPill tone={code.isUsed ? 'success' : 'neutral'}>{code.isUsed ? 'Đã dùng' : 'Chưa dùng'}</StatusPill></td><td>{cohortLabel(code.cohortId, code.cohortHidden, cohortNames)}</td></tr>) : <EmptyRow columns={3}>Chưa có mã.</EmptyRow>}</tbody></table></div>
-            </article>
+            {!frameV2 && (
+              <article className="ins-card"><h2>Mã ghi danh học viên</h2><p className="ins-note">Mã cấp quyền học viên; backend luôn chặn cấp role giảng viên.</p><form className="ins-form-row" onSubmit={mintCodes}><label><span>Gắn vào lớp</span><select name="cohort_id"><option value="">Không gắn lớp</option>{data.cohorts.map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}</select></label><label><span>Số mã</span><input name="count" type="number" min="1" max="50" defaultValue="1" /></label><button type="submit" disabled={!!pending}>{pending === 'codes' ? 'Đang tạo…' : 'Tạo mã'}</button></form>
+                <div className="ins-table-wrap"><table className="ins-table"><thead><tr><th>Mã</th><th>Trạng thái</th><th>Lớp</th></tr></thead><tbody>{data.codes.length ? data.codes.map((code) => <tr key={code.id}><td><code className="ins-code">{code.code}</code></td><td><StatusPill tone={code.isUsed ? 'success' : 'neutral'}>{code.isUsed ? 'Đã dùng' : 'Chưa dùng'}</StatusPill></td><td>{cohortLabel(code.cohortId, code.cohortHidden, cohortNames)}</td></tr>) : <EmptyRow columns={3}>Chưa có mã.</EmptyRow>}</tbody></table></div>
+              </article>
+            )}
           </div>
         </section>}
 

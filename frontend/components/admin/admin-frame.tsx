@@ -22,6 +22,7 @@ import { runtimeStaffEnvironment, type StaffEnvironment, type StaffRole } from '
 import {
   ADMIN_SWITCH_TO,
   HIDDEN_IMPORT_COPY,
+  INSTRUCTOR_ATTENTION_UPDATED_EVENT,
   adminCurrentHref,
   adminStaffNav,
   attentionCounts,
@@ -50,8 +51,19 @@ type Counts = Record<string, number | null>;
 function useAttentionCounts(enabled: boolean, role: StaffRole, endpoint: string | null): Counts {
   const [counts, setCounts] = useState<Counts>({});
   useEffect(() => {
-    if (!enabled || !endpoint) return undefined;
+    if (!enabled || !endpoint) {
+      setCounts({});
+      return undefined;
+    }
     let live = true;
+    const onUpdated = (event: Event) => {
+      if (role !== 'instructor' || !live) return;
+      const detail = (event as CustomEvent<{ endpoint?: string; body?: unknown }>).detail;
+      if (detail?.endpoint === endpoint) {
+        setCounts(attentionCounts(detail.body));
+      }
+    };
+    window.addEventListener(INSTRUCTOR_ATTENTION_UPDATED_EVENT, onUpdated);
     (async () => {
       try {
         if (!await whenGlobalReady(() => !!window.api?.getWith, 'Admin API')) return;
@@ -64,7 +76,10 @@ function useAttentionCounts(enabled: boolean, role: StaffRole, endpoint: string 
         if (live) setCounts({});
       }
     })();
-    return () => { live = false; };
+    return () => {
+      live = false;
+      window.removeEventListener(INSTRUCTOR_ATTENTION_UPDATED_EVENT, onUpdated);
+    };
   }, [enabled, role, endpoint]);
   return counts;
 }

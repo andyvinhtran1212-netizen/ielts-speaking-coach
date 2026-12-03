@@ -141,13 +141,21 @@ export function visibleRows(data, role = 'admin') {
   });
 }
 
-/** "N loại việc đang chờ[, K nguồn chưa tải được]". */
+/** "N loại việc đang chờ[, K nguồn chưa tải được][, M nguồn chưa có dữ liệu]". */
 export function summaryText(data, role = 'admin') {
   const rows = visibleRows(data, role);
   const waiting = rows.filter((r) => (data.queues[r.key]?.count ?? 0) > 0).length;
   const failed = rows.filter((r) => data.queues[r.key]?.state === 'error').length;
-  const head = waiting ? `${waiting} loại việc đang chờ` : 'Không còn việc nào đang chờ';
-  return failed ? `${head}, ${failed} nguồn chưa tải được` : head;
+  const unavailable = rows.filter((r) => data.queues[r.key]?.state === 'unavailable').length;
+  const head = waiting
+    ? `${waiting} loại việc đang chờ`
+    : unavailable
+      ? 'Các mục đọc được đều trống'
+      : 'Không còn việc nào đang chờ';
+  const notes = [];
+  if (failed) notes.push(`${failed} nguồn chưa tải được`);
+  if (unavailable) notes.push(`${unavailable} nguồn chưa có dữ liệu`);
+  return notes.length ? `${head}, ${notes.join(', ')}` : head;
 }
 
 const VN = 'Asia/Ho_Chi_Minh';

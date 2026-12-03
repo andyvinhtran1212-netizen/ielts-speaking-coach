@@ -1,5 +1,6 @@
 import 'client-only';
 
+import { appendAsInstructor } from '@/lib/admin-frame-model.mjs';
 import { postBrowserJsonAt } from '@/lib/browser-api';
 
 /**
@@ -40,15 +41,24 @@ export function safeStaffHref(href: unknown): string | null {
   return typeof href === 'string' && href.startsWith('/') && !href.startsWith('//') ? href : null;
 }
 
-export function shapeStaffSearch(door: StaffSearchDoor, raw: Raw): StaffSearchResult {
+export function shapeStaffSearch(
+  door: StaffSearchDoor,
+  raw: Raw,
+  options?: { asInstructor?: string | null },
+): StaffSearchResult {
   const mine = GROUPS.filter((g) => g.doors.includes(door));
+  const asInstructor = door === 'instructor' ? (options?.asInstructor ?? null) : null;
   const groups = mine
     .map((g) => ({
       group: g.label,
       items: (raw[g.id] ?? [])
         .flatMap((hit): StaffSearchItem[] => {
-          const href = safeStaffHref(hit.href);
-          return href ? [{ title: hit.title, meta: hit.meta ?? undefined, href }] : [];
+          const safe = safeStaffHref(hit.href);
+          if (!safe) return [];
+          const href = asInstructor && safe.startsWith('/instructor')
+            ? appendAsInstructor(safe, asInstructor)
+            : safe;
+          return [{ title: hit.title, meta: hit.meta ?? undefined, href }];
         })
         .slice(0, ROWS_PER_GROUP),
     }))
@@ -60,9 +70,14 @@ export function shapeStaffSearch(door: StaffSearchDoor, raw: Raw): StaffSearchRe
 }
 
 /** Rejects with the transport error (`.status` set) on any non-2xx answer. */
-export async function searchStaff(door: StaffSearchDoor, q: string): Promise<StaffSearchResult> {
+export async function searchStaff(
+  door: StaffSearchDoor,
+  q: string,
+  options?: { asInstructor?: string | null },
+): Promise<StaffSearchResult> {
+  const asInstructor = door === 'instructor' ? (options?.asInstructor ?? null) : null;
   const raw = door === 'admin'
     ? await postBrowserJsonAt('/admin/search', '/admin/search', { q })
-    : await postBrowserJsonAt('/instructor/search', '/instructor/search', { q });
-  return shapeStaffSearch(door, raw as Raw);
+    : await postBrowserJsonAt('/instructor/search', appendAsInstructor('/instructor/search', asInstructor), { q });
+  return shapeStaffSearch(door, raw as Raw, { asInstructor });
 }

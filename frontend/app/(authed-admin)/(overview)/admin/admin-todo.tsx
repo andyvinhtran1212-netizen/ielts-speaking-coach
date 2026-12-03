@@ -26,6 +26,7 @@ import {
   type QueueKey,
   type QueueRowDef,
 } from '@/lib/admin-todo-model.mjs';
+import { INSTRUCTOR_ATTENTION_UPDATED_EVENT } from '@/lib/admin-frame-model.mjs';
 import { getBrowserJson, getBrowserJsonAt } from '@/lib/browser-api';
 import { instructorApiPath } from '@/lib/instructor-dashboard-model.mjs';
 
@@ -92,6 +93,11 @@ function AttentionWorkspace({
           : getBrowserJson('/admin/settings/thresholds', undefined, request.signal).catch(() => null),
       ]);
       if (request.signal.aborted) return;
+      if (isInstructor && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(INSTRUCTOR_ATTENTION_UPDATED_EVENT, {
+          detail: { endpoint, body: rawAttention },
+        }));
+      }
       const data = normalizeAttention(rawAttention, { role });
       if (data) {
         const inactiveDays = data.thresholdsFailed ? null : (data.ops?.inactiveDays ?? extractInactiveDays(rawThresholds));

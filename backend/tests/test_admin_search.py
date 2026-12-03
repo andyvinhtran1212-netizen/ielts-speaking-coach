@@ -297,3 +297,57 @@ def test_the_query_travels_in_the_body_never_in_the_url(db):
     assert ok.status_code == 200 and _titles(ok.json(), "learners") == ["Nguyễn Thị Lan"]
     assert client.post("/admin/search", json={"q": "x" * 129},
                        headers={"Authorization": "Bearer x"}).status_code == 422
+
+
+def test_instructor_search_scopes_to_impersonated_teacher_and_rejects_bad_target(db, monkeypatch):
+    """ADMINIA-0074 FR-102/103: POST /instructor/search?as_instructor=<A>
+    restricts search hits to teacher A's classes instead of leaking all classes."""
+    from fastapi.testclient import TestClient
+    from main import app
+
+    audits: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(mod, "_audit_impersonate", lambda admin, target, detail: audits.append((admin, target, detail)))
+
+    _as(monkeypatch, db, U_ADMIN)
+    client = TestClient(app)
+    res_all = client.post("/instructor/search", json={"q": "19:30"}, headers={"Authorization": "Bearer x"})
+    assert res_all.status_code == 200 and _titles(res_all.json(), "classes") == ["Tue–Thu 19:30"]
+    assert audits == []
+
+    # When impersonating U_TEACH_B, U_TEACH's class ("Tue–Thu 19:30") must NOT leak.
+    res_b = client.post(
+        f"/instructor/search?as_instructor={U_TEACH_B}",
+        json={"q": "Tue"},
+        headers={"Authorization": "Bearer x"},
+    )
+    assert res_b.status_code == 200
+    assert _titles(res_b.json(), "classes") == []
+
+    # When impersonating U_TEACH, U_TEACH's class ("Tue–Thu 19:30") IS visible.
+    res_a = client.post(
+        f"/instructor/search?as_instructor={U_TEACH}",
+        json={"q": "Tue"},
+        headers={"Authorization": "Bearer x"},
+    )
+    assert res_a.status_code == 200
+    assert _titles(res_a.json(), "classes") == ["Tue–Thu 19:30"]
+    assert audits == [(U_ADMIN, U_TEACH_B, "/instructor/search"), (U_ADMIN, U_TEACH, "/instructor/search")]
+
+    bad = client.post(
+        "/instructor/search?as_instructor=not-a-uuid",
+        json={"q": "Tue"},
+        headers={"Authorization": "Bearer x"},
+    )
+    assert bad.status_code == 403
+    assert len(audits) == 2
+
+    def refuse(*_a):
+        raise HTTPException(500, "Không ghi được governance_audit — từ chối impersonation")
+
+    monkeypatch.setattr(mod, "_audit_impersonate", refuse)
+    fail_closed = client.post(
+        f"/instructor/search?as_instructor={U_TEACH}",
+        json={"q": "Tue"},
+        headers={"Authorization": "Bearer x"},
+    )
+    assert fail_closed.status_code == 500

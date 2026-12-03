@@ -13,6 +13,7 @@ import {
 
 /** The body class the server layout adds when ADMIN_FRAME_V2=1 (aver-admin-chrome.js reads it). */
 export const ADMIN_FRAME_V2_BODY_CLASS = 'av-admin-frame-v2';
+export const INSTRUCTOR_ATTENTION_UPDATED_EVENT = 'aver:instructor-attention-updated';
 
 /** Role entries of the account menu (FR-003, FR-004): admin ⊃ instructor. */
 export const ADMIN_SWITCH_TO = Object.freeze([
@@ -133,9 +134,12 @@ export function hasMultipleAsInstructor(search = '') {
 
 /** FR-100: Writing awaiting review + Speaking mock awaiting grading for the teacher's classes. */
 export function instructorGradingCount(counts = {}) {
-  const values = [counts?.writing_review, counts?.speaking_mock_pending]
-    .filter((value) => Number.isInteger(value) && value >= 0);
-  return values.length ? values.reduce((sum, value) => sum + value, 0) : null;
+  const writing = counts?.writing_review;
+  const speaking = counts?.speaking_mock_pending;
+  if (Number.isInteger(writing) && writing >= 0 && Number.isInteger(speaking) && speaking >= 0) {
+    return writing + speaking;
+  }
+  return null;
 }
 
 export function appendAsInstructor(href, asInstructor = null) {
