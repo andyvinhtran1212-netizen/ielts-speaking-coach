@@ -14,7 +14,7 @@ BASE_CANDIDATES = (
     "staging",
 )
 
-HIGH_RISK_PATH_RE = re.compile(r"^(?:backend|supabase)/migrations/.*\.sql$")
+HIGH_RISK_PATH_RE = re.compile(r"^(?:backend|supabase)/migrations/.*\.sql\Z", re.DOTALL)
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:

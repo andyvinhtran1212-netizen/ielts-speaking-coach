@@ -1173,6 +1173,13 @@ def _implementation_units(
     return True, mapped_units
 
 
+def _safe_topic_path_display(value: str) -> str:
+    return "".join(
+        f"\\x{ord(ch):02x}" if ord(ch) < 0x20 or ord(ch) == 0x7F else ch
+        for ch in value
+    )
+
+
 def _topic_revision_paths(
     root: Path,
     base_sha: str,
@@ -1215,20 +1222,23 @@ def _topic_revision_paths(
                 *(["--cc"] if parent_count > 1 else []),
                 "--no-commit-id",
                 "--name-only",
+                "-z",
                 "-r",
                 revision,
             ],
             capture_output=True,
-            text=True,
+            text=False,
             check=False,
         )
         if paths.returncode != 0:
             return False, []
-        changed_paths = {
-            path
-            for path in paths.stdout.splitlines()
-            if path and not path.startswith("specs/")
-        }
+        changed_paths: set[str] = set()
+        for raw_part in paths.stdout.split(b"\x00"):
+            if not raw_part:
+                continue
+            rel = raw_part.decode("utf-8", errors="surrogateescape")
+            if not rel.startswith("specs/"):
+                changed_paths.add(_safe_topic_path_display(rel))
         if changed_paths:
             revision_paths.append((revision, changed_paths))
     return True, revision_paths

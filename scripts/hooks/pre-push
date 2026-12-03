@@ -264,7 +264,7 @@ materialize_target_root() {
   TEMP_WORKTREES+=("$snap_dir")
   if ! (
     unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
-    git -C "$PROJ" worktree add --detach --quiet "$snap_dir" "$oid"
+    git -C "$PROJ" -c core.hooksPath=/dev/null worktree add --detach --quiet "$snap_dir" "$oid"
   ); then
     echo "BLOCKED: cannot materialize snapshot for $oid (${label})."
     exit 1
@@ -304,7 +304,7 @@ if [ "${#SPEC_OIDS[@]}" -gt 0 ]; then
     TEMP_WORKTREES+=("$snap_dir")
     if ! (
       unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
-      git -C "$PROJ" worktree add --detach --quiet "$snap_dir" "$spec_oid"
+      git -C "$PROJ" -c core.hooksPath=/dev/null worktree add --detach --quiet "$snap_dir" "$spec_oid"
     ); then
       echo "BLOCKED: cannot materialize snapshot for $spec_oid to run validate_specs.py."
       exit 1

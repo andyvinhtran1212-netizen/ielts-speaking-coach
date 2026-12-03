@@ -397,6 +397,7 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
       'fi',
       'if [ "${1:-}" = "-m" ] && [ "${2:-}" = "pytest" ]; then',
       '  if [ -n "${HOOK_PYTEST_LOG:-}" ]; then echo "$(pwd)::$*" >> "$HOOK_PYTEST_LOG"; fi',
+      '  if [ -n "${HOOK_PYTEST_ADDOPTS_LOG:-}" ]; then echo "${PYTEST_ADDOPTS-__UNSET__}" >> "$HOOK_PYTEST_ADDOPTS_LOG"; fi',
       '  if [ -n "${HOOK_PYTEST_MARKER:-}" ]; then echo "ran" > "$HOOK_PYTEST_MARKER"; fi',
       '  if grep -q "BROKEN_SENTINEL" "main.py" 2>/dev/null; then exit 1; fi',
       '  exit "${HOOK_PYTEST_EXIT:-0}"',
@@ -847,14 +848,16 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
       git(main, 'checkout', '-qb', 'topic/fe-lockdown-diff', 'staging');
       commitFiles({ 'frontend/lib/ui-only.mjs': 'export const v = 1;\n' }, 'frontend change needing lockdown tests');
       const lockdownLog = path.join(temp, 'lockdown.log');
+      const addoptsLog = path.join(temp, 'addopts.log');
       const feOut = execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/fe-lockdown-diff'], {
         cwd: main,
-        env: { ...env, HOOK_PYTEST_LOG: lockdownLog, PYTEST_ADDOPTS: '-k test_migration_320_client_write_lockdown' },
+        env: { ...env, HOOK_PYTEST_LOG: lockdownLog, HOOK_PYTEST_ADDOPTS_LOG: addoptsLog, PYTEST_ADDOPTS: '-k test_migration_320_client_write_lockdown' },
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       assert.match(feOut, /skipping full backend pytest/);
       assert.match(feOut, /running frontend PostgREST lockdown checks/);
+      assert.equal(readFileSync(addoptsLog, 'utf8'), '__UNSET__\n'.repeat(4));
       const ranArgs = readFileSync(lockdownLog, 'utf8');
       assert.match(ranArgs, /test_migration_320_client_write_lockdown\.py/);
       assert.match(ranArgs, /test_migration_345_admin_inline_policies\.py/);
@@ -936,6 +939,44 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
       });
       assert.match(crOut, /Suggested Change class: high-risk/);
       assert.match(crOut, /supabase\/migrations\/audit\\x0dname\.sql/);
+
+      // 14d. pr-metadata-preflight treats literal newlines in migration filenames as high-risk (re.DOTALL).
+      git(main, 'checkout', '-qb', 'topic/nl-migration-path', 'staging');
+      mkdirSync(path.join(main, 'supabase/migrations'), { recursive: true });
+      writeFileSync(path.join(main, 'supabase/migrations', 'audit\nname.sql'), '-- nl test\n');
+      git(main, 'add', '-A');
+      git(main, 'commit', '-qm', 'nl migration path');
+      const nlOut = execFileSync('python3', [PREFLIGHT, '--root', main, '--base', 'staging', '--head', 'HEAD'], {
+        cwd: main, env, encoding: 'utf8',
+      });
+      assert.match(nlOut, /Suggested Change class: high-risk/);
+      assert.match(nlOut, /supabase\/migrations\/audit\\x0aname\.sql/);
+
+      // 14e. post-checkout hooks in .git/hooks are suppressed inside prepush-pytest-* and prepush-spec-* temp worktrees.
+      resetMarkers();
+      git(main, 'checkout', '-qb', 'topic/post-checkout-isolation', 'staging');
+      commitFiles({
+        'backend/main.py': 'print("post-checkout isolation")\n',
+        'specs/0099-demo/spec.md': '# Spec under post-checkout hook\n',
+      }, 'backend + spec under active post-checkout hook');
+      const postCheckoutLog = path.join(temp, 'post-checkout.log');
+      const postCheckoutHook = path.join(main, '.git/hooks/post-checkout');
+      writeFileSync(postCheckoutHook, [
+        '#!/usr/bin/env bash',
+        'echo "$(pwd)" >> "$HOOK_POST_CHECKOUT_LOG"',
+        'mkdir -p backend && echo "assert False" > backend/hook_injected.py',
+      ].join('\n'));
+      chmodSync(postCheckoutHook, 0o755);
+      execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/post-checkout-isolation'], {
+        cwd: main,
+        env: { ...env, HOOK_POST_CHECKOUT_LOG: postCheckoutLog },
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.equal(existsSync(pytestMarker), true);
+      assert.equal(existsSync(specMarker), true);
+      assert.equal(existsSync(postCheckoutLog), false, 'worktree add --detach must suppress post-checkout hooks');
+      rmSync(postCheckoutHook, { force: true });
 
       // 15. Missing pytest interpreter reports "Đây KHÔNG phải test đỏ", never "BLOCKED: backend tests red".
       rmSync(path.join(main, 'backend/venv'), { recursive: true, force: true });

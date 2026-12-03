@@ -2513,6 +2513,77 @@ def test_topic_revision_paths_include_merge_conflict_resolution(
     )
 
 
+def test_topic_revision_paths_and_implementation_units_match_preflight_unicode_and_cr(
+    tmp_path: Path,
+) -> None:
+    root = _valid_repo(tmp_path, status="approved")
+    _write(root / "docs/check.md", "existing verification doc\n")
+    subprocess.run(["git", "add", "docs/check.md"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "add base ref doc"], cwd=root, check=True)
+    base_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    subprocess.run(["git", "checkout", "-qb", "topic-unicode-cr"], cwd=root, check=True)
+    _write(root / "docs/tệp mẫu.md", "unicode path\n")
+    _write(root / "docs/audit\rname.sql", "-- cr path\n")
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(
+        ["git", "commit", "-qm", "unicode and cr implementation paths"],
+        cwd=root,
+        check=True,
+    )
+    head_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    preflight_script = REPO_ROOT / "scripts" / "hooks" / "pr-metadata-preflight.py"
+    preflight_out = subprocess.run(
+        [
+            "python3",
+            str(preflight_script),
+            "--root",
+            str(root),
+            "--base",
+            base_sha,
+            "--head",
+            head_sha,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    joined_lines = [
+        line.split("Joined: ", 1)[1].strip()
+        for line in preflight_out.splitlines()
+        if "Joined: implementation=" in line
+    ]
+    assert len(joined_lines) == 1
+    implementation = joined_lines[0]
+    assert f"{head_sha[:12]}:docs/tệp mẫu.md" in implementation
+    assert f"{head_sha[:12]}:docs/audit\\x0dname.sql" in implementation
+
+    repository_errors, specs = validator.validate_repository(root)
+    assert repository_errors == []
+    event = _event(
+        root=root,
+        change_class="feature",
+        spec="FEAT-0001",
+        base_sha=base_sha,
+        head_sha=head_sha,
+        coverage=f"- FR-001 -> kind=check; ref=docs/check.md; {implementation}",
+    )
+    assert validator.validate_pull_request(event, specs, root) == []
+
+
 def test_approval_chronology_tracks_only_covered_requirements(tmp_path: Path) -> None:
     root = _valid_repo(tmp_path, status="approved")
     common_sha = subprocess.run(
