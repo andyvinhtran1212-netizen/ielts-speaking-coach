@@ -192,7 +192,7 @@ export function AdminReadingContent() {
           ? `/admin/reading/content/tests/${encodeURIComponent(row.slug)}`
           : `/admin/reading/content/passages/${encodeURIComponent(row.slug)}`;
         const rawDelete = typeof window.api.deleteWith === 'function'
-          ? await window.api.deleteWith<unknown>(deletePath, null, undefined, { noRedirect: true })
+          ? await window.api.deleteWith<unknown>(deletePath, null, undefined, { rejectUnauthorized: true })
           : await window.api.delete<unknown>(deletePath);
         const ack = normalizeDeleteAck(rawDelete, row);
         if (!ack) throw new Error('ACK xóa nội dung không khớp identity.');

@@ -358,12 +358,27 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
     expect(get.mock.calls.length).toBeGreaterThan(getCallsBefore404);
     expect(screen.queryByText('Skill Item')).toBeNull();
 
-    // Real api.js transport 401 path on deleteWith(..., { noRedirect: true }) must surface exact 401 banner.
+    // Real api.js transport on deleteWith(..., { rejectUnauthorized: true }) preserves
+    // default 401 session-expired and 403 mfa_required redirects while throwing typed 401/403.
     cleanup();
     vi.resetModules();
     Reflect.deleteProperty(window, 'api');
     Reflect.deleteProperty(window, 'getSupabase');
     Reflect.deleteProperty(window, 'initSupabase');
+    const realWindow = window;
+    const nav = { hrefs: [] as string[], replaced: [] as string[] };
+    const fakeLocation = {
+      get pathname() { return realWindow.location.pathname; },
+      get search() { return realWindow.location.search; },
+      get hash() { return realWindow.location.hash; },
+      get origin() { return realWindow.location.origin; },
+      replace(value: string) { nav.replaced.push(value); },
+      set href(value: string) { nav.hrefs.push(value); },
+    };
+    vi.stubGlobal('window', new Proxy(realWindow, {
+      get: (target, key) => (key === 'location' ? fakeLocation : Reflect.get(target, key, target)),
+      set: (target, key, value) => Reflect.set(target, key, value, target),
+    }));
     (window as any).__AVER_RUNTIME_CONFIG__ = { apiBase: 'https://api.test' };
     await import('@/public/js/api.js');
     Object.defineProperty(window, 'getSupabase', {
@@ -371,9 +386,24 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
       writable: true,
       value: () => ({ auth: { getSession: async () => ({ data: { session: { access_token: 'tok-adm' } } }) } }),
     });
+    let deleteCall = 0;
+    const expiredEvents: Event[] = [];
+    let claimExpired = false;
+    const onExpired = (event: Event) => {
+      expiredEvents.push(event);
+      if (claimExpired) event.preventDefault();
+    };
+    window.addEventListener('aver:session-expired', onExpired);
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method === 'DELETE' && url.includes('/tests/test-conflict')) {
-        return new Response(JSON.stringify({ detail: 'Unauthorized' }), { status: 401, headers: { 'content-type': 'application/json' } });
+        deleteCall += 1;
+        if (deleteCall === 1 || deleteCall === 2) {
+          return new Response(JSON.stringify({ detail: 'Unauthorized' }), { status: 401, headers: { 'content-type': 'application/json' } });
+        }
+        return new Response(
+          JSON.stringify({ detail: { code: 'mfa_required', message: 'Cần xác thực MFA' } }),
+          { status: 403, headers: { 'content-type': 'application/json' } },
+        );
       }
       return new Response(JSON.stringify({ items: [l3], total: 1, limit: 25, offset: 0 }), {
         status: 200,
@@ -384,11 +414,27 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
     try {
       const realView = render(<AdminReadingContent />);
       await screen.findByText('L3 Conflict Test');
-      const realDelBtn = within(within(realView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Xóa' });
-      fireEvent.click(realDelBtn);
+
+      // 1) Unclaimed 401 announces aver:session-expired, bounces to /login, and still surfaces typed 401.
+      fireEvent.click(within(within(realView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Xóa' }));
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
       expect(await screen.findByText('Không có quyền xóa (cần đăng nhập admin).')).toBeTruthy();
+      expect(expiredEvents).toHaveLength(1);
+      expect(nav.hrefs).toEqual(['/login']);
+
+      // 2) Claimed 401 suppresses /login bounce while still throwing typed 401 cleanly.
+      claimExpired = true;
+      fireEvent.click(within(within(realView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Xóa' }));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+      await waitFor(() => expect(expiredEvents).toHaveLength(2));
+      expect(nav.hrefs).toEqual(['/login']);
+
+      // 3) 403 mfa_required is not suppressed by noRedirect and redirects to /admin/mfa.
+      fireEvent.click(within(within(realView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Xóa' }));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+      await waitFor(() => expect(nav.replaced.some((target) => target.startsWith('/admin/mfa?next='))).toBe(true));
     } finally {
+      window.removeEventListener('aver:session-expired', onExpired);
       vi.unstubAllGlobals();
       delete (window as any).__AVER_RUNTIME_CONFIG__;
       Reflect.deleteProperty(window, 'getSupabase');
