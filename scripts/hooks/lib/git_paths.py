@@ -17,7 +17,7 @@ def decode_z_paths(raw: bytes) -> list[str]:
 
 
 def safe_display_path(value: str) -> str:
-    """Bijectively encode backslashes, spaces, backticks, HTML-comment '<', delimiters, control chars, and surrogate bytes."""
+    """Bijectively encode backslashes, whitespace/line-separators, backticks, '<', delimiters, control chars, and surrogate bytes."""
     parts: list[str] = []
     for ch in value:
         code = ord(ch)
@@ -27,6 +27,8 @@ def safe_display_path(value: str) -> str:
             parts.append("\\\\")
         elif code < 0x20 or code == 0x7F or ch in (",", ";", " ", "`", "<"):
             parts.append(f"\\x{code:02x}")
+        elif ch.isspace() or ch in ("\u0085", "\u2028", "\u2029"):
+            parts.append(f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}")
         else:
             parts.append(ch)
     return "".join(parts)
@@ -56,6 +58,24 @@ def decode_display_path(value: str) -> str | None:
                 byte = int(hex_digits, 16)
                 parts.append(chr(0xDC00 + byte) if byte >= 0x80 else chr(byte))
                 i += 4
+                continue
+        if nxt == "u" and i + 5 < length:
+            hex_digits = value[i + 2 : i + 6]
+            if all(digit in "0123456789abcdefABCDEF" for digit in hex_digits):
+                code = int(hex_digits, 16)
+                if 0xD800 <= code <= 0xDFFF:
+                    return None
+                parts.append(chr(code))
+                i += 6
+                continue
+        if nxt == "U" and i + 9 < length:
+            hex_digits = value[i + 2 : i + 10]
+            if all(digit in "0123456789abcdefABCDEF" for digit in hex_digits):
+                code = int(hex_digits, 16)
+                if code > 0x10FFFF or (0xD800 <= code <= 0xDFFF):
+                    return None
+                parts.append(chr(code))
+                i += 10
                 continue
         return None
     return "".join(parts)

@@ -725,22 +725,31 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
       assert.throws(() => git(remote, 'rev-parse', '--verify', 'refs/heads/topic/broken-with-validator'));
       assert.equal(git(main, 'worktree', 'list', '--porcelain').split('\n\n').filter(Boolean).length, 1, 'temp snapshot worktree must be cleaned up');
 
-      // 4. Backend-checked CSS (listening-review.css, reading-review.css) and Next API routes
-      // (frontend/app/api/*) must run pytest rather than skipping.
+      // 4. Backend-checked CSS (listening-review.css, reading-review.css), Next API/launch routes,
+      // and server-only / session-affinity frontend/lib modules must run full pytest rather than skipping.
       for (const protectedPath of [
         'frontend/public/css/listening-review.css',
         'frontend/public/css/reading-review.css',
         'frontend/app/api/cache/route.ts',
         'frontend/app/core-player/launch/route.ts',
+        'frontend/lib/core-player-affinity.mjs',
+        'frontend/lib/backend.ts',
+        'frontend/lib/commerce-api.ts',
+        'frontend/lib/grammar-api.ts',
+        'frontend/lib/home-data.ts',
+        'frontend/lib/site-info.ts',
+        'frontend/lib/vocabulary-api.ts',
       ]) {
         resetMarkers();
+        const protectedLog = path.join(temp, `protected-${protectedPath.replace(/[^a-z0-9]+/gi, '-')}.log`);
         const branch = `topic/protected-${protectedPath.replace(/[^a-z0-9]+/gi, '-')}`;
         git(main, 'checkout', '-qb', branch, 'staging');
         commitFiles({ [protectedPath]: '/* protected */\n' }, `touch ${protectedPath}`);
         execFileSync('git', ['push', 'origin', `HEAD:refs/heads/${branch}`], {
-          cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+          cwd: main, env: { ...env, HOOK_PYTEST_LOG: protectedLog }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
         });
         assert.equal(existsSync(pytestMarker), true, `${protectedPath} must run pytest`);
+        assert.match(readFileSync(protectedLog, 'utf8'), /tests\/ -q/, `${protectedPath} must invoke full pytest suite`);
       }
 
       // 5. Specs path with special characters (tab) is still detected via NUL-delimited diff

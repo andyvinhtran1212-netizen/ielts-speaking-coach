@@ -51,6 +51,13 @@ is_safe_skip_path() {
   case "$p" in
     frontend/types/api.d.ts|\
     frontend/lib/admin-grammar-revision-model.ts|\
+    frontend/lib/core-player-affinity.mjs|\
+    frontend/lib/backend.ts|\
+    frontend/lib/commerce-api.ts|\
+    frontend/lib/grammar-api.ts|\
+    frontend/lib/home-data.ts|\
+    frontend/lib/site-info.ts|\
+    frontend/lib/vocabulary-api.ts|\
     frontend/lib/openapi-contract.ts|\
     frontend/lib/open-alert-model.mjs|\
     frontend/public/css/listening-review.css|\

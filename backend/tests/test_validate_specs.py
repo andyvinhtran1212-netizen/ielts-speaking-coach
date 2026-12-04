@@ -4,6 +4,7 @@ import importlib.util
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 
@@ -3363,3 +3364,87 @@ def test_cli_reads_github_event(tmp_path: Path, monkeypatch, capsys) -> None:
     )
     assert validator.main() == 0
     assert "Spec governance passed" in capsys.readouterr().out
+
+
+def test_display_path_bijection_separates_unicode_whitespace_and_line_separators(
+    tmp_path: Path,
+) -> None:
+    git_paths = validator._git_paths
+    samples = [
+        "docs/file.md",
+        "docs/file.md\u00a0",
+        "docs/file.md\udca0",
+        "docs/space\u3000name.md",
+        "docs/next\u0085line.md",
+        "docs/line\u2028sep.md",
+        "docs/para\u2029sep.md",
+        "docs/\\u00a0-literal.md",
+    ]
+    encoded = [git_paths.safe_display_path(item) for item in samples]
+    assert len(set(encoded)) == len(samples)
+    assert encoded[1] == r"docs/file.md\u00a0"
+    assert encoded[2] == r"docs/file.md\xa0"
+    for original, safe in zip(samples, encoded):
+        assert git_paths.decode_display_path(safe) == original
+        assert safe == safe.strip()
+        assert "\u2028" not in safe and "\u2029" not in safe and "\u0085" not in safe
+    assert git_paths.decode_display_path(r"docs/\ud800.md") is None
+
+    root = _valid_repo(tmp_path)
+    base_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    for rel in ("docs/file.md", "docs/file.md\u00a0", "docs/line\u2028sep.md"):
+        _write(root / rel, f"content for {rel!r}\n")
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-m", "add unicode whitespace paths"], cwd=root, check=True)
+    head_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+    preflight = subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts/hooks/pr-metadata-preflight.py"),
+            "--root",
+            str(root),
+            "--base",
+            base_sha,
+            "--head",
+            head_sha,
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    joined_lines = [line for line in preflight.stdout.splitlines() if line.strip().startswith("- Joined:")]
+    assert len(joined_lines) == 1
+    implementation = joined_lines[0].split("Joined:", 1)[1].strip()
+    assert r"docs/file.md\u00a0" in implementation
+    assert r"docs/line\u2028sep.md" in implementation
+
+    _, specs = validator.validate_repository(root)
+    full_event = _event(
+        root=root,
+        change_class="feature",
+        spec="FEAT-0001",
+        coverage=f"- FR-001 -> kind=test; ref=docs/file.md; {implementation}",
+        base_sha=base_sha,
+        head_sha=head_sha,
+    )
+    assert validator.validate_pull_request(full_event, specs, root) == []
+
+    # Removing the trailing-NBSP path must fail ownership (cannot collide with docs/file.md).
+    units_only = implementation.removeprefix("implementation=").split(",")
+    without_nbsp = [u for u in units_only if not u.endswith(r"docs/file.md\u00a0")]
+    assert len(without_nbsp) == len(units_only) - 1
+    missing_event = _event(
+        root=root,
+        change_class="feature",
+        spec="FEAT-0001",
+        coverage=f"- FR-001 -> kind=test; ref=docs/file.md; implementation={','.join(without_nbsp)}",
+        base_sha=base_sha,
+        head_sha=head_sha,
+    )
+    errors = validator.validate_pull_request(missing_event, specs, root)
+    assert any("lack requirement ownership" in err for err in errors)
