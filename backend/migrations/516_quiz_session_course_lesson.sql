@@ -23,7 +23,6 @@ DO $$
 BEGIN
     IF pg_catalog.to_regclass('public.quiz_sessions') IS NULL
        OR pg_catalog.to_regclass('public.course_lessons') IS NULL
-       OR pg_catalog.to_regprocedure('public.grammar_quiz_guard_session()') IS NULL
        OR pg_catalog.to_regprocedure('public.grammar_quiz_start_service(uuid,uuid,text,text,text)') IS NULL THEN
         RAISE EXCEPTION 'migration_516_prerequisite_missing';
     END IF;
