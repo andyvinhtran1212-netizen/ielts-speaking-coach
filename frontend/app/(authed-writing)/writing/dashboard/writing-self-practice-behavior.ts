@@ -1,0 +1,393 @@
+'use client';
+
+import { getBrowserJson } from '@/lib/browser-api';
+import {
+  formatElapsedCountUp,
+  normalizeSelfPracticeEligibility,
+  selfPracticeQuotaBannerText,
+} from '@/lib/writing-self-practice-model.mjs';
+
+export type SelfPracticeEligibility = NonNullable<ReturnType<typeof normalizeSelfPracticeEligibility>>;
+
+export type SelfPracticePasteEvent = {
+  char_count: number;
+  timestamp: string;
+};
+
+export type SelfPracticeModalSession = {
+  sessionId: string;
+  promptId: string;
+  startedAtMs: number;
+  elapsedBase: number;
+  pasteEvents: SelfPracticePasteEvent[];
+  pendingRequestId: string | null;
+  pendingText: string | null;
+};
+
+export type SelfPracticeUiHooks = {
+  $: (id: string) => HTMLElement | null;
+  escapeHtml: (value: unknown) => string;
+  countWords: (text: string) => number;
+  statusCode: (err: any) => number | null | undefined;
+  showSubmissionNotice: (kind: 'success' | 'warning' | 'error', text: string) => void;
+  showModalNotice: (kind: 'success' | 'warning' | 'error', text: string) => void;
+  hideModalNotice: () => void;
+  hideDraftSaveError: () => void;
+  showDraftSaveError: (msg: string) => void;
+  updateModalWordCount: () => void;
+  applyModalPromptImage: (prompt: any, ms: any, assignmentId: string) => void;
+  closeModal: (ms: any) => void;
+  reloadLists: (api: any, ms: any) => Promise<any>;
+  taskLabels: Record<string, string>;
+};
+
+const SAIGON_QUOTA_UNAVAILABLE_MSG = 'Chưa kiểm tra được lượt tự luyện hôm nay. Vui lòng thử lại sau.';
+
+export function currentSelfPracticeElapsed(sp: SelfPracticeModalSession): number {
+  return sp.elapsedBase + Math.max(0, Math.floor((Date.now() - sp.startedAtMs) / 1000));
+}
+
+export function renderSelfPracticeBanner(
+  $: (id: string) => HTMLElement | null,
+  elig: SelfPracticeEligibility | null,
+) {
+  const banner = $('pb-self-practice-banner');
+  if (!banner) return;
+  const info = selfPracticeQuotaBannerText(elig);
+  if (!info) {
+    banner.className = 'wd-self-practice-banner hidden';
+    banner.textContent = '';
+    return;
+  }
+  banner.className = `wd-self-practice-banner wd-self-practice-banner--${info.tone}`;
+  banner.textContent = info.text;
+}
+
+export async function fetchSelfPracticeEligibility(
+  $: (id: string) => HTMLElement | null,
+  ps: any,
+): Promise<SelfPracticeEligibility | null> {
+  const generation = ps.generation;
+  try {
+    const raw = await getBrowserJson('/api/writing/self-practice/eligibility');
+    if (ps.dead || ps.generation !== generation) return null;
+    const normalized = normalizeSelfPracticeEligibility(raw);
+    ps.selfPractice = normalized;
+    renderSelfPracticeBanner($, normalized);
+    return normalized;
+  } catch {
+    if (!ps.dead && ps.generation === generation) {
+      ps.selfPractice = null;
+      renderSelfPracticeBanner($, null);
+    }
+    return null;
+  }
+}
+
+function makeRequestUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+function errDetail(err: any): { errorCode: string | null; message: string } {
+  const detail = err?.detail && typeof err.detail === 'object' ? err.detail : null;
+  const errorCode = typeof detail?.error_code === 'string'
+    ? detail.error_code
+    : (typeof detail?.code === 'string' ? detail.code : null);
+  const message = (typeof detail?.message === 'string' && detail.message)
+    || (typeof err?.message === 'string' && err.message)
+    || 'Không thực hiện được yêu cầu.';
+  return { errorCode, message };
+}
+
+export async function openSelfPracticeSession(
+  promptId: string,
+  api: any,
+  ms: any,
+  hooks: SelfPracticeUiHooks,
+  returnFocusEl?: HTMLElement | null,
+) {
+  const { $, showSubmissionNotice, hideModalNotice, hideDraftSaveError, updateModalWordCount, applyModalPromptImage, closeModal, taskLabels } = hooks;
+  const ps = ms.page;
+  const elig: SelfPracticeEligibility | null = ps.selfPractice;
+
+  if (!elig || !elig.enabled) {
+    showSubmissionNotice('warning', 'Tính năng tự luyện Writing hiện chưa được bật.');
+    return;
+  }
+  if (!elig.eligible) {
+    showSubmissionNotice('warning', 'Tài khoản cần có quyền Writing để viết bài tự luyện.');
+    return;
+  }
+  if (elig.remaining <= 0) {
+    const info = selfPracticeQuotaBannerText(elig);
+    showSubmissionNotice('warning', info?.text || `Hôm nay bạn đã viết đủ ${elig.limit} bài tự luyện.`);
+    return;
+  }
+
+  ms.admission?.dispose();
+  ms.admission = null;
+  ms.assignmentId = null;
+  ms.returnFocus = returnFocusEl || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  ms.workspaceReady = false;
+  ms.draftRecovery = null;
+  ms.allowSoftCheck = false;
+  ms.dead = false;
+  if (ms.countdownInterval) { clearInterval(ms.countdownInterval); ms.countdownInterval = null; }
+  if (ms.elapsedInterval) { clearInterval(ms.elapsedInterval); ms.elapsedInterval = null; }
+  if (ms.autoSaveTimer) { clearTimeout(ms.autoSaveTimer); ms.autoSaveTimer = null; }
+
+  const staleTextarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
+  if (staleTextarea) staleTextarea.value = '';
+  hideModalNotice();
+  hideDraftSaveError();
+
+  const openGeneration = ++ms.openGeneration;
+  const isCurrent = () => !ms.dead && ms.openGeneration === openGeneration;
+
+  const modal = $('submit-modal');
+  if (modal) modal.classList.remove('hidden');
+  ($('modal-close') as HTMLButtonElement | null)?.focus();
+  $('modal-loading')?.classList.remove('hidden');
+  $('modal-content')?.classList.add('hidden');
+
+  try {
+    const session: any = await api.post('/api/writing/self-practice/sessions', { prompt_id: promptId });
+    if (!isCurrent()) return;
+    if (!session || !session.session_id) throw new Error('Máy chủ không trả về phiên tự luyện.');
+
+    const prompt = session.prompt || {};
+    const taskType = String(prompt.task_type || 'task2');
+    const sp: SelfPracticeModalSession = {
+      sessionId: String(session.session_id),
+      promptId: String(session.prompt_id || promptId),
+      startedAtMs: Date.now(),
+      elapsedBase: Number(session.elapsed_seconds || 0) || 0,
+      pasteEvents: Array.isArray(session.paste_events) ? session.paste_events : [],
+      pendingRequestId: null,
+      pendingText: null,
+    };
+    ms.selfPractice = sp;
+
+    const titleEl = $('modal-title');
+    if (titleEl) titleEl.textContent = prompt.title || 'Tự luyện Writing';
+    const metaEl = $('modal-prompt-meta');
+    if (metaEl) metaEl.textContent = `${taskLabels[taskType] || taskType} · Tự luyện`;
+    const pTitleEl = $('modal-prompt-title');
+    if (pTitleEl) pTitleEl.textContent = prompt.title || '';
+    const pTextEl = $('modal-prompt-text');
+    if (pTextEl) pTextEl.textContent = prompt.prompt_text || '';
+    applyModalPromptImage(prompt, ms, '');
+
+    $('modal-instructions')?.classList.add('hidden');
+    $('modal-archived')?.classList.add('hidden');
+
+    const bannerEl = $('modal-timer');
+    const labelEl = bannerEl?.querySelector('.wd-modal-timer__label');
+    const totalEl = $('modal-timer-total');
+    const displayEl = $('modal-timer-display');
+    if (bannerEl) {
+      bannerEl.classList.remove('hidden');
+      bannerEl.classList.add('wd-modal-timer--untimed');
+    }
+    if (labelEl) labelEl.textContent = 'Tự luyện · Không giới hạn thời gian';
+    if (totalEl) totalEl.textContent = 'Chấm AI ngay · Bản nháp tự lưu khi bạn viết';
+    if (displayEl) {
+      displayEl.classList.remove('text-red-500', 'text-amber-400');
+      displayEl.textContent = formatElapsedCountUp(currentSelfPracticeElapsed(sp));
+    }
+    ms.elapsedInterval = setInterval(() => {
+      if (!isCurrent() || ms.selfPractice !== sp) return;
+      const d = $('modal-timer-display');
+      if (d) d.textContent = formatElapsedCountUp(currentSelfPracticeElapsed(sp));
+    }, 1000);
+
+    const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
+    if (textarea) {
+      textarea.value = session.draft_text || '';
+      textarea.readOnly = false;
+      textarea.dataset.wordTarget = taskType === 'task2' ? '250' : '150';
+    }
+    $('modal-btn-save')?.classList.remove('hidden');
+    $('modal-btn-submit')?.classList.remove('hidden');
+
+    ms.workspaceReady = true;
+    $('modal-loading')?.classList.add('hidden');
+    $('modal-content')?.classList.remove('hidden');
+    updateModalWordCount();
+    textarea?.focus();
+  } catch (err: any) {
+    if (!isCurrent()) return;
+    const { message } = errDetail(err);
+    showSubmissionNotice('error', message || SAIGON_QUOTA_UNAVAILABLE_MSG);
+    closeModal(ms);
+  }
+}
+
+export async function saveSelfPracticeDraft(ms: any, hooks: SelfPracticeUiHooks) {
+  const sp: SelfPracticeModalSession | null = ms.selfPractice;
+  if (!sp || !ms.workspaceReady || ms.dead) return;
+  const { $, hideDraftSaveError, showDraftSaveError } = hooks;
+  const generation = ms.openGeneration;
+  const isCurrent = () => !ms.dead && ms.workspaceReady && ms.openGeneration === generation && ms.selfPractice === sp;
+
+  const pending = $('modal-save-pending');
+  const saved = $('modal-save-status');
+  const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
+  if (pending) pending.classList.remove('hidden');
+  if (saved) saved.classList.add('hidden');
+
+  try {
+    const reply: any = await (window as any).api.patch(
+      `/api/writing/self-practice/sessions/${encodeURIComponent(sp.sessionId)}/draft`,
+      {
+        draft_text: textarea ? textarea.value || '' : '',
+        elapsed_seconds: currentSelfPracticeElapsed(sp),
+        paste_events: sp.pasteEvents,
+      },
+    );
+    if (!isCurrent()) return;
+    if (!reply || reply.session_id !== sp.sessionId) {
+      throw new Error('Máy chủ chưa xác nhận bản nháp.');
+    }
+    if (pending) pending.classList.add('hidden');
+    if (saved) saved.classList.remove('hidden');
+    hideDraftSaveError();
+    setTimeout(() => { if (isCurrent() && saved) saved.classList.add('hidden'); }, 2000);
+  } catch (err: any) {
+    if (!isCurrent()) return;
+    if (pending) pending.classList.add('hidden');
+    showDraftSaveError('Không lưu được bản nháp: ' + errDetail(err).message);
+  }
+}
+
+async function reconcileSelfPracticeSubmission(
+  api: any,
+  sessionId: string,
+  requestId: string,
+): Promise<any | null> {
+  try {
+    const res = await api.get(
+      `/api/writing/self-practice/sessions/${encodeURIComponent(sessionId)}/submission?request_id=${encodeURIComponent(requestId)}`,
+    );
+    if (res && res.essay_id) return res;
+  } catch {
+    // 404 or transient: caller handles retry UI without losing text.
+  }
+  return null;
+}
+
+export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks: SelfPracticeUiHooks) {
+  const sp: SelfPracticeModalSession | null = ms.selfPractice;
+  if (!sp || !ms.workspaceReady || ms.dead) return;
+  const { $, countWords, statusCode, showSubmissionNotice, showModalNotice, closeModal, reloadLists } = hooks;
+  const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
+  const text = textarea ? textarea.value : '';
+  const wc = countWords(text);
+
+  if (!force) {
+    if (wc < 100) {
+      if (!confirm(`Bài viết chỉ có ${wc} từ.\nBạn chắc muốn nộp bài tự luyện?`)) return;
+    }
+    if (!confirm('Sau khi nộp bạn không thể chỉnh sửa và bài sẽ dùng 1 lượt tự luyện hôm nay. Tiếp tục?')) return;
+  }
+
+  const trimmed = (textarea ? textarea.value : text).trim();
+  const requestId = sp.pendingRequestId && sp.pendingText === trimmed ? sp.pendingRequestId : makeRequestUuid();
+  sp.pendingRequestId = requestId;
+  sp.pendingText = trimmed;
+
+  const submitBtn = $('modal-btn-submit') as HTMLButtonElement | null;
+  const saveBtn = $('modal-btn-save') as HTMLButtonElement | null;
+  if (submitBtn) submitBtn.disabled = true;
+  if (saveBtn) saveBtn.disabled = true;
+  if (ms.autoSaveTimer) { clearTimeout(ms.autoSaveTimer); ms.autoSaveTimer = null; }
+
+  const generation = ms.openGeneration;
+  const isCurrent = () => !ms.dead && ms.openGeneration === generation && ms.selfPractice === sp;
+  const api = (window as any).api;
+
+  try {
+    const res: any = await api.post(
+      `/api/writing/self-practice/sessions/${encodeURIComponent(sp.sessionId)}/submit`,
+      { essay_text: trimmed, request_id: requestId },
+    );
+    if (!isCurrent()) return;
+
+    if (res && res.status === 'submitting' && !res.essay_id) {
+      showModalNotice('warning', res.message || 'Bài viết đang được gửi. Vui lòng đợi vài giây…');
+      const rec = await reconcileSelfPracticeSubmission(api, sp.sessionId, requestId);
+      if (!isCurrent()) return;
+      if (!rec) return;
+      sp.pendingRequestId = null;
+      sp.pendingText = null;
+      showSubmissionNotice('success', 'Đã gửi bài tự luyện! AI đang chấm, kết quả sẽ hiển thị ở mục Bài đã viết.');
+      closeModal(ms);
+      await Promise.all([reloadLists(api, ms), fetchSelfPracticeEligibility($, ms.page)]);
+      return;
+    }
+
+    if (!res || !res.essay_id) {
+      throw new Error('Phản hồi nộp bài không hợp lệ.');
+    }
+    sp.pendingRequestId = null;
+    sp.pendingText = null;
+
+    if (res.is_flagged) {
+      showSubmissionNotice('warning', res.message || 'Bài đã nộp nhưng không được chấm do vi phạm kiểm tra nội dung.');
+    } else {
+      showSubmissionNotice('success', 'Đã gửi bài tự luyện! AI đang chấm và sẽ tự trả kết quả ở mục Bài đã viết.');
+    }
+    closeModal(ms);
+    await Promise.all([reloadLists(api, ms), fetchSelfPracticeEligibility($, ms.page)]);
+  } catch (err: any) {
+    if (!isCurrent()) return;
+    const code = statusCode(err);
+    const { errorCode, message } = errDetail(err);
+
+    if (code === 429 || errorCode === 'daily_limit_reached') {
+      sp.pendingRequestId = null;
+      sp.pendingText = null;
+      await fetchSelfPracticeEligibility($, ms.page);
+      showModalNotice('warning', message);
+      return;
+    }
+    if (code === 402 || code === 403 || code === 409) {
+      if (code === 409) {
+        const rec = await reconcileSelfPracticeSubmission(api, sp.sessionId, requestId);
+        if (rec && isCurrent()) {
+          sp.pendingRequestId = null;
+          sp.pendingText = null;
+          showSubmissionNotice('success', 'Đã đối chiếu: bài tự luyện của bạn đã được nộp thành công.');
+          closeModal(ms);
+          await Promise.all([reloadLists(api, ms), fetchSelfPracticeEligibility($, ms.page)]);
+          return;
+        }
+      }
+      showModalNotice('error', message);
+      return;
+    }
+    const rec = await reconcileSelfPracticeSubmission(api, sp.sessionId, requestId);
+    if (!isCurrent()) return;
+    if (rec) {
+      sp.pendingRequestId = null;
+      sp.pendingText = null;
+      showSubmissionNotice('success', 'Đã đối chiếu: bài tự luyện của bạn đã được nộp thành công.');
+      closeModal(ms);
+      await Promise.all([reloadLists(api, ms), fetchSelfPracticeEligibility($, ms.page)]);
+    } else {
+      showModalNotice('warning', 'Chưa nhận được xác nhận nộp bài. Bản nháp vẫn được giữ; bạn có thể bấm nộp lại.');
+    }
+  } finally {
+    if (isCurrent()) {
+      if (submitBtn) submitBtn.disabled = false;
+      if (saveBtn) saveBtn.disabled = false;
+    }
+  }
+}

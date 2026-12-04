@@ -222,8 +222,9 @@ export function WritingShell() {
             </div>
           </section>
 
-          {/* Tab 4 — Kho đề (R1: public prompt-bank browse, flag-gated). Browse-only. */}
+          {/* Tab 4 — Kho đề (R1: public prompt-bank browse + D-020 self-practice when enabled). */}
           <section id="content-prompt-bank" className="hidden">
+            <div id="pb-self-practice-banner" className="wd-self-practice-banner hidden" role="status"></div>
             <nav id="pb-filter-tabs" className="flex gap-1 mb-4 border-b border-white/5 pb-1 overflow-x-auto"
                  aria-label="Lọc đề theo loại task">
               <button type="button" className="essay-filter-btn is-active" data-pb-filter="all">
@@ -259,6 +260,7 @@ export function WritingShell() {
             </button>
           </header>
           <div id="tip-modal-body" className="md-body"></div>
+          <div id="tip-modal-footer" className="wd-tip-modal__footer hidden"></div>
         </div>
       </div>
 

@@ -54,6 +54,7 @@ from services import essay_service
 from services import core_admission
 from services import test_data_visibility
 from services import retention_policy
+from services import writing_self_practice
 from services.access_code_permissions import (
     get_user_access_code_permissions,
     has_writing_permission,
@@ -410,6 +411,16 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
                 student["id"], exc,
             )
 
+    sp_flags = (
+        await asyncio.to_thread(
+            writing_self_practice.fetch_self_practice_flags_by_essay_ids,
+            [str(r["id"]) for r in rows if r.get("id")],
+            db=supabase_admin,
+        )
+        if rows
+        else {}
+    )
+
     essays: list[dict] = []
     for e in rows:
         prompt = e.get("prompt_text") or ""
@@ -429,6 +440,7 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
             "overall_band_score": band_by_essay.get(e["id"]),
             # R2b — "Mới" badge: delivered + the student hasn't opened/exported it yet.
             "has_new_feedback":   e["status"] == "delivered" and e.get("student_first_viewed_at") is None,
+            "is_self_practice":   bool(sp_flags.get(str(e["id"]), False)),
         })
 
     return {
@@ -703,6 +715,15 @@ async def get_my_essay(
     )
     if review_mode is not _REVIEW_MODE_UNKNOWN:
         essay["review_mode"] = review_mode
+
+    retry_meta = await asyncio.to_thread(
+        writing_self_practice.resolve_essay_retry_metadata_sync,
+        essay_id,
+        user_id=str(student.get("user_id") or student["id"]),
+        viewer_email=student.get("email"),
+        db=supabase_admin,
+    )
+    essay.update(retry_meta)
 
     attach_signed_image_urls([essay])   # ownership checked by the SELECT above
     return {
@@ -3073,3 +3094,189 @@ async def get_my_regrade_request(
         r.data[0]["reason_code"] = None
         r.data[0]["note"] = None
     return {"request": r.data[0] if r.data else None}
+
+
+# ── Self-practice Writing (WRITINGSELF-0106 / D-020 Option b) ─────────────────
+
+
+class SelfPracticeActiveSessionOut(BaseModel):
+    session_id: str
+    prompt_id: str
+    status: str
+    word_count: int = Field(ge=0)
+    updated_at: Optional[datetime | str] = None
+
+
+class SelfPracticeQuotaOut(BaseModel):
+    limit: int = Field(ge=1)
+    used: int = Field(ge=0)
+    remaining: int = Field(ge=0)
+    quota_date: str
+    timezone: Literal["Asia/Saigon"] = "Asia/Saigon"
+    reset_at: str
+
+
+class SelfPracticeEligibilityOut(BaseModel):
+    enabled: bool
+    eligible: bool
+    reason: Optional[str] = None
+    limit: int = Field(ge=1)
+    used: int = Field(ge=0)
+    remaining: int = Field(ge=0)
+    quota_date: str
+    timezone: Literal["Asia/Saigon"] = "Asia/Saigon"
+    reset_at: str
+    active_sessions: list[SelfPracticeActiveSessionOut] = Field(default_factory=list)
+
+
+class SelfPracticePromptOut(BaseModel):
+    id: str
+    task_type: Optional[str] = None
+    title: Optional[str] = None
+    prompt_text: Optional[str] = None
+    prompt_image_url: Optional[str] = None
+
+
+class SelfPracticeSessionCreateIn(BaseModel):
+    prompt_id: UUID
+
+
+class SelfPracticeSessionOut(BaseModel):
+    reused: Optional[bool] = None
+    session_id: str
+    prompt_id: str
+    status: str
+    draft_text: str
+    word_count: int = Field(ge=0)
+    elapsed_seconds: int = Field(ge=0)
+    paste_events: list[dict[str, Any]] = Field(default_factory=list)
+    essay_id: Optional[str] = None
+    started_at: Optional[datetime | str] = None
+    submitted_at: Optional[datetime | str] = None
+    updated_at: Optional[datetime | str] = None
+    prompt: Optional[SelfPracticePromptOut] = None
+    quota: SelfPracticeQuotaOut
+
+
+class SelfPracticePasteEventIn(BaseModel):
+    char_count: int = Field(ge=0)
+    timestamp: Optional[str] = None
+
+
+class SelfPracticeDraftPatchIn(BaseModel):
+    draft_text: str = Field(..., max_length=25000)
+    elapsed_seconds: Optional[int] = Field(default=None, ge=0, le=86400)
+    paste_events: Optional[list[dict[str, Any]]] = None
+
+
+class SelfPracticeDraftPatchOut(BaseModel):
+    session_id: str
+    word_count: int = Field(ge=0)
+    elapsed_seconds: int = Field(ge=0)
+    updated_at: Optional[datetime | str] = None
+
+
+class SelfPracticeSubmitIn(BaseModel):
+    essay_text: Optional[str] = Field(default=None, max_length=10000)
+    request_id: UUID
+
+
+class SelfPracticeSubmitReceiptOut(BaseModel):
+    session_id: str
+    essay_id: str
+    job_id: Optional[str] = None
+    status: str
+    is_flagged: bool = False
+    flag_reasons: list[str] = Field(default_factory=list)
+    eta_seconds: Optional[int] = None
+    message: str
+    replayed: bool = False
+    quota: SelfPracticeQuotaOut
+
+
+@router.get("/self-practice/eligibility", response_model=SelfPracticeEligibilityOut)
+async def get_writing_self_practice_eligibility(
+    response: Response,
+    authorization: Optional[str] = Header(default=None),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    auth_user = await get_supabase_user(authorization)
+    return await writing_self_practice.get_eligibility(auth_user)
+
+
+@router.post("/self-practice/sessions", response_model=SelfPracticeSessionOut, responses=MAINTENANCE_RESPONSES)
+async def create_or_resume_writing_self_practice_session(
+    body: SelfPracticeSessionCreateIn,
+    response: Response,
+    authorization: Optional[str] = Header(default=None),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    auth_user = await get_supabase_user(authorization)
+    await ablock_new_work()
+    return await writing_self_practice.create_or_resume_session(auth_user, str(body.prompt_id))
+
+
+@router.get("/self-practice/sessions/{session_id}", response_model=SelfPracticeSessionOut)
+async def get_writing_self_practice_session(
+    session_id: UUID,
+    response: Response,
+    authorization: Optional[str] = Header(default=None),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    auth_user = await get_supabase_user(authorization)
+    return await writing_self_practice.get_session(auth_user, str(session_id))
+
+
+@router.patch("/self-practice/sessions/{session_id}/draft", response_model=SelfPracticeDraftPatchOut)
+async def save_writing_self_practice_draft(
+    session_id: UUID,
+    body: SelfPracticeDraftPatchIn,
+    response: Response,
+    authorization: Optional[str] = Header(default=None),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    auth_user = await get_supabase_user(authorization)
+    return await writing_self_practice.save_draft(
+        auth_user,
+        str(session_id),
+        draft_text=body.draft_text,
+        elapsed_seconds=body.elapsed_seconds,
+        paste_events=body.paste_events,
+    )
+
+
+@router.post("/self-practice/sessions/{session_id}/submit", response_model=SelfPracticeSubmitReceiptOut)
+async def submit_writing_self_practice_session(
+    session_id: UUID,
+    body: SelfPracticeSubmitIn,
+    background_tasks: BackgroundTasks,
+    response: Response,
+    authorization: Optional[str] = Header(default=None),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    auth_user = await get_supabase_user(authorization)
+    return await writing_self_practice.submit_session(
+        auth_user,
+        str(session_id),
+        essay_text_in=body.essay_text,
+        request_id=str(body.request_id),
+        background_tasks=background_tasks,
+    )
+
+
+@router.get("/self-practice/sessions/{session_id}/submission", response_model=SelfPracticeSubmitReceiptOut)
+async def get_writing_self_practice_submission(
+    session_id: UUID,
+    background_tasks: BackgroundTasks,
+    response: Response,
+    request_id: UUID = Query(...),
+    authorization: Optional[str] = Header(default=None),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    auth_user = await get_supabase_user(authorization)
+    return await writing_self_practice.get_submission_reconciliation(
+        auth_user,
+        str(session_id),
+        str(request_id),
+        background_tasks=background_tasks,
+    )

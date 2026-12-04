@@ -367,12 +367,13 @@ async def start_grading(
     return {"essay_id": essay_id, **job_info, "status": "queued"}
 
 
-@router.get("/essays", response_model=list[AdminWritingQueueRowOut])
+@router.get("/essays", response_model=list[AdminWritingQueueRowOut], response_model_exclude_unset=True)
 async def list_essays(
     status: Optional[str]      = Query(default=None, max_length=32),
     student_id: Optional[UUID] = Query(default=None),
     cohort_id: Optional[UUID]  = Query(default=None),
     mock: Optional[bool]       = Query(default=None),
+    self_practice: Optional[bool] = Query(default=None),
     limit:  int                = Query(default=50, ge=1, le=200),
     offset: int                = Query(default=0, ge=0),
     authorization: str | None  = Header(None),
@@ -383,6 +384,7 @@ async def list_essays(
     `mock`: True → only 4-skill mock Writing essays (their own review tab);
     False → exclude them from the regular tabs; omitted → no filter."""
     await require_admin(authorization)
+    extra = {"self_practice": self_practice} if self_practice is not None else {}
     return essay_service.list_essays(
         status=status,
         student_id=str(student_id) if student_id else None,
@@ -390,14 +392,16 @@ async def list_essays(
         mock=mock,
         limit=limit,
         offset=offset,
+        **extra,
     )
 
 
-@router.get("/essay-queue", response_model=AdminWritingQueuePageOut)
+@router.get("/essay-queue", response_model=AdminWritingQueuePageOut, response_model_exclude_unset=True)
 async def list_essay_queue(
     status: Optional[str]      = Query(default=None, max_length=32),
     cohort_id: Optional[UUID]  = Query(default=None),
     mock: Optional[bool]       = Query(default=None),
+    self_practice: Optional[bool] = Query(default=None),
     q: Optional[str]           = Query(default=None, max_length=100),
     overdue: bool              = Query(default=False),
     limit: int                 = Query(default=25, ge=1, le=100),
@@ -410,6 +414,7 @@ async def list_essay_queue(
     their array contract while the admin queue gets a truthful total.
     """
     await require_admin(authorization)
+    extra = {"self_practice": self_practice} if self_practice is not None else {}
     return essay_service.list_essays_page(
         status=status,
         cohort_id=str(cohort_id) if cohort_id else None,
@@ -418,6 +423,7 @@ async def list_essay_queue(
         overdue=overdue,
         limit=limit,
         offset=offset,
+        **extra,
     )
 
 

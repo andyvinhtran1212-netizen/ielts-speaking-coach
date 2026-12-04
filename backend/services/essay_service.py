@@ -348,6 +348,9 @@ _OPTIONAL_ESSAY_FIELDS = (
     # Non-null for a promoted 4-skill mock Writing essay (mig 148) — lets the
     # grading queue tell mock essays apart from normal self-submit ones.
     "sitting_id",
+    # WRITINGSELF-0106 (mig 515): Option (b) self-practice provenance.
+    "is_self_practice",
+    "self_practice_prompt_id",
 )
 
 
@@ -641,20 +644,23 @@ async def reserve_writing_credit(
 
 def _settle_writing_credit_after_grade(essay_id: str) -> None:
     """After every grade write: commit the essay's open hold, then deliver an
-    ``ai_instant`` essay at once. No hold and no mode → nothing happens, and
-    with the flag off no query runs at all (FR-018). Never raises: the grade
-    is already saved and a credit error must not mark it failed."""
+    ``ai_instant`` essay at once. Self-practice ``ai_instant`` essays still
+    auto-deliver even when global credit metering is off (WRITINGSELF-0106).
+    Never raises: the grade is already saved and a settle error must not fail it."""
     try:
-        if not credits._metering_on_or_unknown():
+        metering_on = credits._metering_on_or_unknown()
+        if not metering_on and not settings.WRITING_SELF_PRACTICE_ENABLED:
             return
-        credits.commit_for_resource(WRITING_CREDIT_RESOURCE, essay_id)
+        if metering_on:
+            credits.commit_for_resource(WRITING_CREDIT_RESOURCE, essay_id)
         rows = (
-            supabase_admin.table("writing_essays").select("review_mode")
+            supabase_admin.table("writing_essays").select("review_mode, is_self_practice")
             .eq("id", essay_id).limit(1).execute()
         ).data or []
         if rows and rows[0].get("review_mode") == "ai_instant":
-            if credits.deliver_writing_essay_instant(essay_id) == "delivered":
-                writing_assignment_status_sync.mark_assignment_delivered(essay_id)
+            if metering_on or rows[0].get("is_self_practice"):
+                if credits.deliver_writing_essay_instant(essay_id) == "delivered":
+                    writing_assignment_status_sync.mark_assignment_delivered(essay_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[credits] writing settle after grade failed essay=%s: %s", essay_id, exc)
 
@@ -933,6 +939,7 @@ def compose_version(essay_id: str, *, base_version: int, picks: dict, mixed_by: 
 
 async def _bg_grade_essay(
     essay_id: str, job_id: str, *, restore_status_on_fail: str | None = None,
+    cas_queued: bool = False,
 ) -> None:
     """FastAPI BackgroundTask: load essay, call Gemini grader, persist feedback.
 
@@ -978,11 +985,20 @@ async def _bg_grade_essay(
                     restore_status = jp.get("restore_status")
 
         # Mark in-flight (and persist the incremented attempt counter).
-        supabase_admin.table("writing_jobs").update({
+        job_claim_q = supabase_admin.table("writing_jobs").update({
             "status":        "running",
             "started_at":    _now(),
             "attempt_count": attempt_no,
-        }).eq("id", job_id).execute()
+        }).eq("id", job_id)
+        if cas_queued:
+            job_claim_q = job_claim_q.eq("status", "queued")
+        claim_res = job_claim_q.execute()
+        if cas_queued and not (claim_res.data or []):
+            logger.info(
+                "[grade %s] skipping dispatch: job=%s already claimed/completed",
+                essay_id, job_id,
+            )
+            return
         supabase_admin.table("writing_essays").update({
             "status": "grading",
         }).eq("id", essay_id).execute()
@@ -1345,6 +1361,22 @@ def _mark_failed(
     # The RPC settles an open hold once, so a second terminal write is a no-op.
     if essay_status == "failed":
         credits.release_for_resource(WRITING_CREDIT_RESOURCE, essay_id, "grader_failed")
+        try:
+            sp_rows = (
+                supabase_admin.table("writing_essays")
+                .select("is_self_practice")
+                .eq("id", essay_id)
+                .limit(1)
+                .execute()
+            ).data or []
+            if sp_rows and sp_rows[0].get("is_self_practice"):
+                supabase_admin.rpc("fn_writing_self_practice_release", {
+                    "p_request_id": None,
+                    "p_lease_generation": None,
+                    "p_essay_id": essay_id,
+                }).execute()
+        except Exception as sp_exc:  # noqa: BLE001
+            logger.warning("[grade %s] self-practice quota release failed: %s", essay_id, sp_exc)
 
 
 # ── Stuck-job reaper (Sprint W-MM) ───────────────────────────────────
@@ -1516,6 +1548,7 @@ def list_essays(
     cohort_id: Optional[str] = None,
     owner_id: Optional[str] = None,
     mock: Optional[bool] = None,
+    self_practice: Optional[bool] = None,
     limit: int = 50,
     offset: int = 0,
 ) -> list[dict]:
@@ -1560,6 +1593,11 @@ def list_essays(
         q = q.not_.is_("sitting_id", "null")
     elif mock is False:
         q = q.is_("sitting_id", "null")
+    # WRITINGSELF-0106 (FR-008): teacher/class queues never leak self-practice essays.
+    if owner_id is not None or cohort_id is not None:
+        q = q.eq("is_self_practice", False)
+    elif self_practice is not None:
+        q = q.eq("is_self_practice", self_practice)
     if status:
         q = q.eq("status", status)
     if student_id:
@@ -1581,7 +1619,33 @@ def list_essays(
             return []
         q = q.in_("id", owned_ids)
 
-    r = q.range(offset, offset + limit - 1).execute()
+    try:
+        r = q.range(offset, offset + limit - 1).execute()
+    except Exception as exc:
+        from services.writing_self_practice import is_missing_column_error
+        if not is_missing_column_error(exc, "is_self_practice"):
+            raise
+        if self_practice is True and owner_id is None and cohort_id is None:
+            return []
+        q_fb = (
+            supabase_admin.table("writing_essays")
+            .select(_QUEUE_SELECT)
+            .is_("deleted_at", "null")
+            .order("created_at", desc=True)
+        )
+        if mock is True:
+            q_fb = q_fb.not_.is_("sitting_id", "null")
+        elif mock is False:
+            q_fb = q_fb.is_("sitting_id", "null")
+        if status:
+            q_fb = q_fb.eq("status", status)
+        if student_id:
+            q_fb = q_fb.eq("student_id", student_id)
+        if cohort_id:
+            q_fb = q_fb.in_("student_id", cohort_student_ids)
+        if owner_id is not None:
+            q_fb = q_fb.in_("id", owned_ids)
+        r = q_fb.range(offset, offset + limit - 1).execute()
     rows = r.data or []
     if not rows:
         return rows
@@ -1594,6 +1658,7 @@ def list_essays_page(
     status: Optional[str] = None,
     cohort_id: Optional[str] = None,
     mock: Optional[bool] = None,
+    self_practice: Optional[bool] = None,
     query: Optional[str] = None,
     overdue: bool = False,
     limit: int = 25,
@@ -1608,7 +1673,8 @@ def list_essays_page(
     if status and status not in _ALLOWED_STATUSES:
         raise HTTPException(400, f"Invalid status: {clip_user_value(status)!r}")
 
-    receipt = supabase_admin.rpc("fn_admin_writing_queue_page", {
+    rpc_name = "fn_admin_writing_queue_page" if self_practice is None else "fn_admin_writing_queue_page_v2"
+    rpc_params: dict = {
         "p_status": status,
         "p_cohort_id": cohort_id,
         "p_mock": mock,
@@ -1616,12 +1682,14 @@ def list_essays_page(
         "p_overdue": bool(overdue),
         "p_limit": limit,
         "p_offset": offset,
-    }).execute().data
+    }
+    if self_practice is not None:
+        rpc_params["p_self_practice"] = self_practice
+    receipt = supabase_admin.rpc(rpc_name, rpc_params).execute().data
     if isinstance(receipt, list) and len(receipt) == 1:
         receipt = receipt[0]
-    if (isinstance(receipt, dict)
-            and set(receipt) == {"fn_admin_writing_queue_page"}):
-        receipt = receipt["fn_admin_writing_queue_page"]
+    if isinstance(receipt, dict) and set(receipt) == {rpc_name}:
+        receipt = receipt[rpc_name]
     if not isinstance(receipt, dict):
         raise RuntimeError("Writing queue page receipt is unavailable.")
     essay_ids = receipt.get("essay_ids")
@@ -1706,6 +1774,11 @@ def _enrich_essay_queue_rows(rows: list[dict], *, scope_snapshot: bool = False) 
             if eid not in deadline_map or dl < deadline_map[eid]:
                 deadline_map[eid] = dl
 
+    sp_map: dict[str, bool] = {}
+    if essay_ids and any("is_self_practice" not in e for e in rows):
+        from services.writing_self_practice import fetch_self_practice_flags_by_essay_ids
+        sp_map = fetch_self_practice_flags_by_essay_ids([str(eid) for eid in essay_ids])
+
     for e in rows:
         stu = students_map.get(e["student_id"]) or {}
         if not scope_snapshot:
@@ -1717,6 +1790,7 @@ def _enrich_essay_queue_rows(rows: list[dict], *, scope_snapshot: bool = False) 
         # True only for a task1_academic essay whose current grade carries the
         # D7 "graded without image" caveat. Absent/False everywhere else.
         e["task1_image_missing"] = bool(image_missing_map.get(e["id"], False))
+        e["is_self_practice"] = bool(e["is_self_practice"]) if "is_self_practice" in e else bool(sp_map.get(str(e["id"]), False))
     return rows
 
 
@@ -1737,6 +1811,32 @@ def _feedback_flags_missing_image(feedback_json) -> bool:
     return summary_flags_missing_image(feedback_json.get("overallBandScoreSummary"))
 
 
+def _source_prompt_id_for_essay(essay_id: str) -> Optional[str]:
+    """Resolve source prompt_id from writing_assignments, falling back to self_practice_prompt_id."""
+    a = (
+        supabase_admin.table("writing_assignments")
+        .select("prompt_id")
+        .eq("essay_id", essay_id)
+        .limit(1)
+        .execute()
+    ).data
+    if a and a[0].get("prompt_id"):
+        return str(a[0]["prompt_id"])
+    try:
+        e = (
+            supabase_admin.table("writing_essays")
+            .select("self_practice_prompt_id")
+            .eq("id", essay_id)
+            .limit(1)
+            .execute()
+        ).data
+        if e and e[0].get("self_practice_prompt_id"):
+            return str(e[0]["self_practice_prompt_id"])
+    except Exception:  # noqa: BLE001 — test mocks without writing_essays table stay safe
+        return None
+    return None
+
+
 def current_prompt_image_for_essay(essay_id: str) -> Optional[str]:
     """The source prompt image for an essay with no submit-time snapshot.
 
@@ -1744,19 +1844,13 @@ def current_prompt_image_for_essay(essay_id: str) -> Optional[str]:
     chart A. Returns None when the link/image is unavailable and never raises.
     """
     try:
-        a = (
-            supabase_admin.table("writing_assignments")
-            .select("prompt_id")
-            .eq("essay_id", essay_id)
-            .limit(1)
-            .execute()
-        ).data
-        if not a or not a[0].get("prompt_id"):
+        prompt_id = _source_prompt_id_for_essay(essay_id)
+        if not prompt_id:
             return None
         p = (
             supabase_admin.table("writing_prompts")
             .select("prompt_image_url")
-            .eq("id", a[0]["prompt_id"])
+            .eq("id", prompt_id)
             .limit(1)
             .execute()
         ).data
@@ -1770,25 +1864,17 @@ def current_prompt_image_for_essay(essay_id: str) -> Optional[str]:
 
 def reviewed_prompt_facts_for_essay(essay_id: str) -> Optional[dict]:
     """The REVIEWED Task 1 answer key currently on the source prompt for this
-    essay, via writing_assignments(essay_id) → writing_prompts. Fallback for an
-    essay with no snapshot (submitted before the feature, or admin-created via a
-    path that didn't snapshot). Returns None unless the prompt's analysis is
-    approved (`prompt_image_analysis_reviewed=true`) — un-reviewed extraction
-    never grades. Never raises."""
+    essay, via writing_assignments(essay_id) or writing_essays.self_practice_prompt_id
+    -> writing_prompts. Fallback for an essay with no snapshot. Returns None
+    unless the prompt's analysis is approved (`prompt_image_analysis_reviewed=true`)."""
     try:
-        a = (
-            supabase_admin.table("writing_assignments")
-            .select("prompt_id")
-            .eq("essay_id", essay_id)
-            .limit(1)
-            .execute()
-        ).data
-        if not a or not a[0].get("prompt_id"):
+        prompt_id = _source_prompt_id_for_essay(essay_id)
+        if not prompt_id:
             return None
         p = (
             supabase_admin.table("writing_prompts")
             .select("prompt_image_analysis, prompt_image_analysis_reviewed")
-            .eq("id", a[0]["prompt_id"])
+            .eq("id", prompt_id)
             .limit(1)
             .execute()
         ).data

@@ -1,0 +1,1051 @@
+"""services/writing_self_practice.py — WRITINGSELF-0106 (D-020 K-D20c) Option (b).
+
+Dedicated Writing self-practice service. Never creates `writing_assignments`
+or `writing_drafts` rows so class access bridges, credit classification, and
+teacher/admin review queues stay strictly isolated.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+from datetime import datetime, time, timedelta, timezone
+from typing import Any, Optional
+from zoneinfo import ZoneInfo
+
+from fastapi import BackgroundTasks, HTTPException
+from fastapi.responses import JSONResponse
+
+from config import settings
+from database import supabase_admin
+from services import activation_gate, credits, essay_service, test_data_visibility
+from services.access_code_permissions import (
+    get_user_access_code_permissions,
+    has_writing_permission,
+)
+from services.spam_detector import detect_flags, format_flag_explanation_vi
+from services.student_service import account_display_name, fetch_linked_student
+from services.writing_image_access import attach_signed_image_urls
+
+logger = logging.getLogger(__name__)
+
+_SAIGON_TZ = ZoneInfo("Asia/Saigon")
+_ALLOWED_TASK_TYPES = frozenset({"task1_academic", "task1_general", "task2"})
+_PROMPT_SELECT = (
+    "id, task_type, title, prompt_text, prompt_image_url, "
+    "prompt_image_analysis, prompt_image_analysis_reviewed, is_active, exam_only"
+)
+_SESSION_SELECT = (
+    "id, student_id, user_id, prompt_id, status, draft_text, word_count, "
+    "paste_events, elapsed_seconds, started_at, submitted_at, essay_id, "
+    "submit_request_id, submit_lease_expires_at, submit_lease_generation, "
+    "submit_text_sha256, created_at, updated_at"
+)
+
+_CREDIT_ERRORS = (credits.CreditUnavailable, credits.CreditRefused, credits.CreditReplay)
+_WRITING_CREDIT_MESSAGES = {
+    "credits_unavailable": "Chưa kiểm tra được lượt chấm. Bài viết của bạn vẫn được giữ, vui lòng thử nộp lại sau ít phút.",
+    "insufficient_credits": "Bạn đã dùng hết lượt chấm AI. Bài viết của bạn vẫn được giữ.",
+    "no_entitlement": "Tài khoản chưa có khoá học dùng được cho phần Writing.",
+    "request_key_conflict": "Bài nộp này trùng với một lần nộp khác. Vui lòng tải lại trang.",
+    "not_owner": "Không tìm thấy bài nộp.",
+    "grading_in_progress": "Bài này đang được chấm. Vui lòng đợi kết quả.",
+    "already_graded": "Bài này đã được chấm.",
+}
+
+
+def is_enabled() -> bool:
+    return bool(settings.WRITING_SELF_PRACTICE_ENABLED) and bool(settings.WRITING_PROMPT_BANK_ENABLED)
+
+
+def daily_limit() -> int:
+    return max(int(getattr(settings, "WRITING_SELF_PRACTICE_DAILY_LIMIT", 3) or 3), 1)
+
+
+def is_missing_column_error(exc: Exception, column: str = "is_self_practice") -> bool:
+    """True only when PostgREST/PG rejects a column absent before migration 515."""
+    msg = str(exc).lower()
+    return column.lower() in msg and ("does not exist" in msg or "42703" in msg or "pgrst204" in msg)
+
+
+def _saigon_window(now: datetime | None = None) -> tuple[str, str]:
+    now_local = (now or datetime.now(timezone.utc)).astimezone(_SAIGON_TZ)
+    quota_date = now_local.date()
+    reset_dt = datetime.combine(quota_date + timedelta(days=1), time.min, tzinfo=_SAIGON_TZ)
+    return quota_date.isoformat(), reset_dt.isoformat()
+
+
+def _text_sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _unwrap_rpc(raw: Any) -> dict:
+    data = raw[0] if isinstance(raw, list) and len(raw) == 1 else raw
+    if isinstance(data, dict) and len(data) == 1:
+        only_val = next(iter(data.values()))
+        if isinstance(only_val, dict):
+            data = only_val
+    if not isinstance(data, dict):
+        raise RuntimeError(f"Unexpected self-practice RPC payload: {type(data).__name__}")
+    return data
+
+
+def _credit_http_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, credits.CreditRefused):
+        detail = {
+            "error_code": exc.code,
+            "credit_source": exc.credit_source,
+            "message": _WRITING_CREDIT_MESSAGES.get(exc.code, exc.code),
+        }
+        if exc.code == "insufficient_credits":
+            detail["balance"] = exc.balance
+        return HTTPException(exc.status_code, detail=detail)
+    if isinstance(exc, credits.CreditReplay):
+        return HTTPException(409, detail={
+            "error_code": exc.code,
+            "message": _WRITING_CREDIT_MESSAGES.get(exc.code, exc.code),
+        })
+    return HTTPException(503, detail={
+        "error_code": "credits_unavailable",
+        "message": _WRITING_CREDIT_MESSAGES["credits_unavailable"],
+    })
+
+
+def _prompt_public_view(prompt: dict) -> dict:
+    item = {
+        "id": str(prompt["id"]),
+        "task_type": prompt.get("task_type"),
+        "title": prompt.get("title"),
+        "prompt_text": prompt.get("prompt_text"),
+        "prompt_image_url": prompt.get("prompt_image_url"),
+    }
+    attach_signed_image_urls([item])
+    return item
+
+
+def _prompt_is_visible(prompt: dict, viewer_email: Optional[str]) -> bool:
+    if not prompt:
+        return False
+    if test_data_visibility.hide_for(viewer_email) and test_data_visibility.is_test_label(prompt.get("title")):
+        return False
+    return True
+
+
+def _validate_prompt_for_self_practice(prompt_id: str, viewer_email: Optional[str], *, db: Any = None) -> dict:
+    client = db or supabase_admin
+    rows = (
+        client.table("writing_prompts")
+        .select(_PROMPT_SELECT)
+        .eq("id", str(prompt_id))
+        .limit(1)
+        .execute()
+    ).data or []
+    if not rows:
+        raise HTTPException(404, {"error_code": "prompt_not_found", "message": "Không tìm thấy đề Writing."})
+    prompt = rows[0]
+    if not _prompt_is_visible(prompt, viewer_email):
+        raise HTTPException(404, {"error_code": "prompt_not_found", "message": "Không tìm thấy đề Writing."})
+    if not prompt.get("is_active"):
+        raise HTTPException(409, {"error_code": "prompt_inactive", "message": "Đề này đã ngừng mở để tự luyện."})
+    if prompt.get("exam_only"):
+        raise HTTPException(409, {"error_code": "prompt_exam_only", "message": "Đề này chỉ dành cho kỳ thi, không mở tự luyện."})
+    if prompt.get("task_type") not in _ALLOWED_TASK_TYPES or not (prompt.get("prompt_text") or "").strip():
+        raise HTTPException(409, {"error_code": "prompt_invalid", "message": "Nội dung đề chưa sẵn sàng để tự luyện."})
+    return prompt
+
+
+def _resolve_actor_sync(auth_user: dict) -> tuple[Optional[dict], Optional[str], Optional[str]]:
+    """Return (student_dict, ineligible_reason, ineligible_message) under strict FR-001."""
+    user_id = str(auth_user["id"])
+    activation_gate.ensure_account_active(user_id)
+    account_name = account_display_name(auth_user)
+    student = fetch_linked_student(supabase_admin, user_id, account_name)
+    if not student:
+        archived_rows = (
+            supabase_admin.table("students")
+            .select("archived_at")
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+        ).data or []
+        if any(r.get("archived_at") for r in archived_rows):
+            return None, "student_archived", "Hồ sơ học viên của bạn đã được lưu trữ. Vui lòng liên hệ giáo viên."
+        return None, "no_student_profile", "Bạn chưa có hồ sơ học viên để sử dụng Writing tự luyện."
+    if account_name:
+        student = {**student, "account_name": account_name}
+
+    # STRICT FR-001: never use student_has_writing_assignment (assignment bridge).
+    perms = get_user_access_code_permissions(user_id)
+    if not has_writing_permission(perms):
+        return (
+            student,
+            "writing_permission_required",
+            "Quyền Writing chưa được kích hoạt cho tài khoản này. Liên hệ admin để được hỗ trợ.",
+        )
+    return student, None, None
+
+
+def _require_enabled_and_eligible_sync(auth_user: dict) -> dict:
+    if not is_enabled():
+        raise HTTPException(
+            403,
+            {"error_code": "self_practice_disabled", "message": "Tính năng tự luyện Writing chưa được bật."},
+        )
+    student, reason, message = _resolve_actor_sync(auth_user)
+    if reason is not None or student is None:
+        raise HTTPException(403, {"error_code": reason or "writing_permission_required", "message": message})
+    return student
+
+
+def _quota_summary_sync(user_id: str) -> dict:
+    limit = daily_limit()
+    quota_date, reset_at = _saigon_window()
+    rows = (
+        supabase_admin.table("writing_self_practice_daily_quota")
+        .select("used_count")
+        .eq("user_id", user_id)
+        .eq("quota_date", quota_date)
+        .limit(1)
+        .execute()
+    ).data or []
+    used = int(rows[0].get("used_count") or 0) if rows else 0
+    return {
+        "limit": limit,
+        "used": used,
+        "remaining": max(0, limit - used),
+        "quota_date": quota_date,
+        "timezone": "Asia/Saigon",
+        "reset_at": reset_at,
+    }
+
+
+def _get_eligibility_sync(auth_user: dict) -> dict:
+    user_id = str(auth_user["id"])
+    limit = daily_limit()
+    quota_date, reset_at = _saigon_window()
+    if not is_enabled():
+        return {
+            "enabled": False,
+            "eligible": False,
+            "reason": "self_practice_disabled",
+            "limit": limit,
+            "used": 0,
+            "remaining": 0,
+            "quota_date": quota_date,
+            "timezone": "Asia/Saigon",
+            "reset_at": reset_at,
+            "active_sessions": [],
+        }
+
+    student, reason, _message = _resolve_actor_sync(auth_user)
+    if reason is not None or student is None:
+        return {
+            "enabled": True,
+            "eligible": False,
+            "reason": reason,
+            "limit": limit,
+            "used": 0,
+            "remaining": 0,
+            "quota_date": quota_date,
+            "timezone": "Asia/Saigon",
+            "reset_at": reset_at,
+            "active_sessions": [],
+        }
+
+    quota = _quota_summary_sync(user_id)
+    active_rows = (
+        supabase_admin.table("writing_self_practice_sessions")
+        .select("id, prompt_id, status, word_count, updated_at")
+        .eq("student_id", str(student["id"]))
+        .in_("status", ["in_progress", "submitting"])
+        .order("updated_at", desc=True)
+        .limit(20)
+        .execute()
+    ).data or []
+    return {
+        "enabled": True,
+        "eligible": True,
+        "reason": None,
+        **quota,
+        "active_sessions": [
+            {
+                "session_id": str(r["id"]),
+                "prompt_id": str(r["prompt_id"]),
+                "status": r.get("status"),
+                "word_count": int(r.get("word_count") or 0),
+                "updated_at": r.get("updated_at"),
+            }
+            for r in active_rows
+        ],
+    }
+
+
+async def get_eligibility(auth_user: dict) -> dict:
+    return await asyncio.to_thread(_get_eligibility_sync, auth_user)
+
+
+def _format_session_out(session: dict, prompt: Optional[dict], quota: dict) -> dict:
+    return {
+        "session_id": str(session["id"]),
+        "prompt_id": str(session["prompt_id"]),
+        "status": session.get("status"),
+        "draft_text": session.get("draft_text") or "",
+        "word_count": int(session.get("word_count") or 0),
+        "elapsed_seconds": int(session.get("elapsed_seconds") or 0),
+        "paste_events": session.get("paste_events") or [],
+        "essay_id": str(session["essay_id"]) if session.get("essay_id") else None,
+        "started_at": session.get("started_at"),
+        "submitted_at": session.get("submitted_at"),
+        "updated_at": session.get("updated_at"),
+        "prompt": _prompt_public_view(prompt) if prompt else None,
+        "quota": quota,
+    }
+
+
+def _create_or_resume_session_sync(auth_user: dict, prompt_id: str) -> dict:
+    student = _require_enabled_and_eligible_sync(auth_user)
+    user_id = str(auth_user["id"])
+    student_id = str(student["id"])
+    viewer_email = auth_user.get("email")
+    prompt = _validate_prompt_for_self_practice(prompt_id, viewer_email)
+    quota = _quota_summary_sync(user_id)
+
+    def _find_active() -> Optional[dict]:
+        rows = (
+            supabase_admin.table("writing_self_practice_sessions")
+            .select(_SESSION_SELECT)
+            .eq("student_id", student_id)
+            .eq("prompt_id", str(prompt_id))
+            .in_("status", ["in_progress", "submitting"])
+            .limit(1)
+            .execute()
+        ).data or []
+        return rows[0] if rows else None
+
+    existing = _find_active()
+    if existing:
+        return {"reused": True, **_format_session_out(existing, prompt, quota)}
+
+    try:
+        inserted = (
+            supabase_admin.table("writing_self_practice_sessions")
+            .insert({
+                "student_id": student_id,
+                "user_id": user_id,
+                "prompt_id": str(prompt_id),
+                "status": "in_progress",
+                "draft_text": "",
+                "paste_events": [],
+                "elapsed_seconds": 0,
+            })
+            .execute()
+        ).data or []
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "23505" in msg or "duplicate key" in msg or "uq_writing_self_practice_in_progress" in msg:
+            existing = _find_active()
+            if existing:
+                return {"reused": True, **_format_session_out(existing, prompt, quota)}
+        raise
+
+    if not inserted:
+        existing = _find_active()
+        if existing:
+            return {"reused": True, **_format_session_out(existing, prompt, quota)}
+        raise HTTPException(500, "Không thể tạo phiên tự luyện. Vui lòng thử lại.")
+
+    return {"reused": False, **_format_session_out(inserted[0], prompt, quota)}
+
+
+async def create_or_resume_session(auth_user: dict, prompt_id: str) -> dict:
+    return await asyncio.to_thread(_create_or_resume_session_sync, auth_user, prompt_id)
+
+
+def _load_owned_session(session_id: str, student_id: str) -> dict:
+    rows = (
+        supabase_admin.table("writing_self_practice_sessions")
+        .select(_SESSION_SELECT)
+        .eq("id", str(session_id))
+        .eq("student_id", str(student_id))
+        .limit(1)
+        .execute()
+    ).data or []
+    if not rows:
+        raise HTTPException(404, {"error_code": "session_not_found", "message": "Không tìm thấy phiên tự luyện."})
+    return rows[0]
+
+
+def _get_session_sync(auth_user: dict, session_id: str) -> dict:
+    student = _require_enabled_and_eligible_sync(auth_user)
+    user_id = str(auth_user["id"])
+    sess = _load_owned_session(session_id, str(student["id"]))
+    prompt_rows = (
+        supabase_admin.table("writing_prompts")
+        .select(_PROMPT_SELECT)
+        .eq("id", str(sess["prompt_id"]))
+        .limit(1)
+        .execute()
+    ).data or []
+    prompt = prompt_rows[0] if prompt_rows else None
+    if sess.get("status") != "submitted" and prompt and not _prompt_is_visible(prompt, auth_user.get("email")):
+        raise HTTPException(404, {"error_code": "prompt_not_found", "message": "Không tìm thấy đề Writing."})
+    quota = _quota_summary_sync(user_id)
+    return _format_session_out(sess, prompt, quota)
+
+
+async def get_session(auth_user: dict, session_id: str) -> dict:
+    return await asyncio.to_thread(_get_session_sync, auth_user, session_id)
+
+
+def _save_draft_sync(
+    auth_user: dict,
+    session_id: str,
+    *,
+    draft_text: str,
+    elapsed_seconds: Optional[int],
+    paste_events: Optional[list[dict]],
+) -> dict:
+    student = _require_enabled_and_eligible_sync(auth_user)
+    student_id = str(student["id"])
+    sess = _load_owned_session(session_id, student_id)
+    if sess.get("status") != "in_progress":
+        raise HTTPException(409, {"error_code": "session_not_editable", "message": "Bài viết đã nộp hoặc đang được gửi."})
+
+    payload: dict[str, Any] = {"draft_text": draft_text}
+    if elapsed_seconds is not None:
+        payload["elapsed_seconds"] = max(int(elapsed_seconds), int(sess.get("elapsed_seconds") or 0))
+    if paste_events is not None:
+        payload["paste_events"] = paste_events
+
+    updated = (
+        supabase_admin.table("writing_self_practice_sessions")
+        .update(payload)
+        .eq("id", str(session_id))
+        .eq("student_id", student_id)
+        .eq("status", "in_progress")
+        .execute()
+    ).data or []
+    if not updated:
+        raise HTTPException(409, {"error_code": "session_not_editable", "message": "Bài viết đã nộp hoặc đang được gửi."})
+    row = updated[0]
+    return {
+        "session_id": str(row["id"]),
+        "word_count": int(row.get("word_count") or 0),
+        "elapsed_seconds": int(row.get("elapsed_seconds") or 0),
+        "updated_at": row.get("updated_at"),
+    }
+
+
+async def save_draft(
+    auth_user: dict,
+    session_id: str,
+    *,
+    draft_text: str,
+    elapsed_seconds: Optional[int],
+    paste_events: Optional[list[dict]],
+) -> dict:
+    return await asyncio.to_thread(
+        _save_draft_sync,
+        auth_user,
+        session_id,
+        draft_text=draft_text,
+        elapsed_seconds=elapsed_seconds,
+        paste_events=paste_events,
+    )
+
+
+def _build_receipt(
+    *,
+    session_id: str,
+    user_id: str,
+    essay_id: str,
+    job_id: Optional[str],
+    status: str = "submitted",
+    is_flagged: bool = False,
+    flag_reasons: Optional[list[str]] = None,
+    message: Optional[str] = None,
+    replayed: bool = False,
+    eta_seconds: Optional[int] = None,
+) -> dict:
+    quota = _quota_summary_sync(user_id)
+    out = {
+        "session_id": str(session_id),
+        "essay_id": str(essay_id),
+        "job_id": str(job_id) if job_id else None,
+        "status": status,
+        "is_flagged": is_flagged,
+        "flag_reasons": flag_reasons or [],
+        "eta_seconds": eta_seconds if eta_seconds is not None else essay_service.estimate_eta_seconds(
+            analysis_level=3,
+            selected_model=essay_service.default_grading_model(3),
+            grading_tier="standard",
+        ),
+        "message": message or "Bài viết đã được nộp. Kết quả AI sẽ sẵn sàng sau ít phút.",
+        "replayed": replayed,
+        "quota": quota,
+    }
+    return out
+
+
+def ensure_self_practice_job_dispatched(
+    essay_id: str,
+    background_tasks: BackgroundTasks | None = None,
+) -> Optional[str]:
+    """Ensure a self-practice essay's analyze job has at most one live BG dispatch.
+
+    Safe across duplicate replays and `/submission` polling: returns the job_id,
+    scheduling `_bg_grade_essay(..., cas_queued=True)` only when the job is still
+    `queued` and `background_tasks` is provided.
+    """
+    rows = (
+        supabase_admin.table("writing_jobs")
+        .select("id, status")
+        .eq("essay_id", str(essay_id))
+        .eq("job_type", "analyze")
+        .limit(1)
+        .execute()
+    ).data or []
+    if not rows:
+        return None
+    job = rows[0]
+    job_id = str(job["id"])
+    if job.get("status") == "queued" and background_tasks is not None:
+        background_tasks.add_task(
+            essay_service._bg_grade_essay,
+            str(essay_id),
+            job_id,
+            cas_queued=True,
+        )
+    return job_id
+
+
+def _release_quota_lease(
+    *,
+    request_id: str,
+    lease_generation: Optional[int],
+    essay_id: Optional[str] = None,
+) -> None:
+    try:
+        supabase_admin.rpc("fn_writing_self_practice_release", {
+            "p_request_id": request_id,
+            "p_lease_generation": lease_generation,
+            "p_essay_id": essay_id,
+        }).execute()
+    except Exception as exc:  # noqa: BLE001 — best-effort cleanup
+        logger.warning("[self-practice] quota release failed req=%s gen=%s: %s", request_id, lease_generation, exc)
+
+
+def _rollback_orphan_essay(essay_id: str) -> None:
+    try:
+        supabase_admin.table("writing_essays").delete().eq("id", str(essay_id)).execute()
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[self-practice] orphan essay rollback failed essay=%s: %s", essay_id, exc)
+
+
+def _replay_from_session(
+    sess: dict,
+    *,
+    user_id: str,
+    request_id: str,
+    explicit_essay_text: Optional[str],
+    background_tasks: BackgroundTasks | None,
+) -> dict:
+    if sess.get("submit_request_id") != str(request_id) or not sess.get("essay_id"):
+        raise HTTPException(
+            409,
+            {"error_code": "session_already_submitted", "message": "Phiên tự luyện này đã được nộp trước đó."},
+        )
+    if explicit_essay_text is not None and sess.get("submit_text_sha256"):
+        if _text_sha256(explicit_essay_text.strip()) != sess.get("submit_text_sha256"):
+            raise HTTPException(
+                409,
+                {"error_code": "request_key_conflict", "message": "Mã yêu cầu nộp bài đã được dùng với nội dung khác."},
+            )
+    essay_id = str(sess["essay_id"])
+    essay_rows = (
+        supabase_admin.table("writing_essays")
+        .select("id, status, is_flagged, flag_reasons")
+        .eq("id", essay_id)
+        .limit(1)
+        .execute()
+    ).data or []
+    erow = essay_rows[0] if essay_rows else {}
+    job_id = ensure_self_practice_job_dispatched(essay_id, background_tasks)
+    flagged = bool(erow.get("is_flagged"))
+    return _build_receipt(
+        session_id=str(sess["id"]),
+        user_id=user_id,
+        essay_id=essay_id,
+        job_id=job_id,
+        status="delivered" if flagged else "submitted",
+        is_flagged=flagged,
+        flag_reasons=erow.get("flag_reasons") or [],
+        message="Bài đã nộp nhưng không được chấm do vi phạm kiểm tra nội dung." if flagged else None,
+        replayed=True,
+    )
+
+
+def _persist_flagged_self_practice(
+    *,
+    sess: dict,
+    prompt: dict,
+    student_id: str,
+    user_id: str,
+    essay_text: str,
+    flags: list[str],
+    paste_events: list,
+    suspicious_paste: bool,
+    request_id: str,
+    text_sha256: str,
+) -> dict:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    claim_rows = (
+        supabase_admin.table("writing_self_practice_sessions")
+        .update({
+            "status": "submitting",
+            "submit_request_id": str(request_id),
+            "submit_text_sha256": text_sha256,
+            "submit_lease_expires_at": (datetime.now(timezone.utc) + timedelta(seconds=30)).isoformat(),
+        })
+        .eq("id", str(sess["id"]))
+        .eq("student_id", student_id)
+        .eq("status", "in_progress")
+        .execute()
+    ).data or []
+    if not claim_rows:
+        fresh = _load_owned_session(str(sess["id"]), student_id)
+        if fresh.get("status") == "submitted":
+            return _replay_from_session(
+                fresh,
+                user_id=user_id,
+                request_id=request_id,
+                explicit_essay_text=essay_text,
+                background_tasks=None,
+            )
+        raise HTTPException(409, {"error_code": "session_not_editable", "message": "Phiên tự luyện đang được xử lý."})
+
+    essay_id: Optional[str] = None
+    try:
+        prompt_image_analysis = (
+            prompt.get("prompt_image_analysis")
+            if prompt.get("prompt_image_analysis_reviewed")
+            else None
+        )
+        row_info = essay_service.create_essay_row_only(
+            data={
+                "student_id": student_id,
+                "task_type": prompt["task_type"],
+                "prompt_text": prompt["prompt_text"],
+                "prompt_image_url": prompt.get("prompt_image_url"),
+                "prompt_image_analysis": prompt_image_analysis,
+                "essay_text": essay_text,
+                "analysis_level": 3,
+                "grading_tier": "standard",
+                "instructor_ai_tier": "standard",
+                "form_of_address": "em",
+                "selected_model": essay_service.default_grading_model(3),
+                "status": "delivered",
+                "delivered_at": now_iso,
+                "is_flagged": True,
+                "flag_reasons": flags,
+                "flagged_at": now_iso,
+                "paste_events": paste_events,
+                "suspicious_paste": suspicious_paste,
+                "is_self_practice": True,
+                "self_practice_prompt_id": str(prompt["id"]),
+            },
+            admin_id=user_id,
+            review_mode="ai_instant",
+        )
+        essay_id = row_info["essay_id"]
+        supabase_admin.table("writing_self_practice_sessions").update({
+            "status": "submitted",
+            "submitted_at": now_iso,
+            "essay_id": essay_id,
+            "submit_lease_expires_at": None,
+        }).eq("id", str(sess["id"])).execute()
+    except Exception:
+        if essay_id:
+            _rollback_orphan_essay(essay_id)
+        try:
+            supabase_admin.table("writing_self_practice_sessions").update({
+                "status": "in_progress",
+                "submit_request_id": None,
+                "submit_text_sha256": None,
+                "submit_lease_expires_at": None,
+            }).eq("id", str(sess["id"])).eq("status", "submitting").execute()
+        except Exception:
+            pass
+        raise
+
+    explanation_vi = format_flag_explanation_vi(flags)
+    return _build_receipt(
+        session_id=str(sess["id"]),
+        user_id=user_id,
+        essay_id=essay_id,
+        job_id=None,
+        status="delivered",
+        is_flagged=True,
+        flag_reasons=flags,
+        message=f"Bài đã nộp nhưng không được chấm do {explanation_vi}. Bạn vui lòng kiểm tra lại bài viết.",
+        replayed=False,
+    )
+
+
+def _recover_committed_after_transport_error(session_id: str, request_id: str, essay_id: str) -> bool:
+    try:
+        evts = (
+            supabase_admin.table("writing_self_practice_quota_events")
+            .select("state, essay_id")
+            .eq("request_id", str(request_id))
+            .limit(1)
+            .execute()
+        ).data or []
+        if evts and evts[0].get("state") == "committed" and str(evts[0].get("essay_id")) == str(essay_id):
+            return True
+        srows = (
+            supabase_admin.table("writing_self_practice_sessions")
+            .select("status, essay_id, submit_request_id")
+            .eq("id", str(session_id))
+            .limit(1)
+            .execute()
+        ).data or []
+        if srows and srows[0].get("status") == "submitted" and str(srows[0].get("essay_id")) == str(essay_id):
+            return True
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[self-practice] canonical readback failed req=%s: %s", request_id, exc)
+    return False
+
+
+async def submit_session(
+    auth_user: dict,
+    session_id: str,
+    *,
+    essay_text_in: Optional[str],
+    request_id: str,
+    background_tasks: BackgroundTasks | None = None,
+) -> dict | JSONResponse:
+    student = await asyncio.to_thread(_require_enabled_and_eligible_sync, auth_user)
+    user_id = str(auth_user["id"])
+    student_id = str(student["id"])
+    viewer_email = auth_user.get("email")
+
+    sess = await asyncio.to_thread(_load_owned_session, session_id, student_id)
+    if sess.get("status") == "submitted":
+        return await asyncio.to_thread(
+            _replay_from_session,
+            sess,
+            user_id=user_id,
+            request_id=request_id,
+            explicit_essay_text=essay_text_in,
+            background_tasks=background_tasks,
+        )
+
+    prompt = await asyncio.to_thread(_validate_prompt_for_self_practice, str(sess["prompt_id"]), viewer_email)
+    essay_text = (essay_text_in or "").strip()
+    if not essay_text:
+        essay_text = (sess.get("draft_text") or "").strip()
+    paste_events = sess.get("paste_events") or []
+    suspicious_paste = any((e or {}).get("char_count", 0) >= 50 for e in paste_events)
+    text_sha256 = _text_sha256(essay_text)
+
+    flags = detect_flags(essay_text)
+    if flags:
+        return await asyncio.to_thread(
+            _persist_flagged_self_practice,
+            sess=sess,
+            prompt=prompt,
+            student_id=student_id,
+            user_id=user_id,
+            essay_text=essay_text,
+            flags=flags,
+            paste_events=paste_events,
+            suspicious_paste=suspicious_paste,
+            request_id=request_id,
+            text_sha256=text_sha256,
+        )
+
+    # Atomic reserve RPC first: checks daily quota, acquires single-executor lease token.
+    limit = daily_limit()
+    reserve_raw = await asyncio.to_thread(
+        lambda: supabase_admin.rpc("fn_writing_self_practice_reserve", {
+            "p_user_id": user_id,
+            "p_session_id": str(session_id),
+            "p_request_id": str(request_id),
+            "p_daily_limit": limit,
+            "p_lease_seconds": 30,
+        }).execute().data
+    )
+    reserve = _unwrap_rpc(reserve_raw)
+    r_status = reserve.get("status")
+
+    if r_status == "submission_in_progress":
+        return JSONResponse(
+            status_code=202,
+            content={
+                "status": "submitting",
+                "session_id": str(session_id),
+                "request_id": str(request_id),
+                "message": "Bài viết đang được gửi. Vui lòng đợi vài giây.",
+            },
+        )
+    if r_status in ("already_committed", "replay"):
+        fresh = await asyncio.to_thread(_load_owned_session, session_id, student_id)
+        return await asyncio.to_thread(
+            _replay_from_session,
+            fresh,
+            user_id=user_id,
+            request_id=request_id,
+            explicit_essay_text=essay_text_in,
+            background_tasks=background_tasks,
+        )
+    if r_status == "limit_reached":
+        _, reset_at = _saigon_window()
+        used_val = int(reserve.get("used_count") or limit)
+        raise HTTPException(429, detail={
+            "error_code": "daily_limit_reached",
+            "limit": limit,
+            "used": used_val,
+            "remaining": 0,
+            "quota_date": reserve.get("quota_date"),
+            "timezone": "Asia/Saigon",
+            "reset_at": reset_at,
+            "message": f"Hôm nay bạn đã viết đủ {limit} bài tự luyện · Mai bạn viết tiếp được (làm mới lúc 00:00). Bài giao của lớp vẫn nộp bình thường.",
+        })
+    if r_status == "session_not_found":
+        raise HTTPException(404, {"error_code": "session_not_found", "message": "Không tìm thấy phiên tự luyện."})
+    if r_status in ("session_already_submitted", "session_submitting_conflict", "request_key_conflict"):
+        raise HTTPException(409, {"error_code": r_status, "message": "Trạng thái phiên đã thay đổi. Vui lòng tải lại trang."})
+    if r_status != "reserved" or not reserve.get("lease_owner"):
+        raise HTTPException(409, {"error_code": r_status or "reserve_rejected", "message": "Không thể xử lý yêu cầu nộp bài."})
+
+    lease_generation = int(reserve["lease_generation"])
+
+    # Credit plan + essay creation + credit hold strictly fenced by lease_generation.
+    try:
+        credit_plan = await credits.acharge_plan(user_id, "writing_grading")
+    except _CREDIT_ERRORS as exc:
+        await asyncio.to_thread(_release_quota_lease, request_id=str(request_id), lease_generation=lease_generation)
+        raise _credit_http_error(exc) from None
+
+    prompt_image_analysis = (
+        prompt.get("prompt_image_analysis")
+        if prompt.get("prompt_image_analysis_reviewed")
+        else None
+    )
+    level = 3
+    try:
+        row_info = await asyncio.to_thread(
+            lambda: essay_service.create_essay_row_only(
+                data={
+                    "student_id": student_id,
+                    "task_type": prompt["task_type"],
+                    "prompt_text": prompt["prompt_text"],
+                    "prompt_image_url": prompt.get("prompt_image_url"),
+                    "prompt_image_analysis": prompt_image_analysis,
+                    "essay_text": essay_text,
+                    "analysis_level": level,
+                    "grading_tier": "standard",
+                    "instructor_ai_tier": "standard",
+                    "form_of_address": "em",
+                    "selected_model": essay_service.default_grading_model(level),
+                    "status": "pending",
+                    "paste_events": paste_events,
+                    "suspicious_paste": suspicious_paste,
+                    "is_self_practice": True,
+                    "self_practice_prompt_id": str(prompt["id"]),
+                },
+                admin_id=user_id,
+                review_mode="ai_instant",
+            )
+        )
+    except Exception:
+        await asyncio.to_thread(_release_quota_lease, request_id=str(request_id), lease_generation=lease_generation)
+        raise
+
+    essay_id = row_info["essay_id"]
+    credit_hold = None
+    if credit_plan.metered:
+        try:
+            credit_hold = await essay_service.reserve_writing_credit(
+                user_id,
+                essay_id,
+                f"writing_essay:{essay_id}",
+                course_ids=credit_plan.course_ids,
+                kinds=credit_plan.kinds,
+                credit_source=credit_plan.credit_source,
+            )
+        except _CREDIT_ERRORS as exc:
+            await asyncio.to_thread(_rollback_orphan_essay, essay_id)
+            await asyncio.to_thread(_release_quota_lease, request_id=str(request_id), lease_generation=lease_generation)
+            raise _credit_http_error(exc) from None
+
+    commit_recovered = False
+    commit: dict = {}
+    try:
+        commit_raw = await asyncio.to_thread(
+            lambda: supabase_admin.rpc("fn_writing_self_practice_commit", {
+                "p_session_id": str(session_id),
+                "p_request_id": str(request_id),
+                "p_lease_generation": lease_generation,
+                "p_essay_id": str(essay_id),
+                "p_text_sha256": text_sha256,
+                "p_max_attempts": int(settings.WRITING_GRADING_MAX_ATTEMPTS),
+            }).execute().data
+        )
+        commit = _unwrap_rpc(commit_raw)
+    except Exception as exc:
+        logger.error("[self-practice] commit RPC error session=%s essay=%s: %s", session_id, essay_id, exc)
+        if await asyncio.to_thread(_recover_committed_after_transport_error, str(session_id), str(request_id), essay_id):
+            commit_recovered = True
+        else:
+            await credits.release_if_open(credit_hold, "request_failed")
+            await asyncio.to_thread(_rollback_orphan_essay, essay_id)
+            await asyncio.to_thread(_release_quota_lease, request_id=str(request_id), lease_generation=lease_generation)
+            raise HTTPException(500, "Không nộp được bài. Vui lòng thử lại.")
+
+    if not commit_recovered and commit.get("status") != "committed":
+        await credits.release_if_open(credit_hold, "request_failed")
+        await asyncio.to_thread(_rollback_orphan_essay, essay_id)
+        raise HTTPException(
+            409,
+            {"error_code": commit.get("status") or "stale_lease", "message": "Phiên nộp bài đã hết hạn hoặc được xử lý ở yêu cầu khác."},
+        )
+
+    final_essay_id = str(commit.get("essay_id") or essay_id)
+    job_id = str(commit["job_id"]) if commit.get("job_id") else None
+    try:
+        dispatched_job = await asyncio.to_thread(
+            ensure_self_practice_job_dispatched, final_essay_id, background_tasks
+        )
+        if dispatched_job:
+            job_id = dispatched_job
+    except Exception as exc:  # noqa: BLE001 — submission already canonically committed
+        logger.warning("[self-practice] BG dispatch failed essay=%s: %s", final_essay_id, exc)
+
+    return await asyncio.to_thread(
+        lambda: _build_receipt(
+            session_id=str(session_id),
+            user_id=user_id,
+            essay_id=final_essay_id,
+            job_id=job_id,
+            status="submitted",
+            replayed=False,
+        )
+    )
+
+
+async def get_submission_reconciliation(
+    auth_user: dict,
+    session_id: str,
+    request_id: str,
+    background_tasks: BackgroundTasks | None = None,
+) -> dict | JSONResponse:
+    student = await asyncio.to_thread(_require_enabled_and_eligible_sync, auth_user)
+    user_id = str(auth_user["id"])
+    sess = await asyncio.to_thread(_load_owned_session, session_id, str(student["id"]))
+    if sess.get("status") == "submitted" and sess.get("submit_request_id") == str(request_id) and sess.get("essay_id"):
+        return await asyncio.to_thread(
+            _replay_from_session,
+            sess,
+            user_id=user_id,
+            request_id=request_id,
+            explicit_essay_text=None,
+            background_tasks=background_tasks,
+        )
+    if sess.get("status") == "submitting" and sess.get("submit_request_id") == str(request_id):
+        return JSONResponse(
+            status_code=202,
+            content={
+                "status": "submitting",
+                "session_id": str(session_id),
+                "request_id": str(request_id),
+                "message": "Bài viết đang được gửi. Vui lòng đợi vài giây.",
+            },
+        )
+    raise HTTPException(404, "Chưa ghi nhận bài nộp cho yêu cầu này.")
+
+
+def fetch_self_practice_flags_by_essay_ids(essay_ids: list[str], *, db: Any = None) -> dict[str, bool]:
+    """Best-effort map {essay_id -> is_self_practice}; returns {} before migration 515."""
+    if not essay_ids:
+        return {}
+    client = db or supabase_admin
+    try:
+        rows = (
+            client.table("writing_essays")
+            .select("id, is_self_practice")
+            .in_("id", essay_ids)
+            .execute()
+        ).data or []
+        return {str(r["id"]): bool(r.get("is_self_practice")) for r in rows if r.get("id")}
+    except Exception as exc:  # noqa: BLE001
+        if is_missing_column_error(exc, "is_self_practice"):
+            return {}
+        logger.warning("[self-practice] batch flag lookup failed: %s", exc)
+        return {}
+
+
+def resolve_essay_retry_metadata_sync(
+    essay_id: str,
+    *,
+    user_id: str,
+    viewer_email: Optional[str],
+    db: Any = None,
+) -> dict:
+    """Resolve `is_self_practice`, `self_practice_prompt_id`, `retry_prompt_id`, `retry_eligible`."""
+    client = db or supabase_admin
+    is_sp = False
+    sp_prompt_id: Optional[str] = None
+    try:
+        erows = (
+            client.table("writing_essays")
+            .select("is_self_practice, self_practice_prompt_id")
+            .eq("id", str(essay_id))
+            .limit(1)
+            .execute()
+        ).data or []
+        if erows:
+            is_sp = bool(erows[0].get("is_self_practice"))
+            sp_prompt_id = str(erows[0]["self_practice_prompt_id"]) if erows[0].get("self_practice_prompt_id") else None
+    except Exception as exc:  # noqa: BLE001
+        if not is_missing_column_error(exc, "is_self_practice") and not is_missing_column_error(exc, "self_practice_prompt_id"):
+            logger.warning("[self-practice] essay meta lookup failed essay=%s: %s", essay_id, exc)
+
+    candidate_prompt_id = sp_prompt_id
+    if not candidate_prompt_id:
+        try:
+            arows = (
+                client.table("writing_assignments")
+                .select("prompt_id")
+                .eq("essay_id", str(essay_id))
+                .limit(1)
+                .execute()
+            ).data or []
+            if arows and arows[0].get("prompt_id"):
+                candidate_prompt_id = str(arows[0]["prompt_id"])
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[self-practice] assignment fallback prompt lookup failed essay=%s: %s", essay_id, exc)
+
+    retry_eligible = False
+    retry_prompt_id: Optional[str] = None
+    if candidate_prompt_id and is_enabled():
+        try:
+            # Strict FR-001 + FR-003 without touching or mutating the original essay/assignment.
+            if has_writing_permission(get_user_access_code_permissions(str(user_id))):
+                _validate_prompt_for_self_practice(candidate_prompt_id, viewer_email, db=client)
+                retry_eligible = True
+                retry_prompt_id = candidate_prompt_id
+        except HTTPException:
+            retry_eligible = False
+            retry_prompt_id = None
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[self-practice] retry eligibility check failed essay=%s: %s", essay_id, exc)
+
+    return {
+        "is_self_practice": is_sp,
+        "self_practice_prompt_id": sp_prompt_id,
+        "retry_prompt_id": retry_prompt_id,
+        "retry_eligible": retry_eligible,
+    }
