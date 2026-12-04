@@ -337,20 +337,42 @@ def complete_non_video_lessons_for_bank(
                .eq("lesson_id", lid)
                .is_("completed_at", "null")
                .execute())
-        return 1 if getattr(upd, "data", None) else 0
+        if getattr(upd, "data", None):
+            return 1
+        return _confirm_lesson_completed_or_raise(client, user_id, lid)
     try:
         (client.table("course_lesson_progress")
          .insert({"user_id": str(user_id), "lesson_id": lid, "completed_at": now_iso})
          .execute())
         return 1
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
         upd = (client.table("course_lesson_progress")
                .update({"completed_at": now_iso, "updated_at": now_iso})
                .eq("user_id", str(user_id))
                .eq("lesson_id", lid)
                .is_("completed_at", "null")
                .execute())
-        return 1 if getattr(upd, "data", None) else 0
+        if getattr(upd, "data", None):
+            return 1
+        return _confirm_lesson_completed_or_raise(client, user_id, lid, cause=exc)
+
+
+def _confirm_lesson_completed_or_raise(
+    client: Any,
+    user_id: str,
+    lid: str,
+    *,
+    cause: BaseException | None = None,
+) -> int:
+    rows = (client.table("course_lesson_progress")
+            .select("lesson_id, completed_at")
+            .eq("user_id", str(user_id))
+            .eq("lesson_id", lid)
+            .execute().data) or []
+    row = next((r for r in rows if str(r.get("lesson_id")) == lid), None)
+    if row and row.get("completed_at"):
+        return 0
+    raise HTTPException(503, "Chưa lưu được tiến độ bài giảng. Vui lòng thử lại.") from cause
 
 
 def today_course_state(user_id: str) -> tuple[Optional[dict[str, Any]], Optional[dict[str, Any]]]:

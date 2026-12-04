@@ -3005,8 +3005,8 @@ def test_start_and_end_session_bind_verified_course_lesson_on_server():
     ]
 
     class _StatefulProgressTable:
-        def __init__(self):
-            self._op = None; self._payload = None; self._filters = {}
+        def __init__(self, *, fail_insert=False):
+            self._op = None; self._payload = None; self._filters = {}; self._fail_insert = fail_insert
         def select(self, *_a): self._op = "select"; return self
         def insert(self, payload): self._op = "insert"; self._payload = payload; return self
         def update(self, payload): self._op = "update"; self._payload = payload; return self
@@ -3022,6 +3022,8 @@ def test_start_and_end_session_bind_verified_course_lesson_on_server():
                 ]
                 return MagicMock(data=rows)
             if self._op == "insert":
+                if self._fail_insert:
+                    raise RuntimeError("transient insert error")
                 row = dict(self._payload)
                 progress_rows.append(row)
                 return MagicMock(data=[row])
@@ -3037,21 +3039,37 @@ def test_start_and_end_session_bind_verified_course_lesson_on_server():
             return MagicMock(data=[])
 
     class _RetryingSessionDb(_FakeSupabase):
+        def __init__(self, *, fail_progress_insert=False, **kwargs):
+            super().__init__(**kwargs)
+            self._fail_progress_insert = fail_progress_insert
+
         def table(self, name):
             if name == "course_lesson_progress":
-                return _StatefulProgressTable()
+                return _StatefulProgressTable(fail_insert=self._fail_progress_insert)
             return super().table(name)
 
-    fake_first_try = _FakeSupabase(responses={
-        **session_from_a,
-        ("quiz_sessions", "update"): [{
-            "id": _SESS, "user_id": _USER, "bank_id": _BANK,
-            "ended_at": "2026-12-04T07:00:00Z", "ended_by": "completed",
-            "course_lesson_id": lesson_a,
-        }],
-    })
+    # First attempt runs the real course_outline helper and fails directly at course_lesson_progress.insert
+    # (fallback update touches 0 rows) -> end_session raises 503 instead of returning 200.
+    fake_first_try = _RetryingSessionDb(
+        fail_progress_insert=True,
+        responses={
+            ("quiz_sessions", "select"): [{
+                "id": _SESS, "user_id": _USER, "bank_id": _BANK, "course_lesson_id": lesson_a,
+            }],
+            ("quiz_banks", "select"): [{
+                "id": _BANK, "skill_area": "vocab", "grammar_canonical_code": None, "is_published": True,
+            }],
+            ("course_lessons", "select"): [lesson_rows[0]],
+            ("quiz_sessions", "update"): [{
+                "id": _SESS, "user_id": _USER, "bank_id": _BANK,
+                "ended_at": "2026-12-04T07:00:00Z", "ended_by": "completed",
+                "course_lesson_id": lesson_a,
+            }],
+        },
+    )
     with patch.object(quiz_service, "supabase_admin", fake_first_try), \
-            patch.object(course_outline, "complete_non_video_lessons_for_bank", side_effect=RuntimeError("boom")):
+            patch.object(course_outline, "supabase_admin", fake_first_try), \
+            patch.object(entitlements, "has_course_access", return_value=True):
         with pytest.raises(HTTPException) as exc_503:
             quiz_service.end_session(
                 user_id=_USER, session_id=_SESS,

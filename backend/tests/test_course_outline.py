@@ -336,3 +336,65 @@ def test_complete_non_video_lessons_requires_matching_source_lesson_and_preserve
     assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", course_lesson_id="22222222-0000-0000-0000-000000000005", db=db) == 0
     assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-course", course_lesson_id="22222222-0000-0000-0000-000000000006", db=db) == 0
     assert outline.complete_non_video_lessons_for_bank(USER["id"], "other-bank", course_lesson_id=L3, db=db) == 0
+
+
+def test_complete_non_video_lesson_raises_503_when_insert_fails_and_update_touches_zero_rows(monkeypatch):
+    from fastapi import HTTPException
+
+    L8 = "22222222-0000-0000-0000-000000000008"
+    L9 = "22222222-0000-0000-0000-000000000009"
+    db = _MutableDb(
+        quiz_banks=[{"id": "b-open", "code": "VOCAB-1", "skill_area": "vocab", "is_published": True}],
+        course_lessons=[
+            lesson(8, "B08", video_source=None, practice_bank_id="b-open"),
+            lesson(9, "B09", video_source=None, practice_bank_id="b-open"),
+        ],
+        course_lesson_progress=[],
+    )
+    monkeypatch.setattr(ent, "has_course_access", lambda uid, cid: cid == COURSE)
+
+    orig_table = db.table
+
+    class _InsertErrorQuery:
+        def __init__(self, inner):
+            self._inner = inner
+            self._op = None
+
+        def select(self, *a, **k): self._op = "select"; self._inner.select(*a, **k); return self
+        def insert(self, *a, **k): self._op = "insert"; self._inner.insert(*a, **k); return self
+        def update(self, *a, **k): self._op = "update"; self._inner.update(*a, **k); return self
+        def eq(self, *a, **k): self._inner.eq(*a, **k); return self
+        def is_(self, *a, **k): self._inner.is_(*a, **k); return self
+        def in_(self, *a, **k): self._inner.in_(*a, **k); return self
+        def execute(self):
+            if self._op == "insert":
+                raise RuntimeError("transient db error on insert")
+            return self._inner.execute()
+
+    # 1. Insert fails before creating a row, fallback update touches 0 rows, re-read shows no completed_at -> raises 503.
+    monkeypatch.setattr(db, "table", lambda name: _InsertErrorQuery(orig_table(name)) if name == "course_lesson_progress" else orig_table(name))
+    with pytest.raises(HTTPException) as exc:
+        outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", course_lesson_id=L8, db=db)
+    assert exc.value.status_code == 503
+    assert db.tables["course_lesson_progress"] == []
+
+    # 2. Insert hits duplicate conflict when a concurrent writer already stamped completed_at -> preserves stamp and returns 0.
+    db.tables["course_lesson_progress"].append(
+        {"user_id": USER["id"], "lesson_id": L9, "completed_at": "2026-12-01T00:00:00+00:00"},
+    )
+    # Bypass initial select once to force the insert conflict -> 0-row update -> re-read confirmation path.
+    select_calls = {"n": 0}
+
+    class _ConflictAfterSelectQuery(_InsertErrorQuery):
+        def execute(self):
+            if self._op == "select":
+                select_calls["n"] += 1
+                if select_calls["n"] == 1:
+                    return type("Res", (), {"data": []})()
+            if self._op == "insert":
+                raise RuntimeError("duplicate key value violates unique constraint")
+            return self._inner.execute()
+
+    monkeypatch.setattr(db, "table", lambda name: _ConflictAfterSelectQuery(orig_table(name)) if name == "course_lesson_progress" else orig_table(name))
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", course_lesson_id=L9, db=db) == 0
+    assert db.tables["course_lesson_progress"][0]["completed_at"] == "2026-12-01T00:00:00+00:00"
