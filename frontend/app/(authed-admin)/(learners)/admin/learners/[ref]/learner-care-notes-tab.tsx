@@ -36,6 +36,11 @@ export type EditingCareNote = {
   origNextAction: string;
   origDueOn: string;
 };
+export type PendingCareNoteOp =
+  | { kind: 'create'; id: string }
+  | { kind: 'toggle'; id: string; markDone: boolean }
+  | { kind: 'edit'; id: string; body?: string; nextAction?: string | null; dueOn?: string | null }
+  | { kind: 'delete'; id: string };
 type CareNoteChangedOpts = { reloadNotes?: boolean };
 export type CareNotesReloadPrompt = { ctx: string; text: string; lockCreate: boolean; lockNotes: boolean };
 export type CareNotesPersistedState = {
@@ -46,7 +51,7 @@ export type CareNotesPersistedState = {
   formError: string | null;
   actionError: string | null;
   unverifiedCreate: boolean;
-  acknowledgedCreateId: string | null;
+  pendingVerify: PendingCareNoteOp | null;
   reloadPrompt: CareNotesReloadPrompt | null;
   busy: boolean;
   editing: EditingCareNote | null;
@@ -62,7 +67,7 @@ export function emptyCareNotesPersistedState(ctx: string): CareNotesPersistedSta
     formError: null,
     actionError: null,
     unverifiedCreate: false,
-    acknowledgedCreateId: null,
+    pendingVerify: null,
     reloadPrompt: null,
     busy: false,
     editing: null,
@@ -80,9 +85,60 @@ function isValidCareNoteRow(item: unknown): item is CareNoteWire {
   if (typeof row.is_initial !== 'boolean') return false;
   if (typeof row.editable !== 'boolean') return false;
   for (const key of ['author_name', 'created_at', 'done_at', 'next_action', 'due_on'] as const) {
-    if (row[key] !== undefined && row[key] !== null && typeof row[key] !== 'string') return false;
+    if (!Object.prototype.hasOwnProperty.call(row, key)) return false;
+    if (row[key] !== null && typeof row[key] !== 'string') return false;
   }
   return true;
+}
+
+function isPendingOpConfirmed(op: PendingCareNoteOp, items: CareNoteWire[]): boolean {
+  if (op.kind === 'create') return items.some((item) => item.id === op.id);
+  if (op.kind === 'delete') return !items.some((item) => item.id === op.id);
+  const refreshed = items.find((item) => item.id === op.id);
+  if (!refreshed) return false;
+  if (op.kind === 'toggle') return Boolean(refreshed.done_at) === op.markDone;
+  return (
+    (op.body === undefined || refreshed.body === op.body)
+    && (op.nextAction === undefined || (refreshed.next_action ?? null) === op.nextAction)
+    && (op.dueOn === undefined || (refreshed.due_on ?? null) === op.dueOn)
+  );
+}
+
+function pendingOpSuccessText(op: PendingCareNoteOp): string {
+  switch (op.kind) {
+    case 'create': return 'Đã lưu ghi chú chăm sóc.';
+    case 'toggle': return op.markDone ? 'Đã đánh dấu xong.' : 'Đã mở lại ghi chú.';
+    case 'edit': return 'Đã cập nhật ghi chú chăm sóc.';
+    case 'delete': return 'Đã xoá ghi chú chăm sóc.';
+  }
+}
+
+function pendingOpPrompt(op: PendingCareNoteOp, ctx: string, readOk: boolean): CareNotesReloadPrompt {
+  const textByKind: Record<PendingCareNoteOp['kind'], [string, string]> = {
+    create: [
+      'Đã lưu ghi chú nhưng danh sách vừa đọc chưa có bản ghi mới. Nhấn Tải lại ghi chú để cập nhật danh sách.',
+      'Đã lưu ghi chú, chưa làm mới danh sách. Nhấn Tải lại ghi chú để cập nhật danh sách.',
+    ],
+    toggle: [
+      'Đã cập nhật trạng thái nhưng danh sách vừa đọc chưa phản ánh thay đổi. Nhấn Tải lại ghi chú trước khi thử lại.',
+      'Đã cập nhật trạng thái nhưng chưa đọc lại được danh sách. Nhấn Tải lại ghi chú trước khi thử lại.',
+    ],
+    edit: [
+      'Đã lưu chỉnh sửa nhưng danh sách vừa đọc chưa phản ánh thay đổi. Nhấn Tải lại ghi chú trước khi thử lại.',
+      'Đã lưu chỉnh sửa nhưng chưa đọc lại được danh sách. Nhấn Tải lại ghi chú trước khi thử lại.',
+    ],
+    delete: [
+      'Đã xoá ghi chú nhưng danh sách vừa đọc vẫn còn bản ghi cũ. Nhấn Tải lại ghi chú trước khi thử lại.',
+      'Đã xoá ghi chú nhưng chưa đọc lại được danh sách. Nhấn Tải lại ghi chú trước khi thử lại.',
+    ],
+  };
+  const [staleText, failedText] = textByKind[op.kind];
+  return {
+    ctx,
+    text: readOk ? staleText : failedText,
+    lockCreate: op.kind === 'create',
+    lockNotes: true,
+  };
 }
 
 function isIndeterminateWriteError(caught: unknown): boolean {
@@ -153,12 +209,16 @@ export function LearnerCareNotesTab({
     formError,
     actionError,
     unverifiedCreate,
-    acknowledgedCreateId,
+    pendingVerify,
     reloadPrompt,
     busy,
     editing,
     editError,
   } = state;
+  const pendingByCtxRef = useRef<{ ctx: string; op: PendingCareNoteOp | null }>({ ctx, op: pendingVerify });
+  useEffect(() => {
+    pendingByCtxRef.current = { ctx, op: pendingVerify };
+  }, [ctx, pendingVerify]);
 
   const updateState = useCallback((
     targetCtx: string,
@@ -199,65 +259,109 @@ export function LearnerCareNotesTab({
     if (focusComposeTick > 0) composeRef.current?.focus();
   }, [focusComposeTick]);
 
-  const loadNotes = useCallback(async (signal?: AbortSignal): Promise<{ ok: true; items: CareNoteWire[] } | { ok: false }> => {
+  type LoadNotesResult =
+    | { ok: true; items: CareNoteWire[]; confirmedPendingOp: PendingCareNoteOp | null }
+    | { ok: false; superseded: boolean };
+
+  const loadNotes = useCallback(async (signal?: AbortSignal, inlinePendingOp?: PendingCareNoteOp | null): Promise<LoadNotesResult> => {
     const capturedCtx = ctxRef.current;
     const seq = ++loadSeq.current;
+    const activePending = inlinePendingOp
+      ?? (pendingByCtxRef.current.ctx === capturedCtx ? pendingByCtxRef.current.op : null);
     setListLoading(true);
     setNotesFor((prev) => (prev && prev.ctx === capturedCtx ? { ...prev, error: null } : null));
     try {
       const out = await getCareNotes(learnerRef, signal);
-      if (signal?.aborted || !mounted.current || ctxRef.current !== capturedCtx || seq !== loadSeq.current) return { ok: false };
+      if (signal?.aborted || !mounted.current || ctxRef.current !== capturedCtx) {
+        return { ok: false, superseded: false };
+      }
+      if (seq !== loadSeq.current) {
+        return { ok: false, superseded: true };
+      }
       if (!out || typeof out !== 'object' || Array.isArray(out) || !Array.isArray(out.items) || !out.items.every(isValidCareNoteRow)) {
         throw new Error('Máy chủ trả về danh sách ghi chú không hợp lệ.');
       }
       const nextItems = out.items;
       setNotesFor({ ctx: capturedCtx, items: nextItems, error: null });
-      updateState(capturedCtx, (prev) => {
-        if (!prev.acknowledgedCreateId) return prev;
-        if (nextItems.some((item) => item.id === prev.acknowledgedCreateId)) {
+      const confirmedOp = activePending && isPendingOpConfirmed(activePending, nextItems) ? activePending : null;
+      if (activePending) {
+        if (confirmedOp && pendingByCtxRef.current.ctx === capturedCtx) {
+          pendingByCtxRef.current = { ctx: capturedCtx, op: null };
+        }
+        updateState(capturedCtx, (prev) => {
+          const op = inlinePendingOp ?? prev.pendingVerify;
+          if (!op) return prev;
+          if (isPendingOpConfirmed(op, nextItems)) {
+            return {
+              ...prev,
+              ...(op.kind === 'create' ? { body: '', nextAction: '', dueOn: '', unverifiedCreate: false } : {}),
+              ...(op.kind === 'edit' ? { editing: null, editError: null } : {}),
+              formError: null,
+              actionError: null,
+              pendingVerify: null,
+              reloadPrompt: prev.reloadPrompt?.ctx === capturedCtx ? null : prev.reloadPrompt,
+            };
+          }
+          const keepEditing = prev.editing && prev.editing.ctx === capturedCtx
+            ? nextItems.some((item) => item.id === prev.editing?.id && canEditOrDeleteNote(item))
+            : false;
           return {
             ...prev,
-            body: '',
-            nextAction: '',
-            dueOn: '',
+            ...(op.kind === 'edit' && !keepEditing ? { editing: null, editError: null } : {}),
             formError: null,
-            unverifiedCreate: false,
-            acknowledgedCreateId: null,
-            reloadPrompt: prev.reloadPrompt?.ctx === capturedCtx ? null : prev.reloadPrompt,
+            actionError: null,
+            editError: null,
+            pendingVerify: op,
+            reloadPrompt: pendingOpPrompt(op, capturedCtx, true),
           };
-        }
-        return {
-          ...prev,
-          reloadPrompt: {
-            ctx: capturedCtx,
-            text: 'Đã lưu ghi chú nhưng danh sách vừa đọc chưa có bản ghi mới. Nhấn Tải lại ghi chú để cập nhật danh sách.',
-            lockCreate: true,
-            lockNotes: true,
-          },
-        };
-      });
-      return { ok: true, items: nextItems };
+        });
+      }
+      return { ok: true, items: nextItems, confirmedPendingOp: confirmedOp };
     } catch (caught) {
-      if (signal?.aborted || !mounted.current || ctxRef.current !== capturedCtx || seq !== loadSeq.current) return { ok: false };
+      if (signal?.aborted || !mounted.current || ctxRef.current !== capturedCtx) {
+        return { ok: false, superseded: false };
+      }
+      if (seq !== loadSeq.current) {
+        return { ok: false, superseded: true };
+      }
       const info = careNoteErrorInfo(caught, 'tải');
       setNotesFor((prev) => ({
         ctx: capturedCtx,
         items: prev && prev.ctx === capturedCtx ? prev.items : null,
         error: info.text,
       }));
-      return { ok: false };
+      if (activePending) {
+        updateState(capturedCtx, (prev) => {
+          const op = inlinePendingOp ?? prev.pendingVerify;
+          if (!op) return prev;
+          return {
+            ...prev,
+            formError: null,
+            actionError: null,
+            editError: null,
+            pendingVerify: op,
+            reloadPrompt: pendingOpPrompt(op, capturedCtx, false),
+          };
+        });
+      }
+      return { ok: false, superseded: false };
     } finally {
       if (mounted.current && ctxRef.current === capturedCtx && seq === loadSeq.current) {
         setListLoading(false);
       }
     }
-  }, [learnerRef]);
+  }, [learnerRef, updateState]);
 
   const ownerAbortRef = useRef<AbortController | null>(null);
   useEffect(() => {
     const ac = new AbortController();
     ownerAbortRef.current = ac;
-    void loadNotes(ac.signal);
+    void (async () => {
+      const res = await loadNotes(ac.signal);
+      if (res.ok && res.confirmedPendingOp) {
+        await onChangedRef.current({ kind: 'success', text: pendingOpSuccessText(res.confirmedPendingOp) });
+      }
+    })();
     return () => {
       ac.abort();
       if (ownerAbortRef.current === ac) ownerAbortRef.current = null;
@@ -267,20 +371,25 @@ export function LearnerCareNotesTab({
   useEffect(() => {
     if (reloadKey === 0) return;
     const ac = new AbortController();
-    void loadNotes(ac.signal);
+    void (async () => {
+      const res = await loadNotes(ac.signal);
+      if (res.ok && res.confirmedPendingOp) {
+        await onChangedRef.current({ kind: 'success', text: pendingOpSuccessText(res.confirmedPendingOp) });
+      }
+    })();
     return () => { ac.abort(); };
   }, [reloadKey, loadNotes]);
 
   const activePrompt = reloadPrompt && reloadPrompt.ctx === ctx ? reloadPrompt : null;
   const activeReload = activePrompt ? activePrompt.text : null;
-  const createLocked = Boolean(activePrompt?.lockCreate || unverifiedCreate || acknowledgedCreateId);
-  const notesLocked = Boolean(activePrompt?.lockNotes);
+  const createLocked = Boolean(activePrompt?.lockCreate || unverifiedCreate || pendingVerify?.kind === 'create');
+  const notesLocked = Boolean(activePrompt?.lockNotes || (pendingVerify && pendingVerify.kind !== 'create'));
 
   const reloadAll = async () => {
     if (busy || reloading) return;
     const capturedCtx = ctxRef.current;
     const hadPrompt = Boolean(activePrompt);
-    const ackIdBefore = acknowledgedCreateId;
+    const pendingBefore = pendingByCtxRef.current.ctx === capturedCtx ? pendingByCtxRef.current.op : pendingVerify;
     setReloading(true);
     updateState(capturedCtx, (prev) => ({ ...prev, actionError: null }));
     setEditError(null);
@@ -288,42 +397,26 @@ export function LearnerCareNotesTab({
     try {
       const result = await loadNotes(ownerAbortRef.current?.signal);
       if (!result.ok || !mounted.current || ctxRef.current !== capturedCtx) return;
-      const confirmedAckCreate = Boolean(ackIdBefore && result.items.some((item) => item.id === ackIdBefore));
-      updateState(capturedCtx, (prev) => {
-        const currentEditing = prev.editing;
-        const keepEditing = currentEditing && currentEditing.ctx === capturedCtx
-          ? result.items.some((item) => item.id === currentEditing.id && canEditOrDeleteNote(item))
-          : false;
-        const confirmedNow = Boolean(prev.acknowledgedCreateId && result.items.some((item) => item.id === prev.acknowledgedCreateId));
-        const clearAck = confirmedAckCreate || confirmedNow;
-        const stillWaitingAck = (Boolean(prev.acknowledgedCreateId) || Boolean(ackIdBefore)) && !clearAck;
-        return {
-          ...prev,
-          ...(clearAck ? {
-            body: '',
-            nextAction: '',
-            dueOn: '',
-            acknowledgedCreateId: null,
-            unverifiedCreate: false,
-          } : {}),
-          reloadPrompt: stillWaitingAck
-            ? prev.reloadPrompt ?? {
-                ctx: capturedCtx,
-                text: 'Đã lưu ghi chú nhưng danh sách vừa đọc chưa có bản ghi mới. Nhấn Tải lại ghi chú để cập nhật danh sách.',
-                lockCreate: true,
-                lockNotes: true,
-              }
-            : null,
-          formError: null,
-          actionError: null,
-          editing: keepEditing ? currentEditing : null,
-          editError: keepEditing ? prev.editError : null,
-        };
-      });
-      if (confirmedAckCreate) {
-        await onChangedRef.current({ kind: 'success', text: 'Đã lưu ghi chú chăm sóc.' });
-      } else if (hadPrompt && !ackIdBefore) {
-        await onChangedRef.current(null);
+      if (result.confirmedPendingOp) {
+        await onChangedRef.current({ kind: 'success', text: pendingOpSuccessText(result.confirmedPendingOp) });
+        return;
+      }
+      if (!pendingBefore && !(pendingByCtxRef.current.ctx === capturedCtx && pendingByCtxRef.current.op)) {
+        updateState(capturedCtx, (prev) => {
+          const currentEditing = prev.editing;
+          const keepEditing = currentEditing && currentEditing.ctx === capturedCtx
+            ? result.items.some((item) => item.id === currentEditing.id && canEditOrDeleteNote(item))
+            : false;
+          return {
+            ...prev,
+            reloadPrompt: null,
+            formError: null,
+            actionError: null,
+            editing: keepEditing ? currentEditing : null,
+            editError: keepEditing ? prev.editError : null,
+          };
+        });
+        if (hadPrompt) await onChangedRef.current(null);
       }
     } finally {
       if (mounted.current && ctxRef.current === capturedCtx) setReloading(false);
@@ -343,39 +436,24 @@ export function LearnerCareNotesTab({
     try {
       const created = await createCareNote(learnerRef, checked.payload);
       if (ctxRef.current !== capturedCtx) return;
+      if (!created.id) throw new Error('Máy chủ không trả về mã ghi chú.');
+      const op: PendingCareNoteOp = { kind: 'create', id: created.id };
+      pendingByCtxRef.current = { ctx: capturedCtx, op };
       updateState(capturedCtx, (prev) => ({
         ...prev,
         formError: null,
         unverifiedCreate: false,
-        acknowledgedCreateId: created.id,
+        pendingVerify: op,
       }));
       if (!mounted.current) {
         await onChangedRef.current(null, { reloadNotes: true });
         return;
       }
-      const readResult = await loadNotes(ownerAbortRef.current?.signal);
-      if (ctxRef.current !== capturedCtx) return;
-      const confirmed = readResult.ok && readResult.items.some((item) => item.id === created.id);
-      if (!confirmed) {
-        const msg = readResult.ok
-          ? 'Đã lưu ghi chú nhưng danh sách vừa đọc chưa có bản ghi mới. Nhấn Tải lại ghi chú để cập nhật danh sách.'
-          : 'Đã lưu ghi chú, chưa làm mới danh sách. Nhấn Tải lại ghi chú để cập nhật danh sách.';
-        updateState(capturedCtx, (prev) => ({
-          ...prev,
-          formError: null,
-          unverifiedCreate: false,
-          acknowledgedCreateId: created.id,
-          reloadPrompt: {
-            ctx: capturedCtx,
-            text: msg,
-            lockCreate: true,
-            lockNotes: true,
-          },
-        }));
-        return;
-      }
+      const readResult = await loadNotes(ownerAbortRef.current?.signal, op);
+      if (ctxRef.current !== capturedCtx || (!readResult.ok && readResult.superseded)) return;
+      if (!readResult.ok || !readResult.confirmedPendingOp) return;
       await onChangedRef.current(
-        mounted.current ? { kind: 'success', text: 'Đã lưu ghi chú chăm sóc.' } : null,
+        mounted.current ? { kind: 'success', text: pendingOpSuccessText(op) } : null,
         mounted.current ? undefined : { reloadNotes: true },
       );
     } catch (caught) {
@@ -392,7 +470,7 @@ export function LearnerCareNotesTab({
         : null;
       updateState(capturedCtx, (prev) => ({
         ...prev,
-        formError: info.text,
+        formError: nextPrompt ? null : info.text,
         ...(nextPrompt ? { unverifiedCreate: true, reloadPrompt: nextPrompt } : {}),
       }));
       if (!mounted.current) {
@@ -412,32 +490,18 @@ export function LearnerCareNotesTab({
     try {
       await updateCareNote(note.id, { done: markDone });
       if (ctxRef.current !== capturedCtx) return;
+      const op: PendingCareNoteOp = { kind: 'toggle', id: note.id, markDone };
+      pendingByCtxRef.current = { ctx: capturedCtx, op };
+      updateState(capturedCtx, (prev) => ({ ...prev, pendingVerify: op, actionError: null }));
       if (!mounted.current) {
         await onChangedRef.current(null, { reloadNotes: true });
         return;
       }
-      const readResult = await loadNotes(ownerAbortRef.current?.signal);
-      if (ctxRef.current !== capturedCtx) return;
-      const refreshed = readResult.ok ? readResult.items.find((item) => item.id === note.id) : undefined;
-      const confirmed = Boolean(refreshed && Boolean(refreshed.done_at) === markDone);
-      if (!confirmed) {
-        const msg = readResult.ok
-          ? 'Đã cập nhật trạng thái nhưng danh sách vừa đọc chưa phản ánh thay đổi. Nhấn Tải lại ghi chú trước khi thử lại.'
-          : 'Đã cập nhật trạng thái nhưng chưa đọc lại được danh sách. Nhấn Tải lại ghi chú trước khi thử lại.';
-        updateState(capturedCtx, (prev) => ({
-          ...prev,
-          actionError: null,
-          reloadPrompt: {
-            ctx: capturedCtx,
-            text: msg,
-            lockCreate: false,
-            lockNotes: true,
-          },
-        }));
-        return;
-      }
+      const readResult = await loadNotes(ownerAbortRef.current?.signal, op);
+      if (ctxRef.current !== capturedCtx || (!readResult.ok && readResult.superseded)) return;
+      if (!readResult.ok || !readResult.confirmedPendingOp) return;
       await onChangedRef.current(
-        mounted.current ? { kind: 'success', text: markDone ? 'Đã đánh dấu xong.' : 'Đã mở lại ghi chú.' } : null,
+        mounted.current ? { kind: 'success', text: pendingOpSuccessText(op) } : null,
         mounted.current ? undefined : { reloadNotes: true },
       );
     } catch (caught) {
@@ -488,39 +552,24 @@ export function LearnerCareNotesTab({
     try {
       await updateCareNote(original.id, checked.payload);
       if (ctxRef.current !== capturedCtx) return;
+      const op: PendingCareNoteOp = {
+        kind: 'edit',
+        id: original.id,
+        ...(checked.payload.body !== undefined ? { body: checked.payload.body } : {}),
+        ...(checked.payload.next_action !== undefined ? { nextAction: checked.payload.next_action } : {}),
+        ...(checked.payload.due_on !== undefined ? { dueOn: checked.payload.due_on } : {}),
+      };
+      pendingByCtxRef.current = { ctx: capturedCtx, op };
+      updateState(capturedCtx, (prev) => ({ ...prev, pendingVerify: op, editError: null }));
       if (!mounted.current) {
-        updateState(capturedCtx, (prev) => ({ ...prev, editing: null, editError: null }));
         await onChangedRef.current(null, { reloadNotes: true });
         return;
       }
-      const readResult = await loadNotes(ownerAbortRef.current?.signal);
-      if (ctxRef.current !== capturedCtx) return;
-      const refreshed = readResult.ok ? readResult.items.find((item) => item.id === original.id) : undefined;
-      const confirmed = Boolean(
-        refreshed
-        && (checked.payload.body === undefined || refreshed.body === checked.payload.body)
-        && (checked.payload.next_action === undefined || (refreshed.next_action ?? null) === checked.payload.next_action)
-        && (checked.payload.due_on === undefined || (refreshed.due_on ?? null) === checked.payload.due_on),
-      );
-      if (!confirmed) {
-        const msg = readResult.ok
-          ? 'Đã lưu chỉnh sửa nhưng danh sách vừa đọc chưa phản ánh thay đổi. Nhấn Tải lại ghi chú trước khi thử lại.'
-          : 'Đã lưu chỉnh sửa nhưng chưa đọc lại được danh sách. Nhấn Tải lại ghi chú trước khi thử lại.';
-        updateState(capturedCtx, (prev) => ({
-          ...prev,
-          editError: null,
-          reloadPrompt: {
-            ctx: capturedCtx,
-            text: msg,
-            lockCreate: false,
-            lockNotes: true,
-          },
-        }));
-        return;
-      }
-      setEditing(null);
+      const readResult = await loadNotes(ownerAbortRef.current?.signal, op);
+      if (ctxRef.current !== capturedCtx || (!readResult.ok && readResult.superseded)) return;
+      if (!readResult.ok || !readResult.confirmedPendingOp) return;
       await onChangedRef.current(
-        mounted.current ? { kind: 'success', text: 'Đã cập nhật ghi chú chăm sóc.' } : null,
+        mounted.current ? { kind: 'success', text: pendingOpSuccessText(op) } : null,
         mounted.current ? undefined : { reloadNotes: true },
       );
     } catch (caught) {
@@ -556,32 +605,19 @@ export function LearnerCareNotesTab({
     try {
       await deleteCareNote(noteId);
       if (ctxRef.current !== capturedCtx) return;
+      const op: PendingCareNoteOp = { kind: 'delete', id: noteId };
+      pendingByCtxRef.current = { ctx: capturedCtx, op };
+      updateState(capturedCtx, (prev) => ({ ...prev, pendingVerify: op, actionError: null }));
       if (!mounted.current) {
         await onChangedRef.current(null, { reloadNotes: true });
         return;
       }
-      const readResult = await loadNotes(ownerAbortRef.current?.signal);
-      if (ctxRef.current !== capturedCtx) return;
-      const confirmed = readResult.ok && !readResult.items.some((item) => item.id === noteId);
+      const readResult = await loadNotes(ownerAbortRef.current?.signal, op);
+      if (ctxRef.current !== capturedCtx || (!readResult.ok && readResult.superseded)) return;
       setDeleting(null);
-      if (!confirmed) {
-        const msg = readResult.ok
-          ? 'Đã xoá ghi chú nhưng danh sách vừa đọc vẫn còn bản ghi cũ. Nhấn Tải lại ghi chú trước khi thử lại.'
-          : 'Đã xoá ghi chú nhưng chưa đọc lại được danh sách. Nhấn Tải lại ghi chú trước khi thử lại.';
-        updateState(capturedCtx, (prev) => ({
-          ...prev,
-          actionError: null,
-          reloadPrompt: {
-            ctx: capturedCtx,
-            text: msg,
-            lockCreate: false,
-            lockNotes: true,
-          },
-        }));
-        return;
-      }
+      if (!readResult.ok || !readResult.confirmedPendingOp) return;
       await onChangedRef.current(
-        mounted.current ? { kind: 'success', text: 'Đã xoá ghi chú chăm sóc.' } : null,
+        mounted.current ? { kind: 'success', text: pendingOpSuccessText(op) } : null,
         mounted.current ? undefined : { reloadNotes: true },
       );
     } catch (caught) {

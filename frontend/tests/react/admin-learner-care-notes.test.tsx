@@ -1428,7 +1428,7 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     notes = [{ ...editableNote, body: 'Nội dung mới chờ đồng bộ' }, { ...lockedNote, done_at: '2026-11-17T05:00:00Z' }, initialNote];
     fireEvent.click(reload2);
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Tải lại ghi chú' })).toBeNull());
-    fireEvent.click(within(screen.getByText('Nội dung mới chờ đồng bộ').closest('.lp-note-card') as HTMLElement).getByRole('button', { name: 'Huỷ' }));
+    await screen.findByText('Đã cập nhật ghi chú chăm sóc.');
 
     // 3) Delete returns 204, but GET still includes note-1 -> closes confirm, locks notes, no success banner.
     const card2 = screen.getByText('Nội dung mới chờ đồng bộ').closest('.lp-note-card') as HTMLElement;
@@ -1530,5 +1530,137 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
       undefined,
       { rejectUnauthorized: true },
     );
+  });
+
+  it('keeps recovery lock across a second stale reload for toggle, edit, and delete until expected state appears', async () => {
+    let notes = [editableNote, lockedNote, initialNote];
+    api.getWith.mockImplementation((path: string) => {
+      if (String(path).endsWith('/care-notes')) return Promise.resolve({ items: notes });
+      return Promise.resolve(detail());
+    });
+
+    render(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Đã trao đổi lộ trình Task 2');
+
+    // Toggle done: immediate readback AND first reload are stale -> stays locked until second reload confirms done_at.
+    const lockedCard = screen.getByText('Ghi chú quá hạn 24h').closest('.lp-note-card') as HTMLElement;
+    api.patchWith.mockResolvedValueOnce({ note: { ...lockedNote, done_at: '2026-11-17T05:00:00Z' } });
+    fireEvent.click(within(lockedCard).getByRole('button', { name: 'Đánh dấu xong' }));
+    const toggleReload1 = await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    fireEvent.click(toggleReload1);
+    const toggleReload2 = await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    expect(screen.queryByText('Đã đánh dấu xong.')).toBeNull();
+    expect((within(lockedCard).getByRole('button', { name: 'Đánh dấu xong' }) as HTMLButtonElement).disabled).toBe(true);
+    notes = [editableNote, { ...lockedNote, done_at: '2026-11-17T05:00:00Z' }, initialNote];
+    fireEvent.click(toggleReload2);
+    await screen.findByText('Đã đánh dấu xong.');
+    expect(screen.queryByRole('button', { name: 'Tải lại ghi chú' })).toBeNull();
+
+    // Edit: immediate readback AND first reload return old body -> stays locked until second reload confirms new body.
+    const editCard = screen.getByText('Đã trao đổi lộ trình Task 2').closest('.lp-note-card') as HTMLElement;
+    fireEvent.click(within(editCard).getByRole('button', { name: 'Sửa' }));
+    fireEvent.change(within(editCard).getByLabelText('Sửa nội dung ghi chú'), { target: { value: 'Sửa sau 2 lần tải lại' } });
+    api.patchWith.mockResolvedValueOnce({ note: { ...editableNote, body: 'Sửa sau 2 lần tải lại' } });
+    fireEvent.click(within(editCard).getByRole('button', { name: 'Lưu thay đổi' }));
+    const editReload1 = await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    fireEvent.click(editReload1);
+    const editReload2 = await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    expect(screen.queryByText('Đã cập nhật ghi chú chăm sóc.')).toBeNull();
+    notes = [{ ...editableNote, body: 'Sửa sau 2 lần tải lại' }, { ...lockedNote, done_at: '2026-11-17T05:00:00Z' }, initialNote];
+    fireEvent.click(editReload2);
+    await screen.findByText('Đã cập nhật ghi chú chăm sóc.');
+    expect(screen.queryByRole('button', { name: 'Tải lại ghi chú' })).toBeNull();
+
+    // Delete: immediate readback AND first reload still return note-1 -> stays locked until second reload omits note-1.
+    const delCard = screen.getByText('Sửa sau 2 lần tải lại').closest('.lp-note-card') as HTMLElement;
+    fireEvent.click(within(delCard).getByRole('button', { name: 'Xoá' }));
+    api.deleteWith.mockResolvedValueOnce(null);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xoá ghi chú' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const delReload1 = await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    fireEvent.click(delReload1);
+    const delReload2 = await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    expect(screen.queryByText('Đã xoá ghi chú chăm sóc.')).toBeNull();
+    notes = [{ ...lockedNote, done_at: '2026-11-17T05:00:00Z' }, initialNote];
+    fireEvent.click(delReload2);
+    await screen.findByText('Đã xoá ghi chú chăm sóc.');
+    expect(screen.queryByRole('button', { name: 'Tải lại ghi chú' })).toBeNull();
+  });
+
+  it('preserves pending toggle/edit/delete verification across tab switch and resolves or locks on return', async () => {
+    let notes = [editableNote, initialNote];
+    let resolveEdit: (v: unknown) => void = () => undefined;
+    api.getWith.mockImplementation((path: string) => {
+      if (String(path).endsWith('/overview')) {
+        return Promise.resolve({
+          sources_failed: [],
+          alerts: { open: [], checked_off: [], undecided: [] },
+          goal: { admin: { target_band: null, target_date: null }, learner: { target_band: null, exam_date: null }, conflict: false, estimated_band: null },
+          continuity: { weeks: [], streak_days: 0, minutes_this_week: 0, minutes_last_week: 0 },
+          assigned: { on_time: 0, late: 0, missing: 0, undecided: 0, open: [], overdue: [] },
+          scores: { grammar: [], writing: [], speaking: [], mock: [], milestones: null },
+          side: { due_notes: [], courses: null, credits_left: null, credits_carried: null },
+        });
+      }
+      if (String(path).endsWith('/care-notes')) return Promise.resolve({ items: notes });
+      return Promise.resolve(detail());
+    });
+
+    const { rerender } = render(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Đã trao đổi lộ trình Task 2');
+
+    // Start inline edit PATCH, switch to Tổng quan before ACK settles, then settle ACK while off-tab.
+    const card = screen.getByText('Đã trao đổi lộ trình Task 2').closest('.lp-note-card') as HTMLElement;
+    fireEvent.click(within(card).getByRole('button', { name: 'Sửa' }));
+    fireEvent.change(within(card).getByLabelText('Sửa nội dung ghi chú'), { target: { value: 'Sửa trong lúc chuyển tab' } });
+    api.patchWith.mockImplementationOnce(() => new Promise((r) => { resolveEdit = r; }));
+    fireEvent.click(within(card).getByRole('button', { name: 'Lưu thay đổi' }));
+
+    fireEvent.click(screen.getByRole('link', { name: 'Tổng quan' }));
+    rerender(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Mục tiêu và ngày thi');
+
+    await act(async () => {
+      resolveEdit({ note: { ...editableNote, body: 'Sửa trong lúc chuyển tab' } });
+      await Promise.resolve();
+    });
+
+    // Return to Ghi chú while GET /care-notes still returns stale old body -> locks notes & preserves edit draft!
+    fireEvent.click(screen.getByRole('link', { name: 'Ghi chú chăm sóc' }));
+    rerender(<AdminLearnerProfile learnerRef={U} />);
+    const reloadBtn = await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    expect(screen.queryByText('Đã cập nhật ghi chú chăm sóc.')).toBeNull();
+    expect(screen.getByDisplayValue('Sửa trong lúc chuyển tab')).toBeTruthy();
+
+    // Once reload returns the edited row, editing closes and success banner appears.
+    notes = [{ ...editableNote, body: 'Sửa trong lúc chuyển tab' }, initialNote];
+    fireEvent.click(reloadBtn);
+    await screen.findByText('Đã cập nhật ghi chú chăm sóc.');
+    expect(screen.queryByRole('button', { name: 'Tải lại ghi chú' })).toBeNull();
+    expect(await within(screen.getByRole('list')).findByText('Sửa trong lúc chuyển tab')).toBeTruthy();
+  });
+
+  it('rejects care-note rows omitting required nullable keys (done_at, next_action, due_on) on readback', async () => {
+    for (const omittedKey of ['done_at', 'next_action', 'due_on'] as const) {
+      let readCount = 0;
+      api.getWith.mockImplementation((path: string) => {
+        if (String(path).endsWith('/care-notes')) {
+          readCount += 1;
+          if (readCount === 1) return Promise.resolve({ items: [editableNote, initialNote] });
+          const partial = { ...editableNote } as Record<string, unknown>;
+          delete partial[omittedKey];
+          return Promise.resolve({ items: [partial, initialNote] });
+        }
+        return Promise.resolve(detail());
+      });
+      api.patchWith.mockResolvedValueOnce({ note: { ...editableNote, done_at: '2026-11-17T05:00:00Z' } });
+
+      const view = render(<AdminLearnerProfile learnerRef={U} />);
+      await screen.findByText('Đã trao đổi lộ trình Task 2');
+      fireEvent.click(screen.getByRole('button', { name: 'Đánh dấu xong' }));
+      await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+      expect(screen.queryByText('Đã đánh dấu xong.')).toBeNull();
+      view.unmount();
+    }
   });
 });
