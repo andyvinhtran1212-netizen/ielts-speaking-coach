@@ -41,20 +41,34 @@ describe('D-023 item 3 & 5: Reading results, Làm gì tiếp, retry, and Vietnam
     questions: [{ q_num: 1, passage_order: 1, question_type: 'short_answer', prompt: 'Question 1' }],
   };
 
-  function setupReading({ libraryItems }: { libraryItems: Array<{ test_id: string; title: string }> }) {
+  function setupReading({ libraryItems, openOnBootAfterSubmit = false, failBootAfterSubmit = false }: { libraryItems: Array<{ test_id: string; title: string }>; openOnBootAfterSubmit?: boolean; failBootAfterSubmit?: boolean }) {
     window.history.replaceState(null, '', '/reading/exam/session?test_id=reading-1&from=full');
     let attempts = 0;
+    let submitted = false;
     const api = {
       get: vi.fn(),
       getWith: vi.fn(async (url: string) => {
         if (url.startsWith('/api/reading/test?')) return { items: libraryItems, total: libraryItems.length };
-        if (url.endsWith('/review-flags')) return { attempt_id: `att-${attempts}`, protocol: 'question-cas-v1', review_flags: [] };
+        if (url.endsWith('/review-flags')) return { attempt_id: `att-${Math.max(1, attempts)}`, protocol: 'question-cas-v1', review_flags: [] };
         if (url.includes('/boot')) {
+          if (submitted && failBootAfterSubmit) throw new Error('network down');
+          if (submitted) {
+            return {
+              test: readingPaper,
+              in_progress: openOnBootAfterSubmit
+                ? { attempt_id: 'att-other-tab', started_at: new Date().toISOString(), time_limit_minutes: 60, answers: [], renderer_affinity: 'next' }
+                : null,
+            };
+          }
           return {
             test: readingPaper,
-            in_progress: attempts === 0
-              ? { attempt_id: 'att-1', started_at: new Date().toISOString(), time_limit_minutes: 60, answers: [], renderer_affinity: 'next' }
-              : { attempt_id: `att-${attempts}`, started_at: new Date().toISOString(), time_limit_minutes: 60, answers: [], renderer_affinity: 'next' },
+            in_progress: {
+              attempt_id: attempts ? `att-${attempts}` : 'att-1',
+              started_at: new Date().toISOString(),
+              time_limit_minutes: 60,
+              answers: [],
+              renderer_affinity: 'next',
+            },
           };
         }
         throw new Error(`Unexpected GET ${url}`);
@@ -63,11 +77,13 @@ describe('D-023 item 3 & 5: Reading results, Làm gì tiếp, retry, and Vietnam
         if (url.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
         if (url.endsWith('/attempts')) {
           attempts += 1;
+          submitted = false;
           return { attempt_id: `att-${attempts}` };
         }
         if (url.endsWith('/submit')) {
+          submitted = true;
           return {
-            attempt_id: 'att-1',
+            attempt_id: attempts ? `att-${attempts}` : 'att-1',
             score: 1,
             max_score: 1,
             band_estimate: 6.5,
@@ -76,7 +92,7 @@ describe('D-023 item 3 & 5: Reading results, Làm gì tiếp, retry, and Vietnam
         }
         throw new Error(`Unexpected POST ${url}`);
       }),
-      patchWith: vi.fn(async (_url: string, body: { q_num: number }) => ({ attempt_id: 'att-1', q_num: body.q_num })),
+      patchWith: vi.fn(async (_url: string, body: { q_num: number }) => ({ attempt_id: attempts ? `att-${attempts}` : 'att-1', q_num: body.q_num })),
     };
     Object.assign(window, { api, MockHook: undefined, renderMarkdown: (s: string) => s });
     return { api, getAttempts: () => attempts };
@@ -131,6 +147,63 @@ describe('D-023 item 3 & 5: Reading results, Làm gì tiếp, retry, and Vietnam
     expect(onRetry).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('link', { name: 'Về danh sách đề' }).getAttribute('href')).toBe('/reading/test');
   });
+
+  it('resets submitOutcome to idle when retrying inside Reading exam-room and allows submitting retry round (Codex P1)', async () => {
+    (window as unknown as Record<string, unknown>).__AVER_RUNTIME_CONFIG__ = {
+      environment: 'staging', examRoomSurfaces: ['reading'],
+    };
+    const { api, getAttempts } = setupReading({ libraryItems: [{ test_id: 'reading-1', title: 'Reading Test One' }] });
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Submit', exact: true }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit', exact: true }));
+    const dialog1 = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog1).getByRole('button', { name: 'Submit', exact: true }));
+    await screen.findByRole('heading', { level: 1, name: 'Kết quả' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Làm lại đề này' }));
+    await waitFor(() => expect(getAttempts()).toBe(1));
+    const input = await screen.findByLabelText('Answer 1');
+    fireEvent.change(input, { target: { value: 'retried' } });
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Submit', exact: true }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit', exact: true }));
+    const dialog2 = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog2).getByRole('button', { name: 'Submit', exact: true }));
+    await screen.findByRole('heading', { level: 1, name: 'Kết quả' });
+    expect(api.postWith.mock.calls.filter(([url]) => String(url).endsWith('/submit'))).toHaveLength(2);
+  });
+
+  it('checks server state before restarting Reading and preserves an open attempt or error without overwriting', async () => {
+    const { api, getAttempts } = setupReading({
+      libraryItems: [{ test_id: 'reading-1', title: 'Reading Test One' }],
+      openOnBootAfterSubmit: true,
+    });
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit answers', exact: true }));
+    await screen.findByRole('heading', { level: 1, name: 'Kết quả' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Làm lại đề này' }));
+    expect(await screen.findByRole('button', { name: 'Resume test' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Start a new attempt' })).toBeTruthy();
+    expect(getAttempts()).toBe(0);
+    expect(api.postWith.mock.calls.some(([url]) => String(url).endsWith('/attempts'))).toBe(false);
+
+    cleanup();
+    const failed = setupReading({
+      libraryItems: [{ test_id: 'reading-1', title: 'Reading Test One' }],
+      failBootAfterSubmit: true,
+    });
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit answers', exact: true }));
+    await screen.findByRole('heading', { level: 1, name: 'Kết quả' });
+    fireEvent.click(screen.getByRole('button', { name: 'Làm lại đề này' }));
+    await screen.findByText(/Không tải được bài thi/);
+    expect(failed.getAttempts()).toBe(0);
+  });
 });
 
 describe('D-023 item 4 & 5: Listening test results, Làm gì tiếp, retry, and dictation preservation', () => {
@@ -161,9 +234,11 @@ describe('D-023 item 4 & 5: Listening test results, Làm gì tiếp, retry, and 
   it('shows Xem lại đáp án, Làm lại đề này, Đề tiếp, Dictation practice, Về danh sách đề and restarts cleanly', async () => {
     window.history.replaceState(null, '', '/listening/test/session?id=lsn-1&from=full');
     let attempts = 0;
+    let submitted = false;
     const api = {
       get: vi.fn(async (url: string) => {
         if (url.includes('/in-progress')) {
+          if (submitted && attempts === 0) return { attempt: null };
           return { attempt: { attempt_id: `l-att-${Math.max(1, attempts)}`, started_at: new Date().toISOString(), answers: [], renderer_affinity: 'next' } };
         }
         return listeningPaper;
@@ -185,9 +260,11 @@ describe('D-023 item 4 & 5: Listening test results, Làm gì tiếp, retry, and 
         if (url.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
         if (url.endsWith('/attempts')) {
           attempts += 1;
+          submitted = false;
           return { attempt_id: `l-att-${attempts}` };
         }
         if (url.endsWith('/submit')) {
+          submitted = true;
           return { attempt_id: 'l-att-1', score: 1, max_score: 1, per_question: [{ q_num: 1, correct: true, user_answer: 'yes' }] };
         }
         throw new Error(`Unexpected postWith ${url}`);
@@ -214,6 +291,45 @@ describe('D-023 item 4 & 5: Listening test results, Làm gì tiếp, retry, and 
     fireEvent.click(screen.getByRole('button', { name: 'Làm lại đề này' }));
     await waitFor(() => expect(attempts).toBe(1));
     await screen.findByLabelText('Answer 1');
+  });
+
+  it('preserves open Listening attempt on retry until user confirms replacement', async () => {
+    window.history.replaceState(null, '', '/listening/test/session?id=lsn-1&from=full');
+    let attempts = 0;
+    const api = {
+      get: vi.fn(async (url: string) => {
+        if (url.includes('/in-progress')) {
+          return { attempt: { attempt_id: 'l-att-open', started_at: new Date().toISOString(), answers: [], renderer_affinity: 'next' } };
+        }
+        return listeningPaper;
+      }),
+      getWith: vi.fn(async (url: string) => {
+        if (url.startsWith('/api/listening/tests?')) return { items: [{ id: 'lsn-1', title: 'Listening Test One' }] };
+        if (url.endsWith('/review-flags')) return { attempt_id: 'l-att-open', protocol: 'question-cas-v1', review_flags: [] };
+        throw new Error(`Unexpected getWith ${url}`);
+      }),
+      post: vi.fn(async () => ({ renderer_affinity: 'next' })),
+      postWith: vi.fn(async (url: string) => {
+        if (url.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+        if (url.endsWith('/attempts')) { attempts += 1; return { attempt_id: `l-att-${attempts}` }; }
+        if (url.endsWith('/submit')) return { attempt_id: 'l-att-open', score: 1, max_score: 1, per_question: [] };
+        throw new Error(`Unexpected postWith ${url}`);
+      }),
+      patchWith: vi.fn(async () => ({ ok: true })),
+    };
+    Object.assign(window, { api, MockHook: undefined });
+
+    render(<ListeningTestSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Submit answers', exact: true }));
+    const dialog = await screen.findByRole('dialog', { name: 'Submit answers?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Submit answers', exact: true }));
+    await screen.findByRole('heading', { level: 1, name: 'Kết quả' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Làm lại đề này' }));
+    expect(await screen.findByRole('button', { name: 'Resume test' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Start a new attempt' })).toBeTruthy();
+    expect(attempts).toBe(0);
   });
 });
 

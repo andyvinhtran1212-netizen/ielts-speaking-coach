@@ -638,11 +638,11 @@ export function ListeningTestSession() {
       answersRef.current = new Map(); setAnswers(new Map()); setAttempt(null); setResumeAvailable(false);
       setAudioPromptOpen(!isPracticeListeningTest(normalizedTest));
       setPhase('inprogress');
-      return;
+      return null;
     }
     if (normalizedAttempt) {
       const affinity = await claimNextRenderer(normalizedAttempt.attempt_id);
-      if (!affinity) return;
+      if (!affinity) return null;
       const ownedAttempt = { ...normalizedAttempt, renderer_affinity: affinity };
       const restored = listeningAnswersFromRows(ownedAttempt.answers);
       replayRef.current = [];
@@ -659,16 +659,20 @@ export function ListeningTestSession() {
     }
     setAdmissionRequired(false);
     setPhase('prestart');
+    return { inProgress: normalizedAttempt };
   }, [claimNextRenderer, examRoom, params, resumePath, user?.id]);
 
   const bootWithRecovery = useCallback(async () => {
     setPhase('loading'); setError('');
-    try { await boot(); }
+    try {
+      return await boot();
+    }
     catch (caught: any) {
       if (caught?.status === 409 && caught?.detail?.reason === 'admission_required') {
-        setTestData(null); setAttempt(null); setResumeAvailable(false); setAdmissionRequired(true); setPhase('prestart'); return;
+        setTestData(null); setAttempt(null); setResumeAvailable(false); setAdmissionRequired(true); setPhase('prestart'); return null;
       }
       setError('Không tải được bài Listening. Kiểm tra kết nối và thử lại.'); setPhase('error');
+      return null;
     }
   }, [boot]);
 
@@ -988,6 +992,11 @@ export function ListeningTestSession() {
       await enterAttempt(ownedAttempt, listeningAnswersFromRows(canonical.answers), true, confirmedTest);
     } catch (caught: any) { setError('Không thể bắt đầu bài Listening. Kiểm tra kết nối và thử lại.'); setPhase('error'); }
   }, [admissionRequired, claimNextRenderer, enterAttempt, params, resumePath, resumeAvailable, user?.id]);
+
+  const retryFromResult = useCallback(async () => {
+    const loaded = await bootWithRecovery();
+    if (loaded && !loaded.inProgress) await startFresh();
+  }, [bootWithRecovery, startFresh]);
 
   useEffect(() => {
     if (phase !== 'prestart' || !params?.mockEmbed || autoEnteredMockRef.current) return;
@@ -1556,7 +1565,7 @@ export function ListeningTestSession() {
     if (audio) audio.volume = Math.min(1, Math.max(0, volume));
   }, [volume, audioReloadKey, testData?.audio_url, phase, examRoom]);
 
-  if (phase === 'results' && testData) return <ResultView result={result} attempt={attempt} test={testData} from={params?.from || null} sittingId={params?.sittingId || null} classItem={params?.classItem} adminPreview={!!params?.adminPreview} onRetry={!params?.sittingId && !params?.mockEmbed && !params?.adminPreview && params?.from !== 'mock' ? () => { void startFresh({ forceFresh: true }); } : undefined} />;
+  if (phase === 'results' && testData) return <ResultView result={result} attempt={attempt} test={testData} from={params?.from || null} sittingId={params?.sittingId || null} classItem={params?.classItem} adminPreview={!!params?.adminPreview} onRetry={!params?.sittingId && !params?.mockEmbed && !params?.adminPreview && params?.from !== 'mock' ? () => { void retryFromResult(); } : undefined} />;
   if (phase === 'capture' && result) return <MockPostTestCapture
     skill="listening"
     envelope={result}

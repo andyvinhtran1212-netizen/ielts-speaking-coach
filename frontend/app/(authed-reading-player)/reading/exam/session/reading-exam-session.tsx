@@ -938,19 +938,18 @@ export function ReadingExamSession() {
   }, [anonHeaders, claimAttempt, params, passwordHeaders]);
 
   const bootWithRecovery = useCallback(async () => {
-    if (!params) return;
+    if (!params) return null;
     setError('');
     setPhase('loading');
     let caught: any = null;
     try {
-      await boot();
-      return;
+      return await boot();
     } catch (error) {
       caught = error;
     }
     if (!params.share && caught?.status === 409 && caught?.detail?.reason === 'admission_required') {
       setTest(null); setAttempt(null); setResumeAvailable(false); setAdmissionRequired(true); setPhase('prestart');
-      return;
+      return null;
     }
     if (!params.share && caught?.status === 403 && roomOn) {
       // FR-022: the field is in the page; no window.prompt in the room.
@@ -958,15 +957,14 @@ export function ReadingExamSession() {
       setPasswordWrong(passwordTriedRef.current);
       setPasswordNeeded(true);
       setPhase('prestart');
-      return;
+      return null;
     }
     if (!params.share && caught?.status === 403) {
       const supplied = window.prompt('This test is locked. Enter the test password:');
       if (supplied?.trim()) {
         try { sessionStorage.setItem(`reading-pw:${params.testId}`, supplied.trim()); } catch {}
         try {
-          await boot();
-          return;
+          return await boot();
         } catch (retryError) {
           caught = retryError;
         }
@@ -976,6 +974,7 @@ export function ReadingExamSession() {
       ? 'Liên kết chia sẻ này đã hết hạn hoặc không hợp lệ.'
       : 'Không tải được bài thi. Kiểm tra kết nối và thử lại.');
     setPhase('error');
+    return null;
   }, [boot, params, roomOn]);
 
   useEffect(() => {
@@ -1095,6 +1094,9 @@ export function ReadingExamSession() {
     setAnswers(new Map(restored));
     setResult(null);
     setSubmitOpen(false);
+    setSubmitOutcome('idle');
+    submittingRef.current = false;
+    autoSubmittedRef.current = false;
     setAttempt(nextAttempt);
     setResumeAvailable(false);
     setRemaining(readingRemainingSeconds(nextAttempt.started_at, nextAttempt.time_limit_minutes));
@@ -1219,6 +1221,11 @@ export function ReadingExamSession() {
       return false;
     }
   }, [admissionRequired, anonHeaders, boot, enterAttempt, params, passwordHeaders, resumeAvailable, user?.id]);
+
+  const retryFromResult = useCallback(async () => {
+    const loaded = await bootWithRecovery();
+    if (loaded && !loaded.inProgress) await startFresh();
+  }, [bootWithRecovery, startFresh]);
 
   useEffect(() => {
     if (phase !== 'prestart' || !params?.mockEmbed || autoEnteredMockRef.current) return;
@@ -1651,7 +1658,7 @@ export function ReadingExamSession() {
     share={params?.share || null}
     classItem={params?.classItem || null}
     onRetry={!params?.sittingId && !params?.mockEmbed && !params?.adminPreview && params?.from !== 'mock'
-      ? () => { void startFresh({ forceFresh: true }); }
+      ? () => { void retryFromResult(); }
       : undefined}
   />;
   if (phase === 'capture' && result) return <MockPostTestCapture
