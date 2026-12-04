@@ -731,6 +731,7 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
         'frontend/public/css/listening-review.css',
         'frontend/public/css/reading-review.css',
         'frontend/app/api/cache/route.ts',
+        'frontend/app/core-player/launch/route.ts',
       ]) {
         resetMarkers();
         const branch = `topic/protected-${protectedPath.replace(/[^a-z0-9]+/gi, '-')}`;

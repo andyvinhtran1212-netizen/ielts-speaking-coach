@@ -56,6 +56,8 @@ is_safe_skip_path() {
     frontend/public/css/listening-review.css|\
     frontend/public/css/reading-review.css|\
     frontend/app/api/*|\
+    frontend/app/route.ts|frontend/app/route.tsx|frontend/app/route.js|frontend/app/route.mjs|\
+    frontend/app/*/route.ts|frontend/app/*/route.tsx|frontend/app/*/route.js|frontend/app/*/route.mjs|\
     'frontend/app/(authed-admin)/(mock-exams)/admin/mock-exams/exam-content-library.tsx'|\
     specs/README.md|\
     specs/_meta/*|\

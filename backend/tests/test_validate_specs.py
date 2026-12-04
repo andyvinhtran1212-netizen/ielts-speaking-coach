@@ -2135,7 +2135,7 @@ def test_migration_special_character_paths_reject_downgrade_and_match_preflight(
     implementation = joined_lines[0]
     assert f"{head_sha[:12]}:supabase/migrations/audit\\x0dname.sql" in implementation
     assert f"{head_sha[:12]}:supabase/migrations/audit\\x0aname.sql" in implementation
-    assert f"{head_sha[:12]}:backend/migrations/tệp mẫu.sql" in implementation
+    assert f"{head_sha[:12]}:backend/migrations/tệp\\x20mẫu.sql" in implementation
 
     _, specs = validator.validate_repository(root)
     for downgraded_class, spec_ref in (("small", "N/A"), ("feature", "FEAT-0001")):
@@ -2155,7 +2155,7 @@ def test_migration_special_character_paths_reject_downgrade_and_match_preflight(
             "migration paths require change class 'high-risk'" in error
             and "supabase/migrations/audit\\x0dname.sql" in error
             and "supabase/migrations/audit\\x0aname.sql" in error
-            and "backend/migrations/tệp mẫu.sql" in error
+            and "backend/migrations/tệp\\x20mẫu.sql" in error
             for error in downgrade_errors
         )
 
@@ -2192,8 +2192,21 @@ def test_unit_ownership_bijective_encoding_for_backslash_delimiters_and_surrogat
     newline_path = "docs/pair\nfile.md"
     literal_esc_path = "docs/pair\\x0afile.md"
     comma_semicolon_path = "docs/a,b;c.md"
+    lead_space_path = " docs/lead space.md"
+    trail_space_path = "docs/trail space.md "
+    backtick_path = "`docs/back`tick.md`"
+    html_comment_path = "docs/a<!--hidden-->b.md"
     literal_xff_path = "docs/non\\xffutf8.md"
-    for rel in (newline_path, literal_esc_path, comma_semicolon_path, literal_xff_path):
+    for rel in (
+        newline_path,
+        literal_esc_path,
+        comma_semicolon_path,
+        lead_space_path,
+        trail_space_path,
+        backtick_path,
+        html_comment_path,
+        literal_xff_path,
+    ):
         _write(root / rel, "# doc\n")
 
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
@@ -2255,7 +2268,7 @@ def test_unit_ownership_bijective_encoding_for_backslash_delimiters_and_surrogat
     ).stdout.decode("ascii").strip()
 
     preflight_script = REPO_ROOT / "scripts" / "hooks" / "pr-metadata-preflight.py"
-    env = dict(**__import__("os").environ, LC_ALL="C")
+    env = {**__import__("os").environ, "LC_ALL": "C"}
     preflight_out = subprocess.run(
         [
             "python3",
@@ -2284,6 +2297,10 @@ def test_unit_ownership_bijective_encoding_for_backslash_delimiters_and_surrogat
     assert f"{short_mid}:docs/pair\\x0afile.md" in implementation
     assert f"{short_mid}:docs/pair\\\\x0afile.md" in implementation
     assert f"{short_mid}:docs/a\\x2cb\\x3bc.md" in implementation
+    assert f"{short_mid}:\\x20docs/lead\\x20space.md" in implementation
+    assert f"{short_mid}:docs/trail\\x20space.md\\x20" in implementation
+    assert f"{short_mid}:\\x60docs/back\\x60tick.md\\x60" in implementation
+    assert f"{short_mid}:docs/a\\x3c!--hidden-->b.md" in implementation
     assert f"{short_mid}:docs/non\\\\xffutf8.md" in implementation
     assert f"{short_head}:docs/non\\xffutf8.md" in implementation
 
@@ -2831,7 +2848,7 @@ def test_topic_revision_paths_and_implementation_units_match_preflight_unicode_a
     ]
     assert len(joined_lines) == 1
     implementation = joined_lines[0]
-    assert f"{head_sha[:12]}:docs/tệp mẫu.md" in implementation
+    assert f"{head_sha[:12]}:docs/tệp\\x20mẫu.md" in implementation
     assert f"{head_sha[:12]}:docs/audit\\x0dname.sql" in implementation
 
     repository_errors, specs = validator.validate_repository(root)

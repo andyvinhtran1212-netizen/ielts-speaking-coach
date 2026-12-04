@@ -17,7 +17,7 @@ def decode_z_paths(raw: bytes) -> list[str]:
 
 
 def safe_display_path(value: str) -> str:
-    """Bijectively encode backslashes, commas, semicolons, control chars, and surrogate bytes."""
+    """Bijectively encode backslashes, spaces, backticks, HTML-comment '<', delimiters, control chars, and surrogate bytes."""
     parts: list[str] = []
     for ch in value:
         code = ord(ch)
@@ -25,7 +25,7 @@ def safe_display_path(value: str) -> str:
             parts.append(f"\\x{code - 0xDC00:02x}")
         elif ch == "\\":
             parts.append("\\\\")
-        elif code < 0x20 or code == 0x7F or ch in (",", ";"):
+        elif code < 0x20 or code == 0x7F or ch in (",", ";", " ", "`", "<"):
             parts.append(f"\\x{code:02x}")
         else:
             parts.append(ch)
