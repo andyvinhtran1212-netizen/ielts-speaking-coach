@@ -344,7 +344,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
           </p>
           <div className={styles.practiceActions}>
             <Button
-              href={`/quiz?bank=${encodeURIComponent(l.practice.bankId)}&return_to=${encodeURIComponent(lessonHref(courseCode, l.code))}`}
+              href={`/quiz?bank=${encodeURIComponent(l.practice.bankId)}&course_lesson_id=${encodeURIComponent(l.id)}&return_to=${encodeURIComponent(lessonHref(courseCode, l.code))}`}
               variant="primary"
             >
               {l.practice.lastScore ? 'Luyện lại' : 'Bắt đầu luyện'}

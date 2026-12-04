@@ -441,6 +441,9 @@ def test_practice_block_requires_openable_bank_and_returns_latest_completed_scor
          "ended_at": "2026-12-01T08:00:00+00:00", "ended_by": "completed"},
         {"user_id": USER["id"], "bank_id": bank_open, "total_correct": 10, "total_questions": 12,
          "ended_at": "2026-12-02T09:00:00+00:00", "ended_by": "completed"},
+        {"user_id": USER["id"], "bank_id": bank_open, "total_correct": 0, "total_questions": 0,
+         "ended_at": "2026-12-02T12:00:00+00:00", "ended_by": "completed",
+         "grammar_admission_kind": "review"},  # ungraded review must not replace scored score
         {"user_id": USER["id"], "bank_id": bank_open, "total_correct": 1, "total_questions": 12,
          "ended_at": "2026-12-03T10:00:00+00:00", "ended_by": "paused"},  # paused must not override
         {"user_id": "someone-else", "bank_id": bank_open, "total_correct": 12, "total_questions": 12,

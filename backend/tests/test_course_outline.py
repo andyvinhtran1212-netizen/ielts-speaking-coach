@@ -206,6 +206,7 @@ class _MutableQ:
     def select(self, *_a, **_k): self.op = "select"; return self
     def eq(self, f, v): self.filters.append(("eq", f, v)); return self
     def in_(self, f, v): self.filters.append(("in", f, list(v))); return self
+    def is_(self, f, v): self.filters.append(("is", f, v)); return self
     def limit(self, *_a): return self
     def order(self, *_a): return self
     def range(self, *_a): return self
@@ -215,13 +216,33 @@ class _MutableQ:
     def execute(self):
         rows = self.db.tables.setdefault(self.name, [])
         if self.op == "insert":
+            if self.name == "course_lesson_progress" and any(
+                r.get("user_id") == self.payload.get("user_id")
+                and r.get("lesson_id") == self.payload.get("lesson_id")
+                for r in rows
+            ):
+                raise RuntimeError("duplicate key value violates unique constraint")
             rows.append(self.payload)
             return type("R", (), {"data": [self.payload], "count": 1})()
-        matched = [r for r in rows if all((r.get(f) == v) if k == "eq" else (r.get(f) in v) for k, f, v in self.filters)]
+
+        def _matches(r):
+            for k, f, v in self.filters:
+                if k == "eq" and r.get(f) != v:
+                    return False
+                if k == "in" and r.get(f) not in v:
+                    return False
+                if k == "is":
+                    if v == "null" and r.get(f) is not None:
+                        return False
+                    if v != "null" and r.get(f) != v:
+                        return False
+            return True
+
+        matched = [r for r in rows if _matches(r)]
         if self.op == "update":
             for r in matched:
                 r.update(self.payload)
-            return type("R", (), {"data": matched, "count": len(matched)})()
+            return type("R", (), {"data": [dict(r) for r in matched], "count": len(matched)})()
         return type("R", (), {"data": [dict(r) for r in matched], "count": len(matched)})()
 
 
@@ -254,7 +275,7 @@ def test_count_questions_ignores_unpublished_or_course_banks(monkeypatch):
     assert outline._count_questions(None) is None
 
 
-def test_complete_non_video_lessons_marks_reading_and_private_host_only(monkeypatch):
+def test_complete_non_video_lessons_requires_matching_source_lesson_and_preserves_first_completed_at(monkeypatch):
     existing_stamp = "2026-11-01T00:00:00+00:00"
     db = _MutableDb(
         quiz_banks=[
@@ -269,18 +290,49 @@ def test_complete_non_video_lessons_marks_reading_and_private_host_only(monkeypa
             lesson(5, "B05", course_id=C2, video_source=None, practice_bank_id="b-open"),
             lesson(6, "B06", video_source=None, practice_bank_id="b-course"),
         ],
-        course_lesson_progress=[
-            {"user_id": USER["id"], "lesson_id": L3, "video_position_seconds": 0,
-             "max_position_seconds": 0, "completed_at": existing_stamp, "opened_at": None},
-        ],
+        course_lesson_progress=[],
     )
     monkeypatch.setattr(ent, "has_course_access", lambda uid, cid: cid == COURSE)
-    marked = outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", db=db)
-    assert marked == 1
+
+    # Without source course_lesson_id (e.g., Grammar/Vocab self-study outside lesson), nothing changes.
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", db=db) == 0
+    assert db.tables["course_lesson_progress"] == []
+
+    # Shared practice bank across L1 & L3: completing from L1 marks ONLY L1 (never L3).
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", course_lesson_id=L1, db=db) == 1
     by_lid = {r["lesson_id"]: r for r in db.tables["course_lesson_progress"]}
-    assert by_lid[L1]["completed_at"] is not None
-    assert L2 not in by_lid  # YouTube video lesson stays governed by watch ratio
-    assert by_lid[L3]["completed_at"] == existing_stamp  # COALESCE preserves earlier timestamp
-    assert "22222222-0000-0000-0000-000000000004" not in by_lid  # unpublished skipped
-    assert "22222222-0000-0000-0000-000000000005" not in by_lid  # no access to C2
-    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-course", db=db) == 0
+    assert L1 in by_lid and by_lid[L1]["completed_at"] is not None
+    assert L3 not in by_lid
+
+    # Preserves first completed_at on repeated / concurrent writes (FR-046).
+    first_stamp = by_lid[L1]["completed_at"]
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", course_lesson_id=L1, db=db) == 0
+    assert by_lid[L1]["completed_at"] == first_stamp
+
+    # Existing row with completed_at already set (L3) keeps earlier timestamp even on direct update race.
+    db.tables["course_lesson_progress"].append(
+        {"user_id": USER["id"], "lesson_id": L3, "video_position_seconds": 0,
+         "max_position_seconds": 0, "completed_at": existing_stamp, "opened_at": None},
+    )
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", course_lesson_id=L3, db=db) == 0
+    assert next(r for r in db.tables["course_lesson_progress"] if r["lesson_id"] == L3)["completed_at"] == existing_stamp
+
+    # Concurrent insert race on an open row with completed_at=None updates atomically once, never twice.
+    L7 = "22222222-0000-0000-0000-000000000007"
+    db.tables["course_lessons"].append(lesson(7, "B07", video_source=None, practice_bank_id="b-open"))
+    db.tables["course_lesson_progress"].append(
+        {"user_id": USER["id"], "lesson_id": L7, "video_position_seconds": 0,
+         "max_position_seconds": 0, "completed_at": None, "opened_at": existing_stamp},
+    )
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", course_lesson_id=L7, db=db) == 1
+    won_stamp = next(r for r in db.tables["course_lesson_progress"] if r["lesson_id"] == L7)["completed_at"]
+    assert won_stamp is not None
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", course_lesson_id=L7, db=db) == 0
+    assert next(r for r in db.tables["course_lesson_progress"] if r["lesson_id"] == L7)["completed_at"] == won_stamp
+
+    # YouTube, unpublished, no-access C2, wrong bank, and 'course' bank are all ignored.
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", course_lesson_id=L2, db=db) == 0
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", course_lesson_id=L4, db=db) == 0
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", course_lesson_id="22222222-0000-0000-0000-000000000005", db=db) == 0
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-course", course_lesson_id="22222222-0000-0000-0000-000000000006", db=db) == 0
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "other-bank", course_lesson_id=L3, db=db) == 0

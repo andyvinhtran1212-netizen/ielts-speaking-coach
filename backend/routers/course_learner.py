@@ -202,12 +202,17 @@ def _video_block(row: dict) -> Optional[dict]:
 
 def _last_quiz_score(user_id: str, bank_id: str, question_count: int) -> Optional[dict]:
     rows = (supabase_admin.table("quiz_sessions")
-            .select("total_correct, total_questions, ended_at, ended_by")
+            .select("total_correct, total_questions, ended_at, ended_by, grammar_admission_kind")
             .eq("user_id", str(user_id))
             .eq("bank_id", str(bank_id))
             .eq("ended_by", "completed")
             .execute().data) or []
-    completed = [r for r in rows if r.get("ended_by") == "completed" and r.get("ended_at")]
+    completed = [
+        r for r in rows
+        if r.get("ended_by") == "completed"
+        and r.get("ended_at")
+        and r.get("grammar_admission_kind") != "review"
+    ]
     if not completed:
         return None
     floor = datetime.min.replace(tzinfo=timezone.utc)

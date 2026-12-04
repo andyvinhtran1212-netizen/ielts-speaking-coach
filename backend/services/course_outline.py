@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 LESSON_COLUMNS = ("id, course_id, stage_no, stage_title, lesson_no, lesson_code, title, "
                   "video_source, video_seconds, practice_bank_id, is_preview")
 _PAGE = 1000
+_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 
 _MISSING_TABLE = {
@@ -222,20 +223,32 @@ def _count_questions(bank_id: Optional[str]) -> Optional[int]:
     return int(res.count) if getattr(res, "count", None) is not None else len(res.data or [])
 
 
-def complete_non_video_lessons_for_bank(user_id: str, bank_id: Optional[str], db: Any = None) -> int:
-    """Mark published non-video lessons linked to an openable practice bank complete (D-022 FR-040).
+def complete_non_video_lessons_for_bank(
+    user_id: str,
+    bank_id: Optional[str],
+    *,
+    course_lesson_id: Optional[str] = None,
+    db: Any = None,
+) -> int:
+    """Mark one published non-video source lesson complete after finishing its openable quiz (D-022 FR-040/FR-046).
 
-    Video lessons (``video_source == 'youtube'``) stay governed by watch ratio.
-    Preserves an existing ``completed_at`` (``COALESCE(completed_at, now())`` semantics).
+    Requires an explicit ``course_lesson_id`` matching ``practice_bank_id == bank_id`` so self-study
+    sessions launched outside a lesson never mutate course progress and shared banks never mark
+    unrelated lessons complete. Video lessons (``video_source == 'youtube'``) stay governed by watch ratio.
+    Preserves the first ``completed_at`` even under concurrent completions.
     """
-    if not user_id or not bank_id:
+    if not user_id or not bank_id or not course_lesson_id:
+        return 0
+    lid = str(course_lesson_id).strip()
+    if not _UUID_RE.fullmatch(lid):
         return 0
     client = db or supabase_admin
     if fetch_openable_practice_bank(str(bank_id), db=client) is None:
         return 0
     try:
         lessons = (client.table("course_lessons")
-                   .select("id, course_id, video_source, is_published")
+                   .select("id, course_id, video_source, practice_bank_id, is_published")
+                   .eq("id", lid)
                    .eq("practice_bank_id", str(bank_id))
                    .eq("is_published", True)
                    .execute().data) or []
@@ -243,62 +256,57 @@ def complete_non_video_lessons_for_bank(user_id: str, bank_id: Optional[str], db
         if is_lessons_table_missing(exc):
             return 0
         raise
-    candidates = [r for r in lessons if r.get("is_published") and r.get("course_id") and not video_available(r)]
-    if not candidates:
+    row = next(
+        (
+            r for r in lessons
+            if str(r.get("id")) == lid
+            and str(r.get("practice_bank_id") or "") == str(bank_id)
+            and r.get("is_published")
+            and r.get("course_id")
+            and not video_available(r)
+        ),
+        None,
+    )
+    if row is None:
         return 0
-    access_cache: dict[str, bool] = {}
-    eligible_ids: list[str] = []
-    for row in candidates:
-        cid = str(row["course_id"])
-        if cid not in access_cache:
-            try:
-                access_cache[cid] = bool(ent.has_course_access(str(user_id), cid))
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("[course_outline] course access check failed user=%s course=%s: %s", user_id, cid, exc)
-                access_cache[cid] = False
-        if access_cache[cid]:
-            eligible_ids.append(str(row["id"]))
-    if not eligible_ids:
+    cid = str(row["course_id"])
+    try:
+        has_access = bool(ent.has_course_access(str(user_id), cid))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[course_outline] course access check failed user=%s course=%s: %s", user_id, cid, exc)
+        return 0
+    if not has_access:
         return 0
     progress_rows = (client.table("course_lesson_progress")
                      .select("lesson_id, completed_at")
                      .eq("user_id", str(user_id))
-                     .in_("lesson_id", eligible_ids)
-                     .execute().data) or []
-    existing = {str(r["lesson_id"]): r for r in progress_rows}
-    now_iso = datetime.now(timezone.utc).isoformat()
-    marked = 0
-    for lid in eligible_ids:
-        row = existing.get(lid)
-        if row and row.get("completed_at"):
-            continue
-        if row:
-            (client.table("course_lesson_progress")
-             .update({"completed_at": now_iso, "updated_at": now_iso})
-             .eq("user_id", str(user_id))
-             .eq("lesson_id", lid)
-             .execute())
-            marked += 1
-        else:
-            try:
-                (client.table("course_lesson_progress")
-                 .insert({"user_id": str(user_id), "lesson_id": lid, "completed_at": now_iso})
-                 .execute())
-                marked += 1
-            except Exception:  # noqa: BLE001
-                recheck = (client.table("course_lesson_progress")
-                           .select("completed_at")
-                           .eq("user_id", str(user_id))
-                           .eq("lesson_id", lid)
-                           .execute().data) or []
-                if recheck and not recheck[0].get("completed_at"):
-                    (client.table("course_lesson_progress")
-                     .update({"completed_at": now_iso, "updated_at": now_iso})
-                     .eq("user_id", str(user_id))
                      .eq("lesson_id", lid)
-                     .execute())
-                    marked += 1
-    return marked
+                     .execute().data) or []
+    existing = next((r for r in progress_rows if str(r.get("lesson_id")) == lid), None)
+    if existing and existing.get("completed_at"):
+        return 0
+    now_iso = datetime.now(timezone.utc).isoformat()
+    if existing:
+        upd = (client.table("course_lesson_progress")
+               .update({"completed_at": now_iso, "updated_at": now_iso})
+               .eq("user_id", str(user_id))
+               .eq("lesson_id", lid)
+               .is_("completed_at", "null")
+               .execute())
+        return 1 if getattr(upd, "data", None) else 0
+    try:
+        (client.table("course_lesson_progress")
+         .insert({"user_id": str(user_id), "lesson_id": lid, "completed_at": now_iso})
+         .execute())
+        return 1
+    except Exception:  # noqa: BLE001
+        upd = (client.table("course_lesson_progress")
+               .update({"completed_at": now_iso, "updated_at": now_iso})
+               .eq("user_id", str(user_id))
+               .eq("lesson_id", lid)
+               .is_("completed_at", "null")
+               .execute())
+        return 1 if getattr(upd, "data", None) else 0
 
 
 def today_course_state(user_id: str) -> tuple[Optional[dict[str, Any]], Optional[dict[str, Any]]]:

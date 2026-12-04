@@ -19883,6 +19883,8 @@ export interface components {
             words_carried_over: number;
             /** Ended By */
             ended_by?: string | null;
+            /** Course Lesson Id */
+            course_lesson_id?: string | null;
             /**
              * Attempts
              * @default []

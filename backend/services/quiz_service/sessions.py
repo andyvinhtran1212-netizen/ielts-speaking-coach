@@ -1344,13 +1344,19 @@ def _assert_course_session_accepting(session: dict, ended_by: str = "completed")
     _guarded_session_archive_gate(items[0], assignment, item_id)
 
 
-def _complete_course_lessons_for_practice(user_id: str, bank_id: str | None) -> None:
-    if not user_id or not bank_id:
+def _complete_course_lessons_for_practice(
+    user_id: str,
+    bank_id: str | None,
+    course_lesson_id: str | None = None,
+) -> None:
+    if not user_id or not bank_id or not course_lesson_id:
         return
     try:
-        course_outline.complete_non_video_lessons_for_bank(user_id, bank_id, db=supabase_admin)
+        course_outline.complete_non_video_lessons_for_bank(
+            user_id, bank_id, course_lesson_id=course_lesson_id, db=supabase_admin,
+        )
     except Exception as exc:  # noqa: BLE001
-        logger.warning("[quiz] complete course lesson failed bank=%s: %s", bank_id, exc)
+        logger.warning("[quiz] complete course lesson failed bank=%s lesson=%s: %s", bank_id, course_lesson_id, exc)
 
 
 def end_session(*, user_id: str, session_id: str, data: dict) -> dict:
@@ -1383,14 +1389,16 @@ def end_session(*, user_id: str, session_id: str, data: dict) -> dict:
     if ((session.get("ended_at") or session.get("ended_by"))
             and not timed_course_final_batch):
         return session
+    course_lesson_id = data.get("course_lesson_id")
     managed_bank = _grammar_bank_for_session(session)
     if managed_bank is not None:
         if final_attempts:
             raise HTTPException(422,'Lưu đáp án Grammar qua tiến độ trước khi kết thúc lượt.')
+        summary_data = {k: v for k, v in data.items() if k != "course_lesson_id"}
         result = grammar_quiz_session.end(supabase_admin,user_id=user_id,session=session,bank=managed_bank,
-            summary={**data,'ended_by':ended_by})
-        if (result or {}).get("ended_by") == "completed":
-            _complete_course_lessons_for_practice(user_id, (session or {}).get("bank_id"))
+            summary={**summary_data,'ended_by':ended_by})
+        if (result or {}).get("ended_by") == "completed" and (result or {}).get("grammar_admission_kind") != "review" and course_lesson_id:
+            _complete_course_lessons_for_practice(user_id, (session or {}).get("bank_id"), course_lesson_id)
         return result
 
     if ended_by == "time_cap" and session.get("class_assignment_item_id"):
@@ -1501,8 +1509,8 @@ def end_session(*, user_id: str, session_id: str, data: dict) -> dict:
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("[quiz] mark submitted failed item=%s: %s", item_id, exc)
-    if ended_by == "completed" and bank_id:
-        _complete_course_lessons_for_practice(user_id, bank_id)
+    if ended_by == "completed" and bank_id and course_lesson_id:
+        _complete_course_lessons_for_practice(user_id, bank_id, course_lesson_id)
     return res.data[0] if res.data else {"id": session_id, **patch}
 
 

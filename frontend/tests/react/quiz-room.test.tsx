@@ -231,14 +231,25 @@ describe('D-022 return_to course lesson link on summary', () => {
     await screen.findByRole('heading', { name: /Xong phiên|Hoàn tất phiên/ });
   }
 
-  it('shows "Về bài giảng" before "Về Luyện tập" for safe internal return_to', async () => {
-    scope.params = new URLSearchParams(`bank=${BANK_ID}&return_to=/course/learn/C1/B02`);
+  it('shows "Về bài giảng" before "Về Luyện tập" for safe internal return_to and sends valid course_lesson_id on end', async () => {
+    const lessonUuid = '22222222-0000-0000-0000-000000000002';
+    scope.params = new URLSearchParams(`bank=${BANK_ID}&course_lesson_id=${lessonUuid}&return_to=/course/learn/C1/B02`);
     render(<QuizPlayer />);
     await finishRound();
     const lessonLink = screen.getByRole('link', { name: 'Về bài giảng' }) as HTMLAnchorElement;
     expect(lessonLink.getAttribute('href')).toBe('/course/learn/C1/B02');
     const areaLink = screen.getByRole('link', { name: 'Về Luyện tập' }) as HTMLAnchorElement;
     expect(areaLink.getAttribute('href')).toBe('/vocabulary/practice');
+    const patchCalls = (window as any).api.patchWith.mock.calls;
+    expect(patchCalls.at(-1)?.[1]).toMatchObject({ ended_by: 'completed', course_lesson_id: lessonUuid });
+  });
+
+  it('omits course_lesson_id when opened without a lesson source', async () => {
+    scope.params = new URLSearchParams(`bank=${BANK_ID}`);
+    render(<QuizPlayer />);
+    await finishRound();
+    const patchCalls = (window as any).api.patchWith.mock.calls;
+    expect(patchCalls.at(-1)?.[1]?.course_lesson_id).toBeUndefined();
   });
 
   it('shows "Về bài giảng" in legacy summary too when flag is off', async () => {

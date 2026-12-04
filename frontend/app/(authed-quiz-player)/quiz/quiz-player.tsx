@@ -13,6 +13,7 @@ import {
   normalizeQuizBank,
   normalizeQuizQuery,
   quizAreaModel,
+  quizCourseLessonId,
   quizEndPayload,
   quizCumulativeModel,
   quizResultModel,
@@ -194,6 +195,7 @@ export function QuizPlayer() {
   const cardReturnFocusRef = useRef<HTMLElement | null>(null);
 
   const returnTo = useMemo(() => quizReturnTo(querySource), [querySource]);
+  const courseLessonId = useMemo(() => quizCourseLessonId(querySource), [querySource]);
   const area = useMemo(() => quizAreaModel(bank, returnTo), [bank, returnTo]);
   if (status !== 'signed-out') heldKeyRef.current = drill && (phase === 'play' || phase === 'finishing') ? requestKey : null;
   const syncUnsaved = useCallback(() => { setUnsaved(Math.max(0, answeredRef.current - ackedRef.current)); }, []);
@@ -256,7 +258,10 @@ export function QuizPlayer() {
       try {
         // Explicit readonly review can terminalize its row with no grades/mastery.
         const persistedSummary = admitted.review && admitted.bank.managed ? {} : summary;
-        const ended = await scope.api.end(admitted.sessionId, quizEndPayload(persistedSummary, duration, progressSaved));
+        const ended = await scope.api.end(
+          admitted.sessionId,
+          quizEndPayload(persistedSummary, duration, progressSaved, admitted.review && admitted.bank.managed ? null : courseLessonId),
+        );
         if (!isCurrentScope(scope)) return;
         finalized = validQuizEnd(ended, admitted.sessionId, admitted.bank);
       } catch { /* local summary explicitly reports an unconfirmed save */ }
@@ -268,7 +273,7 @@ export function QuizPlayer() {
     } finally {
       if (isCurrentScope(scope)) finishLockRef.current = false;
     }
-  }, [isCurrentScope]);
+  }, [courseLessonId, isCurrentScope]);
 
   const showNext = useCallback((scope: RunScope) => {
     if (advanceLockRef.current || !isCurrentScope(scope) || scope.outbox?.blockedReason) return;

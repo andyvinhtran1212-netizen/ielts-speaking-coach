@@ -662,7 +662,7 @@ it('practice block renders unattempted, attempted, and hidden states (D-022)', a
   const first = mount();
   expect(await screen.findByRole('heading', { name: 'Luyện tập · 12 câu', level: 2 })).toBeTruthy();
   const startLink = screen.getByRole('link', { name: 'Bắt đầu luyện' }) as HTMLAnchorElement;
-  expect(startLink.getAttribute('href')).toBe('/quiz?bank=bank-uuid-1&return_to=%2Fcourse%2Flearn%2FC1%2FB02');
+  expect(startLink.getAttribute('href')).toBe('/quiz?bank=bank-uuid-1&course_lesson_id=l2&return_to=%2Fcourse%2Flearn%2FC1%2FB02');
   expect(screen.queryByText(/Lần gần nhất:/)).toBeNull();
   first.unmount();
 
@@ -676,7 +676,7 @@ it('practice block renders unattempted, attempted, and hidden states (D-022)', a
   const second = mount();
   expect(await screen.findByText('Lần gần nhất: 10/12')).toBeTruthy();
   const retryLink = screen.getByRole('link', { name: 'Luyện lại' }) as HTMLAnchorElement;
-  expect(retryLink.getAttribute('href')).toBe('/quiz?bank=bank-uuid-1&return_to=%2Fcourse%2Flearn%2FC1%2FB02');
+  expect(retryLink.getAttribute('href')).toBe('/quiz?bank=bank-uuid-1&course_lesson_id=l2&return_to=%2Fcourse%2Flearn%2FC1%2FB02');
   second.unmount();
 
   install({ ...LESSON, practice: null });

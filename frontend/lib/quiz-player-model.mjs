@@ -30,6 +30,14 @@ export function quizReturnTo(input) {
   return safeInternalReturnTo(values[0]);
 }
 
+export function quizCourseLessonId(input) {
+  const source = input instanceof URLSearchParams ? input : new URLSearchParams(input || '');
+  const values = source.getAll('course_lesson_id');
+  if (values.length !== 1) return null;
+  const value = String(values[0] || '').trim();
+  return validUuid(value) ? value : null;
+}
+
 export const MISSING_QUIZ_MESSAGE = 'Đường dẫn này chưa cho biết cần mở bài kiểm tra nào. Hãy quay lại và chọn bài từ trang luyện tập.';
 export const INVALID_QUIZ_LINK_MESSAGE = 'Đường dẫn bài kiểm tra không hợp lệ. Hãy quay lại và mở bài từ trang luyện tập.';
 
@@ -449,8 +457,15 @@ export function quizCumulativeModel(resume, summary) {
   });
 }
 
-/** @returns {import('../types/api').paths['/api/quiz/sessions/{session_id}']['patch']['requestBody']['content']['application/json']} */
-export function quizEndPayload(summary, durationSeconds, saved) {
+/**
+ * @param {any} summary
+ * @param {number} durationSeconds
+ * @param {boolean} saved
+ * @param {string | null | undefined} [courseLessonId]
+ * @returns {import('../types/api').paths['/api/quiz/sessions/{session_id}']['patch']['requestBody']['content']['application/json']}
+ */
+export function quizEndPayload(summary, durationSeconds, saved, courseLessonId = null) {
+  const lessonId = typeof courseLessonId === 'string' && validUuid(courseLessonId.trim()) ? courseLessonId.trim() : null;
   return Object.freeze({
     duration_sec: Math.max(0, Math.round(Number(durationSeconds) || 0)),
     total_questions: Number(summary?.total_questions) || 0,
@@ -460,6 +475,7 @@ export function quizEndPayload(summary, durationSeconds, saved) {
     words_carried_over: Number(summary?.carried_over) || 0,
     ended_by: saved === true ? 'completed' : 'paused',
     attempts: [],
+    ...(lessonId ? { course_lesson_id: lessonId } : {}),
   });
 }
 import { canonicalQuizBankPolicy, QUIZ_TEXT_MATCH_POLICY } from '../public/js/quiz-text-match-policy.js';

@@ -2845,9 +2845,10 @@ def test_end_session_completes_linked_non_video_course_lessons_best_effort():
     from services import course_outline
 
     calls = []
+    lesson_id = "22222222-0000-0000-0000-000000000001"
 
-    def fake_complete(uid, bid, *, db=None):
-        calls.append((uid, bid))
+    def fake_complete(uid, bid, *, course_lesson_id=None, db=None):
+        calls.append((uid, bid, course_lesson_id))
         return 1
 
     fake = _FakeSupabase(responses={
@@ -2857,7 +2858,15 @@ def test_end_session_completes_linked_non_video_course_lessons_best_effort():
     with patch.object(quiz_service, "supabase_admin", fake), \
             patch.object(course_outline, "complete_non_video_lessons_for_bank", fake_complete):
         quiz_service.end_session(user_id=_USER, session_id=_SESS, data={"ended_by": "completed"})
-    assert calls == [(_USER, _BANK)]
+    assert calls == [], "sessions outside course lessons never complete course progress"
+
+    with patch.object(quiz_service, "supabase_admin", fake), \
+            patch.object(course_outline, "complete_non_video_lessons_for_bank", fake_complete):
+        quiz_service.end_session(
+            user_id=_USER, session_id=_SESS,
+            data={"ended_by": "completed", "course_lesson_id": lesson_id},
+        )
+    assert calls == [(_USER, _BANK, lesson_id)]
 
     calls.clear()
     fake_paused = _FakeSupabase(responses={
@@ -2866,7 +2875,10 @@ def test_end_session_completes_linked_non_video_course_lessons_best_effort():
     })
     with patch.object(quiz_service, "supabase_admin", fake_paused), \
             patch.object(course_outline, "complete_non_video_lessons_for_bank", fake_complete):
-        quiz_service.end_session(user_id=_USER, session_id=_SESS, data={"ended_by": "paused"})
+        quiz_service.end_session(
+            user_id=_USER, session_id=_SESS,
+            data={"ended_by": "paused", "course_lesson_id": lesson_id},
+        )
     assert calls == []
 
     fake_err = _FakeSupabase(responses={
@@ -2875,5 +2887,8 @@ def test_end_session_completes_linked_non_video_course_lessons_best_effort():
     })
     with patch.object(quiz_service, "supabase_admin", fake_err), \
             patch.object(course_outline, "complete_non_video_lessons_for_bank", side_effect=RuntimeError("boom")):
-        out = quiz_service.end_session(user_id=_USER, session_id=_SESS, data={"ended_by": "completed"})
+        out = quiz_service.end_session(
+            user_id=_USER, session_id=_SESS,
+            data={"ended_by": "completed", "course_lesson_id": lesson_id},
+        )
     assert out["id"] == _SESS
