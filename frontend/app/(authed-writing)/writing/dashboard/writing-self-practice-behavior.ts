@@ -385,22 +385,31 @@ export async function saveSelfPracticeDraft(ms: any, hooks: SelfPracticeUiHooks)
   return (await saveSelfPracticeDraftStatus(ms, hooks)) === 'saved';
 }
 
+type ReconcileOutcome =
+  | { status: 'committed'; receipt: any }
+  | { status: 'submitting'; receipt: any }
+  | { status: 'not_found' }
+  | { status: 'error' };
+
 async function reconcileSelfPracticeSubmission(
   api: any,
+  statusCode: (err: any) => number | null | undefined,
   sessionId: string,
   requestId: string,
-  options?: { allowSubmitting?: boolean },
-): Promise<any | null> {
+): Promise<ReconcileOutcome> {
   try {
     const res = await api.get(
       `/api/writing/self-practice/sessions/${encodeURIComponent(sessionId)}/submission?request_id=${encodeURIComponent(requestId)}`,
     );
-    if (res && res.essay_id) return res;
-    if (options?.allowSubmitting && res && res.status === 'submitting') return res;
-  } catch {
-    // 404 or transient: caller handles retry UI without losing text.
+    if (res && res.essay_id) return { status: 'committed', receipt: res };
+    if (res && res.status === 'submitting') return { status: 'submitting', receipt: res };
+    return { status: 'not_found' };
+  } catch (err: any) {
+    if (statusCode(err) === 404) {
+      return { status: 'not_found' };
+    }
+    return { status: 'error' };
   }
-  return null;
 }
 
 export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks: SelfPracticeUiHooks) {
@@ -450,38 +459,43 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
   let keepSubmitDisabled = false;
   const requestId = priorPendingId && sp.pendingText === trimmed ? priorPendingId : makeRequestUuid();
   try {
-    // Reconcile any previously attempted requestId BEFORE patching draft so committed/in-flight
-    // sessions don't fail on PATCH /draft 409 and never fire a duplicate submit.
+    // Reconcile any unconfirmed (pendingRequestId, pendingText) BEFORE modifying it or patching draft.
+    // Never overwrite sp.pendingRequestId on transient reconcile errors or before PATCH succeeds.
     if (priorPendingId) {
-      const priorRec = await reconcileSelfPracticeSubmission(api, sp.sessionId, priorPendingId, { allowSubmitting: true });
+      const priorOutcome = await reconcileSelfPracticeSubmission(api, statusCode, sp.sessionId, priorPendingId);
       if (!isCurrent()) return;
-      if (priorRec?.essay_id) {
-        await finishSubmission(priorRec, 'Đã đối chiếu: bài tự luyện của bạn đã được nộp thành công.');
+      if (priorOutcome.status === 'committed') {
+        await finishSubmission(priorOutcome.receipt, 'Đã đối chiếu: bài tự luyện của bạn đã được nộp thành công.');
         return;
       }
-      if (priorRec?.status === 'submitting') {
-        sp.pendingRequestId = priorPendingId;
-        showModalNotice('warning', priorRec.message || 'Bài viết đang được gửi. Vui lòng đợi vài giây rồi bấm nộp lại để đối chiếu.');
+      if (priorOutcome.status === 'submitting') {
+        showModalNotice('warning', priorOutcome.receipt.message || 'Bài viết đang được gửi. Vui lòng đợi vài giây rồi bấm nộp lại để đối chiếu.');
+        return;
+      }
+      if (priorOutcome.status === 'error') {
+        showModalNotice('warning', 'Không kiểm tra được trạng thái lần nộp trước do lỗi mạng. Văn bản vẫn được giữ; vui lòng bấm nộp lại.');
         return;
       }
     }
-
-    sp.pendingRequestId = requestId;
-    sp.pendingText = trimmed;
 
     const saveStatus = await saveSelfPracticeDraftStatus(ms, hooks);
     if (!isCurrent()) return;
     if (saveStatus === 'conflict') {
       const recId = priorPendingId || requestId;
-      const rec = await reconcileSelfPracticeSubmission(api, sp.sessionId, recId, { allowSubmitting: true });
+      const recOutcome = await reconcileSelfPracticeSubmission(api, statusCode, sp.sessionId, recId);
       if (!isCurrent()) return;
-      if (rec?.essay_id) {
-        await finishSubmission(rec, 'Đã đối chiếu: bài tự luyện của bạn đã được nộp thành công.');
+      if (recOutcome.status === 'committed') {
+        await finishSubmission(recOutcome.receipt, 'Đã đối chiếu: bài tự luyện của bạn đã được nộp thành công.');
         return;
       }
-      if (rec?.status === 'submitting') {
+      if (recOutcome.status === 'submitting') {
         sp.pendingRequestId = recId;
-        showModalNotice('warning', rec.message || 'Bài viết đang được gửi. Vui lòng đợi vài giây rồi bấm nộp lại để đối chiếu.');
+        showModalNotice('warning', recOutcome.receipt.message || 'Bài viết đang được gửi. Vui lòng đợi vài giây rồi bấm nộp lại để đối chiếu.');
+        return;
+      }
+      if (recOutcome.status === 'error') {
+        sp.pendingRequestId = recId;
+        showModalNotice('warning', 'Không kiểm tra được trạng thái bài nộp do lỗi mạng. Vui lòng bấm nộp lại để đối chiếu.');
         return;
       }
       showModalNotice('error', 'Bài viết đã được nộp hoặc đang xử lý. Vui lòng tải lại danh sách.');
@@ -495,6 +509,9 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
       return;
     }
 
+    sp.pendingRequestId = requestId;
+    sp.pendingText = trimmed;
+
     const res: any = await api.post(
       `/api/writing/self-practice/sessions/${encodeURIComponent(sp.sessionId)}/submit`,
       { essay_text: trimmed, request_id: requestId },
@@ -503,10 +520,10 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
 
     if (res && res.status === 'submitting' && !res.essay_id) {
       showModalNotice('warning', res.message || 'Bài viết đang được gửi. Vui lòng đợi vài giây…');
-      const rec = await reconcileSelfPracticeSubmission(api, sp.sessionId, requestId);
+      const recOutcome = await reconcileSelfPracticeSubmission(api, statusCode, sp.sessionId, requestId);
       if (!isCurrent()) return;
-      if (!rec) return;
-      await finishSubmission(rec, 'Đã gửi bài tự luyện! AI đang chấm, kết quả sẽ hiển thị ở mục Bài đã viết.');
+      if (recOutcome.status !== 'committed') return;
+      await finishSubmission(recOutcome.receipt, 'Đã gửi bài tự luyện! AI đang chấm, kết quả sẽ hiển thị ở mục Bài đã viết.');
       return;
     }
 
@@ -539,14 +556,9 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
     }
     if (code === 402 || code === 403 || code === 409) {
       if (code === 409) {
-        const rec = await reconcileSelfPracticeSubmission(api, sp.sessionId, requestId);
-        if (rec && isCurrent()) {
-          sp.pendingRequestId = null;
-          sp.pendingText = null;
-          showSubmissionNotice('success', 'Đã đối chiếu: bài tự luyện của bạn đã được nộp thành công.');
-          closeModal(ms);
-          await Promise.all([reloadLists(api, ms), fetchSelfPracticeEligibility($, ms.page)]);
-          if (!ms.dead) hooks.onEligibilityChange?.(ms);
+        const recOutcome = await reconcileSelfPracticeSubmission(api, statusCode, sp.sessionId, requestId);
+        if (recOutcome.status === 'committed' && isCurrent()) {
+          await finishSubmission(recOutcome.receipt, 'Đã đối chiếu: bài tự luyện của bạn đã được nộp thành công.');
           return;
         }
       }
@@ -555,15 +567,10 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
       showModalNotice('error', message);
       return;
     }
-    const rec = await reconcileSelfPracticeSubmission(api, sp.sessionId, requestId);
+    const recOutcome = await reconcileSelfPracticeSubmission(api, statusCode, sp.sessionId, requestId);
     if (!isCurrent()) return;
-    if (rec) {
-      sp.pendingRequestId = null;
-      sp.pendingText = null;
-      showSubmissionNotice('success', 'Đã đối chiếu: bài tự luyện của bạn đã được nộp thành công.');
-      closeModal(ms);
-      await Promise.all([reloadLists(api, ms), fetchSelfPracticeEligibility($, ms.page)]);
-      if (!ms.dead) hooks.onEligibilityChange?.(ms);
+    if (recOutcome.status === 'committed') {
+      await finishSubmission(recOutcome.receipt, 'Đã đối chiếu: bài tự luyện của bạn đã được nộp thành công.');
     } else {
       await saveSelfPracticeDraft(ms, hooks);
       if (!isCurrent()) return;

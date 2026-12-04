@@ -972,4 +972,126 @@ describe('WRITINGSELF-0106 (D-020) dashboard & result UI', () => {
     expect(new Set(seenReconcileRequestIds).size).toBe(1);
     expect(document.getElementById('writing-submit-notice')!.textContent).toContain('đã được nộp thành công');
   });
+
+  it('preserves original pendingRequestId across edited text + transient reconcile failure and recovers receipt on retry (HOLD d6a50a0)', async () => {
+    let reconcileMode: '503' | 'committed' = '503';
+    let postAttempts = 0;
+    let patchCallsAfterSubmit = 0;
+    let submitted = false;
+    const seenReconcileIds: string[] = [];
+
+    const api = {
+      get: vi.fn(async (path: string) => {
+        if (path.includes('/submission?request_id=')) {
+          const rid = new URL('http://x' + path).searchParams.get('request_id') || '';
+          seenReconcileIds.push(rid);
+          if (reconcileMode === '503') {
+            const err: any = new Error('Reconcile transient failure');
+            err.status = 503;
+            throw err;
+          }
+          return {
+            session_id: 'sp-edit-rec',
+            essay_id: 'e-edit-rec',
+            status: 'submitted',
+            is_flagged: false,
+            flag_reasons: [],
+            message: 'OK',
+            replayed: true,
+            quota: { limit: 3, used: 1, remaining: 2 },
+          };
+        }
+        return {};
+      }),
+      getWith: vi.fn(async (path: string) => {
+        if (path === '/api/student/permissions') return { writing: true };
+        if (path === '/api/writing/my-assignments') return { student: { full_name: 'Student One' }, assignments: [] };
+        if (path === '/api/writing/my-essays') return { essays: [] };
+        if (path === '/api/writing/prompt-bank') {
+          return { enabled: true, prompts: [{ id: 'p-edit', task_type: 'task2', title: 'Task 2 Edit', prompt_text: 'Topic' }] };
+        }
+        if (path === '/api/writing/self-practice/eligibility') {
+          return { enabled: true, eligible: true, limit: 3, used: submitted ? 1 : 0, remaining: submitted ? 2 : 3, active_sessions: [] };
+        }
+        return {};
+      }),
+      post: vi.fn(async (path: string) => {
+        if (path === '/api/writing/self-practice/sessions') {
+          return {
+            session_id: 'sp-edit-rec',
+            prompt_id: 'p-edit',
+            status: 'in_progress',
+            draft_text: '',
+            word_count: 0,
+            elapsed_seconds: 5,
+            paste_events: [],
+            prompt: { id: 'p-edit', title: 'Task 2 Edit', task_type: 'task2', prompt_text: 'Topic' },
+            quota: { limit: 3, used: 0, remaining: 3 },
+          };
+        }
+        if (path === '/api/writing/self-practice/sessions/sp-edit-rec/submit') {
+          postAttempts += 1;
+          submitted = true;
+          const err: any = new Error('Network drop');
+          err.status = 504;
+          throw err;
+        }
+        return {};
+      }),
+      patch: vi.fn(async () => {
+        if (submitted) {
+          patchCallsAfterSubmit += 1;
+          const err: any = new Error('PATCH failed');
+          err.status = 503;
+          throw err;
+        }
+        return { session_id: 'sp-edit-rec', word_count: 5, elapsed_seconds: 6 };
+      }),
+    };
+    Object.defineProperty(window, 'api', { configurable: true, value: api });
+
+    render(
+      <>
+        <WritingShell />
+        <WritingBehavior />
+      </>,
+    );
+    await waitFor(() => expect(document.querySelector('[data-pb-write-id="p-edit"]')).toBeTruthy());
+
+    fireEvent.click(document.querySelector('[data-pb-write-id="p-edit"]')!);
+    await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
+    const textarea = document.getElementById('modal-essay-textarea') as HTMLTextAreaElement;
+    textarea.value = 'Original text committed before timeout';
+    const submitBtn = document.getElementById('modal-btn-submit') as HTMLButtonElement;
+
+    // 1) Initial uncertain submit (504 + reconcile 503).
+    fireEvent.click(submitBtn);
+    await waitFor(() => {
+      expect(document.getElementById('modal-notice')!.textContent).toContain('Chưa nhận được xác nhận nộp bài');
+    });
+    expect(postAttempts).toBe(1);
+    await waitFor(() => expect(submitBtn.disabled).toBe(false));
+
+    // 2) Learner edits text while reconcile still fails (503) -> MUST keep original pendingRequestId,
+    //    must NOT call PATCH /draft or POST /submit.
+    textarea.value = 'Edited text after uncertain submit';
+    const patchesBeforeEditedRetry = patchCallsAfterSubmit;
+    fireEvent.click(submitBtn);
+    await waitFor(() => {
+      expect(document.getElementById('modal-notice')!.textContent).toContain('Không kiểm tra được trạng thái lần nộp trước');
+    });
+    expect(patchCallsAfterSubmit).toBe(patchesBeforeEditedRetry);
+    expect(postAttempts).toBe(1);
+    await waitFor(() => expect(submitBtn.disabled).toBe(false));
+
+    // 3) Reconcile recovers -> retries using exact ORIGINAL pendingRequestId and finishes cleanly.
+    reconcileMode = 'committed';
+    fireEvent.click(submitBtn);
+    await waitFor(() => {
+      expect(document.getElementById('submit-modal')!.classList.contains('hidden')).toBe(true);
+    });
+    expect(postAttempts).toBe(1);
+    expect(new Set(seenReconcileIds).size).toBe(1);
+    expect(document.getElementById('writing-submit-notice')!.textContent).toContain('đã được nộp thành công');
+  });
 });
