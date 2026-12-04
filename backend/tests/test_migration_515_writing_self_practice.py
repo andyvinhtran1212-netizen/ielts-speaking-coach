@@ -12,6 +12,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import time
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -343,7 +344,7 @@ def test_reserve_limit_configurable_no_cap_and_concurrent_final_slot(pg_db):
         req = str(uuid4())
         r = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_reserve('{uid}', '{s}', '{req}', 4, 30);"))
         assert r["status"] == "reserved" and r["used_count"] == i + 1
-        eid = psql_fn(f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id) VALUES ('{sid}', true, '{pid}') RETURNING id;")
+        eid = psql_fn(f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id, self_practice_committed) VALUES ('{sid}', true, '{pid}', false) RETURNING id;")
         st = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_stage_essay('{req}', {r['lease_generation']}, '{eid}');"))
         assert st["status"] == "staged"
         c = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_commit('{s}', '{req}', {r['lease_generation']}, '{eid}', 'sha', 100);"))
@@ -397,7 +398,7 @@ def test_fenced_lease_in_progress_expiry_takeover_and_refund(pg_db):
     assert stale_rel["status"] == "stale_lease"
 
     # Valid commit with gen=2 -> committed; replay with req2 -> replay
-    eid_good = psql_fn(f"INSERT INTO public.writing_essays (student_id, is_self_practice) VALUES ('{sid}', true) RETURNING id;")
+    eid_good = psql_fn(f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_committed) VALUES ('{sid}', true, false) RETURNING id;")
     staged_good = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_stage_essay('{req2}', 2, '{eid_good}');"))
     assert staged_good["status"] == "staged"
     committed = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_commit('{sess}', '{req2}', 2, '{eid_good}', 'sha', 50);"))
@@ -531,6 +532,129 @@ def test_flagged_lease_fencing_and_provisional_reclaim_pg(pg_db):
     assert win_fc["status"] == "committed" and win_fc["essay_id"] == e_flag_win
     assert psql_fn(f"SELECT self_practice_committed FROM public.writing_essays WHERE id='{e_flag_win}';") == "t"
 
+    # Expired lease WITHOUT a newer reserve takeover MUST be rejected by stage/commit & flagged stage/commit.
+    sess_exp = psql_fn(
+        f"INSERT INTO public.writing_self_practice_sessions (student_id, user_id, prompt_id) "
+        f"VALUES ('{sid}', '{uid}', '{pid}') RETURNING id;"
+    )
+    req_exp = str(uuid4())
+    r_exp = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_reserve('{uid}', '{sess_exp}', '{req_exp}', 3, 30);"))
+    e_exp = psql_fn(
+        f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id, self_practice_committed) "
+        f"VALUES ('{sid}', true, '{pid}', false) RETURNING id;"
+    )
+    assert json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_stage_essay('{req_exp}', {r_exp['lease_generation']}, '{e_exp}');"))["status"] == "staged"
+    # Active lease MUST protect essay from premature reap.
+    assert json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_reap_orphan('{e_exp}', NULL);"))["status"] == "lease_active"
+    psql_fn(f"UPDATE public.writing_self_practice_sessions SET submit_lease_expires_at = now() - interval '5 seconds' WHERE id='{sess_exp}';")
+    assert json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_stage_essay('{req_exp}', {r_exp['lease_generation']}, '{e_exp}');"))["status"] == "stale_lease"
+    assert json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_commit('{sess_exp}', '{req_exp}', {r_exp['lease_generation']}, '{e_exp}', 'sha_exp', 3);"))["status"] == "stale_lease"
+    assert json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_reap_orphan('{e_exp}', NULL);"))["status"] == "reaped"
+    psql_fn(f"DELETE FROM public.writing_essays WHERE id='{e_exp}';")
+
+    uid_fe, sid_fe, pid_fe = _seed_learner(psql_fn)
+    sess_f_exp = psql_fn(
+        f"INSERT INTO public.writing_self_practice_sessions (student_id, user_id, prompt_id) "
+        f"VALUES ('{sid_fe}', '{uid_fe}', '{pid_fe}') RETURNING id;"
+    )
+    freq_exp = str(uuid4())
+    rf_exp = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_claim_flagged('{uid_fe}', '{sess_f_exp}', '{freq_exp}', 30);"))
+    ef_exp = psql_fn(
+        f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id, self_practice_committed) "
+        f"VALUES ('{sid_fe}', true, '{pid_fe}', false) RETURNING id;"
+    )
+    assert json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_stage_flagged('{sess_f_exp}', '{freq_exp}', {rf_exp['lease_generation']}, '{ef_exp}');"))["status"] == "staged"
+    psql_fn(f"UPDATE public.writing_self_practice_sessions SET submit_lease_expires_at = now() - interval '5 seconds' WHERE id='{sess_f_exp}';")
+    assert json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_stage_flagged('{sess_f_exp}', '{freq_exp}', {rf_exp['lease_generation']}, '{ef_exp}');"))["status"] == "stale_lease"
+    assert json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_commit_flagged('{sess_f_exp}', '{freq_exp}', {rf_exp['lease_generation']}, '{ef_exp}', 'fsha_exp');"))["status"] == "stale_lease"
+    # Clean up expired uncommitted row via reap_orphan so rollback tests don't trip M6 if reusing db.
+    assert json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_reap_orphan('{ef_exp}', NULL);"))["status"] == "reaped"
+    psql_fn(f"DELETE FROM public.writing_essays WHERE id='{ef_exp}';")
+
+
+def test_reap_orphan_concurrent_commit_and_reap_orders_pg(pg_db):
+    psql_fn, _, _ = pg_db
+
+    # Order 1: Concurrent Commit acquires advisory/row lock first -> Reap waits -> Commit wins -> Reap returns already_committed.
+    uid1, sid1, pid1 = _seed_learner(psql_fn)
+    s1 = psql_fn(
+        f"INSERT INTO public.writing_self_practice_sessions (student_id, user_id, prompt_id) "
+        f"VALUES ('{sid1}', '{uid1}', '{pid1}') RETURNING id;"
+    )
+    req1 = str(uuid4())
+    r1 = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_reserve('{uid1}', '{s1}', '{req1}', 3, 60);"))
+    e1 = psql_fn(
+        f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id, self_practice_committed, created_at) "
+        f"VALUES ('{sid1}', true, '{pid1}', false, now() - interval '20 minutes') RETURNING id;"
+    )
+    assert json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_stage_essay('{req1}', {r1['lease_generation']}, '{e1}');"))["status"] == "staged"
+
+    def _tx_commit_hold():
+        out = psql_fn(
+            f"BEGIN; "
+            f"SELECT public.fn_writing_self_practice_commit('{s1}', '{req1}', {r1['lease_generation']}, '{e1}', 'sha_o1', 3); "
+            f"SELECT pg_sleep(0.5); "
+            f"COMMIT;"
+        )
+        return json.loads(out.splitlines()[0])
+
+    def _tx_reap_wait():
+        time.sleep(0.15)
+        return json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_reap_orphan('{e1}', now() - interval '15 minutes');"))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_commit = pool.submit(_tx_commit_hold)
+        f_reap = pool.submit(_tx_reap_wait)
+        res_commit, res_reap = f_commit.result(), f_reap.result()
+
+    assert res_commit["status"] == "committed" and res_reap["status"] == "already_committed"
+    assert psql_fn(f"SELECT self_practice_committed || ':' || (deleted_at IS NULL) FROM public.writing_essays WHERE id='{e1}';") == "true:true"
+    assert psql_fn(f"SELECT state FROM public.writing_self_practice_quota_events WHERE request_id='{req1}';") == "committed"
+
+    # Order 2: Lease expired + Reap acquires lock first -> late Commit waits -> Reap wins (tombstones + refunds once) -> Commit returns stale_lease.
+    uid2, sid2, pid2 = _seed_learner(psql_fn)
+    s2 = psql_fn(
+        f"INSERT INTO public.writing_self_practice_sessions (student_id, user_id, prompt_id) "
+        f"VALUES ('{sid2}', '{uid2}', '{pid2}') RETURNING id;"
+    )
+    req2 = str(uuid4())
+    r2 = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_reserve('{uid2}', '{s2}', '{req2}', 3, 30);"))
+    e2 = psql_fn(
+        f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id, self_practice_committed, created_at) "
+        f"VALUES ('{sid2}', true, '{pid2}', false, now() - interval '20 minutes') RETURNING id;"
+    )
+    assert json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_stage_essay('{req2}', {r2['lease_generation']}, '{e2}');"))["status"] == "staged"
+    psql_fn(f"UPDATE public.writing_self_practice_sessions SET submit_lease_expires_at = now() - interval '5 seconds' WHERE id='{s2}';")
+
+    def _tx_reap_hold():
+        out = psql_fn(
+            f"BEGIN; "
+            f"SELECT public.fn_writing_self_practice_reap_orphan('{e2}', now() - interval '15 minutes'); "
+            f"SELECT pg_sleep(0.5); "
+            f"COMMIT;"
+        )
+        return json.loads(out.splitlines()[0])
+
+    def _tx_late_commit_wait():
+        time.sleep(0.15)
+        return json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_commit('{s2}', '{req2}', {r2['lease_generation']}, '{e2}', 'sha_o2', 3);"))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_reap2 = pool.submit(_tx_reap_hold)
+        f_commit2 = pool.submit(_tx_late_commit_wait)
+        res_reap2, res_commit2 = f_reap2.result(), f_commit2.result()
+
+    assert res_reap2["status"] == "reaped" and res_commit2["status"] == "stale_lease"
+    assert psql_fn(f"SELECT self_practice_committed || ':' || (deleted_at IS NOT NULL) FROM public.writing_essays WHERE id='{e2}';") == "false:true"
+    assert psql_fn(f"SELECT state FROM public.writing_self_practice_quota_events WHERE request_id='{req2}';") == "refunded"
+    qdate2 = r2["quota_date"]
+    assert psql_fn(f"SELECT used_count FROM public.writing_self_practice_daily_quota WHERE user_id='{uid2}' AND quota_date='{qdate2}';") == "0"
+    # Retry reap_orphan after tombstone (simulating failed credit release retry) stays idempotent with zero double-refund.
+    retry_reap2 = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_reap_orphan('{e2}', now() - interval '15 minutes');"))
+    assert retry_reap2["status"] == "reaped"
+    assert psql_fn(f"SELECT used_count FROM public.writing_self_practice_daily_quota WHERE user_id='{uid2}' AND quota_date='{qdate2}';") == "0"
+    psql_fn(f"DELETE FROM public.writing_essays WHERE id='{e2}';")
+
 
 def test_migration_515_preflight_requires_384(pg_db):
     _, _, run_raw = pg_db
@@ -582,6 +706,8 @@ def test_rollback_refuses_populated_and_succeeds_empty(pg_db):
         assert fn_sf == "t"
         fn_cmf = run_raw(clean_db, "SELECT to_regprocedure('public.fn_writing_self_practice_commit_flagged(uuid,uuid,bigint,uuid,text)') IS NULL;")
         assert fn_cmf == "t"
+        fn_ro = run_raw(clean_db, "SELECT to_regprocedure('public.fn_writing_self_practice_reap_orphan(uuid,timestamptz)') IS NULL;")
+        assert fn_ro == "t"
         col_committed = run_raw(clean_db, "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='writing_essays' AND column_name='self_practice_committed';")
         assert col_committed == "0"
         v1_after = json.loads(run_raw(clean_db, "SELECT public.fn_admin_writing_queue_page(NULL, NULL, NULL, NULL, false, 25, 0);"))

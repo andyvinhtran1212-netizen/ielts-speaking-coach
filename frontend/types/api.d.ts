@@ -25651,9 +25651,7 @@ export interface components {
             /** Elapsed Seconds */
             elapsed_seconds?: number | null;
             /** Paste Events */
-            paste_events?: {
-                [key: string]: unknown;
-            }[] | null;
+            paste_events?: components["schemas"]["SelfPracticePasteEventIn"][] | null;
         };
         /** SelfPracticeDraftPatchOut */
         SelfPracticeDraftPatchOut: {
@@ -25698,6 +25696,13 @@ export interface components {
             /** Href */
             href?: string | null;
             session_params?: components["schemas"]["SelfPracticeSessionParams"] | null;
+        };
+        /** SelfPracticePasteEventIn */
+        SelfPracticePasteEventIn: {
+            /** Char Count */
+            char_count: number;
+            /** Timestamp */
+            timestamp?: string | null;
         };
         /** SelfPracticePromptOut */
         SelfPracticePromptOut: {

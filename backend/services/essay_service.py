@@ -1469,8 +1469,16 @@ def _parse_ts(value) -> datetime | None:
 
 
 def _reap_uncommitted_self_practice_orphans_sync(now: datetime) -> None:
-    """M1: sweep aged (>15m) uncommitted provisional self-practice rows orphaned
-    before stage/commit (far past the 30s submission lease window)."""
+    """M1: sweep aged (>15m) uncommitted provisional self-practice rows.
+
+    Arbitrates commit-vs-reap under the DB advisory/row locks first via
+    ``fn_writing_self_practice_reap_orphan`` (which tombstones ``deleted_at``
+    when reap wins). Only releases credits after DB confirms ``reaped``, and
+    keeps the tombstoned row for retry on the next sweep if credit release
+    fails or returns ``None``.
+    """
+    from services.writing_self_practice import _unwrap_rpc, is_missing_column_error
+
     orphan_cutoff = (now - timedelta(minutes=15)).isoformat()
     try:
         orphan_rows = (
@@ -1478,34 +1486,58 @@ def _reap_uncommitted_self_practice_orphans_sync(now: datetime) -> None:
             .select("id, is_self_practice, self_practice_committed")
             .eq("is_self_practice", True)
             .eq("self_practice_committed", False)
-            .is_("deleted_at", "null")
             .lt("created_at", orphan_cutoff)
             .limit(50)
             .execute()
         ).data or []
-        for orow in orphan_rows:
-            oid = orow.get("id")
-            if (
-                oid
-                and orow.get("is_self_practice") is True
-                and orow.get("self_practice_committed") is False
-            ):
-                credits.release_for_resource(WRITING_CREDIT_RESOURCE, str(oid), "request_failed")
-                (
-                    supabase_admin.table("writing_essays")
-                    .delete()
-                    .eq("id", str(oid))
-                    .eq("is_self_practice", True)
-                    .eq("self_practice_committed", False)
-                    .execute()
-                )
     except Exception as exc:  # noqa: BLE001 — pre-515 DBs or transient error must not fail reaper
-        from services.writing_self_practice import is_missing_column_error
         if (
             not is_missing_column_error(exc, "is_self_practice")
             and not is_missing_column_error(exc, "self_practice_committed")
         ):
             logger.warning("[writing-reaper] uncommitted self-practice sweep skipped: %s", exc)
+        return
+
+    for orow in orphan_rows:
+        oid = orow.get("id")
+        if not (
+            oid
+            and orow.get("is_self_practice") is True
+            and orow.get("self_practice_committed") is False
+        ):
+            continue
+        try:
+            reap_raw = supabase_admin.rpc("fn_writing_self_practice_reap_orphan", {
+                "p_essay_id": str(oid),
+                "p_cutoff": orphan_cutoff,
+            }).execute().data
+            if _unwrap_rpc(reap_raw).get("status") != "reaped":
+                continue
+            rel_status = credits.release_for_resource(
+                WRITING_CREDIT_RESOURCE, str(oid), "request_failed",
+            )
+            if rel_status is None:
+                logger.warning(
+                    "[writing-reaper] credit release failed for reaped orphan essay=%s; keeping tombstone for retry",
+                    oid,
+                )
+                continue
+            (
+                supabase_admin.table("writing_essays")
+                .delete()
+                .eq("id", str(oid))
+                .eq("is_self_practice", True)
+                .eq("self_practice_committed", False)
+                .execute()
+            )
+        except Exception as exc:  # noqa: BLE001
+            msg = str(exc).lower()
+            if (
+                "fn_writing_self_practice_reap_orphan" in msg
+                and ("does not exist" in msg or "could not find" in msg or "pgrst202" in msg or "42883" in msg)
+            ):
+                break
+            logger.warning("[writing-reaper] orphan cleanup skipped essay=%s: %s", oid, exc)
 
 
 async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:

@@ -318,6 +318,8 @@ class _FakeStore:
                 return SimpleNamespace(data=self._rpc_stage_flagged(params))
             if name == "fn_writing_self_practice_commit_flagged":
                 return SimpleNamespace(data=self._rpc_commit_flagged(params))
+            if name == "fn_writing_self_practice_reap_orphan":
+                return SimpleNamespace(data=self._rpc_reap_orphan(params))
             if name == "fn_deliver_writing_essay_instant":
                 eid = str(params["p_essay_id"])
                 for e in self.tables["writing_essays"]:
@@ -498,6 +500,42 @@ class _FakeStore:
         qrow["used_count"] = max(qrow["used_count"] - 1, 0)
         return {"status": "refunded", "quota_date": evt["quota_date"]}
 
+    def _rpc_reap_orphan(self, p: dict) -> dict:
+        eid = str(p["p_essay_id"])
+        cutoff = p.get("p_cutoff")
+        essay = next((e for e in self.tables["writing_essays"] if str(e["id"]) == eid), None)
+        if not essay:
+            return {"status": "not_found"}
+        if essay.get("is_self_practice") is not True or essay.get("self_practice_committed") is True:
+            return {"status": "already_committed"}
+        if cutoff and str(essay.get("created_at") or "") >= str(cutoff):
+            return {"status": "not_expired"}
+        evt = next((ev for ev in self.tables["writing_self_practice_quota_events"] if str(ev.get("provisional_essay_id") or "") == eid), None)
+        sess = None
+        if evt and evt.get("session_id"):
+            sess = next((s for s in self.tables["writing_self_practice_sessions"] if str(s["id"]) == str(evt["session_id"])), None)
+        if not sess:
+            sess = next((s for s in self.tables["writing_self_practice_sessions"] if str(s.get("provisional_essay_id") or "") == eid), None)
+        same_attempt = bool(sess and (str(sess.get("provisional_essay_id") or "") == eid or (evt and str(sess.get("submit_request_id") or "") == str(evt["request_id"]))))
+        if same_attempt and sess.get("status") == "submitting" and sess.get("submit_lease_expires_at"):
+            exp = datetime.fromisoformat(str(sess["submit_lease_expires_at"]).replace("Z", "+00:00"))
+            if exp > datetime.now(timezone.utc):
+                return {"status": "lease_active"}
+        if evt and evt.get("state") == "reserved":
+            evt["state"] = "refunded"
+            evt["provisional_essay_id"] = None
+            qrow = self._get_quota_row(evt["user_id"], evt["quota_date"])
+            qrow["used_count"] = max(qrow["used_count"] - 1, 0)
+        if same_attempt and sess:
+            if sess.get("status") == "submitting":
+                sess["status"] = "in_progress"
+                sess["submit_request_id"] = None
+                sess["submit_lease_expires_at"] = None
+            sess["provisional_essay_id"] = None
+        if not essay.get("deleted_at"):
+            essay["deleted_at"] = datetime.now(timezone.utc).isoformat()
+        return {"status": "reaped", "essay_id": eid}
+
 
 @pytest.fixture
 def env(monkeypatch):
@@ -570,8 +608,8 @@ def env(monkeypatch):
 
     monkeypatch.setattr(credits, "acharge_plan", fake_charge_plan)
     monkeypatch.setattr(credits, "_metering_on_or_unknown", lambda: state.metering)
-    monkeypatch.setattr(credits, "commit_for_resource", lambda res_type, eid: store.calls.append({"table": "fn_credit_commit_for_resource", "op": "rpc", "payload": {"essay_id": eid}}))
-    monkeypatch.setattr(credits, "release_for_resource", lambda res_type, eid, reason: store.calls.append({"table": "fn_credit_release_for_resource", "op": "rpc", "payload": {"essay_id": eid, "reason": reason}}))
+    monkeypatch.setattr(credits, "commit_for_resource", lambda res_type, eid: (store.calls.append({"table": "fn_credit_commit_for_resource", "op": "rpc", "payload": {"essay_id": eid}}), "committed")[1])
+    monkeypatch.setattr(credits, "release_for_resource", lambda res_type, eid, reason: (store.calls.append({"table": "fn_credit_release_for_resource", "op": "rpc", "payload": {"essay_id": eid, "reason": reason}}), "released")[1])
     monkeypatch.setattr(credits, "release_if_open", fake_release_if_open)
     monkeypatch.setattr(essay_service, "reserve_writing_credit", fake_reserve_credit)
     monkeypatch.setattr(essay_service, "get_recurring_patterns", lambda _sid: None)
@@ -1471,20 +1509,49 @@ def test_r2_m1_all_read_paths_orphan_reaper_and_m3_paste_validation(env):
             cohort_select_calls = [c for c in env.store.calls if c["table"] == "writing_essays" and c["op"] == "select" and ("eq", "is_self_practice", False) in c["filters"]]
             assert cohort_select_calls
 
-    # 5) M1 reaper orphan sweep deletes aged (>15m) uncommitted rows & releases credit hold, keeping fresh (<15m) ones.
+    # 5) M1 reaper orphan sweep deletes aged (>15m) uncommitted rows & releases credit hold, keeping fresh (<15m) ones,
+    #    refuses release when commit won ('already_committed'), and retains tombstone for retry if credit release returns None.
     e_aged = str(uuid4())
     e_fresh = str(uuid4())
+    e_race_commit = str(uuid4())
+    e_retry_cred = str(uuid4())
     now_t = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
     env.store.tables["writing_essays"] = [
         {"id": e_aged, "student_id": S1, "created_at": "2026-12-04T11:30:00+00:00", "is_self_practice": True, "self_practice_committed": False, "deleted_at": None},
         {"id": e_fresh, "student_id": S1, "created_at": "2026-12-04T11:55:00+00:00", "is_self_practice": True, "self_practice_committed": False, "deleted_at": None},
+        {"id": e_race_commit, "student_id": S1, "created_at": "2026-12-04T11:31:00+00:00", "is_self_practice": True, "self_practice_committed": False, "deleted_at": None},
     ]
     env.store.tables["writing_jobs"] = []
-    # _FakeTableQuery filters lt using str comparison; use matching ISO format without needing lt override:
+
+    def _racy_reap_rpc(params):
+        if str(params.get("p_essay_id")) == e_race_commit:
+            # Simulate concurrent commit winning inside DB before reap executes.
+            for row in env.store.tables["writing_essays"]:
+                if row["id"] == e_race_commit:
+                    row["self_practice_committed"] = True
+            return {"status": "already_committed"}
+        return env.store._rpc_reap_orphan(params)
+
+    env.store.rpc_handlers["fn_writing_self_practice_reap_orphan"] = _racy_reap_rpc
     asyncio.run(essay_service.reap_stuck_grading_jobs(now=now_t))
     remaining_ids = [e["id"] for e in env.store.tables["writing_essays"]]
-    assert e_aged not in remaining_ids and e_fresh in remaining_ids
-    assert any(c["table"] == "fn_credit_release_for_resource" and c["payload"]["essay_id"] == e_aged for c in env.store.calls)
+    assert e_aged not in remaining_ids and e_fresh in remaining_ids and e_race_commit in remaining_ids
+    released_eids = [c["payload"]["essay_id"] for c in env.store.calls if c["table"] == "fn_credit_release_for_resource"]
+    assert e_aged in released_eids and e_race_commit not in released_eids
+
+    # Retryability when credit release fails transiently (returns None -> keeps tombstone -> retries on next pass):
+    env.store.rpc_handlers.pop("fn_writing_self_practice_reap_orphan", None)
+    env.store.calls.clear()
+    env.store.tables["writing_essays"] = [
+        {"id": e_retry_cred, "student_id": S1, "created_at": "2026-12-04T11:20:00+00:00", "is_self_practice": True, "self_practice_committed": False, "deleted_at": None},
+    ]
+    with patch.object(essay_service.credits, "release_for_resource", side_effect=[None, "released"]) as mock_rel:
+        asyncio.run(essay_service.reap_stuck_grading_jobs(now=now_t))
+        assert len(env.store.tables["writing_essays"]) == 1
+        assert env.store.tables["writing_essays"][0]["deleted_at"] is not None
+        asyncio.run(essay_service.reap_stuck_grading_jobs(now=now_t))
+        assert env.store.tables["writing_essays"] == []
+        assert mock_rel.call_count == 2
 
     # 6) M3: Unvalidated paste_events payload returns 422 instead of crashing submit with 500 TypeError.
     with TestClient(app) as client:

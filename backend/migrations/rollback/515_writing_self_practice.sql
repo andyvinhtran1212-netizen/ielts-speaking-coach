@@ -161,6 +161,7 @@ BEGIN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.fn_writing_self_practice_reap_orphan(uuid, timestamptz);
 DROP FUNCTION IF EXISTS public.fn_writing_self_practice_commit_flagged(uuid, uuid, bigint, uuid, text);
 DROP FUNCTION IF EXISTS public.fn_writing_self_practice_stage_flagged(uuid, uuid, bigint, uuid);
 DROP FUNCTION IF EXISTS public.fn_writing_self_practice_claim_flagged(uuid, uuid, uuid, integer);
