@@ -4,6 +4,7 @@ import importlib.util
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 
@@ -2076,6 +2077,286 @@ def test_migration_path_requires_approved_high_risk_change(tmp_path: Path) -> No
     ) == []
 
 
+def test_migration_special_character_paths_reject_downgrade_and_match_preflight(
+    tmp_path: Path,
+) -> None:
+    root = _valid_repo(tmp_path, status="approved", risk="high")
+    _write(root / "backend/tests/test_example.py", "def test_works(): pass\n")
+    subprocess.run(["git", "add", "backend/tests/test_example.py"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "add test ref"], cwd=root, check=True)
+    base_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    subprocess.run(["git", "checkout", "-qb", "topic-special-mig"], cwd=root, check=True)
+    special_migrations = [
+        "supabase/migrations/audit\rname.sql",
+        "supabase/migrations/audit\nname.sql",
+        "backend/migrations/tệp mẫu.sql",
+    ]
+    for rel in special_migrations:
+        _write(root / rel, "-- migration\n")
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "special char migrations"], cwd=root, check=True)
+    head_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    preflight_script = REPO_ROOT / "scripts" / "hooks" / "pr-metadata-preflight.py"
+    preflight_out = subprocess.run(
+        [
+            "python3",
+            str(preflight_script),
+            "--root",
+            str(root),
+            "--base",
+            base_sha,
+            "--head",
+            head_sha,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert "Suggested Change class: high-risk" in preflight_out
+    joined_lines = [
+        line.split("Joined: ", 1)[1].strip()
+        for line in preflight_out.splitlines()
+        if "Joined: implementation=" in line
+    ]
+    assert len(joined_lines) == 1
+    implementation = joined_lines[0]
+    assert f"{head_sha[:12]}:supabase/migrations/audit\\x0dname.sql" in implementation
+    assert f"{head_sha[:12]}:supabase/migrations/audit\\x0aname.sql" in implementation
+    assert f"{head_sha[:12]}:backend/migrations/tệp\\x20mẫu.sql" in implementation
+
+    _, specs = validator.validate_repository(root)
+    for downgraded_class, spec_ref in (("small", "N/A"), ("feature", "FEAT-0001")):
+        downgrade_errors = validator.validate_pull_request(
+            _event(
+                root=root,
+                change_class=downgraded_class,
+                spec=spec_ref,
+                base_sha=base_sha,
+                head_sha=head_sha,
+                coverage=f"- FR-001 -> kind=test; ref=backend/tests/test_example.py::test_works; {implementation}",
+            ),
+            specs,
+            root,
+        )
+        assert any(
+            "migration paths require change class 'high-risk'" in error
+            and "supabase/migrations/audit\\x0dname.sql" in error
+            and "supabase/migrations/audit\\x0aname.sql" in error
+            and "backend/migrations/tệp\\x20mẫu.sql" in error
+            for error in downgrade_errors
+        )
+
+    assert validator.validate_pull_request(
+        _event(
+            root=root,
+            change_class="high-risk",
+            spec="FEAT-0001",
+            base_sha=base_sha,
+            head_sha=head_sha,
+            coverage=f"- FR-001 -> kind=test; ref=backend/tests/test_example.py::test_works; {implementation}",
+        ),
+        specs,
+        root,
+    ) == []
+
+
+def test_unit_ownership_bijective_encoding_for_backslash_delimiters_and_surrogates(
+    tmp_path: Path,
+) -> None:
+    root = _valid_repo(tmp_path, status="approved", risk="low")
+    _write(root / "backend/tests/test_example.py", "def test_works(): pass\n")
+    subprocess.run(["git", "add", "backend/tests/test_example.py"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "add test ref"], cwd=root, check=True)
+    base_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    subprocess.run(["git", "checkout", "-qb", "topic-bijective-paths"], cwd=root, check=True)
+    newline_path = "docs/pair\nfile.md"
+    literal_esc_path = "docs/pair\\x0afile.md"
+    comma_semicolon_path = "docs/a,b;c.md"
+    lead_space_path = " docs/lead space.md"
+    trail_space_path = "docs/trail space.md "
+    backtick_path = "`docs/back`tick.md`"
+    html_comment_path = "docs/a<!--hidden-->b.md"
+    literal_xff_path = "docs/non\\xffutf8.md"
+    for rel in (
+        newline_path,
+        literal_esc_path,
+        comma_semicolon_path,
+        lead_space_path,
+        trail_space_path,
+        backtick_path,
+        html_comment_path,
+        literal_xff_path,
+    ):
+        _write(root / rel, "# doc\n")
+
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "special ownership units"], cwd=root, check=True)
+    mid_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    # Build a child tree/commit containing a non-UTF-8 raw filename byte (b"non\xffutf8.md")
+    # directly in Git objects so the test exercises real diff-tree -z bytes even on APFS.
+    blob_sha = subprocess.run(
+        ["git", "hash-object", "-w", "--stdin"],
+        cwd=root,
+        input=b"# raw\n",
+        capture_output=True,
+        check=True,
+    ).stdout.decode("ascii").strip()
+    docs_tree_raw = subprocess.run(
+        ["git", "cat-file", "-p", f"{mid_sha}:docs"],
+        cwd=root,
+        capture_output=True,
+        check=True,
+    ).stdout
+    docs_tree_sha = subprocess.run(
+        ["git", "mktree"],
+        cwd=root,
+        input=docs_tree_raw + f"100644 blob {blob_sha}\t".encode("ascii") + b"non\xffutf8.md\n",
+        capture_output=True,
+        check=True,
+    ).stdout.decode("ascii").strip()
+    root_tree_lines = subprocess.run(
+        ["git", "cat-file", "-p", f"{mid_sha}^{{tree}}"],
+        cwd=root,
+        capture_output=True,
+        check=True,
+    ).stdout.splitlines(keepends=True)
+    updated_root_tree = b"".join(
+        f"040000 tree {docs_tree_sha}\tdocs\n".encode("ascii")
+        if line.endswith(b"\tdocs\n")
+        else line
+        for line in root_tree_lines
+    )
+    new_root_tree_sha = subprocess.run(
+        ["git", "mktree"],
+        cwd=root,
+        input=updated_root_tree,
+        capture_output=True,
+        check=True,
+    ).stdout.decode("ascii").strip()
+    head_sha = subprocess.run(
+        ["git", "commit-tree", new_root_tree_sha, "-p", mid_sha, "-m", "non-utf8 path"],
+        cwd=root,
+        capture_output=True,
+        check=True,
+    ).stdout.decode("ascii").strip()
+
+    preflight_script = REPO_ROOT / "scripts" / "hooks" / "pr-metadata-preflight.py"
+    env = {**__import__("os").environ, "LC_ALL": "C"}
+    preflight_out = subprocess.run(
+        [
+            "python3",
+            str(preflight_script),
+            "--root",
+            str(root),
+            "--base",
+            base_sha,
+            "--head",
+            head_sha,
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=True,
+    ).stdout
+    joined_lines = [
+        line.split("Joined: ", 1)[1].strip()
+        for line in preflight_out.splitlines()
+        if "Joined: implementation=" in line
+    ]
+    assert len(joined_lines) == 1
+    implementation = joined_lines[0]
+    short_mid = mid_sha[:12]
+    short_head = head_sha[:12]
+    assert f"{short_mid}:docs/pair\\x0afile.md" in implementation
+    assert f"{short_mid}:docs/pair\\\\x0afile.md" in implementation
+    assert f"{short_mid}:docs/a\\x2cb\\x3bc.md" in implementation
+    assert f"{short_mid}:\\x20docs/lead\\x20space.md" in implementation
+    assert f"{short_mid}:docs/trail\\x20space.md\\x20" in implementation
+    assert f"{short_mid}:\\x60docs/back\\x60tick.md\\x60" in implementation
+    assert f"{short_mid}:docs/a\\x3c!--hidden-->b.md" in implementation
+    assert f"{short_mid}:docs/non\\\\xffutf8.md" in implementation
+    assert f"{short_head}:docs/non\\xffutf8.md" in implementation
+
+    _, specs = validator.validate_repository(root)
+    # Full preflight output (with commas, semicolons, backslashes, and raw surrogate byte) passes.
+    assert validator.validate_pull_request(
+        _event(
+            root=root,
+            change_class="feature",
+            spec="FEAT-0001",
+            base_sha=base_sha,
+            head_sha=head_sha,
+            coverage=f"- FR-001 -> kind=test; ref=backend/tests/test_example.py::test_works; {implementation}",
+        ),
+        specs,
+        root,
+    ) == []
+
+    # Omitting the literal \x0a file cannot be satisfied by the newline file (no collision).
+    partial_impl = implementation.replace(f",{short_mid}:docs/pair\\\\x0afile.md", "").replace(
+        f"{short_mid}:docs/pair\\\\x0afile.md,", ""
+    )
+    partial_errors = validator.validate_pull_request(
+        _event(
+            root=root,
+            change_class="feature",
+            spec="FEAT-0001",
+            base_sha=base_sha,
+            head_sha=head_sha,
+            coverage=f"- FR-001 -> kind=test; ref=backend/tests/test_example.py::test_works; {partial_impl}",
+        ),
+        specs,
+        root,
+    )
+    assert any(
+        "lack requirement ownership" in error and f"{short_mid}:docs/pair\\\\x0afile.md" in error
+        for error in partial_errors
+    )
+
+    # Malformed backslash escape in PR ownership metadata is rejected.
+    malformed_errors = validator.validate_pull_request(
+        _event(
+            root=root,
+            change_class="feature",
+            spec="FEAT-0001",
+            base_sha=base_sha,
+            head_sha=head_sha,
+            coverage=f"- FR-001 -> kind=test; ref=backend/tests/test_example.py::test_works; implementation={short_mid}:docs/bad\\q.md",
+        ),
+        specs,
+        root,
+    )
+    assert any("must declare valid implementation=" in error for error in malformed_errors)
+
+
 def test_migration_classification_uses_topic_changes_from_merge_base(
     tmp_path: Path,
 ) -> None:
@@ -2511,6 +2792,77 @@ def test_topic_revision_paths_include_merge_conflict_resolution(
         and merge_sha[:12] in error
         for error in ownership_errors
     )
+
+
+def test_topic_revision_paths_and_implementation_units_match_preflight_unicode_and_cr(
+    tmp_path: Path,
+) -> None:
+    root = _valid_repo(tmp_path, status="approved")
+    _write(root / "docs/check.md", "existing verification doc\n")
+    subprocess.run(["git", "add", "docs/check.md"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "add base ref doc"], cwd=root, check=True)
+    base_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    subprocess.run(["git", "checkout", "-qb", "topic-unicode-cr"], cwd=root, check=True)
+    _write(root / "docs/tệp mẫu.md", "unicode path\n")
+    _write(root / "docs/audit\rname.sql", "-- cr path\n")
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(
+        ["git", "commit", "-qm", "unicode and cr implementation paths"],
+        cwd=root,
+        check=True,
+    )
+    head_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    preflight_script = REPO_ROOT / "scripts" / "hooks" / "pr-metadata-preflight.py"
+    preflight_out = subprocess.run(
+        [
+            "python3",
+            str(preflight_script),
+            "--root",
+            str(root),
+            "--base",
+            base_sha,
+            "--head",
+            head_sha,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    joined_lines = [
+        line.split("Joined: ", 1)[1].strip()
+        for line in preflight_out.splitlines()
+        if "Joined: implementation=" in line
+    ]
+    assert len(joined_lines) == 1
+    implementation = joined_lines[0]
+    assert f"{head_sha[:12]}:docs/tệp\\x20mẫu.md" in implementation
+    assert f"{head_sha[:12]}:docs/audit\\x0dname.sql" in implementation
+
+    repository_errors, specs = validator.validate_repository(root)
+    assert repository_errors == []
+    event = _event(
+        root=root,
+        change_class="feature",
+        spec="FEAT-0001",
+        base_sha=base_sha,
+        head_sha=head_sha,
+        coverage=f"- FR-001 -> kind=check; ref=docs/check.md; {implementation}",
+    )
+    assert validator.validate_pull_request(event, specs, root) == []
 
 
 def test_approval_chronology_tracks_only_covered_requirements(tmp_path: Path) -> None:
@@ -3012,3 +3364,87 @@ def test_cli_reads_github_event(tmp_path: Path, monkeypatch, capsys) -> None:
     )
     assert validator.main() == 0
     assert "Spec governance passed" in capsys.readouterr().out
+
+
+def test_display_path_bijection_separates_unicode_whitespace_and_line_separators(
+    tmp_path: Path,
+) -> None:
+    git_paths = validator._git_paths
+    samples = [
+        "docs/file.md",
+        "docs/file.md\u00a0",
+        "docs/file.md\udca0",
+        "docs/space\u3000name.md",
+        "docs/next\u0085line.md",
+        "docs/line\u2028sep.md",
+        "docs/para\u2029sep.md",
+        "docs/\\u00a0-literal.md",
+    ]
+    encoded = [git_paths.safe_display_path(item) for item in samples]
+    assert len(set(encoded)) == len(samples)
+    assert encoded[1] == r"docs/file.md\u00a0"
+    assert encoded[2] == r"docs/file.md\xa0"
+    for original, safe in zip(samples, encoded):
+        assert git_paths.decode_display_path(safe) == original
+        assert safe == safe.strip()
+        assert "\u2028" not in safe and "\u2029" not in safe and "\u0085" not in safe
+    assert git_paths.decode_display_path(r"docs/\ud800.md") is None
+
+    root = _valid_repo(tmp_path)
+    base_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    for rel in ("docs/file.md", "docs/file.md\u00a0", "docs/line\u2028sep.md"):
+        _write(root / rel, f"content for {rel!r}\n")
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-m", "add unicode whitespace paths"], cwd=root, check=True)
+    head_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+    preflight = subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts/hooks/pr-metadata-preflight.py"),
+            "--root",
+            str(root),
+            "--base",
+            base_sha,
+            "--head",
+            head_sha,
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    joined_lines = [line for line in preflight.stdout.splitlines() if line.strip().startswith("- Joined:")]
+    assert len(joined_lines) == 1
+    implementation = joined_lines[0].split("Joined:", 1)[1].strip()
+    assert r"docs/file.md\u00a0" in implementation
+    assert r"docs/line\u2028sep.md" in implementation
+
+    _, specs = validator.validate_repository(root)
+    full_event = _event(
+        root=root,
+        change_class="feature",
+        spec="FEAT-0001",
+        coverage=f"- FR-001 -> kind=test; ref=docs/file.md; {implementation}",
+        base_sha=base_sha,
+        head_sha=head_sha,
+    )
+    assert validator.validate_pull_request(full_event, specs, root) == []
+
+    # Removing the trailing-NBSP path must fail ownership (cannot collide with docs/file.md).
+    units_only = implementation.removeprefix("implementation=").split(",")
+    without_nbsp = [u for u in units_only if not u.endswith(r"docs/file.md\u00a0")]
+    assert len(without_nbsp) == len(units_only) - 1
+    missing_event = _event(
+        root=root,
+        change_class="feature",
+        spec="FEAT-0001",
+        coverage=f"- FR-001 -> kind=test; ref=docs/file.md; implementation={','.join(without_nbsp)}",
+        base_sha=base_sha,
+        head_sha=head_sha,
+    )
+    errors = validator.validate_pull_request(missing_event, specs, root)
+    assert any("lack requirement ownership" in err for err in errors)
