@@ -144,14 +144,14 @@ function PracticeWorkspace({ accountId, testId }: { accountId: string; testId: s
     ), numbers)
   ), [get, testId]);
 
-  const ensureAttempt = useCallback(async (numbers: number[], signal: AbortSignal) => {
+  const ensureAttempt = useCallback(async (numbers: number[], signal: AbortSignal, freshAttempt = false) => {
     const open = await readOpenAttempt(numbers, signal);
     if (open) return open;
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
     if (!startPromiseRef.current) {
       const path = `/api/listening/tests/${encodeURIComponent(testId)}/attempts`;
       startPromiseRef.current = coreOperationRequest({
-        accountId, method: 'POST', path, input: {}, fresh: runNonce > 0,
+        accountId, method: 'POST', path, input: {}, fresh: freshAttempt,
         acknowledged: (value: any) => Boolean(value?.attemptId),
       }, async (headers: Record<string, string>) => {
         try {
@@ -169,7 +169,7 @@ function PracticeWorkspace({ accountId, testId }: { accountId: string; testId: s
       });
     }
     return startPromiseRef.current;
-  }, [accountId, post, readOpenAttempt, runNonce, testId]);
+  }, [accountId, post, readOpenAttempt, testId]);
 
   const submitWithReconciliation = useCallback(async (id: string, numbers: number[]): Promise<SubmitOutcome> => {
     if (!submitPromiseRef.current) {
@@ -249,7 +249,7 @@ function PracticeWorkspace({ accountId, testId }: { accountId: string; testId: s
         if (!current()) return;
         setWindows(normalizedWindows); setWindowsUnavailable(false);
       }
-      const attempt = await ensureAttempt(numbers, controller.signal);
+      const attempt = await ensureAttempt(numbers, controller.signal, runNonce > 0);
       if (!current()) return;
       setAttemptId(attempt.attemptId);
       const restored = new Map<number, boolean>();

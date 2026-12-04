@@ -211,8 +211,8 @@ test('wrong password retry returns to a recoverable error instead of hanging', a
     await expect(page.getByRole('heading', { name: 'Native Reading fixture' })).toBeVisible();
     return;
   }
-  await expect(page.locator('p[role="alert"]')).toContainText('Unable to load the test');
-  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.locator('p[role="alert"]')).toContainText('Không tải được bài thi');
+  await page.getByRole('button', { name: 'Thử lại' }).click();
   await expect(page.getByRole('heading', { name: 'Native Reading fixture' })).toBeVisible();
 });
 

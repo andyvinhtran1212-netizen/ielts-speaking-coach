@@ -134,16 +134,16 @@ test.describe('prestart', () => {
     await page.route(/\/api\/reading\//, offline);
     await box.getByRole('button', { name: 'Start a new attempt' }).click();
     await expect(box.getByRole('alert')).toHaveText('Could not connect. Check your connection and try again.');
-    await expect(page.getByText(/Unable to start the test/)).toHaveCount(0);
+    await expect(page.getByText(/Không thể bắt đầu bài thi/)).toHaveCount(0);
     await box.getByRole('button', { name: 'Continue current attempt' }).click();
     await expect(box).toHaveCount(0);
     // Still offline: the attempt is unverified, so Continue reads the server first and does not open it for writing.
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
-    await expect(page.getByText(/Unable to resume the test/)).toBeVisible();
+    await expect(page.getByText(/Không thể tiếp tục bài thi/)).toBeVisible();
     await expect(page.getByLabel('Answer 1')).toHaveCount(0);
     // Back online: Retry reads the canonical attempt, and Continue opens it.
     await page.unroute(/\/api\/reading\//, offline);
-    await page.getByRole('button', { name: 'Retry' }).click();
+    await page.getByRole('button', { name: 'Thử lại' }).click();
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await expect(page.getByLabel('Answer 1')).toHaveValue('kept');
     expect(state.attempts).toBe(0);
