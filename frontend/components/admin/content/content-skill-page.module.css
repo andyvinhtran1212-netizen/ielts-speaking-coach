@@ -20,7 +20,7 @@
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--av-text-muted, var(--text-muted));
+  color: var(--av-text-muted);
 }
 
 .title {
@@ -31,7 +31,7 @@
 
 .subtitle {
   margin: 6px 0 0;
-  color: var(--av-text-muted, var(--text-muted));
+  color: var(--av-text-muted);
   max-width: 68ch;
 }
 
@@ -46,7 +46,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  border-bottom: 1px solid var(--av-border, var(--border));
+  border-bottom: 1px solid var(--av-border-default);
   padding-bottom: 10px;
 }
 
@@ -56,28 +56,28 @@
   min-height: 44px;
   padding: 8px 16px;
   border-radius: 10px;
-  border: 1px solid var(--av-border, var(--border));
-  background: var(--av-surface, var(--surface));
-  color: var(--av-text, var(--text));
+  border: 1px solid var(--av-border-default);
+  background: var(--av-surface-card);
+  color: var(--av-text-primary);
   text-decoration: none;
   font-weight: 600;
   transition: background-color 120ms ease, border-color 120ms ease;
 }
 
 .tab:hover {
-  background: var(--av-surface-subtle, var(--surface-2, transparent));
+  background: var(--av-surface-sunken);
 }
 
 .tabActive {
-  border-color: var(--av-accent, var(--accent));
-  background: var(--av-accent-soft, rgba(37, 99, 235, 0.1));
-  color: var(--av-accent, var(--accent));
+  border-color: var(--av-primary);
+  background: var(--av-primary-soft);
+  color: var(--av-primary);
 }
 
 .tab:focus-visible,
 .subtab:focus-visible,
 .cardLink:focus-visible {
-  outline: 2px solid var(--av-accent, var(--accent));
+  outline: 2px solid var(--av-primary);
   outline-offset: 2px;
 }
 
@@ -94,17 +94,18 @@
   min-height: 44px;
   padding: 6px 14px;
   border-radius: 999px;
-  border: 1px solid var(--av-border, var(--border));
-  background: var(--av-surface, var(--surface));
-  color: var(--av-text, var(--text));
+  border: 1px solid var(--av-border-default);
+  background: var(--av-surface-card);
+  color: var(--av-text-primary);
   text-decoration: none;
   font-size: 14px;
   font-weight: 600;
 }
 
 .subtabActive {
-  border-color: var(--av-accent, var(--accent));
-  color: var(--av-accent, var(--accent));
+  border-color: var(--av-primary);
+  background: var(--av-primary-soft);
+  color: var(--av-primary);
 }
 
 .panel {
@@ -113,10 +114,10 @@
 
 .emptyCard,
 .gridCard {
-  border: 1px solid var(--av-border, var(--border));
+  border: 1px solid var(--av-border-default);
   border-radius: 14px;
   padding: 20px;
-  background: var(--av-surface, var(--surface));
+  background: var(--av-surface-card);
 }
 
 .emptyCard h2,
@@ -127,7 +128,7 @@
 .emptyCard p,
 .gridCard p {
   margin: 0 0 12px;
-  color: var(--av-text-muted, var(--text-muted));
+  color: var(--av-text-muted);
   max-width: 68ch;
 }
 
@@ -142,7 +143,7 @@
   align-items: center;
   min-height: 44px;
   font-weight: 600;
-  color: var(--av-accent, var(--accent));
+  color: var(--av-primary);
   text-decoration: none;
 }
 

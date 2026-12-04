@@ -176,12 +176,13 @@ describe('ContentSkillPage (G09-T37 PR 1)', () => {
     expect(view.container.querySelectorAll('input[type="file"]')).toHaveLength(0);
   });
 
-  it('keeps Speaking secondary single-topic create button and hides Listening import links under ?type=tests', async () => {
+  it('keeps Speaking secondary single-topic create button without bulk import and hides Listening import links under ?type=tests', async () => {
     navState.search = 'tab=items';
     const speakingView = render(<ContentSkillPage skill="speaking" />);
     await flush();
     const createTopic = screen.getByRole('button', { name: 'Tạo chủ đề lẻ' });
     expect(createTopic.className).toContain('adm-btn-secondary');
+    expect(screen.queryByRole('button', { name: 'Thêm hàng loạt' })).toBeNull();
     expect(speakingView.container.querySelectorAll('input[type="file"]')).toHaveLength(0);
     cleanup();
 
@@ -191,6 +192,23 @@ describe('ContentSkillPage (G09-T37 PR 1)', () => {
     expect(screen.queryByRole('link', { name: 'Import full test' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Import skill drill' })).toBeNull();
     expect(listeningView.container.querySelectorAll('input[type="file"]')).toHaveLength(0);
+  });
+
+  it('preserves recognized inventory query params across top-level tab links (Items -> Lô nhập -> Items)', async () => {
+    navState.search = 'tab=items&type=tests&test_type=full&search=cam19&page=2';
+    const view = render(<ContentSkillPage skill="listening" />);
+    await flush();
+
+    const batchesLink = screen.getByRole('tab', { name: 'Lô nhập' });
+    const expectedQuery = 'type=tests&test_type=full&search=cam19&page=2';
+    expect(batchesLink.getAttribute('href')).toBe(`/admin/listening?tab=batches&${expectedQuery}`);
+
+    navState.search = `tab=batches&${expectedQuery}`;
+    view.rerender(<ContentSkillPage skill="listening" />);
+    await flush();
+    expect(screen.getByRole('tab', { name: 'Đề và bài' }).getAttribute('href')).toBe(
+      `/admin/listening?tab=items&${expectedQuery}`,
+    );
   });
 
   it('hides Listening test audio FileDrop uploaders when hideAudioUpload=true while keeping map upload', async () => {
@@ -275,6 +293,7 @@ describe('ContentSkillPage (G09-T37 PR 1)', () => {
       render(await AdminSpeakingTopicsPage({ searchParams: Promise.resolve({ part: '2' }) }));
       await flush();
       expect(screen.queryByRole('tab', { name: 'Lô nhập' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Thêm hàng loạt' })).toBeTruthy();
       expect(document.body.textContent || '').not.toBe('');
       cleanup();
 

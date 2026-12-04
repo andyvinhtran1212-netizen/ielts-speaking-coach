@@ -7,6 +7,7 @@ import {
   embedSkillHref,
   normalizeContentSkillTab,
   normalizeContentSubType,
+  preserveSkillQueryExtras,
 } from '../lib/admin-content-skill-model.mjs';
 import { adminRouteFor } from '../lib/admin-nav-registry.mjs';
 
@@ -29,6 +30,10 @@ describe('admin-content-skill-model (G09-T37 PR 1)', () => {
     assert.equal(normalizeContentSubType('reading', 'tests'), null);
     assert.equal(contentSkillHref('writing', 'items', { type: 'tips', q: 'intro' }), '/admin/writing?tab=items&type=tips&q=intro');
     assert.equal(embedSkillHref('reading', '/admin/reading/content?library=l3_test&page=2'), '/admin/reading?tab=items&library=l3_test&page=2');
+    assert.deepEqual(
+      preserveSkillQueryExtras('listening', new URLSearchParams('tab=items&type=tests&test_type=full&search=cam19&page=2&unknown=x')),
+      { type: 'tests', test_type: 'full', search: 'cam19', page: '2' },
+    );
   });
 
   test('registers canonical ADMIN_FRAME_V2 redirect targets for child content routes', () => {

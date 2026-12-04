@@ -18,6 +18,7 @@ import {
   contentSkillHref,
   normalizeContentSkillTab,
   normalizeContentSubType,
+  preserveSkillQueryExtras,
 } from '@/lib/admin-content-skill-model.mjs';
 
 import styles from './content-skill-page.module.css';
@@ -82,6 +83,7 @@ export function ContentSkillPage({ skill }: { skill: ContentSkill }) {
   const params = useSearchParams();
   const tab = normalizeContentSkillTab(params?.get('tab')) as 'items' | 'programs' | 'batches' | 'review';
   const subType = normalizeContentSubType(skill, params?.get('type'));
+  const preservedQuery = preserveSkillQueryExtras(skill, params);
   const meta = SKILL_META[skill];
 
   return (
@@ -110,7 +112,7 @@ export function ContentSkillPage({ skill }: { skill: ContentSkill }) {
           return (
             <Link
               key={item.id}
-              href={contentSkillHref(skill, item.id as 'items' | 'programs' | 'batches' | 'review')}
+              href={contentSkillHref(skill, item.id as 'items' | 'programs' | 'batches' | 'review', preservedQuery)}
               role="tab"
               aria-selected={active}
               className={active ? `${styles.tab} ${styles.tabActive}` : styles.tab}
@@ -169,7 +171,7 @@ export function ContentSkillPage({ skill }: { skill: ContentSkill }) {
             </>
           )}
 
-          {skill === 'speaking' && <AdminSpeakingTopics embedded secondaryCreate />}
+          {skill === 'speaking' && <AdminSpeakingTopics embedded hideBulkImport secondaryCreate />}
         </section>
       )}
 

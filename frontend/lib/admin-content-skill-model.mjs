@@ -56,3 +56,28 @@ export function embedSkillHref(skill, childHref, baseExtras = {}) {
   }
   return contentSkillHref(skill, 'items', merged);
 }
+
+const PRESERVED_INVENTORY_QUERY_KEYS = Object.freeze({
+  listening: ['type', 'status', 'test_type', 'search', 'page'],
+  reading: ['library', 'page'],
+  writing: ['type', 'task_type', 'difficulty', 'status', 'visibility', 'course', 'published', 'q'],
+  speaking: ['part', 'q', 'topic'],
+});
+
+/**
+ * Extracts recognized inventory filter parameters so switching top-level tabs
+ * (e.g. Đề và bài -> Lô nhập -> Đề và bài) preserves active inventory filters.
+ * @param {'listening' | 'reading' | 'writing' | 'speaking'} skill
+ * @param {URLSearchParams | null | undefined} searchParams
+ * @returns {Record<string, string>}
+ */
+export function preserveSkillQueryExtras(skill, searchParams) {
+  const extras = {};
+  if (!searchParams) return extras;
+  const keys = PRESERVED_INVENTORY_QUERY_KEYS[skill] || [];
+  for (const key of keys) {
+    const value = searchParams.get(key);
+    if (value) extras[key] = value;
+  }
+  return extras;
+}
