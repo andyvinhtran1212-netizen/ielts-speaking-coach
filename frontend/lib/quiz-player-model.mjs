@@ -336,6 +336,20 @@ export function quizAreaModel(bank, returnTo = null) {
   });
 }
 
+/**
+ * Link from a superseded Grammar bank to its corrected revision, keeping only
+ * a validated internal `return_to` path (never `course_lesson_id`, since
+ * migration 516 binds lesson completion strictly to `practice_bank_id`).
+ *
+ * @param {string} bankId
+ * @param {string | null | undefined} [returnTo]
+ */
+export function quizCorrectedBankHref(bankId, returnTo = null) {
+  const safeReturnTo = safeInternalReturnTo(returnTo);
+  const base = `/quiz?bank=${encodeURIComponent(String(bankId || '').trim())}`;
+  return safeReturnTo ? `${base}&return_to=${encodeURIComponent(safeReturnTo)}` : base;
+}
+
 export function displayItemKey(value, grammar) {
   const text = String(value || '');
   return grammar ? text.replaceAll('-', ' ') : text;
