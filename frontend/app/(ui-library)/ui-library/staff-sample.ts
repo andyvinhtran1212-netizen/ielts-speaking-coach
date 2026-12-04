@@ -79,7 +79,7 @@ export const SAMPLE_INSTRUCTOR_NAV: readonly StaffNavGroup[] = [
     { label: 'Lớp của tôi', today: null },
     { label: 'Học viên', today: null },
     { label: 'Giao bài', today: null },
-    { label: 'Chấm và duyệt bài', today: '/admin/writing/instructor-queue', count: 5 },
+    { label: 'Chấm và duyệt bài', today: '/admin/writing/queue', count: 5 },
   ]),
 ].map((g) => ({ ...g, items: g.items.map((item, i) => ({ ...item, icon: i === 0 ? 'home' as const : 'pencil' as const })) }));
 

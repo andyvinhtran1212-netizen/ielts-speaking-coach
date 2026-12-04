@@ -11,6 +11,7 @@ import {
 import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import { WritingStatusPanel } from '@/components/admin/writing-status-panel';
 import { registerNavigationGuard } from '@/lib/navigation-guard';
 import {
   ADMIN_GRADE_SECTIONS,
@@ -22,10 +23,24 @@ import {
   classifyInstructorReview,
   parseAdminGradeDraft,
   readAdminGradeQueue,
+  readAdminGradeQueueContext,
   selectKeyedAdminState,
 } from '@/lib/admin-writing-grade-model.mjs';
 import { normalizeWritingNavigation, writingNavigationHref, writingQueueSearch } from '@/lib/admin-writing-navigation-model.mjs';
+import { writingQueueApiQuery } from '@/lib/admin-writing-queue-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+
+function hasOpenDialog(): boolean {
+  if (typeof document === 'undefined') return false;
+  return Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"], [aria-modal="true"]')).some((el) => {
+    if (el.hidden || el.classList.contains('hidden') || el.getAttribute('aria-hidden') === 'true') return false;
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+    }
+    return true;
+  });
+}
 
 type TabKey = 'tongquan' | 'loi' | 'nangcao' | 'baimau';
 type InstructorState = ReturnType<typeof classifyInstructorReview>;
@@ -241,7 +256,7 @@ function RatingPanel({ detail, onSave }: { detail: any; onSave: (rating: number,
   );
 }
 
-function InstructorPanel({ state, dirty, onDeliver, onRelease }: { state: InstructorState; dirty: boolean; onDeliver: (note: string) => Promise<void>; onRelease: () => Promise<void> }) {
+function InstructorPanel({ state, dirty, onClaim, onDeliver, onRelease }: { state: InstructorState; dirty: boolean; onClaim?: () => Promise<void>; onDeliver?: (note: string) => Promise<void>; onRelease: () => Promise<void> }) {
   const review = (state as any).review;
   const [note, setNote] = useState(review?.instructor_note || '');
   const [busy, setBusy] = useState(false);
@@ -249,8 +264,9 @@ function InstructorPanel({ state, dirty, onDeliver, onRelease }: { state: Instru
   const mine = state.kind === 'mine';
   const delivered = state.kind === 'delivered';
   const locked = state.kind === 'locked';
-  const title = delivered ? '✓ Đã giao cho học viên' : mine ? '🟢 Bạn đã claim bài này' : locked ? '🔒 Bài đang được instructor khác review' : '⏳ Trong hàng đợi instructor';
-  const meta = delivered ? `Delivered ${relativeTime(review?.delivered_at)}` : mine ? `Claimed ${relativeTime(review?.claimed_at)}` : locked ? 'Không thể save cho tới khi claim được release hoặc deliver.' : 'Claim bài từ hàng đợi trước khi review.';
+  const queued = state.kind === 'queued';
+  const title = delivered ? '✓ Đã trả cho học viên' : mine ? '🟢 Bạn đang giữ bài này' : locked ? '🔒 Đang do giáo viên khác giữ' : '⏳ Chờ nhận chấm';
+  const meta = delivered ? `Đã trả ${relativeTime(review?.delivered_at)}` : mine ? `Đã nhận ${relativeTime(review?.claimed_at)}` : locked ? 'Chờ giáo viên đang giữ trả bài hoặc thả bài.' : 'Nhận chấm bài này trước khi chỉnh sửa và trả học viên.';
   const run = async (action: () => Promise<void>) => {
     if (busy) return; setBusy(true); try { await action(); } finally { setBusy(false); }
   };
@@ -259,7 +275,8 @@ function InstructorPanel({ state, dirty, onDeliver, onRelease }: { state: Instru
       <div className="instructor-panel-title" id="instructor-panel-title">{title}</div>
       <div className="instructor-panel-meta" id="instructor-panel-meta">{meta}</div>
       <textarea aria-label="Tin nhắn cho học viên (tùy chọn)" id="instructor-note-input" maxLength={1000} disabled={!mine} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Tin nhắn cho học viên…" />
-      {mine ? <div className="instructor-panel-actions"><button className="btn btn-primary" type="button" disabled={busy || dirty} title={dirty ? 'Lưu & duyệt feedback trước khi trả bài.' : ''} onClick={() => void run(() => onDeliver(note.trim()))}>✓ Trả bài cho học viên</button><button className="btn" type="button" disabled={busy} onClick={() => void run(onRelease)}>↩ Release claim</button></div> : null}
+      {mine ? <div className="instructor-panel-actions">{onDeliver ? <button className="btn btn-primary" type="button" disabled={busy || dirty} title={dirty ? 'Lưu & duyệt feedback trước khi trả bài.' : ''} onClick={() => void run(() => onDeliver(note.trim()))}>✓ Trả bài cho học viên</button> : null}<button className="btn" type="button" disabled={busy} onClick={() => void run(onRelease)}>↩ Thả bài</button></div> : null}
+      {queued && onClaim ? <div className="instructor-panel-actions"><button className="btn btn-primary" type="button" disabled={busy} onClick={() => void run(onClaim)}>✓ Nhận chấm bài này</button></div> : null}
       <p className="instructor-panel-hint">Lưu các edit bằng nút <strong>💾 Lưu &amp; duyệt</strong> trước khi trả bài.</p>
     </aside>
   );
@@ -281,7 +298,20 @@ export function AdminWritingGradeBehavior() {
   const [hideScores, setHideScores] = useState(false);
   const [regradeOpen, setRegradeOpen] = useState(false);
   const [promptImage, setPromptImage] = useState('');
+  const [statusPanelOpen, setStatusPanelOpen] = useState(() => params?.get('panel') === 'status');
+  const [queueCountsOverride, setQueueCountsOverride] = useState<
+    | { key: string; remaining: number; remainingTodayClasses: number; unavailable?: false }
+    | { key: string; unavailable: true }
+    | null
+  >(null);
   const mutationRef = useRef(new Set<string>());
+  const shortcutsRef = useRef<{
+    enabled: boolean;
+    navEnabled: boolean;
+    deliverAndNext: () => void;
+    goNext: () => void;
+    goPrev: () => void;
+  }>({ enabled: false, navEnabled: false, deliverAndNext: () => {}, goNext: () => {}, goPrev: () => {} });
   const saveIdentity = `${requestKey}:${reloadToken}`;
   const activeIdentity = useRef<string | null>(saveIdentity);
   activeIdentity.current = saveIdentity;
@@ -384,18 +414,19 @@ export function AdminWritingGradeBehavior() {
     try { return await action(); } finally { mutationRef.current.delete(name); }
   }, []);
 
-  const saveAll = useCallback(async () => {
-    if (!workspace || workspace.saveState || mutationRef.current.has('save')) return false;
+  const saveFeedback = useCallback(async (feedbackOverride?: Record<string, unknown>): Promise<any | null> => {
+    if (!workspace || workspace.saveState || mutationRef.current.has('save')) return null;
     const reviewKind = workspace.instructor.kind;
     const instructorWritable = reviewKind === 'missing' || reviewKind === 'mine';
     if (!adminGradeActionState(workspace.detail.status).canSave || !instructorWritable) {
-      setMessage('error', `Không thể lưu bài ở trạng thái ${workspace.detail.status}.`); return false;
+      setMessage('error', `Không thể lưu bài ở trạng thái ${workspace.detail.status}.`); return null;
     }
+    const payload = feedbackOverride ?? workspace.feedback;
     let written = false;
     updateWorkspace((current) => ({ ...current, saveState: 'pending' }));
     try {
       const detail = await runMutation('save', async () => {
-        await window.api.patch<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}/feedback`, workspace.feedback);
+        await window.api.patch<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}/feedback`, payload);
         written = true;
         const canonical = await window.api.get<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}`);
         if (canonical?.id !== essayId || !canonical.feedback?.feedback_json) {
@@ -403,34 +434,88 @@ export function AdminWritingGradeBehavior() {
         }
         return canonical;
       });
-      if (activeIdentity.current !== saveIdentity) return false;
+      if (activeIdentity.current !== saveIdentity) return null;
       // The save response is an acknowledgement, not the canonical feedback.
       // Read back the derived overall, trajectory and status before proceeding.
       updateWorkspace((current) => ({ ...current, detail, feedback: { ...detail.feedback.feedback_json }, dirty: false, saveState: undefined }));
       setLastSaved(`Lưu lúc ${new Date().toLocaleTimeString()}`);
-      setMessage('success', 'Đã lưu chỉnh sửa.'); return true;
+      setMessage('success', 'Đã lưu chỉnh sửa.');
+      return detail;
     } catch (caught) {
-      if (activeIdentity.current !== saveIdentity) return false;
+      if (activeIdentity.current !== saveIdentity) return null;
       updateWorkspace((current) => ({ ...current, saveState: written ? 'refresh-failed' : undefined }));
       setMessage('error', written
         ? `Đã lưu, nhưng chưa tải lại được kết quả. Tải lại kết quả trước khi tiếp tục: ${messageOf(caught)}`
         : `Save failed: ${messageOf(caught)}`);
-      return false;
+      return null;
     }
   }, [essayId, runMutation, saveIdentity, setMessage, updateWorkspace, workspace]);
+
+  const saveAll = useCallback(
+    async (feedbackOverride?: Record<string, unknown>) => Boolean(await saveFeedback(feedbackOverride)),
+    [saveFeedback],
+  );
+
+  const panelParam = params?.get('panel') === 'status';
+  useEffect(() => {
+    setStatusPanelOpen(panelParam);
+  }, [essayId, panelParam]);
+
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (!shortcutsRef.current.enabled || event.defaultPrevented) return;
+      if (!document.getElementById('state-ready') || hasOpenDialog()) return;
+      const target = (event.target as HTMLElement | null) || (document.activeElement as HTMLElement | null);
+      if (target?.closest?.('[role="dialog"], [aria-modal="true"]')) return;
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+        if (target?.closest?.('#state-ready') || target === document.body || !target?.tagName) {
+          event.preventDefault();
+          shortcutsRef.current.deliverAndNext();
+        }
+        return;
+      }
+      const tag = target?.tagName || '';
+      if (!shortcutsRef.current.navEnabled || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === 'j' || event.key === 'J') {
+        event.preventDefault();
+        shortcutsRef.current.goNext();
+      } else if (event.key === 'k' || event.key === 'K') {
+        event.preventDefault();
+        shortcutsRef.current.goPrev();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   if (!requestKey || view.phase === 'loading') return <AdminWritingGradeLoading />;
   if (view.phase === 'error') return <ErrorState message={view.message} returnHref={returnHref} />;
 
   const { detail, feedback, dirty, instructor, instructorWarning } = view.workspace;
+  const isMock = Boolean(detail.sitting_id);
   const baseActions = adminGradeActionState(detail.status);
   const instructorWritable = instructor.kind === 'missing' || instructor.kind === 'mine';
   const saveBlocked = Boolean(view.workspace.saveState);
-  const actions = { ...baseActions, canSave: baseActions.canSave && instructorWritable && !saveBlocked, canDeliver: baseActions.canDeliver && !saveBlocked };
+  const actions = { ...baseActions, canSave: baseActions.canSave && instructorWritable && !saveBlocked, canDeliver: !isMock && baseActions.canDeliver && !saveBlocked, canRevoke: !isMock && baseActions.canRevoke };
   const sectionKeyMap = window.WritingRenderers?.SECTION_KEYS || {};
-  const queue = navigation.source === 'queue' ? readAdminGradeQueue(sessionStorage.getItem(QUEUE_KEY), essayId, {
+  const storedQueue = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(QUEUE_KEY) : null;
+  const queue = navigation.source === 'queue' ? readAdminGradeQueue(storedQueue, essayId, {
     accountId: admin.id, contextKey: writingQueueSearch(navigation.queue),
   }) : null;
+  const queueContext = navigation.source === 'queue' ? readAdminGradeQueueContext(storedQueue, essayId, {
+    accountId: admin.id, contextKey: writingQueueSearch(navigation.queue),
+  }) : null;
+  const baseQueueCounts = queueContext?.remaining != null
+    ? { remaining: queueContext.remaining, remainingTodayClasses: queueContext.remainingTodayClasses ?? 0 }
+    : (detail.queue_summary && typeof detail.queue_summary.remaining === 'number'
+      ? { remaining: detail.queue_summary.remaining, remainingTodayClasses: detail.queue_summary.remaining_today_classes ?? 0 }
+      : null);
+  const queueCounts = queueCountsOverride?.key === requestKey
+    ? (queueCountsOverride.unavailable
+      ? null
+      : { remaining: queueCountsOverride.remaining, remainingTodayClasses: queueCountsOverride.remainingTodayClasses })
+    : baseQueueCounts;
 
   const openEditor = (section: any) => {
     const value = feedback[sectionKeyMap[section.key]];
@@ -443,14 +528,16 @@ export function AdminWritingGradeBehavior() {
     updateWorkspace((current) => ({ ...current, dirty: true, feedback: { ...current.feedback, [sectionKeyMap[section.key]]: parsed.value } }));
     setEditing(null); setEditError('');
   };
-  const saveNote = async (note: string) => {
+  const saveNote = async (note: string): Promise<boolean> => {
     try {
       await runMutation('note', () => window.api.patch(`/admin/writing/essays/${encodeURIComponent(essayId)}/instructor-note`, { instructor_note: note }));
-      updateWorkspace((current) => ({ ...current, instructorNote: note })); setEditing(null); setMessage('success', 'Đã lưu note.');
+      updateWorkspace((current) => ({ ...current, instructorNote: note })); setEditing(null); setEditError(''); setMessage('success', 'Đã lưu note.');
+      return true;
     } catch (caught) {
       const message = `Lỗi lưu note: ${messageOf(caught)}`;
       setEditError(message);
       setMessage('error', message);
+      return false;
     }
   };
   const ensureSaved = async (label: string) => {
@@ -485,19 +572,122 @@ export function AdminWritingGradeBehavior() {
       });
     } catch (caught) { setMessage('error', `Download failed: ${messageOf(caught)}`); }
   };
-  const deliver = async () => {
-    if (dirty) { setMessage('error', 'Có chỉnh sửa chưa lưu. Bấm Lưu & duyệt trước khi trả bài.'); return; }
-    if (!actions.canDeliver || !window.confirm('Trả bài này cho học viên?')) return;
+  const syncQueueCountsAfterDeliver = async () => {
+    const contextKey = writingQueueSearch(navigation.queue);
+    const updateStoredCounts = (rem: number | null, today: number | null) => {
+      if (activeIdentity.current && activeIdentity.current.startsWith(`${requestKey}:`)) {
+        setQueueCountsOverride(
+          rem != null && today != null
+            ? { key: requestKey, remaining: rem, remainingTodayClasses: today }
+            : { key: requestKey, unavailable: true },
+        );
+      }
+      if (typeof sessionStorage === 'undefined') return;
+      try {
+        const raw = sessionStorage.getItem(QUEUE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed?.accountId === admin.id && parsed?.contextKey === contextKey) {
+          if (rem != null && today != null) {
+            sessionStorage.setItem(QUEUE_KEY, JSON.stringify({
+              ...parsed,
+              remaining: rem,
+              remainingTodayClasses: today,
+            }));
+          } else {
+            const cleared = { ...parsed };
+            delete cleared.remaining;
+            delete cleared.remainingTodayClasses;
+            sessionStorage.setItem(QUEUE_KEY, JSON.stringify(cleared));
+          }
+        }
+      } catch {
+        // ignore invalid storage payload
+      }
+    };
+
+    if (navigation.source !== 'queue') return;
     try {
-      const result = await runMutation('deliver', () => window.api.post<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}/mark-delivered`, { method: 'google_docs_paste', hide_subbands: hideScores }));
-      updateWorkspace((current) => ({ ...current, detail: { ...current.detail, status: result.status, hide_subbands: hideScores } })); setMessage('success', 'Đã trả bài cho học viên.');
-    } catch (caught) { setMessage('error', `Trả bài thất bại: ${messageOf(caught)}`); }
+      const fresh = await window.api.get<any>(`/admin/writing/essay-queue?${writingQueueApiQuery(navigation.queue)}`);
+      if (typeof fresh?.remaining === 'number' && typeof fresh?.remaining_today_classes === 'number') {
+        updateStoredCounts(fresh.remaining, fresh.remaining_today_classes);
+      } else {
+        updateStoredCounts(null, null);
+      }
+    } catch {
+      updateStoredCounts(null, null);
+    }
   };
+  const executeStandardDeliver = async ({
+    saveIfNeeded,
+    skipConfirm = false,
+    feedbackOverride,
+  }: {
+    saveIfNeeded: boolean;
+    skipConfirm?: boolean;
+    feedbackOverride?: Record<string, unknown>;
+  }): Promise<boolean> => {
+    if (isMock) return false;
+    const needsSave = saveIfNeeded && (Boolean(feedbackOverride) || dirty || detail.status === 'graded');
+    if (!needsSave && (dirty || Boolean(feedbackOverride))) {
+      setMessage('error', 'Có chỉnh sửa chưa lưu. Bấm Lưu & duyệt trước khi trả bài.');
+      return false;
+    }
+    if (needsSave ? !actions.canSave : !actions.canDeliver) return false;
+    if (!skipConfirm && !window.confirm('Trả bài này cho học viên?')) return false;
+    try {
+      let confirmedDetail = detail;
+      if (needsSave) {
+        const savedDetail = await saveFeedback(feedbackOverride);
+        if (!savedDetail) return false;
+        confirmedDetail = savedDetail;
+      }
+      if (!adminGradeActionState(confirmedDetail.status).canDeliver) {
+        setMessage('error', `Không thể trả bài ở trạng thái ${confirmedDetail.status}.`);
+        return false;
+      }
+      const result = await runMutation('deliver', () => window.api.post<any>(
+        `/admin/writing/essays/${encodeURIComponent(essayId)}/mark-delivered`,
+        { method: 'google_docs_paste', hide_subbands: hideScores },
+      ));
+      updateWorkspace((current) => ({ ...current, detail: { ...current.detail, status: result.status, hide_subbands: hideScores } }));
+      await syncQueueCountsAfterDeliver();
+      setMessage('success', 'Đã trả bài cho học viên.');
+      return true;
+    } catch (caught) {
+      setMessage('error', `Trả bài thất bại: ${messageOf(caught)}`);
+      return false;
+    }
+  };
+  const deliver = async () => { await executeStandardDeliver({ saveIfNeeded: false }); };
   const revoke = async () => {
     if (!actions.canRevoke || !window.confirm('Thu hồi bài này khỏi học viên? Feedback được giữ nguyên.')) return;
     try {
-      const result = await runMutation('revoke', () => window.api.post<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}/revoke-delivery`, {}));
-      updateWorkspace((current) => ({ ...current, detail: { ...current.detail, status: result.status } })); setMessage('success', 'Đã thu hồi bài.');
+      const result = await runMutation('revoke', async () => {
+        const revoked = await window.api.post<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}/revoke-delivery`, {});
+        let nextInstructor: InstructorState | null = null;
+        let nextInstructorWarning: string | null | undefined;
+        if (String(detail.grading_tier || 'standard').toLowerCase() === 'instructor') {
+          const statuses = ['queued', 'claimed', 'edited', 'delivered'].map((status) => `status=${status}`).join('&');
+          try {
+            const items = await window.api.get<any[]>(`/admin/instructor/queue?${statuses}&essay_id=${encodeURIComponent(essayId)}`);
+            nextInstructor = classifyInstructorReview(items?.[0]?.review || null, admin.id);
+            nextInstructorWarning = nextInstructor.kind === 'missing'
+              ? 'Bài tier Instructor nhưng chưa có review row. Có thể cần regrade để tạo lại queue entry.'
+              : null;
+          } catch (caught) {
+            nextInstructorWarning = `Không tải lại được trạng thái instructor sau thu hồi: ${messageOf(caught)}`;
+          }
+        }
+        return { status: revoked.status, nextInstructor, nextInstructorWarning };
+      });
+      updateWorkspace((current) => ({
+        ...current,
+        detail: { ...current.detail, status: result.status },
+        ...(result.nextInstructor ? { instructor: result.nextInstructor } : {}),
+        ...(result.nextInstructorWarning !== undefined ? { instructorWarning: result.nextInstructorWarning } : {}),
+      }));
+      setMessage('success', 'Đã thu hồi bài.');
     } catch (caught) { setMessage('error', `Thu hồi thất bại: ${messageOf(caught)}`); }
   };
   const regrade = async (level: number): Promise<string | null> => {
@@ -509,25 +699,80 @@ export function AdminWritingGradeBehavior() {
       return null;
     } catch (caught) { return messageOf(caught); }
   };
-  const instructorDeliver = async (note: string) => {
+  const executeInstructorDeliver = async (
+    note: string,
+    {
+      saveIfDirty,
+      skipConfirm = false,
+      feedbackOverride,
+    }: {
+      saveIfDirty: boolean;
+      skipConfirm?: boolean;
+      feedbackOverride?: Record<string, unknown>;
+    },
+  ): Promise<boolean> => {
     const review = (instructor as any).review;
-    if (!review || dirty || saveBlocked || !window.confirm('Deliver bài này cho học viên?')) return;
+    if (isMock || !review || instructor.kind !== 'mine') {
+      if (!isMock) setMessage('warn', 'Hãy nhận chấm bài trước khi trả cho học viên.');
+      return false;
+    }
+    const needsSave = saveIfDirty && (Boolean(feedbackOverride) || dirty);
+    if (saveBlocked || (!needsSave && (dirty || Boolean(feedbackOverride))) || (!skipConfirm && !window.confirm('Deliver bài này cho học viên?'))) return false;
     try {
-      await runMutation('instructor-deliver', () => window.api.post(`/admin/instructor/reviews/${encodeURIComponent(review.id)}/deliver`, { instructor_note: note || null }));
+      let confirmedDetail = detail;
+      if (needsSave) {
+        const savedDetail = await saveFeedback(feedbackOverride);
+        if (!savedDetail) return false;
+        confirmedDetail = savedDetail;
+        if (String(savedDetail.grading_tier || 'standard').toLowerCase() !== 'instructor') {
+          setMessage('error', 'Bài không còn ở chế độ Instructor.');
+          return false;
+        }
+      }
+      const statusAllowed = needsSave
+        ? adminGradeActionState(confirmedDetail.status).canDeliver
+        : adminGradeActionState(confirmedDetail.status).canSave;
+      if (confirmedDetail.sitting_id || !statusAllowed) {
+        setMessage('error', `Không thể deliver bài ở trạng thái ${confirmedDetail.status}.`);
+        return false;
+      }
+      const trimmedNote = note.trim() || null;
+      await runMutation('instructor-deliver', () => window.api.post(
+        `/admin/instructor/reviews/${encodeURIComponent(review.id)}/deliver`,
+        { instructor_note: trimmedNote },
+      ));
+      await syncQueueCountsAfterDeliver();
       setMessage('success', 'Đã deliver. Học viên có thể xem bài.');
-      setReloadToken((value) => value + 1);
+      return true;
     } catch (caught) {
       setMessage('error', `Lỗi deliver: ${messageOf(caught)}`);
+      return false;
+    }
+  };
+  const instructorDeliver = async (note: string) => {
+    if (await executeInstructorDeliver(note, { saveIfDirty: false })) {
+      setReloadToken((value) => value + 1);
+    }
+  };
+  const instructorClaim = async () => {
+    const review = (instructor as any).review;
+    if (!review) return;
+    try {
+      await runMutation('instructor-claim', () => window.api.post(`/admin/instructor/reviews/${encodeURIComponent(review.id)}/claim`, {}));
+      setMessage('success', 'Đã nhận chấm bài viết.');
+      setReloadToken((value) => value + 1);
+    } catch (caught) {
+      setMessage('error', `Lỗi nhận bài: ${messageOf(caught)}`);
     }
   };
   const instructorRelease = async () => {
     const review = (instructor as any).review;
-    if (!review || !window.confirm('Release claim? Edits chưa lưu sẽ mất.')) return;
+    if (!review || !window.confirm('Thả bài này về hàng đợi? Chỉnh sửa chưa lưu sẽ mất.')) return;
     try {
       await runMutation('instructor-release', () => window.api.post(`/admin/instructor/reviews/${encodeURIComponent(review.id)}/release`, {}));
-      window.location.href = writingNavigationHref('queue', { ...navigation, from: 'instructor' });
+      window.location.href = writingNavigationHref('queue', navigation);
     } catch (caught) {
-      setMessage('error', `Lỗi release: ${messageOf(caught)}`);
+      setMessage('error', `Lỗi thả bài: ${messageOf(caught)}`);
     }
   };
   const saveNext = async () => {
@@ -536,6 +781,66 @@ export function AdminWritingGradeBehavior() {
       ? writingNavigationHref('grade', { ...navigation, essayId: queue.nextId })
       : returnHref;
   };
+  const student = detail.student || {};
+  const band = detail.feedback?.overall_band_score ?? feedback.overallBandScore;
+  const tier = String(detail.grading_tier || 'standard').toLowerCase();
+  const level = Number(detail.analysis_level) >= 1 && Number(detail.analysis_level) <= 5 ? Number(detail.analysis_level) : 3;
+  const deliverAndNext = async () => {
+    let feedbackOverride: Record<string, unknown> | undefined;
+    let noteOverride: string | undefined;
+    if (editing === 'instructor-note') {
+      if (!await saveNote(editRaw)) return;
+      noteOverride = editRaw;
+    } else if (editing !== null) {
+      const activeSection = ADMIN_GRADE_SECTIONS.find((section: any) => section.key === editing);
+      if (activeSection) {
+        const parsed = parseAdminGradeDraft(editRaw, Boolean(activeSection.string));
+        if (!parsed.ok) {
+          setEditError(parsed.error || 'JSON không hợp lệ.');
+          return;
+        }
+        const nextFeedback: Record<string, unknown> = { ...feedback, [sectionKeyMap[activeSection.key]]: parsed.value };
+        feedbackOverride = nextFeedback;
+        updateWorkspace((current) => ({ ...current, dirty: true, feedback: nextFeedback }));
+        setEditing(null);
+        setEditError('');
+      }
+    }
+    if (isMock) {
+      if (!await saveAll(feedbackOverride)) return;
+      window.location.href = queue?.nextId
+        ? writingNavigationHref('grade', { ...navigation, essayId: queue.nextId })
+        : returnHref;
+      return;
+    }
+    const ok = tier === 'instructor'
+      ? await executeInstructorDeliver(
+        noteOverride ?? (document.getElementById('instructor-note-input') as HTMLTextAreaElement | null)?.value ?? view.workspace.instructorNote,
+        { saveIfDirty: true, skipConfirm: true, feedbackOverride },
+      )
+      : await executeStandardDeliver({ saveIfNeeded: true, skipConfirm: true, feedbackOverride });
+    if (!ok) return;
+    window.location.href = queue?.nextId
+      ? writingNavigationHref('grade', { ...navigation, essayId: queue.nextId })
+      : returnHref;
+  };
+  const goNext = () => {
+    if (!queueContext?.nextId) return;
+    if (dirty && !window.confirm('Bạn có thay đổi chưa lưu. Chuyển sang bài kế tiếp?')) return;
+    window.location.href = writingNavigationHref('grade', { ...navigation, essayId: queueContext.nextId });
+  };
+  const goPrev = () => {
+    if (!queueContext?.prevId) return;
+    if (dirty && !window.confirm('Bạn có thay đổi chưa lưu. Quay lại bài trước?')) return;
+    window.location.href = writingNavigationHref('grade', { ...navigation, essayId: queueContext.prevId });
+  };
+  shortcutsRef.current = {
+    enabled: !regradeOpen && !saveBlocked,
+    navEnabled: !regradeOpen && !saveBlocked && editing === null,
+    deliverAndNext: () => { void deliverAndNext(); },
+    goNext,
+    goPrev,
+  };
   const onTabKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
@@ -543,10 +848,7 @@ export function AdminWritingGradeBehavior() {
     setTab(ADMIN_GRADE_TABS[next].key as TabKey);
     document.querySelectorAll<HTMLButtonElement>('.grade-tabs [role="tab"]')[next]?.focus();
   };
-  const student = detail.student || {};
-  const band = detail.feedback?.overall_band_score ?? feedback.overallBandScore;
-  const tier = String(detail.grading_tier || 'standard').toLowerCase();
-  const level = Number(detail.analysis_level) >= 1 && Number(detail.analysis_level) <= 5 ? Number(detail.analysis_level) : 3;
+  const learnerSummary = detail.learner_summary || null;
 
   return (
     <div id="state-ready">
@@ -554,17 +856,19 @@ export function AdminWritingGradeBehavior() {
       {view.workspace.saveState === 'refresh-failed' ? <button className="btn" type="button" onClick={() => setReloadToken((value) => value + 1)}>Tải lại kết quả</button> : null}
       <fieldset disabled={saveBlocked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} aria-busy={view.workspace.saveState === 'pending'}>
       <header className="grade-header">
-        <div className="header-left"><a href="/admin/writing" className="back-link" target={navigation.embed ? '_top' : undefined}>← Writing Coach</a><div className="essay-meta min-w-0"><h1 id="header-student">{student.student_code ? `${student.student_code} — ` : ''}{student.full_name || ''}</h1><p className="meta-line"><span>{adminGradeTaskLabel(detail.task_type)} · {formatDate(detail.created_at)}</span><span className="separator">·</span><span id="status-pill" className="pill" data-status={detail.status}>{detail.status || '—'}</span><span className="separator">·</span><span id="band-score" className="band-score">{band != null ? `Band ${band}` : 'Band —'}</span>{detail.is_manually_edited ? <><span className="separator">·</span><span className="badge-manual">✏ Đã sửa</span></> : null}{detail.regrade_count ? <><span className="separator">·</span><span className="badge-regraded">🔄 Đã chấm lại{detail.regrade_count > 1 ? ` (×${detail.regrade_count})` : ''}</span></> : null}{tier !== 'standard' ? <><span className="separator">·</span><span className={`tier-badge tier-${tier}`}>{tier[0].toUpperCase() + tier.slice(1)}</span></> : null}{detail.analysis_level ? <><span className="separator">·</span><span className="tier-badge">L{detail.analysis_level}</span></> : null}</p></div></div>
+        <div className="header-left"><a href="/admin/writing" className="back-link" target={navigation.embed ? '_top' : undefined}>← Writing Coach</a><div className="essay-meta min-w-0"><h1 id="header-student">{student.student_code ? `${student.student_code} — ` : ''}{student.full_name || ''}</h1><p className="meta-line"><span>{adminGradeTaskLabel(detail.task_type)} · {formatDate(detail.created_at)}</span><span className="separator">·</span><span id="status-pill" className="pill" data-status={detail.status}>{detail.status || '—'}</span><span className="separator">·</span><span id="band-score" className="band-score">{band != null ? `Band ${band}` : 'Band —'}</span>{detail.is_manually_edited ? <><span className="separator">·</span><span className="badge-manual">✏ Đã sửa</span></> : null}{detail.regrade_count ? <><span className="separator">·</span><span className="badge-regraded">🔄 Đã chấm lại{detail.regrade_count > 1 ? ` (×${detail.regrade_count})` : ''}</span></> : null}{tier !== 'standard' ? <><span className="separator">·</span><span className={`tier-badge tier-${tier}`}>{tier[0].toUpperCase() + tier.slice(1)}</span></> : null}{detail.analysis_level ? <><span className="separator">·</span><span className="tier-badge">L{detail.analysis_level}</span></> : null}{isMock ? <><span className="separator">·</span><span className="tier-badge">Thi thử</span></> : null}</p>{queueCounts ? <p className="grade-queue-count" id="grade-queue-count">còn {queueCounts.remaining} bài · {queueCounts.remainingTodayClasses} bài của lớp học hôm nay</p> : null}</div></div>
         <div className="header-actions">
-          {navigation.source !== 'direct' ? <a id="btn-back-queue" className="btn" href={returnHref}>{navigation.source === 'instructor' ? '← Hàng chờ giảng viên' : '← Quay lại queue'}</a> : null}
+          {navigation.source !== 'direct' ? <a id="btn-back-queue" className="btn" href={returnHref}>← Quay lại queue</a> : null}
           <button id="btn-save" className={`btn ${dirty ? 'btn-dirty' : 'btn-primary'}`} type="button" disabled={!actions.canSave} onClick={() => void saveAll()}>💾 Lưu &amp; duyệt{dirty ? ' *' : ''}</button>
           {navigation.source === 'queue' ? <button id="btn-save-next" className="btn btn-primary" type="button" disabled={!actions.canSave} onClick={() => void saveNext()}>💾 {queue?.nextId ? 'Lưu & bài kế' : 'Lưu & về queue'}</button> : null}
+          <button id="btn-status-panel" className="btn" type="button" aria-expanded={statusPanelOpen} onClick={() => setStatusPanelOpen((open) => !open)}>⏱ Tiến trình chấm</button>
           <button id="btn-copy" className="btn" type="button" onClick={() => void copyFeedback()}>📋 Sao chép</button>
           <button id="btn-download" className="btn" type="button" onClick={() => void downloadDocx()}>⬇ Tải .docx</button>
           <button id="btn-regrade" className="btn btn-warn" type="button" onClick={() => { if (!dirty || window.confirm('Regrade sẽ XÓA chỉnh sửa chưa lưu. Tiếp tục?')) setRegradeOpen(true); }}>🔄 Chấm lại</button>
-          <label id="hide-subbands-wrap" className="hide-subbands-toggle"><input type="checkbox" checked={hideScores} onChange={(event) => setHideScores(event.target.checked)} /> Ẩn điểm</label>
-          {tier !== 'instructor' ? <button id="btn-deliver" className="btn btn-success" type="button" disabled={!actions.canDeliver} onClick={() => void deliver()}>✓ Trả bài cho học viên</button> : null}
-          {actions.canRevoke ? <button id="btn-revoke" className="btn btn-warn" type="button" onClick={() => void revoke()}>↩ Thu hồi bài</button> : null}
+          {!isMock ? <label id="hide-subbands-wrap" className="hide-subbands-toggle"><input type="checkbox" checked={hideScores} onChange={(event) => setHideScores(event.target.checked)} /> Ẩn điểm</label> : null}
+          {!isMock && tier !== 'instructor' ? <button id="btn-deliver" className="btn btn-success" type="button" disabled={!actions.canDeliver} onClick={() => void deliver()}>✓ Trả bài cho học viên</button> : null}
+          {!isMock && actions.canRevoke ? <button id="btn-revoke" className="btn btn-warn" type="button" onClick={() => void revoke()}>↩ Thu hồi bài</button> : null}
+          <span className="grade-shortcut-hint">{isMock ? 'Ctrl+Enter: Lưu & tiếp · J/K: Sau/Trước' : 'Ctrl+Enter: Trả & tiếp · J/K: Sau/Trước'}</span>
           <span id="last-saved">{lastSaved}</span><span id="header-email" className="aw-header__email text-xs">{admin.email || ''}</span><ThemeButton />
         </div>
       </header>
@@ -572,19 +876,44 @@ export function AdminWritingGradeBehavior() {
       {instructorWarning ? <div id="instructor-context-warning" className="aw-alert aw-alert--warn" role="status">{instructorWarning}</div> : null}
 
       <RatingPanel key={`rating:${detail.id}`} detail={detail} onSave={async (rating, note) => { await runMutation('rating', () => window.api.post(`/admin/writing/essays/${encodeURIComponent(essayId)}/grade-rating`, { rating, note })); }} />
-      <InstructorPanel key={`instructor:${(instructor as any).review?.id || detail.id}`} state={instructor} dirty={dirty || saveBlocked} onDeliver={instructorDeliver} onRelease={instructorRelease} />
+      <InstructorPanel key={`instructor:${(instructor as any).review?.id || detail.id}`} state={instructor} dirty={dirty || saveBlocked} onClaim={instructorClaim} onDeliver={isMock ? undefined : instructorDeliver} onRelease={instructorRelease} />
+
+      {statusPanelOpen || detail.status === 'pending' || detail.status === 'grading' ? (
+        <WritingStatusPanel
+          accountId={admin.id}
+          essayId={essayId}
+          returnHref={returnHref}
+          onTerminalReady={() => {
+            if (detail.status === 'pending' || detail.status === 'grading') {
+              setReloadToken((value) => value + 1);
+            }
+          }}
+        />
+      ) : null}
+
+      {learnerSummary ? (
+        <section className="grade-learner-strip" aria-label="Tóm tắt học viên">
+          <span><strong>4 bài gần nhất:</strong> {Array.isArray(learnerSummary.recent_bands) && learnerSummary.recent_bands.length ? learnerSummary.recent_bands.join(' → ') : 'chưa có bài'}</span>
+          <span><strong>Mục tiêu:</strong> {learnerSummary.target_band != null ? learnerSummary.target_band : 'mục tiêu chưa đặt'}</span>
+          <span><strong>Lỗi lặp nhiều nhất:</strong> {learnerSummary.top_recurring_error ? `${learnerSummary.top_recurring_error.mistake_type} (${learnerSummary.top_recurring_error.essays} bài)` : 'chưa ghi nhận'}</span>
+          {learnerSummary.profile_href ? <a href={learnerSummary.profile_href}>Hồ sơ học viên ↗</a> : null}
+        </section>
+      ) : null}
 
       <div className="grade-body">
-        <nav className="grade-tabs" role="tablist" aria-label="Section tabs">
-          {ADMIN_GRADE_TABS.map((item: any, index: number) => <button key={item.key} id={`tab-${item.key}`} className={`tab-btn${tab === item.key ? ' is-active' : ''}`} role="tab" aria-selected={tab === item.key} aria-controls={`panel-${item.key}`} type="button" onClick={() => setTab(item.key)} onKeyDown={(event) => onTabKey(event, index)}><span className="tab-icon">{item.icon}</span><span className="tab-label">{item.label}</span></button>)}
-        </nav>
+        {detail.feedback ? (
+          <nav className="grade-tabs" role="tablist" aria-label="Section tabs">
+            {ADMIN_GRADE_TABS.map((item: any, index: number) => <button key={item.key} id={`tab-${item.key}`} className={`tab-btn${tab === item.key ? ' is-active' : ''}`} role="tab" aria-selected={tab === item.key} aria-controls={`panel-${item.key}`} type="button" onClick={() => setTab(item.key)} onKeyDown={(event) => onTabKey(event, index)}><span className="tab-icon">{item.icon}</span><span className="tab-label">{item.label}</span></button>)}
+          </nav>
+        ) : null}
         <main className="grade-content">
+          {!detail.feedback ? <div id="grade-no-feedback" className="aw-alert aw-alert--warn" role="status">Bài viết chưa có bản chấm ({detail.status || 'chưa rõ'}). Theo dõi tiến trình ở trên hoặc bấm Chấm lại.</div> : null}
           <section id="section-essay" className="grade-section essay-section"><header className="section-header"><h2>📄 Bài viết gốc</h2></header><div id="prompt-box" className="aw-subtitle text-xs mb-2">{detail.prompt_text ? `📝 ${detail.prompt_text}` : ''}</div>{promptImage ? <img id="prompt-image" className="prompt-chart-img" role="button" tabIndex={0} src={promptImage} alt={`Hình đề Task 1: ${(detail.prompt_text || '').slice(0, 60)}`} aria-label="Xem ảnh đề bài Task 1 (phóng to)" onError={() => { const fallback = detail.prompt_image_url_fallback || ''; if (promptImage !== fallback) setPromptImage(fallback); else setPromptImage(''); }} onClick={() => window.AvImageLightbox?.open(promptImage, 'Hình đề Task 1')} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); window.AvImageLightbox?.open(promptImage, 'Hình đề Task 1'); } }} /> : detail.task_type === 'task1_academic' && detail.prompt_image_lookup_failed ? <p className="prompt-chart-failed" role="status">⚠ Không tải được hình đề Task 1 (lỗi ký URL). Tải lại trang để thử lại.</p> : null}<pre id="essay-text" className="essay-original">{detail.essay_text || '—'}</pre></section>
 
-          {ADMIN_GRADE_TABS.map((tabItem: any) => <div key={tabItem.key} id={`panel-${tabItem.key}`} className={`tab-panel${tab === tabItem.key ? ' is-active' : ''}`} role="tabpanel" aria-labelledby={`tab-${tabItem.key}`} hidden={tab !== tabItem.key}>
+          {detail.feedback ? ADMIN_GRADE_TABS.map((tabItem: any) => <div key={tabItem.key} id={`panel-${tabItem.key}`} className={`tab-panel${tab === tabItem.key ? ' is-active' : ''}`} role="tabpanel" aria-labelledby={`tab-${tabItem.key}`} hidden={tab !== tabItem.key}>
             {tabItem.key === 'baimau' ? <section id="section-instructor-note" className="grade-section" data-section="instructor-note"><header className="section-header"><h2>📝 Note giảng viên</h2><button className="btn-edit" type="button" onClick={() => { setEditing('instructor-note'); setEditRaw(view.workspace.instructorNote); setEditError(''); }}>✏ Sửa</button></header>{editing !== 'instructor-note' ? <div className="section-content" dangerouslySetInnerHTML={{ __html: window.WritingRenderers?.renderInstructorNote(view.workspace.instructorNote) || '' }} /> : <div className="section-edit"><textarea autoFocus aria-label="Sửa: Note giảng viên" className="text-edit" rows={6} maxLength={5000} value={editRaw} onChange={(event) => setEditRaw(event.target.value)} /><div className="edit-actions"><button className="btn btn-primary" type="button" onClick={() => void saveNote(editRaw)}>Lưu note</button><button className="btn" type="button" onClick={() => setEditing(null)}>Hủy</button><span className="edit-error" role={editError ? 'alert' : undefined}>{editError}</span></div></div>}</section> : null}
             {ADMIN_GRADE_SECTIONS.filter((section: any) => section.tab === tabItem.key && !(section.key === 'counterargument' && (feedback.counterargumentAnalysis == null || (typeof feedback.counterargumentAnalysis === 'object' && Object.keys(feedback.counterargumentAnalysis as object).length === 0)))).map((section: any) => <FeedbackSection key={section.key} section={section} value={feedback[sectionKeyMap[section.key]]} editing={editing === section.key} editRaw={editRaw} editError={editing === section.key ? editError : ''} onOpen={() => openEditor(section)} onRaw={setEditRaw} onSave={() => saveDraft(section)} onCancel={() => { setEditing(null); setEditError(''); }} />)}
-          </div>)}
+          </div>) : null}
         </main>
       </div>
       {regradeOpen ? <RegradeModal currentLevel={level} onCancel={() => setRegradeOpen(false)} onConfirm={regrade} /> : null}

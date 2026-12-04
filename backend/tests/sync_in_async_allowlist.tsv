@@ -318,7 +318,6 @@ routers/admin_writing.py::get_essay_status::services.essay_service.get_essay_sta
 routers/admin_writing.py::get_student_summary::services.essay_service.get_student_summary	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_writing.py::get_writing_stats::db.execute	4	G6	Existing inline sync DB execution; offload in G6.
 routers/admin_writing.py::grade_ratings_summary::services.essay_service.grade_rating_summary	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_writing.py::list_essay_queue::services.essay_service.list_essays_page	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_writing.py::list_essays::services.essay_service.list_essays	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_writing.py::mark_delivered::routers.admin_writing._deliver_essay	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_writing.py::rate_grade::services.essay_service.upsert_grade_rating	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.

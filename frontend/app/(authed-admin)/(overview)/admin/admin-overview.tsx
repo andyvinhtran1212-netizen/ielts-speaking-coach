@@ -467,11 +467,11 @@ export function AdminOverview() {
               <span className="db-attn-card__sub">error_logs chưa dismiss</span>
             </span>
           </Link>
-          <Link className="db-attn-card" href="/admin/writing/instructor-queue">
+          <Link className="db-attn-card" href="/admin/writing/queue">
             <span className="db-attn-card__count">{formatInteger(ops?.attention?.writingPending)}</span>
             <span className="db-attn-card__body">
               <span className="db-attn-card__label">Bài cần duyệt/trả</span>
-              <span className="db-attn-card__sub">Hàng chờ giáo viên</span>
+              <span className="db-attn-card__sub">Bài Writing chờ duyệt</span>
             </span>
           </Link>
         </div>

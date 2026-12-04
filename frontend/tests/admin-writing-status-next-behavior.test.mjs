@@ -16,9 +16,9 @@ import {
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
 const PAGE = read('app', '(authed-admin-writing-status)', 'admin', 'writing', 'status', 'page.tsx');
-const COMPONENT = read('app', '(authed-admin-writing-status)', 'admin', 'writing', 'status', 'admin-writing-status.tsx');
-const LAYOUT = read('app', '(authed-admin-writing-status)', 'layout.tsx');
-const CSS = read('public', 'css', 'admin-writing-status-next.css');
+const PANEL = read('components', 'admin', 'writing-status-panel.tsx');
+const GRADE = read('app', '(authed-admin-writing-grade)', 'admin', 'writing', 'grade', 'writing-grade-behavior.tsx');
+const CSS = read('public', 'css', 'admin-writing-grade.css');
 const QUEUE_MODEL = read('lib', 'admin-writing-queue-model.mjs');
 const LEGACY_NEW = read('public', 'pages', 'admin', 'writing', 'new.html');
 const CONFIG = read('next.config.ts');
@@ -34,8 +34,29 @@ const raw = {
 
 describe('Admin Writing Status native model', () => {
   test('normalizes query flags and preserves clean native hops', () => {
-    assert.deepEqual(normalizeWritingStatusQuery({ id: ' e1 ', embed: '1', mocklane: true, queue_status: 'failed', cohort_id: ' c1 ', overdue: '1', q: ' Lan ' }), { essayId: 'e1', source: 'queue', embed: true, mocklane: true, lane: 'mock', page: 1, pageSize: 25, queueStatus: 'failed', cohortId: 'c1', overdue: true, query: 'Lan' });
+    assert.deepEqual(normalizeWritingStatusQuery({ id: ' e1 ', embed: '1', mocklane: true, queue_status: 'failed', cohort_id: ' c1 ', overdue: '1', q: ' Lan ' }), { essayId: 'e1', source: 'queue', embed: true, mocklane: true, lane: 'mock', page: 1, pageSize: 25, queueStatus: 'failed', reviewView: '', instructorView: 'all_active', cohortId: 'c1', mockExamId: '', aiFailed: false, sort: '', overdue: true, query: 'Lan' });
+    const legacyFiveFilterStatus = normalizeWritingStatusQuery({
+      id: 'e5', mock_exam_id: 'exam-1', sort: 'next_lesson', ai_failed: '1', mocklane: '1', review_view: 'my_claims',
+    });
+    assert.equal(legacyFiveFilterStatus.source, 'queue');
+    assert.equal(legacyFiveFilterStatus.mockExamId, 'exam-1');
+    assert.equal(legacyFiveFilterStatus.sort, 'next_lesson');
+    assert.equal(legacyFiveFilterStatus.aiFailed, true);
+    assert.equal(legacyFiveFilterStatus.mocklane, true);
+    assert.equal(legacyFiveFilterStatus.reviewView, 'my_claims');
+    const gradeHref = writingStatusHref('grade', legacyFiveFilterStatus);
+    assert.equal(
+      gradeHref,
+      '/admin/writing/grade?essay_id=e5&from=queue&mocklane=1&mock_exam_id=exam-1&ai_failed=1&review_view=my_claims&sort=next_lesson',
+    );
+    assert.equal(
+      writingStatusHref('queue', normalizeWritingStatusQuery(Object.fromEntries(new URL(gradeHref, 'https://example.test').searchParams))),
+      '/admin/writing/queue?mocklane=1&mock_exam_id=exam-1&ai_failed=1&review_view=my_claims&sort=next_lesson',
+    );
     assert.equal(normalizeWritingStatusQuery({ id: 'e1', mocklane: true, queue_status: 'hostile' }).queueStatus, '');
+    assert.equal(writingStatusHref('grade', normalizeWritingStatusQuery({ essay_id: 'e1', from: 'instructor', view: 'my_claims', cohort_id: 'c1', q: 'Lan' })), '/admin/writing/grade?essay_id=e1&from=instructor&view=my_claims&cohort_id=c1&q=Lan');
+    assert.equal(writingStatusHref('queue', normalizeWritingStatusQuery({ essay_id: 'e1', from: 'instructor', view: 'my_claims', cohort_id: 'c1', q: 'Lan' })), '/admin/writing/queue?status=all&cohort_id=c1&review_view=my_claims&q=Lan');
+    assert.equal(writingStatusHref('queue', normalizeWritingStatusQuery({ essay_id: 'e1', from: 'queue', status: 'all', review_view: 'queued' })), '/admin/writing/queue?status=all&review_view=queued');
     assert.equal(writingStatusHref('grade', { essayId: 'e/1', embed: true, mocklane: true }), '/admin/writing/grade?essay_id=e%2F1&from=queue&mocklane=1&embed=1');
     assert.equal(writingStatusHref('grade', { essayId: 'e/1', embed: true, mocklane: true, queueStatus: 'pending' }), '/admin/writing/grade?essay_id=e%2F1&from=queue&mocklane=1&embed=1&queue_status=pending');
     assert.equal(writingStatusHref('queue', { essayId: 'e1', embed: false, mocklane: false }), '/admin/writing/queue?status=grading');
@@ -88,50 +109,46 @@ describe('Admin Writing Status native model', () => {
   });
 });
 
-describe('/admin/writing/status native ownership and UX contract', () => {
-  test('owns clean route while direct legacy HTML remains rollback', async () => {
+describe('/admin/writing/status server redirect + inline grade panel contract', () => {
+  test('redirects bookmarks to /admin/writing/grade?panel=status while keeping direct legacy rollback', async () => {
     assert.match(PAGE, /function AdminWritingStatusPage/);
+    assert.match(PAGE, /redirect\(writingNavigationHref\('status'/);
+    assert.match(PAGE, /redirect\(redirectNoticeHref\(writingStatusHref\('queue', flat\)\)\)/);
     assert.doesNotMatch(CONFIG, /source:\s*['"]\/admin\/writing\/status['"]/);
     assert.ok(existsSync(join(ROOT, 'public', 'pages', 'admin', 'writing', 'status.html')));
     assert.match(QUEUE_MODEL, /writingNavigationHref\(path/);
-    // LEGACYJS-0075 W4b: admin-writing-queue.js is deleted; the Next queue model
-    // sends a pending essay to the status page.
     const { writingQueueDestination } = await import('../lib/admin-writing-queue-model.mjs');
-    assert.match(writingQueueDestination({ id: 'e1', status: 'pending' }, { lane: 'all' }), /^\/admin\/writing\/status\?essay_id=e1&/);
+    assert.match(writingQueueDestination({ id: 'e1', status: 'pending' }, { lane: 'all' }), /^\/admin\/writing\/grade\?essay_id=e1&panel=status&/);
     assert.match(LEGACY_NEW, /\/admin\/writing\/status\?essay_id=/);
-    assert.match(LEDGER, /`\/admin\/writing\/status`[^\n]+authed-admin-writing-status[^\n]+native React ownership/);
+    assert.match(LEDGER, /`\/admin\/writing\/status`[^\n]+G09-T17 server redirect to `\/admin\/writing\/grade\?\.\.\.&panel=status`/);
   });
 
-  test('fails closed, polls sequentially and suppresses stale account/essay responses', () => {
-    assert.match(PAGE, /<AdminAccessGate>/);
-    assert.match(PAGE, /subsection="queue"/);
-    assert.match(COMPONENT, /currentKey\.current !== requestKey/);
-    assert.match(COMPONENT, /requestId !== sequence\.current/);
-    assert.match(COMPONENT, /window\.setTimeout\(cycle, delay\)/);
-    assert.match(COMPONENT, /schedule\(POLL_MS\)/);
-    assert.doesNotMatch(COMPONENT, /setInterval\(poll|window\.setInterval\(cycle/);
-    assert.match(COMPONENT, /document\.hidden/);
-    assert.match(COMPONENT, /visibilitychange/);
-    assert.match(COMPONENT, /isWritingStatusTerminal\(next\.status\)/);
-    assert.match(COMPONENT, /data\?\.status/);
-    assert.ok(COMPONENT.indexOf('setError(null);') > COMPONENT.indexOf('if (!normalized)'), 'read error clears only after a normalized canonical response');
+  test('inline panel fails closed, polls sequentially and suppresses stale account/essay responses', () => {
+    assert.match(GRADE, /<WritingStatusPanel/);
+    assert.match(PANEL, /currentKey\.current !== requestKey/);
+    assert.match(PANEL, /requestId !== sequence\.current/);
+    assert.match(PANEL, /window\.setTimeout\(cycle, delay\)/);
+    assert.match(PANEL, /schedule\(POLL_MS\)/);
+    assert.doesNotMatch(PANEL, /setInterval\(poll|window\.setInterval\(cycle/);
+    assert.match(PANEL, /document\.hidden/);
+    assert.match(PANEL, /visibilitychange/);
+    assert.match(PANEL, /isWritingStatusTerminal\(next\.status\)/);
+    assert.match(PANEL, /data\?\.status/);
+    assert.ok(PANEL.indexOf('setError(null);') > PANEL.indexOf('if (!normalized)'), 'read error clears only after a normalized canonical response');
   });
 
-  test('does not invent writes or realtime percent truth', () => {
-    assert.doesNotMatch(COMPONENT, /window\.api\.(?:post|patch|delete|upload)|\bfetch\(/);
-    assert.match(COMPONENT, /Tiến độ thời gian ước tính/);
-    assert.match(COMPONENT, /không phải phần trăm xử lý realtime/);
-    assert.match(COMPONENT, /Đang hiển thị snapshot gần nhất/);
-    assert.match(COMPONENT, /Reliability ledger/);
-    assert.match(COMPONENT, /role="progressbar"/);
+  test('inline panel does not invent writes or realtime percent truth', () => {
+    assert.doesNotMatch(PANEL, /window\.api\.(?:post|patch|delete|upload)|\bfetch\(/);
+    assert.match(PANEL, /Tiến độ thời gian ước tính/);
+    assert.match(PANEL, /không phải phần trăm xử lý realtime/);
+    assert.match(PANEL, /Đang hiển thị bản đọc gần nhất/);
+    assert.match(PANEL, /Lượt chạy:/);
+    assert.match(PANEL, /role="progressbar"/);
   });
 
   test('loads governed responsive styles and CI browser verifier', () => {
-    for (const style of ['admin-components.css', 'admin-buttons.css', 'admin-status.css', 'admin-writing-status-next.css']) assert.ok(LAYOUT.includes(style));
-    assert.match(CSS, /@media\(max-width:768px\)/);
-    assert.match(CSS, /@media\(max-width:480px\)/);
-    assert.match(CSS, /:focus-visible/);
-    assert.match(CSS, /@media\(prefers-reduced-motion:reduce\)/);
+    assert.match(CSS, /\.status-panel/);
+    assert.match(CSS, /@media\s*\(\s*max-width:\s*768px\s*\)/);
     assert.match(WORKFLOW, /authed-admin-writing-status/);
     assert.match(WORKFLOW, /verify-admin-writing-status-flow\.mjs/);
   });

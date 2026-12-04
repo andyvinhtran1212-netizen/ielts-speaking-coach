@@ -23,12 +23,16 @@ export function writingQueueFetchKey(filters) {
     status: filters?.lane === 'mock' ? undefined : filters?.lane,
     mocklane: filters?.lane === 'mock',
     cohortId: filters?.cohortId,
+    mockExamId: filters?.mockExamId,
+    aiFailed: filters?.aiFailed,
+    reviewView: filters?.reviewView,
+    sort: filters?.sort,
     overdue: filters?.overdue,
     queueStatus: filters?.queueStatus,
     query: filters?.query,
     page: filters?.page,
   });
-  return `${normalized.lane}\u0000${normalized.cohortId}\u0000${normalized.queueStatus}\u0000${normalized.overdue ? '1' : '0'}\u0000${normalized.query}`;
+  return `${normalized.lane}\u0000${normalized.cohortId}\u0000${normalized.mockExamId}\u0000${normalized.aiFailed ? '1' : '0'}\u0000${normalized.reviewView}\u0000${normalized.sort}\u0000${normalized.queueStatus}\u0000${normalized.overdue ? '1' : '0'}\u0000${normalized.query}`;
 }
 
 export function writingQueueApiQuery(filters, options = {}) {
@@ -36,6 +40,10 @@ export function writingQueueApiQuery(filters, options = {}) {
     status: filters?.lane === 'mock' ? undefined : filters?.lane,
     mocklane: filters?.lane === 'mock',
     cohortId: filters?.cohortId,
+    mockExamId: filters?.mockExamId,
+    aiFailed: filters?.aiFailed,
+    reviewView: filters?.reviewView,
+    sort: filters?.sort,
     overdue: filters?.overdue,
     queueStatus: filters?.queueStatus,
     query: filters?.query,
@@ -44,8 +52,15 @@ export function writingQueueApiQuery(filters, options = {}) {
   const offset = Math.max(0, Number(options.offset) || 0);
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset), mock: normalized.lane === 'mock' ? 'true' : 'false' });
   if (normalized.queueStatus) params.set('status', normalized.queueStatus);
-  else if (!['all', 'mock'].includes(normalized.lane)) params.set('status', normalized.lane);
+  else if (!['all', 'mock'].includes(normalized.lane) && !normalized.aiFailed) params.set('status', normalized.lane);
   if (normalized.cohortId) params.set('cohort_id', normalized.cohortId);
+  if (normalized.mockExamId) {
+    params.set('mock_exam_id', normalized.mockExamId);
+    params.set('mock', 'true');
+  }
+  if (normalized.aiFailed) params.set('ai_failed', '1');
+  if (normalized.reviewView) params.set('review_view', normalized.reviewView);
+  if (normalized.sort && normalized.sort !== 'recent') params.set('sort', normalized.sort);
   const query = options.query === undefined ? normalized.query : stringOf(options.query).slice(0, 100);
   if (query) params.set('q', query);
   if (normalized.overdue) params.set('overdue', 'true');
@@ -131,6 +146,21 @@ export function normalizeWritingQueueRow(raw) {
     band,
     deadline,
     task1ImageMissing: row.task1_image_missing === true,
+    cohort: objectOf(row.cohort)?.id
+      ? { id: stringOf(row.cohort.id), name: nullableString(row.cohort.name) }
+      : null,
+    waitedFrom: dateOf(row.waited_from),
+    nextLessonDate: nullableString(row.next_lesson_date),
+    overdue: typeof row.overdue === 'boolean' ? row.overdue : null,
+    review: objectOf(row.review)?.id
+      ? {
+          id: stringOf(row.review.id),
+          status: stringOf(row.review.status),
+          claimedBy: nullableString(row.review.claimed_by),
+          claimedByName: nullableString(row.review.claimed_by_name),
+          claimedAt: dateOf(row.review.claimed_at),
+        }
+      : null,
   };
 }
 
@@ -156,7 +186,19 @@ export function normalizeWritingQueuePage(raw) {
   const normalized = normalizeWritingQueueList(source.items);
   if (!normalized) return null;
   if (typeof source.total_complete !== 'boolean') return null;
-  return { ...normalized, total, totalComplete: source.total_complete, limit, offset };
+  const remaining = finiteOf(source.remaining);
+  const remainingToday = finiteOf(source.remaining_today_classes);
+  const overdueHours = finiteOf(source.overdue_hours);
+  return {
+    ...normalized,
+    total,
+    totalComplete: source.total_complete,
+    limit,
+    offset,
+    remaining: remaining != null && Number.isInteger(remaining) && remaining >= 0 ? remaining : total,
+    remainingTodayClasses: remainingToday != null && Number.isInteger(remainingToday) && remainingToday >= 0 ? remainingToday : 0,
+    overdueHours: overdueHours != null && Number.isInteger(overdueHours) && overdueHours > 0 ? overdueHours : null,
+  };
 }
 
 export function normalizeWritingQueueCohorts(raw) {
@@ -178,7 +220,10 @@ export function writingMockMinimum(taskType) {
 }
 
 export function isWritingEssayOverdue(row, now = Date.now()) {
-  return row?.status !== 'delivered' && Boolean(row?.deadline) && Date.parse(row.deadline) < now;
+  if (row?.status === 'delivered') return false;
+  if (typeof row?.overdue === 'boolean') return row.overdue;
+  if (row && Object.hasOwn(row, 'overdue')) return false;
+  return Boolean(row?.deadline) && Date.parse(row.deadline) < now;
 }
 
 export function normalizeBulkDelivery(raw, expectedIds) {

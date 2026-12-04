@@ -173,6 +173,14 @@ class _FakeQuery:
         self._filters.append(("lt", col, val))
         return self
 
+    def gte(self, col, val):
+        self._filters.append(("gte", col, val))
+        return self
+
+    @property
+    def not_(self):
+        return self
+
     def ilike(self, col, val):
         self._filters.append(("ilike", col, val))
         return self
@@ -1706,7 +1714,7 @@ def test_paginated_queue_keeps_composed_large_filters_inside_bounded_rpc():
     with patch.object(essay_service, "supabase_admin", fake):
         result = essay_service.list_essays_page(
             status="graded", cohort_id="00000000-0000-0000-0000-0000000000c0",
-            mock=True, query="Nguyen", overdue=True, limit=25, offset=1000,
+            mock=True, query="Nguyen", overdue=False, limit=25, offset=1000,
         )
 
     assert result["total"] == 1501
@@ -1717,7 +1725,7 @@ def test_paginated_queue_keeps_composed_large_filters_inside_bounded_rpc():
         "p_cohort_id": "00000000-0000-0000-0000-0000000000c0",
         "p_mock": True,
         "p_query": "Nguyen",
-        "p_overdue": True,
+        "p_overdue": False,
         "p_limit": 25,
         "p_offset": 1000,
     }
@@ -1787,6 +1795,484 @@ def test_paginated_queue_rejects_mismatched_row_snapshot():
         RuntimeError, match="receipt is malformed",
     ):
         essay_service.list_essays_page()
+
+
+def test_paginated_queue_sorts_by_next_lesson_then_wait_and_counts_today_classes():
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)  # 13:00 VN (2026-09-15)
+    e_later_class = {
+        "id": "e-later", "student_id": "stu-later", "task_type": "task2", "status": "graded",
+        "analysis_level": 3, "selected_model": "gemini-2.5-pro", "word_count": 280,
+        "created_at": "2026-09-10T00:00:00Z", "delivered_at": None, "error_message": None,
+        "sitting_id": None, "grading_skipped_at": None,
+    }
+    e_today_newer = {
+        "id": "e-today-2", "student_id": "stu-today", "task_type": "task2", "status": "graded",
+        "analysis_level": 3, "selected_model": "gemini-2.5-pro", "word_count": 280,
+        "created_at": "2026-09-13T00:00:00Z", "delivered_at": None, "error_message": None,
+        "sitting_id": None, "grading_skipped_at": None,
+    }
+    e_today_older = {
+        "id": "e-today-1", "student_id": "stu-today", "task_type": "task2", "status": "graded",
+        "analysis_level": 3, "selected_model": "gemini-2.5-pro", "word_count": 280,
+        "created_at": "2026-09-12T00:00:00Z", "delivered_at": None, "error_message": None,
+        "sitting_id": None, "grading_skipped_at": None,
+    }
+    e_no_class = {
+        "id": "e-none", "student_id": "stu-none", "task_type": "task2", "status": "reviewed",
+        "analysis_level": 3, "selected_model": "gemini-2.5-pro", "word_count": 280,
+        "created_at": "2026-09-11T00:00:00Z", "delivered_at": None, "error_message": None,
+        "sitting_id": None, "grading_skipped_at": None,
+    }
+    fake = _FakeSupabase(responses={
+        ("writing_essays", "select"): [e_later_class, e_today_newer, e_today_older, e_no_class],
+        ("students", "select"): [
+            {"id": "stu-later", "full_name": "B Later", "student_code": "B1"},
+            {"id": "stu-today", "full_name": "A Today", "student_code": "A1"},
+            {"id": "stu-none", "full_name": "C None", "student_code": "C1"},
+        ],
+        ("writing_feedback", "select"): [
+            {"essay_id": "e-later", "overall_band_score": 6.5, "feedback_json": {}, "created_at": "2026-09-12T00:00:00Z"},
+            {"essay_id": "e-today-2", "overall_band_score": 6.5, "feedback_json": {}, "created_at": "2026-09-14T10:00:00Z"},
+            {"essay_id": "e-today-1", "overall_band_score": 7.0, "feedback_json": {}, "created_at": "2026-09-13T01:00:00Z"},
+        ],
+        ("student_cohort_memberships", "select"): [
+            {"student_id": "stu-today", "cohort_id": "c-today", "is_active": True},
+            {"student_id": "stu-later", "cohort_id": "c-later", "is_active": True},
+        ],
+        ("cohorts", "select"): [
+            {"id": "c-today", "name": "Lớp Hôm Nay"},
+            {"id": "c-later", "name": "Lớp Thứ Bảy"},
+        ],
+        ("class_lessons", "select"): [
+            {"cohort_id": "c-today", "lesson_date": "2026-09-15"},
+            {"cohort_id": "c-later", "lesson_date": "2026-09-19"},
+        ],
+        ("instructor_reviews", "select"): [
+            {"id": "rev-1", "essay_id": "e-today-1", "status": "claimed", "claimed_by": "adm-1", "claimed_at": "2026-09-14T00:00:00Z"},
+        ],
+        ("users", "select"): [{"id": "adm-1", "display_name": "Cô Lan", "email": "lan@aver.test"}],
+    })
+    with patch.object(essay_service, "supabase_admin", fake):
+        out = essay_service.list_essays_page(sort="next_lesson", overdue_hours=48, now=fixed_now)
+
+    assert [row["id"] for row in out["items"]] == ["e-today-1", "e-today-2", "e-later", "e-none"]
+    assert out["remaining"] == 4
+    assert out["remaining_today_classes"] == 2
+    assert out["overdue_hours"] == 48
+    assert out["items"][0]["cohort"] == {"id": "c-today", "name": "Lớp Hôm Nay"}
+    assert out["items"][0]["next_lesson_date"] == "2026-09-15"
+    assert out["items"][0]["waited_from"] == "2026-09-13T01:00:00Z"
+    assert out["items"][0]["overdue"] is True
+    assert out["items"][1]["overdue"] is False
+    assert out["items"][0]["review"]["claimed_by_name"] == "Cô Lan"
+
+
+def test_paginated_queue_ai_failed_is_filter_not_added_and_uses_created_at_anchor():
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    failed_row = {
+        "id": "e-fail", "student_id": _STUDENT_ID, "task_type": "task2", "status": "failed",
+        "analysis_level": 3, "selected_model": "gemini-2.5-pro", "word_count": 200,
+        "created_at": "2026-09-12T00:00:00Z", "delivered_at": None, "error_message": "boom",
+        "sitting_id": None, "grading_skipped_at": None,
+        "student_full_name": "Nguyen Fail", "student_code": "F-1", "deadline": None,
+    }
+    fake = _FakeSupabase(responses={
+        ("fn_admin_writing_queue_page", "rpc"): {
+            "essay_ids": ["e-fail"], "essay_rows": [failed_row], "total": 1,
+        },
+        ("writing_feedback", "select"): [],
+    })
+    with patch.object(essay_service, "supabase_admin", fake):
+        out = essay_service.list_essays_page(ai_failed=True, overdue_hours=48, now=fixed_now)
+
+    rpc_call = next(call for call in fake.calls if call["op"] == "rpc")
+    assert rpc_call["payload"]["p_status"] == "failed"
+    assert out["total"] == 1
+    assert out["remaining"] == 0
+    assert out["remaining_today_classes"] == 0
+    assert out["items"][0]["waited_from"] == "2026-09-12T00:00:00Z"
+    assert out["items"][0]["overdue"] is True
+
+
+def test_paginated_queue_rejects_invalid_sort():
+    with pytest.raises(HTTPException) as exc:
+        essay_service.list_essays_page(sort="bogus")
+    assert exc.value.status_code == 400
+
+
+def test_paginated_queue_1200_essays_enriches_only_selected_page_and_bounds_db_calls():
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    essays = [
+        {
+            "id": f"e-{i:04d}",
+            "student_id": f"stu-{i:04d}",
+            "task_type": "task2",
+            "status": "graded",
+            "analysis_level": 3,
+            "selected_model": "gemini-2.5-pro",
+            "word_count": 260,
+            "created_at": f"2026-09-{(i % 20) + 1:02d}T00:00:00Z",
+            "delivered_at": None,
+            "error_message": None,
+            "sitting_id": None,
+            "grading_skipped_at": None,
+        }
+        for i in range(1200)
+    ]
+    fake = _FakeSupabase(responses={
+        ("writing_essays", "select"): essays,
+        ("writing_feedback", "select"): [],
+        ("class_lessons", "select"): [{"cohort_id": "c-1", "lesson_date": "2026-09-16"}],
+        ("student_cohort_memberships", "select"): [
+            {"student_id": f"stu-{i:04d}", "cohort_id": "c-1", "is_active": True}
+            for i in range(1200)
+        ],
+        ("cohorts", "select"): [{"id": "c-1", "name": "Lớp A"}],
+        ("students", "select"): [
+            {"id": f"stu-{i:04d}", "full_name": f"Student {i}", "student_code": f"S-{i}"}
+            for i in range(25, 50)
+        ],
+    })
+    with patch.object(essay_service, "supabase_admin", fake):
+        out = essay_service.list_essays_page(sort="next_lesson", limit=25, offset=25, overdue_hours=48, now=fixed_now)
+
+    assert out["total"] == 1200
+    assert len(out["items"]) == 25
+    # Enrichment tables are queried once and only for the 25 selected page rows;
+    # metadata scans over >200 rows use bounded 200-ID chunks, never full-table scans.
+    assert sum(1 for c in fake.calls if c["table"] == "students") == 1
+    assert sum(1 for c in fake.calls if c["table"] == "cohorts") == 1
+    assert sum(1 for c in fake.calls if c["table"] == "instructor_reviews") == 1
+    assert sum(1 for c in fake.calls if c["table"] == "writing_assignments") == 1
+    for table in ("writing_feedback", "student_cohort_memberships"):
+        tcalls = [c for c in fake.calls if c["table"] == table]
+        assert tcalls and all(
+            any(op == "in_" and len(vals) <= 200 for op, _col, vals in c["filters"])
+            for c in tcalls
+        )
+    assert len(fake.calls) <= 22
+
+
+def test_alist_essays_page_pg_projects_feedback_json_only_on_page_and_handles_pg_failure(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    sql_text = essay_service._PG_QUEUE_SQL.text
+    filtered_part, paged_part = sql_text.split("paged_enriched AS", 1)
+    assert "feedback_json" not in filtered_part
+    assert "feedback_json" in paged_part
+
+    conn_ctx = MagicMock()
+    conn_ctx.__aenter__ = AsyncMock(side_effect=RuntimeError("pg connection dropped"))
+    conn_ctx.__aexit__ = AsyncMock(return_value=False)
+    fake_engine = MagicMock(connect=lambda: conn_ctx)
+
+    monkeypatch.setattr(essay_service.settings, "DATABASE_URL", "postgresql://u:p@localhost/db")
+    essay_service.set_queue_pg_engine(fake_engine, loop_id=0)
+    try:
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(essay_service.alist_essays_page_pg(limit=25, offset=0))
+        assert exc.value.status_code == 503
+    finally:
+        essay_service.set_queue_pg_engine(None)
+
+
+def test_list_essays_page_postgrest_counts_filtered_waiting_and_today_on_multi_page():
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    essays = [
+        {"id": "e1", "student_id": "s-today", "task_type": "task2", "status": "graded", "analysis_level": 3, "selected_model": "m", "word_count": 260, "created_at": "2026-09-14T00:00:00Z", "delivered_at": None, "error_message": None, "sitting_id": None, "grading_skipped_at": None},
+        {"id": "e2", "student_id": "s-today", "task_type": "task2", "status": "delivered", "analysis_level": 3, "selected_model": "m", "word_count": 260, "created_at": "2026-09-14T00:00:00Z", "delivered_at": "2026-09-14T01:00:00Z", "error_message": None, "sitting_id": None, "grading_skipped_at": None},
+        {"id": "e3", "student_id": "s-later", "task_type": "task2", "status": "reviewed", "analysis_level": 3, "selected_model": "m", "word_count": 260, "created_at": "2026-09-14T00:00:00Z", "delivered_at": None, "error_message": None, "sitting_id": None, "grading_skipped_at": None},
+        {"id": "e4", "student_id": "s-today", "task_type": "task2", "status": "failed", "analysis_level": 3, "selected_model": "m", "word_count": 260, "created_at": "2026-09-14T00:00:00Z", "delivered_at": None, "error_message": "err", "sitting_id": None, "grading_skipped_at": None},
+    ]
+    fake = _FakeSupabase(responses={
+        ("fn_admin_writing_queue_page", "rpc"): {
+            "essay_ids": ["e1"],
+            "essay_rows": [{**essays[0], "student_full_name": "Lan Today", "student_code": "S1", "deadline": None}],
+            "total": 4,
+        },
+        ("writing_essays", "select"): essays,
+        ("students", "select"): [
+            {"id": "s-today", "full_name": "Lan Today", "student_code": "S1"},
+            {"id": "s-later", "full_name": "Lan Later", "student_code": "S2"},
+        ],
+        ("class_lessons", "select"): [
+            {"cohort_id": "c-today", "lesson_date": "2026-09-15"},
+            {"cohort_id": "c-later", "lesson_date": "2026-09-19"},
+        ],
+        ("student_cohort_memberships", "select"): [
+            {"student_id": "s-today", "cohort_id": "c-today", "is_active": True},
+            {"student_id": "s-later", "cohort_id": "c-later", "is_active": True},
+        ],
+        ("cohorts", "select"): [{"id": "c-today", "name": "Hôm nay"}],
+    })
+    with patch.object(essay_service, "supabase_admin", fake):
+        out = essay_service.list_essays_page(status=None, query="Lan", limit=1, offset=0, now=fixed_now)
+    assert out["total"] == 4
+    assert out["remaining"] == 2
+    assert out["remaining_today_classes"] == 1
+
+
+class _PagedPostgrestQuery(_FakeQuery):
+    def __init__(self, parent, table, *, project_select: bool = False):
+        super().__init__(parent, table)
+        self._orders: list[tuple] = []
+        self._range = None
+        self._project_select = project_select
+
+    def order(self, *a, **kw):
+        self._orders.append(a)
+        return self
+
+    def execute(self):
+        rows = list(self._parent.responses.get((self._table, self._op), []))
+        for op, col, val in self._filters:
+            if op == "eq":
+                rows = [r for r in rows if r.get(col) == val]
+            elif op == "gte":
+                rows = [r for r in rows if str(r.get(col) or "") >= str(val)]
+            elif op == "in_":
+                allowed = set(val)
+                rows = [r for r in rows if r.get(col) in allowed]
+            elif op == "is_" and val == "null":
+                rows = [r for r in rows if r.get(col) is None]
+        if self._orders and self._orders[0]:
+            order_col = self._orders[0][0]
+            rows.sort(key=lambda r: str(r.get(order_col) or ""))
+        if self._range is not None:
+            start, end = self._range
+            rows = rows[start:end + 1]
+        rows = rows[:1000]  # Enforce PostgREST default 1,000-row response cap.
+        if self._project_select and self._select and self._select != "*":
+            cols = [c.strip() for c in self._select.split(",") if c.strip()]
+            rows = [{k: r.get(k) for k in cols if k in r} for r in rows]
+        self._parent.calls.append({
+            "table": self._table,
+            "op": self._op,
+            "payload": self._payload,
+            "filters": list(self._filters),
+            "select": self._select,
+            "orders": list(self._orders),
+            "range": self._range,
+        })
+        return MagicMock(data=rows, count=len(rows))
+
+
+class _PagedPostgrestSupabase(_FakeSupabase):
+    def __init__(self, responses=None, *, project_select: bool = False):
+        super().__init__(responses=responses)
+        self._project_select = project_select
+
+    def table(self, name: str):
+        if name == "writing_feedback_current":
+            name = "writing_feedback"
+        return _PagedPostgrestQuery(self, name, project_select=self._project_select)
+
+
+def test_list_essays_page_postgrest_paginates_today_class_count_past_1000_row_cap():
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    today_essays = [
+        {
+            "id": f"e-{i:04d}",
+            "student_id": "s-today",
+            "task_type": "task2",
+            "status": "graded",
+            "analysis_level": 3,
+            "selected_model": "m",
+            "word_count": 260,
+            "created_at": "2026-09-14T00:00:00Z",
+            "delivered_at": None,
+            "error_message": None,
+            "sitting_id": None,
+            "grading_skipped_at": None,
+        }
+        for i in range(1250)
+    ]
+
+    fake = _PagedPostgrestSupabase(responses={
+        ("fn_admin_writing_queue_page", "rpc"): {
+            "essay_ids": ["e-0001"],
+            "essay_rows": [{**today_essays[1], "student_full_name": "Lan Today", "student_code": "S1", "deadline": None}],
+            "total": 1250,
+        },
+        ("class_lessons", "select"): [{"id": "l-1", "cohort_id": "c-today", "lesson_date": "2026-09-15"}],
+        ("student_cohort_memberships", "select"): [{"id": "m-1", "student_id": "s-today", "cohort_id": "c-today", "is_active": True}],
+        ("writing_essays", "select"): today_essays,
+        ("writing_feedback", "select"): [],
+        ("cohorts", "select"): [{"id": "c-today", "name": "Hôm nay"}],
+    })
+    with patch.object(essay_service, "supabase_admin", fake):
+        out = essay_service.list_essays_page(status="graded", limit=1, offset=1, now=fixed_now)
+
+    assert out["total_complete"] is True
+    assert out["total"] == 1250
+    assert out["remaining"] == 1250
+    assert out["remaining_today_classes"] == 1250
+    essay_count_calls = [c for c in fake.calls if c["table"] == "writing_essays"]
+    assert [c["range"] for c in essay_count_calls] == [(0, 999), (1000, 1999)]
+    assert all(c["orders"] == [("id",)] for c in essay_count_calls)
+
+
+@pytest.mark.parametrize("status_arg", ["graded", None])
+def test_list_essays_page_postgrest_today_class_count_error_raises_503_instead_of_zero(status_arg):
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    sample_essay = {
+        "id": "e-1", "student_id": "s-today", "task_type": "task2", "status": "graded",
+        "analysis_level": 3, "selected_model": "m", "word_count": 260,
+        "created_at": "2026-09-14T00:00:00Z", "delivered_at": None,
+        "error_message": None, "sitting_id": None, "grading_skipped_at": None,
+    }
+
+    class _FailingCountQuery(_FakeQuery):
+        def execute(self):
+            if self._table == "class_lessons":
+                raise RuntimeError("postgrest read timeout")
+            return super().execute()
+
+    class _FailingCountSupabase(_FakeSupabase):
+        def table(self, name: str):
+            if name == "writing_feedback_current":
+                name = "writing_feedback"
+            return _FailingCountQuery(self, name)
+
+    fake = _FailingCountSupabase(responses={
+        ("fn_admin_writing_queue_page", "rpc"): {
+            "essay_ids": ["e-1"],
+            "essay_rows": [{**sample_essay, "student_full_name": "Lan Today", "student_code": "S1", "deadline": None}],
+            "total": 2,
+        },
+        ("writing_essays", "select"): [sample_essay],
+        ("writing_feedback", "select"): [],
+    })
+    with patch.object(essay_service, "supabase_admin", fake), pytest.raises(HTTPException) as exc:
+        essay_service.list_essays_page(status=status_arg, limit=1, offset=1, now=fixed_now)
+    assert exc.value.status_code == 503
+
+
+def test_count_today_classes_without_rows_counts_learner_with_lesson_in_other_cohort():
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    sample_essay = {
+        "id": "e-1", "student_id": "s-multi", "task_type": "task2", "status": "graded",
+        "analysis_level": 3, "selected_model": "m", "word_count": 260,
+        "created_at": "2026-09-14T00:00:00Z", "delivered_at": None,
+        "error_message": None, "sitting_id": None, "grading_skipped_at": None,
+    }
+
+    class _FilterAwareQuery(_FakeQuery):
+        def execute(self):
+            rows = list(self._parent.responses.get((self._table, self._op), []))
+            for op, col, val in self._filters:
+                if op == "eq":
+                    rows = [r for r in rows if r.get(col) == val]
+                elif op == "in_":
+                    allowed = set(val)
+                    rows = [r for r in rows if r.get(col) in allowed]
+                elif op == "is_" and val == "null":
+                    rows = [r for r in rows if r.get(col) is None]
+            return MagicMock(data=rows, count=len(rows))
+
+    class _FilterAwareSupabase(_FakeSupabase):
+        def table(self, name: str):
+            return _FilterAwareQuery(self, name)
+
+    fake = _FilterAwareSupabase(responses={
+        ("class_lessons", "select"): [{"id": "l-b", "cohort_id": "cohort-b", "lesson_date": "2026-09-15"}],
+        ("student_cohort_memberships", "select"): [
+            {"id": "m-a", "student_id": "s-multi", "cohort_id": "cohort-a", "is_active": True},
+            {"id": "m-b", "student_id": "s-multi", "cohort_id": "cohort-b", "is_active": True},
+        ],
+        ("writing_essays", "select"): [sample_essay],
+    })
+    with patch.object(essay_service, "supabase_admin", fake):
+        count = essay_service._count_today_classes_without_rows(
+            "2026-09-15", status="graded", cohort_id="cohort-a", now=fixed_now,
+        )
+    assert count == 1
+
+
+def test_alist_essays_page_pg_executes_single_bounded_sql_query(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    fake_payload = {
+        "total": 1500,
+        "remaining": 1400,
+        "remaining_today_classes": 120,
+        "items": [
+            {
+                "id": "e-1",
+                "student_id": "stu-1",
+                "task_type": "task1_academic",
+                "status": "graded",
+                "analysis_level": 3,
+                "selected_model": "gemini-2.5-pro",
+                "word_count": 190,
+                "created_at": "2026-09-10T00:00:00Z",
+                "delivered_at": None,
+                "error_message": None,
+                "sitting_id": None,
+                "grading_skipped_at": None,
+                "student_full_name": "Lan",
+                "student_code": "L1",
+                "deadline": None,
+                "band": 6.5,
+                "feedback_json": {"overallBandScoreSummary": "⚠️ Chấm không có hình."},
+                "waited_from": "2026-09-11T00:00:00Z",
+                "next_lesson_date": "2026-09-15",
+                "cohort": {"id": "c1", "name": "Lớp T3-T5"},
+                "review": None,
+            }
+        ],
+    }
+    execute_mock = AsyncMock(return_value=MagicMock(scalar_one=lambda: fake_payload))
+    conn_ctx = MagicMock()
+    conn_ctx.__aenter__ = AsyncMock(return_value=MagicMock(execute=execute_mock))
+    conn_ctx.__aexit__ = AsyncMock(return_value=False)
+    fake_engine = MagicMock(connect=lambda: conn_ctx)
+
+    monkeypatch.setattr(essay_service.settings, "DATABASE_URL", "postgresql://u:p@localhost/db")
+    essay_service.set_queue_pg_engine(fake_engine, loop_id=0)
+    try:
+        out = asyncio.run(essay_service.alist_essays_page_pg(
+            sort="next_lesson", limit=25, offset=0, overdue_hours=48, now=fixed_now,
+        ))
+    finally:
+        essay_service.set_queue_pg_engine(None)
+
+    assert execute_mock.await_count == 1
+    assert out["total"] == 1500
+    assert out["remaining"] == 1400
+    assert out["remaining_today_classes"] == 120
+    assert len(out["items"]) == 1
+    assert out["items"][0]["task1_image_missing"] is True
+    assert out["items"][0]["overdue"] is True
+    assert "feedback_json" not in out["items"][0]
+
+
+def test_get_essay_with_feedback_attaches_compact_learner_summary():
+    fake = _FakeSupabase(responses={
+        ("writing_essays", "select"): [
+            {"id": _ESSAY_ID, "student_id": _STUDENT_ID, "task_type": "task2", "prompt_image_url": None},
+            {"id": "d1", "status": "delivered", "is_flagged": False, "writing_feedback": {"overall_band_score": 6.5}},
+            {"id": "d2", "status": "delivered", "is_flagged": True, "writing_feedback": {"overall_band_score": 8.0}},
+            {"id": "d3", "status": "delivered", "is_flagged": False, "writing_feedback": {"overall_band_score": 6.0}},
+        ],
+        ("writing_feedback", "select"): [
+            {"essay_id": _ESSAY_ID, "version": 1, "feedback_json": {"mistakeAnalysis": [{"mistakeType": "Article Usage"}]}},
+            {"essay_id": "d1", "version": 1, "feedback_json": {"mistakeAnalysis": [{"mistakeType": "Article Usage"}, {"mistakeType": "Tense"}]}},
+            {"essay_id": "d3", "version": 1, "feedback_json": {"mistakeAnalysis": [{"mistakeType": "Tense"}]}},
+        ],
+        ("students", "select"): [{"id": _STUDENT_ID, "user_id": "u-123", "full_name": "Lan", "student_code": "L1", "target_band": 7.5}],
+    })
+    with patch.object(essay_service, "supabase_admin", fake):
+        out = essay_service.get_essay_with_feedback(_ESSAY_ID)
+    assert out["learner_summary"] == {
+        "recent_bands": [6.5, 6.0],
+        "target_band": 7.5,
+        "top_recurring_error": {"mistake_type": "Article Usage", "essays": 2},
+        "profile_href": "/admin/learners/u-u-123",
+    }
 
 
 def test_feedback_flags_missing_image_degrades_on_bad_json():
@@ -1873,3 +2359,419 @@ def test_reviewed_prompt_facts_none_when_no_assignment():
     fake = _FakeSupabase(responses={("writing_assignments", "select"): []})
     with patch.object(essay_service, "supabase_admin", fake):
         assert essay_service.reviewed_prompt_facts_for_essay(_ESSAY_ID) is None
+
+
+def test_list_essays_page_next_lesson_paginates_2500_identical_cohort_lessons_and_memberships():
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    essays = [{
+        "id": "e-0000", "student_id": "stu-0000", "task_type": "task2", "status": "graded",
+        "analysis_level": 3, "selected_model": "m", "word_count": 260,
+        "created_at": "2026-09-14T00:00:00Z", "delivered_at": None,
+        "error_message": None, "sitting_id": None, "grading_skipped_at": None,
+    }]
+    lessons = [
+        {"id": f"l-{i:04d}", "cohort_id": "c-1", "lesson_date": "2026-09-16"}
+        for i in range(2500)
+    ]
+    memberships = [
+        {"id": f"m-{i:04d}", "student_id": "stu-0000", "cohort_id": "c-1", "is_active": True, "created_at": "2026-09-01T00:00:00Z"}
+        for i in range(1201)
+    ]
+    fake = _PagedPostgrestSupabase(
+        responses={
+            ("writing_essays", "select"): essays,
+            ("writing_feedback", "select"): [],
+            ("class_lessons", "select"): lessons,
+            ("student_cohort_memberships", "select"): memberships,
+            ("cohorts", "select"): [{"id": "c-1", "name": "Lớp A"}],
+            ("students", "select"): [{"id": "stu-0000", "full_name": "Lan", "student_code": "S-0"}],
+        },
+        project_select=True,
+    )
+    with patch.object(essay_service, "supabase_admin", fake):
+        out = essay_service.list_essays_page(sort="next_lesson", now=fixed_now)
+
+    assert out["total"] == 1
+    assert out["items"][0]["next_lesson_date"] == "2026-09-16"
+    lesson_ranges = [c["range"] for c in fake.calls if c["table"] == "class_lessons"]
+    membership_ranges = [c["range"] for c in fake.calls if c["table"] == "student_cohort_memberships"]
+    assert lesson_ranges == [(0, 999), (1000, 1999), (2000, 2999), (0, 999), (1000, 1999), (2000, 2999)]
+    assert membership_ranges == [(0, 999), (1000, 1999), (0, 999), (1000, 1999)]
+
+
+@pytest.mark.parametrize("failing_table", ["student_cohort_memberships", "class_lessons"])
+def test_list_essays_page_single_page_cohort_or_lesson_failure_raises_503(failing_table):
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    sample_essay = {
+        "id": "e-1", "student_id": "s-1", "task_type": "task2", "status": "graded",
+        "analysis_level": 3, "selected_model": "m", "word_count": 260,
+        "created_at": "2026-09-14T00:00:00Z", "delivered_at": None,
+        "error_message": None, "sitting_id": None, "grading_skipped_at": None,
+    }
+
+    class _FailingLookupQuery(_FakeQuery):
+        def execute(self):
+            if self._table == failing_table:
+                raise RuntimeError("postgrest timeout")
+            return super().execute()
+
+    class _FailingLookupSupabase(_FakeSupabase):
+        def table(self, name: str):
+            if name == "writing_feedback_current":
+                name = "writing_feedback"
+            return _FailingLookupQuery(self, name)
+
+    fake = _FailingLookupSupabase(responses={
+        ("fn_admin_writing_queue_page", "rpc"): {
+            "essay_ids": ["e-1"],
+            "essay_rows": [{**sample_essay, "student_full_name": "Lan", "student_code": "S1", "deadline": None}],
+            "total": 1,
+        },
+        ("writing_feedback", "select"): [],
+        ("student_cohort_memberships", "select"): [
+            {"id": "m-1", "student_id": "s-1", "cohort_id": "c-1", "is_active": True, "created_at": "2026-09-01T00:00:00Z"}
+        ],
+        ("cohorts", "select"): [{"id": "c-1", "name": "Lớp A"}],
+    })
+    with patch.object(essay_service, "supabase_admin", fake), pytest.raises(HTTPException) as exc:
+        essay_service.list_essays_page(status="graded", limit=25, offset=0, now=fixed_now)
+    assert exc.value.status_code == 503
+
+
+def test_paged_guards_reject_non_adjacent_and_overlapping_pages_and_map_scan_errors_to_503():
+    from services import class_membership_service
+
+    distinct_2500 = [{"id": f"r-{i:04d}"} for i in range(2500)]
+
+    class _PagedStub:
+        def __init__(self, pages):
+            self._pages = pages
+            self._start = 0
+
+        def order(self, *_a):
+            return self
+
+        def range(self, start, _end):
+            self._start = start
+            return self
+
+        def execute(self):
+            return MagicMock(data=self._pages[self._start // 1000])
+
+    # >2500 distinct rows succeed in both helpers.
+    p2500 = [distinct_2500[0:1000], distinct_2500[1000:2000], distinct_2500[2000:2500]]
+    assert len(essay_service._paged_table_rows(lambda: _PagedStub(p2500))) == 2500
+    assert len(class_membership_service._paged(lambda: _PagedStub(p2500))) == 2500
+
+    # Non-adjacent repeat (page 2 == page 0) fails closed.
+    non_adjacent = [distinct_2500[0:1000], distinct_2500[1000:2000], distinct_2500[0:1000]]
+    with pytest.raises(RuntimeError):
+        essay_service._paged_table_rows(lambda: _PagedStub(non_adjacent))
+    with pytest.raises(RuntimeError):
+        class_membership_service._paged(lambda: _PagedStub(non_adjacent))
+
+    # Partial overlapping IDs fail closed.
+    overlap = [distinct_2500[0:1000], distinct_2500[999:1999], []]
+    with pytest.raises(RuntimeError):
+        essay_service._paged_table_rows(lambda: _PagedStub(overlap))
+    with pytest.raises(RuntimeError):
+        class_membership_service._paged(lambda: _PagedStub(overlap))
+
+    # Overlapping cohort membership scan inside list_essays_page maps to 503 instead of 500.
+    class _OverlapQuery(_FakeQuery):
+        def execute(self):
+            if self._table == "student_cohort_memberships":
+                start = self._range[0] if self._range else 0
+                if start == 0:
+                    return MagicMock(data=[{"id": f"m-{i:04d}", "student_id": f"s-{i:04d}", "cohort_id": "c-1"} for i in range(1000)])
+                return MagicMock(data=[{"id": "m-0000", "student_id": "s-0000", "cohort_id": "c-1"}])
+            return super().execute()
+
+    class _OverlapSupabase(_FakeSupabase):
+        def table(self, name: str):
+            return _OverlapQuery(self, name)
+
+    with patch.object(essay_service, "supabase_admin", _OverlapSupabase(responses={})), pytest.raises(HTTPException) as exc:
+        essay_service.list_essays_page(cohort_id="c-1", sort="next_lesson")
+    assert exc.value.status_code == 503
+
+
+def test_list_essays_page_review_view_filters_queued_my_claims_delivered_and_all_active():
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    essays = [
+        {"id": "e-q", "student_id": "s-1", "task_type": "task2", "status": "graded", "analysis_level": 3, "selected_model": "m", "word_count": 260, "created_at": "2026-09-14T00:00:00Z", "delivered_at": None, "error_message": None, "sitting_id": None, "grading_skipped_at": None},
+        {"id": "e-mine", "student_id": "s-2", "task_type": "task2", "status": "reviewed", "analysis_level": 3, "selected_model": "m", "word_count": 260, "created_at": "2026-09-14T01:00:00Z", "delivered_at": None, "error_message": None, "sitting_id": None, "grading_skipped_at": None},
+        {"id": "e-other", "student_id": "s-3", "task_type": "task2", "status": "graded", "analysis_level": 3, "selected_model": "m", "word_count": 260, "created_at": "2026-09-14T02:00:00Z", "delivered_at": None, "error_message": None, "sitting_id": None, "grading_skipped_at": None},
+        {"id": "e-deliv", "student_id": "s-4", "task_type": "task2", "status": "delivered", "analysis_level": 3, "selected_model": "m", "word_count": 260, "created_at": "2026-09-14T03:00:00Z", "delivered_at": "2026-09-14T04:00:00Z", "error_message": None, "sitting_id": None, "grading_skipped_at": None},
+        {"id": "e-norev", "student_id": "s-5", "task_type": "task2", "status": "graded", "analysis_level": 3, "selected_model": "m", "word_count": 260, "created_at": "2026-09-14T05:00:00Z", "delivered_at": None, "error_message": None, "sitting_id": None, "grading_skipped_at": None},
+    ]
+    reviews = [
+        {"id": "r-q", "essay_id": "e-q", "status": "queued", "claimed_by": None, "claimed_at": None},
+        {"id": "r-mine", "essay_id": "e-mine", "status": "edited", "claimed_by": "admin-1", "claimed_at": "2026-09-14T01:10:00Z"},
+        {"id": "r-other", "essay_id": "e-other", "status": "claimed", "claimed_by": "admin-2", "claimed_at": "2026-09-14T02:10:00Z"},
+        {"id": "r-deliv", "essay_id": "e-deliv", "status": "delivered", "claimed_by": "admin-1", "claimed_at": "2026-09-14T03:10:00Z"},
+    ]
+    students = [{"id": f"s-{i}", "full_name": f"Student {i}", "student_code": f"S{i}"} for i in range(1, 6)]
+    fake = _PagedPostgrestSupabase(
+        responses={
+            ("writing_essays", "select"): essays,
+            ("instructor_reviews", "select"): reviews,
+            ("students", "select"): students,
+            ("writing_feedback", "select"): [],
+            ("writing_assignments", "select"): [],
+            ("student_cohort_memberships", "select"): [],
+            ("users", "select"): [{"id": "admin-1", "display_name": "GV 1"}, {"id": "admin-2", "display_name": "GV 2"}],
+        },
+        project_select=True,
+    )
+    with patch.object(essay_service, "supabase_admin", fake):
+        all_active = essay_service.list_essays_page(review_view="all_active", now=fixed_now)
+        queued = essay_service.list_essays_page(review_view="queued", now=fixed_now)
+        my_claims = essay_service.list_essays_page(review_view="my_claims", claimed_by="admin-1", now=fixed_now)
+        delivered = essay_service.list_essays_page(review_view="delivered", now=fixed_now)
+        with pytest.raises(HTTPException) as bad_exc:
+            essay_service.list_essays_page(review_view="bogus", now=fixed_now)
+
+    assert bad_exc.value.status_code == 400
+    assert {r["id"] for r in all_active["items"]} == {"e-q", "e-mine", "e-other"}
+    assert [r["id"] for r in queued["items"]] == ["e-q"]
+    assert [r["id"] for r in my_claims["items"]] == ["e-mine"]
+    assert [r["id"] for r in delivered["items"]] == ["e-deliv"]
+    assert delivered["remaining"] == 0
+
+
+def test_list_essays_page_overdue_fails_closed_without_threshold_and_never_uses_deadline(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    fake = _PagedPostgrestSupabase(responses={
+        ("writing_essays", "select"): [{
+            "id": "e-1", "student_id": "s-1", "task_type": "task2", "status": "graded",
+            "analysis_level": 3, "selected_model": "m", "word_count": 260,
+            "created_at": "2026-09-14T00:00:00Z", "delivered_at": None,
+            "error_message": None, "sitting_id": None, "grading_skipped_at": None,
+        }],
+        ("writing_assignments", "select"): [{"id": "a-1", "essay_id": "e-1", "deadline": "2020-01-01T00:00:00Z"}],
+        ("writing_feedback", "select"): [],
+        ("students", "select"): [{"id": "s-1", "full_name": "Lan", "student_code": "S1"}],
+        ("student_cohort_memberships", "select"): [],
+        ("class_lessons", "select"): [],
+        ("instructor_reviews", "select"): [],
+    })
+    with patch.object(essay_service, "supabase_admin", fake):
+        with pytest.raises(HTTPException) as exc:
+            essay_service.list_essays_page(overdue=True, overdue_hours=None, now=fixed_now)
+        assert exc.value.status_code == 503
+        normal = essay_service.list_essays_page(sort="next_lesson", overdue=False, overdue_hours=None, now=fixed_now)
+    assert normal["items"][0]["overdue"] is None
+
+    execute_mock = AsyncMock(return_value=MagicMock(scalar_one=lambda: {"total": 0, "remaining": 0, "remaining_today_classes": 0, "items": []}))
+    conn_ctx = MagicMock()
+    conn_ctx.__aenter__ = AsyncMock(return_value=MagicMock(execute=execute_mock))
+    conn_ctx.__aexit__ = AsyncMock(return_value=False)
+    fake_engine = MagicMock(connect=lambda: conn_ctx)
+    monkeypatch.setattr(essay_service.settings, "DATABASE_URL", "postgresql://u:p@localhost/db")
+    essay_service.set_queue_pg_engine(fake_engine, loop_id=0)
+    try:
+        with pytest.raises(HTTPException) as pg_exc:
+            asyncio.run(essay_service.alist_essays_page_pg(overdue=True, overdue_hours=None, now=fixed_now))
+        assert pg_exc.value.status_code == 503
+        asyncio.run(essay_service.alist_essays_page_pg(review_view="my_claims", claimed_by="admin-1", overdue_hours=48, now=fixed_now))
+        assert execute_mock.await_args.args[1]["review_view"] == "my_claims"
+        assert execute_mock.await_args.args[1]["claimed_by"] == "admin-1"
+    finally:
+        essay_service.set_queue_pg_engine(None)
+
+
+@pytest.mark.parametrize("failing_table", ["writing_feedback_current", "instructor_reviews"])
+def test_list_essays_page_fallback_fails_closed_503_on_enrichment_or_review_read_error(failing_table):
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    base_fake = _PagedPostgrestSupabase(responses={
+        ("writing_essays", "select"): [{
+            "id": "e-1", "student_id": "s-1", "task_type": "task2", "status": "graded",
+            "analysis_level": 3, "selected_model": "m", "word_count": 260,
+            "created_at": "2026-09-14T00:00:00Z", "delivered_at": None,
+            "error_message": None, "sitting_id": None, "grading_skipped_at": None,
+        }],
+        ("writing_assignments", "select"): [],
+        ("writing_feedback_current", "select"): [],
+        ("students", "select"): [{"id": "s-1", "full_name": "Lan", "student_code": "S1"}],
+        ("student_cohort_memberships", "select"): [],
+        ("class_lessons", "select"): [],
+        ("instructor_reviews", "select"): [],
+    })
+
+    class _FailingTableWrapper:
+        def __init__(self, inner, bad_table):
+            self._inner = inner
+            self._bad = bad_table
+
+        def table(self, name):
+            if name == self._bad:
+                raise RuntimeError(f"{name} unreachable")
+            return self._inner.table(name)
+
+        def rpc(self, *args, **kwargs):
+            return self._inner.rpc(*args, **kwargs)
+
+    with patch.object(essay_service, "supabase_admin", _FailingTableWrapper(base_fake, failing_table)):
+        with pytest.raises(HTTPException) as exc:
+            essay_service.list_essays_page(sort="next_lesson", overdue=False, overdue_hours=24, now=fixed_now)
+
+    assert exc.value.status_code == 503
+
+
+@pytest.mark.parametrize("failing_table", ["student_cohort_memberships", "class_lessons"])
+def test_list_essays_page_delivered_fallback_fails_closed_503_on_cohort_or_lesson_error(failing_table):
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    base_fake = _PagedPostgrestSupabase(responses={
+        ("writing_essays", "select"): [{
+            "id": "e-1", "student_id": "s-1", "task_type": "task2", "status": "delivered",
+            "analysis_level": 3, "selected_model": "m", "word_count": 260,
+            "created_at": "2026-09-14T00:00:00Z", "delivered_at": "2026-09-14T12:00:00Z",
+            "error_message": None, "sitting_id": None, "grading_skipped_at": None,
+        }],
+        ("writing_assignments", "select"): [],
+        ("writing_feedback_current", "select"): [],
+        ("students", "select"): [{"id": "s-1", "full_name": "Lan", "student_code": "S1"}],
+        ("student_cohort_memberships", "select"): [{"id": "m-1", "student_id": "s-1", "cohort_id": "c-1", "created_at": "2026-09-01T00:00:00Z"}],
+        ("cohorts", "select"): [{"id": "c-1", "name": "C1"}],
+        ("class_lessons", "select"): [],
+        ("instructor_reviews", "select"): [],
+    })
+
+    class _FailingTableWrapper:
+        def __init__(self, inner, bad_table):
+            self._inner = inner
+            self._bad = bad_table
+
+        def table(self, name):
+            if name == self._bad:
+                raise RuntimeError(f"{name} unreachable")
+            return self._inner.table(name)
+
+        def rpc(self, *args, **kwargs):
+            return self._inner.rpc(*args, **kwargs)
+
+    with patch.object(essay_service, "supabase_admin", _FailingTableWrapper(base_fake, failing_table)):
+        with pytest.raises(HTTPException) as exc:
+            essay_service.list_essays_page(status="delivered", sort="next_lesson", overdue=False, overdue_hours=24, now=fixed_now)
+    assert exc.value.status_code == 503
+
+
+def test_list_essays_page_waited_from_ignores_human_composed_edits_across_paths():
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    ai_done_old = "2026-09-14T00:00:00Z"
+    ai_done_new = "2026-09-15T05:30:00Z"
+    human_edit_ts = "2026-09-15T05:50:00Z"
+    essays = [
+        {
+            "id": "e-edited", "student_id": "s-1", "task_type": "task2", "status": "reviewed",
+            "analysis_level": 3, "selected_model": "gemini-2.5-pro", "word_count": 260,
+            "created_at": "2026-09-13T23:00:00Z", "delivered_at": None,
+            "error_message": None, "sitting_id": None, "grading_skipped_at": None,
+        },
+        {
+            "id": "e-fresh", "student_id": "s-2", "task_type": "task2", "status": "graded",
+            "analysis_level": 3, "selected_model": "gemini-2.5-pro", "word_count": 260,
+            "created_at": "2026-09-15T05:25:00Z", "delivered_at": None,
+            "error_message": None, "sitting_id": None, "grading_skipped_at": None,
+        },
+    ]
+    feedback_rows = [
+        {"id": "fb-1-ai", "essay_id": "e-edited", "version": 1, "source": "ai_standard", "model_used": "gemini-2.5-pro", "created_at": ai_done_old, "overall_band_score": 6.5},
+        {"id": "fb-1-edit", "essay_id": "e-edited", "version": 2, "source": "composed", "model_used": "composed", "created_at": human_edit_ts, "overall_band_score": 7.0},
+        {"id": "fb-2-ai", "essay_id": "e-fresh", "version": 1, "source": "ai_standard", "model_used": "gemini-2.5-pro", "created_at": ai_done_new, "overall_band_score": 6.0},
+    ]
+    shared_responses = {
+        ("writing_essays", "select"): essays,
+        ("writing_feedback", "select"): feedback_rows,
+        ("writing_assignments", "select"): [],
+        ("students", "select"): [{"id": "s-1", "full_name": "Lan", "student_code": "S1"}, {"id": "s-2", "full_name": "Minh", "student_code": "S2"}],
+        ("student_cohort_memberships", "select"): [
+            {"id": "m-1", "student_id": "s-1", "cohort_id": "c-1", "is_active": True, "created_at": "2026-09-01T00:00:00Z"},
+            {"id": "m-2", "student_id": "s-2", "cohort_id": "c-1", "is_active": True, "created_at": "2026-09-01T00:00:00Z"},
+        ],
+        ("cohorts", "select"): [{"id": "c-1", "name": "C1"}],
+        ("class_lessons", "select"): [{"id": "l-1", "cohort_id": "c-1", "lesson_date": "2026-09-16"}],
+        ("instructor_reviews", "select"): [],
+    }
+    fallback_fake = _PagedPostgrestSupabase(responses=shared_responses, project_select=True)
+    with patch.object(essay_service, "supabase_admin", fallback_fake):
+        fallback_page = essay_service.list_essays_page(sort="next_lesson", overdue=False, overdue_hours=24, now=fixed_now)
+        overdue_only = essay_service.list_essays_page(overdue=True, overdue_hours=24, now=fixed_now)
+
+    assert [r["id"] for r in fallback_page["items"]] == ["e-edited", "e-fresh"]
+    assert fallback_page["items"][0]["waited_from"] == ai_done_old
+    assert fallback_page["items"][0]["overdue"] is True
+    assert [r["id"] for r in overdue_only["items"]] == ["e-edited"]
+
+    rpc_fake = _PagedPostgrestSupabase(responses={
+        **shared_responses,
+        ("fn_admin_writing_queue_page", "rpc"): {
+            "essay_ids": ["e-edited", "e-fresh"],
+            "essay_rows": [
+                {**essays[0], "student_full_name": "Lan", "student_code": "S1", "deadline": None},
+                {**essays[1], "student_full_name": "Minh", "student_code": "S2", "deadline": None},
+            ],
+            "total": 2,
+        },
+    })
+    with patch.object(essay_service, "supabase_admin", rpc_fake):
+        rpc_page = essay_service.list_essays_page(sort="next_lesson", overdue=False, overdue_hours=24, now=fixed_now)
+    assert rpc_page["items"][0]["waited_from"] == ai_done_old
+    assert rpc_page["items"][0]["overdue"] is True
+
+    pg_sql = essay_service._PG_QUEUE_SQL.text
+    assert "FROM public.writing_feedback AS wf" in pg_sql
+    assert "COALESCE(wf.source, '') <> 'composed'" in pg_sql
+    assert "COALESCE(wf.model_used, '') <> 'composed'" in pg_sql
+
+
+@pytest.mark.parametrize("sort", ["recent", "next_lesson"])
+@pytest.mark.parametrize("failing_table", ["class_lessons", "cohorts"])
+def test_list_essays_page_delivered_rpc_fails_closed_503_on_cohort_or_lesson_error(sort, failing_table):
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    delivered_row = {
+        "id": "e-deliv-rpc", "student_id": "s-1", "task_type": "task2", "status": "delivered",
+        "analysis_level": 3, "selected_model": "m", "word_count": 260,
+        "created_at": "2026-09-14T00:00:00Z", "delivered_at": "2026-09-14T12:00:00Z",
+        "error_message": None, "sitting_id": None, "grading_skipped_at": None,
+        "student_full_name": "Lan", "student_code": "S1", "deadline": None,
+    }
+    base_fake = _PagedPostgrestSupabase(responses={
+        ("fn_admin_writing_queue_page", "rpc"): {
+            "essay_ids": ["e-deliv-rpc"],
+            "essay_rows": [delivered_row],
+            "total": 1,
+        },
+        ("writing_essays", "select"): [delivered_row],
+        ("students", "select"): [{"id": "s-1", "full_name": "Lan", "student_code": "S1"}],
+        ("writing_assignments", "select"): [],
+        ("writing_feedback", "select"): [],
+        ("student_cohort_memberships", "select"): [{"id": "m-1", "student_id": "s-1", "cohort_id": "c-1", "is_active": True, "created_at": "2026-09-01T00:00:00Z"}],
+        ("cohorts", "select"): [{"id": "c-1", "name": "C1"}],
+        ("class_lessons", "select"): [],
+        ("instructor_reviews", "select"): [],
+    })
+
+    class _FailingTableWrapper:
+        def __init__(self, inner, bad_table):
+            self._inner = inner
+            self._bad = bad_table
+
+        def table(self, name):
+            if name == self._bad:
+                raise RuntimeError(f"{name} unreachable")
+            return self._inner.table(name)
+
+        def rpc(self, *args, **kwargs):
+            return self._inner.rpc(*args, **kwargs)
+
+    with patch.object(essay_service, "supabase_admin", _FailingTableWrapper(base_fake, failing_table)):
+        with pytest.raises(HTTPException) as exc:
+            essay_service.list_essays_page(status="delivered", sort=sort, overdue=False, overdue_hours=24, now=fixed_now)
+    assert exc.value.status_code == 503
+
+    assert exc.value.status_code == 503

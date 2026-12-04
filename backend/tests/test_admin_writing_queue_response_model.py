@@ -4,7 +4,11 @@ from fastapi.routing import APIRoute
 from pydantic import ValidationError
 import pytest
 
-from models.admin_writing_queue import AdminWritingQueuePageOut, AdminWritingQueueRowOut
+from models.admin_writing_queue import (
+    AdminWritingQueuePageOut,
+    AdminWritingQueuePageRowOut,
+    AdminWritingQueueRowOut,
+)
 from routers.admin_writing import router
 
 
@@ -74,3 +78,44 @@ def test_queue_operational_truth_round_trips():
 def test_malformed_queue_rows_fail_closed(override):
     with pytest.raises(ValidationError):
         AdminWritingQueueRowOut.model_validate(_row(**override))
+
+
+def test_queue_page_row_and_totals_enforce_strict_contract():
+    page = AdminWritingQueuePageOut.model_validate({
+        "items": [{
+            **_row(),
+            "cohort": {"id": "cohort-1", "name": "IELTS 6.5"},
+            "waited_from": "2026-09-14T02:00:00+00:00",
+            "next_lesson_date": "2026-09-15",
+            "overdue": True,
+            "review": {
+                "id": "rev-1",
+                "status": "claimed",
+                "claimed_by": "admin-1",
+                "claimed_by_name": "Cô Lan",
+                "claimed_at": "2026-09-14T03:00:00+00:00",
+            },
+        }],
+        "total": 4,
+        "limit": 25,
+        "offset": 0,
+        "total_complete": True,
+        "remaining": 4,
+        "remaining_today_classes": 2,
+        "overdue_hours": 48,
+    })
+    dumped = page.model_dump(mode="json")
+    assert dumped["remaining"] == 4
+    assert dumped["remaining_today_classes"] == 2
+    assert dumped["overdue_hours"] == 48
+    assert dumped["items"][0]["cohort"] == {"id": "cohort-1", "name": "IELTS 6.5"}
+    assert dumped["items"][0]["next_lesson_date"] == "2026-09-15"
+    assert dumped["items"][0]["review"]["claimed_by_name"] == "Cô Lan"
+
+    with pytest.raises(ValidationError):
+        AdminWritingQueuePageRowOut.model_validate({**_row(), "unexpected": 1})
+    with pytest.raises(ValidationError):
+        AdminWritingQueuePageOut.model_validate({
+            "items": [], "total": 0, "limit": 25, "offset": 0,
+            "total_complete": True, "remaining": -1,
+        })

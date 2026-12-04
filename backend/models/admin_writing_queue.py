@@ -10,6 +10,19 @@ class _StrictOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class AdminWritingQueueCohortOut(_StrictOut):
+    id: str
+    name: str | None = None
+
+
+class AdminWritingQueueReviewOut(_StrictOut):
+    id: str
+    status: Literal["queued", "claimed", "edited", "delivered", "released"]
+    claimed_by: str | None = None
+    claimed_by_name: str | None = None
+    claimed_at: datetime | None = None
+
+
 class AdminWritingQueueRowOut(_StrictOut):
     id: str
     student_id: str
@@ -30,9 +43,20 @@ class AdminWritingQueueRowOut(_StrictOut):
     task1_image_missing: bool
 
 
+class AdminWritingQueuePageRowOut(AdminWritingQueueRowOut):
+    cohort: AdminWritingQueueCohortOut | None = None
+    waited_from: datetime | None = None
+    next_lesson_date: str | None = None
+    overdue: bool | None = None
+    review: AdminWritingQueueReviewOut | None = None
+
+
 class AdminWritingQueuePageOut(_StrictOut):
-    items: list[AdminWritingQueueRowOut]
+    items: list[AdminWritingQueuePageRowOut]
     total: int = Field(ge=0)
     limit: int = Field(ge=1, le=100)
     offset: int = Field(ge=0)
     total_complete: bool
+    remaining: int = Field(default=0, ge=0)
+    remaining_today_classes: int = Field(default=0, ge=0)
+    overdue_hours: int | None = None

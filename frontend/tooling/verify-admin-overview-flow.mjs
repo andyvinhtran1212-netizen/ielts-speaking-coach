@@ -232,9 +232,9 @@ check('đường dẫn nội bộ hợp lệ vẫn là link',
 check('Listening hiển thị đúng tỷ lệ từ canonical payload',
   await page.getByText('75%', { exact: true }).count() === 1);
 check('Writing phân biệt hàng chờ giáo viên với tất cả feedback chưa trả',
-  (await page.locator('a.db-attn-card[href="/admin/writing/instructor-queue"] .db-attn-card__count').innerText()) === '3'
-    && (await page.locator('a.db-attn-card[href="/admin/writing/instructor-queue"] .db-attn-card__label').innerText()) === 'Bài cần duyệt/trả'
-    && (await page.locator('a.db-attn-card[href="/admin/writing/instructor-queue"] .db-attn-card__sub').innerText()) === 'Hàng chờ giáo viên'
+  (await page.locator('a.db-attn-card[href="/admin/writing/queue"] .db-attn-card__count').innerText()) === '3'
+    && (await page.locator('a.db-attn-card[href="/admin/writing/queue"] .db-attn-card__label').innerText()) === 'Bài cần duyệt/trả'
+    && (await page.locator('a.db-attn-card[href="/admin/writing/queue"] .db-attn-card__sub').innerText()) === 'Bài Writing chờ duyệt'
     && (await page.locator('a.admin-hub-card[data-skill="writing"] .stat-label').filter({ hasText: /^Chưa trả kết quả$/ }).locator('..').locator('.stat-num').innerText()) === '6');
 check('Reading hiển thị đúng tỷ lệ và dẫn đến native hub',
   await page.getByText('80%', { exact: true }).count() === 1

@@ -118,7 +118,7 @@ describe('writing queue — cockpit embed hooks', () => {
   test('the standalone queue keeps its lane rail and filters (no cockpit bleed)', () => {
     // Choosing the Mock lane on the standalone page only changes the lane; it
     // never sets embed, so the rail stays.
-    assert.match(QUEUE_TSX, /const setLane = \(lane: QueueLane\) => navigate\(\{ \.\.\.filters, lane, overdue: false \}\)/);
+    assert.match(QUEUE_TSX, /const setFilterTab = \(item: typeof LANES\[number\]\) => navigate\(\{[\s\S]*?lane: item\.lane,[\s\S]*?overdue: false/);
     assert.equal(Q.normalizeWritingQueueFilters({ status: 'mock' }).embed, false);
   });
 });
@@ -130,7 +130,7 @@ describe('writing queue — opening an essay from the cockpit stays chrome-less'
   test('row click carries embed + mocklane to grade and status', () => {
     assert.match(QUEUE_TSX, /window\.location\.href = writingQueueDestination\(row, filters\)/);
     const cockpit = Q.normalizeWritingQueueFilters({ mocklane: '1', embed: '1' });
-    assert.equal(Q.writingQueueDestination({ id: 'e1', status: 'pending' }, cockpit), '/admin/writing/status?essay_id=e1&from=queue&mocklane=1&embed=1');
+    assert.equal(Q.writingQueueDestination({ id: 'e1', status: 'pending' }, cockpit), '/admin/writing/grade?essay_id=e1&panel=status&from=queue&mocklane=1&embed=1');
     assert.equal(Q.writingQueueDestination({ id: 'e1', status: 'delivered' }, cockpit), '/admin/writing/grade?essay_id=e1&from=queue&mocklane=1&embed=1');
   });
   test('the destination drops the flags off the cockpit', () => {

@@ -83,6 +83,27 @@ export function readAdminGradeQueue(storageValue, essayId, expected) {
   }
 }
 
+export function readAdminGradeQueueContext(storageValue, essayId, expected) {
+  if (!storageValue || !expected?.accountId || typeof expected?.contextKey !== 'string') return null;
+  try {
+    const queue = JSON.parse(storageValue);
+    if (!queue || queue.accountId !== expected.accountId || queue.contextKey !== expected.contextKey ||
+      !Array.isArray(queue.ids) || !queue.ids.length || queue.ids.length > 50 ||
+      queue.ids.some((id) => typeof id !== 'string' || !id)) return null;
+    const index = queue.ids.indexOf(essayId);
+    if (index < 0) return null;
+    return {
+      inQueue: true,
+      prevId: index > 0 ? queue.ids[index - 1] : null,
+      nextId: index + 1 < queue.ids.length ? queue.ids[index + 1] : null,
+      remaining: Number.isInteger(queue.remaining) ? queue.remaining : null,
+      remainingTodayClasses: Number.isInteger(queue.remainingTodayClasses) ? queue.remainingTodayClasses : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function classifyInstructorReview(review, adminId) {
   if (!review) return { kind: 'missing' };
   if (review.status === 'delivered') return { kind: 'delivered', review };
