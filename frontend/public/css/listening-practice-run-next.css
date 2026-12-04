@@ -334,6 +334,17 @@
   color: var(--av-error);
 }
 
+.lpr-next-next {
+  margin-top: calc(var(--av-space-4) + var(--av-space-1));
+  padding-top: var(--av-space-4);
+  border-top: 1px solid var(--av-border-default);
+}
+
+.lpr-next-next h2 {
+  margin: 0;
+  font-size: var(--av-fs-lg);
+}
+
 @media (max-width: 640px) {
   .lpr-next-shell {
     width: min(100% - (2 * var(--av-space-4)), 760px);

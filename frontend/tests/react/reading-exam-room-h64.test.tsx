@@ -201,7 +201,7 @@ describe('FR-012: a new attempt that cannot start', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue current attempt' }));
     await waitFor(() => expect(screen.queryByText('Start a new attempt?')).toBeNull());
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    expect(await screen.findByText(/Unable to resume the test/)).toBeTruthy();
+    expect(await screen.findByText(/Không thể tiếp tục bài thi/)).toBeTruthy();
     expect(screen.queryByLabelText('Answer 1')).toBeNull();
   });
 
@@ -239,7 +239,7 @@ describe('FR-012: a new attempt that cannot start', () => {
       return { renderer_affinity: 'next' };
     });
     fireEvent.click(await openBox());
-    expect(await screen.findByText(/Unable to start the test/)).toBeTruthy();
+    expect(await screen.findByText(/Không thể bắt đầu bài thi/)).toBeTruthy();
     expect(screen.queryByText(READING_START_FAILED_COPY)).toBeNull();
     expect(screen.queryByText(READING_START_UNREACHABLE_COPY)).toBeNull();
   });
@@ -255,7 +255,7 @@ describe('FR-012: a new attempt that cannot start', () => {
       return {};
     });
     fireEvent.click(await openBox());
-    expect(await screen.findByText(/Unable to start the test/)).toBeTruthy();
+    expect(await screen.findByText(/Không thể bắt đầu bài thi/)).toBeTruthy();
   });
 
   it('while the request is out the box cannot be closed or sent twice', async () => {

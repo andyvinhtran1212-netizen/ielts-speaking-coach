@@ -68,7 +68,7 @@ test('starts, autosaves and submits the complete in-memory answer set', async ({
   await page.getByRole('radio', { name: /First/ }).check();
   await expect.poll(() => calls.filter((call) => call.method === 'PATCH').length).toBeGreaterThanOrEqual(3);
   await submitAnswers(page);
-  await expect(page.getByRole('heading', { name: 'Test results' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Kết quả' })).toBeVisible();
   expect(submittedBody.answers).toEqual([
     { q_num: 1, user_answer: 'first idea' },
     { q_num: 2, user_answer: 'TRUE' },
@@ -110,7 +110,7 @@ test('anonymous share boot and save carry the minted capability token', async ({
   await page.getByLabel('Answer 1').fill('guest answer');
   await expect.poll(() => saveHeader).toBe('anon-capability');
   await submitAnswers(page);
-  await expect(page.getByRole('link', { name: /Review answers/ })).toHaveAttribute(
+  await expect(page.getByRole('link', { name: /Xem lại đáp án/ })).toHaveAttribute(
     'href',
     `/reading/review?attempt_id=${ATTEMPT}&anon=anon-capability&from=mini`,
   );
