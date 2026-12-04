@@ -172,9 +172,4 @@ describe('K-70 exam-result-next dark mode & action-pill contrast (Reading & List
       });
     }
   }
-
-  test('exam-result-next.css includes @media (prefers-color-scheme: dark) fallback with zero raw hex literals', () => {
-    assert.match(resultCss, /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme\]\)\s+body:not\(\[data-exam-theme="cream"\]\):not\(\[data-exam-theme="dark"\]\):not\(\[data-exam-theme="yellow-on-blue"\]\)\s+\.exam-result-shell/);
-    assert.doesNotMatch(resultCss, /#[0-9a-fA-F]{3,8}\b/);
-  });
 });

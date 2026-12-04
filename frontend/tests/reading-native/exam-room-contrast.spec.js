@@ -174,20 +174,26 @@ for (const scheme of ['light', 'dark']) {
 // K-70: post-submit Reading result screen ("Làm gì tiếp", status pill, primary/secondary action buttons)
 // preserves accessibility exam presets (dark / cream / yellow-on-blue) even when the app is in dark mode,
 // and flips default-preset results onto dark --av-* tokens with >= 4.5:1 contrast.
-for (const [scheme, palette] of [
-  ['light', 'default'],
-  ['dark', 'default'],
-  ['dark', 'yellow-on-blue'],
-  ['dark', 'dark'],
-  ['dark', 'cream'],
+for (const [scheme, palette, mode] of [
+  ['light', 'default', 'explicit'],
+  ['dark', 'default', 'explicit'],
+  ['dark', 'default', 'os-unset'],
+  ['dark', 'default', 'os-no-data-theme'],
+  ['dark', 'yellow-on-blue', 'explicit'],
+  ['dark', 'dark', 'explicit'],
+  ['dark', 'cream', 'explicit'],
 ]) {
-  test(`result screen (${scheme} app, "${palette}" exam preset): Làm gì tiếp, status pill and buttons keep preset colours and >= 4.5:1 contrast`, async ({ page }) => {
+  test(`result screen (${scheme} app [${mode}], "${palette}" exam preset): Làm gì tiếp, status pill and buttons keep preset colours and >= 4.5:1 contrast`, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 844 });
     await page.emulateMedia({ colorScheme: scheme });
-    await page.addInitScript(({ appTheme, examTheme }) => {
-      localStorage.setItem('av-theme', appTheme);
+    await page.addInitScript(({ appTheme, examTheme, themeMode }) => {
+      if (themeMode === 'explicit') {
+        localStorage.setItem('av-theme', appTheme);
+      } else {
+        localStorage.removeItem('av-theme');
+      }
       localStorage.setItem('ielts-exam-theme', examTheme);
-    }, { appTheme: scheme, examTheme: palette });
+    }, { appTheme: scheme, examTheme: palette, themeMode: mode });
     await installReadingHarness(page, {
       inProgress: { attempt_id: ATTEMPT, started_at: new Date().toISOString(), time_limit_minutes: 60, renderer_affinity: 'next', answers: [] },
       handleApi: async ({ route, request, url }) => {
@@ -213,6 +219,10 @@ for (const [scheme, palette] of [
     await expect(page.getByRole('heading', { level: 1, name: 'Kết quả' })).toBeVisible();
     await expect(page.getByRole('heading', { level: 2, name: 'Làm gì tiếp' })).toBeVisible();
 
+    if (mode === 'os-no-data-theme') {
+      await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
+    }
+
     if (palette === 'yellow-on-blue') {
       const preset = await page.evaluate(() => {
         const heading = getComputedStyle(document.querySelector('.exam-result-next-step h2'));
@@ -229,6 +239,13 @@ for (const [scheme, palette] of [
       expect(preset.cardBg).toBe('rgb(6, 33, 74)');
       expect(preset.cardBorder).toBe('rgb(90, 122, 166)');
       expect(preset.shellBg).toBe('rgb(10, 42, 90)');
+    } else if (scheme === 'dark' && palette === 'default') {
+      const darkSurfaces = await page.evaluate(() => ({
+        shellBg: getComputedStyle(document.querySelector('.exam-result-shell')).backgroundColor,
+        cardBg: getComputedStyle(document.querySelector('.exam-result-review-card')).backgroundColor,
+      }));
+      expect(darkSurfaces.shellBg).toBe('rgb(10, 22, 40)');
+      expect(darkSurfaces.cardBg).toBe('rgb(17, 34, 54)');
     }
 
     for (const [name, selector] of Object.entries({
