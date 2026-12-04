@@ -147,6 +147,8 @@ def _build_outline(user_id: str, course: dict, item) -> dict:
     states = outline.compute_states(lessons, outline.fetch_progress(user_id, [r["id"] for r in lessons]))
     bank_ids = [str(r["practice_bank_id"]) for r in lessons if r.get("practice_bank_id")]
     banks_by_id = outline.fetch_quiz_banks(bank_ids, db=supabase_admin) if bank_ids else {}
+    has_openable_bank = any(outline.is_openable_practice_bank(b) for b in banks_by_id.values())
+    practice_ready = has_openable_bank and outline.is_course_lesson_binding_ready(db=supabase_admin)
     stages: list[dict] = []
     by_stage: dict[int, dict] = {}
     for row in sorted(lessons, key=lambda r: r["lesson_no"]):
@@ -160,7 +162,7 @@ def _build_outline(user_id: str, course: dict, item) -> dict:
             "lesson_id": str(row["id"]), "lesson_code": row["lesson_code"], "lesson_no": row["lesson_no"],
             "title": row.get("title"), "kind": outline.lesson_kind(row),
             "video_seconds": row.get("video_seconds"),
-            "has_practice": outline.is_openable_practice_bank(bank),
+            "has_practice": practice_ready and outline.is_openable_practice_bank(bank),
             "state": states[str(row["id"])],
         })
     now = datetime.now(timezone.utc)
@@ -202,21 +204,37 @@ def _video_block(row: dict) -> Optional[dict]:
 
 def _last_quiz_score(user_id: str, bank_id: str, question_count: int) -> Optional[dict]:
     rows = (supabase_admin.table("quiz_sessions")
-            .select("total_correct, total_questions, ended_at, ended_by, grammar_admission_kind")
+            .select("id, total_correct, total_questions, ended_at, ended_by, grammar_admission_kind")
             .eq("user_id", str(user_id))
             .eq("bank_id", str(bank_id))
             .eq("ended_by", "completed")
+            .gt("total_questions", 0)
+            .order("ended_at", desc=True)
+            .limit(20)
             .execute().data) or []
     completed = [
         r for r in rows
         if r.get("ended_by") == "completed"
         and r.get("ended_at")
         and r.get("grammar_admission_kind") != "review"
+        and int(r.get("total_questions") or 0) > 0
     ]
     if not completed:
         return None
     floor = datetime.min.replace(tzinfo=timezone.utc)
-    latest = max(completed, key=lambda r: ent.parse_ts(r.get("ended_at")) or floor)
+    completed.sort(key=lambda r: ent.parse_ts(r.get("ended_at")) or floor, reverse=True)
+    session_ids = [str(r["id"]) for r in completed if r.get("id")]
+    if session_ids:
+        attempt_rows = (supabase_admin.table("quiz_attempts")
+                        .select("session_id")
+                        .eq("user_id", str(user_id))
+                        .in_("session_id", session_ids)
+                        .execute().data) or []
+        evidenced_ids = {str(a["session_id"]) for a in attempt_rows if a.get("session_id")}
+        completed = [r for r in completed if not r.get("id") or str(r["id"]) in evidenced_ids]
+        if not completed:
+            return None
+    latest = completed[0]
     total_raw = latest.get("total_questions")
     ended_at = latest.get("ended_at")
     return {
@@ -230,7 +248,7 @@ def _practice_block(user_id: str, bank_id: Optional[str]) -> Optional[dict]:
     if not bank_id:
         return None
     bank = outline.fetch_openable_practice_bank(str(bank_id), db=supabase_admin)
-    if bank is None:
+    if bank is None or not outline.is_course_lesson_binding_ready(db=supabase_admin):
         return None
     res = supabase_admin.table("quiz_questions").select("id", count="exact").eq("bank_id", str(bank["id"])).execute()
     question_count = int(res.count) if getattr(res, "count", None) is not None else len(res.data or [])

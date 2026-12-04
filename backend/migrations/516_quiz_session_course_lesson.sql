@@ -71,6 +71,15 @@ BEGIN
     SELECT 1 FROM public.quiz_banks WHERE id=OLD.bank_id AND grammar_canonical_code IS NOT NULL) THEN
     RAISE EXCEPTION 'grammar_managed_session_immutable' USING ERRCODE='55000';
   END IF;
+  -- Allow Postgres FK ON DELETE SET NULL cascade only after the referenced lesson row is deleted;
+  -- direct client/caller updates while the lesson exists remain strictly immutable below.
+  IF TG_OP='UPDATE'
+     AND NEW.course_lesson_id IS NULL
+     AND OLD.course_lesson_id IS NOT NULL
+     AND (to_jsonb(NEW)-'course_lesson_id')=(to_jsonb(OLD)-'course_lesson_id')
+     AND NOT EXISTS(SELECT 1 FROM public.course_lessons WHERE id=OLD.course_lesson_id) THEN
+    RETURN NEW;
+  END IF;
   IF b.grammar_canonical_code IS NULL THEN
     IF TG_OP='INSERT' AND COALESCE(b.meta ? 'text_match_by_qid',FALSE) THEN
       PERFORM public.grammar_quiz_text_policy(bid);

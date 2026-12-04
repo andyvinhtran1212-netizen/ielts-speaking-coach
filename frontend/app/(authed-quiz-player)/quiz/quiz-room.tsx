@@ -62,6 +62,8 @@ export interface QuizRoomProps {
   review: boolean;
   masteryRetained: boolean;
   saveUnconfirmed: boolean;
+  canRetryEnd?: boolean;
+  retryingEnd?: boolean;
   saveStatus: ExamRoomSaveStatus;
   /** Answers not yet acknowledged by the server: queued, in flight or failed. */
   pending: number;
@@ -80,6 +82,7 @@ export interface QuizRoomProps {
   onContinueLegacy(): void;
   onReview(): void;
   onReset(): Promise<void> | void;
+  onRetryEnd?: () => Promise<void> | void;
   flush(): Promise<{ unsaved: number }>;
   nextButtonRef: RefObject<HTMLButtonElement | null>;
   reopenButtonRef: RefObject<HTMLButtonElement | null>;
@@ -271,7 +274,24 @@ export function QuizRoom(props: QuizRoomProps) {
             )) : <p className={styles.muted}>Không sai câu nào trong phiên này.</p>}
           </div>
         ) : null}
-        {!result.saved ? <Notice kind="warning" title="Chưa xác nhận lưu hết tiến độ.">Một phần tiến độ chưa được máy chủ xác nhận. Bạn tải lại trang thống kê trước khi làm lại.</Notice> : null}
+        {!result.saved ? (
+          <Notice
+            kind="warning"
+            title="Chưa xác nhận lưu hết tiến độ."
+            action={props.canRetryEnd ? (
+              <Button
+                variant="secondary"
+                loading={props.retryingEnd}
+                loadingLabel="Đang lưu lại…"
+                onClick={() => { void props.onRetryEnd?.(); }}
+              >
+                Thử lưu lại
+              </Button>
+            ) : undefined}
+          >
+            Một phần tiến độ chưa được máy chủ xác nhận. Bạn có thể thử lưu lại hoặc tải lại trang thống kê trước khi làm lại.
+          </Notice>
+        ) : null}
         <div className={styles.actions}>
           {area.lessonBackHref ? <Button href={area.lessonBackHref}>Về bài giảng</Button> : null}
           <Button variant={area.lessonBackHref ? 'secondary' : 'primary'} href={area.backHref}>{area.grammar ? 'Về Grammar' : 'Về Luyện tập'}</Button>

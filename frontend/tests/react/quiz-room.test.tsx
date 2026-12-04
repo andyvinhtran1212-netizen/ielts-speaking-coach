@@ -275,4 +275,43 @@ describe('D-022 return_to course lesson link on summary', () => {
     expect(screen.queryByRole('link', { name: 'Về bài giảng' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Về Luyện tập' }).getAttribute('href')).toBe('/vocabulary/practice');
   });
+
+  it('omits course_lesson_id and zero-scores end payload when reviewing a mastered unmanaged bank', async () => {
+    const lessonUuid = '22222222-0000-0000-0000-000000000002';
+    resume = MASTERED;
+    scope.params = new URLSearchParams(`bank=${BANK_ID}&course_lesson_id=${lessonUuid}&return_to=/course/learn/C1/B02`);
+    render(<QuizPlayer />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Ôn tập lại' }));
+    await finishRound();
+    const postCalls = (window as any).api.postWith.mock.calls;
+    const startCall = postCalls.find((call: any[]) => call[0] === '/api/quiz/sessions');
+    expect(startCall?.[1]?.course_lesson_id).toBeUndefined();
+    expect(postCalls.some((call: any[]) => String(call[0]).endsWith('/progress'))).toBe(false);
+    const patchCalls = (window as any).api.patchWith.mock.calls;
+    expect(patchCalls.at(-1)?.[1]).toMatchObject({ ended_by: 'completed', total_questions: 0, total_correct: 0, total_wrong: 0 });
+    expect(patchCalls.at(-1)?.[1]?.course_lesson_id).toBeUndefined();
+  });
+
+  it('retains sessionId and payload to retry end_session from summary after two 503 failures', async () => {
+    const lessonUuid = '22222222-0000-0000-0000-000000000002';
+    scope.params = new URLSearchParams(`bank=${BANK_ID}&course_lesson_id=${lessonUuid}&return_to=/course/learn/C1/B02`);
+    const patchMock = (window as any).api.patchWith;
+    patchMock
+      .mockRejectedValueOnce(Object.assign(new Error('lesson save unavailable'), { status: 503 }))
+      .mockRejectedValueOnce(Object.assign(new Error('lesson save unavailable'), { status: 503 }))
+      .mockResolvedValueOnce({ id: SESSION_ID, ended_by: 'completed' });
+    render(<QuizPlayer />);
+    await finishRound();
+    expect(await screen.findByText(/Chưa xác nhận lưu hết tiến độ/)).toBeTruthy();
+    const retryBtn = await screen.findByRole('button', { name: 'Thử lưu lại' });
+    expect(patchMock).toHaveBeenCalledTimes(2);
+    const firstEndUrl = patchMock.mock.calls[0][0];
+    const firstEndBody = patchMock.mock.calls[0][1];
+    expect(patchMock.mock.calls[1][0]).toBe(firstEndUrl);
+    fireEvent.click(retryBtn);
+    await waitFor(() => expect(screen.queryByText(/Chưa xác nhận lưu hết tiến độ/)).toBeNull());
+    expect(patchMock).toHaveBeenCalledTimes(3);
+    expect(patchMock.mock.calls[2][0]).toBe(firstEndUrl);
+    expect(patchMock.mock.calls[2][1]).toEqual(firstEndBody);
+  });
 });

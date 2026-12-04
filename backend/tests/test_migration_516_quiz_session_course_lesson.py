@@ -39,6 +39,7 @@ def test_static_shape_and_registry():
     assert "migration_516_session_guard_trigger_missing_or_disabled" in SQL
     assert "'course_lesson_id'" in SQL
     assert "quiz_session_course_lesson_immutable" in SQL
+    assert "NOT EXISTS(SELECT 1 FROM public.course_lessons WHERE id=OLD.course_lesson_id)" in SQL
     assert "aver.allow_quiz_session_course_lesson_rollback" in ROLLBACK and "55000" in ROLLBACK
     assert "DROP COLUMN IF EXISTS course_lesson_id" in ROLLBACK
     register = (MIGRATIONS / "register.tsv").read_text(encoding="utf-8")
@@ -243,17 +244,31 @@ def test_pg_apply_guards_overloads_and_rollback(pg_516):
     with pytest.raises(RuntimeError, match="grammar_course_lesson_invalid"):
         psql(f"SELECT {s}.grammar_quiz_start_service('{user_id}'::uuid, '{grammar_bank_id}'::uuid, '{rev}', 'run', NULL, '{lesson_b}'::uuid)")
 
-    # Managed & unmanaged quiz_sessions forbid UPDATE of course_lesson_id.
+    # Managed & unmanaged quiz_sessions forbid direct UPDATE of course_lesson_id while lesson exists.
+    with pytest.raises(RuntimeError, match="grammar_managed_write_required"):
+        psql(f"UPDATE {s}.quiz_sessions SET course_lesson_id = NULL WHERE id = '{r6}'::uuid")
+
     unmanaged_sid = psql(f"""
     INSERT INTO {s}.quiz_sessions (user_id, bank_id, code, course_lesson_id)
-    VALUES ('{user_id}'::uuid, '{vocab_bank_id}'::uuid, 'V-BANK', NULL)
+    VALUES ('{user_id}'::uuid, '{vocab_bank_id}'::uuid, 'V-BANK', '{lesson_b}'::uuid)
     RETURNING id::text
     """)
     with pytest.raises(RuntimeError, match="quiz_session_course_lesson_immutable"):
-        psql(f"UPDATE {s}.quiz_sessions SET course_lesson_id = '{lesson_b}'::uuid WHERE id = '{unmanaged_sid}'::uuid")
+        psql(f"UPDATE {s}.quiz_sessions SET course_lesson_id = NULL WHERE id = '{unmanaged_sid}'::uuid")
 
-    # Ending unmanaged session without touching course_lesson_id works and preserves NULL/value.
+    # Ending unmanaged session without touching course_lesson_id works and preserves value.
     psql(f"UPDATE {s}.quiz_sessions SET ended_at = now(), ended_by = 'completed' WHERE id = '{unmanaged_sid}'::uuid")
+    assert psql(f"SELECT course_lesson_id::text FROM {s}.quiz_sessions WHERE id = '{unmanaged_sid}'::uuid") == lesson_b
+
+    # Deleting referenced course_lessons triggers ON DELETE SET NULL safely for both managed and unmanaged rows.
+    psql(f"DELETE FROM {s}.course_lessons WHERE id IN ('{lesson_a}'::uuid, '{lesson_b}'::uuid)")
+    assert psql(f"SELECT course_lesson_id::text FROM {s}.quiz_sessions WHERE id = '{r6}'::uuid") == ""
+    assert psql(f"SELECT course_lesson_id::text FROM {s}.quiz_sessions WHERE id = '{unmanaged_sid}'::uuid") == ""
+
+    # Re-create a bound session so rollback refusal continues to test non-null course_lesson_id rows.
+    lesson_rb = str(uuid4())
+    psql(f"INSERT INTO {s}.course_lessons (id, course_id, practice_bank_id, is_published) VALUES ('{lesson_rb}', '{course_id}', '{vocab_bank_id}', true)")
+    psql(f"INSERT INTO {s}.quiz_sessions (user_id, bank_id, code, course_lesson_id) VALUES ('{user_id}'::uuid, '{vocab_bank_id}'::uuid, 'V-BANK', '{lesson_rb}'::uuid)")
 
     # Rollback refuses while course_lesson_id rows exist unless explicitly opted in.
     with pytest.raises(RuntimeError, match="quiz_sessions has course_lesson_id rows"):

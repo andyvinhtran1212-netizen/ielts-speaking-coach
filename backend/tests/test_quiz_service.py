@@ -2971,13 +2971,16 @@ def test_start_and_end_session_bind_verified_course_lesson_on_server():
     }
     fake_lesson_end = _FakeSupabase(responses={
         **session_from_a,
-        ("quiz_sessions", "update"): [{"id": _SESS, "ended_by": "completed", "course_lesson_id": lesson_a}],
+        ("quiz_attempts", "select"): [{"id": "att-1"}],
+        ("quiz_sessions", "update"): [{
+            "id": _SESS, "ended_by": "completed", "total_questions": 3, "course_lesson_id": lesson_a,
+        }],
     })
     with patch.object(quiz_service, "supabase_admin", fake_lesson_end), \
             patch.object(course_outline, "complete_non_video_lessons_for_bank", fake_complete):
         quiz_service.end_session(
             user_id=_USER, session_id=_SESS,
-            data={"ended_by": "completed", "course_lesson_id": lesson_b},
+            data={"ended_by": "completed", "total_questions": 3, "course_lesson_id": lesson_b},
         )
     assert calls == [(_USER, _BANK, lesson_a)], "only the server-stored source lesson may complete"
 
@@ -3060,10 +3063,11 @@ def test_start_and_end_session_bind_verified_course_lesson_on_server():
                 "id": _BANK, "skill_area": "vocab", "grammar_canonical_code": None, "is_published": True,
             }],
             ("course_lessons", "select"): [lesson_rows[0]],
+            ("quiz_attempts", "select"): [{"id": "att-1"}],
             ("quiz_sessions", "update"): [{
                 "id": _SESS, "user_id": _USER, "bank_id": _BANK,
                 "ended_at": "2026-12-04T07:00:00Z", "ended_by": "completed",
-                "course_lesson_id": lesson_a,
+                "total_questions": 3, "course_lesson_id": lesson_a,
             }],
         },
     )
@@ -3073,7 +3077,7 @@ def test_start_and_end_session_bind_verified_course_lesson_on_server():
         with pytest.raises(HTTPException) as exc_503:
             quiz_service.end_session(
                 user_id=_USER, session_id=_SESS,
-                data={"ended_by": "completed"},
+                data={"ended_by": "completed", "total_questions": 3},
             )
     assert exc_503.value.status_code == 503
     assert progress_rows == []
@@ -3083,8 +3087,9 @@ def test_start_and_end_session_bind_verified_course_lesson_on_server():
         ("quiz_sessions", "select"): [{
             "id": _SESS, "user_id": _USER, "bank_id": _BANK,
             "ended_at": "2026-12-04T07:00:00Z", "ended_by": "completed",
-            "course_lesson_id": lesson_a,
+            "total_questions": 3, "course_lesson_id": lesson_a,
         }],
+        ("quiz_attempts", "select"): [{"id": "att-1"}],
         ("quiz_banks", "select"): [{
             "id": _BANK, "skill_area": "vocab", "grammar_canonical_code": None, "is_published": True,
         }],
@@ -3129,9 +3134,11 @@ def test_start_and_end_session_bind_verified_course_lesson_on_server():
             "course_lesson_id": lesson_a,
         }],
         ("quiz_banks", "select"): [grammar_bank],
+        ("quiz_attempts", "select"): [{"id": "att-1"}],
         ("rpc", "grammar_quiz_end_service"): {
             "id": _SESS, "user_id": _USER, "bank_id": _BANK,
             "ended_at": "2026-12-04T07:05:00Z", "ended_by": "completed",
+            "total_questions": 4,
             "grammar_revision": "a" * 64, "grammar_admission_kind": "run",
             "grammar": {
                 "bank_id": _BANK, "bank_revision": "a" * 64,
@@ -3147,6 +3154,46 @@ def test_start_and_end_session_bind_verified_course_lesson_on_server():
         with pytest.raises(HTTPException) as exc_gram_503:
             quiz_service.end_session(
                 user_id=_USER, session_id=_SESS,
-                data={"ended_by": "completed"},
+                data={"ended_by": "completed", "total_questions": 4},
             )
     assert exc_gram_503.value.status_code == 503
+
+    # 9. Empty bound session (0 questions OR 0 persisted quiz_attempts) never marks lesson complete.
+    calls.clear()
+    fake_empty_end = _FakeSupabase(responses={
+        **session_from_a,
+        ("quiz_attempts", "select"): [],
+        ("quiz_sessions", "update"): [{
+            "id": _SESS, "ended_by": "completed", "total_questions": 0, "course_lesson_id": lesson_a,
+        }],
+    })
+    with patch.object(quiz_service, "supabase_admin", fake_empty_end), \
+            patch.object(course_outline, "complete_non_video_lessons_for_bank", fake_complete):
+        quiz_service.end_session(user_id=_USER, session_id=_SESS, data={"ended_by": "completed", "total_questions": 0})
+        quiz_service.end_session(user_id=_USER, session_id=_SESS, data={"ended_by": "completed", "total_questions": 5})
+    assert calls == []
+
+    # 10. Pre-516 schema refuses bound course_lesson_id start with 503 while library starts still succeed.
+    class _Pre516Error(Exception):
+        code = "PGRST204"
+        message = "Could not find the 'course_lesson_id' column of 'quiz_sessions' in the schema cache"
+
+    fake_pre_516 = _FakeSupabase(responses={
+        ("quiz_banks", "select"): [{
+            "id": _BANK, "code": "VOCAB-1", "skill_area": "vocab",
+            "is_published": True, "grammar_canonical_code": None,
+        }],
+        ("quiz_sessions", "select"): _Pre516Error("PGRST204: course_lesson_id"),
+        ("quiz_sessions", "insert"): [{"id": _SESS}],
+    })
+    course_outline.clear_course_lesson_binding_cache()
+    try:
+        with patch.object(quiz_service, "supabase_admin", fake_pre_516), \
+                patch.object(course_outline, "supabase_admin", fake_pre_516):
+            with pytest.raises(HTTPException) as exc_pre_516:
+                quiz_service.start_session(user_id=_USER, bank_id=_BANK, course_lesson_id=lesson_a)
+            assert exc_pre_516.value.status_code == 503
+            lib_started = quiz_service.start_session(user_id=_USER, bank_id=_BANK)
+            assert lib_started["session_id"] == _SESS
+    finally:
+        course_outline.clear_course_lesson_binding_cache()

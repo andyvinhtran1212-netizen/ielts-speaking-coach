@@ -254,7 +254,7 @@ export function validQuizResume(value, bank) {
  * @returns {import('../types/api').paths['/api/quiz/sessions']['post']['requestBody']['content']['application/json']}
  */
 export function quizStartBody(bank, review, courseLessonId = null) {
-  const lessonId = !(review && bank.managed) && typeof courseLessonId === 'string' && validUuid(courseLessonId.trim())
+  const lessonId = !review && typeof courseLessonId === 'string' && validUuid(courseLessonId.trim())
     ? courseLessonId.trim() : null;
   return { bank_id: bank.bank.id, kind: 'run', ...(bank.managed ? {
     grammar_revision: bank.managed.revision, admission_kind: review ? 'review' : 'run',

@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import math
 import re
+import time
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -25,6 +26,8 @@ LESSON_COLUMNS = ("id, course_id, stage_no, stage_title, lesson_no, lesson_code,
                   "video_source, video_seconds, practice_bank_id, is_preview")
 _PAGE = 1000
 _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+_COURSE_LESSON_BINDING_TTL_SECONDS = 15.0
+_course_lesson_binding_cache: tuple[Any, bool, float] | None = None
 
 
 _MISSING_TABLE = {
@@ -214,6 +217,49 @@ def fetch_openable_practice_bank(bank_id: Optional[str], db: Any = None) -> Opti
         return None
     bank = fetch_quiz_banks([str(bank_id)], db=db).get(str(bank_id))
     return bank if is_openable_practice_bank(bank) else None
+
+
+def clear_course_lesson_binding_cache() -> None:
+    """Clear the cached 516 readiness probe result (used in tests)."""
+    global _course_lesson_binding_cache
+    _course_lesson_binding_cache = None
+
+
+def is_course_lesson_binding_schema_error(exc: BaseException) -> bool:
+    """True when PostgREST/PostgreSQL reports migration 516 is not yet active."""
+    code = str(getattr(exc, "code", "") or "").upper()
+    text = (str(exc) + " " + str(getattr(exc, "message", "") or "")).lower()
+    if code in {"PGRST204", "42703"} and "course_lesson_id" in text:
+        return True
+    if code in {"PGRST202", "42883"} and "grammar_quiz_start_service" in text:
+        return True
+    if ("pgrst204" in text or "42703" in text or "column" in text or "schema cache" in text) and "course_lesson_id" in text:
+        return True
+    return ("pgrst202" in text or "42883" in text or "could not find the function" in text) and "grammar_quiz_start_service" in text
+
+
+def is_course_lesson_binding_ready(*, db: Any = None) -> bool:
+    """Return True once ``quiz_sessions.course_lesson_id`` (migration 516) is visible.
+
+    Caches pre-516 negative and positive readiness briefly (15s) per client instance
+    so pre-516 deploys degrade safely while staging/prod activate immediately after
+    applying migration 516 and reloading PostgREST schema.
+    """
+    global _course_lesson_binding_cache
+    client = db or supabase_admin
+    now = time.monotonic()
+    cached = _course_lesson_binding_cache
+    if cached is not None and cached[0] is client and now < cached[2]:
+        return cached[1]
+    try:
+        client.table("quiz_sessions").select("course_lesson_id").limit(0).execute()
+    except Exception as exc:  # noqa: BLE001
+        if is_course_lesson_binding_schema_error(exc):
+            _course_lesson_binding_cache = (client, False, now + _COURSE_LESSON_BINDING_TTL_SECONDS)
+            return False
+        raise
+    _course_lesson_binding_cache = (client, True, now + _COURSE_LESSON_BINDING_TTL_SECONDS)
+    return True
 
 
 def _count_questions(bank_id: Optional[str]) -> Optional[int]:
@@ -415,6 +461,12 @@ def today_course_state(user_id: str) -> tuple[Optional[dict[str, Any]], Optional
         else:
             course_id, lessons, (lesson, position), _, _ = max(candidates, key=lambda c: c[4] or floor)
         course = courses.get(course_id) or {}
+        practice_bank_id = lesson.get("practice_bank_id")
+        practice_items = (
+            _count_questions(practice_bank_id)
+            if practice_bank_id and is_course_lesson_binding_ready(db=supabase_admin)
+            else None
+        )
         return {
             "course_code": course.get("code"),
             "course_title": course.get("name"),
@@ -426,7 +478,7 @@ def today_course_state(user_id: str) -> tuple[Optional[dict[str, Any]], Optional
             "title": lesson.get("title"),
             "video_seconds": lesson.get("video_seconds"),
             "video_position_seconds": position,
-            "practice_items": _count_questions(lesson.get("practice_bank_id")),
+            "practice_items": practice_items,
         }, None
     if not completed_candidates:
         return None, None
