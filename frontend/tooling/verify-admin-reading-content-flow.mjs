@@ -17,7 +17,7 @@ const browser = await launch();
 const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
 await context.addInitScript(([key, value]) => localStorage.setItem(key, value), [storageKey(SB), session]);
 const page = await context.newPage();
-const requests = []; const writes = []; const errors = [];
+const requests = []; const writes = []; const errors = []; const apiEvents = [];
 let failCanonicalReadback = false;
 page.on('pageerror', (error) => errors.push(String(error)));
 page.on('request', (request) => {
@@ -35,7 +35,10 @@ await page.route('**/*', async (route) => {
   if (url.startsWith(BASE) || url.startsWith('data:') || url.startsWith('about:')) return route.continue();
   if (/unpkg\.com|jsdelivr\.net|fonts\.(googleapis|gstatic)\.com/.test(url)) return route.continue();
   const parsed = new URL(url); const method = request.method();
-  const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+  const json = (body, status = 200) => {
+    apiEvents.push({ method, path: `${parsed.pathname}${parsed.search}`, status });
+    return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+  };
   if (parsed.pathname === '/auth/me') return json({ id: adminId, email: 'reading-content@local', role: 'admin' });
   if (parsed.pathname === '/admin/reading/content/import' && method === 'POST') {
     if (parsed.searchParams.get('dry_run') !== 'true') return json({ detail: 'commit must not run during drag-drop dry-run' }, 400);
@@ -92,11 +95,30 @@ check('row và action L3 render đúng', await page.getByText('Academic Test 1',
 check('preview dùng canonical native route', (await page.getByRole('link', { name: 'Xem trước' }).getAttribute('href'))?.startsWith('/admin/reading/preview?test_id=') === true);
 check('mobile card-table không tràn ngang', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && getComputedStyle(document.querySelector('.arc-table thead')).display === 'none'));
 
+const visStartIndex = apiEvents.length;
 await page.getByRole('button', { name: 'Ẩn khỏi web' }).click();
 await page.getByRole('dialog').getByRole('button', { name: 'Xác nhận' }).click();
 await page.getByText('Đã ẩn đề khỏi kho tự luyện.', { exact: true }).waitFor();
+const visEvents = apiEvents.slice(visStartIndex).filter((event) => event.path.startsWith('/admin/reading/content'));
+const visOrderedOk = (
+  visEvents.length === 3
+  && visEvents[0].method === 'PATCH'
+  && visEvents[0].path === '/admin/reading/content/tests/AVR-READ-001/visibility'
+  && visEvents[0].status === 200
+  && visEvents[1].method === 'GET'
+  && visEvents[1].path === '/admin/reading/content?library=l3_test&identity=AVR-READ-001&limit=1&offset=0'
+  && visEvents[1].status === 200
+  && visEvents[2].method === 'GET'
+  && visEvents[2].path === '/admin/reading/content?limit=25&offset=0'
+  && visEvents[2].status === 200
+);
+const visUiUpdated = (
+  await page.getByRole('button', { name: 'Mở công khai', exact: true }).count() === 1
+  && await page.getByRole('button', { name: 'Ẩn khỏi web', exact: true }).count() === 0
+  && await page.getByText('Đang ẩn', { exact: true }).count() === 1
+);
 check('mutation visibility đúng endpoint', writes.includes('PATCH /admin/reading/content/tests/AVR-READ-001/visibility'));
-check('sau write có canonical readback riêng rồi reload', requests.filter((value) => value.startsWith('GET /admin/reading/content?') && !value.includes('_rsc=')).length >= 3);
+check('sau write có PATCH 200 -> identity GET 200 -> list GET 200 và cập nhật UI Mở công khai', visOrderedOk && visUiUpdated);
 
 failCanonicalReadback = true;
 await page.getByRole('button', { name: 'Khóa', exact: true }).click();

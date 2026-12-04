@@ -510,12 +510,90 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
       await waitFor(() => expect(upload).toHaveBeenCalledTimes(4));
       expect(await screen.findByRole('button', { name: 'Lưu và xác minh' })).toBeTruthy();
 
-      // Post-ACK DELETE readback 403 closes dialog and reports ACK + readback warning (never "Không có quyền xóa").
+      // Post-ACK DELETE readback 403 closes dialog, reports ACK + readback warning (never "Không có quyền xóa"), and disables row actions until refresh succeeds.
       fireEvent.click(within(within(previewView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Xóa' }));
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
       expect(await screen.findByText(/Đã nhận ACK archive “L3 Conflict Test”, nhưng chưa đọc lại được trạng thái canonical/)).toBeTruthy();
       expect(screen.queryByRole('dialog')).toBeNull();
       expect(screen.queryByText('Không có quyền xóa (cần đăng nhập admin).')).toBeNull();
+      const unverifiedRowAfter403 = within(previewView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0];
+      for (const btnName of ['Ẩn khỏi web', 'Khóa', 'Chia sẻ', 'Sửa', 'Xóa']) {
+        expect((within(unverifiedRowAfter403).getByRole('button', { name: btnName }) as HTMLButtonElement).disabled).toBe(true);
+      }
+      getMock.mockResolvedValueOnce({ items: [{ ...l3, status: 'archived' }], total: 1, limit: 25, offset: 0 });
+      fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+      await waitFor(() => expect((within(within(previewView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Xóa' }) as HTMLButtonElement).disabled).toBe(false));
+
+      // Post-ACK DELETE with valid archived canonical readback + 503 list GET closes dialog, surfaces partial-refresh info banner (not green success), and disables row actions until refresh succeeds.
+      cleanup();
+      let listFails = false;
+      const l3Partial = { ...l3, status: 'published' };
+      const getPartial = vi.fn(async (url: string) => {
+        if (url.includes('identity=')) return { items: [{ ...l3Partial, status: 'archived' }], total: 1, limit: 1, offset: 0 };
+        if (listFails) throw Object.assign(new Error('Service Unavailable'), { status: 503 });
+        return { items: [l3Partial], total: 1, limit: 25, offset: 0 };
+      });
+      Object.defineProperty(window, 'api', {
+        configurable: true,
+        writable: true,
+        value: { get: getPartial, upload, deleteWith },
+      });
+      const partialView = render(<AdminReadingContent />);
+      await screen.findByText('L3 Conflict Test');
+      listFails = true;
+      fireEvent.click(within(within(partialView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Xóa' }));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+      expect(await screen.findByText(/Đã nhận ACK archive “L3 Conflict Test” và xác nhận canonical, nhưng chưa tải lại được danh sách thư viện/)).toBeTruthy();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.queryByText(/Đã archive; giữ nguyên/)).toBeNull();
+      expect(partialView.container.querySelector('.arc-banner.is-success')).toBeNull();
+      const unverifiedRowAfter503 = within(partialView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0];
+      for (const btnName of ['Ẩn khỏi web', 'Khóa', 'Chia sẻ', 'Sửa', 'Xóa']) {
+        expect((within(unverifiedRowAfter503).getByRole('button', { name: btnName }) as HTMLButtonElement).disabled).toBe(true);
+      }
+
+      // M2: Switching tabs while post-DELETE canonical readback is deferred must keep active tab rows intact without stale load clobbering.
+      cleanup();
+      mocks.params = new URLSearchParams();
+      let resolveIdentity!: (value: unknown) => void;
+      const getTabSwitch = vi.fn(async (url: string) => {
+        if (url.includes('identity=tab-l2')) {
+          return new Promise((resolve) => { resolveIdentity = resolve; });
+        }
+        if (url.includes('library=l3_test')) {
+          return { items: [l3], total: 1, limit: 25, offset: 0 };
+        }
+        return { items: [contentItem({ id: 'tab-l2-id', slug: 'tab-l2', library: 'l2_skill', title: 'Tab L2 Row' })], total: 1, limit: 25, offset: 0 };
+      });
+      const deleteTabSwitch = vi.fn().mockResolvedValue({ action: 'deleted', slug: 'tab-l2' });
+      Object.defineProperty(window, 'api', {
+        configurable: true,
+        writable: true,
+        value: { get: getTabSwitch, deleteWith: deleteTabSwitch },
+      });
+      const tabView = render(<AdminReadingContent />);
+      await screen.findByText('Tab L2 Row');
+      fireEvent.click(within(within(tabView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Xóa' }));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(typeof resolveIdentity).toBe('function'));
+
+      // User switches tab to L3 Test while identity GET is still deferred.
+      fireEvent.click(screen.getByRole('tab', { name: 'L3 Test' }));
+      mocks.params = new URLSearchParams('library=l3_test');
+      tabView.rerender(<AdminReadingContent />);
+      expect(await screen.findByText('L3 Conflict Test')).toBeTruthy();
+
+      // Now deferred identity GET resolves: must not reload old tab or wipe active L3 Test rows.
+      const listCallsBeforeResolve = getTabSwitch.mock.calls.filter(([u]) => !String(u).includes('identity=')).length;
+      await act(async () => {
+        resolveIdentity({ items: [], total: 0, limit: 1, offset: 0 });
+        for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0));
+      });
+      const listCallsAfterResolve = getTabSwitch.mock.calls.filter(([u]) => !String(u).includes('identity=')).length;
+      expect(listCallsAfterResolve).toBe(listCallsBeforeResolve);
+      expect(screen.getByText('L3 Conflict Test')).toBeTruthy();
+      expect(screen.queryByText('Tab L2 Row')).toBeNull();
     } finally {
       window.removeEventListener('aver:session-expired', onExpired);
       vi.unstubAllGlobals();
