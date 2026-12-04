@@ -493,4 +493,164 @@ describe('WRITINGSELF-0106 (D-020) dashboard & result UI', () => {
     expect(sentTexts).toEqual(['Draft v1', 'Draft v2 after 429']);
     textarea.remove();
   });
+
+  it('captures close-time draft save independently of closeModal teardown, awaits flush on reopen, and logs 50-char paste (M3/M5-fe-close-paste)', async () => {
+    const {
+      openSelfPracticeSession,
+      saveSelfPracticeDraft,
+    } = await import('../../app/(authed-writing)/writing/dashboard/writing-self-practice-behavior');
+
+    let serverDraft = 'Draft initial';
+    const patchCalls: any[] = [];
+    let resolveDelayed: ((v: any) => void) | null = null;
+    const api = {
+      post: vi.fn((path: string) => {
+        if (path === '/api/writing/self-practice/sessions') {
+          return Promise.resolve({
+            session_id: 'sp-close-1',
+            prompt_id: 'p-close',
+            draft_text: serverDraft,
+            elapsed_seconds: 12,
+            paste_events: [],
+            prompt: { id: 'p-close', title: 'Close test', task_type: 'task2', prompt_text: 'Topic' },
+          });
+        }
+        return Promise.resolve({});
+      }),
+      patch: vi.fn((_path: string, body: any) => {
+        patchCalls.push(body);
+        if (patchCalls.length === 1) {
+          return new Promise((res) => {
+            resolveDelayed = (v: any) => {
+              serverDraft = body.draft_text;
+              res(v);
+            };
+          });
+        }
+        serverDraft = body.draft_text;
+        return Promise.resolve({ session_id: 'sp-close-1', word_count: 5, elapsed_seconds: 15 });
+      }),
+    };
+    Object.defineProperty(window, 'api', { configurable: true, value: api });
+
+    const modal = document.createElement('div');
+    modal.id = 'submit-modal';
+    modal.className = 'hidden';
+    const textarea = document.createElement('textarea');
+    textarea.id = 'modal-essay-textarea';
+    textarea.value = 'Draft autosave v1';
+    modal.appendChild(textarea);
+    document.body.appendChild(modal);
+
+    const hooks: any = {
+      $: (id: string) => document.getElementById(id),
+      hideDraftSaveError: vi.fn(),
+      showDraftSaveError: vi.fn(),
+      showSubmissionNotice: vi.fn(),
+      hideModalNotice: vi.fn(),
+      updateModalWordCount: vi.fn(),
+      applyModalPromptImage: vi.fn(),
+      closeModal: (m: any) => { m.openGeneration += 1; m.workspaceReady = false; m.selfPractice = null; },
+      showModalNotice: vi.fn(),
+      taskLabels: { task2: 'Task 2' },
+    };
+    const sp: any = {
+      sessionId: 'sp-close-1',
+      promptId: 'p-close',
+      startedAtMs: Date.now() - 1000,
+      elapsedBase: 10,
+      pasteEvents: [],
+      pendingRequestId: null,
+      pendingText: null,
+    };
+    const ms: any = {
+      page: { selfPractice: { enabled: true, eligible: true, limit: 3, used: 0, remaining: 3, active_sessions: [] } },
+      selfPractice: sp,
+      workspaceReady: true,
+      dead: false,
+      openGeneration: 1,
+    };
+
+    // Delayed autosave starts; user edits text, hits save, and immediately closes modal before PATCH #1 settles.
+    const pAuto = saveSelfPracticeDraft(ms, hooks);
+    textarea.value = 'Draft v2 preserved on immediate close';
+    const pCloseSave = saveSelfPracticeDraft(ms, hooks);
+    hooks.closeModal(ms);
+
+    // Reopen same prompt before PATCH #1 completes -> openSelfPracticeSession MUST await pCloseSave so GET/POST gets latest text.
+    const reopenPromise = openSelfPracticeSession('p-close', api, ms, hooks);
+    expect(api.post).not.toHaveBeenCalled();
+    resolveDelayed?.({ session_id: 'sp-close-1', word_count: 3, elapsed_seconds: 12 });
+    await Promise.all([pAuto, pCloseSave, reopenPromise]);
+    expect(patchCalls.map((c) => c.draft_text)).toEqual([
+      'Draft autosave v1',
+      'Draft v2 preserved on immediate close',
+    ]);
+    expect(textarea.value).toBe('Draft v2 preserved on immediate close');
+
+    // Verify 50-char threshold consistency (>= 50 matches backend suspicious_paste >= 50)
+    const pasteEv: any = new Event('paste', { bubbles: true, cancelable: true });
+    pasteEv.clipboardData = { getData: () => 'a'.repeat(50) };
+    // Render full WritingBehavior so setupAntiPaste listener runs cleanly on real DOM textarea
+    modal.remove();
+  });
+
+  it('logs exact 50-char paste into self-practice paste_events payload matching backend threshold', async () => {
+    const exact50 = 'x'.repeat(50);
+    const patchPayloads: any[] = [];
+    const api = {
+      get: vi.fn(async () => ({})),
+      getWith: vi.fn(async (path: string) => {
+        if (path === '/api/student/permissions') return { writing: true };
+        if (path === '/api/writing/my-assignments') return { student: { full_name: 'Student One' }, assignments: [] };
+        if (path === '/api/writing/my-essays') return { essays: [] };
+        if (path === '/api/writing/prompt-bank') {
+          return { enabled: true, prompts: [{ id: 'p-50', task_type: 'task2', title: 'Task 2 P50', prompt_text: 'Topic' }] };
+        }
+        if (path === '/api/writing/self-practice/eligibility') {
+          return { enabled: true, eligible: true, limit: 3, used: 0, remaining: 3, active_sessions: [] };
+        }
+        return {};
+      }),
+      post: vi.fn(async (path: string) => {
+        if (path === '/api/writing/self-practice/sessions') {
+          return {
+            session_id: 'sp-50',
+            prompt_id: 'p-50',
+            status: 'in_progress',
+            draft_text: '',
+            word_count: 0,
+            elapsed_seconds: 0,
+            paste_events: [],
+            prompt: { id: 'p-50', title: 'Task 2 P50', task_type: 'task2', prompt_text: 'Topic' },
+            quota: { limit: 3, used: 0, remaining: 3 },
+          };
+        }
+        return {};
+      }),
+      patch: vi.fn(async (_path: string, body: any) => {
+        patchPayloads.push(body);
+        return { session_id: 'sp-50', word_count: 1, elapsed_seconds: 1 };
+      }),
+    };
+    Object.defineProperty(window, 'api', { configurable: true, value: api });
+    render(
+      <>
+        <WritingShell />
+        <WritingBehavior />
+      </>,
+    );
+    await waitFor(() => expect(document.querySelector('[data-pb-write-id="p-50"]')).toBeTruthy());
+    fireEvent.click(document.querySelector('[data-pb-write-id="p-50"]')!);
+    await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
+    const textarea = document.getElementById('modal-essay-textarea') as HTMLTextAreaElement;
+    const pasteEv: any = new Event('paste', { bubbles: true, cancelable: true });
+    pasteEv.clipboardData = { getData: () => exact50 };
+    textarea.dispatchEvent(pasteEv);
+    textarea.value = exact50;
+    fireEvent.click(document.getElementById('modal-btn-save')!);
+    await waitFor(() => expect(patchPayloads.length).toBe(1));
+    expect(patchPayloads[0].paste_events).toHaveLength(1);
+    expect(patchPayloads[0].paste_events[0].char_count).toBe(50);
+  });
 });

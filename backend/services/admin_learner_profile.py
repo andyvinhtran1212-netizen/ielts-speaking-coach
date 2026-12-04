@@ -385,18 +385,25 @@ def scores(person: Person) -> dict[str, Any]:
                 if band is not None and rv.get("released_at"):
                     mock.append({"at": _iso(rv["released_at"]), "band": band})
     if person.student_id:
-        from services.writing_self_practice import filter_committed_essays, run_committed_essay_query
+        from services.writing_self_practice import (
+            apply_committed_essay_filter,
+            filter_committed_essays,
+            run_committed_essay_filtered,
+        )
 
         rows = filter_committed_essays(
-            run_committed_essay_query(
-                lambda extra: _paged(
-                    lambda: supabase_admin.table("writing_essays")
-                    .select(
-                        f"id, is_flagged, delivered_at{extra}, "
-                        "writing_feedback:writing_feedback_current(overall_band_score)"
-                    )
-                    .eq("student_id", person.student_id).eq("status", "delivered")
-                    .is_("deleted_at", "null").is_("sitting_id", "null").order("id")
+            run_committed_essay_filtered(
+                lambda extra, flt: _paged(
+                    lambda: apply_committed_essay_filter(
+                        supabase_admin.table("writing_essays")
+                        .select(
+                            f"id, is_flagged, delivered_at{extra}, "
+                            "writing_feedback:writing_feedback_current(overall_band_score)"
+                        )
+                        .eq("student_id", person.student_id).eq("status", "delivered")
+                        .is_("deleted_at", "null").is_("sitting_id", "null"),
+                        flt,
+                    ).order("id")
                 )
             )
         )

@@ -1067,7 +1067,7 @@ BEGIN
                OR s.submit_lease_expires_at IS NULL
                OR s.submit_lease_expires_at <= v_now
            )
-         ORDER BY q.created_at ASC
+         ORDER BY q.user_id ASC, q.created_at ASC, q.request_id ASC
          LIMIT v_lim
     LOOP
         PERFORM pg_catalog.pg_advisory_xact_lock(

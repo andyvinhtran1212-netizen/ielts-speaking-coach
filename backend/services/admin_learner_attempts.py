@@ -153,19 +153,26 @@ def _speaking(person: Person) -> list[dict]:
 
 
 def _writing(person: Person, student_ids: list[str]) -> list[dict]:
-    from services.writing_self_practice import filter_committed_essays, run_committed_essay_query
+    from services.writing_self_practice import (
+        apply_committed_essay_filter,
+        filter_committed_essays,
+        run_committed_essay_filtered,
+    )
 
     out = []
     for chunk in _chunks(student_ids):
         rows = filter_committed_essays(
-            run_committed_essay_query(
-                lambda extra: _paged(
-                    lambda c=chunk: supabase_admin.table("writing_essays")
-                    .select(
-                        f"id, task_type, status, is_flagged, created_at, delivered_at{extra}, "
-                        "writing_feedback:writing_feedback_current(overall_band_score)"
+            run_committed_essay_filtered(
+                lambda extra, flt, c=chunk: _paged(
+                    lambda c=c, flt=flt: apply_committed_essay_filter(
+                        supabase_admin.table("writing_essays")
+                        .select(
+                            f"id, task_type, status, is_flagged, created_at, delivered_at{extra}, "
+                            "writing_feedback:writing_feedback_current(overall_band_score)"
+                        )
+                        .in_("student_id", c).is_("deleted_at", "null").is_("sitting_id", "null"),
+                        flt,
                     )
-                    .in_("student_id", c).is_("deleted_at", "null").is_("sitting_id", "null")
                 )
             )
         )
@@ -249,15 +256,22 @@ def _repeated_errors(person: Person) -> Optional[list[dict]]:
     if not person.student_id:
         return None
     sid = person.student_id
-    from services.writing_self_practice import filter_committed_essays, run_committed_essay_query
+    from services.writing_self_practice import (
+        apply_committed_essay_filter,
+        filter_committed_essays,
+        run_committed_essay_filtered,
+    )
 
     essays = [
         str(e["id"])
         for e in filter_committed_essays(
-            run_committed_essay_query(
-                lambda extra: _paged(
-                    lambda: supabase_admin.table("writing_essays").select(f"id{extra}")
-                    .eq("student_id", sid).is_("deleted_at", "null")
+            run_committed_essay_filtered(
+                lambda extra, flt: _paged(
+                    lambda flt=flt: apply_committed_essay_filter(
+                        supabase_admin.table("writing_essays").select(f"id{extra}")
+                        .eq("student_id", sid).is_("deleted_at", "null"),
+                        flt,
+                    )
                 )
             )
         )

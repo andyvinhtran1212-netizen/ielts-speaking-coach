@@ -255,29 +255,27 @@ def _build_writing(sb, user_id: str, account_name: str = "") -> Dict[str, Any]:
     student_id = student["id"]
 
     from services.writing_self_practice import (
-        count_uncommitted_essays,
+        apply_committed_essay_filter,
         filter_committed_essays,
-        run_committed_essay_query,
+        run_committed_essay_filtered,
     )
 
-    essays_res = run_committed_essay_query(
-        lambda extra: (
-            sb.table("writing_essays")
-            .select(f"id, created_at, status, student_first_viewed_at{extra}", count="exact")
-            .eq("student_id", student_id)
-            .is_("deleted_at", "null")          # exclude soft-deleted from home counts
+    essays_res = run_committed_essay_filtered(
+        lambda extra, flt: (
+            apply_committed_essay_filter(
+                sb.table("writing_essays")
+                .select(f"id, created_at, status, student_first_viewed_at{extra}", count="exact")
+                .eq("student_id", student_id)
+                .is_("deleted_at", "null"),          # exclude soft-deleted from home counts
+                flt,
+            )
             .order("created_at", desc=True)
             .limit(50)
             .execute()
         )
     )
     rows = filter_committed_essays(essays_res.data or [])
-    uncommitted_total = count_uncommitted_essays(sb, student_id=str(student_id))
-    total = (
-        max(0, essays_res.count - uncommitted_total)
-        if essays_res.count is not None
-        else len(rows)
-    )
+    total = essays_res.count if essays_res.count is not None else len(rows)
 
     # R2b — "N bài mới": delivered essays the student hasn't opened/exported yet
     # (deleted already excluded by the filter above).
@@ -298,15 +296,18 @@ def _build_writing(sb, user_id: str, account_name: str = "") -> Dict[str, Any]:
     # avoids a misleading band from a non-delivered draft.
     last_band: Optional[float] = None
     try:
-        delivered_res = run_committed_essay_query(
-            lambda extra: (
-                sb.table("writing_essays")
-                .select(f"id{extra}")
-                .eq("student_id", student_id)
-                .eq("status", "delivered")
-                .is_("deleted_at", "null")          # exclude soft-deleted
+        delivered_res = run_committed_essay_filtered(
+            lambda extra, flt: (
+                apply_committed_essay_filter(
+                    sb.table("writing_essays")
+                    .select(f"id{extra}")
+                    .eq("student_id", student_id)
+                    .eq("status", "delivered")
+                    .is_("deleted_at", "null"),          # exclude soft-deleted
+                    flt,
+                )
                 .order("created_at", desc=True)
-                .limit(10)
+                .limit(1)
                 .execute()
             )
         )

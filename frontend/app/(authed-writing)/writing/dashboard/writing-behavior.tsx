@@ -1514,7 +1514,7 @@ function setupAntiPaste(textarea: HTMLTextAreaElement, ms: ModalState, on: Liste
       return;
     }
 
-    if (len > PASTE_LOG_THRESHOLD && ms.selfPractice) {
+    if (len >= PASTE_LOG_THRESHOLD && ms.selfPractice) {
       recordSelfPracticePaste(ms.selfPractice, { char_count: len, timestamp: new Date().toISOString() });
       return;
     }

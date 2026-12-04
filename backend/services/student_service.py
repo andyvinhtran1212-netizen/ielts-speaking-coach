@@ -283,16 +283,23 @@ def get_student_with_history(student_id: str) -> dict:
     lookup_ok = _attach_cohort_memberships([student])
     student["cohort_lookup_failed"] = not lookup_ok
 
-    from services.writing_self_practice import filter_committed_essays, run_committed_essay_query
+    from services.writing_self_practice import (
+        apply_committed_essay_filter,
+        filter_committed_essays,
+        run_committed_essay_filtered,
+    )
 
-    er = run_committed_essay_query(
-        lambda extra: (
-            supabase_admin.table("writing_essays")
-            .select(f"id, task_type, status, analysis_level, created_at, delivered_at{extra}")
-            .eq("student_id", student_id)
-            .is_("deleted_at", "null")          # exclude soft-deleted from student history
+    er = run_committed_essay_filtered(
+        lambda extra, flt: (
+            apply_committed_essay_filter(
+                supabase_admin.table("writing_essays")
+                .select(f"id, task_type, status, analysis_level, created_at, delivered_at{extra}")
+                .eq("student_id", student_id)
+                .is_("deleted_at", "null"),          # exclude soft-deleted from student history
+                flt,
+            )
             .order("created_at", desc=True)
-            .limit(60)
+            .limit(50)
             .execute()
         )
     )

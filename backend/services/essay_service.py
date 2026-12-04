@@ -1282,6 +1282,25 @@ async def _bg_grade_essay(
             "provenance":               _grading_provenance(
                 job_id, primary_model, model, result),
         }
+        # [M2-feedback-cas] Fence running job ownership BEFORE mutating or GCing
+        # writing_feedback so a superseded worker can never alter feedback versions.
+        persist_ts = _now()
+        if has_claimed_row:
+            still_owner = await asyncio.to_thread(
+                _fence_running_job_for_persist,
+                job_id,
+                attempt_no,
+                claim_started_at,
+                persist_ts,
+            )
+            if not still_owner:
+                logger.warning(
+                    "[grade %s] attempt %d CAS lost before feedback persist — abandoning result",
+                    essay_id, attempt_no,
+                )
+                return
+            claim_started_at = persist_ts
+
         # GV-1b — versioned write. First grade → version 1; regrade → next
         # version (kept, NOT overwriting prior versions, so they stay
         # compare-able). Idempotent on job_id: a re-invoked BG task for the same
@@ -1318,23 +1337,6 @@ async def _bg_grade_essay(
         # writing_feedback flat columns already carry single-pass
         # tokens / cost / duration). Empty dicts skipped to avoid
         # unnecessary writes.
-        persist_ts = _now()
-        if has_claimed_row:
-            still_owner = await asyncio.to_thread(
-                _fence_running_job_for_persist,
-                job_id,
-                attempt_no,
-                claim_started_at,
-                persist_ts,
-            )
-            if not still_owner:
-                logger.warning(
-                    "[grade %s] attempt %d CAS lost before essay commit — abandoning result",
-                    essay_id, attempt_no,
-                )
-                return
-            claim_started_at = persist_ts
-
         essay_update: dict = {"status": "graded", "error_message": None}
         if result.tier_metadata:
             essay_update["grading_tier_metadata"] = result.tier_metadata
@@ -1506,7 +1508,9 @@ def _mark_failed(
             if expected_attempt_count is not None:
                 final_q = final_q.eq("attempt_count", expected_attempt_count)
             final_q = final_q.eq("started_at", fence_ts)
-        final_q.execute()
+        final_res = final_q.execute()
+        if enforce_cas and has_cas and not (final_res.data or []):
+            return False
     except Exception as inner:
         logger.error("[grade %s] failure-state write also failed: %s", essay_id, inner)
         return False
@@ -1580,6 +1584,7 @@ def _reap_uncommitted_self_practice_orphans_sync(now: datetime) -> None:
             .eq("is_self_practice", True)
             .eq("self_practice_committed", False)
             .lt("created_at", orphan_cutoff)
+            .order("created_at")
             .limit(50)
             .execute()
         ).data or []
@@ -1709,7 +1714,7 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
         try:
             er = (
                 supabase_admin.table("writing_essays")
-                .select("status, grading_tier, selected_model, deleted_at")
+                .select("status, grading_tier, selected_model, deleted_at, error_message")
                 .eq("id", essay_id).limit(1).execute()
             ).data
             essay = er[0] if er else {}
@@ -1719,7 +1724,21 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
             if essay.get("deleted_at"):
                 summary["skipped"] += 1
                 continue
-            if essay.get("status") not in _REAPER_RECOVERABLE_ESSAY_STATUSES:
+            essay_status = essay.get("status")
+            jp = job.get("job_payload") or {}
+            job_restore = jp.get("restore_status") if isinstance(jp, dict) else None
+            is_recoverable_inflight = essay_status in _REAPER_RECOVERABLE_ESSAY_STATUSES
+            # [M2-terminal-cas] Reconcile interrupted terminal failure where
+            # _mark_failed updated writing_essays but final_q failed/dropped.
+            is_interrupted_terminal = (
+                essay_status == "failed"
+                or (
+                    job_restore in _RESTORABLE_STATUSES
+                    and essay_status == job_restore
+                    and bool(essay.get("error_message"))
+                )
+            )
+            if not is_recoverable_inflight and not is_interrupted_terminal:
                 summary["skipped"] += 1          # resolved between query and now
                 continue
             # Precise staleness on the latest claim time (started_at, refreshed on
@@ -1734,13 +1753,35 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
 
             attempt_no = int(job.get("attempt_count") or 0)
             max_attempts = int(job.get("max_attempts") or settings.WRITING_GRADING_MAX_ATTEMPTS)
+            if is_interrupted_terminal:
+                stuck_exc = RuntimeError(
+                    essay.get("error_message")
+                    or "reconciling interrupted terminal writing job failure"
+                )
+                marked = await asyncio.to_thread(
+                    _mark_failed,
+                    essay_id,
+                    job_id,
+                    stuck_exc,
+                    kind="InterruptedTerminal",
+                    restore_status=job_restore if essay_status != "failed" else None,
+                    expected_job_status=job.get("status"),
+                    expected_attempt_count=attempt_no if job.get("attempt_count") is not None else None,
+                    expected_started_at=job["started_at"] if "started_at" in job else _UNSET,
+                    enforce_cas=True,
+                )
+                if not marked:
+                    summary["skipped"] += 1
+                    continue
+                observed_essays.add(essay_id)
+                summary["failed"] += 1
+                continue
+
             # Attribute the StuckTimeout to the model the stuck attempt ACTUALLY
             # ran — a final attempt would have switched to the fallback model, so
             # logging the primary here would skew the per-model failure metrics.
             primary_model = essay.get("selected_model") or ""
             model = _model_for_attempt(primary_model, max(attempt_no, 1), max_attempts)
-            jp = job.get("job_payload") or {}
-            job_restore = jp.get("restore_status") if isinstance(jp, dict) else None
             stuck_exc = RuntimeError(
                 "grading job stuck past timeout (process likely died mid-grade)"
             )
@@ -2556,20 +2597,27 @@ def get_student_summary(student_id: str) -> dict:
         raise HTTPException(404, "Student not found")
     student = sr.data[0]
 
-    from services.writing_self_practice import filter_committed_essays, run_committed_essay_query
+    from services.writing_self_practice import (
+        apply_committed_essay_filter,
+        filter_committed_essays,
+        run_committed_essay_filtered,
+    )
 
-    essays_resp = run_committed_essay_query(
-        lambda extra: (
-            supabase_admin.table("writing_essays")
-            .select(
-                "id, status, is_flagged, task_type, created_at, delivered_at, "
-                f"regrade_count, last_regraded_at{extra}, "
-                "writing_feedback:writing_feedback_current(overall_band_score)"
+    essays_resp = run_committed_essay_filtered(
+        lambda extra, flt: (
+            apply_committed_essay_filter(
+                supabase_admin.table("writing_essays")
+                .select(
+                    "id, status, is_flagged, task_type, created_at, delivered_at, "
+                    f"regrade_count, last_regraded_at{extra}, "
+                    "writing_feedback:writing_feedback_current(overall_band_score)"
+                )
+                .eq("student_id", str(student_id))
+                .is_("deleted_at", "null"),
+                flt,
             )
-            .eq("student_id", str(student_id))
-            .is_("deleted_at", "null")
             .order("created_at", desc=True)
-            .limit(40)
+            .limit(20)
             .execute()
         )
     )

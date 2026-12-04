@@ -165,6 +165,10 @@ function errDetail(err: any): { errorCode: string | null; message: string } {
   return { errorCode, message };
 }
 
+const _sessionSaveQueue = new Map<string, Promise<void>>();
+const _sessionSaveSeq = new Map<string, number>();
+const _promptSaveQueue = new Map<string, Promise<void>>();
+
 export async function openSelfPracticeSession(
   promptId: string,
   api: any,
@@ -217,6 +221,10 @@ export async function openSelfPracticeSession(
   $('modal-content')?.classList.add('hidden');
 
   try {
+    const pendingPromptSave = _promptSaveQueue.get(promptId);
+    if (pendingPromptSave) {
+      await pendingPromptSave.catch(() => {});
+    }
     const session: any = await api.post('/api/writing/self-practice/sessions', { prompt_id: promptId });
     if (!isCurrent()) return;
     if (!session || !session.session_id) throw new Error('Máy chủ không trả về phiên tự luyện.');
@@ -313,37 +321,44 @@ export async function saveSelfPracticeDraft(ms: any, hooks: SelfPracticeUiHooks)
   const { $, hideDraftSaveError, showDraftSaveError } = hooks;
   const generation = ms.openGeneration;
   const isCurrent = () => !ms.dead && ms.workspaceReady && ms.openGeneration === generation && ms.selfPractice === sp;
-  const seq = (sp.saveSeq = (sp.saveSeq || 0) + 1);
-  const prev = sp.saveQueue;
+  const sessionId = sp.sessionId;
+  const promptId = sp.promptId;
+  const api = (window as any).api;
+  const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
+  const payload = {
+    draft_text: textarea ? textarea.value || '' : '',
+    elapsed_seconds: currentSelfPracticeElapsed(sp),
+    paste_events: sp.pasteEvents.slice(-200),
+  };
+  const seq = (_sessionSaveSeq.get(sessionId) || 0) + 1;
+  _sessionSaveSeq.set(sessionId, seq);
+  sp.saveSeq = seq;
+  const prev = _sessionSaveQueue.get(sessionId) || sp.saveQueue || null;
 
   const execSave = async () => {
-    if (!isCurrent()) return;
+    const showUi = () => isCurrent() && _sessionSaveSeq.get(sessionId) === seq;
     const pending = $('modal-save-pending');
     const saved = $('modal-save-status');
-    const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
-    if (pending) pending.classList.remove('hidden');
-    if (saved) saved.classList.add('hidden');
+    if (showUi()) {
+      if (pending) pending.classList.remove('hidden');
+      if (saved) saved.classList.add('hidden');
+    }
 
     try {
-      const reply: any = await (window as any).api.patch(
-        `/api/writing/self-practice/sessions/${encodeURIComponent(sp.sessionId)}/draft`,
-        {
-          draft_text: textarea ? textarea.value || '' : '',
-          elapsed_seconds: currentSelfPracticeElapsed(sp),
-          paste_events: sp.pasteEvents.slice(-200),
-        },
+      const reply: any = await api.patch(
+        `/api/writing/self-practice/sessions/${encodeURIComponent(sessionId)}/draft`,
+        payload,
       );
-      if (!isCurrent()) return;
-      if (!reply || reply.session_id !== sp.sessionId) {
+      if (!reply || reply.session_id !== sessionId) {
         throw new Error('Máy chủ chưa xác nhận bản nháp.');
       }
-      if (seq !== sp.saveSeq) return;
+      if (!showUi()) return;
       if (pending) pending.classList.add('hidden');
       if (saved) saved.classList.remove('hidden');
       hideDraftSaveError();
-      setTimeout(() => { if (isCurrent() && seq === sp.saveSeq && saved) saved.classList.add('hidden'); }, 2000);
+      setTimeout(() => { if (showUi() && saved) saved.classList.add('hidden'); }, 2000);
     } catch (err: any) {
-      if (!isCurrent() || seq !== sp.saveSeq) return;
+      if (!showUi()) return;
       if (pending) pending.classList.add('hidden');
       showDraftSaveError('Không lưu được bản nháp: ' + errDetail(err).message);
     }
@@ -351,8 +366,12 @@ export async function saveSelfPracticeDraft(ms: any, hooks: SelfPracticeUiHooks)
 
   const run = prev ? prev.catch(() => {}).then(execSave) : execSave();
   const tracked = run.finally(() => {
+    if (_sessionSaveQueue.get(sessionId) === tracked) _sessionSaveQueue.delete(sessionId);
+    if (_promptSaveQueue.get(promptId) === tracked) _promptSaveQueue.delete(promptId);
     if (sp.saveQueue === tracked) sp.saveQueue = null;
   });
+  _sessionSaveQueue.set(sessionId, tracked);
+  _promptSaveQueue.set(promptId, tracked);
   sp.saveQueue = tracked;
   await tracked;
 }

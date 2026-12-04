@@ -51,6 +51,7 @@ class _FakeTableQuery:
         self._op = "select"
         self._cols = cols
         self._count = count
+        self._head = bool(_kw.get("head", False))
         return self
 
     def insert(self, payload):
@@ -87,6 +88,10 @@ class _FakeTableQuery:
     def not_(self):
         return self
 
+    def or_(self, expr):
+        self._filters.append(("or", expr, None))
+        return self
+
     def gt(self, col, val):
         self._filters.append(("gt", col, val))
         return self
@@ -97,6 +102,10 @@ class _FakeTableQuery:
 
     def lt(self, col, val):
         self._filters.append(("lt", col, val))
+        return self
+
+    def lte(self, col, val):
+        self._filters.append(("lte", col, val))
         return self
 
     def order(self, col, desc=False):
@@ -134,6 +143,11 @@ class _FakeTableQuery:
                 return False
             if op == "lt" and (rv is None or str(rv) >= str(val)):
                 return False
+            if op == "lte" and (rv is None or str(rv) > str(val)):
+                return False
+            if op == "or" and "self_practice_committed.is.true" in str(col):
+                if row.get("is_self_practice") is True and row.get("self_practice_committed") is not True:
+                    return False
         return True
 
     def execute(self):
@@ -146,7 +160,9 @@ class _FakeTableQuery:
         })
         if self.store.simulate_pre_515 and self.table == "writing_essays":
             for missing_col in ("is_self_practice", "self_practice_committed"):
-                if missing_col in (self._cols or "") or any(c == missing_col for _, c, _ in self._filters):
+                if missing_col in (self._cols or "") or any(missing_col in str(c) for _, c, _ in self._filters):
+                    if self._head:
+                        raise _FakeAPIError("JSON could not be generated (empty HEAD 400)")
                     raise _FakeAPIError(f"42703: column writing_essays.{missing_col} does not exist")
         if self.store.fail_table == (self.table, self._op):
             raise RuntimeError(f"Injected failure on {self.table}.{self._op}")
@@ -1860,15 +1876,6 @@ def test_r4_m1_readers_m2_cas_m3_limit_and_quota_cleanup(env):
     cas_state["writing_essays"][0]["status"] = "pending"
     cas_state["update_calls"].clear()
 
-    def _stale_feedback_insert(self):
-        res = _orig_stateful_exec(self)
-        if self._t == "writing_feedback" and self._op == "insert":
-            # Simulate reaper takeover right after _owns_job returned True!
-            cas_state["writing_jobs"][0].update({"status": "running", "attempt_count": 2, "started_at": "2026-12-04T12:50:00+00:00"})
-        return res
-
-    _orig_stateful_exec = _StatefulQuery.execute
-
     class _MockGrader(essay_service.GraderTier if False else object):
         async def grade_essay(self, _cfg):
             from models.writing_feedback import WritingFeedback
@@ -1889,12 +1896,20 @@ def test_r4_m1_readers_m2_cas_m3_limit_and_quota_cleanup(env):
                 cost_usd=0.01, grading_duration_ms=100,
             )
 
+    _orig_owns_4b = essay_service._owns_job
+
+    def _seize_after_owns_4b(jid: str, att: int) -> bool:
+        ok = _orig_owns_4b(jid, att)
+        if ok:
+            cas_state["writing_jobs"][0].update({"status": "running", "attempt_count": 2, "started_at": "2026-12-04T12:50:00+00:00"})
+        return ok
+
     with patch.object(essay_service, "supabase_admin", db_m2), \
          patch.object(essay_service, "get_grader", return_value=_MockGrader()), \
+         patch.object(essay_service, "_owns_job", side_effect=_seize_after_owns_4b), \
          patch.object(essay_service, "get_recurring_patterns", return_value=None), \
          patch.object(essay_service, "get_band_trajectory", return_value=None), \
-         patch.object(essay_service, "observe_writing_background", new=AsyncMock()), \
-         patch.object(_StatefulQuery, "execute", _stale_feedback_insert):
+         patch.object(essay_service, "observe_writing_background", new=AsyncMock()):
         asyncio.run(essay_service._bg_grade_essay(e_cas, j_cas, cas_queued=True))
     assert cas_state["writing_essays"][0]["status"] == "grading"
     assert all(p.get("status") != "completed" for _, p, _ in cas_state["update_calls"])
@@ -1957,3 +1972,249 @@ def test_r4_m1_readers_m2_cas_m3_limit_and_quota_cleanup(env):
     assert cas_state["writing_essays"][0]["status"] == "failed"
     assert cas_state["writing_jobs"][0]["status"] == "failed"
     cas_state["fail_essay_update"] = False
+
+
+def test_r5_pre515_head_limit_filter_feedback_terminal_cas(env):
+    from routers import admin_overview
+    from services import admin_learner_directory, student_home_aggregator, student_service, student_skill_hub
+
+    # 1) [M1-pre515-head] Pre-515 schema (where HEAD throws empty 400): GET fallback works cleanly;
+    #    non-column DB errors still surface instead of turning into 0.
+    env.store.tables["writing_essays"] = [
+        {"id": str(uuid4()), "student_id": S1, "task_type": "task2", "status": "delivered",
+         "created_at": "2026-12-01T00:00:00Z", "delivered_at": "2026-12-01T01:00:00Z",
+         "student_first_viewed_at": None, "deleted_at": None, "sitting_id": None},
+    ]
+    env.store.simulate_pre_515 = True
+    assert writing_self_practice.count_uncommitted_essays(env.store) == 0
+    assert student_home_aggregator._build_writing(env.store, U1)["essays_count"] == 1
+    with patch.object(admin_overview, "supabase_admin", env.store), \
+         patch("routers.admin_overview.require_admin", new=AsyncMock(return_value={"id": "admin-1"})):
+        with TestClient(app) as client:
+            r_ov = client.get("/admin/overview", headers=_AUTH)
+            assert r_ov.status_code == 200
+            assert r_ov.json()["partial_failures"] == []
+            assert r_ov.json()["skills"]["writing"]["essays_total"] == 1
+    env.store.simulate_pre_515 = False
+
+    env.store.fail_table = ("writing_essays", "select")
+    with pytest.raises(RuntimeError):
+        writing_self_practice.count_uncommitted_essays(env.store)
+    env.store.fail_table = None
+
+    # 2) [M1-limit-before-filter] 11 newer provisional rows above 50 committed rows -> ALL 50 committed rows kept!
+    committed_50 = [
+        {
+            "id": str(uuid4()), "student_id": S1, "task_type": "task2", "prompt_text": f"C{i}",
+            "essay_text": _VALID_TEXT, "status": "delivered", "is_flagged": False,
+            "created_at": f"2026-12-01T00:{i:02d}:00Z", "delivered_at": f"2026-12-01T01:{i:02d}:00Z",
+            "student_first_viewed_at": None, "deleted_at": None, "sitting_id": None,
+            "is_self_practice": False, "self_practice_committed": True,
+            "analysis_level": 3, "grading_tier": "standard", "selected_model": "gemini-2.5-pro",
+            "writing_feedback": {"overall_band_score": 7.5},
+        }
+        for i in range(50)
+    ]
+    provisional_11 = [
+        {
+            "id": str(uuid4()), "student_id": S1, "task_type": "task2", "prompt_text": f"P{i}",
+            "essay_text": _VALID_TEXT, "status": "pending", "is_flagged": False,
+            "created_at": f"2026-12-04T12:{i:02d}:00Z", "delivered_at": None,
+            "student_first_viewed_at": None, "deleted_at": None, "sitting_id": None,
+            "is_self_practice": True, "self_practice_committed": False,
+            "analysis_level": 3, "grading_tier": "standard", "selected_model": "gemini-2.5-pro",
+        }
+        for i in range(11)
+    ]
+    env.store.tables["writing_essays"] = provisional_11 + committed_50
+    env.store.tables["writing_feedback_current"] = [
+        {"essay_id": e["id"], "overall_band_score": 7.5} for e in committed_50
+    ]
+    with patch.object(writing_self_practice, "count_uncommitted_essays", side_effect=AssertionError("must filter in single query")):
+        w_home = student_home_aggregator._build_writing(env.store, U1)
+        assert w_home["essays_count"] == 50
+    with patch.object(student_service, "supabase_admin", env.store), \
+         patch.object(student_service, "_listening_summary", return_value=None), \
+         patch.object(admin_learner_directory, "supabase_admin", env.store), \
+         patch.object(essay_service, "supabase_admin", env.store), \
+         patch.object(admin_overview, "supabase_admin", env.store), \
+         patch("routers.admin_overview.require_admin", new=AsyncMock(return_value={"id": "admin-1"})):
+        assert len(student_service.get_student_with_history(S1)["essay_history"]) == 50
+        assert len(student_skill_hub._history_for(env.store, U1, "writing")) == student_skill_hub.HISTORY_LIMIT
+        assert essay_service.get_student_summary(S1)["stats"]["total_essays"] == 20
+        assert admin_learner_directory._writing_bands(S1) == [7.5, 7.5, 7.5, 7.5]
+        with TestClient(app) as client:
+            ov = client.get("/admin/overview", headers=_AUTH).json()
+            assert ov["skills"]["writing"]["essays_total"] == 50
+            assert ov["skills"]["writing"]["feedback_pending"] == 0
+
+    # 3) [M2-feedback-cas] Job taken over immediately after _owns_job / during grader ->
+    #    ZERO writing_feedback writes or GCs and ZERO writing_essays pointer changes!
+    e_fb = str(uuid4())
+    j_fb = str(uuid4())
+    fb_state = {
+        "writing_essays": [{
+            "id": e_fb, "student_id": S1, "task_type": "task2", "prompt_text": "P",
+            "essay_text": _VALID_TEXT, "analysis_level": 3, "grading_tier": "standard",
+            "instructor_ai_tier": "standard", "form_of_address": "em", "selected_model": "gemini-2.5-pro",
+            "status": "pending", "is_self_practice": True, "deleted_at": None, "current_version": 1,
+        }],
+        "writing_jobs": [{
+            "id": j_fb, "essay_id": e_fb, "job_type": "analyze", "status": "queued",
+            "attempt_count": 0, "max_attempts": 3, "started_at": None, "created_at": "2026-12-04T00:00:00Z",
+        }],
+        "writing_feedback": [{
+            "id": str(uuid4()), "essay_id": e_fb, "version": 1, "overall_band_score": 6.5, "provenance": {"job_id": "prior"},
+        }],
+        "students": [{"id": S1, "user_id": U1}],
+        "fb_writes": [],
+        "essay_writes": [],
+        "fail_final_job_update": False,
+        "zero_final_job_update": False,
+    }
+
+    class _CASQuery:
+        def __init__(self, tbl):
+            self._t, self._op, self._p, self._f = tbl, "select", None, []
+        def select(self, *_a, **_k): self._op = "select"; return self
+        def insert(self, p): self._op = "insert"; self._p = p; return self
+        def update(self, p): self._op = "update"; self._p = p; return self
+        def delete(self): self._op = "delete"; return self
+        def eq(self, c, v): self._f.append(("eq", c, v)); return self
+        def in_(self, c, vs): self._f.append(("in_", c, set(vs))); return self
+        def is_(self, c, v): self._f.append(("is_", c, v)); return self
+        def lt(self, c, v): self._f.append(("lt", c, v)); return self
+        def order(self, *_a, **_k): return self
+        def limit(self, *_a, **_k): return self
+        def _match(self, r):
+            for op, c, v in self._f:
+                rv = r.get(c)
+                if op == "eq" and rv != v: return False
+                if op == "in_" and rv not in v: return False
+                if op == "is_" and ((v == "null" and rv is not None) or (v != "null" and rv != v)): return False
+                if op == "lt" and not (rv is not None and str(rv) < str(v)): return False
+            return True
+        def execute(self):
+            rows = fb_state.get(self._t, [])
+            if self._t == "writing_feedback" and self._op in ("insert", "update", "delete"):
+                fb_state["fb_writes"].append((self._op, dict(self._p or {})))
+            if self._t == "writing_essays" and self._op == "update":
+                fb_state["essay_writes"].append(dict(self._p or {}))
+            if self._t == "writing_jobs" and self._op == "update" and (self._p or {}).get("status") == "failed":
+                if fb_state["fail_final_job_update"]:
+                    raise RuntimeError("Injected final job write failure")
+                if fb_state["zero_final_job_update"]:
+                    return SimpleNamespace(data=[])
+            if self._op == "insert":
+                rec = dict(self._p); rows.append(rec); return SimpleNamespace(data=[rec])
+            if self._op == "update":
+                out = []
+                for r in rows:
+                    if self._match(r):
+                        r.update(dict(self._p)); out.append(dict(r))
+                return SimpleNamespace(data=out)
+            if self._op == "delete":
+                kept, deleted = [], []
+                for r in rows:
+                    (deleted if self._match(r) else kept).append(r)
+                fb_state[self._t] = kept
+                return SimpleNamespace(data=deleted)
+            return SimpleNamespace(data=[dict(r) for r in rows if self._match(r)])
+
+    class _CASDB:
+        def __init__(self):
+            self.rpcs: list[tuple[str, dict]] = []
+        def table(self, name):
+            if name == "writing_feedback_current":
+                name = "writing_feedback"
+            return _CASQuery(name)
+        def rpc(self, fn, params):
+            self.rpcs.append((fn, dict(params)))
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={"status": "released"}))
+
+    db_r5 = _CASDB()
+
+    class _TakeoverGrader:
+        async def grade_essay(self, _cfg):
+            from models.writing_feedback import WritingFeedback
+            fb = WritingFeedback(
+                overallBandScore=7.0, overallBandScoreSummary="OK",
+                keyTakeaways={"strengths": ["s"], "areasForImprovement": ["a"]},
+                criteriaFeedback={
+                    "mainCriterion": {"title": "TR", "explanation": ".", "feedback": ".", "bandScore": 7},
+                    "coherenceCohesion": {"title": "CC", "explanation": ".", "feedback": ".", "bandScore": 7},
+                    "lexicalResource": {"title": "LR", "explanation": ".", "feedback": ".", "bandScore": 7},
+                    "grammaticalRange": {"title": "GRA", "explanation": ".", "feedback": ".", "bandScore": 7},
+                },
+                mistakeAnalysis=[], aiContentAnalysis={"likelihood": 5, "explanation": "ok"}, improvedEssay="imp",
+            )
+            return SimpleNamespace(
+                feedback=fb, model_used="gemini-2.5-pro", grading_tier="standard",
+                tier_metadata={}, prompt_version="v1", tokens_input=10, tokens_output=10,
+                cost_usd=0.01, grading_duration_ms=100,
+            )
+
+    _orig_owns = essay_service._owns_job
+
+    def _seize_after_owns(jid: str, att: int) -> bool:
+        ok = _orig_owns(jid, att)
+        if ok:
+            fb_state["writing_jobs"][0].update({"attempt_count": 2, "started_at": "2026-12-04T13:50:00+00:00"})
+        return ok
+
+    with patch.object(essay_service, "supabase_admin", db_r5), \
+         patch.object(essay_service, "get_grader", return_value=_TakeoverGrader()), \
+         patch.object(essay_service, "_owns_job", side_effect=_seize_after_owns), \
+         patch.object(essay_service, "get_recurring_patterns", return_value=None), \
+         patch.object(essay_service, "get_band_trajectory", return_value=None), \
+         patch.object(essay_service, "observe_writing_background", new=AsyncMock()):
+        asyncio.run(essay_service._bg_grade_essay(e_fb, j_fb, cas_queued=True))
+    assert fb_state["fb_writes"] == []
+    assert fb_state["essay_writes"] == [{"status": "grading"}]
+    assert fb_state["writing_essays"][0]["current_version"] == 1
+
+    # 4a) [M2-terminal-cas] Exception on final writing_jobs write -> zero premature credit/quota release;
+    #     reaper reconciles interrupted terminal essay ('failed' + stuck job) and settles credit + quota once.
+    fb_state["writing_essays"][0]["status"] = "grading"
+    fb_state["writing_jobs"][0].update({"status": "running", "attempt_count": 3, "started_at": "2026-12-04T00:00:00+00:00"})
+    fb_state["fail_final_job_update"] = True
+    rel_calls: list[tuple] = []
+    with patch.object(essay_service, "supabase_admin", db_r5), \
+         patch.object(credits, "release_for_resource", side_effect=lambda *a, **k: rel_calls.append(a)):
+        ok_term = essay_service._mark_failed(
+            e_fb, j_fb, RuntimeError("boom"), kind="UnexpectedError",
+            expected_job_status="running", expected_attempt_count=3,
+            expected_started_at="2026-12-04T00:00:00+00:00", enforce_cas=True,
+        )
+    assert ok_term is False
+    assert fb_state["writing_essays"][0]["status"] == "failed"
+    assert fb_state["writing_jobs"][0]["status"] == "running"
+    assert rel_calls == []
+    assert db_r5.rpcs == []
+
+    fb_state["fail_final_job_update"] = False
+    with patch.object(essay_service, "supabase_admin", db_r5), \
+         patch.object(essay_service, "observe_writing_batch", new=AsyncMock()), \
+         patch.object(credits, "release_for_resource", side_effect=lambda *a, **k: rel_calls.append(a)):
+        rec_r5 = asyncio.run(essay_service.reap_stuck_grading_jobs(now=datetime.now(timezone.utc) + timedelta(hours=1)))
+    assert rec_r5["failed"] == 1
+    assert fb_state["writing_jobs"][0]["status"] == "failed"
+    assert len(rel_calls) == 1
+    assert [fn for fn, _ in db_r5.rpcs if fn == "fn_writing_self_practice_release"] == ["fn_writing_self_practice_release"]
+
+    # 4b) [M2-terminal-cas] 0-row final_q response (CAS lost between fence and final) -> zero settlement!
+    fb_state["writing_essays"][0]["status"] = "grading"
+    fb_state["writing_jobs"][0].update({"status": "running", "attempt_count": 3, "started_at": "2026-12-04T00:00:00+00:00"})
+    fb_state["zero_final_job_update"] = True
+    rel_calls.clear()
+    db_r5.rpcs.clear()
+    with patch.object(essay_service, "supabase_admin", db_r5), \
+         patch.object(credits, "release_for_resource", side_effect=lambda *a, **k: rel_calls.append(a)):
+        ok_zero = essay_service._mark_failed(
+            e_fb, j_fb, RuntimeError("boom"), kind="UnexpectedError",
+            expected_job_status="running", expected_attempt_count=3,
+            expected_started_at="2026-12-04T00:00:00+00:00", enforce_cas=True,
+        )
+    assert ok_zero is False
+    assert rel_calls == []
+    assert db_r5.rpcs == []

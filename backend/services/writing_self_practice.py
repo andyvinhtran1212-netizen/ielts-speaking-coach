@@ -63,10 +63,21 @@ def daily_limit() -> int:
     return max(int(getattr(settings, "WRITING_SELF_PRACTICE_DAILY_LIMIT", 3) or 3), 1)
 
 
+COMMITTED_ESSAY_OR_FILTER = "is_self_practice.is.false,self_practice_committed.is.true"
+
+
 def is_missing_column_error(exc: Exception, column: str = "is_self_practice") -> bool:
     """True only when PostgREST/PG rejects a column absent before migration 515."""
     msg = str(exc).lower()
     return column.lower() in msg and ("does not exist" in msg or "42703" in msg or "pgrst204" in msg)
+
+
+def is_missing_committed_filter_error(exc: Exception) -> bool:
+    """True only when PostgREST/PG rejects self-practice columns absent pre-515."""
+    return (
+        is_missing_column_error(exc, "self_practice_committed")
+        or is_missing_column_error(exc, "is_self_practice")
+    )
 
 
 def is_missing_rpc_error(exc: Exception, rpc_name: str = "fn_admin_writing_queue_page_v2") -> bool:
@@ -89,26 +100,56 @@ def filter_committed_essays(rows: list[dict]) -> list[dict]:
     ]
 
 
+def apply_committed_essay_filter(query: Any, or_filter: str | None = COMMITTED_ESSAY_OR_FILTER):
+    """Apply PostgREST DB-side committed-essay filter BEFORE .limit()/count='exact'."""
+    if or_filter and hasattr(query, "or_"):
+        return query.or_(or_filter)
+    return query
+
+
 def run_committed_essay_query(build_fn: Any):
     """Execute ``build_fn(extra_col)`` selecting ``self_practice_committed``,
     degrading cleanly to pre-515 schemas when the column does not exist yet."""
     try:
         return build_fn(", self_practice_committed")
     except Exception as exc:
-        if is_missing_column_error(exc, "self_practice_committed"):
+        if is_missing_committed_filter_error(exc):
             return build_fn("")
+        raise
+
+
+def run_committed_essay_filtered(build_fn: Any):
+    """Execute ``build_fn(extra_col, or_filter)`` filtering committed rows IN DB
+    BEFORE ``.limit()`` / ``count='exact'``; falls back on pre-515 GET 42703."""
+    try:
+        return build_fn(", self_practice_committed", COMMITTED_ESSAY_OR_FILTER)
+    except Exception as exc:
+        if is_missing_committed_filter_error(exc):
+            return build_fn("", None)
+        raise
+
+
+def has_committed_essay_columns(sb: Any) -> bool:
+    """Non-HEAD 1-row GET probe to detect whether migration 515 columns exist
+    (avoids PostgREST empty-body HTTP 400 on HEAD queries pre-515)."""
+    try:
+        sb.table("writing_essays").select("id, is_self_practice, self_practice_committed").limit(1).execute()
+        return True
+    except Exception as exc:
+        if is_missing_committed_filter_error(exc):
+            return False
         raise
 
 
 def count_uncommitted_essays(
     sb: Any, *, student_id: str | None = None, undelivered_only: bool = False,
 ) -> int:
-    """Count uncommitted provisional self-practice rows across the full table
-    so exact-count dashboards remain accurate even past pagination limits."""
+    """Count uncommitted provisional self-practice rows via bounded GET
+    (never HEAD, so pre-515 PostgREST returns JSON 42703 instead of empty 400)."""
     try:
         q = (
             sb.table("writing_essays")
-            .select("id", count="exact", head=True)
+            .select("id", count="exact")
             .is_("deleted_at", "null")
             .eq("self_practice_committed", False)
         )
@@ -116,10 +157,10 @@ def count_uncommitted_essays(
             q = q.eq("student_id", student_id)
         if undelivered_only:
             q = q.is_("delivered_at", "null")
-        res = q.execute()
+        res = q.limit(1).execute()
         return int(res.count or 0)
     except Exception as exc:
-        if is_missing_column_error(exc, "self_practice_committed"):
+        if is_missing_committed_filter_error(exc):
             return 0
         raise
 
