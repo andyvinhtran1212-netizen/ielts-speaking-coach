@@ -13,6 +13,7 @@ import {
   normalizeQuizBank,
   normalizeQuizQuery,
   quizAreaModel,
+  quizCorrectedBankHref,
   quizCourseLessonId,
   quizEndPayload,
   quizCumulativeModel,
@@ -762,7 +763,7 @@ export function QuizPlayer() {
               {bank?.managed && !bank.managed.isCurrent && bank.grammar.can_continue_legacy && progress.remaining > 0 ? <button type="button" className="av-button av-button-primary" disabled={startBusy || resetBusy} onClick={() => bankRef.current && scopeRef.current && void startPlay(bankRef.current, false, scopeRef.current)}>{startBusy ? 'Đang tạo phiên…' : 'Tiếp tục bản trước'}</button> : null}
               {progress.remaining === 0 ? <button type="button" className="av-button av-button-primary" disabled={startBusy || resetBusy || !quizAdmissionAllowed(bank, true)} onClick={() => bankRef.current && scopeRef.current && void startPlay(bankRef.current, true, scopeRef.current)}>{startBusy ? 'Đang tạo phiên…' : '🔁 Ôn tập lại'}</button> : null}
               {progress.remaining === 0 && (!bank?.managed || bank.managed.isCurrent) ? <button type="button" className="av-button av-button-secondary" disabled={startBusy || resetBusy || bank?.managed && !bank.grammar.new_starts_enabled} onClick={() => void resetProgress()}>{resetBusy ? 'Đang xác nhận…' : '♻️ Làm lại từ đầu'}</button> : null}
-              {bank?.managed && !bank.managed.isCurrent ? <a className="av-button av-button-secondary" href={`/quiz?bank=${encodeURIComponent(bank.managed.currentBankId)}`}>Mở bản đã sửa</a> : null}
+              {bank?.managed && !bank.managed.isCurrent ? <a className="av-button av-button-secondary" href={quizCorrectedBankHref(bank.managed.currentBankId, area.lessonBackHref)}>Mở bản đã sửa</a> : null}
               {progress.remaining > 0 && bank?.managed?.isCurrent ? <button type="button" className="av-button av-button-secondary" onClick={() => setReopen((value) => value + 1)}>Mở lại bài</button> : null}
             </div>
             {message ? <p className="qz-inline-error" role="alert">{message}</p> : null}
@@ -774,7 +775,7 @@ export function QuizPlayer() {
             <div className="qz-head"><h1 id="qz-title">{bank?.bank?.title || 'Quick-Check'}</h1><span className="qz-count">{area.progressPrefix}{progress.mastered}/{progress.total}</span></div>
             {bank?.managed?.isCurrent ? <p className="qz-muted">Bản đã sửa</p> : null}
             {admissionRef.current?.review && bank?.managed ? <p role="status" className="qz-muted">Ôn tập: các câu trả lời trong lượt này không thay đổi tiến độ đã lưu.</p> : null}
-            {bank?.managed && !bank.managed.isCurrent ? <p className="qz-muted">Bạn đang tiếp tục bản trước. Tiến độ được giữ riêng với <a href={`/quiz?bank=${encodeURIComponent(bank.managed.currentBankId)}`}>bản đã sửa</a>.</p> : null}
+            {bank?.managed && !bank.managed.isCurrent ? <p className="qz-muted">Bạn đang tiếp tục bản trước. Tiến độ được giữ riêng với <a href={quizCorrectedBankHref(bank.managed.currentBankId, area.lessonBackHref)}>bản đã sửa</a>.</p> : null}
             {masteryRetained ? <p role="status" className="qz-muted">Các câu trả lời của lượt này được ghi vào lịch sử. Tiến độ đã hoàn tất từ lượt khác được giữ nguyên; số đếm ở đây là phần bạn đang làm trong lượt này.</p> : null}
             {saveUnconfirmed ? <p role="status" className="qz-inline-error">Chưa xác nhận lưu phần vừa làm. Kết quả đang hiển thị là kết quả của lượt này trên trang.</p> : null}
             <div className="qz-track" role="progressbar" aria-label="Tiến độ bài" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progressPercent}><div className="qz-bar" style={{ width: `${progressPercent}%` }} /></div>

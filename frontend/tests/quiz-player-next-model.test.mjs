@@ -8,6 +8,7 @@ import {
   normalizeQuizBank,
   normalizeQuizQuery,
   quizAreaModel,
+  quizCorrectedBankHref,
   quizCounterText,
   quizCourseLessonId,
   quizEndPayload,
@@ -70,6 +71,11 @@ describe('native Quiz player model', () => {
     assert.equal(quizReturnTo('bank=b1&return_to=%2Fcourse%2Flearn%2FC1%2FB02'), '/course/learn/C1/B02');
     assert.equal(quizReturnTo('bank=b1&return_to=%2Fa&return_to=%2Fb'), null);
     assert.equal(quizAreaModel({ bank: { skill_area: 'vocab' } }, '/course/learn/C1/B02').lessonBackHref, '/course/learn/C1/B02');
+    assert.equal(quizCorrectedBankHref('b2', '/course/learn/C1/B02'), '/quiz?bank=b2&return_to=%2Fcourse%2Flearn%2FC1%2FB02');
+    assert.equal(quizCorrectedBankHref('b2', '/course/learn/C1/B02?tab=quiz'), '/quiz?bank=b2&return_to=%2Fcourse%2Flearn%2FC1%2FB02%3Ftab%3Dquiz');
+    assert.equal(quizCorrectedBankHref('b2', null), '/quiz?bank=b2');
+    assert.equal(quizCorrectedBankHref('b2', 'https://evil.example/a'), '/quiz?bank=b2');
+    assert.equal(quizCorrectedBankHref('b2', '//evil.example/a'), '/quiz?bank=b2');
     assert.equal(stripAudioToken('Choose **{{audio}}** now'), 'Choose now');
     assert.equal(correctAnswerText({ input: 'boolean', answer: 1 }), 'Đúng');
     assert.deepEqual(quizResultModel({ total_questions: 3, total_correct: 2, total_wrong: 1 }, 61.4, false), {

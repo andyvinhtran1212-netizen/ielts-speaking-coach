@@ -410,3 +410,22 @@ it('unmanaged bank code/title cannot imply a corrected-version label', async () 
   expect(screen.queryByText('Bản đã sửa')).toBeNull();
   expect(window.api.post).toHaveBeenCalledTimes(1);
 });
+
+it('superseded "Mở bản đã sửa" links preserve safe return_to without forwarding course_lesson_id across banks', async () => {
+  const flow = actualFlow('test_eligible_n_minus_one_start_and_corrected_explicit_ack');
+  const lessonUuid = '22222222-0000-0000-0000-000000000001';
+  serve(flow);
+  scope.params = new URLSearchParams(`bank=${flow.bank.bank.id}&course_lesson_id=${lessonUuid}&return_to=/course/learn/TMP-ONL-1/L01`);
+  const view = render(<QuizPlayer />);
+  await screen.findByRole('heading', { name: 'Bài Grammar trước khi sửa' });
+  const expectedHref = `/quiz?bank=${flow.bank.grammar.current_bank_id}&return_to=%2Fcourse%2Flearn%2FTMP-ONL-1%2FL01`;
+  expect(screen.getByRole('link', { name: 'Mở bản đã sửa' }).getAttribute('href')).toBe(expectedHref);
+  fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục bản trước' }));
+  await screen.findByRole('heading', { name: flow.bank.bank.title || 'Quick-Check' });
+  expect(screen.getByRole('link', { name: 'bản đã sửa' }).getAttribute('href')).toBe(expectedHref);
+
+  scope.params = new URLSearchParams(`bank=${flow.bank.bank.id}&course_lesson_id=${lessonUuid}&return_to=https://evil.example/phish`);
+  view.rerender(<QuizPlayer />);
+  await screen.findByRole('heading', { name: 'Bài Grammar trước khi sửa' });
+  expect(screen.getByRole('link', { name: 'Mở bản đã sửa' }).getAttribute('href')).toBe(`/quiz?bank=${flow.bank.grammar.current_bank_id}`);
+});
