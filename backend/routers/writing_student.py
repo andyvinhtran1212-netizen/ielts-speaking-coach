@@ -821,7 +821,7 @@ async def export_my_essay_docx(
     try:
         owner_result = (
             supabase_admin.table("writing_essays")
-            .select("status, hide_subbands")
+            .select("status, hide_subbands, self_practice_committed")
             .eq("id", essay_id)
             .eq("student_id", student["id"])
             .is_("deleted_at", "null")          # soft-deleted → 404 (no export)
@@ -829,13 +829,33 @@ async def export_my_essay_docx(
             .execute()
         )
     except Exception as e:
-        logger.warning(
-            "[writing-student] export ownership lookup failed student=%s essay=%s: %s",
-            student["id"], essay_id, e,
-        )
-        raise HTTPException(status_code=500, detail="Lỗi khi tải bài viết")
+        if writing_self_practice.is_missing_column_error(e, "self_practice_committed"):
+            try:
+                owner_result = await asyncio.to_thread(
+                    lambda: (
+                        supabase_admin.table("writing_essays")
+                        .select("status, hide_subbands")
+                        .eq("id", essay_id)
+                        .eq("student_id", student["id"])
+                        .is_("deleted_at", "null")          # soft-deleted → 404 (no export)
+                        .limit(1)
+                        .execute()
+                    )
+                )
+            except Exception as e2:
+                logger.warning(
+                    "[writing-student] export ownership lookup failed student=%s essay=%s: %s",
+                    student["id"], essay_id, e2,
+                )
+                raise HTTPException(status_code=500, detail="Lỗi khi tải bài viết")
+        else:
+            logger.warning(
+                "[writing-student] export ownership lookup failed student=%s essay=%s: %s",
+                student["id"], essay_id, e,
+            )
+            raise HTTPException(status_code=500, detail="Lỗi khi tải bài viết")
 
-    if not owner_result.data:
+    if not owner_result.data or owner_result.data[0].get("self_practice_committed") is False:
         raise HTTPException(status_code=404, detail="Essay không tìm thấy")
 
     if owner_result.data[0].get("status") != "delivered":
@@ -3084,16 +3104,31 @@ async def request_regrade(
     """Submit a re-grade request on the student's own delivered essay."""
     reason_cols = _resolve_regrade_reason(body)
     # Ownership + precondition: must be this student's essay AND delivered.
-    er = (
-        supabase_admin.table("writing_essays")
-        .select("id, status")
-        .eq("id", str(essay_id))
-        .eq("student_id", student["id"])
-        .is_("deleted_at", "null")          # soft-deleted → 404 (no regrade request)
-        .limit(1)
-        .execute()
-    )
-    if not er.data:
+    try:
+        er = (
+            supabase_admin.table("writing_essays")
+            .select("id, status, self_practice_committed")
+            .eq("id", str(essay_id))
+            .eq("student_id", student["id"])
+            .is_("deleted_at", "null")          # soft-deleted → 404 (no regrade request)
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        if not writing_self_practice.is_missing_column_error(exc, "self_practice_committed"):
+            raise
+        er = await asyncio.to_thread(
+            lambda: (
+                supabase_admin.table("writing_essays")
+                .select("id, status")
+                .eq("id", str(essay_id))
+                .eq("student_id", student["id"])
+                .is_("deleted_at", "null")          # soft-deleted → 404 (no regrade request)
+                .limit(1)
+                .execute()
+            )
+        )
+    if not er.data or er.data[0].get("self_practice_committed") is False:
         raise HTTPException(404, "Không tìm thấy bài viết.")
     if er.data[0].get("status") != "delivered":
         raise HTTPException(409, "Chỉ có thể yêu cầu chấm lại sau khi bài đã được trả.")
@@ -3226,7 +3261,7 @@ class SelfPracticePasteEventIn(BaseModel):
 class SelfPracticeDraftPatchIn(BaseModel):
     draft_text: str = Field(..., max_length=25000)
     elapsed_seconds: Optional[int] = Field(default=None, ge=0, le=86400)
-    paste_events: Optional[list[dict[str, Any]]] = None
+    paste_events: Optional[list[SelfPracticePasteEventIn]] = Field(default=None, max_length=200)
 
 
 class SelfPracticeDraftPatchOut(BaseModel):
@@ -3301,7 +3336,11 @@ async def save_writing_self_practice_draft(
         str(session_id),
         draft_text=body.draft_text,
         elapsed_seconds=body.elapsed_seconds,
-        paste_events=body.paste_events,
+        paste_events=(
+            [e.model_dump(exclude_none=True) for e in body.paste_events]
+            if body.paste_events is not None
+            else None
+        ),
     )
 
 

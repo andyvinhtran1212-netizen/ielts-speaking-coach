@@ -13,6 +13,23 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL search_path = pg_catalog, pg_temp;
 
+-- Preflight (M4): self-practice writes review_mode='ai_instant' and settles via
+-- fn_deliver_writing_essay_instant(uuid), both introduced in migration 384.
+DO $preflight$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+          FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND table_name = 'writing_essays'
+           AND column_name = 'review_mode'
+    ) OR pg_catalog.to_regprocedure('public.fn_deliver_writing_essay_instant(uuid)') IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = '55000',
+            MESSAGE = 'Migration 515 requires migration 384 (writing_essays.review_mode and fn_deliver_writing_essay_instant(uuid))';
+    END IF;
+END;
+$preflight$;
+
 -- ── 1. writing_essays self-practice provenance ─────────────────────────────
 ALTER TABLE public.writing_essays
     ADD COLUMN IF NOT EXISTS is_self_practice boolean NOT NULL DEFAULT false,
@@ -54,6 +71,7 @@ CREATE TABLE IF NOT EXISTS public.writing_self_practice_sessions (
     started_at              timestamptz NOT NULL DEFAULT now(),
     submitted_at            timestamptz,
     essay_id                uuid REFERENCES public.writing_essays(id) ON DELETE SET NULL,
+    provisional_essay_id    uuid REFERENCES public.writing_essays(id) ON DELETE SET NULL,
     submit_request_id       uuid,
     submit_lease_expires_at timestamptz,
     submit_lease_generation bigint NOT NULL DEFAULT 0 CHECK (submit_lease_generation >= 0),
@@ -61,6 +79,9 @@ CREATE TABLE IF NOT EXISTS public.writing_self_practice_sessions (
     created_at              timestamptz NOT NULL DEFAULT now(),
     updated_at              timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.writing_self_practice_sessions
+    ADD COLUMN IF NOT EXISTS provisional_essay_id uuid REFERENCES public.writing_essays(id) ON DELETE SET NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_writing_self_practice_in_progress
     ON public.writing_self_practice_sessions (student_id, prompt_id)
@@ -209,9 +230,20 @@ BEGIN
             END IF;
         END IF;
 
+        IF v_sess.provisional_essay_id IS NOT NULL THEN
+            DELETE FROM public.writing_essays
+             WHERE id = v_sess.provisional_essay_id
+               AND is_self_practice = true
+               AND self_practice_committed = false;
+            IF v_reclaimed_essay_id IS NULL THEN
+                v_reclaimed_essay_id := v_sess.provisional_essay_id;
+            END IF;
+        END IF;
+
         UPDATE public.writing_self_practice_sessions
            SET status = 'in_progress',
-               submit_lease_expires_at = NULL
+               submit_lease_expires_at = NULL,
+               provisional_essay_id = NULL
          WHERE id = p_session_id;
     END IF;
 
@@ -268,7 +300,8 @@ BEGIN
        SET status = 'submitting',
            submit_request_id = p_request_id,
            submit_lease_generation = v_gen,
-           submit_lease_expires_at = v_now + pg_catalog.make_interval(secs => v_ttl)
+           submit_lease_expires_at = v_now + pg_catalog.make_interval(secs => v_ttl),
+           provisional_essay_id = NULL
      WHERE id = p_session_id;
 
     IF v_evt_exists THEN
@@ -393,7 +426,8 @@ BEGIN
        OR v_sess.submit_lease_generation IS DISTINCT FROM p_lease_generation
        OR NOT FOUND
        OR v_evt.state IS DISTINCT FROM 'reserved'
-       OR v_evt.lease_generation IS DISTINCT FROM p_lease_generation THEN
+       OR v_evt.lease_generation IS DISTINCT FROM p_lease_generation
+       OR v_evt.provisional_essay_id IS DISTINCT FROM p_essay_id THEN
         RETURN jsonb_build_object('status', 'stale_lease');
     END IF;
 
@@ -633,6 +667,16 @@ BEGIN
                    AND quota_date = v_old_evt.quota_date;
             END IF;
         END IF;
+
+        IF v_sess.provisional_essay_id IS NOT NULL THEN
+            DELETE FROM public.writing_essays
+             WHERE id = v_sess.provisional_essay_id
+               AND is_self_practice = true
+               AND self_practice_committed = false;
+            IF v_reclaimed_essay_id IS NULL THEN
+                v_reclaimed_essay_id := v_sess.provisional_essay_id;
+            END IF;
+        END IF;
     END IF;
 
     v_gen := v_sess.submit_lease_generation + 1;
@@ -641,7 +685,8 @@ BEGIN
        SET status = 'submitting',
            submit_request_id = p_request_id,
            submit_lease_generation = v_gen,
-           submit_lease_expires_at = v_now + pg_catalog.make_interval(secs => v_ttl)
+           submit_lease_expires_at = v_now + pg_catalog.make_interval(secs => v_ttl),
+           provisional_essay_id = NULL
      WHERE id = p_session_id;
 
     RETURN jsonb_build_object(
@@ -650,6 +695,43 @@ BEGIN
         'lease_generation', v_gen,
         'reclaimed_essay_id', v_reclaimed_essay_id
     );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.fn_writing_self_practice_stage_flagged(
+    p_session_id       uuid,
+    p_request_id       uuid,
+    p_lease_generation bigint,
+    p_essay_id         uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_sess public.writing_self_practice_sessions%ROWTYPE;
+BEGIN
+    SELECT *
+      INTO v_sess
+      FROM public.writing_self_practice_sessions s
+     WHERE s.id = p_session_id
+       FOR UPDATE;
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('status', 'not_found');
+    END IF;
+
+    IF v_sess.status IS DISTINCT FROM 'submitting'
+       OR v_sess.submit_request_id IS DISTINCT FROM p_request_id
+       OR v_sess.submit_lease_generation IS DISTINCT FROM p_lease_generation THEN
+        RETURN jsonb_build_object('status', 'stale_lease');
+    END IF;
+
+    UPDATE public.writing_self_practice_sessions
+       SET provisional_essay_id = p_essay_id
+     WHERE id = p_session_id;
+
+    RETURN jsonb_build_object('status', 'staged');
 END;
 $$;
 
@@ -689,7 +771,8 @@ BEGIN
 
     IF v_sess.status IS DISTINCT FROM 'submitting'
        OR v_sess.submit_request_id IS DISTINCT FROM p_request_id
-       OR v_sess.submit_lease_generation IS DISTINCT FROM p_lease_generation THEN
+       OR v_sess.submit_lease_generation IS DISTINCT FROM p_lease_generation
+       OR v_sess.provisional_essay_id IS DISTINCT FROM p_essay_id THEN
         RETURN jsonb_build_object(
             'status', 'stale_lease',
             'session_status', v_sess.status,
@@ -702,12 +785,14 @@ BEGIN
 
     UPDATE public.writing_essays
        SET self_practice_committed = true
-     WHERE id = p_essay_id;
+     WHERE id = p_essay_id
+       AND is_self_practice = true;
 
     UPDATE public.writing_self_practice_sessions
        SET status = 'submitted',
            submitted_at = v_now,
            essay_id = p_essay_id,
+           provisional_essay_id = NULL,
            submit_text_sha256 = p_text_sha256,
            submit_lease_expires_at = NULL
      WHERE id = p_session_id;
@@ -907,6 +992,11 @@ GRANT EXECUTE ON FUNCTION public.fn_writing_self_practice_stage_essay(uuid, bigi
 REVOKE ALL ON FUNCTION public.fn_writing_self_practice_claim_flagged(uuid, uuid, uuid, integer)
     FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.fn_writing_self_practice_claim_flagged(uuid, uuid, uuid, integer)
+    TO service_role;
+
+REVOKE ALL ON FUNCTION public.fn_writing_self_practice_stage_flagged(uuid, uuid, bigint, uuid)
+    FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.fn_writing_self_practice_stage_flagged(uuid, uuid, bigint, uuid)
     TO service_role;
 
 REVOKE ALL ON FUNCTION public.fn_writing_self_practice_commit_flagged(uuid, uuid, bigint, uuid, text)

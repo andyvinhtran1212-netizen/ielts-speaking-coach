@@ -253,10 +253,19 @@ def _attempts_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
         student_ids = _student_ids(sb, user_id)
         if not student_ids:
             return out
-        rows = _paged(lambda: (
-            sb.table("writing_essays").select("id, task_type, created_at")
-            .in_("student_id", student_ids).is_("deleted_at", "null").is_("sitting_id", "null")
-            .order("created_at")))
+        from services.writing_self_practice import filter_committed_essays, run_committed_essay_query
+
+        rows = filter_committed_essays(
+            run_committed_essay_query(
+                lambda extra: _paged(
+                    lambda: (
+                        sb.table("writing_essays").select(f"id, task_type, created_at{extra}")
+                        .in_("student_id", student_ids).is_("deleted_at", "null").is_("sitting_id", "null")
+                        .order("created_at")
+                    )
+                )
+            )
+        )
         for r in rows:
             group = "task2" if r.get("task_type") == "task2" else "task1"
             out.append({"group": group, "at": today._parse_ts(r.get("created_at")), "key": str(r["id"])})

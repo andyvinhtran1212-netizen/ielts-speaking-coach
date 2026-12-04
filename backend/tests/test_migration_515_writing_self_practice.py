@@ -78,6 +78,7 @@ CREATE TABLE public.writing_essays (
     student_id uuid NOT NULL REFERENCES public.students(id) ON DELETE CASCADE,
     task_type text NOT NULL DEFAULT 'task2',
     status text NOT NULL DEFAULT 'pending',
+    review_mode text,
     analysis_level text NOT NULL DEFAULT 'standard',
     selected_model text,
     word_count integer NOT NULL DEFAULT 0,
@@ -104,6 +105,13 @@ CREATE TABLE public.writing_jobs (
     status text NOT NULL DEFAULT 'queued',
     max_attempts integer NOT NULL DEFAULT 3
 );
+
+CREATE OR REPLACE FUNCTION public.fn_deliver_writing_essay_instant(p_essay_id uuid)
+RETURNS jsonb
+LANGUAGE sql
+AS $$
+    SELECT jsonb_build_object('status', 'delivered', 'essay_id', p_essay_id);
+$$;
 """
 
 
@@ -336,6 +344,8 @@ def test_reserve_limit_configurable_no_cap_and_concurrent_final_slot(pg_db):
         r = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_reserve('{uid}', '{s}', '{req}', 4, 30);"))
         assert r["status"] == "reserved" and r["used_count"] == i + 1
         eid = psql_fn(f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id) VALUES ('{sid}', true, '{pid}') RETURNING id;")
+        st = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_stage_essay('{req}', {r['lease_generation']}, '{eid}');"))
+        assert st["status"] == "staged"
         c = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_commit('{s}', '{req}', {r['lease_generation']}, '{eid}', 'sha', 100);"))
         assert c["status"] == "committed"
 
@@ -388,6 +398,8 @@ def test_fenced_lease_in_progress_expiry_takeover_and_refund(pg_db):
 
     # Valid commit with gen=2 -> committed; replay with req2 -> replay
     eid_good = psql_fn(f"INSERT INTO public.writing_essays (student_id, is_self_practice) VALUES ('{sid}', true) RETURNING id;")
+    staged_good = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_stage_essay('{req2}', 2, '{eid_good}');"))
+    assert staged_good["status"] == "staged"
     committed = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_commit('{sess}', '{req2}', 2, '{eid_good}', 'sha', 50);"))
     assert committed["status"] == "committed" and committed["essay_id"] == eid_good
     replay = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_reserve('{uid}', '{sess}', '{req2}', 3, 30);"))
@@ -451,6 +463,7 @@ def test_admin_queue_page_v1_and_v2_filters(pg_db):
         "SELECT public.fn_admin_writing_queue_page(NULL, NULL, NULL, NULL, false, 25, 0);"
     ))
     assert e_uncommitted not in v1_all["essay_ids"]
+    psql_fn(f"DELETE FROM public.writing_essays WHERE id='{e_uncommitted}';")
 
 
 def test_flagged_lease_fencing_and_provisional_reclaim_pg(pg_db):
@@ -478,6 +491,11 @@ def test_flagged_lease_fencing_and_provisional_reclaim_pg(pg_db):
         f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id, self_practice_committed) "
         f"VALUES ('{sid}', true, '{pid}', false) RETURNING id;"
     )
+    # Committing an unstaged/mismatched essay_id MUST fail with stale_lease (M1).
+    unstaged_c = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_commit('{sess1}', '{req2}', 2, '{prov2}', 'sha2', 3);"))
+    assert unstaged_c["status"] == "stale_lease"
+    st2 = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_stage_essay('{req2}', 2, '{prov2}');"))
+    assert st2["status"] == "staged"
     c2 = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_commit('{sess1}', '{req2}', 2, '{prov2}', 'sha2', 3);"))
     assert c2["status"] == "committed"
     assert psql_fn(f"SELECT self_practice_committed FROM public.writing_essays WHERE id='{prov2}';") == "t"
@@ -503,9 +521,35 @@ def test_flagged_lease_fencing_and_provisional_reclaim_pg(pg_db):
     )
     stale_fc = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_commit_flagged('{sess_f}', '{freq1}', 1, '{e_flag_stale}', 'fsha1');"))
     assert stale_fc["status"] == "stale_lease"
+    psql_fn(f"DELETE FROM public.writing_essays WHERE id='{e_flag_stale}';")
+    # Committing unstaged e_flag_win on gen=2 MUST fail until staged (M1).
+    unstaged_fc = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_commit_flagged('{sess_f}', '{freq2}', 2, '{e_flag_win}', 'fsha2');"))
+    assert unstaged_fc["status"] == "stale_lease"
+    sf_win = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_stage_flagged('{sess_f}', '{freq2}', 2, '{e_flag_win}');"))
+    assert sf_win["status"] == "staged"
     win_fc = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_commit_flagged('{sess_f}', '{freq2}', 2, '{e_flag_win}', 'fsha2');"))
     assert win_fc["status"] == "committed" and win_fc["essay_id"] == e_flag_win
     assert psql_fn(f"SELECT self_practice_committed FROM public.writing_essays WHERE id='{e_flag_win}';") == "t"
+
+
+def test_migration_515_preflight_requires_384(pg_db):
+    _, _, run_raw = pg_db
+    bad_db = "m515_no384_" + uuid4().hex[:10]
+    run_raw("postgres", f"CREATE DATABASE {bad_db};")
+    try:
+        prereq_no_384 = PREREQ_SQL.replace("review_mode text,\n", "")
+        prereq_no_384 = re.sub(
+            r"CREATE OR REPLACE FUNCTION public\.fn_deliver_writing_essay_instant.*?^\$\$;",
+            "",
+            prereq_no_384,
+            flags=re.S | re.M,
+        )
+        run_raw(bad_db, prereq_no_384)
+        res = run_raw(bad_db, MIGRATION.read_text(encoding="utf-8"), check=False)
+        assert res.returncode != 0
+        assert "requires migration 384" in res.stderr
+    finally:
+        run_raw("postgres", f"DROP DATABASE IF EXISTS {bad_db} WITH (FORCE);")
 
 
 def test_rollback_refuses_populated_and_succeeds_empty(pg_db):
@@ -534,11 +578,29 @@ def test_rollback_refuses_populated_and_succeeds_empty(pg_db):
         assert fn_stage == "t"
         fn_cf = run_raw(clean_db, "SELECT to_regprocedure('public.fn_writing_self_practice_claim_flagged(uuid,uuid,uuid,integer)') IS NULL;")
         assert fn_cf == "t"
+        fn_sf = run_raw(clean_db, "SELECT to_regprocedure('public.fn_writing_self_practice_stage_flagged(uuid,uuid,bigint,uuid)') IS NULL;")
+        assert fn_sf == "t"
         fn_cmf = run_raw(clean_db, "SELECT to_regprocedure('public.fn_writing_self_practice_commit_flagged(uuid,uuid,bigint,uuid,text)') IS NULL;")
         assert fn_cmf == "t"
         col_committed = run_raw(clean_db, "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='writing_essays' AND column_name='self_practice_committed';")
         assert col_committed == "0"
         v1_after = json.loads(run_raw(clean_db, "SELECT public.fn_admin_writing_queue_page(NULL, NULL, NULL, NULL, false, 25, 0);"))
         assert v1_after["total"] == 0
+
+        # M6: Even with populated rollback override ON, uncommitted rows MUST block rollback until cleaned up.
+        run_raw(clean_db, MIGRATION.read_text(encoding="utf-8"))
+        _, sid_rb, pid_rb = _seed_learner(lambda sql, check=True: run_raw(clean_db, sql, check=check))
+        uncomm_id = run_raw(
+            clean_db,
+            f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id, self_practice_committed) "
+            f"VALUES ('{sid_rb}', true, '{pid_rb}', false) RETURNING id;",
+        )
+        override_rb = "SET LOCAL aver.allow_writing_self_practice_rollback = 'on';\n" + rollback_sql
+        refused_uncomm = run_raw(clean_db, override_rb, check=False)
+        assert refused_uncomm.returncode != 0
+        assert "uncommitted" in refused_uncomm.stderr
+        run_raw(clean_db, f"DELETE FROM public.writing_essays WHERE id='{uncomm_id}';")
+        res_ok = run_raw(clean_db, override_rb, check=False)
+        assert res_ok.returncode == 0, res_ok.stderr
     finally:
         run_raw("postgres", f"DROP DATABASE IF EXISTS {clean_db} WITH (FORCE);")

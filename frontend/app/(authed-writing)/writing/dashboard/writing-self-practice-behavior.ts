@@ -267,12 +267,16 @@ export async function openSelfPracticeSession(
     $('modal-loading')?.classList.add('hidden');
     $('modal-content')?.classList.remove('hidden');
     updateModalWordCount();
-    if (exhausted && syncedElig) {
+    if (syncedElig) {
       const info = selfPracticeQuotaBannerText(syncedElig);
-      hooks.showModalNotice(
-        'warning',
-        info?.text || `Hôm nay bạn đã viết đủ ${syncedElig.limit} bài tự luyện. Bản nháp của bạn vẫn được giữ.`,
-      );
+      if (exhausted) {
+        hooks.showModalNotice(
+          'warning',
+          info?.text || `Hôm nay bạn đã viết đủ ${syncedElig.limit} bài tự luyện. Bản nháp của bạn vẫn được giữ.`,
+        );
+      } else if (info?.text) {
+        hooks.showModalNotice('success', info.text);
+      }
     }
     textarea?.focus();
   } catch (err: any) {
@@ -410,16 +414,18 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
     if (code === 429 || errorCode === 'daily_limit_reached') {
       sp.pendingRequestId = null;
       sp.pendingText = null;
-      let refreshed = await fetchSelfPracticeEligibility($, ms.page);
+      const [, refreshedRaw] = await Promise.all([
+        saveSelfPracticeDraft(ms, hooks),
+        fetchSelfPracticeEligibility($, ms.page),
+      ]);
       if (!isCurrent()) return;
+      let refreshed = refreshedRaw;
       if (!refreshed && err?.detail && typeof err.detail === 'object') {
         refreshed = syncEligibilityFromQuota(ms, hooks, err.detail);
       } else {
         hooks.onEligibilityChange?.(ms);
       }
       keepSubmitDisabled = !refreshed || refreshed.remaining <= 0;
-      await saveSelfPracticeDraft(ms, hooks);
-      if (!isCurrent()) return;
       showModalNotice('warning', message);
       return;
     }

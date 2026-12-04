@@ -340,8 +340,9 @@ def _cohort_student_essays_sync(cohort_id: UUID, student_id: UUID):
     try:
         essays = (
             supabase_admin.table("writing_essays")
-            .select("id, task_type, status, is_flagged, created_at, is_self_practice")
+            .select("id, task_type, status, is_flagged, created_at")
             .eq("student_id", str(student_id))
+            .eq("is_self_practice", False)
             .is_("deleted_at", "null")
             .order("created_at", desc=True)
             .execute()
@@ -358,11 +359,6 @@ def _cohort_student_essays_sync(cohort_id: UUID, student_id: UUID):
             .order("created_at", desc=True)
             .execute()
         ).data or []
-    essays = [
-        {k: v for k, v in e.items() if k != "is_self_practice"}
-        for e in essays
-        if not e.get("is_self_practice")
-    ]
     # Band lives on writing_feedback, not writing_essays — merge it in.
     bands = _fetch_bands_by_essay_ids([e["id"] for e in essays])
     for e in essays:

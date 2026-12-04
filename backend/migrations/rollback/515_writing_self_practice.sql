@@ -21,6 +21,17 @@ BEGIN
         END IF;
     END LOOP;
 
+    -- M6: Never drop self_practice_committed while uncommitted provisional essays exist
+    -- (even under populated rollback override), otherwise dropping the column would
+    -- expose half-finished provisional rows as ordinary essays.
+    IF EXISTS (
+        SELECT 1 FROM public.writing_essays
+         WHERE NOT self_practice_committed
+    ) THEN
+        RAISE EXCEPTION USING ERRCODE = '55000',
+            MESSAGE = 'writing_essays has uncommitted self_practice rows; clean up uncommitted rows before rolling back 515';
+    END IF;
+
     IF COALESCE(pg_catalog.current_setting('aver.allow_writing_self_practice_rollback', true), '') <> 'on' THEN
         IF EXISTS (
             SELECT 1 FROM public.writing_essays
@@ -151,6 +162,7 @@ END;
 $$;
 
 DROP FUNCTION IF EXISTS public.fn_writing_self_practice_commit_flagged(uuid, uuid, bigint, uuid, text);
+DROP FUNCTION IF EXISTS public.fn_writing_self_practice_stage_flagged(uuid, uuid, bigint, uuid);
 DROP FUNCTION IF EXISTS public.fn_writing_self_practice_claim_flagged(uuid, uuid, uuid, integer);
 DROP FUNCTION IF EXISTS public.fn_writing_self_practice_stage_essay(uuid, bigint, uuid);
 DROP FUNCTION IF EXISTS public.fn_writing_self_practice_release(uuid, bigint, uuid);

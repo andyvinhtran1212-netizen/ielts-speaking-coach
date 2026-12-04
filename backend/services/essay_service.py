@@ -993,11 +993,13 @@ async def _bg_grade_essay(
     try:
         jrow = (
             supabase_admin.table("writing_jobs")
-            .select("attempt_count, max_attempts, job_payload")
+            .select("status, attempt_count, max_attempts, job_payload")
             .eq("id", job_id).limit(1).execute()
         ).data
+        observed_attempt_count = None
         if jrow:
-            attempt_no = int(jrow[0].get("attempt_count") or 0) + 1
+            observed_attempt_count = jrow[0].get("attempt_count")
+            attempt_no = int(observed_attempt_count or 0) + 1
             max_attempts = int(jrow[0].get("max_attempts") or max_attempts)
             if restore_status is None:
                 jp = jrow[0].get("job_payload") or {}
@@ -1012,6 +1014,8 @@ async def _bg_grade_essay(
         }).eq("id", job_id)
         if cas_queued:
             job_claim_q = job_claim_q.eq("status", "queued")
+            if observed_attempt_count is not None:
+                job_claim_q = job_claim_q.eq("attempt_count", observed_attempt_count)
         claim_res = job_claim_q.execute()
         if cas_queued and not (claim_res.data or []):
             logger.info(
@@ -1369,7 +1373,9 @@ _RESTORABLE_STATUSES = {"graded", "reviewed", "delivered"}
 def _mark_failed(
     essay_id: str, job_id: str, exc: Exception, *, kind: str,
     restore_status: str | None = None,
-) -> None:
+    expected_job_status: str | None = None,
+    expected_attempt_count: int | None = None,
+) -> bool:
     """Idempotent failure-state writer. Best-effort — never re-raises.
 
     regrade-resilience: when `restore_status` is a valid prior good state, the
@@ -1385,18 +1391,32 @@ def _mark_failed(
     overwritten by a single entry."""
     msg = f"{kind}: {exc}"[:1000]  # truncate to keep error_message bounded
     essay_status = restore_status if restore_status in _RESTORABLE_STATUSES else "failed"
+    has_cas = expected_job_status is not None or expected_attempt_count is not None
     try:
+        if has_cas:
+            job_q = supabase_admin.table("writing_jobs").update({
+                "status":       "failed",
+                "completed_at": _now(),
+            }).eq("id", job_id)
+            if expected_job_status:
+                job_q = job_q.eq("status", expected_job_status)
+            if expected_attempt_count is not None:
+                job_q = job_q.eq("attempt_count", expected_attempt_count)
+            job_res = job_q.execute()
+            if not (job_res.data or []):
+                return False
         supabase_admin.table("writing_essays").update({
             "status":        essay_status,
             "error_message": msg,
         }).eq("id", essay_id).execute()
-        supabase_admin.table("writing_jobs").update({
-            "status":       "failed",
-            "completed_at": _now(),
-        }).eq("id", job_id).execute()
+        if not has_cas:
+            supabase_admin.table("writing_jobs").update({
+                "status":       "failed",
+                "completed_at": _now(),
+            }).eq("id", job_id).execute()
     except Exception as inner:
         logger.error("[grade %s] failure-state write also failed: %s", essay_id, inner)
-        return
+        return False
     # COURSEACCESS-0055 plan 5.6: a terminal failure returns the credit. A
     # restored regrade keeps its earlier grade and holds nothing to return.
     # The RPC settles an open hold once, so a second terminal write is a no-op.
@@ -1418,6 +1438,7 @@ def _mark_failed(
                 }).execute()
         except Exception as sp_exc:  # noqa: BLE001
             logger.warning("[grade %s] self-practice quota release failed: %s", essay_id, sp_exc)
+    return True
 
 
 # ── Stuck-job reaper (Sprint W-MM) ───────────────────────────────────
@@ -1445,6 +1466,46 @@ def _parse_ts(value) -> datetime | None:
         return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
     except Exception:  # noqa: BLE001
         return None
+
+
+def _reap_uncommitted_self_practice_orphans_sync(now: datetime) -> None:
+    """M1: sweep aged (>15m) uncommitted provisional self-practice rows orphaned
+    before stage/commit (far past the 30s submission lease window)."""
+    orphan_cutoff = (now - timedelta(minutes=15)).isoformat()
+    try:
+        orphan_rows = (
+            supabase_admin.table("writing_essays")
+            .select("id, is_self_practice, self_practice_committed")
+            .eq("is_self_practice", True)
+            .eq("self_practice_committed", False)
+            .is_("deleted_at", "null")
+            .lt("created_at", orphan_cutoff)
+            .limit(50)
+            .execute()
+        ).data or []
+        for orow in orphan_rows:
+            oid = orow.get("id")
+            if (
+                oid
+                and orow.get("is_self_practice") is True
+                and orow.get("self_practice_committed") is False
+            ):
+                credits.release_for_resource(WRITING_CREDIT_RESOURCE, str(oid), "request_failed")
+                (
+                    supabase_admin.table("writing_essays")
+                    .delete()
+                    .eq("id", str(oid))
+                    .eq("is_self_practice", True)
+                    .eq("self_practice_committed", False)
+                    .execute()
+                )
+    except Exception as exc:  # noqa: BLE001 — pre-515 DBs or transient error must not fail reaper
+        from services.writing_self_practice import is_missing_column_error
+        if (
+            not is_missing_column_error(exc, "is_self_practice")
+            and not is_missing_column_error(exc, "self_practice_committed")
+        ):
+            logger.warning("[writing-reaper] uncommitted self-practice sweep skipped: %s", exc)
 
 
 async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
@@ -1562,13 +1623,25 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
                 # regrade-resilience: restore the pre-regrade good status persisted
                 # on the job (job_payload.restore_status) instead of stranding a
                 # previously graded/reviewed/delivered essay in 'failed'.
+                marked = _mark_failed(
+                    essay_id,
+                    job_id,
+                    stuck_exc,
+                    kind="StuckTimeout",
+                    restore_status=job_restore,
+                    expected_job_status=job.get("status"),
+                    expected_attempt_count=attempt_no if job.get("attempt_count") is not None else None,
+                )
+                if not marked:
+                    summary["skipped"] += 1
+                    continue
                 observed_essays.add(essay_id)
-                _mark_failed(essay_id, job_id, stuck_exc, kind="StuckTimeout",
-                             restore_status=job_restore)
                 summary["failed"] += 1
         except Exception as exc:  # noqa: BLE001 — one bad job must not stop the sweep
             logger.exception("[writing-reaper] recovery failed essay=%s: %s", essay_id, exc)
             summary["skipped"] += 1
+
+    await asyncio.to_thread(_reap_uncommitted_self_practice_orphans_sync, now)
 
     # Snapshot after ALL recovery attempts: no delay to this sweep's writes.
     # Reporting still extends total sweep duration by its bounded async work.

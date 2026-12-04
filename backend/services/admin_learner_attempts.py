@@ -153,12 +153,23 @@ def _speaking(person: Person) -> list[dict]:
 
 
 def _writing(person: Person, student_ids: list[str]) -> list[dict]:
+    from services.writing_self_practice import filter_committed_essays, run_committed_essay_query
+
     out = []
     for chunk in _chunks(student_ids):
-        for e in _paged(lambda c=chunk: supabase_admin.table("writing_essays")
-                        .select("id, task_type, status, is_flagged, created_at, delivered_at, "
-                                "writing_feedback:writing_feedback_current(overall_band_score)")
-                        .in_("student_id", c).is_("deleted_at", "null").is_("sitting_id", "null")):
+        rows = filter_committed_essays(
+            run_committed_essay_query(
+                lambda extra: _paged(
+                    lambda c=chunk: supabase_admin.table("writing_essays")
+                    .select(
+                        f"id, task_type, status, is_flagged, created_at, delivered_at{extra}, "
+                        "writing_feedback:writing_feedback_current(overall_band_score)"
+                    )
+                    .in_("student_id", c).is_("deleted_at", "null").is_("sitting_id", "null")
+                )
+            )
+        )
+        for e in rows:
             state = _WRITING_STATE.get(str(e.get("status") or ""), "other")
             result = None
             if state == "done" and not e.get("is_flagged"):

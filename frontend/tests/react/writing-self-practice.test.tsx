@@ -149,6 +149,7 @@ describe('WRITINGSELF-0106 (D-020) dashboard & result UI', () => {
     });
 
     expect(document.getElementById('modal-timer')!.textContent).toContain('Không giới hạn thời gian');
+    expect(document.getElementById('modal-notice')!.textContent).toContain('2/3 bài tự luyện');
     const textarea = document.getElementById('modal-essay-textarea') as HTMLTextAreaElement;
     expect(textarea.value).toBe('Saved self-practice draft');
     textarea.value = 'Updated draft text for submission test';
@@ -359,5 +360,75 @@ describe('WRITINGSELF-0106 (D-020) dashboard & result UI', () => {
     fireEvent.click(writeBtn);
     await waitFor(() => expect(document.getElementById('submit-modal')!.classList.contains('hidden')).toBe(false));
     expect(document.getElementById('tip-modal')!.classList.contains('hidden')).toBe(true);
+  });
+
+  it('flushes draft synchronously on 429 before awaiting slow eligibility refresh so immediate close preserves edits (M5)', async () => {
+    let eligCalls = 0;
+    let resolveDelayedElig!: (v: any) => void;
+    const patchCalls: Array<{ path: string; body: any }> = [];
+    const api = {
+      get: vi.fn(async () => ({})),
+      getWith: vi.fn(async (path: string) => {
+        if (path === '/api/student/permissions') return { writing: true };
+        if (path === '/api/writing/my-assignments') return { student: { full_name: 'A' }, assignments: [] };
+        if (path === '/api/writing/my-essays') return { essays: [] };
+        if (path === '/api/writing/prompt-bank') {
+          return { enabled: true, prompts: [{ id: 'p-1', task_type: 'task2', title: 'Urban Parks', prompt_text: 'Prompt body' }] };
+        }
+        if (path === '/api/writing/self-practice/eligibility') {
+          eligCalls += 1;
+          if (eligCalls === 1) {
+            return { enabled: true, eligible: true, limit: 3, used: 2, remaining: 1, active_sessions: [] };
+          }
+          return new Promise((res) => { resolveDelayedElig = res; });
+        }
+        return {};
+      }),
+      post: vi.fn(async (path: string) => {
+        if (path === '/api/writing/self-practice/sessions') {
+          return {
+            session_id: 'sp-sess-m5',
+            prompt_id: 'p-1',
+            status: 'in_progress',
+            draft_text: 'Initial',
+            word_count: 1,
+            elapsed_seconds: 5,
+            paste_events: [],
+            prompt: { id: 'p-1', task_type: 'task2', title: 'Urban Parks', prompt_text: 'Prompt body' },
+            quota: { limit: 3, used: 2, remaining: 1 },
+          };
+        }
+        if (path === '/api/writing/self-practice/sessions/sp-sess-m5/submit') {
+          const err: any = new Error('Limit reached');
+          err.status = 429;
+          err.detail = { error_code: 'daily_limit_reached', limit: 3, used: 3, remaining: 0, message: 'Limit reached' };
+          throw err;
+        }
+        return {};
+      }),
+      patch: vi.fn(async (path: string, body: any) => {
+        patchCalls.push({ path, body });
+        return { session_id: 'sp-sess-m5', word_count: 4, elapsed_seconds: 6 };
+      }),
+    };
+    Object.defineProperty(window, 'api', { configurable: true, value: api });
+
+    render(<><WritingShell /><WritingBehavior /></>);
+    await waitFor(() => expect(document.querySelector('[data-pb-write-id="p-1"]')).toBeTruthy());
+
+    fireEvent.click(document.querySelector('[data-pb-write-id="p-1"]')!);
+    await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
+    expect(document.getElementById('modal-notice')!.textContent).toContain('1/3 bài tự luyện');
+
+    const textarea = document.getElementById('modal-essay-textarea') as HTMLTextAreaElement;
+    textarea.value = 'Draft preserved even on fast close';
+    fireEvent.click(document.getElementById('modal-btn-submit')!);
+
+    await waitFor(() => {
+      expect(patchCalls.some((c) => c.path.endsWith('/draft') && c.body?.draft_text === 'Draft preserved even on fast close')).toBe(true);
+    });
+    // Close modal BEFORE slow eligibility refresh resolves.
+    fireEvent.click(document.getElementById('modal-close')!);
+    resolveDelayedElig?.({ enabled: true, eligible: true, limit: 3, used: 3, remaining: 0, active_sessions: [] });
   });
 });

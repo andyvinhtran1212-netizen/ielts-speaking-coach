@@ -80,6 +80,35 @@ def is_missing_rpc_error(exc: Exception, rpc_name: str = "fn_admin_writing_queue
     )
 
 
+def filter_committed_essays(rows: list[dict]) -> list[dict]:
+    """Exclude uncommitted provisional self-practice rows and strip helper column."""
+    return [
+        {k: v for k, v in r.items() if k != "self_practice_committed"}
+        for r in rows
+        if r.get("self_practice_committed") is not False
+    ]
+
+
+def run_committed_essay_query(build_fn: Any):
+    """Execute ``build_fn(extra_col)`` selecting ``self_practice_committed``,
+    degrading cleanly to pre-515 schemas when the column does not exist yet."""
+    try:
+        return build_fn(", self_practice_committed")
+    except Exception as exc:
+        if is_missing_column_error(exc, "self_practice_committed"):
+            return build_fn("")
+        raise
+
+
+def _paste_char_count(evt: Any) -> int:
+    if not isinstance(evt, dict):
+        return 0
+    try:
+        return int(evt.get("char_count") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _saigon_window(now: datetime | None = None) -> tuple[str, str]:
     now_local = (now or datetime.now(timezone.utc)).astimezone(_SAIGON_TZ)
     quota_date = now_local.date()
@@ -800,6 +829,27 @@ def _persist_flagged_self_practice(
         raise
 
     essay_id = str(row_info["essay_id"])
+    try:
+        stage_raw = supabase_admin.rpc("fn_writing_self_practice_stage_flagged", {
+            "p_session_id": str(sess["id"]),
+            "p_request_id": str(request_id),
+            "p_lease_generation": lease_generation,
+            "p_essay_id": essay_id,
+        }).execute().data
+        stage_res = _unwrap_rpc(stage_raw)
+    except Exception:
+        _rollback_orphan_essay(essay_id, only_uncommitted=True)
+        _release_flagged_lease_fenced(str(sess["id"]), str(request_id), lease_generation)
+        raise
+
+    if stage_res.get("status") != "staged":
+        _rollback_orphan_essay(essay_id, only_uncommitted=True)
+        _release_flagged_lease_fenced(str(sess["id"]), str(request_id), lease_generation)
+        raise HTTPException(
+            409,
+            {"error_code": stage_res.get("status") or "stale_lease", "message": "Phiên nộp bài đã hết hạn hoặc được xử lý ở yêu cầu khác."},
+        )
+
     commit_recovered = False
     recovered_essay_id: Optional[str] = None
     commit: dict = {}
@@ -1026,7 +1076,9 @@ async def submit_session(
     if not essay_text:
         essay_text = (sess.get("draft_text") or "").strip()
     paste_events = sess.get("paste_events") or []
-    suspicious_paste = any((e or {}).get("char_count", 0) >= 50 for e in paste_events)
+    suspicious_paste = isinstance(paste_events, list) and any(
+        _paste_char_count(e) >= 50 for e in paste_events
+    )
     text_sha256 = _text_sha256(essay_text)
 
     flags = detect_flags(essay_text)

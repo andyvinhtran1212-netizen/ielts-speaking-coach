@@ -841,13 +841,28 @@ async def get_writing_stats(authorization: str | None = Header(None)):
     now = datetime.now(timezone.utc)
     cutoff_7d = (now - timedelta(days=7)).isoformat()
 
-    # ── live essays (the join base for everything; deleted excluded) ──────────
-    live = (
-        supabase_admin.table("writing_essays")
-        .select("id, status, student_id, created_at, admin_reviewed_at")
-        .is_("deleted_at", "null")
-        .execute()
-    ).data or []
+    from services.writing_self_practice import filter_committed_essays, is_missing_column_error
+
+    # ── live essays (the join base for everything; deleted & uncommitted SP excluded) ──
+    try:
+        live_res = (
+            supabase_admin.table("writing_essays")
+            .select("id, status, student_id, created_at, admin_reviewed_at, self_practice_committed")
+            .is_("deleted_at", "null")
+            .execute()
+        )
+    except Exception as exc:
+        if not is_missing_column_error(exc, "self_practice_committed"):
+            raise
+        live_res = await asyncio.to_thread(
+            lambda: (
+                supabase_admin.table("writing_essays")
+                .select("id, status, student_id, created_at, admin_reviewed_at")
+                .is_("deleted_at", "null")
+                .execute()
+            )
+        )
+    live = filter_committed_essays(live_res.data or [])
     live_ids = [e["id"] for e in live]
 
     by_status: dict[str, int] = {}
