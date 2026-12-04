@@ -163,7 +163,7 @@ def start_session(
     *, user_id: str, bank_id: str, kind: str = "run",
     assignment_item_id: str | None = None,
     grammar_revision: str | None = None, admission_kind: str | None = None,
-    text_match_policy: str | None = None,
+    text_match_policy: str | None = None, course_lesson_id: str | None = None,
 ) -> dict:
     """Create a session and return {session_id, resume} — resume = prior word_stats
     so the engine continues carry-over.
@@ -178,6 +178,15 @@ def start_session(
             'message':'Xác nhận cách chấm Grammar không hợp lệ.'})
     if kind not in _SESSION_KINDS:
         raise HTTPException(422, "kind phải là 'run' hoặc 'retake'")
+    verified_course_lesson_id: str | None = None
+    if course_lesson_id is not None and str(course_lesson_id).strip():
+        if assignment_item_id or kind != "run" or bank.get("skill_area") == COURSE_AREA:
+            raise HTTPException(422, "Chỉ bài luyện tập mở từ bài giảng mới gắn được mã bài giảng.")
+        verified_lesson = course_outline.verify_practice_course_lesson(
+            user_id, bank, course_lesson_id, db=supabase_admin,
+        )
+        if verified_lesson and admission_kind != "review":
+            verified_course_lesson_id = str(verified_lesson["id"])
     # FR-016 maintenance: a self-practice (non-Course) quiz session is always new work.
     # A Course session is judged below, once the assignment item is known.
     if bank.get("skill_area") != COURSE_AREA:
@@ -191,7 +200,7 @@ def start_session(
             raise HTTPException(422,'Lượt Grammar tự chọn không thuộc bài giáo trình hoặc retake.')
         return grammar_quiz_session.start(supabase_admin,user_id=user_id,bank=bank,
             revision=grammar_revision,admission_kind=admission_kind,
-            text_match_policy=text_match_policy)
+            text_match_policy=text_match_policy,course_lesson_id=verified_course_lesson_id)
     if grammar_revision is not None or admission_kind is not None:
         raise HTTPException(409,'Bộ đề này chưa có phiên bản Grammar cần xác nhận. Hãy tải lại.')
     # Absent/empty legacy META permits a harmless supported redundant ACK.
@@ -240,6 +249,8 @@ def start_session(
         "user_id": user_id, "bank_id": bank_id, "code": bank.get("code"),
         "class_assignment_item_id": (item or {}).get("id"),
     }
+    if verified_course_lesson_id is not None:
+        row["course_lesson_id"] = verified_course_lesson_id
     # Chỉ ghi cột `kind` khi khác mặc định: giữ cho MỌI luồng quiz đang chạy
     # (vocab, grammar) không phụ thuộc migration 189 — chúng không bao giờ tạo
     # phiên retake.
@@ -1389,7 +1400,7 @@ def end_session(*, user_id: str, session_id: str, data: dict) -> dict:
     if ((session.get("ended_at") or session.get("ended_by"))
             and not timed_course_final_batch):
         return session
-    course_lesson_id = data.get("course_lesson_id")
+    session_course_lesson_id = (session or {}).get("course_lesson_id")
     managed_bank = _grammar_bank_for_session(session)
     if managed_bank is not None:
         if final_attempts:
@@ -1397,8 +1408,8 @@ def end_session(*, user_id: str, session_id: str, data: dict) -> dict:
         summary_data = {k: v for k, v in data.items() if k != "course_lesson_id"}
         result = grammar_quiz_session.end(supabase_admin,user_id=user_id,session=session,bank=managed_bank,
             summary={**summary_data,'ended_by':ended_by})
-        if (result or {}).get("ended_by") == "completed" and (result or {}).get("grammar_admission_kind") != "review" and course_lesson_id:
-            _complete_course_lessons_for_practice(user_id, (session or {}).get("bank_id"), course_lesson_id)
+        if (result or {}).get("ended_by") == "completed" and (result or {}).get("grammar_admission_kind") != "review" and session_course_lesson_id:
+            _complete_course_lessons_for_practice(user_id, (session or {}).get("bank_id"), session_course_lesson_id)
         return result
 
     if ended_by == "time_cap" and session.get("class_assignment_item_id"):
@@ -1509,8 +1520,8 @@ def end_session(*, user_id: str, session_id: str, data: dict) -> dict:
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("[quiz] mark submitted failed item=%s: %s", item_id, exc)
-    if ended_by == "completed" and bank_id and course_lesson_id:
-        _complete_course_lessons_for_practice(user_id, bank_id, course_lesson_id)
+    if ended_by == "completed" and bank_id and session_course_lesson_id:
+        _complete_course_lessons_for_practice(user_id, bank_id, session_course_lesson_id)
     return res.data[0] if res.data else {"id": session_id, **patch}
 
 

@@ -19883,8 +19883,6 @@ export interface components {
             words_carried_over: number;
             /** Ended By */
             ended_by?: string | null;
-            /** Course Lesson Id */
-            course_lesson_id?: string | null;
             /**
              * Attempts
              * @default []
@@ -26998,6 +26996,8 @@ export interface components {
             admission_kind?: ("run" | "review") | null;
             /** Text Match Policy */
             text_match_policy?: "qid-exact-v1" | null;
+            /** Course Lesson Id */
+            course_lesson_id?: string | null;
         };
         /** StartSessionRequest */
         StartSessionRequest: {

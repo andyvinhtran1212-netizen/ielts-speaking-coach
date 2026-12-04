@@ -47,6 +47,7 @@ class StartSessionBody(BaseModel):
     grammar_revision: Sha256 | None = None
     admission_kind: Literal['run','review'] | None = None
     text_match_policy: TextMatchPolicy | None = None
+    course_lesson_id: str | None = None
 
 
 class CourseVerdictBody(BaseModel):
@@ -76,7 +77,6 @@ class EndSessionBody(BaseModel):
     words_mastered: int = 0
     words_carried_over: int = 0
     ended_by: str | None = None
-    course_lesson_id: str | None = None
     # Only the timed Course time-cap path consumes this. Migration 273 writes
     # the final pending answers and closes the session in one transaction.
     attempts: list[dict] = []
@@ -210,7 +210,7 @@ async def start_session(body: StartSessionBody, authorization: str | None = Head
         user_id=user["id"], bank_id=body.bank_id, kind=body.kind,
         assignment_item_id=body.class_item,
         grammar_revision=body.grammar_revision, admission_kind=body.admission_kind,
-        text_match_policy=body.text_match_policy,
+        text_match_policy=body.text_match_policy, course_lesson_id=body.course_lesson_id,
     )
 
 

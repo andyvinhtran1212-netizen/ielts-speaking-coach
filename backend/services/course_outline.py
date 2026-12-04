@@ -14,6 +14,8 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from fastapi import HTTPException
+
 from database import supabase_admin
 from services import entitlements as ent
 
@@ -223,6 +225,79 @@ def _count_questions(bank_id: Optional[str]) -> Optional[int]:
     return int(res.count) if getattr(res, "count", None) is not None else len(res.data or [])
 
 
+def _fetch_entitled_practice_lesson(
+    user_id: str,
+    bank_id: str,
+    course_lesson_id: str,
+    *,
+    bank: Optional[dict] = None,
+    db: Any = None,
+) -> tuple[Optional[dict], Optional[str]]:
+    """Shared verification of (course_lesson_id, openable practice bank, active course access)."""
+    lid = str(course_lesson_id or "").strip()
+    if not user_id or not bank_id or not _UUID_RE.fullmatch(lid):
+        return None, "invalid"
+    client = db or supabase_admin
+    resolved_bank = bank if bank is not None else fetch_quiz_banks([str(bank_id)], db=client).get(str(bank_id))
+    if not is_openable_practice_bank(resolved_bank):
+        return None, "bank_not_openable"
+    try:
+        lessons = (client.table("course_lessons")
+                   .select("id, course_id, video_source, practice_bank_id, is_published")
+                   .eq("id", lid)
+                   .eq("practice_bank_id", str(bank_id))
+                   .eq("is_published", True)
+                   .execute().data) or []
+    except Exception as exc:  # noqa: BLE001
+        if is_lessons_table_missing(exc):
+            return None, "lesson_not_found"
+        raise
+    row = next(
+        (
+            r for r in lessons
+            if str(r.get("id")) == lid
+            and str(r.get("practice_bank_id") or "") == str(bank_id)
+            and r.get("is_published")
+            and r.get("course_id")
+        ),
+        None,
+    )
+    if row is None:
+        return None, "lesson_not_found"
+    cid = str(row["course_id"])
+    try:
+        has_access = bool(ent.has_course_access(str(user_id), cid))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[course_outline] course access check failed user=%s course=%s: %s", user_id, cid, exc)
+        return None, "access_unavailable"
+    if not has_access:
+        return None, "access_denied"
+    return row, None
+
+
+def verify_practice_course_lesson(
+    user_id: str,
+    bank: Optional[dict],
+    course_lesson_id: Optional[str],
+    *,
+    db: Any = None,
+) -> Optional[dict]:
+    """Verify ``course_lesson_id`` when starting a practice quiz session from a lesson."""
+    if course_lesson_id is None or not str(course_lesson_id).strip():
+        return None
+    bank_id = str((bank or {}).get("id") or "")
+    row, reason = _fetch_entitled_practice_lesson(
+        user_id, bank_id, str(course_lesson_id), bank=bank, db=db,
+    )
+    if reason == "access_denied":
+        raise HTTPException(403, "Bạn chưa có quyền truy cập khóa học của bài giảng này.")
+    if reason == "access_unavailable":
+        raise HTTPException(503, "Không kiểm tra được quyền truy cập khóa học. Vui lòng thử lại.")
+    if reason is not None or row is None:
+        raise HTTPException(422, "Bài giảng không hợp lệ hoặc không gắn với bộ câu luyện tập này.")
+    return row
+
+
 def complete_non_video_lessons_for_bank(
     user_id: str,
     bank_id: Optional[str],
@@ -240,42 +315,9 @@ def complete_non_video_lessons_for_bank(
     if not user_id or not bank_id or not course_lesson_id:
         return 0
     lid = str(course_lesson_id).strip()
-    if not _UUID_RE.fullmatch(lid):
-        return 0
     client = db or supabase_admin
-    if fetch_openable_practice_bank(str(bank_id), db=client) is None:
-        return 0
-    try:
-        lessons = (client.table("course_lessons")
-                   .select("id, course_id, video_source, practice_bank_id, is_published")
-                   .eq("id", lid)
-                   .eq("practice_bank_id", str(bank_id))
-                   .eq("is_published", True)
-                   .execute().data) or []
-    except Exception as exc:  # noqa: BLE001
-        if is_lessons_table_missing(exc):
-            return 0
-        raise
-    row = next(
-        (
-            r for r in lessons
-            if str(r.get("id")) == lid
-            and str(r.get("practice_bank_id") or "") == str(bank_id)
-            and r.get("is_published")
-            and r.get("course_id")
-            and not video_available(r)
-        ),
-        None,
-    )
-    if row is None:
-        return 0
-    cid = str(row["course_id"])
-    try:
-        has_access = bool(ent.has_course_access(str(user_id), cid))
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("[course_outline] course access check failed user=%s course=%s: %s", user_id, cid, exc)
-        return 0
-    if not has_access:
+    row, reason = _fetch_entitled_practice_lesson(user_id, str(bank_id), lid, db=client)
+    if reason is not None or row is None or video_available(row):
         return 0
     progress_rows = (client.table("course_lesson_progress")
                      .select("lesson_id, completed_at")

@@ -247,12 +247,19 @@ export function validQuizResume(value, bank) {
   });
 }
 
-/** @returns {import('../types/api').paths['/api/quiz/sessions']['post']['requestBody']['content']['application/json']} */
-export function quizStartBody(bank, review) {
+/**
+ * @param {any} bank
+ * @param {boolean} review
+ * @param {string | null | undefined} [courseLessonId]
+ * @returns {import('../types/api').paths['/api/quiz/sessions']['post']['requestBody']['content']['application/json']}
+ */
+export function quizStartBody(bank, review, courseLessonId = null) {
+  const lessonId = !(review && bank.managed) && typeof courseLessonId === 'string' && validUuid(courseLessonId.trim())
+    ? courseLessonId.trim() : null;
   return { bank_id: bank.bank.id, kind: 'run', ...(bank.managed ? {
     grammar_revision: bank.managed.revision, admission_kind: review ? 'review' : 'run',
     ...(bank.managed.requiresAck ? { text_match_policy: QUIZ_TEXT_MATCH_POLICY } : {}),
-  } : {}) };
+  } : {}), ...(lessonId ? { course_lesson_id: lessonId } : {}) };
 }
 
 export function validQuizStart(value, bank) {
@@ -461,11 +468,9 @@ export function quizCumulativeModel(resume, summary) {
  * @param {any} summary
  * @param {number} durationSeconds
  * @param {boolean} saved
- * @param {string | null | undefined} [courseLessonId]
  * @returns {import('../types/api').paths['/api/quiz/sessions/{session_id}']['patch']['requestBody']['content']['application/json']}
  */
-export function quizEndPayload(summary, durationSeconds, saved, courseLessonId = null) {
-  const lessonId = typeof courseLessonId === 'string' && validUuid(courseLessonId.trim()) ? courseLessonId.trim() : null;
+export function quizEndPayload(summary, durationSeconds, saved) {
   return Object.freeze({
     duration_sec: Math.max(0, Math.round(Number(durationSeconds) || 0)),
     total_questions: Number(summary?.total_questions) || 0,
@@ -475,7 +480,6 @@ export function quizEndPayload(summary, durationSeconds, saved, courseLessonId =
     words_carried_over: Number(summary?.carried_over) || 0,
     ended_by: saved === true ? 'completed' : 'paused',
     attempts: [],
-    ...(lessonId ? { course_lesson_id: lessonId } : {}),
   });
 }
 import { canonicalQuizBankPolicy, QUIZ_TEXT_MATCH_POLICY } from '../public/js/quiz-text-match-policy.js';

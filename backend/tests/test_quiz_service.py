@@ -2841,54 +2841,167 @@ def test_student_mistakes_strips_the_audio_placeholder_from_prompts():
     assert not any("{{" in p or "**" in p for p in prompts.values())
 
 
-def test_end_session_completes_linked_non_video_course_lessons_best_effort():
-    from services import course_outline
+def test_start_and_end_session_bind_verified_course_lesson_on_server():
+    from services import course_outline, entitlements
 
+    lesson_a = "22222222-0000-0000-0000-000000000001"
+    lesson_b = "22222222-0000-0000-0000-000000000002"
+    course_id = "33333333-0000-0000-0000-000000000001"
     calls = []
-    lesson_id = "22222222-0000-0000-0000-000000000001"
 
     def fake_complete(uid, bid, *, course_lesson_id=None, db=None):
         calls.append((uid, bid, course_lesson_id))
         return 1
 
-    fake = _FakeSupabase(responses={
+    # 1. Start from Lesson A attaches verified course_lesson_id onto the inserted quiz_sessions row.
+    fake_start = _FakeSupabase(responses={
+        ("quiz_banks", "select"): [{
+            "id": _BANK, "code": "VOCAB-1", "skill_area": "vocab",
+            "is_published": True, "grammar_canonical_code": None,
+        }],
+        ("quiz_word_stats", "select"): [],
+        ("course_lessons", "select"): [{
+            "id": lesson_a, "course_id": course_id, "video_source": None,
+            "practice_bank_id": _BANK, "is_published": True,
+        }],
+        ("quiz_sessions", "insert"): [{"id": _SESS}],
+    })
+    with patch.object(quiz_service, "supabase_admin", fake_start), \
+            patch.object(course_outline, "supabase_admin", fake_start), \
+            patch.object(entitlements, "has_course_access", return_value=True):
+        started = quiz_service.start_session(
+            user_id=_USER, bank_id=_BANK, course_lesson_id=lesson_a,
+        )
+    assert started["session_id"] == _SESS
+    inserts = [c["payload"] for c in fake_start.calls if c["table"] == "quiz_sessions" and c["op"] == "insert"]
+    assert inserts == [{
+        "user_id": _USER,
+        "bank_id": _BANK,
+        "code": "VOCAB-1",
+        "class_assignment_item_id": None,
+        "course_lesson_id": lesson_a,
+    }]
+
+    # 2. Standalone library start leaves course_lesson_id absent/None.
+    fake_standalone = _FakeSupabase(responses={
+        ("quiz_banks", "select"): [{
+            "id": _BANK, "code": "VOCAB-1", "skill_area": "vocab",
+            "is_published": True, "grammar_canonical_code": None,
+        }],
+        ("quiz_word_stats", "select"): [],
+        ("quiz_sessions", "insert"): [{"id": _SESS}],
+    })
+    with patch.object(quiz_service, "supabase_admin", fake_standalone), \
+            patch.object(course_outline, "supabase_admin", fake_standalone):
+        quiz_service.start_session(user_id=_USER, bank_id=_BANK)
+    standalone_inserts = [c["payload"] for c in fake_standalone.calls if c["table"] == "quiz_sessions" and c["op"] == "insert"]
+    assert len(standalone_inserts) == 1
+    assert "course_lesson_id" not in standalone_inserts[0]
+
+    # 3. Managed Grammar start forwards verified p_course_lesson_id (except review mode -> None).
+    grammar_bank = {
+        "id": _BANK, "code": "G-GRAM-1", "skill_area": "grammar", "is_published": True,
+        "grammar_canonical_code": "G-tenses-present-perfect", "grammar_revision": "a" * 64,
+        "grammar_is_current": True, "grammar_new_starts_enabled": True, "meta": {},
+    }
+    fake_grammar = _FakeSupabase(responses={
+        ("quiz_banks", "select"): [grammar_bank],
+        ("course_lessons", "select"): [{
+            "id": lesson_a, "course_id": course_id, "video_source": None,
+            "practice_bank_id": _BANK, "is_published": True,
+        }],
+        ("rpc", "grammar_quiz_start_service"): {
+            "session_id": _SESS, "resume": [],
+            "grammar": {
+                "bank_id": _BANK, "bank_revision": "a" * 64,
+                "canonical_code": "G-tenses-present-perfect", "content_state": "current",
+                "new_starts_enabled": True, "can_continue_legacy": False,
+                "can_continue_current": True, "mastery_retained": False,
+                "current_bank_id": _BANK, "current_bank_revision": "a" * 64,
+            },
+        },
+    })
+    with patch.object(quiz_service, "supabase_admin", fake_grammar), \
+            patch.object(course_outline, "supabase_admin", fake_grammar), \
+            patch.object(entitlements, "has_course_access", return_value=True):
+        quiz_service.start_session(
+            user_id=_USER, bank_id=_BANK, grammar_revision="a" * 64,
+            admission_kind="run", course_lesson_id=lesson_a,
+        )
+        quiz_service.start_session(
+            user_id=_USER, bank_id=_BANK, grammar_revision="a" * 64,
+            admission_kind="review", course_lesson_id=lesson_a,
+        )
+    rpc_calls = [c["payload"] for c in fake_grammar.calls if c["table"] == "rpc:grammar_quiz_start_service"]
+    assert rpc_calls[0]["p_course_lesson_id"] == lesson_a
+    assert "p_course_lesson_id" not in rpc_calls[1]
+
+    # 4. Unauthorized/mismatched lesson at start_session fails cleanly (403/422).
+    with patch.object(quiz_service, "supabase_admin", fake_start), \
+            patch.object(course_outline, "supabase_admin", fake_start), \
+            patch.object(entitlements, "has_course_access", return_value=False):
+        with pytest.raises(HTTPException) as exc_403:
+            quiz_service.start_session(user_id=_USER, bank_id=_BANK, course_lesson_id=lesson_a)
+    assert exc_403.value.status_code == 403
+
+    with patch.object(quiz_service, "supabase_admin", fake_start), \
+            patch.object(course_outline, "supabase_admin", fake_start):
+        with pytest.raises(HTTPException) as exc_422:
+            quiz_service.start_session(user_id=_USER, bank_id=_BANK, course_lesson_id=lesson_b)
+    assert exc_422.value.status_code == 422
+
+    # 5. end_session ignores any client payload course_lesson_id and trusts ONLY session["course_lesson_id"].
+    fake_standalone_end = _FakeSupabase(responses={
         **_session_resp(),
         ("quiz_sessions", "update"): [{"id": _SESS, "ended_by": "completed"}],
     })
-    with patch.object(quiz_service, "supabase_admin", fake), \
-            patch.object(course_outline, "complete_non_video_lessons_for_bank", fake_complete):
-        quiz_service.end_session(user_id=_USER, session_id=_SESS, data={"ended_by": "completed"})
-    assert calls == [], "sessions outside course lessons never complete course progress"
-
-    with patch.object(quiz_service, "supabase_admin", fake), \
+    with patch.object(quiz_service, "supabase_admin", fake_standalone_end), \
             patch.object(course_outline, "complete_non_video_lessons_for_bank", fake_complete):
         quiz_service.end_session(
             user_id=_USER, session_id=_SESS,
-            data={"ended_by": "completed", "course_lesson_id": lesson_id},
+            data={"ended_by": "completed", "course_lesson_id": lesson_a},
         )
-    assert calls == [(_USER, _BANK, lesson_id)]
+    assert calls == [], "standalone sessions cannot self-attach a course lesson at end_session"
+
+    session_from_a = {
+        ("quiz_sessions", "select"): [{
+            "id": _SESS, "user_id": _USER, "bank_id": _BANK, "course_lesson_id": lesson_a,
+        }],
+        ("quiz_banks", "select"): [{"id": _BANK, "skill_area": "vocab", "grammar_canonical_code": None}],
+    }
+    fake_lesson_end = _FakeSupabase(responses={
+        **session_from_a,
+        ("quiz_sessions", "update"): [{"id": _SESS, "ended_by": "completed", "course_lesson_id": lesson_a}],
+    })
+    with patch.object(quiz_service, "supabase_admin", fake_lesson_end), \
+            patch.object(course_outline, "complete_non_video_lessons_for_bank", fake_complete):
+        quiz_service.end_session(
+            user_id=_USER, session_id=_SESS,
+            data={"ended_by": "completed", "course_lesson_id": lesson_b},
+        )
+    assert calls == [(_USER, _BANK, lesson_a)], "only the server-stored source lesson may complete"
 
     calls.clear()
     fake_paused = _FakeSupabase(responses={
-        **_session_resp(),
-        ("quiz_sessions", "update"): [{"id": _SESS, "ended_by": "paused"}],
+        **session_from_a,
+        ("quiz_sessions", "update"): [{"id": _SESS, "ended_by": "paused", "course_lesson_id": lesson_a}],
     })
     with patch.object(quiz_service, "supabase_admin", fake_paused), \
             patch.object(course_outline, "complete_non_video_lessons_for_bank", fake_complete):
         quiz_service.end_session(
             user_id=_USER, session_id=_SESS,
-            data={"ended_by": "paused", "course_lesson_id": lesson_id},
+            data={"ended_by": "paused"},
         )
     assert calls == []
 
     fake_err = _FakeSupabase(responses={
-        **_session_resp(),
-        ("quiz_sessions", "update"): [{"id": _SESS, "ended_by": "completed"}],
+        **session_from_a,
+        ("quiz_sessions", "update"): [{"id": _SESS, "ended_by": "completed", "course_lesson_id": lesson_a}],
     })
     with patch.object(quiz_service, "supabase_admin", fake_err), \
             patch.object(course_outline, "complete_non_video_lessons_for_bank", side_effect=RuntimeError("boom")):
         out = quiz_service.end_session(
             user_id=_USER, session_id=_SESS,
-            data={"ended_by": "completed", "course_lesson_id": lesson_id},
+            data={"ended_by": "completed"},
         )
     assert out["id"] == _SESS

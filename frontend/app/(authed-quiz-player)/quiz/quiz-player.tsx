@@ -260,7 +260,7 @@ export function QuizPlayer() {
         const persistedSummary = admitted.review && admitted.bank.managed ? {} : summary;
         const ended = await scope.api.end(
           admitted.sessionId,
-          quizEndPayload(persistedSummary, duration, progressSaved, admitted.review && admitted.bank.managed ? null : courseLessonId),
+          quizEndPayload(persistedSummary, duration, progressSaved),
         );
         if (!isCurrentScope(scope)) return;
         finalized = validQuizEnd(ended, admitted.sessionId, admitted.bank);
@@ -273,7 +273,7 @@ export function QuizPlayer() {
     } finally {
       if (isCurrentScope(scope)) finishLockRef.current = false;
     }
-  }, [courseLessonId, isCurrentScope]);
+  }, [isCurrentScope]);
 
   const showNext = useCallback((scope: RunScope) => {
     if (advanceLockRef.current || !isCurrentScope(scope) || scope.outbox?.blockedReason) return;
@@ -291,7 +291,7 @@ export function QuizPlayer() {
     }
     startLockRef.current = true; setStartBusy(true); setMessage('');
     try {
-      const started = await scope.api.start(quizStartBody(selectedBank, review));
+      const started = await scope.api.start(quizStartBody(selectedBank, review, courseLessonId));
       if (!isCurrentScope(scope)) return;
       if (!validQuizStart(started, selectedBank)) {
         unavailable(scope, 'Chưa xác nhận được lượt học đã lưu. Hãy mở lại bài trước khi tiếp tục.'); return;
@@ -337,7 +337,7 @@ export function QuizPlayer() {
     } finally {
       if (isCurrentScope(scope)) { startLockRef.current = false; setStartBusy(false); }
     }
-  }, [finish, isCurrentScope, syncUnsaved, unavailable]);
+  }, [courseLessonId, finish, isCurrentScope, syncUnsaved, unavailable]);
 
   useEffect(() => {
     if (!requestKey || drill === null) return;

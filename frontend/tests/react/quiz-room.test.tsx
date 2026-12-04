@@ -231,7 +231,7 @@ describe('D-022 return_to course lesson link on summary', () => {
     await screen.findByRole('heading', { name: /Xong phiên|Hoàn tất phiên/ });
   }
 
-  it('shows "Về bài giảng" before "Về Luyện tập" for safe internal return_to and sends valid course_lesson_id on end', async () => {
+  it('shows "Về bài giảng" before "Về Luyện tập" for safe internal return_to and binds valid course_lesson_id on start (not end)', async () => {
     const lessonUuid = '22222222-0000-0000-0000-000000000002';
     scope.params = new URLSearchParams(`bank=${BANK_ID}&course_lesson_id=${lessonUuid}&return_to=/course/learn/C1/B02`);
     render(<QuizPlayer />);
@@ -240,14 +240,21 @@ describe('D-022 return_to course lesson link on summary', () => {
     expect(lessonLink.getAttribute('href')).toBe('/course/learn/C1/B02');
     const areaLink = screen.getByRole('link', { name: 'Về Luyện tập' }) as HTMLAnchorElement;
     expect(areaLink.getAttribute('href')).toBe('/vocabulary/practice');
+    const postCalls = (window as any).api.postWith.mock.calls;
+    const startCall = postCalls.find((call: any[]) => call[0] === '/api/quiz/sessions');
+    expect(startCall?.[1]).toMatchObject({ bank_id: BANK_ID, course_lesson_id: lessonUuid });
     const patchCalls = (window as any).api.patchWith.mock.calls;
-    expect(patchCalls.at(-1)?.[1]).toMatchObject({ ended_by: 'completed', course_lesson_id: lessonUuid });
+    expect(patchCalls.at(-1)?.[1]).toMatchObject({ ended_by: 'completed' });
+    expect(patchCalls.at(-1)?.[1]?.course_lesson_id).toBeUndefined();
   });
 
-  it('omits course_lesson_id when opened without a lesson source', async () => {
+  it('omits course_lesson_id on start and end when opened without a lesson source', async () => {
     scope.params = new URLSearchParams(`bank=${BANK_ID}`);
     render(<QuizPlayer />);
     await finishRound();
+    const postCalls = (window as any).api.postWith.mock.calls;
+    const startCall = postCalls.find((call: any[]) => call[0] === '/api/quiz/sessions');
+    expect(startCall?.[1]?.course_lesson_id).toBeUndefined();
     const patchCalls = (window as any).api.patchWith.mock.calls;
     expect(patchCalls.at(-1)?.[1]?.course_lesson_id).toBeUndefined();
   });

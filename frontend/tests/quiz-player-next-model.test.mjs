@@ -13,6 +13,7 @@ import {
   quizEndPayload,
   quizResultModel,
   quizReturnTo,
+  quizStartBody,
   resolveQuizBank,
   MISSING_QUIZ_MESSAGE,
   safeInternalReturnTo,
@@ -86,8 +87,10 @@ describe('native Quiz player model', () => {
     const validLessonUuid = '22222222-0000-0000-0000-000000000001';
     assert.equal(quizCourseLessonId(`bank=b1&course_lesson_id=${validLessonUuid}`), validLessonUuid);
     assert.equal(quizCourseLessonId('bank=b1&course_lesson_id=not-uuid'), null);
-    assert.equal(quizEndPayload({ total_questions: 2 }, 5, true, validLessonUuid).course_lesson_id, validLessonUuid);
-    assert.equal('course_lesson_id' in quizEndPayload({ total_questions: 2 }, 5, true, null), false);
+    assert.equal(quizStartBody({ bank: { id: 'b1' }, managed: null }, false, validLessonUuid).course_lesson_id, validLessonUuid);
+    assert.equal('course_lesson_id' in quizStartBody({ bank: { id: 'b1' }, managed: { revision: 'a'.repeat(64), requiresAck: false } }, true, validLessonUuid), false);
+    assert.equal('course_lesson_id' in quizStartBody({ bank: { id: 'b1' }, managed: null }, false, null), false);
+    assert.equal('course_lesson_id' in quizEndPayload({ total_questions: 2 }, 5, true), false);
   });
 
   test('answer permutation is deterministic without changing original indices', () => {
