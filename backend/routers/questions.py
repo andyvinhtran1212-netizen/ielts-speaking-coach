@@ -7,10 +7,9 @@ It stores the per-question subtopic label for Full Test Part 1
 """
 
 import logging
-from typing import Annotated, Literal, Union
-from uuid import UUID
+from typing import Literal, Union
 
-from fastapi import APIRouter, Body, HTTPException, Header
+from fastapi import APIRouter, HTTPException, Header
 from pydantic import BaseModel, Field
 
 from database import supabase_admin
@@ -174,34 +173,25 @@ def _normalize_full_test_rows(
 
 # ── Library helper ────────────────────────────────────────────────────────────
 
-class GenerateQuestionsBody(BaseModel):
-    topic_id: UUID | None = None
-
-
 def _load_from_library(
     topic: str,
     part: int,
     session_id: str,
     is_full_test: bool,
     mode: str,
-    topic_id: str | None = None,
 ) -> list[dict]:
     """
-    Try to load pre-generated questions from the admin topic library by ``topic_id``.
+    Try to load pre-generated questions from the admin topic library.
     Returns a list of question rows ready to insert into the questions table,
-    or [] if ``topic_id`` is absent, not in the active library, or lacks enough questions.
-    Never looks up topics by title so duplicate titles cannot leak wrong questions.
+    or [] if the topic is not in the library / not enough questions.
     """
-    resolved_topic_id = str(topic_id).strip() if topic_id is not None else ""
-    if not resolved_topic_id:
-        return []
     try:
-        # Look up the topic strictly by canonical ID (and active part match).
+        # Look up the topic by title (case-insensitive)
         t_res = (
             supabase_admin.table("topics")
             .select("id")
-            .eq("id", resolved_topic_id)
             .eq("part", part)
+            .ilike("title", topic.strip())
             .eq("is_active", True)
             .limit(1)
             .execute()
@@ -254,7 +244,6 @@ def _load_from_library(
 async def generate_questions(
     session_id: str,
     authorization: str | None = Header(default=None),
-    body: Annotated[GenerateQuestionsBody | None, Body()] = None,
 ):
     """
     Gọi Gemini để tạo câu hỏi phù hợp với part/topic của session, lưu vào DB.
@@ -347,14 +336,7 @@ async def generate_questions(
     # If the topic exists in the admin-managed library and has pre-generated
     # questions, use those instead of calling Gemini.
     if not is_full_test and part in (1, 2, 3):
-        library_rows = _load_from_library(
-            topic,
-            part,
-            session_id,
-            is_full_test,
-            mode,
-            str(body.topic_id) if body and body.topic_id else None,
-        )
+        library_rows = _load_from_library(topic, part, session_id, is_full_test, mode)
         if library_rows:
             try:
                 result = supabase_admin.table("questions").insert(library_rows).execute()

@@ -23,8 +23,7 @@ export function speakingStartId(crypto = globalThis.crypto) {
 function preparedPayload(value) {
   const body = value?.body;
   if (!body || !['practice', 'test_part', 'test_full'].includes(body.mode)
-      || ![1, 2, 3].includes(body.part) || typeof body.topic !== 'string' || !body.topic.trim()
-      || (body.topic_id !== undefined && (typeof body.topic_id !== 'string' || !body.topic_id.trim()))) {
+      || ![1, 2, 3].includes(body.part) || typeof body.topic !== 'string' || !body.topic.trim()) {
     throw new Error('Thông tin tạo lượt chưa hợp lệ. Vui lòng kiểm tra lại.');
   }
   if (value.questions !== undefined && (!Array.isArray(value.questions) || !value.questions.length)) {
@@ -41,14 +40,8 @@ function preparedPayload(value) {
     return { type: 'cue_card', prompt: question.prompt, topic: question.topic ?? '', bullets: [...(question.bullets ?? [])] };
   });
   // Do not persist arbitrary caller fields (especially auth/session objects).
-  const topicId = typeof body.topic_id === 'string' && body.topic_id.trim() ? body.topic_id.trim() : undefined;
   return {
-    body: {
-      mode: body.mode,
-      part: body.part,
-      topic: body.topic.trim(),
-      ...(topicId === undefined ? {} : { topic_id: topicId }),
-    },
+    body: { mode: body.mode, part: body.part, topic: body.topic.trim() },
     ...(questions === undefined ? {} : { questions }),
     ...(typeof value.nextPartTopic === 'string' ? { nextPartTopic: value.nextPartTopic } : {}),
   };

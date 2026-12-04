@@ -20,7 +20,7 @@ beforeEach(()=>{
   window.sessionStorage.clear(); window.name=''; support.ok=true; auth.status='signed-in'; auth.user={id:'A'}; topics=true;
   runtime.ready.mockReset().mockResolvedValue(true);
   get=vi.fn(async(path:string)=>path==='/auth/me'?{id:auth.user?.id,email:'a@example.com',permissions:['all']}:
-    path.startsWith('/topics?')?(topics?[{id:'topic-approved',title:'Approved topic',category:'Public'}]:[]):[]);
+    path.startsWith('/topics?')?(topics?[{title:'Approved topic',category:'Public'}]:[]):[]);
   post=vi.fn(); Object.defineProperty(window,'api',{configurable:true,value:{get,post,postWith:post}});
   Object.defineProperty(window,'getSupabase',{configurable:true,value:()=>({auth:{getSession:async()=>({data:{session:{user:auth.user}}})}})});
 });
@@ -178,23 +178,8 @@ it('preserves full-test and Part-by-Part drafts independently and discards only 
 it('restores modal subtab and custom questions and never adopts a removed public topic',async()=>{
   let view=mount();await ready();click('grammar-cta-start');click('tab-myq');edit('myq-input','  My question?\nNext?  ');
   view.unmount();view=mount();await waitFor(()=>expect(input('myq-input').value).toBe('  My question?\nNext?  '));expect(el('tab-myq').classList.contains('active')).toBe(true);click('modal-close');mode('practice');
-  await waitFor(()=>expect(input('prac-topic-select').disabled).toBe(false));fireEvent.change(input('prac-topic-select'),{target:{value:'topic-approved'}});
+  await waitFor(()=>expect(input('prac-topic-select').disabled).toBe(false));fireEvent.change(input('prac-topic-select'),{target:{value:'Approved topic'}});
   view.unmount();topics=false;view=mount();await waitFor(()=>expect(el('speaking-draft-notice').textContent).toContain('không có trong danh sách'));expect(input('prac-topic-select').value).toBe('');expect(post).not.toHaveBeenCalled();
-});
-it('selects Speaking dropdown topic by id and sends topic_id even when titles collide',async()=>{
-  auth.user={id:'550e8400-e29b-41d4-a716-446655440000'};
-  get=vi.fn(async(path:string)=>path==='/auth/me'?{id:auth.user?.id,email:'a@example.com',permissions:['all']}:
-    path==='/topics?part=3'?[{id:'topic-cities-1',title:'Cities',category:'Batch A'},{id:'topic-cities-2',title:'Cities',category:'Batch B'}]:[]);
-  Object.defineProperty(window,'api',{configurable:true,value:{get,post,postWith:post}});
-  post.mockRejectedValue(new Error('fixture stops navigation'));
-  mount();await ready();mode('practice');click('prac-tp-part-3');
-  await waitFor(()=>expect(input('prac-topic-select').disabled).toBe(false));
-  const options=Array.from((el('prac-topic-select') as HTMLSelectElement).options).slice(1);
-  expect(options.map((o)=>o.value)).toEqual(['topic-cities-1','topic-cities-2']);
-  fireEvent.change(input('prac-topic-select'),{target:{value:'topic-cities-2'}});
-  click('prac-topic-start');
-  await waitFor(()=>expect(post).toHaveBeenCalled());
-  expect(post.mock.calls[0][1]).toMatchObject({mode:'practice',part:3,topic:'Cities',topic_id:'topic-cities-2'});
 });
 it('offers modal-local discard and status, preserves Practice, and disables dashboard discard after close',async()=>{
   let view=mount();await ready();mode('practice');edit('prac-custom-q','keep Practice');

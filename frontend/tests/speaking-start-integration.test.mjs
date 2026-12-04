@@ -213,22 +213,3 @@ test('actual topic handler shows server message and recovery links on HTTP 429',
     ['/help', 'Trợ giúp'],
   ]);
 });
-
-test('actual topic handler preserves topic_id across retry when started from dropdown', async () => {
-  const h = harness();
-  const calls = [];
-  const api = { postWith: async (path, body) => {
-    calls.push(body);
-    if (calls.length === 1) throw new Error('response lost');
-    return { session_id: body.client_session_id };
-  } };
-  const opts = { topic: 'Cities', topicId: '00000000-0000-4000-8000-000000000202',
-    mode: 'practice', part: 3, errorId: 'error', btn: h.element('button'), idleLabel: 'Start', api };
-  await h.handlers.startFromTopic({ ...opts, st: h.state() });
-  assert.equal(h.window.location.href, '');
-  await h.handlers.startFromTopic({ ...opts, st: h.state() });
-  assert.equal(calls.length, 2);
-  assert.deepEqual(calls[0], calls[1]);
-  assert.equal(calls[0].topic_id, '00000000-0000-4000-8000-000000000202');
-  assert.equal(calls[0].topic, 'Cities');
-});

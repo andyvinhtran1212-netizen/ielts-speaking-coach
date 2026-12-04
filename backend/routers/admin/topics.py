@@ -233,60 +233,6 @@ async def bulk_delete_topics(
 
 # ── POST /admin/topics/bulk ────────────────────────────────────────────────────
 
-def _normalize_topic_title_key(title: str) -> str:
-    return " ".join(title.split()).casefold()
-
-
-def _find_bulk_topic_duplicates(part: int, titles: list[str]) -> tuple[list[str], list[str]]:
-    seen_batch: set[str] = set()
-    seen_batch_dupes: set[str] = set()
-    in_batch_dupes: list[str] = []
-    for title in titles:
-        key = _normalize_topic_title_key(title)
-        if key in seen_batch:
-            if key not in seen_batch_dupes:
-                in_batch_dupes.append(title)
-                seen_batch_dupes.add(key)
-        else:
-            seen_batch.add(key)
-
-    res = (
-        supabase_admin.table("topics")
-        .select("title")
-        .eq("part", part)
-        .execute()
-    )
-    existing_keys = {
-        _normalize_topic_title_key(row["title"])
-        for row in (res.data or [])
-        if isinstance(row.get("title"), str) and row["title"].strip()
-    }
-    seen_existing_dupes: set[str] = set()
-    existing_dupes: list[str] = []
-    for title in titles:
-        key = _normalize_topic_title_key(title)
-        if key in existing_keys and key not in seen_existing_dupes:
-            existing_dupes.append(title)
-            seen_existing_dupes.add(key)
-    return in_batch_dupes, existing_dupes
-
-
-def _format_bulk_duplicate_detail(
-    part: int,
-    in_batch_dupes: list[str],
-    existing_dupes: list[str],
-) -> str:
-    reasons: list[str] = []
-    if in_batch_dupes:
-        reasons.append("trùng trong danh sách nhập: " + ", ".join(clip_user_values(in_batch_dupes)))
-    if existing_dupes:
-        reasons.append("đã tồn tại trong kho: " + ", ".join(clip_user_values(existing_dupes)))
-    return (
-        f"Phát hiện chủ đề trùng lặp ở Part {part} ({'; '.join(reasons)}). "
-        "Không có chủ đề nào được thêm."
-    )
-
-
 @router.post("/topics/bulk", status_code=201)
 async def bulk_add_topics(
     body: BulkAddTopicsRequest,
@@ -301,20 +247,6 @@ async def bulk_add_topics(
     titles = [l.strip() for l in body.lines.splitlines() if l.strip()]
     if not titles:
         raise HTTPException(400, "Không có dòng nào hợp lệ")
-
-    try:
-        in_batch_dupes, existing_dupes = await run_in_threadpool(
-            _find_bulk_topic_duplicates, body.part, titles,
-        )
-    except Exception as exc:
-        logger.error("[admin] bulk add topics failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi thêm topics. Vui lòng thử lại.") from None
-
-    if in_batch_dupes or existing_dupes:
-        raise HTTPException(
-            409,
-            _format_bulk_duplicate_detail(body.part, in_batch_dupes, existing_dupes),
-        )
 
     rows = [{"title": t, "category": "", "part": body.part, "is_active": True} for t in titles]
     try:
