@@ -92,11 +92,13 @@ describe('LearnerFrame', () => {
     expect(calls).toEqual([]);
 
     await act(async () => {
-      resolveFlight(new Response(JSON.stringify(me({ display_name: 'Từ Single Flight' })), { status: 200 }));
+      resolveFlight(new Response(JSON.stringify(me({ role: 'admin', display_name: 'Từ Single Flight' })), { status: 200 }));
       await sharedPromise;
     });
     expect(calls).toEqual([]);
     expect(screen.getByText('ready:Từ Single Flight')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: Từ Single Flight' }));
+    expect(screen.getByRole('link', { name: 'Đổi vai trò: sang Quản trị' })).toBeTruthy();
 
     // A second mount for the same account reuses the already-published profile immediately.
     cleanup();
@@ -116,5 +118,17 @@ describe('LearnerFrame', () => {
     await mount();
     expect(calls).toEqual(['/auth/me']);
     expect(screen.getByText('ready:Tài khoản B')).toBeTruthy();
+  });
+
+  it('does not hang LearnerFrame when an older single-flight send ignores AbortSignal and gets aborted on account sign-in', async () => {
+    setAuthMeAccount('OLD');
+    const oldFlight = sharedAuthMe('tok-old', () => new Promise<Response>(() => {}), { timeoutMs: 60_000 });
+    const guarded = oldFlight.catch((err) => err);
+
+    await mount();
+    const abortErr = await guarded;
+    expect((abortErr as Error).name).toBe('AbortError');
+    expect(calls).toEqual(['/auth/me']);
+    expect(screen.getByText('ready:Trần Quốc Bảo')).toBeTruthy();
   });
 });

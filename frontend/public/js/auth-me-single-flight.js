@@ -80,7 +80,10 @@ export function subscribeAuthMeProfile(listener, { scope = globalThis } = {}) {
 export function setAuthMeAccount(accountId, { scope = globalThis } = {}) {
   const registry = registryOf(scope);
   if (registry.accountId === accountId) return;
-  if (registry.accountId !== undefined || !accountId) registry.entry = null;
+  if (registry.accountId !== undefined || !accountId) {
+    registry.entry?.abort?.();
+    registry.entry = null;
+  }
   registry.accountId = accountId;
   if (registry.profile && registry.profile.id !== accountId) publishProfile(registry, null);
 }
@@ -114,19 +117,43 @@ function abortError() {
   return error;
 }
 
-/** This caller stops waiting on abort; the shared request keeps running for the others. */
-function forCaller(promise, signal) {
+/**
+ * Stops only this caller on abort while another active caller remains; aborts the
+ * underlying flight once all active callers withdraw or the account changes.
+ */
+function forCaller(promise, signal, entry = null) {
   if (signal?.aborted) return Promise.reject(abortError());
-  promise = promise.then(({ ok, status, payload, requestId }) => {
+  if (entry && !entry.settled) entry.callers += 1;
+  const mapped = promise.then(({ ok, status, payload, requestId }) => {
     return Object.freeze({ ok, status, payload: clonePayload(payload), requestId });
   });
-  if (!signal) return promise;
+  if (!signal) {
+    // Untracked callers cannot withdraw early, so swallow rejection on mapped only via caller await.
+    return mapped;
+  }
   return new Promise((resolve, reject) => {
-    const onAbort = () => reject(abortError());
+    let active = true;
+    const onAbort = () => {
+      if (!active) return;
+      active = false;
+      if (entry && !entry.settled) {
+        entry.callers = Math.max(0, entry.callers - 1);
+        if (entry.callers === 0) entry.abort?.();
+      }
+      reject(abortError());
+    };
     signal.addEventListener('abort', onAbort, { once: true });
-    promise.then(
-      (value) => { signal.removeEventListener('abort', onAbort); resolve(value); },
-      (error) => { signal.removeEventListener('abort', onAbort); reject(error); },
+    mapped.then(
+      (value) => {
+        active = false;
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        active = false;
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
     );
   });
 }
@@ -147,25 +174,51 @@ export function sharedAuthMe(token, send, options = {}) {
   } = options;
   if (!token) {
     const requestId = newRequestId('auth-me-request');
-    return forCaller(Promise.resolve().then(() => send(new AbortController().signal, requestId))
-      .then((response) => recordOf(response, requestId)), signal);
+    const localController = new AbortController();
+    const onLocalAbort = () => localController.abort();
+    if (signal?.aborted) return Promise.reject(abortError());
+    signal?.addEventListener('abort', onLocalAbort, { once: true });
+    return forCaller(
+      Promise.resolve()
+        .then(() => send(localController.signal, requestId))
+        .then((response) => recordOf(response, requestId))
+        .finally(() => signal?.removeEventListener('abort', onLocalAbort)),
+      signal,
+    );
   }
   const registry = registryOf(scope);
   const current = registry.entry;
   if (current && current.token === token
     && (current.settledAt === null || now() - current.settledAt < AUTH_ME_REUSE_MS)) {
-    return forCaller(current.promise, signal);
+    return forCaller(current.promise, signal, current);
   }
   const controller = new AbortController();
   let timer;
-  const entry = { token, requestId: newRequestId('auth-me-request'), settledAt: null, promise: null };
+  let rejectFlight;
   const drop = () => {
     if (registry.entry !== entry) return;
     registry.entry = null;
     if (registry.profile) publishProfile(registry, null);
   };
+  const entry = {
+    token,
+    requestId: newRequestId('auth-me-request'),
+    settledAt: null,
+    settled: false,
+    callers: 0,
+    promise: null,
+    abort: () => {
+      if (entry.settled) return;
+      entry.settled = true;
+      clearTimeout(timer);
+      controller.abort();
+      drop();
+      rejectFlight?.(abortError());
+    },
+  };
   const deadline = new Promise((_, reject) => {
-    timer = setTimeout(() => { reject(new Error(AUTH_ME_TIMEOUT_MESSAGE)); controller.abort(); }, timeoutMs);
+    rejectFlight = reject;
+    timer = setTimeout(() => { entry.settled = true; reject(new Error(AUTH_ME_TIMEOUT_MESSAGE)); controller.abort(); }, timeoutMs);
   });
   entry.promise = Promise.race([
     Promise.resolve().then(() => send(controller.signal, entry.requestId))
@@ -173,6 +226,7 @@ export function sharedAuthMe(token, send, options = {}) {
     deadline,
   ]).then(
     (record) => {
+      entry.settled = true;
       clearTimeout(timer);
       // Only a real profile is reused; an empty or non-OK reply is re-read.
       if (record.ok && record.payload && typeof record.payload === 'object') {
@@ -188,8 +242,8 @@ export function sharedAuthMe(token, send, options = {}) {
       } else drop();
       return record;
     },
-    (error) => { clearTimeout(timer); drop(); throw error; },
+    (error) => { entry.settled = true; clearTimeout(timer); drop(); throw error; },
   );
   registry.entry = entry;
-  return forCaller(entry.promise, signal);
+  return forCaller(entry.promise, signal, entry);
 }
