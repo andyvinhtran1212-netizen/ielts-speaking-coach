@@ -14,6 +14,12 @@ const navState = vi.hoisted(() => ({
     const [, qs = ''] = href.split('?');
     navState.search = qs;
   }),
+  redirect: vi.fn((href: string): never => {
+    throw new Error(`NEXT_REDIRECT:${href}`);
+  }),
+  notFound: vi.fn((): never => {
+    throw new Error('NEXT_NOT_FOUND');
+  }),
 }));
 
 vi.mock('client-only', () => ({}));
@@ -25,11 +31,23 @@ vi.mock('next/link', () => ({
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: navState.replace, push: navState.push, prefetch: vi.fn() }),
   useSearchParams: () => new URLSearchParams(navState.search),
+  redirect: navState.redirect,
+  notFound: navState.notFound,
 }));
 vi.mock('@/components/admin-access-gate', () => ({
+  AdminAccessGate: ({ children }: { children: ReactNode }) => <>{children}</>,
   useAdminProfile: () => ({ id: 'admin-1', email: 'admin@test.local', role: 'admin' }),
 }));
 
+import AdminListeningPage from '@/app/(authed-admin-listening)/admin/listening/page';
+import AdminListeningTestsPage from '@/app/(authed-admin-listening)/admin/listening/tests/page';
+import AdminReadingPage from '@/app/(authed-admin)/(reading)/admin/reading/page';
+import AdminReadingContentPage from '@/app/(authed-admin-reading-content)/admin/reading/content/page';
+import AdminSpeakingPage from '@/app/(authed-admin)/(speaking)/admin/speaking/page';
+import AdminSpeakingTopicsPage from '@/app/(authed-admin)/(speaking-topics)/admin/speaking/topics/page';
+import AdminWritingPage from '@/app/(authed-admin)/(writing)/admin/writing/page';
+import AdminWritingPromptsPage from '@/app/(authed-admin-writing-prompts)/admin/writing/prompts/page';
+import AdminWritingTipsPage from '@/app/(authed-admin-writing-tips)/admin/writing/tips/page';
 import { ContentSkillPage, type ContentSkill } from '@/components/admin/content/content-skill-page';
 import { AdminListeningTestDetail } from '@/app/(authed-admin-listening)/admin/listening/tests/[testId]/admin-listening-test-detail';
 
@@ -183,5 +201,105 @@ describe('ContentSkillPage (G09-T37 PR 1)', () => {
     expect(screen.queryByText('Tải full audio')).toBeNull();
     expect(screen.getByText('Chọn ảnh map')).toBeTruthy();
     expect(container.querySelectorAll('input[type="file"]')).toHaveLength(1);
+  });
+
+  it('switches all 4 skill hub pages between ContentSkillPage and legacy workspace based on ADMIN_FRAME_V2', async () => {
+    const prevFlag = process.env.ADMIN_FRAME_V2;
+    try {
+      process.env.ADMIN_FRAME_V2 = '1';
+      for (const Page of [AdminSpeakingPage, AdminReadingPage, AdminWritingPage, AdminListeningPage]) {
+        const { container } = render(<Page />);
+        await flush();
+        expect(screen.getByRole('tab', { name: 'Đề và bài' })).toBeTruthy();
+        expect(screen.getByRole('tab', { name: 'Lô nhập' })).toBeTruthy();
+        expect(container.querySelectorAll('input[type="file"]')).toHaveLength(0);
+        cleanup();
+      }
+
+      delete process.env.ADMIN_FRAME_V2;
+      render(<AdminSpeakingPage />);
+      expect(screen.getByRole('heading', { name: 'Speaking workspace' })).toBeTruthy();
+      expect(screen.queryByRole('tab', { name: 'Lô nhập' })).toBeNull();
+      cleanup();
+
+      render(<AdminReadingPage />);
+      expect(screen.getByRole('heading', { name: 'Reading workspace' })).toBeTruthy();
+      expect(screen.queryByRole('tab', { name: 'Lô nhập' })).toBeNull();
+      cleanup();
+
+      render(<AdminWritingPage />);
+      expect(screen.getByRole('heading', { name: 'Writing workspace' })).toBeTruthy();
+      expect(screen.queryByRole('tab', { name: 'Lô nhập' })).toBeNull();
+      cleanup();
+
+      render(<AdminListeningPage />);
+      await flush();
+      expect(screen.queryByRole('tab', { name: 'Lô nhập' })).toBeNull();
+      expect(document.querySelector('.alc-shell, main')).toBeTruthy();
+    } finally {
+      if (prevFlag === undefined) delete process.env.ADMIN_FRAME_V2;
+      else process.env.ADMIN_FRAME_V2 = prevFlag;
+    }
+  });
+
+  it('redirects child content pages preserving query parameters under ADMIN_FRAME_V2=1 and renders legacy pages when disabled', async () => {
+    const prevFlag = process.env.ADMIN_FRAME_V2;
+    navState.redirect.mockClear();
+    try {
+      process.env.ADMIN_FRAME_V2 = '1';
+      await expect(
+        AdminSpeakingTopicsPage({ searchParams: Promise.resolve({ part: '2', q: 'travel', topic: 't-1' }) }),
+      ).rejects.toThrow('NEXT_REDIRECT:/admin/speaking?tab=items&part=2&q=travel&topic=t-1');
+      await expect(
+        AdminWritingPromptsPage({
+          searchParams: Promise.resolve({
+            task_type: 'task2', difficulty: 'hard', status: 'active', visibility: 'public', course: 'c1', q: 'env',
+          }),
+        }),
+      ).rejects.toThrow('NEXT_REDIRECT:/admin/writing?tab=items&task_type=task2&difficulty=hard&status=active&visibility=public&course=c1&q=env');
+      await expect(
+        AdminWritingTipsPage({ searchParams: Promise.resolve({ task_type: 'task1', published: 'true', q: 'intro' }) }),
+      ).rejects.toThrow('NEXT_REDIRECT:/admin/writing?tab=items&type=tips&task_type=task1&published=true&q=intro');
+      await expect(
+        AdminListeningTestsPage({
+          searchParams: Promise.resolve({ status: 'published', type: 'full', search: 'cam19', page: '2' }),
+        }),
+      ).rejects.toThrow('NEXT_REDIRECT:/admin/listening?tab=items&type=tests&status=published&test_type=full&search=cam19&page=2');
+      await expect(
+        AdminReadingContentPage({ searchParams: Promise.resolve({ library: 'l3_test', page: '3' }) }),
+      ).rejects.toThrow('NEXT_REDIRECT:/admin/reading?tab=items&library=l3_test&page=3');
+
+      delete process.env.ADMIN_FRAME_V2;
+      navState.redirect.mockClear();
+
+      render(await AdminSpeakingTopicsPage({ searchParams: Promise.resolve({ part: '2' }) }));
+      await flush();
+      expect(screen.queryByRole('tab', { name: 'Lô nhập' })).toBeNull();
+      expect(document.body.textContent || '').not.toBe('');
+      cleanup();
+
+      render(await AdminWritingPromptsPage({ searchParams: Promise.resolve({}) }));
+      await flush();
+      expect(screen.queryByRole('tab', { name: 'Lô nhập' })).toBeNull();
+      cleanup();
+
+      render(await AdminWritingTipsPage({ searchParams: Promise.resolve({}) }));
+      await flush();
+      expect(screen.queryByRole('tab', { name: 'Lô nhập' })).toBeNull();
+      cleanup();
+
+      render(await AdminListeningTestsPage({ searchParams: Promise.resolve({}) }));
+      await flush();
+      expect(screen.queryByRole('tab', { name: 'Lô nhập' })).toBeNull();
+      cleanup();
+
+      render(await AdminReadingContentPage({ searchParams: Promise.resolve({}) }));
+      await flush();
+      expect(screen.getByRole('heading', { name: 'Thư viện nội dung Reading' })).toBeTruthy();
+      expect(navState.redirect).not.toHaveBeenCalled();
+    } finally {
+      if (prevFlag === undefined) delete process.env.ADMIN_FRAME_V2;
+      else process.env.ADMIN_FRAME_V2 = prevFlag;
+    }
   });
 });
