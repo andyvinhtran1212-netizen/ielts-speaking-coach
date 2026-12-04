@@ -1513,10 +1513,10 @@ def _reap_uncommitted_self_practice_orphans_sync(now: datetime) -> None:
             }).execute().data
             if _unwrap_rpc(reap_raw).get("status") != "reaped":
                 continue
-            rel_status = credits.release_for_resource(
+            rel_status = credits.release_for_resource_verified(
                 WRITING_CREDIT_RESOURCE, str(oid), "request_failed",
             )
-            if rel_status is None:
+            if rel_status == "failed":
                 logger.warning(
                     "[writing-reaper] credit release failed for reaped orphan essay=%s; keeping tombstone for retry",
                     oid,

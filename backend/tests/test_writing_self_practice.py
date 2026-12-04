@@ -320,6 +320,14 @@ class _FakeStore:
                 return SimpleNamespace(data=self._rpc_commit_flagged(params))
             if name == "fn_writing_self_practice_reap_orphan":
                 return SimpleNamespace(data=self._rpc_reap_orphan(params))
+            if name == "fn_credit_release_for_resource":
+                rid = str(params.get("p_resource_id") or "")
+                rtype = str(params.get("p_resource_type") or "")
+                for cr in self.tables.setdefault("credit_reservations", []):
+                    if cr.get("resource_type") == rtype and str(cr.get("resource_id")) == rid and cr.get("status") == "open":
+                        cr["status"] = "released"
+                        return SimpleNamespace(data={"status": "released"})
+                return SimpleNamespace(data={"status": "none"})
             if name == "fn_deliver_writing_essay_instant":
                 eid = str(params["p_essay_id"])
                 for e in self.tables["writing_essays"]:
@@ -1539,9 +1547,10 @@ def test_r2_m1_all_read_paths_orphan_reaper_and_m3_paste_validation(env):
     released_eids = [c["payload"]["essay_id"] for c in env.store.calls if c["table"] == "fn_credit_release_for_resource"]
     assert e_aged in released_eids and e_race_commit not in released_eids
 
-    # Retryability when credit release fails transiently (returns None -> keeps tombstone -> retries on next pass):
+    # Retryability when credit release fails transiently (returns None while metering=True -> keeps tombstone -> retries on next pass):
     env.store.rpc_handlers.pop("fn_writing_self_practice_reap_orphan", None)
     env.store.calls.clear()
+    env.metering = True
     env.store.tables["writing_essays"] = [
         {"id": e_retry_cred, "student_id": S1, "created_at": "2026-12-04T11:20:00+00:00", "is_self_practice": True, "self_practice_committed": False, "deleted_at": None},
     ]
@@ -1552,6 +1561,33 @@ def test_r2_m1_all_read_paths_orphan_reaper_and_m3_paste_validation(env):
         asyncio.run(essay_service.reap_stuck_grading_jobs(now=now_t))
         assert env.store.tables["writing_essays"] == []
         assert mock_rel.call_count == 2
+    env.metering = False
+
+    # Metering-off vs ON->OFF flag-flip orphan cleanup (using real credits.release_for_resource):
+    e_no_meter = str(uuid4())
+    e_flip_hold = str(uuid4())
+    env.store.tables["writing_essays"] = [
+        {"id": e_no_meter, "student_id": S1, "created_at": "2026-12-04T11:10:00+00:00", "is_self_practice": True, "self_practice_committed": False, "deleted_at": None},
+        {"id": e_flip_hold, "student_id": S1, "created_at": "2026-12-04T11:11:00+00:00", "is_self_practice": True, "self_practice_committed": False, "deleted_at": None},
+    ]
+    env.store.tables["credit_reservations"] = [
+        {"id": str(uuid4()), "resource_type": "writing_essay", "resource_id": e_flip_hold, "status": "open"},
+    ]
+    env.store.calls.clear()
+    env.metering = False
+    # Restore genuine _settle_for_resource behavior for this check (returns None immediately when metering=False):
+    with patch.object(credits, "release_for_resource", lambda rt, rid, rs: credits._settle_for_resource("fn_credit_release_for_resource", {"p_resource_type": rt, "p_resource_id": str(rid), "p_reason": rs})):
+        env.store.fail_rpc = "fn_credit_release_for_resource"
+        asyncio.run(essay_service.reap_stuck_grading_jobs(now=now_t))
+        # e_no_meter (metering OFF, no hold) deletes immediately; e_flip_hold keeps tombstone when direct RPC fails.
+        assert [e["id"] for e in env.store.tables["writing_essays"]] == [e_flip_hold]
+        assert env.store.tables["writing_essays"][0]["deleted_at"] is not None
+        assert env.store.tables["credit_reservations"][0]["status"] == "open"
+        env.store.fail_rpc = None
+        asyncio.run(essay_service.reap_stuck_grading_jobs(now=now_t))
+    # Retry succeeds: open hold from prior metering=ON window is released & tombstone is deleted!
+    assert env.store.tables["writing_essays"] == []
+    assert env.store.tables["credit_reservations"][0]["status"] == "released"
 
     # 6) M3: Unvalidated paste_events payload returns 422 instead of crashing submit with 500 TypeError.
     with TestClient(app) as client:
