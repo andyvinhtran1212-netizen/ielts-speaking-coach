@@ -438,6 +438,75 @@ def test_admin_queue_page_v1_and_v2_filters(pg_db):
     ))
     assert e_class in by_cohort["essay_ids"] and e_self not in by_cohort["essay_ids"]
 
+    # Uncommitted provisional self-practice row MUST stay invisible in v1/v2 queues (M3).
+    e_uncommitted = psql_fn(
+        f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id, self_practice_committed) "
+        f"VALUES ('{sid}', true, '{pid}', false) RETURNING id;"
+    )
+    v2_only = json.loads(psql_fn(
+        "SELECT public.fn_admin_writing_queue_page_v2(NULL, NULL, NULL, NULL, false, true, 25, 0);"
+    ))
+    assert e_uncommitted not in v2_only["essay_ids"]
+    v1_all = json.loads(psql_fn(
+        "SELECT public.fn_admin_writing_queue_page(NULL, NULL, NULL, NULL, false, 25, 0);"
+    ))
+    assert e_uncommitted not in v1_all["essay_ids"]
+
+
+def test_flagged_lease_fencing_and_provisional_reclaim_pg(pg_db):
+    psql_fn, _, _ = pg_db
+    uid, sid, pid = _seed_learner(psql_fn)
+
+    # M1: Stage provisional essay on gen=1, expire lease, verify gen=2 reserve deletes it & returns reclaimed_essay_id.
+    sess1 = psql_fn(
+        f"INSERT INTO public.writing_self_practice_sessions (student_id, user_id, prompt_id) "
+        f"VALUES ('{sid}', '{uid}', '{pid}') RETURNING id;"
+    )
+    req1, req2 = str(uuid4()), str(uuid4())
+    r1 = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_reserve('{uid}', '{sess1}', '{req1}', 3, 30);"))
+    prov1 = psql_fn(
+        f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id, self_practice_committed) "
+        f"VALUES ('{sid}', true, '{pid}', false) RETURNING id;"
+    )
+    st1 = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_stage_essay('{req1}', {r1['lease_generation']}, '{prov1}');"))
+    assert st1["status"] == "staged"
+    psql_fn(f"UPDATE public.writing_self_practice_sessions SET submit_lease_expires_at = now() - interval '5 seconds' WHERE id='{sess1}';")
+    r2 = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_reserve('{uid}', '{sess1}', '{req2}', 3, 30);"))
+    assert r2["status"] == "reserved" and r2["reclaimed_essay_id"] == prov1 and r2["lease_generation"] == 2
+    assert psql_fn(f"SELECT count(*) FROM public.writing_essays WHERE id='{prov1}';") == "0"
+    prov2 = psql_fn(
+        f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id, self_practice_committed) "
+        f"VALUES ('{sid}', true, '{pid}', false) RETURNING id;"
+    )
+    c2 = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_commit('{sess1}', '{req2}', 2, '{prov2}', 'sha2', 3);"))
+    assert c2["status"] == "committed"
+    assert psql_fn(f"SELECT self_practice_committed FROM public.writing_essays WHERE id='{prov2}';") == "t"
+
+    # C1: Flagged lease claim gen=1 -> expire -> gen=2 takeover; stale gen=1 commit_flagged MUST fail.
+    sess_f = psql_fn(
+        f"INSERT INTO public.writing_self_practice_sessions (student_id, user_id, prompt_id) "
+        f"VALUES ('{sid}', '{uid}', '{pid}') RETURNING id;"
+    )
+    freq1, freq2 = str(uuid4()), str(uuid4())
+    f1 = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_claim_flagged('{uid}', '{sess_f}', '{freq1}', 30);"))
+    assert f1["status"] == "claimed" and f1["lease_generation"] == 1
+    psql_fn(f"UPDATE public.writing_self_practice_sessions SET submit_lease_expires_at = now() - interval '5 seconds' WHERE id='{sess_f}';")
+    f2 = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_claim_flagged('{uid}', '{sess_f}', '{freq2}', 30);"))
+    assert f2["status"] == "claimed" and f2["lease_generation"] == 2
+    e_flag_stale = psql_fn(
+        f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id, self_practice_committed) "
+        f"VALUES ('{sid}', true, '{pid}', false) RETURNING id;"
+    )
+    e_flag_win = psql_fn(
+        f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id, self_practice_committed) "
+        f"VALUES ('{sid}', true, '{pid}', false) RETURNING id;"
+    )
+    stale_fc = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_commit_flagged('{sess_f}', '{freq1}', 1, '{e_flag_stale}', 'fsha1');"))
+    assert stale_fc["status"] == "stale_lease"
+    win_fc = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_commit_flagged('{sess_f}', '{freq2}', 2, '{e_flag_win}', 'fsha2');"))
+    assert win_fc["status"] == "committed" and win_fc["essay_id"] == e_flag_win
+    assert psql_fn(f"SELECT self_practice_committed FROM public.writing_essays WHERE id='{e_flag_win}';") == "t"
+
 
 def test_rollback_refuses_populated_and_succeeds_empty(pg_db):
     psql_fn, _, run_raw = pg_db
@@ -461,6 +530,14 @@ def test_rollback_refuses_populated_and_succeeds_empty(pg_db):
         assert tbl == "t"
         fn_v2 = run_raw(clean_db, "SELECT to_regprocedure('public.fn_admin_writing_queue_page_v2(text,uuid,boolean,text,boolean,boolean,integer,integer)') IS NULL;")
         assert fn_v2 == "t"
+        fn_stage = run_raw(clean_db, "SELECT to_regprocedure('public.fn_writing_self_practice_stage_essay(uuid,bigint,uuid)') IS NULL;")
+        assert fn_stage == "t"
+        fn_cf = run_raw(clean_db, "SELECT to_regprocedure('public.fn_writing_self_practice_claim_flagged(uuid,uuid,uuid,integer)') IS NULL;")
+        assert fn_cf == "t"
+        fn_cmf = run_raw(clean_db, "SELECT to_regprocedure('public.fn_writing_self_practice_commit_flagged(uuid,uuid,bigint,uuid,text)') IS NULL;")
+        assert fn_cmf == "t"
+        col_committed = run_raw(clean_db, "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='writing_essays' AND column_name='self_practice_committed';")
+        assert col_committed == "0"
         v1_after = json.loads(run_raw(clean_db, "SELECT public.fn_admin_writing_queue_page(NULL, NULL, NULL, NULL, false, 25, 0);"))
         assert v1_after["total"] == 0
     finally:

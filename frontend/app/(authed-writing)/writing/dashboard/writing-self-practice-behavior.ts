@@ -38,8 +38,44 @@ export type SelfPracticeUiHooks = {
   applyModalPromptImage: (prompt: any, ms: any, assignmentId: string) => void;
   closeModal: (ms: any) => void;
   reloadLists: (api: any, ms: any) => Promise<any>;
+  onEligibilityChange?: (ms: any) => void;
   taskLabels: Record<string, string>;
 };
+
+function syncEligibilityFromQuota(
+  ms: any,
+  hooks: SelfPracticeUiHooks,
+  quota: any,
+): SelfPracticeEligibility | null {
+  if (!quota || typeof quota !== 'object') return ms.page?.selfPractice || null;
+  const prev = ms.page?.selfPractice || null;
+  const activeRaw = Array.isArray(quota.active_sessions)
+    ? quota.active_sessions
+    : Array.isArray(prev?.activeSessions)
+      ? prev.activeSessions.map((item: any) => ({
+          session_id: item.sessionId,
+          prompt_id: item.promptId,
+          status: item.status,
+          word_count: item.wordCount,
+          updated_at: item.updatedAt,
+        }))
+      : [];
+  const merged = normalizeSelfPracticeEligibility({
+    enabled: prev ? prev.enabled : true,
+    eligible: prev ? prev.eligible : true,
+    reason: prev?.reason ?? null,
+    limit: quota.limit ?? prev?.limit ?? 1,
+    used: quota.used ?? prev?.used ?? 0,
+    remaining: quota.remaining ?? prev?.remaining,
+    quota_date: quota.quota_date ?? prev?.quotaDate ?? null,
+    reset_at: quota.reset_at ?? prev?.resetAt ?? null,
+    active_sessions: activeRaw,
+  });
+  if (ms.page && merged) ms.page.selfPractice = merged;
+  renderSelfPracticeBanner(hooks.$, merged);
+  hooks.onEligibilityChange?.(ms);
+  return merged;
+}
 
 const SAIGON_QUOTA_UNAVAILABLE_MSG = 'Chưa kiểm tra được lượt tự luyện hôm nay. Vui lòng thử lại sau.';
 
@@ -217,13 +253,27 @@ export async function openSelfPracticeSession(
       textarea.readOnly = false;
       textarea.dataset.wordTarget = taskType === 'task2' ? '250' : '150';
     }
-    $('modal-btn-save')?.classList.remove('hidden');
-    $('modal-btn-submit')?.classList.remove('hidden');
+    const saveBtn = $('modal-btn-save') as HTMLButtonElement | null;
+    const submitBtn = $('modal-btn-submit') as HTMLButtonElement | null;
+    saveBtn?.classList.remove('hidden');
+    submitBtn?.classList.remove('hidden');
+    if (saveBtn) saveBtn.disabled = false;
+
+    const syncedElig = session.quota ? syncEligibilityFromQuota(ms, hooks, session.quota) : ps.selfPractice;
+    const exhausted = Boolean(syncedElig && syncedElig.remaining <= 0);
+    if (submitBtn) submitBtn.disabled = exhausted;
 
     ms.workspaceReady = true;
     $('modal-loading')?.classList.add('hidden');
     $('modal-content')?.classList.remove('hidden');
     updateModalWordCount();
+    if (exhausted && syncedElig) {
+      const info = selfPracticeQuotaBannerText(syncedElig);
+      hooks.showModalNotice(
+        'warning',
+        info?.text || `Hôm nay bạn đã viết đủ ${syncedElig.limit} bài tự luyện. Bản nháp của bạn vẫn được giữ.`,
+      );
+    }
     textarea?.focus();
   } catch (err: any) {
     if (!isCurrent()) return;
@@ -316,6 +366,7 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
   const isCurrent = () => !ms.dead && ms.openGeneration === generation && ms.selfPractice === sp;
   const api = (window as any).api;
 
+  let keepSubmitDisabled = false;
   try {
     const res: any = await api.post(
       `/api/writing/self-practice/sessions/${encodeURIComponent(sp.sessionId)}/submit`,
@@ -333,6 +384,7 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
       showSubmissionNotice('success', 'Đã gửi bài tự luyện! AI đang chấm, kết quả sẽ hiển thị ở mục Bài đã viết.');
       closeModal(ms);
       await Promise.all([reloadLists(api, ms), fetchSelfPracticeEligibility($, ms.page)]);
+      if (!ms.dead) hooks.onEligibilityChange?.(ms);
       return;
     }
 
@@ -349,6 +401,7 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
     }
     closeModal(ms);
     await Promise.all([reloadLists(api, ms), fetchSelfPracticeEligibility($, ms.page)]);
+    if (!ms.dead) hooks.onEligibilityChange?.(ms);
   } catch (err: any) {
     if (!isCurrent()) return;
     const code = statusCode(err);
@@ -357,7 +410,16 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
     if (code === 429 || errorCode === 'daily_limit_reached') {
       sp.pendingRequestId = null;
       sp.pendingText = null;
-      await fetchSelfPracticeEligibility($, ms.page);
+      let refreshed = await fetchSelfPracticeEligibility($, ms.page);
+      if (!isCurrent()) return;
+      if (!refreshed && err?.detail && typeof err.detail === 'object') {
+        refreshed = syncEligibilityFromQuota(ms, hooks, err.detail);
+      } else {
+        hooks.onEligibilityChange?.(ms);
+      }
+      keepSubmitDisabled = !refreshed || refreshed.remaining <= 0;
+      await saveSelfPracticeDraft(ms, hooks);
+      if (!isCurrent()) return;
       showModalNotice('warning', message);
       return;
     }
@@ -370,9 +432,12 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
           showSubmissionNotice('success', 'Đã đối chiếu: bài tự luyện của bạn đã được nộp thành công.');
           closeModal(ms);
           await Promise.all([reloadLists(api, ms), fetchSelfPracticeEligibility($, ms.page)]);
+          if (!ms.dead) hooks.onEligibilityChange?.(ms);
           return;
         }
       }
+      await saveSelfPracticeDraft(ms, hooks);
+      if (!isCurrent()) return;
       showModalNotice('error', message);
       return;
     }
@@ -384,12 +449,15 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
       showSubmissionNotice('success', 'Đã đối chiếu: bài tự luyện của bạn đã được nộp thành công.');
       closeModal(ms);
       await Promise.all([reloadLists(api, ms), fetchSelfPracticeEligibility($, ms.page)]);
+      if (!ms.dead) hooks.onEligibilityChange?.(ms);
     } else {
+      await saveSelfPracticeDraft(ms, hooks);
+      if (!isCurrent()) return;
       showModalNotice('warning', 'Chưa nhận được xác nhận nộp bài. Bản nháp vẫn được giữ; bạn có thể bấm nộp lại.');
     }
   } finally {
     if (isCurrent()) {
-      if (submitBtn) submitBtn.disabled = false;
+      if (submitBtn) submitBtn.disabled = keepSubmitDisabled;
       if (saveBtn) saveBtn.disabled = false;
     }
   }

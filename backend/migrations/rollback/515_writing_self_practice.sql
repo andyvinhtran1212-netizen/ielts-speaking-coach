@@ -24,7 +24,7 @@ BEGIN
     IF COALESCE(pg_catalog.current_setting('aver.allow_writing_self_practice_rollback', true), '') <> 'on' THEN
         IF EXISTS (
             SELECT 1 FROM public.writing_essays
-             WHERE is_self_practice OR self_practice_prompt_id IS NOT NULL
+             WHERE is_self_practice OR self_practice_prompt_id IS NOT NULL OR NOT self_practice_committed
         ) THEN
             RAISE EXCEPTION USING ERRCODE = '55000',
                 MESSAGE = 'writing_essays has self_practice rows; keep 515 or SET aver.allow_writing_self_practice_rollback = ''on''';
@@ -150,6 +150,9 @@ BEGIN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.fn_writing_self_practice_commit_flagged(uuid, uuid, bigint, uuid, text);
+DROP FUNCTION IF EXISTS public.fn_writing_self_practice_claim_flagged(uuid, uuid, uuid, integer);
+DROP FUNCTION IF EXISTS public.fn_writing_self_practice_stage_essay(uuid, bigint, uuid);
 DROP FUNCTION IF EXISTS public.fn_writing_self_practice_release(uuid, bigint, uuid);
 DROP FUNCTION IF EXISTS public.fn_writing_self_practice_commit(uuid, uuid, bigint, uuid, text, integer);
 DROP FUNCTION IF EXISTS public.fn_writing_self_practice_reserve(uuid, uuid, uuid, integer, integer);
@@ -163,6 +166,7 @@ DROP INDEX IF EXISTS public.uq_writing_jobs_active_analyze;
 DROP INDEX IF EXISTS public.idx_writing_essays_self_practice;
 
 ALTER TABLE public.writing_essays
+    DROP COLUMN IF EXISTS self_practice_committed,
     DROP COLUMN IF EXISTS self_practice_prompt_id,
     DROP COLUMN IF EXISTS is_self_practice;
 

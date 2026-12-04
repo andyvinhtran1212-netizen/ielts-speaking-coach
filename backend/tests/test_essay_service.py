@@ -1210,6 +1210,7 @@ def _reaper_responses(job_overrides=None, essay_overrides=None):
     essay.update(essay_overrides or {})
     return {
         ("writing_jobs", "select"):   [job],
+        ("writing_jobs", "update"):   [{"id": _JOB_ID, "status": "queued"}],
         ("writing_essays", "select"): [essay],
     }
 

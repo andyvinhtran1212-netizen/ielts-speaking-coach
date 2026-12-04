@@ -373,15 +373,39 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
             )
             .eq("student_id", student["id"])
             .is_("deleted_at", "null")          # hide soft-deleted essays
+            .eq("self_practice_committed", True)
             .order("created_at", desc=True)
             .execute()
         )
     except Exception as e:
-        logger.warning(
-            "[writing-student] list essays failed student=%s: %s",
-            student["id"], e,
-        )
-        raise HTTPException(status_code=500, detail="Lỗi khi tải danh sách bài viết")
+        if writing_self_practice.is_missing_column_error(e, "self_practice_committed"):
+            try:
+                result = await asyncio.to_thread(
+                    lambda: (
+                        supabase_admin.table("writing_essays")
+                        .select(
+                            "id, task_type, prompt_text, status, "
+                            "created_at, delivered_at, student_first_viewed_at, "
+                            "is_flagged, flag_reasons"
+                        )
+                        .eq("student_id", student["id"])
+                        .is_("deleted_at", "null")          # hide soft-deleted essays
+                        .order("created_at", desc=True)
+                        .execute()
+                    )
+                )
+            except Exception as e2:
+                logger.warning(
+                    "[writing-student] list essays failed student=%s: %s",
+                    student["id"], e2,
+                )
+                raise HTTPException(status_code=500, detail="Lỗi khi tải danh sách bài viết")
+        else:
+            logger.warning(
+                "[writing-student] list essays failed student=%s: %s",
+                student["id"], e,
+            )
+            raise HTTPException(status_code=500, detail="Lỗi khi tải danh sách bài viết")
 
     rows = result.data or []
 
@@ -593,6 +617,7 @@ def _essay_review_meta(essay_id: str, student_id: str) -> tuple[Any, Optional[st
 async def get_my_essay(
     essay_id: str,
     student: dict = Depends(get_current_student),
+    background_tasks: BackgroundTasks = None,
 ):
     """Return one essay + its feedback (if delivered).
 
@@ -619,15 +644,40 @@ async def get_my_essay(
             .eq("id", essay_id)
             .eq("student_id", student["id"])
             .is_("deleted_at", "null")          # soft-deleted → 404
+            .eq("self_practice_committed", True)
             .limit(1)
             .execute()
         )
     except Exception as e:
-        logger.warning(
-            "[writing-student] essay lookup failed student=%s essay=%s: %s",
-            student["id"], essay_id, e,
-        )
-        raise HTTPException(status_code=500, detail="Lỗi khi tải bài viết")
+        if writing_self_practice.is_missing_column_error(e, "self_practice_committed"):
+            try:
+                essay_result = await asyncio.to_thread(
+                    lambda: (
+                        supabase_admin.table("writing_essays")
+                        .select(
+                            "id, task_type, prompt_text, prompt_image_url, essay_text, "
+                            "status, created_at, delivered_at, hide_subbands, "
+                            "is_flagged, flag_reasons, flagged_at, error_message"
+                        )
+                        .eq("id", essay_id)
+                        .eq("student_id", student["id"])
+                        .is_("deleted_at", "null")          # soft-deleted → 404
+                        .limit(1)
+                        .execute()
+                    )
+                )
+            except Exception as e2:
+                logger.warning(
+                    "[writing-student] essay lookup failed student=%s essay=%s: %s",
+                    student["id"], essay_id, e2,
+                )
+                raise HTTPException(status_code=500, detail="Lỗi khi tải bài viết")
+        else:
+            logger.warning(
+                "[writing-student] essay lookup failed student=%s essay=%s: %s",
+                student["id"], essay_id, e,
+            )
+            raise HTTPException(status_code=500, detail="Lỗi khi tải bài viết")
 
     if not essay_result.data:
         # 404 covers both "doesn't exist" and "exists but not yours"
@@ -724,6 +774,16 @@ async def get_my_essay(
         db=supabase_admin,
     )
     essay.update(retry_meta)
+    if (
+        essay.get("status") == "pending"
+        and retry_meta.get("is_self_practice")
+        and background_tasks is not None
+    ):
+        await asyncio.to_thread(
+            writing_self_practice.ensure_self_practice_job_dispatched,
+            essay_id,
+            background_tasks,
+        )
 
     attach_signed_image_urls([essay])   # ownership checked by the SELECT above
     return {

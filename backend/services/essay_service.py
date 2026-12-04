@@ -250,7 +250,7 @@ def _schedule_requeue(
         try:
             await asyncio.sleep(delay)
             await _bg_grade_essay(
-                essay_id, job_id, restore_status_on_fail=restore_status,
+                essay_id, job_id, restore_status_on_fail=restore_status, cas_queued=True,
             )
         except Exception:  # noqa: BLE001 — a requeue crash must not kill the loop
             logger.exception("[grade %s] requeue run failed", essay_id)
@@ -351,6 +351,7 @@ _OPTIONAL_ESSAY_FIELDS = (
     # WRITINGSELF-0106 (mig 515): Option (b) self-practice provenance.
     "is_self_practice",
     "self_practice_prompt_id",
+    "self_practice_committed",
 )
 
 
@@ -642,40 +643,44 @@ async def reserve_writing_credit(
     )
 
 
-def _settle_writing_credit_after_grade(essay_id: str) -> None:
+def _settle_writing_credit_after_grade(
+    essay_id: str,
+    *,
+    is_self_practice_hint: Optional[bool] = None,
+) -> None:
     """After every grade write: commit the essay's open hold, then deliver an
-    ``ai_instant`` essay at once. Self-practice ``ai_instant`` essays still
-    auto-deliver even when global credit metering is off (WRITINGSELF-0106).
+    ``ai_instant`` essay at once. Already-submitted self-practice ``ai_instant``
+    essays still auto-deliver even when credit metering or the self-practice
+    intake flag is off (WRITINGSELF-0106).
     Never raises: the grade is already saved and a settle error must not fail it."""
     try:
         metering_on = credits._metering_on_or_unknown()
-        if not metering_on and not settings.WRITING_SELF_PRACTICE_ENABLED:
-            return
-        if metering_on:
-            credits.commit_for_resource(WRITING_CREDIT_RESOURCE, essay_id)
-        if settings.WRITING_SELF_PRACTICE_ENABLED:
-            try:
-                rows = (
-                    supabase_admin.table("writing_essays").select("review_mode, is_self_practice")
-                    .eq("id", essay_id).limit(1).execute()
-                ).data or []
-            except Exception as exc:
-                from services.writing_self_practice import is_missing_column_error
-                if not is_missing_column_error(exc, "is_self_practice"):
+        if not metering_on:
+            if is_self_practice_hint is False:
+                return
+            if is_self_practice_hint is None:
+                try:
+                    sp_rows = (
+                        supabase_admin.table("writing_essays").select("is_self_practice")
+                        .eq("id", essay_id).limit(1).execute()
+                    ).data or []
+                except Exception as exc:
+                    from services.writing_self_practice import is_missing_column_error
+                    if is_missing_column_error(exc, "is_self_practice"):
+                        return
                     raise
-                rows = (
-                    supabase_admin.table("writing_essays").select("review_mode")
-                    .eq("id", essay_id).limit(1).execute()
-                ).data or []
+                if not sp_rows or not sp_rows[0].get("is_self_practice"):
+                    return
         else:
-            rows = (
-                supabase_admin.table("writing_essays").select("review_mode")
-                .eq("id", essay_id).limit(1).execute()
-            ).data or []
+            credits.commit_for_resource(WRITING_CREDIT_RESOURCE, essay_id)
+
+        rows = (
+            supabase_admin.table("writing_essays").select("review_mode")
+            .eq("id", essay_id).limit(1).execute()
+        ).data or []
         if rows and rows[0].get("review_mode") == "ai_instant":
-            if metering_on or rows[0].get("is_self_practice"):
-                if credits.deliver_writing_essay_instant(essay_id) == "delivered":
-                    writing_assignment_status_sync.mark_assignment_delivered(essay_id)
+            if credits.deliver_writing_essay_instant(essay_id) == "delivered":
+                writing_assignment_status_sync.mark_assignment_delivered(essay_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[credits] writing settle after grade failed essay=%s: %s", essay_id, exc)
 
@@ -1023,15 +1028,32 @@ async def _bg_grade_essay(
         # constructing GraderConfig. Sprint 2.7a: also pull
         # grading_tier so the grader picks the right model + prompt
         # variant + response schema.
-        er = (
-            supabase_admin.table("writing_essays")
-            .select("task_type, prompt_text, prompt_image_url, prompt_image_analysis, "
-                    "essay_text, analysis_level, form_of_address, selected_model, "
-                    "grading_tier, instructor_ai_tier, student_id")
-            .eq("id", essay_id)
-            .limit(1)
-            .execute()
+        _essay_cols = (
+            "task_type, prompt_text, prompt_image_url, prompt_image_analysis, "
+            "essay_text, analysis_level, form_of_address, selected_model, "
+            "grading_tier, instructor_ai_tier, student_id"
         )
+        try:
+            er = (
+                supabase_admin.table("writing_essays")
+                .select(f"{_essay_cols}, is_self_practice")
+                .eq("id", essay_id)
+                .limit(1)
+                .execute()
+            )
+        except Exception as exc:
+            from services.writing_self_practice import is_missing_column_error
+            if not is_missing_column_error(exc, "is_self_practice"):
+                raise
+            er = await asyncio.to_thread(
+                lambda: (
+                    supabase_admin.table("writing_essays")
+                    .select(_essay_cols)
+                    .eq("id", essay_id)
+                    .limit(1)
+                    .execute()
+                )
+            )
         if not er.data:
             raise RuntimeError(f"essay {essay_id} disappeared mid-flight")
         essay = er.data[0]
@@ -1271,7 +1293,11 @@ async def _bg_grade_essay(
         # COURSEACCESS-0055 plan 5.6: commit the credit (and deliver an
         # ai_instant essay) only after the pointer and job writes above, so a
         # write that fails and requeues never commits a grade that is retried.
-        await asyncio.to_thread(_settle_writing_credit_after_grade, essay_id)
+        await asyncio.to_thread(
+            _settle_writing_credit_after_grade,
+            essay_id,
+            is_self_practice_hint=bool(essay.get("is_self_practice")),
+        )
 
         # Sprint 2.7d.1 — Instructor tier: post-grading hook creates
         # an instructor_reviews queue row so the admin queue page
@@ -1447,7 +1473,7 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
     try:
         candidates = (
             supabase_admin.table("writing_jobs")
-            .select("id, essay_id, created_at, started_at, attempt_count, "
+            .select("id, essay_id, status, created_at, started_at, attempt_count, "
                     "max_attempts, job_payload")
             .in_("status", list(_REAPER_INFLIGHT_STATUSES))
             .lt("created_at", std_cutoff.isoformat())   # necessary (created ≤ started); refined below
@@ -1512,9 +1538,19 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
                     "[writing-reaper] requeue stuck job essay=%s (attempt %d/%d)",
                     essay_id, attempt_no, max_attempts,
                 )
-                supabase_admin.table("writing_jobs").update(
-                    {"status": "queued", "started_at": _now()}
-                ).eq("id", job_id).execute()
+                upd_q = (
+                    supabase_admin.table("writing_jobs")
+                    .update({"status": "queued", "started_at": _now()})
+                    .eq("id", job_id)
+                )
+                if job.get("status"):
+                    upd_q = upd_q.eq("status", job["status"])
+                if job.get("attempt_count") is not None:
+                    upd_q = upd_q.eq("attempt_count", attempt_no)
+                upd_res = upd_q.execute()
+                if not (upd_res.data or []):
+                    summary["skipped"] += 1
+                    continue
                 observed_essays.add(essay_id)
                 _schedule_requeue(essay_id, job_id, delay=0.0, restore_status=None)
                 summary["requeued"] += 1
@@ -1600,6 +1636,7 @@ def list_essays(
         supabase_admin.table("writing_essays")
         .select(_QUEUE_SELECT)
         .is_("deleted_at", "null")          # hide soft-deleted essays
+        .eq("self_practice_committed", True)  # hide uncommitted provisional self-practice rows
         .order("created_at", desc=True)
     )
     # Mock filter: the mock-writing review lives in its own queue tab, so the
@@ -1638,7 +1675,10 @@ def list_essays(
         r = q.range(offset, offset + limit - 1).execute()
     except Exception as exc:
         from services.writing_self_practice import is_missing_column_error
-        if not is_missing_column_error(exc, "is_self_practice"):
+        if (
+            not is_missing_column_error(exc, "is_self_practice")
+            and not is_missing_column_error(exc, "self_practice_committed")
+        ):
             raise
         if self_practice is True and owner_id is None and cohort_id is None:
             return []
@@ -1700,7 +1740,23 @@ def list_essays_page(
     }
     if self_practice is not None:
         rpc_params["p_self_practice"] = self_practice
-    receipt = supabase_admin.rpc(rpc_name, rpc_params).execute().data
+    try:
+        receipt = supabase_admin.rpc(rpc_name, rpc_params).execute().data
+    except Exception as exc:
+        from services.writing_self_practice import is_missing_rpc_error
+        if self_practice is None or not is_missing_rpc_error(exc, "fn_admin_writing_queue_page_v2"):
+            raise
+        if self_practice is True:
+            return {
+                "items": [],
+                "total": 0,
+                "limit": limit,
+                "offset": offset,
+                "total_complete": True,
+            }
+        v1_params = {k: v for k, v in rpc_params.items() if k != "p_self_practice"}
+        rpc_name = "fn_admin_writing_queue_page"
+        receipt = supabase_admin.rpc(rpc_name, v1_params).execute().data
     if isinstance(receipt, list) and len(receipt) == 1:
         receipt = receipt[0]
     if isinstance(receipt, dict) and set(receipt) == {rpc_name}:

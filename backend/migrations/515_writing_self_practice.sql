@@ -16,11 +16,12 @@ SET LOCAL search_path = pg_catalog, pg_temp;
 -- ── 1. writing_essays self-practice provenance ─────────────────────────────
 ALTER TABLE public.writing_essays
     ADD COLUMN IF NOT EXISTS is_self_practice boolean NOT NULL DEFAULT false,
-    ADD COLUMN IF NOT EXISTS self_practice_prompt_id uuid REFERENCES public.writing_prompts(id) ON DELETE SET NULL;
+    ADD COLUMN IF NOT EXISTS self_practice_prompt_id uuid REFERENCES public.writing_prompts(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS self_practice_committed boolean NOT NULL DEFAULT true;
 
 CREATE INDEX IF NOT EXISTS idx_writing_essays_self_practice
     ON public.writing_essays (student_id)
-    WHERE is_self_practice = true;
+    WHERE is_self_practice = true AND self_practice_committed = true;
 
 -- Ensure at most one active (queued/running) initial-analyze job per essay.
 CREATE UNIQUE INDEX IF NOT EXISTS uq_writing_jobs_active_analyze
@@ -88,15 +89,16 @@ CREATE TABLE IF NOT EXISTS public.writing_self_practice_daily_quota (
 );
 
 CREATE TABLE IF NOT EXISTS public.writing_self_practice_quota_events (
-    request_id       uuid PRIMARY KEY,
-    user_id          uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-    session_id       uuid NOT NULL REFERENCES public.writing_self_practice_sessions(id) ON DELETE CASCADE,
-    quota_date       date NOT NULL,
-    lease_generation bigint NOT NULL DEFAULT 0 CHECK (lease_generation >= 0),
-    essay_id         uuid REFERENCES public.writing_essays(id) ON DELETE SET NULL,
-    state            text NOT NULL CHECK (state IN ('reserved', 'committed', 'refunded')),
-    created_at       timestamptz NOT NULL DEFAULT now(),
-    refunded_at      timestamptz
+    request_id           uuid PRIMARY KEY,
+    user_id              uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    session_id           uuid NOT NULL REFERENCES public.writing_self_practice_sessions(id) ON DELETE CASCADE,
+    quota_date           date NOT NULL,
+    lease_generation     bigint NOT NULL DEFAULT 0 CHECK (lease_generation >= 0),
+    essay_id             uuid REFERENCES public.writing_essays(id) ON DELETE SET NULL,
+    provisional_essay_id uuid REFERENCES public.writing_essays(id) ON DELETE SET NULL,
+    state                text NOT NULL CHECK (state IN ('reserved', 'committed', 'refunded')),
+    created_at           timestamptz NOT NULL DEFAULT now(),
+    refunded_at          timestamptz
 );
 
 CREATE INDEX IF NOT EXISTS idx_writing_self_practice_quota_events_essay
@@ -124,9 +126,10 @@ DECLARE
     v_now        timestamptz;
     v_date       date;
     v_used       integer;
-    v_limit      integer := GREATEST(COALESCE(p_daily_limit, 3), 1);
-    v_ttl        integer := GREATEST(LEAST(COALESCE(p_lease_seconds, 30), 600), 5);
-    v_gen        bigint;
+    v_limit               integer := GREATEST(COALESCE(p_daily_limit, 3), 1);
+    v_ttl                 integer := GREATEST(LEAST(COALESCE(p_lease_seconds, 30), 600), 5);
+    v_gen                 bigint;
+    v_reclaimed_essay_id  uuid;
 BEGIN
     -- Serialize every concurrent submission for this learner before reading
     -- either session state or request receipts.
@@ -185,9 +188,17 @@ BEGIN
              WHERE e.request_id = v_sess.submit_request_id
                FOR UPDATE;
             IF FOUND AND v_old_evt.state = 'reserved' THEN
+                v_reclaimed_essay_id := v_old_evt.provisional_essay_id;
+                IF v_reclaimed_essay_id IS NOT NULL THEN
+                    DELETE FROM public.writing_essays
+                     WHERE id = v_reclaimed_essay_id
+                       AND is_self_practice = true
+                       AND self_practice_committed = false;
+                END IF;
                 UPDATE public.writing_self_practice_quota_events
                    SET state = 'refunded',
-                       refunded_at = v_now
+                       refunded_at = v_now,
+                       provisional_essay_id = NULL
                  WHERE request_id = v_old_evt.request_id
                    AND state = 'reserved';
                 UPDATE public.writing_self_practice_daily_quota
@@ -266,7 +277,8 @@ BEGIN
                lease_generation = v_gen,
                state = 'reserved',
                refunded_at = NULL,
-               essay_id = NULL
+               essay_id = NULL,
+               provisional_essay_id = NULL
          WHERE request_id = p_request_id;
     ELSE
         INSERT INTO public.writing_self_practice_quota_events (
@@ -282,8 +294,54 @@ BEGIN
         'lease_generation', v_gen,
         'used_count', v_used + 1,
         'quota_date', v_date,
-        'reacquired', v_evt_exists
+        'reacquired', v_evt_exists,
+        'reclaimed_essay_id', v_reclaimed_essay_id
     );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.fn_writing_self_practice_stage_essay(
+    p_request_id       uuid,
+    p_lease_generation bigint,
+    p_essay_id         uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_evt public.writing_self_practice_quota_events%ROWTYPE;
+BEGIN
+    SELECT *
+      INTO v_evt
+      FROM public.writing_self_practice_quota_events e
+     WHERE e.request_id = p_request_id;
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('status', 'not_found');
+    END IF;
+
+    PERFORM pg_catalog.pg_advisory_xact_lock(
+        pg_catalog.hashtextextended(v_evt.user_id::text, 20261204)
+    );
+
+    SELECT *
+      INTO v_evt
+      FROM public.writing_self_practice_quota_events e
+     WHERE e.request_id = p_request_id
+       FOR UPDATE;
+
+    IF NOT FOUND
+       OR v_evt.state IS DISTINCT FROM 'reserved'
+       OR v_evt.lease_generation IS DISTINCT FROM p_lease_generation THEN
+        RETURN jsonb_build_object('status', 'stale_lease');
+    END IF;
+
+    UPDATE public.writing_self_practice_quota_events
+       SET provisional_essay_id = p_essay_id
+     WHERE request_id = p_request_id;
+
+    RETURN jsonb_build_object('status', 'staged');
 END;
 $$;
 
@@ -341,6 +399,10 @@ BEGIN
 
     v_now := pg_catalog.clock_timestamp();
 
+    UPDATE public.writing_essays
+       SET self_practice_committed = true
+     WHERE id = p_essay_id;
+
     UPDATE public.writing_self_practice_sessions
        SET status = 'submitted',
            submitted_at = v_now,
@@ -351,7 +413,8 @@ BEGIN
 
     UPDATE public.writing_self_practice_quota_events
        SET state = 'committed',
-           essay_id = p_essay_id
+           essay_id = p_essay_id,
+           provisional_essay_id = NULL
      WHERE request_id = p_request_id;
 
     INSERT INTO public.writing_jobs (essay_id, job_type, status, max_attempts)
@@ -479,6 +542,183 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.fn_writing_self_practice_claim_flagged(
+    p_user_id       uuid,
+    p_session_id    uuid,
+    p_request_id    uuid,
+    p_lease_seconds integer DEFAULT 30
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_sess               public.writing_self_practice_sessions%ROWTYPE;
+    v_old_evt            public.writing_self_practice_quota_events%ROWTYPE;
+    v_now                timestamptz;
+    v_ttl                integer := GREATEST(LEAST(COALESCE(p_lease_seconds, 30), 600), 5);
+    v_gen                bigint;
+    v_reclaimed_essay_id uuid;
+BEGIN
+    PERFORM pg_catalog.pg_advisory_xact_lock(
+        pg_catalog.hashtextextended(p_user_id::text, 20261204)
+    );
+
+    SELECT *
+      INTO v_sess
+      FROM public.writing_self_practice_sessions s
+     WHERE s.id = p_session_id
+       FOR UPDATE;
+    IF NOT FOUND OR v_sess.user_id IS DISTINCT FROM p_user_id THEN
+        RETURN jsonb_build_object('status', 'not_owner');
+    END IF;
+
+    v_now := pg_catalog.clock_timestamp();
+
+    IF v_sess.status = 'submitted' THEN
+        IF v_sess.submit_request_id = p_request_id THEN
+            RETURN jsonb_build_object(
+                'status', 'already_committed',
+                'essay_id', v_sess.essay_id
+            );
+        END IF;
+        RETURN jsonb_build_object('status', 'session_already_submitted');
+    END IF;
+
+    IF v_sess.status = 'abandoned' THEN
+        RETURN jsonb_build_object('status', 'session_already_submitted');
+    END IF;
+
+    IF v_sess.status = 'submitting' THEN
+        IF v_sess.submit_lease_expires_at IS NOT NULL
+           AND v_sess.submit_lease_expires_at > v_now THEN
+            IF v_sess.submit_request_id = p_request_id THEN
+                RETURN jsonb_build_object(
+                    'status', 'submission_in_progress',
+                    'same_request', true,
+                    'session_id', p_session_id
+                );
+            END IF;
+            RETURN jsonb_build_object(
+                'status', 'session_submitting_conflict',
+                'same_request', false
+            );
+        END IF;
+
+        IF v_sess.submit_request_id IS NOT NULL THEN
+            SELECT *
+              INTO v_old_evt
+              FROM public.writing_self_practice_quota_events e
+             WHERE e.request_id = v_sess.submit_request_id
+               FOR UPDATE;
+            IF FOUND AND v_old_evt.state = 'reserved' THEN
+                v_reclaimed_essay_id := v_old_evt.provisional_essay_id;
+                IF v_reclaimed_essay_id IS NOT NULL THEN
+                    DELETE FROM public.writing_essays
+                     WHERE id = v_reclaimed_essay_id
+                       AND is_self_practice = true
+                       AND self_practice_committed = false;
+                END IF;
+                UPDATE public.writing_self_practice_quota_events
+                   SET state = 'refunded',
+                       refunded_at = v_now,
+                       provisional_essay_id = NULL
+                 WHERE request_id = v_old_evt.request_id
+                   AND state = 'reserved';
+                UPDATE public.writing_self_practice_daily_quota
+                   SET used_count = GREATEST(used_count - 1, 0),
+                       updated_at = v_now
+                 WHERE user_id = v_old_evt.user_id
+                   AND quota_date = v_old_evt.quota_date;
+            END IF;
+        END IF;
+    END IF;
+
+    v_gen := v_sess.submit_lease_generation + 1;
+
+    UPDATE public.writing_self_practice_sessions
+       SET status = 'submitting',
+           submit_request_id = p_request_id,
+           submit_lease_generation = v_gen,
+           submit_lease_expires_at = v_now + pg_catalog.make_interval(secs => v_ttl)
+     WHERE id = p_session_id;
+
+    RETURN jsonb_build_object(
+        'status', 'claimed',
+        'lease_owner', true,
+        'lease_generation', v_gen,
+        'reclaimed_essay_id', v_reclaimed_essay_id
+    );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.fn_writing_self_practice_commit_flagged(
+    p_session_id       uuid,
+    p_request_id       uuid,
+    p_lease_generation bigint,
+    p_essay_id         uuid,
+    p_text_sha256      text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_sess public.writing_self_practice_sessions%ROWTYPE;
+    v_now  timestamptz;
+BEGIN
+    SELECT *
+      INTO v_sess
+      FROM public.writing_self_practice_sessions s
+     WHERE s.id = p_session_id;
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('status', 'not_found');
+    END IF;
+
+    PERFORM pg_catalog.pg_advisory_xact_lock(
+        pg_catalog.hashtextextended(v_sess.user_id::text, 20261204)
+    );
+
+    SELECT *
+      INTO v_sess
+      FROM public.writing_self_practice_sessions s
+     WHERE s.id = p_session_id
+       FOR UPDATE;
+
+    IF v_sess.status IS DISTINCT FROM 'submitting'
+       OR v_sess.submit_request_id IS DISTINCT FROM p_request_id
+       OR v_sess.submit_lease_generation IS DISTINCT FROM p_lease_generation THEN
+        RETURN jsonb_build_object(
+            'status', 'stale_lease',
+            'session_status', v_sess.status,
+            'winning_essay_id', v_sess.essay_id,
+            'same_request', (v_sess.submit_request_id = p_request_id)
+        );
+    END IF;
+
+    v_now := pg_catalog.clock_timestamp();
+
+    UPDATE public.writing_essays
+       SET self_practice_committed = true
+     WHERE id = p_essay_id;
+
+    UPDATE public.writing_self_practice_sessions
+       SET status = 'submitted',
+           submitted_at = v_now,
+           essay_id = p_essay_id,
+           submit_text_sha256 = p_text_sha256,
+           submit_lease_expires_at = NULL
+     WHERE id = p_session_id;
+
+    RETURN jsonb_build_object(
+        'status', 'committed',
+        'essay_id', p_essay_id
+    );
+END;
+$$;
+
 -- ── 5. Admin writing queue snapshot: keep 7-arg signature + add v2 filter ───
 CREATE OR REPLACE FUNCTION public.fn_admin_writing_queue_page(
     p_status     text DEFAULT NULL,
@@ -543,6 +783,7 @@ BEGIN
               FROM public.writing_essays AS essay
               JOIN public.students AS student ON student.id = essay.student_id
              WHERE essay.deleted_at IS NULL
+               AND (NOT essay.is_self_practice OR essay.self_practice_committed)
                AND (p_status IS NULL OR essay.status = p_status)
                AND (
                     p_mock IS NULL
@@ -656,6 +897,21 @@ GRANT EXECUTE ON FUNCTION public.fn_writing_self_practice_commit(uuid, uuid, big
 REVOKE ALL ON FUNCTION public.fn_writing_self_practice_release(uuid, bigint, uuid)
     FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.fn_writing_self_practice_release(uuid, bigint, uuid)
+    TO service_role;
+
+REVOKE ALL ON FUNCTION public.fn_writing_self_practice_stage_essay(uuid, bigint, uuid)
+    FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.fn_writing_self_practice_stage_essay(uuid, bigint, uuid)
+    TO service_role;
+
+REVOKE ALL ON FUNCTION public.fn_writing_self_practice_claim_flagged(uuid, uuid, uuid, integer)
+    FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.fn_writing_self_practice_claim_flagged(uuid, uuid, uuid, integer)
+    TO service_role;
+
+REVOKE ALL ON FUNCTION public.fn_writing_self_practice_commit_flagged(uuid, uuid, bigint, uuid, text)
+    FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.fn_writing_self_practice_commit_flagged(uuid, uuid, bigint, uuid, text)
     TO service_role;
 
 REVOKE ALL ON FUNCTION public.fn_admin_writing_queue_page(text, uuid, boolean, text, boolean, integer, integer)

@@ -69,6 +69,17 @@ def is_missing_column_error(exc: Exception, column: str = "is_self_practice") ->
     return column.lower() in msg and ("does not exist" in msg or "42703" in msg or "pgrst204" in msg)
 
 
+def is_missing_rpc_error(exc: Exception, rpc_name: str = "fn_admin_writing_queue_page_v2") -> bool:
+    """True only when PostgREST/PG rejects an RPC absent before migration 515."""
+    msg = str(exc).lower()
+    return rpc_name.lower() in msg and (
+        "does not exist" in msg
+        or "could not find the function" in msg
+        or "42883" in msg
+        or "pgrst202" in msg
+    )
+
+
 def _saigon_window(now: datetime | None = None) -> tuple[str, str]:
     now_local = (now or datetime.now(timezone.utc)).astimezone(_SAIGON_TZ)
     quota_date = now_local.date()
@@ -538,9 +549,25 @@ def _release_quota_lease(
         return None
 
 
-def _rollback_orphan_essay(essay_id: str) -> None:
+def _release_credit_hold_for_essay(essay_id: Optional[str]) -> None:
+    if not essay_id:
+        return
     try:
-        supabase_admin.table("writing_essays").delete().eq("id", str(essay_id)).execute()
+        credits.release_for_resource(
+            essay_service.WRITING_CREDIT_RESOURCE,
+            str(essay_id),
+            "request_failed",
+        )
+    except Exception as exc:  # noqa: BLE001 — best-effort cleanup
+        logger.warning("[self-practice] reclaimed credit release failed essay=%s: %s", essay_id, exc)
+
+
+def _rollback_orphan_essay(essay_id: str, *, only_uncommitted: bool = True) -> None:
+    try:
+        q = supabase_admin.table("writing_essays").delete().eq("id", str(essay_id))
+        if only_uncommitted:
+            q = q.eq("is_self_practice", True).eq("self_practice_committed", False)
+        q.execute()
     except Exception as exc:  # noqa: BLE001
         logger.error("[self-practice] orphan essay rollback failed essay=%s: %s", essay_id, exc)
 
@@ -588,6 +615,101 @@ def _replay_from_session(
     )
 
 
+def _release_flagged_lease_fenced(session_id: str, request_id: str, lease_generation: int) -> None:
+    try:
+        supabase_admin.table("writing_self_practice_sessions").update({
+            "status": "in_progress",
+            "submit_request_id": None,
+            "submit_lease_expires_at": None,
+        }).eq("id", str(session_id)).eq("status", "submitting").eq("submit_request_id", str(request_id)).eq("submit_lease_generation", int(lease_generation)).execute()
+    except Exception as exc:  # noqa: BLE001 — best-effort fenced cleanup
+        logger.warning("[self-practice] flagged lease release failed session=%s gen=%s: %s", session_id, lease_generation, exc)
+
+
+def _classify_flagged_commit_probe(
+    sess_row: Optional[dict],
+    *,
+    request_id: str,
+    essay_id: str,
+    lease_generation: int,
+) -> tuple[str, Optional[str]]:
+    if not sess_row:
+        return "unknown", None
+    if sess_row.get("status") == "submitted" and sess_row.get("essay_id"):
+        winning_id = str(sess_row["essay_id"])
+        if winning_id == str(essay_id):
+            return "committed", winning_id
+        return "superseded_committed", winning_id
+    if (
+        sess_row.get("status") != "submitting"
+        or str(sess_row.get("submit_request_id") or "") != str(request_id)
+        or sess_row.get("submit_lease_generation") != lease_generation
+    ):
+        return "confirmed_uncommitted", None
+    return "lease_still_active", None
+
+
+def _probe_flagged_commit_outcome_after_transport_error(
+    session_id: str,
+    request_id: str,
+    essay_id: str,
+    lease_generation: int,
+) -> tuple[str, Optional[str]]:
+    def _read_sess() -> Optional[dict]:
+        rows = (
+            supabase_admin.table("writing_self_practice_sessions")
+            .select("status, essay_id, submit_request_id, submit_lease_generation")
+            .eq("id", str(session_id))
+            .limit(1)
+            .execute()
+        ).data or []
+        return rows[0] if rows else None
+
+    try:
+        sess_row = _read_sess()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[self-practice] flagged commit readback failed req=%s: %s", request_id, exc)
+        return "unknown", None
+
+    verdict, resolved_essay_id = _classify_flagged_commit_probe(
+        sess_row, request_id=request_id, essay_id=essay_id, lease_generation=lease_generation
+    )
+    if verdict != "lease_still_active":
+        return verdict, resolved_essay_id
+
+    try:
+        rel_rows = (
+            supabase_admin.table("writing_self_practice_sessions")
+            .update({
+                "status": "in_progress",
+                "submit_request_id": None,
+                "submit_lease_expires_at": None,
+            })
+            .eq("id", str(session_id))
+            .eq("status", "submitting")
+            .eq("submit_request_id", str(request_id))
+            .eq("submit_lease_generation", int(lease_generation))
+            .execute()
+        ).data or []
+        if rel_rows:
+            return "confirmed_uncommitted", None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[self-practice] flagged fenced release failed req=%s: %s", request_id, exc)
+        return "unknown", None
+
+    try:
+        sess_row2 = _read_sess()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[self-practice] flagged post-release readback failed req=%s: %s", request_id, exc)
+        return "unknown", None
+    verdict2, resolved2 = _classify_flagged_commit_probe(
+        sess_row2, request_id=request_id, essay_id=essay_id, lease_generation=lease_generation
+    )
+    if verdict2 in ("committed", "superseded_committed", "confirmed_uncommitted"):
+        return verdict2, resolved2
+    return "unknown", None
+
+
 def _persist_flagged_self_practice(
     *,
     sess: dict,
@@ -600,40 +722,52 @@ def _persist_flagged_self_practice(
     suspicious_paste: bool,
     request_id: str,
     text_sha256: str,
-) -> dict:
+) -> dict | JSONResponse:
     now_iso = datetime.now(timezone.utc).isoformat()
-    claim_rows = (
-        supabase_admin.table("writing_self_practice_sessions")
-        .update({
-            "status": "submitting",
-            "submit_request_id": str(request_id),
-            "submit_text_sha256": text_sha256,
-            "submit_lease_expires_at": (datetime.now(timezone.utc) + timedelta(seconds=30)).isoformat(),
-        })
-        .eq("id", str(sess["id"]))
-        .eq("student_id", student_id)
-        .eq("status", "in_progress")
-        .execute()
-    ).data or []
-    if not claim_rows:
-        fresh = _load_owned_session(str(sess["id"]), student_id)
-        if fresh.get("status") == "submitted":
-            return _replay_from_session(
-                fresh,
-                user_id=user_id,
-                request_id=request_id,
-                explicit_essay_text=essay_text,
-                background_tasks=None,
-            )
-        raise HTTPException(409, {"error_code": "session_not_editable", "message": "Phiên tự luyện đang được xử lý."})
+    claim_raw = supabase_admin.rpc("fn_writing_self_practice_claim_flagged", {
+        "p_user_id": str(user_id),
+        "p_session_id": str(sess["id"]),
+        "p_request_id": str(request_id),
+        "p_lease_seconds": 30,
+    }).execute().data
+    claim = _unwrap_rpc(claim_raw)
+    _release_credit_hold_for_essay(claim.get("reclaimed_essay_id"))
+    c_status = claim.get("status")
 
-    essay_id: Optional[str] = None
-    try:
-        prompt_image_analysis = (
-            prompt.get("prompt_image_analysis")
-            if prompt.get("prompt_image_analysis_reviewed")
-            else None
+    if c_status == "submission_in_progress":
+        return JSONResponse(
+            status_code=202,
+            content={
+                "status": "submitting",
+                "session_id": str(sess["id"]),
+                "request_id": str(request_id),
+                "message": "Bài viết đang được gửi. Vui lòng đợi vài giây.",
+            },
         )
+    if c_status == "already_committed":
+        fresh = _load_owned_session(str(sess["id"]), student_id)
+        return _replay_from_session(
+            fresh,
+            user_id=user_id,
+            request_id=request_id,
+            explicit_essay_text=essay_text,
+            background_tasks=None,
+        )
+    if c_status == "not_owner":
+        raise HTTPException(404, {"error_code": "session_not_found", "message": "Không tìm thấy phiên tự luyện."})
+    if c_status in ("session_already_submitted", "session_submitting_conflict"):
+        raise HTTPException(409, {"error_code": c_status, "message": "Trạng thái phiên đã thay đổi. Vui lòng tải lại trang."})
+    if c_status != "claimed" or not claim.get("lease_owner"):
+        raise HTTPException(409, {"error_code": c_status or "claim_rejected", "message": "Không thể xử lý yêu cầu nộp bài."})
+
+    lease_generation = int(claim["lease_generation"])
+
+    prompt_image_analysis = (
+        prompt.get("prompt_image_analysis")
+        if prompt.get("prompt_image_analysis_reviewed")
+        else None
+    )
+    try:
         row_info = essay_service.create_essay_row_only(
             data={
                 "student_id": student_id,
@@ -656,36 +790,86 @@ def _persist_flagged_self_practice(
                 "suspicious_paste": suspicious_paste,
                 "is_self_practice": True,
                 "self_practice_prompt_id": str(prompt["id"]),
+                "self_practice_committed": False,
             },
             admin_id=user_id,
             review_mode="ai_instant",
         )
-        essay_id = row_info["essay_id"]
-        supabase_admin.table("writing_self_practice_sessions").update({
-            "status": "submitted",
-            "submitted_at": now_iso,
-            "essay_id": essay_id,
-            "submit_lease_expires_at": None,
-        }).eq("id", str(sess["id"])).execute()
     except Exception:
-        if essay_id:
-            _rollback_orphan_essay(essay_id)
-        try:
-            supabase_admin.table("writing_self_practice_sessions").update({
-                "status": "in_progress",
-                "submit_request_id": None,
-                "submit_text_sha256": None,
-                "submit_lease_expires_at": None,
-            }).eq("id", str(sess["id"])).eq("status", "submitting").execute()
-        except Exception:
-            pass
+        _release_flagged_lease_fenced(str(sess["id"]), str(request_id), lease_generation)
         raise
 
+    essay_id = str(row_info["essay_id"])
+    commit_recovered = False
+    recovered_essay_id: Optional[str] = None
+    commit: dict = {}
+    try:
+        commit_raw = supabase_admin.rpc("fn_writing_self_practice_commit_flagged", {
+            "p_session_id": str(sess["id"]),
+            "p_request_id": str(request_id),
+            "p_lease_generation": lease_generation,
+            "p_essay_id": essay_id,
+            "p_text_sha256": text_sha256,
+        }).execute().data
+        commit = _unwrap_rpc(commit_raw)
+    except Exception as exc:
+        logger.error("[self-practice] flagged commit RPC error session=%s essay=%s: %s", sess["id"], essay_id, exc)
+        outcome, recovered_essay_id = _probe_flagged_commit_outcome_after_transport_error(
+            str(sess["id"]),
+            str(request_id),
+            essay_id,
+            lease_generation,
+        )
+        if outcome == "committed":
+            commit_recovered = True
+        elif outcome == "superseded_committed":
+            _rollback_orphan_essay(essay_id, only_uncommitted=True)
+            fresh = _load_owned_session(str(sess["id"]), student_id)
+            if fresh.get("status") == "submitted" and fresh.get("submit_request_id") == str(request_id):
+                return _replay_from_session(
+                    fresh,
+                    user_id=user_id,
+                    request_id=request_id,
+                    explicit_essay_text=essay_text,
+                    background_tasks=None,
+                )
+            raise HTTPException(409, {"error_code": "session_already_submitted", "message": "Phiên tự luyện này đã được nộp trước đó."})
+        elif outcome == "confirmed_uncommitted":
+            _rollback_orphan_essay(essay_id, only_uncommitted=True)
+            raise HTTPException(500, "Không nộp được bài. Vui lòng thử lại.")
+        else:
+            return JSONResponse(
+                status_code=202,
+                content={
+                    "status": "submitting",
+                    "session_id": str(sess["id"]),
+                    "request_id": str(request_id),
+                    "message": "Chưa xác nhận được kết quả nộp bài. Đang đối soát lại theo mã yêu cầu.",
+                },
+            )
+
+    if not commit_recovered and commit.get("status") != "committed":
+        _rollback_orphan_essay(essay_id, only_uncommitted=True)
+        if commit.get("session_status") == "submitted" and commit.get("same_request") and commit.get("winning_essay_id"):
+            fresh = _load_owned_session(str(sess["id"]), student_id)
+            return _replay_from_session(
+                fresh,
+                user_id=user_id,
+                request_id=request_id,
+                explicit_essay_text=essay_text,
+                background_tasks=None,
+            )
+        raise HTTPException(
+            409,
+            {"error_code": commit.get("status") or "stale_lease", "message": "Phiên nộp bài đã hết hạn hoặc được xử lý ở yêu cầu khác."},
+        )
+
+    final_essay_id = str(recovered_essay_id or commit.get("essay_id") or essay_id)
     explanation_vi = format_flag_explanation_vi(flags)
     return _build_receipt(
         session_id=str(sess["id"]),
         user_id=user_id,
-        essay_id=essay_id,
+        essay_id=final_essay_id,
         job_id=None,
         status="delivered",
         is_flagged=True,
@@ -721,20 +905,23 @@ def _classify_commit_probe(
     essay_id: str,
     lease_generation: int,
 ) -> tuple[str, Optional[str]]:
-    if evt and evt.get("state") == "committed" and (
-        str(evt.get("essay_id") or "") == str(essay_id) or evt.get("essay_id")
-    ):
-        return "committed", str(evt.get("essay_id") or essay_id)
+    # Exact attempt match first: only treat this request's essay_id as our commit.
+    if evt and evt.get("state") == "committed" and str(evt.get("essay_id") or "") == str(essay_id):
+        return "committed", str(essay_id)
     if (
         sess_row
         and sess_row.get("status") == "submitted"
-        and sess_row.get("essay_id")
-        and (
-            str(sess_row.get("submit_request_id") or "") == str(request_id)
-            or str(sess_row.get("essay_id") or "") == str(essay_id)
-        )
+        and str(sess_row.get("essay_id") or "") == str(essay_id)
     ):
-        return "committed", str(sess_row["essay_id"])
+        return "committed", str(essay_id)
+
+    # Another generation won (same or different request_id) with a different essay_id:
+    # caller must release its own provisional essay + credit hold.
+    if evt and evt.get("state") == "committed" and evt.get("essay_id"):
+        return "superseded_committed", str(evt["essay_id"])
+    if sess_row and sess_row.get("status") == "submitted" and sess_row.get("essay_id"):
+        return "superseded_committed", str(sess_row["essay_id"])
+
     if not sess_row:
         return "unknown", None
 
@@ -775,8 +962,10 @@ def _probe_commit_outcome_after_transport_error(
     verdict, resolved_essay_id = _classify_commit_probe(
         evt, sess_row, request_id=request_id, essay_id=essay_id, lease_generation=lease_generation
     )
-    if verdict != "lease_still_active":
+    if verdict in ("committed", "superseded_committed", "confirmed_uncommitted"):
         return verdict, resolved_essay_id
+    if verdict == "unknown":
+        return "unknown", None
 
     # Lease still appears held in reserved/submitting; serialize with any in-flight
     # commit via PG FOR UPDATE inside fn_writing_self_practice_release before cleanup.
@@ -803,7 +992,7 @@ def _probe_commit_outcome_after_transport_error(
     verdict2, resolved2 = _classify_commit_probe(
         evt2, sess_row2, request_id=request_id, essay_id=essay_id, lease_generation=lease_generation
     )
-    if verdict2 in ("committed", "confirmed_uncommitted"):
+    if verdict2 in ("committed", "superseded_committed", "confirmed_uncommitted"):
         return verdict2, resolved2
     return "unknown", None
 
@@ -868,6 +1057,8 @@ async def submit_session(
         }).execute().data
     )
     reserve = _unwrap_rpc(reserve_raw)
+    if reserve.get("reclaimed_essay_id"):
+        await asyncio.to_thread(_release_credit_hold_for_essay, str(reserve["reclaimed_essay_id"]))
     r_status = reserve.get("status")
 
     if r_status == "submission_in_progress":
@@ -945,6 +1136,7 @@ async def submit_session(
                     "suspicious_paste": suspicious_paste,
                     "is_self_practice": True,
                     "self_practice_prompt_id": str(prompt["id"]),
+                    "self_practice_committed": False,
                 },
                 admin_id=user_id,
                 review_mode="ai_instant",
@@ -955,6 +1147,28 @@ async def submit_session(
         raise
 
     essay_id = row_info["essay_id"]
+    try:
+        stage_raw = await asyncio.to_thread(
+            lambda: supabase_admin.rpc("fn_writing_self_practice_stage_essay", {
+                "p_request_id": str(request_id),
+                "p_lease_generation": lease_generation,
+                "p_essay_id": str(essay_id),
+            }).execute().data
+        )
+        stage_res = _unwrap_rpc(stage_raw)
+    except Exception:
+        await asyncio.to_thread(_rollback_orphan_essay, essay_id, only_uncommitted=True)
+        await asyncio.to_thread(_release_quota_lease, request_id=str(request_id), lease_generation=lease_generation)
+        raise
+
+    if stage_res.get("status") != "staged":
+        await asyncio.to_thread(_rollback_orphan_essay, essay_id, only_uncommitted=True)
+        await asyncio.to_thread(_release_quota_lease, request_id=str(request_id), lease_generation=lease_generation)
+        raise HTTPException(
+            409,
+            {"error_code": stage_res.get("status") or "stale_lease", "message": "Phiên nộp bài đã hết hạn hoặc được xử lý ở yêu cầu khác."},
+        )
+
     credit_hold = None
     if credit_plan.metered:
         try:
@@ -967,7 +1181,7 @@ async def submit_session(
                 credit_source=credit_plan.credit_source,
             )
         except _CREDIT_ERRORS as exc:
-            await asyncio.to_thread(_rollback_orphan_essay, essay_id)
+            await asyncio.to_thread(_rollback_orphan_essay, essay_id, only_uncommitted=True)
             await asyncio.to_thread(_release_quota_lease, request_id=str(request_id), lease_generation=lease_generation)
             raise _credit_http_error(exc) from None
 
@@ -997,9 +1211,26 @@ async def submit_session(
         )
         if outcome == "committed":
             commit_recovered = True
+        elif outcome == "superseded_committed":
+            await credits.release_if_open(credit_hold, "request_failed")
+            await asyncio.to_thread(_rollback_orphan_essay, essay_id, only_uncommitted=True)
+            fresh = await asyncio.to_thread(_load_owned_session, session_id, student_id)
+            if fresh.get("status") == "submitted" and fresh.get("submit_request_id") == str(request_id):
+                return await asyncio.to_thread(
+                    _replay_from_session,
+                    fresh,
+                    user_id=user_id,
+                    request_id=request_id,
+                    explicit_essay_text=essay_text_in,
+                    background_tasks=background_tasks,
+                )
+            raise HTTPException(
+                409,
+                {"error_code": "session_already_submitted", "message": "Phiên tự luyện này đã được nộp trước đó."},
+            )
         elif outcome == "confirmed_uncommitted":
             await credits.release_if_open(credit_hold, "request_failed")
-            await asyncio.to_thread(_rollback_orphan_essay, essay_id)
+            await asyncio.to_thread(_rollback_orphan_essay, essay_id, only_uncommitted=True)
             await asyncio.to_thread(_release_quota_lease, request_id=str(request_id), lease_generation=lease_generation)
             raise HTTPException(500, "Không nộp được bài. Vui lòng thử lại.")
         else:
@@ -1015,7 +1246,7 @@ async def submit_session(
 
     if not commit_recovered and commit.get("status") != "committed":
         await credits.release_if_open(credit_hold, "request_failed")
-        await asyncio.to_thread(_rollback_orphan_essay, essay_id)
+        await asyncio.to_thread(_rollback_orphan_essay, essay_id, only_uncommitted=True)
         raise HTTPException(
             409,
             {"error_code": commit.get("status") or "stale_lease", "message": "Phiên nộp bài đã hết hạn hoặc được xử lý ở yêu cầu khác."},

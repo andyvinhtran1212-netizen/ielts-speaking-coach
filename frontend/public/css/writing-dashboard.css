@@ -1356,6 +1356,33 @@ body.av-page .hover\:text-white:hover {
   border-color: color-mix(in srgb, var(--av-warning) 40%, var(--av-border-subtle));
   color: var(--av-warning);
 }
+.pb-card-wrap:hover {
+  border-color: var(--av-primary-border);
+  box-shadow: var(--av-shadow-md);
+}
+.pb-read-btn {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  border-radius: var(--av-radius-sm);
+}
+.pb-read-btn:focus-visible {
+  outline: 2px solid var(--av-primary);
+  outline-offset: 2px;
+}
+.pb-read-btn:hover .pb-card__read-link {
+  text-decoration: underline;
+}
+.pb-card__read-link {
+  display: inline-block;
+  margin-top: var(--av-space-2);
+}
 .pb-card__actions {
   display: flex;
   align-items: center;

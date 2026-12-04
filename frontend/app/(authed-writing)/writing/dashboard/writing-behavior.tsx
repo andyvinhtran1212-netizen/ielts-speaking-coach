@@ -945,6 +945,11 @@ function spHooks(): SelfPracticeUiHooks {
     applyModalPromptImage,
     closeModal,
     reloadLists: (api, ms) => Promise.all([loadAssignments(api, ms), loadEssays(api, ms)]),
+    onEligibilityChange: (targetMs) => {
+      if (targetMs?.page && !targetMs.page.dead && targetMs.page.pbRendered) {
+        renderPromptBank(targetMs.page, targetMs);
+      }
+    },
     taskLabels: TASK_LABELS,
   };
 }
@@ -975,36 +980,34 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
           (existing ? 'Tiếp tục nháp' : 'Viết đề này') + '</button>'
       : '';
     return (
-      '<div class="essay-card tip-card clickable" role="button" aria-haspopup="dialog" tabindex="0"' +
-          ' data-pb-id="' + escapeHtml(p.id) + '">' +
-        '<div class="flex items-center justify-between gap-3 mb-2">' +
-          '<h3 class="tip-card__title font-semibold">' + escapeHtml(p.title || '(Đề bài)') + imgFlag + '</h3>' +
-          '<div class="flex items-center gap-1 flex-shrink-0 flex-wrap justify-end">' + diff + taskPill + '</div>' +
-        '</div>' +
-        '<p class="tip-card__preview text-sm text-gray-300 line-clamp-2">' + escapeHtml(p.prompt_text || '') + '</p>' +
-        '<div class="pb-card__actions"><span class="essay-card__view">Đọc đề →</span>' + writeBtn + '</div>' +
+      '<div class="essay-card tip-card pb-card-wrap">' +
+        '<button type="button" class="pb-read-btn clickable" aria-haspopup="dialog"' +
+            ' data-pb-id="' + escapeHtml(p.id) + '">' +
+          '<div class="flex items-center justify-between gap-3 mb-2">' +
+            '<h3 class="tip-card__title font-semibold">' + escapeHtml(p.title || '(Đề bài)') + imgFlag + '</h3>' +
+            '<div class="flex items-center gap-1 flex-shrink-0 flex-wrap justify-end">' + diff + taskPill + '</div>' +
+          '</div>' +
+          '<p class="tip-card__preview text-sm text-gray-300 line-clamp-2">' + escapeHtml(p.prompt_text || '') + '</p>' +
+          '<span class="essay-card__view pb-card__read-link">Đọc đề →</span>' +
+        '</button>' +
+        (writeBtn ? '<div class="pb-card__actions">' + writeBtn + '</div>' : '') +
       '</div>'
     );
   }).join('');
 
   list.querySelectorAll<HTMLButtonElement>('[data-pb-write-id]').forEach((btn) => {
-    btn.addEventListener('click', (ev: MouseEvent) => {
-      ev.stopPropagation();
+    btn.addEventListener('click', () => {
       const id = btn.getAttribute('data-pb-write-id');
       if (!id || !activeMs) return;
       void openSelfPracticeSession(id, (window as any).api, activeMs, spHooks(), btn);
     });
   });
 
-  list.querySelectorAll<HTMLElement>('.tip-card').forEach((card) => {
-    const go = () => {
-      const id = card.getAttribute('data-pb-id');
+  list.querySelectorAll<HTMLButtonElement>('[data-pb-id]').forEach((readBtn) => {
+    readBtn.addEventListener('click', () => {
+      const id = readBtn.getAttribute('data-pb-id');
       const p = ps.allPrompts.find((x: any) => String(x.id) === id);
-      openPromptModal(p, ps, card);
-    };
-    card.addEventListener('click', go);
-    card.addEventListener('keydown', (ev: KeyboardEvent) => {
-      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); }
+      openPromptModal(p, ps, readBtn);
     });
   });
 }

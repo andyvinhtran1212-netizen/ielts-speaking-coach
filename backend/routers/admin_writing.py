@@ -327,16 +327,37 @@ async def start_grading(
     unchanged — this endpoint only does the one missing step."""
     await require_admin(authorization)
 
-    row = (
-        supabase_admin.table("writing_essays")
-        .select("id, status")
-        .eq("id", essay_id)
-        .is_("deleted_at", "null")
-        .limit(1)
-        .execute()
-    )
+    from services.writing_self_practice import is_missing_column_error
+
+    try:
+        row = (
+            supabase_admin.table("writing_essays")
+            .select("id, status, is_self_practice")
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        if not is_missing_column_error(exc, "is_self_practice"):
+            raise
+        row = await asyncio.to_thread(
+            lambda: (
+                supabase_admin.table("writing_essays")
+                .select("id, status")
+                .eq("id", essay_id)
+                .is_("deleted_at", "null")
+                .limit(1)
+                .execute()
+            )
+        )
     if not row.data:
         raise HTTPException(404, "Essay không tồn tại.")
+    if row.data[0].get("is_self_practice"):
+        raise HTTPException(
+            409,
+            "Bài tự luyện tự động chấm theo lượt, không dùng endpoint start-grading.",
+        )
     if row.data[0]["status"] != "pending":
         raise HTTPException(
             409,

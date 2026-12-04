@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from main import app
-from routers import writing_student
+from routers import admin_writing, writing_student
 from services import (
     admin_search,
     credits,
@@ -82,6 +82,10 @@ class _FakeTableQuery:
         self._filters.append(("is", col, val))
         return self
 
+    @property
+    def not_(self):
+        return self
+
     def gt(self, col, val):
         self._filters.append(("gt", col, val))
         return self
@@ -104,7 +108,7 @@ class _FakeTableQuery:
 
     def _matches(self, row: dict) -> bool:
         for op, col, val in self._filters:
-            rv = row.get(col)
+            rv = row.get(col, True) if col == "self_practice_committed" else row.get(col)
             if op == "eq" and str(rv) != str(val) and rv != val:
                 return False
             if op == "neq":
@@ -134,8 +138,9 @@ class _FakeTableQuery:
             "filters": list(self._filters),
         })
         if self.store.simulate_pre_515 and self.table == "writing_essays":
-            if "is_self_practice" in (self._cols or "") or any(c == "is_self_practice" for _, c, _ in self._filters):
-                raise _FakeAPIError("42703: column writing_essays.is_self_practice does not exist")
+            for missing_col in ("is_self_practice", "self_practice_committed"):
+                if missing_col in (self._cols or "") or any(c == missing_col for _, c, _ in self._filters):
+                    raise _FakeAPIError(f"42703: column writing_essays.{missing_col} does not exist")
         if self.store.fail_table == (self.table, self._op):
             raise RuntimeError(f"Injected failure on {self.table}.{self._op}")
 
@@ -149,6 +154,8 @@ class _FakeTableQuery:
                 now_iso = datetime.now(timezone.utc).isoformat()
                 rec.setdefault("created_at", now_iso)
                 rec.setdefault("updated_at", now_iso)
+                if self.table == "writing_essays":
+                    rec.setdefault("self_practice_committed", True)
                 if self.table == "writing_self_practice_sessions":
                     if any(
                         r["student_id"] == rec["student_id"]
@@ -291,10 +298,16 @@ class _FakeStore:
                 return SimpleNamespace(data=self.rpc_handlers[name](params))
             if name == "fn_writing_self_practice_reserve":
                 return SimpleNamespace(data=self._rpc_reserve(params))
+            if name == "fn_writing_self_practice_stage_essay":
+                return SimpleNamespace(data=self._rpc_stage_essay(params))
             if name == "fn_writing_self_practice_commit":
                 return SimpleNamespace(data=self._rpc_commit(params))
             if name == "fn_writing_self_practice_release":
                 return SimpleNamespace(data=self._rpc_release(params))
+            if name == "fn_writing_self_practice_claim_flagged":
+                return SimpleNamespace(data=self._rpc_claim_flagged(params))
+            if name == "fn_writing_self_practice_commit_flagged":
+                return SimpleNamespace(data=self._rpc_commit_flagged(params))
             if name == "fn_deliver_writing_essay_instant":
                 eid = str(params["p_essay_id"])
                 for e in self.tables["writing_essays"]:
@@ -345,13 +358,55 @@ class _FakeStore:
         sess["submit_request_id"] = rid
         sess["submit_lease_generation"] = gen
         if evt:
-            evt.update({"state": "reserved", "lease_generation": gen, "quota_date": qdate, "essay_id": None, "refunded_at": None})
+            evt.update({"state": "reserved", "lease_generation": gen, "quota_date": qdate, "essay_id": None, "provisional_essay_id": None, "refunded_at": None})
         else:
             self.tables["writing_self_practice_quota_events"].append({
                 "request_id": rid, "user_id": uid, "session_id": sid, "quota_date": qdate,
-                "lease_generation": gen, "essay_id": None, "state": "reserved",
+                "lease_generation": gen, "essay_id": None, "provisional_essay_id": None, "state": "reserved",
             })
-        return {"status": "reserved", "lease_owner": True, "lease_generation": gen, "used_count": qrow["used_count"], "quota_date": qdate}
+        return {"status": "reserved", "lease_owner": True, "lease_generation": gen, "used_count": qrow["used_count"], "quota_date": qdate, "reclaimed_essay_id": None}
+
+    def _rpc_stage_essay(self, p: dict) -> dict:
+        rid, gen, eid = str(p["p_request_id"]), int(p["p_lease_generation"]), str(p["p_essay_id"])
+        evt = next((e for e in self.tables["writing_self_practice_quota_events"] if str(e["request_id"]) == rid), None)
+        if not evt or evt["state"] != "reserved" or int(evt["lease_generation"]) != gen:
+            return {"status": "stale_lease"}
+        evt["provisional_essay_id"] = eid
+        return {"status": "staged"}
+
+    def _rpc_claim_flagged(self, p: dict) -> dict:
+        uid, sid, rid = str(p["p_user_id"]), str(p["p_session_id"]), str(p["p_request_id"])
+        sess = next((s for s in self.tables["writing_self_practice_sessions"] if str(s["id"]) == sid and str(s["user_id"]) == uid), None)
+        if not sess:
+            return {"status": "not_owner"}
+        if sess["status"] == "submitted":
+            if str(sess.get("submit_request_id")) == rid:
+                return {"status": "already_committed", "essay_id": sess.get("essay_id")}
+            return {"status": "session_already_submitted"}
+        if sess["status"] == "submitting":
+            if str(sess.get("submit_request_id")) == rid:
+                return {"status": "submission_in_progress", "same_request": True}
+            return {"status": "session_submitting_conflict", "same_request": False}
+        gen = int(sess.get("submit_lease_generation") or 0) + 1
+        sess["status"] = "submitting"
+        sess["submit_request_id"] = rid
+        sess["submit_lease_generation"] = gen
+        return {"status": "claimed", "lease_owner": True, "lease_generation": gen, "reclaimed_essay_id": None}
+
+    def _rpc_commit_flagged(self, p: dict) -> dict:
+        sid, rid, gen, eid = str(p["p_session_id"]), str(p["p_request_id"]), int(p["p_lease_generation"]), str(p["p_essay_id"])
+        sess = next((s for s in self.tables["writing_self_practice_sessions"] if str(s["id"]) == sid), None)
+        if not sess:
+            return {"status": "not_found"}
+        if sess.get("status") != "submitting" or str(sess.get("submit_request_id")) != rid or int(sess.get("submit_lease_generation") or 0) != gen:
+            return {"status": "stale_lease", "session_status": sess.get("status"), "winning_essay_id": sess.get("essay_id"), "same_request": str(sess.get("submit_request_id")) == rid}
+        for e in self.tables["writing_essays"]:
+            if str(e["id"]) == eid:
+                e["self_practice_committed"] = True
+        sess["status"] = "submitted"
+        sess["essay_id"] = eid
+        sess["submit_text_sha256"] = p.get("p_text_sha256")
+        return {"status": "committed", "essay_id": eid}
 
     def _rpc_commit(self, p: dict) -> dict:
         sid, rid, gen = str(p["p_session_id"]), str(p["p_request_id"]), int(p["p_lease_generation"])
@@ -360,11 +415,15 @@ class _FakeStore:
         evt = next((e for e in self.tables["writing_self_practice_quota_events"] if str(e["request_id"]) == rid), None)
         if not sess or not evt or evt["state"] != "reserved" or int(evt["lease_generation"]) != gen or int(sess["submit_lease_generation"]) != gen:
             return {"status": "stale_lease"}
+        for e in self.tables["writing_essays"]:
+            if str(e["id"]) == eid:
+                e["self_practice_committed"] = True
         sess["status"] = "submitted"
         sess["essay_id"] = eid
         sess["submit_text_sha256"] = p.get("p_text_sha256")
         evt["state"] = "committed"
         evt["essay_id"] = eid
+        evt["provisional_essay_id"] = None
         job_id = str(uuid4())
         self.tables["writing_jobs"].append({
             "id": job_id, "essay_id": eid, "job_type": "analyze", "status": "queued",
@@ -957,7 +1016,8 @@ def test_flagged_spam_legacy_code_and_admin_queue_filters(env):
         ] if params.get("p_self_practice") is True else [],
         "total": 1 if params.get("p_self_practice") is True else 0,
     }
-    with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value={"id": "admin-1"})):
+    with patch.object(admin_writing, "supabase_admin", env.store), \
+         patch("routers.admin_writing.require_admin", new=AsyncMock(return_value={"id": "admin-1"})):
         with TestClient(app) as client:
             r_adm = client.get("/admin/writing/essay-queue?self_practice=true", headers=_AUTH)
             assert r_adm.status_code == 200
@@ -967,3 +1027,207 @@ def test_flagged_spam_legacy_code_and_admin_queue_filters(env):
             assert len(r_list.json()) == 2 and all(r["is_self_practice"] is True for r in r_list.json())
             r_reg = client.get("/admin/writing/essays?self_practice=false", headers=_AUTH)
             assert r_reg.status_code == 200 and [r["id"] for r in r_reg.json()] == [e_regular]
+
+
+def test_r1_c1_flagged_fencing_and_m1_superseded_commit_recovery(env):
+    env.metering = True
+    with TestClient(app) as client:
+        # C1: Stale flagged executor returns 409 without deleting committed winner essay.
+        s_flag = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_OK}).json()["session_id"]
+        winner_flag_id = str(uuid4())
+        env.store.tables["writing_essays"].append({
+            "id": winner_flag_id, "student_id": S1, "task_type": "task2", "prompt_text": "Winner Flag",
+            "essay_text": "spam", "status": "delivered", "is_flagged": True,
+            "is_self_practice": True, "self_practice_committed": True, "deleted_at": None,
+        })
+        sess_flag_row = next(s for s in env.store.tables["writing_self_practice_sessions"] if s["id"] == s_flag)
+
+        def _fake_claim_and_steal(params):
+            sess_flag_row["status"] = "submitted"
+            sess_flag_row["submit_request_id"] = str(uuid4())
+            sess_flag_row["submit_lease_generation"] = 2
+            sess_flag_row["essay_id"] = winner_flag_id
+            return {"status": "claimed", "lease_owner": True, "lease_generation": 1}
+
+        env.store.rpc_handlers["fn_writing_self_practice_claim_flagged"] = _fake_claim_and_steal
+        r_stale_flag = client.post(
+            f"/api/writing/self-practice/sessions/{s_flag}/submit",
+            headers=_AUTH,
+            json={"essay_text": "short spam", "request_id": str(uuid4())},
+        )
+        assert r_stale_flag.status_code == 409
+        assert any(e["id"] == winner_flag_id for e in env.store.tables["writing_essays"])
+
+        # M1: Gen-1 commit RPC drops response; lease expires; Gen-2 wins with SAME request_id and distinct essay_B.
+        env.store.rpc_handlers.pop("fn_writing_self_practice_claim_flagged", None)
+        s_m1 = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_OK}).json()["session_id"]
+        shared_req = str(uuid4())
+        winner_essay_id = str(uuid4())
+        env.store.tables["writing_essays"].append({
+            "id": winner_essay_id, "student_id": S1, "task_type": "task2", "prompt_text": "Winner B",
+            "essay_text": _VALID_TEXT, "status": "pending", "is_flagged": False,
+            "is_self_practice": True, "self_practice_committed": True, "deleted_at": None,
+        })
+
+        def _commit_drop_after_gen2_wins(params):
+            sess_row = next(s for s in env.store.tables["writing_self_practice_sessions"] if s["id"] == s_m1)
+            evt_row = next(e for e in env.store.tables["writing_self_practice_quota_events"] if e["request_id"] == shared_req)
+            sess_row["status"] = "submitted"
+            sess_row["submit_lease_generation"] = 2
+            sess_row["essay_id"] = winner_essay_id
+            evt_row["state"] = "committed"
+            evt_row["lease_generation"] = 2
+            evt_row["essay_id"] = winner_essay_id
+            raise RuntimeError("commit RPC transport timeout after gen-2 win")
+
+        env.store.rpc_handlers["fn_writing_self_practice_commit"] = _commit_drop_after_gen2_wins
+        r_m1 = client.post(
+            f"/api/writing/self-practice/sessions/{s_m1}/submit",
+            headers=_AUTH,
+            json={"essay_text": _VALID_TEXT, "request_id": shared_req},
+        )
+        assert r_m1.status_code == 200
+        assert r_m1.json()["essay_id"] == winner_essay_id
+        assert any("res-1:request_failed" == h for h in env.released_holds)
+        sp_essays = [e for e in env.store.tables["writing_essays"] if e.get("is_self_practice") and not e.get("self_practice_committed")]
+        assert sp_essays == []
+        assert any(e["id"] == winner_essay_id for e in env.store.tables["writing_essays"])
+
+
+def test_r1_m2_reaper_cas_m3_uncommitted_visibility_m4_pre515_m5_cohort_m6_flag_off(env):
+    from routers import admin_writing, admin_writing_cohorts
+    from services import cohort_progress_aggregator
+    from config import settings as cfg_settings
+
+    # M3: Provisional uncommitted self-practice essay is hidden from student & admin & start-grading (409).
+    e_prov = str(uuid4())
+    env.store.tables["writing_essays"].append({
+        "id": e_prov, "student_id": S1, "task_type": "task2", "prompt_text": "Provisional SP",
+        "essay_text": _VALID_TEXT, "status": "pending", "created_at": "2026-12-04T01:00:00Z",
+        "analysis_level": 3, "selected_model": "gemini-3.5-flash", "word_count": 60,
+        "is_self_practice": True, "self_practice_committed": False, "deleted_at": None,
+    })
+    e_comm = str(uuid4())
+    env.store.tables["writing_essays"].append({
+        "id": e_comm, "student_id": S1, "task_type": "task2", "prompt_text": "Committed SP",
+        "essay_text": _VALID_TEXT, "status": "graded", "review_mode": "ai_instant",
+        "created_at": "2026-12-04T02:00:00Z", "analysis_level": 3, "selected_model": "gemini-3.5-flash",
+        "word_count": 60, "is_self_practice": True, "self_practice_committed": True, "deleted_at": None,
+    })
+    with TestClient(app) as client:
+        my_list = client.get("/api/writing/my-essays", headers=_AUTH).json()["essays"]
+        assert [e["id"] for e in my_list] == [e_comm]
+        assert client.get(f"/api/writing/my-essays/{e_prov}", headers=_AUTH).status_code == 404
+
+    with patch.object(admin_writing, "supabase_admin", env.store), \
+         patch("routers.admin_writing.require_admin", new=AsyncMock(return_value={"id": "admin-1"})):
+        with TestClient(app) as client:
+            assert [r["id"] for r in client.get("/admin/writing/essays?self_practice=true", headers=_AUTH).json()] == [e_comm]
+            r_sg = client.post(f"/admin/writing/essays/{e_prov}/start-grading", headers=_AUTH, json={})
+            assert r_sg.status_code == 409
+
+    # M3: Credit rejection during submit leaves 0 essays & 0 jobs.
+    env.metering = True
+    env.credit_reserve_error = credits.CreditRefused("insufficient_credits", "online", balance=0)
+    before_essays = len(env.store.tables["writing_essays"])
+    before_jobs = len(env.store.tables["writing_jobs"])
+    with TestClient(app) as client:
+        s_cr = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_OK}).json()["session_id"]
+        assert client.post(
+            f"/api/writing/self-practice/sessions/{s_cr}/submit",
+            headers=_AUTH,
+            json={"essay_text": _VALID_TEXT, "request_id": str(uuid4())},
+        ).status_code == 402
+    assert len(env.store.tables["writing_essays"]) == before_essays
+    assert len(env.store.tables["writing_jobs"]) == before_jobs
+    env.credit_reserve_error = None
+
+    # M4: Pre-515 admin queue degrades gracefully across only / exclude / all.
+    def _missing_v2(_params):
+        raise _FakeAPIError("PGRST202: Could not find the function public.fn_admin_writing_queue_page_v2")
+
+    env.store.rpc_handlers["fn_admin_writing_queue_page_v2"] = _missing_v2
+    env.store.rpc_handlers["fn_admin_writing_queue_page"] = lambda _p: {"essay_ids": [], "essay_rows": [], "total": 0}
+    only_page = essay_service.list_essays_page(self_practice=True, limit=10, offset=0)
+    excl_page = essay_service.list_essays_page(self_practice=False, limit=10, offset=0)
+    assert only_page["items"] == [] and only_page["total"] == 0
+    assert excl_page["items"] == [] and excl_page["total"] == 0
+
+    # M5: Cohort progress & cohort student drill-down exclude self-practice essays.
+    cohort_id = str(uuid4())
+    e_cls = str(uuid4())
+    env.store.tables["writing_essays"].append({
+        "id": e_cls, "student_id": S1, "task_type": "task2", "prompt_text": "Class",
+        "essay_text": _VALID_TEXT, "status": "delivered", "is_flagged": False,
+        "created_at": "2026-12-04T03:00:00Z", "is_self_practice": False, "deleted_at": None,
+    })
+    env.store.tables["writing_feedback_current"].append({"essay_id": e_cls, "overall_band_score": 6.5})
+    env.store.tables["writing_feedback_current"].append({"essay_id": e_comm, "overall_band_score": 8.5})
+    with patch.object(admin_writing_cohorts, "supabase_admin", env.store), \
+         patch.object(admin_writing_cohorts, "student_is_active_in_cohort", return_value=True), \
+         patch.object(admin_writing_cohorts, "require_admin", new=AsyncMock(return_value={"id": "admin-1"})):
+        with TestClient(app) as client:
+            drill = client.get(f"/admin/writing/cohorts/{cohort_id}/students/{S1}/essays", headers=_AUTH).json()["essays"]
+            assert [r["id"] for r in drill] == [e_cls]
+
+    e_rows = cohort_progress_aggregator._fetch_by_ids(
+        env.store, "writing_essays", "id, student_id, created_at, status, is_self_practice",
+        "student_id", [S1], extra=lambda q: q.is_("deleted_at", "null"),
+    )
+    assert any(r.get("is_self_practice") for r in e_rows)
+    with patch.object(
+        cohort_progress_aggregator,
+        "active_students_for_cohort",
+        return_value=[{"id": S1, "student_code": "MT-01", "full_name": "Minh Thu", "user_id": U1, "target_band": 7.0}],
+    ):
+        env.store.tables.setdefault("sessions", [])
+        env.store.tables.setdefault("reading_test_attempts", [])
+        env.store.tables.setdefault("listening_test_attempts", [])
+        env.store.tables.setdefault("dictation_sessions", [])
+        env.store.tables.setdefault("class_assignments", [])
+        prog = cohort_progress_aggregator.cohort_progress(env.store, cohort_id)
+        stu_row = next(s for s in prog["students"] if s["student_id"] == S1)
+        assert stu_row["skills"]["writing"]["attempts"] == 1
+        assert stu_row["skills"]["writing"]["last_band"] == 6.5
+
+    # M6: WRITING_SELF_PRACTICE_ENABLED=False AND metering=False mid-flight still delivers committed ai_instant self-practice essay.
+    env.metering = False
+    prev_sp = cfg_settings.WRITING_SELF_PRACTICE_ENABLED
+    cfg_settings.WRITING_SELF_PRACTICE_ENABLED = False
+    try:
+        essay_service._settle_writing_credit_after_grade(e_comm)
+        assert next(e for e in env.store.tables["writing_essays"] if e["id"] == e_comm)["status"] == "delivered"
+    finally:
+        cfg_settings.WRITING_SELF_PRACTICE_ENABLED = prev_sp
+
+    # M2: Reaper CAS guard skips when writing_jobs.update returns [] (raced with another reaper/worker).
+    stuck_job = {
+        "id": str(uuid4()), "essay_id": e_cls, "job_type": "analyze", "status": "running",
+        "created_at": "2026-01-01T00:00:00+00:00", "started_at": "2026-01-01T00:00:00+00:00",
+        "attempt_count": 0, "max_attempts": 3, "job_payload": {},
+    }
+    fake_reap = SimpleNamespace(
+        table=lambda name: SimpleNamespace(
+            select=lambda *_a, **_k: SimpleNamespace(
+                in_=lambda *_a, **_k: SimpleNamespace(
+                    lt=lambda *_a, **_k: SimpleNamespace(execute=lambda: SimpleNamespace(data=[stuck_job])),
+                    execute=lambda: SimpleNamespace(data=[{"id": e_cls, "status": "grading", "grading_tier": "standard", "selected_model": "gemini-2.5-pro"}]),
+                ),
+            ),
+            update=lambda *_a, **_k: SimpleNamespace(
+                eq=lambda *_a, **_k: SimpleNamespace(
+                    eq=lambda *_a, **_k: SimpleNamespace(
+                        eq=lambda *_a, **_k: SimpleNamespace(execute=lambda: SimpleNamespace(data=[]))
+                    )
+                )
+            ),
+            insert=lambda *_a, **_k: SimpleNamespace(execute=lambda: SimpleNamespace(data=[])),
+        )
+    )
+    requeue_mock = AsyncMock()
+    with patch.object(essay_service, "supabase_admin", fake_reap), \
+         patch.object(essay_service, "_schedule_requeue", requeue_mock), \
+         patch.object(essay_service, "_record_attempt_failure", lambda *_a, **_k: None):
+        reap_summary = asyncio.run(essay_service.reap_stuck_grading_jobs(now=datetime(2026, 6, 29, 12, 0, 0, tzinfo=timezone.utc)))
+    assert reap_summary["skipped"] == 1 and reap_summary["requeued"] == 0
+    requeue_mock.assert_not_called()
