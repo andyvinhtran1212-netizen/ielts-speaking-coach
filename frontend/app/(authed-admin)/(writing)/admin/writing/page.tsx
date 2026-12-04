@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
 
 import { AdminAccessGate } from '@/components/admin-access-gate';
+import { ContentSkillPage } from '@/components/admin/content/content-skill-page';
 
 export const metadata: Metadata = {
   title: 'Writing operations · Admin',
@@ -46,6 +48,17 @@ const groups = [
 ] as const;
 
 export default function AdminWritingPage() {
+  if (process.env.ADMIN_FRAME_V2 === '1') {
+    return (
+      <aver-admin-chrome active="writing">
+        <AdminAccessGate>
+          <Suspense fallback={<div className="adm-access-state adm-access-state--loading" role="status">Đang mở nội dung Writing…</div>}>
+            <ContentSkillPage skill="writing" />
+          </Suspense>
+        </AdminAccessGate>
+      </aver-admin-chrome>
+    );
+  }
   return (
     <aver-admin-chrome active="writing">
       <AdminAccessGate>

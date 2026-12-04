@@ -12,7 +12,8 @@ export const metadata: Metadata = {
 
 async function TestDetailRoute({ params }: { params: Promise<{ testId: string }> }) {
   const { testId } = await params;
-  return <aver-admin-chrome active="listening" subsection="tests"><AdminAccessGate><AdminListeningTestDetail testId={testId} /></AdminAccessGate></aver-admin-chrome>;
+  const hideAudioUpload = process.env.ADMIN_FRAME_V2 === '1';
+  return <aver-admin-chrome active="listening" subsection="tests"><AdminAccessGate><AdminListeningTestDetail testId={testId} hideAudioUpload={hideAudioUpload} /></AdminAccessGate></aver-admin-chrome>;
 }
 
 export default function AdminListeningTestDetailPage({ params }: { params: Promise<{ testId: string }> }) {
