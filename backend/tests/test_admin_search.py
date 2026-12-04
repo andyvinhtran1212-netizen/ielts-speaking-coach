@@ -388,3 +388,35 @@ def test_instructor_search_teacher_ignores_as_instructor_param_and_keeps_own_sco
     assert res.status_code == 200
     assert _titles(res.json(), "learners") == ["Nguyễn Thị Lan"]
     assert audits == []
+
+
+def test_unscoped_admin_instructor_search_returns_instructor_urls_and_admin_search_keeps_admin_urls(db, monkeypatch):
+    from fastapi.testclient import TestClient
+    from main import app
+
+    _as(monkeypatch, db, U_ADMIN)
+    client = TestClient(app)
+
+    inst_res = client.post("/instructor/search", json={"q": "lan"}, headers={"Authorization": "Bearer x"})
+    assert inst_res.status_code == 200
+    inst_body = inst_res.json()
+    assert [r["href"] for r in inst_body["learners"]] == ["/instructor?tab=students"]
+    assert [r["href"] for r in inst_body["submissions"]] == [
+        "/instructor/grade?essay_id=e-practice",
+        "/instructor/grade?essay_id=e-class",
+    ]
+    inst_cls = client.post("/instructor/search", json={"q": "19:30"}, headers={"Authorization": "Bearer x"})
+    assert inst_cls.status_code == 200
+    assert [r["href"] for r in inst_cls.json()["classes"]] == ["/instructor?tab=classes"]
+
+    adm_res = client.post("/admin/search", json={"q": "lan"}, headers={"Authorization": "Bearer x"})
+    assert adm_res.status_code == 200
+    adm_body = adm_res.json()
+    assert [r["href"] for r in adm_body["learners"]] == ["/admin/students"]
+    assert [r["href"] for r in adm_body["submissions"]] == [
+        "/admin/writing/grade?essay_id=e-practice",
+        "/admin/writing/grade?essay_id=e-class",
+    ]
+    adm_cls = client.post("/admin/search", json={"q": "19:30"}, headers={"Authorization": "Bearer x"})
+    assert adm_cls.status_code == 200
+    assert [r["href"] for r in adm_cls.json()["classes"]] == ["/admin/classes/30000000-0000-0000-0000-00000000000a"]

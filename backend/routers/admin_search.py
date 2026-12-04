@@ -40,10 +40,10 @@ def _query(q: str) -> str:
     return q
 
 
-async def _run(q: str, *, role: str, cohort_ids, hide: bool, viewer_id=None) -> dict:
+async def _run(q: str, *, role: str, cohort_ids, hide: bool, viewer_id=None, door: str = "admin") -> dict:
     try:
         out = await asyncio.to_thread(admin_search.search, q, cohort_ids=cohort_ids, hide_test=hide,
-                                      viewer_id=viewer_id)
+                                      viewer_id=viewer_id, door=door)
     except Exception as exc:
         logger.exception("admin search: search failed")
         raise HTTPException(503, {"code": "search_unavailable",
@@ -59,7 +59,7 @@ async def search_admin(body: SearchIn, authorization: Optional[str] = Header(def
     admin = await require_admin(authorization)
     q = _query(body.q)
     hide = await asyncio.to_thread(test_data_visibility.hide_for, email=admin.get("email"), is_admin=True)
-    return await _run(q, role="admin", cohort_ids=None, hide=hide)
+    return await _run(q, role="admin", cohort_ids=None, hide=hide, door="admin")
 
 
 @router.post("/instructor/search", response_model=InstructorSearchOut)
@@ -78,7 +78,7 @@ async def search_instructor(
     q = _query(body.q)
     hide = await asyncio.to_thread(test_data_visibility.hide_for, user_id=caller.user_id, is_admin=caller.is_admin)
     out = await _run(q, role=scope.role, cohort_ids=scope.cohort_ids, hide=hide,
-                     viewer_id=None if scope.is_admin else scope.user_id)
+                     viewer_id=None if scope.is_admin else scope.user_id, door="instructor")
     # An admin on the teacher door still gets the teacher shape.
     shaped = {k: out[k] for k in InstructorSearchOut.model_fields}
     shaped["unavailable"] = []   # orders are not part of this door

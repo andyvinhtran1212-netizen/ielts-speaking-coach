@@ -67,20 +67,30 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
   const scope = door === 'instructor' ? parseAsInstructorScope(search) : { ok: true, target: null, reason: null };
   const asInstructor = scope.ok ? scope.target : null;
   const scopeBlocked = isInstructorScopeBlocked(door, search);
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const [result, setResult] = useState<StaffSearchResult | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [active, setActive] = useState(-1);
+  const openKey = `${accountId ?? ''}:${door}`;
+  const scopeKey = `${openKey}:${asInstructor ?? ''}:${scopeBlocked ? '1' : '0'}`;
+  const [openState, setOpenState] = useState<{ key: string; open: boolean }>(() => ({ key: openKey, open: false }));
+  const open = !scopeBlocked && openState.key === openKey && openState.open;
+  const [queryState, setQueryState] = useState<{ key: string; value: string }>(() => ({ key: openKey, value: '' }));
+  const query = queryState.key === openKey ? queryState.value : '';
+  const [searchState, setSearchState] = useState<{
+    key: string;
+    result: StaffSearchResult | null;
+    loading: boolean;
+    error: string | null;
+    active: number;
+  }>(() => ({ key: scopeKey, result: null, loading: false, error: null, active: -1 }));
+  const activeSearch = searchState.key === scopeKey
+    ? searchState
+    : { key: scopeKey, result: null, loading: false, error: null, active: -1 };
+  const { result, loading, error, active } = activeSearch;
   const dialog = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const seq = useRef(0);
   const timer = useRef<number | undefined>(undefined);
   const searchAbort = useRef<AbortController | null>(null);
-  const activeScopeRef = useRef({ accountId, door, asInstructor, scopeBlocked, search });
-  activeScopeRef.current = { accountId, door, asInstructor, scopeBlocked, search };
-  const scopeKey = `${accountId ?? ''}:${door}:${asInstructor ?? ''}:${scopeBlocked ? '1' : '0'}`;
+  const activeScopeRef = useRef({ accountId, door, asInstructor, scopeBlocked, search, openKey, scopeKey });
+  activeScopeRef.current = { accountId, door, asInstructor, scopeBlocked, search, openKey, scopeKey };
   const listId = useId();
   const titleId = useId();
 
@@ -94,12 +104,10 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
     seq.current += 1;
     window.clearTimeout(timer.current);
     abortInFlightSearch();
-    setOpen(false);
-    setQuery('');
-    setResult(null);
-    setLoading(false);
-    setError(null);
-    setActive(-1);
+    const live = activeScopeRef.current;
+    setOpenState({ key: live.openKey, open: false });
+    setQueryState({ key: live.openKey, value: '' });
+    setSearchState({ key: live.scopeKey, result: null, loading: false, error: null, active: -1 });
   };
 
   // Esc, the Tab trap, the scroll lock and focus return.
@@ -113,10 +121,11 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
       close();
       return;
     }
-    setResult(null);
-    setLoading(false);
-    setError(null);
-    setActive(-1);
+    setSearchState((prev) => (
+      prev.key === scopeKey && prev.result === null && !prev.loading && prev.error === null && prev.active === -1
+        ? prev
+        : { key: scopeKey, result: null, loading: false, error: null, active: -1 }
+    ));
   }, [scopeKey, scopeBlocked]);
 
   useEffect(() => {
@@ -126,12 +135,12 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
       const liveSearch = searchParams?.toString() || (typeof window !== 'undefined' ? window.location.search : '');
       if (open || isTyping(event.target) || isInstructorScopeBlocked(door, liveSearch)) return;
       event.preventDefault();
-      setOpen(true);
+      setOpenState({ key: activeScopeRef.current.openKey, open: true });
     };
     const onOpen = () => {
       const liveSearch = searchParams?.toString() || (typeof window !== 'undefined' ? window.location.search : '');
       if (isInstructorScopeBlocked(door, liveSearch)) return;
-      setOpen(true);
+      setOpenState({ key: activeScopeRef.current.openKey, open: true });
     };
     document.addEventListener('keydown', onKey);
     window.addEventListener(QUICK_SEARCH_OPEN_EVENT, onOpen);
@@ -157,15 +166,20 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
     const liveSearch = live.search || (typeof window !== 'undefined' ? window.location.search : '');
     if (live.scopeBlocked || isInstructorScopeBlocked(live.door, liveSearch)) {
       abortInFlightSearch();
-      setResult(null);
-      setLoading(false);
-      setError('Phạm vi giảng viên trong URL không hợp lệ nên không thể tìm nhanh.');
+      setSearchState({
+        key: live.scopeKey,
+        result: null,
+        loading: false,
+        error: 'Phạm vi giảng viên trong URL không hợp lệ nên không thể tìm nhanh.',
+        active: -1,
+      });
       return;
     }
     const id = ++seq.current;
     const requestAccountId = live.accountId;
     const target = live.asInstructor;
     const requestDoor = live.door;
+    const requestScopeKey = live.scopeKey;
     abortInFlightSearch();
     const controller = new AbortController();
     searchAbort.current = controller;
@@ -181,8 +195,7 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
           || current.asInstructor !== target
           || current.scopeBlocked
         ) return;
-        setResult(out);
-        setLoading(false);
+        setSearchState({ key: requestScopeKey, result: out, loading: false, error: null, active: -1 });
       },
       (err: { status?: number; message?: string }) => {
         if (searchAbort.current === controller) searchAbort.current = null;
@@ -195,30 +208,32 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
           || current.asInstructor !== target
           || current.scopeBlocked
         ) return;
-        setResult(null);
-        setLoading(false);
         // A refusal is not an empty result: say what happened.
-        setError(err?.status === 403 ? 'Tài khoản này không có quyền tìm ở đây.' : SEARCH_FAILED);
+        setSearchState({
+          key: requestScopeKey,
+          result: null,
+          loading: false,
+          error: err?.status === 403 ? 'Tài khoản này không có quyền tìm ở đây.' : SEARCH_FAILED,
+          active: -1,
+        });
       },
     );
   };
 
   const onChange = (value: string) => {
-    setQuery(value);
-    setActive(-1);
-    setError(null);
+    const live = activeScopeRef.current;
+    setQueryState({ key: live.openKey, value });
     window.clearTimeout(timer.current);
     abortInFlightSearch();
     seq.current += 1;
     // Drop the previous answer at once: a stale row must not be clickable or
     // reachable with Enter while the new query is pending.
-    setResult(null);
     const trimmed = value.trim();
     if (trimmed.length < MIN_QUERY) {
-      setLoading(false);
+      setSearchState({ key: live.scopeKey, result: null, loading: false, error: null, active: -1 });
       return;
     }
-    setLoading(true);
+    setSearchState({ key: live.scopeKey, result: null, loading: true, error: null, active: -1 });
     timer.current = window.setTimeout(() => run(trimmed), DEBOUNCE_MS);
   };
 
@@ -235,10 +250,16 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
     window.location.assign(href);
   };
 
+  const setActiveIndex = (next: number | ((prev: number) => number)) => setSearchState((prev) => {
+    const base = prev.key === scopeKey ? prev : { key: scopeKey, result: null, loading: false, error: null, active: -1 };
+    const value = typeof next === 'function' ? next(base.active) : next;
+    return { ...base, active: value };
+  });
+
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     switch (event.key) {
-      case 'ArrowDown': if (flat.length) setActive((i) => (i + 1) % flat.length); break;
-      case 'ArrowUp': if (flat.length) setActive((i) => (i <= 0 ? flat.length - 1 : i - 1)); break;
+      case 'ArrowDown': if (flat.length) setActiveIndex((i) => (i + 1) % flat.length); break;
+      case 'ArrowUp': if (flat.length) setActiveIndex((i) => (i <= 0 ? flat.length - 1 : i - 1)); break;
       case 'Enter': go(flat[active] ?? (flat.length === 1 ? flat[0] : undefined)); break;
       default: return;
     }
@@ -316,7 +337,7 @@ export function StaffQuickSearch({ door }: { door: QuickSearchDoor }) {
                       href={hit.href}
                       tabIndex={-1}
                       className={styles.item}
-                      onMouseEnter={() => setActive(i)}
+                      onMouseEnter={() => setActiveIndex(i)}
                       onClick={(event) => { event.preventDefault(); go(hit); }}
                     >
                       <span className={styles.title}>{hit.title}</span>

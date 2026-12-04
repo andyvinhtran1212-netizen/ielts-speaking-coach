@@ -71,7 +71,7 @@ def _scope_student_ids(cohort_ids: frozenset[str]) -> set[str]:
 # ── Groups ─────────────────────────────────────────────────────────────────
 
 def learners(needle: str, *, cohort_ids: Optional[frozenset[str]], hide_test: bool,
-             scope_students: Optional[set[str]]) -> tuple[list[dict], list[directory.Person]]:
+             scope_students: Optional[set[str]], door: str = "admin") -> tuple[list[dict], list[directory.Person]]:
     """The first three matches for the palette, and every match (submissions
     look up the matched learners' work)."""
     people = [p for p in directory.load_people(hide_test=hide_test) if directory._matches(p, needle, set())]
@@ -91,12 +91,12 @@ def learners(needle: str, *, cohort_ids: Optional[frozenset[str]], hide_test: bo
         # Neither console has a learner profile page yet (G09-T11 builds
         # /admin/learners/{ref}): both open on their roster. No name or code
         # goes into the URL, which access logs keep.
-        href = "/admin/students" if cohort_ids is None else "/instructor?tab=students"
+        href = "/admin/students" if door == "admin" else "/instructor?tab=students"
         rows.append(_row(p.name, meta, href))
     return rows, people
 
 
-def classes(needle: str, *, cohort_ids: Optional[frozenset[str]]) -> list[dict]:
+def classes(needle: str, *, cohort_ids: Optional[frozenset[str]], door: str = "admin") -> list[dict]:
     if cohort_ids is not None and not cohort_ids:
         return []
     found: list[dict] = []
@@ -113,7 +113,7 @@ def classes(needle: str, *, cohort_ids: Optional[frozenset[str]]) -> list[dict]:
     # Open classes first, then by name.
     found.sort(key=lambda r: (r.get("is_active") is False, directory.fold(r.get("name")), str(r["id"])))
     return [_row(r.get("name"), _join(r.get("code_prefix"), None if r.get("is_active", True) else "Đã lưu trữ"),
-                 f"/admin/classes/{_q(r['id'])}" if cohort_ids is None else "/instructor?tab=classes")
+                 f"/admin/classes/{_q(r['id'])}" if door == "admin" else "/instructor?tab=classes")
             for r in found[:GROUP_LIMIT]]
 
 
@@ -157,7 +157,7 @@ def _teacher_essays(ids: list[str], *, cohort_ids: frozenset[str], viewer_id: Op
 
 
 def submissions(people: list[directory.Person], *, cohort_ids: Optional[frozenset[str]],
-                viewer_id: Optional[str] = None) -> list[dict]:
+                viewer_id: Optional[str] = None, door: str = "admin") -> list[dict]:
     # Every matched learner: the three newest essays may belong to anyone in
     # the match, not only to the first names in alphabetical order.
     by_student = {p.student_id: p for p in people if p.student_id}
@@ -179,7 +179,7 @@ def submissions(people: list[directory.Person], *, cohort_ids: Optional[frozense
         person = by_student.get(str(e.get("student_id")))
         title = _join("Writing", _TASK_LABEL.get(e.get("task_type") or ""), person.name if person else None)
         meta = _join(_ESSAY_STATE.get(e.get("status") or "", e.get("status")), str(e.get("created_at") or "")[:10] or None)
-        href = (f"/admin/writing/grade?essay_id={_q(e['id'])}" if cohort_ids is None
+        href = (f"/admin/writing/grade?essay_id={_q(e['id'])}" if door == "admin"
                 # The teacher grading page finds the review from the queue.
                 else f"/instructor/grade?essay_id={_q(e['id'])}")
         rows.append(_row(title, meta, href))
@@ -226,9 +226,11 @@ def content(needle: str) -> tuple[list[dict], list[str]]:
 # ── Entry point ────────────────────────────────────────────────────────────
 
 def search(q: str, *, cohort_ids: Optional[frozenset[str]], hide_test: bool,
-           viewer_id: Optional[str] = None) -> dict[str, Any]:
+           viewer_id: Optional[str] = None, door: str = "admin") -> dict[str, Any]:
     """``cohort_ids`` None: an admin. Otherwise a teacher's classes, and
-    ``viewer_id`` is that teacher (their submissions must open for them)."""
+    ``viewer_id`` is that teacher (their submissions must open for them).
+    ``door`` selects the destination console links (``admin`` vs ``instructor``)
+    so an unscoped admin on ``/instructor/search`` receives instructor URLs."""
     needle = directory.fold(q)
     failed: list[str] = []
     out: dict[str, Any] = {"learners": [], "classes": [], "submissions": []}
@@ -250,14 +252,18 @@ def search(q: str, *, cohort_ids: Optional[frozenset[str]], hide_test: bool,
     if cohort_ids is None or scope_students is not None:
         out["learners"], people = attempt(
             "learners", lambda: learners(needle, cohort_ids=cohort_ids, hide_test=hide_test,
-                                         scope_students=scope_students), ([], []))
+                                         scope_students=scope_students, door=door), ([], []))
     if "learners" in failed:
         failed.append("submissions")
     else:
-        out["submissions"] = attempt("submissions", lambda: submissions(people, cohort_ids=cohort_ids, viewer_id=viewer_id), [])
-    out["classes"] = attempt("classes", lambda: classes(needle, cohort_ids=cohort_ids), [])
+        out["submissions"] = attempt(
+            "submissions",
+            lambda: submissions(people, cohort_ids=cohort_ids, viewer_id=viewer_id, door=door),
+            [],
+        )
+    out["classes"] = attempt("classes", lambda: classes(needle, cohort_ids=cohort_ids, door=door), [])
     unavailable: list[str] = []
-    if cohort_ids is None:
+    if door == "admin" and cohort_ids is None:
         out["content"], content_failed = attempt("content", lambda: content(needle), ([], []))
         failed += content_failed
         out["orders"] = []

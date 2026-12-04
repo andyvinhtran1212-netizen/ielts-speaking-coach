@@ -3,17 +3,17 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const nav = vi.hoisted(() => ({ pathname: '/instructor', search: '' }));
-const auth = vi.hoisted(() => ({ role: 'instructor', email: 'teacher@example.test' }));
+const auth = vi.hoisted(() => ({ userId: 'u-inst', role: 'instructor', email: 'teacher@example.test' }));
 vi.mock('next/navigation', () => ({
   usePathname: () => nav.pathname,
   useSearchParams: () => new URLSearchParams(nav.search),
 }));
 vi.mock('@/lib/auth/shell-sign-out', () => ({ signOutFromShell: vi.fn(() => Promise.resolve()) }));
 vi.mock('@/lib/auth/auth-provider', () => ({
-  useAuth: () => ({ status: 'signed-in', user: { id: 'u-inst', email: auth.email }, signOut: vi.fn() }),
+  useAuth: () => ({ status: 'signed-in', user: { id: auth.userId, email: auth.email }, signOut: vi.fn() }),
 }));
 vi.mock('@/lib/auth-api', () => ({
-  getAuthorizationIdentity: async () => ({ id: 'u-inst', role: auth.role, email: auth.email }),
+  getAuthorizationIdentity: async () => ({ id: auth.userId, role: auth.role, email: auth.email }),
 }));
 
 import { AdminFrame } from '@/components/admin/admin-frame';
@@ -66,6 +66,7 @@ const api = {
 beforeEach(() => {
   nav.pathname = '/instructor';
   nav.search = '';
+  auth.userId = 'u-inst';
   auth.role = 'instructor';
   auth.email = 'teacher@example.test';
   api.get.mockReset().mockImplementation(async (path: string) => {
@@ -492,5 +493,36 @@ describe('G09-T20 Đợt 1 — Instructor Shell (FR-100..FR-104)', () => {
     rerender(<InstructorDashboard frameV2 />);
     await screen.findByText('Trần Bình');
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('clears stale AdminFrame attention counts and profileRole immediately on accountId change while new reads stay pending', async () => {
+    auth.userId = 'u-admin-1';
+    auth.role = 'admin';
+    let holdNewAccount = false;
+    api.getWith.mockImplementation((path: string) => {
+      if (String(path).startsWith('/instructor/attention')) {
+        if (holdNewAccount) return new Promise(() => {});
+        return Promise.resolve(attentionPayload());
+      }
+      return Promise.resolve({});
+    });
+
+    const { rerender } = render(<AdminFrame role="instructor"><p>Shell</p></AdminFrame>);
+    const sidebar = screen.getAllByRole('navigation', { name: 'Điều hướng giáo viên' })[0];
+    await waitFor(() => {
+      expect(within(sidebar).getAllByRole('link', { name: /Chấm và duyệt bài/ })[0].textContent).toContain('5');
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Tài khoản/ }));
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Sang khu quản trị' })).toBeTruthy());
+
+    // Switch accountId while new attention/profile requests stay pending -> stale badge & admin link disappear immediately.
+    holdNewAccount = true;
+    auth.userId = 'u-teacher-2';
+    auth.role = 'instructor';
+    rerender(<AdminFrame role="instructor"><p>Shell</p></AdminFrame>);
+    const nextSidebar = screen.getAllByRole('navigation', { name: 'Điều hướng giáo viên' })[0];
+    expect(within(nextSidebar).getAllByRole('link', { name: /Chấm và duyệt bài/ })[0].textContent).not.toContain('5');
+    fireEvent.click(screen.getByRole('button', { name: /Tài khoản/ }));
+    expect(screen.queryByRole('link', { name: 'Sang khu quản trị' })).toBeNull();
   });
 });

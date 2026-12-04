@@ -55,12 +55,12 @@ function useAttentionCounts(
   endpoint: string | null,
   accountId: string | null,
 ): { counts: Counts; forbidden: boolean } {
-  const [counts, setCounts] = useState<Counts>({});
-  const [forbidden, setForbidden] = useState(false);
+  const activeKey = enabled && endpoint ? `${accountId ?? ''}\0${role}\0${endpoint}` : '';
+  const [state, setState] = useState<{ key: string; counts: Counts; forbidden: boolean } | null>(null);
+  const counts = state && state.key === activeKey ? state.counts : {};
+  const forbidden = state && state.key === activeKey ? state.forbidden : false;
   useEffect(() => {
-    setCounts({});
-    setForbidden(false);
-    if (!enabled || !endpoint) {
+    if (!activeKey || !enabled || !endpoint) {
       return undefined;
     }
     let live = true;
@@ -71,11 +71,9 @@ function useAttentionCounts(
       if (detail?.endpoint === endpoint) {
         workspaceUpdated = true;
         if (detail.failed) {
-          setCounts({});
-          setForbidden(detail.status === 403);
+          setState({ key: activeKey, counts: {}, forbidden: detail.status === 403 });
         } else {
-          setCounts(attentionCounts(detail.body));
-          setForbidden(false);
+          setState({ key: activeKey, counts: attentionCounts(detail.body), forbidden: false });
         }
       }
     };
@@ -87,15 +85,17 @@ function useAttentionCounts(
           ? await getBrowserJsonAt('/instructor/attention', endpoint)
           : await getBrowserJson('/admin/attention');
         if (live && !workspaceUpdated) {
-          setCounts(attentionCounts(body));
-          setForbidden(false);
+          setState({ key: activeKey, counts: attentionCounts(body), forbidden: false });
         }
       } catch (caught) {
         if (!live) return;
         console.warn('[admin-frame] attention counts unavailable', caught);
         if (!workspaceUpdated) {
-          setCounts({});
-          setForbidden(role === 'instructor' && (caught as { status?: number })?.status === 403);
+          setState({
+            key: activeKey,
+            counts: {},
+            forbidden: role === 'instructor' && (caught as { status?: number })?.status === 403,
+          });
         }
       }
     })();
@@ -103,7 +103,7 @@ function useAttentionCounts(
       live = false;
       window.removeEventListener(INSTRUCTOR_ATTENTION_UPDATED_EVENT, onUpdated);
     };
-  }, [enabled, role, endpoint, accountId]);
+  }, [activeKey, enabled, role, endpoint]);
   return { counts, forbidden };
 }
 
@@ -161,7 +161,9 @@ export function AdminFrame({
   const attentionEndpoint = role === 'instructor' ? instructorAttentionEndpoint(search) : '/admin/attention';
   const { counts, forbidden: attentionForbidden } = useAttentionCounts(!embed && status === 'signed-in', role, attentionEndpoint, accountId);
   const [environment, setEnvironment] = useState<StaffEnvironment>('production');
-  const [profileRole, setProfileRole] = useState<string | null>(null);
+  const profileKey = role === 'instructor' && !embed && status === 'signed-in' ? `${accountId ?? ''}\0${role}` : '';
+  const [profileState, setProfileState] = useState<{ key: string; role: string | null } | null>(null);
+  const profileRole = profileState && profileState.key === profileKey ? profileState.role : null;
   // The frame can mount before /js/runtime-config.js has run (it is outside
   // SupabaseRuntimeBoundary): read now and again when the config is ready, so
   // a staging tab never keeps the production fallback label.
@@ -173,8 +175,7 @@ export function AdminFrame({
   }, []);
 
   useEffect(() => {
-    setProfileRole(null);
-    if (role !== 'instructor' || embed || status !== 'signed-in') {
+    if (!profileKey) {
       return undefined;
     }
     let live = true;
@@ -182,13 +183,13 @@ export function AdminFrame({
       try {
         if (!await whenGlobalReady(() => !!window.api?.get, 'Staff profile')) return;
         const profile = await getAuthorizationIdentity();
-        if (live && typeof profile?.role === 'string') setProfileRole(profile.role);
+        if (live) setProfileState({ key: profileKey, role: typeof profile?.role === 'string' ? profile.role : null });
       } catch {
-        if (live) setProfileRole(null);
+        if (live) setProfileState({ key: profileKey, role: null });
       }
     })();
     return () => { live = false; };
-  }, [role, embed, status, accountId]);
+  }, [profileKey]);
 
   const nav = useMemo(
     () => (role === 'instructor' ? instructorStaffNav(counts, search) : adminStaffNav(counts)),

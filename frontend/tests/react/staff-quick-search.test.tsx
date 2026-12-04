@@ -435,4 +435,34 @@ describe('shapeStaffSearch', () => {
     });
     expect(screen.queryByText('Rò từ A')).toBeNull();
   });
+
+  it('closes dialog and resets query and results immediately on accountId switch before effects settle', async () => {
+    postWith.mockResolvedValueOnce({
+      learners: [{ title: 'Học viên A', meta: 'HV-A', href: '/instructor?tab=students' }],
+      classes: [],
+      submissions: [],
+      sources_failed: [],
+      unavailable: [],
+    });
+
+    authState.user = { id: 'user-a', email: 'a@example.test' };
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...window.location, assign, search: '?tab=today' },
+    });
+    const { rerender } = render(<StaffQuickSearch door="instructor" />);
+    await act(async () => { window.dispatchEvent(new CustomEvent(QUICK_SEARCH_OPEN_EVENT)); });
+    await type('học');
+    expect(screen.getByText('Học viên A')).toBeTruthy();
+
+    // Switching accountId must close the dialog and reset query/results on the very first render.
+    authState.user = { id: 'user-b', email: 'b@example.test' };
+    rerender(<StaffQuickSearch door="instructor" />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText('Học viên A')).toBeNull();
+
+    await act(async () => { window.dispatchEvent(new CustomEvent(QUICK_SEARCH_OPEN_EVENT)); });
+    expect((screen.getByRole('combobox') as HTMLInputElement).value).toBe('');
+    expect(screen.queryByText('Học viên A')).toBeNull();
+  });
 });
