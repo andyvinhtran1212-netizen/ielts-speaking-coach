@@ -220,7 +220,7 @@
   outline-offset: 2px;
 }
 
-:root[data-theme="dark"] .exam-result-shell {
+:root[data-theme="dark"] body:not([data-exam-theme="cream"]):not([data-exam-theme="dark"]):not([data-exam-theme="yellow-on-blue"]) .exam-result-shell {
   --exam-surface-page: var(--av-surface-page);
   --exam-surface-card: var(--av-surface-card);
   --exam-surface-sunken: var(--av-surface-sunken);
@@ -233,12 +233,12 @@
   --exam-accent: var(--av-primary);
   --exam-accent-soft: var(--av-primary-soft);
 }
-:root[data-theme="dark"] .exam-result-next-step .exam-result-eyebrow {
+:root[data-theme="dark"] body:not([data-exam-theme="cream"]):not([data-exam-theme="dark"]):not([data-exam-theme="yellow-on-blue"]) .exam-result-next-step .exam-result-eyebrow {
   color: var(--exam-accent);
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) .exam-result-shell {
+  :root:not([data-theme]) body:not([data-exam-theme="cream"]):not([data-exam-theme="dark"]):not([data-exam-theme="yellow-on-blue"]) .exam-result-shell {
     --exam-surface-page: var(--av-surface-page);
     --exam-surface-card: var(--av-surface-card);
     --exam-surface-sunken: var(--av-surface-sunken);
@@ -251,9 +251,29 @@
     --exam-accent: var(--av-primary);
     --exam-accent-soft: var(--av-primary-soft);
   }
-  :root:not([data-theme]) .exam-result-next-step .exam-result-eyebrow {
+  :root:not([data-theme]) body:not([data-exam-theme="cream"]):not([data-exam-theme="dark"]):not([data-exam-theme="yellow-on-blue"]) .exam-result-next-step .exam-result-eyebrow {
     color: var(--exam-accent);
   }
+}
+
+body.exam-chrome[data-exam-theme="cream"] .exam-result-shell {
+  --exam-surface-page: var(--exam-surface-sunken);
+  --exam-accent-soft: color-mix(in srgb, var(--av-brand-teal-700) 12%, var(--exam-surface-card));
+}
+body.exam-chrome[data-exam-theme="cream"] .exam-result-eyebrow,
+body.exam-chrome[data-exam-theme="cream"] .exam-result-section-heading p {
+  color: var(--av-brand-teal-800);
+}
+body.exam-chrome[data-exam-theme="cream"] .exam-result-status,
+body.exam-chrome[data-exam-theme="cream"] .exam-result-question-map > .is-correct {
+  border-color: var(--av-brand-teal-800);
+  background: color-mix(in srgb, var(--av-brand-teal-700) 12%, var(--exam-surface-card));
+  color: var(--av-brand-teal-800);
+}
+body.exam-chrome[data-exam-theme="cream"] .exam-result-question-map > .is-wrong {
+  border-color: var(--av-brand-amber-600);
+  background: color-mix(in srgb, var(--av-brand-amber-600) 14%, var(--exam-surface-card));
+  color: var(--exam-text-primary);
 }
 
 body.exam-chrome:is([data-exam-theme="dark"], [data-exam-theme="yellow-on-blue"]) .exam-result-shell {

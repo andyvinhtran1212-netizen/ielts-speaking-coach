@@ -92,7 +92,7 @@ function resolveRgb(getComputedStyle, el, raw, fallbackBg = [0, 0, 0]) {
 
 describe('K-70 exam-result-next dark mode & action-pill contrast (Reading & Listening)', () => {
   for (const appTheme of ['light', 'dark']) {
-    for (const examTheme of ['default', 'dark', 'yellow-on-blue']) {
+    for (const examTheme of ['default', 'cream', 'dark', 'yellow-on-blue']) {
       test(`Reading & Listening "Làm gì tiếp" block and action pills keep >= 4.5:1 contrast (${appTheme} app, ${examTheme} exam)`, () => {
         const dom = new JSDOM(`
           <html data-theme="${appTheme}">
@@ -132,7 +132,14 @@ describe('K-70 exam-result-next dark mode & action-pill contrast (Reading & List
           const nextBox = document.querySelector('.exam-result-next-step');
           const nextBg = resolveRgb(getComputedStyle, nextBox, getEffectiveProp(getComputedStyle, nextBox, 'background'), pageBg);
 
-          if (appTheme === 'dark' || examTheme !== 'default') {
+          if (examTheme === 'yellow-on-blue') {
+            // Accessibility preset stays yellow-on-blue even when app is dark
+            const heading = nextBox.querySelector('h2');
+            const headingFg = resolveRgb(getComputedStyle, heading, getEffectiveProp(getComputedStyle, heading, 'color'), nextBg);
+            assert.deepEqual(headingFg, [255, 233, 107], 'yellow-on-blue preserves #ffe96b text');
+            assert.deepEqual(pageBg, [10, 42, 90], 'yellow-on-blue preserves #0a2a5a page surface');
+          } else if (examTheme === 'dark' || appTheme === 'dark' && examTheme === 'default') {
+            // Never stay on the light mint #DDEDEB (rgb 221, 237, 235) in dark contexts
             assert.ok(nextBg[0] < 100 && nextBg[1] < 100 && nextBg[2] < 100,
               `expected dark surface for Làm gì tiếp in (${appTheme}, ${examTheme}), got rgb(${nextBg.join(',')})`);
           }
@@ -167,7 +174,7 @@ describe('K-70 exam-result-next dark mode & action-pill contrast (Reading & List
   }
 
   test('exam-result-next.css includes @media (prefers-color-scheme: dark) fallback with zero raw hex literals', () => {
-    assert.match(resultCss, /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme\]\)\s*\.exam-result-shell/);
+    assert.match(resultCss, /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme\]\)\s+body:not\(\[data-exam-theme="cream"\]\):not\(\[data-exam-theme="dark"\]\):not\(\[data-exam-theme="yellow-on-blue"\]\)\s+\.exam-result-shell/);
     assert.doesNotMatch(resultCss, /#[0-9a-fA-F]{3,8}\b/);
   });
 });
