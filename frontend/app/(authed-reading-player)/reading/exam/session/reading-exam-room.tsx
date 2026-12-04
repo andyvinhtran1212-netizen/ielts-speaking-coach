@@ -225,13 +225,13 @@ export const READING_SEALED_COPY = 'Reading answers collected. Waiting for the n
 export function ReadingRoomState(props: { kind: 'loading' | 'error' | 'sealed'; message?: string; backHref: string; onRetry?(): void }) {
   // FR-016: the sealed screen keeps the words the legacy page shows (mock sittings move on from here).
   if (props.kind === 'sealed') return <RoomScreen><PageState kind="empty" label="Reading" title={READING_SEALED_COPY} /></RoomScreen>;
-  if (props.kind === 'loading') return <RoomScreen><PageState kind="loading" title="Loading the test" /></RoomScreen>;
+  if (props.kind === 'loading') return <RoomScreen><PageState kind="loading" title="Đang tải bài thi…" /></RoomScreen>;
   return (
     <RoomScreen>
       <PageState
         kind="error"
-        title={props.message || 'Something went wrong'}
-        action={<><Button onClick={props.onRetry}>Retry</Button>{' '}<Button variant="secondary" href={props.backHref}>Back to tests</Button></>}
+        title={props.message || 'Đã xảy ra lỗi'}
+        action={<><Button onClick={props.onRetry}>Thử lại</Button>{' '}<Button variant="secondary" href={props.backHref}>Về danh sách đề</Button></>}
       />
     </RoomScreen>
   );

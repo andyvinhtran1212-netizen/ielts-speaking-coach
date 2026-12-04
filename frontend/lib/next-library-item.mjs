@@ -1,0 +1,220 @@
+import { admitCorePlayer } from './core-player-affinity.mjs';
+
+const READING_PAGE_LIMIT = 50;
+const LISTENING_PAGE_LIMIT = 100;
+const MAX_PAGES = 20;
+
+function text(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function miniLessonTitle(catalogId) {
+  const lesson = /(?:LESSON-|LSN-)L0*(\d+)$/i.exec(catalogId);
+  if (!lesson) return catalogId ? `Mini test · ${catalogId}` : 'Mini Listening Test';
+  return `${catalogId.includes('-FND-') ? 'Nền tảng · ' : ''}Mini test · Bài ${Number(lesson[1])}`;
+}
+
+function displayDrillTitle(title) {
+  const parts = title.split(/\s+[—·]\s+/).filter(Boolean);
+  return parts.length > 1 ? parts[parts.length - 1] : title;
+}
+
+function ladderNumber(value, prefix) {
+  const match = new RegExp(`${prefix}(\\d+)`, 'i').exec(value || '');
+  return match ? Number(match[1]) : 99;
+}
+
+function drillSort(a, b) {
+  const level = ladderNumber(a.level, 'L') - ladderNumber(b.level, 'L');
+  if (level) return level;
+  const task = ladderNumber(a.task, 'T') - ladderNumber(b.task, 'T');
+  if (task) return task;
+  return a.testId.localeCompare(b.testId);
+}
+
+/** Resolve the next Reading test according to library order, or null at the end / on error. */
+export function nextReadingItemFromList({ items, currentTestId, effectiveType = 'full', origin = 'full' }) {
+  if (!Array.isArray(items) || !currentTestId) return null;
+  const normalized = [];
+  for (const raw of items) {
+    if (!raw || typeof raw !== 'object') continue;
+    const testId = text(raw.test_id);
+    if (!testId) continue;
+    const rawTitle = text(raw.title);
+    const title = effectiveType === 'mini'
+      ? (rawTitle.startsWith(`${testId} — `) ? rawTitle.slice(testId.length + 3) : rawTitle) || 'Mini Test'
+      : rawTitle || 'Full Test';
+    const lesson = /^ILR-RDG-LSN-L\d{2}$/.test(testId) ? Number(testId.slice(-2)) : null;
+    normalized.push({ testId, title, lesson });
+  }
+  const ordered = effectiveType === 'mini'
+    ? [...normalized].sort((a, b) => (a.lesson ?? 1000) - (b.lesson ?? 1000)
+        || (a.testId.startsWith('ILR-RDG-DRL-') && b.testId.startsWith('ILR-RDG-DRL-') ? a.testId.localeCompare(b.testId) : 0))
+    : normalized;
+  const currentIndex = ordered.findIndex((item) => item.testId === currentTestId);
+  if (currentIndex < 0 || currentIndex + 1 >= ordered.length) return null;
+  const next = ordered[currentIndex + 1];
+  return {
+    testId: next.testId,
+    title: next.title,
+    href: admitCorePlayer('reading_exam', { test_id: next.testId, from: origin }),
+  };
+}
+
+/** Resolve the next Listening test or practice exercise according to library order, or null at the end. */
+export function nextListeningItemFromList({ items, currentId, currentCatalogId = null, effectiveType = 'full', origin = 'full' }) {
+  if (!Array.isArray(items) || !currentId) return null;
+  const normalized = [];
+  for (const raw of items) {
+    if (!raw || typeof raw !== 'object') continue;
+    const id = text(raw.id);
+    if (!id) continue;
+    const catalogId = text(raw.test_id);
+    const rawTitle = text(raw.title);
+    let title = rawTitle || 'Listening Test';
+    if (effectiveType === 'mini') {
+      title = rawTitle && rawTitle.toLowerCase() !== catalogId.toLowerCase() ? rawTitle : miniLessonTitle(catalogId);
+    } else if (effectiveType === 'drill') {
+      title = displayDrillTitle(rawTitle || catalogId || 'Bài luyện kỹ năng');
+    } else if (effectiveType === 'practice') {
+      title = rawTitle || catalogId || 'Bài luyện';
+    }
+    normalized.push({
+      id,
+      catalogId,
+      testId: catalogId,
+      title,
+      drillType: text(raw.drill_type),
+      level: text(raw.level) || null,
+      task: text(raw.task) || null,
+      practiceGroup: text(raw.practice_group) || null,
+      trap: text(raw.trap) || null,
+    });
+  }
+
+  const matchesCurrent = (item) => item.id === currentId || (!!currentCatalogId && item.catalogId === currentCatalogId);
+  const current = normalized.find(matchesCurrent);
+  if (!current) return null;
+
+  let ordered = normalized;
+  if (effectiveType === 'mini') {
+    ordered = [...normalized].sort((a, b) => a.catalogId.localeCompare(b.catalogId, 'en', { numeric: true, sensitivity: 'base' })
+      || a.id.localeCompare(b.id));
+  } else if (effectiveType === 'drill') {
+    const group = current.drillType
+      ? normalized.filter((item) => item.drillType === current.drillType)
+      : normalized;
+    ordered = [...(group.length ? group : normalized)].sort(drillSort);
+  } else if (effectiveType === 'practice') {
+    const group = current.practiceGroup
+      ? normalized.filter((item) => item.practiceGroup === current.practiceGroup)
+      : normalized;
+    const scoped = group.length ? group : normalized;
+    if (current.practiceGroup === 'trap') {
+      const byTrap = new Map();
+      for (const item of scoped) {
+        const key = item.trap || 'Khác';
+        const bucket = byTrap.get(key) || [];
+        bucket.push(item);
+        byTrap.set(key, bucket);
+      }
+      ordered = [...byTrap.entries()]
+        .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+        .flatMap(([, list]) => list);
+    } else {
+      ordered = scoped;
+    }
+  }
+
+  const currentIndex = ordered.findIndex(matchesCurrent);
+  if (currentIndex < 0 || currentIndex + 1 >= ordered.length) return null;
+  const next = ordered[currentIndex + 1];
+  const href = effectiveType === 'practice'
+    ? `/listening/practice-run?id=${encodeURIComponent(next.id)}`
+    : admitCorePlayer('listening_test', { id: next.id, from: origin });
+  return {
+    id: next.id,
+    title: next.title,
+    href,
+  };
+}
+
+async function fetchPagedItems(fetchPage, buildPath, pageLimit, signal) {
+  const all = [];
+  let offset = 0;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    if (signal?.aborted) return null;
+    const payload = await fetchPage(buildPath(pageLimit, offset), signal);
+    if (!payload || typeof payload !== 'object' || !Array.isArray(payload.items)) return null;
+    all.push(...payload.items);
+    if (payload.items.length < pageLimit) return all;
+    offset += pageLimit;
+  }
+  return all;
+}
+
+export async function fetchNextReadingTest({
+  fetchPage,
+  currentTestId,
+  testType = null,
+  from = null,
+  adminPreview = false,
+  share = null,
+  sittingId = null,
+  classItem = null,
+  signal,
+}) {
+  if (typeof fetchPage !== 'function' || !currentTestId || adminPreview || share || sittingId || classItem || from === 'mock') {
+    return null;
+  }
+  const effectiveType = from === 'mini' || testType === 'mini' ? 'mini' : 'full';
+  const origin = effectiveType === 'mini' ? 'mini' : 'full';
+  try {
+    const items = await fetchPagedItems(
+      fetchPage,
+      (limit, offset) => `/api/reading/test?test_type=${encodeURIComponent(effectiveType)}&limit=${limit}&offset=${offset}`,
+      READING_PAGE_LIMIT,
+      signal,
+    );
+    if (!items || signal?.aborted) return null;
+    return nextReadingItemFromList({ items, currentTestId, effectiveType, origin });
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchNextListeningTest({
+  fetchPage,
+  currentId,
+  currentCatalogId = null,
+  testType = null,
+  from = null,
+  adminPreview = false,
+  sittingId = null,
+  classItem = null,
+  signal,
+}) {
+  if (typeof fetchPage !== 'function' || !currentId || adminPreview || sittingId || classItem || from === 'mock') {
+    return null;
+  }
+  const effectiveType = from === 'mini' || testType === 'mini'
+    ? 'mini'
+    : from === 'drill' || testType === 'drill'
+      ? 'drill'
+      : from === 'practice' || testType === 'practice'
+        ? 'practice'
+        : 'full';
+  const origin = effectiveType;
+  try {
+    const items = await fetchPagedItems(
+      fetchPage,
+      (limit, offset) => `/api/listening/tests?test_type=${encodeURIComponent(effectiveType)}&limit=${limit}&offset=${offset}`,
+      LISTENING_PAGE_LIMIT,
+      signal,
+    );
+    if (!items || signal?.aborted) return null;
+    return nextListeningItemFromList({ items, currentId, currentCatalogId, effectiveType, origin });
+  } catch {
+    return null;
+  }
+}

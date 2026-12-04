@@ -30,7 +30,8 @@ import { useAttemptReviewFlags } from '@/lib/use-attempt-review-flags';
 import { AttemptReviewFlagStatus } from '@/components/attempt-review-flag-status';
 import { formatReadingPassage } from '@/lib/reading-passage-presentation.mjs';
 import { numberedBlankPattern, plainDiagramPrompt } from '@/lib/numbered-blank.mjs';
-import { examResultNextStepTitle, examResultOutcomes } from '@/lib/exam-result-outcomes.mjs';
+import { examResultNextStepSummaryVi, examResultOutcomes } from '@/lib/exam-result-outcomes.mjs';
+import { fetchNextReadingTest, type NextReadingTestLink } from '@/lib/next-library-item.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { useMockEmbedAnswers } from '@/lib/use-mock-embed-answers';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
@@ -49,7 +50,7 @@ type SaveState = Map<number, 'pending' | 'retrying' | 'failed'>;
 function lazyReadingRoomPiece<P extends object>(load: () => Promise<ComponentType<P>>): ComponentType<P> {
   const Piece = lazyLegacyRoom<P>(load);
   function ReadingRoomPiece(props: P) {
-    return <Suspense fallback={<main className="exam-state-shell" role="status"><p className="exam-state-msg">Loading the test</p></main>}><Piece {...props} /></Suspense>;
+    return <Suspense fallback={<main className="exam-state-shell" role="status"><p className="exam-state-msg">Đang tải bài thi…</p></main>}><Piece {...props} /></Suspense>;
   }
   return ReadingRoomPiece;
 }
@@ -658,14 +659,44 @@ function QuestionRun({ run, part, answers, saveStates, flagged, flagReady, curre
   </section>;
 }
 
-function ResultView({ result, title, attemptId, anonId, from, sittingId }: {
+function ResultView({ result, title, attemptId, anonId, from, sittingId, testId, testType, adminPreview, share, classItem, onRetry }: {
   result: any;
   title: string;
   attemptId: string | null;
   anonId: string | null;
   from: string | null;
   sittingId: string | null;
+  testId?: string | null;
+  testType?: string | null;
+  adminPreview?: boolean;
+  share?: string | null;
+  classItem?: string | null;
+  onRetry?: () => void;
 }) {
+  const [nextTest, setNextTest] = useState<NextReadingTestLink | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const fetchPage = async (path: string, signal?: AbortSignal) => {
+      if (window.api?.getWith) return window.api.getWith(path, undefined, { signal, noRedirect: true });
+      if (window.api?.get) return window.api.get(path);
+      return null;
+    };
+    void fetchNextReadingTest({
+      fetchPage,
+      currentTestId: testId,
+      testType,
+      from,
+      adminPreview,
+      share,
+      sittingId,
+      classItem,
+      signal: controller.signal,
+    }).then((resolved) => {
+      if (!controller.signal.aborted) setNextTest(resolved);
+    });
+    return () => controller.abort();
+  }, [adminPreview, classItem, from, share, sittingId, testId, testType]);
+
   const rows = Array.isArray(result?.per_question) ? result.per_question : [];
   const maxScore = Number(result?.max_score ?? rows.length) || rows.length;
   const score = Number.isFinite(Number(result?.score)) ? Number(result.score) : rows.filter((row: any) => row.correct).length;
@@ -676,43 +707,45 @@ function ResultView({ result, title, attemptId, anonId, from, sittingId }: {
       <section className="exam-result-page" aria-labelledby="reading-result-title">
         <header className="exam-result-heading">
           <div>
-            <p className="exam-result-eyebrow">READING · FULL TEST COMPLETE</p>
-            <h1 id="reading-result-title">Test results</h1>
+            <p className="exam-result-eyebrow">READING · HOÀN THÀNH</p>
+            <h1 id="reading-result-title">Kết quả</h1>
             <p>{title}</p>
           </div>
-          <span className="exam-result-status">Submitted</span>
+          <span className="exam-result-status">Đã nộp</span>
         </header>
 
-        <section className="exam-result-hero" aria-label="Results overview">
+        <section className="exam-result-hero" aria-label="Tổng quan kết quả">
           <div className="exam-result-band">
-            <span>Estimated band</span>
+            <span>Band ước lượng</span>
             <strong>{result?.band_estimate == null ? '—' : Number(result.band_estimate).toFixed(1)}</strong>
-            <small>Practice result</small>
+            <small>Kết quả luyện tập</small>
           </div>
           <div className="exam-result-metrics">
-            <div><span>Correct</span><strong>{score}<small>/{maxScore}</small></strong></div>
-            <div><span>Accuracy</span><strong>{accuracy}<small>%</small></strong></div>
-            <div><span>Incorrect</span><strong>{outcomes.incorrect}</strong></div>
-            <div><span>Unanswered</span><strong>{outcomes.unanswered}</strong></div>
+            <div><span>Đúng</span><strong>{score}<small>/{maxScore}</small></strong></div>
+            <div><span>Chính xác</span><strong>{accuracy}<small>%</small></strong></div>
+            <div><span>Sai</span><strong>{outcomes.incorrect}</strong></div>
+            <div><span>Chưa làm</span><strong>{outcomes.unanswered}</strong></div>
           </div>
         </section>
 
         <section className="exam-result-review-card" aria-labelledby="reading-result-review-title">
           <div className="exam-result-section-heading">
-            <div><p>QUESTION MAP</p><h2 id="reading-result-review-title">Overview of {maxScore} questions</h2></div>
-            <div className="exam-result-legend" aria-label="Legend"><span className="is-correct" />Correct <span className="is-wrong" />Incorrect <span className="is-empty" />Unanswered</div>
+            <div><p>BẢN ĐỒ CÂU HỎI</p><h2 id="reading-result-review-title">Tổng quan {maxScore} câu</h2></div>
+            <div className="exam-result-legend" aria-label="Chú giải"><span className="is-correct" />Đúng <span className="is-wrong" />Sai <span className="is-empty" />Chưa làm</div>
           </div>
           <div className="exam-result-question-map">{rows.map((row: any) => {
             const empty = !String(row.user_answer ?? '').trim();
-            return <span className={empty ? 'is-empty' : row.correct ? 'is-correct' : 'is-wrong'} aria-label={`Question ${row.q_num}: ${empty ? 'unanswered' : row.correct ? 'correct' : 'incorrect'}`} key={row.q_num}>{row.q_num}</span>;
+            return <span className={empty ? 'is-empty' : row.correct ? 'is-correct' : 'is-wrong'} aria-label={`Câu ${row.q_num}: ${empty ? 'chưa làm' : row.correct ? 'đúng' : 'sai'}`} key={row.q_num}>{row.q_num}</span>;
           })}</div>
         </section>
 
-        <section className="exam-result-next-step">
-          <div><p className="exam-result-eyebrow">NEXT STEP</p><h2>{examResultNextStepTitle(outcomes, 'Review your answers')}</h2><p>Compare the passage, answers and explanations for each question in the review.</p></div>
+        <section className="exam-result-next-step" aria-labelledby="reading-next-title">
+          <div><p className="exam-result-eyebrow">BƯỚC TIẾP THEO</p><h2 id="reading-next-title">Làm gì tiếp</h2><p>{examResultNextStepSummaryVi(outcomes, 'So sánh bài đọc, đáp án và giải thích chi tiết từng câu.')}</p></div>
           <div className="exam-result-actions">
-            {attemptId ? <a className="exam-btn exam-btn--primary" href={readingReviewHref(attemptId, { anonId, from, sittingId })}>Review answers <span aria-hidden="true">→</span></a> : null}
-            <a className="exam-btn" href={readingLibraryHref(from, sittingId)}>Back to tests</a>
+            {attemptId ? <a className="exam-btn exam-btn--primary" href={readingReviewHref(attemptId, { anonId, from, sittingId })}>Xem lại đáp án <span aria-hidden="true">→</span></a> : null}
+            {onRetry ? <button className="exam-btn" type="button" onClick={onRetry}>Làm lại đề này</button> : null}
+            {nextTest ? <a className="exam-btn exam-btn--primary" href={nextTest.href}>Đề tiếp: {nextTest.title} <span aria-hidden="true">→</span></a> : null}
+            <a className="exam-btn" href={readingLibraryHref(from, sittingId)}>Về danh sách đề</a>
           </div>
         </section>
       </section>
@@ -905,19 +938,18 @@ export function ReadingExamSession() {
   }, [anonHeaders, claimAttempt, params, passwordHeaders]);
 
   const bootWithRecovery = useCallback(async () => {
-    if (!params) return;
+    if (!params) return null;
     setError('');
     setPhase('loading');
     let caught: any = null;
     try {
-      await boot();
-      return;
+      return await boot();
     } catch (error) {
       caught = error;
     }
     if (!params.share && caught?.status === 409 && caught?.detail?.reason === 'admission_required') {
       setTest(null); setAttempt(null); setResumeAvailable(false); setAdmissionRequired(true); setPhase('prestart');
-      return;
+      return null;
     }
     if (!params.share && caught?.status === 403 && roomOn) {
       // FR-022: the field is in the page; no window.prompt in the room.
@@ -925,24 +957,24 @@ export function ReadingExamSession() {
       setPasswordWrong(passwordTriedRef.current);
       setPasswordNeeded(true);
       setPhase('prestart');
-      return;
+      return null;
     }
     if (!params.share && caught?.status === 403) {
       const supplied = window.prompt('This test is locked. Enter the test password:');
       if (supplied?.trim()) {
         try { sessionStorage.setItem(`reading-pw:${params.testId}`, supplied.trim()); } catch {}
         try {
-          await boot();
-          return;
+          return await boot();
         } catch (retryError) {
           caught = retryError;
         }
       }
     }
     setError(params.share && [403, 404].includes(caught?.status)
-      ? 'This shared link has expired or is invalid.'
-      : "Unable to load the test. Check your connection and try again.");
+      ? 'Liên kết chia sẻ này đã hết hạn hoặc không hợp lệ.'
+      : 'Không tải được bài thi. Kiểm tra kết nối và thử lại.');
     setPhase('error');
+    return null;
   }, [boot, params, roomOn]);
 
   useEffect(() => {
@@ -1060,6 +1092,11 @@ export function ReadingExamSession() {
     }
     answersRef.current = restored;
     setAnswers(new Map(restored));
+    setResult(null);
+    setSubmitOpen(false);
+    setSubmitOutcome('idle');
+    submittingRef.current = false;
+    autoSubmittedRef.current = false;
     setAttempt(nextAttempt);
     setResumeAvailable(false);
     setRemaining(readingRemainingSeconds(nextAttempt.started_at, nextAttempt.time_limit_minutes));
@@ -1089,7 +1126,7 @@ export function ReadingExamSession() {
       await enterAttempt(attempt, answersRef.current);
     };
     void run().catch(() => {
-      setError("Unable to resume the test. Check your connection and try again.");
+      setError('Không thể tiếp tục bài thi. Kiểm tra kết nối và thử lại.');
       setPhase('error');
     });
   }, [attempt, boot, enterAttempt]);
@@ -1112,10 +1149,11 @@ export function ReadingExamSession() {
    * connection (no HTTP status): nothing is known, the old attempt has not been left, so the box stays open with a
    * neutral message instead of the "Unable to start" screen (H81).
    */
-  const startFresh = useCallback(async (opts?: { keepScreen?: boolean; previousId?: string }): Promise<boolean | 'unreachable'> => {
+  const startFresh = useCallback(async (opts?: { keepScreen?: boolean; previousId?: string; forceFresh?: boolean }): Promise<boolean | 'unreachable'> => {
     if (!params) return false;
     const keepScreen = opts?.keepScreen === true;
     const previousId = opts?.previousId;
+    const freshIntent = opts?.forceFresh === true || resumeAvailable;
     let created = false;
     if (!keepScreen) setPhase('loading');
     try {
@@ -1124,7 +1162,7 @@ export function ReadingExamSession() {
         const path = `/api/reading/test/share/${encodeURIComponent(params.share)}/attempts`;
         const accessHeaders = anonHeaders();
         response = await coreOperationRequest({
-          accountId: null, method: 'POST', path, input: READING_RENDERER_AFFINITY_PROTOCOL, fresh: resumeAvailable,
+          accountId: null, method: 'POST', path, input: READING_RENDERER_AFFINITY_PROTOCOL, fresh: freshIntent,
           anonymousScope: anonymousReadingScope({ shareToken: params.share, capability: accessHeaders?.['X-Reading-Anon'], starting: true }),
           acknowledged: (reply: any) => typeof reply?.attempt_id === 'string' && typeof reply?.anon_id === 'string',
         }, (headers: Record<string, string>) => window.api.postWith(
@@ -1140,7 +1178,7 @@ export function ReadingExamSession() {
         const path = queryWithClassItem(`/api/reading/test/${encodeURIComponent(params.testId!)}/attempts`, params.classItem);
         const body = { ...READING_RENDERER_AFFINITY_PROTOCOL, purpose: params.sittingId || admissionRequired ? 'mock_delivery' : params.classItem ? 'assigned_practice' : 'practice', ...(params.sittingId ? { mock_sitting_id: params.sittingId } : {}) };
         response = await coreOperationRequest({
-          accountId: user?.id, method: 'POST', path, input: body, fresh: resumeAvailable,
+          accountId: user?.id, method: 'POST', path, input: body, fresh: freshIntent,
           acknowledged: (reply: any) => typeof reply?.attempt_id === 'string' && !!reply.attempt_id,
         }, (headers: Record<string, string>) => window.api.postWith(
           path,
@@ -1178,11 +1216,16 @@ export function ReadingExamSession() {
       const detail = caught?.detail;
       setError(params.share && caught?.status === 429 && detail?.error === 'rate_limit_exceeded'
         ? (typeof detail.message === 'string' && detail.message.trim() ? detail.message : shareStartRateLimitMessage)
-        : "Unable to start the test. Check your connection and try again.");
+        : 'Không thể bắt đầu bài thi. Kiểm tra kết nối và thử lại.');
       setPhase('error');
       return false;
     }
   }, [admissionRequired, anonHeaders, boot, enterAttempt, params, passwordHeaders, resumeAvailable, user?.id]);
+
+  const retryFromResult = useCallback(async () => {
+    const loaded = await bootWithRecovery();
+    if (loaded && !loaded.inProgress) await startFresh();
+  }, [bootWithRecovery, startFresh]);
 
   useEffect(() => {
     if (phase !== 'prestart' || !params?.mockEmbed || autoEnteredMockRef.current) return;
@@ -1242,7 +1285,7 @@ export function ReadingExamSession() {
       setResult(response);
       setPhase('results');
     } catch (caught: any) {
-      setError("Unable to submit your answers. Check your connection and try again.");
+      setError('Không thể nộp bài. Kiểm tra kết nối và thử lại.');
       setPhase('error');
     }
   }, [flagApi.flush, anonHeaders, attempt, params?.mockEmbed, params?.share, phase, user?.id]);
@@ -1609,6 +1652,14 @@ export function ReadingExamSession() {
     anonId={anonCapability() || null}
     from={params?.from || null}
     sittingId={params?.sittingId || null}
+    testId={test?.test_id || params?.testId || null}
+    testType={(test as any)?.test_type || null}
+    adminPreview={!!params?.adminPreview}
+    share={params?.share || null}
+    classItem={params?.classItem || null}
+    onRetry={!params?.sittingId && !params?.mockEmbed && !params?.adminPreview && params?.from !== 'mock'
+      ? () => { void retryFromResult(); }
+      : undefined}
   />;
   if (phase === 'capture' && result) return <MockPostTestCapture
     skill="reading"
@@ -1779,7 +1830,7 @@ export function ReadingExamSession() {
       {phase === 'loading' ? <main className="exam-state-shell reading-next-state"><p className="exam-state-msg">Đang tải bài thi…</p></main> : null}
       {phase === 'error' ? <main className="exam-state-shell reading-next-state">
         <p className="exam-state-msg exam-state-msg--error" role="alert">{error}</p>
-        <div className="reading-next-error-actions"><button className="exam-btn exam-btn--primary" type="button" onClick={() => void bootWithRecovery()}>Retry</button><a className="exam-btn" href={backHref}>← Back to tests</a></div>
+        <div className="reading-next-error-actions"><button className="exam-btn exam-btn--primary" type="button" onClick={() => void bootWithRecovery()}>Thử lại</button><a className="exam-btn" href={backHref}>← Về danh sách đề</a></div>
       </main> : null}
       {phase === 'prestart' && admissionRequired ? <main className="exam-state-shell reading-next-state"><div className="exam-card">
         <h1 className="exam-card__title">Reading test</h1><p>The timer starts when you begin the test.</p>
