@@ -20,7 +20,7 @@ const validDate = (value) => {
 export function normalizeWritingStatusQuery(raw = {}) {
   const navigation = normalizeWritingNavigation(raw);
   const legacyQueueContext = !raw?.from && !raw?.source &&
-    ['mocklane', 'status', 'queue_status', 'queueStatus', 'review_view', 'reviewView', 'cohort_id', 'cohortId', 'overdue', 'q', 'query', 'page', 'page_size', 'pageSize']
+    ['mocklane', 'mock_exam_id', 'mockExamId', 'status', 'queue_status', 'queueStatus', 'review_view', 'reviewView', 'cohort_id', 'cohortId', 'sort', 'ai_failed', 'aiFailed', 'overdue', 'q', 'query', 'page', 'page_size', 'pageSize']
       .some((key) => raw?.[key] !== undefined && raw?.[key] !== null && raw?.[key] !== '' && raw?.[key] !== false);
   const context = navigation.queue;
   return {
@@ -35,6 +35,9 @@ export function normalizeWritingStatusQuery(raw = {}) {
     reviewView: context.reviewView,
     instructorView: navigation.instructorView,
     cohortId: context.cohortId,
+    mockExamId: context.mockExamId,
+    aiFailed: context.aiFailed,
+    sort: context.sort,
     overdue: context.overdue,
     query: context.query,
   };

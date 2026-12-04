@@ -663,8 +663,31 @@ export function AdminWritingGradeBehavior() {
   const revoke = async () => {
     if (!actions.canRevoke || !window.confirm('Thu hồi bài này khỏi học viên? Feedback được giữ nguyên.')) return;
     try {
-      const result = await runMutation('revoke', () => window.api.post<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}/revoke-delivery`, {}));
-      updateWorkspace((current) => ({ ...current, detail: { ...current.detail, status: result.status } })); setMessage('success', 'Đã thu hồi bài.');
+      const result = await runMutation('revoke', async () => {
+        const revoked = await window.api.post<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}/revoke-delivery`, {});
+        let nextInstructor: InstructorState | null = null;
+        let nextInstructorWarning: string | null | undefined;
+        if (String(detail.grading_tier || 'standard').toLowerCase() === 'instructor') {
+          const statuses = ['queued', 'claimed', 'edited', 'delivered'].map((status) => `status=${status}`).join('&');
+          try {
+            const items = await window.api.get<any[]>(`/admin/instructor/queue?${statuses}&essay_id=${encodeURIComponent(essayId)}`);
+            nextInstructor = classifyInstructorReview(items?.[0]?.review || null, admin.id);
+            nextInstructorWarning = nextInstructor.kind === 'missing'
+              ? 'Bài tier Instructor nhưng chưa có review row. Có thể cần regrade để tạo lại queue entry.'
+              : null;
+          } catch (caught) {
+            nextInstructorWarning = `Không tải lại được trạng thái instructor sau thu hồi: ${messageOf(caught)}`;
+          }
+        }
+        return { status: revoked.status, nextInstructor, nextInstructorWarning };
+      });
+      updateWorkspace((current) => ({
+        ...current,
+        detail: { ...current.detail, status: result.status },
+        ...(result.nextInstructor ? { instructor: result.nextInstructor } : {}),
+        ...(result.nextInstructorWarning !== undefined ? { instructorWarning: result.nextInstructorWarning } : {}),
+      }));
+      setMessage('success', 'Đã thu hồi bài.');
     } catch (caught) { setMessage('error', `Thu hồi thất bại: ${messageOf(caught)}`); }
   };
   const regrade = async (level: number): Promise<string | null> => {
@@ -696,9 +719,22 @@ export function AdminWritingGradeBehavior() {
     const needsSave = saveIfDirty && (Boolean(feedbackOverride) || dirty);
     if (saveBlocked || (!needsSave && (dirty || Boolean(feedbackOverride))) || (!skipConfirm && !window.confirm('Deliver bài này cho học viên?'))) return false;
     try {
+      let confirmedDetail = detail;
       if (needsSave) {
         const savedDetail = await saveFeedback(feedbackOverride);
         if (!savedDetail) return false;
+        confirmedDetail = savedDetail;
+        if (String(savedDetail.grading_tier || 'standard').toLowerCase() !== 'instructor') {
+          setMessage('error', 'Bài không còn ở chế độ Instructor.');
+          return false;
+        }
+      }
+      const statusAllowed = needsSave
+        ? adminGradeActionState(confirmedDetail.status).canDeliver
+        : adminGradeActionState(confirmedDetail.status).canSave;
+      if (confirmedDetail.sitting_id || !statusAllowed) {
+        setMessage('error', `Không thể deliver bài ở trạng thái ${confirmedDetail.status}.`);
+        return false;
       }
       const trimmedNote = note.trim() || null;
       await runMutation('instructor-deliver', () => window.api.post(

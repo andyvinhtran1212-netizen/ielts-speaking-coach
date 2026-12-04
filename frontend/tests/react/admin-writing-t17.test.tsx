@@ -959,4 +959,164 @@ describe('G09-T17 grade workspace enhancements (FR-061, FR-065, FR-067, FR-069)'
     );
     expect(nav.locationHref).toBe('/admin/writing/grade?essay_id=essay-next&from=queue');
   });
+
+  it('M1 status redirect keeps mock_exam_id, sort, ai_failed, mocklane, and review_view', async () => {
+    await expect(
+      AdminWritingStatusPage({
+        searchParams: Promise.resolve({
+          essay_id: 'e-five',
+          mock_exam_id: 'exam-9',
+          sort: 'recent',
+          ai_failed: '1',
+          mocklane: '1',
+          review_view: 'my_claims',
+        }),
+      }),
+    ).rejects.toThrow(
+      'NEXT_REDIRECT:/admin/writing/grade?essay_id=e-five&panel=status&from=queue&mocklane=1&mock_exam_id=exam-9&ai_failed=1&review_view=my_claims&sort=recent',
+    );
+  });
+
+  it('M2 refreshes queue when claim POST 409 conflicts with another owner, and locks row when refresh fails', async () => {
+    nav.params = new URLSearchParams({ status: 'all', review_view: 'queued' });
+    (getAdminCohorts as any).mockResolvedValue({ cohorts: [] });
+    const queuedRow = {
+      id: 'essay-race', student_id: 'stu-1', student_full_name: 'Phạm An', student_code: 'S9',
+      task_type: 'task2', status: 'graded', analysis_level: 3, selected_model: 'gemini-2.5-pro',
+      word_count: 280, created_at: '2026-12-03T07:00:00Z',
+      review: { id: 'rev-race', status: 'queued', claimed_by: null, claimed_by_name: null, claimed_at: null },
+    };
+    const otherOwnerRow = {
+      ...queuedRow,
+      review: { id: 'rev-race', status: 'claimed', claimed_by: 'admin-2', claimed_by_name: 'GV Khác', claimed_at: '2026-12-03T07:05:00Z' },
+    };
+    let pageCalls = 0;
+    (getAdminWritingQueuePage as any).mockImplementation(async () => {
+      pageCalls += 1;
+      if (pageCalls === 1) {
+        return { items: [queuedRow], total: 1, total_complete: true, limit: 25, offset: 0, remaining: 1, remaining_today_classes: 0, overdue_hours: 48 };
+      }
+      if (pageCalls === 2) {
+        return { items: [otherOwnerRow], total: 1, total_complete: true, limit: 25, offset: 0, remaining: 1, remaining_today_classes: 0, overdue_hours: 48 };
+      }
+      if (pageCalls === 3) {
+        return { items: [queuedRow], total: 1, total_complete: true, limit: 25, offset: 0, remaining: 1, remaining_today_classes: 0, overdue_hours: 48 };
+      }
+      throw new Error('queue reload failed');
+    });
+    const post = vi.fn().mockRejectedValue(new Error('Bài đã có giáo viên khác nhận chấm.'));
+    const get = vi.fn(async () => [{
+      review: {
+        id: 'rev-race', essay_id: 'essay-race', status: 'claimed', claimed_by: 'admin-2',
+        claimed_at: '2026-12-03T07:05:00Z', delivered_at: null, instructor_note: null,
+        created_at: '2026-12-03T07:00:00Z', updated_at: '2026-12-03T07:05:00Z',
+      },
+      essay_id: 'essay-race', student_email: 'an@example.com', student_level: 3,
+      task_type: 'task2', submitted_at: '2026-12-03T07:00:00Z', age_hours: 1, is_overdue: false,
+    }]);
+    Object.defineProperty(window, 'api', { configurable: true, value: { post, get } });
+
+    const { unmount } = render(<AdminWritingQueue />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Nhận chấm' }));
+    expect(await screen.findByText(/Bài đã có giáo viên khác nhận chấm/)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Nhận chấm' })).toBeNull());
+    expect(screen.getByText('Đang giữ: GV Khác')).toBeTruthy();
+    unmount();
+
+    // When loadQueue refresh fails after contradictory canonical GET, the stale row button is locked.
+    render(<AdminWritingQueue />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Nhận chấm' }));
+    expect(await screen.findByText(/Bài đã có giáo viên khác nhận chấm/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Nhận chấm' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('M3 provides UI selector to switch review_view between queued and my_claims', async () => {
+    nav.params = new URLSearchParams();
+    (getAdminCohorts as any).mockResolvedValue({ cohorts: [] });
+    (getAdminWritingQueuePage as any).mockResolvedValue({
+      items: [], total: 0, total_complete: true, limit: 25, offset: 0, remaining: 0, remaining_today_classes: 0, overdue_hours: 48,
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { post: vi.fn(), get: vi.fn() } });
+
+    render(<AdminWritingQueue />);
+    const selector = await screen.findByLabelText('Phân công chấm') as HTMLSelectElement;
+    fireEvent.change(selector, { target: { value: 'queued' } });
+    expect(String(nav.push.mock.calls.at(-1)?.[0] || '')).toBe('/admin/writing/queue?status=all&review_view=queued&sort=next_lesson');
+    fireEvent.change(selector, { target: { value: 'my_claims' } });
+    expect(String(nav.push.mock.calls.at(-1)?.[0] || '')).toBe('/admin/writing/queue?status=all&review_view=my_claims&sort=next_lesson');
+  });
+
+  it('M4 blocks executeInstructorDeliver when post-save readback status is still grading', async () => {
+    nav.params = new URLSearchParams({ essay_id: 'essay-inst-grading', from: 'queue' });
+    sessionStorage.setItem('gradeQueue', JSON.stringify({
+      accountId: 'admin-1', contextKey: '', ids: ['essay-inst-grading', 'essay-after'], i: 0,
+    }));
+    let readbackStatus = 'graded';
+    const get = vi.fn(async (url: string) => {
+      if (url.includes('/admin/instructor/queue')) {
+        return [{ review: { id: 'rev-inst-1', status: 'claimed', claimed_by: 'admin-1', claimed_at: '2026-12-03T07:00:00Z' } }];
+      }
+      if (url.includes('/essay-queue')) return { items: [], total: 0, remaining: 0, remaining_today_classes: 0 };
+      return { ...BASE_ESSAY, id: 'essay-inst-grading', grading_tier: 'instructor', status: readbackStatus };
+    });
+    const patch = vi.fn(async () => {
+      readbackStatus = 'grading';
+      return { ok: true };
+    });
+    const post = vi.fn().mockResolvedValue({ status: 'delivered' });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, patch, post } });
+
+    render(<AdminWritingGradeBehavior />);
+    await screen.findByText('🟢 Bạn đang giữ bài này');
+    fireEvent.click(screen.getAllByRole('button', { name: '✏ Sửa' })[0]);
+    const box = document.querySelector('.section-edit textarea') as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'Edited while still grading' } });
+    await act(async () => {
+      fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+    });
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(post).not.toHaveBeenCalled();
+    expect(nav.locationHref).toBe('');
+    expect(screen.getByText(/Không thể deliver bài ở trạng thái grading/)).toBeTruthy();
+  });
+
+  it('M5 re-enables instructor edit and re-deliver controls immediately after revoke-delivery', async () => {
+    nav.params = new URLSearchParams({ essay_id: 'essay-inst-revoke', from: 'queue' });
+    let delivered = true;
+    const get = vi.fn(async (url: string) => {
+      if (url.includes('/admin/instructor/queue')) {
+        return [{
+          review: {
+            id: 'rev-inst-rev',
+            status: delivered ? 'delivered' : 'claimed',
+            claimed_by: 'admin-1',
+            claimed_at: '2026-12-03T07:00:00Z',
+            delivered_at: delivered ? '2026-12-03T08:00:00Z' : null,
+          },
+        }];
+      }
+      return { ...BASE_ESSAY, id: 'essay-inst-revoke', grading_tier: 'instructor', status: delivered ? 'delivered' : 'reviewed' };
+    });
+    const post = vi.fn(async (url: string) => {
+      if (url.endsWith('/revoke-delivery')) {
+        delivered = false;
+        return { status: 'reviewed' };
+      }
+      return { status: 'delivered' };
+    });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, post } });
+
+    render(<AdminWritingGradeBehavior />);
+    await screen.findByText('✓ Đã trả cho học viên');
+    expect((document.getElementById('btn-save') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: '✓ Trả bài cho học viên' })).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '↩ Thu hồi bài' }));
+    });
+    expect(await screen.findByText('🟢 Bạn đang giữ bài này')).toBeTruthy();
+    expect((document.getElementById('btn-save') as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: '✓ Trả bài cho học viên' })).toBeTruthy();
+  });
 });

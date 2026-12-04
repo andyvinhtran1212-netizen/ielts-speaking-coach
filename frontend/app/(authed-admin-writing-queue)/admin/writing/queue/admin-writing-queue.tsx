@@ -292,6 +292,26 @@ export function AdminWritingQueue() {
   });
   const setCohort = (cohortId: string) => navigate({ ...filters, cohortId });
   const setSort = (sort: string) => navigate({ ...filters, sort });
+  const setReviewView = (reviewView: string) => {
+    if (!reviewView) {
+      navigate({ ...filters, reviewView: '' });
+      return;
+    }
+    if (filters.lane === 'mock') {
+      navigate({
+        ...filters,
+        reviewView,
+        queueStatus: reviewView === 'delivered' && !filters.queueStatus ? 'delivered' : filters.queueStatus,
+      });
+      return;
+    }
+    navigate({
+      ...filters,
+      lane: reviewView === 'delivered' ? 'delivered' : 'all',
+      aiFailed: false,
+      reviewView,
+    });
+  };
   const setOverdue = (overdue: boolean) => navigate({ ...filters, overdue });
   const setStatusFilter = (queueStatus: string) => navigate({ ...filters, queueStatus: queueStatus === 'all' ? '' : queueStatus });
 
@@ -367,8 +387,20 @@ export function AdminWritingQueue() {
         ? canonical.review.status === 'claimed' && canonical.review.claimedBy === account
         : canonical.review.status === 'queued' && !canonical.review.claimedBy;
       if (!confirmed) {
+        const refreshed = await loadQueue(filters, true);
+        const refreshedRow = refreshed?.find((item) => item.id === row.id);
+        const stillContradicts = Boolean(
+          refreshedRow?.review
+          && (refreshedRow.review.status !== canonical.review.status
+            || refreshedRow.review.claimedBy !== canonical.review.claimedBy),
+        );
+        if (profileId.current === account && currentViewKey.current === view && (!refreshed || stillContradicts)) {
+          markRowUnconfirmed();
+        }
         if (postError !== null) throw postError;
-        markRowUnconfirmed();
+        if (!refreshed) {
+          throw new Error('Đã cập nhật trạng thái khác trên máy chủ nhưng chưa làm mới được danh sách hàng chờ. Hãy tải lại trước khi thao tác tiếp.');
+        }
         throw new Error(action === 'claim'
           ? 'Đã tải lại từ máy chủ nhưng chưa xác nhận quyền nhận chấm thuộc tài khoản hiện tại.'
           : 'Đã tải lại từ máy chủ nhưng chưa xác nhận bài đã được thả về hàng chờ.');
@@ -505,6 +537,7 @@ export function AdminWritingQueue() {
         <label className="awq-search"><span>Tìm học viên</span><input type="search" maxLength={100} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tên hoặc mã học viên…" /></label>
         <label><span>Lớp học</span><select value={filters.cohortId} onChange={(event) => setCohort(event.target.value)} disabled={Boolean(busyId || (cohortError && !cohorts.length))}><option value="">Tất cả lớp</option>{!selectedCohortKnown && <option value={filters.cohortId}>Lớp không còn trong danh mục · {filters.cohortId}</option>}{cohorts.map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}</select></label>
         <label><span>Sắp xếp</span><select value={filters.sort || 'recent'} onChange={(event) => setSort(event.target.value)} disabled={Boolean(busyId)}><option value="next_lesson">Lớp có buổi học sớm nhất trước</option><option value="recent">Mới nhất</option></select></label>
+        <label><span>Phân công chấm</span><select value={filters.reviewView || ''} onChange={(event) => setReviewView(event.target.value)} disabled={Boolean(busyId)}><option value="">Tất cả</option>{Object.entries(REVIEW_VIEW_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
         {filters.lane === 'mock' && <label><span>Trạng thái</span><select value={filters.queueStatus || 'all'} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">Tất cả</option>{Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
         <label className="awq-overdue"><input type="checkbox" checked={filters.overdue} disabled={Boolean(busyId)} onChange={(event) => setOverdue(event.target.checked)} /><span><strong>Chỉ bài quá hạn</strong><small>Theo ngưỡng đã cài đặt</small></span></label>
         <button type="button" className="adm-btn-secondary" disabled={Boolean(loading || busyId)} onClick={() => void loadQueue(filters)}>{loading ? 'Đang tải…' : 'Làm mới'}</button>

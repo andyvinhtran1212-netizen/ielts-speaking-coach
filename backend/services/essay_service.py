@@ -1646,6 +1646,40 @@ def _paged_table_rows(build, *, page_size: int = 1000, key: str = "id") -> list[
         start += page_size
 
 
+def _ai_feedback_created_map(
+    essay_ids: list[str],
+    *,
+    chunk_size: int = 200,
+) -> dict[str, str]:
+    """Return latest non-composed (AI-graded) feedback created_at per essay."""
+    unique_ids = sorted({str(eid) for eid in essay_ids if eid})
+    if not unique_ids:
+        return {}
+    best: dict[str, tuple[int, str]] = {}
+    for chunk in _chunked_ids(unique_ids, chunk_size):
+        for f in _paged_table_rows(
+            lambda c=chunk: supabase_admin.table("writing_feedback")
+            .select("id, essay_id, version, source, model_used, created_at")
+            .in_("essay_id", c)
+            .order("id"),
+            key="id",
+        ):
+            if f.get("source") == "composed" or f.get("model_used") == "composed":
+                continue
+            eid = str(f.get("essay_id") or "")
+            created = f.get("created_at")
+            if not eid or not created:
+                continue
+            try:
+                version = int(f.get("version") or 0)
+            except (TypeError, ValueError):
+                version = 0
+            candidate = (version, str(created))
+            if eid not in best or candidate > best[eid]:
+                best[eid] = candidate
+    return {eid: created for eid, (_ver, created) in best.items()}
+
+
 def _waited_from_for(essay: dict, feedback_created_at: Optional[str]) -> Optional[str]:
     # FR-068: overdue wait starts when AI finished grading; failed essays wait from submit.
     if essay.get("status") == "failed":
@@ -1817,16 +1851,7 @@ def _attach_queue_t17_fields(
     if fb_map is None:
         fb_map = {}
         try:
-            for chunk in _chunked_ids(sorted(set(essay_ids)), chunk_size):
-                for f in (
-                    supabase_admin.table("writing_feedback_current")
-                    .select("essay_id, created_at")
-                    .in_("essay_id", chunk)
-                    .execute()
-                ).data or []:
-                    eid = str(f.get("essay_id") or "")
-                    if eid and f.get("created_at") and eid not in fb_map:
-                        fb_map[eid] = f["created_at"]
+            fb_map = _ai_feedback_created_map(essay_ids, chunk_size=chunk_size)
         except Exception as exc:  # noqa: BLE001
             logger.warning("[essays] feedback created_at lookup failed: %s", exc)
             if raise_on_review_error:
@@ -1947,18 +1972,7 @@ def _count_today_classes_without_rows(
 
         effective_now = now or datetime.now(timezone.utc)
         essay_ids = sorted({str(r["id"]) for r in candidate_rows if r.get("id")})
-        fb_created: dict[str, str] = {}
-        for chunk in _chunked_ids(essay_ids, 200):
-            for f in _paged_table_rows(
-                lambda c=chunk: supabase_admin.table("writing_feedback_current")
-                .select("essay_id, created_at")
-                .in_("essay_id", c)
-                .order("essay_id"),
-                key="essay_id",
-            ):
-                eid = str(f.get("essay_id") or "")
-                if eid and f.get("created_at") and eid not in fb_created:
-                    fb_created[eid] = f["created_at"]
+        fb_created = _ai_feedback_created_map(essay_ids)
         return sum(
             1 for r in candidate_rows
             if _is_overdue_by_hours(r, _waited_from_for(r, fb_created.get(str(r.get("id") or ""))), overdue_hours, effective_now)
@@ -2047,9 +2061,12 @@ filtered AS MATERIALIZED (
     FROM public.writing_essays AS e
     JOIN public.students AS s ON s.id = e.student_id
     LEFT JOIN LATERAL (
-        SELECT created_at
-        FROM public.writing_feedback_current
-        WHERE essay_id = e.id
+        SELECT wf.created_at
+        FROM public.writing_feedback AS wf
+        WHERE wf.essay_id = e.id
+          AND COALESCE(wf.source, '') <> 'composed'
+          AND COALESCE(wf.model_used, '') <> 'composed'
+        ORDER BY wf.version DESC NULLS LAST, wf.created_at DESC
         LIMIT 1
     ) AS fb ON TRUE
     LEFT JOIN student_cohort AS sc ON sc.student_id = e.student_id
@@ -2501,18 +2518,7 @@ def _list_essays_page_python(
     if need_fb_dates:
         essay_ids = sorted({str(r["id"]) for r in raw_rows if r.get("id")})
         try:
-            for chunk in _chunked_ids(essay_ids, 200):
-                fb_rows = _paged_table_rows(
-                    lambda c=chunk: supabase_admin.table("writing_feedback_current")
-                    .select("essay_id, created_at")
-                    .in_("essay_id", c)
-                    .order("essay_id"),
-                    key="essay_id",
-                )
-                for f in fb_rows:
-                    eid = str(f.get("essay_id") or "")
-                    if eid and f.get("created_at") and eid not in fb_created:
-                        fb_created[eid] = f["created_at"]
+            fb_created = _ai_feedback_created_map(essay_ids)
         except HTTPException:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -2612,12 +2618,19 @@ def _list_essays_page_python(
                 stu = matched_students_map.get(str(r.get("student_id") or "")) or {}
                 r["student_full_name"] = stu.get("full_name", "")
                 r["student_code"] = stu.get("student_code", "")
-        page_fb_created: dict[str, str] = {}
+        page_fb_created: dict[str, str]
         try:
             page_rows = _enrich_essay_queue_rows(
                 page_rows,
                 scope_snapshot=(matched_students_map is not None),
-                feedback_created_out=page_fb_created,
+            )
+            page_fb_created = (
+                fb_created
+                if need_fb_dates
+                else _ai_feedback_created_map(
+                    [str(r["id"]) for r in page_rows if r.get("id")],
+                    chunk_size=max(1, min(limit, 25)),
+                )
             )
             _attach_queue_t17_fields(
                 page_rows,
@@ -2741,17 +2754,21 @@ def list_essays_page(
         raise RuntimeError("Writing queue page receipt is malformed.")
 
     chunk_size = max(1, min(limit, 25))
-    fb_created: dict[str, str] = {}
     is_waiting_scope = (status in (None, "graded", "reviewed")) and not ai_failed and review_view != "delivered"
     try:
-        items = _enrich_essay_queue_rows(essay_rows, scope_snapshot=True, feedback_created_out=fb_created) if essay_rows else []
+        items = _enrich_essay_queue_rows(essay_rows, scope_snapshot=True) if essay_rows else []
+        fb_created = (
+            _ai_feedback_created_map([str(r["id"]) for r in items if r.get("id")], chunk_size=chunk_size)
+            if items
+            else {}
+        )
         _attach_queue_t17_fields(
             items,
             feedback_created_map=fb_created,
             overdue_hours=overdue_hours,
             now=effective_now,
             chunk_size=chunk_size,
-            raise_on_lesson_error=is_waiting_scope,
+            raise_on_lesson_error=True,
             raise_on_review_error=True,
         )
     except HTTPException:

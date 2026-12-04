@@ -2657,5 +2657,121 @@ def test_list_essays_page_delivered_fallback_fails_closed_503_on_cohort_or_lesso
     with patch.object(essay_service, "supabase_admin", _FailingTableWrapper(base_fake, failing_table)):
         with pytest.raises(HTTPException) as exc:
             essay_service.list_essays_page(status="delivered", sort="next_lesson", overdue=False, overdue_hours=24, now=fixed_now)
+    assert exc.value.status_code == 503
+
+
+def test_list_essays_page_waited_from_ignores_human_composed_edits_across_paths():
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    ai_done_old = "2026-09-14T00:00:00Z"
+    ai_done_new = "2026-09-15T05:30:00Z"
+    human_edit_ts = "2026-09-15T05:50:00Z"
+    essays = [
+        {
+            "id": "e-edited", "student_id": "s-1", "task_type": "task2", "status": "reviewed",
+            "analysis_level": 3, "selected_model": "gemini-2.5-pro", "word_count": 260,
+            "created_at": "2026-09-13T23:00:00Z", "delivered_at": None,
+            "error_message": None, "sitting_id": None, "grading_skipped_at": None,
+        },
+        {
+            "id": "e-fresh", "student_id": "s-2", "task_type": "task2", "status": "graded",
+            "analysis_level": 3, "selected_model": "gemini-2.5-pro", "word_count": 260,
+            "created_at": "2026-09-15T05:25:00Z", "delivered_at": None,
+            "error_message": None, "sitting_id": None, "grading_skipped_at": None,
+        },
+    ]
+    feedback_rows = [
+        {"id": "fb-1-ai", "essay_id": "e-edited", "version": 1, "source": "ai_standard", "model_used": "gemini-2.5-pro", "created_at": ai_done_old, "overall_band_score": 6.5},
+        {"id": "fb-1-edit", "essay_id": "e-edited", "version": 2, "source": "composed", "model_used": "composed", "created_at": human_edit_ts, "overall_band_score": 7.0},
+        {"id": "fb-2-ai", "essay_id": "e-fresh", "version": 1, "source": "ai_standard", "model_used": "gemini-2.5-pro", "created_at": ai_done_new, "overall_band_score": 6.0},
+    ]
+    shared_responses = {
+        ("writing_essays", "select"): essays,
+        ("writing_feedback", "select"): feedback_rows,
+        ("writing_assignments", "select"): [],
+        ("students", "select"): [{"id": "s-1", "full_name": "Lan", "student_code": "S1"}, {"id": "s-2", "full_name": "Minh", "student_code": "S2"}],
+        ("student_cohort_memberships", "select"): [
+            {"id": "m-1", "student_id": "s-1", "cohort_id": "c-1", "is_active": True, "created_at": "2026-09-01T00:00:00Z"},
+            {"id": "m-2", "student_id": "s-2", "cohort_id": "c-1", "is_active": True, "created_at": "2026-09-01T00:00:00Z"},
+        ],
+        ("cohorts", "select"): [{"id": "c-1", "name": "C1"}],
+        ("class_lessons", "select"): [{"id": "l-1", "cohort_id": "c-1", "lesson_date": "2026-09-16"}],
+        ("instructor_reviews", "select"): [],
+    }
+    fallback_fake = _PagedPostgrestSupabase(responses=shared_responses, project_select=True)
+    with patch.object(essay_service, "supabase_admin", fallback_fake):
+        fallback_page = essay_service.list_essays_page(sort="next_lesson", overdue=False, overdue_hours=24, now=fixed_now)
+        overdue_only = essay_service.list_essays_page(overdue=True, overdue_hours=24, now=fixed_now)
+
+    assert [r["id"] for r in fallback_page["items"]] == ["e-edited", "e-fresh"]
+    assert fallback_page["items"][0]["waited_from"] == ai_done_old
+    assert fallback_page["items"][0]["overdue"] is True
+    assert [r["id"] for r in overdue_only["items"]] == ["e-edited"]
+
+    rpc_fake = _PagedPostgrestSupabase(responses={
+        **shared_responses,
+        ("fn_admin_writing_queue_page", "rpc"): {
+            "essay_ids": ["e-edited", "e-fresh"],
+            "essay_rows": [
+                {**essays[0], "student_full_name": "Lan", "student_code": "S1", "deadline": None},
+                {**essays[1], "student_full_name": "Minh", "student_code": "S2", "deadline": None},
+            ],
+            "total": 2,
+        },
+    })
+    with patch.object(essay_service, "supabase_admin", rpc_fake):
+        rpc_page = essay_service.list_essays_page(sort="next_lesson", overdue=False, overdue_hours=24, now=fixed_now)
+    assert rpc_page["items"][0]["waited_from"] == ai_done_old
+    assert rpc_page["items"][0]["overdue"] is True
+
+    pg_sql = essay_service._PG_QUEUE_SQL.text
+    assert "FROM public.writing_feedback AS wf" in pg_sql
+    assert "COALESCE(wf.source, '') <> 'composed'" in pg_sql
+    assert "COALESCE(wf.model_used, '') <> 'composed'" in pg_sql
+
+
+@pytest.mark.parametrize("sort", ["recent", "next_lesson"])
+@pytest.mark.parametrize("failing_table", ["class_lessons", "cohorts"])
+def test_list_essays_page_delivered_rpc_fails_closed_503_on_cohort_or_lesson_error(sort, failing_table):
+    fixed_now = datetime(2026, 9, 15, 6, 0, tzinfo=timezone.utc)
+    delivered_row = {
+        "id": "e-deliv-rpc", "student_id": "s-1", "task_type": "task2", "status": "delivered",
+        "analysis_level": 3, "selected_model": "m", "word_count": 260,
+        "created_at": "2026-09-14T00:00:00Z", "delivered_at": "2026-09-14T12:00:00Z",
+        "error_message": None, "sitting_id": None, "grading_skipped_at": None,
+        "student_full_name": "Lan", "student_code": "S1", "deadline": None,
+    }
+    base_fake = _PagedPostgrestSupabase(responses={
+        ("fn_admin_writing_queue_page", "rpc"): {
+            "essay_ids": ["e-deliv-rpc"],
+            "essay_rows": [delivered_row],
+            "total": 1,
+        },
+        ("writing_essays", "select"): [delivered_row],
+        ("students", "select"): [{"id": "s-1", "full_name": "Lan", "student_code": "S1"}],
+        ("writing_assignments", "select"): [],
+        ("writing_feedback", "select"): [],
+        ("student_cohort_memberships", "select"): [{"id": "m-1", "student_id": "s-1", "cohort_id": "c-1", "is_active": True, "created_at": "2026-09-01T00:00:00Z"}],
+        ("cohorts", "select"): [{"id": "c-1", "name": "C1"}],
+        ("class_lessons", "select"): [],
+        ("instructor_reviews", "select"): [],
+    })
+
+    class _FailingTableWrapper:
+        def __init__(self, inner, bad_table):
+            self._inner = inner
+            self._bad = bad_table
+
+        def table(self, name):
+            if name == self._bad:
+                raise RuntimeError(f"{name} unreachable")
+            return self._inner.table(name)
+
+        def rpc(self, *args, **kwargs):
+            return self._inner.rpc(*args, **kwargs)
+
+    with patch.object(essay_service, "supabase_admin", _FailingTableWrapper(base_fake, failing_table)):
+        with pytest.raises(HTTPException) as exc:
+            essay_service.list_essays_page(status="delivered", sort=sort, overdue=False, overdue_hours=24, now=fixed_now)
+    assert exc.value.status_code == 503
 
     assert exc.value.status_code == 503

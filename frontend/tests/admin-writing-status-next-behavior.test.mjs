@@ -34,7 +34,25 @@ const raw = {
 
 describe('Admin Writing Status native model', () => {
   test('normalizes query flags and preserves clean native hops', () => {
-    assert.deepEqual(normalizeWritingStatusQuery({ id: ' e1 ', embed: '1', mocklane: true, queue_status: 'failed', cohort_id: ' c1 ', overdue: '1', q: ' Lan ' }), { essayId: 'e1', source: 'queue', embed: true, mocklane: true, lane: 'mock', page: 1, pageSize: 25, queueStatus: 'failed', reviewView: '', instructorView: 'all_active', cohortId: 'c1', overdue: true, query: 'Lan' });
+    assert.deepEqual(normalizeWritingStatusQuery({ id: ' e1 ', embed: '1', mocklane: true, queue_status: 'failed', cohort_id: ' c1 ', overdue: '1', q: ' Lan ' }), { essayId: 'e1', source: 'queue', embed: true, mocklane: true, lane: 'mock', page: 1, pageSize: 25, queueStatus: 'failed', reviewView: '', instructorView: 'all_active', cohortId: 'c1', mockExamId: '', aiFailed: false, sort: '', overdue: true, query: 'Lan' });
+    const legacyFiveFilterStatus = normalizeWritingStatusQuery({
+      id: 'e5', mock_exam_id: 'exam-1', sort: 'next_lesson', ai_failed: '1', mocklane: '1', review_view: 'my_claims',
+    });
+    assert.equal(legacyFiveFilterStatus.source, 'queue');
+    assert.equal(legacyFiveFilterStatus.mockExamId, 'exam-1');
+    assert.equal(legacyFiveFilterStatus.sort, 'next_lesson');
+    assert.equal(legacyFiveFilterStatus.aiFailed, true);
+    assert.equal(legacyFiveFilterStatus.mocklane, true);
+    assert.equal(legacyFiveFilterStatus.reviewView, 'my_claims');
+    const gradeHref = writingStatusHref('grade', legacyFiveFilterStatus);
+    assert.equal(
+      gradeHref,
+      '/admin/writing/grade?essay_id=e5&from=queue&mocklane=1&mock_exam_id=exam-1&ai_failed=1&review_view=my_claims&sort=next_lesson',
+    );
+    assert.equal(
+      writingStatusHref('queue', normalizeWritingStatusQuery(Object.fromEntries(new URL(gradeHref, 'https://example.test').searchParams))),
+      '/admin/writing/queue?mocklane=1&mock_exam_id=exam-1&ai_failed=1&review_view=my_claims&sort=next_lesson',
+    );
     assert.equal(normalizeWritingStatusQuery({ id: 'e1', mocklane: true, queue_status: 'hostile' }).queueStatus, '');
     assert.equal(writingStatusHref('grade', normalizeWritingStatusQuery({ essay_id: 'e1', from: 'instructor', view: 'my_claims', cohort_id: 'c1', q: 'Lan' })), '/admin/writing/grade?essay_id=e1&from=instructor&view=my_claims&cohort_id=c1&q=Lan');
     assert.equal(writingStatusHref('queue', normalizeWritingStatusQuery({ essay_id: 'e1', from: 'instructor', view: 'my_claims', cohort_id: 'c1', q: 'Lan' })), '/admin/writing/queue?status=all&cohort_id=c1&review_view=my_claims&q=Lan');

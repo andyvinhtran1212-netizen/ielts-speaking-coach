@@ -103,10 +103,10 @@ await page.route('**/*', async (route) => {
 });
 await stubAdminMfaStatus(page);
 
-await page.goto(`${BASE}/admin/writing/instructor-queue?embed=1&mocklane=1&cohort_id=c1&q=Lan`, { waitUntil: 'domcontentloaded' });
+await page.goto(`${BASE}/admin/writing/instructor-queue?embed=1&mocklane=1&cohort_id=${cohortId}&q=Lan`, { waitUntil: 'domcontentloaded' });
 await page.waitForURL((url) => url.pathname === '/admin/writing/queue');
 const redirected = new URL(page.url());
-check('bookmark instructor-queue chuyển hướng về /admin/writing/queue và giữ filter', redirected.searchParams.get('embed') === '1' && redirected.searchParams.get('mocklane') === '1' && redirected.searchParams.get('cohort_id') === 'c1' && redirected.searchParams.get('q') === 'Lan');
+check('bookmark instructor-queue chuyển hướng về /admin/writing/queue và giữ filter', redirected.searchParams.get('embed') === '1' && redirected.searchParams.get('mocklane') === '1' && redirected.searchParams.get('cohort_id') === cohortId && redirected.searchParams.get('q') === 'Lan');
 
 await page.goto(`${BASE}/admin/writing/queue?review_view=queued`, { waitUntil: 'domcontentloaded' });
 await page.getByRole('heading', { name: 'Bài chờ duyệt', exact: true }).waitFor();
