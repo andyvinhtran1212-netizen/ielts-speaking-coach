@@ -205,12 +205,13 @@ async def reset_progress(bank_id: UUID, authorization: str | None = Header(None)
 @router.post("/sessions", status_code=201,response_model=QuizSessionStartResponse,response_model_exclude_unset=True, responses=MAINTENANCE_RESPONSES)
 async def start_session(body: StartSessionBody, authorization: str | None = Header(None)):
     user = await get_supabase_user(authorization)
+    extra = {"course_lesson_id": body.course_lesson_id} if body.course_lesson_id is not None else {}
     return await asyncio.to_thread(
         quiz_service.start_session,
         user_id=user["id"], bank_id=body.bank_id, kind=body.kind,
         assignment_item_id=body.class_item,
         grammar_revision=body.grammar_revision, admission_kind=body.admission_kind,
-        text_match_policy=body.text_match_policy, course_lesson_id=body.course_lesson_id,
+        text_match_policy=body.text_match_policy, **extra,
     )
 
 
