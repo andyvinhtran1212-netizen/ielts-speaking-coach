@@ -232,17 +232,17 @@ def _last_quiz_score(user_id: str, bank_id: str, question_count: int) -> Optiona
                 key=lambda r: (ent.parse_ts(r.get("ended_at")) or floor, str(r.get("id") or "")),
                 reverse=True,
             )
-            session_ids = [str(r["id"]) for r in completed if r.get("id")]
-            if session_ids:
-                attempt_rows = (supabase_admin.table("quiz_attempts")
-                                .select("session_id")
-                                .eq("user_id", str(user_id))
-                                .in_("session_id", session_ids)
-                                .execute().data) or []
-                evidenced_ids = {str(a["session_id"]) for a in attempt_rows if a.get("session_id")}
-                completed = [r for r in completed if not r.get("id") or str(r["id"]) in evidenced_ids]
-            if completed:
-                latest = completed[0]
+            for latest in completed:
+                sid = latest.get("id")
+                if sid:
+                    attempt_rows = (supabase_admin.table("quiz_attempts")
+                                    .select("id")
+                                    .eq("session_id", str(sid))
+                                    .eq("user_id", str(user_id))
+                                    .limit(1)
+                                    .execute().data) or []
+                    if not attempt_rows:
+                        continue
                 total_raw = latest.get("total_questions")
                 ended_at = latest.get("ended_at")
                 return {

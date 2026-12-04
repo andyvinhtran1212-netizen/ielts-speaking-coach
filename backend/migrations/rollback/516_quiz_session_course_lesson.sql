@@ -23,18 +23,10 @@ END $$;
 CREATE OR REPLACE FUNCTION public.grammar_quiz_guard_session()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
 DECLARE b public.quiz_banks%ROWTYPE; c JSONB := public.grammar_quiz_operation_context(); s public.quiz_sessions%ROWTYPE;
-  bid UUID; v_erasure_allowed BOOLEAN := FALSE;
+  bid UUID;
   immutable TEXT[] := ARRAY['id','user_id','bank_id','code','class_assignment_item_id','kind',
     'started_at','created_at','grammar_revision','grammar_admission_kind','grammar_predecessor_session_id','grammar_reset_at'];
 BEGIN
-  /* ACCOUNTDATA-0100 erasure pass */
-  IF TG_OP = 'DELETE' AND coalesce(current_setting('aver.account_erasure_user', true), '') <> ''
-     AND to_regprocedure('public.fn_account_erasure_row_allowed(jsonb)') IS NOT NULL THEN
-    EXECUTE 'SELECT public.fn_account_erasure_row_allowed($1)' INTO v_erasure_allowed USING to_jsonb(OLD);
-    IF v_erasure_allowed THEN
-      RETURN OLD;
-    END IF;
-  END IF;
   bid := CASE WHEN TG_OP='DELETE' THEN OLD.bank_id ELSE NEW.bank_id END;
   SELECT * INTO b FROM public.quiz_banks WHERE id=bid;
   IF TG_OP='UPDATE' AND OLD.bank_id<>NEW.bank_id AND EXISTS(
@@ -115,6 +107,26 @@ BEGIN
     RETURN NEW;
   END IF;
   RAISE EXCEPTION 'grammar_managed_history_retained' USING ERRCODE='55000';
+END $$;
+
+DO $$
+DECLARE
+    def text;
+    patched text;
+    delete_pass CONSTANT text := ' /* ACCOUNTDATA-0100 erasure pass */ IF TG_OP = ''DELETE'' AND '
+        'coalesce(current_setting(''aver.account_erasure_user'', true), '''') <> '''' THEN '
+        'IF public.fn_account_erasure_row_allowed(to_jsonb(OLD)) THEN RETURN OLD; END IF; END IF;';
+BEGIN
+    IF to_regprocedure('public.fn_account_erasure_row_allowed(jsonb)') IS NOT NULL THEN
+        def := pg_get_functiondef('public.grammar_quiz_guard_session()'::regprocedure);
+        IF position('ACCOUNTDATA-0100 erasure pass' IN def) = 0 THEN
+            patched := regexp_replace(def, '((\$[A-Za-z_]*\$|\n)\s*)BEGIN\M', '\1BEGIN' || delete_pass, 'i');
+            IF patched = def THEN
+                RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '516 rollback: no BEGIN found in grammar_quiz_guard_session';
+            END IF;
+            EXECUTE patched;
+        END IF;
+    END IF;
 END $$;
 
 CREATE OR REPLACE FUNCTION public.grammar_quiz_start_service(

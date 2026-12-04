@@ -64,7 +64,7 @@ beforeEach(() => {
         if (url.endsWith('/reset')) return reset(url);
         return {};
       }),
-      patchWith: vi.fn(async () => ({})),
+      patchWith: vi.fn(async (_url: string, body: Record<string, unknown> = {}) => ({ id: SESSION_ID, ended_by: body.ended_by ?? 'completed' })),
     },
   });
 });
@@ -347,21 +347,25 @@ describe('D-022 return_to course lesson link on summary', () => {
     expect(events).toContain('progress');
   });
 
-  it('keeps unconfirmed-save warning when server returns ended_by=paused on retry', async () => {
-    const lessonUuid = '22222222-0000-0000-0000-000000000002';
-    scope.params = new URLSearchParams(`bank=${BANK_ID}&course_lesson_id=${lessonUuid}&return_to=/course/learn/C1/B02`);
-    const patchMock = (window as any).api.patchWith;
-    patchMock
-      .mockRejectedValueOnce(Object.assign(new Error('save failed'), { status: 503 }))
-      .mockRejectedValueOnce(Object.assign(new Error('save failed'), { status: 503 }))
-      .mockResolvedValueOnce({ id: SESSION_ID, ended_by: 'paused' });
+  it.each([undefined, {}, { id: SESSION_ID, ended_by: 'paused' }, { id: SESSION_ID, ended_by: 'time_cap' }])(
+    'keeps unconfirmed-save warning when end ACK is %j and clears only on completed',
+    async (badAck) => {
+      const lessonUuid = '22222222-0000-0000-0000-000000000002';
+      scope.params = new URLSearchParams(`bank=${BANK_ID}&course_lesson_id=${lessonUuid}&return_to=/course/learn/C1/B02`);
+      const patchMock = (window as any).api.patchWith;
+      patchMock
+        .mockResolvedValueOnce(badAck as any)
+        .mockResolvedValueOnce(badAck as any)
+        .mockResolvedValueOnce({ id: SESSION_ID, ended_by: 'completed' });
 
-    render(<QuizPlayer />);
-    await finishRound();
-    expect(await screen.findByText(/Chưa xác nhận lưu hết tiến độ/)).toBeTruthy();
-    fireEvent.click(await screen.findByRole('button', { name: 'Thử lưu lại' }));
-    await waitFor(() => expect(patchMock).toHaveBeenCalledTimes(3));
-    expect(screen.getByText(/Chưa xác nhận lưu hết tiến độ/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Thử lưu lại' })).toBeTruthy();
-  });
+      render(<QuizPlayer />);
+      await finishRound();
+      expect(await screen.findByText(/Chưa xác nhận lưu hết tiến độ/)).toBeTruthy();
+      fireEvent.click(await screen.findByRole('button', { name: 'Thử lưu lại' }));
+      await waitFor(() => expect(patchMock).toHaveBeenCalledTimes(2));
+      expect(screen.getByText(/Chưa xác nhận lưu hết tiến độ/)).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Thử lưu lại' }));
+      await waitFor(() => expect(screen.queryByText(/Chưa xác nhận lưu hết tiến độ/)).toBeNull());
+    },
+  );
 });

@@ -93,7 +93,10 @@ describe('native Quiz player model', () => {
     assert.equal('course_lesson_id' in quizStartBody({ bank: { id: 'b1' }, managed: { revision: 'a'.repeat(64), requiresAck: false } }, true, validLessonUuid), false);
     assert.equal('course_lesson_id' in quizStartBody({ bank: { id: 'b1' }, managed: null }, false, null), false);
     assert.equal('course_lesson_id' in quizEndPayload({ total_questions: 2 }, 5, true), false);
+    assert.equal(validQuizEnd(undefined, 's1', { managed: null }, 'completed'), false);
+    assert.equal(validQuizEnd({}, 's1', { managed: null }, 'completed'), false);
     assert.equal(validQuizEnd({ id: 's1', ended_by: 'paused' }, 's1', { managed: null }, 'completed'), false);
+    assert.equal(validQuizEnd({ id: 's1', ended_by: 'time_cap' }, 's1', { managed: null }, 'completed'), false);
     assert.equal(validQuizEnd({ id: 's1', ended_by: 'completed' }, 's1', { managed: null }, 'completed'), true);
   });
 

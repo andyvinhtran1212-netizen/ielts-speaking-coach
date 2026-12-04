@@ -282,13 +282,12 @@ export function validQuizProgress(value, context, payload) {
  * @param {'completed' | 'paused' | 'time_cap' | null} [expectedEndedBy]
  */
 export function validQuizEnd(value, sessionId, bank, expectedEndedBy = null) {
-  if (expectedEndedBy && record(value) && Object.hasOwn(value, 'ended_by') && value.ended_by !== expectedEndedBy) {
+  if (expectedEndedBy && (!record(value) || value.ended_by !== expectedEndedBy)) {
     return false;
   }
   // The scoped managed contract must not tighten unrelated legacy HTTP ACKs.
   if (!bank.managed) return true;
   if (!record(value) || value.id !== sessionId) return false;
-  if (expectedEndedBy && value.ended_by !== expectedEndedBy) return false;
   return validOwnedQuizEnd(value, { sessionId, bankId: bank.managed.bankId,
     revision: bank.managed.revision }, bank.managed);
 }

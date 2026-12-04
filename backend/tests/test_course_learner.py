@@ -596,3 +596,54 @@ def test_last_quiz_score_scans_past_20_newer_review_and_zero_attempt_sessions(cl
         "total": 10,
         "attempted_at": "2026-12-01T08:00:00+00:00",
     }
+
+
+def test_last_quiz_score_probes_per_session_immune_to_1000_row_cap(client, env, monkeypatch):
+    bank_open = "44444444-0000-0000-0000-000000000003"
+    env["db"].tables["course_lessons"] = [lesson(1, "B01", practice_bank_id=bank_open)]
+    env["db"].tables["quiz_banks"] = [{"id": bank_open, "code": "G-CAP", "skill_area": "grammar", "is_published": True}]
+    env["db"].tables["quiz_questions"] = [{"id": f"q{i}", "bank_id": bank_open} for i in range(10)]
+    env["db"].tables["quiz_sessions"] = [
+        {"id": "older-huge", "user_id": USER["id"], "bank_id": bank_open,
+         "total_correct": 1, "total_questions": 10,
+         "ended_at": "2026-12-01T08:00:00+00:00", "ended_by": "completed"},
+        {"id": "newer-valid", "user_id": USER["id"], "bank_id": bank_open,
+         "total_correct": 9, "total_questions": 10,
+         "ended_at": "2026-12-02T08:00:00+00:00", "ended_by": "completed"},
+    ]
+    env["db"].tables["quiz_attempts"] = [
+        *[{"id": f"old-{i}", "session_id": "older-huge", "user_id": USER["id"]} for i in range(1000)],
+        {"id": "new-1", "session_id": "newer-valid", "user_id": USER["id"]},
+    ]
+
+    orig_table = env["db"].table
+
+    class _Postgrest1000CapTable:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, name):
+            attr = getattr(self._inner, name)
+            if callable(attr):
+                def _wrap(*a, **kw):
+                    res = attr(*a, **kw)
+                    return self if res is self._inner else res
+                return _wrap
+            return attr
+
+        def execute(self):
+            resp = self._inner.execute()
+            resp.data = resp.data[:1000]
+            return resp
+
+    monkeypatch.setattr(
+        env["db"],
+        "table",
+        lambda name: _Postgrest1000CapTable(orig_table(name)) if name == "quiz_attempts" else orig_table(name),
+    )
+    b01 = client.get("/api/course/C1/lessons/B01", headers=AUTH).json()
+    assert b01["practice"]["last_score"] == {
+        "score": 9,
+        "total": 10,
+        "attempted_at": "2026-12-02T08:00:00+00:00",
+    }

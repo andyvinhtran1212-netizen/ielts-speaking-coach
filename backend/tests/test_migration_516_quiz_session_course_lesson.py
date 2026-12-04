@@ -205,8 +205,8 @@ def test_pg_apply_guards_overloads_and_rollback(pg_516):
     psql(mig)
     psql(mig)
 
-    # Trigger still keeps ACCOUNTDATA-0100 marker for 504.
-    assert "ACCOUNTDATA-0100 erasure pass" in psql(
+    # Without 504 installed, 516 omits the ACCOUNTDATA-0100 erasure marker cleanly.
+    assert "ACCOUNTDATA-0100 erasure pass" not in psql(
         f"SELECT pg_get_functiondef('{s}.grammar_quiz_guard_session()'::regprocedure)"
     )
 
@@ -310,3 +310,73 @@ def test_pg_refuses_missing_or_disabled_session_guard_trigger(pg_516):
     assert psql(
         f"SELECT count(*) FROM information_schema.columns WHERE table_schema='{s}' AND table_name='quiz_sessions' AND column_name='course_lesson_id'"
     ) == "1"
+
+
+def test_pg_504_erasure_and_rollback_compatibility(pg_516):
+    s = pg_516
+    mig = _localise(SQL, s).replace("SET search_path=public,pg_temp", f"SET search_path={s},pg_temp")
+    rb = _localise(ROLLBACK, s).replace("SET search_path=public,pg_temp", f"SET search_path={s},pg_temp")
+
+    # Simulate 504 applied before 516: fn_account_erasure_row_allowed(jsonb) + verbatim delete_pass on guard.
+    psql(f"""
+    CREATE FUNCTION {s}.fn_account_erasure_row_allowed(p_row jsonb) RETURNS boolean
+    LANGUAGE sql STABLE SET search_path = {s}, pg_temp AS $$ SELECT TRUE; $$;
+    DO $$
+    DECLARE
+        def text;
+        patched text;
+        delete_pass CONSTANT text := ' /* ACCOUNTDATA-0100 erasure pass */ IF TG_OP = ''DELETE'' AND '
+            'coalesce(current_setting(''aver.account_erasure_user'', true), '''') <> '''' THEN '
+            'IF {s}.fn_account_erasure_row_allowed(to_jsonb(OLD)) THEN RETURN OLD; END IF; END IF;';
+    BEGIN
+        def := pg_get_functiondef('{s}.grammar_quiz_guard_session()'::regprocedure);
+        patched := regexp_replace(def, '((\\$[A-Za-z_]*\\$|\\n)\\s*)BEGIN\\M', '\\1BEGIN' || delete_pass, 'i');
+        EXECUTE patched;
+    END $$;
+    """)
+
+    # Applying 516 preserves verbatim 504 delete_pass and allows 504 erasure DELETE while active.
+    psql(mig)
+    guard_def_516 = psql(f"SELECT pg_get_functiondef('{s}.grammar_quiz_guard_session()'::regprocedure)")
+    assert "ACCOUNTDATA-0100 erasure pass" in guard_def_516
+    assert f"{s}.fn_account_erasure_row_allowed(to_jsonb(OLD))" in guard_def_516
+
+    bank_id = str(uuid4())
+    user_id = str(uuid4())
+    rev = "a" * 64
+    psql(f"""
+    INSERT INTO {s}.quiz_banks (id, code, skill_area, is_published, grammar_canonical_code, grammar_revision)
+      VALUES ('{bank_id}', 'G-504', 'grammar', true, 'G-504-code', '{rev}');
+    """)
+    sid_keep = psql(f"SELECT ({s}.grammar_quiz_start_service('{user_id}'::uuid, '{bank_id}'::uuid, '{rev}', 'run', NULL, NULL))->>'session_id'")
+    # Under active 516, setting aver.account_erasure_user enables the 504 erasure DELETE path.
+    psql(f"SET LOCAL aver.account_erasure_user = '{user_id}'; DELETE FROM {s}.quiz_sessions WHERE id = '{sid_keep}'::uuid;")
+    assert psql(f"SELECT count(*) FROM {s}.quiz_sessions WHERE id = '{sid_keep}'::uuid") == "0"
+
+    # Rollback/504 verbatim strip succeeds BOTH while 516 is active AND after rollback/516.
+    strip_504 = f"""
+    DO $$
+    DECLARE
+        def text;
+        delete_pass CONSTANT text := ' /* ACCOUNTDATA-0100 erasure pass */ IF TG_OP = ''DELETE'' AND '
+            'coalesce(current_setting(''aver.account_erasure_user'', true), '''') <> '''' THEN '
+            'IF {s}.fn_account_erasure_row_allowed(to_jsonb(OLD)) THEN RETURN OLD; END IF; END IF;';
+    BEGIN
+        def := pg_get_functiondef('{s}.grammar_quiz_guard_session()'::regprocedure);
+        def := replace(def, delete_pass, '');
+        IF position('ACCOUNTDATA-0100 erasure pass' IN def) > 0 THEN
+            RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '504 rollback could not remove the pass from grammar_quiz_guard_session';
+        END IF;
+        EXECUTE def;
+    END $$;
+    """
+    psql(f"BEGIN; {strip_504} ROLLBACK;")
+
+    # Re-verify rollback/516 -> rollback/504 strip end-to-end.
+    psql(rb)
+    guard_def_rb = psql(f"SELECT pg_get_functiondef('{s}.grammar_quiz_guard_session()'::regprocedure)")
+    assert "ACCOUNTDATA-0100 erasure pass" in guard_def_rb
+    psql(strip_504)
+    assert "ACCOUNTDATA-0100 erasure pass" not in psql(
+        f"SELECT pg_get_functiondef('{s}.grammar_quiz_guard_session()'::regprocedure)"
+    )
