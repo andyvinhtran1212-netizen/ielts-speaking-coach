@@ -252,7 +252,7 @@ await page.waitForFunction(() => document.querySelectorAll('.ft-unsaved-note').l
 check('manual retry reconciles the missing answer', state.answers.get(2) === 'blue');
 await page.getByRole('button', { name: 'Submit answers' }).click();
 await page.getByRole('dialog').getByRole('button', { name: 'Submit answers' }).click();
-await page.getByRole('heading', { name: 'Kết quả' }).waitFor();
+await page.getByRole('heading', { name: 'Kết quả', exact: true }).waitFor();
 const scoreText = await page.getByLabel('Tổng quan kết quả').locator('.exam-result-metrics strong').first().textContent();
 check('clean submit renders canonical result once', state.submits === 1 && scoreText?.replace(/\s/g, '') === '2/2');
 for (const mode of ['mixed', 'all']) {
@@ -264,7 +264,7 @@ for (const mode of ['mixed', 'all']) {
   await page.getByLabel('Answer 2').fill('blue');
   await page.getByRole('button', { name: 'Submit answers' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Submit answers' }).click();
-  await page.getByRole('heading', { name: 'Kết quả' }).waitFor();
+  await page.getByRole('heading', { name: 'Kết quả', exact: true }).waitFor();
   const metrics = await page.getByLabel('Tổng quan kết quả').locator('.exam-result-metrics strong').allTextContents();
   const selfCheckSlots = page.locator('.exam-result-question-map span[aria-label*="Tự đối chiếu"]');
   check(`${mode} self-check submit keeps inputs and excludes unscored items from results`,
