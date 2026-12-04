@@ -597,7 +597,7 @@ async function runSharedStartFillSubmit(isRoom) {
   const confirmDialog = isRoom ? page.getByRole('alertdialog', { name: 'Submit test?' }) : page.getByRole('dialog');
   await confirmDialog.waitFor({ timeout: 5000 });
   await confirmDialog.getByRole('button', { name: 'Submit answers' }).click();
-  await page.getByRole('heading', { name: 'Test results' }).waitFor();
+  await page.getByRole('heading', { name: 'Kết quả', exact: true }).waitFor();
   return {
     starts: state.starts,
     claims: state.claims,
@@ -692,7 +692,7 @@ await submitTrigger.click();
 const submitBox = page.getByRole('alertdialog', { name: 'Submit test?' });
 await submitBox.waitFor({ timeout: 5000 });
 await submitBox.getByRole('button', { name: 'Submit answers' }).click();
-await page.getByRole('heading', { name: 'Test results' }).waitFor();
+await page.getByRole('heading', { name: 'Kết quả', exact: true }).waitFor();
 check(
   'exam room: submit through the frame renews lease and renders the canonical result once',
   state.submits === 1 && Boolean(state.leaseToken && state.leaseRenewals.includes(state.leaseToken)),
