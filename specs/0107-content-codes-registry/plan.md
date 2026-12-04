@@ -66,5 +66,5 @@ Xem chi tiết điều kiện từng bước trong [`rollout.md`](rollout.md):
 
 - **Trong PR spec này (`T001`):** `validate_specs.py` PASS toàn bộ repo specs, `git diff --check` sạch, không chạm mã ứng dụng/migration (`K-03` fastpath).
 - **Trong các PR thực thi sau khi duyệt (`T002–T005`):**
-  - `pytest` đơn vị + tích hợp Postgres (PG16/PG17 `REQUIRE_PG=1`) kiểm tra regex 4 kỹ năng, chống trùng `code`/`alias_code`, quy tắc `D-031`, rollback migration, Speaking `topic_id` + concurrent `POST /admin/topics/bulk`, và dry-run toàn bộ danh mục script ở 4 kỹ năng.
+  - `pytest` đơn vị + tích hợp Postgres (PG16/PG17 `REQUIRE_PG=1`) kiểm tra regex mã cấp mới tách biệt miễn trừ mã cũ đã đăng ký (gồm ca hồi quy bank Grammar `G-sentence-structures-simple-sentence` / `~hash16` PASS vs mã cấp mới sai định dạng chưa đăng ký FAIL), tách tra cứu nhập lại (`canonical`) khỏi mở đúng bản lịch sử (`REV01` / bài làm / lời giải / phản hồi) và đưa tham chiếu mơ hồ vào đối soát, chống trùng `code`/`alias_code`, quy tắc `D-031`, rollback migration, Speaking `topic_id` + concurrent `POST /admin/topics/bulk`, và dry-run toàn bộ danh mục script ở 4 kỹ năng.
   - `tsc --noEmit`, `vitest`, `node --test`, và bấm thử trực tiếp trên `https://staging.averlearning.com` (`D-021`) khi đụng UI Admin / Học viên ở việc 6–7.
