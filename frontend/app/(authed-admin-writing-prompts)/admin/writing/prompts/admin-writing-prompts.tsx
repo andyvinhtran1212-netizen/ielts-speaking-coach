@@ -345,7 +345,8 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
   } : { active: 0, archived: 0, exam: 0, review: 0 };
   const copy = actionCopy(confirming);
 
-  return <main className="awp-shell">
+  const Shell = embedded ? 'div' : 'main';
+  return <Shell className="awp-shell">
     {!embedded ? (
       <header className="awp-header">
         <div><p className="acd-eyebrow">Writing · Quản lý nội dung</p><h1>Kho đề Writing</h1><p>Phân bổ đề cho Course 1–5, tái sử dụng cho các lớp sau và duyệt dữ kiện hình trước khi chấm bài.</p></div>
@@ -417,5 +418,5 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
     </Dialog>
 
     <Dialog open={confirming !== null} title={copy.title} description={copy.description} onClose={() => !busy && setConfirming(null)} busy={busy} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setConfirming(null)} disabled={busy}>Hủy</button><button className={copy.danger ? 'adm-btn-danger' : 'adm-btn-primary'} type="button" onClick={() => void runAction()} disabled={busy}>{busy ? 'Đang đối chiếu…' : copy.button}</button></>}/>
-  </main>;
+  </Shell>;
 }

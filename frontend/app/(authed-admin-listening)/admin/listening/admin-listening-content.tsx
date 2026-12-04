@@ -104,8 +104,9 @@ export function AdminListeningContent({ embedded = false }: { embedded?: boolean
 
   const chooseStatus = (status: Status) => router.push(hrefFor(status, 1));
   const maxPage = current ? Math.max(1, Math.ceil(current.total / PAGE_SIZE)) : 1;
+  const Shell = embedded ? 'div' : 'main';
 
-  return <main className="alc-shell">
+  return <Shell className="alc-shell">
     {!embedded && (
       <header className="alc-hero">
         <div><p className="alc-eyebrow">Listening · Content operations</p><h1>Kho nội dung Listening</h1><p>Đối chiếu trạng thái phát hành, nguồn audio và độ phủ bốn dạng bài trên dữ liệu canonical trước khi mở từng editor.</p></div>
@@ -130,7 +131,7 @@ export function AdminListeningContent({ embedded = false }: { embedded?: boolean
       })}</tbody></table></div>}
       {current && current.total > PAGE_SIZE && <nav className="alc-pagination" aria-label="Phân trang nội dung"><button type="button" disabled={loading || filters.page === 1} onClick={() => router.push(hrefFor(filters.status, filters.page - 1))}>← Trước</button><span>Trang {filters.page}/{maxPage} · {current.total} nội dung</span><button type="button" disabled={loading || offset + PAGE_SIZE >= current.total} onClick={() => router.push(hrefFor(filters.status, filters.page + 1))}>Sau →</button></nav>}
     </section>
-  </main>;
+  </Shell>;
 }
 
 function ExerciseCoverage({ state }: { state?: CoverageState }) {

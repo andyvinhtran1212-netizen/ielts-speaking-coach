@@ -87,7 +87,7 @@ export function ContentSkillPage({ skill }: { skill: ContentSkill }) {
   const meta = SKILL_META[skill];
 
   return (
-    <main className={styles.shell}>
+    <div className={styles.shell}>
       <header className={styles.header}>
         <div>
           <p className={styles.eyebrow}>Nội dung · {skill.toUpperCase()}</p>
@@ -106,15 +106,14 @@ export function ContentSkillPage({ skill }: { skill: ContentSkill }) {
         </div>
       </header>
 
-      <nav className={styles.tabs} role="tablist" aria-label={`Mục ${meta.title}`}>
+      <nav className={styles.tabs} aria-label={`Mục ${meta.title}`}>
         {CONTENT_SKILL_TABS.map((item) => {
           const active = tab === item.id;
           return (
             <Link
               key={item.id}
               href={contentSkillHref(skill, item.id as 'items' | 'programs' | 'batches' | 'review', preservedQuery)}
-              role="tab"
-              aria-selected={active}
+              aria-current={active ? 'page' : undefined}
               className={active ? `${styles.tab} ${styles.tabActive}` : styles.tab}
             >
               {item.label}
@@ -124,18 +123,20 @@ export function ContentSkillPage({ skill }: { skill: ContentSkill }) {
       </nav>
 
       {tab === 'items' && (
-        <section className={styles.panel} role="tabpanel" aria-label="Đề và bài">
+        <section className={styles.panel} aria-label="Đề và bài">
           {skill === 'listening' && (
             <>
               <div className={styles.subtabs} role="navigation" aria-label="Phân loại Listening">
                 <Link
                   href={contentSkillHref('listening', 'items')}
+                  aria-current={subType === 'content' ? 'page' : undefined}
                   className={subType === 'content' ? `${styles.subtab} ${styles.subtabActive}` : styles.subtab}
                 >
                   Bài nghe
                 </Link>
                 <Link
                   href={contentSkillHref('listening', 'items', { type: 'tests' })}
+                  aria-current={subType === 'tests' ? 'page' : undefined}
                   className={subType === 'tests' ? `${styles.subtab} ${styles.subtabActive}` : styles.subtab}
                 >
                   Đề thi Listening
@@ -152,12 +153,14 @@ export function ContentSkillPage({ skill }: { skill: ContentSkill }) {
               <div className={styles.subtabs} role="navigation" aria-label="Phân loại Writing">
                 <Link
                   href={contentSkillHref('writing', 'items')}
+                  aria-current={subType === 'prompts' ? 'page' : undefined}
                   className={subType === 'prompts' ? `${styles.subtab} ${styles.subtabActive}` : styles.subtab}
                 >
                   Kho đề Writing
                 </Link>
                 <Link
                   href={contentSkillHref('writing', 'items', { type: 'tips' })}
+                  aria-current={subType === 'tips' ? 'page' : undefined}
                   className={subType === 'tips' ? `${styles.subtab} ${styles.subtabActive}` : styles.subtab}
                 >
                   Mẹo viết
@@ -176,7 +179,7 @@ export function ContentSkillPage({ skill }: { skill: ContentSkill }) {
       )}
 
       {tab === 'programs' && (
-        <section className={styles.panel} role="tabpanel" aria-label="Chương trình và bộ">
+        <section className={styles.panel} aria-label="Chương trình và bộ">
           <div className={styles.grid}>
             {PROGRAMS_BY_SKILL[skill].map((card) => (
               <article className={styles.gridCard} key={card.title}>
@@ -192,7 +195,7 @@ export function ContentSkillPage({ skill }: { skill: ContentSkill }) {
       )}
 
       {tab === 'batches' && (
-        <section className={styles.panel} role="tabpanel" aria-label="Lô nhập">
+        <section className={styles.panel} aria-label="Lô nhập">
           <div className={styles.emptyCard}>
             <h2>Chưa có lô nào. Nội dung nhập bằng script trên máy chủ.</h2>
             <p>
@@ -204,7 +207,7 @@ export function ContentSkillPage({ skill }: { skill: ContentSkill }) {
       )}
 
       {tab === 'review' && (
-        <section className={styles.panel} role="tabpanel" aria-label="Câu cần kiểm">
+        <section className={styles.panel} aria-label="Câu cần kiểm">
           <div className={styles.emptyCard}>
             <h2>Hàng chờ câu cần kiểm</h2>
             <p>
@@ -224,6 +227,6 @@ export function ContentSkillPage({ skill }: { skill: ContentSkill }) {
           </div>
         </section>
       )}
-    </main>
+    </div>
   );
 }

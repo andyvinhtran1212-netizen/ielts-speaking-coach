@@ -127,7 +127,8 @@ export function AdminListeningTests({ embedded = false }: { embedded?: boolean }
   };
 
   const maxPage = current ? Math.max(1, Math.ceil(current.total / PAGE_SIZE)) : 1;
-  return <main className="alt-shell">
+  const Shell = embedded ? 'div' : 'main';
+  return <Shell className="alt-shell">
     {!embedded && (
       <header className="alt-hero"><div><p className="alc-eyebrow">Listening · Test operations</p><h1>Kho test Listening</h1><p>Đối chiếu cấu trúc section, audio và chọn đề công khai hoặc ẩn độc lập với mock test.</p></div><div className="alt-hero__actions"><a className="adm-btn-primary" href="/admin/listening/import-fulltest">Import full test</a><a className="adm-btn-secondary" href="/admin/listening/import-drills">Import skill drill</a><a className="adm-btn-secondary" href="/admin/listening/audit">Audit chất lượng</a></div></header>
     )}
@@ -146,7 +147,7 @@ export function AdminListeningTests({ embedded = false }: { embedded?: boolean }
       {current && current.total > PAGE_SIZE && <nav className="alt-pagination" aria-label="Phân trang test"><button type="button" disabled={loading || busy || filters.page === 1} onClick={() => router.push(hrefFor({ ...filters, page: filters.page - 1 }))}>← Trước</button><span>Trang {filters.page}/{maxPage} · {current.total} test</span><button type="button" disabled={loading || busy || offset + PAGE_SIZE >= current.total} onClick={() => router.push(hrefFor({ ...filters, page: filters.page + 1 }))}>Sau →</button></nav>}
     </section>
     <Dialog open={Boolean(action)} title={dialogTitle(action)} description={dialogDescription(action)} busy={busy} onClose={() => setAction(null)} actions={<><button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => setAction(null)}>Hủy</button><button className={action?.kind === 'status' && action.status === 'archived' ? 'adm-btn-danger' : 'adm-btn-primary'} type="button" disabled={busy} onClick={() => void mutate()}>{busy ? 'Đang đối chiếu…' : 'Xác nhận thay đổi'}</button></>} />
-  </main>;
+  </Shell>;
 }
 
 function TestRow({ row, busy, onAction }: { row: Row; busy: boolean; onAction: (action: Action) => void }) {

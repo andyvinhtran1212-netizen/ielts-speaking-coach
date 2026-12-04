@@ -1,7 +1,7 @@
 // G09-T37 PR 1 (K-13): Behavioral verification for ContentSkillPage across Listening, Reading,
 // Writing, and Speaking + hidden audio uploader on AdminListeningTestDetail when ADMIN_FRAME_V2=1.
 import type { ReactNode } from 'react';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const navState = vi.hoisted(() => ({
@@ -49,7 +49,13 @@ import AdminWritingPage from '@/app/(authed-admin)/(writing)/admin/writing/page'
 import AdminWritingPromptsPage from '@/app/(authed-admin-writing-prompts)/admin/writing/prompts/page';
 import AdminWritingTipsPage from '@/app/(authed-admin-writing-tips)/admin/writing/tips/page';
 import { ContentSkillPage, type ContentSkill } from '@/components/admin/content/content-skill-page';
+import { AdminListeningContent } from '@/app/(authed-admin-listening)/admin/listening/admin-listening-content';
+import { AdminListeningTests } from '@/app/(authed-admin-listening)/admin/listening/tests/admin-listening-tests';
 import { AdminListeningTestDetail } from '@/app/(authed-admin-listening)/admin/listening/tests/[testId]/admin-listening-test-detail';
+import { AdminReadingContent } from '@/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content';
+import { AdminSpeakingTopics } from '@/app/(authed-admin)/(speaking-topics)/admin/speaking/topics/admin-speaking-topics';
+import { AdminWritingPrompts } from '@/app/(authed-admin-writing-prompts)/admin/writing/prompts/admin-writing-prompts';
+import { AdminWritingTips } from '@/app/(authed-admin-writing-tips)/admin/writing/tips/admin-writing-tips';
 
 const apiCalls: string[] = [];
 
@@ -131,31 +137,69 @@ describe('ContentSkillPage (G09-T37 PR 1)', () => {
   });
 
   it.each<ContentSkill>(['listening', 'reading', 'writing', 'speaking'])(
-    'renders the four canonical tabs and zero file upload inputs on %s',
+    'renders the four canonical nav links (no tablist/tab ARIA or nested <main>) and zero file upload inputs on %s',
     async (skill) => {
       const { container } = render(<ContentSkillPage skill={skill} />);
       await flush();
 
-      const tabs = screen.getAllByRole('tab').filter((el) =>
-        ['Đề và bài', 'Chương trình và bộ', 'Lô nhập', 'Câu cần kiểm'].includes(el.textContent || ''),
-      );
-      expect(tabs.map((t) => t.textContent)).toEqual([
+      const navLabel = {
+        listening: 'Mục Nội dung Listening',
+        reading: 'Mục Nội dung Reading',
+        writing: 'Mục Nội dung Writing',
+        speaking: 'Mục Nội dung Speaking',
+      }[skill];
+      const nav = screen.getByRole('navigation', { name: navLabel });
+      const links = within(nav).getAllByRole('link');
+      expect(links.map((l) => l.textContent)).toEqual([
         'Đề và bài',
         'Chương trình và bộ',
         'Lô nhập',
         'Câu cần kiểm',
       ]);
-      expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+      expect(links[0].getAttribute('aria-current')).toBe('page');
+      expect(screen.queryByRole('tabpanel')).toBeNull();
+      // Speaking embedded view still has its own internal Part tablist, so check the top-level nav links directly:
+      expect(nav.getAttribute('role')).toBeNull();
+      expect(links.every((l) => l.getAttribute('role') === null)).toBe(true);
+      expect(container.querySelectorAll('main')).toHaveLength(0);
       expect(container.querySelectorAll('input[type="file"]')).toHaveLength(0);
     },
   );
+
+  it('keeps embedded subtypes free of nested <main> while standalone inventory views retain <main>', async () => {
+    for (const [skill, search] of [
+      ['listening', 'tab=items&type=tests'],
+      ['writing', 'tab=items&type=tips'],
+    ] as Array<[ContentSkill, string]>) {
+      navState.search = search;
+      const { container } = render(<ContentSkillPage skill={skill} />);
+      await flush();
+      expect(container.querySelectorAll('main')).toHaveLength(0);
+      cleanup();
+    }
+
+    for (const view of [
+      <AdminListeningContent key="lc" />,
+      <AdminListeningTests key="lt" />,
+      <AdminReadingContent key="rc" />,
+      <AdminSpeakingTopics key="st" />,
+      <AdminWritingPrompts key="wp" />,
+      <AdminWritingTips key="wt" />,
+    ]) {
+      const { container } = render(view);
+      await flush();
+      expect(container.querySelectorAll('main')).toHaveLength(1);
+      cleanup();
+    }
+  });
 
   it('preserves ?tab=batches on reload with truthful read-only empty copy and zero batch API calls', async () => {
     navState.search = 'tab=batches';
     render(<ContentSkillPage skill="reading" />);
     await flush();
 
-    expect(screen.getByRole('tab', { name: 'Lô nhập' }).getAttribute('aria-selected')).toBe('true');
+    const nav = screen.getByRole('navigation', { name: 'Mục Nội dung Reading' });
+    expect(within(nav).getByRole('link', { name: 'Lô nhập' }).getAttribute('aria-current')).toBe('page');
     expect(screen.getByText('Chưa có lô nào. Nội dung nhập bằng script trên máy chủ.')).toBeTruthy();
     expect(apiCalls.some((path) => path.includes('/content/batches'))).toBe(false);
   });
@@ -199,14 +243,15 @@ describe('ContentSkillPage (G09-T37 PR 1)', () => {
     const view = render(<ContentSkillPage skill="listening" />);
     await flush();
 
-    const batchesLink = screen.getByRole('tab', { name: 'Lô nhập' });
+    const nav = screen.getByRole('navigation', { name: 'Mục Nội dung Listening' });
+    const batchesLink = within(nav).getByRole('link', { name: 'Lô nhập' });
     const expectedQuery = 'type=tests&test_type=full&search=cam19&page=2';
     expect(batchesLink.getAttribute('href')).toBe(`/admin/listening?tab=batches&${expectedQuery}`);
 
     navState.search = `tab=batches&${expectedQuery}`;
     view.rerender(<ContentSkillPage skill="listening" />);
     await flush();
-    expect(screen.getByRole('tab', { name: 'Đề và bài' }).getAttribute('href')).toBe(
+    expect(within(screen.getByRole('navigation', { name: 'Mục Nội dung Listening' })).getByRole('link', { name: 'Đề và bài' }).getAttribute('href')).toBe(
       `/admin/listening?tab=items&${expectedQuery}`,
     );
   });
@@ -228,8 +273,9 @@ describe('ContentSkillPage (G09-T37 PR 1)', () => {
       for (const Page of [AdminSpeakingPage, AdminReadingPage, AdminWritingPage, AdminListeningPage]) {
         const { container } = render(<Page />);
         await flush();
-        expect(screen.getByRole('tab', { name: 'Đề và bài' })).toBeTruthy();
-        expect(screen.getByRole('tab', { name: 'Lô nhập' })).toBeTruthy();
+        expect(screen.getByRole('link', { name: 'Đề và bài' })).toBeTruthy();
+        expect(screen.getByRole('link', { name: 'Lô nhập' })).toBeTruthy();
+        expect(container.querySelectorAll('main')).toHaveLength(0);
         expect(container.querySelectorAll('input[type="file"]')).toHaveLength(0);
         cleanup();
       }
@@ -237,22 +283,22 @@ describe('ContentSkillPage (G09-T37 PR 1)', () => {
       delete process.env.ADMIN_FRAME_V2;
       render(<AdminSpeakingPage />);
       expect(screen.getByRole('heading', { name: 'Speaking workspace' })).toBeTruthy();
-      expect(screen.queryByRole('tab', { name: 'Lô nhập' })).toBeNull();
+      expect(screen.queryByRole('link', { name: 'Lô nhập' })).toBeNull();
       cleanup();
 
       render(<AdminReadingPage />);
       expect(screen.getByRole('heading', { name: 'Reading workspace' })).toBeTruthy();
-      expect(screen.queryByRole('tab', { name: 'Lô nhập' })).toBeNull();
+      expect(screen.queryByRole('link', { name: 'Lô nhập' })).toBeNull();
       cleanup();
 
       render(<AdminWritingPage />);
       expect(screen.getByRole('heading', { name: 'Writing workspace' })).toBeTruthy();
-      expect(screen.queryByRole('tab', { name: 'Lô nhập' })).toBeNull();
+      expect(screen.queryByRole('link', { name: 'Lô nhập' })).toBeNull();
       cleanup();
 
       render(<AdminListeningPage />);
       await flush();
-      expect(screen.queryByRole('tab', { name: 'Lô nhập' })).toBeNull();
+      expect(screen.queryByRole('link', { name: 'Lô nhập' })).toBeNull();
       expect(document.querySelector('.alc-shell, main')).toBeTruthy();
     } finally {
       if (prevFlag === undefined) delete process.env.ADMIN_FRAME_V2;
@@ -292,24 +338,24 @@ describe('ContentSkillPage (G09-T37 PR 1)', () => {
 
       render(await AdminSpeakingTopicsPage({ searchParams: Promise.resolve({ part: '2' }) }));
       await flush();
-      expect(screen.queryByRole('tab', { name: 'Lô nhập' })).toBeNull();
+      expect(screen.queryByRole('link', { name: 'Lô nhập' })).toBeNull();
       expect(screen.getByRole('button', { name: 'Thêm hàng loạt' })).toBeTruthy();
       expect(document.body.textContent || '').not.toBe('');
       cleanup();
 
       render(await AdminWritingPromptsPage({ searchParams: Promise.resolve({}) }));
       await flush();
-      expect(screen.queryByRole('tab', { name: 'Lô nhập' })).toBeNull();
+      expect(screen.queryByRole('link', { name: 'Lô nhập' })).toBeNull();
       cleanup();
 
       render(await AdminWritingTipsPage({ searchParams: Promise.resolve({}) }));
       await flush();
-      expect(screen.queryByRole('tab', { name: 'Lô nhập' })).toBeNull();
+      expect(screen.queryByRole('link', { name: 'Lô nhập' })).toBeNull();
       cleanup();
 
       render(await AdminListeningTestsPage({ searchParams: Promise.resolve({}) }));
       await flush();
-      expect(screen.queryByRole('tab', { name: 'Lô nhập' })).toBeNull();
+      expect(screen.queryByRole('link', { name: 'Lô nhập' })).toBeNull();
       cleanup();
 
       render(await AdminReadingContentPage({ searchParams: Promise.resolve({}) }));

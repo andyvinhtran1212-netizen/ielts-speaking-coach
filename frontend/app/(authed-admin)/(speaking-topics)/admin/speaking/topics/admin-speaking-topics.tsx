@@ -435,7 +435,8 @@ export function AdminSpeakingTopics({ embedded = false, hideBulkImport = false, 
     return row.isActive && window !== null && today >= window[0] && today <= window[1];
   }).length;
 
-  return <main className="ast-shell">
+  const Shell = embedded ? 'div' : 'main';
+  return <Shell className="ast-shell">
     {!embedded && <header className="ast-header"><div><p className="acd-eyebrow">Speaking · Content operations</p><h1>Topics & questions</h1><p>Quản lý thư viện câu hỏi theo Part, kiểm soát AI và giữ mọi trạng thái khớp dữ liệu máy chủ.</p></div><a className="adm-btn-secondary" href="/admin/speaking">← Speaking workspace</a></header>}
 
     <section className="ast-overview" aria-label="Tổng quan thư viện">
@@ -492,5 +493,5 @@ export function AdminSpeakingTopics({ embedded = false, hideBulkImport = false, 
     {!hideBulk && <Dialog open={bulkOpen} title={`Thêm nhiều topic · Part ${part}`} description="Mỗi dòng tạo một topic mới trong Part đang mở." onClose={() => setBulkOpen(false)} busy={busy} actions={<><button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => setBulkOpen(false)}>Hủy</button><button className="adm-btn-primary" type="button" disabled={busy} onClick={() => void createBulk()}>{busy ? 'Đang tạo…' : 'Tạo topic'}</button></>}><div className="ast-form"><Field label="Danh sách topic"><textarea autoFocus rows={9} value={bulkLines} onChange={(event) => setBulkLines(event.target.value)} placeholder={'Travel and tourism\nPublic transport\nWeekend activities'} /></Field><small className="ast-count">{bulkLines.split('\n').filter((line) => line.trim()).length} dòng hợp lệ</small>{bulkError && <div className="acd-banner is-error" role="alert">{bulkError}</div>}</div></Dialog>}
 
     <Dialog open={confirming !== null} title={copy.title} description={copy.description} onClose={() => setConfirming(null)} busy={busy} actions={<><button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => setConfirming(null)}>Hủy</button><button className={copy.danger ? 'adm-btn-danger' : 'adm-btn-primary'} type="button" disabled={busy} onClick={() => void executeAction()}>{busy ? 'Đang xử lý…' : copy.button}</button></>} />
-  </main>;
+  </Shell>;
 }
