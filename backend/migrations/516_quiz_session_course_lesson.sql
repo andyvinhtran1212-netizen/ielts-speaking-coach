@@ -23,8 +23,20 @@ DO $$
 BEGIN
     IF pg_catalog.to_regclass('public.quiz_sessions') IS NULL
        OR pg_catalog.to_regclass('public.course_lessons') IS NULL
+       OR pg_catalog.to_regprocedure('public.grammar_quiz_guard_session()') IS NULL
        OR pg_catalog.to_regprocedure('public.grammar_quiz_start_service(uuid,uuid,text,text,text)') IS NULL THEN
         RAISE EXCEPTION 'migration_516_prerequisite_missing';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1
+          FROM pg_catalog.pg_trigger t
+         WHERE t.tgrelid = 'public.quiz_sessions'::regclass
+           AND t.tgfoid = 'public.grammar_quiz_guard_session()'::regprocedure
+           AND NOT t.tgisinternal
+           AND t.tgenabled IN ('O', 'A')
+           AND (t.tgtype & 31) = 31
+    ) THEN
+        RAISE EXCEPTION 'migration_516_session_guard_trigger_missing_or_disabled';
     END IF;
 END $$;
 

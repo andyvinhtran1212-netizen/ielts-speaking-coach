@@ -35,6 +35,8 @@ def test_static_shape_and_registry():
     assert "SET LOCAL lock_timeout = '5s'" in SQL
     assert "ADD COLUMN IF NOT EXISTS course_lesson_id uuid REFERENCES public.course_lessons(id) ON DELETE SET NULL" in SQL
     assert "/* ACCOUNTDATA-0100 erasure pass */" in SQL
+    assert "pg_catalog.pg_trigger" in SQL
+    assert "migration_516_session_guard_trigger_missing_or_disabled" in SQL
     assert "'course_lesson_id'" in SQL
     assert "quiz_session_course_lesson_immutable" in SQL
     assert "aver.allow_quiz_session_course_lesson_rollback" in ROLLBACK and "55000" in ROLLBACK
@@ -261,3 +263,35 @@ def test_pg_apply_guards_overloads_and_rollback(pg_516):
     assert psql(f"SELECT count(*) FROM information_schema.columns WHERE table_schema='{s}' AND table_name='quiz_sessions' AND column_name='course_lesson_id'") == "0"
     assert psql(f"SELECT to_regprocedure('{s}.grammar_quiz_start_service(uuid,uuid,text,text,text,uuid)') IS NULL") == "t"
     assert psql(f"SELECT to_regprocedure('{s}.grammar_quiz_start_service(uuid,uuid,text,text,text)') IS NOT NULL") == "t"
+
+
+def test_pg_refuses_missing_or_disabled_session_guard_trigger(pg_516):
+    s = pg_516
+    mig = _localise(SQL, s).replace("SET search_path=public,pg_temp", f"SET search_path={s},pg_temp")
+
+    # Disabled trigger is refused before altering quiz_sessions.
+    psql(f"ALTER TABLE {s}.quiz_sessions DISABLE TRIGGER grammar_quiz_session_guard")
+    with pytest.raises(RuntimeError, match="migration_516_session_guard_trigger_missing_or_disabled"):
+        psql(mig)
+    assert psql(
+        f"SELECT count(*) FROM information_schema.columns WHERE table_schema='{s}' AND table_name='quiz_sessions' AND column_name='course_lesson_id'"
+    ) == "0"
+
+    # Missing trigger is refused before altering quiz_sessions.
+    psql(f"DROP TRIGGER grammar_quiz_session_guard ON {s}.quiz_sessions")
+    with pytest.raises(RuntimeError, match="migration_516_session_guard_trigger_missing_or_disabled"):
+        psql(mig)
+    assert psql(
+        f"SELECT count(*) FROM information_schema.columns WHERE table_schema='{s}' AND table_name='quiz_sessions' AND column_name='course_lesson_id'"
+    ) == "0"
+
+    # Re-attaching an active BEFORE INSERT OR UPDATE OR DELETE trigger allows 516 to apply.
+    psql(f"""
+    CREATE TRIGGER grammar_quiz_session_guard
+      BEFORE INSERT OR UPDATE OR DELETE ON {s}.quiz_sessions
+      FOR EACH ROW EXECUTE FUNCTION {s}.grammar_quiz_guard_session();
+    """)
+    psql(mig)
+    assert psql(
+        f"SELECT count(*) FROM information_schema.columns WHERE table_schema='{s}' AND table_name='quiz_sessions' AND column_name='course_lesson_id'"
+    ) == "1"
