@@ -14,7 +14,8 @@ BEGIN
     FOREACH v_table IN ARRAY ARRAY[
         'writing_self_practice_quota_events',
         'writing_self_practice_daily_quota',
-        'writing_self_practice_sessions'
+        'writing_self_practice_sessions',
+        'writing_essays'
     ] LOOP
         IF pg_catalog.to_regclass('public.' || v_table) IS NOT NULL THEN
             EXECUTE pg_catalog.format('LOCK TABLE public.%I IN ACCESS EXCLUSIVE MODE', v_table);
@@ -161,6 +162,7 @@ BEGIN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.fn_writing_self_practice_reap_expired_reservations(integer);
 DROP FUNCTION IF EXISTS public.fn_writing_self_practice_reap_orphan(uuid, timestamptz);
 DROP FUNCTION IF EXISTS public.fn_writing_self_practice_commit_flagged(uuid, uuid, bigint, uuid, text);
 DROP FUNCTION IF EXISTS public.fn_writing_self_practice_stage_flagged(uuid, uuid, bigint, uuid);

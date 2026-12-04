@@ -398,7 +398,10 @@ def test_fenced_lease_in_progress_expiry_takeover_and_refund(pg_db):
     assert stale_rel["status"] == "stale_lease"
 
     # Valid commit with gen=2 -> committed; replay with req2 -> replay
-    eid_good = psql_fn(f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_committed) VALUES ('{sid}', true, false) RETURNING id;")
+    eid_good = psql_fn(
+        f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id, self_practice_committed) "
+        f"VALUES ('{sid}', true, '{pid}', false) RETURNING id;"
+    )
     staged_good = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_stage_essay('{req2}', 2, '{eid_good}');"))
     assert staged_good["status"] == "staged"
     committed = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_commit('{sess}', '{req2}', 2, '{eid_good}', 'sha', 50);"))
@@ -487,7 +490,9 @@ def test_flagged_lease_fencing_and_provisional_reclaim_pg(pg_db):
     psql_fn(f"UPDATE public.writing_self_practice_sessions SET submit_lease_expires_at = now() - interval '5 seconds' WHERE id='{sess1}';")
     r2 = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_reserve('{uid}', '{sess1}', '{req2}', 3, 30);"))
     assert r2["status"] == "reserved" and r2["reclaimed_essay_id"] == prov1 and r2["lease_generation"] == 2
-    assert psql_fn(f"SELECT count(*) FROM public.writing_essays WHERE id='{prov1}';") == "0"
+    assert psql_fn(f"SELECT deleted_at IS NOT NULL FROM public.writing_essays WHERE id='{prov1}';") == "t"
+    assert json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_reap_orphan('{prov1}', NULL);"))["status"] == "reaped"
+    psql_fn(f"DELETE FROM public.writing_essays WHERE id='{prov1}';")
     prov2 = psql_fn(
         f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id, self_practice_committed) "
         f"VALUES ('{sid}', true, '{pid}', false) RETURNING id;"
@@ -708,6 +713,8 @@ def test_rollback_refuses_populated_and_succeeds_empty(pg_db):
         assert fn_cmf == "t"
         fn_ro = run_raw(clean_db, "SELECT to_regprocedure('public.fn_writing_self_practice_reap_orphan(uuid,timestamptz)') IS NULL;")
         assert fn_ro == "t"
+        fn_rer = run_raw(clean_db, "SELECT to_regprocedure('public.fn_writing_self_practice_reap_expired_reservations(integer)') IS NULL;")
+        assert fn_rer == "t"
         col_committed = run_raw(clean_db, "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='writing_essays' AND column_name='self_practice_committed';")
         assert col_committed == "0"
         v1_after = json.loads(run_raw(clean_db, "SELECT public.fn_admin_writing_queue_page(NULL, NULL, NULL, NULL, false, 25, 0);"))
@@ -730,3 +737,105 @@ def test_rollback_refuses_populated_and_succeeds_empty(pg_db):
         assert res_ok.returncode == 0, res_ok.stderr
     finally:
         run_raw("postgres", f"DROP DATABASE IF EXISTS {clean_db} WITH (FORCE);")
+
+
+def test_r3_stage_validation_prestage_reap_and_rollback_lock_pg(pg_db):
+    psql_fn, _, run_raw = pg_db
+    uid, sid, pid = _seed_learner(psql_fn)
+    _, sid_other, pid_other = _seed_learner(psql_fn)
+
+    # 1) [R3-stage] stage_essay & stage_flagged lock writing_essays and reject deleted/committed/foreign/wrong-prompt essays.
+    sess = psql_fn(
+        f"INSERT INTO public.writing_self_practice_sessions (student_id, user_id, prompt_id) "
+        f"VALUES ('{sid}', '{uid}', '{pid}') RETURNING id;"
+    )
+    req = str(uuid4())
+    r = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_reserve('{uid}', '{sess}', '{req}', 3, 60);"))
+    gen = r["lease_generation"]
+
+    e_del = psql_fn(
+        f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id, self_practice_committed, deleted_at) "
+        f"VALUES ('{sid}', true, '{pid}', false, now()) RETURNING id;"
+    )
+    e_comm = psql_fn(
+        f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id, self_practice_committed) "
+        f"VALUES ('{sid}', true, '{pid}', true) RETURNING id;"
+    )
+    e_foreign = psql_fn(
+        f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id, self_practice_committed) "
+        f"VALUES ('{sid_other}', true, '{pid}', false) RETURNING id;"
+    )
+    e_wrong_p = psql_fn(
+        f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id, self_practice_committed) "
+        f"VALUES ('{sid}', true, '{pid_other}', false) RETURNING id;"
+    )
+    for bad_eid in (e_del, e_comm, e_foreign, e_wrong_p):
+        assert json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_stage_essay('{req}', {gen}, '{bad_eid}');"))["status"] == "stale_lease"
+    psql_fn(f"DELETE FROM public.writing_essays WHERE id IN ('{e_del}', '{e_comm}', '{e_foreign}', '{e_wrong_p}');")
+    psql_fn(f"UPDATE public.writing_self_practice_sessions SET submit_lease_expires_at = now() - interval '5 seconds' WHERE id='{sess}';")
+
+    # Also verify [R3-stage] for stage_flagged on bad essays:
+    uid_f, sid_f, pid_f = _seed_learner(psql_fn)
+    sess_f = psql_fn(
+        f"INSERT INTO public.writing_self_practice_sessions (student_id, user_id, prompt_id) "
+        f"VALUES ('{sid_f}', '{uid_f}', '{pid_f}') RETURNING id;"
+    )
+    freq = str(uuid4())
+    rf = json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_claim_flagged('{uid_f}', '{sess_f}', '{freq}', 60);"))
+    ef_del = psql_fn(
+        f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id, self_practice_committed, deleted_at) "
+        f"VALUES ('{sid_f}', true, '{pid_f}', false, now()) RETURNING id;"
+    )
+    ef_wrong_p = psql_fn(
+        f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id, self_practice_committed) "
+        f"VALUES ('{sid_f}', true, '{pid_other}', false) RETURNING id;"
+    )
+    for bad_feid in (ef_del, ef_wrong_p):
+        assert json.loads(psql_fn(f"SELECT public.fn_writing_self_practice_stage_flagged('{sess_f}', '{freq}', {rf['lease_generation']}, '{bad_feid}');"))["status"] == "stale_lease"
+    psql_fn(f"DELETE FROM public.writing_essays WHERE id IN ('{ef_del}', '{ef_wrong_p}');")
+
+    # 2) [M1/R3-prestage] Pre-stage crash (provisional_essay_id IS NULL) past lease expiry is refunded by reap_expired_reservations!
+    reap_pre = json.loads(psql_fn("SELECT public.fn_writing_self_practice_reap_expired_reservations(50);"))
+    assert reap_pre["refunded_count"] >= 1
+    assert psql_fn(f"SELECT state FROM public.writing_self_practice_quota_events WHERE request_id='{req}';") == "refunded"
+    assert psql_fn(f"SELECT used_count FROM public.writing_self_practice_daily_quota WHERE user_id='{uid}' AND quota_date='{r['quota_date']}';") == "0"
+    assert psql_fn(f"SELECT status FROM public.writing_self_practice_sessions WHERE id='{sess}';") == "in_progress"
+
+    # 3) [M6-rollback] Concurrent provisional insert vs rollback/515 with ACCESS EXCLUSIVE lock on writing_essays.
+    rb_db = "m515_lock_" + uuid4().hex[:10]
+    run_raw("postgres", f"CREATE DATABASE {rb_db};")
+    try:
+        run_raw(rb_db, PREREQ_SQL)
+        run_raw(rb_db, MIGRATION.read_text(encoding="utf-8"))
+        _, sid_lk, pid_lk = _seed_learner(lambda sql, check=True: run_raw(rb_db, sql, check=check))
+        rollback_sql = "SET LOCAL aver.allow_writing_self_practice_rollback = 'on';\n" + ROLLBACK.read_text(encoding="utf-8")
+
+        def _tx_rollback_lock():
+            # Inject pg_sleep inside transaction via DO block before COMMIT to hold LOCK TABLE writing_essays!
+            body = rollback_sql.replace(
+                "COMMIT;",
+                "SELECT pg_sleep(0.5);\nCOMMIT;",
+            )
+            return run_raw(rb_db, body, check=False)
+
+        def _tx_concurrent_insert():
+            time.sleep(0.15)
+            return run_raw(
+                rb_db,
+                f"INSERT INTO public.writing_essays (student_id, is_self_practice, self_practice_prompt_id, self_practice_committed) "
+                f"VALUES ('{sid_lk}', true, '{pid_lk}', false) RETURNING id;",
+                check=False,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_rb = pool.submit(_tx_rollback_lock)
+            f_ins = pool.submit(_tx_concurrent_insert)
+            res_rb, res_ins = f_rb.result(), f_ins.result()
+
+        # Rollback holds ACCESS EXCLUSIVE on writing_essays before guard check and drops columns at COMMIT,
+        # so the concurrent provisional insert blocks and fails cleanly instead of sneaking in after the guard!
+        assert res_rb.returncode == 0, res_rb.stderr
+        assert res_ins.returncode != 0
+        assert "self_practice_committed" in res_ins.stderr or "does not exist" in res_ins.stderr
+    finally:
+        run_raw("postgres", f"DROP DATABASE IF EXISTS {rb_db} WITH (FORCE);")

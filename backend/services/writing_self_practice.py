@@ -100,6 +100,30 @@ def run_committed_essay_query(build_fn: Any):
         raise
 
 
+def count_uncommitted_essays(
+    sb: Any, *, student_id: str | None = None, undelivered_only: bool = False,
+) -> int:
+    """Count uncommitted provisional self-practice rows across the full table
+    so exact-count dashboards remain accurate even past pagination limits."""
+    try:
+        q = (
+            sb.table("writing_essays")
+            .select("id", count="exact", head=True)
+            .is_("deleted_at", "null")
+            .eq("self_practice_committed", False)
+        )
+        if student_id:
+            q = q.eq("student_id", student_id)
+        if undelivered_only:
+            q = q.is_("delivered_at", "null")
+        res = q.execute()
+        return int(res.count or 0)
+    except Exception as exc:
+        if is_missing_column_error(exc, "self_practice_committed"):
+            return 0
+        raise
+
+
 def _paste_char_count(evt: Any) -> int:
     if not isinstance(evt, dict):
         return 0
@@ -578,20 +602,35 @@ def _release_quota_lease(
         return None
 
 
-def _release_credit_hold_for_essay(essay_id: Optional[str]) -> None:
-    if not essay_id:
-        return
+def _tombstone_uncommitted_essay(essay_id: str) -> None:
     try:
-        credits.release_for_resource(
-            essay_service.WRITING_CREDIT_RESOURCE,
-            str(essay_id),
-            "request_failed",
+        (
+            supabase_admin.table("writing_essays")
+            .update({"deleted_at": datetime.now(timezone.utc).isoformat()})
+            .eq("id", str(essay_id))
+            .eq("is_self_practice", True)
+            .eq("self_practice_committed", False)
+            .execute()
         )
-    except Exception as exc:  # noqa: BLE001 — best-effort cleanup
-        logger.warning("[self-practice] reclaimed credit release failed essay=%s: %s", essay_id, exc)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[self-practice] tombstone failed essay=%s: %s", essay_id, exc)
 
 
 def _rollback_orphan_essay(essay_id: str, *, only_uncommitted: bool = True) -> None:
+    """Release any credit hold and delete the uncommitted orphan essay, or leave a
+    ``deleted_at`` tombstone so the orphan reaper retries if credit release fails."""
+    if not essay_id:
+        return
+    try:
+        rel_status = credits.release_for_resource_verified(
+            essay_service.WRITING_CREDIT_RESOURCE, str(essay_id), "request_failed",
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[self-practice] orphan credit check failed essay=%s: %s", essay_id, exc)
+        rel_status = "failed"
+    if rel_status == "failed":
+        _tombstone_uncommitted_essay(str(essay_id))
+        return
     try:
         q = supabase_admin.table("writing_essays").delete().eq("id", str(essay_id))
         if only_uncommitted:
@@ -599,6 +638,12 @@ def _rollback_orphan_essay(essay_id: str, *, only_uncommitted: bool = True) -> N
         q.execute()
     except Exception as exc:  # noqa: BLE001
         logger.error("[self-practice] orphan essay rollback failed essay=%s: %s", essay_id, exc)
+        _tombstone_uncommitted_essay(str(essay_id))
+
+
+def _release_credit_hold_for_essay(essay_id: Optional[str]) -> None:
+    if essay_id:
+        _rollback_orphan_essay(str(essay_id), only_uncommitted=True)
 
 
 def _replay_from_session(
@@ -900,6 +945,7 @@ def _persist_flagged_self_practice(
 
     if not commit_recovered and commit.get("status") != "committed":
         _rollback_orphan_essay(essay_id, only_uncommitted=True)
+        _release_flagged_lease_fenced(str(sess["id"]), str(request_id), lease_generation)
         if commit.get("session_status") == "submitted" and commit.get("same_request") and commit.get("winning_essay_id"):
             fresh = _load_owned_session(str(sess["id"]), student_id)
             return _replay_from_session(
@@ -1075,6 +1121,14 @@ async def submit_session(
     essay_text = (essay_text_in or "").strip()
     if not essay_text:
         essay_text = (sess.get("draft_text") or "").strip()
+    if not essay_text or len(essay_text) > 10000:
+        raise HTTPException(
+            422,
+            {
+                "error_code": "essay_text_length_invalid",
+                "message": "Nội dung bài viết không được trống và tối đa 10.000 ký tự.",
+            },
+        )
     paste_events = sess.get("paste_events") or []
     suspicious_paste = isinstance(paste_events, list) and any(
         _paste_char_count(e) >= 50 for e in paste_events
@@ -1299,6 +1353,7 @@ async def submit_session(
     if not commit_recovered and commit.get("status") != "committed":
         await credits.release_if_open(credit_hold, "request_failed")
         await asyncio.to_thread(_rollback_orphan_essay, essay_id, only_uncommitted=True)
+        await asyncio.to_thread(_release_quota_lease, request_id=str(request_id), lease_generation=lease_generation)
         raise HTTPException(
             409,
             {"error_code": commit.get("status") or "stale_lease", "message": "Phiên nộp bài đã hết hạn hoặc được xử lý ở yêu cầu khác."},

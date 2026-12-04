@@ -329,12 +329,21 @@ def goal_of(person: Person) -> dict[str, Any]:
 
 
 def _writing_bands(student_id: str) -> list[float]:
-    rows = (supabase_admin.table("writing_essays")
-            .select("id, status, is_flagged, delivered_at, "
-                    "writing_feedback:writing_feedback_current(overall_band_score)")
+    from services.writing_self_practice import filter_committed_essays, run_committed_essay_query
+
+    res = run_committed_essay_query(
+        lambda extra: (
+            supabase_admin.table("writing_essays")
+            .select(
+                f"id, status, is_flagged, delivered_at{extra}, "
+                "writing_feedback:writing_feedback_current(overall_band_score)"
+            )
             .eq("student_id", student_id).eq("status", "delivered").is_("deleted_at", "null")
             .is_("sitting_id", "null")   # a mock-exam essay is exam work (FR-104)
-            .order("delivered_at", desc=True).limit(12).execute().data or [])
+            .order("delivered_at", desc=True).limit(20).execute()
+        )
+    )
+    rows = filter_committed_essays(res.data or [])[:12]
     bands: list[float] = []
     for row in rows:
         if row.get("is_flagged"):

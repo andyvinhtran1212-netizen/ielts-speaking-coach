@@ -122,12 +122,8 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _fetch_status_or_404(essay_id: str) -> str:
-    """Return the current status of an essay, or raise 404 when missing.
-    Soft-deleted essays (deleted_at set) are treated as gone → 404, so admin
-    mutations (feedback / mark-delivered / instructor-note / regrade) refuse to
-    act on a deleted essay."""
-    r = (
+def _fetch_status_legacy(essay_id: str):
+    return (
         supabase_admin.table("writing_essays")
         .select("status")
         .eq("id", essay_id)
@@ -135,9 +131,31 @@ def _fetch_status_or_404(essay_id: str) -> str:
         .limit(1)
         .execute()
     )
-    if not r.data:
+
+
+def _fetch_status_or_404(essay_id: str) -> str:
+    """Return the current status of an essay, or raise 404 when missing.
+    Soft-deleted essays (deleted_at set) and uncommitted provisional self-practice
+    rows are treated as gone → 404, so admin mutations refuse to act on them."""
+    from services.writing_self_practice import filter_committed_essays, is_missing_column_error
+
+    try:
+        r = (
+            supabase_admin.table("writing_essays")
+            .select("status, self_practice_committed")
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        if not is_missing_column_error(exc, "self_practice_committed"):
+            raise
+        r = _fetch_status_legacy(essay_id)
+    rows = filter_committed_essays(r.data or [])
+    if not rows:
         raise HTTPException(404, "Essay not found")
-    return r.data[0]["status"]
+    return rows[0]["status"]
 
 
 def _deliver_essay(essay_id: str, method: str, hide_subbands: bool = False) -> dict:
@@ -196,17 +214,22 @@ def _revoke_essay(essay_id: str) -> dict:
          "reason": None | 'not_found' | 'not_delivered'}
     Only `delivered` → `reviewed` is allowed. Raises only on real DB failure.
     """
-    row = (
-        supabase_admin.table("writing_essays")
-        .select("status")
-        .eq("id", essay_id)
-        .is_("deleted_at", "null")
-        .limit(1)
-        .execute()
+    from services.writing_self_practice import filter_committed_essays, run_committed_essay_query
+
+    row = run_committed_essay_query(
+        lambda extra: (
+            supabase_admin.table("writing_essays")
+            .select(f"status{extra}")
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
     )
-    if not row.data:
+    rows = filter_committed_essays(row.data or [])
+    if not rows:
         return {"essay_id": essay_id, "ok": False, "status": None, "reason": "not_found"}
-    current = row.data[0]["status"]
+    current = rows[0]["status"]
     if current != "delivered":
         return {"essay_id": essay_id, "ok": False, "status": current, "reason": "not_delivered"}
 
@@ -327,19 +350,23 @@ async def start_grading(
     unchanged — this endpoint only does the one missing step."""
     await require_admin(authorization)
 
-    from services.writing_self_practice import is_missing_column_error
+    from services.writing_self_practice import (
+        filter_committed_essays,
+        is_missing_column_error,
+        run_committed_essay_query,
+    )
 
     try:
         row = (
             supabase_admin.table("writing_essays")
-            .select("id, status, is_self_practice")
+            .select("id, status, is_self_practice, self_practice_committed")
             .eq("id", essay_id)
             .is_("deleted_at", "null")
             .limit(1)
             .execute()
         )
     except Exception as exc:
-        if not is_missing_column_error(exc, "is_self_practice"):
+        if not is_missing_column_error(exc, "is_self_practice") and not is_missing_column_error(exc, "self_practice_committed"):
             raise
         row = await asyncio.to_thread(
             lambda: (
@@ -351,9 +378,10 @@ async def start_grading(
                 .execute()
             )
         )
-    if not row.data:
+    visible_rows = filter_committed_essays(row.data or [])
+    if not visible_rows:
         raise HTTPException(404, "Essay không tồn tại.")
-    if row.data[0].get("is_self_practice"):
+    if visible_rows[0].get("is_self_practice"):
         raise HTTPException(
             409,
             "Bài tự luyện tự động chấm theo lượt, không dùng endpoint start-grading.",
@@ -1063,22 +1091,40 @@ async def trigger_regrade(
     """
     admin = await require_admin(authorization)
 
-    er = (
-        supabase_admin.table("writing_essays")
-        .select(
-            "id, student_id, prompt_text, prompt_image_url, essay_text, "
-            "task_type, analysis_level, form_of_address, selected_model, "
-            "is_flagged, status, regrade_count, is_manually_edited, "
-            "last_regraded_at, last_regraded_by"
-        )
-        .eq("id", str(essay_id))
-        .is_("deleted_at", "null")          # soft-deleted → 404 (no regrade)
-        .limit(1)
-        .execute()
+    from services.writing_self_practice import filter_committed_essays, is_missing_column_error
+
+    _regrade_cols = (
+        "id, student_id, prompt_text, prompt_image_url, essay_text, "
+        "task_type, analysis_level, form_of_address, selected_model, "
+        "is_flagged, status, regrade_count, is_manually_edited, "
+        "last_regraded_at, last_regraded_by"
     )
-    if not er.data:
+    try:
+        er = (
+            supabase_admin.table("writing_essays")
+            .select(f"{_regrade_cols}, self_practice_committed")
+            .eq("id", str(essay_id))
+            .is_("deleted_at", "null")          # soft-deleted → 404 (no regrade)
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        if not is_missing_column_error(exc, "self_practice_committed"):
+            raise
+        er = await asyncio.to_thread(
+            lambda: (
+                supabase_admin.table("writing_essays")
+                .select(_regrade_cols)
+                .eq("id", str(essay_id))
+                .is_("deleted_at", "null")
+                .limit(1)
+                .execute()
+            )
+        )
+    er_rows = filter_committed_essays(er.data or [])
+    if not er_rows:
         raise HTTPException(404, "Essay not found")
-    essay = er.data[0]
+    essay = er_rows[0]
 
     if essay.get("is_flagged"):
         raise HTTPException(

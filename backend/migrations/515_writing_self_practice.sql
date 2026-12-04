@@ -211,7 +211,8 @@ BEGIN
             IF FOUND AND v_old_evt.state = 'reserved' THEN
                 v_reclaimed_essay_id := v_old_evt.provisional_essay_id;
                 IF v_reclaimed_essay_id IS NOT NULL THEN
-                    DELETE FROM public.writing_essays
+                    UPDATE public.writing_essays
+                       SET deleted_at = COALESCE(deleted_at, v_now)
                      WHERE id = v_reclaimed_essay_id
                        AND is_self_practice = true
                        AND self_practice_committed = false;
@@ -231,7 +232,8 @@ BEGIN
         END IF;
 
         IF v_sess.provisional_essay_id IS NOT NULL THEN
-            DELETE FROM public.writing_essays
+            UPDATE public.writing_essays
+               SET deleted_at = COALESCE(deleted_at, v_now)
              WHERE id = v_sess.provisional_essay_id
                AND is_self_practice = true
                AND self_practice_committed = false;
@@ -344,9 +346,10 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 DECLARE
-    v_evt  public.writing_self_practice_quota_events%ROWTYPE;
-    v_sess public.writing_self_practice_sessions%ROWTYPE;
-    v_now  timestamptz;
+    v_evt   public.writing_self_practice_quota_events%ROWTYPE;
+    v_sess  public.writing_self_practice_sessions%ROWTYPE;
+    v_essay public.writing_essays%ROWTYPE;
+    v_now   timestamptz;
 BEGIN
     SELECT *
       INTO v_evt
@@ -374,6 +377,12 @@ BEGIN
            FOR UPDATE;
     END IF;
 
+    SELECT *
+      INTO v_essay
+      FROM public.writing_essays w
+     WHERE w.id = p_essay_id
+       FOR UPDATE;
+
     v_now := pg_catalog.clock_timestamp();
 
     IF v_evt.request_id IS NULL
@@ -384,7 +393,13 @@ BEGIN
        OR v_sess.submit_request_id IS DISTINCT FROM p_request_id
        OR v_sess.submit_lease_generation IS DISTINCT FROM p_lease_generation
        OR v_sess.submit_lease_expires_at IS NULL
-       OR v_sess.submit_lease_expires_at <= v_now THEN
+       OR v_sess.submit_lease_expires_at <= v_now
+       OR v_essay.id IS NULL
+       OR v_essay.deleted_at IS NOT NULL
+       OR v_essay.is_self_practice IS DISTINCT FROM true
+       OR v_essay.self_practice_committed IS TRUE
+       OR v_essay.student_id IS DISTINCT FROM v_sess.student_id
+       OR v_essay.self_practice_prompt_id IS DISTINCT FROM v_sess.prompt_id THEN
         RETURN jsonb_build_object('status', 'stale_lease');
     END IF;
 
@@ -680,7 +695,8 @@ BEGIN
             IF FOUND AND v_old_evt.state = 'reserved' THEN
                 v_reclaimed_essay_id := v_old_evt.provisional_essay_id;
                 IF v_reclaimed_essay_id IS NOT NULL THEN
-                    DELETE FROM public.writing_essays
+                    UPDATE public.writing_essays
+                       SET deleted_at = COALESCE(deleted_at, v_now)
                      WHERE id = v_reclaimed_essay_id
                        AND is_self_practice = true
                        AND self_practice_committed = false;
@@ -700,7 +716,8 @@ BEGIN
         END IF;
 
         IF v_sess.provisional_essay_id IS NOT NULL THEN
-            DELETE FROM public.writing_essays
+            UPDATE public.writing_essays
+               SET deleted_at = COALESCE(deleted_at, v_now)
              WHERE id = v_sess.provisional_essay_id
                AND is_self_practice = true
                AND self_practice_committed = false;
@@ -741,8 +758,9 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 DECLARE
-    v_sess public.writing_self_practice_sessions%ROWTYPE;
-    v_now  timestamptz;
+    v_sess  public.writing_self_practice_sessions%ROWTYPE;
+    v_essay public.writing_essays%ROWTYPE;
+    v_now   timestamptz;
 BEGIN
     SELECT *
       INTO v_sess
@@ -762,13 +780,25 @@ BEGIN
      WHERE s.id = p_session_id
        FOR UPDATE;
 
+    SELECT *
+      INTO v_essay
+      FROM public.writing_essays w
+     WHERE w.id = p_essay_id
+       FOR UPDATE;
+
     v_now := pg_catalog.clock_timestamp();
 
     IF v_sess.status IS DISTINCT FROM 'submitting'
        OR v_sess.submit_request_id IS DISTINCT FROM p_request_id
        OR v_sess.submit_lease_generation IS DISTINCT FROM p_lease_generation
        OR v_sess.submit_lease_expires_at IS NULL
-       OR v_sess.submit_lease_expires_at <= v_now THEN
+       OR v_sess.submit_lease_expires_at <= v_now
+       OR v_essay.id IS NULL
+       OR v_essay.deleted_at IS NOT NULL
+       OR v_essay.is_self_practice IS DISTINCT FROM true
+       OR v_essay.self_practice_committed IS TRUE
+       OR v_essay.student_id IS DISTINCT FROM v_sess.student_id
+       OR v_essay.self_practice_prompt_id IS DISTINCT FROM v_sess.prompt_id THEN
         RETURN jsonb_build_object('status', 'stale_lease');
     END IF;
 
@@ -1005,6 +1035,119 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.fn_writing_self_practice_reap_expired_reservations(
+    p_limit integer DEFAULT 50
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_lim       integer := GREATEST(LEAST(COALESCE(p_limit, 50), 200), 1);
+    v_cand      record;
+    v_evt       public.writing_self_practice_quota_events%ROWTYPE;
+    v_sess      public.writing_self_practice_sessions%ROWTYPE;
+    v_now       timestamptz;
+    v_refunded  integer := 0;
+    v_essay_ids uuid[] := ARRAY[]::uuid[];
+BEGIN
+    v_now := pg_catalog.clock_timestamp();
+
+    FOR v_cand IN
+        SELECT q.request_id, q.user_id
+          FROM public.writing_self_practice_quota_events q
+          LEFT JOIN public.writing_self_practice_sessions s
+                 ON s.id = q.session_id
+         WHERE q.state = 'reserved'
+           AND (
+               s.id IS NULL
+               OR s.status IS DISTINCT FROM 'submitting'
+               OR s.submit_request_id IS DISTINCT FROM q.request_id
+               OR s.submit_lease_expires_at IS NULL
+               OR s.submit_lease_expires_at <= v_now
+           )
+         ORDER BY q.created_at ASC
+         LIMIT v_lim
+    LOOP
+        PERFORM pg_catalog.pg_advisory_xact_lock(
+            pg_catalog.hashtextextended(v_cand.user_id::text, 20261204)
+        );
+
+        SELECT q.*
+          INTO v_evt
+          FROM public.writing_self_practice_quota_events q
+         WHERE q.request_id = v_cand.request_id
+           FOR UPDATE;
+        IF NOT FOUND OR v_evt.state IS DISTINCT FROM 'reserved' THEN
+            CONTINUE;
+        END IF;
+
+        IF v_evt.session_id IS NOT NULL THEN
+            SELECT s.*
+              INTO v_sess
+              FROM public.writing_self_practice_sessions s
+             WHERE s.id = v_evt.session_id
+               FOR UPDATE;
+        END IF;
+
+        v_now := pg_catalog.clock_timestamp();
+
+        IF v_evt.session_id IS NOT NULL
+           AND v_sess.id IS NOT NULL
+           AND v_sess.status = 'submitting'
+           AND v_sess.submit_request_id = v_evt.request_id
+           AND v_sess.submit_lease_expires_at IS NOT NULL
+           AND v_sess.submit_lease_expires_at > v_now THEN
+            CONTINUE;
+        END IF;
+
+        IF v_evt.provisional_essay_id IS NOT NULL THEN
+            UPDATE public.writing_essays
+               SET deleted_at = COALESCE(deleted_at, v_now)
+             WHERE id = v_evt.provisional_essay_id
+               AND is_self_practice = true
+               AND self_practice_committed = false;
+            IF FOUND THEN
+                v_essay_ids := pg_catalog.array_append(v_essay_ids, v_evt.provisional_essay_id);
+            END IF;
+        END IF;
+
+        UPDATE public.writing_self_practice_quota_events
+           SET state = 'refunded',
+               refunded_at = v_now,
+               provisional_essay_id = NULL
+         WHERE request_id = v_evt.request_id
+           AND state = 'reserved';
+
+        UPDATE public.writing_self_practice_daily_quota
+           SET used_count = GREATEST(used_count - 1, 0),
+               updated_at = v_now
+         WHERE user_id = v_evt.user_id
+           AND quota_date = v_evt.quota_date;
+
+        IF v_evt.session_id IS NOT NULL
+           AND v_sess.id IS NOT NULL
+           AND v_sess.status = 'submitting'
+           AND v_sess.submit_request_id = v_evt.request_id THEN
+            UPDATE public.writing_self_practice_sessions
+               SET status = 'in_progress',
+                   submit_request_id = NULL,
+                   submit_lease_expires_at = NULL,
+                   provisional_essay_id = NULL
+             WHERE id = v_sess.id;
+        END IF;
+
+        v_refunded := v_refunded + 1;
+    END LOOP;
+
+    RETURN jsonb_build_object(
+        'refunded_count', v_refunded,
+        'essay_ids', COALESCE(pg_catalog.to_jsonb(v_essay_ids), '[]'::jsonb)
+    );
+END;
+$$;
+
 -- ── 5. Admin writing queue snapshot: keep 7-arg signature + add v2 filter ───
 CREATE OR REPLACE FUNCTION public.fn_admin_writing_queue_page(
     p_status     text DEFAULT NULL,
@@ -1208,6 +1351,11 @@ GRANT EXECUTE ON FUNCTION public.fn_writing_self_practice_commit_flagged(uuid, u
 REVOKE ALL ON FUNCTION public.fn_writing_self_practice_reap_orphan(uuid, timestamptz)
     FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.fn_writing_self_practice_reap_orphan(uuid, timestamptz)
+    TO service_role;
+
+REVOKE ALL ON FUNCTION public.fn_writing_self_practice_reap_expired_reservations(integer)
+    FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.fn_writing_self_practice_reap_expired_reservations(integer)
     TO service_role;
 
 REVOKE ALL ON FUNCTION public.fn_admin_writing_queue_page(text, uuid, boolean, text, boolean, integer, integer)

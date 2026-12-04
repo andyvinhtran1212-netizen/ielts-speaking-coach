@@ -283,16 +283,20 @@ def get_student_with_history(student_id: str) -> dict:
     lookup_ok = _attach_cohort_memberships([student])
     student["cohort_lookup_failed"] = not lookup_ok
 
-    er = (
-        supabase_admin.table("writing_essays")
-        .select("id, task_type, status, analysis_level, created_at, delivered_at")
-        .eq("student_id", student_id)
-        .is_("deleted_at", "null")          # exclude soft-deleted from student history
-        .order("created_at", desc=True)
-        .limit(50)
-        .execute()
+    from services.writing_self_practice import filter_committed_essays, run_committed_essay_query
+
+    er = run_committed_essay_query(
+        lambda extra: (
+            supabase_admin.table("writing_essays")
+            .select(f"id, task_type, status, analysis_level, created_at, delivered_at{extra}")
+            .eq("student_id", student_id)
+            .is_("deleted_at", "null")          # exclude soft-deleted from student history
+            .order("created_at", desc=True)
+            .limit(60)
+            .execute()
+        )
     )
-    student["essay_history"] = er.data or []
+    student["essay_history"] = filter_committed_essays(er.data or [])[:50]
     # Audit 2026-07-17 đợt 3 — hoạt động Listening trong hồ sơ học viên
     # (None khi chưa kích hoạt tài khoản hoặc đọc lỗi — drawer nêu rõ).
     student["listening"] = _listening_summary(student.get("user_id"))

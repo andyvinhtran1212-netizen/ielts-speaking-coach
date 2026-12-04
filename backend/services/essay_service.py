@@ -257,17 +257,28 @@ def _schedule_requeue(
     asyncio.create_task(_run())
 
 
+_UNSET = object()
+
+
+def _apply_started_at_filter(q, expected_started_at):
+    if expected_started_at is _UNSET:
+        return q
+    if expected_started_at is None:
+        return q.is_("started_at", "null")
+    return q.eq("started_at", expected_started_at)
+
+
 async def _handle_grade_failure(
     essay_id: str, job_id: str, exc: Exception, *,
     kind: str, attempt_no: int, max_attempts: int, model: str,
     restore_status: str | None,
+    expected_started_at: str | None = None,
+    enforce_cas: bool = False,
 ) -> None:
     """Job-level failure policy for a TRANSIENT/HARD grading failure (not a
     safety block). Records the attempt, then either requeues (attempts remain —
     the next attempt may switch to the fallback model) or marks terminal-failed
     (exhausted) so the admin UI stops showing a perpetual 'đang chấm'."""
-    # Lease guard — a superseded (reaper-requeued) worker must not record/requeue/
-    # terminal-fail: that would clobber the authoritative retry's outcome.
     if not _owns_job(job_id, attempt_no):
         logger.warning(
             "[grade %s] attempt %d superseded by a newer attempt — abandoning failure",
@@ -280,15 +291,23 @@ async def _handle_grade_failure(
             "[grade %s] attempt %d/%d failed (%s) — requeueing",
             essay_id, attempt_no, max_attempts, kind,
         )
-        # Keep the essay in-flight ('grading') from the user's view; reset the
-        # job to 'queued' and bump started_at so the reaper's staleness window
-        # restarts (no double-requeue during the backoff). Best-effort: if this
-        # write itself fails, the reaper will still recover the job later — a
-        # failure here must never escape the BG task.
         try:
-            supabase_admin.table("writing_jobs").update(
-                {"status": "queued", "started_at": _now()}
-            ).eq("id", job_id).execute()
+            upd_q = (
+                supabase_admin.table("writing_jobs")
+                .update({"status": "queued", "started_at": _now()})
+                .eq("id", job_id)
+                .eq("status", "running")
+                .eq("attempt_count", attempt_no)
+            )
+            if expected_started_at is not None:
+                upd_q = upd_q.eq("started_at", expected_started_at)
+            upd_res = upd_q.execute()
+            if enforce_cas and not (upd_res.data or []):
+                logger.warning(
+                    "[grade %s] attempt %d CAS lost on requeue — skipping schedule",
+                    essay_id, attempt_no,
+                )
+                return
             _schedule_requeue(
                 essay_id, job_id,
                 delay=_JOB_REQUEUE_BACKOFF_S * (2 ** (attempt_no - 1)),
@@ -302,7 +321,17 @@ async def _handle_grade_failure(
             "[grade %s] attempt %d/%d failed (%s) — attempts exhausted, terminal",
             essay_id, attempt_no, max_attempts, kind,
         )
-        _mark_failed(essay_id, job_id, exc, kind=kind, restore_status=restore_status)
+        _mark_failed(
+            essay_id,
+            job_id,
+            exc,
+            kind=kind,
+            restore_status=restore_status,
+            expected_job_status="running",
+            expected_attempt_count=attempt_no,
+            expected_started_at=expected_started_at if expected_started_at is not None else _UNSET,
+            enforce_cas=enforce_cas,
+        )
 
 
 # ── Helpers ──────────────────────────────────────────────────────────
@@ -955,6 +984,23 @@ def compose_version(essay_id: str, *, base_version: int, picks: dict, mixed_by: 
     return upsert_composed_version(essay_id, feedback, provenance=provenance)
 
 
+def _fence_running_job_for_persist(
+    job_id: str, attempt_no: int, claim_started_at: str, persist_ts: str
+) -> bool:
+    """Refresh running job started_at under (status, attempt_count, started_at)
+    before committing writing_essays so a reaped/reclaimed attempt loses CAS."""
+    fence_res = (
+        supabase_admin.table("writing_jobs")
+        .update({"started_at": persist_ts})
+        .eq("id", job_id)
+        .eq("status", "running")
+        .eq("attempt_count", attempt_no)
+        .eq("started_at", claim_started_at)
+        .execute()
+    )
+    return bool(fence_res.data or [])
+
+
 # ── Async BG grader task ─────────────────────────────────────────────
 
 async def _bg_grade_essay(
@@ -990,15 +1036,19 @@ async def _bg_grade_essay(
     restore_status = restore_status_on_fail
     usage_run_id = str(uuid.uuid4())
 
+    claim_started_at = _now()
+    has_claimed_row = False
     try:
         jrow = (
             supabase_admin.table("writing_jobs")
-            .select("status, attempt_count, max_attempts, job_payload")
+            .select("status, attempt_count, max_attempts, started_at, job_payload")
             .eq("id", job_id).limit(1).execute()
         ).data
         observed_attempt_count = None
+        observed_started_at: Any = _UNSET
         if jrow:
             observed_attempt_count = jrow[0].get("attempt_count")
+            observed_started_at = jrow[0].get("started_at")
             attempt_no = int(observed_attempt_count or 0) + 1
             max_attempts = int(jrow[0].get("max_attempts") or max_attempts)
             if restore_status is None:
@@ -1009,15 +1059,17 @@ async def _bg_grade_essay(
         # Mark in-flight (and persist the incremented attempt counter).
         job_claim_q = supabase_admin.table("writing_jobs").update({
             "status":        "running",
-            "started_at":    _now(),
+            "started_at":    claim_started_at,
             "attempt_count": attempt_no,
         }).eq("id", job_id)
         if cas_queued:
             job_claim_q = job_claim_q.eq("status", "queued")
             if observed_attempt_count is not None:
                 job_claim_q = job_claim_q.eq("attempt_count", observed_attempt_count)
+            job_claim_q = _apply_started_at_filter(job_claim_q, observed_started_at)
         claim_res = job_claim_q.execute()
-        if cas_queued and not (claim_res.data or []):
+        has_claimed_row = bool(claim_res.data)
+        if cas_queued and not has_claimed_row:
             logger.info(
                 "[grade %s] skipping dispatch: job=%s already claimed/completed",
                 essay_id, job_id,
@@ -1266,6 +1318,22 @@ async def _bg_grade_essay(
         # writing_feedback flat columns already carry single-pass
         # tokens / cost / duration). Empty dicts skipped to avoid
         # unnecessary writes.
+        persist_ts = _now()
+        if has_claimed_row:
+            still_owner = await asyncio.to_thread(
+                _fence_running_job_for_persist,
+                job_id,
+                attempt_no,
+                claim_started_at,
+                persist_ts,
+            )
+            if not still_owner:
+                logger.warning(
+                    "[grade %s] attempt %d CAS lost before essay commit — abandoning result",
+                    essay_id, attempt_no,
+                )
+                return
+
         essay_update: dict = {"status": "graded", "error_message": None}
         if result.tier_metadata:
             essay_update["grading_tier_metadata"] = result.tier_metadata
@@ -1281,10 +1349,19 @@ async def _bg_grade_essay(
         supabase_admin.table("writing_essays").update(
             {"current_version": version},
         ).eq("id", essay_id).execute()
-        supabase_admin.table("writing_jobs").update({
-            "status":       "completed",
-            "completed_at": _now(),
-        }).eq("id", job_id).execute()
+        comp_q = (
+            supabase_admin.table("writing_jobs")
+            .update({
+                "status":       "completed",
+                "completed_at": _now(),
+            })
+            .eq("id", job_id)
+            .eq("status", "running")
+            .eq("attempt_count", attempt_no)
+        )
+        if has_claimed_row:
+            comp_q = comp_q.eq("started_at", persist_ts)
+        comp_q.execute()
 
         # W-ASSIGN-STATUS — the linked assignment follows the essay to
         # 'graded' (+ graded_at). Called only after every grade write above
@@ -1330,10 +1407,6 @@ async def _bg_grade_essay(
         )
 
     except AISafetyBlockError as exc:
-        # Safety blocks are content-driven, not transient — re-running (even on a
-        # different model) almost certainly re-blocks. Fail terminally, no
-        # requeue: don't burn attempts on un-gradeable content. Lease-guarded so a
-        # superseded worker can't clobber the authoritative retry.
         if not _owns_job(job_id, attempt_no):
             logger.warning(
                 "[grade %s] attempt %d superseded — abandoning safety-block failure",
@@ -1342,15 +1415,21 @@ async def _bg_grade_essay(
         else:
             _record_attempt_failure(job_id, attempt_no=attempt_no, model=model,
                                     kind="AISafetyBlockError", exc=exc)
-            _mark_failed(essay_id, job_id, exc, kind="AISafetyBlockError",
-                         restore_status=restore_status)
+            _mark_failed(
+                essay_id, job_id, exc, kind="AISafetyBlockError",
+                restore_status=restore_status,
+                expected_job_status="running",
+                expected_attempt_count=attempt_no,
+                expected_started_at=claim_started_at,
+                enforce_cas=has_claimed_row,
+            )
     except (APIRetryFailedError, InvalidJSONError, UngroundedWritingFeedbackError) as exc:
-        # API/response validation failure — requeue if attempts remain (final attempt
-        # switches to the fallback model), else terminal.
         await _handle_grade_failure(
             essay_id, job_id, exc, kind=type(exc).__name__,
             attempt_no=attempt_no, max_attempts=max_attempts, model=model,
             restore_status=restore_status,
+            expected_started_at=claim_started_at,
+            enforce_cas=has_claimed_row,
         )
     except Exception as exc:  # noqa: BLE001 — last-resort failure capture
         logger.exception("[grade %s] unexpected failure", essay_id)
@@ -1358,6 +1437,8 @@ async def _bg_grade_essay(
             essay_id, job_id, exc, kind="UnexpectedError",
             attempt_no=attempt_no, max_attempts=max_attempts, model=model,
             restore_status=restore_status,
+            expected_started_at=claim_started_at,
+            enforce_cas=has_claimed_row,
         )
 
 
@@ -1375,45 +1456,56 @@ def _mark_failed(
     restore_status: str | None = None,
     expected_job_status: str | None = None,
     expected_attempt_count: int | None = None,
+    expected_started_at: Any = _UNSET,
+    enforce_cas: bool | None = None,
 ) -> bool:
     """Idempotent failure-state writer. Best-effort — never re-raises.
 
-    regrade-resilience: when `restore_status` is a valid prior good state, the
-    essay is restored to it (a failed REGRADE keeps its delivered/reviewed/graded
-    prior version instead of stranding in 'failed'); otherwise → 'failed'
-    (first-grade, or an unexpected capture). error_message is always set for
-    diagnosis; regrade_count is NOT touched (already bumped — D1 attempts incl.
-    failures). The writing_jobs row is always marked 'failed'.
-
-    Sprint W-MM: error_log is NOT written here — the per-attempt failure history
-    is appended by `_record_attempt_failure` (called before every _mark_failed),
-    so the full attempt ledger survives the terminal write instead of being
-    overwritten by a single entry."""
+    When ``enforce_cas`` is True, fences ownership on ``writing_jobs`` via a
+    ``started_at`` CAS update (keeping ``status`` reaper-eligible) BEFORE
+    mutating ``writing_essays``, and marks ``writing_jobs.status = 'failed'``
+    LAST so an essay write failure never strands an essay out of reaper scope.
+    """
     msg = f"{kind}: {exc}"[:1000]  # truncate to keep error_message bounded
     essay_status = restore_status if restore_status in _RESTORABLE_STATUSES else "failed"
-    has_cas = expected_job_status is not None or expected_attempt_count is not None
+    has_cas = (
+        expected_job_status is not None
+        or expected_attempt_count is not None
+        or expected_started_at is not _UNSET
+    )
+    if enforce_cas is None:
+        enforce_cas = has_cas
+    fence_ts = _now()
     try:
-        if has_cas:
-            job_q = supabase_admin.table("writing_jobs").update({
-                "status":       "failed",
-                "completed_at": _now(),
+        if enforce_cas and has_cas:
+            fence_q = supabase_admin.table("writing_jobs").update({
+                "started_at": fence_ts,
             }).eq("id", job_id)
             if expected_job_status:
-                job_q = job_q.eq("status", expected_job_status)
+                fence_q = fence_q.eq("status", expected_job_status)
             if expected_attempt_count is not None:
-                job_q = job_q.eq("attempt_count", expected_attempt_count)
-            job_res = job_q.execute()
-            if not (job_res.data or []):
+                fence_q = fence_q.eq("attempt_count", expected_attempt_count)
+            fence_q = _apply_started_at_filter(fence_q, expected_started_at)
+            fence_res = fence_q.execute()
+            if not (fence_res.data or []):
                 return False
+
         supabase_admin.table("writing_essays").update({
             "status":        essay_status,
             "error_message": msg,
         }).eq("id", essay_id).execute()
-        if not has_cas:
-            supabase_admin.table("writing_jobs").update({
-                "status":       "failed",
-                "completed_at": _now(),
-            }).eq("id", job_id).execute()
+
+        final_q = supabase_admin.table("writing_jobs").update({
+            "status":       "failed",
+            "completed_at": _now(),
+        }).eq("id", job_id)
+        if enforce_cas and has_cas:
+            if expected_job_status:
+                final_q = final_q.eq("status", expected_job_status)
+            if expected_attempt_count is not None:
+                final_q = final_q.eq("attempt_count", expected_attempt_count)
+            final_q = final_q.eq("started_at", fence_ts)
+        final_q.execute()
     except Exception as inner:
         logger.error("[grade %s] failure-state write also failed: %s", essay_id, inner)
         return False
@@ -1539,6 +1631,36 @@ def _reap_uncommitted_self_practice_orphans_sync(now: datetime) -> None:
                 break
             logger.warning("[writing-reaper] orphan cleanup skipped essay=%s: %s", oid, exc)
 
+    # [M1/R3-prestage] Sweep expired 'reserved' quota_events (including pre-stage crashes
+    # where provisional_essay_id IS NULL) under the same DB advisory lock.
+    try:
+        pre_res = supabase_admin.rpc("fn_writing_self_practice_reap_expired_reservations", {
+            "p_limit": 50,
+        }).execute().data
+        pre_data = _unwrap_rpc(pre_res)
+        for pid in (pre_data.get("essay_ids") or []):
+            if not pid:
+                continue
+            rel_status = credits.release_for_resource_verified(
+                WRITING_CREDIT_RESOURCE, str(pid), "request_failed",
+            )
+            if rel_status != "failed":
+                (
+                    supabase_admin.table("writing_essays")
+                    .delete()
+                    .eq("id", str(pid))
+                    .eq("is_self_practice", True)
+                    .eq("self_practice_committed", False)
+                    .execute()
+                )
+    except Exception as exc:  # noqa: BLE001 — pre-515 DBs stay safe
+        msg = str(exc).lower()
+        if not (
+            "fn_writing_self_practice_reap_expired_reservations" in msg
+            and ("does not exist" in msg or "could not find" in msg or "pgrst202" in msg or "42883" in msg)
+        ):
+            logger.warning("[writing-reaper] expired reservation sweep skipped: %s", exc)
+
 
 async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
     """Recover grading jobs orphaned by a process death (Railway restart / OOM /
@@ -1640,6 +1762,8 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
                     upd_q = upd_q.eq("status", job["status"])
                 if job.get("attempt_count") is not None:
                     upd_q = upd_q.eq("attempt_count", attempt_no)
+                if "started_at" in job:
+                    upd_q = _apply_started_at_filter(upd_q, job.get("started_at"))
                 upd_res = upd_q.execute()
                 if not (upd_res.data or []):
                     summary["skipped"] += 1
@@ -1663,6 +1787,8 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
                     restore_status=job_restore,
                     expected_job_status=job.get("status"),
                     expected_attempt_count=attempt_no if job.get("attempt_count") is not None else None,
+                    expected_started_at=job["started_at"] if "started_at" in job else _UNSET,
+                    enforce_cas=True,
                 )
                 if not marked:
                     summary["skipped"] += 1
@@ -2094,6 +2220,8 @@ def get_essay_with_feedback(essay_id: str) -> dict:
     if not er.data:
         raise HTTPException(404, "Essay not found")
     essay = dict(er.data[0])
+    if essay.get("self_practice_committed") is False:
+        raise HTTPException(404, "Essay not found")
 
     # Legacy rows created before image snapshotting may borrow the source
     # prompt's current image. Once a snapshot exists it is immutable evidence:
@@ -2262,19 +2390,24 @@ def get_essay_render_context(essay_id: str) -> dict:
         }
     Raises 404 when essay or feedback row is missing.
     """
-    er = (
-        supabase_admin.table("writing_essays")
-        .select(
-            "id, student_id, task_type, prompt_text, essay_text, status"
+    from services.writing_self_practice import filter_committed_essays, run_committed_essay_query
+
+    er = run_committed_essay_query(
+        lambda extra: (
+            supabase_admin.table("writing_essays")
+            .select(
+                f"id, student_id, task_type, prompt_text, essay_text, status{extra}"
+            )
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")          # soft-deleted → 404 (no render/export)
+            .limit(1)
+            .execute()
         )
-        .eq("id", essay_id)
-        .is_("deleted_at", "null")          # soft-deleted → 404 (no render/export)
-        .limit(1)
-        .execute()
     )
-    if not er.data:
+    er_rows = filter_committed_essays(er.data or [])
+    if not er_rows:
         raise HTTPException(404, "Essay not found")
-    essay = er.data[0]
+    essay = er_rows[0]
 
     fr = (
         supabase_admin.table("writing_feedback_current")   # GV-1a: current version
@@ -2332,20 +2465,25 @@ def get_essay_status(essay_id: str) -> dict:
     status page can show "đã thử lại N lần" and which model failed — the
     per-essay reliability data persisted by the reaper / requeue path.
     """
-    er = (
-        supabase_admin.table("writing_essays")
-        .select(
-            "id, status, error_message, analysis_level, "
-            "selected_model, grading_tier, created_at"
+    from services.writing_self_practice import filter_committed_essays, run_committed_essay_query
+
+    er = run_committed_essay_query(
+        lambda extra: (
+            supabase_admin.table("writing_essays")
+            .select(
+                f"id, status, error_message, analysis_level, "
+                f"selected_model, grading_tier, created_at{extra}"
+            )
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")          # soft-deleted → 404
+            .limit(1)
+            .execute()
         )
-        .eq("id", essay_id)
-        .is_("deleted_at", "null")          # soft-deleted → 404
-        .limit(1)
-        .execute()
     )
-    if not er.data:
+    er_rows = filter_committed_essays(er.data or [])
+    if not er_rows:
         raise HTTPException(404, "Essay not found")
-    essay = er.data[0]
+    essay = er_rows[0]
 
     grading_tier = essay.get("grading_tier") or "standard"
     eta = estimate_eta_seconds(
@@ -2417,24 +2555,24 @@ def get_student_summary(student_id: str) -> dict:
         raise HTTPException(404, "Student not found")
     student = sr.data[0]
 
-    essays_resp = (
-        supabase_admin.table("writing_essays")
-        .select(
-            "id, status, is_flagged, task_type, created_at, delivered_at, "
-            "regrade_count, last_regraded_at, "
-            # GV-1a: embed the CURRENT version via the view; aliased back to the
-            # `writing_feedback` key so the to-one result (a dict, not an array)
-            # flows to existing consumers (this fn's avg-band calc + the admin
-            # students FE _bandFromEssay) unchanged — both already handle a dict.
-            "writing_feedback:writing_feedback_current(overall_band_score)"
+    from services.writing_self_practice import filter_committed_essays, run_committed_essay_query
+
+    essays_resp = run_committed_essay_query(
+        lambda extra: (
+            supabase_admin.table("writing_essays")
+            .select(
+                "id, status, is_flagged, task_type, created_at, delivered_at, "
+                f"regrade_count, last_regraded_at{extra}, "
+                "writing_feedback:writing_feedback_current(overall_band_score)"
+            )
+            .eq("student_id", str(student_id))
+            .is_("deleted_at", "null")
+            .order("created_at", desc=True)
+            .limit(40)
+            .execute()
         )
-        .eq("student_id", str(student_id))
-        .is_("deleted_at", "null")
-        .order("created_at", desc=True)
-        .limit(20)
-        .execute()
     )
-    essays = essays_resp.data or []
+    essays = filter_committed_essays(essays_resp.data or [])[:20]
 
     assignments_resp = (
         supabase_admin.table("writing_assignments")

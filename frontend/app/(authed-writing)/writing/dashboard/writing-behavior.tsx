@@ -72,6 +72,7 @@ import {
 import {
   fetchSelfPracticeEligibility,
   openSelfPracticeSession,
+  recordSelfPracticePaste,
   renderSelfPracticeBanner,
   saveSelfPracticeDraft,
   submitSelfPracticeFromModal,
@@ -1497,7 +1498,7 @@ function setupAntiPaste(textarea: HTMLTextAreaElement, ms: ModalState, on: Liste
       ev.preventDefault();
       showModalNotice('warning', 'Không dán được đoạn dài ' + len + ' ký tự. Bạn hãy tự gõ bài.');
       if (ms.selfPractice) {
-        ms.selfPractice.pasteEvents.push({ char_count: len, timestamp: new Date().toISOString() });
+        recordSelfPracticePaste(ms.selfPractice, { char_count: len, timestamp: new Date().toISOString() });
         return;
       }
       if (ms.assignmentId) {
@@ -1514,7 +1515,7 @@ function setupAntiPaste(textarea: HTMLTextAreaElement, ms: ModalState, on: Liste
     }
 
     if (len > PASTE_LOG_THRESHOLD && ms.selfPractice) {
-      ms.selfPractice.pasteEvents.push({ char_count: len, timestamp: new Date().toISOString() });
+      recordSelfPracticePaste(ms.selfPractice, { char_count: len, timestamp: new Date().toISOString() });
       return;
     }
 

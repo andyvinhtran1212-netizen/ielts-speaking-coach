@@ -22,7 +22,27 @@ export type SelfPracticeModalSession = {
   pasteEvents: SelfPracticePasteEvent[];
   pendingRequestId: string | null;
   pendingText: string | null;
+  saveSeq?: number;
+  saveQueue?: Promise<void> | null;
 };
+
+export function recordSelfPracticePaste(
+  sp: SelfPracticeModalSession,
+  evt: SelfPracticePasteEvent,
+  maxEvents = 200,
+) {
+  sp.pasteEvents.push(evt);
+  while (sp.pasteEvents.length > maxEvents) {
+    // Drop the oldest non-suspicious (<50 char) paste first so suspicious
+    // high-char events stay preserved inside the 200-entry PATCH /draft cap.
+    const idx = sp.pasteEvents.findIndex((item) => Number(item?.char_count || 0) < 50);
+    if (idx >= 0) {
+      sp.pasteEvents.splice(idx, 1);
+    } else {
+      sp.pasteEvents.shift();
+    }
+  }
+}
 
 export type SelfPracticeUiHooks = {
   $: (id: string) => HTMLElement | null;
@@ -293,35 +313,48 @@ export async function saveSelfPracticeDraft(ms: any, hooks: SelfPracticeUiHooks)
   const { $, hideDraftSaveError, showDraftSaveError } = hooks;
   const generation = ms.openGeneration;
   const isCurrent = () => !ms.dead && ms.workspaceReady && ms.openGeneration === generation && ms.selfPractice === sp;
+  const seq = (sp.saveSeq = (sp.saveSeq || 0) + 1);
+  const prev = sp.saveQueue;
 
-  const pending = $('modal-save-pending');
-  const saved = $('modal-save-status');
-  const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
-  if (pending) pending.classList.remove('hidden');
-  if (saved) saved.classList.add('hidden');
-
-  try {
-    const reply: any = await (window as any).api.patch(
-      `/api/writing/self-practice/sessions/${encodeURIComponent(sp.sessionId)}/draft`,
-      {
-        draft_text: textarea ? textarea.value || '' : '',
-        elapsed_seconds: currentSelfPracticeElapsed(sp),
-        paste_events: sp.pasteEvents,
-      },
-    );
+  const execSave = async () => {
     if (!isCurrent()) return;
-    if (!reply || reply.session_id !== sp.sessionId) {
-      throw new Error('Máy chủ chưa xác nhận bản nháp.');
+    const pending = $('modal-save-pending');
+    const saved = $('modal-save-status');
+    const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
+    if (pending) pending.classList.remove('hidden');
+    if (saved) saved.classList.add('hidden');
+
+    try {
+      const reply: any = await (window as any).api.patch(
+        `/api/writing/self-practice/sessions/${encodeURIComponent(sp.sessionId)}/draft`,
+        {
+          draft_text: textarea ? textarea.value || '' : '',
+          elapsed_seconds: currentSelfPracticeElapsed(sp),
+          paste_events: sp.pasteEvents.slice(-200),
+        },
+      );
+      if (!isCurrent()) return;
+      if (!reply || reply.session_id !== sp.sessionId) {
+        throw new Error('Máy chủ chưa xác nhận bản nháp.');
+      }
+      if (seq !== sp.saveSeq) return;
+      if (pending) pending.classList.add('hidden');
+      if (saved) saved.classList.remove('hidden');
+      hideDraftSaveError();
+      setTimeout(() => { if (isCurrent() && seq === sp.saveSeq && saved) saved.classList.add('hidden'); }, 2000);
+    } catch (err: any) {
+      if (!isCurrent() || seq !== sp.saveSeq) return;
+      if (pending) pending.classList.add('hidden');
+      showDraftSaveError('Không lưu được bản nháp: ' + errDetail(err).message);
     }
-    if (pending) pending.classList.add('hidden');
-    if (saved) saved.classList.remove('hidden');
-    hideDraftSaveError();
-    setTimeout(() => { if (isCurrent() && saved) saved.classList.add('hidden'); }, 2000);
-  } catch (err: any) {
-    if (!isCurrent()) return;
-    if (pending) pending.classList.add('hidden');
-    showDraftSaveError('Không lưu được bản nháp: ' + errDetail(err).message);
-  }
+  };
+
+  const run = prev ? prev.catch(() => {}).then(execSave) : execSave();
+  const tracked = run.finally(() => {
+    if (sp.saveQueue === tracked) sp.saveQueue = null;
+  });
+  sp.saveQueue = tracked;
+  await tracked;
 }
 
 async function reconcileSelfPracticeSubmission(

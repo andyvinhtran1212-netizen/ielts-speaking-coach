@@ -249,8 +249,20 @@ def _repeated_errors(person: Person) -> Optional[list[dict]]:
     if not person.student_id:
         return None
     sid = person.student_id
-    essays = [str(e["id"]) for e in _paged(lambda: supabase_admin.table("writing_essays").select("id")
-                                           .eq("student_id", sid).is_("deleted_at", "null")) if e.get("id")]
+    from services.writing_self_practice import filter_committed_essays, run_committed_essay_query
+
+    essays = [
+        str(e["id"])
+        for e in filter_committed_essays(
+            run_committed_essay_query(
+                lambda extra: _paged(
+                    lambda: supabase_admin.table("writing_essays").select(f"id{extra}")
+                    .eq("student_id", sid).is_("deleted_at", "null")
+                )
+            )
+        )
+        if e.get("id")
+    ]
     rows: list[dict] = []
     for chunk in _chunks(essays):
         rows.extend(_paged(lambda c=chunk: supabase_admin.table("writing_feedback_current")   # GV-1a: current only

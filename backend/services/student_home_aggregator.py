@@ -254,7 +254,11 @@ def _build_writing(sb, user_id: str, account_name: str = "") -> Dict[str, Any]:
 
     student_id = student["id"]
 
-    from services.writing_self_practice import filter_committed_essays, run_committed_essay_query
+    from services.writing_self_practice import (
+        count_uncommitted_essays,
+        filter_committed_essays,
+        run_committed_essay_query,
+    )
 
     essays_res = run_committed_essay_query(
         lambda extra: (
@@ -267,11 +271,10 @@ def _build_writing(sb, user_id: str, account_name: str = "") -> Dict[str, Any]:
             .execute()
         )
     )
-    raw_rows = essays_res.data or []
-    uncommitted_n = sum(1 for r in raw_rows if r.get("self_practice_committed") is False)
-    rows = filter_committed_essays(raw_rows)
+    rows = filter_committed_essays(essays_res.data or [])
+    uncommitted_total = count_uncommitted_essays(sb, student_id=str(student_id))
     total = (
-        max(0, essays_res.count - uncommitted_n)
+        max(0, essays_res.count - uncommitted_total)
         if essays_res.count is not None
         else len(rows)
     )

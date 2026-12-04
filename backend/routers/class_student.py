@@ -426,10 +426,19 @@ def _writing_review_evidence(rows: list[Dict[str, Any]]) -> tuple[dict, dict]:
     process's response at all. Raises on a failed read; the caller degrades."""
     essay_ids = list({r["essay_id"] for r in rows
                       if r.get("submitted_at") and r.get("essay_id")})
+    from services.writing_self_practice import filter_committed_essays, run_committed_essay_query
+
     essays: dict = {}
     for chunk in (essay_ids[i:i + _ID_CHUNK] for i in range(0, len(essay_ids), _ID_CHUNK)):
-        for e in (supabase_admin.table("writing_essays").select("id, status")
-                  .in_("id", chunk).is_("deleted_at", "null").execute().data) or []:
+        erows = filter_committed_essays(
+            run_committed_essay_query(
+                lambda extra, ch=chunk: (
+                    supabase_admin.table("writing_essays").select(f"id, status{extra}")
+                    .in_("id", ch).is_("deleted_at", "null").execute()
+                )
+            ).data or []
+        )
+        for e in erows:
             essays[e["id"]] = e
     delivered = [eid for eid, e in essays.items() if e.get("status") == "delivered"]
     bands: dict = {}

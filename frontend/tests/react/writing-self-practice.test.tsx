@@ -431,4 +431,66 @@ describe('WRITINGSELF-0106 (D-020) dashboard & result UI', () => {
     fireEvent.click(document.getElementById('modal-close')!);
     resolveDelayedElig?.({ enabled: true, eligible: true, limit: 3, used: 3, remaining: 0, active_sessions: [] });
   });
+
+  it('serializes draft saves across delayed autosave + 429 flush and caps pasteEvents at 200 preserving >=50 events (M3/M5-fe)', async () => {
+    const {
+      recordSelfPracticePaste,
+      saveSelfPracticeDraft,
+    } = await import('../../app/(authed-writing)/writing/dashboard/writing-self-practice-behavior');
+
+    const sp: any = {
+      sessionId: 'sp-seq',
+      promptId: 'p-1',
+      startedAtMs: Date.now() - 5000,
+      elapsedBase: 0,
+      pasteEvents: [],
+      pendingRequestId: null,
+      pendingText: null,
+    };
+    for (let i = 0; i < 204; i += 1) {
+      recordSelfPracticePaste(sp, { char_count: 10, timestamp: `2026-12-04T00:00:${i}` });
+      if (i === 5 || i === 150) {
+        recordSelfPracticePaste(sp, { char_count: 80, timestamp: `2026-12-04T00:01:${i}` });
+      }
+    }
+    expect(sp.pasteEvents.length).toBe(200);
+    expect(sp.pasteEvents.filter((e: any) => e.char_count >= 50).length).toBe(2);
+
+    const textarea = document.createElement('textarea');
+    textarea.id = 'modal-essay-textarea';
+    textarea.value = 'Draft v1';
+    document.body.appendChild(textarea);
+
+    const sentTexts: string[] = [];
+    let resolveFirstPatch: ((v: any) => void) | null = null;
+    const api = {
+      patch: vi.fn((_path: string, body: any) => {
+        sentTexts.push(body.draft_text);
+        if (sentTexts.length === 1) {
+          return new Promise((res) => { resolveFirstPatch = res; });
+        }
+        return Promise.resolve({ session_id: 'sp-seq', word_count: 3, elapsed_seconds: 6 });
+      }),
+    };
+    Object.defineProperty(window, 'api', { configurable: true, value: api });
+
+    const ms: any = { selfPractice: sp, workspaceReady: true, dead: false, openGeneration: 1 };
+    const hooks: any = {
+      $: (id: string) => document.getElementById(id),
+      hideDraftSaveError: vi.fn(),
+      showDraftSaveError: vi.fn(),
+    };
+
+    const p1 = saveSelfPracticeDraft(ms, hooks);
+    expect(sentTexts).toEqual(['Draft v1']);
+    // While autosave #1 is still in flight, user edits and 429 flush runs saveSelfPracticeDraft #2.
+    textarea.value = 'Draft v2 after 429';
+    const p2 = saveSelfPracticeDraft(ms, hooks);
+    // #2 does not race ahead of #1; it runs strictly after #1 and sends the latest text.
+    expect(sentTexts).toEqual(['Draft v1']);
+    resolveFirstPatch?.({ session_id: 'sp-seq', word_count: 2, elapsed_seconds: 5 });
+    await Promise.all([p1, p2]);
+    expect(sentTexts).toEqual(['Draft v1', 'Draft v2 after 429']);
+    textarea.remove();
+  });
 });

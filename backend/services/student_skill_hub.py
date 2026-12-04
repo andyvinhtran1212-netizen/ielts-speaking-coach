@@ -512,11 +512,14 @@ def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
         student_ids = _student_ids(sb, user_id)
         if not student_ids:
             return []
+        from services.writing_self_practice import filter_committed_essays
+
         # "*" so the history still reads before migration 384 adds review_mode
         # on a database (absent column = the review flow, like NULL).
-        rows = (sb.table("writing_essays").select("*")
-                .in_("student_id", student_ids).is_("deleted_at", "null").is_("sitting_id", "null")
-                .order("created_at", desc=True).limit(HISTORY_LIMIT).execute()).data or []
+        raw_rows = (sb.table("writing_essays").select("*")
+                    .in_("student_id", student_ids).is_("deleted_at", "null").is_("sitting_id", "null")
+                    .order("created_at", desc=True).limit(HISTORY_LIMIT + 10).execute()).data or []
+        rows = filter_committed_essays(raw_rows)[:HISTORY_LIMIT]
         delivered = [str(r["id"]) for r in rows if r.get("status") == "delivered"]
         bands: Dict[str, float] = {}
         if delivered:

@@ -242,6 +242,45 @@ def _bucket_students_by_cohort(students: list[dict], cohort_name_by_id: dict[str
 # ── Endpoint ──────────────────────────────────────────────────────────
 
 
+def _uncommitted_essay_stats_sync(iso_30d: str) -> tuple[int, int, set[str], list[tuple[str, Exception]]]:
+    """Count uncommitted provisional self-practice essays in a worker thread
+    (matches `test_no_sync_io_in_async.py` allowlist for `get_admin_overview`)."""
+    from services.writing_self_practice import count_uncommitted_essays, is_missing_column_error
+
+    failures: list[tuple[str, Exception]] = []
+    uncommitted_total = 0
+    uncommitted_pending = 0
+    recent_ids: set[str] = set()
+
+    try:
+        rows = (
+            supabase_admin.table("writing_essays")
+            .select("id")
+            .is_("deleted_at", "null")
+            .gte("created_at", iso_30d)
+            .eq("self_practice_committed", False)
+            .execute()
+            .data
+            or []
+        )
+        recent_ids = {str(r["id"]) for r in rows if r.get("id") is not None}
+    except Exception as exc:
+        if not is_missing_column_error(exc, "self_practice_committed"):
+            failures.append(("essays_recent", exc))
+
+    try:
+        uncommitted_total = count_uncommitted_essays(supabase_admin)
+    except Exception as exc:
+        failures.append(("essays_total", exc))
+
+    try:
+        uncommitted_pending = count_uncommitted_essays(supabase_admin, undelivered_only=True)
+    except Exception as exc:
+        failures.append(("essays_pending", exc))
+
+    return uncommitted_total, uncommitted_pending, recent_ids, failures
+
+
 @router.get("/admin/overview", response_model=AdminOverviewOut)
 async def get_admin_overview(authorization: str | None = Header(default=None)):
     """Cross-module dashboard aggregator. Admin only. Cache-Control: 300s."""
@@ -286,7 +325,7 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
         "sessions_total", partial_failures,
     )
 
-    # Writing essays + pending feedback signal.
+    # Writing essays + pending feedback signal (exclude uncommitted provisional self-practice).
     essays_recent = _safe_select(
         supabase_admin.table("writing_essays")
         .select("id, student_id, status, delivered_at, created_at")
@@ -294,19 +333,28 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
         .gte("created_at", iso_30d),
         "essays_recent", partial_failures,
     )
-    essays_total = _safe_count(
+    essays_total_raw = _safe_count(
         supabase_admin.table("writing_essays")
         .select("id", count="exact", head=True)
         .is_("deleted_at", "null"),
         "essays_total", partial_failures,
     )
-    essays_pending = _safe_count(
+    essays_pending_raw = _safe_count(
         supabase_admin.table("writing_essays")
         .select("id", count="exact", head=True)
         .is_("deleted_at", "null")
         .is_("delivered_at", "null"),
         "essays_pending", partial_failures,
     )
+    uncommitted_total, uncommitted_pending, uncommitted_recent_ids, uncommitted_failures = await run_in_threadpool(
+        _uncommitted_essay_stats_sync, iso_30d
+    )
+    for block_name, exc in uncommitted_failures:
+        _record_partial(partial_failures, block_name, exc)
+    if uncommitted_recent_ids:
+        essays_recent = [r for r in essays_recent if str(r.get("id")) not in uncommitted_recent_ids]
+    essays_total = max(0, essays_total_raw - uncommitted_total) if essays_total_raw is not None else None
+    essays_pending = max(0, essays_pending_raw - uncommitted_pending) if essays_pending_raw is not None else None
 
     # Listening attempts (last 30d for activity + avg) + total count.
     # Nguồn: listening_test_attempts — nơi lesson/mini + drill + full test
