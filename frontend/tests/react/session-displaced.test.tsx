@@ -391,6 +391,141 @@ describe('AuthProvider on session_displaced', () => {
     delete (window as any).__AVER_RUNTIME_CONFIG__;
     delete (window as any).api;
   });
+
+  it('does not invoke shared GoTrueClient.signOut and preserves new session in client and storage if switch occurs during final storage cleanup', async () => {
+    stubLocation();
+    vi.resetModules();
+    delete (window as any).api;
+    (window as any).__AVER_RUNTIME_CONFIG__ = { apiBase: 'https://api.test' };
+    await import('@/public/js/api.js');
+
+    const b64 = (obj: Record<string, unknown>) =>
+      btoa(JSON.stringify(obj)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const makeJwt = (sub: string, sessionId: string) =>
+      `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub, session_id: sessionId, exp: Math.floor(Date.now() / 1000) + 3600 })}.sig`;
+
+    const tokenA = makeJwt('user-A', 'sid-A');
+    const tokenB = makeJwt('user-B', 'sid-B');
+    const storageKey = 'sb-real-cleanup-auth-token';
+
+    let resolveVerifierRemove!: () => void;
+    let armCleanupPause = false;
+    let verifierRemovePaused = false;
+    const wrappedStorage = {
+      getItem: (key: string) => window.localStorage.getItem(key),
+      setItem: (key: string, value: string) => { window.localStorage.setItem(key, value); },
+      removeItem: async (key: string) => {
+        window.localStorage.removeItem(key);
+        if (armCleanupPause && key === `${storageKey}-code-verifier` && !verifierRemovePaused) {
+          verifierRemovePaused = true;
+          await new Promise<void>((resolve) => { resolveVerifierRemove = resolve; });
+        }
+      },
+    };
+
+    const customFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/auth/v1/logout')) {
+        return new Response(null, { status: 204 });
+      }
+      if (url.includes('/auth/v1/user')) {
+        const auth = String((init?.headers as Record<string, string>)?.Authorization || '');
+        const id = auth.includes(tokenB) ? 'user-B' : 'user-A';
+        return new Response(JSON.stringify({ id, email: `${id}@example.com` }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify({ detail: { error_code: 'session_displaced', displaced_at: '2026-12-04T00:10:00Z' } }),
+        { status: 401, headers: { 'content-type': 'application/json' } },
+      );
+    });
+    vi.stubGlobal('fetch', customFetch);
+
+    const realClient = new GoTrueClient({
+      url: 'https://example.supabase.co/auth/v1',
+      storageKey,
+      storage: wrappedStorage as any,
+      autoRefreshToken: false,
+      persistSession: true,
+      detectSessionInUrl: false,
+      fetch: customFetch as any,
+    });
+    const sharedSignOutSpy = vi.spyOn(realClient, 'signOut');
+    await realClient.setSession({ access_token: tokenA, refresh_token: 'ref-A' });
+
+    const navReplace = vi.fn();
+    Object.defineProperty(window, 'getSupabase', {
+      configurable: true,
+      writable: true,
+      value: () => ({ auth: realClient }),
+    });
+    const realWin = window;
+    vi.stubGlobal('window', new Proxy(realWin, {
+      get: (target, key) => (key === 'location'
+        ? {
+            get pathname() { return realWin.location.pathname; },
+            get search() { return realWin.location.search; },
+            get hash() { return realWin.location.hash; },
+            get origin() { return realWin.location.origin; },
+            replace: navReplace,
+          }
+        : Reflect.get(target, key, target)),
+      set: (target, key, value) => Reflect.set(target, key, value, target),
+    }));
+
+    render(<AuthProvider><View /></AuthProvider>);
+    await screen.findByText('signed-in:user-A');
+
+    // Trigger A's displacement: token revoke finishes, then cleanup suspends on storage removal.
+    armCleanupPause = true;
+    await act(async () => {
+      await (window as any).api.get('/api/me');
+      for (let i = 0; i < 6; i += 1) await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(verifierRemovePaused).toBe(true);
+    expect(sharedSignOutSpy).not.toHaveBeenCalled();
+
+    // While A's old task is in storage cleanup, B signs in on the shared GoTrueClient.
+    await act(async () => {
+      await realClient.setSession({ access_token: tokenB, refresh_token: 'ref-B' });
+      for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0));
+    });
+    await screen.findByText('signed-in:user-B');
+
+    // Old cleanup resumes: must abort without calling shared client.signOut or wiping B in client/storage.
+    await act(async () => {
+      resolveVerifierRemove();
+      for (let i = 0; i < 6; i += 1) await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(sharedSignOutSpy).not.toHaveBeenCalled();
+    const afterCleanup = await realClient.getSession();
+    expect(afterCleanup.data.session?.user?.id).toBe('user-B');
+    expect(afterCleanup.data.session?.access_token).toBe(tokenB);
+    expect(localStorage.getItem(storageKey)).toContain(tokenB);
+    expect(sessionStorage.getItem('aver:session-displaced:v1')).toBeNull();
+    expect(navReplace).not.toHaveBeenCalled();
+    await screen.findByText('signed-in:user-B');
+
+    // Now B itself is displaced (no subsequent switch): cleanup completes without shared signOut().
+    const chromeSignedOut = vi.fn();
+    document.addEventListener('av-chrome-signed-out', chromeSignedOut);
+    await act(async () => {
+      await (window as any).api.get('/api/me');
+      for (let i = 0; i < 8; i += 1) await new Promise((r) => setTimeout(r, 0));
+    });
+    document.removeEventListener('av-chrome-signed-out', chromeSignedOut);
+
+    expect(sharedSignOutSpy).not.toHaveBeenCalled();
+    expect(chromeSignedOut).toHaveBeenCalledTimes(1);
+    expect((await realClient.getSession()).data.session).toBeNull();
+    expect(localStorage.getItem(storageKey)).toBeNull();
+    expect(navReplace).toHaveBeenCalledWith('/login?notice=displaced');
+    delete (window as any).__AVER_RUNTIME_CONFIG__;
+    delete (window as any).api;
+  });
 });
 
 describe('/login screen 8c', () => {

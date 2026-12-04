@@ -510,6 +510,16 @@ export function AuthProvider({
             && current.epoch === expectedEpoch + 1
           );
         },
+        onLocalSignedOut: () => {
+          if (disposed) return;
+          const current = activeAuthRef.current;
+          const sameSid = !expectedSessionId || !current.sessionId || current.sessionId === expectedSessionId;
+          if (current.epoch !== expectedEpoch || current.accountId !== expectedAccountId || !sameSid) {
+            return;
+          }
+          applySession(null);
+          document.dispatchEvent(new CustomEvent('av-chrome-signed-out', { bubbles: true, composed: true }));
+        },
         onAbort: () => {
           if (
             !disposed
