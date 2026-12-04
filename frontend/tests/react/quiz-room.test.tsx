@@ -314,4 +314,54 @@ describe('D-022 return_to course lesson link on summary', () => {
     expect(patchMock.mock.calls[2][0]).toBe(firstEndUrl);
     expect(patchMock.mock.calls[2][1]).toEqual(firstEndBody);
   });
+
+  it('keeps session open instead of sending paused when initial outbox flush fails, then flushes answers before completing on retry', async () => {
+    const lessonUuid = '22222222-0000-0000-0000-000000000002';
+    scope.params = new URLSearchParams(`bank=${BANK_ID}&course_lesson_id=${lessonUuid}&return_to=/course/learn/C1/B02`);
+    const events: string[] = [];
+    let failProgress = true;
+    progress = vi.fn(async () => {
+      if (failProgress) throw Object.assign(new Error('progress offline'), { status: 503 });
+      events.push('progress');
+      return { ok: true };
+    });
+    const patchMock = vi.fn(async (_url: string, body: Record<string, unknown>) => {
+      events.push(`end:${String(body.ended_by)}`);
+      return { id: SESSION_ID, ended_by: 'completed' };
+    });
+    (window as any).api.patchWith = patchMock;
+
+    render(<QuizPlayer />);
+    await finishRound();
+
+    expect(await screen.findByText(/Chưa xác nhận lưu hết tiến độ/)).toBeTruthy();
+    expect(patchMock).not.toHaveBeenCalled();
+
+    failProgress = false;
+    events.length = 0;
+    fireEvent.click(await screen.findByRole('button', { name: 'Thử lưu lại' }));
+    await waitFor(() => expect(screen.queryByText(/Chưa xác nhận lưu hết tiến độ/)).toBeNull());
+    expect(patchMock).toHaveBeenCalledTimes(1);
+    expect(patchMock.mock.calls[0][1]).toMatchObject({ ended_by: 'completed' });
+    expect(events.at(-1)).toBe('end:completed');
+    expect(events).toContain('progress');
+  });
+
+  it('keeps unconfirmed-save warning when server returns ended_by=paused on retry', async () => {
+    const lessonUuid = '22222222-0000-0000-0000-000000000002';
+    scope.params = new URLSearchParams(`bank=${BANK_ID}&course_lesson_id=${lessonUuid}&return_to=/course/learn/C1/B02`);
+    const patchMock = (window as any).api.patchWith;
+    patchMock
+      .mockRejectedValueOnce(Object.assign(new Error('save failed'), { status: 503 }))
+      .mockRejectedValueOnce(Object.assign(new Error('save failed'), { status: 503 }))
+      .mockResolvedValueOnce({ id: SESSION_ID, ended_by: 'paused' });
+
+    render(<QuizPlayer />);
+    await finishRound();
+    expect(await screen.findByText(/Chưa xác nhận lưu hết tiến độ/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Thử lưu lại' }));
+    await waitFor(() => expect(patchMock).toHaveBeenCalledTimes(3));
+    expect(screen.getByText(/Chưa xác nhận lưu hết tiến độ/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Thử lưu lại' })).toBeTruthy();
+  });
 });

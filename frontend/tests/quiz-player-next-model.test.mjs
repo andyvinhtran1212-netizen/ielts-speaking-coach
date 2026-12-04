@@ -20,6 +20,7 @@ import {
   safeQuizLink,
   shuffledAnswerIndices,
   stripAudioToken,
+  validQuizEnd,
 } from '../lib/quiz-player-model.mjs';
 import { QuizProgressOutbox } from '../lib/quiz-progress-outbox.mjs';
 
@@ -92,6 +93,8 @@ describe('native Quiz player model', () => {
     assert.equal('course_lesson_id' in quizStartBody({ bank: { id: 'b1' }, managed: { revision: 'a'.repeat(64), requiresAck: false } }, true, validLessonUuid), false);
     assert.equal('course_lesson_id' in quizStartBody({ bank: { id: 'b1' }, managed: null }, false, null), false);
     assert.equal('course_lesson_id' in quizEndPayload({ total_questions: 2 }, 5, true), false);
+    assert.equal(validQuizEnd({ id: 's1', ended_by: 'paused' }, 's1', { managed: null }, 'completed'), false);
+    assert.equal(validQuizEnd({ id: 's1', ended_by: 'completed' }, 's1', { managed: null }, 'completed'), true);
   });
 
   test('answer permutation is deterministic without changing original indices', () => {

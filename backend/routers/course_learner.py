@@ -203,45 +203,56 @@ def _video_block(row: dict) -> Optional[dict]:
 
 
 def _last_quiz_score(user_id: str, bank_id: str, question_count: int) -> Optional[dict]:
-    rows = (supabase_admin.table("quiz_sessions")
-            .select("id, total_correct, total_questions, ended_at, ended_by, grammar_admission_kind")
-            .eq("user_id", str(user_id))
-            .eq("bank_id", str(bank_id))
-            .eq("ended_by", "completed")
-            .gt("total_questions", 0)
-            .order("ended_at", desc=True)
-            .limit(20)
-            .execute().data) or []
-    completed = [
-        r for r in rows
-        if r.get("ended_by") == "completed"
-        and r.get("ended_at")
-        and r.get("grammar_admission_kind") != "review"
-        and int(r.get("total_questions") or 0) > 0
-    ]
-    if not completed:
-        return None
+    page_size = 20
+    offset = 0
     floor = datetime.min.replace(tzinfo=timezone.utc)
-    completed.sort(key=lambda r: ent.parse_ts(r.get("ended_at")) or floor, reverse=True)
-    session_ids = [str(r["id"]) for r in completed if r.get("id")]
-    if session_ids:
-        attempt_rows = (supabase_admin.table("quiz_attempts")
-                        .select("session_id")
-                        .eq("user_id", str(user_id))
-                        .in_("session_id", session_ids)
-                        .execute().data) or []
-        evidenced_ids = {str(a["session_id"]) for a in attempt_rows if a.get("session_id")}
-        completed = [r for r in completed if not r.get("id") or str(r["id"]) in evidenced_ids]
-        if not completed:
+    while True:
+        rows = (supabase_admin.table("quiz_sessions")
+                .select("id, total_correct, total_questions, ended_at, ended_by, grammar_admission_kind")
+                .eq("user_id", str(user_id))
+                .eq("bank_id", str(bank_id))
+                .eq("ended_by", "completed")
+                .gt("total_questions", 0)
+                .or_("grammar_admission_kind.is.null,grammar_admission_kind.neq.review")
+                .order("ended_at", desc=True)
+                .order("id", desc=True)
+                .range(offset, offset + page_size - 1)
+                .execute().data) or []
+        if not rows:
             return None
-    latest = completed[0]
-    total_raw = latest.get("total_questions")
-    ended_at = latest.get("ended_at")
-    return {
-        "score": int(latest.get("total_correct") or 0),
-        "total": int(total_raw) if total_raw is not None else int(question_count),
-        "attempted_at": _iso(ended_at) if isinstance(ended_at, datetime) else str(ended_at),
-    }
+        completed = [
+            r for r in rows
+            if r.get("ended_by") == "completed"
+            and r.get("ended_at")
+            and r.get("grammar_admission_kind") != "review"
+            and int(r.get("total_questions") or 0) > 0
+        ]
+        if completed:
+            completed.sort(
+                key=lambda r: (ent.parse_ts(r.get("ended_at")) or floor, str(r.get("id") or "")),
+                reverse=True,
+            )
+            session_ids = [str(r["id"]) for r in completed if r.get("id")]
+            if session_ids:
+                attempt_rows = (supabase_admin.table("quiz_attempts")
+                                .select("session_id")
+                                .eq("user_id", str(user_id))
+                                .in_("session_id", session_ids)
+                                .execute().data) or []
+                evidenced_ids = {str(a["session_id"]) for a in attempt_rows if a.get("session_id")}
+                completed = [r for r in completed if not r.get("id") or str(r["id"]) in evidenced_ids]
+            if completed:
+                latest = completed[0]
+                total_raw = latest.get("total_questions")
+                ended_at = latest.get("ended_at")
+                return {
+                    "score": int(latest.get("total_correct") or 0),
+                    "total": int(total_raw) if total_raw is not None else int(question_count),
+                    "attempted_at": _iso(ended_at) if isinstance(ended_at, datetime) else str(ended_at),
+                }
+        if len(rows) < page_size:
+            return None
+        offset += page_size
 
 
 def _practice_block(user_id: str, bank_id: Optional[str]) -> Optional[dict]:

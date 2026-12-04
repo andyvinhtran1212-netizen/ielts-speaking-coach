@@ -48,21 +48,32 @@ class FakeDb:
 
 class _Q:
     def __init__(self, db, name):
-        self.db, self.name, self.filters, self.ordered, self._limit = db, name, [], None, None
+        self.db, self.name, self.filters, self.orders, self._limit, self._range = db, name, [], [], None, None
 
     def select(self, *_a, **_k): self.db.reads.append(self.name); return self
     def eq(self, f, v): self.filters.append(("eq", f, v)); return self
     def gt(self, f, v): self.filters.append(("gt", f, v)); return self
     def in_(self, f, v): self.filters.append(("in", f, list(v))); return self
+    def or_(self, expr): self.filters.append(("or", expr, None)); return self
     def limit(self, n=None, *_a): self._limit = n; return self
-    def order(self, f, desc=False, **_k): self.ordered = (f, desc); return self
-    def range(self, a, b): return self
+    def order(self, f, desc=False, **_k): self.orders.append((f, desc)); return self
+    def range(self, a, b): self._range = (a, b); return self
     def insert(self, *_a, **_k): self.db.writes += 1; return self
     def upsert(self, *_a, **_k): self.db.writes += 1; return self
     def update(self, *_a, **_k): self.db.writes += 1; return self
     def delete(self, *_a, **_k): self.db.writes += 1; return self
 
     def execute(self):
+        def _match_or(r, expr):
+            for clause in expr.split(","):
+                col, op, *rest = clause.split(".")
+                val = ".".join(rest)
+                if op == "is" and val == "null" and r.get(col) is None:
+                    return True
+                if op == "neq" and r.get(col) != val:
+                    return True
+            return False
+
         def _match(r):
             for k, f, v in self.filters:
                 if k == "eq" and r.get(f) != v:
@@ -73,12 +84,16 @@ class _Q:
                     val = r.get(f)
                     if val is None or not (val > v):
                         return False
+                if k == "or" and not _match_or(r, f):
+                    return False
             return True
 
         rows = [r for r in self.db.tables.get(self.name, []) if _match(r)]
-        if self.ordered:
-            col, desc = self.ordered
+        for col, desc in reversed(self.orders):
             rows.sort(key=lambda r: (r.get(col) is None, r.get(col) or ""), reverse=desc)
+        if self._range is not None:
+            a, b = self._range
+            rows = rows[a : b + 1]
         if self._limit is not None:
             rows = rows[: self._limit]
         return _Resp([dict(r) for r in rows])
@@ -524,3 +539,60 @@ def test_practice_block_outline_and_today_gate_pre_516(client, env, monkeypatch)
         assert outline.next_lesson(USER["id"])["practice_items"] == 1
     finally:
         outline.clear_course_lesson_binding_cache()
+
+
+def test_last_quiz_score_scans_past_20_newer_review_and_zero_attempt_sessions(client, env):
+    bank_open = "44444444-0000-0000-0000-000000000002"
+    env["db"].tables["course_lessons"] = [lesson(1, "B01", practice_bank_id=bank_open)]
+    env["db"].tables["quiz_banks"] = [{"id": bank_open, "code": "G-BANK", "skill_area": "grammar", "is_published": True}]
+    env["db"].tables["quiz_questions"] = [{"id": f"q{i}", "bank_id": bank_open} for i in range(10)]
+
+    sessions = [
+        {
+            "id": "valid-scored",
+            "user_id": USER["id"],
+            "bank_id": bank_open,
+            "total_correct": 8,
+            "total_questions": 10,
+            "ended_at": "2026-12-01T08:00:00+00:00",
+            "ended_by": "completed",
+            "grammar_admission_kind": None,
+        },
+    ]
+    attempts = [{"id": "att-valid", "session_id": "valid-scored", "user_id": USER["id"]}]
+
+    # Add 25 newer completed review sessions (with and without attempts) and 25 newer
+    # non-review completed sessions lacking persisted quiz_attempts rows.
+    for idx in range(25):
+        rev_id = f"rev-{idx:02d}"
+        sessions.append({
+            "id": rev_id,
+            "user_id": USER["id"],
+            "bank_id": bank_open,
+            "total_correct": 10,
+            "total_questions": 10,
+            "ended_at": f"2026-12-02T{idx % 24:02d}:{idx:02d}:00+00:00",
+            "ended_by": "completed",
+            "grammar_admission_kind": "review",
+        })
+        attempts.append({"id": f"att-rev-{idx}", "session_id": rev_id, "user_id": USER["id"]})
+        sessions.append({
+            "id": f"empty-{idx:02d}",
+            "user_id": USER["id"],
+            "bank_id": bank_open,
+            "total_correct": 9,
+            "total_questions": 10,
+            "ended_at": f"2026-12-03T{idx % 24:02d}:{idx:02d}:00+00:00",
+            "ended_by": "completed",
+            "grammar_admission_kind": None,
+        })
+
+    env["db"].tables["quiz_sessions"] = sessions
+    env["db"].tables["quiz_attempts"] = attempts
+
+    b01 = client.get("/api/course/C1/lessons/B01", headers=AUTH).json()
+    assert b01["practice"]["last_score"] == {
+        "score": 8,
+        "total": 10,
+        "attempted_at": "2026-12-01T08:00:00+00:00",
+    }

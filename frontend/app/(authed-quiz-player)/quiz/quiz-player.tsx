@@ -269,19 +269,21 @@ export function QuizPlayer() {
       const duration = Math.round((Date.now() - startedAtRef.current) / 1000);
       // Ungraded reviews (managed or unmanaged) never write scored totals or lesson completion.
       const persistedSummary = admitted.review ? {} : summary;
-      const payload = quizEndPayload(persistedSummary, duration, progressSaved);
+      const payload = progressSaved ? quizEndPayload(persistedSummary, duration, true) : null;
       let finalized = false;
-      try {
-        let ended;
+      if (payload) {
         try {
-          ended = await scope.api.end(admitted.sessionId, payload);
-        } catch {
+          let ended;
+          try {
+            ended = await scope.api.end(admitted.sessionId, payload);
+          } catch {
+            if (!isCurrentScope(scope)) return;
+            ended = await scope.api.end(admitted.sessionId, payload);
+          }
           if (!isCurrentScope(scope)) return;
-          ended = await scope.api.end(admitted.sessionId, payload);
-        }
-        if (!isCurrentScope(scope)) return;
-        finalized = validQuizEnd(ended, admitted.sessionId, admitted.bank);
-      } catch { /* local summary explicitly reports an unconfirmed save */ }
+          finalized = validQuizEnd(ended, admitted.sessionId, admitted.bank, 'completed');
+        } catch { /* local summary explicitly reports an unconfirmed save */ }
+      }
       if (!isCurrentScope(scope) || outbox.blockedReason) return;
       if (progressSaved && finalized) {
         pendingEndRef.current = null;
@@ -295,7 +297,7 @@ export function QuizPlayer() {
           summary,
           duration,
           progressSaved,
-          payload,
+          payload: payload ?? quizEndPayload(persistedSummary, duration, true),
         };
         setCanRetryEnd(true);
       }
@@ -325,14 +327,13 @@ export function QuizPlayer() {
         }
       }
       const persistedSummary = pending.review ? {} : pending.summary;
-      const nextPayload = nextProgressSaved === pending.progressSaved
-        ? pending.payload
-        : quizEndPayload(persistedSummary, pending.duration, nextProgressSaved);
+      const nextPayload = quizEndPayload(persistedSummary, pending.duration, true);
       pendingEndRef.current = { ...pending, progressSaved: nextProgressSaved, payload: nextPayload };
+      if (!nextProgressSaved) return;
       const ended = await pending.scope.api.end(pending.sessionId, nextPayload);
       if (!isCurrentScope(pending.scope)) return;
-      const finalized = validQuizEnd(ended, pending.sessionId, pending.bank);
-      if (finalized && nextProgressSaved) {
+      const finalized = validQuizEnd(ended, pending.sessionId, pending.bank, 'completed');
+      if (finalized) {
         pendingEndRef.current = null;
         setCanRetryEnd(false);
         setSaveUnconfirmed(false);
