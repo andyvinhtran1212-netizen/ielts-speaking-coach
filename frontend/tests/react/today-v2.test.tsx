@@ -86,6 +86,16 @@ it('N counts due-soon work before the cap plus the next lesson (FR-020, FR-021)'
   const lesson = screen.getByRole('region', { name: 'Bài tiếp theo trong lộ trình' });
   expect(within(lesson).getByRole('link', { name: 'Học tiếp từ phút 4' }).getAttribute('href')).toBe('/course/lesson?id=l3');
   expect(within(lesson).getByText('IELTS 6.5 · Chặng 1 · Bài 3 trên 24')).toBeTruthy();
+  expect(within(lesson).getByText('Video 12 phút · 8 câu luyện')).toBeTruthy();
+});
+
+it('next_lesson hides practice item count when practice_items is null', async () => {
+  mount(payload({
+    assigned_due_soon: 1, assigned: [row('x', { due: '2026-11-23T10:00:00Z' })],
+    next_lesson: { title: 'Bài 4: Đọc hiểu', href: '/course/learn/C1/B04', course_name: 'IELTS 6.5',
+      stage_no: 1, lesson_no: 4, lesson_count: 24, video_seconds: 720, practice_items: null, resume_seconds: 0 },
+  }));
+  const lesson = await screen.findByRole('region', { name: 'Bài tiếp theo trong lộ trình' });
   expect(within(lesson).getByText('Video 12 phút')).toBeTruthy();
   expect(within(lesson).queryByText(/câu luyện/)).toBeNull();
 });

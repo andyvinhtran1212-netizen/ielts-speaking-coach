@@ -2839,3 +2839,41 @@ def test_student_mistakes_strips_the_audio_placeholder_from_prompts():
     assert prompts["a1"] == 'Gõ từ tiếng Anh có nghĩa: "Sự giám sát"'
     assert prompts["a2"] == "Nghe rồi gõ lại."
     assert not any("{{" in p or "**" in p for p in prompts.values())
+
+
+def test_end_session_completes_linked_non_video_course_lessons_best_effort():
+    from services import course_outline
+
+    calls = []
+
+    def fake_complete(uid, bid, *, db=None):
+        calls.append((uid, bid))
+        return 1
+
+    fake = _FakeSupabase(responses={
+        **_session_resp(),
+        ("quiz_sessions", "update"): [{"id": _SESS, "ended_by": "completed"}],
+    })
+    with patch.object(quiz_service, "supabase_admin", fake), \
+            patch.object(course_outline, "complete_non_video_lessons_for_bank", fake_complete):
+        quiz_service.end_session(user_id=_USER, session_id=_SESS, data={"ended_by": "completed"})
+    assert calls == [(_USER, _BANK)]
+
+    calls.clear()
+    fake_paused = _FakeSupabase(responses={
+        **_session_resp(),
+        ("quiz_sessions", "update"): [{"id": _SESS, "ended_by": "paused"}],
+    })
+    with patch.object(quiz_service, "supabase_admin", fake_paused), \
+            patch.object(course_outline, "complete_non_video_lessons_for_bank", fake_complete):
+        quiz_service.end_session(user_id=_USER, session_id=_SESS, data={"ended_by": "paused"})
+    assert calls == []
+
+    fake_err = _FakeSupabase(responses={
+        **_session_resp(),
+        ("quiz_sessions", "update"): [{"id": _SESS, "ended_by": "completed"}],
+    })
+    with patch.object(quiz_service, "supabase_admin", fake_err), \
+            patch.object(course_outline, "complete_non_video_lessons_for_bank", side_effect=RuntimeError("boom")):
+        out = quiz_service.end_session(user_id=_USER, session_id=_SESS, data={"ended_by": "completed"})
+    assert out["id"] == _SESS

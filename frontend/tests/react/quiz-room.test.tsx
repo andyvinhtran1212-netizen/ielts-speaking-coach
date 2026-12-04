@@ -219,3 +219,42 @@ describe('flag off: the page as today', () => {
     expect(reset).not.toHaveBeenCalled();
   });
 });
+
+describe('D-022 return_to course lesson link on summary', () => {
+  async function finishRound() {
+    for (let i = 0; i < 4; i += 1) {
+      const choice = await screen.findByRole('button', { name: 'first' });
+      fireEvent.click(choice);
+      const nextBtn = await screen.findByRole('button', { name: /Câu tiếp theo|Hoàn thành|Tiếp/ });
+      fireEvent.click(nextBtn);
+    }
+    await screen.findByRole('heading', { name: /Xong phiên|Hoàn tất phiên/ });
+  }
+
+  it('shows "Về bài giảng" before "Về Luyện tập" for safe internal return_to', async () => {
+    scope.params = new URLSearchParams(`bank=${BANK_ID}&return_to=/course/learn/C1/B02`);
+    render(<QuizPlayer />);
+    await finishRound();
+    const lessonLink = screen.getByRole('link', { name: 'Về bài giảng' }) as HTMLAnchorElement;
+    expect(lessonLink.getAttribute('href')).toBe('/course/learn/C1/B02');
+    const areaLink = screen.getByRole('link', { name: 'Về Luyện tập' }) as HTMLAnchorElement;
+    expect(areaLink.getAttribute('href')).toBe('/vocabulary/practice');
+  });
+
+  it('shows "Về bài giảng" in legacy summary too when flag is off', async () => {
+    setFlag(false);
+    scope.params = new URLSearchParams(`bank=${BANK_ID}&return_to=/course/learn/C1/B02`);
+    render(<QuizPlayer />);
+    await finishRound();
+    const lessonLink = screen.getByRole('link', { name: 'Về bài giảng' }) as HTMLAnchorElement;
+    expect(lessonLink.getAttribute('href')).toBe('/course/learn/C1/B02');
+  });
+
+  it('ignores external or protocol-relative return_to and keeps standard buttons unchanged', async () => {
+    scope.params = new URLSearchParams(`bank=${BANK_ID}&return_to=https://evil.example/phish`);
+    render(<QuizPlayer />);
+    await finishRound();
+    expect(screen.queryByRole('link', { name: 'Về bài giảng' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Về Luyện tập' }).getAttribute('href')).toBe('/vocabulary/practice');
+  });
+});

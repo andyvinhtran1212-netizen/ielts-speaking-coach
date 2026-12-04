@@ -193,3 +193,94 @@ def test_unfinished_second_course_wins_over_completed_first_course(two_courses):
     next_card, completed = st._course_state_for(USER["id"])
     assert next_card is not None and next_card["course_code"] == "C2"
     assert completed is None
+
+
+# ── D-022: openable practice counts & non-video completion hook ──────────
+
+
+class _MutableQ:
+    def __init__(self, db, name):
+        self.db, self.name = db, name
+        self.filters, self.op, self.payload = [], None, None
+
+    def select(self, *_a, **_k): self.op = "select"; return self
+    def eq(self, f, v): self.filters.append(("eq", f, v)); return self
+    def in_(self, f, v): self.filters.append(("in", f, list(v))); return self
+    def limit(self, *_a): return self
+    def order(self, *_a): return self
+    def range(self, *_a): return self
+    def insert(self, payload): self.op = "insert"; self.payload = dict(payload); return self
+    def update(self, payload): self.op = "update"; self.payload = dict(payload); return self
+
+    def execute(self):
+        rows = self.db.tables.setdefault(self.name, [])
+        if self.op == "insert":
+            rows.append(self.payload)
+            return type("R", (), {"data": [self.payload], "count": 1})()
+        matched = [r for r in rows if all((r.get(f) == v) if k == "eq" else (r.get(f) in v) for k, f, v in self.filters)]
+        if self.op == "update":
+            for r in matched:
+                r.update(self.payload)
+            return type("R", (), {"data": matched, "count": len(matched)})()
+        return type("R", (), {"data": [dict(r) for r in matched], "count": len(matched)})()
+
+
+class _MutableDb:
+    def __init__(self, **tables):
+        self.tables = tables
+
+    def table(self, name): return _MutableQ(self, name)
+
+
+def test_count_questions_ignores_unpublished_or_course_banks(monkeypatch):
+    db = _MutableDb(
+        quiz_banks=[
+            {"id": "b-open", "code": "B-OPEN", "skill_area": "grammar", "is_published": True},
+            {"id": "b-draft", "code": "B-DRAFT", "skill_area": "vocab", "is_published": False},
+            {"id": "b-course", "code": "B-COURSE", "skill_area": "course", "is_published": True},
+        ],
+        quiz_questions=[
+            {"id": "q1", "bank_id": "b-open"},
+            {"id": "q2", "bank_id": "b-open"},
+            {"id": "q3", "bank_id": "b-draft"},
+            {"id": "q4", "bank_id": "b-course"},
+        ],
+    )
+    monkeypatch.setattr(outline, "supabase_admin", db)
+    assert outline._count_questions("b-open") == 2
+    assert outline._count_questions("b-draft") is None
+    assert outline._count_questions("b-course") is None
+    assert outline._count_questions("missing") is None
+    assert outline._count_questions(None) is None
+
+
+def test_complete_non_video_lessons_marks_reading_and_private_host_only(monkeypatch):
+    existing_stamp = "2026-11-01T00:00:00+00:00"
+    db = _MutableDb(
+        quiz_banks=[
+            {"id": "b-open", "code": "B1", "skill_area": "vocab", "is_published": True},
+            {"id": "b-course", "code": "BC", "skill_area": "course", "is_published": True},
+        ],
+        course_lessons=[
+            lesson(1, "B01", video_source=None, practice_bank_id="b-open"),
+            lesson(2, "B02", video_source="youtube", video_ref="dQw4w9WgXcQ", practice_bank_id="b-open"),
+            lesson(3, "B03", video_source="private_host", video_ref="p/x.mp4", practice_bank_id="b-open"),
+            lesson(4, "B04", video_source=None, practice_bank_id="b-open", is_published=False),
+            lesson(5, "B05", course_id=C2, video_source=None, practice_bank_id="b-open"),
+            lesson(6, "B06", video_source=None, practice_bank_id="b-course"),
+        ],
+        course_lesson_progress=[
+            {"user_id": USER["id"], "lesson_id": L3, "video_position_seconds": 0,
+             "max_position_seconds": 0, "completed_at": existing_stamp, "opened_at": None},
+        ],
+    )
+    monkeypatch.setattr(ent, "has_course_access", lambda uid, cid: cid == COURSE)
+    marked = outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", db=db)
+    assert marked == 1
+    by_lid = {r["lesson_id"]: r for r in db.tables["course_lesson_progress"]}
+    assert by_lid[L1]["completed_at"] is not None
+    assert L2 not in by_lid  # YouTube video lesson stays governed by watch ratio
+    assert by_lid[L3]["completed_at"] == existing_stamp  # COALESCE preserves earlier timestamp
+    assert "22222222-0000-0000-0000-000000000004" not in by_lid  # unpublished skipped
+    assert "22222222-0000-0000-0000-000000000005" not in by_lid  # no access to C2
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-course", db=db) == 0

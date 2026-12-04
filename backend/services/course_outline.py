@@ -8,6 +8,7 @@ Nothing here logs lesson bodies, video refs or emails.
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from datetime import datetime, timezone
@@ -15,6 +16,8 @@ from typing import Any, Optional
 
 from database import supabase_admin
 from services import entitlements as ent
+
+logger = logging.getLogger(__name__)
 
 LESSON_COLUMNS = ("id, course_id, stage_no, stage_title, lesson_no, lesson_code, title, "
                   "video_source, video_seconds, practice_bank_id, is_preview")
@@ -187,11 +190,115 @@ def pick_next(lessons: list[dict], progress: dict[str, dict]) -> Optional[tuple[
     return None
 
 
+def is_openable_practice_bank(bank: Optional[dict]) -> bool:
+    """True only when a ``quiz_banks`` row can be opened by self-study learners (D-022)."""
+    return bool(bank) and bool(bank.get("is_published")) and bank.get("skill_area") != "course"
+
+
+def fetch_quiz_banks(bank_ids: list[str], db: Any = None) -> dict[str, dict]:
+    wanted = sorted({str(b) for b in bank_ids if b})
+    if not wanted:
+        return {}
+    client = db or supabase_admin
+    rows = (client.table("quiz_banks")
+            .select("id, code, skill_area, is_published")
+            .in_("id", wanted).execute().data) or []
+    return {str(r["id"]): r for r in rows}
+
+
+def fetch_openable_practice_bank(bank_id: Optional[str], db: Any = None) -> Optional[dict]:
+    if not bank_id:
+        return None
+    bank = fetch_quiz_banks([str(bank_id)], db=db).get(str(bank_id))
+    return bank if is_openable_practice_bank(bank) else None
+
+
 def _count_questions(bank_id: Optional[str]) -> Optional[int]:
     if not bank_id:
         return None
+    if fetch_openable_practice_bank(bank_id) is None:
+        return None
     res = supabase_admin.table("quiz_questions").select("id", count="exact").eq("bank_id", str(bank_id)).execute()
     return int(res.count) if getattr(res, "count", None) is not None else len(res.data or [])
+
+
+def complete_non_video_lessons_for_bank(user_id: str, bank_id: Optional[str], db: Any = None) -> int:
+    """Mark published non-video lessons linked to an openable practice bank complete (D-022 FR-040).
+
+    Video lessons (``video_source == 'youtube'``) stay governed by watch ratio.
+    Preserves an existing ``completed_at`` (``COALESCE(completed_at, now())`` semantics).
+    """
+    if not user_id or not bank_id:
+        return 0
+    client = db or supabase_admin
+    if fetch_openable_practice_bank(str(bank_id), db=client) is None:
+        return 0
+    try:
+        lessons = (client.table("course_lessons")
+                   .select("id, course_id, video_source, is_published")
+                   .eq("practice_bank_id", str(bank_id))
+                   .eq("is_published", True)
+                   .execute().data) or []
+    except Exception as exc:  # noqa: BLE001
+        if is_lessons_table_missing(exc):
+            return 0
+        raise
+    candidates = [r for r in lessons if r.get("is_published") and r.get("course_id") and not video_available(r)]
+    if not candidates:
+        return 0
+    access_cache: dict[str, bool] = {}
+    eligible_ids: list[str] = []
+    for row in candidates:
+        cid = str(row["course_id"])
+        if cid not in access_cache:
+            try:
+                access_cache[cid] = bool(ent.has_course_access(str(user_id), cid))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[course_outline] course access check failed user=%s course=%s: %s", user_id, cid, exc)
+                access_cache[cid] = False
+        if access_cache[cid]:
+            eligible_ids.append(str(row["id"]))
+    if not eligible_ids:
+        return 0
+    progress_rows = (client.table("course_lesson_progress")
+                     .select("lesson_id, completed_at")
+                     .eq("user_id", str(user_id))
+                     .in_("lesson_id", eligible_ids)
+                     .execute().data) or []
+    existing = {str(r["lesson_id"]): r for r in progress_rows}
+    now_iso = datetime.now(timezone.utc).isoformat()
+    marked = 0
+    for lid in eligible_ids:
+        row = existing.get(lid)
+        if row and row.get("completed_at"):
+            continue
+        if row:
+            (client.table("course_lesson_progress")
+             .update({"completed_at": now_iso, "updated_at": now_iso})
+             .eq("user_id", str(user_id))
+             .eq("lesson_id", lid)
+             .execute())
+            marked += 1
+        else:
+            try:
+                (client.table("course_lesson_progress")
+                 .insert({"user_id": str(user_id), "lesson_id": lid, "completed_at": now_iso})
+                 .execute())
+                marked += 1
+            except Exception:  # noqa: BLE001
+                recheck = (client.table("course_lesson_progress")
+                           .select("completed_at")
+                           .eq("user_id", str(user_id))
+                           .eq("lesson_id", lid)
+                           .execute().data) or []
+                if recheck and not recheck[0].get("completed_at"):
+                    (client.table("course_lesson_progress")
+                     .update({"completed_at": now_iso, "updated_at": now_iso})
+                     .eq("user_id", str(user_id))
+                     .eq("lesson_id", lid)
+                     .execute())
+                    marked += 1
+    return marked
 
 
 def today_course_state(user_id: str) -> tuple[Optional[dict[str, Any]], Optional[dict[str, Any]]]:

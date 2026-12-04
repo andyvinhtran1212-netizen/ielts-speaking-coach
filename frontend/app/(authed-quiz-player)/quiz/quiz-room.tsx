@@ -273,7 +273,8 @@ export function QuizRoom(props: QuizRoomProps) {
         ) : null}
         {!result.saved ? <Notice kind="warning" title="Chưa xác nhận lưu hết tiến độ.">Một phần tiến độ chưa được máy chủ xác nhận. Bạn tải lại trang thống kê trước khi làm lại.</Notice> : null}
         <div className={styles.actions}>
-          <Button href={area.backHref}>{area.grammar ? 'Về Grammar' : 'Về Luyện tập'}</Button>
+          {area.lessonBackHref ? <Button href={area.lessonBackHref}>Về bài giảng</Button> : null}
+          <Button variant={area.lessonBackHref ? 'secondary' : 'primary'} href={area.backHref}>{area.grammar ? 'Về Grammar' : 'Về Luyện tập'}</Button>
           <Button variant="secondary" href={area.statsHref}>Thống kê của tôi</Button>
         </div>
       </section>

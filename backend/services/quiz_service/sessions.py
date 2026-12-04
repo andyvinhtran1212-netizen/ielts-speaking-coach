@@ -8,6 +8,7 @@ import traceback
 from fastapi import HTTPException
 
 from database import supabase_admin
+from services import course_outline
 from services import course_writing_grader
 from services import grammar_quiz_session
 from services import sentence_lab_grader
@@ -1343,6 +1344,15 @@ def _assert_course_session_accepting(session: dict, ended_by: str = "completed")
     _guarded_session_archive_gate(items[0], assignment, item_id)
 
 
+def _complete_course_lessons_for_practice(user_id: str, bank_id: str | None) -> None:
+    if not user_id or not bank_id:
+        return
+    try:
+        course_outline.complete_non_video_lessons_for_bank(user_id, bank_id, db=supabase_admin)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[quiz] complete course lesson failed bank=%s: %s", bank_id, exc)
+
+
 def end_session(*, user_id: str, session_id: str, data: dict) -> dict:
     """Finalize a session with totals from the client. ended_by ∈ ENDED_BY."""
     session = _owned_session(session_id, user_id)
@@ -1377,8 +1387,11 @@ def end_session(*, user_id: str, session_id: str, data: dict) -> dict:
     if managed_bank is not None:
         if final_attempts:
             raise HTTPException(422,'Lưu đáp án Grammar qua tiến độ trước khi kết thúc lượt.')
-        return grammar_quiz_session.end(supabase_admin,user_id=user_id,session=session,bank=managed_bank,
+        result = grammar_quiz_session.end(supabase_admin,user_id=user_id,session=session,bank=managed_bank,
             summary={**data,'ended_by':ended_by})
+        if (result or {}).get("ended_by") == "completed":
+            _complete_course_lessons_for_practice(user_id, (session or {}).get("bank_id"))
+        return result
 
     if ended_by == "time_cap" and session.get("class_assignment_item_id"):
         attempt_rows = []
@@ -1488,6 +1501,8 @@ def end_session(*, user_id: str, session_id: str, data: dict) -> dict:
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("[quiz] mark submitted failed item=%s: %s", item_id, exc)
+    if ended_by == "completed" and bank_id:
+        _complete_course_lessons_for_practice(user_id, bank_id)
     return res.data[0] if res.data else {"id": session_id, **patch}
 
 

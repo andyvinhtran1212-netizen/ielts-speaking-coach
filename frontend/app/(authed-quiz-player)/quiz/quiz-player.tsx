@@ -16,6 +16,7 @@ import {
   quizEndPayload,
   quizCumulativeModel,
   quizResultModel,
+  quizReturnTo,
   quizEngineBank,
   quizStartBody,
   quizAdmissionAllowed,
@@ -192,7 +193,8 @@ export function QuizPlayer() {
   const cardCloseRef = useRef<HTMLButtonElement | null>(null);
   const cardReturnFocusRef = useRef<HTMLElement | null>(null);
 
-  const area = useMemo(() => quizAreaModel(bank), [bank]);
+  const returnTo = useMemo(() => quizReturnTo(querySource), [querySource]);
+  const area = useMemo(() => quizAreaModel(bank, returnTo), [bank, returnTo]);
   if (status !== 'signed-out') heldKeyRef.current = drill && (phase === 'play' || phase === 'finishing') ? requestKey : null;
   const syncUnsaved = useCallback(() => { setUnsaved(Math.max(0, answeredRef.current - ackedRef.current)); }, []);
   const fresh = ownerKey === requestKey;
@@ -752,7 +754,11 @@ export function QuizPlayer() {
             {result.carriedKeys.length ? <article className="av-card qz-card"><h2>Cần ôn lại ({result.carriedKeys.length})</h2><div className="qz-chips">{result.carriedKeys.map((key: string) => { const normalized = key.toLowerCase(); const hasCard = Boolean(bank?.word_cards?.[normalized]); return hasCard ? <button type="button" className="qz-chip qz-res-chip" key={key} onClick={(event) => openCard(normalized, event.currentTarget)}>{displayItemKey(key, area.grammar)}</button> : <span className="qz-chip" key={key}>{displayItemKey(key, area.grammar)}</span>; })}</div></article> : null}
             {reviewRows.length ? <article className="av-card qz-card"><div className="qz-review-head"><h2>Xem lại bài làm</h2><button type="button" className="av-button av-button-secondary av-button-sm" onClick={() => setWrongOnly((value) => !value)}>{wrongOnly ? `Hiện tất cả (${reviewRows.length})` : `Chỉ câu sai (${reviewRows.filter((row) => row.wrongCount > 0).length})`}</button></div>{visibleReviews.length ? visibleReviews.map((row) => <div className={`qz-review-item ${!row.correct ? 'is-wrong' : row.wrongCount ? 'is-fixed' : 'is-right'}`} key={row.qid}><strong><FormattedText value={row.prompt} /></strong>{row.hint ? <p>💡 <FormattedText value={row.hint} /></p> : null}{row.wrongCount > 0 && row.correct && row.wrongGiven != null ? <p>Từng trả lời sai: <b className="is-error"><FormattedText value={row.wrongGiven} /></b> ✗{row.wrongCount > 1 ? ` (sai ${row.wrongCount} lần)` : ''}</p> : null}<p>{row.wrongCount > 0 && row.correct ? 'Sau đó trả lời đúng' : 'Bạn trả lời'}: <b className={row.correct ? 'is-success' : 'is-error'}><FormattedText value={row.given} /></b> {row.correct ? '✓' : '✗'}</p>{!row.correct && row.correctText ? <p>Đáp án đúng: <b className="is-success"><FormattedText value={row.correctText} /></b></p> : null}{row.explain ? <p><FormattedText value={row.explain} /></p> : null}{safeQuizLink(row.article_url) ? <p><a href={safeQuizLink(row.article_url)!} target="_blank" rel="noopener noreferrer">📖 Ôn lại bài</a></p> : null}</div>) : <p className="qz-muted">🎉 Không sai câu nào trong phiên này.</p>}</article> : null}
             {!result.saved ? <div className="qz-save-warning" role="alert"><strong>⚠ Chưa xác nhận lưu hết tiến độ</strong><p>Một phần tiến độ hoặc trạng thái kết thúc chưa được máy chủ xác nhận. Hãy tải lại trang thống kê trước khi làm lại.</p></div> : null}
-            <div className="qz-actions"><a className="av-button av-button-primary" href={area.backHref}>{area.summaryBackLabel}</a><a className="av-button av-button-secondary" href={area.statsHref}>📊 Thống kê của tôi</a></div>
+            <div className="qz-actions">
+              {area.lessonBackHref ? <a className="av-button av-button-primary" href={area.lessonBackHref}>Về bài giảng</a> : null}
+              <a className={area.lessonBackHref ? 'av-button av-button-secondary' : 'av-button av-button-primary'} href={area.backHref}>{area.summaryBackLabel}</a>
+              <a className="av-button av-button-secondary" href={area.statsHref}>📊 Thống kê của tôi</a>
+            </div>
           </section>
         ) : null}
       </main>

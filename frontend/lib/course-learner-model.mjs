@@ -19,6 +19,9 @@ export function normalizeLesson(raw) {
   const code = text(raw.lesson_code);
   if (!id || !code) return null;
   const video = raw.video && typeof raw.video === 'object' ? raw.video : null;
+  const rawPractice = raw.practice && typeof raw.practice === 'object' ? raw.practice : null;
+  const practiceBankId = rawPractice ? (text(rawPractice.bank_id) || text(rawPractice.bank_slug)) : '';
+  const rawLastScore = rawPractice?.last_score && typeof rawPractice.last_score === 'object' ? rawPractice.last_score : null;
   const link = (v) => (v && text(v.lesson_code) ? { code: text(v.lesson_code), title: text(v.title) || text(v.lesson_code) } : null);
   return {
     id,
@@ -33,6 +36,20 @@ export function normalizeLesson(raw) {
           ref: video.available === true && typeof video.ref === 'string' ? video.ref : null,
           seconds: Number.isFinite(video.seconds) && video.seconds > 0 ? Math.trunc(video.seconds) : null,
           available: video.available === true,
+        }
+      : null,
+    practice: practiceBankId
+      ? {
+          bankId: practiceBankId,
+          bankSlug: text(rawPractice?.bank_slug) || practiceBankId,
+          questionCount: int(rawPractice?.question_count),
+          lastScore: rawLastScore
+            ? {
+                score: int(rawLastScore.score),
+                total: int(rawLastScore.total),
+                attemptedAt: text(rawLastScore.attempted_at) || null,
+              }
+            : null,
         }
       : null,
     position: int(raw.progress?.video_position_seconds),

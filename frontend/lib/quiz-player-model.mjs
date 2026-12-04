@@ -16,6 +16,20 @@ export function normalizeQuizQuery(input) {
   });
 }
 
+export function safeInternalReturnTo(input) {
+  if (typeof input !== 'string') return null;
+  const value = input.trim();
+  if (!value || !SAFE_INTERNAL.test(value)) return null;
+  return value;
+}
+
+export function quizReturnTo(input) {
+  const source = input instanceof URLSearchParams ? input : new URLSearchParams(input || '');
+  const values = source.getAll('return_to');
+  if (values.length !== 1) return null;
+  return safeInternalReturnTo(values[0]);
+}
+
 export const MISSING_QUIZ_MESSAGE = 'Đường dẫn này chưa cho biết cần mở bài kiểm tra nào. Hãy quay lại và chọn bài từ trang luyện tập.';
 export const INVALID_QUIZ_LINK_MESSAGE = 'Đường dẫn bài kiểm tra không hợp lệ. Hãy quay lại và mở bài từ trang luyện tập.';
 
@@ -276,15 +290,21 @@ export function quizAdmissionAllowed(bank, review = false) {
   return state.new_starts_enabled || (!review && state.can_continue_current);
 }
 
-export function quizAreaModel(bank) {
+/**
+ * @param {any} bank
+ * @param {string | null | undefined} [returnTo]
+ */
+export function quizAreaModel(bank, returnTo = null) {
   const grammar = bank?.bank?.skill_area === 'grammar';
   const skillArea = typeof bank?.bank?.skill_area === 'string' ? bank.bank.skill_area : '';
+  const lessonBackHref = safeInternalReturnTo(returnTo);
   return Object.freeze({
     grammar,
     active: grammar ? 'grammar' : 'vocabulary',
     backHref: grammar ? '/grammar' : '/vocabulary/practice',
     backLabel: grammar ? 'Grammar' : 'Luyện tập',
     summaryBackLabel: grammar ? '← Về Grammar' : '← Về Luyện tập',
+    lessonBackHref,
     statsHref: skillArea ? `/quiz/progress?skill_area=${encodeURIComponent(skillArea)}` : '/quiz/progress',
     masteredNoun: grammar ? 'Đã nắm' : 'Đã thuộc',
     hardestNoun: grammar ? 'Điểm luyện nhiều nhất' : 'Từ khó nhất',

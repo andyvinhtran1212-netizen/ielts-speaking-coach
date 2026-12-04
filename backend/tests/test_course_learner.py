@@ -416,3 +416,48 @@ def test_without_the_sql_engine_the_route_is_a_500_never_a_non_atomic_write(clie
 def test_patch_body_model_forbids_extra_fields():
     with pytest.raises(ValidationError):
         mod.ProgressPatch(video_position_seconds=1, user_id="x")
+
+
+# ── practice bank visibility & last_score (D-022) ────────────────────────
+
+
+def test_practice_block_requires_openable_bank_and_returns_latest_completed_score(client, env):
+    bank_open = "44444444-0000-0000-0000-000000000001"
+    bank_draft = "44444444-0000-0000-0000-000000000002"
+    bank_course = "44444444-0000-0000-0000-000000000003"
+    env["db"].tables["course_lessons"] = [
+        lesson(1, "B01", practice_bank_id=bank_open),
+        lesson(2, "B02", practice_bank_id=bank_draft),
+        lesson(3, "B03", practice_bank_id=bank_course),
+    ]
+    env["db"].tables["quiz_banks"] = [
+        {"id": bank_open, "code": "Q-GRAM-1", "skill_area": "grammar", "is_published": True},
+        {"id": bank_draft, "code": "Q-DRAFT", "skill_area": "vocab", "is_published": False},
+        {"id": bank_course, "code": "Q-COURSE", "skill_area": "course", "is_published": True},
+    ]
+    env["db"].tables["quiz_questions"] = [{"id": f"q{i}", "bank_id": bank_open} for i in range(12)]
+    env["db"].tables["quiz_sessions"] = [
+        {"user_id": USER["id"], "bank_id": bank_open, "total_correct": 7, "total_questions": 12,
+         "ended_at": "2026-12-01T08:00:00+00:00", "ended_by": "completed"},
+        {"user_id": USER["id"], "bank_id": bank_open, "total_correct": 10, "total_questions": 12,
+         "ended_at": "2026-12-02T09:00:00+00:00", "ended_by": "completed"},
+        {"user_id": USER["id"], "bank_id": bank_open, "total_correct": 1, "total_questions": 12,
+         "ended_at": "2026-12-03T10:00:00+00:00", "ended_by": "paused"},  # paused must not override
+        {"user_id": "someone-else", "bank_id": bank_open, "total_correct": 12, "total_questions": 12,
+         "ended_at": "2026-12-04T10:00:00+00:00", "ended_by": "completed"},
+    ]
+
+    outline_body = client.get("/api/course/C1/lessons", headers=AUTH).json()
+    has_by_code = {l["lesson_code"]: l["has_practice"] for s in outline_body["stages"] for l in s["lessons"]}
+    assert has_by_code == {"B01": True, "B02": False, "B03": False}
+
+    b01 = client.get("/api/course/C1/lessons/B01", headers=AUTH).json()
+    assert b01["practice"] == {
+        "bank_id": bank_open,
+        "bank_slug": "Q-GRAM-1",
+        "question_count": 12,
+        "last_score": {"score": 10, "total": 12, "attempted_at": "2026-12-02T09:00:00+00:00"},
+    }
+    assert client.get("/api/course/C1/lessons/B02", headers=AUTH).json()["practice"] is None
+    assert client.get("/api/course/C1/lessons/B03", headers=AUTH).json()["practice"] is None
+    assert env["db"].writes == 0
