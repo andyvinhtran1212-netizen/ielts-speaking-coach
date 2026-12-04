@@ -223,7 +223,7 @@ libraryPage.on('pageerror', (error) => libraryErrors.push(String(error)));
 await libraryPage.goto(`${BASE}/reading/vocab`, { waitUntil: 'domcontentloaded' });
 await libraryPage.locator('.rv-libnav').waitFor();
 await libraryPage.evaluate(() => { window.__libraryNavigationSentinel = 'survived'; });
-await libraryPage.getByRole('link', { name: 'Skill Practice', exact: true }).click();
+await libraryPage.getByRole('link', { name: 'Luyện theo dạng', exact: true }).click();
 await libraryPage.waitForURL(`${BASE}/reading/skill`);
 check('Reading library switcher dùng App Router',
   await libraryPage.evaluate(() => window.__libraryNavigationSentinel) === 'survived');

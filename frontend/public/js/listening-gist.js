@@ -161,7 +161,7 @@ function renderResult(result) {
   const matches = Array.isArray(result.keyword_matches) ? result.keyword_matches : [];
   $('keyword-row').innerHTML = matches.length
     ? matches.map((kw) => `<span class="keyword-pill">${escapeHtml(kw)}</span>`).join('')
-    : '<span style="color: var(--av-text-muted);">Không trúng từ khóa nào.</span>';
+    : '<span style="color: var(--av-text-muted);">Không trúng từ khoá nào.</span>';
   $('feedback-block').hidden = false;
 }
 

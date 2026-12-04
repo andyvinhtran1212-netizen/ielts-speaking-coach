@@ -43,8 +43,9 @@ def test_the_student_review_body_was_extracted_not_copied():
     for fn, helper in ((L.get_listening_test_attempt_review, "_assemble_listening_review"),
                        (R.review_reading_test_attempt, "_assemble_reading_review")):
         src = inspect.getsource(fn)
-        assert f"review = {helper}(attempt, attempt_id)" in src, fn.__name__
-        assert src.count(f"{helper}(") == 1, fn.__name__
+        pattern = rf"review\s*=\s*(?:await\s+asyncio\.to_thread\(\s*{helper}\s*,|{helper}\()\s*attempt\s*,\s*attempt_id"
+        assert re.search(pattern, src), fn.__name__
+        assert src.count(helper) == 1, fn.__name__
         assert src.rstrip().endswith("return review"), fn.__name__
 
 

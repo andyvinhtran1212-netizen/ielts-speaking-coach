@@ -785,7 +785,6 @@ routers/reading_student.py::list_skill_exercises::routers.reading_student._hidde
 routers/reading_student.py::list_vocab_passages::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
 routers/reading_student.py::list_vocab_passages::routers.reading_student._hidden_passage_ids	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/reading_student.py::review_reading_test_attempt::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
-routers/reading_student.py::review_reading_test_attempt::routers.reading_student._assemble_reading_review	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/reading_student.py::review_reading_test_attempt::routers.reading_student._fetch_attempt_owned	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/reading_student.py::review_reading_test_attempt::services.mock_correction_service.capture_required_envelope	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/reading_student.py::review_reading_test_attempt::services.mock_exam_service.is_sealed	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
