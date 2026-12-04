@@ -511,7 +511,9 @@ def build_parsed_reading_test_from_prose(
     trans = parse_translations(sol_text)
     test = _parse_test_md(test_text)
 
-    test_id = test["test_id"] or "UNKNOWN"
+    test_id = (test["test_id"] or "").strip()
+    if not test_id or test_id.upper() == "UNKNOWN":
+        raise ValueError("Thiếu mã đề (Test ID) hợp lệ trong file đề Reading.")
     q_to_passage = test["q_to_passage"]
 
     # Group questions by passage_order.

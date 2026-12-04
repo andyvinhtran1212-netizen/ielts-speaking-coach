@@ -436,6 +436,37 @@ def test_re_importing_updates_the_SAME_bank(tmp_path):
     assert db.tables["quiz_banks"][0]["words_count"] == 2
 
 
+def test_re_importing_refuses_assigned_bank(tmp_path):
+    """D-029 (b): bank đã giao qua class_assignments không được phép ghi đè."""
+    db = _db()
+    _run(tmp_path, db, [_mcq()], "--commit", "--publish")
+    bank_id = db.tables["quiz_banks"][0]["id"]
+    db.tables["class_assignments"] = [{"id": "assign-1", "content_id": bank_id}]
+    writes_before = len(db.writes)
+
+    with pytest.raises(SystemExit) as exc:
+        _run(tmp_path, db, [_mcq(qid="B01-A1-02")], "--commit")
+    assert "giao" in str(exc.value)
+    assert len(db.writes) == writes_before
+    assert db.tables["quiz_banks"][0]["words_count"] == 1
+    assert db.tables["quiz_banks"][0]["is_published"] is True
+
+
+def test_re_importing_refuses_bank_with_student_sessions(tmp_path):
+    """D-029 (b): bank đã có quiz_sessions của học viên không được phép ghi đè."""
+    db = _db()
+    _run(tmp_path, db, [_mcq()], "--commit")
+    bank_id = db.tables["quiz_banks"][0]["id"]
+    db.tables["quiz_sessions"] = [{"id": "qs-1", "bank_id": bank_id}]
+    writes_before = len(db.writes)
+
+    with pytest.raises(SystemExit) as exc:
+        _run(tmp_path, db, [_mcq(qid="B01-A1-02")], "--commit")
+    assert "bài làm" in str(exc.value)
+    assert len(db.writes) == writes_before
+    assert db.tables["quiz_banks"][0]["words_count"] == 1
+
+
 def test_it_lands_as_a_DRAFT_unless_publishing_is_asked_for(tmp_path):
     """Nạp xong là hiện ngay cho học viên thì một tệp sai sẽ tới tay các em trước
     khi ai kịp xem lại."""
