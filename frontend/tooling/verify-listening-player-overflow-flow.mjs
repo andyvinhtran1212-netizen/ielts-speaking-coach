@@ -279,20 +279,39 @@ function measureLayout(roomControlNames = null) {
       offences.push(`fixed control outside viewport [${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.right)},${Math.round(rect.bottom)}] in ${vw}×${vh}: ${label(el)}`);
       continue;
     }
+    const createsFixedContainingBlock = (st) => (
+      st.transform !== 'none'
+      || st.perspective !== 'none'
+      || st.filter !== 'none'
+      || (st.backdropFilter && st.backdropFilter !== 'none')
+      || /\b(?:paint|layout|strict|content)\b/.test(st.contain || '')
+      || /\b(?:transform|perspective|filter|backdrop-filter)\b/.test(st.willChange || '')
+    );
     let clippedByAncestor = false;
+    let awaitingFixedCB = getComputedStyle(el).position === 'fixed';
     for (let parent = el.parentElement; parent && parent !== document.documentElement; parent = parent.parentElement) {
       const pStyle = getComputedStyle(parent);
       if (pStyle.display === 'contents') continue;
+      if (awaitingFixedCB) {
+        if (!createsFixedContainingBlock(pStyle)) continue;
+        awaitingFixedCB = false;
+      }
       const clipsX = pStyle.overflowX === 'hidden' || pStyle.overflowX === 'clip' || pStyle.overflowX === 'auto' || pStyle.overflowX === 'scroll';
       const clipsY = pStyle.overflowY === 'hidden' || pStyle.overflowY === 'clip' || pStyle.overflowY === 'auto' || pStyle.overflowY === 'scroll';
-      if (!clipsX && !clipsY) continue;
-      const pRect = parent.getBoundingClientRect();
-      if ((clipsX && (rect.left < pRect.left - 1 || rect.right > pRect.right + 1))
-        || (clipsY && (rect.top < pRect.top - 1 || rect.bottom > pRect.bottom + 1))) {
-        offences.push(`fixed control clipped by ancestor ${label(parent)} [${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.right)},${Math.round(rect.bottom)}] vs [${Math.round(pRect.left)},${Math.round(pRect.top)},${Math.round(pRect.right)},${Math.round(pRect.bottom)}]: ${label(el)}`);
-        clippedByAncestor = true;
-        break;
+      if (clipsX || clipsY) {
+        const pRect = parent.getBoundingClientRect();
+        const clipLeft = pRect.left + parent.clientLeft;
+        const clipTop = pRect.top + parent.clientTop;
+        const clipRight = clipLeft + parent.clientWidth;
+        const clipBottom = clipTop + parent.clientHeight;
+        if ((clipsX && (rect.left < clipLeft - 1 || rect.right > clipRight + 1))
+          || (clipsY && (rect.top < clipTop - 1 || rect.bottom > clipBottom + 1))) {
+          offences.push(`fixed control clipped by ancestor ${label(parent)} [${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.right)},${Math.round(rect.bottom)}] vs inner [${Math.round(clipLeft)},${Math.round(clipTop)},${Math.round(clipRight)},${Math.round(clipBottom)}]: ${label(el)}`);
+          clippedByAncestor = true;
+          break;
+        }
       }
+      if (pStyle.position === 'fixed') awaitingFixedCB = true;
     }
     if (clippedByAncestor) continue;
     const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
