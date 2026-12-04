@@ -23,7 +23,7 @@ export type SelfPracticeModalSession = {
   pendingRequestId: string | null;
   pendingText: string | null;
   saveSeq?: number;
-  saveQueue?: Promise<boolean> | null;
+  saveQueue?: Promise<DraftSaveStatus> | null;
 };
 
 export function recordSelfPracticePaste(
@@ -165,9 +165,11 @@ function errDetail(err: any): { errorCode: string | null; message: string } {
   return { errorCode, message };
 }
 
-const _sessionSaveQueue = new Map<string, Promise<boolean>>();
+type DraftSaveStatus = 'saved' | 'conflict' | 'error';
+
+const _sessionSaveQueue = new Map<string, Promise<DraftSaveStatus>>();
 const _sessionSaveSeq = new Map<string, number>();
-const _promptSaveQueue = new Map<string, Promise<boolean>>();
+const _promptSaveQueue = new Map<string, Promise<DraftSaveStatus>>();
 
 export async function openSelfPracticeSession(
   promptId: string,
@@ -315,10 +317,10 @@ export async function openSelfPracticeSession(
   }
 }
 
-export async function saveSelfPracticeDraft(ms: any, hooks: SelfPracticeUiHooks): Promise<boolean> {
+async function saveSelfPracticeDraftStatus(ms: any, hooks: SelfPracticeUiHooks): Promise<DraftSaveStatus> {
   const sp: SelfPracticeModalSession | null = ms.selfPractice;
-  if (!sp || !ms.workspaceReady || ms.dead) return false;
-  const { $, hideDraftSaveError, showDraftSaveError } = hooks;
+  if (!sp || !ms.workspaceReady || ms.dead) return 'error';
+  const { $, statusCode, hideDraftSaveError, showDraftSaveError } = hooks;
   const generation = ms.openGeneration;
   const isCurrent = () => !ms.dead && ms.workspaceReady && ms.openGeneration === generation && ms.selfPractice === sp;
   const sessionId = sp.sessionId;
@@ -335,7 +337,7 @@ export async function saveSelfPracticeDraft(ms: any, hooks: SelfPracticeUiHooks)
   sp.saveSeq = seq;
   const prev = _sessionSaveQueue.get(sessionId) || sp.saveQueue || null;
 
-  const execSave = async (): Promise<boolean> => {
+  const execSave = async (): Promise<DraftSaveStatus> => {
     const showUi = () => isCurrent() && _sessionSaveSeq.get(sessionId) === seq;
     const pending = $('modal-save-pending');
     const saved = $('modal-save-status');
@@ -352,22 +354,22 @@ export async function saveSelfPracticeDraft(ms: any, hooks: SelfPracticeUiHooks)
       if (!reply || reply.session_id !== sessionId) {
         throw new Error('Máy chủ chưa xác nhận bản nháp.');
       }
-      if (!showUi()) return true;
+      if (!showUi()) return 'saved';
       if (pending) pending.classList.add('hidden');
       if (saved) saved.classList.remove('hidden');
       hideDraftSaveError();
       setTimeout(() => { if (showUi() && saved) saved.classList.add('hidden'); }, 2000);
-      return true;
+      return 'saved';
     } catch (err: any) {
       if (showUi()) {
         if (pending) pending.classList.add('hidden');
         showDraftSaveError('Không lưu được bản nháp: ' + errDetail(err).message);
       }
-      return false;
+      return statusCode(err) === 409 ? 'conflict' : 'error';
     }
   };
 
-  const run = prev ? prev.catch(() => false).then(execSave) : execSave();
+  const run = prev ? prev.catch(() => 'error' as DraftSaveStatus).then(execSave) : execSave();
   const tracked = run.finally(() => {
     if (_sessionSaveQueue.get(sessionId) === tracked) _sessionSaveQueue.delete(sessionId);
     if (_promptSaveQueue.get(promptId) === tracked) _promptSaveQueue.delete(promptId);
@@ -379,16 +381,22 @@ export async function saveSelfPracticeDraft(ms: any, hooks: SelfPracticeUiHooks)
   return await tracked;
 }
 
+export async function saveSelfPracticeDraft(ms: any, hooks: SelfPracticeUiHooks): Promise<boolean> {
+  return (await saveSelfPracticeDraftStatus(ms, hooks)) === 'saved';
+}
+
 async function reconcileSelfPracticeSubmission(
   api: any,
   sessionId: string,
   requestId: string,
+  options?: { allowSubmitting?: boolean },
 ): Promise<any | null> {
   try {
     const res = await api.get(
       `/api/writing/self-practice/sessions/${encodeURIComponent(sessionId)}/submission?request_id=${encodeURIComponent(requestId)}`,
     );
     if (res && res.essay_id) return res;
+    if (options?.allowSubmitting && res && res.status === 'submitting') return res;
   } catch {
     // 404 or transient: caller handles retry UI without losing text.
   }
@@ -398,7 +406,7 @@ async function reconcileSelfPracticeSubmission(
 export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks: SelfPracticeUiHooks) {
   const sp: SelfPracticeModalSession | null = ms.selfPractice;
   if (!sp || !ms.workspaceReady || ms.dead) return;
-  const { $, countWords, statusCode, showSubmissionNotice, showModalNotice, closeModal, reloadLists } = hooks;
+  const { $, countWords, statusCode, showSubmissionNotice, showModalNotice, hideDraftSaveError, closeModal, reloadLists } = hooks;
   const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
   const text = textarea ? textarea.value : '';
   const wc = countWords(text);
@@ -411,9 +419,7 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
   }
 
   const trimmed = (textarea ? textarea.value : text).trim();
-  const requestId = sp.pendingRequestId && sp.pendingText === trimmed ? sp.pendingRequestId : makeRequestUuid();
-  sp.pendingRequestId = requestId;
-  sp.pendingText = trimmed;
+  const priorPendingId = sp.pendingRequestId;
 
   const submitBtn = $('modal-btn-submit') as HTMLButtonElement | null;
   const saveBtn = $('modal-btn-save') as HTMLButtonElement | null;
@@ -425,11 +431,63 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
   const isCurrent = () => !ms.dead && ms.openGeneration === generation && ms.selfPractice === sp;
   const api = (window as any).api;
 
+  const finishSubmission = async (rec: any, noticeText?: string) => {
+    sp.pendingRequestId = null;
+    sp.pendingText = null;
+    hideDraftSaveError();
+    if (noticeText) {
+      showSubmissionNotice('success', noticeText);
+    } else if (rec.is_flagged) {
+      showSubmissionNotice('warning', rec.message || 'Bài đã nộp nhưng không được chấm do vi phạm kiểm tra nội dung.');
+    } else {
+      showSubmissionNotice('success', 'Đã gửi bài tự luyện! AI đang chấm và sẽ tự trả kết quả ở mục Bài đã viết.');
+    }
+    closeModal(ms);
+    await Promise.all([reloadLists(api, ms), fetchSelfPracticeEligibility($, ms.page)]);
+    if (!ms.dead) hooks.onEligibilityChange?.(ms);
+  };
+
   let keepSubmitDisabled = false;
+  const requestId = priorPendingId && sp.pendingText === trimmed ? priorPendingId : makeRequestUuid();
   try {
-    const savedOk = await saveSelfPracticeDraft(ms, hooks);
+    // Reconcile any previously attempted requestId BEFORE patching draft so committed/in-flight
+    // sessions don't fail on PATCH /draft 409 and never fire a duplicate submit.
+    if (priorPendingId) {
+      const priorRec = await reconcileSelfPracticeSubmission(api, sp.sessionId, priorPendingId, { allowSubmitting: true });
+      if (!isCurrent()) return;
+      if (priorRec?.essay_id) {
+        await finishSubmission(priorRec, 'Đã đối chiếu: bài tự luyện của bạn đã được nộp thành công.');
+        return;
+      }
+      if (priorRec?.status === 'submitting') {
+        sp.pendingRequestId = priorPendingId;
+        showModalNotice('warning', priorRec.message || 'Bài viết đang được gửi. Vui lòng đợi vài giây rồi bấm nộp lại để đối chiếu.');
+        return;
+      }
+    }
+
+    sp.pendingRequestId = requestId;
+    sp.pendingText = trimmed;
+
+    const saveStatus = await saveSelfPracticeDraftStatus(ms, hooks);
     if (!isCurrent()) return;
-    if (!savedOk) {
+    if (saveStatus === 'conflict') {
+      const recId = priorPendingId || requestId;
+      const rec = await reconcileSelfPracticeSubmission(api, sp.sessionId, recId, { allowSubmitting: true });
+      if (!isCurrent()) return;
+      if (rec?.essay_id) {
+        await finishSubmission(rec, 'Đã đối chiếu: bài tự luyện của bạn đã được nộp thành công.');
+        return;
+      }
+      if (rec?.status === 'submitting') {
+        sp.pendingRequestId = recId;
+        showModalNotice('warning', rec.message || 'Bài viết đang được gửi. Vui lòng đợi vài giây rồi bấm nộp lại để đối chiếu.');
+        return;
+      }
+      showModalNotice('error', 'Bài viết đã được nộp hoặc đang xử lý. Vui lòng tải lại danh sách.');
+      return;
+    }
+    if (saveStatus === 'error') {
       showModalNotice(
         'error',
         'Không thể đồng bộ bản nháp trước khi nộp. Văn bản vẫn được giữ nguyên; vui lòng bấm nộp lại.',
@@ -448,29 +506,14 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
       const rec = await reconcileSelfPracticeSubmission(api, sp.sessionId, requestId);
       if (!isCurrent()) return;
       if (!rec) return;
-      sp.pendingRequestId = null;
-      sp.pendingText = null;
-      showSubmissionNotice('success', 'Đã gửi bài tự luyện! AI đang chấm, kết quả sẽ hiển thị ở mục Bài đã viết.');
-      closeModal(ms);
-      await Promise.all([reloadLists(api, ms), fetchSelfPracticeEligibility($, ms.page)]);
-      if (!ms.dead) hooks.onEligibilityChange?.(ms);
+      await finishSubmission(rec, 'Đã gửi bài tự luyện! AI đang chấm, kết quả sẽ hiển thị ở mục Bài đã viết.');
       return;
     }
 
     if (!res || !res.essay_id) {
       throw new Error('Phản hồi nộp bài không hợp lệ.');
     }
-    sp.pendingRequestId = null;
-    sp.pendingText = null;
-
-    if (res.is_flagged) {
-      showSubmissionNotice('warning', res.message || 'Bài đã nộp nhưng không được chấm do vi phạm kiểm tra nội dung.');
-    } else {
-      showSubmissionNotice('success', 'Đã gửi bài tự luyện! AI đang chấm và sẽ tự trả kết quả ở mục Bài đã viết.');
-    }
-    closeModal(ms);
-    await Promise.all([reloadLists(api, ms), fetchSelfPracticeEligibility($, ms.page)]);
-    if (!ms.dead) hooks.onEligibilityChange?.(ms);
+    await finishSubmission(res);
   } catch (err: any) {
     if (!isCurrent()) return;
     const code = statusCode(err);

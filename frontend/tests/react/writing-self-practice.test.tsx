@@ -847,4 +847,129 @@ describe('WRITINGSELF-0106 (D-020) dashboard & result UI', () => {
     expect(submitPayloads[0].essay_text).toBe(pasted);
     expect(typeof submitPayloads[0].request_id).toBe('string');
   });
+
+  it('reconciles committed submission on retry when POST response + initial reconcile dropped and PATCH returns 409 (HOLD c0614aa7)', async () => {
+    let serverCommitted = false;
+    let reconcilePhase: 'drop' | 'submitting' | 'committed' = 'drop';
+    let postAttempts = 0;
+    let patch409Count = 0;
+    const seenReconcileRequestIds: string[] = [];
+
+    const api = {
+      get: vi.fn(async (path: string) => {
+        if (path.includes('/submission?request_id=')) {
+          const rid = new URL('http://x' + path).searchParams.get('request_id') || '';
+          seenReconcileRequestIds.push(rid);
+          if (reconcilePhase === 'drop') {
+            const err: any = new Error('Reconcile 503');
+            err.status = 503;
+            throw err;
+          }
+          if (reconcilePhase === 'submitting') {
+            return { session_id: 'sp-409', status: 'submitting', request_id: rid, message: 'Đang gửi…' };
+          }
+          return {
+            session_id: 'sp-409',
+            essay_id: 'e-409-ok',
+            status: 'submitted',
+            is_flagged: false,
+            flag_reasons: [],
+            message: 'OK',
+            replayed: true,
+            quota: { limit: 3, used: 1, remaining: 2 },
+          };
+        }
+        return {};
+      }),
+      getWith: vi.fn(async (path: string) => {
+        if (path === '/api/student/permissions') return { writing: true };
+        if (path === '/api/writing/my-assignments') return { student: { full_name: 'Student One' }, assignments: [] };
+        if (path === '/api/writing/my-essays') return { essays: [] };
+        if (path === '/api/writing/prompt-bank') {
+          return { enabled: true, prompts: [{ id: 'p-409', task_type: 'task2', title: 'Task 2 409', prompt_text: 'Topic' }] };
+        }
+        if (path === '/api/writing/self-practice/eligibility') {
+          return { enabled: true, eligible: true, limit: 3, used: serverCommitted ? 1 : 0, remaining: serverCommitted ? 2 : 3, active_sessions: [] };
+        }
+        return {};
+      }),
+      post: vi.fn(async (path: string) => {
+        if (path === '/api/writing/self-practice/sessions') {
+          return {
+            session_id: 'sp-409',
+            prompt_id: 'p-409',
+            status: 'in_progress',
+            draft_text: '',
+            word_count: 0,
+            elapsed_seconds: 5,
+            paste_events: [],
+            prompt: { id: 'p-409', title: 'Task 2 409', task_type: 'task2', prompt_text: 'Topic' },
+            quota: { limit: 3, used: 0, remaining: 3 },
+          };
+        }
+        if (path === '/api/writing/self-practice/sessions/sp-409/submit') {
+          postAttempts += 1;
+          serverCommitted = true;
+          const err: any = new Error('Gateway Timeout');
+          err.status = 504;
+          throw err;
+        }
+        return {};
+      }),
+      patch: vi.fn(async () => {
+        if (serverCommitted) {
+          patch409Count += 1;
+          const err: any = new Error('Conflict');
+          err.status = 409;
+          err.detail = { error_code: 'session_not_editable', message: 'Bài viết đã nộp hoặc đang được gửi.' };
+          throw err;
+        }
+        return { session_id: 'sp-409', word_count: 10, elapsed_seconds: 6 };
+      }),
+    };
+    Object.defineProperty(window, 'api', { configurable: true, value: api });
+
+    render(
+      <>
+        <WritingShell />
+        <WritingBehavior />
+      </>,
+    );
+    await waitFor(() => expect(document.querySelector('[data-pb-write-id="p-409"]')).toBeTruthy());
+
+    fireEvent.click(document.querySelector('[data-pb-write-id="p-409"]')!);
+    await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
+    const textarea = document.getElementById('modal-essay-textarea') as HTMLTextAreaElement;
+    textarea.value = 'Server committed essay before timeout';
+    const submitBtn = document.getElementById('modal-btn-submit') as HTMLButtonElement;
+
+    // 1) Initial submit commits on server, POST drops (504), initial reconcile fails (503), PATCH hits 409.
+    fireEvent.click(submitBtn);
+    await waitFor(() => {
+      expect(document.getElementById('modal-notice')!.textContent).toContain('Chưa nhận được xác nhận nộp bài');
+    });
+    expect(postAttempts).toBe(1);
+    await waitFor(() => expect(submitBtn.disabled).toBe(false));
+
+    // 2) Retry while backend still 'submitting' -> reconciles BEFORE PATCH, preserves exact request_id.
+    reconcilePhase = 'submitting';
+    const patchCallsBeforeSubmittingRetry = patch409Count;
+    fireEvent.click(submitBtn);
+    await waitFor(() => {
+      expect(document.getElementById('modal-notice')!.textContent).toContain('Đang gửi');
+    });
+    expect(patch409Count).toBe(patchCallsBeforeSubmittingRetry);
+    expect(postAttempts).toBe(1);
+
+    // 3) Retry once committed -> reconciles receipt cleanly, closes modal, 0 extra POST /submit calls.
+    reconcilePhase = 'committed';
+    fireEvent.click(submitBtn);
+    await waitFor(() => {
+      expect(document.getElementById('submit-modal')!.classList.contains('hidden')).toBe(true);
+    });
+    expect(postAttempts).toBe(1);
+    expect(patch409Count).toBe(patchCallsBeforeSubmittingRetry);
+    expect(new Set(seenReconcileRequestIds).size).toBe(1);
+    expect(document.getElementById('writing-submit-notice')!.textContent).toContain('đã được nộp thành công');
+  });
 });
