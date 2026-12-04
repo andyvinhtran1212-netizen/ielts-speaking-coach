@@ -79,7 +79,7 @@ await page.route('**/*', async (route) => {
     return json({ ...list(), limit, offset, items: offset ? [] : [item] });
   }
   if (parsed.pathname.endsWith('/visibility') && method === 'PATCH') { item.is_public = request.postDataJSON()?.is_public === true; return json({ test_id: item.slug, is_public: item.is_public }); }
-  if (parsed.pathname.endsWith('/lock') && method === 'POST') return json({ test_id: item.slug, locked: true, password: 'LOCK-ONLY-42' });
+  if (parsed.pathname.endsWith('/lock') && method === 'POST') { item.locked = request.postDataJSON()?.locked !== false; return json({ test_id: item.slug, locked: item.locked, password: 'LOCK-ONLY-42' }); }
   if (parsed.pathname.endsWith('/share') && method === 'POST') return json({ test_id: item.slug, share: { token: 'share-only-token', expires_at: '2026-08-20T00:00:00Z' } });
   return json({});
 });
@@ -124,7 +124,14 @@ failCanonicalReadback = true;
 await page.getByRole('button', { name: 'Khóa', exact: true }).click();
 await page.getByRole('dialog').getByRole('button', { name: 'Xác nhận' }).click();
 await page.getByText(/Mật khẩu mới: LOCK-ONLY-42.*chưa đọc lại được trạng thái canonical/).waitFor();
-check('lock ACK giữ mật khẩu dùng một lần khi canonical readback lỗi', await page.getByText(/Mật khẩu mới: LOCK-ONLY-42/).count() === 1);
+check('lock ACK giữ mật khẩu dùng một lần và khóa thao tác hàng khi canonical readback lỗi', (
+  await page.getByText(/Mật khẩu mới: LOCK-ONLY-42/).count() === 1
+  && await page.getByRole('button', { name: 'Khóa', exact: true }).isDisabled()
+  && await page.getByRole('button', { name: 'Chia sẻ', exact: true }).isDisabled()
+));
+await page.getByRole('button', { name: 'Làm mới', exact: true }).click();
+await page.getByRole('button', { name: 'Mở khóa', exact: true }).waitFor();
+check('làm mới đồng bộ locked=true mở khóa lại nút Chia sẻ', await page.getByRole('button', { name: 'Chia sẻ', exact: true }).isEnabled());
 
 await page.getByRole('button', { name: 'Chia sẻ', exact: true }).click();
 await page.getByRole('dialog').getByRole('button', { name: 'Tạo link', exact: true }).click();

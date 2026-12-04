@@ -594,6 +594,104 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
       expect(listCallsAfterResolve).toBe(listCallsBeforeResolve);
       expect(screen.getByText('L3 Conflict Test')).toBeTruthy();
       expect(screen.queryByText('Tab L2 Row')).toBeNull();
+
+      // Repo Guard: loading another tab or page must not unlock a pending row until a readback returns that row matching the expected mutation.
+      cleanup();
+      mocks.params = new URLSearchParams('library=l3_test');
+      let returnLockedAfterRefresh = false;
+      const getTabPending = vi.fn(async (url: string) => {
+        if (url.includes('identity=')) {
+          throw Object.assign(new Error('Service Unavailable'), { status: 503 });
+        }
+        if (url.includes('library=l1_vocab')) {
+          return { items: [contentItem({ id: 'v1', slug: 'vocab-1', library: 'l1_vocab', title: 'Vocab Row' })], total: 1, limit: 25, offset: 0 };
+        }
+        if (url.includes('offset=25')) {
+          return { items: [], total: 26, limit: 25, offset: 25 };
+        }
+        return {
+          items: [{ ...l3, status: returnLockedAfterRefresh ? 'archived' : 'published', locked: returnLockedAfterRefresh }],
+          total: 26,
+          limit: 25,
+          offset: 0,
+        };
+      });
+      const postLock = vi.fn().mockResolvedValue({ test_id: l3.slug, locked: true, password: 'NEW-PASS' });
+      Object.defineProperty(window, 'api', {
+        configurable: true,
+        writable: true,
+        value: { get: getTabPending, post: postLock, deleteWith: vi.fn().mockResolvedValue({ action: 'archived', test_id: l3.slug, attempts_preserved: 1 }) },
+      });
+      const pendingView = render(<AdminReadingContent />);
+      await screen.findByText('L3 Conflict Test');
+
+      // Lock ACK + 503 canonical readback keeps issued password visible and disables row actions (cannot re-click Lock and overwrite password).
+      fireEvent.click(within(within(pendingView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Khóa' }));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+      expect(await screen.findByText(/Mật khẩu mới: NEW-PASS.*chưa đọc lại được trạng thái canonical/)).toBeTruthy();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      const lockedPendingRow = within(pendingView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0];
+      for (const btnName of ['Ẩn khỏi web', 'Khóa', 'Chia sẻ', 'Sửa', 'Xóa']) {
+        expect((within(lockedPendingRow).getByRole('button', { name: btnName }) as HTMLButtonElement).disabled).toBe(true);
+      }
+
+      // Loading L1 Vocab tab and then page 2 on L3 Test must NOT clear the pending row; stale locked:false L3 page 1 also keeps it disabled.
+      fireEvent.click(screen.getByRole('tab', { name: 'L1 Vocab' }));
+      mocks.params = new URLSearchParams('library=l1_vocab');
+      pendingView.rerender(<AdminReadingContent />);
+      await screen.findByText('Vocab Row');
+
+      fireEvent.click(screen.getByRole('tab', { name: 'L3 Test' }));
+      mocks.params = new URLSearchParams('library=l3_test&page=2');
+      pendingView.rerender(<AdminReadingContent />);
+      await waitFor(() => expect(getTabPending).toHaveBeenCalledWith('/admin/reading/content?limit=25&offset=25&library=l3_test'));
+
+      mocks.params = new URLSearchParams('library=l3_test');
+      pendingView.rerender(<AdminReadingContent />);
+      await screen.findByText('L3 Conflict Test');
+      const staleRowAfterSwitchBack = within(pendingView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0];
+      expect((within(staleRowAfterSwitchBack).getByRole('button', { name: 'Khóa' }) as HTMLButtonElement).disabled).toBe(true);
+
+      // Once canonical state is reflected in the L3 refresh, the pending lock clears and shows "Mở khóa".
+      returnLockedAfterRefresh = true;
+      fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+      await waitFor(() => expect((within(within(pendingView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Mở khóa' }) as HTMLButtonElement).disabled).toBe(false));
+
+      // L1 physical delete ACK + 503 canonical readback stays pending across L3 tab loads until matching L1 list confirms deletion.
+      let vocabDeletedInList = false;
+      const vocabRow = contentItem({ id: 'v1', slug: 'vocab-1', library: 'l1_vocab', title: 'Vocab Row' });
+      const getVocabPending = vi.fn(async (url: string) => {
+        if (url.includes('identity=')) throw Object.assign(new Error('Service Unavailable'), { status: 503 });
+        if (url.includes('library=l3_test')) return { items: [l3], total: 1, limit: 25, offset: 0 };
+        return vocabDeletedInList ? { items: [], total: 0, limit: 25, offset: 0 } : { items: [vocabRow], total: 1, limit: 25, offset: 0 };
+      });
+      Object.defineProperty(window, 'api', {
+        configurable: true,
+        writable: true,
+        value: { get: getVocabPending, deleteWith: vi.fn().mockResolvedValue({ action: 'deleted', slug: 'vocab-1' }) },
+      });
+      fireEvent.click(screen.getByRole('tab', { name: 'L1 Vocab' }));
+      mocks.params = new URLSearchParams('library=l1_vocab');
+      pendingView.rerender(<AdminReadingContent />);
+      await screen.findByText('Vocab Row');
+      fireEvent.click(within(within(pendingView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Xóa' }));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+      expect(await screen.findByText(/Đã nhận ACK xóa “Vocab Row”/)).toBeTruthy();
+      expect((within(within(pendingView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Xóa' }) as HTMLButtonElement).disabled).toBe(true);
+
+      fireEvent.click(screen.getByRole('tab', { name: 'L3 Test' }));
+      mocks.params = new URLSearchParams('library=l3_test');
+      pendingView.rerender(<AdminReadingContent />);
+      await screen.findByText('L3 Conflict Test');
+
+      mocks.params = new URLSearchParams('library=l1_vocab');
+      pendingView.rerender(<AdminReadingContent />);
+      await screen.findByText('Vocab Row');
+      expect((within(within(pendingView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Xóa' }) as HTMLButtonElement).disabled).toBe(true);
+
+      vocabDeletedInList = true;
+      fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+      await screen.findByText('Chưa có nội dung trong nhóm này');
     } finally {
       window.removeEventListener('aver:session-expired', onExpired);
       vi.unstubAllGlobals();
