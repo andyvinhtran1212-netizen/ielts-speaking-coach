@@ -1333,6 +1333,7 @@ async def _bg_grade_essay(
                     essay_id, attempt_no,
                 )
                 return
+            claim_started_at = persist_ts
 
         essay_update: dict = {"status": "graded", "error_message": None}
         if result.tier_metadata:

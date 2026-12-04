@@ -1822,7 +1822,10 @@ def test_r4_m1_readers_m2_cas_m3_limit_and_quota_cleanup(env):
                 return SimpleNamespace(data=[rec])
             if self._op == "update":
                 cas_state["update_calls"].append((self._t, dict(self._p), list(self._f)))
-                if self._t == "writing_essays" and cas_state["fail_essay_update"]:
+                if self._t == "writing_essays" and (
+                    cas_state["fail_essay_update"] is True
+                    or (isinstance(cas_state["fail_essay_update"], str) and self._p.get("status") == cas_state["fail_essay_update"])
+                ):
                     raise RuntimeError("Injected essay write failure")
                 out = []
                 for r in rows:
@@ -1914,3 +1917,43 @@ def test_r4_m1_readers_m2_cas_m3_limit_and_quota_cleanup(env):
     assert rec_sum["failed"] == 1
     assert cas_state["writing_essays"][0]["status"] == "failed"
     assert cas_state["writing_jobs"][0]["status"] == "failed"
+
+    # 4d) Persist failure AFTER _fence_running_job_for_persist (retryable attempt 1 < max 3)
+    # MUST preserve ownership using updated persist_ts so requeue succeeds instead of CAS loss!
+    cas_state["writing_jobs"][0].update({"status": "queued", "attempt_count": 0, "max_attempts": 3, "started_at": None})
+    cas_state["writing_essays"][0]["status"] = "pending"
+    cas_state["writing_feedback"] = []
+    cas_state["update_calls"].clear()
+    cas_state["fail_essay_update"] = "graded"
+    requeue_4d = MagicMock()
+    with patch.object(essay_service, "supabase_admin", db_m2), \
+         patch.object(essay_service, "get_grader", return_value=_MockGrader()), \
+         patch.object(essay_service, "get_recurring_patterns", return_value=None), \
+         patch.object(essay_service, "get_band_trajectory", return_value=None), \
+         patch.object(essay_service, "_schedule_requeue", requeue_4d), \
+         patch.object(essay_service, "observe_writing_background", new=AsyncMock()):
+        asyncio.run(essay_service._bg_grade_essay(e_cas, j_cas, cas_queued=True))
+    assert cas_state["writing_jobs"][0]["status"] == "queued"
+    assert requeue_4d.call_count == 1
+    job_updates_4d = [(p, f) for t, p, f in cas_state["update_calls"] if t == "writing_jobs"]
+    fence_updates_4d = [(p, f) for p, f in job_updates_4d if set(p.keys()) == {"started_at"}]
+    assert len(fence_updates_4d) == 1
+    persist_ts_4d = fence_updates_4d[0][0]["started_at"]
+    assert ("eq", "started_at", persist_ts_4d) in job_updates_4d[-1][1]
+
+    # 4e) Persist failure AFTER _fence_running_job_for_persist (exhausted attempt 3 >= max 3)
+    # MUST pass updated persist_ts to _mark_failed so essay+job cleanly settle to 'failed'.
+    cas_state["writing_jobs"][0].update({"status": "queued", "attempt_count": 2, "max_attempts": 3, "started_at": None})
+    cas_state["writing_essays"][0]["status"] = "pending"
+    cas_state["writing_feedback"] = []
+    cas_state["update_calls"].clear()
+    cas_state["fail_essay_update"] = "graded"
+    with patch.object(essay_service, "supabase_admin", db_m2), \
+         patch.object(essay_service, "get_grader", return_value=_MockGrader()), \
+         patch.object(essay_service, "get_recurring_patterns", return_value=None), \
+         patch.object(essay_service, "get_band_trajectory", return_value=None), \
+         patch.object(essay_service, "observe_writing_background", new=AsyncMock()):
+        asyncio.run(essay_service._bg_grade_essay(e_cas, j_cas, cas_queued=True))
+    assert cas_state["writing_essays"][0]["status"] == "failed"
+    assert cas_state["writing_jobs"][0]["status"] == "failed"
+    cas_state["fail_essay_update"] = False
