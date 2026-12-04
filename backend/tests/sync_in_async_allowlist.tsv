@@ -126,11 +126,11 @@ routers/admin_class_assignments.py::assignment_tally::routers.admin_class_assign
 routers/admin_class_assignments.py::assignment_tally::routers.admin_class_assignments._response_flags_for	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_class_assignments.py::assignment_tally::services.class_assignment_service._paged	3	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_class_assignments.py::assignment_tally::services.class_assignment_service.mark_item_submitted	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_class_assignments.py::assignment_tally::services.quiz_service.bank_has_mcq	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_class_assignments.py::assignment_tally::services.quiz_service.course_admin_summary	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_class_assignments.py::assignment_tally::services.quiz_service.course_bank_is_multisection	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_class_assignments.py::assignment_tally::services.quiz_service.course_required_sections	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_class_assignments.py::assignment_tally::services.quiz_service.unavailable_course_admin_summary	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
+routers/admin_class_assignments.py::assignment_tally::services.quiz_service._common.course_required_sections	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
+routers/admin_class_assignments.py::assignment_tally::services.quiz_service.sessions.bank_has_mcq	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
+routers/admin_class_assignments.py::assignment_tally::services.quiz_service.sessions.course_bank_is_multisection	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
+routers/admin_class_assignments.py::assignment_tally::services.quiz_service.read_play.course_admin_summary	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
+routers/admin_class_assignments.py::assignment_tally::services.quiz_service.read_play.unavailable_course_admin_summary	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_class_assignments.py::backfill_assignment::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
 routers/admin_class_assignments.py::backfill_assignment::routers.admin_class_assignments._require_cohort	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_class_assignments.py::backfill_assignment::services.class_assignment_service.backfill_assignment_items	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
@@ -176,7 +176,7 @@ routers/admin_class_assignments.py::return_student_work::db.execute	4	G6	Existin
 routers/admin_class_assignments.py::return_student_work::routers.admin_class_assignments._require_cohort	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_class_assignments.py::return_student_work::services.class_assignment_service.log_class_action	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_class_assignments.py::return_student_work::services.class_assignment_service.return_item_to_student	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_class_assignments.py::return_student_work::services.quiz_service.bank_has_mcq	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
+routers/admin_class_assignments.py::return_student_work::services.quiz_service.sessions.bank_has_mcq	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_class_assignments.py::speaking_daily_board::routers.admin_class_assignments._require_cohort	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_class_assignments.py::speaking_daily_board::services.class_assignment_service._paged	3	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_class_assignments.py::speaking_daily_board::services.class_assignment_service.reconcile_ledger_from_sessions	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
@@ -358,8 +358,8 @@ routers/class_student.py::start_assignment::db.execute	5	G0	Existing inline sync
 routers/class_student.py::start_assignment::routers.class_student._existing_speaking_session	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
 routers/class_student.py::start_assignment::routers.class_student._student_for_user	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
 routers/class_student.py::start_assignment::services.class_membership_service.student_is_active_in_cohort	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-routers/class_student.py::start_assignment::services.quiz_service.bank_has_writing	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-routers/class_student.py::start_assignment::services.quiz_service.course_assignment_action_with_session_truth	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
+routers/class_student.py::start_assignment::services.quiz_service._common.bank_has_writing	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
+routers/class_student.py::start_assignment::services.quiz_service.read_play.course_assignment_action_with_session_truth	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
 routers/cohorts.py::add_cohort_member::db.execute	2	G6	Existing inline sync DB execution; offload in G6.
 routers/cohorts.py::add_cohort_member::routers.admin.access_code_admin._activate_with_issued_code	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/cohorts.py::add_cohort_member::routers.admin.access_code_admin._issue_code_and_assign	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
@@ -784,7 +784,6 @@ routers/reading_student.py::list_skill_exercises::routers.reading_student._hidde
 routers/reading_student.py::list_vocab_passages::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
 routers/reading_student.py::list_vocab_passages::routers.reading_student._hidden_passage_ids	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/reading_student.py::review_reading_test_attempt::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
-routers/reading_student.py::review_reading_test_attempt::routers.reading_student._assemble_reading_review	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/reading_student.py::review_reading_test_attempt::routers.reading_student._fetch_attempt_owned	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/reading_student.py::review_reading_test_attempt::services.mock_correction_service.capture_required_envelope	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/reading_student.py::review_reading_test_attempt::services.mock_exam_service.is_sealed	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
@@ -940,7 +939,7 @@ services/course_pronunciation.py::submit::db.execute	4	G2	Existing inline sync D
 services/course_pronunciation.py::submit::services.course_pronunciation._assignment_item	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 services/course_pronunciation.py::submit::services.course_pronunciation._existing_by_client	3	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 services/course_pronunciation.py::submit::services.course_pronunciation._set_for_bank	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-services/course_pronunciation.py::submit::services.quiz_service.refresh_course_completion	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
+services/course_pronunciation.py::submit::services.quiz_service._common.refresh_course_completion	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 services/essay_service.py::_bg_grade_essay::db.execute	11	G2	Existing inline sync DB execution; offload in G2. Wait for #2066 then 1hz.
 services/essay_service.py::_bg_grade_essay::services.essay_service._ancestor_versions	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2. Wait for #2066 then 1hz.
 services/essay_service.py::_bg_grade_essay::services.essay_service._gc_orphan_versions	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2. Wait for #2066 then 1hz.
@@ -974,14 +973,14 @@ services/grammar_quiz_revisions.py::commit_revision::services.grammar_quiz_revis
 services/grammar_quiz_revisions.py::preview_revision::services.grammar_quiz_revisions._source	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 services/off_topic_judge.py::OffTopicJudge.judge::services.grading_telemetry.log_fallback_events	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 services/pdf_generator.py::generate_session_pdf::db.execute	4	G2	Existing inline sync DB execution; offload in G2.
-services/quiz_service/__init__.py::regrade_failed_course_writing::db.execute	2	G0	Existing inline sync DB execution; offload in G0.
-services/quiz_service/__init__.py::regrade_failed_course_writing::services.quiz_service._report_pages	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-services/quiz_service/__init__.py::regrade_failed_course_writing::services.quiz_service.bank_has_mcq	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-services/quiz_service/__init__.py::regrade_failed_course_writing::services.quiz_service.refresh_course_completion	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
+services/quiz_service/sessions.py::regrade_failed_course_writing::db.execute	2	G0	Existing inline sync DB execution; offload in G0.
+services/quiz_service/sessions.py::regrade_failed_course_writing::services.quiz_service._common.refresh_course_completion	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
+services/quiz_service/sessions.py::regrade_failed_course_writing::services.quiz_service._common._report_pages	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
+services/quiz_service/sessions.py::regrade_failed_course_writing::services.quiz_service.sessions.bank_has_mcq	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
 services/quiz_service/__init__.py::submit_course_writing::db.execute	4	G0	Existing inline sync DB execution; offload in G0.
-services/quiz_service/__init__.py::submit_course_writing::services.quiz_service._assignment_item_for	2	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-services/quiz_service/__init__.py::submit_course_writing::services.quiz_service._bank_meta_or_404	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-services/quiz_service/__init__.py::submit_course_writing::services.quiz_service.refresh_course_completion	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
+services/quiz_service/__init__.py::submit_course_writing::services.quiz_service._common._assignment_item_for	2	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
+services/quiz_service/__init__.py::submit_course_writing::services.quiz_service._common.refresh_course_completion	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
+services/quiz_service/__init__.py::submit_course_writing::services.quiz_service.read_play._bank_meta_or_404	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
 services/rate_limit.py::rate_limit_exercise.decorator.wrapper::services.rate_limit.enforce_exercise_rate_limit	1	G7	Existing sync helper reaches blocking I/O; offload caller in G7.
 services/rate_limit.py::rate_limit_flashcard.decorator.wrapper::services.rate_limit.enforce_flashcard_rate_limit	1	G7	Existing sync helper reaches blocking I/O; offload caller in G7.
 services/staff_guard.py::resolve_staff::services.staff_guard.lookup_role	1	G7	Existing sync helper reaches blocking I/O; offload caller in G7.

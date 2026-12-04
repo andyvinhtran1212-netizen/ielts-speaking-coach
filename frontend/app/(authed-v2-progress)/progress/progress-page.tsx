@@ -5,8 +5,7 @@
 // - One row per skill: work done, latest result under FR-077, and a link to the
 //   history page that already exists. Only existing APIs are read (see
 //   `lib/progress-model.mjs`); each source is read on its own, so one failure
-//   marks only that row. Reading has no learner history API yet, so its row
-//   says so and links to the Reading page instead of showing a number.
+//   marks only that row. Reading reads `GET /api/student/skill-hub?skill=reading`.
 // - Goal band and exam date are edited here and saved through
 //   `PATCH /auth/profile`, the same place "Lần đầu vào" and Today use. When the
 //   `profile_update` kill switch answers 503 `feature_disabled`, the two fields
@@ -30,23 +29,30 @@ import {
   isContentExpired,
   isFeatureDisabled,
   listeningRow,
+  readingRow,
   speakingRow,
   vocabRow,
   writingRow,
   type SkillFacts,
 } from '@/lib/progress-model.mjs';
+import { SKILL_HUB_HREFS } from '@/lib/skill-hub-model.mjs';
 import { START_BANDS } from '@/lib/start-flow-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from './progress.module.css';
 
-type SkillId = 'speaking' | 'writing' | 'listening' | 'vocab';
+type SkillId = 'speaking' | 'writing' | 'listening' | 'reading' | 'vocab';
 type RowState =
   | { kind: 'loading' }
   | { kind: 'ready'; facts: SkillFacts }
   | { kind: 'error'; expired: boolean };
 
-type SkillPath = '/sessions' | '/api/writing/my-essays' | '/api/listening/overview' | '/api/quiz/progress';
+type SkillPath =
+  | '/sessions'
+  | '/api/writing/my-essays'
+  | '/api/listening/overview'
+  | '/api/student/skill-hub'
+  | '/api/quiz/progress';
 type Skill = {
   id: SkillId; name: string; path: SkillPath; query: Record<string, string> | null;
   build: (raw: unknown) => SkillFacts | null; href: string | null; linkLabel: string;
@@ -56,13 +62,13 @@ const SKILLS: readonly Skill[] = [
   { id: 'speaking', name: 'Speaking', path: '/sessions', query: { status: 'completed', page: '1', page_size: '5' }, build: speakingRow, href: liveHref({ href: '/speaking', today: null }), linkLabel: 'Xem lịch sử Speaking' },
   { id: 'writing', name: 'Writing', path: '/api/writing/my-essays', query: null, build: writingRow, href: liveHref({ href: '/writing/dashboard', today: null }), linkLabel: 'Xem bài Writing' },
   { id: 'listening', name: 'Listening', path: '/api/listening/overview', query: null, build: listeningRow, href: liveHref({ href: '/listening', today: null }), linkLabel: 'Xem Listening' },
+  { id: 'reading', name: 'Reading', path: '/api/student/skill-hub', query: { skill: 'reading' }, build: readingRow, href: liveHref({ href: SKILL_HUB_HREFS.reading, today: '/reading/test' }), linkLabel: 'Mở Reading' },
   { id: 'vocab', name: 'Từ vựng', path: '/api/quiz/progress', query: { skill_area: 'vocab' }, build: vocabRow, href: liveHref({ href: '/vocabulary/hub', today: null }), linkLabel: 'Xem Từ vựng' },
 ];
-const READING = liveHref({ href: '/reading/test', today: '/reading' });
 
 const BAND_OPTIONS = [{ value: '', label: 'Chưa đặt' }, ...START_BANDS.map((b) => ({ value: b, label: b }))];
 const INITIAL_ROWS: Record<SkillId, RowState> = {
-  speaking: { kind: 'loading' }, writing: { kind: 'loading' }, listening: { kind: 'loading' }, vocab: { kind: 'loading' },
+  speaking: { kind: 'loading' }, writing: { kind: 'loading' }, listening: { kind: 'loading' }, reading: { kind: 'loading' }, vocab: { kind: 'loading' },
 };
 
 function SkillRow({ skill, state }: { skill: Skill; state: RowState }) {
@@ -218,7 +224,8 @@ function ProgressContent({ accountId }: { accountId: string }) {
       if (!ok) {
         setRows({
           speaking: { kind: 'error', expired: false }, writing: { kind: 'error', expired: false },
-          listening: { kind: 'error', expired: false }, vocab: { kind: 'error', expired: false },
+          listening: { kind: 'error', expired: false }, reading: { kind: 'error', expired: false },
+          vocab: { kind: 'error', expired: false },
         });
         return;
       }
@@ -260,16 +267,9 @@ function ProgressContent({ accountId }: { accountId: string }) {
         <h2 id="ky-nang" className={styles.sectionTitle}>Theo kỹ năng</h2>
         <ul className={styles.rows}>
           {SKILLS.map((skill) => <SkillRow key={skill.id} skill={skill} state={rows[skill.id]} />)}
-          <li className={styles.row}>
-            <div className={styles.rowMain}>
-              <h3 className={styles.skill}>Reading</h3>
-              <p className={styles.muted}>Trang này chưa tổng hợp được bài Reading. Kết quả từng đề xem ở trang Reading.</p>
-            </div>
-            {READING ? <a href={READING} className={styles.link}>Mở Reading</a> : null}
-          </li>
         </ul>
         <p className={styles.hint}>
-          Band chỉ hiện khi có bài Speaking hoặc Writing đã chấm có band. Listening và Từ vựng hiện số câu đúng của lần gần nhất.
+          Band chỉ hiện khi có bài Speaking, Writing hoặc đề Reading đầy đủ đã chấm có band. Các bài luyện và Từ vựng hiện số câu đúng của lần gần nhất.
         </p>
       </section>
 

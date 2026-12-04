@@ -51,6 +51,11 @@ test('assignmentHref can build the destination; an unsafe result is skipped', ()
 test('exits: three in order; one without a target is hidden, never a generic page', () => {
   const full = resultExits({ skill: 'writing', hasAnnotations: true, retryHref: '/writing/new?topic=1', assignments: [] });
   assert.deepEqual(full.map((e) => e.key), ['review', 'retry', 'next']);
+  assert.equal(full[1].label, 'Làm lại');
+  const writingRetry = resultExits({ skill: 'writing', retryHref: '/writing/new?topic=1', retryLabel: 'Viết lại bài này', assignments: [] });
+  assert.equal(writingRetry[0].label, 'Viết lại bài này');
+  const blankRetryLabel = resultExits({ skill: 'writing', retryHref: '/writing/new?topic=1', retryLabel: '   ', assignments: [] });
+  assert.equal(blankRetryLabel[0].label, 'Làm lại');
   const bare = resultExits({ skill: 'writing', hasAnnotations: false, retryHref: null, assignments: [] });
   assert.deepEqual(bare.map((e) => e.key), ['next']);
   assert.deepEqual(resultExits({ skill: 'nope' }), []);

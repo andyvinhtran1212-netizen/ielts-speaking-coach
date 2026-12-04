@@ -6,7 +6,12 @@ full commit SHAs, deployment IDs and check URLs. Vinh is the release approver;
 the operator owns execution and evidence.
 
 **Every production step, including reads, smoke tests, rollback and use of a
-production backup, is marked “cần anh Vinh duyệt”.** Record explicit approval
+production backup, is marked “cần anh Vinh duyệt”.** Since 30/11/2026 these
+approvals are batched: the approved package covers the read-only pre-checks it
+lists, and the final "Go" covers apply, merge and post-deploy checks as one
+sequence (see "Promotion gates" in the
+[staging-first flow](../STAGING_FIRST_RELEASE_FLOW.md)). A step outside the
+package still needs its own approval. Record explicit approval
 for the named environment, SHA, SQL and actions before execution. This document
 does not grant production access or authorize a release. Never print tokens,
 passwords, connection strings, activation codes, signed URLs or learner data.
@@ -48,10 +53,11 @@ The procedure below is usable without that local file.
 
 - [ ] Fetch `origin/staging` and `origin/main`; review the complete promotion
   diff and migration dependencies. Normal work reaches `staging` through its
-  own PR. Production receives only a PR from repository `staging` to `main`.
-- [ ] Agree the freeze window and operator. Pause merges/pushes to `staging`
-  through promotion and smoke. Record `S`; if staging moves, stop, review the
-  new diff and repeat exact-SHA verification before proceeding.
+  own PR. Production receives only a PR from a pinned cut `release/<S>` (or
+  from repository `staging` while it has not moved past `S`) to `main`.
+- [ ] Agree the window and operator. Cut `release/<S>` and record `S`. The
+  promotion is pinned to `S`; `staging` is not frozen and keeps taking its
+  daily lots. Work merged after `S` waits for the next cut.
 - [ ] Reconcile staging's ledger with the files at `S` and the forward policy.
   Apply approved pending migrations under the advisory lock before dependent
   staging code, then deploy immediately for coupled changes. Preserve feature
@@ -86,11 +92,12 @@ The procedure below is usable without that local file.
 
 ## 2. Production migration and promotion window
 
-- [ ] **cần anh Vinh duyệt** — Open the promotion PR with head `staging`, base
-  `main`, frozen head `S`. Require all applicable PR checks and **Staging
-  promotion gate** to pass. Recheck the remote staging head immediately before
-  the production window and merge. Do not bypass protection or merge a feature
-  independently into `main`.
+- [ ] **cần anh Vinh duyệt** — Open the promotion PR with head `release/<S>`,
+  base `main`. Require all applicable PR checks and **Staging promotion gate**
+  to pass. Immediately before the production window and merge, recheck that the
+  PR head and `release/<S>` are still `S` and that the gate is green against
+  current `main`; the `staging` head may differ from `S`. Do not bypass
+  protection or merge a feature independently into `main`.
 - [ ] **cần anh Vinh duyệt** — Confirm the intended production project against
   the runner's production guard, using a production-authorized Management API
   token supplied securely to the operator. Explicitly select the project ref;
@@ -235,7 +242,7 @@ breaks learner activation. The safe order is **apply, then deploy immediately**.
   against current main, plus affected journey evidence on `M`. If a new main
   release appears, stop attributing its result to this release. Record historical
   failures separately from current failures. Close the release and lift the
-  admin/staging freeze only after the required checks pass; record pending
+  admin freeze only after the required checks pass; record pending
   acceptance honestly. Add durable spec/evidence updates through a later staging PR.
 
 ## 4. Rollback and compensating migration policy

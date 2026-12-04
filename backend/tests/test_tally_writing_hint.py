@@ -101,7 +101,7 @@ def test_only_ONE_place_in_the_backend_turns_essay_cleanliness_into_a_score():
                 continue
             if pat.search(line):
                 offenders.append(f"{f.relative_to(root).as_posix()}:{n}")
-    assert offenders == ["services/quiz_service/__init__.py:" + str(_line_of_rule())], \
+    assert offenders == ["services/quiz_service/_common.py:" + str(_line_of_rule())], \
         f"thêm một nơi tự tính điểm bài viết: {offenders}"
 
 
@@ -131,7 +131,8 @@ def test_the_rule_is_fed_by_BANK_SHAPE_never_by_a_row_field():
     import routers.admin_class_assignments as adm
 
     sigs = []
-    for src in (inspect.getsource(qs), inspect.getsource(adm)):
+    for src in (*(inspect.getsource(sub) for sub in qs._SUBMODULES),
+                inspect.getsource(qs), inspect.getsource(adm)):
         sigs += re.findall(r"has_mcq=([^,\n]+)", src)
     assert sigs, "không thấy nơi gọi nào"
     for arg in sigs:

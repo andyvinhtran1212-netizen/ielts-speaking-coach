@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 import zipfile
 from pathlib import Path
@@ -608,7 +609,7 @@ def test_revision_refused_for_non_lab_banks():
 
 
 def test_play_path_strips_the_guide_from_bank_meta():
-    src = open(qs.__file__, encoding="utf-8").read()
+    src = inspect.getsource(qs.get_bank_for_play)
     assert 'meta["sentence_lab"] = {k: v for k, v in lab.items() if k != "guide"}' in src
 
 
@@ -795,7 +796,7 @@ def test_call_budget_stops_the_retry_and_never_exceeds_the_cap():
 
 
 def test_submit_and_rewrite_pass_the_reserved_budget_to_the_grader():
-    src = open(qs.__file__, encoding="utf-8").read()
+    src = "\n".join(open(m.__file__, encoding="utf-8").read() for m in (qs, *qs._SUBMODULES))
     assert src.count("call_budget=budget") == 2
     assert src.count("sentence_lab_grader.planned_calls(") == 2
 
@@ -809,7 +810,7 @@ def test_call_cap_fails_closed_on_lookup_error_or_bad_config():
 
 
 def test_call_cap_is_checked_before_the_model_on_submit_and_rewrite():
-    src = open(qs.__file__, encoding="utf-8").read()
+    src = "\n".join(open(m.__file__, encoding="utf-8").read() for m in (qs, *qs._SUBMODULES))
     for marker in ('mode="coach", usage_user_id=user_id,',
                    'entries, mode="review", usage_user_id=user_id, call_budget=budget)'):
         head = src[:src.index(marker)]

@@ -3,6 +3,7 @@
 // broken block, N = 0, overdue first, legacy class code without credits, goal
 // without an exam date, every null source hides its block, and the seen call
 // only after "Vừa có kết quả" rendered.
+import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -10,6 +11,12 @@ import { TodayV2 } from '@/app/(authed-home)/home/today-v2';
 
 const push = vi.fn();
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
+vi.mock('@/components/learner/learner-frame', () => ({
+  LearnerFrame: ({ children }: { children: ReactNode }) => <div data-testid="learner-frame">{children}</div>,
+}));
+vi.mock('@/app/(authed-home)/home/home-behavior', () => ({ HomeBehavior: () => null }));
+vi.mock('@/app/(authed-home)/home/page-shell', () => ({ HomeShell: () => <p>legacy shell</p> }));
 
 const NOW = Date.parse('2026-11-23T03:00:00Z');
 
@@ -79,12 +86,26 @@ it('N counts due-soon work before the cap plus the next lesson (FR-020, FR-021)'
   const lesson = screen.getByRole('region', { name: 'Bài tiếp theo trong lộ trình' });
   expect(within(lesson).getByRole('link', { name: 'Học tiếp từ phút 4' }).getAttribute('href')).toBe('/course/lesson?id=l3');
   expect(within(lesson).getByText('IELTS 6.5 · Chặng 1 · Bài 3 trên 24')).toBeTruthy();
+  expect(within(lesson).getByText('Video 12 phút')).toBeTruthy();
+  expect(within(lesson).queryByText(/câu luyện/)).toBeNull();
 });
 
 it('next_lesson null hides the lesson card (FR-021)', async () => {
   mount(payload());
   await screen.findByRole('heading', { level: 1 });
+  expect(screen.getByTestId('learner-frame')).toBeTruthy();
   expect(screen.queryByRole('region', { name: 'Bài tiếp theo trong lộ trình' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Hoàn thành khoá học' })).toBeNull();
+});
+
+it('completed_course renders completion line and links when next_lesson is null', async () => {
+  mount(payload({
+    completed_course: { course_code: 'W1', course_name: 'Khoá Writing nền tảng', lesson_count: 12, href: '/course?course=W1' },
+  }));
+  const doneBlock = await screen.findByRole('region', { name: 'Hoàn thành khoá học' });
+  expect(doneBlock.textContent).toContain('Đã học xong Khoá Writing nền tảng.');
+  expect(within(doneBlock).getByRole('link', { name: 'Thi thử' }).getAttribute('href')).toBe('/tests');
+  expect(within(doneBlock).getByRole('link', { name: 'Về Lộ trình' }).getAttribute('href')).toBe('/course?course=W1');
 });
 
 it('assigned: overdue first with a text label, later count, exact item opened (FR-022)', async () => {
@@ -371,4 +392,19 @@ it('a switch to another opted-in account mounts a fresh Today tree', async () =>
   expect(second).not.toBe(first);
   expect(first.isConnected).toBe(false);
   auth.user = { id: 'learner-1', email: null };
+});
+
+it('HomePage keeps <aver-chrome active="home"> only in legacy fallback when learner_v2 is off', async () => {
+  const { default: HomePage } = await import('@/app/(authed-home)/home/page');
+
+  profile.current = { id: 'learner-1', learner_v2_enabled: false };
+  const view = render(<HomePage />);
+  expect(document.querySelector('aver-chrome[active="home"]')).toBeTruthy();
+  expect(screen.getByText('legacy shell')).toBeTruthy();
+  view.unmount();
+
+  profile.current = { id: 'learner-1', learner_v2_enabled: true };
+  render(<HomePage />);
+  expect(document.querySelector('aver-chrome')).toBeNull();
+  expect(screen.getByText('new tree for learner-1')).toBeTruthy();
 });

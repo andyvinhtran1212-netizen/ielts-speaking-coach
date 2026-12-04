@@ -570,7 +570,7 @@ def test_the_mastery_BANK_payload_still_ships_every_mcq_answer():
     Chốt này giữ rõ hành vi legacy để thay đổi single-attempt không vô tình làm
     hỏng phản hồi tức thì của mastery.
     """
-    src = inspect.getsource(qs)
+    src = inspect.getsource(qs.get_bank_for_play)
     i = src.index('if q.get("type") == "writing":')
     seg = src[i:i + 400]
     assert 'q["explain"] = None' in seg

@@ -336,7 +336,7 @@ function ControlledRewriteStage({ activity, completed, onReveal, onRefresh, onCo
   };
   const feedbackById = new Map((submission?.feedback?.results || []).map((row: Json) => [row.item_id, row]));
   return <div className="avx-reference-card avx-rewrite-card">
-    <div className="avx-boundary-note"><strong>Một lượt gửi chấm cho mỗi unit</strong><p>Hệ thống gửi cả 20 câu trong một lượt để nhận nhận xét ngữ pháp và văn phong. Sau khi gửi, câu trả lời được khóa và không thể gửi lại.</p></div>
+    <div className="avx-boundary-note"><strong>Một lượt gửi chấm cho mỗi unit</strong><p>Hệ thống gửi cả 20 câu trong một lượt để nhận nhận xét ngữ pháp và văn phong. Sau khi gửi, câu trả lời được khoá và không thể gửi lại.</p></div>
     {submission?.status === 'processing' && <div className="avx-complete-callout" role="status" aria-live="polite"><strong>Đang chấm 20 câu…</strong><p>Trang sẽ tự cập nhật khi nhận xét ngữ pháp và văn phong sẵn sàng. Vui lòng giữ trang này mở.</p></div>}
     {submission?.feedback?.overall && <div className="avx-rewrite-overall"><strong>Nhận xét chung</strong>{(submission.feedback.overall.strengths || []).map((text: string) => <p key={`s-${text}`}>✓ {text}</p>)}{(submission.feedback.overall.focus || []).map((text: string) => <p key={`f-${text}`}>→ {text}</p>)}</div>}
     {submission?.status === 'failed' && <div className="avx-inline-error" role="status">Bài đã được lưu và lượt gửi đã được ghi nhận, nhưng bộ chấm chưa trả được phản hồi. Bạn vẫn có thể xem đáp án tham khảo và tiếp tục.</div>}

@@ -48,7 +48,7 @@ it('four skill cards in the order Speaking, Writing, Listening, Reading, to the 
   render(<PracticeHubPage accountId="learner-1" />);
   const skills = screen.getByRole('region', { name: 'Kỹ năng' });
   const links = within(skills).getAllByRole('link');
-  expect(links.map((link) => link.getAttribute('href'))).toEqual(['/speaking', '/writing/dashboard', '/listening', '/reading']);
+  expect(links.map((link) => link.getAttribute('href'))).toEqual(['/speaking', '/writing/dashboard', '/listening', '/reading?hub=1']);
   expect(links.map((link) => link.querySelector('span')?.textContent)).toEqual(['Speaking', 'Writing', 'Listening', 'Reading']);
   await screen.findByRole('region', { name: 'Làm tiếp' });
   expect(skills.textContent).not.toMatch(/band|lượt|\b7\b/i);

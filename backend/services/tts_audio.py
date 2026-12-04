@@ -24,6 +24,7 @@ import logging
 from config import settings
 from database import supabase_admin
 from services import ai_usage_logger
+from services.model_retirement import guard_model
 from services.vocab_speech_text import vocabulary_speech_text
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ async def synthesize_mp3(text: str, voice: str = DEFAULT_VOICE) -> bytes:
     This is the SINGLE synth path — /tts awaits it too (no behaviour change)."""
     if not settings.OPENAI_API_KEY:
         raise RuntimeError("OPENAI_API_KEY not configured — TTS unavailable")
+    guard_model(_MODEL)
     safe_voice = voice if voice in OPENAI_VOICES else DEFAULT_VOICE
     import openai
     client = openai.AsyncOpenAI(api_key=settings.OPENAI_API_KEY, timeout=30.0)  # Mục 12 (B4): bound a hung TTS call
@@ -182,6 +184,7 @@ VALID_ENGINES = ("openai", "elevenlabs")
 def _synth_openai_sync(text: str, voice: str = DEFAULT_VOICE) -> bytes:
     if not settings.OPENAI_API_KEY:
         raise RuntimeError("OPENAI_API_KEY not configured")
+    guard_model(_MODEL)
     import openai
     client = openai.OpenAI(api_key=settings.OPENAI_API_KEY, timeout=30.0)  # Mục 12 (B4): bound a hung TTS call
     resp = client.audio.speech.create(

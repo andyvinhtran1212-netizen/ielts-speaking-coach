@@ -1107,6 +1107,18 @@ body.av-page .hover\:text-white:hover {
   color: var(--av-text-muted);
   line-height: var(--av-lh-normal);
 }
+.wd-empty__actions {
+  margin-top: var(--av-space-4);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--av-space-3);
+}
+.wd-empty__actions a {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
 
 
 /* ── Deliverable 1 — reduced-motion guard for the refinement micro-
@@ -1304,3 +1316,21 @@ body.av-page .hover\:text-white:hover {
   cursor: pointer;
 }
 .wd-spell-btn-submit:hover { background: var(--av-primary-hover, var(--av-primary)); }
+
+/* H99: read-only recovery of unsent Writing text after the assignment closed. */
+.wd-retained-draft { margin-top: var(--av-space-3); }
+.wd-retained-draft label { display: block; font-weight: 600; margin-bottom: var(--av-space-1); }
+.wd-retained-draft textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--av-space-3);
+  border: 1px solid var(--av-border-subtle);
+  border-radius: var(--av-radius-md);
+  background: var(--av-surface-card);
+  color: var(--av-text-primary);
+  font: inherit;
+  resize: vertical;
+}
+.wd-retained-draft [role="status"] { align-self: center; margin-top: var(--av-space-2); }
+#retained-drafts h3 { margin: 0 0 var(--av-space-2); font-size: 1rem; }
+#retained-drafts p { margin: 0; }

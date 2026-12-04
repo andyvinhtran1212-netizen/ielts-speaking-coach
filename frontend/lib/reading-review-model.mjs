@@ -17,9 +17,12 @@ export function readingReviewParams(search) {
   const adminTestId = text(params.get('admin_test_id')) || null;
   const anonId = adminTestId ? null : (text(params.get('anon')) || null);
   const requestedOrigin = text(params.get('from'));
-  const from = ORIGINS.has(requestedOrigin) ? requestedOrigin : 'full';
+  const hasExplicitOrigin = ORIGINS.has(requestedOrigin);
+  const from = hasExplicitOrigin ? requestedOrigin : 'full';
   const sittingId = from === 'mock' ? (text(params.get('sitting')) || null) : null;
-  return Object.freeze({ attemptId, adminTestId, anonId, from, sittingId });
+  const parsed = { attemptId, adminTestId, anonId, from, sittingId };
+  Object.defineProperty(parsed, 'fromSpecified', { value: hasExplicitOrigin, enumerable: false });
+  return Object.freeze(parsed);
 }
 
 export function readingReviewBackTarget(params) {
@@ -142,7 +145,9 @@ export function normalizeReadingReview(payload) {
   return Object.freeze({
     attemptId: payload.attempt_id == null ? null : text(payload.attempt_id),
     status: 'submitted',
+    testType: text(payload.test_type) === 'mini' ? 'mini' : 'full',
     practiceReview: payload.test_type === 'mini',
+    selfPracticeEligible: payload.self_practice_eligible === true,
     testId: text(payload.test_id),
     title: text(payload.title) || text(payload.test_id) || 'Chữa bài Reading',
     preview,
@@ -234,4 +239,33 @@ export function grammarKnowledgeHref(ref) {
   if (!ref || ref.type !== 'grammar' || !text(ref.category) || !text(ref.slug)) return null;
   const anchor = text(ref.anchor);
   return `/grammar/${encodeURIComponent(text(ref.category))}/${encodeURIComponent(text(ref.slug))}${anchor ? `#${encodeURIComponent(anchor)}` : ''}`;
+}
+
+/**
+ * Footer "Làm gì tiếp" links after a submitted Reading review (XemLaiBaiLam.dc.html, D-017).
+ * Never emits a "Bài tiếp" guess or a retry link for admin previews, anon shares, or mock sittings.
+ */
+export function readingReviewNextActions(data, params) {
+  if (!data || data.preview) return null;
+  const backTarget = readingReviewBackTarget(params);
+  const backLabel = !params?.from || params.from === 'full' || params.from === 'mini'
+    ? 'Về danh sách đề'
+    : backTarget.label.replace(/^←\s*/, 'Về ');
+  const canRetry = Boolean(text(data.testId))
+    && data.selfPracticeEligible === true
+    && !params?.anonId
+    && !['mock', 'admin', 'my-class'].includes(params?.from || '');
+  const hasExplicitOrigin = params?.fromSpecified ?? Boolean(params?.from);
+  const inferredOrigin = (data.testType === 'mini' || data.practiceReview) ? 'mini' : 'full';
+  const retryOrigin = hasExplicitOrigin
+    ? (params.from === 'mini' ? 'mini' : 'full')
+    : inferredOrigin;
+  return {
+    retry: canRetry ? {
+      href: `/core-player/launch?surface=reading_exam&test_id=${encodeURIComponent(text(data.testId))}&from=${retryOrigin}`,
+      label: 'Làm lại bài này',
+      note: 'Lượt mới không xoá lượt này; câu trả lời cũ không điền sẵn.',
+    } : null,
+    back: { href: backTarget.href, label: backLabel },
+  };
 }

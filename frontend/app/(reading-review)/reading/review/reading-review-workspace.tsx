@@ -23,6 +23,7 @@ import {
   readingReviewBackTarget,
   readingReviewAnswerStatus,
   readingReviewMatchesFilter,
+  readingReviewNextActions,
   readingReviewParams,
   readingReviewPrompt,
   readingReviewSkillRows,
@@ -680,6 +681,7 @@ export function ReadingReviewWorkspace() {
     setHighlight(null);
     requestAnimationFrame(() => setHighlight(excerpt));
   }, []);
+  const nextActions = useMemo(() => readingReviewNextActions(data, params), [data, params]);
 
   return <>
     <header className="exam-topbar rr-topbar" role={v2 ? undefined : 'banner'}>
@@ -790,6 +792,22 @@ export function ReadingReviewWorkspace() {
             ? <div className="exam-review-empty rv-all-correct" role="status"><p>Bạn đã trả lời đúng toàn bộ bài này.</p><button type="button" className="rr-filter__button" onClick={() => setFilter('all')}>Tất cả</button></div>
             : <p className="exam-review-empty">Không có câu nào trong bộ lọc này ở Passage {currentPart}.</p>}</div>
           <div className="rr-review-feedback" ref={surveyRef} />
+          {nextActions ? (
+            <section className="rr-next" aria-labelledby="rr-next-title">
+              <h2 id="rr-next-title" className="rr-next__title">Làm gì tiếp</h2>
+              <div className="rr-next__actions">
+                {nextActions.retry ? (
+                  <div>
+                    <a className="rr-next__btn" href={nextActions.retry.href}>{nextActions.retry.label}</a>
+                    <p className="rr-next__cap">{nextActions.retry.note}</p>
+                  </div>
+                ) : null}
+                <div>
+                  <a className="rr-next__btn2" href={nextActions.back.href}>{nextActions.back.label}</a>
+                </div>
+              </div>
+            </section>
+          ) : null}
         </section>
       </MainTag>
       <footer className="exam-palette" role="navigation" aria-label="Chọn câu để chữa">

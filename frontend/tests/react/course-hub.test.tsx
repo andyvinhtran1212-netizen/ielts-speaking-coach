@@ -202,16 +202,42 @@ it('switching to an expired course drops the pending lessons of the previous one
   expect(screen.queryByText('Bài 2. Thì quá khứ')).toBeNull();
 });
 
-it('no course, no class: two empty groups; buy and activation links hidden while not live', async () => {
+it('no course, no class: empty online state exposes live library and account links without dead /login activation or "dự kiến"', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '');
   mount(payload());
   const onlineGroup = await screen.findByRole('region', { name: 'Khoá online của bạn' });
   expect(within(onlineGroup).getByText(/Bạn chưa đăng ký khoá online nào/)).toBeTruthy();
+  expect(onlineGroup.textContent).not.toContain('dự kiến');
+  expect(within(onlineGroup).queryByRole('link', { name: 'Nhập mã kích hoạt' })).toBeNull();
+  const libLink = within(onlineGroup).getByRole('link', { name: 'Đọc thư viện miễn phí' });
+  const accLink = within(onlineGroup).getByRole('link', { name: 'Khoá học và lượt AI' });
+  expect(libLink.getAttribute('href')).toBe('/library');
+  expect(accLink.getAttribute('href')).toBe('/account');
+  expect(fireEvent.click(libLink)).toBe(true);
+  expect(fireEvent.click(accLink)).toBe(true);
+  expect(within(onlineGroup).queryByRole('link', { name: 'Xem các khoá' })).toBeNull();
   expect(screen.getByText(/Bạn chưa vào lớp nào/)).toBeTruthy();
-  expect(screen.queryByRole('link', { name: 'Xem các khoá' })).toBeNull();
-  expect(screen.queryByRole('link', { name: 'Nhập mã kích hoạt' })).toBeNull();
   expect(screen.queryByText('Khoá online khác · dự kiến')).toBeNull();
   expect(replace).not.toHaveBeenCalled();
   expect(docReplace).not.toHaveBeenCalled();
+});
+
+it('no course with commerce enabled keeps "Xem các khoá" alongside live library and account links', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  mount(payload());
+  const onlineGroup = await screen.findByRole('region', { name: 'Khoá online của bạn' });
+  expect(within(onlineGroup).queryByRole('link', { name: 'Nhập mã kích hoạt' })).toBeNull();
+  expect(within(onlineGroup).getByRole('link', { name: 'Đọc thư viện miễn phí' }).getAttribute('href')).toBe('/library');
+  expect(within(onlineGroup).getByRole('link', { name: 'Khoá học và lượt AI' }).getAttribute('href')).toBe('/account');
+  expect(within(onlineGroup).getByRole('link', { name: 'Xem các khoá' }).getAttribute('href')).toBe('/courses');
+});
+
+it('omits "Xem khoá" links for other_products when AVER_PUBLIC_COMMERCE is off', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '');
+  mount(payload({ other_products: [{ slug: 'writing-course', title: 'Writing', status: 'open' }] }));
+  const onlineGroup = await screen.findByRole('region', { name: 'Khoá online của bạn' });
+  expect(within(onlineGroup).queryByRole('link', { name: 'Xem khoá' })).toBeNull();
+  expect(within(onlineGroup).getByRole('link', { name: 'Đọc thư viện miễn phí' }).getAttribute('href')).toBe('/library');
 });
 
 it('?course= picks a course on the page; "Xem bài học" replaces the query', async () => {

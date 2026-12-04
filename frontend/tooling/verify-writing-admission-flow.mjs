@@ -349,10 +349,10 @@ try {
     await scenario('expired start command is fenced without a background job' + (loseFence ? ' and lost ACK recovers via GET' : ''),
       { expireCommand: true, loseFence }, async f => {
         await f.ready(); await f.page.locator(button).click();
-        await f.notice(loseFence ? 'Chưa xác nhận' : 'đã hết hạn và được khóa');
+        await f.notice(loseFence ? 'Chưa xác nhận' : 'đã hết hạn và được khoá');
         const saved = JSON.parse(await f.page.evaluate(key => sessionStorage.getItem(key), KEY));
         assert.equal(saved.state, loseFence ? 'pending' : 'fenced');
-        await f.page.reload(); await f.notice('đã hết hạn và được khóa');
+        await f.page.reload(); await f.notice('đã hết hạn và được khoá');
         assert.equal(f.state.prepares.length, 1); assert.equal(f.state.executes.length, 1);
         assert.equal(f.state.reconciles.length, 1); assert.equal(f.state.reads, 1);
         const recovered = JSON.parse(await f.page.evaluate(key => sessionStorage.getItem(key), KEY));

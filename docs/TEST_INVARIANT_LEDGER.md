@@ -816,6 +816,16 @@ PR by rendering tests in `frontend/tests/react/learner-teacher-wording.test.tsx`
 
 `my-class-page.test.mjs` already renders `itemRow(...)` HTML, so it stays.
 
+## Wording replacement — 2026-12-03 (D-017)
+
+Two source-reading assertions pinned Reading library tab labels and Grammar search empty copy by regex over TSX text. The copy normalized to Vietnamese library labels (`Đọc theo từ vựng`, `Luyện theo dạng`, `Đề đầy đủ`, `Đề ngắn`) and `"khoá"`, so those source regexes were removed and replaced in the same PR (`#2881`) by component rendering tests in `frontend/tests/react/reading-libraries-and-search-labels.test.tsx`:
+
+| Removed assertion | Replacement (renders the screen) |
+|---|---|
+| `reading-libraries-redesign.test.mjs`: active-tab regex over Next Reading `.rv-libnav` TSX | `ReadingVocabShell`, `ReadingSkillShell`, `ReadingTestShell`, `ReadingMiniTestShell` render all four Vietnamese tabs and mark only the current tab with `aria-current="page"` and `.is-active` |
+| `grammar-search-next-behavior.test.mjs`: `"Nhập từ khoá để tìm kiếm."` regex over `grammar/search/page.tsx` | `SearchResults` (awaited with real `searchParams`) & `GrammarSearchBody` render `"Nhập từ khoá để tìm kiếm."` on empty query, `"Từ khoá"` label, and `"Thử từ khoá khác:"` when no results match |
+| `grammar-learning-workspace.test.mjs`: `<form method="get"`, `name="level"`, `name="use"`, `params.level/use` regex over `grammar/search/page.tsx` | `SearchResults` filters mocked `getSearch` articles by `q`/`level`/`use` from `searchParams`, renders `<form method="get" action="/grammar/search">` with `name="q"`, `name="level"`, `name="use"` values and `"Xóa bộ lọc"` link in `reading-libraries-and-search-labels.test.tsx` |
+
 ## Source-regex replacement — 2026-12-03 (G09-T17 / PR #2885)
 
 `admin-writing-queue-openapi-contract.test.mjs` pinned query-builder implementation details by regex over `admin-writing-queue-model.mjs` source (`mock: normalized.lane === 'mock' ? 'true' : 'false'`, `cohort_id`, `writingQueueApiPath`). Replaced with direct behavioral assertions on `writingQueueApiQuery` and `writingQueueApiPath`:

@@ -194,50 +194,70 @@ def _count_questions(bank_id: Optional[str]) -> Optional[int]:
     return int(res.count) if getattr(res, "count", None) is not None else len(res.data or [])
 
 
-def next_lesson(user_id: str) -> Optional[dict[str, Any]]:
-    """The card source. Raises on a failed read; the caller decides what that means."""
+def today_course_state(user_id: str) -> tuple[Optional[dict[str, Any]], Optional[dict[str, Any]]]:
+    """Return ``(next_lesson, completed_course)`` in one pass; raises on a failed read.
+
+    ``completed_course`` is populated only when ``next_lesson`` is None and at least one
+    active online course has every published lesson completed."""
     now = datetime.now(timezone.utc)
     items = [i for i in ent.list_access(user_id)
              if i.kind == "online" and i.status == "active" and i.course_id
              and (i.starts_at is None or i.starts_at <= now)]
     if not items:
-        return None
+        return None, None
     courses = {}
     ids = sorted({i.course_id for i in items})
     for r in (supabase_admin.table("courses").select("id, code, name").in_("id", ids).execute().data or []):
         courses[str(r["id"])] = r
     candidates = []
+    completed_candidates = []
     for course_id in ids:
         lessons = fetch_published_lessons(course_id)
         if not lessons:
             continue
         progress = fetch_progress(user_id, [r["id"] for r in lessons])
         picked = pick_next(lessons, progress)
-        if picked is None:
-            continue
         opened = [ent.parse_ts(p.get("opened_at")) for p in progress.values() if p.get("opened_at")]
         last_open = max((o for o in opened if o), default=None)
         starts = max((i.starts_at for i in items if i.course_id == course_id and i.starts_at), default=None)
+        if picked is None:
+            completed_ts = [ent.parse_ts(p.get("completed_at")) for p in progress.values() if p.get("completed_at")]
+            last_done = max((c for c in completed_ts if c), default=None)
+            completed_candidates.append((course_id, lessons, last_done or last_open, starts))
+            continue
         candidates.append((course_id, lessons, picked, last_open, starts))
-    if not candidates:
-        return None
     floor = datetime.min.replace(tzinfo=timezone.utc)
-    opened_any = [c for c in candidates if c[3] is not None]
-    if opened_any:
-        course_id, lessons, (lesson, position), _, _ = max(opened_any, key=lambda c: c[3])
-    else:
-        course_id, lessons, (lesson, position), _, _ = max(candidates, key=lambda c: c[4] or floor)
+    if candidates:
+        opened_any = [c for c in candidates if c[3] is not None]
+        if opened_any:
+            course_id, lessons, (lesson, position), _, _ = max(opened_any, key=lambda c: c[3])
+        else:
+            course_id, lessons, (lesson, position), _, _ = max(candidates, key=lambda c: c[4] or floor)
+        course = courses.get(course_id) or {}
+        return {
+            "course_code": course.get("code"),
+            "course_title": course.get("name"),
+            "stage_no": lesson["stage_no"],
+            "stage_title": lesson.get("stage_title"),
+            "lesson_no": lesson["lesson_no"],
+            "lesson_count": len(lessons),
+            "lesson_code": lesson["lesson_code"],
+            "title": lesson.get("title"),
+            "video_seconds": lesson.get("video_seconds"),
+            "video_position_seconds": position,
+            "practice_items": _count_questions(lesson.get("practice_bank_id")),
+        }, None
+    if not completed_candidates:
+        return None, None
+    course_id, lessons, _, _ = max(completed_candidates, key=lambda c: (c[2] or floor, c[3] or floor))
     course = courses.get(course_id) or {}
-    return {
+    return None, {
         "course_code": course.get("code"),
         "course_title": course.get("name"),
-        "stage_no": lesson["stage_no"],
-        "stage_title": lesson.get("stage_title"),
-        "lesson_no": lesson["lesson_no"],
         "lesson_count": len(lessons),
-        "lesson_code": lesson["lesson_code"],
-        "title": lesson.get("title"),
-        "video_seconds": lesson.get("video_seconds"),
-        "video_position_seconds": position,
-        "practice_items": _count_questions(lesson.get("practice_bank_id")),
     }
+
+
+def next_lesson(user_id: str) -> Optional[dict[str, Any]]:
+    """The card source. Raises on a failed read; the caller decides what that means."""
+    return today_course_state(user_id)[0]

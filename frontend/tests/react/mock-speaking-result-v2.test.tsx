@@ -14,12 +14,26 @@ vi.mock('@/components/learner/skill-hub/use-learner-v2', () => ({
 }));
 
 let payload: Record<string, unknown>;
+let todayPayload: unknown = {};
 let failWith: unknown = null;
+let calls: string[] = [];
 beforeEach(() => {
   failWith = null;
+  todayPayload = {};
+  calls = [];
   Object.defineProperty(window, 'api', {
     configurable: true,
-    value: { getWith: vi.fn(async () => { if (failWith) throw failWith; return payload; }) },
+    value: {
+      getWith: vi.fn(async (path: string) => {
+        calls.push(path);
+        if (path === '/api/student/today') {
+          if (todayPayload instanceof Error) throw todayPayload;
+          return todayPayload;
+        }
+        if (failWith) throw failWith;
+        return payload;
+      }),
+    },
   });
 });
 afterEach(() => { cleanup(); flag.state = 'off'; });
@@ -117,23 +131,34 @@ it('flag on: the waiting-for-examiner state is unchanged', async () => {
   expect(screen.queryByText('Giáo viên chấm')).toBeNull();
 });
 
-it('flag off: the Speaking report has no source line and no next steps', async () => {
+it('flag off: the Speaking report has no source line, no next steps and no today request', async () => {
   payload = FULL;
   render(<SpeakingResultBehavior />);
   expect(await screen.findByText('Lời nhắn từ giáo viên')).toBeTruthy();
   expect(screen.queryByText('Giáo viên chấm')).toBeNull();
   expect(screen.queryByText('Làm gì tiếp')).toBeNull();
+  expect(calls.includes('/api/student/today')).toBe(false);
 });
 
-it('flag on: the Speaking report names the examiner, offers the Speaking hub and no retry or fix link', async () => {
+it('flag on: the Speaking report names the examiner, offers next_lesson from today or the Speaking hub, and no retry or fix link', async () => {
   flag.state = 'on';
   payload = FULL;
-  render(<SpeakingResultBehavior />);
+  todayPayload = { state: 'learning', next_lesson: { title: 'Speaking Part 2 Fluency', href: '/course/lesson?id=sp-2' } };
+  const view = render(<SpeakingResultBehavior />);
   expect(await screen.findByText('Giáo viên chấm')).toBeTruthy();
   expect(screen.queryByText(/ước lượng/)).toBeNull();
-  const next = await screen.findByRole('link', { name: 'Bài tiếp' });
-  expect(next.getAttribute('href')).toBe('/speaking');
+  await waitFor(() => {
+    expect(screen.getByRole('link', { name: 'Bài tiếp' }).getAttribute('href')).toBe('/course/lesson?id=sp-2');
+    expect(screen.getByText('Speaking Part 2 Fluency')).toBeTruthy();
+  });
   expect(screen.queryByRole('link', { name: 'Làm lại' })).toBeNull();
   expect(screen.queryByText(/lượt/)).toBeNull();
   expect(document.querySelector('.top-fixes__learn')).toBeNull();
+  view.unmount();
+
+  todayPayload = { state: 'learning', next_lesson: null };
+  render(<SpeakingResultBehavior />);
+  await waitFor(() => {
+    expect(screen.getByRole('link', { name: 'Bài tiếp' }).getAttribute('href')).toBe('/speaking');
+  });
 });

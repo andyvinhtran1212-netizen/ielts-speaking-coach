@@ -80,7 +80,7 @@ function statusOf(caught: unknown) {
     : 0;
 }
 
-export function ReadingDetail({ library, slug }: { library: Library; slug: string }) {
+export function ReadingDetail({ library, slug, embedded = false }: { library: Library; slug: string; embedded?: boolean }) {
   const { status, user } = useAuth();
   const accountKey = status === 'signed-in' && user?.id ? user.id : null;
   const [returnState, setReturnState] = useState<'active' | 'checking'>('active');
@@ -149,10 +149,11 @@ export function ReadingDetail({ library, slug }: { library: Library; slug: strin
   }, [status]);
   return (
     <>
-      {returnState === 'checking' && <ReadingDetailState kind="loading" message="Đang xác nhận tài khoản…" />}
+      {returnState === 'checking' && <ReadingDetailState embedded={embedded} kind="loading" message="Đang xác nhận tài khoản…" />}
       <div hidden={returnState === 'checking'} ref={workspaceRef}>
         {returnState === 'active' && <ReadingDetailWorkspace
           accountKey={accountKey}
+          embedded={embedded}
           getAccountId={() => currentAccount.current}
           key={`${accountKey || status}|${library}|${slug}|${returnGeneration}`}
           library={library}
@@ -163,8 +164,9 @@ export function ReadingDetail({ library, slug }: { library: Library; slug: strin
   );
 }
 
-function ReadingDetailWorkspace({ accountKey, getAccountId, library, slug }: {
+function ReadingDetailWorkspace({ accountKey, embedded, getAccountId, library, slug }: {
   accountKey: string | null;
+  embedded: boolean;
   getAccountId(): string | null;
   library: Library;
   slug: string;
@@ -212,34 +214,36 @@ function ReadingDetailWorkspace({ accountKey, getAccountId, library, slug }: {
   }, [accountKey, library, slug]);
 
   if (state.status === 'loading') {
-    return <ReadingDetailState kind="loading" message="Đang mở không gian đọc…" />;
+    return <ReadingDetailState embedded={embedded} kind="loading" message="Đang mở không gian đọc…" />;
   }
   if (state.status === 'empty') {
-    return <ReadingDetailState kind="empty" message={messageFor(library, 'empty')} />;
+    return <ReadingDetailState embedded={embedded} kind="empty" message={messageFor(library, 'empty')} />;
   }
   if (state.status === 'error') {
-    return <ReadingDetailState kind="error" message={state.denied ? 'Bạn không có quyền mở bài đọc này.' : messageFor(library, 'error')} />;
+    return <ReadingDetailState embedded={embedded} kind="error" message={state.denied ? 'Bạn không có quyền mở bài đọc này.' : messageFor(library, 'error')} />;
   }
   const version = JSON.stringify([state.detail.id, state.detail.slug, state.detail.bodyMarkdown, state.detail.translationVi, state.detail.questions.map(({ qNum, type, prompt, options }) => ({ qNum, type, prompt, options }))]);
-  return <ReadingWorkspace accountKey={accountKey} getAccountId={getAccountId} detail={state.detail} key={version} library={library} version={version} />;
+  return <ReadingWorkspace accountKey={accountKey} embedded={embedded} getAccountId={getAccountId} detail={state.detail} key={version} library={library} version={version} />;
 }
 
-function ReadingDetailState({ kind, message }: { kind: 'loading' | 'empty' | 'error'; message: string }) {
+function ReadingDetailState({ embedded, kind, message }: { embedded: boolean; kind: 'loading' | 'empty' | 'error'; message: string }) {
+  const ShellTag = embedded ? 'div' : 'main';
   return (
     <div className="shell">
-      <main className="rv-shell rv-detail-shell">
+      <ShellTag className="rv-shell rv-detail-shell">
         <div className={kind === 'error' ? 'rv-error' : 'rv-empty'} role={kind === 'error' ? 'alert' : 'status'}>
           {message}
           {kind === 'error' && <p><button className="rq-check" onClick={() => window.location.reload()} type="button">Thử lại</button></p>}
           {kind !== 'loading' && <p><a href="/reading">Trở về thư viện Reading</a></p>}
         </div>
-      </main>
+      </ShellTag>
     </div>
   );
 }
 
-function ReadingWorkspace({ accountKey, getAccountId, detail, library, version }: {
+function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library, version }: {
   accountKey: string | null;
+  embedded: boolean;
   getAccountId(): string | null;
   detail: NonNullable<Detail>;
   library: Library;
@@ -386,11 +390,12 @@ function ReadingWorkspace({ accountKey, getAccountId, detail, library, version }
     ? 'Trả lời từng câu và nhận phản hồi ngay.'
     : 'Kiểm tra từng câu để nhận phản hồi tức thì.';
 
+  const ShellTag = embedded ? 'div' : 'main';
   return (
     <>
       <div className="rv-progress" aria-hidden="true"><div className="rv-progress__fill" style={{ width: `${progress}%` }} /></div>
       <div className="shell">
-        <main className="rv-shell rv-detail-shell">
+        <ShellTag className="rv-shell rv-detail-shell">
           <div className={`rv-detail${library === 'skill' ? ' rv-detail--skill' : ''}`}>
             <header className="rv-detail__header">
               <a className="rv-back" href={backHref}><span aria-hidden="true">←</span> {library === 'vocab' ? 'Thư viện Vocab Reading' : 'Skill Practice'}</a>
@@ -446,7 +451,7 @@ function ReadingWorkspace({ accountKey, getAccountId, detail, library, version }
               )}
             </div>
           </div>
-        </main>
+        </ShellTag>
       </div>
     </>
   );

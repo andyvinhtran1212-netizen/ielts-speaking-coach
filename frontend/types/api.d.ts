@@ -27348,6 +27348,7 @@ export interface components {
             next_lesson?: {
                 [key: string]: unknown;
             } | null;
+            completed_course?: components["schemas"]["TodayCompletedCourse"] | null;
             /** Assigned */
             assigned?: {
                 [key: string]: unknown;
@@ -27652,6 +27653,17 @@ export interface components {
             published?: boolean | null;
             /** Display Order */
             display_order?: number | null;
+        };
+        /** TodayCompletedCourse */
+        TodayCompletedCourse: {
+            /** Course Code */
+            course_code?: string | null;
+            /** Course Name */
+            course_name: string;
+            /** Lesson Count */
+            lesson_count: number;
+            /** Href */
+            href: string;
         };
         /** TodayGoal */
         TodayGoal: {

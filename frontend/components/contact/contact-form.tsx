@@ -30,7 +30,13 @@ async function transportReady(): Promise<void> {
   }
 }
 
-export function ContactForm() {
+type ContactFormProps = {
+  headingLevel?: 2 | 3;
+  prefillBody?: string;
+  prefillSignal?: number;
+};
+
+export function ContactForm({ headingLevel = 2, prefillBody, prefillSignal = 0 }: ContactFormProps = {}) {
   const [values, setValues] = useState({ name: '', email: '', topic: '', body: '', website: '' });
   const [errors, setErrors] = useState<Errors>({});
   const [failure, setFailure] = useState<string | null>(null);
@@ -47,6 +53,14 @@ export function ContactForm() {
   useEffect(() => {
     if (focusSummary > 0) summary.current?.focus();
   }, [focusSummary]);
+  useEffect(() => {
+    if (!prefillSignal) return;
+    setSent(false);
+    setFailure(null);
+    setValues((current) => ({ ...current, body: prefillBody ?? '' }));
+    setErrors((current) => (current.body ? { ...current, body: undefined } : current));
+    document.getElementById(FIELD_ID.body)?.focus();
+  }, [prefillBody, prefillSignal]);
 
   function change(field: Field, value: string) {
     setValues((current) => ({ ...current, [field]: value }));
@@ -95,9 +109,10 @@ export function ContactForm() {
   }
 
   const shown = ORDER.filter((field) => errors[field]);
+  const Heading = headingLevel === 3 ? 'h3' : 'h2';
   return (
     <form data-contact="form" onSubmit={submit} noValidate aria-labelledby="contact-form-title">
-      <h2 id="contact-form-title">{CONTACT_COPY.title}</h2>
+      <Heading id="contact-form-title">{CONTACT_COPY.title}</Heading>
       <div ref={summary} tabIndex={-1} data-contact="summary">
         {shown.length > 0 ? (
           <Notice kind="error" live="alert">

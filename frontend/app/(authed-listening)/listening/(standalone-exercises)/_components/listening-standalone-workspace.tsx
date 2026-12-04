@@ -19,7 +19,7 @@ type AudioElement = HTMLElement;
 const MODE_COPY = {
   gist: {
     eyebrow: 'LUYỆN NGHE CHỦ ĐÍCH', title: 'Nghe ý chính',
-    subtitle: 'Nghe đoạn audio rồi viết tóm tắt ý chính bằng tiếng Anh. AI chấm dựa trên nội dung và từ khóa cần có.',
+    subtitle: 'Nghe đoạn audio rồi viết tóm tắt ý chính bằng tiếng Anh. AI chấm dựa trên nội dung và từ khoá cần có.',
     empty: 'Bài này chưa có dạng Nghe ý chính.',
   },
   true_false: {
@@ -264,7 +264,7 @@ function AccountWorkspace({ accountKey, contentId, mode }: {
         <p>{result.feedback}</p>
         <div>{result.keywordMatches.length
           ? result.keywordMatches.map((keyword: string) => <em key={keyword}>{keyword}</em>)
-          : <small>Không trúng từ khóa nào.</small>}</div>
+          : <small>Không trúng từ khoá nào.</small>}</div>
       </section> : null}
     </> : null}
   </main></div>;

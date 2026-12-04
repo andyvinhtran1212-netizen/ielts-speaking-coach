@@ -14,9 +14,29 @@ def test_haiku55_omits_rejected_sampling_and_leaves_room_for_new_tokenizer():
 
 
 def test_haiku45_rollback_preserves_request_budget_and_sampling():
-    assert json_request_kwargs("claude-haiku-4-5-20251001", max_tokens=400, temperature=0.3) == {
-        "model": "claude-haiku-4-5-20251001", "max_tokens": 400, "temperature": 0.3,
+    request = json_request_kwargs("claude-haiku-4-5-20251001", max_tokens=400, temperature=0.3)
+    # anthropic>=1 removed `temperature` from messages.create(); the older model
+    # still honours it when it travels in the request body.
+    assert request == {
+        "model": "claude-haiku-4-5-20251001", "max_tokens": 400,
+        "extra_body": {"temperature": 0.3},
     }
+
+
+@pytest.mark.parametrize("model", [
+    "claude-haiku-4-5-20251001", "claude-haiku-5-5", "claude-sonnet-5-5",
+])
+def test_json_request_binds_to_the_installed_sdk_signature(model):
+    """The permissive mocks elsewhere accept any kwarg; the real signature does not."""
+    import inspect
+
+    import anthropic
+
+    real_create = anthropic.AsyncAnthropic(api_key="k").messages.create
+    request = json_request_kwargs(model, max_tokens=400, temperature=0.3)
+    inspect.signature(real_create).bind(
+        messages=[{"role": "user", "content": "x"}], system="s", **request,
+    )
 
 
 def test_text_is_selected_by_type_after_thinking():
@@ -42,7 +62,7 @@ def test_empty_or_nontext_content_has_no_answer():
 @pytest.mark.parametrize("reason", ["refusal", "model_context_window_exceeded"])
 def test_pinned_sdk_deserializes_new_stop_reasons_before_guard(reason):
     import anthropic
-    import httpx
+    import httpx2 as httpx  # anthropic>=1 is built on httpx2 and rejects httpx objects
 
     response = {
         "id": "msg_test", "type": "message", "role": "assistant",
@@ -65,3 +85,31 @@ def test_pinned_sdk_deserializes_new_stop_reasons_before_guard(reason):
     assert msg.usage.output_tokens == 5
     with pytest.raises(ValueError):
         response_text(msg)
+
+
+def test_older_model_wire_body_carries_temperature_only_on_the_2023_api_version():
+    """The real SDK serialises extra_body into the JSON the API sees."""
+    import json
+
+    import anthropic
+    import httpx2
+
+    seen = {}
+
+    def handler(request):
+        seen["version"] = request.headers["anthropic-version"]
+        seen["body"] = json.loads(request.content)
+        return httpx2.Response(200, json={
+            "id": "m", "type": "message", "role": "assistant", "model": "claude-haiku-4-5-20251001",
+            "content": [{"type": "text", "text": "{}"}], "stop_reason": "end_turn",
+            "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1},
+        })
+
+    request = json_request_kwargs("claude-haiku-4-5-20251001", max_tokens=50, temperature=0.3)
+    with anthropic.Anthropic(api_key="k", http_client=httpx2.Client(
+        transport=httpx2.MockTransport(handler),
+    )) as client:
+        client.messages.create(messages=[{"role": "user", "content": "x"}], **request)
+    assert seen["body"]["temperature"] == 0.3
+    # anthropic 2.x moves to 2026-10-21, which rejects any temperature with a 400.
+    assert seen["version"] == "2023-06-01"

@@ -28,6 +28,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Header, Request
 from fastapi.responses import Response
+
+from services.model_retirement import ModelRetiredError
 from pydantic import BaseModel, Field
 
 from config import settings
@@ -226,6 +228,9 @@ async def text_to_speech(
             headers={"Cache-Control": "no-store"},
         )
 
+    except ModelRetiredError:
+        logger.warning("[tts] OpenAI TTS model retired — returning 503 for client speechSynthesis fallback")
+        raise HTTPException(503, "Dịch vụ đọc mẫu đang tạm ngừng. Trình duyệt sẽ dùng giọng đọc dự phòng.") from None
     except HTTPException:
         raise
     except Exception as e:
