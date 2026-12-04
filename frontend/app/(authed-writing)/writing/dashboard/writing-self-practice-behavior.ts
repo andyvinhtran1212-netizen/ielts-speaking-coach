@@ -424,6 +424,9 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
 
   let keepSubmitDisabled = false;
   try {
+    await saveSelfPracticeDraft(ms, hooks);
+    if (!isCurrent()) return;
+
     const res: any = await api.post(
       `/api/writing/self-practice/sessions/${encodeURIComponent(sp.sessionId)}/submit`,
       { essay_text: trimmed, request_id: requestId },

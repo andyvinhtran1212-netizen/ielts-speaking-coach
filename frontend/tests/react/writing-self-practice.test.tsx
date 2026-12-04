@@ -653,4 +653,100 @@ describe('WRITINGSELF-0106 (D-020) dashboard & result UI', () => {
     expect(patchPayloads[0].paste_events).toHaveLength(1);
     expect(patchPayloads[0].paste_events[0].char_count).toBe(50);
   });
+
+  it('flushes paste_events & draft queue before POST /submit and flushes empty draft on modal close & Escape (R5-M4)', async () => {
+    const eventsOrder: string[] = [];
+    const patchBodies: any[] = [];
+    const api = {
+      get: vi.fn(async () => ({})),
+      getWith: vi.fn(async (path: string) => {
+        if (path === '/api/student/permissions') return { writing: true };
+        if (path === '/api/writing/my-assignments') return { student: { full_name: 'Student One' }, assignments: [] };
+        if (path === '/api/writing/my-essays') return { essays: [] };
+        if (path === '/api/writing/prompt-bank') {
+          return { enabled: true, prompts: [{ id: 'p-m4', task_type: 'task2', title: 'Task 2 M4', prompt_text: 'Topic' }] };
+        }
+        if (path === '/api/writing/self-practice/eligibility') {
+          return { enabled: true, eligible: true, limit: 3, used: 0, remaining: 3, active_sessions: [] };
+        }
+        return {};
+      }),
+      post: vi.fn(async (path: string, body: any) => {
+        if (path === '/api/writing/self-practice/sessions') {
+          return {
+            session_id: 'sp-m4',
+            prompt_id: 'p-m4',
+            status: 'in_progress',
+            draft_text: 'Initial non-empty server draft',
+            word_count: 4,
+            elapsed_seconds: 5,
+            paste_events: [],
+            prompt: { id: 'p-m4', title: 'Task 2 M4', task_type: 'task2', prompt_text: 'Topic' },
+            quota: { limit: 3, used: 0, remaining: 3 },
+          };
+        }
+        if (path === '/api/writing/self-practice/sessions/sp-m4/submit') {
+          eventsOrder.push(`submit:${body.essay_text}`);
+          return {
+            session_id: 'sp-m4',
+            essay_id: 'e-m4',
+            status: 'submitted',
+            is_flagged: false,
+            flag_reasons: [],
+            message: 'OK',
+            replayed: false,
+            quota: { limit: 3, used: 1, remaining: 2 },
+          };
+        }
+        return {};
+      }),
+      patch: vi.fn(async (_path: string, body: any) => {
+        eventsOrder.push(`patch:${body.draft_text}:${body.paste_events?.length ?? 0}`);
+        patchBodies.push(body);
+        return { session_id: 'sp-m4', word_count: 1, elapsed_seconds: 6 };
+      }),
+    };
+    Object.defineProperty(window, 'api', { configurable: true, value: api });
+
+    render(
+      <>
+        <WritingShell />
+        <WritingBehavior />
+      </>,
+    );
+    await waitFor(() => expect(document.querySelector('[data-pb-write-id="p-m4"]')).toBeTruthy());
+
+    // 1) Clearing textarea completely and closing modal via X + Escape must flush empty draft_text=''
+    fireEvent.click(document.querySelector('[data-pb-write-id="p-m4"]')!);
+    await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
+    const textarea = document.getElementById('modal-essay-textarea') as HTMLTextAreaElement;
+    textarea.value = '';
+    fireEvent.click(document.getElementById('modal-close')!);
+    await waitFor(() => expect(patchBodies.some((b) => b.draft_text === '')).toBe(true));
+
+    fireEvent.click(document.querySelector('[data-pb-write-id="p-m4"]')!);
+    await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
+    textarea.value = '';
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(patchBodies.filter((b) => b.draft_text === '').length).toBe(2));
+
+    // 2) Immediate paste + Submit without manual Save flushes paste_events via PATCH /draft BEFORE POST /submit
+    eventsOrder.length = 0;
+    patchBodies.length = 0;
+    fireEvent.click(document.querySelector('[data-pb-write-id="p-m4"]')!);
+    await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
+    const pastedEssay = 'word '.repeat(12).trim();
+    const pasteEv: any = new Event('paste', { bubbles: true, cancelable: true });
+    pasteEv.clipboardData = { getData: () => pastedEssay };
+    textarea.dispatchEvent(pasteEv);
+    textarea.value = pastedEssay;
+    fireEvent.click(document.getElementById('modal-btn-submit')!);
+
+    await waitFor(() => expect(eventsOrder.some((e) => e.startsWith('submit:'))).toBe(true));
+    const patchIdx = eventsOrder.findIndex((e) => e.startsWith(`patch:${pastedEssay}:1`));
+    const submitIdx = eventsOrder.findIndex((e) => e === `submit:${pastedEssay}`);
+    expect(patchIdx).toBeGreaterThanOrEqual(0);
+    expect(submitIdx).toBeGreaterThan(patchIdx);
+    expect(patchBodies[0].paste_events[0].char_count).toBe(pastedEssay.length);
+  });
 });
