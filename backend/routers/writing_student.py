@@ -369,11 +369,10 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
             .select(
                 "id, task_type, prompt_text, status, "
                 "created_at, delivered_at, student_first_viewed_at, "
-                "is_flagged, flag_reasons"
+                "is_flagged, flag_reasons, self_practice_committed"
             )
             .eq("student_id", student["id"])
             .is_("deleted_at", "null")          # hide soft-deleted essays
-            .eq("self_practice_committed", True)
             .order("created_at", desc=True)
             .execute()
         )
@@ -407,7 +406,7 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
             )
             raise HTTPException(status_code=500, detail="Lỗi khi tải danh sách bài viết")
 
-    rows = result.data or []
+    rows = [r for r in (result.data or []) if r.get("self_practice_committed") is not False]
 
     # Sprint 2.5.5 — surface the overall band on delivered essays so
     # the dashboard card can render a band pill.  We re-fetch
@@ -639,12 +638,12 @@ async def get_my_essay(
             .select(
                 "id, task_type, prompt_text, prompt_image_url, essay_text, "
                 "status, created_at, delivered_at, hide_subbands, "
-                "is_flagged, flag_reasons, flagged_at, error_message"
+                "is_flagged, flag_reasons, flagged_at, error_message, "
+                "self_practice_committed"
             )
             .eq("id", essay_id)
             .eq("student_id", student["id"])
             .is_("deleted_at", "null")          # soft-deleted → 404
-            .eq("self_practice_committed", True)
             .limit(1)
             .execute()
         )
@@ -679,12 +678,13 @@ async def get_my_essay(
             )
             raise HTTPException(status_code=500, detail="Lỗi khi tải bài viết")
 
-    if not essay_result.data:
+    if not essay_result.data or essay_result.data[0].get("self_practice_committed") is False:
         # 404 covers both "doesn't exist" and "exists but not yours"
         # — intentional symmetry to avoid leaking ownership info.
         raise HTTPException(status_code=404, detail="Essay không tìm thấy")
 
-    essay = essay_result.data[0]
+    essay = dict(essay_result.data[0])
+    essay.pop("self_practice_committed", None)
 
     # R2b — opening a delivered essay clears its "Mới" badge. Idempotent
     # (only stamps when still NULL, via the .is_ guard) + best-effort (a
