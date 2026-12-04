@@ -109,4 +109,51 @@ describe('native Reading existing exam themes keep text and surfaces paired', ()
       } finally { dom.window.close(); }
     });
   }
+
+  function parseRgb(value) {
+    const hex = value.trim().match(/^#([0-9a-f]{6})$/i);
+    if (hex) {
+      const n = parseInt(hex[1], 16);
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    }
+    const rgb = value.trim().match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+    assert.ok(rgb, `unexpected color string: ${value}`);
+    return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+  }
+
+  function contrastRatio(fg, bg) {
+    const lum = ([r, g, b]) => [r, g, b].reduce((acc, ch, i) => {
+      const c = ch / 255;
+      const lin = c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      return acc + lin * [0.2126, 0.7152, 0.0722][i];
+    }, 0);
+    const l1 = lum(fg);
+    const l2 = lum(bg);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  }
+
+  const tokensCss = readFileSync(fileURLToPath(new URL('../public/css/aver-design/tokens.css', import.meta.url)), 'utf8');
+  for (const appTheme of ['light', 'dark']) {
+    for (const examTheme of ['default', 'cream', 'dark', 'yellow-on-blue']) {
+      test(`selection-tools buttons keep >= 4.5:1 contrast on navy-2 in ${appTheme} app mode and ${examTheme} exam theme`, () => {
+        const dom = new JSDOM(
+          `<html data-theme="${appTheme}"><head><style>${tokensCss}\n${stylesAtWidth(1280)}</style></head><body class="exam-chrome reading-next-player-page" data-exam-theme="${examTheme}"><div class="reading-next-selection-tools" role="toolbar"><button type="button">Highlight</button><button type="button">Clear all</button></div></body></html>`,
+        );
+        try {
+          const { document, getComputedStyle } = dom.window;
+          const tools = document.querySelector('.reading-next-selection-tools');
+          const buttons = [...document.querySelectorAll('.reading-next-selection-tools button')];
+          assert.equal(getComputedStyle(tools).background, 'var(--ielts-navy-2)');
+          const bgHex = getComputedStyle(document.body).getPropertyValue('--ielts-navy-2').trim();
+          assert.equal(bgHex.toLowerCase(), '#2a2a55');
+          for (const btn of buttons) {
+            const btnColor = getComputedStyle(btn).color;
+            assert.notEqual(btnColor, 'var(--av-text-on-primary)');
+            assert.equal(btnColor, 'rgb(255, 255, 255)');
+            assert.ok(contrastRatio(parseRgb(btnColor), parseRgb(bgHex)) >= 4.5);
+          }
+        } finally { dom.window.close(); }
+      });
+    }
+  }
 });
