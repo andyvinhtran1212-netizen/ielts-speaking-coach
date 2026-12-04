@@ -19,8 +19,8 @@ ALTER TABLE public.writing_essays
     ADD COLUMN IF NOT EXISTS self_practice_prompt_id uuid REFERENCES public.writing_prompts(id) ON DELETE SET NULL;
 
 CREATE INDEX IF NOT EXISTS idx_writing_essays_self_practice
-    ON public.writing_essays (student_id, created_at DESC)
-    WHERE is_self_practice = true AND deleted_at IS NULL;
+    ON public.writing_essays (student_id)
+    WHERE is_self_practice = true;
 
 -- Ensure at most one active (queued/running) initial-analyze job per essay.
 CREATE UNIQUE INDEX IF NOT EXISTS uq_writing_jobs_active_analyze
@@ -204,7 +204,7 @@ BEGIN
          WHERE id = p_session_id;
     END IF;
 
-    v_date := (v_now AT TIME ZONE 'Asia/Saigon')::date;
+    v_date := (v_now AT TIME ZONE 'Asia/Ho_Chi_Minh')::date;
 
     INSERT INTO public.writing_self_practice_daily_quota (user_id, quota_date, used_count)
     VALUES (p_user_id, v_date, 0)
