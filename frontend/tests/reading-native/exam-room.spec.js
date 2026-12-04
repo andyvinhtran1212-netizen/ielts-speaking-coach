@@ -134,16 +134,16 @@ test.describe('prestart', () => {
     await page.route(/\/api\/reading\//, offline);
     await box.getByRole('button', { name: 'Start a new attempt' }).click();
     await expect(box.getByRole('alert')).toHaveText('Could not connect. Check your connection and try again.');
-    await expect(page.getByText(/Unable to start the test/)).toHaveCount(0);
+    await expect(page.getByText(/Không thể bắt đầu bài thi/)).toHaveCount(0);
     await box.getByRole('button', { name: 'Continue current attempt' }).click();
     await expect(box).toHaveCount(0);
     // Still offline: the attempt is unverified, so Continue reads the server first and does not open it for writing.
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
-    await expect(page.getByText(/Unable to resume the test/)).toBeVisible();
+    await expect(page.getByText(/Không thể tiếp tục bài thi/)).toBeVisible();
     await expect(page.getByLabel('Answer 1')).toHaveCount(0);
     // Back online: Retry reads the canonical attempt, and Continue opens it.
     await page.unroute(/\/api\/reading\//, offline);
-    await page.getByRole('button', { name: 'Retry' }).click();
+    await page.getByRole('button', { name: 'Thử lại' }).click();
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await expect(page.getByLabel('Answer 1')).toHaveValue('kept');
     expect(state.attempts).toBe(0);
@@ -229,7 +229,7 @@ test.describe('in the room', () => {
     await page.getByRole('radio', { name: /First/ }).check();
     await page.getByRole('button', { name: 'Submit', exact: true }).click();
     await page.getByRole('alertdialog', { name: 'Submit test?' }).getByRole('button', { name: 'Submit', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Test results' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Kết quả' })).toBeVisible();
     expect(state.submits).toHaveLength(1);
     expect(state.submits[0].answers).toEqual([
       { q_num: 1, user_answer: 'first idea' },
@@ -245,10 +245,10 @@ test.describe('in the room', () => {
     await page.getByRole('button', { name: 'Submit', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Submit', exact: true }).click();
     await expect(page.getByText('We could not submit your answers. Check your connection, then try again.')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Test results' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Kết quả' })).toHaveCount(0);
     state.submitStatus = 200;
     await page.getByRole('alertdialog').getByRole('button', { name: 'Submit', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Test results' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Kết quả' })).toBeVisible();
   });
 });
 
@@ -294,7 +294,7 @@ test.describe('connection, session, time and sealed', () => {
     await expect(page.locator('[data-exam-room][data-surface="reading"]')).toBeVisible();
     await expect.poll(() => state.submits.length, { timeout: 30_000 }).toBe(1);
     expect(state.submits[0].answers).toContainEqual({ q_num: 1, user_answer: 'late' });
-    await expect(page.getByRole('heading', { name: 'Test results' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { name: 'Kết quả' })).toBeVisible({ timeout: 15_000 });
   });
 
   test('time up and the server cannot be reached: "not confirmed", never "submitted"', async ({ page }) => {

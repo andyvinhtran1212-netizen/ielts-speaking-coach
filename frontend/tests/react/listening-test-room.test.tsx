@@ -169,8 +169,8 @@ describe('ListeningTestRoom', () => {
 
   it('shows the load error with Retry', () => {
     const onReload = vi.fn();
-    render(<ListeningTestRoom {...props({ phase: 'error', error: 'Unable to load the Listening test.', onReload })} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    render(<ListeningTestRoom {...props({ phase: 'error', error: 'Không tải được bài Listening.', onReload })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
     expect(onReload).toHaveBeenCalledTimes(1);
   });
 });
