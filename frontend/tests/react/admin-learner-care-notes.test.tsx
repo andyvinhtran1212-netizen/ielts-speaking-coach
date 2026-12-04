@@ -1663,4 +1663,42 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
       view.unmount();
     }
   });
+
+  it('blocks creating a new note while toggle/edit/delete pendingVerify is active so pendingVerify cannot be overwritten', async () => {
+    let notes = [editableNote, lockedNote, initialNote];
+    api.getWith.mockImplementation((path: string) => {
+      if (String(path).endsWith('/care-notes')) return Promise.resolve({ items: notes });
+      return Promise.resolve(detail());
+    });
+
+    render(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Đã trao đổi lộ trình Task 2');
+
+    // Toggle done ACK succeeds, but GET returns stale done_at: null -> pendingVerify(toggle) is active.
+    const lockedCard = screen.getByText('Ghi chú quá hạn 24h').closest('.lp-note-card') as HTMLElement;
+    api.patchWith.mockResolvedValueOnce({ note: { ...lockedNote, done_at: '2026-11-17T05:00:00Z' } });
+    fireEvent.click(within(lockedCard).getByRole('button', { name: 'Đánh dấu xong' }));
+    const reloadBtn = await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+
+    // Create controls MUST be disabled and submitting compose form MUST NOT fire POST or evict toggle pendingVerify.
+    const textarea = screen.getByLabelText('Nội dung ghi chú') as HTMLTextAreaElement;
+    const createBtn = screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement;
+    expect(textarea.disabled).toBe(true);
+    expect(createBtn.disabled).toBe(true);
+    fireEvent.change(textarea, { target: { value: 'Không được ghi đè pendingVerify' } });
+    fireEvent.submit(textarea.closest('form') as HTMLFormElement);
+    expect(api.postWith).not.toHaveBeenCalled();
+
+    // Reload with stale list keeps toggle pendingVerify + create lock; reload with confirmed done_at reconciles toggle!
+    fireEvent.click(reloadBtn);
+    const reloadBtn2 = await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText('Đã đánh dấu xong.')).toBeNull();
+
+    notes = [editableNote, { ...lockedNote, done_at: '2026-11-17T05:00:00Z' }, initialNote];
+    fireEvent.click(reloadBtn2);
+    await screen.findByText('Đã đánh dấu xong.');
+    expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(api.postWith).not.toHaveBeenCalled();
+  });
 });

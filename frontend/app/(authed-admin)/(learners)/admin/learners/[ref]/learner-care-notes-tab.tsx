@@ -136,7 +136,7 @@ function pendingOpPrompt(op: PendingCareNoteOp, ctx: string, readOk: boolean): C
   return {
     ctx,
     text: readOk ? staleText : failedText,
-    lockCreate: op.kind === 'create',
+    lockCreate: true,
     lockNotes: true,
   };
 }
@@ -382,8 +382,8 @@ export function LearnerCareNotesTab({
 
   const activePrompt = reloadPrompt && reloadPrompt.ctx === ctx ? reloadPrompt : null;
   const activeReload = activePrompt ? activePrompt.text : null;
-  const createLocked = Boolean(activePrompt?.lockCreate || unverifiedCreate || pendingVerify?.kind === 'create');
-  const notesLocked = Boolean(activePrompt?.lockNotes || (pendingVerify && pendingVerify.kind !== 'create'));
+  const createLocked = Boolean(activePrompt?.lockCreate || unverifiedCreate || pendingVerify);
+  const notesLocked = Boolean(activePrompt?.lockNotes || pendingVerify);
 
   const reloadAll = async () => {
     if (busy || reloading) return;
