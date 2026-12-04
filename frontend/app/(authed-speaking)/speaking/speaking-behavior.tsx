@@ -62,7 +62,7 @@ type State = {
   permissionAccount: string | null;
   drafts: Map<string, TabDraft<any>>;
   wantedTopics: Record<string, string>;
-  topicReads: Record<string, { part: number; request: number; titles: string[] }>;
+  topicReads: Record<string, { part: number; request: number; ids: string[]; topics: Record<string, string> }>;
   saveDraft: () => void;
   restoreMode: (scope: string) => void;
 };
@@ -105,7 +105,12 @@ function draftNotice(status: string, restored = false) {
 function selectedTopic(st: State, selectId: string, part: number) {
   const row = st.topicReads[selectId];
   const value = val(selectId);
-  return row?.part === part && row.titles.includes(value) ? value : '';
+  return row?.part === part && row.ids.includes(value) ? value : '';
+}
+
+function selectedTopicTitle(st: State, selectId: string, part: number) {
+  const id = selectedTopic(st, selectId, part);
+  return id ? (st.topicReads[selectId]?.topics[id] ?? '') : '';
 }
 
 function resetPreparation(st: State) {
@@ -329,12 +334,12 @@ async function loadTopicsInto(selectId: string, part: number, api: any, st: Stat
   select.innerHTML = '<option value="" disabled selected>— Đang tải... —</option>';
   select.disabled = true;
   const request = (st.topicReads[selectId]?.request || 0) + 1;
-  const pending = { part, request, titles: [] as string[] };
+  const pending = { part, request, ids: [] as string[], topics: {} as Record<string, string> };
   st.topicReads[selectId] = pending;
   try {
     const topics = await api.get('/topics?part=' + part);
     if (st.dead || st.topicReads[selectId] !== pending) return;
-    if (!Array.isArray(topics) || topics.some(t => typeof t?.title !== 'string' || !t.title.trim())) throw new Error('topics');
+    if (!Array.isArray(topics) || topics.some(t => typeof t?.id !== 'string' || !t.id.trim() || typeof t?.title !== 'string' || !t.title.trim())) throw new Error('topics');
     select.innerHTML = '';
     if (!topics || topics.length === 0) {
       select.innerHTML = selectId === 'topic-select'
@@ -346,15 +351,16 @@ async function loadTopicsInto(selectId: string, part: number, api: any, st: Stat
         : '<option value="" disabled selected>— Chọn chủ đề —</option>';
       topics.forEach((t: any) => {
         const o = document.createElement('option');
-        o.value = t.title;
+        o.value = t.id;
         o.textContent = t.title + (t.category ? ' · ' + t.category : '');
         select.appendChild(o);
       });
     }
-    pending.titles = topics.map(t => t.title);
+    pending.ids = topics.map(t => t.id);
+    pending.topics = Object.fromEntries(topics.map(t => [t.id, t.title]));
     const wanted = st.wantedTopics[selectId];
     if (wanted) {
-      if (pending.titles.includes(wanted)) select.value = wanted;
+      if (pending.ids.includes(wanted)) select.value = wanted;
       else draftNotice('topic-unavailable');
       delete st.wantedTopics[selectId];
     }
@@ -599,16 +605,20 @@ async function startFromCustomQuestions(opts: {
 
 /** Tạo phiên theo CHỦ ĐỀ — dùng chung cho modal, panel Luyện tập và từng Part. */
 async function startFromTopic(opts: {
-  topic: string; mode: string; part: number; errorId: string;
+  topic: string; topicId?: string; mode: string; part: number; errorId: string;
   btn: HTMLButtonElement | null; idleLabel: string; api: any; st: State; onSuccess?: () => void;
 }) {
-  const { topic, mode, part, errorId, btn, idleLabel, api, st } = opts;
+  const { topic, topicId, mode, part, errorId, btn, idleLabel, api, st } = opts;
+  const resolvedTopicId = topicId?.trim() || undefined;
   const errEl = $(errorId);
   if (btn) { btn.disabled = true; btn.textContent = 'Đang tạo buổi luyện...'; }
   try {
     const { sessionId: sid } = await getStarter(st, api).start({
-      slot: 'topic', intent: { mode, part, topic: topic.trim() },
-      prepare: async () => ({ body: { mode, part, topic } }),
+      slot: 'topic',
+      intent: resolvedTopicId ? { mode, part, topic: topic.trim(), topic_id: resolvedTopicId } : { mode, part, topic: topic.trim() },
+      prepare: async () => ({
+        body: resolvedTopicId ? { mode, part, topic, topic_id: resolvedTopicId } : { mode, part, topic },
+      }),
     });
     if (st.dead) return;
     opts.onSuccess?.();
@@ -976,7 +986,9 @@ export function SpeakingBehavior() {
     on($('prac-topic-start'), 'click', async (e: any) => {
       e.preventDefault();
       const btn = e.currentTarget as HTMLButtonElement;
-      const topic = val('prac-topic-custom').trim() || selectedTopic(st, 'prac-topic-select', st.pracTopicPart);
+      const customTopic = val('prac-topic-custom').trim();
+      const topicId = customTopic ? undefined : (selectedTopic(st, 'prac-topic-select', st.pracTopicPart) || undefined);
+      const topic = customTopic || selectedTopicTitle(st, 'prac-topic-select', st.pracTopicPart);
       // Submit the selection made at this click. Auth readiness may reset the
       // preparation UI while the runtime is loading; it must not change Part.
       const part = st.pracTopicPart;
@@ -1002,7 +1014,7 @@ export function SpeakingBehavior() {
         return;
       }
       return startFromTopic({
-        topic, mode: 'practice', part, errorId: 'prac-topic-error',
+        topic, topicId, mode: 'practice', part, errorId: 'prac-topic-error',
         btn, idleLabel, api, st,
       });
     });
@@ -1083,20 +1095,22 @@ export function SpeakingBehavior() {
           });
           return;
         }
-        const topic = st.activeTopicTab === 'list'
-          ? selectedTopic(st, 'topic-select', st.modalPart)
+        const fromList = st.activeTopicTab === 'list';
+        const topicId = fromList ? (selectedTopic(st, 'topic-select', st.modalPart) || undefined) : undefined;
+        const topic = fromList
+          ? selectedTopicTitle(st, 'topic-select', st.modalPart)
           : val('topic-custom-input').trim();
         if (!topic) {
           const err = $('modal-error');
           if (err) {
-            err.textContent = st.activeTopicTab === 'list'
+            err.textContent = fromList
               ? 'Vui lòng chọn một chủ đề từ danh sách.'
               : 'Vui lòng nhập chủ đề trước khi bắt đầu.';
           }
           return;
         }
         await startFromTopic({
-          topic, mode: st.modalMode, part: st.modalPart, errorId: 'modal-error',
+          topic, topicId, mode: st.modalMode, part: st.modalPart, errorId: 'modal-error',
           btn, idleLabel: '🚀 Bắt đầu tạo câu hỏi', api, st, onSuccess: closeTopicModal,
         });
       });
@@ -1113,7 +1127,9 @@ export function SpeakingBehavior() {
 
       // ── Từng Part ───────────────────────────────────────────────────────
       on($('pbp-start'), 'click', (e: any) => {
-        const topic = val('pbp-topic-custom').trim() || selectedTopic(st, 'pbp-topic-select', st.pbpPart);
+        const customTopic = val('pbp-topic-custom').trim();
+        const topicId = customTopic ? undefined : (selectedTopic(st, 'pbp-topic-select', st.pbpPart) || undefined);
+        const topic = customTopic || selectedTopicTitle(st, 'pbp-topic-select', st.pbpPart);
         const err = $('pbp-error');
         if (err) err.textContent = '';
         if (!topic) {
@@ -1121,7 +1137,7 @@ export function SpeakingBehavior() {
           return;
         }
         return startFromTopic({
-          topic, mode: 'test_part', part: st.pbpPart, errorId: 'pbp-error',
+          topic, topicId, mode: 'test_part', part: st.pbpPart, errorId: 'pbp-error',
           btn: e.currentTarget, idleLabel: '🚀 Bắt đầu luyện tập', api, st,
         });
       });

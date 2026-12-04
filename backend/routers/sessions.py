@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Header, Query
 from pydantic import BaseModel, field_validator
+from starlette.concurrency import run_in_threadpool
 
 from models.session_contracts import (
     SessionAudioUrl,
@@ -222,6 +223,7 @@ class CreateSessionBody(BaseModel):
     mode: str
     part: int
     topic: str
+    topic_id: UUID | None = None
     # When set, this session is part of a sealed 4-skill mock sitting. It is
     # linked at creation (before any response is graded) so per-response speaking
     # grading is sealed from the first answer.
@@ -585,6 +587,53 @@ def _bind_session_to_mock_if_requested(
 
 # ── POST /sessions ─────────────────────────────────────────────────────────────
 
+def _resolve_speaking_topic(topic_id: UUID, part: int) -> dict | None:
+    res = (
+        supabase_admin.table("topics")
+        .select("id, title")
+        .eq("id", str(topic_id))
+        .eq("part", part)
+        .eq("is_active", True)
+        .limit(1)
+        .execute()
+    )
+    return (res.data or [None])[0]
+
+
+def _seed_library_questions_for_session(
+    session_id: str,
+    topic_title: str,
+    part: int,
+    mode: str,
+    topic_id: str,
+) -> None:
+    from routers.questions import _is_unique_violation, _load_from_library
+
+    try:
+        existing = (
+            supabase_admin.table("questions")
+            .select("id")
+            .eq("session_id", session_id)
+            .limit(1)
+            .execute()
+        )
+        if existing.data:
+            return
+        rows = _load_from_library(
+            topic_title, part, session_id, False, mode, topic_id,
+        )
+        if not rows:
+            return
+        supabase_admin.table("questions").insert(rows).execute()
+    except Exception as exc:
+        if _is_unique_violation(exc):
+            return
+        logger.warning(
+            "[create_session] library question seed failed session=%s topic_id=%s: %s",
+            session_id, topic_id, exc,
+        )
+
+
 @router.post("", responses=MAINTENANCE_RESPONSES)
 @observe_operation("speaking", "start", correlate_by=("body",))
 async def create_session(
@@ -635,6 +684,19 @@ async def create_session(
 
     if not entitled_by_assignment:
         _require_permission(user_id, body.mode)
+
+    resolved_topic: dict | None = None
+    if body.topic_id and not body.class_assignment_item_id and body.mode != "test_full":
+        try:
+            resolved_topic = await run_in_threadpool(
+                _resolve_speaking_topic, body.topic_id, body.part,
+            )
+        except Exception as e:
+            logger.error("[sessions] topic lookup failed topic_id=%s: %s", body.topic_id, e, exc_info=True)
+            raise HTTPException(status_code=500, detail="Lỗi khi kiểm tra chủ đề. Vui lòng thử lại.") from None
+        if not resolved_topic or not str(resolved_topic.get("title") or "").strip():
+            raise HTTPException(status_code=400, detail="Chủ đề không tồn tại hoặc không còn hoạt động.")
+    session_topic = str(resolved_topic["title"]).strip() if resolved_topic else body.topic
 
     # Resolve this before consuming a daily slot. Part 2/3 membership comes
     # only from the immediately preceding owned session; the caller cannot
@@ -719,7 +781,7 @@ async def create_session(
         "p_user_id":   user_id,
         "p_mode":      body.mode,
         "p_part":      body.part,
-        "p_topic":     body.topic,
+        "p_topic":     session_topic,
         "p_day_start": today_start,
         "p_max_daily": max_daily,
     }
@@ -857,6 +919,15 @@ async def create_session(
     # Mock sitting: link the session AT CREATION (before any response can be
     # graded) so per-response speaking grading is sealed. Validated inside.
     _bind_session_to_mock_if_requested(s["id"], user_id, body.sitting_id)
+    if resolved_topic and body.part in (1, 2, 3):
+        await run_in_threadpool(
+            _seed_library_questions_for_session,
+            s["id"],
+            session_topic,
+            body.part,
+            body.mode,
+            str(resolved_topic["id"]),
+        )
     # Full-test parts share one canonical ID; only a newly created Part 1
     # starts an attempt. A client-UUID replay is never another learner start.
     bind_owned_attempt(s, started=created)
