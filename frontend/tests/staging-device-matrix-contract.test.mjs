@@ -9,6 +9,8 @@ const lock = require('../package-lock.json');
 const config = require('../playwright.staging.config.js');
 const spec = readFileSync(new URL('./staging-e2e/device-matrix.spec.js', import.meta.url), 'utf8');
 
+const helpers = require('./staging-e2e/helpers.js');
+
 describe('permanent staging device matrix', () => {
   test('is pinned to the installed Playwright version and every configured project', () => {
     assert.equal(manifest.matrix_id, 'staging-device-matrix-v1');
@@ -28,6 +30,87 @@ describe('permanent staging device matrix', () => {
       assert.equal(projects.get(entry.project)?.testMatch, '**/device-matrix.spec.js');
     }
     assert.match(spec, /staging-device-matrix\.json/);
+    assert.match(spec, /gotoWithTlsRetry/);
     assert.doesNotMatch(JSON.stringify(manifest), /real_device_requirements|gate-e/i);
+  });
+
+  test('gotoWithTlsRetry retries once only for transient WebKit TLS handshake/reset errors and fails closed otherwise', async () => {
+    assert.equal(
+      helpers.isTransientWebKitTlsError(
+        new Error('page.goto: Peer failed to perform TLS handshake: Error receiving data: Connection reset by peer'),
+      ),
+      true,
+    );
+    assert.equal(helpers.isTransientWebKitTlsError(new Error('The TLS connection was non-properly terminated')), true);
+    assert.equal(helpers.isTransientWebKitTlsError(new Error('Unacceptable TLS certificate')), false);
+    assert.equal(helpers.isTransientWebKitTlsError(new Error('page.goto: Timeout 30000ms exceeded')), false);
+    assert.equal(helpers.isTransientWebKitTlsError(new Error('net::ERR_CERT_AUTHORITY_INVALID')), false);
+
+    const makePage = (browserName, impl) => ({
+      context: () => ({ browser: () => ({ browserType: () => ({ name: () => browserName }) }) }),
+      goto: impl,
+    });
+
+    // WebKit recovers after 1 transient TLS handshake reset.
+    let calls = 0;
+    const okRes = { status: () => 200 };
+    const recovered = await helpers.gotoWithTlsRetry(
+      makePage('webkit', async () => {
+        calls += 1;
+        if (calls === 1) {
+          throw new Error('page.goto: Peer failed to perform TLS handshake: Error receiving data: Connection reset by peer');
+        }
+        return okRes;
+      }),
+      '/login',
+      { delayMs: 0 },
+    );
+    assert.equal(recovered, okRes);
+    assert.equal(calls, 2);
+
+    // Exhausting the single retry rethrows the second TLS failure instead of looping.
+    let exhaustedCalls = 0;
+    await assert.rejects(
+      helpers.gotoWithTlsRetry(
+        makePage('webkit', async () => {
+          exhaustedCalls += 1;
+          throw new Error('page.goto: Peer failed to perform TLS handshake: Error receiving data: Connection reset by peer');
+        }),
+        '/login',
+        { delayMs: 0 },
+      ),
+      /Peer failed to perform TLS handshake/,
+    );
+    assert.equal(exhaustedCalls, 2);
+
+    // Non-TLS failures on WebKit fail closed immediately (1 attempt, zero retry).
+    let certCalls = 0;
+    await assert.rejects(
+      helpers.gotoWithTlsRetry(
+        makePage('webkit', async () => {
+          certCalls += 1;
+          throw new Error('Unacceptable TLS certificate');
+        }),
+        '/login',
+        { delayMs: 0 },
+      ),
+      /Unacceptable TLS certificate/,
+    );
+    assert.equal(certCalls, 1);
+
+    // Chromium never retries TLS errors.
+    let chromiumCalls = 0;
+    await assert.rejects(
+      helpers.gotoWithTlsRetry(
+        makePage('chromium', async () => {
+          chromiumCalls += 1;
+          throw new Error('page.goto: Peer failed to perform TLS handshake: Error receiving data: Connection reset by peer');
+        }),
+        '/login',
+        { delayMs: 0 },
+      ),
+      /Peer failed to perform TLS handshake/,
+    );
+    assert.equal(chromiumCalls, 1);
   });
 });

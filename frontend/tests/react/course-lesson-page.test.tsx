@@ -137,6 +137,8 @@ it('a lesson without a playable video offers "Đánh dấu đã đọc" and show
   await screen.findByText('Video chưa sẵn sàng');
   expect(view.container.querySelector('video')).toBeNull();
   expect(view.container.querySelector('iframe')).toBeNull();
+  await waitFor(() => expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { opened: true }));
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   fireEvent.click(screen.getByRole('button', { name: 'Đánh dấu đã đọc' }));
   await screen.findByText('Đã hoàn thành');
   expect(patchWith).toHaveBeenLastCalledWith('/api/course/lessons/l2/progress', { completed: true });
@@ -146,7 +148,10 @@ it('a YouTube lesson with no recorded duration can be marked done by hand withou
   const lesson = { ...LESSON, video: { source: 'youtube', ref: 'dQw4w9WgXcQ', seconds: null, available: true } };
   install(lesson, { video_position_seconds: 125, max_position_seconds: 125, epoch: 1, completed: true });
   mount();
-  fireEvent.click(await screen.findByRole('button', { name: 'Đánh dấu đã học xong' }));
+  const markBtn = await screen.findByRole('button', { name: 'Đánh dấu đã học xong' });
+  await waitFor(() => expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { opened: true }));
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  fireEvent.click(markBtn);
   await screen.findByText('Đã hoàn thành');
   expect(patchWith).toHaveBeenLastCalledWith('/api/course/lessons/l2/progress', { completed: true });
 });
