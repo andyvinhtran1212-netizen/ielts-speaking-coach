@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { QuizPlayer } from '@/app/(authed-quiz-player)/quiz/quiz-player';
+import wire from '../fixtures/grammar-native-public-wire.json';
 
 const scope = vi.hoisted(() => ({ params: new URLSearchParams(), user: { id: 'learner-a' } as { id: string } | null, status: 'signed-in' }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => scope.params }));
@@ -368,4 +369,37 @@ describe('D-022 return_to course lesson link on summary', () => {
       await waitFor(() => expect(screen.queryByText(/Chưa xác nhận lưu hết tiến độ/)).toBeNull());
     },
   );
+
+  it('keeps safe return_to (and omits course_lesson_id) on superseded "Mở bản đã sửa" links in QuizRoom', async () => {
+    const legacyRow = wire.rows
+      .flatMap((row: any) => row.requests.map((req: any) => ({ ...req, case: row.case })))
+      .filter((r: any) => r.case.includes('test_eligible_n_minus_one_start_and_corrected_explicit_ack'));
+    const legacyBank = JSON.parse(JSON.stringify(
+      legacyRow.find((r: any) => r.method === 'GET' && r.status === 200 && r.response?.bank)!.response,
+    ));
+    const startedLegacy = JSON.parse(JSON.stringify(
+      legacyRow.find((r: any) => r.method === 'POST' && r.path === '/api/quiz/sessions' && r.status === 201
+        && r.response?.grammar?.bank_id === legacyBank.bank.id)!.response,
+    ));
+    const lessonUuid = '22222222-0000-0000-0000-000000000001';
+    const currentBankId = legacyBank.grammar.current_bank_id;
+    const expectedHref = `/quiz?bank=${currentBankId}&return_to=%2Fcourse%2Flearn%2FTMP-ONL-1%2FL01`;
+
+    (window as any).api.getWith = vi.fn(async (url: string) => (url.endsWith('/resume') ? startedLegacy.resume : legacyBank));
+    (window as any).api.postWith = vi.fn(async (url: string) => (url === '/api/quiz/sessions' ? startedLegacy : { ok: true }));
+    scope.params = new URLSearchParams(`bank=${legacyBank.bank.id}&course_lesson_id=${lessonUuid}&return_to=/course/learn/TMP-ONL-1/L01`);
+
+    const view = render(<QuizPlayer />);
+    await screen.findByRole('heading', { name: 'Bài Grammar trước khi sửa' });
+    expect(screen.getByRole('link', { name: 'Mở bản đã sửa' }).getAttribute('href')).toBe(expectedHref);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục bản trước' }));
+    await screen.findByText(legacyBank.bank.title || 'Quick Check');
+    expect(screen.getByRole('link', { name: 'Mở bản đã sửa' }).getAttribute('href')).toBe(expectedHref);
+
+    scope.params = new URLSearchParams(`bank=${legacyBank.bank.id}&course_lesson_id=${lessonUuid}&return_to=https://evil.example/phish`);
+    view.rerender(<QuizPlayer />);
+    await screen.findByRole('heading', { name: 'Bài Grammar trước khi sửa' });
+    expect(screen.getByRole('link', { name: 'Mở bản đã sửa' }).getAttribute('href')).toBe(`/quiz?bank=${currentBankId}`);
+  });
 });
