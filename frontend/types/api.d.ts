@@ -26996,6 +26996,8 @@ export interface components {
             admission_kind?: ("run" | "review") | null;
             /** Text Match Policy */
             text_match_policy?: "qid-exact-v1" | null;
+            /** Course Lesson Id */
+            course_lesson_id?: string | null;
         };
         /** StartSessionRequest */
         StartSessionRequest: {

@@ -332,6 +332,27 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
         </div>
       ) : null}
 
+      {l.practice ? (
+        <section className={styles.practice} aria-labelledby="lesson-practice-title">
+          <h2 id="lesson-practice-title" className={styles.practiceTitle}>
+            {`Luyện tập · ${l.practice.questionCount} câu`}
+          </h2>
+          <p className={styles.practiceMeta}>
+            {l.practice.lastScore
+              ? `Lần gần nhất: ${l.practice.lastScore.score}/${l.practice.lastScore.total}`
+              : 'Làm một lượt luyện nhanh để củng cố kiến thức của bài này.'}
+          </p>
+          <div className={styles.practiceActions}>
+            <Button
+              href={`/quiz?bank=${encodeURIComponent(l.practice.bankId)}&course_lesson_id=${encodeURIComponent(l.id)}&return_to=${encodeURIComponent(lessonHref(courseCode, l.code))}`}
+              variant="primary"
+            >
+              {l.practice.lastScore ? 'Luyện lại' : 'Bắt đầu luyện'}
+            </Button>
+          </div>
+        </section>
+      ) : null}
+
       {courseProgress ? (
         <section className={styles.completed} aria-labelledby="course-completed-title">
           <h2 id="course-completed-title" className={styles.completedTitle}>Bạn đã học xong khoá</h2>

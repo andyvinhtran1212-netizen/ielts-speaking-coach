@@ -13,9 +13,11 @@ import {
   normalizeQuizBank,
   normalizeQuizQuery,
   quizAreaModel,
+  quizCourseLessonId,
   quizEndPayload,
   quizCumulativeModel,
   quizResultModel,
+  quizReturnTo,
   quizEngineBank,
   quizStartBody,
   quizAdmissionAllowed,
@@ -161,6 +163,8 @@ export function QuizPlayer() {
   const [reopen, setReopen] = useState(0);
   const [masteryRetained, setMasteryRetained] = useState(false);
   const [saveUnconfirmed, setSaveUnconfirmed] = useState(false);
+  const [canRetryEnd, setCanRetryEnd] = useState(false);
+  const [retryingEnd, setRetryingEnd] = useState(false);
 
   const requestKeyRef = useRef<string | null>(null);
   requestKeyRef.current = requestKey;
@@ -170,6 +174,16 @@ export function QuizPlayer() {
   // outbox may already have pushed this run's answers into them.
   const startResumeRef = useRef<unknown[]>([]);
   const admissionRef = useRef<{ scope: RunScope; bank: AnyRow; review: boolean; sessionId: string } | null>(null);
+  const pendingEndRef = useRef<{
+    scope: RunScope;
+    bank: AnyRow;
+    review: boolean;
+    sessionId: string;
+    summary: AnyRow;
+    duration: number;
+    progressSaved: boolean;
+    payload: ReturnType<typeof quizEndPayload>;
+  } | null>(null);
   const bankRef = useRef<AnyRow | null>(null);
   const engineRef = useRef<any>(null);
   const outboxRef = useRef<any>(null);
@@ -183,6 +197,7 @@ export function QuizPlayer() {
   const startLockRef = useRef(false);
   const resetLockRef = useRef(false);
   const finishLockRef = useRef(false);
+  const retryLockRef = useRef(false);
   const nextButtonRef = useRef<HTMLButtonElement | null>(null);
   const textInputRef = useRef<HTMLInputElement | null>(null);
   const promptRef = useRef<HTMLParagraphElement | null>(null);
@@ -192,7 +207,9 @@ export function QuizPlayer() {
   const cardCloseRef = useRef<HTMLButtonElement | null>(null);
   const cardReturnFocusRef = useRef<HTMLElement | null>(null);
 
-  const area = useMemo(() => quizAreaModel(bank), [bank]);
+  const returnTo = useMemo(() => quizReturnTo(querySource), [querySource]);
+  const courseLessonId = useMemo(() => quizCourseLessonId(querySource), [querySource]);
+  const area = useMemo(() => quizAreaModel(bank, returnTo), [bank, returnTo]);
   if (status !== 'signed-out') heldKeyRef.current = drill && (phase === 'play' || phase === 'finishing') ? requestKey : null;
   const syncUnsaved = useCallback(() => { setUnsaved(Math.max(0, answeredRef.current - ackedRef.current)); }, []);
   const fresh = ownerKey === requestKey;
@@ -250,21 +267,83 @@ export function QuizPlayer() {
       if (!isCurrentScope(scope) || outbox.blockedReason) return;
       const summary = engine.summary();
       const duration = Math.round((Date.now() - startedAtRef.current) / 1000);
+      // Ungraded reviews (managed or unmanaged) never write scored totals or lesson completion.
+      const persistedSummary = admitted.review ? {} : summary;
+      const payload = progressSaved ? quizEndPayload(persistedSummary, duration, true) : null;
       let finalized = false;
-      try {
-        // Explicit readonly review can terminalize its row with no grades/mastery.
-        const persistedSummary = admitted.review && admitted.bank.managed ? {} : summary;
-        const ended = await scope.api.end(admitted.sessionId, quizEndPayload(persistedSummary, duration, progressSaved));
-        if (!isCurrentScope(scope)) return;
-        finalized = validQuizEnd(ended, admitted.sessionId, admitted.bank);
-      } catch { /* local summary explicitly reports an unconfirmed save */ }
+      if (payload) {
+        try {
+          let ended;
+          try {
+            ended = await scope.api.end(admitted.sessionId, payload);
+          } catch {
+            if (!isCurrentScope(scope)) return;
+            ended = await scope.api.end(admitted.sessionId, payload);
+          }
+          if (!isCurrentScope(scope)) return;
+          finalized = validQuizEnd(ended, admitted.sessionId, admitted.bank, 'completed');
+        } catch { /* local summary explicitly reports an unconfirmed save */ }
+      }
       if (!isCurrentScope(scope) || outbox.blockedReason) return;
+      if (progressSaved && finalized) {
+        pendingEndRef.current = null;
+        setCanRetryEnd(false);
+      } else {
+        pendingEndRef.current = {
+          scope,
+          bank: admitted.bank,
+          review: admitted.review,
+          sessionId: admitted.sessionId,
+          summary,
+          duration,
+          progressSaved,
+          payload: payload ?? quizEndPayload(persistedSummary, duration, true),
+        };
+        setCanRetryEnd(true);
+      }
       setResult(quizResultModel(summary, duration, progressSaved && finalized));
       setCumulative(quizCumulativeModel(startResumeRef.current, summary));
       setReviewRows(buildReviewList(logRef.current)); setWrongOnly(true);
       setPhase('summary'); setCurrent(null); setFeedback(null);
     } finally {
       if (isCurrentScope(scope)) finishLockRef.current = false;
+    }
+  }, [isCurrentScope]);
+
+  const retryFinalize = useCallback(async () => {
+    const pending = pendingEndRef.current;
+    if (!pending || retryLockRef.current || finishLockRef.current || !isCurrentScope(pending.scope)
+        || pending.scope.outbox?.blockedReason) return;
+    retryLockRef.current = true;
+    setRetryingEnd(true);
+    try {
+      let nextProgressSaved = pending.progressSaved;
+      if (!nextProgressSaved && pending.scope.outbox) {
+        nextProgressSaved = await pending.scope.outbox.flush(true);
+        if (!isCurrentScope(pending.scope) || pending.scope.outbox.blockedReason) return;
+        if (!nextProgressSaved && !pending.bank.managed) {
+          nextProgressSaved = await pending.scope.outbox.flush(true);
+          if (!isCurrentScope(pending.scope) || pending.scope.outbox.blockedReason) return;
+        }
+      }
+      const persistedSummary = pending.review ? {} : pending.summary;
+      const nextPayload = quizEndPayload(persistedSummary, pending.duration, true);
+      pendingEndRef.current = { ...pending, progressSaved: nextProgressSaved, payload: nextPayload };
+      if (!nextProgressSaved) return;
+      const ended = await pending.scope.api.end(pending.sessionId, nextPayload);
+      if (!isCurrentScope(pending.scope)) return;
+      const finalized = validQuizEnd(ended, pending.sessionId, pending.bank, 'completed');
+      if (finalized) {
+        pendingEndRef.current = null;
+        setCanRetryEnd(false);
+        setSaveUnconfirmed(false);
+        setResult(quizResultModel(pending.summary, pending.duration, true));
+      }
+    } catch { /* keep pendingEndRef intact so the learner can retry saving */ } finally {
+      if (isCurrentScope(pending.scope)) {
+        retryLockRef.current = false;
+        setRetryingEnd(false);
+      }
     }
   }, [isCurrentScope]);
 
@@ -283,8 +362,9 @@ export function QuizPlayer() {
       unavailable(scope, 'Bài này đang tạm dừng lượt mới. Tiến độ đã có vẫn được giữ.'); return;
     }
     startLockRef.current = true; setStartBusy(true); setMessage('');
+    pendingEndRef.current = null; setCanRetryEnd(false); retryLockRef.current = false; setRetryingEnd(false);
     try {
-      const started = await scope.api.start(quizStartBody(selectedBank, review));
+      const started = await scope.api.start(quizStartBody(selectedBank, review, courseLessonId));
       if (!isCurrentScope(scope)) return;
       if (!validQuizStart(started, selectedBank)) {
         unavailable(scope, 'Chưa xác nhận được lượt học đã lưu. Hãy mở lại bài trước khi tiếp tục.'); return;
@@ -330,7 +410,7 @@ export function QuizPlayer() {
     } finally {
       if (isCurrentScope(scope)) { startLockRef.current = false; setStartBusy(false); }
     }
-  }, [finish, isCurrentScope, syncUnsaved, unavailable]);
+  }, [courseLessonId, finish, isCurrentScope, syncUnsaved, unavailable]);
 
   useEffect(() => {
     if (!requestKey || drill === null) return;
@@ -342,13 +422,13 @@ export function QuizPlayer() {
     const scope: RunScope = { key: requestKey, accountId: user!.id, epoch: ++epochRef.current, disposed: false, controller, api: quizPlayerApi(controller.signal, () => isCurrentScope(scope), auth) };
     scopeRef.current = scope;
     setSession('active'); answeredRef.current = 0; ackedRef.current = 0; sentRef.current = 0; setUnsaved(0); setLastSavedAt(undefined);
-    setOwnerKey(requestKey); setPhase('loading'); setMessage(''); setBank(null); setCurrent(null); setFeedback(null); setMasteryRetained(false); setSaveUnconfirmed(false);
+    setOwnerKey(requestKey); setPhase('loading'); setMessage(''); setBank(null); setCurrent(null); setFeedback(null); setMasteryRetained(false); setSaveUnconfirmed(false); setCanRetryEnd(false); setRetryingEnd(false);
     cardReturnFocusRef.current = null;
     setCardKey(null); setResult(null); setReviewRows([]); setWrongOnly(true);
-    bankRef.current = null; engineRef.current = null; outboxRef.current = null; admissionRef.current = null;
+    bankRef.current = null; engineRef.current = null; outboxRef.current = null; admissionRef.current = null; pendingEndRef.current = null;
     sessionIdRef.current = null; authTokenRef.current = null;
     startLockRef.current = false; answerLockRef.current = false; advanceLockRef.current = false; enterSubmitRef.current = false;
-    resetLockRef.current = false; finishLockRef.current = false; setStartBusy(false); setResetBusy(false);
+    resetLockRef.current = false; finishLockRef.current = false; retryLockRef.current = false; setStartBusy(false); setResetBusy(false);
 
     (async () => {
       try {
@@ -629,6 +709,8 @@ export function QuizPlayer() {
         review={Boolean(admissionRef.current?.review)}
         masteryRetained={masteryRetained}
         saveUnconfirmed={saveUnconfirmed}
+        canRetryEnd={canRetryEnd}
+        retryingEnd={retryingEnd}
         pending={unsaved}
         saveStatus={saveStatus}
         session={session}
@@ -646,6 +728,7 @@ export function QuizPlayer() {
         onContinueLegacy={() => bankRef.current && scopeRef.current && void startPlay(bankRef.current, false, scopeRef.current)}
         onReview={() => bankRef.current && scopeRef.current && void startPlay(bankRef.current, true, scopeRef.current)}
         onReset={resetProgress}
+        onRetryEnd={retryFinalize}
         flush={flushForExit}
         nextButtonRef={nextButtonRef}
         reopenButtonRef={reopenButtonRef}
@@ -751,8 +834,24 @@ export function QuizPlayer() {
             <article className="av-card qz-card"><h2>{cumulative ? 'Lượt này' : 'Hiệu suất'}</h2><div className="qz-result-row"><span>Độ chính xác</span><strong>{result.accuracy}%</strong></div><div className="qz-track"><div className="qz-bar" style={{ width: `${result.accuracy}%` }} /></div><div className="qz-result-row"><span>Đúng / Sai</span><span><b className="is-success">{result.totalCorrect}</b> · <b className="is-error">{result.totalWrong}</b></span></div>{cumulative ? <p className="qz-muted">Tính cả các lần trước trong bài này: đúng {cumulative.correct}, sai {cumulative.wrong}</p> : null}{result.hardest?.key && result.hardest.attempts > 1 ? <div className="qz-result-row"><span>{area.hardestNoun}</span><b>{displayItemKey(result.hardest.key, area.grammar)} · {result.hardest.attempts} lần</b></div> : null}</article>
             {result.carriedKeys.length ? <article className="av-card qz-card"><h2>Cần ôn lại ({result.carriedKeys.length})</h2><div className="qz-chips">{result.carriedKeys.map((key: string) => { const normalized = key.toLowerCase(); const hasCard = Boolean(bank?.word_cards?.[normalized]); return hasCard ? <button type="button" className="qz-chip qz-res-chip" key={key} onClick={(event) => openCard(normalized, event.currentTarget)}>{displayItemKey(key, area.grammar)}</button> : <span className="qz-chip" key={key}>{displayItemKey(key, area.grammar)}</span>; })}</div></article> : null}
             {reviewRows.length ? <article className="av-card qz-card"><div className="qz-review-head"><h2>Xem lại bài làm</h2><button type="button" className="av-button av-button-secondary av-button-sm" onClick={() => setWrongOnly((value) => !value)}>{wrongOnly ? `Hiện tất cả (${reviewRows.length})` : `Chỉ câu sai (${reviewRows.filter((row) => row.wrongCount > 0).length})`}</button></div>{visibleReviews.length ? visibleReviews.map((row) => <div className={`qz-review-item ${!row.correct ? 'is-wrong' : row.wrongCount ? 'is-fixed' : 'is-right'}`} key={row.qid}><strong><FormattedText value={row.prompt} /></strong>{row.hint ? <p>💡 <FormattedText value={row.hint} /></p> : null}{row.wrongCount > 0 && row.correct && row.wrongGiven != null ? <p>Từng trả lời sai: <b className="is-error"><FormattedText value={row.wrongGiven} /></b> ✗{row.wrongCount > 1 ? ` (sai ${row.wrongCount} lần)` : ''}</p> : null}<p>{row.wrongCount > 0 && row.correct ? 'Sau đó trả lời đúng' : 'Bạn trả lời'}: <b className={row.correct ? 'is-success' : 'is-error'}><FormattedText value={row.given} /></b> {row.correct ? '✓' : '✗'}</p>{!row.correct && row.correctText ? <p>Đáp án đúng: <b className="is-success"><FormattedText value={row.correctText} /></b></p> : null}{row.explain ? <p><FormattedText value={row.explain} /></p> : null}{safeQuizLink(row.article_url) ? <p><a href={safeQuizLink(row.article_url)!} target="_blank" rel="noopener noreferrer">📖 Ôn lại bài</a></p> : null}</div>) : <p className="qz-muted">🎉 Không sai câu nào trong phiên này.</p>}</article> : null}
-            {!result.saved ? <div className="qz-save-warning" role="alert"><strong>⚠ Chưa xác nhận lưu hết tiến độ</strong><p>Một phần tiến độ hoặc trạng thái kết thúc chưa được máy chủ xác nhận. Hãy tải lại trang thống kê trước khi làm lại.</p></div> : null}
-            <div className="qz-actions"><a className="av-button av-button-primary" href={area.backHref}>{area.summaryBackLabel}</a><a className="av-button av-button-secondary" href={area.statsHref}>📊 Thống kê của tôi</a></div>
+            {!result.saved ? (
+              <div className="qz-save-warning" role="alert">
+                <strong>⚠ Chưa xác nhận lưu hết tiến độ</strong>
+                <p>Một phần tiến độ hoặc trạng thái kết thúc chưa được máy chủ xác nhận. Hãy thử lưu lại hoặc tải lại trang thống kê trước khi làm lại.</p>
+                {canRetryEnd ? (
+                  <div className="qz-actions">
+                    <button type="button" className="av-button av-button-secondary av-button-sm" disabled={retryingEnd} onClick={() => void retryFinalize()}>
+                      {retryingEnd ? 'Đang lưu lại…' : 'Thử lưu lại'}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            <div className="qz-actions">
+              {area.lessonBackHref ? <a className="av-button av-button-primary" href={area.lessonBackHref}>Về bài giảng</a> : null}
+              <a className={area.lessonBackHref ? 'av-button av-button-secondary' : 'av-button av-button-primary'} href={area.backHref}>{area.summaryBackLabel}</a>
+              <a className="av-button av-button-secondary" href={area.statsHref}>📊 Thống kê của tôi</a>
+            </div>
           </section>
         ) : null}
       </main>
