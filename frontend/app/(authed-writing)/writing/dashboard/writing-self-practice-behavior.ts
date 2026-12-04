@@ -23,7 +23,7 @@ export type SelfPracticeModalSession = {
   pendingRequestId: string | null;
   pendingText: string | null;
   saveSeq?: number;
-  saveQueue?: Promise<void> | null;
+  saveQueue?: Promise<boolean> | null;
 };
 
 export function recordSelfPracticePaste(
@@ -165,9 +165,9 @@ function errDetail(err: any): { errorCode: string | null; message: string } {
   return { errorCode, message };
 }
 
-const _sessionSaveQueue = new Map<string, Promise<void>>();
+const _sessionSaveQueue = new Map<string, Promise<boolean>>();
 const _sessionSaveSeq = new Map<string, number>();
-const _promptSaveQueue = new Map<string, Promise<void>>();
+const _promptSaveQueue = new Map<string, Promise<boolean>>();
 
 export async function openSelfPracticeSession(
   promptId: string,
@@ -315,9 +315,9 @@ export async function openSelfPracticeSession(
   }
 }
 
-export async function saveSelfPracticeDraft(ms: any, hooks: SelfPracticeUiHooks) {
+export async function saveSelfPracticeDraft(ms: any, hooks: SelfPracticeUiHooks): Promise<boolean> {
   const sp: SelfPracticeModalSession | null = ms.selfPractice;
-  if (!sp || !ms.workspaceReady || ms.dead) return;
+  if (!sp || !ms.workspaceReady || ms.dead) return false;
   const { $, hideDraftSaveError, showDraftSaveError } = hooks;
   const generation = ms.openGeneration;
   const isCurrent = () => !ms.dead && ms.workspaceReady && ms.openGeneration === generation && ms.selfPractice === sp;
@@ -335,7 +335,7 @@ export async function saveSelfPracticeDraft(ms: any, hooks: SelfPracticeUiHooks)
   sp.saveSeq = seq;
   const prev = _sessionSaveQueue.get(sessionId) || sp.saveQueue || null;
 
-  const execSave = async () => {
+  const execSave = async (): Promise<boolean> => {
     const showUi = () => isCurrent() && _sessionSaveSeq.get(sessionId) === seq;
     const pending = $('modal-save-pending');
     const saved = $('modal-save-status');
@@ -352,19 +352,22 @@ export async function saveSelfPracticeDraft(ms: any, hooks: SelfPracticeUiHooks)
       if (!reply || reply.session_id !== sessionId) {
         throw new Error('Máy chủ chưa xác nhận bản nháp.');
       }
-      if (!showUi()) return;
+      if (!showUi()) return true;
       if (pending) pending.classList.add('hidden');
       if (saved) saved.classList.remove('hidden');
       hideDraftSaveError();
       setTimeout(() => { if (showUi() && saved) saved.classList.add('hidden'); }, 2000);
+      return true;
     } catch (err: any) {
-      if (!showUi()) return;
-      if (pending) pending.classList.add('hidden');
-      showDraftSaveError('Không lưu được bản nháp: ' + errDetail(err).message);
+      if (showUi()) {
+        if (pending) pending.classList.add('hidden');
+        showDraftSaveError('Không lưu được bản nháp: ' + errDetail(err).message);
+      }
+      return false;
     }
   };
 
-  const run = prev ? prev.catch(() => {}).then(execSave) : execSave();
+  const run = prev ? prev.catch(() => false).then(execSave) : execSave();
   const tracked = run.finally(() => {
     if (_sessionSaveQueue.get(sessionId) === tracked) _sessionSaveQueue.delete(sessionId);
     if (_promptSaveQueue.get(promptId) === tracked) _promptSaveQueue.delete(promptId);
@@ -373,7 +376,7 @@ export async function saveSelfPracticeDraft(ms: any, hooks: SelfPracticeUiHooks)
   _sessionSaveQueue.set(sessionId, tracked);
   _promptSaveQueue.set(promptId, tracked);
   sp.saveQueue = tracked;
-  await tracked;
+  return await tracked;
 }
 
 async function reconcileSelfPracticeSubmission(
@@ -424,8 +427,15 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
 
   let keepSubmitDisabled = false;
   try {
-    await saveSelfPracticeDraft(ms, hooks);
+    const savedOk = await saveSelfPracticeDraft(ms, hooks);
     if (!isCurrent()) return;
+    if (!savedOk) {
+      showModalNotice(
+        'error',
+        'Không thể đồng bộ bản nháp trước khi nộp. Văn bản vẫn được giữ nguyên; vui lòng bấm nộp lại.',
+      );
+      return;
+    }
 
     const res: any = await api.post(
       `/api/writing/self-practice/sessions/${encodeURIComponent(sp.sessionId)}/submit`,

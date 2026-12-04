@@ -749,4 +749,102 @@ describe('WRITINGSELF-0106 (D-020) dashboard & result UI', () => {
     expect(submitIdx).toBeGreaterThan(patchIdx);
     expect(patchBodies[0].paste_events[0].char_count).toBe(pastedEssay.length);
   });
+
+  it('aborts POST /submit without losing draft text or request_id when draft/paste flush fails, then submits on retry (HOLD 230fc82)', async () => {
+    let failDraftFlush = true;
+    const submitPayloads: any[] = [];
+    const patchPayloads: any[] = [];
+    const api = {
+      get: vi.fn(async () => ({})),
+      getWith: vi.fn(async (path: string) => {
+        if (path === '/api/student/permissions') return { writing: true };
+        if (path === '/api/writing/my-assignments') return { student: { full_name: 'Student One' }, assignments: [] };
+        if (path === '/api/writing/my-essays') return { essays: [] };
+        if (path === '/api/writing/prompt-bank') {
+          return { enabled: true, prompts: [{ id: 'p-hold', task_type: 'task2', title: 'Task 2 HOLD', prompt_text: 'Topic' }] };
+        }
+        if (path === '/api/writing/self-practice/eligibility') {
+          return { enabled: true, eligible: true, limit: 3, used: 0, remaining: 3, active_sessions: [] };
+        }
+        return {};
+      }),
+      post: vi.fn(async (path: string, body: any) => {
+        if (path === '/api/writing/self-practice/sessions') {
+          return {
+            session_id: 'sp-hold',
+            prompt_id: 'p-hold',
+            status: 'in_progress',
+            draft_text: '',
+            word_count: 0,
+            elapsed_seconds: 5,
+            paste_events: [],
+            prompt: { id: 'p-hold', title: 'Task 2 HOLD', task_type: 'task2', prompt_text: 'Topic' },
+            quota: { limit: 3, used: 0, remaining: 3 },
+          };
+        }
+        if (path === '/api/writing/self-practice/sessions/sp-hold/submit') {
+          submitPayloads.push(body);
+          return {
+            session_id: 'sp-hold',
+            essay_id: 'e-hold',
+            status: 'submitted',
+            is_flagged: false,
+            flag_reasons: [],
+            message: 'OK',
+            replayed: false,
+            quota: { limit: 3, used: 1, remaining: 2 },
+          };
+        }
+        return {};
+      }),
+      patch: vi.fn(async (_path: string, body: any) => {
+        if (failDraftFlush) {
+          const err: any = new Error('Draft sync unavailable');
+          err.status = 503;
+          err.detail = { message: 'Temporary 503' };
+          throw err;
+        }
+        patchPayloads.push(body);
+        return { session_id: 'sp-hold', word_count: 12, elapsed_seconds: 6 };
+      }),
+    };
+    Object.defineProperty(window, 'api', { configurable: true, value: api });
+
+    render(
+      <>
+        <WritingShell />
+        <WritingBehavior />
+      </>,
+    );
+    await waitFor(() => expect(document.querySelector('[data-pb-write-id="p-hold"]')).toBeTruthy());
+
+    fireEvent.click(document.querySelector('[data-pb-write-id="p-hold"]')!);
+    await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
+
+    const textarea = document.getElementById('modal-essay-textarea') as HTMLTextAreaElement;
+    const pasted = 'word '.repeat(12).trim();
+    const pasteEv: any = new Event('paste', { bubbles: true, cancelable: true });
+    pasteEv.clipboardData = { getData: () => pasted };
+    textarea.dispatchEvent(pasteEv);
+    textarea.value = pasted;
+
+    const submitBtn = document.getElementById('modal-btn-submit') as HTMLButtonElement;
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      expect(document.getElementById('modal-notice')!.textContent).toContain('Không thể đồng bộ bản nháp');
+    });
+    expect(submitPayloads).toHaveLength(0);
+    expect(textarea.value).toBe(pasted);
+    await waitFor(() => expect(submitBtn.disabled).toBe(false));
+
+    // Retry when draft save recovers: flushes paste_events and fires 1 POST /submit.
+    failDraftFlush = false;
+    fireEvent.click(submitBtn);
+    await waitFor(() => expect(submitPayloads).toHaveLength(1));
+    expect(patchPayloads).toHaveLength(1);
+    expect(patchPayloads[0].paste_events).toHaveLength(1);
+    expect(submitPayloads[0].essay_text).toBe(pasted);
+    expect(typeof submitPayloads[0].request_id).toBe('string');
+  });
 });

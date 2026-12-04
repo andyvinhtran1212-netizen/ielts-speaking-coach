@@ -2332,6 +2332,76 @@ def test_k_d20d_r5_followups_overview_probe_reaper_release_and_completion_cas(en
         asyncio.run(essay_service.reap_stuck_grading_jobs(now=datetime.now(timezone.utc) + timedelta(hours=2)))
     assert [c for c in env.store.calls if c["table"] == "fn_writing_self_practice_release"] == []
 
+    # 2b) [R5-M2 / PRRT_kwDOR6Uds86_0tSf] Pagination past 100 newer already-refunded failed essays:
+    #     100 newer failed self-practice essays ('refunded') + 1 oldest failed essay still 'committed'
+    #     -> reaper paginates to page 2 and refunds the 101st essay cleanly.
+    env.store.tables["writing_jobs"] = []
+    oldest_failed_id = str(uuid4())
+    newest_100_essays = []
+    newest_100_evts = []
+    for idx in range(100):
+        eid_i = str(uuid4())
+        ts_i = f"2026-12-04T10:{idx // 60:02d}:{idx % 60:02d}+00:00"
+        newest_100_essays.append({
+            "id": eid_i,
+            "student_id": S1,
+            "task_type": "task2",
+            "prompt_text": f"P-{idx}",
+            "essay_text": _VALID_TEXT,
+            "status": "failed",
+            "is_self_practice": True,
+            "self_practice_committed": True,
+            "deleted_at": None,
+            "created_at": ts_i,
+        })
+        newest_100_evts.append({
+            "request_id": str(uuid4()),
+            "user_id": U1,
+            "session_id": sid_r5,
+            "essay_id": eid_i,
+            "quota_date": writing_self_practice._saigon_window()[0],
+            "state": "refunded",
+            "lease_generation": 1,
+            "created_at": ts_i,
+        })
+    oldest_essay = {
+        "id": oldest_failed_id,
+        "student_id": S1,
+        "task_type": "task2",
+        "prompt_text": "P-oldest",
+        "essay_text": _VALID_TEXT,
+        "status": "failed",
+        "is_self_practice": True,
+        "self_practice_committed": True,
+        "deleted_at": None,
+        "created_at": "2026-12-04T08:00:00+00:00",
+    }
+    oldest_evt = {
+        "request_id": str(uuid4()),
+        "user_id": U1,
+        "session_id": sid_r5,
+        "essay_id": oldest_failed_id,
+        "quota_date": writing_self_practice._saigon_window()[0],
+        "state": "committed",
+        "lease_generation": 1,
+        "created_at": "2026-12-04T08:00:00+00:00",
+    }
+    env.store.tables["writing_essays"] = newest_100_essays + [oldest_essay]
+    env.store.tables["writing_self_practice_quota_events"] = newest_100_evts + [oldest_evt]
+    env.store.tables["writing_self_practice_daily_quota"] = [{
+        "user_id": U1,
+        "quota_date": writing_self_practice._saigon_window()[0],
+        "used_count": 2,
+    }]
+    env.store.calls.clear()
+    with patch.object(essay_service, "supabase_admin", env.store), \
+         patch.object(essay_service, "observe_writing_batch", new=AsyncMock()):
+        asyncio.run(essay_service.reap_stuck_grading_jobs(now=datetime.now(timezone.utc) + timedelta(hours=3)))
+    assert oldest_evt["state"] == "refunded"
+    assert env.store.tables["writing_self_practice_daily_quota"][0]["used_count"] == 1
+    paginated_rpcs = [c for c in env.store.calls if c["table"] == "fn_writing_self_practice_release" and c["op"] == "rpc"]
+    assert [c["payload"]["p_essay_id"] for c in paginated_rpcs] == [oldest_failed_id]
+
     # 3) [R5-M3] Completion CAS guard: if final writing_jobs completion update returns 0 rows
     #    after claim+fence (reaper/worker superseded right before comp_q), skip assignment sync,
     #    credit settlement, and instructor review creation.
