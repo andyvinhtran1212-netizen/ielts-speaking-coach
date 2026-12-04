@@ -271,6 +271,22 @@ def _find_bulk_topic_duplicates(part: int, titles: list[str]) -> tuple[list[str]
     return in_batch_dupes, existing_dupes
 
 
+def _format_bulk_duplicate_detail(
+    part: int,
+    in_batch_dupes: list[str],
+    existing_dupes: list[str],
+) -> str:
+    reasons: list[str] = []
+    if in_batch_dupes:
+        reasons.append("trùng trong danh sách nhập: " + ", ".join(clip_user_values(in_batch_dupes)))
+    if existing_dupes:
+        reasons.append("đã tồn tại trong kho: " + ", ".join(clip_user_values(existing_dupes)))
+    return (
+        f"Phát hiện chủ đề trùng lặp ở Part {part} ({'; '.join(reasons)}). "
+        "Không có chủ đề nào được thêm."
+    )
+
+
 @router.post("/topics/bulk", status_code=201)
 async def bulk_add_topics(
     body: BulkAddTopicsRequest,
@@ -295,15 +311,9 @@ async def bulk_add_topics(
         raise HTTPException(500, "Lỗi khi thêm topics. Vui lòng thử lại.") from None
 
     if in_batch_dupes or existing_dupes:
-        reasons: list[str] = []
-        if in_batch_dupes:
-            reasons.append("trùng trong danh sách nhập: " + ", ".join(clip_user_values(in_batch_dupes)))
-        if existing_dupes:
-            reasons.append("đã tồn tại trong kho: " + ", ".join(clip_user_values(existing_dupes)))
         raise HTTPException(
             409,
-            f"Phát hiện chủ đề trùng lặp ở Part {body.part} ({'; '.join(reasons)}). "
-            "Không có chủ đề nào được thêm.",
+            _format_bulk_duplicate_detail(body.part, in_batch_dupes, existing_dupes),
         )
 
     rows = [{"title": t, "category": "", "part": body.part, "is_active": True} for t in titles]
