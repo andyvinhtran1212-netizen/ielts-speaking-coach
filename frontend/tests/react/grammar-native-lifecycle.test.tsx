@@ -80,12 +80,12 @@ function actualFlow(name: string) {
   const started = rows.find((r) => r.method === 'POST' && r.path === '/api/quiz/sessions' && r.status === 201 && (r.response as any).grammar.bank_id === bank.bank.id)!.response as any;
   return { rows, bank: clone(bank), started: clone(started) };
 }
-function serve(flow: ReturnType<typeof actualFlow>, options: { start?: () => Promise<unknown>; progress?: () => Promise<unknown>; end?: () => Promise<unknown>; resume?: unknown } = {}) {
+function serve(flow: ReturnType<typeof actualFlow>, options: { start?: () => Promise<unknown>; progress?: (body?: any) => Promise<unknown>; end?: () => Promise<unknown>; resume?: unknown } = {}) {
   scope.params = new URLSearchParams(`bank=${flow.bank.bank.id}`);
   window.api.getWith = vi.fn(async (url) => url.endsWith('/resume') ? clone(options.resume ?? flow.started.resume) : clone(flow.bank));
-  window.api.post = vi.fn(async (url) => {
+  window.api.post = vi.fn(async (url, body) => {
     if (url === '/api/quiz/sessions') return options.start ? options.start() : clone(flow.started);
-    if (url.endsWith('/progress')) return options.progress ? options.progress() : {};
+    if (url.endsWith('/progress')) return options.progress ? options.progress(body) : {};
     return {};
   });
   window.api.patch = vi.fn(async () => options.end ? options.end() : {});
@@ -292,13 +292,22 @@ it('delayed reset ACK from A is discarded after A→B→A without old-finally un
 it('a held end ACK cannot publish summary after A→B→A', async () => {
   const flow = actualFlow('test_actual_pg_end_rows_through_real_asgi_facade_keep_frozen_identity_and_explicit_null[False]');
   const end = flow.rows.find((r) => r.method === 'PATCH' && r.status === 200)!.response;
-  const held = deferred<unknown>(); serve(flow, { progress: async () => ({ ok: false }), end: () => held.promise });
+  const held = deferred<unknown>();
+  serve(flow, {
+    progress: async (body: any) => ({
+      ok: true,
+      attempts: body.attempts.length,
+      word_stats: body.word_stats.length,
+      grammar: flow.started.grammar,
+    }),
+    end: () => held.promise,
+  });
   const view = render(<QuizPlayer />); await screen.findByRole('heading', { name: flow.bank.bank.title || 'Quick-Check' });
   await finishActualQuestions(flow); await waitFor(() => expect(window.api.patch).toHaveBeenCalledTimes(1));
   move(view, bankB); await screen.findByRole('heading', { name: 'Không thể mở bài' });
   scope.params = new URLSearchParams(`bank=${flow.bank.bank.id}`); view.rerender(<QuizPlayer />);
   await screen.findByRole('heading', { name: flow.bank.bank.title || 'Quick-Check' });
-  await act(async () => held.resolve(end));
+  await act(async () => held.resolve({ ...clone(end), ended_by: 'completed' }));
   expect(screen.queryByText('🎉 Hoàn tất phiên!')).toBeNull(); expect(window.api.patch).toHaveBeenCalledTimes(1);
 });
 

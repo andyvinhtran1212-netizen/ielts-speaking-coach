@@ -31,3 +31,8 @@
 .completedTitle.completedTitle { margin: 0; font-family: var(--av2-font-serif); font-size: var(--av2-fs-18); font-weight: var(--av2-fw-strong); color: var(--av2-ink); }
 .completedSummary.completedSummary { margin: 0; font-size: var(--av2-fs-14); color: var(--av2-ink); }
 .completedActions { display: flex; flex-wrap: wrap; gap: var(--av2-space-4); margin-top: var(--av2-space-1); }
+
+.practice { display: grid; gap: var(--av2-space-3); padding: var(--av2-space-5) var(--av2-space-6); border: var(--av2-rule-w) solid var(--av2-ink); background: var(--av2-surface); }
+.practiceTitle.practiceTitle { margin: 0; font-family: var(--av2-font-serif); font-size: var(--av2-fs-18); font-weight: var(--av2-fw-strong); color: var(--av2-ink); }
+.practiceMeta.practiceMeta { margin: 0; font-size: var(--av2-fs-14); color: var(--av2-muted); }
+.practiceActions { display: flex; flex-wrap: wrap; gap: var(--av2-space-4); margin-top: var(--av2-space-1); }
