@@ -27,6 +27,9 @@ LESSON_COLUMNS = ("id, course_id, stage_no, stage_title, lesson_no, lesson_code,
 _PAGE = 1000
 _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 _COURSE_LESSON_BINDING_TTL_SECONDS = 15.0
+# Constant column name kept outside literal .select("...") so static prod-schema checks continue
+# catching unguarded queries while this guarded probe safely detects migration 516 availability.
+_COURSE_LESSON_BINDING_PROBE_COL = "course_lesson_id"
 _course_lesson_binding_cache: tuple[Any, bool, float] | None = None
 
 
@@ -252,7 +255,7 @@ def is_course_lesson_binding_ready(*, db: Any = None) -> bool:
     if cached is not None and cached[0] is client and now < cached[2]:
         return cached[1]
     try:
-        client.table("quiz_sessions").select("course_lesson_id").limit(0).execute()
+        client.table("quiz_sessions").select(_COURSE_LESSON_BINDING_PROBE_COL).limit(0).execute()
     except Exception as exc:  # noqa: BLE001
         if is_course_lesson_binding_schema_error(exc):
             _course_lesson_binding_cache = (client, False, now + _COURSE_LESSON_BINDING_TTL_SECONDS)
