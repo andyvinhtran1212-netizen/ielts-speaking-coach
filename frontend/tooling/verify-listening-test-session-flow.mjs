@@ -39,9 +39,18 @@ const state = {
   startedAt: '2026-08-11T15:00:00.000Z',
   answers: new Map(),
   rendererAffinity: null,
-  starts: 0, claims: 0, patches: [], submits: 0, rejectQ2: true,
+  starts: 0, claims: 0, patches: [], coreWrites: [], submits: 0, rejectQ2: true,
   selfCheck: null,
+  abandons: 0,
+  leaseSeq: 0,
+  leaseToken: null,
+  leaseRenewals: [],
 };
+// EXAMLISTENT-0070 T003: the second half runs the same fixture with the exam
+// room on (runtime config `examRoomSurfaces: ['listening']`, the production
+// path; the `?exam_room=` override is ignored in production).
+let examRoomOn = false;
+let roomDialogs = 0;
 let audioReady = false;
 function silentWav() {
   const sampleRate = 8000;
@@ -63,6 +72,7 @@ const cors = {
   'access-control-allow-origin': BASE,
   'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS',
   'access-control-allow-headers': 'authorization,content-type',
+  'access-control-expose-headers': 'x-fixture-lease-seq, x-fixture-lease-fulfilled-seq, x-fixture-held-q1, x-fixture-held-q2',
 };
 
 async function launchChromium() {
@@ -75,6 +85,7 @@ async function launchChromium() {
 
 const browser = await launchChromium();
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+await context.exposeFunction('__averFixtureAudioReady', () => audioReady);
 await context.addInitScript(([key, value]) => {
   try { localStorage.setItem(key, value); } catch (_) {}
   try {
@@ -82,9 +93,14 @@ await context.addInitScript(([key, value]) => {
     Object.defineProperty(HTMLMediaElement.prototype, 'play', {
       configurable: true,
       value() {
-        return window.__AVER_AUDIO_READY__
-          ? Promise.resolve()
-          : Promise.reject(new DOMException('Fixture audio is unavailable', 'NotSupportedError'));
+        const readyPromise = typeof window.__averFixtureAudioReady === 'function'
+          ? window.__averFixtureAudioReady()
+          : Promise.resolve(Boolean(window.__AVER_AUDIO_READY__));
+        return Promise.resolve(readyPromise).then((ready) => (
+          ready
+            ? Promise.resolve()
+            : Promise.reject(new DOMException('Fixture audio is unavailable', 'NotSupportedError'))
+        ));
       },
     });
   } catch (_) {}
@@ -92,9 +108,27 @@ await context.addInitScript(([key, value]) => {
 const page = await context.newPage();
 const pageErrors = [];
 const unhandledProductionRequests = [];
+const leaseMismatchErrors = [];
 let interceptedApiRequests = 0;
+let inProgressDelayMs = 0;
+let leaseSeqFulfilled = 0;
+let onNextWriteLease = null;
+let holdCleanQ1Patch = null;
+let holdQ2Patch422 = null;
 page.on('pageerror', (error) => pageErrors.push(String(error)));
-page.on('dialog', async (dialog) => dialog.accept());
+page.on('dialog', async (dialog) => { if (examRoomOn) roomDialogs += 1; await dialog.accept(); });
+
+// Override only Listening in both runs. Keep the build's API base for CSP
+// and preserve any other enabled exam rooms.
+function listeningRoomConfigSuffix(enabled) {
+  return `\n(() => {
+    const config = window.__AVER_RUNTIME_CONFIG__ || {};
+    const surfaces = (Array.isArray(config.examRoomSurfaces) ? config.examRoomSurfaces : [])
+      .filter((surface) => surface !== 'listening');
+    if (${Boolean(enabled)}) surfaces.push('listening');
+    window.__AVER_RUNTIME_CONFIG__ = Object.freeze({ ...config, examRoomSurfaces: surfaces });
+  })();\n`;
+}
 
 await page.route('**/*', async (route) => {
   const request = route.request();
@@ -110,8 +144,43 @@ await page.route('**/*', async (route) => {
       body: `window.__AVER_RUNTIME_CONFIG__ = Object.freeze(${JSON.stringify({
         environment: 'production', apiBase: PRODUCTION_BACKEND,
         supabaseUrl: SB, supabaseAnonKey: null, release: null, gitRef: null,
+        examRoomSurfaces: examRoomOn ? ['listening'] : [],
       })});`,
     });
+  }
+  if (request.method() === 'GET' && url.origin === new URL(BASE).origin && url.pathname === '/js/runtime-config.js') {
+    const original = await route.fetch();
+    const body = `${await original.text()}${listeningRoomConfigSuffix(examRoomOn)}`;
+    return route.fulfill({ response: original, contentType: 'application/javascript', body });
+  }
+  if (request.method() === 'GET' && url.origin === new URL(BASE).origin && url.pathname === '/__fixture_embed_host') {
+    const src = url.searchParams.get('src') || `/listening/test/session?id=${TEST_ID}&mock_embed=1`;
+    const escapedSrc = src.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+    return route.fulfill({
+      status: 200,
+      contentType: 'text/html',
+      body: `<!doctype html><html><body>
+        <iframe id="embed-frame" src="${escapedSrc}" style="width:1280px;height:900px;border:0"></iframe>
+        <script>
+          window.__parentMockFlushed = [];
+          window.__parentFlushPatchSettled = [];
+          window.addEventListener('message', (event) => {
+            if (event.origin !== window.location.origin || !event.data || event.data.type !== 'mock-flushed') return;
+            const frame = document.getElementById('embed-frame');
+            const cw = frame && frame.contentWindow;
+            window.__parentMockFlushed.push({
+              ...event.data,
+              fromFrame: Boolean(cw && event.source === cw),
+              patch200Settled: Boolean(cw && cw.__q1Patch200Settled),
+              patch422Settled: Boolean(cw && cw.__q2Patch422Settled),
+            });
+          });
+        </script>
+      </body></html>`,
+    });
+  }
+  if (state.abandons > 0 && request.isNavigationRequest() && url.origin === new URL(BASE).origin && !url.pathname.startsWith('/listening/test/session')) {
+    return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html><body>abandoned</body></html>' });
   }
   if (request.url().startsWith(BASE) || request.url().startsWith('data:')) return route.continue();
   if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
@@ -121,6 +190,9 @@ await page.route('**/*', async (route) => {
   // URL still falls through to the fail-closed branch below.
   if (request.method() === 'POST' && url.pathname === '/api/analytics/events') {
     return route.fulfill({ status: 204, headers: cors });
+  }
+  if (request.method() === 'GET' && url.pathname === '/auth/check-active') {
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ is_active: true }), headers: cors });
   }
   if (request.method() === 'GET' && url.pathname === '/auth/me') {
     return route.fulfill({
@@ -142,22 +214,36 @@ await page.route('**/*', async (route) => {
   }
   if (request.method() === 'GET' && url.pathname === `/api/listening/tests/${TEST_ID}/attempts/in-progress`) {
     interceptedApiRequests += 1;
+    const leaseSeqAtRequest = state.leaseSeq;
+    const leaseFulfilledAtRequest = leaseSeqFulfilled;
     const attempt = state.status === 'in_progress' ? {
       attempt_id: ATTEMPT_ID, started_at: state.startedAt,
       renderer_affinity: state.rendererAffinity,
       answers: [...state.answers].map(([q_num, user_answer]) => ({ q_num, user_answer })),
     } : null;
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ attempt }), headers: cors });
+    if (inProgressDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, inProgressDelayMs));
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ attempt }),
+      headers: {
+        ...cors,
+        'x-fixture-lease-seq': String(leaseSeqAtRequest),
+        'x-fixture-lease-fulfilled-seq': String(leaseFulfilledAtRequest),
+      },
+    });
   }
   if (request.method() === 'POST' && url.pathname === `/api/listening/tests/${TEST_ID}/attempts`) {
     interceptedApiRequests += 1;
-    state.starts += 1; state.status = 'in_progress'; state.answers.clear(); state.rendererAffinity = null;
+    state.starts += 1; state.status = 'in_progress'; state.answers.clear(); state.rendererAffinity = null; state.leaseToken = null; state.leaseRenewals.length = 0;
+    state.coreWrites.push({ method: 'POST', path: url.pathname, q_num: null, user_answer: null });
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ attempt_id: ATTEMPT_ID, status: 'in_progress' }), headers: cors });
   }
   if (request.method() === 'POST' && url.pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/renderer-affinity`) {
     interceptedApiRequests += 1;
     const body = request.postDataJSON();
     state.claims += 1;
+    state.coreWrites.push({ method: 'POST', path: url.pathname, q_num: null, user_answer: null });
     if (state.rendererAffinity === null) state.rendererAffinity = String(body.renderer_affinity || '');
     return route.fulfill({
       status: 200, contentType: 'application/json',
@@ -168,13 +254,60 @@ await page.route('**/*', async (route) => {
   if (request.method() === 'PATCH' && url.pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/answers`) {
     interceptedApiRequests += 1;
     const body = request.postDataJSON();
-    state.patches.push({ q_num: Number(body.q_num), user_answer: String(body.user_answer || '') });
-    if (Number(body.q_num) === 2 && state.rejectQ2) {
-      return route.fulfill({ status: 422, contentType: 'application/json', body: '{"detail":"fixture rejects q2"}', headers: cors });
+    const qNum = Number(body.q_num);
+    if (examRoomOn) {
+      if (!state.leaseToken || body.lease_token !== state.leaseToken) {
+        leaseMismatchErrors.push(`q${qNum}: missing or invalid lease_token (${JSON.stringify(body.lease_token)}, expected ${JSON.stringify(state.leaseToken)})`);
+        return route.fulfill({
+          status: 409, contentType: 'application/json',
+          body: JSON.stringify({ detail: { reason: 'lease_required' } }), headers: cors,
+        });
+      }
+      const stored = state.answers.get(qNum) ?? null;
+      const baseValue = body.base_value ?? null;
+      if (!('base_value' in body) || baseValue !== stored) {
+        leaseMismatchErrors.push(`q${qNum}: base_value ${JSON.stringify(baseValue)} !== stored ${JSON.stringify(stored)}`);
+        return route.fulfill({
+          status: 409, contentType: 'application/json',
+          body: JSON.stringify({ detail: { reason: 'answer_conflict', stored_value: stored } }), headers: cors,
+        });
+      }
     }
-    if (body.user_answer) state.answers.set(Number(body.q_num), String(body.user_answer));
-    else state.answers.delete(Number(body.q_num));
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ attempt_id: ATTEMPT_ID, answer_count: state.answers.size }), headers: cors });
+    const userAnswer = String(body.user_answer || '');
+    state.patches.push({ q_num: qNum, user_answer: userAnswer });
+    state.coreWrites.push({ method: 'PATCH', path: url.pathname, q_num: qNum, user_answer: userAnswer });
+    if (qNum === 2 && state.rejectQ2) {
+      let heldTag = false;
+      if (holdQ2Patch422 && userAnswer === holdQ2Patch422.expectedAnswer) {
+        const gate = holdQ2Patch422;
+        holdQ2Patch422 = null;
+        heldTag = true;
+        gate.notifyArrived();
+        await gate.waitRelease;
+      }
+      return route.fulfill({
+        status: 422,
+        contentType: 'application/json',
+        body: '{"detail":"fixture rejects q2"}',
+        headers: heldTag ? { ...cors, 'x-fixture-held-q2': '1' } : cors,
+      });
+    }
+    let heldQ1Tag = false;
+    if (qNum === 1 && holdCleanQ1Patch && userAnswer === holdCleanQ1Patch.expectedAnswer) {
+      const gate = holdCleanQ1Patch;
+      holdCleanQ1Patch = null;
+      heldQ1Tag = true;
+      gate.notifyArrived();
+      await gate.waitRelease;
+    }
+    if (userAnswer) state.answers.set(qNum, userAnswer);
+    else state.answers.delete(qNum);
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ attempt_id: ATTEMPT_ID, answer_count: state.answers.size }),
+      headers: heldQ1Tag ? { ...cors, 'x-fixture-held-q1': '1' } : cors,
+    });
   }
   if (request.method() === 'GET' && url.pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/review-flags`) {
     interceptedApiRequests += 1;
@@ -182,9 +315,81 @@ await page.route('**/*', async (route) => {
       attempt_id: ATTEMPT_ID, protocol: 'question-cas-v1', review_flags: [],
     }), headers: cors });
   }
+  if (request.method() === 'POST' && (
+    url.pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/write-lease`
+    || url.pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/write-lease/renew`
+  )) {
+    interceptedApiRequests += 1;
+    let fulfilledTakeSeq = null;
+    const isRenew = url.pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/write-lease/renew`;
+    if (!isRenew) {
+      state.leaseSeq += 1;
+      state.leaseToken = `fixture-lease-token-${state.leaseSeq}`;
+      fulfilledTakeSeq = state.leaseSeq;
+      if (typeof onNextWriteLease === 'function') {
+        const hook = onNextWriteLease;
+        onNextWriteLease = null;
+        hook();
+      }
+    } else {
+      const body = request.postDataJSON() || {};
+      if (!state.leaseToken || body.lease_token !== state.leaseToken) {
+        leaseMismatchErrors.push(`write-lease/renew: missing or invalid lease_token (${JSON.stringify(body.lease_token)}, expected ${JSON.stringify(state.leaseToken)})`);
+        return route.fulfill({
+          status: 409, contentType: 'application/json',
+          body: JSON.stringify({ detail: { reason: 'lease_lost' } }), headers: cors,
+        });
+      }
+      state.leaseRenewals.push(state.leaseToken);
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(
+        isRenew
+          ? { expires_in_seconds: 60 }
+          : { attempt_id: ATTEMPT_ID, lease_token: state.leaseToken, expires_in_seconds: 60 },
+      ),
+      headers: { ...cors, 'x-fixture-lease-seq': String(state.leaseSeq) },
+    });
+    if (fulfilledTakeSeq !== null) leaseSeqFulfilled = fulfilledTakeSeq;
+    return;
+  }
+  if (request.method() === 'POST' && url.pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/abandon`) {
+    interceptedApiRequests += 1;
+    if (examRoomOn) {
+      const body = request.postDataJSON() || {};
+      if (!state.leaseToken || body.lease_token !== state.leaseToken) {
+        leaseMismatchErrors.push(`abandon: missing or invalid lease_token (${JSON.stringify(body.lease_token)}, expected ${JSON.stringify(state.leaseToken)})`);
+        return route.fulfill({
+          status: 409, contentType: 'application/json',
+          body: JSON.stringify({ detail: { reason: 'lease_required' } }), headers: cors,
+        });
+      }
+    }
+    if (state.status !== 'in_progress') {
+      return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ detail: { reason: 'already_submitted' } }), headers: cors });
+    }
+    state.abandons += 1; state.status = 'abandoned';
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ attempt_id: ATTEMPT_ID, status: 'abandoned' }), headers: cors });
+  }
   if (request.method() === 'POST' && url.pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/submit`) {
     interceptedApiRequests += 1;
+    if (examRoomOn) {
+      const body = request.postDataJSON() || {};
+      if (!state.leaseToken || body.lease_token !== state.leaseToken) {
+        leaseMismatchErrors.push(`submit: missing or invalid lease_token (${JSON.stringify(body.lease_token)}, expected ${JSON.stringify(state.leaseToken)})`);
+        return route.fulfill({
+          status: 409, contentType: 'application/json',
+          body: JSON.stringify({ detail: { reason: 'lease_required' } }), headers: cors,
+        });
+      }
+      if (!state.leaseRenewals.includes(state.leaseToken)) {
+        leaseMismatchErrors.push(`submit: no valid /write-lease/renew recorded for active lease_token ${JSON.stringify(state.leaseToken)}`);
+      }
+    }
     state.submits += 1; state.status = 'submitted';
+    state.coreWrites.push({ method: 'POST', path: url.pathname, q_num: null, user_answer: null });
     const perQuestion = [1, 2].map((q_num) => ({
       q_num, user_answer: state.answers.get(q_num) || '', expected: q_num === 1 ? 'library' : 'blue',
       correct: state.answers.get(q_num) === (q_num === 1 ? 'library' : 'blue'),
@@ -255,6 +460,13 @@ await page.getByRole('dialog').getByRole('button', { name: 'Submit answers' }).c
 await page.getByRole('heading', { name: 'Test results' }).waitFor();
 const scoreText = await page.getByLabel('Results overview').locator('.exam-result-metrics strong').first().textContent();
 check('clean submit renders canonical result once', state.submits === 1 && scoreText?.replace(/\s/g, '') === '2/2');
+const legacyOutcome = {
+  starts: state.starts,
+  claims: state.claims,
+  rendererAffinity: state.rendererAffinity,
+  submits: state.submits,
+  answers: Object.fromEntries([...state.answers].sort((a, b) => a[0] - b[0])),
+};
 for (const mode of ['mixed', 'all']) {
   state.status = 'not_started'; state.selfCheck = mode;
   await page.goto(`${BASE}/listening/test/session?id=${TEST_ID}`, { waitUntil: 'domcontentloaded' });
@@ -279,6 +491,521 @@ for (const mode of ['mixed', 'all']) {
       && await selfCheckSlots.count() === (mode === 'all' ? 2 : 1)
       && await selfCheckSlots.evaluateAll(slots => slots.every(slot => !/is-wrong|is-correct|is-empty/.test(slot.className))));
 }
+
+function armPostLeaseReadback(requireAnswerValue = null) {
+  const leaseBefore = state.leaseSeq;
+  let readbackError = null;
+  const leaseSettled = page.waitForResponse(async (response) => {
+    if (response.request().method() !== 'POST') return false;
+    if (new URL(response.url()).pathname !== `/api/listening/tests/attempts/${ATTEMPT_ID}/write-lease`) return false;
+    if (response.status() !== 200) return false;
+    const seq = Number(await response.headerValue('x-fixture-lease-seq'));
+    return Number.isInteger(seq) && seq > leaseBefore;
+  }, { timeout: 10000 });
+  leaseSettled.catch(() => {});
+  const rawReadbackSettled = page.waitForResponse(async (response) => {
+    if (response.request().method() !== 'GET') return false;
+    if (new URL(response.url()).pathname !== `/api/listening/tests/${TEST_ID}/attempts/in-progress`) return false;
+    if (response.status() !== 200) return false;
+    const seq = Number(await response.headerValue('x-fixture-lease-seq'));
+    const fulfilledSeq = Number(await response.headerValue('x-fixture-lease-fulfilled-seq'));
+    if (!Number.isInteger(seq) || seq <= leaseBefore) return false;
+    // Ignore any GET /in-progress emitted before POST /write-lease settled in the browser.
+    if (!Number.isInteger(fulfilledSeq) || fulfilledSeq <= leaseBefore) return false;
+    const settledLeaseResponse = await leaseSettled;
+    const targetLeaseSeq = Number(await settledLeaseResponse.headerValue('x-fixture-lease-seq'));
+    if (seq !== targetLeaseSeq || fulfilledSeq !== targetLeaseSeq) {
+      readbackError = new Error(`Expected post-lease readback x-fixture-lease-seq=${targetLeaseSeq} (fulfilled=${fulfilledSeq}), got ${seq}`);
+      return true;
+    }
+    let payload;
+    try {
+      payload = await response.json();
+    } catch (error) {
+      readbackError = new Error(`Malformed JSON on post-lease readback seq=${seq}: ${error?.message || error}`);
+      return true;
+    }
+    if (payload?.attempt?.attempt_id !== ATTEMPT_ID) {
+      readbackError = new Error(`Invalid attempt_id on post-lease readback seq=${seq}: ${JSON.stringify(payload?.attempt?.attempt_id)}`);
+      return true;
+    }
+    if (requireAnswerValue !== null) {
+      const matched = Boolean(payload.attempt.answers?.some((row) => row.q_num === 1 && row.user_answer === requireAnswerValue));
+      if (!matched) {
+        readbackError = new Error(`Post-lease readback seq=${seq} missing expected Answer 1=${JSON.stringify(requireAnswerValue)}`);
+        return true;
+      }
+    }
+    return true;
+  }, { timeout: 10000 });
+  rawReadbackSettled.catch(() => {});
+  const readbackSettled = (async () => {
+    const response = await rawReadbackSettled;
+    if (readbackError) throw readbackError;
+    return response;
+  })();
+  readbackSettled.catch(() => {});
+  return { leaseSettled, readbackSettled };
+}
+
+async function waitForRoomHydratedAnswer(expectedValue, target = page) {
+  await target.waitForFunction(() => (
+    document.querySelectorAll('[data-exam-room] [aria-busy="true"]').length === 0
+    && !document.querySelector('[data-exam-room] input:disabled, [data-exam-room] textarea:disabled')
+  ), null, { timeout: 5000 });
+  for (let t = 0; t < 100 && await target.getByLabel('Answer 1').inputValue() !== expectedValue; t += 1) {
+    await page.waitForTimeout(50);
+  }
+  if (await target.getByLabel('Answer 1').inputValue() !== expectedValue) {
+    throw new Error(`Expected applyLease hydrated Answer 1 === ${JSON.stringify(expectedValue)}, got ${JSON.stringify(await target.getByLabel('Answer 1').inputValue())}`);
+  }
+}
+
+async function runSharedStartFillSubmit(isRoom) {
+  Object.assign(state, {
+    status: 'not_started', rendererAffinity: null, starts: 0, claims: 0,
+    submits: 0, rejectQ2: false, selfCheck: null, abandons: 0,
+  });
+  state.answers.clear();
+  state.patches.length = 0;
+  state.coreWrites.length = 0;
+  if (isRoom) {
+    inProgressDelayMs = 80;
+    onNextWriteLease = () => { state.answers.set(1, 'room-seeded'); };
+  }
+  const roomPromises = isRoom ? armPostLeaseReadback('room-seeded') : null;
+  await page.goto(`${BASE}/listening/test/session?id=${TEST_ID}`, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('button', { name: 'Start test' }).click();
+  if (isRoom) {
+    await page.locator('[data-exam-room-listening]').waitFor();
+    await Promise.all([roomPromises.leaseSettled, roomPromises.readbackSettled]);
+    inProgressDelayMs = 0;
+    await waitForRoomHydratedAnswer('room-seeded');
+    await page.getByRole('region', { name: 'Audio controls' }).getByRole('button', { name: /Play/ }).first().click();
+  } else {
+    await page.getByRole('dialog', { name: 'Check your headphones' }).getByRole('button', { name: /Play$/ }).click();
+  }
+  await page.getByLabel('Answer 1').fill('library');
+  for (let t = 0; t < 100 && state.answers.get(1) !== 'library'; t += 1) await page.waitForTimeout(50);
+  await page.getByLabel('Answer 2').fill('blue');
+  for (let t = 0; t < 100 && state.answers.get(2) !== 'blue'; t += 1) await page.waitForTimeout(50);
+  await page.waitForFunction(() => {
+    const buttons = [...document.querySelectorAll('button')].filter((b) => b.textContent?.trim() === 'Submit answers');
+    return buttons.length > 0 && !buttons[0].disabled;
+  }, null, { timeout: 5000 });
+  await page.getByRole('button', { name: 'Submit answers' }).first().click();
+  const confirmDialog = isRoom ? page.getByRole('alertdialog', { name: 'Submit test?' }) : page.getByRole('dialog');
+  await confirmDialog.waitFor({ timeout: 5000 });
+  await confirmDialog.getByRole('button', { name: 'Submit answers' }).click();
+  await page.getByRole('heading', { name: 'Test results' }).waitFor();
+  return {
+    starts: state.starts,
+    claims: state.claims,
+    rendererAffinity: state.rendererAffinity,
+    submits: state.submits,
+    answers: Object.fromEntries([...state.answers].sort((a, b) => a[0] - b[0])),
+    coreWrites: state.coreWrites.map((entry) => ({ ...entry })),
+  };
+}
+
+const legacyParity = await runSharedStartFillSubmit(false);
+// ---- EXAMLISTENT-0070 T003: the same journey with the exam room on ------
+examRoomOn = true;
+Object.assign(state, { status: 'not_started', rendererAffinity: null, starts: 0, claims: 0, submits: 0, rejectQ2: false, selfCheck: null, abandons: 0 });
+state.answers.clear(); state.patches.length = 0; state.coreWrites.length = 0;
+const roomUrl = `${BASE}/listening/test/session?id=${TEST_ID}`;
+inProgressDelayMs = 80;
+onNextWriteLease = () => { state.answers.set(1, 'start-seeded'); };
+const { leaseSettled: startLeaseSettled, readbackSettled: startReadbackSettled } = armPostLeaseReadback('start-seeded');
+await page.goto(roomUrl, { waitUntil: 'domcontentloaded' });
+await page.locator('[data-exam-room-prestart]').waitFor();
+check('exam room: English pre-start screen with the existing rules',
+  await page.getByText('Your answers are saved automatically.').isVisible()
+    && await page.getByText('The recording plays once. You cannot rewind or restart it.').isVisible());
+await page.getByRole('button', { name: 'Start test' }).click();
+await page.locator('[data-exam-room-listening]').waitFor();
+await Promise.all([startLeaseSettled, startReadbackSettled]);
+inProgressDelayMs = 0;
+await waitForRoomHydratedAnswer('start-seeded');
+const roomText = await page.locator('body').innerText();
+check('exam room: "Listening · <title>" and "Part 1 of 1", FocusShell header, no email, no countdown',
+  roomText.includes('Listening · Native Listening fixture') && /Part 1 of 1/.test(roomText)
+    && await page.locator('header').count() === 1
+    && await page.locator('[data-exam-room-bare]').count() === 0
+    && !roomText.includes('listening-player@local') && await page.locator('.exam-topbar__candidate').count() === 0
+    && await page.getByRole('timer').count() === 0);
+check('exam room: no "Check your headphones" modal; the player owns Play',
+  await page.getByRole('dialog', { name: 'Check your headphones' }).count() === 0
+    && await page.getByRole('region', { name: 'Audio controls' }).getByRole('button', { name: /Play/ }).first().isVisible());
+await page.getByRole('region', { name: 'Audio controls' }).getByRole('button', { name: /Play/ }).first().click();
+await page.getByRole('region', { name: 'Audio controls' }).getByText('Playing · cannot be paused').waitFor();
+check('exam room: Play enters active playback with zero audio error',
+  await page.locator('.ft-audio-error').count() === 0
+    && await page.getByRole('region', { name: 'Audio controls' }).getByText('Playing · cannot be paused').isVisible());
+await page.getByLabel('Answer 1').fill('library');
+for (let t = 0; t < 60 && state.answers.get(1) !== 'library'; t += 1) await page.waitForTimeout(50);
+await page.getByText(/Saved at \d/).first().waitFor({ timeout: 5000 });
+check('exam room: autosave reaches canonical state and shows "Saved at"',
+  state.starts === 1 && state.claims === 1 && state.answers.get(1) === 'library'
+    && await page.getByText(/Saved at \d/).first().isVisible());
+
+await page.reload({ waitUntil: 'domcontentloaded' });
+await page.locator('[data-exam-room-prestart]').waitFor();
+await page.getByRole('button', { name: 'Start a new attempt' }).click();
+const newAttempt = page.getByRole('alertdialog', { name: 'Start a new attempt?' });
+await newAttempt.waitFor();
+await newAttempt.getByRole('button', { name: 'Keep current attempt' }).click();
+check('exam room: "Start a new attempt" asks in the page and "Keep" keeps the attempt',
+  state.starts === 1 && await page.getByRole('button', { name: 'Resume test' }).isVisible());
+inProgressDelayMs = 80;
+onNextWriteLease = () => { state.answers.set(1, 'archive-resumed'); };
+const { leaseSettled: resumeLeaseSettled, readbackSettled: resumeReadbackSettled } = armPostLeaseReadback('archive-resumed');
+await page.getByRole('button', { name: 'Resume test' }).click();
+await page.locator('[data-exam-room-listening]').waitFor();
+await Promise.all([resumeLeaseSettled, resumeReadbackSettled]);
+inProgressDelayMs = 0;
+await page.waitForFunction(() => (
+  document.querySelectorAll('[data-exam-room] [aria-busy="true"]').length === 0
+  && !document.querySelector('[data-exam-room] input:disabled, [data-exam-room] textarea:disabled')
+), null, { timeout: 5000 });
+for (let t = 0; t < 100 && await page.getByLabel('Answer 1').inputValue() !== 'archive-resumed'; t += 1) await page.waitForTimeout(50);
+check('exam room: resume settles write-lease + readback and keeps distinct canonical answer',
+  await page.getByLabel('Answer 1').inputValue() === 'archive-resumed'
+    && await page.getByLabel('Answer 2').isEnabled());
+// Edit Answer 1 from non-null stored 'archive-resumed' back to 'library' to prove non-null CAS base_value.
+await page.getByLabel('Answer 1').fill('library');
+for (let t = 0; t < 100 && state.answers.get(1) !== 'library'; t += 1) await page.waitForTimeout(50);
+check('exam room: post-resume edit sends non-null CAS base_value and reaches canonical state', state.answers.get(1) === 'library');
+
+await page.getByLabel('Answer 2').fill('blue');
+for (let t = 0; t < 100 && state.answers.get(2) !== 'blue'; t += 1) await page.waitForTimeout(50);
+if (state.answers.get(2) !== 'blue') {
+  throw new Error(`Answer 2 autosave did not reach canonical state (got ${JSON.stringify(state.answers.get(2))})`);
+}
+await page.getByText(/Saved at \d/).first().waitFor({ timeout: 5000 });
+const submitTrigger = page.getByRole('button', { name: 'Submit answers' }).first();
+await page.waitForFunction(() => {
+  const buttons = [...document.querySelectorAll('button')].filter((b) => b.textContent?.trim() === 'Submit answers');
+  return buttons.length > 0 && !buttons[0].disabled;
+}, null, { timeout: 5000 });
+await submitTrigger.click();
+const submitBox = page.getByRole('alertdialog', { name: 'Submit test?' });
+await submitBox.waitFor({ timeout: 5000 });
+await submitBox.getByRole('button', { name: 'Submit answers' }).click();
+await page.getByRole('heading', { name: 'Test results' }).waitFor();
+check(
+  'exam room: submit through the frame renews lease and renders the canonical result once',
+  state.submits === 1 && Boolean(state.leaseToken && state.leaseRenewals.includes(state.leaseToken)),
+);
+const roomOutcome = {
+  starts: state.starts,
+  claims: state.claims,
+  rendererAffinity: state.rendererAffinity,
+  submits: state.submits,
+  answers: Object.fromEntries([...state.answers].sort((a, b) => a[0] - b[0])),
+};
+const roomParity = await runSharedStartFillSubmit(true);
+check('exam room: FR-001 core write parity matches flag-off',
+  roomOutcome.starts === legacyOutcome.starts
+    && roomOutcome.claims === legacyOutcome.claims
+    && roomOutcome.rendererAffinity === legacyOutcome.rendererAffinity
+    && roomOutcome.submits === legacyOutcome.submits
+    && JSON.stringify(roomOutcome.answers) === JSON.stringify(legacyOutcome.answers)
+    && roomParity.starts === legacyParity.starts
+    && roomParity.claims === legacyParity.claims
+    && roomParity.rendererAffinity === legacyParity.rendererAffinity
+    && roomParity.submits === legacyParity.submits
+    && JSON.stringify(roomParity.answers) === JSON.stringify(legacyParity.answers)
+    && roomParity.coreWrites.length >= 5
+    && JSON.stringify(roomParity.coreWrites) === JSON.stringify(legacyParity.coreWrites));
+
+state.status = 'not_started';
+inProgressDelayMs = 80;
+onNextWriteLease = () => { state.answers.set(1, 'abandon-seeded'); };
+const abandonLease = armPostLeaseReadback('abandon-seeded');
+await page.goto(roomUrl, { waitUntil: 'domcontentloaded' });
+await page.getByRole('button', { name: 'Start test' }).click();
+await page.locator('[data-exam-room-listening]').waitFor();
+await Promise.all([abandonLease.leaseSettled, abandonLease.readbackSettled]);
+inProgressDelayMs = 0;
+await waitForRoomHydratedAnswer('abandon-seeded');
+await page.getByRole('button', { name: 'Abandon test' }).first().click();
+const abandonBox = page.getByRole('alertdialog', { name: 'Abandon this test?' });
+await abandonBox.waitFor();
+await Promise.all([
+  page.waitForURL((target) => !target.pathname.startsWith('/listening/test/session'), { timeout: 10000 }),
+  abandonBox.getByRole('button', { name: 'Abandon test' }).click(),
+]);
+check('exam room: "Abandon test" calls the route once and leaves the test', state.abandons === 1 && state.status === 'abandoned');
+
+Object.assign(state, { status: 'not_started', rendererAffinity: null, starts: 0, claims: 0, submits: 0, rejectQ2: false, selfCheck: null, abandons: 0 });
+state.answers.clear(); state.patches.length = 0;
+inProgressDelayMs = 80;
+onNextWriteLease = () => { state.answers.set(1, 'embed-seeded'); };
+const { leaseSettled: embedLeaseSettled, readbackSettled: embedReadbackSettled } = armPostLeaseReadback('embed-seeded');
+await page.goto(`${BASE}/__fixture_embed_host?src=${encodeURIComponent(`/listening/test/session?id=${TEST_ID}&mock_embed=1`)}`, { waitUntil: 'domcontentloaded' });
+const embedIframeHandle = await page.locator('#embed-frame').elementHandle();
+const embedFrame = await embedIframeHandle?.contentFrame();
+if (!embedFrame) throw new Error('Expected same-origin #embed-frame contentFrame for clean mock_embed=1');
+await embedFrame.locator('[data-exam-room-listening]').waitFor();
+await Promise.all([embedLeaseSettled, embedReadbackSettled]);
+inProgressDelayMs = 0;
+await waitForRoomHydratedAnswer('embed-seeded', embedFrame);
+await embedFrame.getByLabel('Answer 1').waitFor();
+check('exam room (mock_embed=1): omits FocusShell header, bare bar, topbar, timer, submit, leave, and new-attempt controls',
+  await embedFrame.locator('header').count() === 0
+    && await embedFrame.locator('[data-exam-room-bare]').count() === 0
+    && await embedFrame.locator('.exam-topbar').count() === 0
+    && await embedFrame.getByRole('timer').count() === 0
+    && await embedFrame.getByRole('button', { name: /Submit answers|Abandon test|Leave test|Start a new attempt/ }).count() === 0);
+let notifyQ1Arrived;
+let releaseQ1Patch;
+const q1Arrived = new Promise((resolve) => { notifyQ1Arrived = resolve; });
+const q1WaitRelease = new Promise((resolve) => { releaseQ1Patch = resolve; });
+holdCleanQ1Patch = {
+  expectedAnswer: 'archive',
+  notifyArrived: notifyQ1Arrived,
+  waitRelease: q1WaitRelease,
+};
+let earlyCleanParentCount = -1;
+let earlyCleanChildCount = -1;
+let stateAfterHoldCheck = null;
+let parentCleanReplies = [];
+let childCleanSelfReplies = [];
+let embedAnswer1Stuck = false;
+let q1ArrivalTimer = null;
+try {
+  const q1Patch200 = page.waitForResponse((response) => {
+    if (response.request().method() !== 'PATCH') return false;
+    if (new URL(response.url()).pathname !== `/api/listening/tests/attempts/${ATTEMPT_ID}/answers`) return false;
+    if (response.status() !== 200) return false;
+    if (response.headers()['x-fixture-held-q1'] !== '1') return false;
+    try {
+      const body = JSON.parse(response.request().postData() || '{}');
+      return body?.q_num === 1 && body?.user_answer === 'archive';
+    } catch {
+      return false;
+    }
+  }, { timeout: 10000 });
+  q1Patch200.catch(() => {});
+  await embedFrame.evaluate((targetPath) => {
+    const origFetch = window.fetch.bind(window);
+    window.__origFixtureFetch = origFetch;
+    window.__q1Patch200Settled = false;
+    window.__childSelfMockFlushed = [];
+    window.fetch = async (...args) => {
+      const rawUrl = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
+      const method = String(args[1]?.method || (typeof args[0] === 'object' ? args[0]?.method : '') || 'GET').toUpperCase();
+      let isTargetQ1 = false;
+      if (method === 'PATCH') {
+        try {
+          const parsedUrl = new URL(rawUrl, window.location.origin);
+          if (parsedUrl.pathname === targetPath) {
+            const rawBody = args[1]?.body ?? (args[0] instanceof Request ? await args[0].clone().text() : null);
+            const parsed = typeof rawBody === 'string' ? JSON.parse(rawBody) : null;
+            isTargetQ1 = parsed?.q_num === 1 && parsed?.user_answer === 'archive';
+          }
+        } catch {}
+      }
+      const res = await origFetch(...args);
+      if (isTargetQ1 && res.status === 200 && res.headers.get('x-fixture-held-q1') === '1') {
+        window.__q1Patch200Settled = true;
+      }
+      return res;
+    };
+    const onSelfFlushed = (event) => {
+      if (event.data && event.data.type === 'mock-flushed') window.__childSelfMockFlushed.push(event.data);
+    };
+    window.__fixtureChildMockFlushedHandler = onSelfFlushed;
+    window.addEventListener('message', onSelfFlushed);
+  }, `/api/listening/tests/attempts/${ATTEMPT_ID}/answers`);
+  await embedFrame.getByLabel('Answer 1').fill('archive');
+  await page.evaluate(() => {
+    window.__parentMockFlushed = [];
+    document.getElementById('embed-frame').contentWindow.postMessage({ type: 'mock-flush' }, window.location.origin);
+  });
+  await Promise.race([
+    q1Arrived,
+    new Promise((_, reject) => {
+      q1ArrivalTimer = setTimeout(() => reject(new Error('Timed out waiting for held clean Q1 200 PATCH')), 10000);
+    }),
+  ]);
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 80)));
+  earlyCleanParentCount = await page.evaluate(() => window.__parentMockFlushed.length);
+  earlyCleanChildCount = await embedFrame.evaluate(() => window.__childSelfMockFlushed.length);
+  stateAfterHoldCheck = state.answers.get(1);
+  releaseQ1Patch();
+  const q1Response = await q1Patch200;
+  await q1Response.finished();
+  await page.waitForFunction(() => Array.isArray(window.__parentMockFlushed) && window.__parentMockFlushed.length >= 1, null, { timeout: 10000 });
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  parentCleanReplies = await page.evaluate(() => window.__parentMockFlushed);
+  childCleanSelfReplies = await embedFrame.evaluate(() => window.__childSelfMockFlushed);
+  embedAnswer1Stuck = await embedFrame.getByLabel('Answer 1').inputValue() === 'archive';
+} finally {
+  if (q1ArrivalTimer !== null) clearTimeout(q1ArrivalTimer);
+  holdCleanQ1Patch = null;
+  releaseQ1Patch?.();
+  await embedFrame.evaluate(() => {
+    if (window.__origFixtureFetch) {
+      window.fetch = window.__origFixtureFetch;
+      delete window.__origFixtureFetch;
+    }
+    if (window.__fixtureChildMockFlushedHandler) {
+      window.removeEventListener('message', window.__fixtureChildMockFlushedHandler);
+      delete window.__fixtureChildMockFlushedHandler;
+    }
+  }).catch(() => {});
+}
+const flushClean = parentCleanReplies[0];
+check('exam room (mock_embed=1): mock-flush saves dirty answer and replies mock-flushed to parent after PATCH settlement with unsaved=0',
+  earlyCleanParentCount === 0
+    && earlyCleanChildCount === 0
+    && stateAfterHoldCheck === 'embed-seeded'
+    && parentCleanReplies.length === 1
+    && childCleanSelfReplies.length === 0
+    && flushClean?.fromFrame === true
+    && flushClean?.patch200Settled === true
+    && embedAnswer1Stuck
+    && flushClean?.type === 'mock-flushed' && flushClean?.section === 'listening'
+    && typeof flushClean?.unsaved === 'number' && Number.isFinite(flushClean.unsaved) && flushClean.unsaved === 0
+    && typeof flushClean?.leaseToken === 'string' && flushClean.leaseToken === state.leaseToken
+    && state.answers.get(1) === 'archive');
+
+state.status = 'not_started';
+state.rejectQ2 = true;
+state.answers.clear(); state.patches.length = 0;
+inProgressDelayMs = 80;
+onNextWriteLease = () => { state.answers.set(1, 'embed-fail-seeded'); };
+const { leaseSettled: embedFailLeaseSettled, readbackSettled: embedFailReadbackSettled } = armPostLeaseReadback('embed-fail-seeded');
+await page.goto(`${BASE}/__fixture_embed_host?src=${encodeURIComponent(`/listening/test/session?id=${TEST_ID}&mock_embed=1`)}`, { waitUntil: 'domcontentloaded' });
+const embedFailIframeHandle = await page.locator('#embed-frame').elementHandle();
+const embedFailFrame = await embedFailIframeHandle?.contentFrame();
+if (!embedFailFrame) throw new Error('Expected same-origin #embed-frame contentFrame for Q2 422 mock_embed=1');
+await embedFailFrame.locator('[data-exam-room-listening]').waitFor();
+await Promise.all([embedFailLeaseSettled, embedFailReadbackSettled]);
+inProgressDelayMs = 0;
+await waitForRoomHydratedAnswer('embed-fail-seeded', embedFailFrame);
+let notifyQ2Arrived;
+let releaseQ2Patch;
+const q2Arrived = new Promise((resolve) => { notifyQ2Arrived = resolve; });
+const q2WaitRelease = new Promise((resolve) => { releaseQ2Patch = resolve; });
+holdQ2Patch422 = {
+  expectedAnswer: 'stuck',
+  notifyArrived: notifyQ2Arrived,
+  waitRelease: q2WaitRelease,
+};
+let earlyFlushedCount = -1;
+let earlyChildFailCount = -1;
+let flushedReplies = [];
+let childFailSelfReplies = [];
+let embedAnswer2Stuck = false;
+let q2ArrivalTimer = null;
+try {
+  const q2Patch422 = page.waitForResponse((response) => {
+    if (response.request().method() !== 'PATCH') return false;
+    if (new URL(response.url()).pathname !== `/api/listening/tests/attempts/${ATTEMPT_ID}/answers`) return false;
+    if (response.status() !== 422) return false;
+    if (response.headers()['x-fixture-held-q2'] !== '1') return false;
+    try {
+      const body = JSON.parse(response.request().postData() || '{}');
+      return body?.q_num === 2 && body?.user_answer === 'stuck';
+    } catch {
+      return false;
+    }
+  }, { timeout: 10000 });
+  // Prevent Node unhandledRejection if q2Arrived times out before q2Patch422 is awaited.
+  q2Patch422.catch(() => {});
+  await embedFailFrame.evaluate((targetPath) => {
+    const origFetch = window.fetch.bind(window);
+    window.__origFixtureFetch = origFetch;
+    window.__q2Patch422Settled = false;
+    window.__childSelfMockFlushed = [];
+    window.fetch = async (...args) => {
+      const rawUrl = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
+      const method = String(args[1]?.method || (typeof args[0] === 'object' ? args[0]?.method : '') || 'GET').toUpperCase();
+      let isTargetQ2 = false;
+      if (method === 'PATCH') {
+        try {
+          const parsedUrl = new URL(rawUrl, window.location.origin);
+          if (parsedUrl.pathname === targetPath) {
+            const rawBody = args[1]?.body ?? (args[0] instanceof Request ? await args[0].clone().text() : null);
+            const parsed = typeof rawBody === 'string' ? JSON.parse(rawBody) : null;
+            isTargetQ2 = parsed?.q_num === 2 && parsed?.user_answer === 'stuck';
+          }
+        } catch {}
+      }
+      const res = await origFetch(...args);
+      if (isTargetQ2 && res.status === 422 && res.headers.get('x-fixture-held-q2') === '1') {
+        window.__q2Patch422Settled = true;
+      }
+      return res;
+    };
+    const onSelfFlushed = (event) => {
+      if (event.data && event.data.type === 'mock-flushed') window.__childSelfMockFlushed.push(event.data);
+    };
+    window.__fixtureChildMockFlushedHandler = onSelfFlushed;
+    window.addEventListener('message', onSelfFlushed);
+  }, `/api/listening/tests/attempts/${ATTEMPT_ID}/answers`);
+  await embedFailFrame.getByLabel('Answer 2').fill('stuck');
+  await page.evaluate(() => {
+    window.__parentMockFlushed = [];
+    document.getElementById('embed-frame').contentWindow.postMessage({ type: 'mock-flush' }, window.location.origin);
+  });
+  await Promise.race([
+    q2Arrived,
+    new Promise((_, reject) => {
+      q2ArrivalTimer = setTimeout(() => reject(new Error('Timed out waiting for held Q2 422 PATCH')), 10000);
+    }),
+  ]);
+  // Give the iframe event loop time to handle mock-flush while the exact Q2 'stuck' PATCH stays held.
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 80)));
+  earlyFlushedCount = await page.evaluate(() => window.__parentMockFlushed.length);
+  earlyChildFailCount = await embedFailFrame.evaluate(() => window.__childSelfMockFlushed.length);
+  releaseQ2Patch();
+  const q2Response = await q2Patch422;
+  await q2Response.finished();
+  await page.waitForFunction(() => Array.isArray(window.__parentMockFlushed) && window.__parentMockFlushed.length >= 1, null, { timeout: 10000 });
+  // Allow any duplicate reply on the event loop to arrive before asserting single-reply count.
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  flushedReplies = await page.evaluate(() => window.__parentMockFlushed);
+  childFailSelfReplies = await embedFailFrame.evaluate(() => window.__childSelfMockFlushed);
+  embedAnswer2Stuck = await embedFailFrame.getByLabel('Answer 2').inputValue() === 'stuck';
+} finally {
+  if (q2ArrivalTimer !== null) clearTimeout(q2ArrivalTimer);
+  holdQ2Patch422 = null;
+  releaseQ2Patch?.();
+  await embedFailFrame.evaluate(() => {
+    if (window.__origFixtureFetch) {
+      window.fetch = window.__origFixtureFetch;
+      delete window.__origFixtureFetch;
+    }
+    if (window.__fixtureChildMockFlushedHandler) {
+      window.removeEventListener('message', window.__fixtureChildMockFlushedHandler);
+      delete window.__fixtureChildMockFlushedHandler;
+    }
+  }).catch(() => {});
+}
+const flushUnsaved = flushedReplies[0];
+check('exam room (mock_embed=1): mock-flush reports unsaved > 0 to parent after failing Q2 PATCH',
+  earlyFlushedCount === 0
+    && earlyChildFailCount === 0
+    && flushedReplies.length === 1
+    && childFailSelfReplies.length === 0
+    && flushUnsaved?.fromFrame === true
+    && flushUnsaved?.patch422Settled === true
+    && embedAnswer2Stuck
+    && flushUnsaved?.type === 'mock-flushed' && flushUnsaved?.section === 'listening'
+    && typeof flushUnsaved?.unsaved === 'number' && Number.isFinite(flushUnsaved.unsaved) && flushUnsaved.unsaved > 0
+    && typeof flushUnsaved?.leaseToken === 'string' && flushUnsaved.leaseToken === state.leaseToken
+    && state.patches.some((patch) => patch.q_num === 2 && patch.user_answer === 'stuck')
+    && !state.answers.has(2));
+state.rejectQ2 = false;
+
+check('exam room: no window.confirm, alert or prompt (dialog events = 0)', roomDialogs === 0, String(roomDialogs));
+check('exam room: guarded PATCH requests carried valid lease_token and matching base_value',
+  leaseMismatchErrors.length === 0, leaseMismatchErrors.join('; '));
+
 check('no uncaught browser error', pageErrors.length === 0, pageErrors[0] || '');
 check(
   'fixture handles APIs with zero production-backend egress',
@@ -286,6 +1013,7 @@ check(
   unhandledProductionRequests[0] || '',
 );
 
+await page.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});
 await browser.close();
 const failed = results.filter((result) => !result.ok);
 console.log(`\n  ${results.length - failed.length}/${results.length} đạt`);
