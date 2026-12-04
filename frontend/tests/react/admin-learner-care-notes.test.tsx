@@ -551,7 +551,7 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     await waitFor(() => {
       expect(screen.getAllByText(/Nội dung sau đối chiếu/).length).toBeGreaterThanOrEqual(2);
     });
-    expect(screen.queryByText('Đã cập nhật ghi chú chăm sóc.')).toBeNull();
+    expect(screen.getByText('Đã cập nhật ghi chú chăm sóc.')).toBeTruthy();
   });
 
   it('refreshes parent summary and overview when a care-note write completes after switching to Tổng quan', async () => {
@@ -1700,5 +1700,76 @@ describe('Ghi chú chăm sóc (FR-032; G09-T11)', () => {
     await screen.findByText('Đã đánh dấu xong.');
     expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(false);
     expect(api.postWith).not.toHaveBeenCalled();
+  });
+
+  it('keeps pendingVerify lock and edit draft on 503 care_note_saved_unreadable for toggle and edit until reload confirms', async () => {
+    let notes = [editableNote, lockedNote, initialNote];
+    api.getWith.mockImplementation((path: string) => {
+      if (String(path).endsWith('/care-notes')) return Promise.resolve({ items: notes });
+      return Promise.resolve(detail());
+    });
+
+    render(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByText('Đã trao đổi lộ trình Task 2');
+
+    // 1. Toggle PATCH returns 503 care_note_saved_unreadable -> locks notes & create across stale reload.
+    const lockedCard = screen.getByText('Ghi chú quá hạn 24h').closest('.lp-note-card') as HTMLElement;
+    api.patchWith.mockRejectedValueOnce(
+      Object.assign(new Error('Đã lưu thay đổi nhưng chưa đọc lại được. Tải lại trang, đừng gửi lại.'), {
+        status: 503,
+        code: 'care_note_saved_unreadable',
+      }),
+    );
+    fireEvent.click(within(lockedCard).getByRole('button', { name: 'Đánh dấu xong' }));
+    const reloadToggle1 = await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(lockedCard).getByRole('button', { name: 'Đánh dấu xong' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Stale reload must keep lock & reject new writes.
+    fireEvent.click(reloadToggle1);
+    const reloadToggle2 = await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText('Đã đánh dấu xong.')).toBeNull();
+    fireEvent.submit(screen.getByLabelText('Nội dung ghi chú').closest('form') as HTMLFormElement);
+    expect(api.postWith).not.toHaveBeenCalled();
+
+    // Confirmed toggle reload clears lock and unlocks writes.
+    notes = [editableNote, { ...lockedNote, done_at: '2026-11-17T06:00:00Z' }, initialNote];
+    fireEvent.click(reloadToggle2);
+    await screen.findByText('Đã đánh dấu xong.');
+    expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(false);
+
+    // 2. Edit PATCH returns 503 care_note_saved_unreadable -> keeps lock + edit draft across stale reload until confirmed.
+    const editableCard = screen.getByText('Đã trao đổi lộ trình Task 2').closest('.lp-note-card') as HTMLElement;
+    fireEvent.click(within(editableCard).getByRole('button', { name: 'Sửa' }));
+    const editInput = within(editableCard).getByLabelText('Sửa nội dung ghi chú') as HTMLTextAreaElement;
+    fireEvent.change(editInput, { target: { value: 'Nội dung sửa chờ đọc lại' } });
+    api.patchWith.mockRejectedValueOnce(
+      Object.assign(new Error('Đã lưu thay đổi nhưng chưa đọc lại được. Tải lại trang, đừng gửi lại.'), {
+        status: 503,
+        code: 'care_note_saved_unreadable',
+      }),
+    );
+    fireEvent.submit(editInput.closest('form') as HTMLFormElement);
+    const reloadEdit1 = await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByLabelText('Sửa nội dung ghi chú') as HTMLTextAreaElement).value).toBe('Nội dung sửa chờ đọc lại');
+
+    // Stale reload keeps edit draft and lock; re-submitting edit does not fire a second PATCH.
+    fireEvent.click(reloadEdit1);
+    const reloadEdit2 = await screen.findByRole('button', { name: 'Tải lại ghi chú' });
+    expect((screen.getByLabelText('Sửa nội dung ghi chú') as HTMLTextAreaElement).value).toBe('Nội dung sửa chờ đọc lại');
+    expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText('Đã cập nhật ghi chú chăm sóc.')).toBeNull();
+    const patchCountBefore = api.patchWith.mock.calls.length;
+    fireEvent.submit((screen.getByLabelText('Sửa nội dung ghi chú') as HTMLTextAreaElement).closest('form') as HTMLFormElement);
+    expect(api.patchWith).toHaveBeenCalledTimes(patchCountBefore);
+
+    // Confirmed edit reload unlocks writes and clears edit draft.
+    notes = [{ ...editableNote, body: 'Nội dung sửa chờ đọc lại' }, notes[1], initialNote];
+    fireEvent.click(reloadEdit2);
+    await screen.findByText('Đã cập nhật ghi chú chăm sóc.');
+    expect(screen.queryByLabelText('Sửa nội dung ghi chú')).toBeNull();
+    expect((screen.getByRole('button', { name: 'Lưu ghi chú' }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

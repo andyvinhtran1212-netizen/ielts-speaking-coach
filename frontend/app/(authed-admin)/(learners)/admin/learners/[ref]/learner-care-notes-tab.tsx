@@ -141,6 +141,11 @@ function pendingOpPrompt(op: PendingCareNoteOp, ctx: string, readOk: boolean): C
   };
 }
 
+function isSavedUnreadableError(caught: unknown): boolean {
+  const err = (caught ?? {}) as { code?: unknown; detail?: { code?: unknown } };
+  return err.code === 'care_note_saved_unreadable' || err.detail?.code === 'care_note_saved_unreadable';
+}
+
 function isIndeterminateWriteError(caught: unknown): boolean {
   const err = (caught ?? {}) as { status?: unknown; code?: unknown };
   const code = typeof err.code === 'string' ? err.code : '';
@@ -340,7 +345,9 @@ export function LearnerCareNotesTab({
             actionError: null,
             editError: null,
             pendingVerify: op,
-            reloadPrompt: pendingOpPrompt(op, capturedCtx, false),
+            reloadPrompt: prev.reloadPrompt?.ctx === capturedCtx
+              ? prev.reloadPrompt
+              : pendingOpPrompt(op, capturedCtx, false),
           };
         });
       }
@@ -486,11 +493,11 @@ export function LearnerCareNotesTab({
     if (busy || notesLocked || !canToggleDoneNote(note) || !note.id) return;
     const capturedCtx = ctxRef.current;
     const markDone = !note.done_at;
+    const op: PendingCareNoteOp = { kind: 'toggle', id: note.id, markDone };
     updateState(capturedCtx, (prev) => ({ ...prev, busy: true, actionError: null }));
     try {
       await updateCareNote(note.id, { done: markDone });
       if (ctxRef.current !== capturedCtx) return;
-      const op: PendingCareNoteOp = { kind: 'toggle', id: note.id, markDone };
       pendingByCtxRef.current = { ctx: capturedCtx, op };
       updateState(capturedCtx, (prev) => ({ ...prev, pendingVerify: op, actionError: null }));
       if (!mounted.current) {
@@ -506,9 +513,24 @@ export function LearnerCareNotesTab({
       );
     } catch (caught) {
       if (ctxRef.current !== capturedCtx) return;
+      const savedUnreadable = isSavedUnreadableError(caught);
       const indeterminate = isIndeterminateWriteError(caught);
       const info = careNoteErrorInfo(caught, 'cập nhật');
-      if (info.reloadRecommended || indeterminate) {
+      if (savedUnreadable) {
+        pendingByCtxRef.current = { ctx: capturedCtx, op };
+        updateState(capturedCtx, (prev) => ({
+          ...prev,
+          actionError: null,
+          pendingVerify: op,
+          reloadPrompt: {
+            ctx: capturedCtx,
+            text: info.text,
+            lockCreate: true,
+            lockNotes: true,
+          },
+        }));
+        if (!mounted.current) await onChangedRef.current(null);
+      } else if (info.reloadRecommended || indeterminate) {
         updateState(capturedCtx, (prev) => ({
           ...prev,
           actionError: null,
@@ -547,18 +569,18 @@ export function LearnerCareNotesTab({
       return;
     }
     const capturedCtx = ctxRef.current;
+    const op: PendingCareNoteOp = {
+      kind: 'edit',
+      id: original.id,
+      ...(checked.payload.body !== undefined ? { body: checked.payload.body } : {}),
+      ...(checked.payload.next_action !== undefined ? { nextAction: checked.payload.next_action } : {}),
+      ...(checked.payload.due_on !== undefined ? { dueOn: checked.payload.due_on } : {}),
+    };
     updateState(capturedCtx, (prev) => ({ ...prev, busy: true, actionError: null }));
     setEditError(null);
     try {
       await updateCareNote(original.id, checked.payload);
       if (ctxRef.current !== capturedCtx) return;
-      const op: PendingCareNoteOp = {
-        kind: 'edit',
-        id: original.id,
-        ...(checked.payload.body !== undefined ? { body: checked.payload.body } : {}),
-        ...(checked.payload.next_action !== undefined ? { nextAction: checked.payload.next_action } : {}),
-        ...(checked.payload.due_on !== undefined ? { dueOn: checked.payload.due_on } : {}),
-      };
       pendingByCtxRef.current = { ctx: capturedCtx, op };
       updateState(capturedCtx, (prev) => ({ ...prev, pendingVerify: op, editError: null }));
       if (!mounted.current) {
@@ -574,9 +596,24 @@ export function LearnerCareNotesTab({
       );
     } catch (caught) {
       if (ctxRef.current !== capturedCtx) return;
+      const savedUnreadable = isSavedUnreadableError(caught);
       const indeterminate = isIndeterminateWriteError(caught);
       const info = careNoteErrorInfo(caught, 'sửa');
-      if (info.reloadRecommended || indeterminate) {
+      if (savedUnreadable) {
+        pendingByCtxRef.current = { ctx: capturedCtx, op };
+        updateState(capturedCtx, (prev) => ({
+          ...prev,
+          editError: null,
+          pendingVerify: op,
+          reloadPrompt: {
+            ctx: capturedCtx,
+            text: info.text,
+            lockCreate: true,
+            lockNotes: true,
+          },
+        }));
+        if (!mounted.current) await onChangedRef.current(null);
+      } else if (info.reloadRecommended || indeterminate) {
         updateState(capturedCtx, (prev) => ({
           ...prev,
           editError: null,
