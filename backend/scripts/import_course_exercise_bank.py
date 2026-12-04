@@ -732,6 +732,23 @@ def main() -> int:
     existing = (supabase_admin.table("quiz_banks").select("id, code")
                 .eq("course_id", course["id"]).eq("lesson_no", lesson)
                 .limit(1).execute().data) or []
+    if existing:
+        existing_bank_id = existing[0]["id"]
+        existing_code = existing[0].get("code") or code
+        assigned = (supabase_admin.table("class_assignments").select("id")
+                    .eq("content_id", existing_bank_id).limit(1).execute().data) or []
+        if assigned:
+            raise SystemExit(
+                f"Bank {existing_code} ({existing_bank_id}) đã được giao cho lớp; "
+                "không ghi đè câu hỏi để giữ nguyên đề học viên nhận."
+            )
+        sessions = (supabase_admin.table("quiz_sessions").select("id")
+                    .eq("bank_id", existing_bank_id).limit(1).execute().data) or []
+        if sessions:
+            raise SystemExit(
+                f"Bank {existing_code} ({existing_bank_id}) đã có bài làm của học viên; "
+                "không ghi đè câu hỏi để giữ nguyên kết quả đã chấm."
+            )
     payload = {
         "code": code, "title": title, "skill_area": _SKILL_AREA,
         "course_id": course["id"], "lesson_no": lesson,

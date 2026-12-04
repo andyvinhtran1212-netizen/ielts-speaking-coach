@@ -144,11 +144,21 @@ def instructor_owned_essay_ids(me: Any) -> list[str]:
     )
     student_ids = [r["id"] for r in (s.data or []) if r.get("id")]
     if student_ids:
-        e = (
-            supabase_admin.table("writing_essays")
-            .select("id").in_("student_id", student_ids).execute()
-        )
-        owned |= {r["id"] for r in (e.data or []) if r.get("id")}
+        try:
+            e = (
+                supabase_admin.table("writing_essays")
+                .select("id, is_self_practice").in_("student_id", student_ids).execute()
+            )
+            owned |= {r["id"] for r in (e.data or []) if r.get("id") and not r.get("is_self_practice")}
+        except Exception as exc:
+            from services.writing_self_practice import is_missing_column_error
+            if not is_missing_column_error(exc, "is_self_practice"):
+                raise
+            e = (
+                supabase_admin.table("writing_essays")
+                .select("id").in_("student_id", student_ids).execute()
+            )
+            owned |= {r["id"] for r in (e.data or []) if r.get("id")}
 
     return sorted(owned)
 
@@ -195,11 +205,23 @@ def _essay_owned_by(me: str, essay_id: Any) -> bool:
     if a.data:
         return True
     # branch 2 — the essay's student must be one of mine.
-    e = (
-        supabase_admin.table("writing_essays")
-        .select("student_id").eq("id", eid).limit(1).execute()
-    )
-    sid = (e.data or [{}])[0].get("student_id")
+    try:
+        e = (
+            supabase_admin.table("writing_essays")
+            .select("student_id, is_self_practice").eq("id", eid).limit(1).execute()
+        )
+    except Exception as exc:
+        from services.writing_self_practice import is_missing_column_error
+        if not is_missing_column_error(exc, "is_self_practice"):
+            raise
+        e = (
+            supabase_admin.table("writing_essays")
+            .select("student_id").eq("id", eid).limit(1).execute()
+        )
+    erow = (e.data or [{}])[0]
+    if erow.get("is_self_practice"):
+        return False
+    sid = erow.get("student_id")
     if not sid:
         return False
     s = (

@@ -73,6 +73,7 @@ async function fixture(options = {}) {
           return route.fulfill(reply(state.status === 200 ? { tips: state.tips } : { detail: 'Synthetic unavailable' }, state.status)).catch(() => {});
         }
         if (url.pathname === '/api/writing/prompt-bank') return route.fulfill(reply({ enabled: state.enabled, prompts: state.enabled ? state.prompts : [] }));
+        if (url.pathname === '/api/writing/self-practice/eligibility') return route.fulfill(reply({ enabled: false, eligible: false, limit: 3, used: 0, remaining: 3 }));
       }
     }
     state.unexpected.push(`${method} ${url.origin}${url.pathname}`);

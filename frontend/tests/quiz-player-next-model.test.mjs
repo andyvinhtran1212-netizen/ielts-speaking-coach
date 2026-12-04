@@ -8,14 +8,20 @@ import {
   normalizeQuizBank,
   normalizeQuizQuery,
   quizAreaModel,
+  quizCorrectedBankHref,
   quizCounterText,
+  quizCourseLessonId,
   quizEndPayload,
   quizResultModel,
+  quizReturnTo,
+  quizStartBody,
   resolveQuizBank,
   MISSING_QUIZ_MESSAGE,
+  safeInternalReturnTo,
   safeQuizLink,
   shuffledAnswerIndices,
   stripAudioToken,
+  validQuizEnd,
 } from '../lib/quiz-player-model.mjs';
 import { QuizProgressOutbox } from '../lib/quiz-progress-outbox.mjs';
 
@@ -57,6 +63,19 @@ describe('native Quiz player model', () => {
 
   test('copy, answer and result models preserve grammar and canonical totals', () => {
     assert.equal(quizAreaModel({ bank: { skill_area: 'grammar' } }).backHref, '/grammar');
+    assert.equal(quizAreaModel({ bank: { skill_area: 'grammar' } }).lessonBackHref, null);
+    assert.equal(safeInternalReturnTo('/course/learn/C1/B02'), '/course/learn/C1/B02');
+    assert.equal(safeInternalReturnTo('https://evil.example/a'), null);
+    assert.equal(safeInternalReturnTo('//evil.example/a'), null);
+    assert.equal(safeInternalReturnTo('/\\evil.example/a'), null);
+    assert.equal(quizReturnTo('bank=b1&return_to=%2Fcourse%2Flearn%2FC1%2FB02'), '/course/learn/C1/B02');
+    assert.equal(quizReturnTo('bank=b1&return_to=%2Fa&return_to=%2Fb'), null);
+    assert.equal(quizAreaModel({ bank: { skill_area: 'vocab' } }, '/course/learn/C1/B02').lessonBackHref, '/course/learn/C1/B02');
+    assert.equal(quizCorrectedBankHref('b2', '/course/learn/C1/B02'), '/quiz?bank=b2&return_to=%2Fcourse%2Flearn%2FC1%2FB02');
+    assert.equal(quizCorrectedBankHref('b2', '/course/learn/C1/B02?tab=quiz'), '/quiz?bank=b2&return_to=%2Fcourse%2Flearn%2FC1%2FB02%3Ftab%3Dquiz');
+    assert.equal(quizCorrectedBankHref('b2', null), '/quiz?bank=b2');
+    assert.equal(quizCorrectedBankHref('b2', 'https://evil.example/a'), '/quiz?bank=b2');
+    assert.equal(quizCorrectedBankHref('b2', '//evil.example/a'), '/quiz?bank=b2');
     assert.equal(stripAudioToken('Choose **{{audio}}** now'), 'Choose now');
     assert.equal(correctAnswerText({ input: 'boolean', answer: 1 }), 'Đúng');
     assert.deepEqual(quizResultModel({ total_questions: 3, total_correct: 2, total_wrong: 1 }, 61.4, false), {
@@ -72,6 +91,19 @@ describe('native Quiz player model', () => {
       saved: false,
     });
     assert.equal(quizEndPayload({ total_questions: 1 }, 5, false).ended_by, 'paused');
+    const validLessonUuid = '22222222-0000-0000-0000-000000000001';
+    assert.equal(quizCourseLessonId(`bank=b1&course_lesson_id=${validLessonUuid}`), validLessonUuid);
+    assert.equal(quizCourseLessonId('bank=b1&course_lesson_id=not-uuid'), null);
+    assert.equal(quizStartBody({ bank: { id: 'b1' }, managed: null }, false, validLessonUuid).course_lesson_id, validLessonUuid);
+    assert.equal('course_lesson_id' in quizStartBody({ bank: { id: 'b1' }, managed: null }, true, validLessonUuid), false);
+    assert.equal('course_lesson_id' in quizStartBody({ bank: { id: 'b1' }, managed: { revision: 'a'.repeat(64), requiresAck: false } }, true, validLessonUuid), false);
+    assert.equal('course_lesson_id' in quizStartBody({ bank: { id: 'b1' }, managed: null }, false, null), false);
+    assert.equal('course_lesson_id' in quizEndPayload({ total_questions: 2 }, 5, true), false);
+    assert.equal(validQuizEnd(undefined, 's1', { managed: null }, 'completed'), false);
+    assert.equal(validQuizEnd({}, 's1', { managed: null }, 'completed'), false);
+    assert.equal(validQuizEnd({ id: 's1', ended_by: 'paused' }, 's1', { managed: null }, 'completed'), false);
+    assert.equal(validQuizEnd({ id: 's1', ended_by: 'time_cap' }, 's1', { managed: null }, 'completed'), false);
+    assert.equal(validQuizEnd({ id: 's1', ended_by: 'completed' }, 's1', { managed: null }, 'completed'), true);
   });
 
   test('answer permutation is deterministic without changing original indices', () => {

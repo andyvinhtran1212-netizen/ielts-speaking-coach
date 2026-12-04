@@ -326,7 +326,7 @@ describe('native Listening test route contract', () => {
 
   test('summarizes the completed test before sending answer detail to review', () => {
     assert.match(layout, /exam-result-next\.css/);
-    assert.match(page, /LISTENING · FULL TEST COMPLETE/);
+    assert.match(page, /LISTENING · HOÀN THÀNH FULL TEST/);
     assert.match(page, /exam-result-part-grid/);
     assert.match(page, /exam-result-question-map/);
     assert.match(page, /listeningReviewHref\(attempt\.attempt_id, from\)/);

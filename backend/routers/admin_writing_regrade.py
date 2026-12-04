@@ -93,13 +93,19 @@ def _decorate(
     essays = {}
     bands = {}
     if essay_ids:
-        erows = (
-            supabase_admin.table("writing_essays")
-            .select("id, prompt_text, task_type, status")
-            .in_("id", essay_ids)
-            .is_("deleted_at", "null")          # exclude soft-deleted from regrade-request list
-            .execute()
-        ).data or []
+        from services.writing_self_practice import filter_committed_essays, run_committed_essay_query
+
+        erows = filter_committed_essays(
+            run_committed_essay_query(
+                lambda extra: (
+                    supabase_admin.table("writing_essays")
+                    .select(f"id, prompt_text, task_type, status{extra}")
+                    .in_("id", essay_ids)
+                    .is_("deleted_at", "null")          # exclude soft-deleted from regrade-request list
+                    .execute()
+                )
+            ).data or []
+        )
         essays = {e["id"]: e for e in erows}
         frows = (
             supabase_admin.table("writing_feedback_current")   # GV-1a: current version per essay

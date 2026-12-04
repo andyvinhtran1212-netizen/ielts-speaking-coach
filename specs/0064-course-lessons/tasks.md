@@ -11,7 +11,7 @@ Mỗi task là một PR vào `staging`, mở sau khi spec `approved`. Spec có `
 Ràng buộc chung của mọi task:
 - Không sửa bảng hay hàm quyền của G04. Chỉ gọi `has_course_access` và `list_access`.
 - Không khoá bài theo thứ tự.
-- Không hiện nút "Bắt đầu luyện".
+- Chỉ mở khối `"Luyện tập · N câu"` / `"Bắt đầu luyện"` khi bộ câu mở được (đã xuất bản và không phải loại `course`) theo `D-022`; ẩn cả khối khi `practice` là `null`; không kiểm quyền khoá bên trong trình quiz.
 - Không soạn hay nạp nội dung thật.
 - Không log `body_md`, `video_ref` hay email.
 - Không bật cờ trên production.

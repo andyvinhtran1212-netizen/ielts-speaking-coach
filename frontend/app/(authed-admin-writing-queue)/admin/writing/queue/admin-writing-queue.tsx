@@ -72,6 +72,7 @@ function RowBadges({ row, mock }: { row: QueueRow; mock: boolean }) {
   const minimum = writingMockMinimum(row.taskType);
   const short = row.wordCount < minimum;
   return <div className="awq-badges">
+    {row.isSelfPractice && <span title="Bài tự luyện từ Kho đề">Tự luyện</span>}
     {row.analysisLevel != null && <span title="Cấp độ phân tích AI">L{row.analysisLevel}</span>}
     {row.task1ImageMissing && <span className="is-warning" title="Task 1 được chấm khi thiếu hình đề">Thiếu hình</span>}
     {mock && <span className={short ? 'is-warning' : ''} title={`Tối thiểu ${minimum} từ`}>{row.wordCount} từ{short ? ` / ${minimum}` : ''}</span>}
@@ -89,6 +90,7 @@ export function AdminWritingQueue() {
     mocklane: params?.get('mocklane') || '',
     embed: params?.get('embed') || '',
     queue_status: params?.get('queue_status') || '',
+    self_practice: params?.get('self_practice') || '',
     q: params?.get('q') || '',
     page: params?.get('page') || '',
     page_size: params?.get('page_size') || '',
@@ -359,6 +361,7 @@ export function AdminWritingQueue() {
         <label className="awq-search"><span>Tìm học viên</span><input type="search" maxLength={100} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tên hoặc mã học viên…" /></label>
         <label><span>Lớp học</span><select value={filters.cohortId} onChange={(event) => setCohort(event.target.value)} disabled={Boolean(busyId || (cohortError && !cohorts.length))}><option value="">Tất cả lớp</option>{!selectedCohortKnown && <option value={filters.cohortId}>Lớp không còn trong danh mục · {filters.cohortId}</option>}{cohorts.map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}</select></label>
         {filters.lane === 'mock' && <label><span>Trạng thái</span><select value={filters.queueStatus || 'all'} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">Tất cả</option>{Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
+        {filters.lane !== 'mock' && <label><span>Nguồn bài</span><select aria-label="Lọc nguồn bài" value={filters.selfPractice || 'all'} disabled={Boolean(busyId)} onChange={(event) => navigate({ ...filters, selfPractice: event.target.value as QueueFilters['selfPractice'] })}><option value="all">Tất cả</option><option value="only">Chỉ tự luyện</option><option value="exclude">Chỉ bài giao</option></select></label>}
         <label className="awq-overdue"><input type="checkbox" checked={filters.overdue} disabled={Boolean(busyId)} onChange={(event) => setOverdue(event.target.checked)} /><span><strong>Chỉ bài quá hạn</strong><small>Deadline đã qua, chưa trả</small></span></label>
         <button type="button" className="adm-btn-secondary" disabled={Boolean(loading || busyId)} onClick={() => void loadQueue(filters)}>{loading ? 'Đang tải…' : 'Làm mới'}</button>
       </div>

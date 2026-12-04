@@ -257,3 +257,25 @@ test('a failed ordinary save does not come back when a newer keepalive for the s
   await reporter.flush();
   assert.equal(calls.length, before, JSON.stringify(calls));
 });
+
+test('normalizeLesson maps openable practice payloads and hides null/invalid practice', () => {
+  assert.equal(normalizeLesson(RAW).practice, null);
+  const unattempted = normalizeLesson({
+    ...RAW,
+    practice: { bank_id: 'b-uuid', bank_slug: 'Q-B02', question_count: 12, last_score: null },
+  });
+  assert.deepEqual(unattempted.practice, {
+    bankId: 'b-uuid', bankSlug: 'Q-B02', questionCount: 12, lastScore: null,
+  });
+  const attempted = normalizeLesson({
+    ...RAW,
+    practice: {
+      bank_slug: 'b-uuid', question_count: 12,
+      last_score: { score: 10, total: 12, attempted_at: '2026-12-01T10:00:00Z' },
+    },
+  });
+  assert.deepEqual(attempted.practice, {
+    bankId: 'b-uuid', bankSlug: 'b-uuid', questionCount: 12,
+    lastScore: { score: 10, total: 12, attemptedAt: '2026-12-01T10:00:00Z' },
+  });
+});

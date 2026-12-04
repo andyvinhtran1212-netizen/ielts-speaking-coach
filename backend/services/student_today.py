@@ -266,17 +266,30 @@ def build_new_results(sb, user_id: str, now: datetime) -> Dict[str, Any]:
     student_ids = [str(r["id"]) for r in (
         sb.table("students").select("id").eq("user_id", user_id).execute().data or [])]
     if student_ids:
-        essays = (
-            sb.table("writing_essays")
-            .select("id, task_type, delivered_at")
-            .in_("student_id", student_ids)
-            .eq("status", "delivered")
-            .is_("deleted_at", "null")  # soft-deleted: its result page is a 404
-            .gte("delivered_at", _iso(floor))
-            .order("delivered_at")
-            .limit(NEW_RESULTS_SCAN)
-            .execute()
-        ).data or []
+        from services.writing_self_practice import (
+            apply_committed_essay_filter,
+            filter_committed_essays,
+            run_committed_essay_filtered,
+        )
+
+        essays = filter_committed_essays(
+            run_committed_essay_filtered(
+                lambda extra, flt: (
+                    apply_committed_essay_filter(
+                        sb.table("writing_essays")
+                        .select(f"id, task_type, delivered_at{extra}")
+                        .in_("student_id", student_ids)
+                        .eq("status", "delivered")
+                        .is_("deleted_at", "null")  # soft-deleted: its result page is a 404
+                        .gte("delivered_at", _iso(floor)),
+                        flt,
+                    )
+                    .order("delivered_at")
+                    .limit(NEW_RESULTS_SCAN)
+                    .execute()
+                ).data or []
+            )
+        )
         for e in essays:
             ts = _parse_ts(e.get("delivered_at"))
             if ts is None:

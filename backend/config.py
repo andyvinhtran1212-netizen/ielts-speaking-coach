@@ -235,6 +235,11 @@ class Settings(BaseSettings):
     # dashboard. Default off until the prompts are launch-ready; flip to true
     # via env to expose the "Kho đề" tab + the /api/writing/prompt-bank data.
     WRITING_PROMPT_BANK_ENABLED: bool = False
+    # Writing self-practice (WRITINGSELF-0106 / D-020): learner writes from
+    # Kho đề without a class assignment, metered by credits + daily limit.
+    # Requires WRITING_PROMPT_BANK_ENABLED=True as well before exposing UI/routes.
+    WRITING_SELF_PRACTICE_ENABLED: bool = False
+    WRITING_SELF_PRACTICE_DAILY_LIMIT: int = 3
 
     # AI APIs
     ANTHROPIC_API_KEY: str = ""

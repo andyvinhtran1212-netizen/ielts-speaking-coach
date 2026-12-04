@@ -242,6 +242,18 @@ def _bucket_students_by_cohort(students: list[dict], cohort_name_by_id: dict[str
 # ── Endpoint ──────────────────────────────────────────────────────────
 
 
+def _has_committed_essay_cols_sync() -> bool:
+    """Detect migration 515 columns via 1-row GET probe in worker thread
+    (avoids pre-515 HEAD empty 400 while preserving sync_in_async counts)."""
+    from services.writing_self_practice import has_committed_essay_columns
+
+    try:
+        return has_committed_essay_columns(supabase_admin)
+    except Exception:
+        # Let _safe_select/_safe_count surface any DB outage on partial_failures.
+        return False
+
+
 @router.get("/admin/overview", response_model=AdminOverviewOut)
 async def get_admin_overview(authorization: str | None = Header(default=None)):
     """Cross-module dashboard aggregator. Admin only. Cache-Control: 300s."""
@@ -286,27 +298,36 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
         "sessions_total", partial_failures,
     )
 
-    # Writing essays + pending feedback signal.
-    essays_recent = _safe_select(
+    # Writing essays + pending feedback signal (exclude uncommitted provisional self-practice in single DB queries).
+    from services.writing_self_practice import apply_committed_essay_filter
+
+    has_sp_cols = await run_in_threadpool(_has_committed_essay_cols_sync)
+    essays_recent_q = (
         supabase_admin.table("writing_essays")
         .select("id, student_id, status, delivered_at, created_at")
         .is_("deleted_at", "null")          # exclude soft-deleted
-        .gte("created_at", iso_30d),
-        "essays_recent", partial_failures,
+        .gte("created_at", iso_30d)
     )
-    essays_total = _safe_count(
+    essays_total_q = (
         supabase_admin.table("writing_essays")
-        .select("id", count="exact", head=True)
-        .is_("deleted_at", "null"),
-        "essays_total", partial_failures,
-    )
-    essays_pending = _safe_count(
-        supabase_admin.table("writing_essays")
-        .select("id", count="exact", head=True)
+        .select("id", count="exact")
         .is_("deleted_at", "null")
-        .is_("delivered_at", "null"),
-        "essays_pending", partial_failures,
+        .limit(1)
     )
+    essays_pending_q = (
+        supabase_admin.table("writing_essays")
+        .select("id", count="exact")
+        .is_("deleted_at", "null")
+        .is_("delivered_at", "null")
+        .limit(1)
+    )
+    if has_sp_cols:
+        essays_recent_q = apply_committed_essay_filter(essays_recent_q)
+        essays_total_q = apply_committed_essay_filter(essays_total_q)
+        essays_pending_q = apply_committed_essay_filter(essays_pending_q)
+    essays_recent = _safe_select(essays_recent_q, "essays_recent", partial_failures)
+    essays_total = _safe_count(essays_total_q, "essays_total", partial_failures)
+    essays_pending = _safe_count(essays_pending_q, "essays_pending", partial_failures)
 
     # Listening attempts (last 30d for activity + avg) + total count.
     # Nguồn: listening_test_attempts — nơi lesson/mini + drill + full test

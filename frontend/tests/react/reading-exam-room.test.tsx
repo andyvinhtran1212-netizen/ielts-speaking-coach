@@ -246,7 +246,7 @@ describe('flag on: in progress', () => {
     });
     render(<ReadingExamSession />);
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
-    expect(await screen.findByText('Test results')).toBeTruthy();
+    expect(await screen.findByText('Kết quả')).toBeTruthy();
     expect(api.postWith.mock.calls.filter(([url]) => String(url).endsWith('/submit'))).toHaveLength(1);
   });
 
@@ -415,7 +415,7 @@ describe('EXAMREAD-0067 H49: full-test gate, new-attempt box, automatic submit r
       await waitFor(() => expect(submits()).toBe(1));
       for (let i = 0; i < 8; i += 1) await reconnect();
       expect(submits()).toBe(4);
-      expect(screen.queryByText(/Results|Test results/)).toBeNull();
+      expect(screen.queryByText(/Results|Test results|Kết quả/)).toBeNull();
       expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy(); // unconfirmed_manual: the learner retries by hand
     });
 
@@ -443,7 +443,7 @@ describe('EXAMREAD-0067 H49: full-test gate, new-attempt box, automatic submit r
       listed = false; // the first POST committed on the server; /review is withheld (409) and boot no longer lists it
       for (let i = 0; i < 4; i += 1) await reconnect();
       expect(submits()).toBe(1);
-      expect(screen.queryByText(/has no score|Test results/)).toBeNull();
+      expect(screen.queryByText(/has no score|Test results|Kết quả/)).toBeNull();
     });
 
     it('offline at the deadline: sends nothing, costs no try, and submits once when the network is back', async () => {
@@ -524,7 +524,7 @@ describe('EXAMREAD-0067 H49: full-test gate, new-attempt box, automatic submit r
       const before = submits();
       await reconnect();
       await reconnect();
-      expect(await screen.findByText('Test results')).toBeTruthy();
+      expect(await screen.findByText('Kết quả')).toBeTruthy();
       expect(submits()).toBe(before);
     });
   });

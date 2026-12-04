@@ -239,6 +239,21 @@ def test_practice_bank_is_resolved_by_code_and_must_be_unique(tmp_path):
         assert code == 1 and db.upsert_calls == [] and any(text in l for l in lines)
 
 
+def test_practice_bank_course_or_unpublished_emits_clear_warning(tmp_path):
+    src = copy_fixture(tmp_path)
+    _rewrite(src, "S01-nen-tang/B01.md", "title: \"Bài mẫu 1\"", "title: \"Bài mẫu 1\"\npractice_bank_slug: Q-COURSE")
+    _rewrite(src, "S01-nen-tang/B02.md", "title: \"Bài mẫu 2\"", "title: \"Bài mẫu 2\"\npractice_bank_slug: Q-DRAFT")
+    db = FakeDb(banks=[
+        {"id": "bank-course", "code": "Q-COURSE", "skill_area": "course", "is_published": True},
+        {"id": "bank-draft", "code": "Q-DRAFT", "skill_area": "grammar", "is_published": False},
+    ])
+    code, lines = run(db, source=src, execute=False)
+    assert code == 0
+    warnings = [l for l in lines if l.startswith("CẢNH BÁO")]
+    assert any("Q-COURSE" in w and "course" in w for w in warnings)
+    assert any("Q-DRAFT" in w and "chưa xuất bản" in w for w in warnings)
+
+
 def test_import_never_writes_flag_columns():
     assert "is_published" not in WRITE_FIELDS and "is_preview" not in WRITE_FIELDS
 

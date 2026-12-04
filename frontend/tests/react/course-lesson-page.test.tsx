@@ -658,3 +658,35 @@ it('in-session completion hides course completion when refreshed outline fails',
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(screen.queryByRole('heading', { name: 'Bạn đã học xong khoá' })).toBeNull();
 });
+
+it('practice block renders unattempted, attempted, and hidden states (D-022)', async () => {
+  install({
+    ...LESSON,
+    practice: { bank_id: 'bank-uuid-1', bank_slug: 'Q-B02', question_count: 12, last_score: null },
+  });
+  const first = mount();
+  expect(await screen.findByRole('heading', { name: 'Luyện tập · 12 câu', level: 2 })).toBeTruthy();
+  const startLink = screen.getByRole('link', { name: 'Bắt đầu luyện' }) as HTMLAnchorElement;
+  expect(startLink.getAttribute('href')).toBe('/quiz?bank=bank-uuid-1&course_lesson_id=l2&return_to=%2Fcourse%2Flearn%2FC1%2FB02');
+  expect(screen.queryByText(/Lần gần nhất:/)).toBeNull();
+  first.unmount();
+
+  install({
+    ...LESSON,
+    practice: {
+      bank_id: 'bank-uuid-1', bank_slug: 'Q-B02', question_count: 12,
+      last_score: { score: 10, total: 12, attempted_at: '2026-12-01T10:00:00Z' },
+    },
+  });
+  const second = mount();
+  expect(await screen.findByText('Lần gần nhất: 10/12')).toBeTruthy();
+  const retryLink = screen.getByRole('link', { name: 'Luyện lại' }) as HTMLAnchorElement;
+  expect(retryLink.getAttribute('href')).toBe('/quiz?bank=bank-uuid-1&course_lesson_id=l2&return_to=%2Fcourse%2Flearn%2FC1%2FB02');
+  second.unmount();
+
+  install({ ...LESSON, practice: null });
+  mount();
+  await screen.findByRole('heading', { name: 'Thì quá khứ', level: 1 });
+  expect(screen.queryByRole('heading', { name: /Luyện tập/ })).toBeNull();
+  expect(screen.queryByRole('link', { name: /Bắt đầu luyện|Luyện lại/ })).toBeNull();
+});

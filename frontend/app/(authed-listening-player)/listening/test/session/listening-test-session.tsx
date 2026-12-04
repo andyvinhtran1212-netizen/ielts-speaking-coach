@@ -7,7 +7,8 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 import { coreOperationRequest } from '@/lib/core-operation-intent.mjs';
 import { noteTemplateTree } from '@/lib/note-template-tree.mjs';
-import { examResultNextStepTitle, examResultOutcomes } from '@/lib/exam-result-outcomes.mjs';
+import { examResultNextStepSummaryVi, examResultOutcomes } from '@/lib/exam-result-outcomes.mjs';
+import { fetchNextListeningTest, type NextListeningTestLink } from '@/lib/next-library-item.mjs';
 import {
   createListeningSaveCoordinator,
   isPracticeListeningTest,
@@ -415,9 +416,33 @@ function Exercise({ exercise, answers, saveStates, onAnswer }: {
   </section>;
 }
 
-export function ResultView({ result, attempt, test, from, sittingId, classItem }: {
-  result: any; attempt: Attempt | null; test: ListeningTest; from: string | null; sittingId: string | null; classItem?: string | null;
+export function ResultView({ result, attempt, test, from, sittingId, classItem, adminPreview, onRetry }: {
+  result: any; attempt: Attempt | null; test: ListeningTest; from: string | null; sittingId: string | null; classItem?: string | null; adminPreview?: boolean; onRetry?: () => void;
 }) {
+  const [nextTest, setNextTest] = useState<NextListeningTestLink | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const fetchPage = async (path: string, signal?: AbortSignal) => {
+      if (window.api?.getWith) return window.api.getWith(path, undefined, { signal, noRedirect: true });
+      if (window.api?.get) return window.api.get(path);
+      return null;
+    };
+    void fetchNextListeningTest({
+      fetchPage,
+      currentId: test?.id,
+      currentCatalogId: test?.test_id || null,
+      testType: test?.test_type || null,
+      from,
+      adminPreview,
+      sittingId,
+      classItem,
+      signal: controller.signal,
+    }).then((resolved) => {
+      if (!controller.signal.aborted) setNextTest(resolved);
+    });
+    return () => controller.abort();
+  }, [adminPreview, classItem, from, sittingId, test?.id, test?.test_id, test?.test_type]);
+
   const drill = classItem ? test.skill_drill_homework : null;
   const drillDictationHref = drill?.sections?.length
     ? listeningDictationHref(test.id, classItem) : null;
@@ -436,32 +461,32 @@ export function ResultView({ result, attempt, test, from, sittingId, classItem }
   const sections = Object.entries(result?.section_breakdown || {}).filter(([, value]: [string, any]) => Number(value?.total || 0) > 0);
   return <main className="exam-result-shell listening-next-result">
     <section className="exam-result-page" aria-labelledby="listening-result-title">
-      <header className="exam-result-heading"><div><p className="exam-result-eyebrow">{fullTest ? 'LISTENING · FULL TEST COMPLETE' : 'LISTENING · TEST COMPLETE'}</p><h1 id="listening-result-title">Test results</h1><p>{test.title}</p></div><span className="exam-result-status">{drill?.dictation_required ? "Đã nộp phần nghe · Còn chép chính tả" : "Submitted"}</span></header>
+      <header className="exam-result-heading"><div><p className="exam-result-eyebrow">{fullTest ? 'LISTENING · HOÀN THÀNH FULL TEST' : 'LISTENING · HOÀN THÀNH'}</p><h1 id="listening-result-title">Kết quả</h1><p>{test.title}</p></div><span className="exam-result-status">{drill?.dictation_required ? "Đã nộp phần nghe · Còn chép chính tả" : "Đã nộp"}</span></header>
 
-      <section className="exam-result-hero" aria-label="Results overview">
-        <div className="exam-result-band"><span>Estimated band</span><strong className={textBandLabel ? 'listening-next-band-label' : undefined}>{bandLabel}</strong><small>Practice result</small></div>
+      <section className="exam-result-hero" aria-label="Tổng quan kết quả">
+        <div className="exam-result-band"><span>Band ước lượng</span><strong className={textBandLabel ? 'listening-next-band-label' : undefined}>{bandLabel}</strong><small>Kết quả luyện tập</small></div>
         {selfCheckOnly ? <p>Đã hoàn thành · {selfCheckCount} câu tự đối chiếu</p> : <div className="exam-result-metrics">
-          <div><span>Correct</span><strong>{score}<small>/{maxScore}</small></strong></div>
-          <div><span>Accuracy</span><strong>{maxScore === 0 ? '—' : <>{accuracy}<small>%</small></>}</strong></div>
-          <div><span>Incorrect</span><strong>{outcomes.incorrect}</strong></div>
-          <div><span>Unanswered</span><strong>{outcomes.unanswered}</strong></div>
+          <div><span>Đúng</span><strong>{score}<small>/{maxScore}</small></strong></div>
+          <div><span>Chính xác</span><strong>{maxScore === 0 ? '—' : <>{accuracy}<small>%</small></>}</strong></div>
+          <div><span>Sai</span><strong>{outcomes.incorrect}</strong></div>
+          <div><span>Chưa làm</span><strong>{outcomes.unanswered}</strong></div>
         </div>}
       </section>
 
-      {!selfCheckOnly && sections.length ? <section className="exam-result-parts" aria-labelledby="listening-result-parts"><div className="exam-result-section-heading"><div><p>SECTION BREAKDOWN</p><h2 id="listening-result-parts">Results by part</h2></div></div><div className="exam-result-part-grid">{sections.map(([key, value]: [string, any], index) => {
+      {!selfCheckOnly && sections.length ? <section className="exam-result-parts" aria-labelledby="listening-result-parts"><div className="exam-result-section-heading"><div><p>CHI TIẾT THEO PHẦN</p><h2 id="listening-result-parts">Kết quả từng phần</h2></div></div><div className="exam-result-part-grid">{sections.map(([key, value]: [string, any], index) => {
         const total = Number(value?.total || 0);
         const correct = Number(value?.correct || 0);
         const sectionNumber = Number(String(key).match(/\d+/)?.[0]) || index + 1;
-        return <div className="exam-result-part" key={key}><div><span>Part {sectionNumber}</span><strong>{correct}/{total}</strong></div><div className="exam-result-progress" aria-label={`Part ${sectionNumber}: ${correct} correct out of ${total}`}><span style={{ width: `${total ? Math.round((correct / total) * 100) : 0}%` }} /></div></div>;
+        return <div className="exam-result-part" key={key}><div><span>Part {sectionNumber}</span><strong>{correct}/{total}</strong></div><div className="exam-result-progress" aria-label={`Part ${sectionNumber}: ${correct} đúng trên ${total} câu`}><span style={{ width: `${total ? Math.round((correct / total) * 100) : 0}%` }} /></div></div>;
       })}</div></section> : null}
 
-      <section className="exam-result-review-card" aria-labelledby="listening-result-review-title"><div className="exam-result-section-heading"><div><p>QUESTION MAP</p><h2 id="listening-result-review-title">Overview of {rows.length} questions</h2></div>{!selfCheckOnly && <div className="exam-result-legend" aria-label="Legend"><span className="is-correct" />Correct <span className="is-wrong" />Incorrect <span className="is-empty" />Unanswered</div>}</div><div className="exam-result-question-map">{rows.map((row: any) => {
-        if (row.self_check) return <span aria-label={`Question ${row.q_num}: Tự đối chiếu`} key={row.q_num}>{row.q_num}</span>;
+      <section className="exam-result-review-card" aria-labelledby="listening-result-review-title"><div className="exam-result-section-heading"><div><p>BẢN ĐỒ CÂU HỎI</p><h2 id="listening-result-review-title">Tổng quan {rows.length} câu</h2></div>{!selfCheckOnly && <div className="exam-result-legend" aria-label="Chú giải"><span className="is-correct" />Đúng <span className="is-wrong" />Sai <span className="is-empty" />Chưa làm</div>}</div><div className="exam-result-question-map">{rows.map((row: any) => {
+        if (row.self_check) return <span aria-label={`Câu ${row.q_num}: Tự đối chiếu`} key={row.q_num}>{row.q_num}</span>;
         const empty = !String(row.user_answer ?? '').trim();
-        return <span className={empty ? 'is-empty' : row.correct ? 'is-correct' : 'is-wrong'} aria-label={`Question ${row.q_num}: ${empty ? 'unanswered' : row.correct ? 'correct' : 'incorrect'}`} key={row.q_num}>{row.q_num}</span>;
+        return <span className={empty ? 'is-empty' : row.correct ? 'is-correct' : 'is-wrong'} aria-label={`Câu ${row.q_num}: ${empty ? 'chưa làm' : row.correct ? 'đúng' : 'sai'}`} key={row.q_num}>{row.q_num}</span>;
       })}</div></section>
 
-      <section className="exam-result-next-step"><div><p className="exam-result-eyebrow">NEXT STEP</p><h2>{selfCheckOnly ? 'Đối chiếu đáp án' : examResultNextStepTitle(outcomes, 'Review the transcript and explanations')}</h2><p>Replay the relevant audio and compare the transcript and explanations for each question.</p></div><div className="exam-result-actions">{attempt ? <a className="ft-control-btn" href={listeningReviewHref(attempt.attempt_id, from)}>{selfCheckOnly ? 'Đối chiếu đáp án' : 'Review answers'} <span aria-hidden="true">→</span></a> : null}{drillDictationHref ? <a className="ft-control-btn" href={drillDictationHref}>{drill.dictation_required ? 'Làm phần chép chính tả bắt buộc' : 'Chép chính tả (tùy chọn)'}</a> : !classItem && !drill && <a className="ft-control-btn ghost" href={listeningDictationHref(test.id)}>Dictation practice</a>}<a className="ft-control-btn ghost" href={listeningLibraryHref(from, sittingId)}>Back to tests</a></div></section>
+      <section className="exam-result-next-step" aria-labelledby="listening-next-title"><div><p className="exam-result-eyebrow">BƯỚC TIẾP THEO</p><h2 id="listening-next-title">Làm gì tiếp</h2><p>{selfCheckOnly ? 'Đối chiếu đáp án với transcript và giải thích cho từng câu.' : examResultNextStepSummaryVi(outcomes, 'Nghe lại đoạn liên quan và đối chiếu transcript cùng giải thích chi tiết.')}</p></div><div className="exam-result-actions">{attempt ? <a className="ft-control-btn" href={listeningReviewHref(attempt.attempt_id, from)}>{selfCheckOnly ? 'Đối chiếu đáp án' : 'Xem lại đáp án'} <span aria-hidden="true">→</span></a> : null}{onRetry ? <button className="ft-control-btn ghost" type="button" onClick={onRetry}>Làm lại đề này</button> : null}{nextTest ? <a className="ft-control-btn" href={nextTest.href}>Đề tiếp: {nextTest.title} <span aria-hidden="true">→</span></a> : null}{drillDictationHref ? <a className="ft-control-btn" href={drillDictationHref}>{drill.dictation_required ? 'Làm phần chép chính tả bắt buộc' : 'Chép chính tả (tùy chọn)'}</a> : !classItem && !drill && <a className="ft-control-btn ghost" href={listeningDictationHref(test.id)}>Dictation practice</a>}<a className="ft-control-btn ghost" href={listeningLibraryHref(from, sittingId)}>Về danh sách đề</a></div></section>
     </section>
   </main>;
 }
@@ -613,11 +638,11 @@ export function ListeningTestSession() {
       answersRef.current = new Map(); setAnswers(new Map()); setAttempt(null); setResumeAvailable(false);
       setAudioPromptOpen(!isPracticeListeningTest(normalizedTest));
       setPhase('inprogress');
-      return;
+      return null;
     }
     if (normalizedAttempt) {
       const affinity = await claimNextRenderer(normalizedAttempt.attempt_id);
-      if (!affinity) return;
+      if (!affinity) return null;
       const ownedAttempt = { ...normalizedAttempt, renderer_affinity: affinity };
       const restored = listeningAnswersFromRows(ownedAttempt.answers);
       replayRef.current = [];
@@ -634,16 +659,20 @@ export function ListeningTestSession() {
     }
     setAdmissionRequired(false);
     setPhase('prestart');
+    return { inProgress: normalizedAttempt };
   }, [claimNextRenderer, examRoom, params, resumePath, user?.id]);
 
   const bootWithRecovery = useCallback(async () => {
     setPhase('loading'); setError('');
-    try { await boot(); }
+    try {
+      return await boot();
+    }
     catch (caught: any) {
       if (caught?.status === 409 && caught?.detail?.reason === 'admission_required') {
-        setTestData(null); setAttempt(null); setResumeAvailable(false); setAdmissionRequired(true); setPhase('prestart'); return;
+        setTestData(null); setAttempt(null); setResumeAvailable(false); setAdmissionRequired(true); setPhase('prestart'); return null;
       }
-      setError("Unable to load the Listening test. Check your connection and try again."); setPhase('error');
+      setError('Không tải được bài Listening. Kiểm tra kết nối và thử lại.'); setPhase('error');
+      return null;
     }
   }, [boot]);
 
@@ -915,10 +944,15 @@ export function ListeningTestSession() {
       if (nextAttempt.write_guarded) setExamRoom(true);
     } else leaseStateRef.current = 'idle';
     answersRef.current = restored;
-    setAnswers(new Map(restored)); setAttempt(nextAttempt); setResumeAvailable(false);
+    setAnswers(new Map(restored)); setResult(null); setSubmitOpen(false); setSubmitBlocked('');
+    setRoomSubmit({ outcome: 'idle', message: null });
+    setPlaying(false); setPlaybackStarted(false); setAudioEnded(false); setAudioError('');
+    setCurrentTime(0); setAudioReloadKey((value) => value + 1);
+    setAttempt(nextAttempt); setResumeAvailable(false);
     setResumeOffset(Number.isFinite(offset) ? Math.max(0, Number(offset)) : null);
     const firstQuestion = Number(listeningQuestions(nextTest)[0]?.question?.q_num || 0);
     setCurrentQuestion(firstQuestion || null);
+    setActiveSection(Number((nextTest?.sections || [])[0]?.section_num || 1));
     // Embedded mock sections still need an explicit user gesture before a
     // browser may start media. Suppressing this prompt leaves full-test audio
     // with no first-play control because the parent runner cannot call play()
@@ -930,18 +964,18 @@ export function ListeningTestSession() {
   const resume = useCallback(() => {
     if (!attempt) return;
     void enterAttempt(attempt, answersRef.current).catch((caught: any) => {
-      setError("Unable to resume the Listening test. Check your connection and try again."); setPhase('error');
+      setError('Không thể tiếp tục bài Listening. Kiểm tra kết nối và thử lại.'); setPhase('error');
     });
   }, [attempt, enterAttempt]);
 
-  const startFresh = useCallback(async () => {
+  const startFresh = useCallback(async (opts?: { forceFresh?: boolean }) => {
     if (!params) return;
     setPhase('loading');
     try {
       const path = withQuery(`/api/listening/tests/${encodeURIComponent(params.testId)}/attempts`, [['class_item', params.classItem]]);
       const body = { renderer_affinity_protocol: 'claim-v1', purpose: params.sittingId || admissionRequired ? 'mock_delivery' : params.classItem ? 'assigned_practice' : 'practice', ...(params.sittingId ? { mock_sitting_id: params.sittingId } : {}) };
       const started: any = await coreOperationRequest({
-        accountId: user?.id, method: 'POST', path, input: body, fresh: resumeAvailable,
+        accountId: user?.id, method: 'POST', path, input: body, fresh: opts?.forceFresh === true || resumeAvailable,
         acknowledged: (reply: any) => typeof reply?.attempt_id === 'string' && !!reply.attempt_id,
       }, (headers: Record<string, string>) => window.api.postWith(path, body, headers));
       const affinity = await claimNextRenderer(String(started.attempt_id));
@@ -956,8 +990,13 @@ export function ListeningTestSession() {
       setTestData(confirmedTest); setAdmissionRequired(false);
       const ownedAttempt = { ...canonical, renderer_affinity: affinity };
       await enterAttempt(ownedAttempt, listeningAnswersFromRows(canonical.answers), true, confirmedTest);
-    } catch (caught: any) { setError("Unable to start the Listening test. Check your connection and try again."); setPhase('error'); }
+    } catch (caught: any) { setError('Không thể bắt đầu bài Listening. Kiểm tra kết nối và thử lại.'); setPhase('error'); }
   }, [admissionRequired, claimNextRenderer, enterAttempt, params, resumePath, resumeAvailable, user?.id]);
+
+  const retryFromResult = useCallback(async () => {
+    const loaded = await bootWithRecovery();
+    if (loaded && !loaded.inProgress) await startFresh();
+  }, [bootWithRecovery, startFresh]);
 
   useEffect(() => {
     if (phase !== 'prestart' || !params?.mockEmbed || autoEnteredMockRef.current) return;
@@ -1024,7 +1063,7 @@ export function ListeningTestSession() {
         setResult(response); setPhase('capture'); return;
       }
       setResult(response); setPhase('results');
-    } catch (caught: any) { setError("Unable to submit Listening answers. Check your connection and try again."); setPhase('error'); }
+    } catch (caught: any) { setError('Không thể nộp bài Listening. Kiểm tra kết nối và thử lại.'); setPhase('error'); }
   }, [attempt, drillPlayback, flagApi.flush, params?.mockEmbed, phase, testData?.skill_drill_homework, user?.id]);
 
   useEffect(() => {
@@ -1526,7 +1565,7 @@ export function ListeningTestSession() {
     if (audio) audio.volume = Math.min(1, Math.max(0, volume));
   }, [volume, audioReloadKey, testData?.audio_url, phase, examRoom]);
 
-  if (phase === 'results' && testData) return <ResultView result={result} attempt={attempt} test={testData} from={params?.from || null} sittingId={params?.sittingId || null} classItem={params?.classItem} />;
+  if (phase === 'results' && testData) return <ResultView result={result} attempt={attempt} test={testData} from={params?.from || null} sittingId={params?.sittingId || null} classItem={params?.classItem} adminPreview={!!params?.adminPreview} onRetry={!params?.sittingId && !params?.mockEmbed && !params?.adminPreview && params?.from !== 'mock' ? () => { void retryFromResult(); } : undefined} />;
   if (phase === 'capture' && result) return <MockPostTestCapture
     skill="listening"
     envelope={result}
@@ -1657,7 +1696,7 @@ export function ListeningTestSession() {
     </header>
     <main className={`listening-next-shell${['inprogress', 'submitting'].includes(phase) ? ' is-testing' : ''}${params?.adminPreview ? ' is-preview' : ''}`}>
       {phase === 'loading' ? <div className="empty-state">Đang tải bài Listening…</div> : null}
-      {phase === 'error' ? <section className="error-banner" role="alert"><p>{error}</p><div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={() => void bootWithRecovery()}>Retry</button><a className="ft-control-btn ghost" href={backHref}>← Back</a></div></section> : null}
+      {phase === 'error' ? <section className="error-banner" role="alert"><p>{error}</p><div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={() => void bootWithRecovery()}>Thử lại</button><a className="ft-control-btn ghost" href={backHref}>← Về danh sách đề</a></div></section> : null}
       {phase === 'prestart' && admissionRequired ? <section className="ft-prestart"><h1>Listening test</h1><p>Start the test to continue to Listening.</p><div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={() => void startFresh()}>Start test</button><a className="ft-control-btn ghost" href={backHref}>← Back</a></div></section> : null}
       {phase === 'prestart' && testData ? <section className="ft-prestart">
         <p className="eyebrow">{practice ? 'LISTENING PRACTICE' : 'FULL LISTENING TEST'}</p>

@@ -240,13 +240,17 @@ class PlanItem:
     row: dict
 
 
-def build_plan(parsed: ParsedCourse, existing: list[dict], banks_by_code: dict[str, list[str]]):
+def build_plan(parsed: ParsedCourse, existing: list[dict], banks_by_code: dict[str, list[str]],
+               bank_meta: dict[str, dict] | None = None):
     """Return (items, warnings, problems). Any problem means: write nothing.
 
     `existing` are the course's current `course_lessons` rows; `banks_by_code`
     maps a `quiz_banks.code` to the ids that carry it (0 or 2+ is an error).
+    `bank_meta` optionally maps resolved bank id to `{skill_area, is_published}`
+    so non-openable banks emit clear import warnings (D-022).
     """
     problems = list(parsed.problems)
+    extra_warnings: list[str] = []
     seen_code: dict[str, str] = {}
     seen_no: dict[int, str] = {}
     for lesson in parsed.lessons:
@@ -272,6 +276,19 @@ def build_plan(parsed: ParsedCourse, existing: list[dict], banks_by_code: dict[s
                                         + ("không có ngân hàng nào mã này" if not ids else f"{len(ids)} ngân hàng cùng mã, không rõ chọn cái nào")))
             else:
                 bank_id = ids[0]
+                meta = (bank_meta or {}).get(str(bank_id))
+                if meta:
+                    reasons: list[str] = []
+                    if meta.get("skill_area") == "course":
+                        reasons.append("thuộc loại 'course'")
+                    if meta.get("is_published") is False:
+                        reasons.append("chưa xuất bản (is_published = false)")
+                    if reasons:
+                        extra_warnings.append(
+                            f"{lesson.path} ({lesson.lesson_code}): practice_bank_slug "
+                            f"{lesson.practice_bank_slug!r} {' và '.join(reasons)}; "
+                            "học viên sẽ chưa thấy mục luyện tập cho tới khi bộ câu hỏi hợp lệ và được xuất bản"
+                        )
         holder = holder_of_no.get(lesson.lesson_no)
         if holder is not None and holder != lesson.lesson_code:
             problems.append(Problem(lesson.path, None,
@@ -293,6 +310,8 @@ def build_plan(parsed: ParsedCourse, existing: list[dict], banks_by_code: dict[s
             action = "update"
         items.append(PlanItem(action, lesson, row))
 
-    warnings = list(parsed.warnings) + [f"{code}: có trong DB nhưng không có trong thư mục; giữ nguyên, không xoá"
-                for code in sorted(by_code) if code not in seen_code]
+    warnings = list(parsed.warnings) + extra_warnings + [
+        f"{code}: có trong DB nhưng không có trong thư mục; giữ nguyên, không xoá"
+        for code in sorted(by_code) if code not in seen_code
+    ]
     return items, warnings, problems

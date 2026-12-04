@@ -98,6 +98,7 @@ _DELETE_EXPORT = _many(
     user_feedback.created_by
     learner_goal_events.user_id learner_goal_events.student_id
     course_lesson_progress.user_id
+    writing_self_practice_sessions.student_id writing_self_practice_sessions.user_id
     """,
     export=True,
 )
@@ -116,6 +117,7 @@ _DELETE_INTERNAL = _many(
     course_open_alerts.user_id contact_messages.user_id
     trial_accounts.user_id trial_usage.user_id
     trial_writing_submissions.user_id trial_speaking_results.user_id
+    writing_self_practice_daily_quota.user_id writing_self_practice_quota_events.user_id
     """,
     note="internal operational rows, not part of the download",
 )
