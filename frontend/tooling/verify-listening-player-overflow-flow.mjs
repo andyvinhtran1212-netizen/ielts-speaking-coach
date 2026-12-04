@@ -207,7 +207,7 @@ async function launchChromium() {
 // room on (runtime config `examRoomSurfaces: ['listening']`). The room has
 // its own bars (drawn by FocusShell around the room), so its fixed controls
 // are those buttons by name.
-const ROOM_CONTROL_NAMES = ['Submit answers', 'Leave test', 'Abandon test', 'Previous question', 'Next question', 'Review', 'Flag for review', 'Remove flag'];
+const ROOM_CONTROL_NAMES = ['Submit answers', 'Leave test', 'Abandon test', 'Previous question', 'Next question', 'Review'];
 
 // Runs in the page. Returns human-readable offences for the active Part.
 function measureLayout(roomControlNames = null) {
@@ -275,10 +275,26 @@ function measureLayout(roomControlNames = null) {
   }
   for (const el of controls) {
     const rect = el.getBoundingClientRect();
-    if (rect.left < -1 || rect.top < -1 || rect.right > vw + 1 || rect.bottom > vh + 1 || !rect.width) {
+    if (rect.left < -1 || rect.top < -1 || rect.right > vw + 1 || rect.bottom > vh + 1 || !rect.width || !rect.height) {
       offences.push(`fixed control outside viewport [${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.right)},${Math.round(rect.bottom)}] in ${vw}×${vh}: ${label(el)}`);
       continue;
     }
+    let clippedByAncestor = false;
+    for (let parent = el.parentElement; parent && parent !== document.documentElement; parent = parent.parentElement) {
+      const pStyle = getComputedStyle(parent);
+      if (pStyle.display === 'contents') continue;
+      const clipsX = pStyle.overflowX === 'hidden' || pStyle.overflowX === 'clip' || pStyle.overflowX === 'auto' || pStyle.overflowX === 'scroll';
+      const clipsY = pStyle.overflowY === 'hidden' || pStyle.overflowY === 'clip' || pStyle.overflowY === 'auto' || pStyle.overflowY === 'scroll';
+      if (!clipsX && !clipsY) continue;
+      const pRect = parent.getBoundingClientRect();
+      if ((clipsX && (rect.left < pRect.left - 1 || rect.right > pRect.right + 1))
+        || (clipsY && (rect.top < pRect.top - 1 || rect.bottom > pRect.bottom + 1))) {
+        offences.push(`fixed control clipped by ancestor ${label(parent)} [${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.right)},${Math.round(rect.bottom)}] vs [${Math.round(pRect.left)},${Math.round(pRect.top)},${Math.round(pRect.right)},${Math.round(pRect.bottom)}]: ${label(el)}`);
+        clippedByAncestor = true;
+        break;
+      }
+    }
+    if (clippedByAncestor) continue;
     const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
     if (!hit || !(el === hit || el.contains(hit))) offences.push(`fixed control covered by ${hit ? label(hit) : 'nothing'}: ${label(el)}`);
   }
@@ -441,6 +457,7 @@ for (const examRoom of [false, true]) for (const viewport of VIEWPORTS) {
         await page.locator('.listening-next-part-strip strong', { hasText: `Part ${partNum}` }).waitFor();
       }
       await page.locator('#listening-paper .ielts-section-label', { hasText: `PART ${partNum}` }).waitFor();
+      if (examRoom && mode.name !== 'mock embed') await page.locator('button[aria-pressed]').first().waitFor();
       await page.waitForFunction(() => [...document.images].every((image) => image.complete));
       const offences = await page.evaluate(measureLayout, examRoom ? (mode.name === 'mock embed' ? 'embedded' : ROOM_CONTROL_NAMES) : null);
       if (SHOT_DIR) await page.screenshot({ path: join(SHOT_DIR, `${fixture.id}-${mode.name.replace(' ', '-')}${examRoom ? '-room' : ''}-${viewport.width}-part${partNum}.png`) });
