@@ -1657,6 +1657,7 @@ def _ai_feedback_created_map(
         return {}
     best: dict[str, tuple[int, str]] = {}
     for chunk in _chunked_ids(unique_ids, chunk_size):
+        # version-management: inspect all versions so composed human edits don't reset AI wait time (FR-068).
         for f in _paged_table_rows(
             lambda c=chunk: supabase_admin.table("writing_feedback")
             .select("id, essay_id, version, source, model_used, created_at")
