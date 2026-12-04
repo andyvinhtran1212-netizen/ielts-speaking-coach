@@ -99,6 +99,11 @@ class _TableQuery:
         self.filters.append((field, "is_null", value))
         return self
 
+    def or_(self, expression):
+        if expression == "is_self_practice.is.false,self_practice_committed.is.true":
+            self.filters.append(("self_practice_committed", "ne", False))
+        return self
+
     @property
     def not_(self):
         return _NotProxy(self)

@@ -123,6 +123,9 @@ class _TableQuery:
         return self
 
     def or_(self, expression):
+        if expression == "is_self_practice.is.false,self_practice_committed.is.true":
+            self.filters.append(("self_practice_committed", "ne", False))
+            return self
         if expression.startswith(("programme_id.eq.blackeye", "test_id.is.null,")):
             self.blackeye_filters = getattr(self, "blackeye_filters", []) + [expression]
             return self

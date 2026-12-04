@@ -655,11 +655,24 @@ def _aggregate_usage_for_users(
                 for row in student_rows if row.get("id") and row.get("user_id")
             })
 
+        from services.writing_self_practice import (
+            apply_committed_essay_filter,
+            filter_committed_essays,
+            run_committed_essay_filtered,
+        )
+
         essay_user: dict[str, str] = {}
         for student_chunk in _usage_id_chunks(list(student_user)):
-            essay_rows = _usage_paged(
-                lambda student_chunk=student_chunk: supabase_admin.table("writing_essays")
-                .select("id, student_id").in_("student_id", student_chunk)
+            essay_rows = filter_committed_essays(
+                run_committed_essay_filtered(
+                    lambda extra, flt, student_chunk=student_chunk: _usage_paged(
+                        lambda: apply_committed_essay_filter(
+                            supabase_admin.table("writing_essays")
+                            .select(f"id, student_id{extra}").in_("student_id", student_chunk),
+                            flt,
+                        )
+                    )
+                )
             )
             essay_user.update({
                 str(row["id"]): student_user[str(row["student_id"])]

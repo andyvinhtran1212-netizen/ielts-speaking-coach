@@ -354,11 +354,22 @@ def cohort_progress(db, cohort_id: str) -> Dict[str, Any]:
     # shows. Counting deleted rows, or leaving the band blank, would put two
     # admin screens at odds about the same student.
     try:
-        essays = _fetch_by_ids(
-            db, "writing_essays", "id, student_id, created_at, status",
-            "student_id", student_ids,
-            extra=lambda q: q.is_("deleted_at", "null"),
-        )
+        try:
+            essays = _fetch_by_ids(
+                db, "writing_essays", "id, student_id, created_at, status, is_self_practice",
+                "student_id", student_ids,
+                extra=lambda q: q.is_("deleted_at", "null"),
+            )
+        except Exception as exc:
+            from services.writing_self_practice import is_missing_column_error
+            if not is_missing_column_error(exc, "is_self_practice"):
+                raise
+            essays = _fetch_by_ids(
+                db, "writing_essays", "id, student_id, created_at, status",
+                "student_id", student_ids,
+                extra=lambda q: q.is_("deleted_at", "null"),
+            )
+        essays = [e for e in essays if not e.get("is_self_practice")]
         bands = _writing_bands(db, [e["id"] for e in essays])
         for e in essays:
             e["_band"] = bands.get(e["id"])
