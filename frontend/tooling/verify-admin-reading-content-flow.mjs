@@ -42,13 +42,28 @@ await page.route('**/*', async (route) => {
     return json({
       dry_run: true,
       parsed_data: {
-        content_type: 'reading_passage',
-        library: 'l2_skill',
-        slug: 'drop-sample',
-        title: 'Dropped Markdown Passage',
-        word_count: 350,
-        question_count: 5,
-        glossary_count: 2,
+        content_type: 'reading_full_test',
+        library: 'l3_test',
+        test_id: 'AVR-READ-LONG-SLUG-PREVIEW',
+        title: 'Dropped Structured Reading Test',
+        passage_count: 2,
+        total_questions: 13,
+        passages: [
+          {
+            passage_order: 1,
+            slug: 'very-long-unbroken-passage-slug-identifier-for-mobile-overflow-test-part-1',
+            title: 'Passage One Comprehensive Academic Architecture Analysis',
+            word_count: 820,
+            question_count: 6,
+          },
+          {
+            passage_order: 2,
+            slug: 'very-long-unbroken-passage-slug-identifier-for-mobile-overflow-test-part-2',
+            title: 'Passage Two Renewable Grid Engineering Analysis',
+            word_count: 910,
+            question_count: 7,
+          },
+        ],
       },
       validation_errors: [],
       warnings: [],
@@ -81,7 +96,7 @@ await page.getByRole('button', { name: 'Ẩn khỏi web' }).click();
 await page.getByRole('dialog').getByRole('button', { name: 'Xác nhận' }).click();
 await page.getByText('Đã ẩn đề khỏi kho tự luyện.', { exact: true }).waitFor();
 check('mutation visibility đúng endpoint', writes.includes('PATCH /admin/reading/content/tests/AVR-READ-001/visibility'));
-check('sau write có canonical readback riêng rồi reload', requests.filter((value) => value.startsWith('GET /admin/reading/content?')).length >= 3);
+check('sau write có canonical readback riêng rồi reload', requests.filter((value) => value.startsWith('GET /admin/reading/content?') && !value.includes('_rsc=')).length >= 3);
 
 failCanonicalReadback = true;
 await page.getByRole('button', { name: 'Khóa', exact: true }).click();
@@ -154,6 +169,17 @@ check(
   'tổng writes sau 3 lượt kéo-thả và Hủy chỉ gồm đúng 2 POST dry-run import',
   dropWrites.length === 2 && dropWrites.every((v) => v === 'POST /admin/reading/content/import?dry_run=true'),
 );
+
+// Mobile viewport overflow containment (M3: 390px and 320px with structured 5-column L3 preview table).
+for (const width of [390, 320]) {
+  await page.setViewportSize({ width, height: 844 });
+  await dropFile('mobile-overflow-check.md', 'text/markdown');
+  await page.getByRole('heading', { name: 'Sẵn sàng lưu vào thư viện', exact: true }).waitFor();
+  await page.locator('.arc-preview-table').waitFor();
+  const fitsViewport = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  check(`preview bảng L3 5 cột không làm tràn viewport ${width}px`, fitsViewport);
+  await page.getByRole('button', { name: 'Hủy', exact: true }).click();
+}
 
 check('không có lỗi JS', errors.length === 0, errors.join(' | '));
 

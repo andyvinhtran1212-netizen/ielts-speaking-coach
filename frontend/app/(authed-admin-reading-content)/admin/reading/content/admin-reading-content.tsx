@@ -122,9 +122,12 @@ export function AdminReadingContent() {
   };
 
   const dryRunBundle = async (nextTest: File | null, nextSolution: File | null) => {
-    setSingleFile(null); setTestFile(nextTest); setSolutionFile(nextSolution); setImportMode('bundle'); setPreview(null); setImportError(null);
+    setSingleFile(null); setTestFile(null); setSolutionFile(null); setImportMode('bundle'); setPreview(null); setImportError(null);
+    if ((nextTest && !/\.(md|markdown)$/i.test(nextTest.name)) || (nextSolution && !/\.(md|markdown)$/i.test(nextSolution.name))) {
+      return setImportError('Cả file đề và file giải phải là .md hoặc .markdown.');
+    }
+    setTestFile(nextTest); setSolutionFile(nextSolution);
     if (!nextTest || !nextSolution) return;
-    if (![nextTest, nextSolution].every((file) => /\.(md|markdown)$/i.test(file.name))) return setImportError('Cả file đề và file giải phải là .md hoặc .markdown.');
     setBusy(true);
     try {
       const form = new FormData(); form.append('test_file', nextTest); form.append('solution_file', nextSolution);
@@ -192,36 +195,52 @@ export function AdminReadingContent() {
         const deletePath = row.library === 'l3_test'
           ? `/admin/reading/content/tests/${encodeURIComponent(row.slug)}`
           : `/admin/reading/content/passages/${encodeURIComponent(row.slug)}`;
-        const rawDelete = typeof window.api.deleteWith === 'function'
-          ? await window.api.deleteWith<unknown>(deletePath, null, undefined, { rejectUnauthorized: true })
-          : await window.api.delete<unknown>(deletePath);
-        const ack = normalizeDeleteAck(rawDelete, row);
+        let ack: ReturnType<typeof normalizeDeleteAck>;
+        try {
+          const rawDelete = typeof window.api.deleteWith === 'function'
+            ? await window.api.deleteWith<unknown>(deletePath, null, undefined, { rejectUnauthorized: true })
+            : await window.api.delete<unknown>(deletePath);
+          ack = normalizeDeleteAck(rawDelete, row);
+        } catch (error) {
+          const status = statusOf(error);
+          if (status === 404) {
+            setAction(null);
+            setBanner({ kind: 'error', text: `Bài ${row.slug} không tìm thấy (có thể đã bị xóa).` });
+            await load(library, offset, false);
+            return;
+          }
+          if (status === 409) {
+            setAction(null);
+            setBanner({ kind: 'error', text: row.library === 'l3_test' ? `Không thể xóa đề “${row.title}” vì xung đột dữ liệu (${messageOf(error)}).` : 'Bài này thuộc một L3 Full Test — hãy xóa qua tab "L3 Test".' });
+            return;
+          }
+          if (status === 401 || status === 403) {
+            setAction(null);
+            setBanner({ kind: 'error', text: 'Không có quyền xóa (cần đăng nhập admin).' });
+            return;
+          }
+          throw error;
+        }
         if (!ack) throw new Error('ACK xóa nội dung không khớp identity.');
-        const canonical = await findCanonical(row.library as Exclude<Library, ''>, row.slug);
-        if (ack.action === 'archived' ? canonical?.status !== 'archived' : canonical !== null) throw new Error('Canonical readback chưa xác nhận kết quả xóa/archive.');
-        setBanner({ kind: 'success', text: ack.action === 'archived' ? `Đã archive; giữ nguyên ${ack.attemptsPreserved} lượt làm bài.` : 'Đã xóa nội dung khỏi thư viện.' });
+        setAction(null);
+        try {
+          const canonical = await findCanonical(row.library as Exclude<Library, ''>, row.slug);
+          if (ack.action === 'archived' ? canonical?.status !== 'archived' : canonical !== null) {
+            throw new Error('Canonical readback chưa xác nhận kết quả xóa/archive.');
+          }
+          await load(library, offset, false);
+          setBanner({ kind: 'success', text: ack.action === 'archived' ? `Đã archive; giữ nguyên ${ack.attemptsPreserved} lượt làm bài.` : 'Đã xóa nội dung khỏi thư viện.' });
+        } catch (error) {
+          const verb = ack.action === 'archived' ? 'archive' : 'xóa';
+          setBanner({
+            kind: 'info',
+            text: `Đã nhận ACK ${verb} “${row.title}”, nhưng chưa đọc lại được trạng thái canonical (${messageOf(error)}). Hãy làm mới thư viện để xác minh.`,
+          });
+        }
+        return;
       }
       setAction(null); await load(library, offset, false);
     } catch (error) {
-      if (action.kind === 'delete') {
-        const status = statusOf(error);
-        if (status === 404) {
-          setAction(null);
-          setBanner({ kind: 'error', text: `Bài ${row.slug} không tìm thấy (có thể đã bị xóa).` });
-          await load(library, offset, false);
-          return;
-        }
-        if (status === 409) {
-          setAction(null);
-          setBanner({ kind: 'error', text: row.library === 'l3_test' ? `Không thể xóa đề “${row.title}” vì xung đột dữ liệu (${messageOf(error)}).` : 'Bài này thuộc một L3 Full Test — hãy xóa qua tab "L3 Test".' });
-          return;
-        }
-        if (status === 401 || status === 403) {
-          setAction(null);
-          setBanner({ kind: 'error', text: 'Không có quyền xóa (cần đăng nhập admin).' });
-          return;
-        }
-      }
       setBanner({ kind: 'error', text: messageOf(error) });
     }
     finally { setBusy(false); }
@@ -283,8 +302,8 @@ export function AdminReadingContent() {
     <section className="arc-import" aria-labelledby="arc-import-title">
       <div className="arc-section-head"><div><p>01 · Import & kiểm định</p><h2 id="arc-import-title">Dry-run trước, commit sau</h2></div><a href="https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/blob/main/docs/clusters/20_x/reading_content_format_v2.md" target="_blank" rel="noreferrer">Xem đặc tả ↗</a></div>
       <div className="arc-import-grid">
-        <article><div className="arc-import-card__head"><span>1 FILE</span><div><h3>L1 / L2 / L3 YAML</h3><p>Idempotent theo slug hoặc test_id.</p></div></div><label className="arc-file" onDragOver={(event) => { event.preventDefault(); }} onDrop={(event) => { event.preventDefault(); if (busy) return; const file = event.dataTransfer?.files?.[0]; if (file) void dryRunSingle(file); }}><strong>{singleFile?.name || 'Chọn file Markdown'}</strong><span>.md hoặc .markdown</span><input type="file" accept=".md,.markdown,text/markdown" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) void dryRunSingle(file); }} /></label><a download href="/templates/reading/l2-a2-detail-emperor-penguins.md">Tải khuôn mẫu L1/L2</a></article>
-        <article><div className="arc-import-card__head"><span>2 FILE</span><div><h3>Full test đề + giải</h3><p>Ghép answer key, bản dịch và giải chi tiết.</p></div></div><div className="arc-bundle-files"><label>File đề<input type="file" accept=".md,.markdown,text/markdown" disabled={busy} onChange={(event) => void dryRunBundle(event.target.files?.[0] || null, solutionFile)} /><span>{testFile?.name || 'Chưa chọn'}</span></label><label>File giải<input type="file" accept=".md,.markdown,text/markdown" disabled={busy} onChange={(event) => void dryRunBundle(testFile, event.target.files?.[0] || null)} /><span>{solutionFile?.name || 'Chưa chọn'}</span></label></div><label className="arc-check"><input type="checkbox" checked={mini} onChange={(event) => setMini(event.target.checked)} /> Đây là Mini test (1 passage)</label></article>
+        <article><div className="arc-import-card__head"><span>1 FILE</span><div><h3>L1 / L2 / L3 YAML</h3><p>Idempotent theo slug hoặc test_id.</p></div></div><label className="arc-file" onDragOver={(event) => { event.preventDefault(); }} onDrop={(event) => { event.preventDefault(); if (busy) return; const file = event.dataTransfer?.files?.[0]; if (file) void dryRunSingle(file); }}><strong>{singleFile?.name || 'Chọn file Markdown'}</strong><span>.md hoặc .markdown</span><input type="file" accept=".md,.markdown,text/markdown" disabled={busy} onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void dryRunSingle(file); }} /></label><a download href="/templates/reading/l2-a2-detail-emperor-penguins.md">Tải khuôn mẫu L1/L2</a></article>
+        <article><div className="arc-import-card__head"><span>2 FILE</span><div><h3>Full test đề + giải</h3><p>Ghép answer key, bản dịch và giải chi tiết.</p></div></div><div className="arc-bundle-files"><label>File đề<input type="file" accept=".md,.markdown,text/markdown" disabled={busy} onChange={(event) => { const file = event.currentTarget.files?.[0] || null; event.currentTarget.value = ''; void dryRunBundle(file, solutionFile); }} /><span>{testFile?.name || 'Chưa chọn'}</span></label><label>File giải<input type="file" accept=".md,.markdown,text/markdown" disabled={busy} onChange={(event) => { const file = event.currentTarget.files?.[0] || null; event.currentTarget.value = ''; void dryRunBundle(testFile, file); }} /><span>{solutionFile?.name || 'Chưa chọn'}</span></label></div><label className="arc-check"><input type="checkbox" checked={mini} onChange={(event) => setMini(event.target.checked)} /> Đây là Mini test (1 passage)</label></article>
       </div>
       {busy && !preview && <div className="arc-import-state" role="status">Đang phân tích nội dung…</div>}
       {importError && <div className="arc-import-state is-error" role="alert">{importError}</div>}

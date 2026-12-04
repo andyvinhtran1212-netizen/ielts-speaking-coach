@@ -435,7 +435,7 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
       await waitFor(() => expect(nav.replaced.some((target) => target.startsWith('/admin/mfa?next='))).toBe(true));
 
-      // 4) Rejecting an invalid replacement file (.txt) clears the prior valid preview / Save button so zero stale commits can fire.
+      // 4) File inputs clear `.value` so re-selecting original valid file works after invalid replacement (single + bundle), and post-ACK delete readback 403 keeps ACK banner without misreporting 403 refusal.
       cleanup();
       const upload = vi.fn().mockResolvedValue({
         dry_run: true,
@@ -443,21 +443,35 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
         validation_errors: [],
         warnings: [],
       });
+      const getMock = vi.fn(async (url: string) => {
+        if (url.includes('identity=')) {
+          throw Object.assign(new Error('Forbidden'), { status: 403 });
+        }
+        return { items: [l3], total: 1, limit: 25, offset: 0 };
+      });
+      const deleteWith = vi.fn().mockResolvedValue({
+        action: 'archived',
+        test_id: 'test-conflict',
+        attempts_preserved: 2,
+      });
       Object.defineProperty(window, 'api', {
         configurable: true,
         writable: true,
         value: {
-          get: vi.fn(async () => ({ items: [l3], total: 1, limit: 25, offset: 0 })),
+          get: getMock,
           upload,
+          deleteWith,
         },
       });
       const previewView = render(<AdminReadingContent />);
       await screen.findByText('L3 Conflict Test');
       const fileInput = previewView.container.querySelector('.arc-file input[type="file"]') as HTMLInputElement;
+      const singleClearSpy = vi.spyOn(fileInput, 'value', 'set');
       const validMd = new File(['# Sample'], 'sample.md', { type: 'text/markdown' });
       fireEvent.change(fileInput, { target: { files: [validMd] } });
       expect(await screen.findByRole('heading', { name: 'Sẵn sàng lưu vào thư viện' })).toBeTruthy();
       expect(screen.getByRole('button', { name: 'Lưu và xác minh' })).toBeTruthy();
+      expect(singleClearSpy).toHaveBeenCalledWith('');
       expect(upload).toHaveBeenCalledTimes(1);
 
       const badTxt = new File(['plain'], 'notes.txt', { type: 'text/plain' });
@@ -466,6 +480,42 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
       expect(screen.queryByRole('heading', { name: 'Sẵn sàng lưu vào thư viện' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Lưu và xác minh' })).toBeNull();
       expect(upload).toHaveBeenCalledTimes(1);
+
+      // Re-selecting the same valid file triggers a fresh dry-run and restores Save.
+      fireEvent.change(fileInput, { target: { files: [validMd] } });
+      expect(await screen.findByRole('heading', { name: 'Sẵn sàng lưu vào thư viện' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Lưu và xác minh' })).toBeTruthy();
+      expect(upload).toHaveBeenCalledTimes(2);
+
+      // Bundle dry-run: invalid replacement clears testFile/solutionFile/preview + resets input values; re-selection works.
+      const bundleInputs = Array.from(previewView.container.querySelectorAll('.arc-bundle-files input[type="file"]')) as HTMLInputElement[];
+      const bundleTestClearSpy = vi.spyOn(bundleInputs[0], 'value', 'set');
+      const bundleSolClearSpy = vi.spyOn(bundleInputs[1], 'value', 'set');
+      const validTest = new File(['# Test'], 'test.md', { type: 'text/markdown' });
+      const validSol = new File(['# Solution'], 'sol.md', { type: 'text/markdown' });
+      fireEvent.change(bundleInputs[0], { target: { files: [validTest] } });
+      fireEvent.change(bundleInputs[1], { target: { files: [validSol] } });
+      await waitFor(() => expect(upload).toHaveBeenCalledTimes(3));
+      expect(bundleTestClearSpy).toHaveBeenCalledWith('');
+      expect(bundleSolClearSpy).toHaveBeenCalledWith('');
+
+      fireEvent.change(bundleInputs[0], { target: { files: [badTxt] } });
+      expect(await screen.findByText('Cả file đề và file giải phải là .md hoặc .markdown.')).toBeTruthy();
+      expect(screen.queryByRole('heading', { name: 'Sẵn sàng lưu vào thư viện' })).toBeNull();
+      expect(screen.queryByText('test.md')).toBeNull();
+      expect(screen.queryByText('sol.md')).toBeNull();
+
+      fireEvent.change(bundleInputs[0], { target: { files: [validTest] } });
+      fireEvent.change(bundleInputs[1], { target: { files: [validSol] } });
+      await waitFor(() => expect(upload).toHaveBeenCalledTimes(4));
+      expect(await screen.findByRole('button', { name: 'Lưu và xác minh' })).toBeTruthy();
+
+      // Post-ACK DELETE readback 403 closes dialog and reports ACK + readback warning (never "Không có quyền xóa").
+      fireEvent.click(within(within(previewView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Xóa' }));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+      expect(await screen.findByText(/Đã nhận ACK archive “L3 Conflict Test”, nhưng chưa đọc lại được trạng thái canonical/)).toBeTruthy();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.queryByText('Không có quyền xóa (cần đăng nhập admin).')).toBeNull();
     } finally {
       window.removeEventListener('aver:session-expired', onExpired);
       vi.unstubAllGlobals();
