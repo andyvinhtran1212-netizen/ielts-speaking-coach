@@ -147,8 +147,7 @@ def instructor_owned_essay_ids(me: Any) -> list[str]:
         try:
             e = (
                 supabase_admin.table("writing_essays")
-                .select("id, is_self_practice").in_("student_id", student_ids)
-                .neq("is_self_practice", True).execute()
+                .select("id, is_self_practice").in_("student_id", student_ids).execute()
             )
             owned |= {r["id"] for r in (e.data or []) if r.get("id") and not r.get("is_self_practice")}
         except Exception as exc:
@@ -174,7 +173,7 @@ class _EssayScoped:
 
     def select(self, *cols: str, **kw: Any):
         sel = cols if cols else ("*",)
-        return supabase_admin.table("writing_essays").select(*sel, **kw).in_("id", self._owned).neq("is_self_practice", True)
+        return supabase_admin.table("writing_essays").select(*sel, **kw).in_("id", self._owned)
 
 
 def instructor_essays(me: Any) -> _EssayScoped:
