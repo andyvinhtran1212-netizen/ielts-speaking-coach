@@ -114,6 +114,7 @@ type PageState = {
   pbRendered: boolean;
   pbFilter: string;
   selfPractice: SelfPracticeEligibility | null;
+  selfPracticeLoading: boolean;
   writingPermitted: boolean;
   dead: boolean;
   generation: number;
@@ -133,7 +134,7 @@ function createPageState(): PageState {
   return {
     allEssays: [], currentFilter: 'all', allTips: [], tipsLoaded: false,
     tipFilter: 'all', tipTypeFilter: 'all', allPrompts: [], pbRendered: false,
-    pbFilter: 'all', selfPractice: null, writingPermitted: true, dead: false, generation: 0,
+    pbFilter: 'all', selfPractice: null, selfPracticeLoading: false, writingPermitted: true, dead: false, generation: 0,
     tipsRequest: 0, promptRequest: 0, contentNavigation: null,
   };
 }
@@ -910,6 +911,11 @@ async function loadPromptBank(api: any, ps: PageState, ms?: ModalState) {
     const btn = $('tab-prompt-bank');
     if (btn) btn.hidden = !enabled || ps.allPrompts.length === 0;
     renderPromptBank(ps, ms);
+    if (enabled && ps.allPrompts.length > 0 && !ps.selfPractice && !ps.selfPracticeLoading) {
+      void fetchSelfPracticeEligibility($, ps).then((elig) => {
+        if (!ps.dead && ps.generation === generation && ps.pbRendered && elig) renderPromptBank(ps, ms);
+      });
+    }
     if (!enabled) {
       const list = $('pb-list');
       if (list) list.textContent = 'Kho đề hiện chưa được bật.';
@@ -2612,7 +2618,14 @@ export function WritingBehavior() {
           attachPromptModalSelfPracticeAction(item, ms);
         },
         prepare: kind => kind === 'tip' ? waitForTipRenderer(getTipRenderer) : Promise.resolve(),
-        selectTab: tab => setTabActive(tab, ps, api),
+        selectTab: tab => {
+          setTabActive(tab, ps, api);
+          if (tab === 'prompt-bank' && !ps.selfPractice && !ps.selfPracticeLoading) {
+            void fetchSelfPracticeEligibility($, ps).then((elig) => {
+              if (!ps.dead && ps.pbRendered && elig) renderPromptBank(ps, ms);
+            });
+          }
+        },
         filters: () => ({ tipFilter: ps.tipFilter, tipTypeFilter: ps.tipTypeFilter, pbFilter: ps.pbFilter }),
         restoreFilters: filters => {
           Object.assign(ps, { tipFilter: filters.tipFilter, tipTypeFilter: filters.tipTypeFilter, pbFilter: filters.pbFilter });
@@ -2727,18 +2740,21 @@ export function WritingBehavior() {
       // Off the critical path: this read only decides whether the hidden "Kho
       // đề" tab appears, so it no longer competes with the two lists above.
       const urlParams = new URLSearchParams(window.location.search);
-      const eligPromise = fetchSelfPracticeEligibility($, ps).then((elig) => {
-        if (isCurrent() && ps.pbRendered) renderPromptBank(ps, ms);
-        return elig;
-      });
-      if (urlParams.get('tab') !== 'prompt-bank') void loadPromptBank(api, ps, ms).catch(() => {});
+      const wantsPromptBank = urlParams.get('tab') === 'prompt-bank';
+      const requestedSelfPracticePrompt = urlParams.get('self_practice_prompt_id');
+      const eligPromise = (wantsPromptBank || requestedSelfPracticePrompt)
+        ? fetchSelfPracticeEligibility($, ps).then((elig) => {
+            if (isCurrent() && ps.pbRendered) renderPromptBank(ps, ms);
+            return elig;
+          })
+        : Promise.resolve(null);
+      if (!wantsPromptBank) void loadPromptBank(api, ps, ms).catch(() => {});
       hideSubmissionNotice();
       if (ms.accountId) await reconcilePendingSubmissions(ms.accountId, api, ms);
       if (!isCurrent()) return;
       await applyWritingPermissionGating(permissionsPromise, isCurrent);
       if (!isCurrent()) return;
-      const requestedAssignment = urlParams.get('assignment_id');
-      const requestedSelfPracticePrompt = urlParams.get('self_practice_prompt_id');
+      const requestedAssignment = new URLSearchParams(window.location.search).get('assignment_id');
       if (requestedAssignment) {
         // Reload may recover a saved intent; URL presence alone must not mint
         // a new strict-admission nonce without an explicit learner action.

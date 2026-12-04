@@ -525,15 +525,17 @@ def _release_quota_lease(
     request_id: str,
     lease_generation: Optional[int],
     essay_id: Optional[str] = None,
-) -> None:
+) -> Optional[str]:
     try:
-        supabase_admin.rpc("fn_writing_self_practice_release", {
+        res = supabase_admin.rpc("fn_writing_self_practice_release", {
             "p_request_id": request_id,
             "p_lease_generation": lease_generation,
             "p_essay_id": essay_id,
         }).execute()
+        return _unwrap_rpc(res.data).get("status")
     except Exception as exc:  # noqa: BLE001 — best-effort cleanup
         logger.warning("[self-practice] quota release failed req=%s gen=%s: %s", request_id, lease_generation, exc)
+        return None
 
 
 def _rollback_orphan_essay(essay_id: str) -> None:
@@ -693,29 +695,117 @@ def _persist_flagged_self_practice(
     )
 
 
-def _recover_committed_after_transport_error(session_id: str, request_id: str, essay_id: str) -> bool:
+def _read_commit_probe_rows(session_id: str, request_id: str) -> tuple[Optional[dict], Optional[dict]]:
+    evts = (
+        supabase_admin.table("writing_self_practice_quota_events")
+        .select("state, essay_id, lease_generation")
+        .eq("request_id", str(request_id))
+        .limit(1)
+        .execute()
+    ).data or []
+    srows = (
+        supabase_admin.table("writing_self_practice_sessions")
+        .select("status, essay_id, submit_request_id, submit_lease_generation")
+        .eq("id", str(session_id))
+        .limit(1)
+        .execute()
+    ).data or []
+    return (evts[0] if evts else None), (srows[0] if srows else None)
+
+
+def _classify_commit_probe(
+    evt: Optional[dict],
+    sess_row: Optional[dict],
+    *,
+    request_id: str,
+    essay_id: str,
+    lease_generation: int,
+) -> tuple[str, Optional[str]]:
+    if evt and evt.get("state") == "committed" and (
+        str(evt.get("essay_id") or "") == str(essay_id) or evt.get("essay_id")
+    ):
+        return "committed", str(evt.get("essay_id") or essay_id)
+    if (
+        sess_row
+        and sess_row.get("status") == "submitted"
+        and sess_row.get("essay_id")
+        and (
+            str(sess_row.get("submit_request_id") or "") == str(request_id)
+            or str(sess_row.get("essay_id") or "") == str(essay_id)
+        )
+    ):
+        return "committed", str(sess_row["essay_id"])
+    if not sess_row:
+        return "unknown", None
+
+    # Lease was already revoked, refunded, or superseded by another generation:
+    # fn_writing_self_practice_commit refuses stale_lease, so DB cannot commit it.
+    evt_gen = evt.get("lease_generation") if evt else None
+    sess_gen = sess_row.get("submit_lease_generation")
+    if (
+        evt is None
+        or evt.get("state") == "refunded"
+        or evt_gen != lease_generation
+        or sess_row.get("status") != "submitting"
+        or str(sess_row.get("submit_request_id") or "") != str(request_id)
+        or sess_gen != lease_generation
+    ):
+        return "confirmed_uncommitted", None
+    return "lease_still_active", None
+
+
+def _probe_commit_outcome_after_transport_error(
+    session_id: str,
+    request_id: str,
+    essay_id: str,
+    lease_generation: int,
+) -> tuple[str, Optional[str]]:
+    """Classify ambiguous commit RPC error as committed / confirmed_uncommitted / unknown.
+
+    Only returns 'confirmed_uncommitted' when the lease is already revoked/superseded
+    OR an atomic fn_writing_self_practice_release(..., p_lease_generation) succeeds
+    under PG row locks, proving commit did not and cannot win for this generation.
+    """
     try:
-        evts = (
-            supabase_admin.table("writing_self_practice_quota_events")
-            .select("state, essay_id")
-            .eq("request_id", str(request_id))
-            .limit(1)
-            .execute()
-        ).data or []
-        if evts and evts[0].get("state") == "committed" and str(evts[0].get("essay_id")) == str(essay_id):
-            return True
-        srows = (
-            supabase_admin.table("writing_self_practice_sessions")
-            .select("status, essay_id, submit_request_id")
-            .eq("id", str(session_id))
-            .limit(1)
-            .execute()
-        ).data or []
-        if srows and srows[0].get("status") == "submitted" and str(srows[0].get("essay_id")) == str(essay_id):
-            return True
+        evt, sess_row = _read_commit_probe_rows(session_id, request_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[self-practice] canonical readback failed req=%s: %s", request_id, exc)
-    return False
+        return "unknown", None
+
+    verdict, resolved_essay_id = _classify_commit_probe(
+        evt, sess_row, request_id=request_id, essay_id=essay_id, lease_generation=lease_generation
+    )
+    if verdict != "lease_still_active":
+        return verdict, resolved_essay_id
+
+    # Lease still appears held in reserved/submitting; serialize with any in-flight
+    # commit via PG FOR UPDATE inside fn_writing_self_practice_release before cleanup.
+    try:
+        release_res = supabase_admin.rpc("fn_writing_self_practice_release", {
+            "p_request_id": str(request_id),
+            "p_lease_generation": int(lease_generation),
+            "p_essay_id": None,
+        }).execute()
+        rel_status = _unwrap_rpc(release_res.data).get("status")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[self-practice] guarded release probe failed req=%s: %s", request_id, exc)
+        return "unknown", None
+
+    if rel_status in ("refunded", "already_refunded"):
+        return "confirmed_uncommitted", None
+
+    try:
+        evt2, sess_row2 = _read_commit_probe_rows(session_id, request_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[self-practice] post-stale-release readback failed req=%s: %s", request_id, exc)
+        return "unknown", None
+
+    verdict2, resolved2 = _classify_commit_probe(
+        evt2, sess_row2, request_id=request_id, essay_id=essay_id, lease_generation=lease_generation
+    )
+    if verdict2 in ("committed", "confirmed_uncommitted"):
+        return verdict2, resolved2
+    return "unknown", None
 
 
 async def submit_session(
@@ -882,6 +972,7 @@ async def submit_session(
             raise _credit_http_error(exc) from None
 
     commit_recovered = False
+    recovered_essay_id: Optional[str] = None
     commit: dict = {}
     try:
         commit_raw = await asyncio.to_thread(
@@ -897,13 +988,30 @@ async def submit_session(
         commit = _unwrap_rpc(commit_raw)
     except Exception as exc:
         logger.error("[self-practice] commit RPC error session=%s essay=%s: %s", session_id, essay_id, exc)
-        if await asyncio.to_thread(_recover_committed_after_transport_error, str(session_id), str(request_id), essay_id):
+        outcome, recovered_essay_id = await asyncio.to_thread(
+            _probe_commit_outcome_after_transport_error,
+            str(session_id),
+            str(request_id),
+            essay_id,
+            lease_generation,
+        )
+        if outcome == "committed":
             commit_recovered = True
-        else:
+        elif outcome == "confirmed_uncommitted":
             await credits.release_if_open(credit_hold, "request_failed")
             await asyncio.to_thread(_rollback_orphan_essay, essay_id)
             await asyncio.to_thread(_release_quota_lease, request_id=str(request_id), lease_generation=lease_generation)
             raise HTTPException(500, "Không nộp được bài. Vui lòng thử lại.")
+        else:
+            return JSONResponse(
+                status_code=202,
+                content={
+                    "status": "submitting",
+                    "session_id": str(session_id),
+                    "request_id": str(request_id),
+                    "message": "Chưa xác nhận được kết quả nộp bài. Đang đối soát lại theo mã yêu cầu.",
+                },
+            )
 
     if not commit_recovered and commit.get("status") != "committed":
         await credits.release_if_open(credit_hold, "request_failed")
@@ -913,7 +1021,7 @@ async def submit_session(
             {"error_code": commit.get("status") or "stale_lease", "message": "Phiên nộp bài đã hết hạn hoặc được xử lý ở yêu cầu khác."},
         )
 
-    final_essay_id = str(commit.get("essay_id") or essay_id)
+    final_essay_id = str(recovered_essay_id or commit.get("essay_id") or essay_id)
     job_id = str(commit["job_id"]) if commit.get("job_id") else None
     try:
         dispatched_job = await asyncio.to_thread(
@@ -949,6 +1057,24 @@ async def get_submission_reconciliation(
         return await asyncio.to_thread(
             _replay_from_session,
             sess,
+            user_id=user_id,
+            request_id=request_id,
+            explicit_essay_text=None,
+            background_tasks=background_tasks,
+        )
+    evts = await asyncio.to_thread(
+        lambda: supabase_admin.table("writing_self_practice_quota_events")
+        .select("state, essay_id, session_id")
+        .eq("request_id", str(request_id))
+        .limit(1)
+        .execute()
+        .data or []
+    )
+    if evts and str(evts[0].get("session_id") or "") == str(session_id) and evts[0].get("state") == "committed" and evts[0].get("essay_id"):
+        patched_sess = {**sess, "status": "submitted", "submit_request_id": str(request_id), "essay_id": evts[0]["essay_id"]}
+        return await asyncio.to_thread(
+            _replay_from_session,
+            patched_sess,
             user_id=user_id,
             request_id=request_id,
             explicit_essay_text=None,

@@ -1372,7 +1372,7 @@ body.av-page .hover\:text-white:hover {
   border-radius: var(--av-radius-md);
   border: 1px solid var(--av-primary);
   background: var(--av-primary);
-  color: var(--av-text-on-primary, #fff);
+  color: var(--av-text-on-primary);
   font-size: var(--av-fs-sm);
   font-weight: var(--av-fw-semibold);
   cursor: pointer;

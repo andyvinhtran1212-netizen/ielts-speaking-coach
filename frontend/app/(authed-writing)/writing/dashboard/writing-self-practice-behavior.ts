@@ -68,6 +68,7 @@ export async function fetchSelfPracticeEligibility(
   ps: any,
 ): Promise<SelfPracticeEligibility | null> {
   const generation = ps.generation;
+  ps.selfPracticeLoading = true;
   try {
     const raw = await getBrowserJson('/api/writing/self-practice/eligibility');
     if (ps.dead || ps.generation !== generation) return null;
@@ -81,6 +82,8 @@ export async function fetchSelfPracticeEligibility(
       renderSelfPracticeBanner($, null);
     }
     return null;
+  } finally {
+    if (ps.generation === generation) ps.selfPracticeLoading = false;
   }
 }
 

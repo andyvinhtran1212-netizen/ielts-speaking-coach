@@ -385,13 +385,21 @@ class _FakeStore:
             return {"status": "not_found"}
         if evt["state"] == "refunded":
             return {"status": "already_refunded"}
-        if evt["state"] == "reserved":
-            if gen is not None and int(evt["lease_generation"]) != int(gen):
+        if gen is not None:
+            if evt["state"] != "reserved" or int(evt["lease_generation"]) != int(gen):
                 return {"status": "stale_lease"}
             sess = next((s for s in self.tables["writing_self_practice_sessions"] if str(s["id"]) == str(evt["session_id"])), None)
-            if sess and sess["status"] == "submitting" and str(sess.get("submit_request_id")) == str(evt["request_id"]):
+            if not sess or int(sess.get("submit_lease_generation") or 0) != int(gen):
+                return {"status": "stale_lease"}
+            if sess["status"] == "submitting":
                 sess["status"] = "in_progress"
+                sess["submit_request_id"] = None
                 sess["submit_lease_expires_at"] = None
+        elif eid is not None:
+            if evt["state"] != "committed" or str(evt.get("essay_id")) != str(eid):
+                return {"status": "stale_lease"}
+        else:
+            return {"status": "stale_lease"}
         evt["state"] = "refunded"
         qrow = self._get_quota_row(evt["user_id"], evt["quota_date"])
         qrow["used_count"] = max(qrow["used_count"] - 1, 0)
@@ -703,6 +711,72 @@ async def test_concurrent_submit_commit_transport_recovery_and_cas_dispatch(env)
     assert env.grader_calls - before == 1
 
 
+def test_commit_unknown_readback_failure_preserves_essay_credit_and_job_until_reconcile(env):
+    env.metering = True
+    with TestClient(app) as client:
+        sid = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_OK}).json()["session_id"]
+
+    # 1. Commit succeeds in PG then response drops AND first readback fails -> outcome='unknown'.
+    #    Must keep essay + credit hold + writing_jobs intact and return 202 for request_id reconciliation.
+    req_unknown = str(uuid4())
+
+    def commit_writes_then_raises(params):
+        res = env.store._rpc_commit(params)
+        raise RuntimeError(f"Simulated commit response drop {res['essay_id']}")
+
+    env.store.rpc_handlers["fn_writing_self_practice_commit"] = commit_writes_then_raises
+    env.store.fail_table = ("writing_self_practice_quota_events", "select")
+    with TestClient(app) as client:
+        r_unknown = client.post(
+            f"/api/writing/self-practice/sessions/{sid}/submit",
+            headers=_AUTH,
+            json={"essay_text": _VALID_TEXT, "request_id": req_unknown},
+        )
+    assert r_unknown.status_code == 202, r_unknown.text
+    assert r_unknown.json()["status"] == "submitting"
+    assert len(env.store.tables["writing_essays"]) == 1
+    assert len(env.store.tables["writing_jobs"]) == 1
+    assert env.released_holds == []
+    assert env.store.tables["writing_self_practice_daily_quota"][0]["used_count"] == 1
+    committed_essay_id = env.store.tables["writing_essays"][0]["id"]
+
+    # 2. Next reconciliation read succeeds -> resolves the same committed essay, credit hold, and job.
+    env.store.fail_table = None
+    env.store.rpc_handlers.pop("fn_writing_self_practice_commit", None)
+    with TestClient(app) as client:
+        r_reconcile = client.get(
+            f"/api/writing/self-practice/sessions/{sid}/submission",
+            params={"request_id": req_unknown},
+            headers=_AUTH,
+        )
+    assert r_reconcile.status_code == 200, r_reconcile.text
+    assert r_reconcile.json()["essay_id"] == committed_essay_id
+    assert len(env.store.tables["writing_essays"]) == 1
+    assert len(env.store.tables["writing_jobs"]) == 1
+    assert env.released_holds == []
+    assert env.grader_calls == 1
+
+    # 3. Confirmed uncommitted (commit aborted before write, lease revoked by guarded release) -> cleans up cleanly.
+    with TestClient(app) as client:
+        sid2 = client.post("/api/writing/self-practice/sessions", headers=_AUTH, json={"prompt_id": P_OK}).json()["session_id"]
+
+    def commit_aborts_before_write(_params):
+        raise RuntimeError("Simulated pre-commit transport failure")
+
+    env.store.rpc_handlers["fn_writing_self_practice_commit"] = commit_aborts_before_write
+    with TestClient(app) as client:
+        r_uncommitted = client.post(
+            f"/api/writing/self-practice/sessions/{sid2}/submit",
+            headers=_AUTH,
+            json={"essay_text": _VALID_TEXT, "request_id": str(uuid4())},
+        )
+    assert r_uncommitted.status_code == 500
+    assert len(env.store.tables["writing_essays"]) == 1  # only essay from case 1 remains
+    assert len(env.released_holds) == 1
+    assert env.store.tables["writing_self_practice_daily_quota"][0]["used_count"] == 1
+    env.store.rpc_handlers.pop("fn_writing_self_practice_commit", None)
+
+
 def test_stale_lease_rolls_back_orphan_and_terminal_fail_refunds_quota(env, monkeypatch):
     env.metering = True
     with TestClient(app) as client:
@@ -795,11 +869,39 @@ def test_isolation_my_essays_retry_fallback_and_pre515_safety(env):
         d_exam = client.get(f"/api/writing/my-essays/{e_exam}", headers=_AUTH).json()["essay"]
         assert d_exam["retry_eligible"] is False and d_exam["retry_prompt_id"] is None
 
-    # Pre-515 DB simulation: queries degrade gracefully without 500
+    # Pre-515 DB simulation: queries degrade gracefully without 500 AND
+    # ai_instant class delivery still transitions graded -> delivered with metering on.
     env.store.simulate_pre_515 = True
+    env.metering = True
+    e_pre515 = str(uuid4())
+    env.store.tables["writing_essays"].append({
+        "id": e_pre515, "student_id": S1, "task_type": "task2", "prompt_text": "Pre515",
+        "essay_text": _VALID_TEXT, "status": "graded", "review_mode": "ai_instant",
+        "created_at": "2026-12-04T04:00:00Z", "analysis_level": 3,
+        "selected_model": "gemini-3.5-flash", "word_count": 60, "deleted_at": None,
+    })
     assert instructor_access.instructor_owned_essay_ids("inst-1")
     with TestClient(app) as client:
         assert client.get("/api/writing/my-essays", headers=_AUTH).status_code == 200
+    essay_service._settle_writing_credit_after_grade(e_pre515)
+    assert next(e for e in env.store.tables["writing_essays"] if e["id"] == e_pre515)["status"] == "delivered"
+
+    # Also verify pre-515 ai_instant delivery when WRITING_SELF_PRACTICE_ENABLED=False
+    from config import settings as cfg_settings
+    prev_sp = cfg_settings.WRITING_SELF_PRACTICE_ENABLED
+    cfg_settings.WRITING_SELF_PRACTICE_ENABLED = False
+    try:
+        e_pre515_off = str(uuid4())
+        env.store.tables["writing_essays"].append({
+            "id": e_pre515_off, "student_id": S1, "task_type": "task2", "prompt_text": "Pre515Off",
+            "essay_text": _VALID_TEXT, "status": "graded", "review_mode": "ai_instant",
+            "created_at": "2026-12-04T04:05:00Z", "analysis_level": 3,
+            "selected_model": "gemini-3.5-flash", "word_count": 60, "deleted_at": None,
+        })
+        essay_service._settle_writing_credit_after_grade(e_pre515_off)
+        assert next(e for e in env.store.tables["writing_essays"] if e["id"] == e_pre515_off)["status"] == "delivered"
+    finally:
+        cfg_settings.WRITING_SELF_PRACTICE_ENABLED = prev_sp
 
 
 def test_flagged_spam_legacy_code_and_admin_queue_filters(env):

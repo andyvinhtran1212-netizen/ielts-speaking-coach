@@ -653,10 +653,25 @@ def _settle_writing_credit_after_grade(essay_id: str) -> None:
             return
         if metering_on:
             credits.commit_for_resource(WRITING_CREDIT_RESOURCE, essay_id)
-        rows = (
-            supabase_admin.table("writing_essays").select("review_mode, is_self_practice")
-            .eq("id", essay_id).limit(1).execute()
-        ).data or []
+        if settings.WRITING_SELF_PRACTICE_ENABLED:
+            try:
+                rows = (
+                    supabase_admin.table("writing_essays").select("review_mode, is_self_practice")
+                    .eq("id", essay_id).limit(1).execute()
+                ).data or []
+            except Exception as exc:
+                from services.writing_self_practice import is_missing_column_error
+                if not is_missing_column_error(exc, "is_self_practice"):
+                    raise
+                rows = (
+                    supabase_admin.table("writing_essays").select("review_mode")
+                    .eq("id", essay_id).limit(1).execute()
+                ).data or []
+        else:
+            rows = (
+                supabase_admin.table("writing_essays").select("review_mode")
+                .eq("id", essay_id).limit(1).execute()
+            ).data or []
         if rows and rows[0].get("review_mode") == "ai_instant":
             if metering_on or rows[0].get("is_self_practice"):
                 if credits.deliver_writing_essay_instant(essay_id) == "delivered":
