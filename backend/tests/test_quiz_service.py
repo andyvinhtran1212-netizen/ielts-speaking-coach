@@ -2994,14 +2994,141 @@ def test_start_and_end_session_bind_verified_course_lesson_on_server():
         )
     assert calls == []
 
-    fake_err = _FakeSupabase(responses={
+    # 6. First lesson-progress write fails transiently after quiz_sessions ended -> raises 503 (never silent 200),
+    # and retrying end_session on the already-completed session reconciles ONLY the source lesson once.
+    progress_rows = []
+    lesson_rows = [
+        {"id": lesson_a, "course_id": course_id, "video_source": None,
+         "practice_bank_id": _BANK, "is_published": True},
+        {"id": lesson_b, "course_id": course_id, "video_source": None,
+         "practice_bank_id": _BANK, "is_published": True},
+    ]
+
+    class _StatefulProgressTable:
+        def __init__(self):
+            self._op = None; self._payload = None; self._filters = {}
+        def select(self, *_a): self._op = "select"; return self
+        def insert(self, payload): self._op = "insert"; self._payload = payload; return self
+        def update(self, payload): self._op = "update"; self._payload = payload; return self
+        def eq(self, col, val): self._filters[col] = val; return self
+        def is_(self, col, val): self._filters[f"{col}__is"] = val; return self
+        def in_(self, col, vals): self._filters[col] = set(vals); return self
+        def execute(self):
+            if self._op == "select":
+                rows = [
+                    dict(r) for r in progress_rows
+                    if (self._filters.get("user_id") in (None, r.get("user_id")))
+                    and (self._filters.get("lesson_id") in (None, r.get("lesson_id")))
+                ]
+                return MagicMock(data=rows)
+            if self._op == "insert":
+                row = dict(self._payload)
+                progress_rows.append(row)
+                return MagicMock(data=[row])
+            if self._op == "update":
+                updated = []
+                for r in progress_rows:
+                    if (r.get("user_id") == self._filters.get("user_id")
+                            and r.get("lesson_id") == self._filters.get("lesson_id")
+                            and (self._filters.get("completed_at__is") != "null" or r.get("completed_at") is None)):
+                        r.update(self._payload)
+                        updated.append(dict(r))
+                return MagicMock(data=updated)
+            return MagicMock(data=[])
+
+    class _RetryingSessionDb(_FakeSupabase):
+        def table(self, name):
+            if name == "course_lesson_progress":
+                return _StatefulProgressTable()
+            return super().table(name)
+
+    fake_first_try = _FakeSupabase(responses={
         **session_from_a,
-        ("quiz_sessions", "update"): [{"id": _SESS, "ended_by": "completed", "course_lesson_id": lesson_a}],
+        ("quiz_sessions", "update"): [{
+            "id": _SESS, "user_id": _USER, "bank_id": _BANK,
+            "ended_at": "2026-12-04T07:00:00Z", "ended_by": "completed",
+            "course_lesson_id": lesson_a,
+        }],
     })
-    with patch.object(quiz_service, "supabase_admin", fake_err), \
+    with patch.object(quiz_service, "supabase_admin", fake_first_try), \
             patch.object(course_outline, "complete_non_video_lessons_for_bank", side_effect=RuntimeError("boom")):
-        out = quiz_service.end_session(
+        with pytest.raises(HTTPException) as exc_503:
+            quiz_service.end_session(
+                user_id=_USER, session_id=_SESS,
+                data={"ended_by": "completed"},
+            )
+    assert exc_503.value.status_code == 503
+    assert progress_rows == []
+
+    # Retry hits already-ended quiz_sessions row and reconciles ONLY lesson_a once (sibling lesson_b untouched).
+    fake_retry = _RetryingSessionDb(responses={
+        ("quiz_sessions", "select"): [{
+            "id": _SESS, "user_id": _USER, "bank_id": _BANK,
+            "ended_at": "2026-12-04T07:00:00Z", "ended_by": "completed",
+            "course_lesson_id": lesson_a,
+        }],
+        ("quiz_banks", "select"): [{
+            "id": _BANK, "skill_area": "vocab", "grammar_canonical_code": None, "is_published": True,
+        }],
+        ("course_lessons", "select"): [lesson_rows[0]],
+    })
+    with patch.object(quiz_service, "supabase_admin", fake_retry), \
+            patch.object(course_outline, "supabase_admin", fake_retry), \
+            patch.object(entitlements, "has_course_access", return_value=True):
+        res_retry = quiz_service.end_session(
             user_id=_USER, session_id=_SESS,
             data={"ended_by": "completed"},
         )
-    assert out["id"] == _SESS
+        first_stamp = progress_rows[0]["completed_at"]
+        res_repeat = quiz_service.end_session(
+            user_id=_USER, session_id=_SESS,
+            data={"ended_by": "completed"},
+        )
+    assert res_retry["ended_by"] == "completed" and res_repeat["ended_by"] == "completed"
+    assert len(progress_rows) == 1
+    assert progress_rows[0]["lesson_id"] == lesson_a
+    assert progress_rows[0]["completed_at"] == first_stamp
+
+    # 7. Already-ended review or paused sessions never reconcile course progress on retry.
+    calls.clear()
+    fake_already_review = _FakeSupabase(responses={
+        ("quiz_sessions", "select"): [{
+            "id": _SESS, "user_id": _USER, "bank_id": _BANK,
+            "ended_at": "2026-12-04T07:00:00Z", "ended_by": "completed",
+            "grammar_admission_kind": "review", "course_lesson_id": lesson_a,
+        }],
+    })
+    with patch.object(quiz_service, "supabase_admin", fake_already_review), \
+            patch.object(course_outline, "complete_non_video_lessons_for_bank", fake_complete):
+        quiz_service.end_session(user_id=_USER, session_id=_SESS, data={"ended_by": "completed"})
+    assert calls == []
+
+    # 8. Managed Grammar completion also propagates 503 on transient lesson write error and reconciles on retry.
+    fake_grammar_end = _FakeSupabase(responses={
+        ("quiz_sessions", "select"): [{
+            "id": _SESS, "user_id": _USER, "bank_id": _BANK,
+            "grammar_revision": "a" * 64, "grammar_admission_kind": "run",
+            "course_lesson_id": lesson_a,
+        }],
+        ("quiz_banks", "select"): [grammar_bank],
+        ("rpc", "grammar_quiz_end_service"): {
+            "id": _SESS, "user_id": _USER, "bank_id": _BANK,
+            "ended_at": "2026-12-04T07:05:00Z", "ended_by": "completed",
+            "grammar_revision": "a" * 64, "grammar_admission_kind": "run",
+            "grammar": {
+                "bank_id": _BANK, "bank_revision": "a" * 64,
+                "canonical_code": "G-tenses-present-perfect", "content_state": "current",
+                "new_starts_enabled": True, "can_continue_legacy": False,
+                "can_continue_current": True, "mastery_retained": False,
+                "current_bank_id": _BANK, "current_bank_revision": "a" * 64,
+            },
+        },
+    })
+    with patch.object(quiz_service, "supabase_admin", fake_grammar_end), \
+            patch.object(course_outline, "complete_non_video_lessons_for_bank", side_effect=RuntimeError("boom")):
+        with pytest.raises(HTTPException) as exc_gram_503:
+            quiz_service.end_session(
+                user_id=_USER, session_id=_SESS,
+                data={"ended_by": "completed"},
+            )
+    assert exc_gram_503.value.status_code == 503

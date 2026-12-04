@@ -317,6 +317,8 @@ def complete_non_video_lessons_for_bank(
     lid = str(course_lesson_id).strip()
     client = db or supabase_admin
     row, reason = _fetch_entitled_practice_lesson(user_id, str(bank_id), lid, db=client)
+    if reason == "access_unavailable":
+        raise HTTPException(503, "Không kiểm tra được quyền truy cập khóa học. Vui lòng thử lại.")
     if reason is not None or row is None or video_available(row):
         return 0
     progress_rows = (client.table("course_lesson_progress")

@@ -258,10 +258,14 @@ export function QuizPlayer() {
       try {
         // Explicit readonly review can terminalize its row with no grades/mastery.
         const persistedSummary = admitted.review && admitted.bank.managed ? {} : summary;
-        const ended = await scope.api.end(
-          admitted.sessionId,
-          quizEndPayload(persistedSummary, duration, progressSaved),
-        );
+        const payload = quizEndPayload(persistedSummary, duration, progressSaved);
+        let ended;
+        try {
+          ended = await scope.api.end(admitted.sessionId, payload);
+        } catch {
+          if (!isCurrentScope(scope)) return;
+          ended = await scope.api.end(admitted.sessionId, payload);
+        }
         if (!isCurrentScope(scope)) return;
         finalized = validQuizEnd(ended, admitted.sessionId, admitted.bank);
       } catch { /* local summary explicitly reports an unconfirmed save */ }

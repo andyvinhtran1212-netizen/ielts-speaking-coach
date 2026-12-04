@@ -1366,8 +1366,26 @@ def _complete_course_lessons_for_practice(
         course_outline.complete_non_video_lessons_for_bank(
             user_id, bank_id, course_lesson_id=course_lesson_id, db=supabase_admin,
         )
+    except HTTPException:
+        raise
     except Exception as exc:  # noqa: BLE001
-        logger.warning("[quiz] complete course lesson failed bank=%s lesson=%s: %s", bank_id, course_lesson_id, exc)
+        logger.error(
+            "[quiz] complete course lesson failed bank=%s lesson=%s: %s",
+            bank_id, course_lesson_id, exc, exc_info=True,
+        )
+        raise HTTPException(503, "Chưa lưu được tiến độ bài giảng. Vui lòng thử lại.") from exc
+
+
+def _reconcile_completed_session_lesson(user_id: str, session: dict | None) -> None:
+    """Idempotently reconcile source lesson completion for an already-completed session."""
+    if not session:
+        return
+    if (session.get("ended_by") == "completed"
+            and session.get("grammar_admission_kind") != "review"
+            and session.get("course_lesson_id")):
+        _complete_course_lessons_for_practice(
+            user_id, session.get("bank_id"), session.get("course_lesson_id"),
+        )
 
 
 def end_session(*, user_id: str, session_id: str, data: dict) -> dict:
@@ -1399,8 +1417,8 @@ def end_session(*, user_id: str, session_id: str, data: dict) -> dict:
     # an unsaved batch look successful to the browser.
     if ((session.get("ended_at") or session.get("ended_by"))
             and not timed_course_final_batch):
+        _reconcile_completed_session_lesson(user_id, session)
         return session
-    session_course_lesson_id = (session or {}).get("course_lesson_id")
     managed_bank = _grammar_bank_for_session(session)
     if managed_bank is not None:
         if final_attempts:
@@ -1408,8 +1426,7 @@ def end_session(*, user_id: str, session_id: str, data: dict) -> dict:
         summary_data = {k: v for k, v in data.items() if k != "course_lesson_id"}
         result = grammar_quiz_session.end(supabase_admin,user_id=user_id,session=session,bank=managed_bank,
             summary={**summary_data,'ended_by':ended_by})
-        if (result or {}).get("ended_by") == "completed" and (result or {}).get("grammar_admission_kind") != "review" and session_course_lesson_id:
-            _complete_course_lessons_for_practice(user_id, (session or {}).get("bank_id"), session_course_lesson_id)
+        _reconcile_completed_session_lesson(user_id, {**session, **(result or {})})
         return result
 
     if ended_by == "time_cap" and session.get("class_assignment_item_id"):
@@ -1491,6 +1508,7 @@ def end_session(*, user_id: str, session_id: str, data: dict) -> dict:
     if not res.data:
         winner = _owned_session(session_id, user_id)
         if winner.get("ended_at") or winner.get("ended_by"):
+            _reconcile_completed_session_lesson(user_id, winner)
             return winner
         raise HTTPException(409, "Phiên này đang được kết thúc — hãy thử lại.")
 
@@ -1520,8 +1538,7 @@ def end_session(*, user_id: str, session_id: str, data: dict) -> dict:
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("[quiz] mark submitted failed item=%s: %s", item_id, exc)
-    if ended_by == "completed" and bank_id and session_course_lesson_id:
-        _complete_course_lessons_for_practice(user_id, bank_id, session_course_lesson_id)
+    _reconcile_completed_session_lesson(user_id, {**(session or {}), "ended_by": ended_by})
     return res.data[0] if res.data else {"id": session_id, **patch}
 
 
