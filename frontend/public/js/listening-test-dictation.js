@@ -2,8 +2,8 @@
  * frontend/js/listening-test-dictation.js — test-linked dictation
  * (chép chính tả) launched from a listening test card or result panel.
  *
- * Reuses a listening test's audio + per-section transcripts. Unlike the
- * content-based dictation (listening-dictation.js), tests have NO
+ * Reuses a listening test's audio + per-section transcripts. Unlike standalone
+ * content-based dictation, tests have NO
  * per-sentence audio timing, so:
  *   - the section transcript is split into sentences server-side,
  *   - the learner types each sentence one at a time, and

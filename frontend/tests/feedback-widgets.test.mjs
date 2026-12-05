@@ -157,12 +157,18 @@ describe('Practice/exercise flag — mounts + anchors', () => {
     assert.match(RQ, /label:\s*'Báo lỗi câu này'/);
   });
 
-  for (const page of ['listening-mcq', 'listening-tf', 'listening-gist', 'listening-dictation']) {
-    it(`${page}.js mounts a page-level flag with content_id anchor`, () => {
-      const js = read('js', `${page}.js`);
-      assert.match(js, /window\.AverFeedback\.attachCardFlag\(\{/);
-      assert.match(js, /contentId:\s*contentId/);
-      assert.match(js, /label:\s*'Báo lỗi bài này'/);
+  // LEGACYJS-0075 W5a: standalone listening-mcq/tf/gist/dictation scripts are
+  // retired; their Next pages mount the identical page-level flag with contentId.
+  for (const [label, rel] of [
+    ['standalone exercise (mcq/tf/gist)', ['app', '(authed-listening)', 'listening', '(standalone-exercises)', '_components', 'listening-standalone-workspace.tsx']],
+    ['standalone dictation', ['app', '(authed-listening)', 'listening', '(standalone-exercises)', 'dictation', 'listening-standalone-dictation.tsx']],
+  ]) {
+    it(`Next ${label} mounts a page-level flag with contentId anchor`, () => {
+      const tsx = read(...rel);
+      assert.match(tsx, /AverFeedback\?\.attachCardFlag/);
+      assert.match(tsx, /AverFeedback\.attachCardFlag\(\{/);
+      assert.match(tsx, /contentId/);
+      assert.match(tsx, /label:\s*'Báo lỗi bài này'/);
     });
   }
 

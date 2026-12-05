@@ -16,6 +16,22 @@ theo mẫu ở `specs/_templates/verification.md`.
 | FR-006 | kind=report; ref=PR body table file · lines · L1 · L2 · L3 · tests · ledger (T002–T007) | PENDING |
 | FR-007 | kind=check; ref=count of edited test files per PR <= 30 (T002–T007) | PENDING |
 
+## W5a (T006, G10-T07-W5a) — 2026-12-05, base `fc8676b4`
+
+The 5 student Listening drill scripts in `frontend/public/js/` (1,659 lines) are deleted: `listening-practice-run.js` (505), `listening-dictation.js` (459), `listening-mcq.js` (248), `listening-tf.js` (242) and `listening-gist.js` (205). Their learner journeys are owned by Next routes under `frontend/app/(authed-listening)/listening/(standalone-exercises)/{dictation,mcq,tf,gist}` and `frontend/app/(authed-listening-practice-run)/listening/practice-run/` with `lib/listening-standalone-dictation-model.mjs`, `lib/listening-standalone-exercise-model.mjs` and `lib/listening-practice-run-model.mjs`. `.github/workflows/next-native-browser.yml` drops the 5 deleted script paths from its path filters.
+
+- Layer 1 (FR-005): no name or `/js/…` path of the 5 files remains in Next code (`app`, `components`, `lib`, `proxy.ts`, `next.config.ts`, `instrumentation-client.ts`) or in kept `public/js/` files, comments included (`listening-test-dictation.js:5-6` header comment reworded). `gate-f-asset-inventory.mjs --summary` reports `263` assets (`198` `retain-next-dependency`, `5` `retain-archived-test-dependency`, `60` `hold-other-consumer-review`, `0` `hold-unresolved`, `0` warnings). Remaining mentions are retired HTML fixtures (kept, ADR-005), specs, explanatory comments in non-Next test/tooling files, and dated audits.
+- Layer 2 (FR-001): Next standalone and practice-run routes own all 5 journeys; `verify-listening-standalone-flow.mjs`, `verify-listening-standalone-dictation-flow.mjs` and `verify-listening-practice-run-flow.mjs` run in CI `Next-native browser regression`. Local loopback fixture tests (`127.0.0.1`) cannot bind inside the sandbox (`EPERM`).
+- Layer 3: no access log yet (`Q-b2` open).
+- Local verification (on worktree `aver-k52b-legacyjs-w5a`):
+  - `node --import ./tests/fixtures/legacy-html-retired/loader.mjs --test tests/listening-*.test.mjs tests/feedback-widgets.test.mjs tests/gate-f-asset-inventory.test.mjs tests/workflow-path-coverage.test.mjs tests/write-flow-manifests.test.mjs`: `1,117 passed, 0 failed`.
+  - `vitest run`: `247/247` files, `2,859/2,859` tests passed.
+  - `tsc --noEmit` & `tsc -p tsconfig.legacy.json --noEmit`: `0` errors.
+  - `validate_specs.py`: `98` specs passed.
+- FR-002 / FR-007: `5` test files edited or retired (limit `30`), one ledger row each in `docs/TEST_INVARIANT_LEDGER.md` › `"LEGACYJS-0075 W5a — 2026-12-05"`: `listening-dictation.test.mjs`, `listening-gist-tf-pages.test.mjs`, `listening-mcq-sessions-pages.test.mjs`, `listening-practice-run.test.mjs` (retired; `isChoicePracticeQuestion` and malformed-bundle contract checks ported into `listening-practice-run-next-model.test.mjs`), and `feedback-widgets.test.mjs` (page-level `AverFeedback.attachCardFlag` checks ported to Next standalone TSX owners).
+- FR-004: no Non-goals file changed; retired HTML fixtures kept.
+- Not checked locally: `next build` (blocked on shared `node_modules` symlink outside Turbopack root; verified by CI `Build checks`), `Next-native browser regression` (`verify-listening-standalone*` / `verify-listening-practice-run-flow.mjs`, verified by CI), Vercel preview 404, staging console check, and WebKit (`Q40`).
+
 ## W1 (T002, G10-T07-W1) — 2026-11-23, base `cc6dd4c8`
 
 The 15 `frontend/public/js/admin-listening-*.js` files (4,688 lines) are deleted. The rows above stay `PENDING` until all waves land; this section records the W1 evidence.

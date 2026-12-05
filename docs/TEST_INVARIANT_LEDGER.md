@@ -79,6 +79,32 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## LEGACYJS-0075 W5a — 2026-12-05
+
+Spec `specs/0075-legacy-public-js-retirement` T006 (G10-T07-W5a) deletes 5
+student Listening drill scripts in `frontend/public/js/` (1,659 lines):
+`listening-practice-run.js` (505), `listening-dictation.js` (459),
+`listening-mcq.js` (248), `listening-tf.js` (242) and `listening-gist.js`
+(205). Their learner pages are owned by Next routes under
+`frontend/app/(authed-listening)/listening/(standalone-exercises)/{dictation,mcq,tf,gist}`
+and `frontend/app/(authed-listening-practice-run)/listening/practice-run/` with
+`lib/listening-standalone-dictation-model.mjs`,
+`lib/listening-standalone-exercise-model.mjs` and
+`lib/listening-practice-run-model.mjs`; no Next code or kept `public/js` file
+loads these scripts (`listening-test-dictation.js:5-6` header comment reworded
+to avoid naming `listening-dictation.js`). `.github/workflows/next-native-browser.yml`
+drops the 5 deleted script paths from its workflow path filters. Retired HTML
+fixtures stay (ADR-005); assertions on them are kept where not coupled to the
+deleted script. One row per test edited or retired (FR-002):
+
+| Test file | Assertions removed (only those reading a deleted script) | Disposition | Replacement that holds the invariant now |
+|---|---|---|---|
+| `listening-dictation.test.mjs` | `JS_PATH`/`JS` and `Sprint 11.2 — dictation JS contract` (`?content_id`, `/boot`, `POST /api/listening/attempts`, `listen_count`, 4 diff ops, `escapeHtml`, Supabase ref, segment bounds, `referenceFromDiff`, completion tabs) | port | Next standalone dictation route + `lib/listening-standalone-dictation-model.mjs`, pinned in `listening-standalone-dictation-next-behavior.test.mjs` and `verify-listening-standalone-dictation-flow.mjs`; static HTML page/DOM assertions kept |
+| `listening-gist-tf-pages.test.mjs` | `USER_GIST_JS`/`USER_TF_JS` and JS assertions (`mode=gist`, `ai_used`/`keyword`, `mode=true_false`, `T`/`F`/`NG`, client answer stripping, per-statement paint, all-answered check) | port | Next standalone Gist & T/F routes + `lib/listening-standalone-exercise-model.mjs`, pinned in `listening-standalone-next-behavior.test.mjs` and `verify-listening-standalone-flow.mjs`; user/admin HTML assertions kept |
+| `listening-mcq-sessions-pages.test.mjs` | `USER_MCQ_JS` and user-MCQ JS assertions (`mode=mcq`, client `answer_idx` strip, `escapeHtml`, Supabase ref) | port | Next standalone MCQ route + `lib/listening-standalone-exercise-model.mjs`, pinned in `listening-standalone-next-behavior.test.mjs` and `verify-listening-standalone-flow.mjs`; user/admin MCQ HTML + Browse + Analytics assertions kept |
+| `listening-practice-run.test.mjs` | entire file retired (imported `listening-practice-run.js` helpers, regexed JS runner wiring, pinned `listening-practice-run.html` `<script src="/js/listening-practice-run.js">` & static DOM IDs) | retire (Next owner) | `app/(authed-listening-practice-run)/listening/practice-run/practice-run-player.tsx` + `lib/listening-practice-run-model.mjs`, verified in `listening-practice-run-next-model.test.mjs` (ported `isChoicePracticeQuestion` and malformed-bundle contract checks), `listening-practice-run-next-behavior.test.mjs`, and `verify-listening-practice-run-flow.mjs` |
+| `feedback-widgets.test.mjs` | `read('js', 'listening-{mcq,tf,gist,dictation}.js')` page-level flag regexes | port | Next standalone owners (`listening-standalone-workspace.tsx`, `listening-standalone-dictation.tsx`) checked in the same test for `AverFeedback.attachCardFlag({ ... contentId, label: 'Báo lỗi bài này' })`; HTML widget checks kept |
+
 ## LEGACYJS-0075 W4b — 2026-11-23
 
 Spec `specs/0075-legacy-public-js-retirement` T005 (G10-T07-W4b) deletes 11

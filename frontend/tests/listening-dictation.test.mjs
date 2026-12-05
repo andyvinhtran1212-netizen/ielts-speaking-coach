@@ -1,18 +1,18 @@
 /**
  * frontend/tests/listening-dictation.test.mjs
  *
- * Sprint 11.2 — pin the dictation page + JS contract
+ * Sprint 11.2 — pin the dictation page contract
  * (DEBT-LISTENING-MODULE 2/5).
  *
- * Sentinel-string match against the static page + JS source. Catches:
+ * LEGACYJS-0075 W5a: listening-dictation.js was retired; its Next behavior
+ * pins live in listening-standalone-dictation-next-behavior.test.mjs and
+ * verify-listening-standalone-dictation-flow.mjs.
+ *
+ * Sentinel-string match against the static page source. Catches:
  *   - chrome integration regressing (must mount <aver-chrome active="listening">)
- *   - the <audio-player> mount + refetch-url wiring being lost
+ *   - the <audio-player> mount wiring being lost
  *   - the diff-render token classes being renamed without updating
  *     the dictation CSS in the page
- *   - the submit endpoint (/api/listening/attempts) being changed
- *     silently
- *   - the canonical Supabase project ref being swapped (per-page
- *     bootstrap MUST match the rest of the app)
  */
 
 import { describe, it } from 'node:test';
@@ -23,9 +23,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const HTML_PATH = join(__dirname, '..', 'pages', 'listening-dictation.html');
-const JS_PATH = join(__dirname, '..', 'js', 'listening-dictation.js');
 const HTML = readFileSync(HTML_PATH, 'utf8');
-const JS = readFileSync(JS_PATH, 'utf8');
 
 
 describe('Sprint 11.2 — dictation page contract', () => {
@@ -74,97 +72,6 @@ describe('Sprint 11.2 — dictation page contract', () => {
     for (const h of hex) {
       assert.ok(allowed.has(h), `unexpected hex literal ${h} in dictation page`);
     }
-  });
-});
-
-
-describe('Sprint 11.2 — dictation JS contract', () => {
-
-  it('reads ?content_id from URL', () => {
-    assert.match(JS, /URLSearchParams\(\s*window\.location\.search\s*\)/);
-    assert.match(JS, /['"]content_id['"]/);
-  });
-
-  it('fetches the combined dictation boot endpoint for content + segments', () => {
-    assert.match(JS, /\/api\/listening\/dictation\/\$\{encodeURIComponent\(contentId\)\}\/boot/);
-    assert.match(JS, /boot\s*&&\s*boot\.content/);
-    assert.match(JS, /boot\s*&&\s*boot\.exercises/);
-    assert.doesNotMatch(JS, /\/api\/listening\/exercises\?content_id=/);
-    // Refetch-url wired through the audio player attribute.
-    assert.match(JS, /refetch-url/);
-  });
-
-  it('POSTs /api/listening/attempts with mode=dictation', () => {
-    assert.match(JS, /\/api\/listening\/attempts/);
-    assert.match(JS, /mode:\s*['"]dictation['"]/);
-    assert.match(JS, /listen_count/);
-  });
-
-  it('tracks listen_count via av-audio-play events', () => {
-    assert.match(JS, /av-audio-play/);
-    assert.match(JS, /listenCount\s*\+=\s*1/);
-  });
-
-  it('renders all 4 diff op kinds (match/miss/wrong/extra)', () => {
-    for (const op of ['match', 'miss', 'wrong', 'extra']) {
-      assert.match(JS, new RegExp(`['"]${op}['"]`),
-        `diff renderer missing op '${op}'`);
-    }
-  });
-
-  it('escapes user-supplied strings before innerHTML', () => {
-    // escapeHtml MUST exist and the diff renderer MUST go through it.
-    assert.match(JS, /function escapeHtml/);
-    assert.match(JS, /\.replace\(\/&\/g/);
-    assert.match(JS, /\.replace\(\/</g, /\.replace\(\/</g);
-  });
-
-  it('uses the canonical Supabase project ref', () => {
-    // If this ref drifts from vocabulary.html / speaking.html the user
-    // gets logged out across pages.
-    assert.match(JS, /huwsmtubwulikhlmcirx\.supabase\.co/);
-  });
-
-  it('Sprint Perf-2 — no longer performs the content → exercises waterfall', () => {
-    assert.doesNotMatch(JS, /window\.api\.get\(\s*`\/api\/listening\/content\//);
-    assert.doesNotMatch(JS, /exercise_type=dictation/);
-  });
-
-  it('Sprint 11.3 — POSTs attempts with segment_idx + exercise_id', () => {
-    assert.match(JS, /segment_idx:\s*SESSION\.segmentIdx/);
-    assert.match(JS, /exercise_id:\s*SESSION\.exerciseId/);
-  });
-
-  it('Sprint 11.3 — applies segment-start / segment-end to audio player', () => {
-    assert.match(JS, /setAttribute\(\s*['"]segment-start['"]/);
-    assert.match(JS, /setAttribute\(\s*['"]segment-end['"]/);
-  });
-
-  it('Sprint 11.3 — advances on Next button + final segment shows completion', () => {
-    assert.match(JS, /advanceSegmentOrComplete/);
-    // Final-segment branch — "Xem kết quả" replaces "Câu tiếp theo →".
-    assert.match(JS, /Xem kết quả/);
-    assert.match(JS, /Câu tiếp theo/);
-  });
-
-  it('Sprint 11.3 — completion view computes aggregate score', () => {
-    // Aggregate = mean of per-segment scores (the metric the user sees).
-    assert.match(JS, /reduce/);
-    assert.match(JS, /r\.score/);
-  });
-
-  it('does not require pre-submit segment transcripts and rebuilds reference from grade diff', () => {
-    assert.match(JS, /referenceFromDiff\(result\.diff\)/);
-    assert.doesNotMatch(JS, /seg\.transcript/);
-  });
-
-  it('Sprint 11.3 — completion tab toggle (results + transcript)', () => {
-    assert.match(JS, /tab-results/);
-    assert.match(JS, /tab-transcript/);
-    // The Vietnamese label lives in HTML (DOM-driven tab markup);
-    // here we just confirm the JS handlers reference both panels.
-    assert.match(JS, /panel-results/);
-    assert.match(JS, /panel-transcript/);
   });
 });
 
