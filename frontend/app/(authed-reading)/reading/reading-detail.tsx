@@ -110,7 +110,10 @@ export function ReadingDetail({ library, slug, embedded = false }: { library: Li
   useEffect(() => {
     if (library !== 'vocab') return undefined;
     let disposed = false;
+    let resumeController: AbortController | null = null;
     const conceal = () => {
+      resumeController?.abort();
+      resumeController = null;
       returnEpoch.current += 1;
       currentAccount.current = null;
       if (workspaceRef.current) workspaceRef.current.hidden = true;
@@ -120,13 +123,17 @@ export function ReadingDetail({ library, slug, embedded = false }: { library: Li
       if (!event.persisted) return;
       conceal();
       const epoch = returnEpoch.current;
+      const controller = new AbortController();
+      resumeController = controller;
       void (async () => {
         try {
-          const ready = await whenGlobalReady(() => typeof window.getSupabase === 'function', 'Reading return account');
-          if (!ready || disposed || epoch !== returnEpoch.current) return;
+          const ready = await whenGlobalReady(() => typeof window.getSupabase === 'function', 'Reading return account', {
+            signal: controller.signal,
+          });
+          if (!ready || disposed || controller.signal.aborted || epoch !== returnEpoch.current) return;
           const client = window.getSupabase() as { auth?: { getSession(): Promise<{ data?: { session?: { user?: { id?: string } } | null } }> } } | null;
           const account = (await client?.auth?.getSession())?.data?.session?.user?.id;
-          if (disposed || epoch !== returnEpoch.current) return;
+          if (disposed || controller.signal.aborted || epoch !== returnEpoch.current) return;
           if (account && account === authAccount.current) {
             setReturnGeneration(epoch);
             setReturnState('active');
@@ -139,6 +146,8 @@ export function ReadingDetail({ library, slug, embedded = false }: { library: Li
     window.addEventListener('pageshow', resume);
     return () => {
       disposed = true;
+      resumeController?.abort();
+      resumeController = null;
       returnEpoch.current += 1;
       window.removeEventListener('pagehide', conceal);
       window.removeEventListener('pageshow', resume);
@@ -591,15 +600,18 @@ function QuestionCard({ answer, isCurrent, library, lockedResult, number, onAnsw
   }, []);
   useEffect(() => {
     if (!lockedResult || !cardRef.current) return;
+    const controller = new AbortController();
     void whenGlobalReady(
       () => typeof (window as any).AverFeedback?.attachCardFlag === 'function',
       'AverFeedback card flag (Reading detail)',
+      { signal: controller.signal },
     ).then((ready) => {
-      if (ready && mounted.current && cardRef.current) (window as any).AverFeedback.attachCardFlag({
+      if (ready && !controller.signal.aborted && mounted.current && cardRef.current) (window as any).AverFeedback.attachCardFlag({
         card: cardRef.current, top: cardRef.current, skill: 'reading', passageSlug: slug,
         qNum: question.qNum, label: 'Báo lỗi câu này',
       });
     });
+    return () => controller.abort();
   }, [lockedResult, question.qNum, slug]);
   const submit = async () => {
     const value = answerForQuestion(question, { [question.qNum]: answer });
