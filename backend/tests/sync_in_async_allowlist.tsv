@@ -978,10 +978,10 @@ services/quiz_service/sessions.py::regrade_failed_course_writing::db.execute	2	G
 services/quiz_service/sessions.py::regrade_failed_course_writing::services.quiz_service._common.refresh_course_completion	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
 services/quiz_service/sessions.py::regrade_failed_course_writing::services.quiz_service._common._report_pages	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
 services/quiz_service/sessions.py::regrade_failed_course_writing::services.quiz_service.sessions.bank_has_mcq	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-services/quiz_service/__init__.py::submit_course_writing::db.execute	4	G0	Existing inline sync DB execution; offload in G0.
-services/quiz_service/__init__.py::submit_course_writing::services.quiz_service._common._assignment_item_for	2	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-services/quiz_service/__init__.py::submit_course_writing::services.quiz_service._common.refresh_course_completion	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-services/quiz_service/__init__.py::submit_course_writing::services.quiz_service.read_play._bank_meta_or_404	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
+services/quiz_service/sentence_lab.py::submit_course_writing::db.execute	4	G0	Existing inline sync DB execution; offload in G0.
+services/quiz_service/sentence_lab.py::submit_course_writing::services.quiz_service._common._assignment_item_for	2	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
+services/quiz_service/sentence_lab.py::submit_course_writing::services.quiz_service._common.refresh_course_completion	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
+services/quiz_service/sentence_lab.py::submit_course_writing::services.quiz_service.read_play._bank_meta_or_404	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
 services/rate_limit.py::rate_limit_exercise.decorator.wrapper::services.rate_limit.enforce_exercise_rate_limit	1	G7	Existing sync helper reaches blocking I/O; offload caller in G7.
 services/rate_limit.py::rate_limit_flashcard.decorator.wrapper::services.rate_limit.enforce_flashcard_rate_limit	1	G7	Existing sync helper reaches blocking I/O; offload caller in G7.
 services/staff_guard.py::resolve_staff::services.staff_guard.lookup_role	1	G7	Existing sync helper reaches blocking I/O; offload caller in G7.
