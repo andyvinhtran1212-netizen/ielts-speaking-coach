@@ -12,7 +12,7 @@ Server-side (`PR1`, migration `512` drafted) and client-unit (`PR2` `#2776`, `#2
 | FR-004 | kind=test; ref=frontend/tests/listening-write-lease-model.test.mjs frontend/tests/react/listening-test-room-lease.test.tsx | PASS |
 | FR-005 | kind=test; ref=frontend/tests/listening-write-lease-model.test.mjs frontend/tests/listening-lease-retry-plan.test.mjs frontend/tests/react/listening-test-room-lease.test.tsx | PASS |
 | FR-006 | Server (`test_listening_write_lease.py`, `test_migration_512_listening_answer_write_lease.py`) and client/bridge unit tests (`listening-write-lease-model.test.mjs`, `listening-test-room-lease.test.tsx`: `FR-006` submit token + embedded mock flush) PASSED; live staging `T005` PENDING. | PENDING |
-| FR-007 | kind=test; ref=frontend/tests/react/listening-test-room-lease.test.tsx | PASS |
+| FR-007 | Client unit test (`frontend/tests/react/listening-test-room-lease.test.tsx#L98-L104`) verified slider label lookup (`Volume`) and `audio.volume` update on `practice` fixture; `test` policy, keyboard operation, and non-pause/seek/restart playback checks (`Scenario 6` / `T005`) remain PENDING. | PENDING |
 | FR-008 | Server part PASSED (`test_listening_write_lease.py`, `test_migration_512_listening_answer_write_lease.py`); frame-event & staging observability check `T005` PENDING. | PENDING |
 | FR-009 | Server (`test_listening_write_lease.py`) and client unit tests (`listening-write-lease-model.test.mjs`, `listening-test-room-lease.test.tsx`: `FR-009`) PASSED; live staging journey `T005` (with `LISTENING_WRITE_GUARD_ENABLED` / client flag toggle) PENDING. | PENDING |
 
@@ -30,7 +30,7 @@ Server-side (`PR1`, migration `512` drafted) and client-unit (`PR2` `#2776`, `#2
 | 3 Two tabs / expiry | `lease_lost`, `lease_required`, `lease_expired`, renew refused after takeover, both serial orders of save and takeover (PG `test_save_and_takeover_are_serialized_in_both_orders`, `test_save_extends_the_lease_and_renew_semantics`) | Read-only notice, auto-renew tests and journey |
 | 4 Reload before choosing | not a server behaviour | Local copy tests and journey |
 | 5 Legacy attempt | `test_legacy_attempt_ignores_base_value_and_token_and_answers_as_before`, legacy submit and abandon tests | Flag-off journey |
-| 6 Volume | not a server behaviour | Slider tests (T004) |
+| 6 Volume | not a server behaviour | Unit slider check on `practice` (`T004`); `test` policy, keyboard & playback continuity journey (`T005`) PENDING |
 | 7 Submit with open choice | server needs the token only (`test_guarded_first_submit_needs_the_current_token`) | Submit-blocked React test |
 | 8 Setting off while in progress | `test_admission_off_never_removes_protection_from_a_guarded_attempt`, PG `test_admission_setting_and_ownership` | Rollback journey (Mac mini, Browser 1) |
 | 9 Another tab tries to end the attempt | submit and abandon refused with `lease_required` or `lease_lost` and the attempt stays open (`test_guarded_first_submit_needs_the_current_token`, `test_abandoning_a_guarded_attempt_needs_the_token_and_ends_the_lease`, `test_a_takeover_between_the_check_and_the_settle_is_lease_lost`) | Journey |
