@@ -864,3 +864,51 @@ def test_admin_impersonate_missing_user_403():
                        headers={'Authorization': 'Bearer x'})
     assert r.status_code == 403, r.text
     assert st['governance_audit'] == []
+
+
+@pytest.mark.parametrize('query', ['as_instructor=', f'as_instructor={A}&as_instructor={B}'])
+def test_admin_blank_or_duplicate_as_instructor_403(query):
+    store = _seed()
+    with _as(ADM, store) as (client, st):
+        r = client.get('/instructor/students?' + query, headers={'Authorization': 'Bearer x'})
+    assert r.status_code == 403, r.text
+    assert st['governance_audit'] == []
+
+
+@pytest.mark.parametrize('query', ['as_instructor=', f'as_instructor={A}&as_instructor={B}', f'as_instructor={A}'])
+def test_role_lookup_failure_with_as_instructor_param_fails_closed_503(query):
+    import routers.instructor as ins_r
+    store = _seed()
+
+    class _BoomTable:
+        def select(self, *_a, **_k): return self
+        def eq(self, *_a, **_k): return self
+        def limit(self, *_a, **_k): return self
+        def execute(self): raise RuntimeError('db unavailable')
+
+    class _FailingRoleSB(_FakeSB):
+        def table(self, name):
+            if name == 'users':
+                return _BoomTable()
+            return super().table(name)
+
+    with _as(ADM, store) as (client, st):
+        with patch.object(ins_r, 'supabase_admin', _FailingRoleSB(store)):
+            r = client.get('/instructor/students?' + query, headers={'Authorization': 'Bearer x'})
+    assert r.status_code == 503, r.text
+    assert st['governance_audit'] == []
+
+
+def test_me_blocks_instructor_promoted_to_admin_impersonation_without_aal2(monkeypatch):
+    import routers.instructor as ins_r
+    from config import settings
+
+    store = _seed()
+    monkeypatch.setattr(settings, 'ADMIN_AAL2_ENFORCE', True)
+    with _as(A, store) as (client, st):
+        # Role flips A -> admin between require_instructor and _role_of(caller) inside _me.
+        next(u for u in store['users'] if u['id'] == A)['role'] = 'admin'
+        r = client.get(f'/instructor/students?as_instructor={B}', headers={'Authorization': 'Bearer x'})
+    assert r.status_code == 403, r.text
+    assert r.json()['detail']['code'] == 'mfa_required'
+    assert st['governance_audit'] == []

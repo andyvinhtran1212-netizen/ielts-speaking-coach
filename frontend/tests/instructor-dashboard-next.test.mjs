@@ -242,7 +242,7 @@ describe('/instructor native route contracts', () => {
 
   test('does not call admin APIs and reconciles every dashboard mutation by canonical reload', () => {
     assert.doesNotMatch(VIEW, /window\.api\.(?:get|post|patch|delete)[^(]*\([^)]*['"`]\/admin\//);
-    assert.match(VIEW, /await action\(\);[\s\S]{0,180}await loadAll\(asInstructor, undefined, ownerId\)/);
+    assert.match(VIEW, /await action\(\);[\s\S]{0,180}await loadAll\(targetInstructor, undefined, ownerId\)/);
     assert.match(VIEW, /if \(!refreshed\)[\s\S]{0,220}chưa xác nhận được dữ liệu canonical/);
     assert.match(VIEW, /const reconciled = refreshed\?\.queue\.find[\s\S]{0,260}Chưa xác nhận được quyền chấm/);
     assert.match(VIEW, /Dữ liệu canonical đã được tải lại/);

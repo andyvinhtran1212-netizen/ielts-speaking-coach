@@ -2,7 +2,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AdminTodo } from '@/app/(authed-admin)/(overview)/admin/admin-todo';
+import { AdminTodo, InstructorTodo } from '@/app/(authed-admin)/(overview)/admin/admin-todo';
+import { INSTRUCTOR_ATTENTION_UPDATED_EVENT } from '@/lib/admin-frame-model.mjs';
 import AdminOverviewLayout from '@/app/(authed-admin)/(overview)/layout';
 import { AdminAccessGate } from '@/components/admin-access-gate';
 import { QUEUE_ROWS } from '@/lib/admin-todo-model.mjs';
@@ -339,6 +340,45 @@ describe('AdminTodo', () => {
     } finally {
       if (prev === undefined) delete process.env.ADMIN_FRAME_V2;
       else process.env.ADMIN_FRAME_V2 = prev;
+    }
+  });
+
+  it('keeps InstructorTodo in error and badge cleared if reloadRow is clicked during a pending full refresh that fails', async () => {
+    let rejectFull: (e: unknown) => void = () => {};
+    let call = 0;
+    const events: unknown[] = [];
+    const onBadge = (e: Event) => { events.push((e as CustomEvent).detail); };
+    window.addEventListener(INSTRUCTOR_ATTENTION_UPDATED_EVENT, onBadge);
+
+    api.getWith.mockImplementation((path: string) => {
+      if (path !== '/instructor/attention') return Promise.resolve({ items: [] });
+      call += 1;
+      if (call === 1) {
+        return body({ regrade_new: ok(null, { error: true }), feedback_open: ok(3) });
+      }
+      if (call === 2) {
+        return new Promise((_r, reject) => { rejectFull = reject; });
+      }
+      return body({ regrade_new: ok(1), feedback_open: ok(9) });
+    });
+
+    try {
+      render(<InstructorTodo />);
+      await screen.findByRole('button', { name: 'Tải lại dòng này' });
+      events.length = 0;
+
+      // Start full Làm mới (held pending), then resolve Tải lại dòng này while full is pending: must drop late row update.
+      fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Tải lại dòng này' }));
+      await act(async () => { await Promise.resolve(); });
+      expect(events).toEqual([]);
+
+      // Fail full refresh: workspace enters error and badge receives failed: true without any late row override.
+      rejectFull(Object.assign(new Error('503'), { status: 503 }));
+      expect((await screen.findByRole('alert')).textContent).toContain('Chưa tải được việc của tôi');
+      expect(events).toEqual([{ endpoint: '/instructor/attention', failed: true, status: 503 }]);
+    } finally {
+      window.removeEventListener(INSTRUCTOR_ATTENTION_UPDATED_EVENT, onBadge);
     }
   });
 });

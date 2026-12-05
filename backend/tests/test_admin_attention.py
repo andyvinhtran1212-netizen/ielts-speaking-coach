@@ -438,3 +438,14 @@ def test_class_moved_to_another_teacher_takes_its_work_along(db, monkeypatch):
     assert "e-a1" not in str(b)
     assert b["queues"]["writing_review"]["count"] == 1    # e-b1 only
     assert b["queues"]["regrade_new"]["count"] == 1       # r2 (e-b1)
+
+
+@pytest.mark.parametrize("query_string", [b"as_instructor=", b"as_instructor=" + U_TEACH.encode() + b"&as_instructor=" + U_TEACH_B.encode()])
+def test_admin_blank_or_duplicate_as_instructor_is_403(db, monkeypatch, audits, query_string):
+    _as(monkeypatch, db, U_ADMIN)
+    req = Request({"type": "http", "method": "GET", "path": "/instructor/attention",
+                   "query_string": query_string, "headers": []})
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(mod.instructor_attention(request=req, authorization="Bearer x"))
+    assert caught.value.status_code == 403
+    assert audits == []

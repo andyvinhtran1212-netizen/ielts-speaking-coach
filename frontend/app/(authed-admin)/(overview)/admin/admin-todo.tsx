@@ -22,23 +22,58 @@ import {
   visibleRows,
   waitedText,
   type Attention,
+  type OpsWeek as OpsWeekData,
   type QueueKey,
   type QueueRowDef,
 } from '@/lib/admin-todo-model.mjs';
-import { getBrowserJson } from '@/lib/browser-api';
+import { INSTRUCTOR_ATTENTION_UPDATED_EVENT } from '@/lib/admin-frame-model.mjs';
+import { getBrowserJson, getBrowserJsonAt } from '@/lib/browser-api';
+import { instructorApiPath } from '@/lib/instructor-dashboard-model.mjs';
 
+type Role = 'admin' | 'instructor';
 type Load = { kind: 'loading' } | { kind: 'error'; at: Date } | { kind: 'ready'; data: Attention; inactiveDays: number | null; at: Date };
 
-async function readAttention(signal: AbortSignal): Promise<Attention | null> {
-  return normalizeAttention(await getBrowserJson('/admin/attention', undefined, signal));
+async function readAttentionRaw(endpoint: string, role: Role, signal: AbortSignal): Promise<{ raw: unknown; data: Attention | null }> {
+  const raw = role === 'instructor'
+    ? await getBrowserJsonAt('/instructor/attention', endpoint, signal)
+    : await getBrowserJson('/admin/attention', undefined, signal);
+  return { raw, data: normalizeAttention(raw, { role }) };
 }
 
 export function AdminTodo() {
+  return <AttentionWorkspace role="admin" />;
+}
+
+export function InstructorTodo({
+  asInstructor = null,
+  onUnauthorized,
+}: {
+  asInstructor?: string | null;
+  onUnauthorized?: (caught: unknown) => boolean;
+}) {
+  return <AttentionWorkspace role="instructor" asInstructor={asInstructor} onUnauthorized={onUnauthorized} />;
+}
+
+function AttentionWorkspace({
+  role,
+  asInstructor = null,
+  onUnauthorized,
+}: {
+  role: Role;
+  asInstructor?: string | null;
+  onUnauthorized?: (caught: unknown) => boolean;
+}) {
+  const isInstructor = role === 'instructor';
+  const endpoint = isInstructor ? instructorApiPath('/instructor/attention', asInstructor) : '/admin/attention';
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
+  const loadKindRef = useRef<Load['kind']>('loading');
+  const refreshEpochRef = useRef(0);
   const [rowTried, setRowTried] = useState<Partial<Record<QueueKey, Date>>>({});
   const [rowBusy, setRowBusy] = useState<Partial<Record<QueueKey, true>>>({});
   const fullRequest = useRef<AbortController | null>(null);
   const rowRequests = useRef<Partial<Record<QueueKey, AbortController>>>({});
+  const rawQueuesRef = useRef<Record<string, unknown>>({});
+  const endpointRef = useRef(endpoint);
 
   const cancelRequests = useCallback(() => {
     fullRequest.current?.abort();
@@ -49,85 +84,139 @@ export function AdminTodo() {
 
   const refresh = useCallback(async () => {
     cancelRequests();
+    refreshEpochRef.current += 1;
     const request = new AbortController();
     fullRequest.current = request;
     setRowBusy({});
+    rawQueuesRef.current = {};
     try {
       const [rawAttention, rawThresholds] = await Promise.all([
-        getBrowserJson('/admin/attention', undefined, request.signal),
-        getBrowserJson('/admin/settings/thresholds', undefined, request.signal).catch(() => null),
+        isInstructor
+          ? getBrowserJsonAt('/instructor/attention', endpoint, request.signal)
+          : getBrowserJson('/admin/attention', undefined, request.signal),
+        isInstructor
+          ? Promise.resolve(null)
+          : getBrowserJson('/admin/settings/thresholds', undefined, request.signal).catch(() => null),
       ]);
       if (request.signal.aborted) return;
-      const data = normalizeAttention(rawAttention);
+      const data = normalizeAttention(rawAttention, { role });
       if (data) {
-        const inactiveDays = data.thresholdsFailed ? null : (data.ops.inactiveDays ?? extractInactiveDays(rawThresholds));
+        const rawQueues = (rawAttention as { queues?: Record<string, unknown> } | null)?.queues;
+        rawQueuesRef.current = rawQueues && typeof rawQueues === 'object' ? { ...rawQueues } : {};
+        if (isInstructor && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent(INSTRUCTOR_ATTENTION_UPDATED_EVENT, {
+            detail: { endpoint, body: rawAttention },
+          }));
+        }
+        const inactiveDays = data.thresholdsFailed ? null : (data.ops?.inactiveDays ?? extractInactiveDays(rawThresholds));
+        loadKindRef.current = 'ready';
         setLoad({ kind: 'ready', data, inactiveDays, at: new Date() });
       } else {
         console.warn('[admin-todo] foreign shape');
+        if (isInstructor && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent(INSTRUCTOR_ATTENTION_UPDATED_EVENT, {
+            detail: { endpoint, failed: true, status: null },
+          }));
+        }
+        loadKindRef.current = 'error';
         setLoad({ kind: 'error', at: new Date() });
       }
     } catch (caught) {
       if (request.signal.aborted) return;
+      if (isInstructor && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(INSTRUCTOR_ATTENTION_UPDATED_EVENT, {
+          detail: { endpoint, failed: true, status: (caught as { status?: number })?.status ?? null },
+        }));
+      }
+      if (onUnauthorized?.(caught)) return;
       console.warn('[admin-todo] load failed', caught);
+      loadKindRef.current = 'error';
       setLoad({ kind: 'error', at: new Date() });
     } finally {
       if (fullRequest.current === request) fullRequest.current = null;
     }
     setRowTried({});
-  }, [cancelRequests]);
+  }, [cancelRequests, endpoint, isInstructor, onUnauthorized, role]);
 
   useEffect(() => {
+    if (endpointRef.current !== endpoint) {
+      endpointRef.current = endpoint;
+      loadKindRef.current = 'loading';
+      setLoad({ kind: 'loading' });
+    }
     void refresh();
     // The account-keyed AdminAccessGate also unmounts this view on a session change.
     return cancelRequests;
-  }, [cancelRequests, refresh]);
+  }, [cancelRequests, endpoint, refresh]);
 
   /**
    * "Tải lại dòng này": reads again and takes only that row from the answer.
    * A full read or a newer retry of the same row aborts the old retry.
    */
   const reloadRow = async (key: QueueKey) => {
+    if (loadKindRef.current !== 'ready') return;
     rowRequests.current[key]?.abort();
+    const capturedEpoch = refreshEpochRef.current;
     const request = new AbortController();
     rowRequests.current[key] = request;
     setRowBusy((prev) => ({ ...prev, [key]: true }));
     let fresh: Attention | null = null;
+    let rawRow: unknown = undefined;
     try {
-      fresh = await readAttention(request.signal);
+      const read = await readAttentionRaw(endpoint, role, request.signal);
+      fresh = read.data;
+      const rawQueues = (read.raw as { queues?: Record<string, unknown> } | null)?.queues;
+      if (rawQueues && typeof rawQueues === 'object') rawRow = rawQueues[key];
     } catch (caught) {
+      if (!request.signal.aborted && onUnauthorized?.(caught)) return;
       if (!request.signal.aborted) console.warn('[admin-todo] row reload failed', key, caught);
     }
     if (request.signal.aborted) return;
-    delete rowRequests.current[key];
-    if (fresh) {
+    if (rowRequests.current[key] === request) delete rowRequests.current[key];
+    const stillReady = fullRequest.current === null
+      && capturedEpoch === refreshEpochRef.current
+      && loadKindRef.current === 'ready';
+    if (fresh && stillReady) {
       const row = fresh.queues[key];
+      if (rawRow !== undefined) {
+        rawQueuesRef.current = { ...rawQueuesRef.current, [key]: rawRow };
+        if (isInstructor && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent(INSTRUCTOR_ATTENTION_UPDATED_EVENT, {
+            detail: { endpoint, body: { queues: rawQueuesRef.current } },
+          }));
+        }
+      }
       setLoad((prev) => (prev.kind === 'ready'
         ? { ...prev, data: { ...prev.data, queues: { ...prev.data.queues, [key]: row } } }
         : prev));
     }
-    setRowTried((prev) => ({ ...prev, [key]: new Date() }));
+    if (stillReady) setRowTried((prev) => ({ ...prev, [key]: new Date() }));
     setRowBusy((prev) => { const next = { ...prev }; delete next[key]; return next; });
   };
 
   const now = new Date();
+  const title = isInstructor ? 'Việc của tôi' : 'Việc cần làm';
+  const Shell = isInstructor ? 'section' : 'main';
   return (
-    <main className="todo-shell">
+    <Shell className="todo-shell" aria-label={isInstructor ? title : undefined}>
       <header className="todo-header">
         <div>
-          <h1>Việc cần làm</h1>
+          <h1>{title}</h1>
           <p className="subtitle">
             {dayText(now)}
-            {load.kind === 'ready' ? ` · cập nhật lúc ${timeText(load.at)} · ${summaryText(load.data)}` : null}
-            {load.kind === 'ready' && !load.data.thresholdsFailed ? '. Việc vượt ngưỡng ở Cài đặt › Ngưỡng vận hành được tô màu đánh dấu.' : null}
+            {load.kind === 'ready' ? ` · cập nhật lúc ${timeText(load.at)} · ${summaryText(load.data, role)}` : null}
+            {load.kind === 'ready' && !load.data.thresholdsFailed && !isInstructor
+              ? '. Việc vượt ngưỡng ở Cài đặt › Ngưỡng vận hành được tô màu đánh dấu.'
+              : null}
           </p>
         </div>
         <button type="button" className="btn-secondary" onClick={() => void refresh()}>Làm mới</button>
       </header>
 
-      {load.kind === 'loading' ? <p className="todo-muted" role="status">Đang tải việc cần làm…</p> : null}
+      {load.kind === 'loading' ? <p className="todo-muted" role="status">Đang tải {isInstructor ? 'việc của tôi' : 'việc cần làm'}…</p> : null}
       {load.kind === 'error' ? (
         <div className="todo-error" role="alert">
-          <h2>Chưa tải được việc cần làm</h2>
+          <h2>Chưa tải được {isInstructor ? 'việc của tôi' : 'việc cần làm'}</h2>
           <p>Lần thử cuối {timeText(load.at)}. Các trang hàng chờ vẫn mở được trực tiếp từ thanh bên.</p>
           <button type="button" className="btn-secondary" onClick={() => void refresh()}>Tải lại</button>
         </div>
@@ -137,25 +226,27 @@ export function AdminTodo() {
           {load.data.thresholdsFailed ? (
             <p className="todo-warning" role="note">Chưa đọc được ngưỡng vận hành, nên chưa tô các dòng quá hạn.</p>
           ) : null}
-          <QueueTable data={load.data} at={load.at} tried={rowTried} busy={rowBusy} onReload={reloadRow} now={now} />
-          <ClassesWeek data={load.data} now={now} />
-          <AttentionLearners data={load.data} />
-          <OpsWeek data={load.data} inactiveDays={load.inactiveDays} />
-          <p className="todo-foot">
-            Công tắc chọn model AI không nằm ở trang này
-            {liveHref('/admin/ai-models') ? <>: vào <a href="/admin/ai-models">Hệ thống › AI và mô hình</a>.</> : '.'}
-          </p>
+          <QueueTable data={load.data} role={role} asInstructor={asInstructor} at={load.at} tried={rowTried} busy={rowBusy} onReload={reloadRow} now={now} />
+          <ClassesWeek data={load.data} role={role} asInstructor={asInstructor} now={now} />
+          <AttentionLearners data={load.data} role={role} />
+          {!isInstructor && load.data.ops ? <OpsWeek ops={load.data.ops} inactiveDays={load.inactiveDays} /> : null}
+          {!isInstructor ? (
+            <p className="todo-foot">
+              Công tắc chọn model AI không nằm ở trang này
+              {liveHref('/admin/ai-models') ? <>: vào <a href="/admin/ai-models">Hệ thống › AI và mô hình</a>.</> : '.'}
+            </p>
+          ) : null}
         </>
       ) : null}
-    </main>
+    </Shell>
   );
 }
 
-function QueueTable({ data, at, tried, busy, onReload, now }: {
-  data: Attention; at: Date; tried: Partial<Record<QueueKey, Date>>; busy: Partial<Record<QueueKey, true>>;
+function QueueTable({ data, role, asInstructor, at, tried, busy, onReload, now }: {
+  data: Attention; role: Role; asInstructor: string | null; at: Date; tried: Partial<Record<QueueKey, Date>>; busy: Partial<Record<QueueKey, true>>;
   onReload: (key: QueueKey) => void; now: Date;
 }) {
-  const rows = visibleRows(data);
+  const rows = visibleRows(data, role);
   const empty = rows.every((r) => data.queues[r.key].state === 'ok' && data.queues[r.key].count === 0);
   return (
     <section className="todo-block" aria-labelledby="todo-queues">
@@ -173,7 +264,7 @@ function QueueTable({ data, at, tried, busy, onReload, now }: {
           </thead>
           <tbody>
             {rows.map((row) => (
-              <QueueRow key={row.key} row={row} data={data} at={tried[row.key] ?? at} busy={busy[row.key] === true} onReload={onReload} now={now} />
+              <QueueRow key={row.key} row={row} data={data} asInstructor={asInstructor} at={tried[row.key] ?? at} busy={busy[row.key] === true} onReload={onReload} now={now} />
             ))}
           </tbody>
         </table>
@@ -182,11 +273,11 @@ function QueueTable({ data, at, tried, busy, onReload, now }: {
   );
 }
 
-function QueueRow({ row, data, at, busy, onReload, now }: {
-  row: QueueRowDef; data: Attention; at: Date; busy: boolean; onReload: (key: QueueKey) => void; now: Date;
+function QueueRow({ row, data, asInstructor, at, busy, onReload, now }: {
+  row: QueueRowDef; data: Attention; asInstructor: string | null; at: Date; busy: boolean; onReload: (key: QueueKey) => void; now: Date;
 }) {
   const q = data.queues[row.key];
-  const href = liveHref(row.href);
+  const href = liveHref(row.href, asInstructor);
   const entry = href ? <a href={href}>Mở {row.label}</a> : null;
   if (q.state === 'error') {
     return (
@@ -239,8 +330,10 @@ function Missing({ title, onAgainLabel }: { title: string; onAgainLabel?: string
   );
 }
 
-function ClassesWeek({ data, now }: { data: Attention; now: Date }) {
-  const classesHref = liveHref('/admin/classes');
+function ClassesWeek({ data, role, asInstructor, now }: { data: Attention; role: Role; asInstructor: string | null; now: Date }) {
+  const isInstructor = role === 'instructor';
+  const classesHref = isInstructor ? liveHref('/instructor?tab=classes', asInstructor) : liveHref('/admin/classes');
+  const assignHref = isInstructor ? liveHref('/instructor?tab=assign', asInstructor) : null;
   const list = data.classes;
   return (
     <section className="todo-block" aria-labelledby="todo-classes">
@@ -258,7 +351,11 @@ function ClassesWeek({ data, now }: { data: Attention; now: Date }) {
             </thead>
             <tbody>
               {list.map((c) => {
-                const classHref = liveHref(`/admin/classes/${encodeURIComponent(c.id)}`);
+                const classHref = isInstructor ? classesHref : liveHref(`/admin/classes/${encodeURIComponent(c.id)}`);
+                const homeworkHref = isInstructor ? assignHref : (classHref ? `${classHref}?tab=homework` : null);
+                const resultHref = !isInstructor && classHref && c.lastAssignmentId
+                  ? `${classHref}?tab=homework&assignment_id=${encodeURIComponent(c.lastAssignmentId)}`
+                  : null;
                 return (
                   <tr key={c.id}>
                     <th scope="row">{c.name ? `Lớp ${c.name}` : 'Lớp chưa đặt tên'}</th>
@@ -271,10 +368,8 @@ function ClassesWeek({ data, now }: { data: Attention; now: Date }) {
                     <td className="todo-entry">
                       {classHref ? <a href={classHref}>Mở lớp</a> : null}
                       {/* FR-091: "Giao bài…" lives in the class's Bài tập tab ("Giao bài lớp"). */}
-                      {classHref ? <a href={`${classHref}?tab=homework`}>Giao bài…</a> : null}
-                      {classHref && c.lastAssignmentId
-                        ? <a href={`${classHref}?tab=homework&assignment_id=${encodeURIComponent(c.lastAssignmentId)}`}>Xem kết quả bài giao</a>
-                        : null}
+                      {homeworkHref ? <a href={homeworkHref}>Giao bài…</a> : null}
+                      {resultHref ? <a href={resultHref}>Xem kết quả bài giao</a> : null}
                     </td>
                   </tr>
                 );
@@ -287,7 +382,8 @@ function ClassesWeek({ data, now }: { data: Attention; now: Date }) {
   );
 }
 
-function AttentionLearners({ data }: { data: Attention }) {
+function AttentionLearners({ data, role }: { data: Attention; role: Role }) {
+  const isInstructor = role === 'instructor';
   const list = data.learners;
   const partial = data.attentionPartial;
   return (
@@ -307,7 +403,7 @@ function AttentionLearners({ data }: { data: Attention }) {
             <thead><tr><th scope="col">Học viên</th><th scope="col">Lý do</th><th scope="col">Lối vào</th></tr></thead>
             <tbody>
               {list.map((l) => {
-                const profile = liveHref(`/admin/learners/${encodeURIComponent(l.ref)}`);
+                const profile = isInstructor ? null : liveHref(`/admin/learners/${encodeURIComponent(l.ref)}`);
                 return (
                   <tr key={l.ref}>
                     <th scope="row">
@@ -327,8 +423,7 @@ function AttentionLearners({ data }: { data: Attention }) {
   );
 }
 
-function OpsWeek({ data, inactiveDays }: { data: Attention; inactiveDays: number | null }) {
-  const { ops } = data;
+function OpsWeek({ ops, inactiveDays }: { ops: OpsWeekData; inactiveDays: number | null }) {
   const inactiveCopy = inactiveTileCopy(inactiveDays);
   const lowest = ops.lowestCohortId ? liveHref(`/admin/classes/${encodeURIComponent(ops.lowestCohortId)}`) : null;
   const queue = liveHref('/admin/writing/queue');

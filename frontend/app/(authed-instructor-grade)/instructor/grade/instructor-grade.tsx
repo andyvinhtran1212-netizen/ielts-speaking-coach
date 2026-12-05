@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
+import { appendAsInstructor, parseAsInstructorScope } from '@/lib/admin-frame-model.mjs';
 import { QuickSearchButton } from '@/components/staff-quick-search';
 import { ThemeToggleButton } from '@/components/theme-toggle-button';
 import { getAuthorizationIdentity } from '@/lib/auth-api';
@@ -153,7 +154,7 @@ function ConfirmDialog({ action, pending, onCancel, onConfirm }: {
   );
 }
 
-export function InstructorGrade() {
+export function InstructorGrade({ frameV2 = false }: { frameV2?: boolean }) {
   const { status, user } = useAuth();
   const searchParams = useSearchParams();
   const queryKey = searchParams?.toString() || '';
@@ -168,6 +169,7 @@ export function InstructorGrade() {
   const [pending, setPending] = useState<string | null>(null);
   const [needsReconcile, setNeedsReconcile] = useState(false);
   const [banner, setBanner] = useState<Banner>(null);
+  const scopeRejected = !parseAsInstructorScope(queryKey).ok;
   const [confirmation, setConfirmation] = useState<Confirmation>(null);
   const sequence = useRef(0);
   const accountKey = status === 'signed-in' && user?.id ? user.id : '';
@@ -479,15 +481,18 @@ export function InstructorGrade() {
   const compareAvailable = Boolean(snapshot?.versions && snapshot.versions.versions.length >= 2);
   const compareHref = essayId ? instructorGradeCompareHref(essayId, asInstructor) : '/instructor/compare';
 
+  const queueHref = frameV2 ? appendAsInstructor('/instructor?tab=grading', asInstructor) : '/instructor';
+  const MainWrap = frameV2 ? 'div' : 'main';
+
   if (inactive) {
     return (
       <div className="ig-shell">
-        <main className="ig-main">
+        <MainWrap className="ig-main">
           <InstructorInactiveState
             className="ig-state is-error"
             drafts={dirty && note.trim() ? [{ label: 'Nhận xét giảng viên', value: note }] : []}
           />
-        </main>
+        </MainWrap>
       </div>
     );
   }
@@ -495,22 +500,26 @@ export function InstructorGrade() {
   return (
     <div className="ig-shell">
       <header className="ig-topbar">
-        <a href="/instructor" className="ig-back"><ChevronLeft />Hàng chờ chấm</a>
+        <a href={queueHref} className="ig-back"><ChevronLeft />Hàng chờ chấm</a>
         <div className="ig-top-student" id="ig-student">{essay?.student?.fullName || 'Chấm bài Writing'}</div>
         <div className="ig-top-actions">
           <div className="ig-band" id="ig-band">{feedback ? `Band ${feedback.overallBandScore}` : 'Band —'}</div>
-          <QuickSearchButton />
-          <ThemeToggleButton />
+          {frameV2 ? null : (
+            <>
+              <QuickSearchButton />
+              <ThemeToggleButton />
+            </>
+          )}
         </div>
       </header>
 
-      <main className="ig-main">
+      <MainWrap className="ig-main">
         {asInstructor ? <div id="ig-imp" className="ig-banner is-warning" role="status">Đang xem như giảng viên <strong>{asInstructor}</strong>. Mọi hành động được backend ghi audit.</div> : null}
         {banner ? <div id="ig-banner" className={`ig-banner is-${banner.tone}`} role={banner.tone === 'success' ? 'status' : 'alert'}>{banner.message}</div> : <div id="ig-banner" />}
 
         {phase === 'loading' ? <div id="ig-loading" className="ig-state" role="status"><span className="ig-spinner" />Đang tải bài và dữ liệu chấm…</div> : null}
-        {phase === 'denied' ? <div className="ig-state is-error" role="alert"><h1>Không có quyền truy cập</h1><p>Bạn không có quyền truy cập trang giảng viên.</p><a href="/home">Về trang học</a></div> : null}
-        {phase === 'error' ? <div className="ig-state is-error" role="alert"><h1>Không mở được bài chấm</h1><p>{loadError}</p><a href="/instructor">Về workspace giảng viên</a></div> : null}
+        {phase === 'denied' ? <div className="ig-state is-error" role="alert" data-instructor-scope-rejected="1"><h1>Không có quyền truy cập</h1><p>Bạn không có quyền truy cập trang giảng viên.</p><a href="/home">Về trang học</a></div> : null}
+        {phase === 'error' ? <div className="ig-state is-error" role="alert" data-instructor-scope-rejected={scopeRejected ? '1' : undefined}><h1>Không mở được bài chấm</h1><p>{loadError}</p><a href="/instructor">Về workspace giảng viên</a></div> : null}
 
         {phase === 'ready' && snapshot && essay ? (
           <div id="ig-body">
@@ -579,7 +588,7 @@ export function InstructorGrade() {
             </div>
           </div>
         ) : null}
-      </main>
+      </MainWrap>
 
       {confirmation ? <ConfirmDialog action={confirmation} pending={Boolean(pending)} onCancel={() => setConfirmation(null)} onConfirm={() => void (confirmation === 'regrade' ? regrade() : revoke())} /> : null}
     </div>

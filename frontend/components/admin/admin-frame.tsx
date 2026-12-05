@@ -16,11 +16,13 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 
 import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
+import { QuickSearchButton } from '@/components/staff-quick-search';
 import { StaffShell } from '@/components/ui/shell/staff-shell';
-import { runtimeStaffEnvironment, type StaffEnvironment } from '@/components/ui/shell/staff-nav';
+import { runtimeStaffEnvironment, type StaffEnvironment, type StaffRole } from '@/components/ui/shell/staff-nav';
 import {
   ADMIN_SWITCH_TO,
   HIDDEN_IMPORT_COPY,
+  INSTRUCTOR_ATTENTION_UPDATED_EVENT,
   adminCurrentHref,
   adminStaffNav,
   attentionCounts,
@@ -29,10 +31,16 @@ import {
   hiddenImportKey,
   hiddenImportPattern,
   initialsOf,
+  instructorAttentionEndpoint,
+  instructorCurrentHref,
+  instructorStaffNav,
+  instructorSwitchTo,
   isEmbedSearch,
+  parseAsInstructorScope,
 } from '@/lib/admin-frame-model.mjs';
+import { getAuthorizationIdentity } from '@/lib/auth-api';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { getBrowserJson, postBrowserJsonAt } from '@/lib/browser-api';
+import { getBrowserJson, getBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from './admin-frame.module.css';
@@ -40,25 +48,63 @@ import { ThresholdsProvider } from './thresholds-provider';
 
 type Counts = Record<string, number | null>;
 
-/** Sidebar numbers from GET /admin/attention (plan 5.4). On failure: no numbers, logged. */
-function useAttentionCounts(enabled: boolean): Counts {
-  const [counts, setCounts] = useState<Counts>({});
+/** Sidebar numbers from GET /admin/attention or GET /instructor/attention. On failure: no numbers, logged. */
+function useAttentionCounts(
+  enabled: boolean,
+  role: StaffRole,
+  endpoint: string | null,
+  accountId: string | null,
+): { counts: Counts; forbidden: boolean } {
+  const activeKey = enabled && endpoint ? `${accountId ?? ''}\0${role}\0${endpoint}` : '';
+  const [state, setState] = useState<{ key: string; counts: Counts; forbidden: boolean } | null>(null);
+  const counts = state && state.key === activeKey ? state.counts : {};
+  const forbidden = state && state.key === activeKey ? state.forbidden : false;
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!activeKey || !enabled || !endpoint) {
+      return undefined;
+    }
     let live = true;
+    let workspaceUpdated = false;
+    const onUpdated = (event: Event) => {
+      if (role !== 'instructor' || !live) return;
+      const detail = (event as CustomEvent<{ endpoint?: string; body?: unknown; failed?: boolean; status?: number | null }>).detail;
+      if (detail?.endpoint === endpoint) {
+        workspaceUpdated = true;
+        if (detail.failed) {
+          setState({ key: activeKey, counts: {}, forbidden: detail.status === 403 });
+        } else {
+          setState({ key: activeKey, counts: attentionCounts(detail.body), forbidden: false });
+        }
+      }
+    };
+    window.addEventListener(INSTRUCTOR_ATTENTION_UPDATED_EVENT, onUpdated);
     (async () => {
       try {
         if (!await whenGlobalReady(() => !!window.api?.getWith, 'Admin API')) return;
-        const body = await getBrowserJson('/admin/attention');
-        if (live) setCounts(attentionCounts(body));
+        const body = role === 'instructor'
+          ? await getBrowserJsonAt('/instructor/attention', endpoint)
+          : await getBrowserJson('/admin/attention');
+        if (live && !workspaceUpdated) {
+          setState({ key: activeKey, counts: attentionCounts(body), forbidden: false });
+        }
       } catch (caught) {
+        if (!live) return;
         console.warn('[admin-frame] attention counts unavailable', caught);
-        if (live) setCounts({});
+        if (!workspaceUpdated) {
+          setState({
+            key: activeKey,
+            counts: {},
+            forbidden: role === 'instructor' && (caught as { status?: number })?.status === 403,
+          });
+        }
       }
     })();
-    return () => { live = false; };
-  }, [enabled]);
-  return counts;
+    return () => {
+      live = false;
+      window.removeEventListener(INSTRUCTOR_ATTENTION_UPDATED_EVENT, onUpdated);
+    };
+  }, [activeKey, enabled, role, endpoint]);
+  return { counts, forbidden };
 }
 
 function readOpened(key: string) {
@@ -99,13 +145,25 @@ export function HiddenImportBanner({ pattern, children }: { pattern: string; chi
   );
 }
 
-export function AdminFrame({ children }: { children: ReactNode }) {
+export function AdminFrame({
+  role = 'admin',
+  children,
+}: {
+  role?: StaffRole;
+  children: ReactNode;
+}) {
   const pathname = usePathname() ?? '';
-  const search = useSearchParams()?.toString() ?? '';
+  const search = useSearchParams()?.toString() || (typeof window !== 'undefined' ? window.location.search : '');
   const { status, user } = useAuth();
+  const accountId = user?.id ?? null;
   const embed = isEmbedSearch(search);
-  const counts = useAttentionCounts(!embed && status === 'signed-in');
+  const instructorScope = role === 'instructor' ? parseAsInstructorScope(search) : { ok: true, target: null, reason: null };
+  const attentionEndpoint = role === 'instructor' ? instructorAttentionEndpoint(search) : '/admin/attention';
+  const { counts, forbidden: attentionForbidden } = useAttentionCounts(!embed && status === 'signed-in', role, attentionEndpoint, accountId);
   const [environment, setEnvironment] = useState<StaffEnvironment>('production');
+  const profileKey = role === 'instructor' && !embed && status === 'signed-in' ? `${accountId ?? ''}\0${role}` : '';
+  const [profileState, setProfileState] = useState<{ key: string; role: string | null } | null>(null);
+  const profileRole = profileState && profileState.key === profileKey ? profileState.role : null;
   // The frame can mount before /js/runtime-config.js has run (it is outside
   // SupabaseRuntimeBoundary): read now and again when the config is ready, so
   // a staging tab never keeps the production fallback label.
@@ -116,23 +174,47 @@ export function AdminFrame({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('aver:runtime-config-ready', read);
   }, []);
 
-  const nav = useMemo(() => adminStaffNav(counts), [counts]);
-  const current = adminCurrentHref(pathname, search);
-  const hidden = hiddenImportPattern(pathname);
+  useEffect(() => {
+    if (!profileKey) {
+      return undefined;
+    }
+    let live = true;
+    (async () => {
+      try {
+        if (!await whenGlobalReady(() => !!window.api?.get, 'Staff profile')) return;
+        const profile = await getAuthorizationIdentity();
+        if (live) setProfileState({ key: profileKey, role: typeof profile?.role === 'string' ? profile.role : null });
+      } catch {
+        if (live) setProfileState({ key: profileKey, role: null });
+      }
+    })();
+    return () => { live = false; };
+  }, [profileKey]);
+
+  const nav = useMemo(
+    () => (role === 'instructor' ? instructorStaffNav(counts, search) : adminStaffNav(counts)),
+    [role, counts, search],
+  );
+  const current = role === 'instructor'
+    ? instructorCurrentHref(pathname, search)
+    : adminCurrentHref(pathname, search);
+  const hidden = role === 'admin' ? hiddenImportPattern(pathname) : null;
   const content = hidden ? <HiddenImportBanner pattern={hidden}>{children}</HiddenImportBanner> : children;
 
   if (embed) return <>{children}</>;
 
   const email = user?.email ?? '';
+  const switchTo = role === 'instructor' ? instructorSwitchTo(profileRole) : ADMIN_SWITCH_TO;
   return (
     <StaffShell
-      role="admin"
+      role={role}
       scope="shell"
       nav={nav}
       current={current}
       environment={environment}
       user={{ name: email, email, initials: initialsOf(email) }}
-      switchTo={ADMIN_SWITCH_TO}
+      switchTo={switchTo}
+      searchSlot={role === 'instructor' && instructorScope.ok && !attentionForbidden ? <QuickSearchButton /> : undefined}
     >
       <ThresholdsProvider enabled={status === 'signed-in'}>
         <div className={styles.content}>{content}</div>
