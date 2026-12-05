@@ -705,7 +705,7 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
           return {
             items: [{ ...sharedL3, share_expires_at: '2026-08-21T00:00:00Z' }],
             total: 1,
-            limit: 25,
+            limit: 1,
             offset: 0,
           };
         }
