@@ -63,9 +63,9 @@ describe('migration — mechanical, timing preserved', () => {
   // LEGACYJS-0075 W4b: admin-error-logs, admin-speaking-sessions/-topics,
   // admin-vocab-d1/-exercises/-lemmas/-stats and admin-writing-queue are
   // deleted; their Next owners use the inline StatusBanner (pinned below).
-  test('remaining showBanner delegates to showToast', () => {
-    for (const f of ['admin-reading-attempts.js']) delegates(f);
-  });
+  // LEGACYJS-0075 W4c: admin-reading-attempts.js is deleted; its Next owner
+  // (AdminReadingAttempts) keeps load errors as an inline role="alert" banner
+  // without timers/alerts — executed in tests/react/admin-reading-w4c.test.tsx.
 
   // LEGACYJS-0075 W3b: admin-classes.js is deleted. The Next class directory
   // and class detail panels report through the shared inline StatusBanner
@@ -103,9 +103,6 @@ describe('migration — mechanical, timing preserved', () => {
     assert.match(o, /\{opsError && <div className="db-banner" role="alert">\{opsError\}<\/div>\}/);
     assert.equal((o.match(/setOpsError\(null\)/g) || []).length, 1, 'only a new load clears the error');
     assert.doesNotMatch(o, /setTimeout\([^)]*setOpsError/);
-  });
-  test('hideBanner/clearBanner now clear toasts', () => {
-    assert.match(read('js', 'admin-reading-attempts.js'), /function clearBanner[\s\S]*?clearToasts\(\)/);
   });
 });
 

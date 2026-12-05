@@ -18,76 +18,37 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
+import { READING_DIAGRAM_TYPES, readingPreviewHref } from '../lib/admin-reading-preview-model.mjs';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 
-let listJs, previewJs, previewHtml, contentHtml;
+let previewHtml, contentHtml;
 before(() => {
-  listJs      = read('frontend/js/admin-reading.js');
-  previewJs   = read('frontend/js/admin-reading-preview.js');
   previewHtml = read('frontend/pages/admin/reading/preview.html');
   contentHtml = read('frontend/pages/admin/reading/content.html');
 });
 
 
-describe('Item 1 — preview link never passes a passage slug as test_id', () => {
-  test('L3 actions gated on it.library (now safe: L3 is a test row everywhere)', () => {
-    // l3-action-consistency: the backend groups L3 into ONE test row per test
-    // (slug === test_id) in EVERY view, so there are NO L3 passage rows to
-    // confuse — gating on it.library is now correct + unambiguous.
-    assert.match(
-      listJs,
-      /it\.library === 'l3_test' && it\.slug[\s\S]{0,1800}data-action="delete-test"/,
-    );
-    // The old tab-gating + parent_test_id mechanism is gone from the action site.
-    assert.ok(!/STATE\.libraryFilter\s*===\s*['"]l3_test['"]/.test(listJs),
-      'isTestTab tab-gating removed (L3 is a test row in every view)');
-    assert.ok(!/it\.parent_test_id/.test(listJs),
-      'parent_test_id no longer needed (no L3 passage rows to resolve)');
-  });
-
-  test('preview link uses the test_id (it.slug) — never a passage slug (#363)', () => {
-    // L3 rows carry slug === test_id (backend grouping), so previewing by
-    // it.slug is 404-safe. The whole L3 action block keys on it.slug.
-    assert.match(
-      listJs,
-      /it\.library === 'l3_test' && it\.slug[\s\S]{0,300}preview\.html\?test_id=[\s\S]{0,60}encodeURIComponent\(it\.slug\)/,
-    );
-  });
-
-  test('preview JS reads the admin test endpoint (works on drafts) by test_id', () => {
-    assert.match(previewJs, /\/admin\/reading\/content\/tests\/['"]\s*\+\s*encodeURIComponent\(testId\)/);
-    // not the student endpoint (which strips keys + 404s on drafts)
-    assert.ok(!/\/api\/reading\/test\//.test(previewJs));
+describe('Item 1 — preview link never passes a passage slug as test_id (Next UI exercised in admin-reading-w4c.test.tsx)', () => {
+  test('readingPreviewHref builds query with test_id and optional passage context (#363)', () => {
+    assert.equal(readingPreviewHref('AVR-TEST-9', null, { library: 'l3_test', page: 1 }), '/admin/reading/preview?test_id=AVR-TEST-9&from=reading-content&library=l3_test');
+    assert.equal(readingPreviewHref('AVR-TEST-9', 12), '/admin/reading/preview?test_id=AVR-TEST-9#q12');
   });
 });
 
 
-describe('Item 2 — diagram/flow image manager folded into the preview', () => {
-  test('preview renders inline upload/delete controls per diagram/flow Q (keyed by q.id)', () => {
-    assert.match(previewJs, /renderDiagramControls/);
-    assert.match(previewJs, /DIAGRAM_TYPES\s*=\s*\{[\s\S]{0,120}diagram_label_completion[\s\S]{0,80}flow_chart_completion/);
-    assert.match(previewJs, /data-q-id="['"]\s*\+\s*escapeHtml\(q\.id\)/);
+describe('Item 2 — diagram/flow image manager folded into preview', () => {
+  test('READING_DIAGRAM_TYPES includes diagram_label_completion and flow_chart_completion', () => {
+    assert.deepEqual([...READING_DIAGRAM_TYPES].sort(), ['diagram_label_completion', 'flow_chart_completion']);
   });
 
-  test('preview calls the existing 20.14f-α upload + delete endpoints', () => {
-    assert.match(previewJs, /window\.api\.upload\([\s\S]{0,80}\/upload-diagram-image['"]/);
-    assert.match(previewJs, /window\.api\[['"]delete['"]\]\([\s\S]{0,80}\/diagram-image['"]/);
-  });
-
-  test('preview re-fetches the test after upload/delete (signed preview refreshes)', () => {
-    assert.match(previewJs, /function\s+loadTest\s*\(/);
-    assert.match(previewJs, /loadTest\(\s*CURRENT_TEST_ID\s*\)/);
-  });
-
-  test('preview.html links admin-reading.css (reuses .ar-diagram-* styles)', () => {
+  test('preview.html fixture links admin-reading.css (reuses .ar-diagram-* styles)', () => {
     assert.match(previewHtml, /css\/admin-reading\.css/);
   });
 
-  test('standalone "type a test_id" diagram manager removed from content.html + list JS', () => {
+  test('standalone "type a test_id" diagram manager absent from content.html', () => {
     assert.doesNotMatch(contentHtml, /id="ar-diagram-test-id"/);
-    assert.ok(!/function\s+loadDiagrams\s*\(/.test(listJs), 'standalone loadDiagrams() removed');
-    assert.ok(!/ar-diagram-test-id/.test(listJs), 'standalone diagram wiring removed');
   });
 });

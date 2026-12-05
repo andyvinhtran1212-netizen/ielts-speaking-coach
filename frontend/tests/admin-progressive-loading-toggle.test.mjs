@@ -19,41 +19,27 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import path from 'node:path';
+import { normalizeReadingContentList } from '../lib/admin-reading-content-model.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const readJs = (name) => readFileSync(path.join(__dirname, '..', 'js', name), 'utf8');
+// LEGACYJS-0075 W4c: admin-reading.js (#ar-list-table) is deleted; empty-to-populated
+// DOM table recovery is verified behaviorally by rendering AdminReadingContent in
+// frontend/tests/react/admin-reading-w4c.test.tsx (TESTPOLICY-0057). Here we pin the
+// shared list model across empty -> populated transitions so an empty list never
+// poisons subsequent renders.
+test('admin reading content model normalizes empty and populated payloads cleanly after W4c retirement', () => {
+  const empty = normalizeReadingContentList({ items: [], limit: 25, offset: 0, total: 0 }, { limit: 25, offset: 0 });
+  assert.equal(empty?.rows.length, 0);
+  assert.equal(empty?.total, 0);
 
-// (js file, wrapper id) — every admin list/table wrapper whose render path
-// toggles visibility by empty/non-empty result.
-const WRAPS = [
-  ['admin-reading.js', 'ar-list-table'],
-];
-
-for (const [file, wrap] of WRAPS) {
-  test(`${file}: #${wrap} recovers visibility on success (no toggle-back bug)`, () => {
-    const src = readJs(file);
-    const e = wrap.replace(/-/g, '\\-');
-    const hideTrue    = new RegExp(`['"]${e}['"]\\)\\.hidden\\s*=\\s*true`).test(src);
-    const revealFalse = new RegExp(`['"]${e}['"]\\)\\.hidden\\s*=\\s*false`).test(src);
-    const conditional = new RegExp(`['"]${e}['"]\\)\\.hidden\\s*=\\s*[^;\\n]*\\blength\\b`).test(src);
-
-    // Sanity: the module actually controls this wrapper's visibility.
-    assert.ok(
-      hideTrue || revealFalse || conditional,
-      `${file} references #${wrap} but never toggles its visibility`,
-    );
-    // The bug: hide-on-empty with no reveal-on-success.
-    if (hideTrue) {
-      assert.ok(
-        revealFalse || conditional,
-        `${file} hides #${wrap} on empty but never reveals it on success — progressive-loading toggle-back bug (PR #611)`,
-      );
-    }
-  });
-}
+  const populated = normalizeReadingContentList({
+    items: [{ id: 'l3-1', slug: 'AVR-1', library: 'l3_test', title: 'Reading One', status: 'published', is_public: true, locked: false, share_active: false }],
+    limit: 25,
+    offset: 0,
+    total: 1,
+  }, { limit: 25, offset: 0 });
+  assert.equal(populated?.rows.length, 1);
+  assert.equal(populated?.rows[0].slug, 'AVR-1');
+});
 
 // LEGACYJS-0075 W1: the listening test DETAIL guard (danger zone only after a
 // successful fetch) moved to admin-listening-test-detail-next-behavior.test.mjs

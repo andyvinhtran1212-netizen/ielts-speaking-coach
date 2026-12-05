@@ -20,6 +20,11 @@ test('normalizes canonical list and rejects envelope drift', () => {
   const good = normalizeReadingContentList({ items: [{ id: 'u1', slug: 'R-1', library: 'l3_test', title: 'Test', status: 'published', locked: true, content_audit_status: 'passed_after_fix', content_audited_at: '2026-08-29T00:00:00Z' }], total: 1, limit: 25, offset: 0 }, { limit: 25, offset: 0 });
   assert.equal(good.rows[0].slug, 'R-1');
   assert.equal(good.rows[0].locked, true);
+  assert.equal(good.rows[0].isPublic, null);
+  assert.equal(good.rows[0].examOnly, null);
+  const coerced = normalizeReadingContentList({ items: [{ id: 'u2', slug: 'R-2', library: 'l3_test', title: 'T2', status: 'published', is_public: 'true', exam_only: 'false' }], total: 1, limit: 25, offset: 0 }, { limit: 25, offset: 0 });
+  assert.equal(coerced.rows[0].isPublic, null);
+  assert.equal(coerced.rows[0].examOnly, null);
   assert.equal(good.rows[0].contentAuditStatus, 'passed_after_fix');
   assert.equal(good.rows[0].contentAuditedAt, '2026-08-29T00:00:00Z');
   assert.equal(good.malformedCount, 0);

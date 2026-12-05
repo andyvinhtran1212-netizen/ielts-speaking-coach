@@ -6,7 +6,6 @@ import { storageKey } from './supabase-session.mjs';
 import { stubAdminMfaStatus } from './admin-mfa-stub.mjs';
 
 const BASE = process.argv[2] || 'http://localhost:3011';
-const NEXT_ONLY = process.argv.includes('--next-only');
 const SB = process.env.SUPABASE_URL || 'https://huwsmtubwulikhlmcirx.supabase.co';
 const adminId = '00000000-0000-0000-0000-000000000109';
 const fakeSession = JSON.stringify({ access_token: 'admin-reading-attempts-not-a-real-token', refresh_token: 'x', token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: adminId, email: 'admin-reading-attempts@local' } });
@@ -19,10 +18,21 @@ const context = await browser.newContext({ viewport: { width: 390, height: 844 }
 await context.addInitScript(([key, value]) => { try { localStorage.setItem(key, value); } catch (_) {} }, [storageKey(SB), fakeSession]);
 const page = await context.newPage();
 const requests = [];
+const observedApiRequests = [];
 const unexpectedWrites = [];
 const pageErrors = [];
 page.on('pageerror', (error) => pageErrors.push(String(error)));
+page.on('request', (request) => {
+  const url = request.url();
+  if (url.startsWith('data:') || request.resourceType() === 'document') return;
+  try {
+    const parsed = new URL(url);
+    if (parsed.searchParams.has('_rsc')) return;
+    observedApiRequests.push({ method: request.method(), path: parsed.pathname, search: parsed.search });
+  } catch (_) {}
+});
 
+let adminRole = 'admin';
 let refreshFails = false;
 let lookupFails = false;
 function payload(days, status = 'complete') {
@@ -53,7 +63,7 @@ await page.route('**/*', async (route) => {
   requests.push({ method, path: parsed.pathname, search: parsed.search });
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && !/^POST \/api\/(analytics\/events|error-logs)$/.test(`${method} ${parsed.pathname}`)) unexpectedWrites.push(`${method} ${parsed.pathname}`);
   const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
-  if (parsed.pathname === '/auth/me') return json({ id: adminId, email: 'admin-reading-attempts@local', role: 'admin' });
+  if (parsed.pathname === '/auth/me') return json({ id: adminId, email: 'admin-reading-attempts@local', role: adminRole });
   if (parsed.pathname === '/admin/dashboard/reading-attempts') {
     if (refreshFails) { refreshFails = false; return json({ detail: 'attempt source unavailable' }, 503); }
     const days = Number(parsed.searchParams.get('days') || 30);
@@ -96,26 +106,56 @@ await page.getByRole('button', { name: '90 ngày' }).click();
 await page.getByText('Dữ liệu lượt làm bài hiện không khả dụng', { exact: true }).waitFor({ state: 'visible' });
 check('unavailable không hiển thị số 0 giả', await page.getByText(/dấu — không có nghĩa là 0/).count() === 1);
 
-if (!NEXT_ONLY) {
-  await page.goto(`${BASE}/pages/admin/dashboard/reading-attempts.html`, { waitUntil: 'domcontentloaded' });
-  lookupFails = true;
-  await page.locator('#rd-refresh').click();
-  await page.getByText(/Nguồn phụ không đọc được: tổng lượt toàn thời gian, tên đề Reading, danh tính lượt nộp gần đây/).waitFor({ state: 'visible' });
-  check('rollback nêu rõ lookup failures và giữ all-time ở trạng thái chưa biết', await page.locator('#rd-total-alltime').textContent() === '—');
-  lookupFails = false;
-  await page.locator('#rd-window').selectOption('90');
-  await page.getByText(/dấu — không có nghĩa là 0/).waitFor({ state: 'visible' });
-  check('rollback page giữ trạng thái unavailable', await page.locator('#rd-total-window').textContent() === '—');
-  await page.locator('#rd-window').selectOption('7');
-  await page.getByText(/Snapshot chưa đầy đủ/).waitFor({ state: 'visible' });
-  check('rollback partial giữ tổng exact, split lower-bound và ẩn trung bình', (await page.locator('#rd-total-window').textContent()) === '2.350' && (await page.locator('#rd-split').textContent())?.includes('≥') && (await page.locator('#rd-anon-sources').textContent())?.includes('≈ ≥') && await page.locator('#rd-time-avg').textContent() === '—');
-}
+// LEGACYJS-0075 W4c: the rollback page's script admin-reading-attempts.js is
+// deleted, so the rollback checks are gone; `--next-only` is accepted as a no-op.
 
 await page.setViewportSize({ width: 1440, height: 900 });
-await page.goto(`${BASE}/admin/dashboard/reading-attempts`, { waitUntil: 'domcontentloaded' });
+await page.goto(`${BASE}/admin/reading`, { waitUntil: 'domcontentloaded' });
+const readingHubLink = page.locator('main a[href="/admin/dashboard/reading-attempts"]').first();
+await readingHubLink.waitFor({ state: 'visible' });
+await readingHubLink.click();
+await page.waitForURL((url) => url.pathname === '/admin/dashboard/reading-attempts');
 await page.getByRole('heading', { name: 'Lượt làm bài Reading', exact: true }).waitFor({ state: 'visible' });
 await page.locator('.ara-table').first().waitFor({ state: 'visible' });
+const perTestRegion = page.getByRole('region', { name: 'Bảng lượt làm theo đề', exact: true });
+await perTestRegion.waitFor({ state: 'visible' });
+await perTestRegion.focus();
+check('hub Reading điều hướng tới Reading attempts và bảng theo đề nhận focus bàn phím', await page.evaluate(() => {
+  const el = document.querySelector('[role="region"][aria-label="Bảng lượt làm theo đề"]');
+  return el?.getAttribute('tabindex') === '0' && document.activeElement === el;
+}));
 check('desktop dùng bảng và không tràn ngang', await page.evaluate(() => getComputedStyle(document.querySelector('.ara-table')).display === 'table' && document.documentElement.scrollWidth <= window.innerWidth));
+check('phân bố band có role region accessible name', await page.getByRole('region', { name: 'Phân bố band', exact: true }).count() === 1);
+
+// Non-admin probe: AdminAccessGate blocks learner role before fetching attempts data.
+adminRole = 'learner';
+const nonAdminStart = requests.length;
+const nonAdminObservedStart = observedApiRequests.length;
+const nonAdminAuthPromise = page.waitForResponse((response) => {
+  try {
+    return new URL(response.url()).pathname === '/auth/me';
+  } catch {
+    return false;
+  }
+});
+await page.goto(`${BASE}/admin/dashboard/reading-attempts`, { waitUntil: 'domcontentloaded' });
+const nonAdminAuth = await nonAdminAuthPromise;
+const nonAdminAuthBody = await nonAdminAuth.json().catch(() => null);
+const nonAdminDenied = page.locator('#state-denied[role="alert"]').filter({ hasText: 'Trang này chỉ dành cho quản trị viên' });
+await nonAdminDenied.waitFor({ state: 'visible' });
+const nonAdminAttemptsCalls = requests.slice(nonAdminStart).filter((item) => item.path === '/admin/dashboard/reading-attempts');
+const nonAdminObservedCalls = observedApiRequests.slice(nonAdminObservedStart).filter((item) => item.path === '/admin/dashboard/reading-attempts');
+check(
+  'route /admin/dashboard/reading-attempts chặn non-admin trước khi gọi API dữ liệu',
+  nonAdminAuth.ok()
+  && nonAdminAuth.request().method() === 'GET'
+  && nonAdminAuthBody?.role === 'learner'
+  && nonAdminAttemptsCalls.length === 0
+  && nonAdminObservedCalls.length === 0
+  && await nonAdminDenied.count() === 1,
+);
+adminRole = 'admin';
+
 check('không có write ngoài contract', unexpectedWrites.length === 0, unexpectedWrites.join(', '));
 check('không có lỗi JS', pageErrors.length === 0, pageErrors.join(' | '));
 

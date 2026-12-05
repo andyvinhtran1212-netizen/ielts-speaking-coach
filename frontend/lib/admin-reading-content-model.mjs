@@ -29,10 +29,10 @@ export function normalizeReadingContentItem(raw) {
     difficultyLevel: nullableText(value.difficulty_level),
     skillFocus: nullableText(value.skill_focus),
     topicTags: Array.isArray(value.topic_tags) ? value.topic_tags.map(textOf).filter(Boolean) : [],
-    examOnly: Boolean(value.exam_only),
-    isPublic: typeof value.is_public === 'boolean' ? value.is_public : !Boolean(value.exam_only),
-    locked: Boolean(value.locked),
-    shareActive: Boolean(value.share_active),
+    examOnly: typeof value.exam_only === 'boolean' ? value.exam_only : null,
+    isPublic: typeof value.is_public === 'boolean' ? value.is_public : null,
+    locked: typeof value.locked === 'boolean' ? value.locked : null,
+    shareActive: typeof value.share_active === 'boolean' ? value.share_active : null,
     shareExpiresAt: nullableText(value.share_expires_at),
     contentAuditStatus: nullableText(value.content_audit_status),
     contentAuditedAt: nullableText(value.content_audited_at),
@@ -110,6 +110,59 @@ export function readingPreviewRows(parsed, bundleSummary = null) {
   return rows.map(([label, raw]) => ({ label, value: raw == null || raw === '' ? '—' : String(raw) }));
 }
 
+export function readingPreviewDetails(parsed) {
+  const value = objectOf(parsed);
+  if (!value) return { isTest: false, passages: [], totalPassageQuestions: 0, glossary: [], glossaryMore: 0, excerpt: null, bodyLength: 0 };
+  const isTest = value.content_type === 'reading_full_test';
+  if (isTest) {
+    const passages = Array.isArray(value.passages)
+      ? value.passages.map((item, index) => {
+        const p = objectOf(item);
+        if (!p) return null;
+        return {
+          order: Number.isFinite(Number(p.passage_order)) ? Number(p.passage_order) : index + 1,
+          slug: nullableText(p.slug),
+          title: textOf(p.title) || textOf(p.slug) || `Passage ${p.passage_order ?? index + 1}`,
+          wordCount: p.word_count != null && p.word_count !== '' && Number.isFinite(Number(p.word_count)) ? Number(p.word_count) : null,
+          questionCount: Number.isFinite(Number(p.question_count)) ? Number(p.question_count) : 0,
+        };
+      }).filter(Boolean).sort((a, b) => a.order - b.order)
+      : [];
+    return {
+      isTest: true,
+      passages,
+      totalPassageQuestions: passages.reduce((sum, p) => sum + p.questionCount, 0),
+      glossary: [],
+      glossaryMore: 0,
+      excerpt: null,
+      bodyLength: 0,
+    };
+  }
+  const allGlossary = Array.isArray(value.glossary)
+    ? value.glossary.map((item) => {
+      if (typeof item === 'string') {
+        const term = textOf(item);
+        return term ? { term, definition: '' } : null;
+      }
+      const g = objectOf(item);
+      const term = textOf(g?.term || g?.word || g?.lemma);
+      const definition = textOf(g?.definition || g?.meaning || g?.vi || g?.gloss);
+      return term ? { term, definition } : null;
+    }).filter(Boolean)
+    : [];
+  const rawBody = textOf(value.body_markdown);
+  const excerpt = rawBody ? (rawBody.length > 280 ? `${rawBody.slice(0, 280)}…` : rawBody) : null;
+  return {
+    isTest: false,
+    passages: [],
+    totalPassageQuestions: 0,
+    glossary: allGlossary.slice(0, 8),
+    glossaryMore: Math.max(0, allGlossary.length - 8),
+    excerpt,
+    bodyLength: rawBody.length,
+  };
+}
+
 export function normalizeExamOnlyAck(raw, testId, expected) {
   const value = objectOf(raw);
   return value && textOf(value.test_id) === testId && value.exam_only === expected;
@@ -132,7 +185,7 @@ export function normalizeLockAck(raw, testId, expected) {
 export function normalizeShareAck(raw, testId, revoke = false) {
   const value = objectOf(raw);
   if (!value || textOf(value.test_id) !== testId) return null;
-  if (revoke) return value.share == null ? { revoked: true } : null;
+  if (revoke) return ('share' in value && value.share === null) ? { revoked: true } : null;
   const share = objectOf(value.share);
   const token = textOf(share?.token);
   const expiresAt = textOf(share?.expires_at);

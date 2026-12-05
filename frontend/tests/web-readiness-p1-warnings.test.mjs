@@ -14,21 +14,21 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const read = (...r) => readFileSync(join(__dirname, '..', ...r), 'utf8');
 
-const READING_JS = read('js', 'admin-reading.js');
+// LEGACYJS-0075 W4c: admin-reading.js is deleted; UI warnings banner & non-blocking commit
+// behavior live in AdminReadingContent and are executed in tests/react/admin-reading-w4c.test.tsx.
+import { normalizeReadingImport } from '../lib/admin-reading-content-model.mjs';
+
 const READING_CSS = read('css', 'admin-reading.css');
 
 
 describe('P1 — reading import warnings banner (W-0)', () => {
-  test('renders res.warnings into a red .ar-warnings banner', () => {
-    assert.match(READING_JS, /var warns = \(res && res\.warnings\) \|\| \[\]/);
-    assert.match(READING_JS, /id = 'ar-warnings'/);
-    assert.match(READING_JS, /warns\.map\(/);
+  test('normalizeReadingImport preserves non-blocking warnings cleanly alongside parsed_data', () => {
+    const parsed = normalizeReadingImport({ dry_run: true, parsed_data: { slug: 'x' }, validation_errors: [], warnings: ['w1'] }, true);
+    assert.deepEqual(parsed.warnings, ['w1']);
+    assert.deepEqual(parsed.validationErrors, []);
+    assert.equal(parsed.parsed.slug, 'x');
   });
-  test('warnings do NOT block commit (non-fatal; recovered rows still importable)', () => {
-    // commit.disabled is only set by validation_errors, not warnings.
-    assert.doesNotMatch(READING_JS, /warns[\s\S]{0,80}commit\.disabled = true/);
-  });
-  test('.ar-warnings styled red (error token)', () => {
+  test('legacy .ar-warnings styled with error token (Next .arc-issues.is-warning tested in admin-reading-w4c.test.tsx)', () => {
     assert.match(READING_CSS, /\.ar-warnings\s*\{[^}]*var\(--av-error/);
   });
 });

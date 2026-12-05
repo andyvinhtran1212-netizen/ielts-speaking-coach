@@ -113,20 +113,15 @@ describe('chrome nhúng — không lộ tiêu đề lần hai', () => {
   });
 });
 
-describe('nút chuyển đề 2 chiều', () => {
-  const PUBLIC_LIBRARIES = [
-    ['js/admin-reading.js', 'toggle-visibility'],
-  ];
+import { normalizeReadingVisibilityAck } from '../lib/admin-reading-content-model.mjs';
 
-  test('Reading/Listening rollback dùng visibility canonical', () => {
-    for (const [rel, marker] of PUBLIC_LIBRARIES) {
-      const src = pub(...rel.split('/'));
-      assert.ok(src.includes(marker), rel);
-      assert.match(src, /Ẩn khỏi web/, rel);
-      assert.match(src, /Mở công khai/, rel);
-      assert.match(src, /is_public: next/, rel);
-      assert.doesNotMatch(src, /\{ exam_only: next \}/, rel);
-    }
+describe('nút chuyển đề 2 chiều', () => {
+  // LEGACYJS-0075 W4c: admin-reading.js is deleted; Reading visibility UI &
+  // modal copy are exercised in tests/react/admin-reading-w4c.test.tsx.
+  test('Reading visibility ACK contract normalizes canonical {test_id, is_public}', () => {
+    assert.equal(normalizeReadingVisibilityAck({ test_id: 'AVR-1', is_public: false }, 'AVR-1', false), true);
+    assert.equal(normalizeReadingVisibilityAck({ test_id: 'AVR-1', is_public: true }, 'AVR-1', false), false);
+    assert.equal(normalizeReadingVisibilityAck({ test_id: 'OTHER', is_public: false }, 'AVR-1', false), false);
   });
 
   test('Writing vẫn dùng contract exam_only riêng', () => {
@@ -137,20 +132,8 @@ describe('nút chuyển đề 2 chiều', () => {
     assert.match(src, /Trả về thư viện/);
   });
 
-  test('xác nhận nói rõ visibility độc lập với mock/lớp', () => {
-    for (const [rel] of PUBLIC_LIBRARIES) {
-      const src = pub(...rel.split('/'));
-      assert.match(src, /mock test/);
-      assert.match(src, /bài giao lớp/);
-    }
+  test('xác nhận nói rõ visibility độc lập với mock/lớp (Reading flow trong admin-reading-w4c.test.tsx)', () => {
     assert.match(LIBRARY, /Việc gán mock test và giao lớp không thay đổi\./);
-  });
-
-  test('KHÔNG chép luật chặn sang trình duyệt', () => {
-    for (const [rel] of PUBLIC_LIBRARIES) {
-      const src = pub(...rel.split('/'));
-      assert.doesNotMatch(src, /status\s*!==\s*'archived'/, rel);
-    }
   });
 
   test('bảng Đề kỳ thi mở public qua endpoint canonical', () => {

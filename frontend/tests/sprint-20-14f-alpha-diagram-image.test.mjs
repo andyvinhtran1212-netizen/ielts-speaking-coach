@@ -23,6 +23,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { READING_DIAGRAM_TYPES, diagramRole } from '../lib/admin-reading-preview-model.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.join(__dirname, '..', '..');
@@ -156,9 +157,10 @@ describe('Sprint 20.14f-α — diagram CSS ships', () => {
 // diagram/flow question shows its upload/delete controls inline (and the admin
 // preview endpoint works on draft tests too, unlike the old student-endpoint
 // manager). These assertions now target the preview page.
+// LEGACYJS-0075 W4c: admin-reading-preview.js is deleted; inline diagram
+// upload/delete controls & canonical readback are executed in tests/react/admin-reading-w4c.test.tsx.
 describe('Sprint 20.14f-α — diagram manager (folded into per-test preview)', () => {
   const contentHtml = read('frontend/pages/admin/reading/content.html');
-  const previewJs = read('frontend/js/admin-reading-preview.js');
   const adminCss = read('frontend/css/admin-reading.css');
 
   test('standalone diagram-manager toolbar removed from content.html', () => {
@@ -166,31 +168,10 @@ describe('Sprint 20.14f-α — diagram manager (folded into per-test preview)', 
     assert.doesNotMatch(contentHtml, /id="ar-diagram-load"/);
   });
 
-  test('preview JS gates controls to diagram_label + flow_chart question_types', () => {
-    assert.match(
-      previewJs,
-      /DIAGRAM_TYPES\s*=\s*\{[\s\S]{0,120}diagram_label_completion[\s\S]{0,80}flow_chart_completion/,
-    );
-  });
-
-  test('preview JS renders upload/delete controls keyed by the question id', () => {
-    assert.match(previewJs, /data-q-id="/);
-    assert.match(previewJs, /renderDiagramControls/);
-  });
-
-  test('preview JS posts uploads to the correct admin endpoint', () => {
-    assert.match(
-      previewJs,
-      /window\.api\.upload\(\s*['"]\/admin\/reading\/questions\/['"]\s*\+\s*encodeURIComponent\(qId\)\s*\+\s*['"]\/upload-diagram-image['"]/,
-    );
-  });
-
-  test('preview JS calls DELETE via bracket notation (reserved word safe)', () => {
-    // window.api.delete via `['delete']` because `delete` is a JS reserved word.
-    assert.match(
-      previewJs,
-      /window\.api\[['"]delete['"]\]\(\s*['"]\/admin\/reading\/questions\/['"]\s*\+\s*encodeURIComponent\(qId\)\s*\+\s*['"]\/diagram-image['"]/,
-    );
+  test('preview model gates controls to diagram_label + flow_chart question_types and run lead', () => {
+    assert.ok(READING_DIAGRAM_TYPES.has('diagram_label_completion'));
+    assert.ok(READING_DIAGRAM_TYPES.has('flow_chart_completion'));
+    assert.deepEqual(diagramRole([{ qNum: 4, type: 'diagram_label_completion' }], 0), { lead: true, leadQNum: 4 });
   });
 
   test('admin CSS still ships .ar-diagram-card + .ar-diagram-thumb styles (reused by preview)', () => {

@@ -28,7 +28,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 
-let statusCss, adminCss, readingCss, writingCss, codesJs, readingJs;
+let statusCss, adminCss, readingCss, writingCss, codesJs;
 const listening = {};
 let readingHtml, tipsHtml;
 
@@ -39,7 +39,6 @@ before(() => {
   writingCss = read('frontend/css/admin-writing.css');
   // LEGACYJS-0075 W3a: the codes table is the Next panel now.
   codesJs    = read('frontend/app/(authed-admin)/(users)/admin/users/admin-access-codes-panel.tsx');
-  readingJs  = read('frontend/js/admin-reading.js');
   for (const p of ['index', 'tests', 'content-detail', 'tests-detail']) {
     listening[p] = read(`frontend/pages/admin/listening/${p}.html`);
   }
@@ -140,13 +139,9 @@ describe('consuming pages reach the primitive (no box-model flip)', () => {
     assert.ok(!/\.td-chip\s*\{/.test(listening['tests-detail']));
   });
 
-  test('reading links admin-status.css; .ar-status-pill rules removed (no mono status)', () => {
+  test('reading links admin-status.css; .ar-status-pill rules removed (Next .adm-status-pill rendered in admin-reading-w4c.test.tsx)', () => {
     assert.match(readingHtml, /css\/aver-design\/admin-status\.css/);
     assert.ok(!/\.ar-status-pill\s*\{/.test(readingCss), '.ar-status-pill base must be retired');
-    // Reading still emits the aliased class name from JS.
-    assert.match(readingJs, /ar-status-pill is-/);
-    // Row actions wrap in the shared group div (a <td> must not be inline-flex).
-    assert.match(readingJs, /<td class="ar-row-actions"><div class="adm-action-group">/);
   });
 
   test('writing tips links admin-status.css and emits the shared pill', () => {

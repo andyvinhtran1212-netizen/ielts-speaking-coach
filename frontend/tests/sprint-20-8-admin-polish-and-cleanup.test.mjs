@@ -17,6 +17,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { READING_LIBRARY_LABEL, readingPreviewRows } from '../lib/admin-reading-content-model.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.join(__dirname, '..', '..');
@@ -26,32 +27,9 @@ const exists = (rel) => existsSync(path.join(REPO_ROOT, rel));
 
 // ── A1 — Drag-drop .md acceptance (extension-only) ────────────────────
 
-describe('Sprint 20.8 A1 — admin-reading.js drag-drop .md file acceptance', () => {
-  const js = read('frontend/js/admin-reading.js');
-
-  test('pickFile() exists', () => {
-    assert.match(js, /function pickFile\s*\(/);
-  });
-
-  test('rejection regex checks ONLY the extension (not the MIME)', () => {
-    // The 20.8 fix replaces `file.name + ' ' + file.type` with the name alone.
-    // Regression-guard: no concatenated test against file.type, no
-    // `^text\/markdown$` alternative.
-    assert.ok(!/file\.name\s*\+\s*['"]\s+['"]\s*\+\s*\(?\s*file\.type/.test(js),
-      'pickFile must not concatenate file.name + file.type into the validator regex');
-    assert.match(js, /\/\\\.\(md\|markdown\)\$\/i/,
-      'pickFile must use the case-insensitive extension regex /\\.(md|markdown)$/i');
-  });
-
-  test('preserves the dragover/drop wiring (regression guard)', () => {
-    assert.match(js, /dz\.addEventListener\('drop'/);
-    assert.match(js, /e\.dataTransfer\.files/);
-  });
-
-  test('preserves the file-input change handler (regression guard)', () => {
-    assert.match(js, /input\.addEventListener\('change'/);
-  });
-});
+// LEGACYJS-0075 W4c: admin-reading.js is deleted; real browser drag-drop .md/.markdown
+// dry-run behavior is executed in tests/react/admin-reading-w4c.test.tsx and
+// Playwright tooling/verify-admin-reading-content-flow.mjs (FR-002).
 
 
 // ── A3 — Reading sidebar icon ────────────────────────────────────────
@@ -88,12 +66,11 @@ describe('Sprint 20.8 A4 — admin content page library filter includes L3', () 
 });
 
 
-describe('Sprint 20.8 A4 — admin-reading.js library label map', () => {
-  const js = read('frontend/js/admin-reading.js');
+describe('Sprint 20.8 A4 — admin-reading-content-model.mjs library label map', () => {
   test('friendly labels exist for all three libraries', () => {
-    assert.match(js, /l1_vocab:\s*'L1 Vocab'/);
-    assert.match(js, /l2_skill:\s*'L2 Skill'/);
-    assert.match(js, /l3_test:\s*'L3 Test'/);
+    assert.equal(READING_LIBRARY_LABEL.l1_vocab, 'L1 Vocab');
+    assert.equal(READING_LIBRARY_LABEL.l2_skill, 'L2 Skill');
+    assert.equal(READING_LIBRARY_LABEL.l3_test, 'L3 Test');
   });
 });
 
@@ -118,30 +95,43 @@ describe('Sprint 20.8 A5 — content_format_v2 reference', () => {
 
 // ── A2 — Structured-content preview wiring ───────────────────────────
 
-describe('Sprint 20.8 A2 — structured preview container + renderer wiring', () => {
+describe('Sprint 20.8 A2 — structured preview container + executed preview model', () => {
   const html = read('frontend/pages/admin/reading/content.html');
-  const js   = read('frontend/js/admin-reading.js');
 
-  test('preview container #ar-structure is present in the import panel', () => {
+  test('preview container #ar-structure is present in the retired HTML fixture', () => {
     assert.match(html, /id="ar-structure"\s+class="ar-structure"\s+hidden/);
   });
 
-  test('renderPreview reads the structure container and conditionally fills it', () => {
-    assert.match(js, /\$\('ar-structure'\)/);
-    // Only renders on a CLEAN dry-run (errs.length must short-circuit it).
-    assert.match(js, /if\s*\(\s*errs\.length\s*\|\|\s*!struct\s*\)/);
+  test('L3 branch produces test passage_count and total_questions summary rows', () => {
+    const rows = readingPreviewRows({
+      content_type: 'reading_full_test',
+      library: 'l3_test',
+      test_id: 'AVR-1',
+      title: 'Full Test',
+      module: 'academic',
+      time_limit_minutes: 60,
+      passage_count: 3,
+      total_questions: 40,
+    });
+    assert.ok(rows.some((r) => r.label === 'Số passage' && r.value === '3'));
+    assert.ok(rows.some((r) => r.label === 'Tổng câu hỏi' && r.value === '40'));
   });
 
-  test('L3 branch renders a passage-summary table (Part / Slug / Title / Words / Câu hỏi)', () => {
-    assert.match(js, /Cấu trúc bài test/);
-    assert.match(js, /Part /);
-    assert.match(js, /passage_order/);
-    assert.match(js, /question_count/);
-  });
-
-  test('L1/L2 branch renders glossary + body excerpt blocks', () => {
-    assert.match(js, /Glossary/);
-    assert.match(js, /ar-struct__body/);
+  test('L1/L2 branch produces glossary + question_count summary rows', () => {
+    const rows = readingPreviewRows({
+      content_type: 'reading_passage',
+      library: 'l2_skill',
+      slug: 'p-1',
+      title: 'Passage One',
+      difficulty_level: 'B2',
+      skill_focus: 'scanning',
+      topic_tags: ['science'],
+      word_count: 450,
+      question_count: 8,
+      glossary: ['a', 'b', 'c', 'd'],
+    });
+    assert.ok(rows.some((r) => r.label === 'Câu hỏi' && r.value === '8'));
+    assert.ok(rows.some((r) => r.label === 'Glossary' && r.value === '4 mục'));
   });
 });
 

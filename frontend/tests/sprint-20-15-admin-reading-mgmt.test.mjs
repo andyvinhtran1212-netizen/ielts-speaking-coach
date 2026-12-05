@@ -27,8 +27,13 @@ const read = (rel) => readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 
 // ── D1: admin preview page exists + wires the admin endpoint ─────────
 
-describe('Sprint 20.15 D1 — admin preview page', () => {
-  test('preview.html exists and links the preview js + chrome', () => {
+// LEGACYJS-0075 W4c: admin-reading-preview.js and admin-reading.js are deleted;
+// D1 preview & D2 delete behaviors live in React tests/react/admin-reading-w4c.test.tsx.
+import { normalizeDeleteAck } from '../lib/admin-reading-content-model.mjs';
+import { normalizeReadingAdminPreview } from '../lib/admin-reading-preview-model.mjs';
+
+describe('Sprint 20.15 D1 — admin preview fixture & normalizer contract', () => {
+  test('preview.html fixture exists and links the preview js + chrome', () => {
     const html = read('frontend/pages/admin/reading/preview.html');
     assert.match(html, /<aver-admin-chrome[^>]*active="reading"/);
     assert.match(html, /src="\/js\/admin-reading-preview\.js"/);
@@ -36,93 +41,33 @@ describe('Sprint 20.15 D1 — admin preview page', () => {
     assert.match(html, /id="ar-preview-meta"/);
   });
 
-  test('preview JS calls the admin endpoint (NOT the student endpoint)', () => {
-    const js = read('frontend/js/admin-reading-preview.js');
-    // The admin endpoint INCLUDES answer keys; the student endpoint
-    // strips them. Preview must use admin so verification works.
-    assert.match(
-      js,
-      /window\.api\.get\(\s*['"]\/admin\/reading\/content\/tests\/['"]\s*\+\s*encodeURIComponent\(testId\)/,
-    );
-    assert.ok(
-      !/api\.get\(['"]\/api\/reading\/test\//.test(js),
-      'preview must not use the student detail endpoint (it strips answer keys)',
-    );
-  });
-
-  test('preview JS renders answer + alternatives + explanation per question', () => {
-    const js = read('frontend/js/admin-reading-preview.js');
-    assert.match(js, /function\s+renderAnswer\s*\(\s*q\s*\)/);
-    assert.match(js, /function\s+renderAlternatives\s*\(\s*q\s*\)/);
-    // Explanation is conditional but the keys list always includes
-    // the "Đáp án" + "Đáp án thay thế" rows.
-    assert.match(js, /Đáp án[\s\S]{0,400}renderAnswer\(q\)/);
-    assert.match(js, /Đáp án thay thế[\s\S]{0,400}renderAlternatives\(q\)/);
-  });
-
-  test('preview JS handles 404 / 401 / 403 with friendly messages', () => {
-    const js = read('frontend/js/admin-reading-preview.js');
-    assert.match(js, /e\.status\s*===\s*404[\s\S]{0,200}không tìm thấy/);
-    assert.match(js, /e\.status\s*===\s*401/);
-    assert.match(js, /e\.status\s*===\s*403/);
+  test('normalizeReadingAdminPreview preserves answer keys, alternatives and solution explanation', () => {
+    const out = normalizeReadingAdminPreview({
+      id: 't1',
+      test_id: 'AVR-D1',
+      title: 'Preview Test',
+      passage_count: 1,
+      total_questions: 1,
+      passages: [{ id: 'p1', passage_order: 1, title: 'P1', body_markdown: 'Body' }],
+      questions: [{ id: 'q1', q_num: 1, passage_id: 'p1', question_type: 'short_answer', prompt: 'Q1', answer: { answer: 'ans', alternatives: ['alt'] }, explanation: 'Because' }],
+    });
+    assert.ok(out);
+    assert.deepEqual(out.test.questions[0].answers, ['ans']);
+    assert.deepEqual(out.test.questions[0].alternatives, ['alt']);
+    assert.equal(out.test.questions[0].explanation, 'Because');
   });
 });
 
 
 // ── D2: per-row Delete action on the admin list ──────────────────────
 
-describe('Sprint 20.15 D2 — per-row delete action', () => {
-  const js = read('frontend/js/admin-reading.js');
-
-  test('L3 delete gated on library (test rows everywhere); preview link present', () => {
-    // l3-action-consistency: L3 is now grouped into ONE test row per test
-    // (slug === test_id) in EVERY view, so delete is gated on it.library
-    // (no passage rows leak → no footgun) and keys on the test_id (it.slug).
-    assert.match(
-      js,
-      /it\.library === 'l3_test' && it\.slug[\s\S]{0,1800}data-action="delete-test"/,
-    );
-    assert.match(js, /href="\/pages\/admin\/reading\/preview\.html\?test_id=['"]/);
+describe('Sprint 20.15 D2 — per-row delete ACK & fixture', () => {
+  test('normalizeDeleteAck distinguishes physical delete vs archive with attempts_preserved', () => {
+    assert.deepEqual(normalizeDeleteAck({ action: 'deleted', test_id: 'AVR-D2' }, { library: 'l3_test', slug: 'AVR-D2' }), { action: 'deleted', attemptsPreserved: 0 });
+    assert.deepEqual(normalizeDeleteAck({ action: 'archived', test_id: 'AVR-D2', attempts_preserved: 5 }, { library: 'l3_test', slug: 'AVR-D2' }), { action: 'archived', attemptsPreserved: 5 });
   });
 
-  test('delete handler confirms before firing the DELETE', () => {
-    assert.match(js, /function\s+handleListClick\s*\(/);
-    // anchor on the delete handler itself (other handlers — e.g. lock — also
-    // confirm; reading-access-tracking added handleLockTest to the dispatcher).
-    assert.match(
-      js,
-      /function\s+handleDeleteTest\s*\([\s\S]{0,400}window\.confirm/,
-    );
-  });
-
-  test('delete handler calls window.api["delete"] on the admin endpoint', () => {
-    assert.match(
-      js,
-      /window\.api\[['"]delete['"]\]\(\s*['"]\/admin\/reading\/content\/tests\/['"]\s*\+\s*encodeURIComponent\(testId\)/,
-    );
-  });
-
-  test('delete handler surfaces both action types (deleted vs archived)', () => {
-    // The toast text branches on the server's response so the admin
-    // knows whether the test was hard-deleted or soft-archived.
-    // First pin: handler reads `res.action` AND `res.attempts_preserved`
-    // off the response.
-    assert.match(js, /res\.action/);
-    assert.match(js, /res\.attempts_preserved/);
-    // Second pin: branch on the archived vs deleted action with the
-    // attempt-count preservation messaging on the archived path.
-    assert.match(js, /action\s*===\s*['"]archived['"][\s\S]{0,400}preserved/);
-    assert.match(js, /vĩnh viễn/);
-  });
-
-  test('delete handler is wired via tbody event delegation (survives re-render)', () => {
-    assert.match(
-      js,
-      /listTbody[\s\S]{0,100}addEventListener\(\s*['"]click['"]\s*,\s*handleListClick\)/,
-    );
-  });
-
-  test('list table header has an Actions column', () => {
+  test('retired content.html fixture keeps Actions column', () => {
     const html = read('frontend/pages/admin/reading/content.html');
     assert.match(html, /<th>Actions<\/th>/);
   });

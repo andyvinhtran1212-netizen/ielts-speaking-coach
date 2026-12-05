@@ -14,16 +14,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { readingPreviewHref } from '../lib/admin-reading-preview-model.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 
-let dashHtml, listJs, readingRouter;
+let dashHtml, readingRouter;
 before(() => {
   // dashboard-consolidation — the ops Dashboard merged into the unified Tổng quan.
   dashHtml      = read('frontend/pages/admin/index.html');
-  listJs        = read('frontend/js/admin-reading.js');
   readingRouter = read('backend/routers/admin_reading.py');
 });
 
@@ -73,16 +73,9 @@ describe('Item 2 — L3 grouped as test rows (consistent + 404-safe)', () => {
     assert.match(readingRouter, /_l3_test_rows\(status, fetch_count - 1\)/); // splice in bounded test rows
   });
 
-  test('frontend previews L3 by its test_id (it.slug), gated on it.library', () => {
-    assert.match(listJs, /it\.library === 'l3_test' && it\.slug/);
-    assert.match(listJs, /preview\.html\?test_id=[\s\S]{0,60}encodeURIComponent\(it\.slug\)/);
-    // the obsolete tab-gating + parent_test_id mechanism is gone
-    assert.ok(!/it\.parent_test_id/.test(listJs), 'parent_test_id no longer used');
-    assert.ok(!/STATE\.libraryFilter\s*===\s*['"]l3_test['"]/.test(listJs), 'isTestTab gating removed');
-  });
-
-  test('delete gated on library — no footgun (no passage rows to mis-delete a test from)', () => {
-    assert.match(listJs, /if\s*\(\s*it\.library === 'l3_test' && it\.slug\s*\)[\s\S]{0,1800}data-action="delete-test"/);
+  test('readingPreviewHref builds L3 preview URL by test_id (UI behavior verified in admin-reading-w4c.test.tsx)', () => {
+    const href = readingPreviewHref('cam20-test1', null, { library: 'l3_test', page: 2 });
+    assert.equal(href, '/admin/reading/preview?test_id=cam20-test1&from=reading-content&library=l3_test&page=2');
   });
 
   test('#363 404-safety holds: L3 slug IS the test_id (backend), never a passage slug', () => {

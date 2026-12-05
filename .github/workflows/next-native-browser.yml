@@ -317,7 +317,6 @@ jobs:
               - 'frontend/lib/admin-reading-attempts-model.mjs'
               - 'frontend/public/css/admin-reading-attempts-next.css'
               - 'frontend/public/pages/admin/dashboard/reading-attempts.html'
-              - 'frontend/public/js/admin-reading-attempts.js'
               - 'frontend/app/(authed-admin)/(reading)/**'
               - 'frontend/public/css/admin-reading-hub-next.css'
               - 'frontend/app/(authed-admin-reading-content)/**'

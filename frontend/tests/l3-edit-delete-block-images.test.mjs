@@ -23,61 +23,24 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 
-const listJs    = read('frontend/js/admin-reading.js');
-const previewJs  = read('frontend/js/admin-reading-preview.js');
-const examJs     = read('frontend/js/reading-exam.js');
-const router     = read('backend/routers/admin_reading.py');
+// LEGACYJS-0075 W4c: admin-reading.js and admin-reading-preview.js are deleted;
+// Next L3 edit/delete and block diagram preview UI are executed in tests/react/admin-reading-w4c.test.tsx.
+import { diagramRole } from '../lib/admin-reading-preview-model.mjs';
+
+const examJs = read('frontend/js/reading-exam.js');
+const router = read('backend/routers/admin_reading.py');
 
 
-describe('A — L3 edit action (re-import by test_id)', () => {
-  test('L3 row renders an edit-test button carrying the test_id', () => {
-    // l3-action-consistency: L3 is a test row in every view, gated on
-    // it.library (slug === test_id). edit-test carries it.slug (= test_id).
-    assert.match(listJs, /it\.library === 'l3_test' && it\.slug[\s\S]{0,800}data-action="edit-test" data-test-id="' \+ escapeHtml\(it\.slug\)/);
-  });
-
-  test('dispatcher routes edit-test → handleEditTest (L1/L2 + delete intact)', () => {
-    assert.match(listJs, /action === 'edit-test'\)\s*return handleEditTest/);
-    // no regression to the existing routes
-    assert.match(listJs, /action === 'delete-test'\)\s*return handleDeleteTest/);
-    assert.match(listJs, /action === 'edit-passage'\)\s*return handleEditPassage/);
-    assert.match(listJs, /action === 'delete-passage'\) return handleDeletePassage/);
-  });
-
-  test('edit = re-import: reveals import panel + promises image preservation', () => {
-    const fn = listJs.slice(listJs.indexOf('function handleEditTest'));
-    assert.match(fn, /scrollIntoView/);
-    assert.match(fn, /tải lên lại file \.md/);
-    assert.match(fn, /giữ nguyên ảnh sơ đồ/);   // images survive the re-import
-    // editing routes through import, never a direct PUT
-    assert.ok(!/api(\[['"]put['"]\]|\.put)/.test(fn.slice(0, 400)),
-      'L3 edit must route through re-import, not a direct PUT');
-  });
-});
-
-
-describe('B — block-level image upload UX (admin preview)', () => {
-  test('one control per run: renderDiagramBlock gates the control to the lead', () => {
-    // (Part B extended the signature with imgPrompt — additive.)
-    assert.match(previewJs, /function renderDiagramBlock\(q, role, imgPrompt\)/);
-    // lead → image preview + the upload control; non-lead → shared note only
-    assert.match(previewJs, /role\.lead[\s\S]{0,400}renderImagePreview\(q\) \+ renderDiagramControls\(q\)/);
-    assert.match(previewJs, /Dùng chung ảnh sơ đồ với Q/);
-  });
-
-  test('runs detected like the student renderer (consecutive same-type)', () => {
-    assert.match(previewJs, /function renderQuestionsForPassage\(qs, imgPrompts\)/);
-    assert.match(previewJs, /qs\[i - 1\]\.question_type === q\.question_type/);
-    // the per-passage render goes through the run-aware function, not a bare map
-    assert.match(previewJs, /renderQuestionsForPassage\(qs, p\.img_prompts\)/);
-    assert.ok(!/qs\.map\(renderQuestion\)/.test(previewJs),
-      'questions must render via the run-aware renderer, not a per-Q map');
-  });
-
-  test('renderQuestion no longer unconditionally calls the per-Q control', () => {
-    // It takes a diagramRole (+ imgPrompt, Part B) and delegates to renderDiagramBlock.
-    assert.match(previewJs, /function renderQuestion\(q, diagramRole, imgPrompt\)/);
-    assert.match(previewJs, /renderDiagramBlock\(q, diagramRole, imgPrompt\)/);
+describe('B — block-level diagramRole detection (React UI executed in admin-reading-w4c.test.tsx)', () => {
+  test('diagramRole groups consecutive same-type runs and assigns lead to first question', () => {
+    const qs = [
+      { qNum: 1, type: 'diagram_label_completion' },
+      { qNum: 2, type: 'diagram_label_completion' },
+      { qNum: 3, type: 'flow_chart_completion' },
+    ];
+    assert.deepEqual(diagramRole(qs, 0), { lead: true, leadQNum: 1 });
+    assert.deepEqual(diagramRole(qs, 1), { lead: false, leadQNum: 1 });
+    assert.deepEqual(diagramRole(qs, 2), { lead: true, leadQNum: 3 });
   });
 });
 

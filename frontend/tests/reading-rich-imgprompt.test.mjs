@@ -18,57 +18,34 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 
-const previewJs = read('frontend/js/admin-reading-preview.js');
+// LEGACYJS-0075 W4c: admin-reading-preview.js is deleted; IMG-PROMPT preview
+// UI rendering & clipboard copy are exercised in tests/react/admin-reading-w4c.test.tsx.
+import { imagePromptForQuestion } from '../lib/admin-reading-preview-model.mjs';
+
 const css = read('frontend/css/admin-reading.css');
 const router = read('backend/routers/admin_reading.py');
 
 
 describe('A — serve surfaces img_prompts (deployed-only)', () => {
   test('admin preview select includes metadata + maps it to img_prompts', () => {
-    // the passages select gained `metadata`, and the handler surfaces a clean
-    // img_prompts list while dropping the raw metadata blob.
     assert.match(router, /admin_get_reading_test[\s\S]{0,1200}status,metadata/);
     assert.match(router, /p\["img_prompts"\]\s*=\s*\(p\.pop\("metadata", None\) or \{\}\)\.get\("img_prompts"\)/);
   });
 });
 
 
-describe('B — prompt rendered on the run lead, matched by qrange', () => {
-  test('a prompt is matched to its run lead by qrange low bound', () => {
-    assert.match(previewJs, /function _qrangeLow\(qrange\)/);
-    assert.match(previewJs, /function _promptForLead\(imgPrompts, leadQNum\)/);
-    assert.match(previewJs, /_qrangeLow\(ip && ip\.qrange\) === leadQNum/);
-    // run detection passes the matched prompt only on the lead
-    assert.match(previewJs, /imgPrompt = _promptForLead\(imgPrompts, leadQNum\)/);
-    assert.match(previewJs, /renderQuestionsForPassage\(qs, p\.img_prompts\)/);
-  });
-
-  test('lead block renders upload control + the IMG-PROMPT (collapsible + copy)', () => {
-    assert.match(previewJs, /role\.lead[\s\S]{0,400}renderDiagramControls\(q\) \+ renderImgPrompt\(imgPrompt\)/);
-    assert.match(previewJs, /function renderImgPrompt\(ip\)/);
-    assert.match(previewJs, /<details class="ar-imgprompt">/);
-    assert.match(previewJs, /data-action="copy-prompt"/);
-    assert.match(previewJs, /copy để generate/);
-  });
-
-  test('copy button copies the raw prompt via clipboard (XSS-safe escapeHtml render)', () => {
-    // displayed via escapeHtml; copied from the <pre> textContent (round-trips)
-    assert.match(previewJs, /'<pre class="ar-imgprompt__text">' \+ escapeHtml\(ip\.prompt\)/);
-    assert.match(previewJs, /navigator\.clipboard\.writeText\(text\)/);
-    assert.match(previewJs, /pre\.textContent/);
+describe('B — prompt matched to its run lead by qrange', () => {
+  test('a prompt is matched to its run lead by qrange low bound (React copy flow in admin-reading-w4c.test.tsx)', () => {
+    const passage = { imagePrompts: [{ id: 'IMG-2-3', type: 'diagram', qrange: '2–3', prompt: 'Draw <x>' }] };
+    assert.equal(imagePromptForQuestion(passage, 2)?.prompt, 'Draw <x>');
+    assert.equal(imagePromptForQuestion(passage, 3), null);
   });
 });
 
 
-describe('C — graceful + no regression', () => {
-  test('no matching prompt → renderImgPrompt returns empty (block shows only upload)', () => {
-    assert.match(previewJs, /function renderImgPrompt\(ip\)\s*\{\s*if \(!ip \|\| !ip\.prompt\) return ''/);
-  });
-
-  test('#374 upload control + non-lead shared-note unchanged', () => {
-    assert.match(previewJs, /function renderDiagramControls\(q\)/);
-    assert.match(previewJs, /upload-diagram-image/);
-    assert.match(previewJs, /Dùng chung ảnh sơ đồ với Q/);
+describe('C — graceful + styles', () => {
+  test('no matching prompt → returns null', () => {
+    assert.equal(imagePromptForQuestion({ imagePrompts: [] }, 2), null);
   });
 
   test('prompt styles are token-driven (no undefined --av-space)', () => {

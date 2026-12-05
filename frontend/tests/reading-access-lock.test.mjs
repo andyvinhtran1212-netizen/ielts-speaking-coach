@@ -16,29 +16,23 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
+import { normalizeLockAck } from '../lib/admin-reading-content-model.mjs';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 
-const adminJs = read('frontend/js/admin-reading.js');
 const examJs = read('frontend/js/reading-exam.js');
 const apiJs = read('frontend/js/api.js');
 const router = read('backend/routers/admin_reading.py');
 const studentRouter = read('backend/routers/reading_student.py');
 
 
-describe('A — admin lock/unlock control', () => {
-  test('L3 row renders a lock button reflecting it.locked', () => {
-    assert.match(adminJs, /data-action="lock-test"[\s\S]{0,120}data-locked="/);
-    assert.match(adminJs, /it\.locked \? '🔒 Đang khoá' : '🔓 Khoá'/);
-    assert.match(adminJs, /action === 'lock-test'\)\s*return handleLockTest/);
-  });
-  test('handleLockTest posts {locked} + surfaces the NEW password (old dies)', () => {
-    const fn = adminJs.slice(adminJs.indexOf('function handleLockTest'));
-    assert.match(fn, /'\/admin\/reading\/content\/tests\/' \+ encodeURIComponent\(testId\) \+ '\/lock'/);
-    assert.match(fn, /\{ locked: wantLock \}/);
-    assert.match(fn, /res\.password/);
-    assert.match(fn, /mật khẩu cũ/i);   // warns the old password dies
+describe('A — admin lock/unlock control (UI flow executed in tests/react/admin-reading-w4c.test.tsx)', () => {
+  test('normalizeLockAck enforces test_id + locked state + password when locking', () => {
+    assert.deepEqual(normalizeLockAck({ test_id: 'AVR-1', locked: true, password: 'PW-1' }, 'AVR-1', true), { locked: true, password: 'PW-1' });
+    assert.equal(normalizeLockAck({ test_id: 'AVR-1', locked: true }, 'AVR-1', true), null);
+    assert.deepEqual(normalizeLockAck({ test_id: 'AVR-1', locked: false }, 'AVR-1', false), { locked: false, password: null });
   });
 });
 
