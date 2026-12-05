@@ -115,15 +115,24 @@ check('hub Reading điều hướng tới Reading attempts và bảng theo đề
   return el?.getAttribute('tabindex') === '0' && document.activeElement === el;
 }));
 check('desktop dùng bảng và không tràn ngang', await page.evaluate(() => getComputedStyle(document.querySelector('.ara-table')).display === 'table' && document.documentElement.scrollWidth <= window.innerWidth));
-check('phân bố band có role region accessible name', await page.getByRole('region', { name: /Phân bố band/ }).count() === 1 || await page.getByText('Dữ liệu lượt làm bài hiện không khả dụng', { exact: true }).count() === 1);
+check('phân bố band có role region accessible name', await page.getByRole('region', { name: 'Phân bố band', exact: true }).count() === 1);
 
 // Non-admin probe: AdminAccessGate blocks learner role before fetching attempts data.
 adminRole = 'learner';
 const nonAdminStart = requests.length;
+const nonAdminAuthPromise = page.waitForResponse((response) => {
+  try {
+    return new URL(response.url()).pathname === '/auth/me';
+  } catch {
+    return false;
+  }
+});
 await page.goto(`${BASE}/admin/dashboard/reading-attempts`, { waitUntil: 'domcontentloaded' });
-await page.waitForFunction(() => document.body.innerText.includes('Chỉ tài khoản quản trị') || window.location.pathname === '/home' || window.location.pathname === '/login', { timeout: 5000 }).catch(() => {});
+const nonAdminAuth = await nonAdminAuthPromise;
+const nonAdminDenied = page.locator('#state-denied[role="alert"]').filter({ hasText: 'Trang này chỉ dành cho quản trị viên' });
+await nonAdminDenied.waitFor({ state: 'visible' });
 const nonAdminAttemptsCalls = requests.slice(nonAdminStart).filter((item) => item.path === '/admin/dashboard/reading-attempts');
-check('route /admin/dashboard/reading-attempts chặn non-admin trước khi gọi API dữ liệu', nonAdminAttemptsCalls.length === 0);
+check('route /admin/dashboard/reading-attempts chặn non-admin trước khi gọi API dữ liệu', nonAdminAuth.ok() && nonAdminAttemptsCalls.length === 0 && await nonAdminDenied.count() === 1);
 adminRole = 'admin';
 
 check('không có write ngoài contract', unexpectedWrites.length === 0, unexpectedWrites.join(', '));

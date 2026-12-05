@@ -1031,4 +1031,130 @@ describe('AdminReadingAttempts behavioral suite (LEGACYJS-0075 W4c)', () => {
     render(<AdminReadingAttempts />);
     expect(await screen.findByRole('region', { name: 'Phân bố band, dữ liệu chưa đầy đủ' })).toBeTruthy();
   });
+
+  it('Round 3 behavioral guards: delayed DELETE 404 across tabs, page-2 L3 promotion without false stale warning, and share modal lock on stale list GET', async () => {
+    // A) Delayed DELETE 404 + tab switch still marks row pending in target tab.
+    const rowDel = contentItem({ id: 'l3-del404', slug: 'AVR-DEL404', library: 'l3_test', title: 'Delete 404 Row', is_public: true, locked: false, share_active: false });
+    let rejectDelete!: (err: unknown) => void;
+    const deleteWithFn = vi.fn(() => new Promise((_, reject) => { rejectDelete = reject; }));
+    const getFn = vi.fn(() => Promise.resolve({ items: [rowDel], total: 1, limit: 25, offset: 0 }));
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      writable: true,
+      value: { get: getFn, deleteWith: deleteWithFn },
+    });
+
+    const view = render(<AdminReadingContent />);
+    await screen.findByText('Delete 404 Row');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+    await waitFor(() => expect(deleteWithFn).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole('tab', { name: 'L3 Test' }));
+    mocks.params = new URLSearchParams('library=l3_test');
+    view.rerender(<AdminReadingContent />);
+    await screen.findByText('Delete 404 Row');
+
+    await act(async () => {
+      rejectDelete({ status: 404, message: 'not found' });
+      await Promise.resolve();
+    });
+    expect(await screen.findByText(/Bài AVR-DEL404 không tìm thấy/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Xóa' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Ẩn khỏi web' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // B) Mutating an L3 row on page 2 where updated_at desc moves it to page 1 clears pending & avoids false stale warning.
+    cleanup();
+    const rowP2 = contentItem({ id: 'l3-p2', slug: 'AVR-P2', library: 'l3_test', title: 'Page Two Row', is_public: true, locked: false, share_active: false });
+    const rowOtherP2 = contentItem({ id: 'l3-other', slug: 'AVR-OTHER', library: 'l3_test', title: 'Other Page Two', is_public: true, locked: false, share_active: false });
+    let hiddenOnServer = false;
+    mocks.params = new URLSearchParams('library=l3_test&page=2');
+    const getPage2Fn = vi.fn((url: string) => {
+      if (url.includes('identity=')) {
+        return Promise.resolve({ items: [{ ...rowP2, is_public: !hiddenOnServer }], total: 1, limit: 1, offset: 0 });
+      }
+      if (url.includes('offset=25')) {
+        return Promise.resolve({
+          items: hiddenOnServer ? [rowOtherP2] : [rowP2],
+          total: 26,
+          limit: 25,
+          offset: 25,
+        });
+      }
+      return Promise.resolve({
+        items: [{ ...rowP2, is_public: !hiddenOnServer }],
+        total: 26,
+        limit: 25,
+        offset: 0,
+      });
+    });
+    const patchPage2Fn = vi.fn(() => {
+      hiddenOnServer = true;
+      return Promise.resolve({ test_id: rowP2.slug, is_public: false });
+    });
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      writable: true,
+      value: { get: getPage2Fn, patch: patchPage2Fn },
+    });
+
+    const origReplaceState = window.history.replaceState.bind(window.history);
+    origReplaceState(null, '', '/admin/reading/content?library=l3_test&page=2');
+    const page2View = render(<AdminReadingContent />);
+    const replaceSpy = vi.spyOn(window.history, 'replaceState').mockImplementation((_state, _title, nextUrl) => {
+      const nextStr = String(nextUrl || '');
+      origReplaceState(_state, _title, nextStr);
+      const qIndex = nextStr.indexOf('?');
+      mocks.params = new URLSearchParams(qIndex >= 0 ? nextStr.slice(qIndex + 1) : '');
+      page2View.rerender(<AdminReadingContent />);
+    });
+    await screen.findByText('Page Two Row');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ẩn khỏi web' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+    expect(await screen.findByText('Đã ẩn đề khỏi kho tự luyện.')).toBeTruthy();
+    expect(screen.queryByText(/danh sách trả về vẫn là bản cũ/)).toBeNull();
+    expect(await screen.findByText('Other Page Two')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '← Trước' }));
+    await screen.findByText('Page Two Row');
+    expect((screen.getByRole('button', { name: 'Mở công khai' }) as HTMLButtonElement).disabled).toBe(false);
+    // L1: active-tab click on page 1 is a no-op and preserves the banner.
+    fireEvent.click(screen.getByRole('tab', { name: 'L3 Test' }));
+    expect(screen.getByText('Đã ẩn đề khỏi kho tự luyện.')).toBeTruthy();
+    replaceSpy.mockRestore();
+
+    // C) Share generate + canonical readback OK + stale 200 list GET keeps shareUrl copyable while disabling repeat share/revoke.
+    cleanup();
+    mocks.params = new URLSearchParams('library=l3_test');
+    const rowShare = contentItem({ id: 'l3-sh', slug: 'AVR-SH', library: 'l3_test', title: 'Share Stale Row', is_public: true, locked: false, share_active: false });
+    const getShareFn = vi.fn((url: string) => {
+      if (url.includes('identity=')) {
+        return Promise.resolve({ items: [{ ...rowShare, share_active: true, share_expires_at: '2026-12-20T00:00:00Z' }], total: 1, limit: 1, offset: 0 });
+      }
+      return Promise.resolve({ items: [rowShare], total: 1, limit: 25, offset: 0 });
+    });
+    const postShareFn = vi.fn().mockResolvedValue({ test_id: rowShare.slug, share: { token: 'tok-fresh-123', expires_at: '2026-12-20T00:00:00Z' } });
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      writable: true,
+      value: { get: getShareFn, post: postShareFn },
+    });
+
+    render(<AdminReadingContent />);
+    await screen.findByText('Share Stale Row');
+    fireEvent.click(screen.getByRole('button', { name: 'Chia sẻ' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo link' }));
+
+    const urlInput = await within(dialog).findByLabelText('Sao chép link mới ngay') as HTMLInputElement;
+    expect(urlInput.value).toContain('tok-fresh-123');
+    expect(urlInput.disabled).toBe(false);
+    expect(within(dialog).getByText(/Danh sách chưa đồng bộ trạng thái chia sẻ mới/)).toBeTruthy();
+    expect((within(dialog).getByRole('button', { name: 'Tạo lại link' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(dialog).getByRole('button', { name: 'Hủy link' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(dialog).getByRole('button', { name: 'Đóng' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(postShareFn).toHaveBeenCalledTimes(1);
+  });
 });

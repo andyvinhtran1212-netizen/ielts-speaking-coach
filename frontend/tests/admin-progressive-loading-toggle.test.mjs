@@ -19,14 +19,26 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { normalizeReadingContentList } from '../lib/admin-reading-content-model.mjs';
 
 // LEGACYJS-0075 W4c: admin-reading.js (#ar-list-table) is deleted; empty-to-populated
-// table recovery is verified behaviorally by rendering AdminReadingContent in
-// frontend/tests/react/admin-reading-w4c.test.tsx (TESTPOLICY-0057).
-const WRAPS = [];
+// DOM table recovery is verified behaviorally by rendering AdminReadingContent in
+// frontend/tests/react/admin-reading-w4c.test.tsx (TESTPOLICY-0057). Here we pin the
+// shared list model across empty -> populated transitions so an empty list never
+// poisons subsequent renders.
+test('admin reading content model normalizes empty and populated payloads cleanly after W4c retirement', () => {
+  const empty = normalizeReadingContentList({ items: [], limit: 25, offset: 0, total: 0 }, { limit: 25, offset: 0 });
+  assert.equal(empty?.rows.length, 0);
+  assert.equal(empty?.total, 0);
 
-test('all legacy progressive-loading toggle-back wrappers have been retired to React state', () => {
-  assert.equal(WRAPS.length, 0);
+  const populated = normalizeReadingContentList({
+    items: [{ id: 'l3-1', slug: 'AVR-1', library: 'l3_test', title: 'Reading One', status: 'published', is_public: true, locked: false, share_active: false }],
+    limit: 25,
+    offset: 0,
+    total: 1,
+  }, { limit: 25, offset: 0 });
+  assert.equal(populated?.rows.length, 1);
+  assert.equal(populated?.rows[0].slug, 'AVR-1');
 });
 
 // LEGACYJS-0075 W1: the listening test DETAIL guard (danger zone only after a

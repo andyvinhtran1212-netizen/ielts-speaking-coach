@@ -23,10 +23,10 @@ type Action = null | { kind: 'delete' | 'exam' | 'lock'; row: Row };
 type Banner = null | { kind: 'success' | 'error' | 'info'; text: string };
 type PendingMutation =
   | { kind: 'deleted'; library: Exclude<Library, ''>; canonicalConfirmed?: boolean }
-  | { kind: 'archived' }
-  | { kind: 'visibility'; expectedIsPublic: boolean }
-  | { kind: 'locked'; expectedLocked: boolean }
-  | { kind: 'share'; expectedActive: boolean; expectedExpiresAt?: string | null };
+  | { kind: 'archived'; canonicalConfirmed?: boolean }
+  | { kind: 'visibility'; expectedIsPublic: boolean; canonicalConfirmed?: boolean }
+  | { kind: 'locked'; expectedLocked: boolean; canonicalConfirmed?: boolean }
+  | { kind: 'share'; expectedActive: boolean; expectedExpiresAt?: string | null; canonicalConfirmed?: boolean };
 const rowMatchesPending = (row: Row, pending: PendingMutation): boolean => {
   switch (pending.kind) {
     case 'deleted':
@@ -54,10 +54,17 @@ const isMutationSynced = (
 ): boolean => {
   const found = data.rows.find((candidate) => candidate.id === rowId);
   if (found) return rowMatchesPending(found, pending);
+  if (pending.kind === 'deleted') {
+    return (
+      (targetLibrary === '' || targetLibrary === pending.library)
+      && (pending.canonicalConfirmed || (targetOffset === 0 && data.rows.length >= data.total && data.malformedCount === 0))
+    );
+  }
   return (
-    pending.kind === 'deleted'
-    && (targetLibrary === '' || targetLibrary === pending.library)
-    && (pending.canonicalConfirmed || (targetOffset === 0 && data.rows.length >= data.total && data.malformedCount === 0))
+    targetOffset > 0
+    && (targetLibrary === '' || targetLibrary === 'l3_test')
+    && Boolean(pending.canonicalConfirmed)
+    && data.malformedCount === 0
   );
 };
 const reconcilePendingRows = (
@@ -289,13 +296,14 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
           return;
         }
         setAction(null);
-        markRowPending(row.id, pendingVisibility);
+        const verifiedVisibility: PendingMutation = { ...pendingVisibility, canonicalConfirmed: true };
+        markRowPending(row.id, verifiedVisibility);
         if (!isSameView(originQuery)) {
           setBanner({ kind: 'info', text: `Đã cập nhật hiển thị “${row.title}” và xác nhận canonical, nhưng bạn đã chuyển bộ lọc nên bảng hiện tại chưa đồng bộ. Hãy làm mới thư viện để xác minh.` });
           return;
         }
         const refreshed = await load(originQuery.library, originQuery.offset, false);
-        if (!refreshed || !isMutationSynced(refreshed, originQuery.library, originQuery.offset, row.id, pendingVisibility)) {
+        if (!refreshed || !isMutationSynced(refreshed, originQuery.library, originQuery.offset, row.id, verifiedVisibility)) {
           setBanner({ kind: 'info', text: refreshed
             ? `Đã nhận ACK cập nhật hiển thị “${row.title}” và xác nhận canonical, nhưng danh sách trả về vẫn là bản cũ. Hãy làm mới thư viện để đồng bộ bảng.`
             : `Đã nhận ACK cập nhật hiển thị “${row.title}” và xác nhận canonical, nhưng chưa tải lại được danh sách thư viện. Hãy làm mới thư viện để đồng bộ bảng.` });
@@ -324,7 +332,8 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
           return;
         }
         setAction(null);
-        markRowPending(row.id, pendingLocked);
+        const verifiedLocked: PendingMutation = { ...pendingLocked, canonicalConfirmed: true };
+        markRowPending(row.id, verifiedLocked);
         if (!isSameView(originQuery)) {
           setBanner({
             kind: 'info',
@@ -335,7 +344,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
           return;
         }
         const refreshed = await load(originQuery.library, originQuery.offset, false);
-        if (!refreshed || !isMutationSynced(refreshed, originQuery.library, originQuery.offset, row.id, pendingLocked)) {
+        if (!refreshed || !isMutationSynced(refreshed, originQuery.library, originQuery.offset, row.id, verifiedLocked)) {
           setBanner({
             kind: 'info',
             text: next
@@ -360,8 +369,8 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
           if (status === 404) {
             setAction(null);
             setBanner({ kind: 'error', text: `Bài ${row.slug} không tìm thấy (có thể đã bị xóa).` });
+            markRowPending(row.id, { kind: 'deleted', library: row.library });
             if (isSameView(originQuery)) {
-              markRowPending(row.id, { kind: 'deleted', library: row.library });
               await load(originQuery.library, originQuery.offset, false);
             }
             return;
@@ -397,9 +406,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
           });
           return;
         }
-        const verifiedDelete: PendingMutation = pendingDelete.kind === 'deleted'
-          ? { ...pendingDelete, canonicalConfirmed: true }
-          : pendingDelete;
+        const verifiedDelete: PendingMutation = { ...pendingDelete, canonicalConfirmed: true };
         markRowPending(row.id, verifiedDelete);
         if (!isSameView(originQuery)) {
           setBanner({
@@ -426,7 +433,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
   };
 
   const generateShare = async () => {
-    if (!shareRow || busy || shareDays < 1 || shareDays > 90) return;
+    if (!shareRow || busy || shareDays < 1 || shareDays > 90 || pendingRows[shareRow.id]) return;
     const originQuery = { ...activeQueryRef.current };
     setBusy(true); setBanner(null); setShareReadbackWarning(null);
     try {
@@ -448,13 +455,14 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
       }
       setShareRow(canonical);
       setShareReadbackWarning(null);
-      markRowPending(shareRow.id, pendingShare);
+      const verifiedShare: PendingMutation = { ...pendingShare, canonicalConfirmed: true };
+      markRowPending(shareRow.id, verifiedShare);
       if (!isSameView(originQuery)) {
         setBanner({ kind: 'info', text: 'Đã tạo liên kết và xác nhận canonical, nhưng bạn đã chuyển bộ lọc nên bảng hiện tại chưa đồng bộ. Hãy làm mới thư viện để xác minh.' });
         return;
       }
       const refreshed = await load(originQuery.library, originQuery.offset, false);
-      if (!refreshed || !isMutationSynced(refreshed, originQuery.library, originQuery.offset, shareRow.id, pendingShare)) {
+      if (!refreshed || !isMutationSynced(refreshed, originQuery.library, originQuery.offset, shareRow.id, verifiedShare)) {
         setBanner({ kind: 'info', text: `Đã tạo liên kết và xác nhận canonical, nhưng ${refreshed ? 'danh sách trả về vẫn là bản cũ' : 'chưa tải lại được danh sách thư viện'}. Hãy làm mới thư viện để đồng bộ bảng.` });
       }
     } catch (error) { setBanner({ kind: 'error', text: messageOf(error) }); }
@@ -462,7 +470,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
   };
 
   const revokeShare = async () => {
-    if (!shareRow || busy) return;
+    if (!shareRow || busy || pendingRows[shareRow.id]) return;
     const targetRow = shareRow;
     const originQuery = { ...activeQueryRef.current };
     setBusy(true); setBanner(null);
@@ -481,13 +489,14 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
         return;
       }
       setShareReadbackWarning(null); setShareRow(null);
-      markRowPending(targetRow.id, pendingRevoke);
+      const verifiedRevoke: PendingMutation = { ...pendingRevoke, canonicalConfirmed: true };
+      markRowPending(targetRow.id, verifiedRevoke);
       if (!isSameView(originQuery)) {
         setBanner({ kind: 'info', text: 'Đã hủy liên kết và xác nhận canonical, nhưng bạn đã chuyển bộ lọc nên bảng hiện tại chưa đồng bộ. Hãy làm mới thư viện để xác minh.' });
         return;
       }
       const refreshed = await load(originQuery.library, originQuery.offset, false);
-      if (!refreshed || !isMutationSynced(refreshed, originQuery.library, originQuery.offset, targetRow.id, pendingRevoke)) {
+      if (!refreshed || !isMutationSynced(refreshed, originQuery.library, originQuery.offset, targetRow.id, verifiedRevoke)) {
         setBanner({ kind: 'info', text: `Đã hủy liên kết và xác nhận canonical, nhưng ${refreshed ? 'danh sách trả về vẫn là bản cũ' : 'chưa tải lại được danh sách thư viện'}. Hãy làm mới thư viện để đồng bộ bảng.` });
         return;
       }
@@ -497,8 +506,8 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
   };
 
   const chooseLibrary = (next: Library) => {
-    setBanner(null);
     if (next === library && offset === 0) return;
+    setBanner(null);
     sequence.current += 1;
     window.history.replaceState(null, '', hrefFor(next, 1));
   };
@@ -512,6 +521,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
     }
   }, [current, page, maxPage, library, embedded]);
 
+  const shareRowUnverified = Boolean(shareRow && pendingRows[shareRow.id]);
   const Shell = embedded ? 'div' : 'main';
   return <Shell className="arc-shell">
     {!embedded && <header className="arc-hero"><div><p className="arc-eyebrow">Reading · Content operations</p><h1>Thư viện nội dung Reading</h1><p>Kiểm định file trước khi ghi, rồi vận hành passage và full test trên trạng thái canonical của backend.</p></div><a href="/admin/reading">← Reading workspace</a></header>}
@@ -582,6 +592,6 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
 
     {action && <div className="av-modal-backdrop arc-dialog" role="dialog" aria-modal="true" aria-labelledby="arc-action-title" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) setAction(null); }}><div className="av-modal arc-dialog__panel"><p className="arc-eyebrow">Xác nhận thay đổi</p><h2 id="arc-action-title">{action.kind === 'delete' ? 'Xóa nội dung?' : action.kind === 'lock' ? (action.row.locked ? 'Mở khóa bài?' : 'Tạo mật khẩu mới?') : (action.row.isPublic ? 'Ẩn đề khỏi web?' : 'Mở đề công khai?')}</h2><p>{action.kind === 'delete' && action.row.library === 'l3_test' ? 'Đề sẽ được archive: ẩn khỏi học viên nhưng giữ nguyên đề, câu hỏi và mọi lượt làm bài. Đề L3 không bị xóa vật lý.' : action.kind === 'delete' ? 'Passage và câu hỏi L1/L2 sẽ bị xóa vật lý; có thể phục hồi bằng re-import.' : action.kind === 'lock' ? 'Mỗi lần khóa tạo mật khẩu mới và vô hiệu hóa mật khẩu cũ.' : 'Việc gán đề cho mock test hoặc lớp học không thay đổi.'}</p><strong>{action.row.title}</strong><div className="av-modal-footer"><button className="btn-secondary" type="button" disabled={busy} onClick={() => setAction(null)}>Hủy</button><button className={action.kind === 'delete' ? 'btn-danger' : 'btn-primary'} type="button" disabled={busy} onClick={() => void runAction()}>{busy ? 'Đang xác minh…' : 'Xác nhận'}</button></div></div></div>}
 
-    {shareRow && <div className="av-modal-backdrop arc-dialog" role="dialog" aria-modal="true" aria-labelledby="arc-share-title" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) setShareRow(null); }}><div className="av-modal arc-dialog__panel"><p className="arc-eyebrow">Quyền truy cập</p><h2 id="arc-share-title">Liên kết chia sẻ</h2><p>Tạo lại link sẽ vô hiệu hóa token cũ ngay lập tức. Người có link hợp lệ có thể bỏ qua mật khẩu bài.</p><label className="arc-days">Thời hạn (1–90 ngày)<input type="number" min="1" max="90" value={shareDays} onChange={(event) => setShareDays(Number(event.target.value))} /></label>{shareRow.shareActive && <p className="arc-share-state">Đang chia sẻ{shareRow.shareExpiresAt ? ` · hết hạn ${formatReadingContentDate(shareRow.shareExpiresAt)}` : ''}</p>}{shareUrl && <label className="arc-share-url">Sao chép link mới ngay<input readOnly value={shareUrl} onFocus={(event) => event.currentTarget.select()} /></label>}{shareReadbackWarning && <p className="arc-share-warning" role="status">{shareReadbackWarning}</p>}<div className="av-modal-footer"><button className="btn-secondary" type="button" disabled={busy} onClick={() => setShareRow(null)}>Đóng</button>{shareRow.shareActive && !shareReadbackWarning && <button className="btn-danger" type="button" disabled={busy} onClick={() => void revokeShare()}>Hủy link</button>}<button className="btn-primary" type="button" disabled={busy || !!shareReadbackWarning || shareDays < 1 || shareDays > 90} onClick={() => void generateShare()}>{busy ? 'Đang xác minh…' : shareRow.shareActive ? 'Tạo lại link' : 'Tạo link'}</button></div></div></div>}
+    {shareRow && <div className="av-modal-backdrop arc-dialog" role="dialog" aria-modal="true" aria-labelledby="arc-share-title" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) setShareRow(null); }}><div className="av-modal arc-dialog__panel"><p className="arc-eyebrow">Quyền truy cập</p><h2 id="arc-share-title">Liên kết chia sẻ</h2><p>Tạo lại link sẽ vô hiệu hóa token cũ ngay lập tức. Người có link hợp lệ có thể bỏ qua mật khẩu bài.</p><label className="arc-days">Thời hạn (1–90 ngày)<input type="number" min="1" max="90" value={shareDays} onChange={(event) => setShareDays(Number(event.target.value))} /></label>{shareRow.shareActive && <p className="arc-share-state">Đang chia sẻ{shareRow.shareExpiresAt ? ` · hết hạn ${formatReadingContentDate(shareRow.shareExpiresAt)}` : ''}</p>}{shareUrl && <label className="arc-share-url">Sao chép link mới ngay<input readOnly value={shareUrl} onFocus={(event) => event.currentTarget.select()} /></label>}{shareReadbackWarning && <p className="arc-share-warning" role="status">{shareReadbackWarning}</p>}{!shareReadbackWarning && shareRowUnverified && <p className="arc-share-warning" role="status">Danh sách chưa đồng bộ trạng thái chia sẻ mới; hãy làm mới thư viện trước khi tạo lại hoặc hủy link.</p>}<div className="av-modal-footer"><button className="btn-secondary" type="button" disabled={busy} onClick={() => setShareRow(null)}>Đóng</button>{shareRow.shareActive && !shareReadbackWarning && <button className="btn-danger" type="button" disabled={busy || shareRowUnverified} onClick={() => void revokeShare()}>Hủy link</button>}<button className="btn-primary" type="button" disabled={busy || shareRowUnverified || !!shareReadbackWarning || shareDays < 1 || shareDays > 90} onClick={() => void generateShare()}>{busy ? 'Đang xác minh…' : shareRow.shareActive ? 'Tạo lại link' : 'Tạo link'}</button></div></div></div>}
   </Shell>;
 }
