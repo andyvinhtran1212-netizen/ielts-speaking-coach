@@ -438,11 +438,21 @@ export function AdminReadingContent() {
     setBusy(true); setBanner(null);
     try {
       if (!normalizeShareAck(await window.api.post<unknown>(`/admin/reading/content/tests/${encodeURIComponent(targetRow.slug)}/share`, { revoke: true }), targetRow.slug, true)) throw new Error('ACK hủy liên kết không khớp.');
-      const canonical = await findCanonical('l3_test', targetRow.slug);
-      if (!canonical || canonical.shareActive) throw new Error('Canonical readback chưa xác nhận hủy liên kết.');
-      setShareUrl(''); setShareReadbackWarning(null); setShareRow(null);
+      const pendingRevoke: PendingMutation = { kind: 'share', expectedActive: false };
+      setShareUrl('');
+      try {
+        const canonical = await findCanonical('l3_test', targetRow.slug);
+        if (!canonical || canonical.shareActive) throw new Error('Canonical readback chưa xác nhận hủy liên kết.');
+      } catch (error) {
+        setShareReadbackWarning(null);
+        setShareRow(null);
+        markRowPending(targetRow.id, pendingRevoke);
+        setBanner({ kind: 'info', text: `Đã nhận ACK hủy liên kết “${targetRow.title}”, nhưng chưa đọc lại được trạng thái canonical (${messageOf(error)}). Hãy làm mới thư viện để xác minh.` });
+        return;
+      }
+      setShareReadbackWarning(null); setShareRow(null);
       if (isSameView(originQuery)) {
-        markRowPending(targetRow.id, { kind: 'share', expectedActive: false });
+        markRowPending(targetRow.id, pendingRevoke);
         const refreshed = await load(originQuery.library, originQuery.offset, false);
         if (!refreshed) {
           setBanner({ kind: 'info', text: 'Đã hủy liên kết và xác nhận canonical, nhưng chưa tải lại được danh sách thư viện. Hãy làm mới thư viện để đồng bộ bảng.' });

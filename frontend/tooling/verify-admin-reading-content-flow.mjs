@@ -80,7 +80,12 @@ await page.route('**/*', async (route) => {
   }
   if (parsed.pathname.endsWith('/visibility') && method === 'PATCH') { item.is_public = request.postDataJSON()?.is_public === true; return json({ test_id: item.slug, is_public: item.is_public }); }
   if (parsed.pathname.endsWith('/lock') && method === 'POST') { item.locked = request.postDataJSON()?.locked !== false; return json({ test_id: item.slug, locked: item.locked, password: 'LOCK-ONLY-42' }); }
-  if (parsed.pathname.endsWith('/share') && method === 'POST') return json({ test_id: item.slug, share: { token: 'share-only-token', expires_at: '2026-08-20T00:00:00Z' } });
+  if (parsed.pathname.endsWith('/share') && method === 'POST') {
+    const revoke = request.postDataJSON()?.revoke === true;
+    item.share_active = !revoke;
+    item.share_expires_at = revoke ? null : '2026-08-20T00:00:00Z';
+    return json(revoke ? { test_id: item.slug, revoked: true } : { test_id: item.slug, share: { token: 'share-only-token', expires_at: '2026-08-20T00:00:00Z' } });
+  }
   return json({});
 });
 await stubAdminMfaStatus(page);
@@ -140,6 +145,18 @@ await shareDialog.getByText(/Đã nhận ACK và tạo link mới/).waitFor();
 check('share ACK giữ link dùng một lần khi canonical readback lỗi', (await shareDialog.getByRole('textbox', { name: 'Sao chép link mới ngay' }).inputValue()).includes('share-only-token'));
 check('trạng thái chưa xác minh khóa rotate lần hai', await shareDialog.getByRole('button', { name: 'Tạo link', exact: true }).isDisabled());
 await shareDialog.getByRole('button', { name: 'Đóng' }).click();
+await page.getByRole('button', { name: 'Làm mới', exact: true }).click();
+await page.getByRole('button', { name: 'Chia sẻ', exact: true }).waitFor();
+await page.getByRole('button', { name: 'Chia sẻ', exact: true }).click();
+await page.getByRole('dialog').getByRole('button', { name: 'Hủy link', exact: true }).click();
+await page.getByText(/Đã nhận ACK hủy liên kết.*chưa đọc lại được trạng thái canonical/).waitFor();
+check('revoke ACK đóng modal và khóa hàng khi canonical readback lỗi', (
+  await page.getByRole('dialog').count() === 0
+  && await page.getByRole('button', { name: 'Chia sẻ', exact: true }).isDisabled()
+));
+await page.getByRole('button', { name: 'Làm mới', exact: true }).click();
+await page.waitForFunction(() => !document.querySelector('.arc-actions button:disabled'));
+check('làm mới đồng bộ share_active=false mở khóa lại nút Chia sẻ', await page.getByRole('button', { name: 'Chia sẻ', exact: true }).isEnabled());
 failCanonicalReadback = false;
 
 await page.setViewportSize({ width: 1440, height: 900 }); await page.reload({ waitUntil: 'domcontentloaded' });

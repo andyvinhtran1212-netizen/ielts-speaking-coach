@@ -692,6 +692,45 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
       vocabDeletedInList = true;
       fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
       await screen.findByText('Chưa có nội dung trong nhóm này');
+
+      // Repo Guard: share revoke ACK + canonical 503 clears old share state/modal and holds row pending until Làm mới returns share_active=false.
+      cleanup();
+      mocks.params = new URLSearchParams('library=l3_test');
+      let shareRevokedInList = false;
+      const sharedL3 = { ...l3, share_active: true, share_expires_at: '2026-08-20T00:00:00Z' };
+      const getSharePending = vi.fn(async (url: string) => {
+        if (url.includes('identity=')) throw Object.assign(new Error('Service Unavailable'), { status: 503 });
+        return {
+          items: [{ ...sharedL3, share_active: !shareRevokedInList, share_expires_at: shareRevokedInList ? null : '2026-08-20T00:00:00Z' }],
+          total: 1,
+          limit: 25,
+          offset: 0,
+        };
+      });
+      const postShare = vi.fn().mockResolvedValue({ test_id: l3.slug, revoked: true });
+      Object.defineProperty(window, 'api', {
+        configurable: true,
+        writable: true,
+        value: { get: getSharePending, post: postShare },
+      });
+      const revokeView = render(<AdminReadingContent />);
+      await screen.findByText('L3 Conflict Test');
+      fireEvent.click(within(within(revokeView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Chia sẻ' }));
+      const shareDialog = await screen.findByRole('dialog');
+      fireEvent.click(within(shareDialog).getByRole('button', { name: 'Hủy link' }));
+      expect(await screen.findByText(/Đã nhận ACK hủy liên kết “L3 Conflict Test”/)).toBeTruthy();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect((within(within(revokeView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Chia sẻ' }) as HTMLButtonElement).disabled).toBe(true);
+
+      // Stale list GET with share_active=true keeps row pending & Chia sẻ disabled.
+      fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+      await waitFor(() => expect(getSharePending.mock.calls.filter(([u]) => !String(u).includes('identity=')).length).toBeGreaterThanOrEqual(2));
+      expect((within(within(revokeView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Chia sẻ' }) as HTMLButtonElement).disabled).toBe(true);
+
+      // Matching refresh (share_active=false) clears pending state and unlocks Chia sẻ.
+      shareRevokedInList = true;
+      fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+      await waitFor(() => expect((within(within(revokeView.container.querySelector('tbody') as HTMLElement).getAllByRole('row')[0]).getByRole('button', { name: 'Chia sẻ' }) as HTMLButtonElement).disabled).toBe(false));
     } finally {
       window.removeEventListener('aver:session-expired', onExpired);
       vi.unstubAllGlobals();
