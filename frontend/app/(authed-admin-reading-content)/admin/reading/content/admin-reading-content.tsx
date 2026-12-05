@@ -60,8 +60,21 @@ const isMutationSynced = (
       && (pending.canonicalConfirmed || (targetOffset === 0 && data.rows.length >= data.total && data.malformedCount === 0))
     );
   }
+  return false;
+};
+const isMutationSettledForBanner = (
+  data: { rows: Row[]; total: number; malformedCount: number },
+  targetLibrary: Library,
+  targetOffset: number,
+  rowId: string,
+  pending: PendingMutation,
+): boolean => {
+  if (isMutationSynced(data, targetLibrary, targetOffset, rowId, pending)) return true;
+  if (pending.kind === 'deleted') return false;
+  const found = data.rows.find((candidate) => candidate.id === rowId);
   return (
-    targetOffset > 0
+    !found
+    && targetOffset > 0
     && (targetLibrary === '' || targetLibrary === 'l3_test')
     && Boolean(pending.canonicalConfirmed)
     && data.malformedCount === 0
@@ -303,7 +316,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
           return;
         }
         const refreshed = await load(originQuery.library, originQuery.offset, false);
-        if (!refreshed || !isMutationSynced(refreshed, originQuery.library, originQuery.offset, row.id, verifiedVisibility)) {
+        if (!refreshed || !isMutationSettledForBanner(refreshed, originQuery.library, originQuery.offset, row.id, verifiedVisibility)) {
           setBanner({ kind: 'info', text: refreshed
             ? `Đã nhận ACK cập nhật hiển thị “${row.title}” và xác nhận canonical, nhưng danh sách trả về vẫn là bản cũ. Hãy làm mới thư viện để đồng bộ bảng.`
             : `Đã nhận ACK cập nhật hiển thị “${row.title}” và xác nhận canonical, nhưng chưa tải lại được danh sách thư viện. Hãy làm mới thư viện để đồng bộ bảng.` });
@@ -344,7 +357,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
           return;
         }
         const refreshed = await load(originQuery.library, originQuery.offset, false);
-        if (!refreshed || !isMutationSynced(refreshed, originQuery.library, originQuery.offset, row.id, verifiedLocked)) {
+        if (!refreshed || !isMutationSettledForBanner(refreshed, originQuery.library, originQuery.offset, row.id, verifiedLocked)) {
           setBanner({
             kind: 'info',
             text: next
@@ -416,7 +429,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
           return;
         }
         const refreshed = await load(originQuery.library, originQuery.offset, false);
-        if (!refreshed || !isMutationSynced(refreshed, originQuery.library, originQuery.offset, row.id, verifiedDelete)) {
+        if (!refreshed || !isMutationSettledForBanner(refreshed, originQuery.library, originQuery.offset, row.id, verifiedDelete)) {
           setBanner({
             kind: 'info',
             text: `Đã nhận ACK ${verb} “${row.title}” và xác nhận canonical, nhưng ${refreshed ? 'danh sách trả về vẫn là bản cũ' : 'chưa tải lại được danh sách thư viện'}. Hãy làm mới thư viện để đồng bộ bảng.`,
@@ -462,7 +475,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
         return;
       }
       const refreshed = await load(originQuery.library, originQuery.offset, false);
-      if (!refreshed || !isMutationSynced(refreshed, originQuery.library, originQuery.offset, shareRow.id, verifiedShare)) {
+      if (!refreshed || !isMutationSettledForBanner(refreshed, originQuery.library, originQuery.offset, shareRow.id, verifiedShare)) {
         setBanner({ kind: 'info', text: `Đã tạo liên kết và xác nhận canonical, nhưng ${refreshed ? 'danh sách trả về vẫn là bản cũ' : 'chưa tải lại được danh sách thư viện'}. Hãy làm mới thư viện để đồng bộ bảng.` });
       }
     } catch (error) { setBanner({ kind: 'error', text: messageOf(error) }); }
@@ -496,7 +509,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
         return;
       }
       const refreshed = await load(originQuery.library, originQuery.offset, false);
-      if (!refreshed || !isMutationSynced(refreshed, originQuery.library, originQuery.offset, targetRow.id, verifiedRevoke)) {
+      if (!refreshed || !isMutationSettledForBanner(refreshed, originQuery.library, originQuery.offset, targetRow.id, verifiedRevoke)) {
         setBanner({ kind: 'info', text: `Đã hủy liên kết và xác nhận canonical, nhưng ${refreshed ? 'danh sách trả về vẫn là bản cũ' : 'chưa tải lại được danh sách thư viện'}. Hãy làm mới thư viện để đồng bộ bảng.` });
         return;
       }

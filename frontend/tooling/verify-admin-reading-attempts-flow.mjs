@@ -129,10 +129,18 @@ const nonAdminAuthPromise = page.waitForResponse((response) => {
 });
 await page.goto(`${BASE}/admin/dashboard/reading-attempts`, { waitUntil: 'domcontentloaded' });
 const nonAdminAuth = await nonAdminAuthPromise;
+const nonAdminAuthBody = await nonAdminAuth.json().catch(() => null);
 const nonAdminDenied = page.locator('#state-denied[role="alert"]').filter({ hasText: 'Trang này chỉ dành cho quản trị viên' });
 await nonAdminDenied.waitFor({ state: 'visible' });
 const nonAdminAttemptsCalls = requests.slice(nonAdminStart).filter((item) => item.path === '/admin/dashboard/reading-attempts');
-check('route /admin/dashboard/reading-attempts chặn non-admin trước khi gọi API dữ liệu', nonAdminAuth.ok() && nonAdminAttemptsCalls.length === 0 && await nonAdminDenied.count() === 1);
+check(
+  'route /admin/dashboard/reading-attempts chặn non-admin trước khi gọi API dữ liệu',
+  nonAdminAuth.ok()
+  && nonAdminAuth.request().method() === 'GET'
+  && nonAdminAuthBody?.role === 'learner'
+  && nonAdminAttemptsCalls.length === 0
+  && await nonAdminDenied.count() === 1,
+);
 adminRole = 'admin';
 
 check('không có write ngoài contract', unexpectedWrites.length === 0, unexpectedWrites.join(', '));

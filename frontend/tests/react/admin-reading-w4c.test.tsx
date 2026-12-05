@@ -1064,11 +1064,12 @@ describe('AdminReadingAttempts behavioral suite (LEGACYJS-0075 W4c)', () => {
     expect((screen.getByRole('button', { name: 'Xóa' }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: 'Ẩn khỏi web' }) as HTMLButtonElement).disabled).toBe(true);
 
-    // B) Mutating an L3 row on page 2 where updated_at desc moves it to page 1 clears pending & avoids false stale warning.
+    // B) Mutating an L3 row on page 2 where updated_at desc moves it to page 1 avoids false stale warning while KEEPING pendingRows locked until page 1 actually confirms the updated row.
     cleanup();
     const rowP2 = contentItem({ id: 'l3-p2', slug: 'AVR-P2', library: 'l3_test', title: 'Page Two Row', is_public: true, locked: false, share_active: false });
     const rowOtherP2 = contentItem({ id: 'l3-other', slug: 'AVR-OTHER', library: 'l3_test', title: 'Other Page Two', is_public: true, locked: false, share_active: false });
     let hiddenOnServer = false;
+    let page1ReturnsFresh = false;
     mocks.params = new URLSearchParams('library=l3_test&page=2');
     const getPage2Fn = vi.fn((url: string) => {
       if (url.includes('identity=')) {
@@ -1083,7 +1084,7 @@ describe('AdminReadingAttempts behavioral suite (LEGACYJS-0075 W4c)', () => {
         });
       }
       return Promise.resolve({
-        items: [{ ...rowP2, is_public: !hiddenOnServer }],
+        items: [{ ...rowP2, is_public: !page1ReturnsFresh }],
         total: 26,
         limit: 25,
         offset: 0,
@@ -1117,12 +1118,17 @@ describe('AdminReadingAttempts behavioral suite (LEGACYJS-0075 W4c)', () => {
     expect(screen.queryByText(/danh sách trả về vẫn là bản cũ/)).toBeNull();
     expect(await screen.findByText('Other Page Two')).toBeTruthy();
 
+    // Navigating back to page 1 when page 1 still serves stale is_public: true MUST keep the row locked/disabled!
     fireEvent.click(screen.getByRole('button', { name: '← Trước' }));
     await screen.findByText('Page Two Row');
-    expect((screen.getByRole('button', { name: 'Mở công khai' }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole('button', { name: 'Ẩn khỏi web' }) as HTMLButtonElement).disabled).toBe(true);
     // L1: active-tab click on page 1 is a no-op and preserves the banner.
     fireEvent.click(screen.getByRole('tab', { name: 'L3 Test' }));
     expect(screen.getByText('Đã ẩn đề khỏi kho tự luyện.')).toBeTruthy();
+    // Once page 1 returns fresh is_public: false, pending clears and action unlocks.
+    page1ReturnsFresh = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Mở công khai' }) as HTMLButtonElement).disabled).toBe(false));
     replaceSpy.mockRestore();
 
     // C) Share generate + canonical readback OK + stale 200 list GET keeps shareUrl copyable while disabling repeat share/revoke.
