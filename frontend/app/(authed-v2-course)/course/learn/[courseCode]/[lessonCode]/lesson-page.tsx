@@ -267,7 +267,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
     { label: l.stage.no ? `Chặng ${l.stage.no}` : 'Chặng' },
   ];
   return (
-    <main className={styles.main}>
+    <div className={styles.main}>
       <Breadcrumb items={crumbs} />
       <header className={styles.header}>
         <p className={styles.kicker}>{l.stage.title}</p>
@@ -380,6 +380,6 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
           </a>
         ) : null}
       </nav>
-    </main>
+    </div>
   );
 }

@@ -385,7 +385,7 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
   }
 
   return (
-    <main className={styles.main} aria-busy={!owned && phase.kind !== 'error' ? true : undefined}>
+    <div className={styles.main} aria-busy={!owned && phase.kind !== 'error' ? true : undefined}>
       <header className={styles.header}>
         <h1 className={styles.heading}>Lộ trình</h1>
         <p className={styles.lead}>
@@ -394,6 +394,6 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
         </p>
       </header>
       {body}
-    </main>
+    </div>
   );
 }
