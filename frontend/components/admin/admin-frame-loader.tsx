@@ -16,6 +16,12 @@ const AdminFrame = dynamic(
   { ssr: false, loading: () => null },
 );
 
-export function AdminFrameLoader({ children }: { children: ReactNode }) {
-  return <AdminFrame>{children}</AdminFrame>;
+export function AdminFrameLoader({
+  role = 'admin',
+  children,
+}: {
+  role?: 'admin' | 'instructor';
+  children: ReactNode;
+}) {
+  return <AdminFrame role={role}>{children}</AdminFrame>;
 }

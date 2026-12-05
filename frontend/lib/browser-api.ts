@@ -66,7 +66,11 @@ export function postBrowserJsonAt<Path extends ApiPostPath>(
   _contractPath: Path,
   endpoint: string,
   body: unknown = {},
+  options?: { noRedirect?: boolean; signal?: AbortSignal },
 ): Promise<ApiPostJson<Path>> {
+  if (options && (options.noRedirect || options.signal) && typeof window.api?.postWith === 'function') {
+    return window.api.postWith<ApiPostJson<Path>>(endpoint, body, undefined, options);
+  }
   return window.api.post<ApiPostJson<Path>>(endpoint, body);
 }
 

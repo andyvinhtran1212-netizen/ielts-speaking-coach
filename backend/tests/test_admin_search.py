@@ -133,8 +133,10 @@ def test_a_teacher_sees_only_their_classes(db, monkeypatch):
 
     b = _teacher(monkeypatch, db, U_TEACH_B, "minh")
     assert b["learners"] == [{"title": "Trần Văn Minh", "meta": "HV002 · Sat–Sun 09:00",
-                              "href": "/instructor"}]
+                              "href": "/instructor?tab=students"}]
     assert [r["href"] for r in b["submissions"]] == ["/instructor/grade?essay_id=e-minh"]
+    b_cls = _teacher(monkeypatch, db, U_TEACH_B, "sat")
+    assert [r["href"] for r in b_cls["classes"]] == ["/instructor?tab=classes"]
     assert _teacher(monkeypatch, db, U_TEACH_B, "lan")["learners"] == []
 
 
@@ -297,3 +299,124 @@ def test_the_query_travels_in_the_body_never_in_the_url(db):
     assert ok.status_code == 200 and _titles(ok.json(), "learners") == ["Nguyễn Thị Lan"]
     assert client.post("/admin/search", json={"q": "x" * 129},
                        headers={"Authorization": "Bearer x"}).status_code == 422
+
+
+def test_instructor_search_scopes_to_impersonated_teacher_and_rejects_bad_target(db, monkeypatch):
+    """ADMINIA-0074 FR-102/103: POST /instructor/search?as_instructor=<A>
+    restricts search hits to teacher A's classes instead of leaking all classes."""
+    from fastapi.testclient import TestClient
+    from main import app
+
+    audits: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(mod, "_audit_impersonate", lambda admin, target, detail: audits.append((admin, target, detail)))
+
+    _as(monkeypatch, db, U_ADMIN)
+    client = TestClient(app)
+    res_all = client.post("/instructor/search", json={"q": "19:30"}, headers={"Authorization": "Bearer x"})
+    assert res_all.status_code == 200 and _titles(res_all.json(), "classes") == ["Tue–Thu 19:30"]
+    assert audits == []
+
+    # When impersonating U_TEACH_B, U_TEACH's class ("Tue–Thu 19:30") must NOT leak.
+    res_b = client.post(
+        f"/instructor/search?as_instructor={U_TEACH_B}",
+        json={"q": "Tue"},
+        headers={"Authorization": "Bearer x"},
+    )
+    assert res_b.status_code == 200
+    assert _titles(res_b.json(), "classes") == []
+
+    # When impersonating U_TEACH, U_TEACH's class ("Tue–Thu 19:30") IS visible.
+    res_a = client.post(
+        f"/instructor/search?as_instructor={U_TEACH}",
+        json={"q": "Tue"},
+        headers={"Authorization": "Bearer x"},
+    )
+    assert res_a.status_code == 200
+    assert _titles(res_a.json(), "classes") == ["Tue–Thu 19:30"]
+    assert audits == [(U_ADMIN, U_TEACH_B, "/instructor/search"), (U_ADMIN, U_TEACH, "/instructor/search")]
+
+    bad = client.post(
+        "/instructor/search?as_instructor=not-a-uuid",
+        json={"q": "Tue"},
+        headers={"Authorization": "Bearer x"},
+    )
+    assert bad.status_code == 403
+    assert len(audits) == 2
+
+    ambiguous = client.post(
+        f"/instructor/search?as_instructor={U_TEACH_B}&as_instructor={U_TEACH}",
+        json={"q": "Tue"},
+        headers={"Authorization": "Bearer x"},
+    )
+    assert ambiguous.status_code == 403
+    assert len(audits) == 2
+
+    blank = client.post(
+        "/instructor/search?as_instructor=",
+        json={"q": "Tue"},
+        headers={"Authorization": "Bearer x"},
+    )
+    assert blank.status_code == 403
+    assert len(audits) == 2
+
+    def refuse(*_a):
+        raise HTTPException(500, "Không ghi được governance_audit — từ chối impersonation")
+
+    monkeypatch.setattr(mod, "_audit_impersonate", refuse)
+    fail_closed = client.post(
+        f"/instructor/search?as_instructor={U_TEACH}",
+        json={"q": "Tue"},
+        headers={"Authorization": "Bearer x"},
+    )
+    assert fail_closed.status_code == 500
+
+
+def test_instructor_search_teacher_ignores_as_instructor_param_and_keeps_own_scope(db, monkeypatch):
+    from fastapi.testclient import TestClient
+    from main import app
+
+    audits: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(mod, "_audit_impersonate", lambda admin, target, detail: audits.append((admin, target, detail)))
+
+    _as(monkeypatch, db, U_TEACH)
+    client = TestClient(app)
+    res = client.post(
+        f"/instructor/search?as_instructor={U_TEACH_B}",
+        json={"q": "lan"},
+        headers={"Authorization": "Bearer x"},
+    )
+    assert res.status_code == 200
+    assert _titles(res.json(), "learners") == ["Nguyễn Thị Lan"]
+    assert audits == []
+
+
+def test_unscoped_admin_instructor_search_returns_instructor_urls_and_admin_search_keeps_admin_urls(db, monkeypatch):
+    from fastapi.testclient import TestClient
+    from main import app
+
+    _as(monkeypatch, db, U_ADMIN)
+    client = TestClient(app)
+
+    inst_res = client.post("/instructor/search", json={"q": "lan"}, headers={"Authorization": "Bearer x"})
+    assert inst_res.status_code == 200
+    inst_body = inst_res.json()
+    assert [r["href"] for r in inst_body["learners"]] == ["/instructor?tab=students"]
+    assert [r["href"] for r in inst_body["submissions"]] == [
+        "/instructor/grade?essay_id=e-practice",
+        "/instructor/grade?essay_id=e-class",
+    ]
+    inst_cls = client.post("/instructor/search", json={"q": "19:30"}, headers={"Authorization": "Bearer x"})
+    assert inst_cls.status_code == 200
+    assert [r["href"] for r in inst_cls.json()["classes"]] == ["/instructor?tab=classes"]
+
+    adm_res = client.post("/admin/search", json={"q": "lan"}, headers={"Authorization": "Bearer x"})
+    assert adm_res.status_code == 200
+    adm_body = adm_res.json()
+    assert [r["href"] for r in adm_body["learners"]] == ["/admin/students"]
+    assert [r["href"] for r in adm_body["submissions"]] == [
+        "/admin/writing/grade?essay_id=e-practice",
+        "/admin/writing/grade?essay_id=e-class",
+    ]
+    adm_cls = client.post("/admin/search", json={"q": "19:30"}, headers={"Authorization": "Bearer x"})
+    assert adm_cls.status_code == 200
+    assert [r["href"] for r in adm_cls.json()["classes"]] == ["/admin/classes/30000000-0000-0000-0000-00000000000a"]
