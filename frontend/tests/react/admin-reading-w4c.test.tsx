@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminReadingContent } from '@/app/(authed-admin-reading-content)/admin/reading/content/admin-reading-content';
 import { AdminReadingPreview } from '@/app/(authed-admin-reading-preview)/admin/reading/preview/admin-reading-preview';
 import { AdminReadingAttempts } from '@/app/(authed-admin)/(reading-attempts)/admin/dashboard/reading-attempts/admin-reading-attempts';
+import { normalizeReadingContentList, normalizeShareAck } from '@/lib/admin-reading-content-model.mjs';
 
 const mocks = vi.hoisted(() => ({
   params: new URLSearchParams(),
@@ -202,6 +203,7 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
     const solInput = bundleInputs[1];
     fireEvent.change(testInput, { target: { files: [new File(['# Test'], 'test.md', { type: 'text/markdown' })] } });
     expect(upload).toHaveBeenCalledTimes(3); // incomplete bundle does not post yet
+    expect(await screen.findByText('Đã chọn file đề; hãy chọn thêm File giải (.md hoặc .markdown) để kiểm định bundle.')).toBeTruthy();
     fireEvent.change(solInput, { target: { files: [new File(['# Sol'], 'sol.md', { type: 'text/markdown' })] } });
     expect(await screen.findByText('Sẵn sàng lưu vào thư viện')).toBeTruthy();
     expect(screen.getByText('Passage One Preview')).toBeTruthy();
@@ -244,7 +246,7 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
     patch.mockImplementation(async () => { l3State = { ...l3State, is_public: false }; return { test_id: 'AVR-TEST-1', is_public: false }; });
     post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
       if (url.endsWith('/lock')) { l3State = { ...l3State, locked: true }; return { test_id: 'AVR-TEST-1', locked: true, password: 'NEW-PASS-99' }; }
-      if (body.revoke) { l3State = { ...l3State, share_active: false, share_expires_at: null }; return { test_id: 'AVR-TEST-1', revoked: true }; }
+      if (body.revoke) { l3State = { ...l3State, share_active: false, share_expires_at: null }; return { test_id: 'AVR-TEST-1', share: null }; }
       l3State = { ...l3State, share_active: true, share_expires_at: '2026-12-10T00:00:00Z' };
       return { test_id: 'AVR-TEST-1', share: { token: 'tok 1+2', expires_at: '2026-12-10T00:00:00Z' } };
     });
@@ -718,7 +720,7 @@ describe('AdminReadingContent behavioral suite (LEGACYJS-0075 W4c)', () => {
       });
       const postShare = vi.fn(async (_url: string, body: { revoke?: boolean }) => (
         body?.revoke
-          ? { test_id: l3.slug, revoked: true }
+          ? { test_id: l3.slug, share: null }
           : { test_id: l3.slug, share: { token: 'token-before-revoke', expires_at: '2026-08-21T00:00:00Z' } }
       ));
       Object.defineProperty(window, 'api', {
@@ -920,6 +922,113 @@ describe('AdminReadingAttempts behavioral suite (LEGACYJS-0075 W4c)', () => {
     });
     expect(screen.queryByText('Stale 7-Day Snapshot')).toBeNull();
     expect(screen.getByText('90-Day Snapshot')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Phân bố band' })).toBeTruthy();
     expect(alertSpy).not.toHaveBeenCalled();
+  });
+
+  it('keeps band chart accessible name in partial mode and rejects ambiguous lock/share/revoke states and stale 200 list payloads', async () => {
+    // 1) Model fail-closed on missing locked/share_active booleans and non-null share revoke ACK.
+    const partialList = normalizeReadingContentList({
+      items: [{ id: 'l3-x', slug: 'AVR-X', library: 'l3_test', title: 'X', status: 'published', is_public: true }],
+      limit: 25,
+      offset: 0,
+      total: 1,
+    }, { limit: 25, offset: 0 });
+    expect(partialList?.rows[0].locked).toBeNull();
+    expect(partialList?.rows[0].shareActive).toBeNull();
+    expect(normalizeShareAck({ test_id: 'AVR-X', revoked: true }, 'AVR-X', true)).toBeNull();
+    expect(normalizeShareAck({ test_id: 'AVR-X', share: null }, 'AVR-X', true)).toEqual({ revoked: true });
+
+    // 2) Cross-view markRowPending during delayed identity GET + stale 200 list GET never emits false success banner + active tab click never wedges loading.
+    const row = contentItem({ id: 'l3-sync', slug: 'AVR-SYNC', library: 'l3_test', title: 'Sync Test', is_public: true, locked: false, share_active: false });
+    let listHidden = false;
+    let resolveDelayedCanonical!: (val: unknown) => void;
+    let resolveRefresh!: (val: unknown) => void;
+    let holdRefresh = false;
+
+    const getFn = vi.fn((url: string) => {
+      if (url.includes('identity=')) {
+        return new Promise((resolve) => { resolveDelayedCanonical = resolve; });
+      }
+      if (holdRefresh) {
+        return new Promise((resolve) => { resolveRefresh = resolve; });
+      }
+      return Promise.resolve({
+        items: [{ ...row, is_public: !listHidden }],
+        total: 1,
+        limit: 25,
+        offset: 0,
+      });
+    });
+    const patchFn = vi.fn().mockResolvedValue({ test_id: row.slug, is_public: false });
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      writable: true,
+      value: { get: getFn, patch: patchFn },
+    });
+
+    const view = render(<AdminReadingContent />);
+    await screen.findByText('Sync Test');
+
+    // Start hide mutation; switch to L3 Test BEFORE identity GET resolves -> target tab must still keep row disabled.
+    fireEvent.click(screen.getByRole('button', { name: 'Ẩn khỏi web' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+    await waitFor(() => expect(patchFn).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole('tab', { name: 'L3 Test' }));
+    mocks.params = new URLSearchParams('library=l3_test');
+    view.rerender(<AdminReadingContent />);
+    await screen.findByText('Sync Test');
+
+    await act(async () => {
+      resolveDelayedCanonical({ items: [{ ...row, is_public: false }], total: 1, limit: 1, offset: 0 });
+      await Promise.resolve();
+    });
+    expect(await screen.findByText(/bạn đã chuyển bộ lọc nên bảng hiện tại chưa đồng bộ/)).toBeTruthy();
+    expect(screen.queryByText('Đã ẩn đề khỏi kho tự luyện.')).toBeNull();
+    expect((screen.getByRole('button', { name: 'Ẩn khỏi web' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Matching refresh unlocks the row.
+    listHidden = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Mở công khai' }) as HTMLButtonElement).disabled).toBe(false));
+
+    // Stale 200 list GET after immediate identity 200 must keep row pending and emit info banner, NOT false success.
+    getFn.mockImplementation((url: string) => {
+      if (url.includes('identity=')) {
+        return Promise.resolve({ items: [{ ...row, is_public: true }], total: 1, limit: 1, offset: 0 });
+      }
+      if (holdRefresh) {
+        return new Promise((resolve) => { resolveRefresh = resolve; });
+      }
+      return Promise.resolve({ items: [{ ...row, is_public: false }], total: 1, limit: 25, offset: 0 });
+    });
+    patchFn.mockResolvedValueOnce({ test_id: row.slug, is_public: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Mở công khai' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+    expect(await screen.findByText(/danh sách trả về vẫn là bản cũ/)).toBeTruthy();
+    expect(screen.queryByText('Đã mở đề công khai trên web.')).toBeNull();
+    expect((screen.getByRole('button', { name: 'Mở công khai' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Active tab click at page 1 during in-flight Làm mới must not wedge loading state.
+    holdRefresh = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    expect(screen.getByRole('button', { name: 'Đang tải…' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'L3 Test' }));
+    await act(async () => {
+      holdRefresh = false;
+      resolveRefresh({ items: [{ ...row, is_public: true }], total: 1, limit: 25, offset: 0 });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Làm mới' })).toBeTruthy());
+
+    // 3) AdminReadingAttempts partial band chart accessible name.
+    cleanup();
+    getFn.mockResolvedValueOnce(emptyAttemptsPayload({
+      data_status: 'partial',
+      totals: { submitted_all_time: 12, submitted_window: 5, auth_attempts: 3, anon_attempts: 2, auth_distinct_users: 2, anon_distinct_sources: 2, truncated: true },
+    }));
+    render(<AdminReadingAttempts />);
+    expect(await screen.findByRole('region', { name: 'Phân bố band, dữ liệu chưa đầy đủ' })).toBeTruthy();
   });
 });

@@ -31,8 +31,8 @@ export function normalizeReadingContentItem(raw) {
     topicTags: Array.isArray(value.topic_tags) ? value.topic_tags.map(textOf).filter(Boolean) : [],
     examOnly: Boolean(value.exam_only),
     isPublic: typeof value.is_public === 'boolean' ? value.is_public : !Boolean(value.exam_only),
-    locked: Boolean(value.locked),
-    shareActive: Boolean(value.share_active),
+    locked: typeof value.locked === 'boolean' ? value.locked : null,
+    shareActive: typeof value.share_active === 'boolean' ? value.share_active : null,
     shareExpiresAt: nullableText(value.share_expires_at),
     contentAuditStatus: nullableText(value.content_audit_status),
     contentAuditedAt: nullableText(value.content_audited_at),
@@ -185,7 +185,7 @@ export function normalizeLockAck(raw, testId, expected) {
 export function normalizeShareAck(raw, testId, revoke = false) {
   const value = objectOf(raw);
   if (!value || textOf(value.test_id) !== testId) return null;
-  if (revoke) return value.share == null ? { revoked: true } : null;
+  if (revoke) return ('share' in value && value.share === null) ? { revoked: true } : null;
   const share = objectOf(value.share);
   const token = textOf(share?.token);
   const expiresAt = textOf(share?.expires_at);

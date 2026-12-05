@@ -22,6 +22,7 @@ const unexpectedWrites = [];
 const pageErrors = [];
 page.on('pageerror', (error) => pageErrors.push(String(error)));
 
+let adminRole = 'admin';
 let refreshFails = false;
 let lookupFails = false;
 function payload(days, status = 'complete') {
@@ -52,7 +53,7 @@ await page.route('**/*', async (route) => {
   requests.push({ method, path: parsed.pathname, search: parsed.search });
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && !/^POST \/api\/(analytics\/events|error-logs)$/.test(`${method} ${parsed.pathname}`)) unexpectedWrites.push(`${method} ${parsed.pathname}`);
   const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
-  if (parsed.pathname === '/auth/me') return json({ id: adminId, email: 'admin-reading-attempts@local', role: 'admin' });
+  if (parsed.pathname === '/auth/me') return json({ id: adminId, email: 'admin-reading-attempts@local', role: adminRole });
   if (parsed.pathname === '/admin/dashboard/reading-attempts') {
     if (refreshFails) { refreshFails = false; return json({ detail: 'attempt source unavailable' }, 503); }
     const days = Number(parsed.searchParams.get('days') || 30);
@@ -114,6 +115,17 @@ check('hub Reading điều hướng tới Reading attempts và bảng theo đề
   return el?.getAttribute('tabindex') === '0' && document.activeElement === el;
 }));
 check('desktop dùng bảng và không tràn ngang', await page.evaluate(() => getComputedStyle(document.querySelector('.ara-table')).display === 'table' && document.documentElement.scrollWidth <= window.innerWidth));
+check('phân bố band có role region accessible name', await page.getByRole('region', { name: /Phân bố band/ }).count() === 1 || await page.getByText('Dữ liệu lượt làm bài hiện không khả dụng', { exact: true }).count() === 1);
+
+// Non-admin probe: AdminAccessGate blocks learner role before fetching attempts data.
+adminRole = 'learner';
+const nonAdminStart = requests.length;
+await page.goto(`${BASE}/admin/dashboard/reading-attempts`, { waitUntil: 'domcontentloaded' });
+await page.waitForFunction(() => document.body.innerText.includes('Chỉ tài khoản quản trị') || window.location.pathname === '/home' || window.location.pathname === '/login', { timeout: 5000 }).catch(() => {});
+const nonAdminAttemptsCalls = requests.slice(nonAdminStart).filter((item) => item.path === '/admin/dashboard/reading-attempts');
+check('route /admin/dashboard/reading-attempts chặn non-admin trước khi gọi API dữ liệu', nonAdminAttemptsCalls.length === 0);
+adminRole = 'admin';
+
 check('không có write ngoài contract', unexpectedWrites.length === 0, unexpectedWrites.join(', '));
 check('không có lỗi JS', pageErrors.length === 0, pageErrors.join(' | '));
 

@@ -16,7 +16,7 @@ import {
 import { readingPreviewHref } from '@/lib/admin-reading-preview-model.mjs';
 
 type Library = '' | 'l1_vocab' | 'l2_skill' | 'l3_test';
-type Row = { id: string; slug: string; library: Exclude<Library, ''>; title: string; status: string; difficultyLevel: string | null; skillFocus: string | null; topicTags: string[]; examOnly: boolean; isPublic: boolean; locked: boolean; shareActive: boolean; shareExpiresAt: string | null; contentAuditStatus: string | null; contentAuditedAt: string | null; updatedAt: string | null; createdAt: string | null };
+type Row = { id: string; slug: string; library: Exclude<Library, ''>; title: string; status: string; difficultyLevel: string | null; skillFocus: string | null; topicTags: string[]; examOnly: boolean; isPublic: boolean; locked: boolean | null; shareActive: boolean | null; shareExpiresAt: string | null; contentAuditStatus: string | null; contentAuditedAt: string | null; updatedAt: string | null; createdAt: string | null };
 type ImportIssue = { field: string; message: string };
 type ImportResult = { dryRun: boolean; parsed: Record<string, unknown> | null; validationErrors: ImportIssue[]; warnings: string[]; bundleSummary: Record<string, unknown> | null; action: string | null; committedId: string | null };
 type Action = null | { kind: 'delete' | 'exam' | 'lock'; row: Row };
@@ -36,12 +36,29 @@ const rowMatchesPending = (row: Row, pending: PendingMutation): boolean => {
     case 'visibility':
       return row.isPublic === pending.expectedIsPublic;
     case 'locked':
-      return row.locked === pending.expectedLocked;
+      return typeof row.locked === 'boolean' && row.locked === pending.expectedLocked;
     case 'share':
-      return pending.expectedActive
-        ? row.shareActive && (!pending.expectedExpiresAt || row.shareExpiresAt === pending.expectedExpiresAt)
-        : !row.shareActive;
+      return typeof row.shareActive === 'boolean' && (
+        pending.expectedActive
+          ? row.shareActive && (!pending.expectedExpiresAt || row.shareExpiresAt === pending.expectedExpiresAt)
+          : row.shareActive === false
+      );
   }
+};
+const isMutationSynced = (
+  data: { rows: Row[]; total: number; malformedCount: number },
+  targetLibrary: Library,
+  targetOffset: number,
+  rowId: string,
+  pending: PendingMutation,
+): boolean => {
+  const found = data.rows.find((candidate) => candidate.id === rowId);
+  if (found) return rowMatchesPending(found, pending);
+  return (
+    pending.kind === 'deleted'
+    && (targetLibrary === '' || targetLibrary === pending.library)
+    && (pending.canonicalConfirmed || (targetOffset === 0 && data.rows.length >= data.total && data.malformedCount === 0))
+  );
 };
 const reconcilePendingRows = (
   prev: Record<string, PendingMutation>,
@@ -51,25 +68,11 @@ const reconcilePendingRows = (
 ): Record<string, PendingMutation> => {
   const ids = Object.keys(prev);
   if (!ids.length) return prev;
-  const byId = new Map(data.rows.map((row) => [row.id, row]));
   const next: Record<string, PendingMutation> = {};
   let changed = false;
   for (const id of ids) {
     const pending = prev[id];
-    const found = byId.get(id);
-    if (found) {
-      if (rowMatchesPending(found, pending)) {
-        changed = true;
-      } else {
-        next[id] = pending;
-      }
-      continue;
-    }
-    if (
-      pending.kind === 'deleted'
-      && (targetLibrary === '' || targetLibrary === pending.library)
-      && (pending.canonicalConfirmed || (targetOffset === 0 && data.rows.length >= data.total && data.malformedCount === 0))
-    ) {
+    if (isMutationSynced(data, targetLibrary, targetOffset, id, pending)) {
       changed = true;
     } else {
       next[id] = pending;
@@ -183,6 +186,10 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
     return () => { sequence.current += 1; };
   }, [profile.id, library, offset]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    setPendingRows({});
+  }, [profile.id]);
+
   const findCanonical = useCallback(async (targetLibrary: Exclude<Library, ''>, slug: string) => {
     const query = new URLSearchParams({ library: targetLibrary, identity: slug, limit: '1', offset: '0' });
     const data = normalizeReadingContentList(await window.api.get<unknown>(`/admin/reading/content?${query}`), { limit: 1, offset: 0 }) as { rows: Row[]; malformedCount: number; limit: number; offset: number; total: number } | null;
@@ -282,13 +289,17 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
           return;
         }
         setAction(null);
-        if (isSameView(originQuery)) {
-          markRowPending(row.id, pendingVisibility);
-          const refreshed = await load(originQuery.library, originQuery.offset, false);
-          if (!refreshed) {
-            setBanner({ kind: 'info', text: `Đã nhận ACK cập nhật hiển thị “${row.title}” và xác nhận canonical, nhưng chưa tải lại được danh sách thư viện. Hãy làm mới thư viện để đồng bộ bảng.` });
-            return;
-          }
+        markRowPending(row.id, pendingVisibility);
+        if (!isSameView(originQuery)) {
+          setBanner({ kind: 'info', text: `Đã cập nhật hiển thị “${row.title}” và xác nhận canonical, nhưng bạn đã chuyển bộ lọc nên bảng hiện tại chưa đồng bộ. Hãy làm mới thư viện để xác minh.` });
+          return;
+        }
+        const refreshed = await load(originQuery.library, originQuery.offset, false);
+        if (!refreshed || !isMutationSynced(refreshed, originQuery.library, originQuery.offset, row.id, pendingVisibility)) {
+          setBanner({ kind: 'info', text: refreshed
+            ? `Đã nhận ACK cập nhật hiển thị “${row.title}” và xác nhận canonical, nhưng danh sách trả về vẫn là bản cũ. Hãy làm mới thư viện để đồng bộ bảng.`
+            : `Đã nhận ACK cập nhật hiển thị “${row.title}” và xác nhận canonical, nhưng chưa tải lại được danh sách thư viện. Hãy làm mới thư viện để đồng bộ bảng.` });
+          return;
         }
         setBanner({ kind: 'success', text: next ? 'Đã mở đề công khai trên web.' : 'Đã ẩn đề khỏi kho tự luyện.' });
       } else if (action.kind === 'lock') {
@@ -313,18 +324,25 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
           return;
         }
         setAction(null);
-        if (isSameView(originQuery)) {
-          markRowPending(row.id, pendingLocked);
-          const refreshed = await load(originQuery.library, originQuery.offset, false);
-          if (!refreshed) {
-            setBanner({
-              kind: 'info',
-              text: next
-                ? `${credential} Đã xác nhận canonical, nhưng chưa tải lại được danh sách thư viện. Hãy làm mới thư viện để đồng bộ bảng.`
-                : `Đã mở khóa “${row.title}” và xác nhận canonical, nhưng chưa tải lại được danh sách thư viện. Hãy làm mới thư viện để đồng bộ bảng.`,
-            });
-            return;
-          }
+        markRowPending(row.id, pendingLocked);
+        if (!isSameView(originQuery)) {
+          setBanner({
+            kind: 'info',
+            text: next
+              ? `${credential} Đã xác nhận canonical, nhưng bạn đã chuyển bộ lọc nên bảng hiện tại chưa đồng bộ. Hãy làm mới thư viện để xác minh.`
+              : `Đã mở khóa “${row.title}” và xác nhận canonical, nhưng bạn đã chuyển bộ lọc nên bảng hiện tại chưa đồng bộ. Hãy làm mới thư viện để xác minh.`,
+          });
+          return;
+        }
+        const refreshed = await load(originQuery.library, originQuery.offset, false);
+        if (!refreshed || !isMutationSynced(refreshed, originQuery.library, originQuery.offset, row.id, pendingLocked)) {
+          setBanner({
+            kind: 'info',
+            text: next
+              ? `${credential} Đã xác nhận canonical, nhưng ${refreshed ? 'danh sách trả về vẫn là bản cũ' : 'chưa tải lại được danh sách thư viện'}. Hãy làm mới thư viện để đồng bộ bảng.`
+              : `Đã mở khóa “${row.title}” và xác nhận canonical, nhưng ${refreshed ? 'danh sách trả về vẫn là bản cũ' : 'chưa tải lại được danh sách thư viện'}. Hãy làm mới thư viện để đồng bộ bảng.`,
+          });
+          return;
         }
         setBanner({ kind: next ? 'info' : 'success', text: next ? credential : 'Đã mở khóa và hủy mật khẩu cũ.' });
       } else {
@@ -382,16 +400,21 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
         const verifiedDelete: PendingMutation = pendingDelete.kind === 'deleted'
           ? { ...pendingDelete, canonicalConfirmed: true }
           : pendingDelete;
-        if (isSameView(originQuery)) {
-          markRowPending(row.id, verifiedDelete);
-          const refreshed = await load(originQuery.library, originQuery.offset, false);
-          if (!refreshed) {
-            setBanner({
-              kind: 'info',
-              text: `Đã nhận ACK ${verb} “${row.title}” và xác nhận canonical, nhưng chưa tải lại được danh sách thư viện. Hãy làm mới thư viện để đồng bộ bảng.`,
-            });
-            return;
-          }
+        markRowPending(row.id, verifiedDelete);
+        if (!isSameView(originQuery)) {
+          setBanner({
+            kind: 'info',
+            text: `Đã nhận ACK ${verb} “${row.title}” và xác nhận canonical, nhưng bạn đã chuyển bộ lọc nên bảng hiện tại chưa đồng bộ. Hãy làm mới thư viện để xác minh.`,
+          });
+          return;
+        }
+        const refreshed = await load(originQuery.library, originQuery.offset, false);
+        if (!refreshed || !isMutationSynced(refreshed, originQuery.library, originQuery.offset, row.id, verifiedDelete)) {
+          setBanner({
+            kind: 'info',
+            text: `Đã nhận ACK ${verb} “${row.title}” và xác nhận canonical, nhưng ${refreshed ? 'danh sách trả về vẫn là bản cũ' : 'chưa tải lại được danh sách thư viện'}. Hãy làm mới thư viện để đồng bộ bảng.`,
+          });
+          return;
         }
         setBanner({ kind: 'success', text: ack.action === 'archived' ? `Đã archive; giữ nguyên ${ack.attemptsPreserved} lượt làm bài.` : 'Đã xóa nội dung khỏi thư viện.' });
         return;
@@ -415,7 +438,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
       let canonical: Row | null;
       try {
         canonical = await findCanonical('l3_test', shareRow.slug);
-        if (!canonical?.shareActive || canonical.shareExpiresAt !== ack.expiresAt) throw new Error('Canonical readback chưa xác nhận liên kết mới.');
+        if (!canonical || canonical.shareActive !== true || canonical.shareExpiresAt !== ack.expiresAt) throw new Error('Canonical readback chưa xác nhận liên kết mới.');
       } catch (error) {
         markRowPending(shareRow.id, pendingShare);
         const warning = `Đã nhận ACK và tạo link mới, nhưng chưa đọc lại được trạng thái canonical (${messageOf(error)}). Hãy sao chép link rồi làm mới thư viện.`;
@@ -425,12 +448,14 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
       }
       setShareRow(canonical);
       setShareReadbackWarning(null);
-      if (isSameView(originQuery)) {
-        markRowPending(shareRow.id, pendingShare);
-        const refreshed = await load(originQuery.library, originQuery.offset, false);
-        if (!refreshed) {
-          setBanner({ kind: 'info', text: 'Đã tạo liên kết và xác nhận canonical, nhưng chưa tải lại được danh sách thư viện. Hãy làm mới thư viện để đồng bộ bảng.' });
-        }
+      markRowPending(shareRow.id, pendingShare);
+      if (!isSameView(originQuery)) {
+        setBanner({ kind: 'info', text: 'Đã tạo liên kết và xác nhận canonical, nhưng bạn đã chuyển bộ lọc nên bảng hiện tại chưa đồng bộ. Hãy làm mới thư viện để xác minh.' });
+        return;
+      }
+      const refreshed = await load(originQuery.library, originQuery.offset, false);
+      if (!refreshed || !isMutationSynced(refreshed, originQuery.library, originQuery.offset, shareRow.id, pendingShare)) {
+        setBanner({ kind: 'info', text: `Đã tạo liên kết và xác nhận canonical, nhưng ${refreshed ? 'danh sách trả về vẫn là bản cũ' : 'chưa tải lại được danh sách thư viện'}. Hãy làm mới thư viện để đồng bộ bảng.` });
       }
     } catch (error) { setBanner({ kind: 'error', text: messageOf(error) }); }
     finally { setBusy(false); }
@@ -447,7 +472,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
       setShareUrl('');
       try {
         const canonical = await findCanonical('l3_test', targetRow.slug);
-        if (!canonical || canonical.shareActive) throw new Error('Canonical readback chưa xác nhận hủy liên kết.');
+        if (!canonical || canonical.shareActive !== false) throw new Error('Canonical readback chưa xác nhận hủy liên kết.');
       } catch (error) {
         setShareReadbackWarning(null);
         setShareRow(null);
@@ -456,20 +481,27 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
         return;
       }
       setShareReadbackWarning(null); setShareRow(null);
-      if (isSameView(originQuery)) {
-        markRowPending(targetRow.id, pendingRevoke);
-        const refreshed = await load(originQuery.library, originQuery.offset, false);
-        if (!refreshed) {
-          setBanner({ kind: 'info', text: 'Đã hủy liên kết và xác nhận canonical, nhưng chưa tải lại được danh sách thư viện. Hãy làm mới thư viện để đồng bộ bảng.' });
-          return;
-        }
+      markRowPending(targetRow.id, pendingRevoke);
+      if (!isSameView(originQuery)) {
+        setBanner({ kind: 'info', text: 'Đã hủy liên kết và xác nhận canonical, nhưng bạn đã chuyển bộ lọc nên bảng hiện tại chưa đồng bộ. Hãy làm mới thư viện để xác minh.' });
+        return;
+      }
+      const refreshed = await load(originQuery.library, originQuery.offset, false);
+      if (!refreshed || !isMutationSynced(refreshed, originQuery.library, originQuery.offset, targetRow.id, pendingRevoke)) {
+        setBanner({ kind: 'info', text: `Đã hủy liên kết và xác nhận canonical, nhưng ${refreshed ? 'danh sách trả về vẫn là bản cũ' : 'chưa tải lại được danh sách thư viện'}. Hãy làm mới thư viện để đồng bộ bảng.` });
+        return;
       }
       setBanner({ kind: 'success', text: 'Đã hủy liên kết; token cũ không còn quyền truy cập.' });
     } catch (error) { setBanner({ kind: 'error', text: messageOf(error) }); }
     finally { setBusy(false); }
   };
 
-  const chooseLibrary = (next: Library) => { sequence.current += 1; window.history.replaceState(null, '', hrefFor(next, 1)); setBanner(null); };
+  const chooseLibrary = (next: Library) => {
+    setBanner(null);
+    if (next === library && offset === 0) return;
+    sequence.current += 1;
+    window.history.replaceState(null, '', hrefFor(next, 1));
+  };
   const maxPage = current ? Math.max(1, Math.ceil(current.total / PAGE_SIZE)) : 1;
   const page = Math.floor(offset / PAGE_SIZE) + 1;
   useEffect(() => {
@@ -494,6 +526,13 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
         <article><div className="arc-import-card__head"><span>2 FILE</span><div><h3>Full test đề + giải</h3><p>Ghép answer key, bản dịch và giải chi tiết.</p></div></div><div className="arc-bundle-files"><label>File đề<input type="file" accept=".md,.markdown,text/markdown" disabled={busy} onChange={(event) => { const file = event.currentTarget.files?.[0] || null; event.currentTarget.value = ''; void dryRunBundle(file, solutionFile); }} /><span>{testFile?.name || 'Chưa chọn'}</span></label><label>File giải<input type="file" accept=".md,.markdown,text/markdown" disabled={busy} onChange={(event) => { const file = event.currentTarget.files?.[0] || null; event.currentTarget.value = ''; void dryRunBundle(testFile, file); }} /><span>{solutionFile?.name || 'Chưa chọn'}</span></label></div><label className="arc-check"><input type="checkbox" checked={mini} onChange={(event) => setMini(event.target.checked)} /> Đây là Mini test (1 passage)</label></article>
       </div>
       {busy && !preview && <div className="arc-import-state" role="status">Đang phân tích nội dung…</div>}
+      {importMode === 'bundle' && Boolean(testFile) !== Boolean(solutionFile) && !importError && (
+        <div className="arc-import-state" role="status">
+          {testFile
+            ? 'Đã chọn file đề; hãy chọn thêm File giải (.md hoặc .markdown) để kiểm định bundle.'
+            : 'Đã chọn file giải; hãy chọn thêm File đề (.md hoặc .markdown) để kiểm định bundle.'}
+        </div>
+      )}
       {importError && <div className="arc-import-state is-error" role="alert">{importError}</div>}
       {preview && (() => {
         const details = preview.validationErrors.length ? null : previewDetails(preview.parsed);

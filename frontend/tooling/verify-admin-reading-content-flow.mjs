@@ -84,7 +84,7 @@ await page.route('**/*', async (route) => {
     const revoke = request.postDataJSON()?.revoke === true;
     item.share_active = !revoke;
     item.share_expires_at = revoke ? null : '2026-08-20T00:00:00Z';
-    return json(revoke ? { test_id: item.slug, revoked: true } : { test_id: item.slug, share: { token: 'share-only-token', expires_at: '2026-08-20T00:00:00Z' } });
+    return json(revoke ? { test_id: item.slug, share: null } : { test_id: item.slug, share: { token: 'share-only-token', expires_at: '2026-08-20T00:00:00Z' } });
   }
   return json({});
 });

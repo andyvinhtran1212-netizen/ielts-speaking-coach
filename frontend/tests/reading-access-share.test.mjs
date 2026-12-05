@@ -157,7 +157,8 @@ describe('B2 — review page: anonymous ownership via anon_id', () => {
 describe('B2 — admin: generate / rotate / revoke link control (modal executed in admin-reading-w4c.test.tsx)', () => {
   test('share ACK model validates generate and revoke responses strictly', () => {
     assert.deepEqual(normalizeShareAck({ test_id: 'AVR-1', share: { token: 'tok-1', expires_at: '2026-12-10T00:00:00Z' } }, 'AVR-1'), { token: 'tok-1', expiresAt: '2026-12-10T00:00:00Z' });
-    assert.deepEqual(normalizeShareAck({ test_id: 'AVR-1', revoked: true }, 'AVR-1', true), { revoked: true });
+    assert.deepEqual(normalizeShareAck({ test_id: 'AVR-1', share: null }, 'AVR-1', true), { revoked: true });
+    assert.equal(normalizeShareAck({ test_id: 'AVR-1', revoked: true }, 'AVR-1', true), null);
     assert.equal(normalizeShareAck({ test_id: 'OTHER', share: { token: 'tok-1' } }, 'AVR-1'), null);
   });
   test('canonicalReadingShareUrl targets /core-player/launch admission player', () => {
