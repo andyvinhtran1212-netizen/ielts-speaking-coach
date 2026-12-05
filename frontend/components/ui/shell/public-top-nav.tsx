@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
 import { Button } from '../button';
 import { cx } from '../cx';
@@ -39,6 +39,28 @@ const SECTIONS: readonly (PublicNavItem & { id: PublicSection })[] = [
 const CTA = 'Xem các khoá';
 const ENTER_LEARNING = { label: 'Vào học', href: '/home' } as const;
 
+function MobileExtraRow({
+  item,
+  className,
+  onFocusedUnmount,
+}: {
+  item: PublicNavItem;
+  className: string;
+  onFocusedUnmount: () => void;
+}) {
+  const linkRef = useRef<HTMLAnchorElement>(null);
+  const onFocusedUnmountRef = useRef(onFocusedUnmount);
+  onFocusedUnmountRef.current = onFocusedUnmount;
+  useLayoutEffect(() => () => {
+    if (linkRef.current && document.activeElement === linkRef.current) {
+      onFocusedUnmountRef.current();
+    }
+  }, []);
+  return (
+    <li><a ref={linkRef} href={item.href} className={className}>{item.label}</a></li>
+  );
+}
+
 /**
  * Top bar of the public area (UIBASE-0056 FR-011, KhungTrang §4): Thư viện ·
  * Khoá học · "Đăng nhập" as a text link · one primary button "Xem các khoá".
@@ -55,6 +77,16 @@ export function PublicTopNav({ active, mobileExtraItem, account }: PublicTopNavP
     setOpen(false);
     if (refocus) bar.current?.querySelector<HTMLButtonElement>('[data-menu-trigger]')?.focus();
   };
+
+  const pendingRefocusRef = useRef(false);
+  useLayoutEffect(() => {
+    if (open && !mobileExtraItem && pendingRefocusRef.current) {
+      pendingRefocusRef.current = false;
+      bar.current?.querySelector<HTMLButtonElement>('[data-menu-trigger]')?.focus();
+    } else if (!open || mobileExtraItem) {
+      pendingRefocusRef.current = false;
+    }
+  }, [open, mobileExtraItem]);
 
   // A tap outside the bar closes the menu without moving focus.
   useEffect(() => {
@@ -119,7 +151,11 @@ export function PublicTopNav({ active, mobileExtraItem, account }: PublicTopNavP
             <ul className={styles.menuList}>
               {SECTIONS.map((item) => <li key={item.id}>{sectionLink(item, styles.menuLink)}</li>)}
               {mobileExtraItem ? (
-                <li><a href={mobileExtraItem.href} className={styles.menuLink}>{mobileExtraItem.label}</a></li>
+                <MobileExtraRow
+                  item={mobileExtraItem}
+                  className={styles.menuLink}
+                  onFocusedUnmount={() => { pendingRefocusRef.current = true; }}
+                />
               ) : null}
             </ul>
           </nav>
