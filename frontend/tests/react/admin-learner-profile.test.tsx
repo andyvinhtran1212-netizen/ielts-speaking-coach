@@ -52,8 +52,8 @@ describe('AdminLearnerProfile', () => {
   it('shows the shared learner block, five tabs and the Tổng quan blocks', async () => {
     render(<AdminLearnerProfile learnerRef={U} />);
     await screen.findByText('Không hoạt động 9 ngày');
-    expect(api.getWith).toHaveBeenCalledWith(`/admin/learners/${U}`, undefined, undefined);
-    expect(api.getWith).toHaveBeenCalledWith(`/admin/learners/${U}/overview`, undefined, undefined);
+    expect(api.getWith).toHaveBeenCalledWith(`/admin/learners/${U}`, undefined, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(api.getWith).toHaveBeenCalledWith(`/admin/learners/${U}/overview`, undefined, expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(screen.getByRole('region', { name: 'Tóm tắt học viên Nguyễn Minh Anh' })).toBeTruthy();
     const tabs = within(screen.getByRole('navigation', { name: 'Thẻ hồ sơ' })).getAllByRole('link');
     expect(tabs.map((t) => t.textContent)).toEqual(['Tổng quan', 'Học tập', 'Ghi chú chăm sóc', 'Khoá và quyền', 'Nhật ký hệ thống']);
@@ -80,7 +80,7 @@ describe('AdminLearnerProfile', () => {
     nav.search = 'tab=hoc-tap';
     render(<AdminLearnerProfile learnerRef={U} />);
     await screen.findByText(/Chưa mở\. Bảng bài làm mọi kỹ năng/);
-    expect(api.getWith).not.toHaveBeenCalledWith(`/admin/learners/${U}/overview`, undefined, undefined);
+    expect(api.getWith).not.toHaveBeenCalledWith(`/admin/learners/${U}/overview`, undefined, expect.anything());
     fireEvent.click(screen.getByRole('link', { name: 'Nhật ký hệ thống' }));
     expect(nav.push).toHaveBeenCalledWith(`/admin/learners/${U}?tab=nhat-ky`);
   });

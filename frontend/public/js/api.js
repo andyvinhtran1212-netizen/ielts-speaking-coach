@@ -343,19 +343,20 @@
       }
       if (displaced) {
         _announceDisplaced(displaced);
-        return null;
+      } else {
+        // The canonical login entry lives at the site root (/login). The
+        // previous _appRoot+'login.html' build
+        // resolved correctly for /pages/X.html but broke for any deeper
+        // path (e.g. /pages/admin/listening/X.html → 404). Use an
+        // absolute path so redirect works from any depth.
+        // PUBLICSITE-0059 FR-018: the token ran out. A page with the learner shell
+        // claims the announcement (saves the draft, opens the dialog that returns
+        // here after sign-in); an unclaimed one keeps the old redirect.
+        if (!_announceExpired()) window.location.href = '/login';
       }
-      // The canonical login entry lives at the site root (/login). The
-      // previous _appRoot+'login.html' build
-      // resolved correctly for /pages/X.html but broke for any deeper
-      // path (e.g. /pages/admin/listening/X.html → 404). Use an
-      // absolute path so redirect works from any depth.
-      // PUBLICSITE-0059 FR-018: the token ran out. A page with the learner shell
-      // claims the announcement (saves the draft, opens the dialog that returns
-      // here after sign-in); an unclaimed one keeps the old redirect.
-      if (!_announceExpired()) window.location.href = '/login';
-      // Callers awaiting a bodyless write can distinguish the redirect from
-      // its successful 204. Preserve the legacy return for other callers.
+      // Callers awaiting a bodyless write (or typed read) can distinguish a
+      // 401 redirect/displacement from a successful 204. Preserve the legacy
+      // return for other callers.
       if (!(opts && opts.rejectUnauthorized)) return null;
     }
 

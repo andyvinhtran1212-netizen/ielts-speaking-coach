@@ -49,10 +49,14 @@ export function getBrowserJsonAt<Path extends ApiGetPath>(
   _contractPath: Path,
   endpoint: string,
   signal?: AbortSignal,
-  { noRedirect = false }: { noRedirect?: boolean } = {},
+  { noRedirect = false, rejectUnauthorized = false }: { noRedirect?: boolean; rejectUnauthorized?: boolean } = {},
 ): Promise<ApiGetJson<Path>> {
-  const opts = signal || noRedirect
-    ? { ...(signal ? { signal } : {}), ...(noRedirect ? { noRedirect: true } : {}) }
+  const opts = signal || noRedirect || rejectUnauthorized
+    ? {
+      ...(signal ? { signal } : {}),
+      ...(noRedirect ? { noRedirect: true } : {}),
+      ...(rejectUnauthorized ? { rejectUnauthorized: true } : {}),
+    }
     : undefined;
   return window.api.getWith<ApiGetJson<Path>>(
     endpoint,
@@ -78,9 +82,9 @@ export function patchBrowserJsonAt<Path extends ApiPatchPath>(
   _contractPath: Path,
   endpoint: string,
   body: unknown = {},
-  options?: { noRedirect?: boolean; keepalive?: boolean; signal?: AbortSignal },
+  options?: { noRedirect?: boolean; keepalive?: boolean; signal?: AbortSignal; rejectUnauthorized?: boolean },
 ): Promise<ApiPatchJson<Path>> {
-  if (options && (options.noRedirect || options.keepalive || options.signal)) {
+  if (options && (options.noRedirect || options.keepalive || options.signal || options.rejectUnauthorized)) {
     return window.api.patchWith<ApiPatchJson<Path>>(endpoint, body, undefined, options);
   }
   return window.api.patch<ApiPatchJson<Path>>(endpoint, body);
@@ -94,9 +98,17 @@ export function postBrowserJsonAtWith<Path extends ApiPostPath>(
   _contractPath: Path,
   endpoint: string,
   body: unknown = {},
-  { noRedirect = false, signal }: { noRedirect?: boolean; signal?: AbortSignal } = {},
+  { noRedirect = false, rejectUnauthorized = false, signal }: {
+    noRedirect?: boolean; rejectUnauthorized?: boolean; signal?: AbortSignal;
+  } = {},
 ): Promise<ApiPostSuccessJson<Path>> {
-  const opts = signal || noRedirect ? { signal, noRedirect } : undefined;
+  const opts = signal || noRedirect || rejectUnauthorized
+    ? {
+      ...(signal ? { signal } : {}),
+      ...(noRedirect ? { noRedirect } : {}),
+      ...(rejectUnauthorized ? { rejectUnauthorized } : {}),
+    }
+    : undefined;
   return window.api.postWith<ApiPostSuccessJson<Path>>(endpoint, body, undefined, opts);
 }
 

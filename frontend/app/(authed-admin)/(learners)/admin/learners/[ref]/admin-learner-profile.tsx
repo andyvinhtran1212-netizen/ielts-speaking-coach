@@ -41,6 +41,12 @@ import { NOTIFY_HANDOFF_KEY, notifyHandoff } from '@/lib/admin-learners-model.mj
 import { assignmentHref } from '@/lib/admin-writing-assignments-model.mjs';
 
 import { LearnerAccessTab } from './learner-access-tab';
+import {
+  careNotesContext,
+  emptyCareNotesPersistedState,
+  LearnerCareNotesTab,
+  type CareNotesPersistedState,
+} from './learner-care-notes-tab';
 import { PracticeGrantForm } from '@/components/admin/practice-grant-form';
 
 type Banner = { kind: 'success' | 'error'; text: string } | null;
@@ -66,32 +72,47 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   const search = useSearchParams();
   const query = search?.toString() ?? '';
   const tab = useMemo(() => parseTab(query), [query]);
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
 
-  // A read answers for the ref it was made on. While the page is on another
-  // ref (client navigation, before its own read is back) nothing of the old
-  // profile is rendered, so no action can be started from the old person's data.
-  const [detailFor, setDetailFor] = useState<{ ref: string; detail: LearnerDetailWire } | null>(null);
-  const detail = detailFor && detailFor.ref === learnerRef ? detailFor.detail : null;
-  const [errorFor, setErrorFor] = useState<{ ref: string; text: string } | null>(null);
-  const detailError = errorFor && errorFor.ref === learnerRef ? errorFor.text : null;
-  // Same rule for the overview: shown only on the ref it was read for.
-  const [overviewFor, setOverviewFor] = useState<{ ref: string; overview: LearnerOverviewWire | null; error: string | null } | null>(null);
-  const overview = overviewFor && overviewFor.ref === learnerRef ? overviewFor.overview : null;
-  const overviewError = overviewFor && overviewFor.ref === learnerRef ? overviewFor.error : null;
-  // The goal confirm belongs to the profile it was opened on, like the banner.
-  const [pickFor, setPickFor] = useState<{ ref: string; use: 'admin' | 'learner' } | null>(null);
-  const pick = pickFor && pickFor.ref === learnerRef ? pickFor.use : null;
-  const setPick = useCallback((use: 'admin' | 'learner' | null) => setPickFor(use ? { ref: learnerRef, use } : null), [learnerRef]);
-  const [busy, setBusy] = useState(false);
-  // A result banner belongs to the profile it was written on; after a change
-  // of profile it is not shown.
-  const [bannerFor, setBannerFor] = useState<{ ref: string; banner: Banner } | null>(null);
-  const banner = bannerFor && bannerFor.ref === learnerRef ? bannerFor.banner : null;
-  const setBanner = useCallback((next: Banner) => setBannerFor({ ref: learnerRef, banner: next }), [learnerRef]);
+  const admin = useAdminProfile();
+  const sessionKey = `${admin.id}\0${learnerRef}`;
+  const sessionGenRef = useRef(0);
+  const prevSessionKeyRef = useRef(sessionKey);
+  if (prevSessionKeyRef.current !== sessionKey) {
+    prevSessionKeyRef.current = sessionKey;
+    sessionGenRef.current += 1;
+  }
+  const sessionId = `${sessionKey}\0gen:${sessionGenRef.current}`;
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+
+  // A read answers for the admin session + learner ref it was made on. While
+  // the page is on another profile or admin session (before its own read is
+  // back) nothing of the old snapshot is rendered, so no action can be started
+  // from stale data.
+  const [detailFor, setDetailFor] = useState<{ session: string; detail: LearnerDetailWire } | null>(null);
+  const detail = detailFor && detailFor.session === sessionId ? detailFor.detail : null;
+  const [errorFor, setErrorFor] = useState<{ session: string; text: string } | null>(null);
+  const detailError = errorFor && errorFor.session === sessionId ? errorFor.text : null;
+  // Same rule for the overview: shown only on the session it was read for.
+  const [overviewFor, setOverviewFor] = useState<{ session: string; overview: LearnerOverviewWire | null; error: string | null } | null>(null);
+  const overview = overviewFor && overviewFor.session === sessionId ? overviewFor.overview : null;
+  const overviewError = overviewFor && overviewFor.session === sessionId ? overviewFor.error : null;
+  // The goal confirm belongs to the session it was opened on, like the banner.
+  const [pickFor, setPickFor] = useState<{ session: string; use: 'admin' | 'learner' } | null>(null);
+  const pick = pickFor && pickFor.session === sessionId ? pickFor.use : null;
+  const setPick = useCallback((use: 'admin' | 'learner' | null) => setPickFor(use ? { session: sessionId, use } : null), [sessionId]);
+  const [busyFor, setBusyFor] = useState<string | null>(null);
+  const busy = busyFor === sessionId;
+  // A result banner belongs to the session it was written on; after a change
+  // of profile or admin it is not shown.
+  const [bannerFor, setBannerFor] = useState<{ session: string; banner: Banner } | null>(null);
+  const banner = bannerFor && bannerFor.session === sessionId ? bannerFor.banner : null;
+  const setBanner = useCallback((next: Banner) => setBannerFor({ session: sessionId, banner: next }), [sessionId]);
   const detailSeq = useRef(0);
   const learnerRefNow = useRef(learnerRef);
   learnerRefNow.current = learnerRef;
-  const admin = useAdminProfile();
   // FR-045: one learner's re-practice grant. The form reads the learner's G04
   // access itself and leaves out what they already hold.
   // The grant is tied to the admin/learner pair it was opened for (CR
@@ -100,7 +121,52 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   const [grantFor, setGrantFor] = useState<{ pair: string; name: string } | null>(null);
   // Bumped after a grant so the "Khoá và quyền" tab reads access again (Codex).
   const [accessReload, setAccessReload] = useState(0);
+  const [careNotesReload, setCareNotesReload] = useState(0);
+  const [careComposeTick, setCareComposeTick] = useState(0);
+  // Lifted care-notes draft, in-flight lock, and indeterminate reload/unverified
+  // state keyed by admin + learner context so switching tabs does not unlock
+  // a pending POST or lose recovery prompts.
+  const activeCareCtx = detail ? careNotesContext(learnerRef, detail) : '';
+  const activeCareBaseKey = detail ? `${admin.id}\0${activeCareCtx}` : '';
+  const careGenRef = useRef(0);
+  const prevCareBaseKeyRef = useRef(activeCareBaseKey);
+  if (prevCareBaseKeyRef.current !== activeCareBaseKey) {
+    prevCareBaseKeyRef.current = activeCareBaseKey;
+    careGenRef.current += 1;
+  }
+  const activeCareKey = activeCareBaseKey ? `${activeCareBaseKey}\0gen:${careGenRef.current}` : '';
+  const activeCareKeyRef = useRef(activeCareKey);
+  activeCareKeyRef.current = activeCareKey;
+  const [careNotesState, setCareNotesState] = useState<{ key: string; value: CareNotesPersistedState } | null>(null);
+  useEffect(() => {
+    setCareNotesState((prev) => (prev && prev.key === activeCareKey ? prev : null));
+  }, [activeCareKey]);
+  const activeCareState = careNotesState && careNotesState.key === activeCareKey
+    ? careNotesState.value
+    : emptyCareNotesPersistedState(activeCareKey);
+  const updateCareNotesState = useCallback((
+    targetKey: string,
+    updater: (prev: CareNotesPersistedState) => CareNotesPersistedState,
+  ) => {
+    const currentKey = activeCareKeyRef.current;
+    if (!currentKey || !targetKey || targetKey !== currentKey) return;
+    setCareNotesState((prev) => {
+      const base = prev && prev.key === currentKey ? prev.value : emptyCareNotesPersistedState(targetKey);
+      return { key: currentKey, value: updater(base) };
+    });
+  }, []);
   const overviewSeq = useRef(0);
+  const detailAbortRef = useRef<AbortController | null>(null);
+  const overviewAbortRef = useRef<AbortController | null>(null);
+  const profileMountedRef = useRef(true);
+  useEffect(() => {
+    profileMountedRef.current = true;
+    return () => {
+      profileMountedRef.current = false;
+      detailAbortRef.current?.abort();
+      overviewAbortRef.current?.abort();
+    };
+  }, []);
   // Read through refs: the router object and the query are not stable across renders.
   const routerRef = useRef(router);
   routerRef.current = router;
@@ -108,44 +174,60 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   queryRef.current = query;
 
   const loadDetail = useCallback(async () => {
-    // Only the newest read is shown: an older answer (another profile, or a
-    // reload overtaken by a later one) is dropped.
-    // A reload asked for by the previous profile (an old write's answer) starts
-    // nothing: it must not overtake the read of the profile now on screen.
-    if (learnerRef !== learnerRefNow.current) return;
+    // Only the newest read for the active admin+learner session is shown: an
+    // older answer (another profile/admin session, or a reload overtaken by a
+    // later one) is dropped.
+    const capturedSession = sessionId;
+    if (!profileMountedRef.current || learnerRef !== learnerRefNow.current || capturedSession !== sessionIdRef.current) return;
+    detailAbortRef.current?.abort();
+    const controller = new AbortController();
+    detailAbortRef.current = controller;
     const id = ++detailSeq.current;
     setErrorFor(null);
+    setDetailFor((prev) => (prev && prev.session === capturedSession ? prev : null));
     try {
-      const out = await getLearnerDetail(learnerRef);
-      // A reload started on the previous profile (an old write's answer) is dropped too.
-      if (id !== detailSeq.current || learnerRef !== learnerRefNow.current) return;
+      const out = await getLearnerDetail(learnerRef, controller.signal);
+      // A reload started on a previous profile or admin session is dropped.
+      if (!profileMountedRef.current || controller.signal.aborted || id !== detailSeq.current || learnerRef !== learnerRefNow.current || sessionIdRef.current !== capturedSession) return;
       const canonical = canonicalHref(learnerRef, out.canonical_ref, queryRef.current);
       if (canonical) { routerRef.current.replace(canonical); return; }
-      setDetailFor({ ref: learnerRef, detail: out });
+      setDetailFor({ session: capturedSession, detail: out });
     } catch (caught) {
-      if (id !== detailSeq.current || learnerRef !== learnerRefNow.current) return;
+      if (!profileMountedRef.current || controller.signal.aborted || (caught as { name?: string })?.name === 'AbortError' || id !== detailSeq.current || learnerRef !== learnerRefNow.current || sessionIdRef.current !== capturedSession) return;
       console.warn('[admin-learner-profile] detail load failed', caught);
-      setErrorFor({ ref: learnerRef, text: (caught as { status?: number })?.status === 404 ? 'Không tìm thấy học viên này.' : messageOf(caught) });
+      setErrorFor({ session: capturedSession, text: (caught as { status?: number })?.status === 404 ? 'Không tìm thấy học viên này.' : messageOf(caught) });
     }
-  }, [learnerRef]);
+  }, [learnerRef, sessionId]);
 
   const loadOverview = useCallback(async () => {
-    if (learnerRef !== learnerRefNow.current) return;
+    const capturedSession = sessionId;
+    if (!profileMountedRef.current || learnerRef !== learnerRefNow.current || capturedSession !== sessionIdRef.current) return;
+    overviewAbortRef.current?.abort();
+    const controller = new AbortController();
+    overviewAbortRef.current = controller;
     const id = ++overviewSeq.current;
-    setOverviewFor((prev) => (prev && prev.ref === learnerRef ? { ...prev, error: null } : null));
+    setOverviewFor((prev) => (prev && prev.session === capturedSession ? { ...prev, error: null } : null));
     try {
-      const out = await getLearnerOverview(learnerRef);
-      if (id === overviewSeq.current) setOverviewFor({ ref: learnerRef, overview: out, error: null });
+      const out = await getLearnerOverview(learnerRef, controller.signal);
+      if (profileMountedRef.current && !controller.signal.aborted && id === overviewSeq.current && learnerRef === learnerRefNow.current && sessionIdRef.current === capturedSession) {
+        setOverviewFor({ session: capturedSession, overview: out, error: null });
+      }
     } catch (caught) {
-      if (id !== overviewSeq.current) return;
+      if (!profileMountedRef.current || controller.signal.aborted || (caught as { name?: string })?.name === 'AbortError' || id !== overviewSeq.current || learnerRef !== learnerRefNow.current || sessionIdRef.current !== capturedSession) return;
       console.warn('[admin-learner-profile] overview load failed', caught);
-      setOverviewFor({ ref: learnerRef, overview: null, error: messageOf(caught) });
+      setOverviewFor({ session: capturedSession, overview: null, error: messageOf(caught) });
     }
-  }, [learnerRef]);
+  }, [learnerRef, sessionId]);
 
-  useEffect(() => { void loadDetail(); }, [loadDetail]);
+  useEffect(() => {
+    void loadDetail();
+    return () => { detailAbortRef.current?.abort(); };
+  }, [loadDetail]);
   const loaded = detail !== null;
-  useEffect(() => { if (tab === 'tong-quan' && loaded) void loadOverview(); }, [tab, loaded, loadOverview]);
+  useEffect(() => {
+    if (tab === 'tong-quan' && loaded) void loadOverview();
+    return () => { overviewAbortRef.current?.abort(); };
+  }, [tab, loaded, loadOverview]);
 
   const failed = new Set(overview?.sources_failed ?? []);
   const alerts = alertsView(overview?.alerts);
@@ -157,20 +239,23 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
 
   const resolveGoal = async (use: 'admin' | 'learner') => {
     if (!overview?.goal) return;
-    setBusy(true);
+    const capturedSession = sessionId;
+    setBusyFor(capturedSession);
     try {
       const out = await resolveLearnerGoal(learnerRef, use, goalSeen(overview.goal));
+      if (sessionIdRef.current !== capturedSession) return;
       setBanner({ kind: 'success', text: 'Đã ghi mục tiêu vào cả hồ sơ lớp và trang Tài khoản. Nhật ký hệ thống có dòng mới.' });
-      setOverviewFor((prev) => (prev && prev.ref === learnerRef && prev.overview ? { ...prev, overview: { ...prev.overview, goal: out.goal } } : prev));
+      setOverviewFor((prev) => (prev && prev.session === capturedSession && prev.overview ? { ...prev, overview: { ...prev.overview, goal: out.goal } } : prev));
       void loadDetail();
     } catch (caught) {
+      if (sessionIdRef.current !== capturedSession) return;
       setBanner({ kind: 'error', text: goalErrorText(caught) });
       // The write may have committed (5xx after commit): reload both.
       void loadOverview();
       void loadDetail();
     } finally {
-      setBusy(false);
-      setPickFor((prev) => (prev && prev.ref === learnerRef ? null : prev));
+      setBusyFor((cur) => (cur === capturedSession ? null : cur));
+      setPickFor((prev) => (prev && prev.session === capturedSession ? null : prev));
     }
   };
 
@@ -209,7 +294,13 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
       <p className="lp-crumb"><a href="/admin/learners">Học viên</a> › {detail.summary.name}</p>
       <LearnerSummary summary={detail.summary} sourcesFailed={detail.sources_failed} />
       <div className="lp-actions">
-        <a className="adm-btn-secondary" href={tabHref(learnerRef, 'ghi-chu')} onClick={go('ghi-chu')}>Thêm ghi chú</a>
+        <a
+          className="adm-btn-secondary"
+          href={tabHref(learnerRef, 'ghi-chu')}
+          onClick={(e) => { setCareComposeTick((n) => n + 1); go('ghi-chu')(e); }}
+        >
+          Thêm ghi chú
+        </a>
         {/* Hidden until the notifications page is live (GOI-11), so it never links to a 404. */}
         {liveHref({ href: '/admin/notifications', today: null })
           ? <a className="adm-btn-secondary" href={notifyOneHref(learnerRef)} onClick={remind}>Gửi nhắc</a>
@@ -245,9 +336,43 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
 
       <StatusBanner banner={banner} />
 
-      {tab === 'khoa-va-quyen' ? (
-        <LearnerAccessTab learnerRef={learnerRef} detail={detail} reloadKey={accessReload} onChanged={async (next) => { if (next) setBanner(next); await loadDetail(); }} />
-      ) : tab !== 'tong-quan' ? (
+      {tab === 'khoa-va-quyen' ? (() => {
+        const capturedSession = sessionId;
+        return (
+          <LearnerAccessTab
+            learnerRef={learnerRef}
+            detail={detail}
+            reloadKey={accessReload}
+            onChanged={async (next) => {
+              if (sessionIdRef.current !== capturedSession) return;
+              if (next) setBanner(next);
+              await loadDetail();
+            }}
+          />
+        );
+      })() : tab === 'ghi-chu' ? (() => {
+        const capturedCareKey = activeCareKey;
+        const capturedSession = sessionId;
+        return (
+          <LearnerCareNotesTab
+            learnerRef={learnerRef}
+            detail={detail}
+            stateKey={capturedCareKey}
+            focusComposeTick={careComposeTick}
+            reloadKey={careNotesReload}
+            persistedState={activeCareState}
+            onPersistedStateChange={updateCareNotesState}
+            onChanged={async (next, opts) => {
+              if (!profileMountedRef.current || learnerRef !== learnerRefNow.current || capturedCareKey !== activeCareKeyRef.current || capturedSession !== sessionIdRef.current) return;
+              if (next) setBanner(next);
+              setOverviewFor((prev) => (prev && prev.session === capturedSession ? null : prev));
+              if (tabRef.current === 'tong-quan') void loadOverview();
+              if (tabRef.current === 'ghi-chu' && opts?.reloadNotes) setCareNotesReload((n) => n + 1);
+              await loadDetail();
+            }}
+          />
+        );
+      })() : tab !== 'tong-quan' ? (
         <section className="lp-pending" aria-label={PROFILE_TABS.find((t) => t.id === tab)?.label}>
           <p className="la-note" role="status">Chưa mở. {TAB_PENDING[tab]}</p>
         </section>
