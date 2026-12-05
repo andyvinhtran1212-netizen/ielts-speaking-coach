@@ -66,9 +66,10 @@ it('"Làm tiếp" lists the resume rows from Today', async () => {
 
 it('nothing in progress: no "Làm tiếp" block, the cards stay', async () => {
   install(async () => today());
-  render(<PracticeHubPage accountId="learner-1" />);
+  const { container } = render(<PracticeHubPage accountId="learner-1" />);
   await waitFor(() => expect(getWith).toHaveBeenCalled());
-  await waitFor(() => expect(screen.getByRole('main').getAttribute('aria-busy')).toBeNull());
+  await waitFor(() => expect(container.firstElementChild?.getAttribute('aria-busy')).toBeNull());
+  expect(container.querySelectorAll('main')).toHaveLength(0);
   expect(screen.queryByRole('region', { name: 'Làm tiếp' })).toBeNull();
   expect(within(screen.getByRole('region', { name: 'Kỹ năng' })).getAllByRole('link')).toHaveLength(4);
 });

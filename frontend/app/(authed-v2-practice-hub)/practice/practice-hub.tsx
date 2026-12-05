@@ -107,7 +107,7 @@ export function PracticeHubPage({ accountId }: { accountId: string }) {
   });
 
   return (
-    <main className={styles.main} aria-busy={phase.kind === 'loading' ? true : undefined}>
+    <div className={styles.main} aria-busy={phase.kind === 'loading' ? true : undefined}>
       <header className={styles.header}>
         <h1 className={styles.heading}>Luyện tập</h1>
         <p className={styles.lead}>Chọn một kỹ năng để luyện. Bài đang làm dở hiện ở trên cùng.</p>
@@ -126,6 +126,6 @@ export function PracticeHubPage({ accountId }: { accountId: string }) {
           ))}
         </ul>
       </section>
-    </main>
+    </div>
   );
 }
