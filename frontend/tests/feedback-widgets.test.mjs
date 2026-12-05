@@ -157,14 +157,9 @@ describe('Practice/exercise flag — mounts + anchors', () => {
     assert.match(RQ, /label:\s*'Báo lỗi câu này'/);
   });
 
-  for (const page of ['listening-mcq', 'listening-tf', 'listening-gist', 'listening-dictation']) {
-    it(`${page}.js mounts a page-level flag with content_id anchor`, () => {
-      const js = read('js', `${page}.js`);
-      assert.match(js, /window\.AverFeedback\.attachCardFlag\(\{/);
-      assert.match(js, /contentId:\s*contentId/);
-      assert.match(js, /label:\s*'Báo lỗi bài này'/);
-    });
-  }
+  // LEGACYJS-0075 W5a: standalone listening-mcq/tf/gist/dictation scripts are
+  // retired; their Next pages' AverFeedback.attachCardFlag(contentId) behavior
+  // is tested in tests/react/listening-standalone-feedback-flag.test.tsx.
 
   for (const page of ['listening-mcq', 'listening-tf', 'listening-gist',
                       'listening-dictation', 'reading-skill-exercise',

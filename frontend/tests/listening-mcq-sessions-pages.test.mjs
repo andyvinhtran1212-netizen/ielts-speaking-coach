@@ -5,13 +5,17 @@
  * MODULE 5/5 cluster closure):
  *
  *   - frontend/pages/listening-mcq.html             (user)
- *   - frontend/js/listening-mcq.js                  (user)
+ *   - frontend/js/listening-mcq.js                  (user, retired LEGACYJS-0075 W5a)
  *   - frontend/pages/admin/listening/mcq.html       (admin)
  *   - frontend/js/admin-listening-mcq.js            (admin, retired LEGACYJS-0075 W1)
  *   - frontend/pages/listening-browse.html          (content browse)
  *   - frontend/js/listening-browse.js
  *   - frontend/pages/listening-analytics.html       (analytics)
  *   - frontend/js/listening-analytics.js
+ *
+ * LEGACYJS-0075 W5a: user listening-mcq.js was deleted; its Next behavior
+ * pins live in listening-standalone-next-behavior.test.mjs and
+ * verify-listening-standalone-flow.mjs.
  *
  * The Mini-Test session-mixer (admin builder + user session runner) was
  * repurposed away into a graded 1-section test (test_type=mini); its
@@ -32,7 +36,6 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const read = (...rel) => readFileSync(join(__dirname, '..', ...rel), 'utf8');
 
 const USER_MCQ_HTML        = read('pages', 'listening-mcq.html');
-const USER_MCQ_JS          = read('js',    'listening-mcq.js');
 const ADMIN_MCQ_HTML       = read('pages', 'admin/listening/mcq.html');
 // [2026-08-06] CSS của hai trang này đã TÁCH khỏi khối <style> nội tuyến sang
 // `public/css/<trang>.css` để route Next và bản legacy dùng CHUNG một nguồn.
@@ -58,30 +61,6 @@ describe('Sprint 11.5 — user MCQ page contract', () => {
     assert.match(USER_MCQ_HTML, /id="questions-list"/);
     assert.match(USER_MCQ_HTML, /id="btn-submit"/);
     assert.match(USER_MCQ_HTML, /id="btn-reset"/);
-  });
-
-  it('POSTs /api/listening/attempts with mode=mcq + mcq_answers[]', () => {
-    assert.match(USER_MCQ_JS, /\/api\/listening\/attempts/);
-    assert.match(USER_MCQ_JS, /mode:\s*['"]mcq['"]/);
-    assert.match(USER_MCQ_JS, /mcq_answers:/);
-  });
-
-  it('strips answer_idx client-side (security)', () => {
-    // The user JS must NOT keep the canonical answer_idx in STATE.
-    assert.match(USER_MCQ_JS, /STATE\.questions/);
-    assert.match(USER_MCQ_JS,
-      /\.map\(\(q\) =>\s*\(\{[\s\S]*?idx:\s*q\.idx[\s\S]*?stem:\s*q\.stem[\s\S]*?options:\s*q\.options/);
-    // answer_idx must not be assigned into the mapped object.
-    assert.doesNotMatch(USER_MCQ_JS,
-      /\.map\(\(q\) =>\s*\(\{[^}]*answer_idx/);
-  });
-
-  it('escapes feedback + option text via escapeHtml', () => {
-    assert.match(USER_MCQ_JS, /function escapeHtml/);
-  });
-
-  it('uses the canonical Supabase project ref', () => {
-    assert.match(USER_MCQ_JS, /huwsmtubwulikhlmcirx\.supabase\.co/);
   });
 });
 
