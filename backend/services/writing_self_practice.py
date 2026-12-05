@@ -232,7 +232,7 @@ def _prompt_public_view(prompt: dict) -> dict:
 def _prompt_is_visible(prompt: dict, viewer_email: Optional[str]) -> bool:
     if not prompt:
         return False
-    if test_data_visibility.hide_for(viewer_email) and test_data_visibility.is_test_label(prompt.get("title")):
+    if test_data_visibility.hide_for(email=viewer_email) and test_data_visibility.is_test_label(prompt.get("title")):
         return False
     return True
 
