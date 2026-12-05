@@ -1163,4 +1163,117 @@ describe('AdminReadingAttempts behavioral suite (LEGACYJS-0075 W4c)', () => {
     expect((within(dialog).getByRole('button', { name: 'Đóng' }) as HTMLButtonElement).disabled).toBe(false);
     expect(postShareFn).toHaveBeenCalledTimes(1);
   });
+
+  it('Round 5 fail-closed guards: rejects missing/coerced is_public, keeps deleted pending across malformedCount > 0, and clears stale banner on clean sync', async () => {
+    // 1) Row with missing is_public + exam_only: true renders neutral label and disabled toggle (never guesses !exam_only).
+    mocks.params = new URLSearchParams('library=l3_test');
+    const ambiguousRow = contentItem({ id: 'l3-amb', slug: 'AVR-AMB', library: 'l3_test', title: 'Ambiguous Public Row', exam_only: true });
+    delete (ambiguousRow as Record<string, unknown>).is_public;
+    const validRow = contentItem({ id: 'l3-ok', slug: 'AVR-OK', library: 'l3_test', title: 'Valid Public Row', is_public: true, locked: false, share_active: false });
+    const canonicalMode: 'bad-string' | 'boolean-false' = 'bad-string';
+    let listMode: 'boolean-true' | 'bad-string' | 'boolean-false' = 'boolean-true';
+
+    const getFn = vi.fn((url: string) => {
+      if (url.includes('identity=')) {
+        return Promise.resolve({
+          items: [{ ...validRow, is_public: canonicalMode === 'boolean-false' ? false : 'false' }],
+          total: 1,
+          limit: 1,
+          offset: 0,
+        });
+      }
+      return Promise.resolve({
+        items: [
+          ambiguousRow,
+          { ...validRow, is_public: listMode === 'boolean-true' ? true : listMode === 'boolean-false' ? false : 'false' },
+        ],
+        total: 2,
+        limit: 25,
+        offset: 0,
+      });
+    });
+    const patchFn = vi.fn(() => {
+      listMode = 'bad-string';
+      return Promise.resolve({ test_id: validRow.slug, is_public: false });
+    });
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      writable: true,
+      value: { get: getFn, patch: patchFn },
+    });
+
+    render(<AdminReadingContent />);
+    await screen.findByText('Ambiguous Public Row');
+    const ambiguousTr = screen.getByText('Ambiguous Public Row').closest('tr') as HTMLElement;
+    const ambiguousBtn = within(ambiguousTr).getByRole('button', { name: 'Chưa rõ hiển thị' }) as HTMLButtonElement;
+    expect(ambiguousBtn.disabled).toBe(true);
+    expect(within(ambiguousTr).getAllByText('Chưa rõ hiển thị').length).toBeGreaterThanOrEqual(2);
+
+    // Trigger visibility toggle on Valid Public Row while canonical readback returns string "false" -> fails closed & locks row.
+    const validTr = screen.getByText('Valid Public Row').closest('tr') as HTMLElement;
+    fireEvent.click(within(validTr).getByRole('button', { name: 'Ẩn khỏi web' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+    expect(await screen.findByText(/Canonical readback chưa phản ánh visibility/)).toBeTruthy();
+    expect(screen.queryByText('Đã ẩn đề khỏi kho tự luyện.')).toBeNull();
+    expect((within(validTr).getByRole('button', { name: 'Ẩn khỏi web' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(validTr).getByRole('button', { name: 'Khóa' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Refresh while list still sends coerced string "false" keeps row pending & preserves stale warning banner.
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    await waitFor(() => expect((within(validTr).getByRole('button', { name: 'Chưa rõ hiển thị' }) as HTMLButtonElement).disabled).toBe(true));
+    expect((within(validTr).getByRole('button', { name: 'Khóa' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Refresh with real boolean is_public: false clears pendingRows, unlocks row, and clears stale warning banner (L1).
+    listMode = 'boolean-false';
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    await waitFor(() => expect((within(validTr).getByRole('button', { name: 'Mở công khai' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.queryByText(/Canonical readback chưa phản ánh visibility/)).toBeNull();
+
+    // 2) M2: L1/L2 delete with canonicalConfirmed=true must NOT clear pendingRows when list has malformedCount > 0.
+    cleanup();
+    mocks.params = new URLSearchParams('library=l1_vocab');
+    const vocabRow = contentItem({ id: 'l1-mal', slug: 'L1-MAL', library: 'l1_vocab', title: 'Vocab Malformed Sync' });
+    let deleteListPhase: 'initial' | 'malformed' | 'stale' | 'clean' = 'initial';
+    const getDeleteFn = vi.fn((url: string) => {
+      if (url.includes('identity=')) {
+        return Promise.resolve({ items: [], total: 0, limit: 1, offset: 0 });
+      }
+      if (deleteListPhase === 'initial' || deleteListPhase === 'stale') {
+        return Promise.resolve({ items: [vocabRow], total: 1, limit: 25, offset: 0 });
+      }
+      if (deleteListPhase === 'malformed') {
+        return Promise.resolve({ items: [{ id: 'corrupt-deleted-row' }], total: 1, limit: 25, offset: 0 });
+      }
+      return Promise.resolve({ items: [], total: 0, limit: 25, offset: 0 });
+    });
+    const deleteWithFn = vi.fn(() => {
+      deleteListPhase = 'malformed';
+      return Promise.resolve({ slug: vocabRow.slug, action: 'deleted' });
+    });
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      writable: true,
+      value: { get: getDeleteFn, deleteWith: deleteWithFn },
+    });
+
+    render(<AdminReadingContent />);
+    await screen.findByText('Vocab Malformed Sync');
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+    expect(await screen.findByText(/danh sách trả về vẫn là bản cũ/)).toBeTruthy();
+    expect(screen.queryByText('Đã xóa nội dung khỏi thư viện.')).toBeNull();
+
+    // Next refresh returns stale row -> still locked because malformed response did NOT clear pendingRows!
+    deleteListPhase = 'stale';
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    await screen.findByText('Vocab Malformed Sync');
+    expect((screen.getByRole('button', { name: 'Xóa' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Sửa' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Clean empty refresh (malformedCount === 0) drains pendingRows and clears stale warning banner (L1).
+    deleteListPhase = 'clean';
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    await screen.findByText('Chưa có nội dung trong nhóm này');
+    expect(screen.queryByText(/danh sách trả về vẫn là bản cũ/)).toBeNull();
+  });
 });

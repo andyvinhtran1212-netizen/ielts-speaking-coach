@@ -16,11 +16,11 @@ import {
 import { readingPreviewHref } from '@/lib/admin-reading-preview-model.mjs';
 
 type Library = '' | 'l1_vocab' | 'l2_skill' | 'l3_test';
-type Row = { id: string; slug: string; library: Exclude<Library, ''>; title: string; status: string; difficultyLevel: string | null; skillFocus: string | null; topicTags: string[]; examOnly: boolean; isPublic: boolean; locked: boolean | null; shareActive: boolean | null; shareExpiresAt: string | null; contentAuditStatus: string | null; contentAuditedAt: string | null; updatedAt: string | null; createdAt: string | null };
+type Row = { id: string; slug: string; library: Exclude<Library, ''>; title: string; status: string; difficultyLevel: string | null; skillFocus: string | null; topicTags: string[]; examOnly: boolean | null; isPublic: boolean | null; locked: boolean | null; shareActive: boolean | null; shareExpiresAt: string | null; contentAuditStatus: string | null; contentAuditedAt: string | null; updatedAt: string | null; createdAt: string | null };
 type ImportIssue = { field: string; message: string };
 type ImportResult = { dryRun: boolean; parsed: Record<string, unknown> | null; validationErrors: ImportIssue[]; warnings: string[]; bundleSummary: Record<string, unknown> | null; action: string | null; committedId: string | null };
 type Action = null | { kind: 'delete' | 'exam' | 'lock'; row: Row };
-type Banner = null | { kind: 'success' | 'error' | 'info'; text: string };
+type Banner = null | { kind: 'success' | 'error' | 'info'; text: string; staleListWarning?: boolean };
 type PendingMutation =
   | { kind: 'deleted'; library: Exclude<Library, ''>; canonicalConfirmed?: boolean }
   | { kind: 'archived'; canonicalConfirmed?: boolean }
@@ -34,7 +34,7 @@ const rowMatchesPending = (row: Row, pending: PendingMutation): boolean => {
     case 'archived':
       return row.status === 'archived';
     case 'visibility':
-      return row.isPublic === pending.expectedIsPublic;
+      return typeof row.isPublic === 'boolean' && row.isPublic === pending.expectedIsPublic;
     case 'locked':
       return typeof row.locked === 'boolean' && row.locked === pending.expectedLocked;
     case 'share':
@@ -56,8 +56,9 @@ const isMutationSynced = (
   if (found) return rowMatchesPending(found, pending);
   if (pending.kind === 'deleted') {
     return (
-      (targetLibrary === '' || targetLibrary === pending.library)
-      && (pending.canonicalConfirmed || (targetOffset === 0 && data.rows.length >= data.total && data.malformedCount === 0))
+      data.malformedCount === 0
+      && (targetLibrary === '' || targetLibrary === pending.library)
+      && (pending.canonicalConfirmed || (targetOffset === 0 && data.rows.length >= data.total))
     );
   }
   return false;
@@ -138,6 +139,14 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
   };
   const [snapshot, setSnapshot] = useState<{ key: string; rows: Row[]; total: number; malformed: number } | null>(null);
   const [pendingRows, setPendingRows] = useState<Record<string, PendingMutation>>({});
+  const hadPendingRows = useRef(false);
+  useEffect(() => {
+    const hasPending = Object.keys(pendingRows).length > 0;
+    if (hadPendingRows.current && !hasPending) {
+      setBanner((prevBanner) => (prevBanner?.staleListWarning ? null : prevBanner));
+    }
+    hadPendingRows.current = hasPending;
+  }, [pendingRows]);
   const markRowPending = useCallback((rowId: string, pending: PendingMutation) => {
     setPendingRows((prev) => ({ ...prev, [rowId]: pending }));
   }, []);
@@ -296,34 +305,42 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
     setBusy(true); setBanner(null);
     try {
       if (action.kind === 'exam') {
+        if (typeof row.isPublic !== 'boolean') {
+          setAction(null);
+          return;
+        }
         const next = !row.isPublic;
         const pendingVisibility: PendingMutation = { kind: 'visibility', expectedIsPublic: next };
         if (!normalizeReadingVisibilityAck(await window.api.patch<unknown>(`/admin/reading/content/tests/${encodeURIComponent(row.slug)}/visibility`, { is_public: next }), row.slug, next)) throw new Error('ACK visibility không khớp.');
         try {
           const canonical = await findCanonical('l3_test', row.slug);
-          if (!canonical || canonical.isPublic !== next) throw new Error('Canonical readback chưa phản ánh visibility.');
+          if (!canonical || typeof canonical.isPublic !== 'boolean' || canonical.isPublic !== next) throw new Error('Canonical readback chưa phản ánh visibility.');
         } catch (error) {
           setAction(null);
           markRowPending(row.id, pendingVisibility);
-          setBanner({ kind: 'info', text: `Đã nhận ACK cập nhật hiển thị “${row.title}”, nhưng chưa đọc lại được trạng thái canonical (${messageOf(error)}). Hãy làm mới thư viện để xác minh.` });
+          setBanner({ kind: 'info', text: `Đã nhận ACK cập nhật hiển thị “${row.title}”, nhưng chưa đọc lại được trạng thái canonical (${messageOf(error)}). Hãy làm mới thư viện để xác minh.`, staleListWarning: true });
           return;
         }
         setAction(null);
         const verifiedVisibility: PendingMutation = { ...pendingVisibility, canonicalConfirmed: true };
         markRowPending(row.id, verifiedVisibility);
         if (!isSameView(originQuery)) {
-          setBanner({ kind: 'info', text: `Đã cập nhật hiển thị “${row.title}” và xác nhận canonical, nhưng bạn đã chuyển bộ lọc nên bảng hiện tại chưa đồng bộ. Hãy làm mới thư viện để xác minh.` });
+          setBanner({ kind: 'info', text: `Đã cập nhật hiển thị “${row.title}” và xác nhận canonical, nhưng bạn đã chuyển bộ lọc nên bảng hiện tại chưa đồng bộ. Hãy làm mới thư viện để xác minh.`, staleListWarning: true });
           return;
         }
         const refreshed = await load(originQuery.library, originQuery.offset, false);
         if (!refreshed || !isMutationSettledForBanner(refreshed, originQuery.library, originQuery.offset, row.id, verifiedVisibility)) {
           setBanner({ kind: 'info', text: refreshed
             ? `Đã nhận ACK cập nhật hiển thị “${row.title}” và xác nhận canonical, nhưng danh sách trả về vẫn là bản cũ. Hãy làm mới thư viện để đồng bộ bảng.`
-            : `Đã nhận ACK cập nhật hiển thị “${row.title}” và xác nhận canonical, nhưng chưa tải lại được danh sách thư viện. Hãy làm mới thư viện để đồng bộ bảng.` });
+            : `Đã nhận ACK cập nhật hiển thị “${row.title}” và xác nhận canonical, nhưng chưa tải lại được danh sách thư viện. Hãy làm mới thư viện để đồng bộ bảng.`, staleListWarning: true });
           return;
         }
         setBanner({ kind: 'success', text: next ? 'Đã mở đề công khai trên web.' : 'Đã ẩn đề khỏi kho tự luyện.' });
       } else if (action.kind === 'lock') {
+        if (typeof row.locked !== 'boolean') {
+          setAction(null);
+          return;
+        }
         const next = !row.locked;
         const pendingLocked: PendingMutation = { kind: 'locked', expectedLocked: next };
         const ack = normalizeLockAck(await window.api.post<unknown>(`/admin/reading/content/tests/${encodeURIComponent(row.slug)}/lock`, { locked: next }), row.slug, next);
@@ -332,7 +349,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
         if (next) { setAction(null); setBanner({ kind: 'info', text: credential }); }
         try {
           const canonical = await findCanonical('l3_test', row.slug);
-          if (!canonical || canonical.locked !== next) throw new Error('Canonical readback chưa phản ánh trạng thái khóa.');
+          if (!canonical || typeof canonical.locked !== 'boolean' || canonical.locked !== next) throw new Error('Canonical readback chưa phản ánh trạng thái khóa.');
         } catch (error) {
           setAction(null);
           markRowPending(row.id, pendingLocked);
@@ -341,6 +358,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
             text: next
               ? `${credential} Đã nhận ACK nhưng chưa đọc lại được trạng thái canonical (${messageOf(error)}). Hãy lưu mật khẩu rồi làm mới thư viện.`
               : `Đã nhận ACK mở khóa “${row.title}”, nhưng chưa đọc lại được trạng thái canonical (${messageOf(error)}). Hãy làm mới thư viện để xác minh.`,
+            staleListWarning: !next,
           });
           return;
         }
@@ -353,6 +371,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
             text: next
               ? `${credential} Đã xác nhận canonical, nhưng bạn đã chuyển bộ lọc nên bảng hiện tại chưa đồng bộ. Hãy làm mới thư viện để xác minh.`
               : `Đã mở khóa “${row.title}” và xác nhận canonical, nhưng bạn đã chuyển bộ lọc nên bảng hiện tại chưa đồng bộ. Hãy làm mới thư viện để xác minh.`,
+            staleListWarning: !next,
           });
           return;
         }
@@ -363,6 +382,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
             text: next
               ? `${credential} Đã xác nhận canonical, nhưng ${refreshed ? 'danh sách trả về vẫn là bản cũ' : 'chưa tải lại được danh sách thư viện'}. Hãy làm mới thư viện để đồng bộ bảng.`
               : `Đã mở khóa “${row.title}” và xác nhận canonical, nhưng ${refreshed ? 'danh sách trả về vẫn là bản cũ' : 'chưa tải lại được danh sách thư viện'}. Hãy làm mới thư viện để đồng bộ bảng.`,
+            staleListWarning: !next,
           });
           return;
         }
@@ -425,6 +445,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
           setBanner({
             kind: 'info',
             text: `Đã nhận ACK ${verb} “${row.title}” và xác nhận canonical, nhưng bạn đã chuyển bộ lọc nên bảng hiện tại chưa đồng bộ. Hãy làm mới thư viện để xác minh.`,
+            staleListWarning: true,
           });
           return;
         }
@@ -433,6 +454,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
           setBanner({
             kind: 'info',
             text: `Đã nhận ACK ${verb} “${row.title}” và xác nhận canonical, nhưng ${refreshed ? 'danh sách trả về vẫn là bản cũ' : 'chưa tải lại được danh sách thư viện'}. Hãy làm mới thư viện để đồng bộ bảng.`,
+            staleListWarning: true,
           });
           return;
         }
@@ -471,12 +493,12 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
       const verifiedShare: PendingMutation = { ...pendingShare, canonicalConfirmed: true };
       markRowPending(shareRow.id, verifiedShare);
       if (!isSameView(originQuery)) {
-        setBanner({ kind: 'info', text: 'Đã tạo liên kết và xác nhận canonical, nhưng bạn đã chuyển bộ lọc nên bảng hiện tại chưa đồng bộ. Hãy làm mới thư viện để xác minh.' });
+        setBanner({ kind: 'info', text: 'Đã tạo liên kết và xác nhận canonical, nhưng bạn đã chuyển bộ lọc nên bảng hiện tại chưa đồng bộ. Hãy làm mới thư viện để xác minh.', staleListWarning: true });
         return;
       }
       const refreshed = await load(originQuery.library, originQuery.offset, false);
       if (!refreshed || !isMutationSettledForBanner(refreshed, originQuery.library, originQuery.offset, shareRow.id, verifiedShare)) {
-        setBanner({ kind: 'info', text: `Đã tạo liên kết và xác nhận canonical, nhưng ${refreshed ? 'danh sách trả về vẫn là bản cũ' : 'chưa tải lại được danh sách thư viện'}. Hãy làm mới thư viện để đồng bộ bảng.` });
+        setBanner({ kind: 'info', text: `Đã tạo liên kết và xác nhận canonical, nhưng ${refreshed ? 'danh sách trả về vẫn là bản cũ' : 'chưa tải lại được danh sách thư viện'}. Hãy làm mới thư viện để đồng bộ bảng.`, staleListWarning: true });
       }
     } catch (error) { setBanner({ kind: 'error', text: messageOf(error) }); }
     finally { setBusy(false); }
@@ -505,12 +527,12 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
       const verifiedRevoke: PendingMutation = { ...pendingRevoke, canonicalConfirmed: true };
       markRowPending(targetRow.id, verifiedRevoke);
       if (!isSameView(originQuery)) {
-        setBanner({ kind: 'info', text: 'Đã hủy liên kết và xác nhận canonical, nhưng bạn đã chuyển bộ lọc nên bảng hiện tại chưa đồng bộ. Hãy làm mới thư viện để xác minh.' });
+        setBanner({ kind: 'info', text: 'Đã hủy liên kết và xác nhận canonical, nhưng bạn đã chuyển bộ lọc nên bảng hiện tại chưa đồng bộ. Hãy làm mới thư viện để xác minh.', staleListWarning: true });
         return;
       }
       const refreshed = await load(originQuery.library, originQuery.offset, false);
       if (!refreshed || !isMutationSettledForBanner(refreshed, originQuery.library, originQuery.offset, targetRow.id, verifiedRevoke)) {
-        setBanner({ kind: 'info', text: `Đã hủy liên kết và xác nhận canonical, nhưng ${refreshed ? 'danh sách trả về vẫn là bản cũ' : 'chưa tải lại được danh sách thư viện'}. Hãy làm mới thư viện để đồng bộ bảng.` });
+        setBanner({ kind: 'info', text: `Đã hủy liên kết và xác nhận canonical, nhưng ${refreshed ? 'danh sách trả về vẫn là bản cũ' : 'chưa tải lại được danh sách thư viện'}. Hãy làm mới thư viện để đồng bộ bảng.`, staleListWarning: true });
         return;
       }
       setBanner({ kind: 'success', text: 'Đã hủy liên kết; token cũ không còn quyền truy cập.' });
@@ -598,7 +620,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
       {current && !current.rows.length && <div className="arc-empty"><strong>Chưa có nội dung trong nhóm này</strong><span>{hideBulkImport ? 'Chạy script nhập trên máy chủ hoặc chuyển nhóm thư viện khác.' : 'Import file ở phía trên để bắt đầu.'}</span></div>}
       {!!current?.rows.length && <div className="arc-table-wrap" role="region" aria-label="Bảng nội dung Reading" tabIndex={0}><table className="arc-table"><thead><tr><th>Nội dung</th><th>Thư viện</th><th>Trạng thái</th><th>Cập nhật</th><th>Thao tác</th></tr></thead><tbody>{current.rows.map((row) => {
         const rowUnverified = Boolean(pendingRows[row.id]);
-        return <tr key={row.id}><td data-label="Nội dung"><strong>{row.title}</strong><code>{row.slug}</code><small>{[row.skillFocus, row.difficultyLevel].filter(Boolean).join(' · ') || 'Chưa có mô tả kỹ năng'}</small></td><td data-label="Thư viện"><span className="arc-library-pill">{READING_LIBRARY_LABEL[row.library]}</span>{row.library === 'l3_test' && <small>{row.isPublic ? 'Công khai trên web' : 'Đang ẩn'}</small>}</td><td data-label="Trạng thái"><span className={`adm-status-pill is-${row.status === 'published' ? 'live' : row.status === 'archived' ? 'failed' : 'new'}`}>{row.status}</span>{row.contentAuditStatus && <small title={row.contentAuditedAt ? `Audit ${formatReadingContentDate(row.contentAuditedAt)}` : undefined}>{['passed', 'passed_after_fix'].includes(row.contentAuditStatus) ? '✓ Nội dung đã audit' : '⚠ Audit cần xử lý'}</small>}{row.locked && <small>🔒 Có mật khẩu</small>}{row.shareActive && <small>🔗 Đang chia sẻ</small>}</td><td data-label="Cập nhật"><time dateTime={row.updatedAt || undefined}>{formatReadingContentDate(row.updatedAt)}</time></td><td data-label="Thao tác"><div className="arc-actions">{row.library === 'l3_test' ? <><a href={readingPreviewHref(row.slug, null, context)} target="_blank" rel="noreferrer">Xem trước</a><button type="button" disabled={busy || rowUnverified} onClick={() => setAction({ kind: 'exam', row })}>{row.isPublic ? 'Ẩn khỏi web' : 'Mở công khai'}</button><button type="button" disabled={busy || rowUnverified} onClick={() => setAction({ kind: 'lock', row })}>{row.locked ? 'Mở khóa' : 'Khóa'}</button><button type="button" disabled={busy || rowUnverified} onClick={() => { setShareRow(row); setShareUrl(''); setShareReadbackWarning(null); }}>Chia sẻ</button></> : <a href={row.library === 'l1_vocab' ? `/reading/vocab/${encodeURIComponent(row.slug)}` : `/reading/skill/${encodeURIComponent(row.slug)}`} target="_blank" rel="noreferrer">Xem bài</a>}<button type="button" disabled={busy || rowUnverified} onClick={() => { if (!hideBulkImport) document.querySelector('.arc-import')?.scrollIntoView({ behavior: 'smooth' }); setBanner({ kind: 'info', text: hideBulkImport ? `Để cập nhật “${row.title}”, chạy lại script import theo ${row.library === 'l3_test' ? 'test_id' : 'slug'} (${row.slug}) trên máy chủ.` : `Để sửa “${row.title}”, import lại file cùng ${row.library === 'l3_test' ? 'test_id; backend sẽ cập nhật idempotent và giữ nguyên ảnh sơ đồ đã tải' : 'slug; backend sẽ cập nhật idempotent'}.` }); }}>Sửa</button><button className="is-danger" type="button" disabled={busy || rowUnverified} onClick={() => setAction({ kind: 'delete', row })}>Xóa</button></div></td></tr>;
+        return <tr key={row.id}><td data-label="Nội dung"><strong>{row.title}</strong><code>{row.slug}</code><small>{[row.skillFocus, row.difficultyLevel].filter(Boolean).join(' · ') || 'Chưa có mô tả kỹ năng'}</small></td><td data-label="Thư viện"><span className="arc-library-pill">{READING_LIBRARY_LABEL[row.library]}</span>{row.library === 'l3_test' && <small>{row.isPublic === true ? 'Công khai trên web' : row.isPublic === false ? 'Đang ẩn' : 'Chưa rõ hiển thị'}</small>}</td><td data-label="Trạng thái"><span className={`adm-status-pill is-${row.status === 'published' ? 'live' : row.status === 'archived' ? 'failed' : 'new'}`}>{row.status}</span>{row.contentAuditStatus && <small title={row.contentAuditedAt ? `Audit ${formatReadingContentDate(row.contentAuditedAt)}` : undefined}>{['passed', 'passed_after_fix'].includes(row.contentAuditStatus) ? '✓ Nội dung đã audit' : '⚠ Audit cần xử lý'}</small>}{row.locked && <small>🔒 Có mật khẩu</small>}{row.shareActive && <small>🔗 Đang chia sẻ</small>}</td><td data-label="Cập nhật"><time dateTime={row.updatedAt || undefined}>{formatReadingContentDate(row.updatedAt)}</time></td><td data-label="Thao tác"><div className="arc-actions">{row.library === 'l3_test' ? <><a href={readingPreviewHref(row.slug, null, context)} target="_blank" rel="noreferrer">Xem trước</a><button type="button" disabled={busy || rowUnverified || typeof row.isPublic !== 'boolean'} onClick={() => setAction({ kind: 'exam', row })}>{row.isPublic === true ? 'Ẩn khỏi web' : row.isPublic === false ? 'Mở công khai' : 'Chưa rõ hiển thị'}</button><button type="button" disabled={busy || rowUnverified || typeof row.locked !== 'boolean'} onClick={() => setAction({ kind: 'lock', row })}>{row.locked === true ? 'Mở khóa' : row.locked === false ? 'Khóa' : 'Chưa rõ khóa'}</button><button type="button" disabled={busy || rowUnverified || typeof row.shareActive !== 'boolean'} onClick={() => { setShareRow(row); setShareUrl(''); setShareReadbackWarning(null); }}>{typeof row.shareActive === 'boolean' ? 'Chia sẻ' : 'Chưa rõ chia sẻ'}</button></> : <a href={row.library === 'l1_vocab' ? `/reading/vocab/${encodeURIComponent(row.slug)}` : `/reading/skill/${encodeURIComponent(row.slug)}`} target="_blank" rel="noreferrer">Xem bài</a>}<button type="button" disabled={busy || rowUnverified} onClick={() => { if (!hideBulkImport) document.querySelector('.arc-import')?.scrollIntoView({ behavior: 'smooth' }); setBanner({ kind: 'info', text: hideBulkImport ? `Để cập nhật “${row.title}”, chạy lại script import theo ${row.library === 'l3_test' ? 'test_id' : 'slug'} (${row.slug}) trên máy chủ.` : `Để sửa “${row.title}”, import lại file cùng ${row.library === 'l3_test' ? 'test_id; backend sẽ cập nhật idempotent và giữ nguyên ảnh sơ đồ đã tải' : 'slug; backend sẽ cập nhật idempotent'}.` }); }}>Sửa</button><button className="is-danger" type="button" disabled={busy || rowUnverified} onClick={() => setAction({ kind: 'delete', row })}>Xóa</button></div></td></tr>;
       })}</tbody></table></div>}
       {current && current.total > PAGE_SIZE && <nav className="arc-pagination" aria-label="Phân trang thư viện"><button type="button" disabled={loading || offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>← Trước</button><span>Trang {page}/{maxPage} · {current.total} nội dung</span><button type="button" disabled={loading || offset + PAGE_SIZE >= current.total} onClick={() => setOffset(offset + PAGE_SIZE)}>Sau →</button></nav>}
     </section>

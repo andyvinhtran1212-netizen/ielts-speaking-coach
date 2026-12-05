@@ -18,9 +18,19 @@ const context = await browser.newContext({ viewport: { width: 390, height: 844 }
 await context.addInitScript(([key, value]) => { try { localStorage.setItem(key, value); } catch (_) {} }, [storageKey(SB), fakeSession]);
 const page = await context.newPage();
 const requests = [];
+const observedApiRequests = [];
 const unexpectedWrites = [];
 const pageErrors = [];
 page.on('pageerror', (error) => pageErrors.push(String(error)));
+page.on('request', (request) => {
+  const url = request.url();
+  if (url.startsWith('data:') || request.resourceType() === 'document') return;
+  try {
+    const parsed = new URL(url);
+    if (parsed.searchParams.has('_rsc')) return;
+    observedApiRequests.push({ method: request.method(), path: parsed.pathname, search: parsed.search });
+  } catch (_) {}
+});
 
 let adminRole = 'admin';
 let refreshFails = false;
@@ -120,6 +130,7 @@ check('phân bố band có role region accessible name', await page.getByRole('r
 // Non-admin probe: AdminAccessGate blocks learner role before fetching attempts data.
 adminRole = 'learner';
 const nonAdminStart = requests.length;
+const nonAdminObservedStart = observedApiRequests.length;
 const nonAdminAuthPromise = page.waitForResponse((response) => {
   try {
     return new URL(response.url()).pathname === '/auth/me';
@@ -133,12 +144,14 @@ const nonAdminAuthBody = await nonAdminAuth.json().catch(() => null);
 const nonAdminDenied = page.locator('#state-denied[role="alert"]').filter({ hasText: 'Trang này chỉ dành cho quản trị viên' });
 await nonAdminDenied.waitFor({ state: 'visible' });
 const nonAdminAttemptsCalls = requests.slice(nonAdminStart).filter((item) => item.path === '/admin/dashboard/reading-attempts');
+const nonAdminObservedCalls = observedApiRequests.slice(nonAdminObservedStart).filter((item) => item.path === '/admin/dashboard/reading-attempts');
 check(
   'route /admin/dashboard/reading-attempts chặn non-admin trước khi gọi API dữ liệu',
   nonAdminAuth.ok()
   && nonAdminAuth.request().method() === 'GET'
   && nonAdminAuthBody?.role === 'learner'
   && nonAdminAttemptsCalls.length === 0
+  && nonAdminObservedCalls.length === 0
   && await nonAdminDenied.count() === 1,
 );
 adminRole = 'admin';
