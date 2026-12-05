@@ -62,6 +62,8 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
 
     // Weighted avg score across mini (0.8*2) + drill (0.5*1) = 2.1/3 = 70%
     expect(screen.getByText('70%')).toBeTruthy();
+    // Weighted completion across mini (1*2) + drill (0.5*1) = 2.5/3 = 83% (full skipped: null)
+    expect(screen.getByText('83%')).toBeTruthy();
     expect(screen.getByText(/trong 3 bài đã nộp/)).toBeTruthy();
     expect(screen.getByText('bỏ dở')).toBeTruthy();
     expect(screen.getByText('đang làm')).toBeTruthy();
@@ -115,6 +117,25 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
     expect(container.querySelectorAll('#lt-grid article')).toHaveLength(2);
     expect(container.querySelector('[data-test-id="full-1"]')).toBeNull();
     expect(within(container.querySelector('[data-test-id="full-2"]') as HTMLElement).getByRole('link', { name: /Làm lại/ })).toBeTruthy();
+  });
+
+  it('ListeningTestsBehavior renders error state instead of a truncated list when every page hits the guard limit', async () => {
+    const fullPage = Array.from({ length: 100 }, (_, i) => ({
+      id: `full-${i + 1}`,
+      test_id: `FT-${i + 1}`,
+      title: `Full Test ${i + 1}`,
+      user_attempt_count: 0,
+      user_submitted_attempt_count: 0,
+      max_score: 40,
+    }));
+    window.api.getWith = vi.fn(async () => ({ items: fullPage }));
+
+    const { container } = render(<ListeningTestsBehavior />);
+    const alert = await screen.findByRole('alert');
+
+    expect(alert.textContent).toBe('Không tải được danh sách bài thi.');
+    expect(window.api.getWith).toHaveBeenCalledTimes(20);
+    expect(container.querySelector('#lt-grid')).toBeNull();
   });
 
   it('ListeningMiniTestBehavior fetches test_type=mini, avoids /40 denominator, filters on submitted attempts, stamps from=mini & dictation links', async () => {
@@ -184,12 +205,13 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
   it('ListeningPracticeBehavior loads overview tabs, sorts trap groups with Khác fallback, counts submitted attempts, and escapes XSS', async () => {
     window.api.getWith = vi.fn(async (url: string) => {
       if (url === '/api/listening/overview') {
-        return { practice_groups: { trap: 3, section: 1, curated: 0 } };
+        return { practice_groups: { trap: 4, section: 1, curated: 0 } };
       }
       return {
         items: [
           { id: 'pr-1', title: '<img onerror=1>', trap: 'Negation Flip', user_attempt_count: 2, user_submitted_attempt_count: 0 },
           { id: 'pr-2', title: 'Trap A1', trap: 'Number Confusion', user_attempt_count: 1, user_submitted_attempt_count: 1, user_best_score: 10 },
+          { id: 'pr-4', title: 'Trap A3', trap: 'Number Confusion', user_attempt_count: 0, user_submitted_attempt_count: 0 },
           { id: 'pr-3', title: 'Trap A2', trap: null, user_attempt_count: 0, user_submitted_attempt_count: 0 },
         ],
       };
@@ -201,7 +223,8 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
     expect(screen.getByRole('button', { name: /Theo bẫy/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Mô phỏng section/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Bài soạn riêng/ })).toBeNull();
-    expect(screen.getByText('Khác')).toBeTruthy();
+    const trapTitles = Array.from(container.querySelectorAll('.lp-group-title')).map((el) => el.textContent?.trim());
+    expect(trapTitles).toEqual(['Number Confusion2 bài', 'Khác1 bài', 'Negation Flip1 bài']);
     const first = container.querySelector('[data-test-id="pr-1"]') as HTMLElement;
     const second = container.querySelector('[data-test-id="pr-2"]') as HTMLElement;
     expect(first.getAttribute('data-status')).toBe('new');
@@ -229,8 +252,10 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
         { id: 'a b&c', title: 'Row One', available_modes: ['dictation', 'mcq'] },
         { id: 'row-empty', title: 'Row Two', available_modes: [] },
         { id: 'row-err', title: 'Row Three', available_modes: null },
+        { id: 'row-str', title: 'Row Four', available_modes: 'dictation' },
+        { id: 'row-missing', title: 'Row Five' },
       ],
-      total: 3,
+      total: 5,
     }));
     const browseView = render(<ListeningBrowseBehavior />);
     await screen.findByText('Row One');
@@ -239,6 +264,6 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
     expect(links).toContain('/listening/mcq?content_id=a%20b%26c');
     expect(links).not.toContain('/listening/gist?content_id=a%20b%26c');
     expect(screen.getByText('Chưa có dạng luyện nào cho bài này')).toBeTruthy();
-    expect(screen.getByText('Chưa đồng bộ được dạng luyện')).toBeTruthy();
+    expect(screen.getAllByText('Chưa đồng bộ được dạng luyện')).toHaveLength(3);
   });
 });
