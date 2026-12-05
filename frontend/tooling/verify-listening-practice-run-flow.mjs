@@ -207,6 +207,7 @@ check('reveal is available only after two confirmed misses and keeps alternative
   await run.page.getByText('Cũng chấp nhận: 19').isVisible()
     && await run.page.getByText('The speaker corrects the number.').isVisible());
 await run.page.getByRole('button', { name: '▶ Nghe cả bài' }).click();
+await run.page.locator('audio-player:not([segment-start]):not([segment-end])').waitFor({ timeout: 5000 });
 check('whole-clip toggle clears segment bounds on Q1',
   await run.page.locator('audio-player:not([segment-start]):not([segment-end])').count() === 1);
 await run.page.evaluate(() => {
@@ -221,6 +222,8 @@ await run.page.evaluate(() => {
 });
 await run.page.getByRole('button', { name: 'Câu tiếp theo →' }).click();
 await run.page.getByText('Choose <img src=x>.').waitFor();
+await run.page.locator('audio-player[segment-start="9"][segment-end="14"]:not([auto-loop])').waitFor({ timeout: 5000 });
+await run.page.waitForFunction(() => (window.__lprResetCalls || 0) >= 1, null, { timeout: 5000 });
 check('advancing to Q2 restores Q2 segment, rewinds to segment start, and leaves loop off',
   await run.page.locator('audio-player[segment-start="9"][segment-end="14"]:not([auto-loop])').count() === 1
     && await run.page.getByRole('button', { name: '▶ Nghe cả bài' }).isVisible()
