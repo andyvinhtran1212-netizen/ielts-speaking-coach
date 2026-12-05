@@ -247,24 +247,9 @@ describe('admin dictation-reports page', () => {
 
 
 describe('entry points — "Chép chính tả" buttons', () => {
-
-  const DICT_HREF =
-    /listening-test-dictation\.html\?test_id=\$\{encodeURIComponent\(t\.id\)\}/;
-
-  it('full-test list card adds a dictation button', () => {
-    assert.match(read('js', 'listening-tests-list.js'), DICT_HREF);
-  });
-
-  it('mini-test list card adds a dictation button', () => {
-    assert.match(read('js', 'listening-mini-test.js'), DICT_HREF);
-  });
-
-  it('skill-drill card adds a dictation button (whole-card link preserved)', () => {
-    const drills = read('js', 'listening-skills.js');
-    assert.match(drills, DICT_HREF);
-    // The main drill link still points at the player (regression guard).
-    assert.match(drills, /listening-test\.html\?id=\$\{encodeURIComponent\(t\.id\)\}/);
-  });
+  // LEGACYJS-0075 W5b: listening-tests-list.js, listening-mini-test.js, and
+  // listening-skills.js are deleted; Next dictation buttons on full, mini, and
+  // skill cards are verified in tests/react/listening-w5b-behavior.test.tsx.
 
   it('listening result panel links dictation to the finished test', () => {
     assert.match(read('pages', 'listening-test.html'), /id="res-dictation"/);

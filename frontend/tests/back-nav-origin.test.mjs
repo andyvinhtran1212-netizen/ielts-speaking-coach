@@ -194,10 +194,9 @@ describe('the callers stamp the origin', () => {
   test('the exam carries the origin through to the review page', () => {
     assert.match(EXAM_JS, /\/reading\/review\?attempt_id=[\s\S]{0,120}&from=' \+ originFromUrl\(\)/);
   });
-  test('both listening libraries tag their link into the player', () => {
-    assert.match(read('public', 'js', 'listening-tests-list.js'), /listening-test\.html\?id=\$\{[^}]+\}&from=full/);
-    assert.match(read('public', 'js', 'listening-mini-test.js'), /listening-test\.html\?id=\$\{[^}]+\}&from=mini/);
-  });
+  // LEGACYJS-0075 W5b: listening-tests-list.js & listening-mini-test.js are deleted;
+  // ?from=full and ?from=mini origin stamping on Next cards is verified in
+  // tests/react/listening-w5b-behavior.test.tsx.
   test('the listening player carries the origin through to its review page', () => {
     assert.match(LPLAYER_JS, /\/listening\/review\?attempt_id=[\s\S]{0,120}&from=' \+ originFromUrl\(\)/);
   });

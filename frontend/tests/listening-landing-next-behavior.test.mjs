@@ -17,7 +17,8 @@ const PROGRAMME_LIBRARY = read(
 );
 const LISTENING_CSS = read('public', 'css', 'listening.css');
 const HARD_NAV_GATE = read('tests', 'legacy-module-routes-need-hard-nav.test.mjs');
-const LEGACY = read('public', 'js', 'listening-landing.js');
+// LEGACYJS-0075 W5b: listening-landing.js is deleted; overview failure fallback
+// is verified in listening-library-loading-navigation.test.tsx + verify-listening-landing-flow.mjs.
 const PARITY_WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
 
 describe('/listening — native React behavior', () => {
@@ -123,10 +124,5 @@ describe('/listening — native React behavior', () => {
 
   test('runs its browser-backed flow unconditionally in the parity gate', () => {
     assert.match(PARITY_WORKFLOW, /node tooling\/verify-listening-landing-flow\.mjs/);
-  });
-
-  test('keeps the rollback fallback generic too', () => {
-    assert.match(LEGACY, /Không tải được số lượng bài\. Danh sách bên dưới vẫn mở được\./);
-    assert.doesNotMatch(LEGACY, /e && e\.message/);
   });
 });

@@ -18,7 +18,9 @@ const read = (...p) => readFileSync(join(__dirname, '..', ...p), 'utf8');
 const OVTSX = read('app', '(authed-admin)', '(overview)', 'admin', 'admin-overview.tsx');
 const OVHTML = read('pages', 'admin', 'index.html');
 const DRHTML = read('pages', 'admin', 'listening', 'dictation-reports.html');
-const ANJS = read('js', 'listening-analytics.js');
+// LEGACYJS-0075 W5b: listening-analytics.js is deleted; analytics mode labels,
+// weighted avg_score/completion, abandoned/in-progress labels, and scoredCount
+// footer are verified behaviorally in tests/react/listening-w5b-behavior.test.tsx.
 
 describe('dashboard admin — tile Listening', () => {
   test('render % đúng (avg 0..1 từ nguồn mới), không còn .toFixed(2) điểm thô', () => {
@@ -44,24 +46,5 @@ describe('dictation-reports — cột học viên + filter + drill-down', () => 
   });
   test('bấm row gọi endpoint detail (từng câu: điểm, học viên gõ, nghe, lỗi)', () => {
     assert.match(DRHTML, /id="dr-detail"/);
-  });
-});
-
-describe('listening-analytics (học viên) — nguồn mới', () => {
-  test('nhãn theo test_type, hết hệ exercise chết', () => {
-    assert.match(ANJS, /mini:\s+'Bài học \/ Mini test'/);
-    assert.doesNotMatch(ANJS, /'Chép chính tả'/);
-  });
-  test('recent hiện tiêu đề bài + trạng thái bỏ dở/đang làm thay vì 0%', () => {
-    assert.match(ANJS, /r\.status === 'abandoned' \? 'bỏ dở' : 'đang làm'/);
-    assert.match(ANJS, /r\.title \|\| MODE_LABELS\[r\.type\]/);
-  });
-  test('cột completion thay accuracy cũ', () => {
-    assert.match(ANJS, /r\.completion == null \? '—'/);
-  });
-  test('overall weight theo scored_count/attempts_count — không lấy count làm mẫu số (review P2)', () => {
-    assert.match(ANJS, /r\.avg_score \* r\.scored_count/);
-    assert.match(ANJS, /r\.completion \* r\.attempts_count/);
-    assert.match(ANJS, /trong \$\{scoredCount\} bài đã nộp/);
   });
 });

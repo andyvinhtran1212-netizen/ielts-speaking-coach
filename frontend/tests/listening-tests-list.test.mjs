@@ -21,7 +21,10 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const HTML_PATH = join(__dirname, '..', 'pages', 'listening-tests.html');
-const JS_PATH   = join(__dirname, '..', 'js', 'listening-tests-list.js');
+// LEGACYJS-0075 W5b: listening-tests-list.js is deleted; controller paging,
+// full-test metadata, submitted-attempt filters, ?from=full and dictation links
+// are verified behaviorally in tests/react/listening-w5b-behavior.test.tsx +
+// verify-listening-tests-flow.mjs.
 const HTML = readFileSync(HTML_PATH, 'utf8');
 // CSS của trang đã TÁCH khỏi khối <style> nội tuyến sang `css/listening-tests.css`
 // (2026-08-05) để route Next `/listening/tests` và bản legacy dùng CHUNG một
@@ -29,7 +32,6 @@ const HTML = readFileSync(HTML_PATH, 'utf8');
 // nếu không nó chỉ chứng minh "HTML không còn CSS" — đúng nhưng vô nghĩa.
 const PAGE_CSS = readFileSync(
   join(__dirname, '..', 'public', 'css', 'listening-tests.css'), 'utf8');
-const JS   = readFileSync(JS_PATH, 'utf8');
 
 
 describe('Sprint 13.5 — tests-list page contract', () => {
@@ -67,65 +69,9 @@ describe('Sprint 13.5 — tests-list page contract', () => {
   it('back-link points at /pages/listening.html', () => {
     assert.match(HTML, /href=["']\/listening["']/);
   });
-});
 
-
-describe('Sprint 13.5 — tests-list JS contract', () => {
-
-  it('boots Supabase via window.initSupabase (matches canonical ref)', () => {
-    assert.match(JS, /huwsmtubwulikhlmcirx\.supabase\.co/);
-    assert.match(JS, /sb_publishable_hvevBST9lgIWRd5ITHtUpA_SYjiX6Ao/);
-    assert.match(JS, /window\.initSupabase\(/);
-  });
-
-  it('pages through GET /api/listening/tests instead of one fixed page', () => {
-    // Was: one `?test_type=full&limit=50` call. The landing badge reports the
-    // whole published count, so a single page would promise 60 and render 50
-    // once the library passes the page size. Now a loop with limit+offset.
-    assert.match(JS, /from '\.\/listening-list-paging\.js'/);
-    assert.match(JS, /fetchAllTests\('full'/);
-  });
-
-  it('links each card to /pages/listening-test.html?id=<uuid>&from=full', () => {
-    // &from=full stamps the ORIGIN: the player is shared with the mini-test
-    // library, and its back button used to send mini takers to this full-test
-    // shelf. See back-nav-origin.test.mjs for the behaviour that consumes it.
-    assert.match(
-      JS,
-      /href=["']\/pages\/listening-test\.html\?id=\$\{encodeURIComponent\(t\.id\)\}&from=full["']/,
-    );
-  });
-
-  it('flips CTA label between "Bắt đầu test" and "Làm lại"', () => {
-    assert.match(JS, /Bắt đầu test/);
-    assert.match(JS, /Làm lại/);
-  });
-
-  it('escapes user-controlled text before insertion', () => {
-    // The renderCard fn must invoke esc() for title / test_id / themes.
-    assert.match(JS, /function esc\(/);
-    assert.match(JS, /esc\(t\.title/);
-    assert.match(JS, /esc\(t\.test_id/);
-  });
-
-  it('adds status filters and renders the truthful full-test structure', () => {
+  it('adds status filter buttons', () => {
     assert.match(HTML, /data-filter="new"/);
     assert.match(HTML, /data-filter="done"/);
-    assert.match(JS, /ACTIVE_FILTER/);
-    assert.match(JS, /4 sections/);
-    assert.match(JS, /40 câu/);
-    assert.match(JS, /~30 phút/);
-  });
-
-  it('bases completion on submitted attempts, not total attempts', () => {
-    assert.match(JS, /function hasSubmittedAttempt\(t\)/);
-    assert.match(JS, /t\.user_submitted_attempt_count/);
-    assert.doesNotMatch(JS, /const attempted = \(t\.user_attempt_count/);
-  });
-
-  it('keeps the test action primary and uses a labelled dictation action', () => {
-    assert.match(JS, /class="lt-card-cta" href="\/pages\/listening-test\.html/);
-    assert.match(JS, />Chép chính tả<\/a>/);
-    assert.doesNotMatch(JS, /✍️ Chép chính tả/);
   });
 });
