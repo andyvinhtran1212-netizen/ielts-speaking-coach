@@ -2218,3 +2218,278 @@ def test_r5_pre515_head_limit_filter_feedback_terminal_cas(env):
     assert ok_zero is False
     assert rel_calls == []
     assert db_r5.rpcs == []
+
+
+def test_k_d20d_r5_followups_overview_probe_reaper_release_and_completion_cas(env):
+    from routers import admin_overview
+    from services import instructor_workflow
+
+    # 1) [R5-M1] admin_overview._has_committed_essay_cols_sync propagates non-column DB/network errors
+    #    and get_admin_overview fails closed on essays_* + records partial_failures (never reads unfiltered).
+    env.store.tables["writing_essays"] = [
+        {
+            "id": str(uuid4()), "student_id": S1, "task_type": "task2", "status": "pending",
+            "created_at": "2026-12-04T05:00:00Z", "delivered_at": None,
+            "student_first_viewed_at": None, "deleted_at": None, "sitting_id": None,
+            "is_self_practice": True, "self_practice_committed": False,
+        },
+    ]
+    with patch.object(
+        writing_self_practice,
+        "has_committed_essay_columns",
+        side_effect=RuntimeError("503 Service Unavailable"),
+    ):
+        with patch.object(admin_overview, "supabase_admin", env.store):
+            with pytest.raises(RuntimeError, match="503 Service Unavailable"):
+                admin_overview._has_committed_essay_cols_sync()
+        with patch.object(admin_overview, "supabase_admin", env.store), \
+             patch("routers.admin_overview.require_admin", new=AsyncMock(return_value={"id": "admin-1"})):
+            with TestClient(app) as client:
+                ov_503 = client.get("/admin/overview", headers=_AUTH)
+                assert ov_503.status_code == 200
+                body_503 = ov_503.json()
+                assert body_503["skills"]["writing"]["essays_total"] == 0
+                assert body_503["skills"]["writing"]["essays_7d"] == 0
+                assert body_503["skills"]["writing"]["feedback_pending"] == 0
+                assert {"essays_recent", "essays_total", "essays_pending"}.issubset(
+                    set(body_503["partial_failures"])
+                )
+
+    # 2) [R5-M2] Committed self-practice essay fails grading & writing_jobs='failed', while
+    #    _mark_failed's fn_writing_self_practice_release raises transiently -> reaper reconciles
+    #    quota_events(state='committed') via compensating fn_writing_self_practice_release once.
+    req_id_r5 = str(uuid4())
+    sid_r5 = str(uuid4())
+    # Force _mark_failed's best-effort RPC to fail after setting essay & job to 'failed'.
+    essay_id_r5 = str(uuid4())
+    job_id_r5 = str(uuid4())
+    env.store.tables["writing_self_practice_quota_events"] = [{
+        "request_id": req_id_r5,
+        "user_id": U1,
+        "session_id": sid_r5,
+        "essay_id": essay_id_r5,
+        "quota_date": writing_self_practice._saigon_window()[0],
+        "state": "committed",
+        "lease_generation": 1,
+        "created_at": "2026-12-04T09:00:00+00:00",
+    }]
+    env.store.tables["writing_self_practice_daily_quota"] = [{
+        "user_id": U1,
+        "quota_date": writing_self_practice._saigon_window()[0],
+        "used_count": 1,
+    }]
+    env.store.tables["writing_essays"] = [{
+        "id": essay_id_r5,
+        "student_id": S1,
+        "task_type": "task2",
+        "prompt_text": "P",
+        "essay_text": _VALID_TEXT,
+        "status": "grading",
+        "is_self_practice": True,
+        "self_practice_committed": True,
+        "deleted_at": None,
+        "created_at": "2026-12-04T09:00:00+00:00",
+    }]
+    env.store.tables["writing_jobs"] = [{
+        "id": job_id_r5,
+        "essay_id": essay_id_r5,
+        "job_type": "analyze",
+        "status": "running",
+        "attempt_count": 3,
+        "max_attempts": 3,
+        "started_at": "2026-12-04T09:00:00+00:00",
+        "created_at": "2026-12-04T09:00:00+00:00",
+    }]
+    env.store.fail_rpc = "fn_writing_self_practice_release"
+    with patch.object(essay_service, "supabase_admin", env.store), \
+         patch.object(credits, "release_for_resource", return_value=None):
+        marked = essay_service._mark_failed(
+            essay_id_r5, job_id_r5, RuntimeError("grader down"), kind="UnexpectedError",
+            expected_job_status="running", expected_attempt_count=3,
+            expected_started_at="2026-12-04T09:00:00+00:00", enforce_cas=True,
+        )
+    assert marked is True
+    assert env.store.tables["writing_jobs"][0]["status"] == "failed"
+    assert env.store.tables["writing_essays"][0]["status"] == "failed"
+    assert env.store.tables["writing_self_practice_quota_events"][0]["state"] == "committed"
+    assert env.store.tables["writing_self_practice_daily_quota"][0]["used_count"] == 1
+
+    env.store.fail_rpc = None
+    env.store.calls.clear()
+    with patch.object(essay_service, "supabase_admin", env.store), \
+         patch.object(essay_service, "observe_writing_batch", new=AsyncMock()):
+        asyncio.run(essay_service.reap_stuck_grading_jobs(now=datetime.now(timezone.utc) + timedelta(hours=1)))
+    assert env.store.tables["writing_self_practice_quota_events"][0]["state"] == "refunded"
+    assert env.store.tables["writing_self_practice_daily_quota"][0]["used_count"] == 0
+    release_rpcs = [c for c in env.store.calls if c["table"] == "fn_writing_self_practice_release" and c["op"] == "rpc"]
+    assert len(release_rpcs) == 1
+    assert release_rpcs[0]["payload"]["p_essay_id"] == essay_id_r5
+
+    # Idempotent on subsequent sweep: already refunded -> zero extra RPC calls.
+    env.store.calls.clear()
+    with patch.object(essay_service, "supabase_admin", env.store), \
+         patch.object(essay_service, "observe_writing_batch", new=AsyncMock()):
+        asyncio.run(essay_service.reap_stuck_grading_jobs(now=datetime.now(timezone.utc) + timedelta(hours=2)))
+    assert [c for c in env.store.calls if c["table"] == "fn_writing_self_practice_release"] == []
+
+    # 2b) [R5-M2 / PRRT_kwDOR6Uds86_0tSf] Pagination past 100 newer already-refunded failed essays:
+    #     100 newer failed self-practice essays ('refunded') + 1 oldest failed essay still 'committed'
+    #     -> reaper paginates to page 2 and refunds the 101st essay cleanly.
+    env.store.tables["writing_jobs"] = []
+    oldest_failed_id = str(uuid4())
+    newest_100_essays = []
+    newest_100_evts = []
+    for idx in range(100):
+        eid_i = str(uuid4())
+        ts_i = f"2026-12-04T10:{idx // 60:02d}:{idx % 60:02d}+00:00"
+        newest_100_essays.append({
+            "id": eid_i,
+            "student_id": S1,
+            "task_type": "task2",
+            "prompt_text": f"P-{idx}",
+            "essay_text": _VALID_TEXT,
+            "status": "failed",
+            "is_self_practice": True,
+            "self_practice_committed": True,
+            "deleted_at": None,
+            "created_at": ts_i,
+        })
+        newest_100_evts.append({
+            "request_id": str(uuid4()),
+            "user_id": U1,
+            "session_id": sid_r5,
+            "essay_id": eid_i,
+            "quota_date": writing_self_practice._saigon_window()[0],
+            "state": "refunded",
+            "lease_generation": 1,
+            "created_at": ts_i,
+        })
+    oldest_essay = {
+        "id": oldest_failed_id,
+        "student_id": S1,
+        "task_type": "task2",
+        "prompt_text": "P-oldest",
+        "essay_text": _VALID_TEXT,
+        "status": "failed",
+        "is_self_practice": True,
+        "self_practice_committed": True,
+        "deleted_at": None,
+        "created_at": "2026-12-04T08:00:00+00:00",
+    }
+    oldest_evt = {
+        "request_id": str(uuid4()),
+        "user_id": U1,
+        "session_id": sid_r5,
+        "essay_id": oldest_failed_id,
+        "quota_date": writing_self_practice._saigon_window()[0],
+        "state": "committed",
+        "lease_generation": 1,
+        "created_at": "2026-12-04T08:00:00+00:00",
+    }
+    env.store.tables["writing_essays"] = newest_100_essays + [oldest_essay]
+    env.store.tables["writing_self_practice_quota_events"] = newest_100_evts + [oldest_evt]
+    env.store.tables["writing_self_practice_daily_quota"] = [{
+        "user_id": U1,
+        "quota_date": writing_self_practice._saigon_window()[0],
+        "used_count": 2,
+    }]
+    env.store.calls.clear()
+    with patch.object(essay_service, "supabase_admin", env.store), \
+         patch.object(essay_service, "observe_writing_batch", new=AsyncMock()):
+        asyncio.run(essay_service.reap_stuck_grading_jobs(now=datetime.now(timezone.utc) + timedelta(hours=3)))
+    assert oldest_evt["state"] == "refunded"
+    assert env.store.tables["writing_self_practice_daily_quota"][0]["used_count"] == 1
+    paginated_rpcs = [c for c in env.store.calls if c["table"] == "fn_writing_self_practice_release" and c["op"] == "rpc"]
+    assert [c["payload"]["p_essay_id"] for c in paginated_rpcs] == [oldest_failed_id]
+
+    # 3) [R5-M3] Completion CAS guard: if final writing_jobs completion update returns 0 rows
+    #    after claim+fence (reaper/worker superseded right before comp_q), skip assignment sync,
+    #    credit settlement, and instructor review creation.
+    e_comp = str(uuid4())
+    j_comp = str(uuid4())
+    comp_state = {
+        "writing_essays": [{
+            "id": e_comp, "student_id": S1, "task_type": "task2", "prompt_text": "P",
+            "essay_text": _VALID_TEXT, "analysis_level": 3, "grading_tier": "instructor",
+            "instructor_ai_tier": "standard", "form_of_address": "em", "selected_model": "gemini-2.5-pro",
+            "status": "pending", "is_self_practice": False, "deleted_at": None, "current_version": 0,
+        }],
+        "writing_jobs": [{
+            "id": j_comp, "essay_id": e_comp, "job_type": "analyze", "status": "queued",
+            "attempt_count": 0, "max_attempts": 3, "started_at": None, "created_at": "2026-12-04T00:00:00Z",
+        }],
+        "writing_feedback": [],
+        "students": [{"id": S1, "user_id": U1}],
+    }
+
+    class _CompLossQuery:
+        def __init__(self, tbl):
+            self._t, self._op, self._p, self._f = tbl, "select", None, []
+        def select(self, *_a, **_k): self._op = "select"; return self
+        def insert(self, p): self._op = "insert"; self._p = p; return self
+        def update(self, p): self._op = "update"; self._p = p; return self
+        def delete(self): self._op = "delete"; return self
+        def eq(self, c, v): self._f.append(("eq", c, v)); return self
+        def in_(self, c, vs): self._f.append(("in_", c, set(vs))); return self
+        def is_(self, c, v): self._f.append(("is_", c, v)); return self
+        def lt(self, c, v): self._f.append(("lt", c, v)); return self
+        def order(self, *_a, **_k): return self
+        def limit(self, *_a, **_k): return self
+        def _match(self, r):
+            for op, c, v in self._f:
+                rv = r.get(c)
+                if op == "eq" and rv != v: return False
+                if op == "in_" and rv not in v: return False
+                if op == "is_" and ((v == "null" and rv is not None) or (v != "null" and rv != v)): return False
+            return True
+        def execute(self):
+            rows = comp_state.get(self._t, [])
+            if self._t == "writing_jobs" and self._op == "update" and (self._p or {}).get("status") == "completed":
+                return SimpleNamespace(data=[])
+            if self._op == "insert":
+                rec = dict(self._p); rows.append(rec); return SimpleNamespace(data=[rec])
+            if self._op == "update":
+                out = []
+                for r in rows:
+                    if self._match(r):
+                        r.update(dict(self._p)); out.append(dict(r))
+                return SimpleNamespace(data=out)
+            if self._op == "delete":
+                return SimpleNamespace(data=[])
+            return SimpleNamespace(data=[dict(r) for r in rows if self._match(r)])
+
+    class _CompLossDB:
+        def table(self, name):
+            return _CompLossQuery("writing_feedback" if name == "writing_feedback_current" else name)
+
+    class _GraderOk:
+        async def grade_essay(self, _cfg):
+            from models.writing_feedback import WritingFeedback
+            fb = WritingFeedback(
+                overallBandScore=7.0, overallBandScoreSummary="OK",
+                keyTakeaways={"strengths": ["s"], "areasForImprovement": ["a"]},
+                criteriaFeedback={
+                    "mainCriterion": {"title": "TR", "explanation": ".", "feedback": ".", "bandScore": 7},
+                    "coherenceCohesion": {"title": "CC", "explanation": ".", "feedback": ".", "bandScore": 7},
+                    "lexicalResource": {"title": "LR", "explanation": ".", "feedback": ".", "bandScore": 7},
+                    "grammaticalRange": {"title": "GRA", "explanation": ".", "feedback": ".", "bandScore": 7},
+                },
+                mistakeAnalysis=[], aiContentAnalysis={"likelihood": 5, "explanation": "ok"}, improvedEssay="imp",
+            )
+            return SimpleNamespace(
+                feedback=fb, model_used="gemini-2.5-pro", grading_tier="instructor",
+                tier_metadata={}, prompt_version="v1", tokens_input=10, tokens_output=10,
+                cost_usd=0.01, grading_duration_ms=100,
+            )
+
+    side_effects: list[str] = []
+    with patch.object(essay_service, "supabase_admin", _CompLossDB()), \
+         patch.object(essay_service, "get_grader", return_value=_GraderOk()), \
+         patch.object(essay_service, "get_recurring_patterns", return_value=None), \
+         patch.object(essay_service, "get_band_trajectory", return_value=None), \
+         patch.object(essay_service.writing_assignment_status_sync, "mark_assignment_graded", side_effect=lambda *a: side_effects.append("assign")), \
+         patch.object(essay_service, "_settle_writing_credit_after_grade", side_effect=lambda *a, **k: side_effects.append("credit")), \
+         patch.object(instructor_workflow, "create_review", side_effect=lambda *a: side_effects.append("review")), \
+         patch.object(essay_service, "observe_writing_background", new=AsyncMock()):
+        asyncio.run(essay_service._bg_grade_essay(e_comp, j_comp, cas_queued=True))
+    assert side_effects == []

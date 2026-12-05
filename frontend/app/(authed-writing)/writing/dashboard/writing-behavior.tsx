@@ -2661,14 +2661,14 @@ export function WritingBehavior() {
           return;
         }
         if (ev.key === 'Escape' && !ms.room && !$('submit-modal')?.classList.contains('hidden')) {
-          if (textarea?.value) saveDraft(ms);
+          if (textarea?.value || ms.selfPractice) saveDraft(ms);
           closeModal(ms);
         }
       });
 
       // Modal wiring — dùng ms (modal state) duy nhất
       on(modalClose, 'click', () => {
-        if (textarea && textarea.value) {
+        if ((textarea && textarea.value) || ms.selfPractice) {
           saveDraft(ms);
         }
         closeModal(ms);

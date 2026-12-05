@@ -1364,7 +1364,14 @@ async def _bg_grade_essay(
         )
         if has_claimed_row:
             comp_q = comp_q.eq("started_at", persist_ts)
-        comp_q.execute()
+        comp_res = comp_q.execute()
+        if has_claimed_row and not (comp_res.data or []):
+            logger.warning(
+                "[grade %s] job=%s lost completion fence before assignment/credit/review side effects",
+                essay_id,
+                job_id,
+            )
+            return
 
         # W-ASSIGN-STATUS — the linked assignment follows the essay to
         # 'graded' (+ graded_at). Called only after every grade write above
@@ -1668,6 +1675,118 @@ def _reap_uncommitted_self_practice_orphans_sync(now: datetime) -> None:
             logger.warning("[writing-reaper] expired reservation sweep skipped: %s", exc)
 
 
+def _reap_failed_self_practice_quota_sync(page_size: int = 100, max_releases: int = 100) -> None:
+    """R5-M2: Compensating reconciliation for committed self-practice essays whose
+    AI grading already transitioned to terminal status='failed' (including
+    writing_jobs='failed') while the best-effort fn_writing_self_practice_release
+    RPC in _mark_failed failed transiently.
+
+    Paginates across failed essays so max_releases caps ONLY outstanding quota
+    refunds rather than stopping after 100 already-refunded historical essays."""
+    from services.writing_self_practice import is_missing_column_error
+
+    seen_essay_ids: set[str] = set()
+    released_eids: set[str] = set()
+    offset = 0
+
+    while len(released_eids) < max_releases:
+        try:
+            q = (
+                supabase_admin.table("writing_essays")
+                .select("id, is_self_practice, self_practice_committed, status, deleted_at")
+                .eq("is_self_practice", True)
+                .eq("self_practice_committed", True)
+                .eq("status", "failed")
+                .is_("deleted_at", "null")
+                .order("created_at", desc=True)
+            )
+            q = q.limit(page_size) if offset == 0 else q.range(offset, offset + page_size - 1)
+            failed_rows = q.execute().data or []
+        except Exception as exc:  # noqa: BLE001 — pre-515 DBs or transient error must not fail reaper
+            if (
+                not is_missing_column_error(exc, "is_self_practice")
+                and not is_missing_column_error(exc, "self_practice_committed")
+            ):
+                logger.warning("[writing-reaper] failed self-practice essay scan skipped: %s", exc)
+            return
+
+        if not failed_rows:
+            break
+
+        page_new_ids: list[str] = []
+        page_new_seen = False
+        for row in failed_rows:
+            eid = row.get("id")
+            if not eid:
+                continue
+            eid_str = str(eid)
+            if eid_str in seen_essay_ids:
+                continue
+            seen_essay_ids.add(eid_str)
+            page_new_seen = True
+            if (
+                row.get("is_self_practice") is True
+                and row.get("self_practice_committed") is True
+                and row.get("status") == "failed"
+                and row.get("deleted_at") is None
+            ):
+                page_new_ids.append(eid_str)
+
+        if not page_new_seen:
+            break
+
+        if page_new_ids:
+            page_id_set = set(page_new_ids)
+            try:
+                pending_evts = (
+                    supabase_admin.table("writing_self_practice_quota_events")
+                    .select("request_id, essay_id, state")
+                    .eq("state", "committed")
+                    .in_("essay_id", page_new_ids)
+                    .execute()
+                ).data or []
+            except Exception as exc:  # noqa: BLE001
+                msg = str(exc).lower()
+                if not (
+                    "writing_self_practice_quota_events" in msg
+                    and ("does not exist" in msg or "could not find" in msg or "pgrst205" in msg or "42p01" in msg)
+                ):
+                    logger.warning("[writing-reaper] committed quota_events lookup skipped: %s", exc)
+                return
+
+            for evt in pending_evts:
+                if len(released_eids) >= max_releases:
+                    break
+                eid = evt.get("essay_id")
+                if evt.get("state") != "committed" or not eid:
+                    continue
+                eid_str = str(eid)
+                if eid_str not in page_id_set or eid_str in released_eids:
+                    continue
+                released_eids.add(eid_str)
+                try:
+                    supabase_admin.rpc("fn_writing_self_practice_release", {
+                        "p_request_id": None,
+                        "p_lease_generation": None,
+                        "p_essay_id": eid_str,
+                    }).execute()
+                except Exception as exc:  # noqa: BLE001
+                    msg = str(exc).lower()
+                    if (
+                        "fn_writing_self_practice_release" in msg
+                        and ("does not exist" in msg or "could not find" in msg or "pgrst202" in msg or "42883" in msg)
+                    ):
+                        return
+                    logger.warning(
+                        "[writing-reaper] compensating quota release failed essay=%s: %s",
+                        eid_str, exc,
+                    )
+
+        if len(failed_rows) < page_size:
+            break
+        offset += page_size
+
+
 async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
     """Recover grading jobs orphaned by a process death (Railway restart / OOM /
     hard timeout). A BG task killed mid-grade leaves the job 'running'/'queued'
@@ -1842,6 +1961,7 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
             summary["skipped"] += 1
 
     await asyncio.to_thread(_reap_uncommitted_self_practice_orphans_sync, now)
+    await asyncio.to_thread(_reap_failed_self_practice_quota_sync)
 
     # Snapshot after ALL recovery attempts: no delay to this sweep's writes.
     # Reporting still extends total sweep duration by its bounded async work.
