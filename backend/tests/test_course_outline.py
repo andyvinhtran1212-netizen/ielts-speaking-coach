@@ -170,3 +170,231 @@ def test_the_home_page_is_unchanged_until_lessons_exist(monkeypatch):
     assert out["next_lesson"] is None
     assert st._next_lesson_tables_exist() is False
     assert st.derive_state(has_class=False, access=[{"kind": "online", "state": "active"}], orders_open=[]) == "learning"
+
+
+def test_completed_course_surfaces_when_all_published_lessons_are_done(two_courses):
+    two_courses.tables["course_lesson_progress"] = [
+        prog(L1, done=True),
+        {**prog(L2, done=True), "completed_at": "2026-11-24T10:00:00+00:00"},
+        {**prog("22222222-0000-0000-0000-000000000006", done=True), "completed_at": "2026-11-22T10:00:00+00:00"},
+    ]
+    next_card, completed = st._course_state_for(USER["id"])
+    assert next_card is None
+    assert completed == {
+        "course_code": "C1",
+        "course_name": "Khoá 1",
+        "lesson_count": 2,
+        "href": "/course?course=C1",
+    }
+
+
+def test_unfinished_second_course_wins_over_completed_first_course(two_courses):
+    two_courses.tables["course_lesson_progress"] = [prog(L1, done=True), prog(L2, done=True)]
+    next_card, completed = st._course_state_for(USER["id"])
+    assert next_card is not None and next_card["course_code"] == "C2"
+    assert completed is None
+
+
+# ── D-022: openable practice counts & non-video completion hook ──────────
+
+
+class _MutableQ:
+    def __init__(self, db, name):
+        self.db, self.name = db, name
+        self.filters, self.op, self.payload = [], None, None
+
+    def select(self, *_a, **_k): self.op = "select"; return self
+    def eq(self, f, v): self.filters.append(("eq", f, v)); return self
+    def in_(self, f, v): self.filters.append(("in", f, list(v))); return self
+    def is_(self, f, v): self.filters.append(("is", f, v)); return self
+    def limit(self, *_a): return self
+    def order(self, *_a): return self
+    def range(self, *_a): return self
+    def insert(self, payload): self.op = "insert"; self.payload = dict(payload); return self
+    def update(self, payload): self.op = "update"; self.payload = dict(payload); return self
+
+    def execute(self):
+        rows = self.db.tables.setdefault(self.name, [])
+        if self.op == "insert":
+            if self.name == "course_lesson_progress" and any(
+                r.get("user_id") == self.payload.get("user_id")
+                and r.get("lesson_id") == self.payload.get("lesson_id")
+                for r in rows
+            ):
+                raise RuntimeError("duplicate key value violates unique constraint")
+            rows.append(self.payload)
+            return type("R", (), {"data": [self.payload], "count": 1})()
+
+        def _matches(r):
+            for k, f, v in self.filters:
+                if k == "eq" and r.get(f) != v:
+                    return False
+                if k == "in" and r.get(f) not in v:
+                    return False
+                if k == "is":
+                    if v == "null" and r.get(f) is not None:
+                        return False
+                    if v != "null" and r.get(f) != v:
+                        return False
+            return True
+
+        matched = [r for r in rows if _matches(r)]
+        if self.op == "update":
+            for r in matched:
+                r.update(self.payload)
+            return type("R", (), {"data": [dict(r) for r in matched], "count": len(matched)})()
+        return type("R", (), {"data": [dict(r) for r in matched], "count": len(matched)})()
+
+
+class _MutableDb:
+    def __init__(self, **tables):
+        self.tables = tables
+
+    def table(self, name): return _MutableQ(self, name)
+
+
+def test_count_questions_ignores_unpublished_or_course_banks(monkeypatch):
+    db = _MutableDb(
+        quiz_banks=[
+            {"id": "b-open", "code": "B-OPEN", "skill_area": "grammar", "is_published": True},
+            {"id": "b-draft", "code": "B-DRAFT", "skill_area": "vocab", "is_published": False},
+            {"id": "b-course", "code": "B-COURSE", "skill_area": "course", "is_published": True},
+        ],
+        quiz_questions=[
+            {"id": "q1", "bank_id": "b-open"},
+            {"id": "q2", "bank_id": "b-open"},
+            {"id": "q3", "bank_id": "b-draft"},
+            {"id": "q4", "bank_id": "b-course"},
+        ],
+    )
+    monkeypatch.setattr(outline, "supabase_admin", db)
+    assert outline._count_questions("b-open") == 2
+    assert outline._count_questions("b-draft") is None
+    assert outline._count_questions("b-course") is None
+    assert outline._count_questions("missing") is None
+    assert outline._count_questions(None) is None
+
+
+def test_complete_non_video_lessons_requires_matching_source_lesson_and_preserves_first_completed_at(monkeypatch):
+    existing_stamp = "2026-11-01T00:00:00+00:00"
+    db = _MutableDb(
+        quiz_banks=[
+            {"id": "b-open", "code": "B1", "skill_area": "vocab", "is_published": True},
+            {"id": "b-course", "code": "BC", "skill_area": "course", "is_published": True},
+        ],
+        course_lessons=[
+            lesson(1, "B01", video_source=None, practice_bank_id="b-open"),
+            lesson(2, "B02", video_source="youtube", video_ref="dQw4w9WgXcQ", practice_bank_id="b-open"),
+            lesson(3, "B03", video_source="private_host", video_ref="p/x.mp4", practice_bank_id="b-open"),
+            lesson(4, "B04", video_source=None, practice_bank_id="b-open", is_published=False),
+            lesson(5, "B05", course_id=C2, video_source=None, practice_bank_id="b-open"),
+            lesson(6, "B06", video_source=None, practice_bank_id="b-course"),
+        ],
+        course_lesson_progress=[],
+    )
+    monkeypatch.setattr(ent, "has_course_access", lambda uid, cid: cid == COURSE)
+
+    # Without source course_lesson_id (e.g., Grammar/Vocab self-study outside lesson), nothing changes.
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", db=db) == 0
+    assert db.tables["course_lesson_progress"] == []
+
+    # Shared practice bank across L1 & L3: completing from L1 marks ONLY L1 (never L3).
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", course_lesson_id=L1, db=db) == 1
+    by_lid = {r["lesson_id"]: r for r in db.tables["course_lesson_progress"]}
+    assert L1 in by_lid and by_lid[L1]["completed_at"] is not None
+    assert L3 not in by_lid
+
+    # Preserves first completed_at on repeated / concurrent writes (FR-046).
+    first_stamp = by_lid[L1]["completed_at"]
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", course_lesson_id=L1, db=db) == 0
+    assert by_lid[L1]["completed_at"] == first_stamp
+
+    # Existing row with completed_at already set (L3) keeps earlier timestamp even on direct update race.
+    db.tables["course_lesson_progress"].append(
+        {"user_id": USER["id"], "lesson_id": L3, "video_position_seconds": 0,
+         "max_position_seconds": 0, "completed_at": existing_stamp, "opened_at": None},
+    )
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", course_lesson_id=L3, db=db) == 0
+    assert next(r for r in db.tables["course_lesson_progress"] if r["lesson_id"] == L3)["completed_at"] == existing_stamp
+
+    # Concurrent insert race on an open row with completed_at=None updates atomically once, never twice.
+    L7 = "22222222-0000-0000-0000-000000000007"
+    db.tables["course_lessons"].append(lesson(7, "B07", video_source=None, practice_bank_id="b-open"))
+    db.tables["course_lesson_progress"].append(
+        {"user_id": USER["id"], "lesson_id": L7, "video_position_seconds": 0,
+         "max_position_seconds": 0, "completed_at": None, "opened_at": existing_stamp},
+    )
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", course_lesson_id=L7, db=db) == 1
+    won_stamp = next(r for r in db.tables["course_lesson_progress"] if r["lesson_id"] == L7)["completed_at"]
+    assert won_stamp is not None
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", course_lesson_id=L7, db=db) == 0
+    assert next(r for r in db.tables["course_lesson_progress"] if r["lesson_id"] == L7)["completed_at"] == won_stamp
+
+    # YouTube, unpublished, no-access C2, wrong bank, and 'course' bank are all ignored.
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", course_lesson_id=L2, db=db) == 0
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", course_lesson_id=L4, db=db) == 0
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", course_lesson_id="22222222-0000-0000-0000-000000000005", db=db) == 0
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-course", course_lesson_id="22222222-0000-0000-0000-000000000006", db=db) == 0
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "other-bank", course_lesson_id=L3, db=db) == 0
+
+
+def test_complete_non_video_lesson_raises_503_when_insert_fails_and_update_touches_zero_rows(monkeypatch):
+    from fastapi import HTTPException
+
+    L8 = "22222222-0000-0000-0000-000000000008"
+    L9 = "22222222-0000-0000-0000-000000000009"
+    db = _MutableDb(
+        quiz_banks=[{"id": "b-open", "code": "VOCAB-1", "skill_area": "vocab", "is_published": True}],
+        course_lessons=[
+            lesson(8, "B08", video_source=None, practice_bank_id="b-open"),
+            lesson(9, "B09", video_source=None, practice_bank_id="b-open"),
+        ],
+        course_lesson_progress=[],
+    )
+    monkeypatch.setattr(ent, "has_course_access", lambda uid, cid: cid == COURSE)
+
+    orig_table = db.table
+
+    class _InsertErrorQuery:
+        def __init__(self, inner):
+            self._inner = inner
+            self._op = None
+
+        def select(self, *a, **k): self._op = "select"; self._inner.select(*a, **k); return self
+        def insert(self, *a, **k): self._op = "insert"; self._inner.insert(*a, **k); return self
+        def update(self, *a, **k): self._op = "update"; self._inner.update(*a, **k); return self
+        def eq(self, *a, **k): self._inner.eq(*a, **k); return self
+        def is_(self, *a, **k): self._inner.is_(*a, **k); return self
+        def in_(self, *a, **k): self._inner.in_(*a, **k); return self
+        def execute(self):
+            if self._op == "insert":
+                raise RuntimeError("transient db error on insert")
+            return self._inner.execute()
+
+    # 1. Insert fails before creating a row, fallback update touches 0 rows, re-read shows no completed_at -> raises 503.
+    monkeypatch.setattr(db, "table", lambda name: _InsertErrorQuery(orig_table(name)) if name == "course_lesson_progress" else orig_table(name))
+    with pytest.raises(HTTPException) as exc:
+        outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", course_lesson_id=L8, db=db)
+    assert exc.value.status_code == 503
+    assert db.tables["course_lesson_progress"] == []
+
+    # 2. Insert hits duplicate conflict when a concurrent writer already stamped completed_at -> preserves stamp and returns 0.
+    db.tables["course_lesson_progress"].append(
+        {"user_id": USER["id"], "lesson_id": L9, "completed_at": "2026-12-01T00:00:00+00:00"},
+    )
+    # Bypass initial select once to force the insert conflict -> 0-row update -> re-read confirmation path.
+    select_calls = {"n": 0}
+
+    class _ConflictAfterSelectQuery(_InsertErrorQuery):
+        def execute(self):
+            if self._op == "select":
+                select_calls["n"] += 1
+                if select_calls["n"] == 1:
+                    return type("Res", (), {"data": []})()
+            if self._op == "insert":
+                raise RuntimeError("duplicate key value violates unique constraint")
+            return self._inner.execute()
+
+    monkeypatch.setattr(db, "table", lambda name: _ConflictAfterSelectQuery(orig_table(name)) if name == "course_lesson_progress" else orig_table(name))
+    assert outline.complete_non_video_lessons_for_bank(USER["id"], "b-open", course_lesson_id=L9, db=db) == 0
+    assert db.tables["course_lesson_progress"][0]["completed_at"] == "2026-12-01T00:00:00+00:00"

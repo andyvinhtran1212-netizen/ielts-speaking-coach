@@ -1,5 +1,5 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ResultGradingSource } from '@/components/ui/result/result-grading-source';
 import { ResultNextSteps } from '@/components/ui/result/result-next-steps';
@@ -38,6 +38,21 @@ describe('ResultNextSteps', () => {
     rerender(<ResultNextSteps exits={[exits[2]]} />);
     expect(screen.queryByRole('link', { name: 'Làm lại' })).toBeNull();
     expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  });
+
+  it('renders an action button exit when onClick is given without href', () => {
+    const onRetry = vi.fn();
+    render(
+      <ResultNextSteps
+        exits={[
+          { key: 'retry', label: 'Luyện lại chủ đề này', onClick: onRetry },
+          exits[2],
+        ]}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Luyện lại chủ đề này' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('link', { name: 'Bài tiếp' }).getAttribute('href')).toBe('/writing/dashboard');
   });
 });
 

@@ -17,6 +17,7 @@ import {
   speakingTopicsQuery,
   topicMatches,
 } from '@/lib/admin-speaking-topics-model.mjs';
+import { contentSkillHref } from '@/lib/admin-content-skill-model.mjs';
 
 import type { QuestionDraft, QuestionSnapshot, SpeakingQuestion, SpeakingTopic, TopicAction, TopicDraft } from './admin-speaking-topics-types';
 
@@ -72,7 +73,8 @@ function actionCopy(action: TopicAction | null) {
   return { title: count > 1 ? `Xóa ${count} topic?` : 'Xóa topic này?', description: 'Topic và toàn bộ câu hỏi liên quan sẽ bị xóa vĩnh viễn.', button: count > 1 ? 'Xóa các topic' : 'Xóa topic', danger: true };
 }
 
-export function AdminSpeakingTopics() {
+export function AdminSpeakingTopics({ embedded = false, hideBulkImport = false, secondaryCreate = false }: { embedded?: boolean; hideBulkImport?: boolean; secondaryCreate?: boolean } = {}) {
+  const hideBulk = Boolean(hideBulkImport || embedded);
   const profile = useAdminProfile();
   const router = useRouter();
   const params = useSearchParams();
@@ -112,8 +114,10 @@ export function AdminSpeakingTopics() {
   const visibleSelected = visibleRows.length > 0 && visibleRows.every((row) => selected.has(row.id));
 
   const navigate = useCallback((nextPart: 1 | 2 | 3, nextSearch = search, topicId: string | null = selectedId) => {
-    router.replace(`/admin/speaking/topics?${speakingTopicsQuery(nextPart, nextSearch, topicId)}`, { scroll: false });
-  }, [router, search, selectedId]);
+    const q = speakingTopicsQuery(nextPart, nextSearch, topicId);
+    const target = embedded ? `${contentSkillHref('speaking', 'items')}${q ? `&${q}` : ''}` : `/admin/speaking/topics?${q}`;
+    router.replace(target, { scroll: false });
+  }, [embedded, router, search, selectedId]);
 
   const detailKeyDown = useDisclosureFocus({
     identity: selectedTopic ? `${profile.id}:${selectedTopic.id}` : null,
@@ -431,8 +435,9 @@ export function AdminSpeakingTopics() {
     return row.isActive && window !== null && today >= window[0] && today <= window[1];
   }).length;
 
-  return <main className="ast-shell">
-    <header className="ast-header"><div><p className="acd-eyebrow">Speaking · Content operations</p><h1>Topics & questions</h1><p>Quản lý thư viện câu hỏi theo Part, kiểm soát AI và giữ mọi trạng thái khớp dữ liệu máy chủ.</p></div><a className="adm-btn-secondary" href="/admin/speaking">← Speaking workspace</a></header>
+  const Shell = embedded ? 'div' : 'main';
+  return <Shell className="ast-shell">
+    {!embedded && <header className="ast-header"><div><p className="acd-eyebrow">Speaking · Content operations</p><h1>Topics & questions</h1><p>Quản lý thư viện câu hỏi theo Part, kiểm soát AI và giữ mọi trạng thái khớp dữ liệu máy chủ.</p></div><a className="adm-btn-secondary" href="/admin/speaking">← Speaking workspace</a></header>}
 
     <section className="ast-overview" aria-label="Tổng quan thư viện">
       <div><span>Tổng topic</span><strong>{rows.length}</strong><small>{rows.filter((row) => row.isActive).length} đang bật</small></div>
@@ -452,7 +457,7 @@ export function AdminSpeakingTopics() {
 
     <section className="ast-toolbar" aria-label="Tìm kiếm và thao tác">
       <form onSubmit={(event) => { event.preventDefault(); applySearch(); }}><label htmlFor="ast-search">Tìm topic</label><div><input id="ast-search" value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)} placeholder="Tên hoặc category…" /><button className="adm-btn-secondary" type="submit">Tìm</button>{search && <button className="adm-btn-secondary" type="button" onClick={() => { setSearchDraft(''); navigate(part, '', selectedId); }}>Xóa lọc</button>}</div></form>
-      <div className="ast-toolbar__actions"><button className="adm-btn-secondary" type="button" onClick={() => setBulkOpen(true)}>Thêm hàng loạt</button><button className="adm-btn-primary" type="button" onClick={() => openTopicEditor(null)}>+ Thêm topic</button></div>
+      <div className="ast-toolbar__actions">{!hideBulk && <button className="adm-btn-secondary" type="button" onClick={() => setBulkOpen(true)}>Thêm hàng loạt</button>}<button className={secondaryCreate ? 'adm-btn-secondary' : 'adm-btn-primary'} type="button" onClick={() => openTopicEditor(null)}>{secondaryCreate ? 'Tạo chủ đề lẻ' : '+ Thêm topic'}</button></div>
     </section>
 
     {selectedRows.length > 0 && <section className="ast-bulkbar" aria-label="Thao tác hàng loạt"><span><strong>{selectedRows.length}</strong> topic đã chọn</span><div><button className="adm-btn-secondary adm-btn-sm" disabled={busy || selectedRows.some((row) => row.questionMetadataLookupFailed)} type="button" onClick={() => setConfirming({ kind: 'bulk-generate', topics: selectedRows, mode: 'missing_only' })}>AI sinh khi trống</button><button className="adm-btn-danger adm-btn-sm" disabled={busy} type="button" onClick={() => setConfirming({ kind: 'bulk-generate', topics: selectedRows, mode: 'replace_all' })}>AI thay toàn bộ</button><button className="adm-btn-danger adm-btn-sm" disabled={busy} type="button" onClick={() => setConfirming({ kind: 'bulk-delete', topics: selectedRows })}>Xóa</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setSelected(new Set())}>Bỏ chọn</button></div></section>}
@@ -485,8 +490,8 @@ export function AdminSpeakingTopics() {
       <div className="ast-form"><Field label="Nội dung câu hỏi"><textarea autoFocus rows={4} value={questionForm.text} onChange={(event) => setQuestionForm({ ...questionForm, text: event.target.value })} /></Field><div className="ast-form-grid"><Field label="Part thực tế"><select value={questionForm.part} onChange={(event) => setQuestionForm({ ...questionForm, part: Number(event.target.value) as 1 | 2 | 3 })}><option value="1">Part 1</option><option value="2">Part 2</option><option value="3">Part 3</option></select></Field><Field label="Loại câu hỏi"><input value={questionForm.questionType} onChange={(event) => setQuestionForm({ ...questionForm, questionType: event.target.value })} placeholder="personal / cuecard / opinion" /></Field><Field label="Thứ tự" hint="0 = máy chủ tự xếp khi tạo mới."><input type="number" min="0" step="1" value={questionForm.orderNum} onChange={(event) => setQuestionForm({ ...questionForm, orderNum: event.target.value })} /></Field></div>{questionForm.part === 2 && <><Field label="Cue-card bullets" hint="Mỗi dòng một gợi ý."><textarea rows={5} value={questionForm.bullets} onChange={(event) => setQuestionForm({ ...questionForm, bullets: event.target.value })} /></Field><Field label="Reflection prompt"><textarea rows={2} value={questionForm.reflection} onChange={(event) => setQuestionForm({ ...questionForm, reflection: event.target.value })} /></Field></>}{questionFormError && <div className="acd-banner is-error" role="alert">{questionFormError}</div>}</div>
     </Dialog>
 
-    <Dialog open={bulkOpen} title={`Thêm nhiều topic · Part ${part}`} description="Mỗi dòng tạo một topic mới trong Part đang mở." onClose={() => setBulkOpen(false)} busy={busy} actions={<><button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => setBulkOpen(false)}>Hủy</button><button className="adm-btn-primary" type="button" disabled={busy} onClick={() => void createBulk()}>{busy ? 'Đang tạo…' : 'Tạo topic'}</button></>}><div className="ast-form"><Field label="Danh sách topic"><textarea autoFocus rows={9} value={bulkLines} onChange={(event) => setBulkLines(event.target.value)} placeholder={'Travel and tourism\nPublic transport\nWeekend activities'} /></Field><small className="ast-count">{bulkLines.split('\n').filter((line) => line.trim()).length} dòng hợp lệ</small>{bulkError && <div className="acd-banner is-error" role="alert">{bulkError}</div>}</div></Dialog>
+    {!hideBulk && <Dialog open={bulkOpen} title={`Thêm nhiều topic · Part ${part}`} description="Mỗi dòng tạo một topic mới trong Part đang mở." onClose={() => setBulkOpen(false)} busy={busy} actions={<><button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => setBulkOpen(false)}>Hủy</button><button className="adm-btn-primary" type="button" disabled={busy} onClick={() => void createBulk()}>{busy ? 'Đang tạo…' : 'Tạo topic'}</button></>}><div className="ast-form"><Field label="Danh sách topic"><textarea autoFocus rows={9} value={bulkLines} onChange={(event) => setBulkLines(event.target.value)} placeholder={'Travel and tourism\nPublic transport\nWeekend activities'} /></Field><small className="ast-count">{bulkLines.split('\n').filter((line) => line.trim()).length} dòng hợp lệ</small>{bulkError && <div className="acd-banner is-error" role="alert">{bulkError}</div>}</div></Dialog>}
 
     <Dialog open={confirming !== null} title={copy.title} description={copy.description} onClose={() => setConfirming(null)} busy={busy} actions={<><button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => setConfirming(null)}>Hủy</button><button className={copy.danger ? 'adm-btn-danger' : 'adm-btn-primary'} type="button" disabled={busy} onClick={() => void executeAction()}>{busy ? 'Đang xử lý…' : copy.button}</button></>} />
-  </main>;
+  </Shell>;
 }

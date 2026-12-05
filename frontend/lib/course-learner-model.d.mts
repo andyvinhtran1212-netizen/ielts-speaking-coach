@@ -6,6 +6,13 @@ export const ENDED: number;
 export const LISTENING_MESSAGE: string;
 
 export type LessonLink = { code: string; title: string };
+export type LessonPracticeScore = { score: number; total: number; attemptedAt: string | null };
+export type LessonPractice = {
+  bankId: string;
+  bankSlug: string;
+  questionCount: number;
+  lastScore: LessonPracticeScore | null;
+};
 export type Lesson = {
   id: string;
   code: string;
@@ -13,6 +20,7 @@ export type Lesson = {
   stage: { no: number; title: string };
   body: string;
   video: { source: string; ref: string | null; seconds: number | null; available: boolean } | null;
+  practice: LessonPractice | null;
   position: number;
   completed: boolean;
   prev: LessonLink | null;

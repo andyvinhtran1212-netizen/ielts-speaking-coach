@@ -6693,6 +6693,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/writing/self-practice/eligibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Writing Self Practice Eligibility */
+        get: operations["get_writing_self_practice_eligibility_api_writing_self_practice_eligibility_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/writing/self-practice/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Or Resume Writing Self Practice Session */
+        post: operations["create_or_resume_writing_self_practice_session_api_writing_self_practice_sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/writing/self-practice/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Writing Self Practice Session */
+        get: operations["get_writing_self_practice_session_api_writing_self_practice_sessions__session_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/writing/self-practice/sessions/{session_id}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Save Writing Self Practice Draft */
+        patch: operations["save_writing_self_practice_draft_api_writing_self_practice_sessions__session_id__draft_patch"];
+        trace?: never;
+    };
+    "/api/writing/self-practice/sessions/{session_id}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit Writing Self Practice Session */
+        post: operations["submit_writing_self_practice_session_api_writing_self_practice_sessions__session_id__submit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/writing/self-practice/sessions/{session_id}/submission": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Writing Self Practice Submission */
+        get: operations["get_writing_self_practice_submission_api_writing_self_practice_sessions__session_id__submission_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/courses": {
         parameters: {
             query?: never;
@@ -16575,6 +16677,11 @@ export interface components {
             error_message?: string | null;
             /** Sitting Id */
             sitting_id?: string | null;
+            /**
+             * Is Self Practice
+             * @default false
+             */
+            is_self_practice: boolean;
             /** Grading Skipped At */
             grading_skipped_at?: string | null;
             /** Student Full Name */
@@ -25524,11 +25631,110 @@ export interface components {
             /** Alert Status */
             alert_status?: ("pending" | "sent" | "failed" | "not_recorded") | null;
         };
+        /** SelfPracticeActiveSessionOut */
+        SelfPracticeActiveSessionOut: {
+            /** Session Id */
+            session_id: string;
+            /** Prompt Id */
+            prompt_id: string;
+            /** Status */
+            status: string;
+            /** Word Count */
+            word_count: number;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** SelfPracticeDraftPatchIn */
+        SelfPracticeDraftPatchIn: {
+            /** Draft Text */
+            draft_text: string;
+            /** Elapsed Seconds */
+            elapsed_seconds?: number | null;
+            /** Paste Events */
+            paste_events?: components["schemas"]["SelfPracticePasteEventIn"][] | null;
+        };
+        /** SelfPracticeDraftPatchOut */
+        SelfPracticeDraftPatchOut: {
+            /** Session Id */
+            session_id: string;
+            /** Word Count */
+            word_count: number;
+            /** Elapsed Seconds */
+            elapsed_seconds: number;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** SelfPracticeEligibilityOut */
+        SelfPracticeEligibilityOut: {
+            /** Enabled */
+            enabled: boolean;
+            /** Eligible */
+            eligible: boolean;
+            /** Reason */
+            reason?: string | null;
+            /** Limit */
+            limit: number;
+            /** Used */
+            used: number;
+            /** Remaining */
+            remaining: number;
+            /** Quota Date */
+            quota_date: string;
+            /**
+             * Timezone
+             * @default Asia/Saigon
+             * @constant
+             */
+            timezone: "Asia/Saigon";
+            /** Reset At */
+            reset_at: string;
+            /** Active Sessions */
+            active_sessions?: components["schemas"]["SelfPracticeActiveSessionOut"][];
+        };
         /** SelfPracticeLaunch */
         SelfPracticeLaunch: {
             /** Href */
             href?: string | null;
             session_params?: components["schemas"]["SelfPracticeSessionParams"] | null;
+        };
+        /** SelfPracticePasteEventIn */
+        SelfPracticePasteEventIn: {
+            /** Char Count */
+            char_count: number;
+            /** Timestamp */
+            timestamp?: string | null;
+        };
+        /** SelfPracticePromptOut */
+        SelfPracticePromptOut: {
+            /** Id */
+            id: string;
+            /** Task Type */
+            task_type?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Prompt Text */
+            prompt_text?: string | null;
+            /** Prompt Image Url */
+            prompt_image_url?: string | null;
+        };
+        /** SelfPracticeQuotaOut */
+        SelfPracticeQuotaOut: {
+            /** Limit */
+            limit: number;
+            /** Used */
+            used: number;
+            /** Remaining */
+            remaining: number;
+            /** Quota Date */
+            quota_date: string;
+            /**
+             * Timezone
+             * @default Asia/Saigon
+             * @constant
+             */
+            timezone: "Asia/Saigon";
+            /** Reset At */
+            reset_at: string;
         };
         /** SelfPracticeResponse */
         SelfPracticeResponse: {
@@ -25539,6 +25745,45 @@ export interface components {
             skill: "speaking" | "listening" | "reading";
             launch: components["schemas"]["SelfPracticeLaunch"];
         };
+        /** SelfPracticeSessionCreateIn */
+        SelfPracticeSessionCreateIn: {
+            /**
+             * Prompt Id
+             * Format: uuid
+             */
+            prompt_id: string;
+        };
+        /** SelfPracticeSessionOut */
+        SelfPracticeSessionOut: {
+            /** Reused */
+            reused?: boolean | null;
+            /** Session Id */
+            session_id: string;
+            /** Prompt Id */
+            prompt_id: string;
+            /** Status */
+            status: string;
+            /** Draft Text */
+            draft_text: string;
+            /** Word Count */
+            word_count: number;
+            /** Elapsed Seconds */
+            elapsed_seconds: number;
+            /** Paste Events */
+            paste_events?: {
+                [key: string]: unknown;
+            }[];
+            /** Essay Id */
+            essay_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Submitted At */
+            submitted_at?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            prompt?: components["schemas"]["SelfPracticePromptOut"] | null;
+            quota: components["schemas"]["SelfPracticeQuotaOut"];
+        };
         /** SelfPracticeSessionParams */
         SelfPracticeSessionParams: {
             /** Mode */
@@ -25547,6 +25792,44 @@ export interface components {
             part: number;
             /** Topic */
             topic: string;
+        };
+        /** SelfPracticeSubmitIn */
+        SelfPracticeSubmitIn: {
+            /** Essay Text */
+            essay_text?: string | null;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+        };
+        /** SelfPracticeSubmitReceiptOut */
+        SelfPracticeSubmitReceiptOut: {
+            /** Session Id */
+            session_id: string;
+            /** Essay Id */
+            essay_id: string;
+            /** Job Id */
+            job_id?: string | null;
+            /** Status */
+            status: string;
+            /**
+             * Is Flagged
+             * @default false
+             */
+            is_flagged: boolean;
+            /** Flag Reasons */
+            flag_reasons?: string[];
+            /** Eta Seconds */
+            eta_seconds?: number | null;
+            /** Message */
+            message: string;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+            quota: components["schemas"]["SelfPracticeQuotaOut"];
         };
         /** SessionAudioUrl */
         SessionAudioUrl: {
@@ -26996,6 +27279,8 @@ export interface components {
             admission_kind?: ("run" | "review") | null;
             /** Text Match Policy */
             text_match_policy?: "qid-exact-v1" | null;
+            /** Course Lesson Id */
+            course_lesson_id?: string | null;
         };
         /** StartSessionRequest */
         StartSessionRequest: {
@@ -27259,6 +27544,7 @@ export interface components {
             next_lesson?: {
                 [key: string]: unknown;
             } | null;
+            completed_course?: components["schemas"]["TodayCompletedCourse"] | null;
             /** Assigned */
             assigned?: {
                 [key: string]: unknown;
@@ -27563,6 +27849,17 @@ export interface components {
             published?: boolean | null;
             /** Display Order */
             display_order?: number | null;
+        };
+        /** TodayCompletedCourse */
+        TodayCompletedCourse: {
+            /** Course Code */
+            course_code?: string | null;
+            /** Course Name */
+            course_name: string;
+            /** Lesson Count */
+            lesson_count: number;
+            /** Href */
+            href: string;
         };
         /** TodayGoal */
         TodayGoal: {
@@ -36575,6 +36872,7 @@ export interface operations {
                 student_id?: string | null;
                 cohort_id?: string | null;
                 mock?: boolean | null;
+                self_practice?: boolean | null;
                 limit?: number;
                 offset?: number;
             };
@@ -36684,6 +36982,7 @@ export interface operations {
                 status?: string | null;
                 cohort_id?: string | null;
                 mock?: boolean | null;
+                self_practice?: boolean | null;
                 q?: string | null;
                 overdue?: boolean;
                 limit?: number;
@@ -40773,6 +41072,223 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_writing_self_practice_eligibility_api_writing_self_practice_eligibility_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelfPracticeEligibilityOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_or_resume_writing_self_practice_session_api_writing_self_practice_sessions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SelfPracticeSessionCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelfPracticeSessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Planned maintenance: new work is paused; running work is unaffected (Retry-After: 300). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceResponse"];
+                };
+            };
+        };
+    };
+    get_writing_self_practice_session_api_writing_self_practice_sessions__session_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelfPracticeSessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_writing_self_practice_draft_api_writing_self_practice_sessions__session_id__draft_patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SelfPracticeDraftPatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelfPracticeDraftPatchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_writing_self_practice_session_api_writing_self_practice_sessions__session_id__submit_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SelfPracticeSubmitIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelfPracticeSubmitReceiptOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_writing_self_practice_submission_api_writing_self_practice_sessions__session_id__submission_get: {
+        parameters: {
+            query: {
+                request_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelfPracticeSubmitReceiptOut"];
                 };
             };
             /** @description Validation Error */

@@ -48,24 +48,54 @@ class FakeDb:
 
 class _Q:
     def __init__(self, db, name):
-        self.db, self.name, self.filters, self.ordered = db, name, [], None
+        self.db, self.name, self.filters, self.orders, self._limit, self._range = db, name, [], [], None, None
 
     def select(self, *_a, **_k): self.db.reads.append(self.name); return self
     def eq(self, f, v): self.filters.append(("eq", f, v)); return self
+    def gt(self, f, v): self.filters.append(("gt", f, v)); return self
     def in_(self, f, v): self.filters.append(("in", f, list(v))); return self
-    def limit(self, *_a): return self
-    def order(self, f): self.ordered = f; return self
-    def range(self, a, b): return self
+    def or_(self, expr): self.filters.append(("or", expr, None)); return self
+    def limit(self, n=None, *_a): self._limit = n; return self
+    def order(self, f, desc=False, **_k): self.orders.append((f, desc)); return self
+    def range(self, a, b): self._range = (a, b); return self
     def insert(self, *_a, **_k): self.db.writes += 1; return self
     def upsert(self, *_a, **_k): self.db.writes += 1; return self
     def update(self, *_a, **_k): self.db.writes += 1; return self
     def delete(self, *_a, **_k): self.db.writes += 1; return self
 
     def execute(self):
-        rows = [r for r in self.db.tables.get(self.name, [])
-                if all((r.get(f) == v) if k == "eq" else (r.get(f) in v) for k, f, v in self.filters)]
-        if self.ordered:
-            rows.sort(key=lambda r: r[self.ordered])
+        def _match_or(r, expr):
+            for clause in expr.split(","):
+                col, op, *rest = clause.split(".")
+                val = ".".join(rest)
+                if op == "is" and val == "null" and r.get(col) is None:
+                    return True
+                if op == "neq" and r.get(col) != val:
+                    return True
+            return False
+
+        def _match(r):
+            for k, f, v in self.filters:
+                if k == "eq" and r.get(f) != v:
+                    return False
+                if k == "in" and r.get(f) not in v:
+                    return False
+                if k == "gt":
+                    val = r.get(f)
+                    if val is None or not (val > v):
+                        return False
+                if k == "or" and not _match_or(r, f):
+                    return False
+            return True
+
+        rows = [r for r in self.db.tables.get(self.name, []) if _match(r)]
+        for col, desc in reversed(self.orders):
+            rows.sort(key=lambda r: (r.get(col) is None, r.get(col) or ""), reverse=desc)
+        if self._range is not None:
+            a, b = self._range
+            rows = rows[a : b + 1]
+        if self._limit is not None:
+            rows = rows[: self._limit]
         return _Resp([dict(r) for r in rows])
 
 
@@ -416,3 +446,204 @@ def test_without_the_sql_engine_the_route_is_a_500_never_a_non_atomic_write(clie
 def test_patch_body_model_forbids_extra_fields():
     with pytest.raises(ValidationError):
         mod.ProgressPatch(video_position_seconds=1, user_id="x")
+
+
+# ── practice bank visibility & last_score (D-022) ────────────────────────
+
+
+def test_practice_block_requires_openable_bank_and_returns_latest_completed_score(client, env):
+    bank_open = "44444444-0000-0000-0000-000000000001"
+    bank_draft = "44444444-0000-0000-0000-000000000002"
+    bank_course = "44444444-0000-0000-0000-000000000003"
+    env["db"].tables["course_lessons"] = [
+        lesson(1, "B01", practice_bank_id=bank_open),
+        lesson(2, "B02", practice_bank_id=bank_draft),
+        lesson(3, "B03", practice_bank_id=bank_course),
+    ]
+    env["db"].tables["quiz_banks"] = [
+        {"id": bank_open, "code": "Q-GRAM-1", "skill_area": "grammar", "is_published": True},
+        {"id": bank_draft, "code": "Q-DRAFT", "skill_area": "vocab", "is_published": False},
+        {"id": bank_course, "code": "Q-COURSE", "skill_area": "course", "is_published": True},
+    ]
+    env["db"].tables["quiz_questions"] = [{"id": f"q{i}", "bank_id": bank_open} for i in range(12)]
+    env["db"].tables["quiz_sessions"] = [
+        {"id": "s1", "user_id": USER["id"], "bank_id": bank_open, "total_correct": 7, "total_questions": 12,
+         "ended_at": "2026-12-01T08:00:00+00:00", "ended_by": "completed"},
+        {"id": "s2", "user_id": USER["id"], "bank_id": bank_open, "total_correct": 10, "total_questions": 12,
+         "ended_at": "2026-12-02T09:00:00+00:00", "ended_by": "completed"},
+        {"id": "s3", "user_id": USER["id"], "bank_id": bank_open, "total_correct": 0, "total_questions": 0,
+         "ended_at": "2026-12-02T12:00:00+00:00", "ended_by": "completed",
+         "grammar_admission_kind": "review"},  # managed ungraded review must not replace scored score
+        {"id": "s4", "user_id": USER["id"], "bank_id": bank_open, "total_correct": 0, "total_questions": 0,
+         "ended_at": "2026-12-02T14:00:00+00:00", "ended_by": "completed",
+         "grammar_admission_kind": None},  # unmanaged review (0/0) must not replace scored score
+        {"id": "s5", "user_id": USER["id"], "bank_id": bank_open, "total_correct": 5, "total_questions": 5,
+         "ended_at": "2026-12-02T15:00:00+00:00", "ended_by": "completed",
+         "grammar_admission_kind": None},  # 0 persisted quiz_attempts must not replace scored score
+        {"id": "s6", "user_id": USER["id"], "bank_id": bank_open, "total_correct": 1, "total_questions": 12,
+         "ended_at": "2026-12-03T10:00:00+00:00", "ended_by": "paused"},  # paused must not override
+        {"id": "s7", "user_id": "someone-else", "bank_id": bank_open, "total_correct": 12, "total_questions": 12,
+         "ended_at": "2026-12-04T10:00:00+00:00", "ended_by": "completed"},
+    ]
+    env["db"].tables["quiz_attempts"] = [
+        {"id": "a1", "session_id": "s1", "user_id": USER["id"]},
+        {"id": "a2", "session_id": "s2", "user_id": USER["id"]},
+        {"id": "a7", "session_id": "s7", "user_id": "someone-else"},
+    ]
+
+    outline_body = client.get("/api/course/C1/lessons", headers=AUTH).json()
+    has_by_code = {l["lesson_code"]: l["has_practice"] for s in outline_body["stages"] for l in s["lessons"]}
+    assert has_by_code == {"B01": True, "B02": False, "B03": False}
+
+    b01 = client.get("/api/course/C1/lessons/B01", headers=AUTH).json()
+    assert b01["practice"] == {
+        "bank_id": bank_open,
+        "bank_slug": "Q-GRAM-1",
+        "question_count": 12,
+        "last_score": {"score": 10, "total": 12, "attempted_at": "2026-12-02T09:00:00+00:00"},
+    }
+    assert client.get("/api/course/C1/lessons/B02", headers=AUTH).json()["practice"] is None
+    assert client.get("/api/course/C1/lessons/B03", headers=AUTH).json()["practice"] is None
+    assert env["db"].writes == 0
+
+
+def test_practice_block_outline_and_today_gate_pre_516(client, env, monkeypatch):
+    bank_open = "44444444-0000-0000-0000-000000000001"
+    env["db"].tables["course_lessons"] = [lesson(1, "B01", practice_bank_id=bank_open)]
+    env["db"].tables["quiz_banks"] = [{"id": bank_open, "code": "V-BANK", "skill_area": "vocab", "is_published": True}]
+    env["db"].tables["quiz_questions"] = [{"id": "q1", "bank_id": bank_open}]
+
+    class _Pre516Error(Exception):
+        code = "PGRST204"
+        message = "Could not find the 'course_lesson_id' column of 'quiz_sessions' in the schema cache"
+
+    orig_table = env["db"].table
+
+    class _Pre516Probe:
+        def select(self, *_a, **_k): return self
+        def limit(self, *_a, **_k): return self
+        def execute(self): raise _Pre516Error("PGRST204: course_lesson_id missing")
+
+    monkeypatch.setattr(env["db"], "table", lambda name: _Pre516Probe() if name == "quiz_sessions" else orig_table(name))
+    outline.clear_course_lesson_binding_cache()
+    try:
+        outline_body = client.get("/api/course/C1/lessons", headers=AUTH).json()
+        assert outline_body["stages"][0]["lessons"][0]["has_practice"] is False
+        assert client.get("/api/course/C1/lessons/B01", headers=AUTH).json()["practice"] is None
+        assert outline.next_lesson(USER["id"])["practice_items"] is None
+
+        # Post-516 readiness activates cleanly once cache clears / TTL passes.
+        monkeypatch.setattr(env["db"], "table", orig_table)
+        outline.clear_course_lesson_binding_cache()
+        assert client.get("/api/course/C1/lessons/B01", headers=AUTH).json()["practice"]["question_count"] == 1
+        assert outline.next_lesson(USER["id"])["practice_items"] == 1
+    finally:
+        outline.clear_course_lesson_binding_cache()
+
+
+def test_last_quiz_score_scans_past_20_newer_review_and_zero_attempt_sessions(client, env):
+    bank_open = "44444444-0000-0000-0000-000000000002"
+    env["db"].tables["course_lessons"] = [lesson(1, "B01", practice_bank_id=bank_open)]
+    env["db"].tables["quiz_banks"] = [{"id": bank_open, "code": "G-BANK", "skill_area": "grammar", "is_published": True}]
+    env["db"].tables["quiz_questions"] = [{"id": f"q{i}", "bank_id": bank_open} for i in range(10)]
+
+    sessions = [
+        {
+            "id": "valid-scored",
+            "user_id": USER["id"],
+            "bank_id": bank_open,
+            "total_correct": 8,
+            "total_questions": 10,
+            "ended_at": "2026-12-01T08:00:00+00:00",
+            "ended_by": "completed",
+            "grammar_admission_kind": None,
+        },
+    ]
+    attempts = [{"id": "att-valid", "session_id": "valid-scored", "user_id": USER["id"]}]
+
+    # Add 25 newer completed review sessions (with and without attempts) and 25 newer
+    # non-review completed sessions lacking persisted quiz_attempts rows.
+    for idx in range(25):
+        rev_id = f"rev-{idx:02d}"
+        sessions.append({
+            "id": rev_id,
+            "user_id": USER["id"],
+            "bank_id": bank_open,
+            "total_correct": 10,
+            "total_questions": 10,
+            "ended_at": f"2026-12-02T{idx % 24:02d}:{idx:02d}:00+00:00",
+            "ended_by": "completed",
+            "grammar_admission_kind": "review",
+        })
+        attempts.append({"id": f"att-rev-{idx}", "session_id": rev_id, "user_id": USER["id"]})
+        sessions.append({
+            "id": f"empty-{idx:02d}",
+            "user_id": USER["id"],
+            "bank_id": bank_open,
+            "total_correct": 9,
+            "total_questions": 10,
+            "ended_at": f"2026-12-03T{idx % 24:02d}:{idx:02d}:00+00:00",
+            "ended_by": "completed",
+            "grammar_admission_kind": None,
+        })
+
+    env["db"].tables["quiz_sessions"] = sessions
+    env["db"].tables["quiz_attempts"] = attempts
+
+    b01 = client.get("/api/course/C1/lessons/B01", headers=AUTH).json()
+    assert b01["practice"]["last_score"] == {
+        "score": 8,
+        "total": 10,
+        "attempted_at": "2026-12-01T08:00:00+00:00",
+    }
+
+
+def test_last_quiz_score_probes_per_session_immune_to_1000_row_cap(client, env, monkeypatch):
+    bank_open = "44444444-0000-0000-0000-000000000003"
+    env["db"].tables["course_lessons"] = [lesson(1, "B01", practice_bank_id=bank_open)]
+    env["db"].tables["quiz_banks"] = [{"id": bank_open, "code": "G-CAP", "skill_area": "grammar", "is_published": True}]
+    env["db"].tables["quiz_questions"] = [{"id": f"q{i}", "bank_id": bank_open} for i in range(10)]
+    env["db"].tables["quiz_sessions"] = [
+        {"id": "older-huge", "user_id": USER["id"], "bank_id": bank_open,
+         "total_correct": 1, "total_questions": 10,
+         "ended_at": "2026-12-01T08:00:00+00:00", "ended_by": "completed"},
+        {"id": "newer-valid", "user_id": USER["id"], "bank_id": bank_open,
+         "total_correct": 9, "total_questions": 10,
+         "ended_at": "2026-12-02T08:00:00+00:00", "ended_by": "completed"},
+    ]
+    env["db"].tables["quiz_attempts"] = [
+        *[{"id": f"old-{i}", "session_id": "older-huge", "user_id": USER["id"]} for i in range(1000)],
+        {"id": "new-1", "session_id": "newer-valid", "user_id": USER["id"]},
+    ]
+
+    orig_table = env["db"].table
+
+    class _Postgrest1000CapTable:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, name):
+            attr = getattr(self._inner, name)
+            if callable(attr):
+                def _wrap(*a, **kw):
+                    res = attr(*a, **kw)
+                    return self if res is self._inner else res
+                return _wrap
+            return attr
+
+        def execute(self):
+            resp = self._inner.execute()
+            resp.data = resp.data[:1000]
+            return resp
+
+    monkeypatch.setattr(
+        env["db"],
+        "table",
+        lambda name: _Postgrest1000CapTable(orig_table(name)) if name == "quiz_attempts" else orig_table(name),
+    )
+    b01 = client.get("/api/course/C1/lessons/B01", headers=AUTH).json()
+    assert b01["practice"]["last_score"] == {
+        "score": 9,
+        "total": 10,
+        "attempted_at": "2026-12-02T08:00:00+00:00",
+    }

@@ -18,6 +18,8 @@ import {
   readinessText,
 } from '@/lib/exercise-book/model';
 
+import styles from './exercise-book-v2.module.css';
+
 export const LEARNER_LIST_HREF = '/listening/exercise-book';
 export const reviewHref = (attemptId: string) => `/listening/exercise-book/attempts/${encodeURIComponent(attemptId)}/review`;
 
@@ -68,26 +70,58 @@ class SaveLedger {
   }
 }
 
-export function ExerciseBookRunner({ testId, classItem, navigate }: {
+export function ExerciseBookRunner({ testId, classItem, navigate, embedded = false }: {
   testId: string;
   classItem: string | null;
   navigate?: (href: string) => void;
+  embedded?: boolean;
 }) {
   const { status, user } = useAuth();
-  if (status === 'signed-out') return <main className="programme-runner"><a href="/login">Đăng nhập để làm bài</a></main>;
-  if (status !== 'signed-in') return <main className="programme-runner"><p role="status">Đang kiểm tra đăng nhập…</p></main>;
-  if (!classItem) {
+  const ShellTag = embedded ? 'div' : 'main';
+  const shellClass = embedded ? styles.surface : 'programme-runner';
+  if (status === 'signed-out') {
     return (
-      <main className="programme-runner">
-        <p role="alert">Thiếu thông tin bài được giao. Hãy mở bài từ danh sách sách bài tập.</p>
-        <a href={LEARNER_LIST_HREF}>Về danh sách bài</a>
-      </main>
+      <ShellTag className={shellClass}>
+        <a className={embedded ? styles.primaryBtn : undefined} href="/login">Đăng nhập để làm bài</a>
+      </ShellTag>
     );
   }
-  return <RunnerSession key={`${user?.id || ''}:${testId}:${classItem}`} testId={testId} classItem={classItem} navigate={navigate} />;
+  if (status !== 'signed-in') {
+    return (
+      <ShellTag className={shellClass}>
+        <p className={embedded ? styles.noticeBox : undefined} role="status">Đang kiểm tra đăng nhập…</p>
+      </ShellTag>
+    );
+  }
+  if (!classItem) {
+    return (
+      <ShellTag className={shellClass}>
+        <div className={embedded ? styles.alertBox : undefined}>
+          <p role="alert">Thiếu thông tin bài được giao. Hãy mở bài từ danh sách sách bài tập.</p>
+          <p className={embedded ? styles.footerNav : undefined}>
+            <a className={embedded ? styles.textAction : undefined} href={LEARNER_LIST_HREF}>Về danh sách bài</a>
+          </p>
+        </div>
+      </ShellTag>
+    );
+  }
+  return (
+    <RunnerSession
+      key={`${user?.id || ''}:${testId}:${classItem}`}
+      testId={testId}
+      classItem={classItem}
+      navigate={navigate}
+      embedded={embedded}
+    />
+  );
 }
 
-function RunnerSession({ testId, classItem, navigate }: { testId: string; classItem: string; navigate?: (href: string) => void }) {
+function RunnerSession({ testId, classItem, navigate, embedded = false }: {
+  testId: string;
+  classItem: string;
+  navigate?: (href: string) => void;
+  embedded?: boolean;
+}) {
   const api = useExerciseBookApi();
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   const [reload, setReload] = useState(0);
@@ -121,48 +155,72 @@ function RunnerSession({ testId, classItem, navigate }: { testId: string; classI
     }
   }, [api, testId, classItem]);
 
-  if (phase.kind === 'loading') return <main className="programme-runner"><p role="status">Đang mở activity…</p></main>;
+  const ShellTag = embedded ? 'div' : 'main';
+  const shellClass = embedded ? styles.surface : 'programme-runner';
+  if (phase.kind === 'loading') {
+    return (
+      <ShellTag className={shellClass}>
+        <p className={embedded ? styles.noticeBox : undefined} role="status">Đang mở activity…</p>
+      </ShellTag>
+    );
+  }
   if (phase.kind === 'error') {
     return (
-      <main className="programme-runner">
-        <p role="alert">{phase.text}</p>
-        <button type="button" className="programme-submit" onClick={() => setReload((value) => value + 1)}>Thử lại</button>
-        <a href={LEARNER_LIST_HREF}>Về danh sách bài</a>
-      </main>
+      <ShellTag className={shellClass}>
+        <div className={embedded ? styles.alertBox : undefined}>
+          <p role="alert">{phase.text}</p>
+          <div className={embedded ? styles.actionRow : undefined}>
+            <button type="button" className={embedded ? styles.primaryBtn : 'programme-submit'} onClick={() => setReload((value) => value + 1)}>Thử lại</button>
+            <a className={embedded ? styles.textAction : undefined} href={LEARNER_LIST_HREF}>Về danh sách bài</a>
+          </div>
+        </div>
+      </ShellTag>
     );
   }
   if (phase.kind === 'locked') {
     return (
-      <main className="programme-runner">
-        <h1>Activity chưa mở</h1>
-        <p role="status">{readinessText(phase.reasons)}</p>
-        <a href={LEARNER_LIST_HREF}>Về danh sách bài</a>
-      </main>
+      <ShellTag className={shellClass}>
+        <div className={embedded ? styles.noticeBox : undefined}>
+          <h1 className={embedded ? styles.title : undefined}>Activity chưa mở</h1>
+          <p className={embedded ? styles.metaText : undefined} role="status">{readinessText(phase.reasons)}</p>
+          <p className={embedded ? styles.footerNav : undefined}>
+            <a className={embedded ? styles.textAction : undefined} href={LEARNER_LIST_HREF}>Về danh sách bài</a>
+          </p>
+        </div>
+      </ShellTag>
     );
   }
   if (phase.kind === 'start') {
     const busy = phase.text === 'Đang mở bài…';
     return (
-      <main className="programme-runner">
-        <header className="programme-runner__header"><h1>{phase.player.activity.title}</h1></header>
-        <p>{phase.player.activity.items.length} ô cần điền. Tự đối chiếu sau khi nộp, không chấm điểm tự động.</p>
-        {phase.text && <p role={busy ? 'status' : 'alert'}>{phase.text}</p>}
-        <button type="button" className="programme-submit" disabled={busy} onClick={() => void start(phase.player)}>Bắt đầu làm bài</button>
-        <a href={LEARNER_LIST_HREF}>Về danh sách bài</a>
-      </main>
+      <ShellTag className={shellClass}>
+        <header className={embedded ? styles.header : 'programme-runner__header'}>
+          {embedded ? <p className={styles.eyebrow}>Sách bài tập</p> : null}
+          <h1 className={embedded ? styles.title : undefined}>{phase.player.activity.title}</h1>
+        </header>
+        <div className={embedded ? styles.noticeBox : undefined}>
+          <p className={embedded ? styles.metaText : undefined}>{phase.player.activity.items.length} ô cần điền. Tự đối chiếu sau khi nộp, không chấm điểm tự động.</p>
+          {phase.text && <p role={busy ? 'status' : 'alert'}>{phase.text}</p>}
+          <div className={embedded ? styles.actionRow : undefined}>
+            <button type="button" className={embedded ? styles.primaryBtn : 'programme-submit'} disabled={busy} onClick={() => void start(phase.player)}>Bắt đầu làm bài</button>
+            <a className={embedded ? styles.textAction : undefined} href={LEARNER_LIST_HREF}>Về danh sách bài</a>
+          </div>
+        </div>
+      </ShellTag>
     );
   }
   return <AttemptForm key={phase.attempt.attempt_id} api={api} player={phase.player} attempt={phase.attempt} testId={testId} classItem={classItem}
-    navigate={navigate || ((href) => window.location.assign(href))} />;
+    navigate={navigate || ((href) => window.location.assign(href))} embedded={embedded} />;
 }
 
-function AttemptForm({ api, player: initialPlayer, attempt, testId, classItem, navigate }: {
+function AttemptForm({ api, player: initialPlayer, attempt, testId, classItem, navigate, embedded = false }: {
   api: ExerciseBookApi;
   player: Player;
   attempt: AttemptState;
   testId: string;
   classItem: string;
   navigate: (href: string) => void;
+  embedded?: boolean;
 }) {
   const items = initialPlayer.activity.items;
   const [answers, setAnswers] = useState<Record<number, string>>(() => Object.fromEntries(attempt.answers.map((answer) => [answer.q_num, answer.user_answer])));
@@ -357,88 +415,107 @@ function AttemptForm({ api, player: initialPlayer, attempt, testId, classItem, n
 
   const blanks = items.filter((item) => isBlank(item, answers[item.q_num]));
   const locked = !!frozen || submitting;
+  const ShellTag = embedded ? 'div' : 'main';
   return (
-    <main className="programme-runner">
-      <header className="programme-runner__header">
-        <h1>{initialPlayer.activity.title}</h1>
-        <p>Tự đối chiếu sau khi nộp · không chấm điểm tự động</p>
+    <ShellTag className={embedded ? styles.surface : 'programme-runner'}>
+      <header className={embedded ? styles.header : 'programme-runner__header'}>
+        {embedded ? <p className={styles.eyebrow}>Làm bài</p> : null}
+        <h1 className={embedded ? styles.title : undefined}>{initialPlayer.activity.title}</h1>
+        <p className={embedded ? styles.subtitle : undefined}>Tự đối chiếu sau khi nộp · không chấm điểm tự động</p>
       </header>
-      <section className="programme-audio" aria-label="Audio">
+      <section className={embedded ? styles.audioPanel : 'programme-audio'} aria-label="Audio">
         {audio.url
-          ? <audio controls preload="none" src={audio.url} aria-label="Audio của activity" onError={onAudioError} onPlay={onPlay} />
-          : <p>Chưa có audio cho activity này.</p>}
-        {audioNote && <p role="status">{audioNote}</p>}
-        {audioNote && <button type="button" onClick={() => { audioRefreshes.current = 0; void refreshAudio(); }}>Tải lại audio</button>}
+          ? <audio className={embedded ? styles.audioElement : undefined} controls preload="none" src={audio.url} aria-label="Audio của activity" onError={onAudioError} onPlay={onPlay} />
+          : <p className={embedded ? styles.metaText : undefined}>Chưa có audio cho activity này.</p>}
+        {audioNote && <p className={embedded ? styles.metaText : undefined} role="status">{audioNote}</p>}
+        {audioNote && (
+          <div className={embedded ? styles.actionRow : undefined}>
+            <button type="button" className={embedded ? styles.secondaryBtn : undefined} onClick={() => { audioRefreshes.current = 0; void refreshAudio(); }}>Tải lại audio</button>
+          </div>
+        )}
       </section>
-      <p role="status" aria-live="polite">{saveState === 'saving' ? 'Đang lưu…' : saveState === 'saved' ? 'Đã lưu' : `Chưa lưu. ${saveError}`}</p>
-      {saveState === 'error' && !frozen && <button type="button" onClick={() => void flush()}>Thử lưu lại</button>}
-      {frozen && <p role="alert">{frozen}</p>}
-      <div className="programme-questions">
+      <div className={embedded ? styles.statusBar : undefined}>
+        <p className={embedded ? styles.saveStatus : undefined} data-state={embedded ? saveState : undefined} role="status" aria-live="polite">
+          {saveState === 'saving' ? 'Đang lưu…' : saveState === 'saved' ? 'Đã lưu' : `Chưa lưu. ${saveError}`}
+        </p>
+        {saveState === 'error' && !frozen && (
+          <button type="button" className={embedded ? styles.secondaryBtn : undefined} onClick={() => void flush()}>Thử lưu lại</button>
+        )}
+      </div>
+      {frozen && <p className={embedded ? styles.alertBox : undefined} role="alert">{frozen}</p>}
+      <div className={embedded ? styles.questions : 'programme-questions'}>
         {items.map((item) => (
-          <ItemField key={item.source_item_id} item={item} value={answers[item.q_num] || ''} disabled={locked} onChange={change} />
+          <ItemField key={item.source_item_id} item={item} value={answers[item.q_num] || ''} disabled={locked} onChange={change} embedded={embedded} />
         ))}
       </div>
-      {submitError && <p role="alert">{submitError}</p>}
-      <button ref={submitButton} type="button" className="programme-submit" disabled={locked}
-        onClick={() => (blanks.length ? setConfirmBlanks(true) : void submit(false))}>
-        {submitting ? 'Đang nộp…' : 'Nộp bài'}
-      </button>
-      <dialog ref={dialog} aria-labelledby="exercise-book-confirm-title" onCancel={() => setConfirmBlanks(false)}>
-        <h2 id="exercise-book-confirm-title">Còn ô chưa hoàn tất</h2>
-        <p>Các câu còn trống: {blanks.map((item) => item.source_display_number).join(', ')}</p>
-        <button type="button" autoFocus onClick={() => { setConfirmBlanks(false); submitButton.current?.focus(); }}>Tiếp tục làm</button>
-        <button type="button" onClick={() => void submit(true)}>Nộp với ô trống</button>
+      {submitError && <p className={embedded ? styles.alertBox : undefined} role="alert">{submitError}</p>}
+      <div className={embedded ? styles.submitBar : undefined}>
+        {embedded ? <a className={styles.textAction} href={LEARNER_LIST_HREF}>Về danh sách bài</a> : null}
+        <button ref={submitButton} type="button" className={embedded ? styles.primaryBtn : 'programme-submit'} disabled={locked}
+          onClick={() => (blanks.length ? setConfirmBlanks(true) : void submit(false))}>
+          {submitting ? 'Đang nộp…' : 'Nộp bài'}
+        </button>
+      </div>
+      <dialog ref={dialog} className={embedded ? styles.dialog : undefined} aria-labelledby="exercise-book-confirm-title" onCancel={() => setConfirmBlanks(false)}>
+        <h2 className={embedded ? styles.dialogTitle : undefined} id="exercise-book-confirm-title">Còn ô chưa hoàn tất</h2>
+        <p className={embedded ? styles.dialogBody : undefined}>Các câu còn trống: {blanks.map((item) => item.source_display_number).join(', ')}</p>
+        <div className={embedded ? styles.actionRow : undefined}>
+          <button type="button" className={embedded ? styles.secondaryBtn : undefined} autoFocus onClick={() => { setConfirmBlanks(false); submitButton.current?.focus(); }}>Tiếp tục làm</button>
+          <button type="button" className={embedded ? styles.primaryBtn : undefined} onClick={() => void submit(true)}>Nộp với ô trống</button>
+        </div>
       </dialog>
-    </main>
+    </ShellTag>
   );
 }
 
-function ItemField({ item, value, disabled, onChange }: {
+function ItemField({ item, value, disabled, onChange, embedded }: {
   item: PublicItem;
   value: string;
   disabled: boolean;
   onChange: (item: PublicItem, value: string, immediate: boolean) => void;
+  embedded?: boolean;
 }) {
   const label = itemLabel(item);
   const id = `exercise-book-q${item.q_num}`;
   return (
-    <fieldset className="programme-question" disabled={disabled} style={{ minWidth: 0 }}>
-      <legend>{label}</legend>
-      {item.instruction && <p>{item.instruction}</p>}
-      {item.prompt && <p>{item.prompt}</p>}
-      {item.givens.map((given, index) => <p key={index}>{given}</p>)}
+    <fieldset className={embedded ? styles.questionCard : 'programme-question'} disabled={disabled} style={{ minWidth: 0 }}>
+      <legend className={embedded ? styles.questionLegend : undefined}>{label}</legend>
+      {item.instruction && <p className={embedded ? styles.questionPrompt : undefined}>{item.instruction}</p>}
+      {item.prompt && <p className={embedded ? styles.questionPrompt : undefined}>{item.prompt}</p>}
+      {item.givens.map((given, index) => <p className={embedded ? styles.metaText : undefined} key={index}>{given}</p>)}
       {item.interaction === 'text'
         ? (
-          <label htmlFor={id}>{label} · Câu trả lời
-            <textarea id={id} value={value} maxLength={2000} style={{ width: '100%', boxSizing: 'border-box', minHeight: 44 }}
+          <label className={embedded ? styles.fieldLabel : undefined} htmlFor={id}>{label} · Câu trả lời
+            <textarea id={id} className={embedded ? styles.inputControl : undefined} value={value} maxLength={2000} style={embedded ? undefined : { width: '100%', boxSizing: 'border-box', minHeight: 44 }}
               onChange={(event) => onChange(item, event.target.value, false)} />
           </label>
         )
-        : <KeepChangeField id={id} label={label} item={item} value={value} onChange={onChange} />}
+        : <KeepChangeField id={id} label={label} item={item} value={value} onChange={onChange} embedded={embedded} />}
     </fieldset>
   );
 }
 
-function KeepChangeField({ id, label, item, value, onChange }: {
+function KeepChangeField({ id, label, item, value, onChange, embedded }: {
   id: string;
   label: string;
   item: PublicItem;
   value: string;
   onChange: (item: PublicItem, value: string, immediate: boolean) => void;
+  embedded?: boolean;
 }) {
   const pair = parseKeepChange(value);
   return (
     <>
-      <label htmlFor={`${id}-action`}>{label} · Giữ hay sửa
-        <select id={`${id}-action`} value={pair.action || ''} style={{ minHeight: 44 }}
+      <label className={embedded ? styles.fieldLabel : undefined} htmlFor={`${id}-action`}>{label} · Giữ hay sửa
+        <select id={`${id}-action`} className={embedded ? styles.inputControl : undefined} value={pair.action || ''} style={embedded ? undefined : { minHeight: 44 }}
           onChange={(event) => onChange(item, encodeKeepChange({ ...pair, action: (event.target.value || null) as typeof pair.action }), true)}>
           <option value="">Chưa chọn</option>
           <option value="KEEP">Giữ nguyên (KEEP)</option>
           <option value="CHANGE">Sửa (CHANGE)</option>
         </select>
       </label>
-      <label htmlFor={`${id}-text`}>{label} · Chữ sửa
-        <textarea id={`${id}-text`} value={pair.correction_text} maxLength={1800} style={{ width: '100%', boxSizing: 'border-box', minHeight: 44 }}
+      <label className={embedded ? styles.fieldLabel : undefined} htmlFor={`${id}-text`}>{label} · Chữ sửa
+        <textarea id={`${id}-text`} className={embedded ? styles.inputControl : undefined} value={pair.correction_text} maxLength={1800} style={embedded ? undefined : { width: '100%', boxSizing: 'border-box', minHeight: 44 }}
           onChange={(event) => onChange(item, encodeKeepChange({ ...pair, correction_text: event.target.value }), false)} />
       </label>
     </>

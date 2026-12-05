@@ -7,7 +7,12 @@ import styles from './result-sheet.module.css';
 export type ResultExit = {
   key: 'review' | 'retry' | 'next';
   label: string;
-  href: string;
+  /** Target link for link exits; omit when providing an action `onClick` instead. */
+  href?: string;
+  onClick?: () => void;
+  disabled?: boolean;
+  loading?: boolean;
+  loadingLabel?: string;
   /** Title of the item behind "Bài tiếp" (assignment or lesson). */
   detail?: string;
 };
@@ -29,7 +34,21 @@ export function ResultNextSteps({ exits, retryExtra, className }: ResultNextStep
       <ul className={styles.exits}>
         {exits.map((exit) => (
           <li key={exit.key} className={styles.exit} data-exit={exit.key}>
-            <Button href={exit.href} variant={exit.key === 'next' ? 'primary' : 'secondary'} size="md">{exit.label}</Button>
+            {exit.href != null ? (
+              <Button href={exit.href} variant={exit.key === 'next' ? 'primary' : 'secondary'} size="md">{exit.label}</Button>
+            ) : (
+              <Button
+                type="button"
+                onClick={exit.onClick}
+                disabled={exit.disabled}
+                loading={exit.loading}
+                loadingLabel={exit.loadingLabel}
+                variant={exit.key === 'next' ? 'primary' : 'secondary'}
+                size="md"
+              >
+                {exit.label}
+              </Button>
+            )}
             {exit.detail ? <p className={styles.exitDetail}>{exit.detail}</p> : null}
             {exit.key === 'retry' ? retryExtra : null}
           </li>

@@ -144,9 +144,20 @@ def _teacher_essays(ids: list[str], *, cohort_ids: frozenset[str], viewer_id: Op
     essays: list[dict] = []
     for offset in range(0, len(essay_ids), _ID_CHUNK):
         chunk = essay_ids[offset:offset + _ID_CHUNK]
-        essays += directory._paged(
-            lambda c=chunk: supabase_admin.table("writing_essays").select("id, student_id, task_type, status, created_at")
-            .in_("id", c).is_("deleted_at", "null").order("id"))
+        try:
+            essays += directory._paged(
+                lambda c=chunk: supabase_admin.table("writing_essays")
+                .select("id, student_id, task_type, status, created_at, is_self_practice")
+                .in_("id", c).is_("deleted_at", "null").neq("is_self_practice", True).order("id"))
+        except Exception as exc:
+            from services.writing_self_practice import is_missing_column_error
+            if not is_missing_column_error(exc, "is_self_practice"):
+                raise
+            essays += directory._paged(
+                lambda c=chunk: supabase_admin.table("writing_essays")
+                .select("id, student_id, task_type, status, created_at")
+                .in_("id", c).is_("deleted_at", "null").order("id"))
+    essays = [e for e in essays if not e.get("is_self_practice")]
     others = sorted({str(e["student_id"]) for e in essays if e.get("student_id") and str(e["id"]) not in given_by_me})
     mine: set[str] = set()
     for offset in range(0, len(others), _ID_CHUNK):
@@ -168,9 +179,21 @@ def submissions(people: list[directory.Person], *, cohort_ids: Optional[frozense
     if cohort_ids is None:
         # An admin: chunked by learner, the newest three of each chunk.
         for offset in range(0, len(ids), _ID_CHUNK):
-            essays += (supabase_admin.table("writing_essays").select("id, student_id, task_type, status, created_at")
-                       .in_("student_id", ids[offset:offset + _ID_CHUNK]).is_("deleted_at", "null")
-                       .order("created_at", desc=True).limit(GROUP_LIMIT).execute().data or [])
+            try:
+                chunk_rows = (supabase_admin.table("writing_essays")
+                              .select("id, student_id, task_type, status, created_at, is_self_practice")
+                              .in_("student_id", ids[offset:offset + _ID_CHUNK]).is_("deleted_at", "null")
+                              .neq("is_self_practice", True)
+                              .order("created_at", desc=True).limit(GROUP_LIMIT).execute().data or [])
+            except Exception as exc:
+                from services.writing_self_practice import is_missing_column_error
+                if not is_missing_column_error(exc, "is_self_practice"):
+                    raise
+                chunk_rows = (supabase_admin.table("writing_essays")
+                              .select("id, student_id, task_type, status, created_at")
+                              .in_("student_id", ids[offset:offset + _ID_CHUNK]).is_("deleted_at", "null")
+                              .order("created_at", desc=True).limit(GROUP_LIMIT).execute().data or [])
+            essays += [r for r in chunk_rows if not r.get("is_self_practice")]
     else:
         essays = _teacher_essays(ids, cohort_ids=cohort_ids, viewer_id=viewer_id)
     essays.sort(key=lambda e: (str(e.get("created_at") or ""), str(e.get("id"))), reverse=True)

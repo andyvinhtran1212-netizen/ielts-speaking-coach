@@ -9,6 +9,7 @@ import {
   AUTH_ME_REUSE_MS,
   AUTH_ME_TIMEOUT_MESSAGE,
   newRequestId,
+  setAuthMeAccount,
   sharedAuthMe,
 } from '../public/js/auth-me-single-flight.js';
 
@@ -193,6 +194,38 @@ describe('sharedAuthMe — single flight per access token', () => {
     assert.equal((await chrome).payload.role, 'instructor');
   });
 
+  it('aborts the underlying request once every active caller withdraws', async () => {
+    const scope = {};
+    const { calls, send } = controlledSend();
+    const a = new AbortController();
+    const b = new AbortController();
+    const reqA = sharedAuthMe('tok-A', send, { scope, signal: a.signal });
+    const reqB = sharedAuthMe('tok-A', send, { scope, signal: b.signal });
+    await tick();
+    a.abort();
+    await assert.rejects(reqA, { name: 'AbortError' });
+    assert.equal(calls[0].signal.aborted, false);
+    b.abort();
+    await assert.rejects(reqB, { name: 'AbortError' });
+    assert.equal(calls[0].signal.aborted, true);
+    assert.equal(scope.__averAuthMeSingleFlight.entry, null);
+  });
+
+  it('rejects entry.promise and caller on abort even when send ignores AbortSignal and never settles', async () => {
+    const scope = {};
+    setAuthMeAccount('acct-prev', { scope });
+    const neverSettledSend = () => new Promise(() => {});
+    const pending = sharedAuthMe('tok-A', neverSettledSend, { scope, timeoutMs: 60_000 });
+    const entry = scope.__averAuthMeSingleFlight.entry;
+    assert.ok(entry?.promise);
+
+    // Account switch (setAuthMeAccount) or all callers withdrawing must reject the shared promise immediately.
+    setAuthMeAccount('acct-next', { scope });
+    assert.equal(scope.__averAuthMeSingleFlight.entry, null);
+    await assert.rejects(entry.promise, { name: 'AbortError' });
+    await assert.rejects(pending, { name: 'AbortError' });
+  });
+
   it('no token → no sharing (each call sends)', async () => {
     const scope = {};
     const ids = [];
@@ -375,8 +408,18 @@ describe('shell-owned profile observer — no requests or retries', () => {
     await tick();
     setAuthMeAccount(null, { scope });
     setAuthMeAccount('B', { scope });
+    await assert.rejects(old, { name: 'AbortError' });
     calls[0].resolve(json({ id: 'B', vocab_bank_enabled: true }));
-    await old;
     assert.equal(getAuthMeProfile('B', { scope }), null);
+
+    // A non-aborted flight superseded by a newer token still resolves for its caller without publishing.
+    const supersededSend = controlledSend();
+    const superseded = sharedAuthMe('tok-B-1', supersededSend.send, { scope });
+    await tick();
+    const newer = sharedAuthMe('tok-B-2', async () => json({ id: 'B', role: 'user', vocab_bank_enabled: false }), { scope });
+    await newer;
+    supersededSend.calls[0].resolve(json({ id: 'B', vocab_bank_enabled: true }));
+    await superseded;
+    assert.equal(getAuthMeProfile('B', { scope }).vocab_bank_enabled, false);
   });
 });

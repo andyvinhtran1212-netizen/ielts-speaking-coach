@@ -170,7 +170,7 @@ for (const width of [1280, 390]) {
     await page.getByRole('button', { name: 'Submit', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Submit', exact: true }).click();
     await expect(page.getByText('Reading answers collected. Waiting for the next section…')).toBeVisible();
-    await expect(page.getByText('Loading the test')).toHaveCount(0);
+    await expect(page.getByText('Đang tải bài thi…')).toHaveCount(0);
     const measured = await overflow(page);
     await page.screenshot({ path: testInfo.outputPath(`sealed-${width}.png`) });
     expect(measured.scrollWidth, JSON.stringify(measured)).toBeLessThanOrEqual(width);

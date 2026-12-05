@@ -19,6 +19,7 @@ import {
   writingTipPreview,
 } from '@/lib/writing-result-model.mjs';
 import { fixLink } from '@/lib/fix-link-model.mjs';
+import { selfPracticeRetryHref } from '@/lib/writing-self-practice-model.mjs';
 import { pendingProgress } from '@/lib/result-pending-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
@@ -336,6 +337,8 @@ function WritingResultReady({ view, essayId, v2 }: { view: Extract<ResultView, {
     return <Section sectionKey={key} title={title} value={value} hidden={shouldHide(key, value)} />;
   };
 
+  const retryHref = selfPracticeRetryHref(essay);
+
   return (
     <>
       <div id="state-ready">
@@ -356,6 +359,11 @@ function WritingResultReady({ view, essayId, v2 }: { view: Extract<ResultView, {
             </div>
           </div>
           <div className="header-actions">
+            {!v2 && retryHref ? (
+              <a id="btn-retry-self-practice" href={retryHref} className="btn-icon btn-icon--primary">
+                Viết lại bài này
+              </a>
+            ) : null}
             <button id="btn-download" className="btn-icon" title="Tải file Word" disabled={downloading} onClick={handleDownload}>
               <ActionIcon kind="download" /> {downloading ? 'Đang tải...' : 'Tải .docx'}
             </button>
@@ -416,7 +424,7 @@ function WritingResultReady({ view, essayId, v2 }: { view: Extract<ResultView, {
               </section>
             </aside>
           </div>
-          {v2 ? <NextStepsV2 hasAnnotations={Array.isArray(fj.mistakeAnalysis) && fj.mistakeAnalysis.length > 0} /> : null}
+          {v2 ? <NextStepsV2 hasAnnotations={Array.isArray(fj.mistakeAnalysis) && fj.mistakeAnalysis.length > 0} essay={essay} /> : null}
         </main>
         {tips.length ? <section id="tips-reco" className="tips-reco"><header className="section-header"><h2>💡 Mẹo viết liên quan</h2></header><div id="tips-reco-list" className="tips-reco__list">{tips.map((tip) => <button type="button" className="tips-reco__card" data-tip-id={tip.id} key={tip.id} onClick={() => setSelectedTip(tip)}><span className="tips-reco__card-title">{tip.title || '(Mẹo viết)'}</span><span className="tips-reco__card-preview">{writingTipPreview(tip.body_markdown)}</span></button>)}</div></section> : null}
       </div>

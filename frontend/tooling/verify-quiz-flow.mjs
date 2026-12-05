@@ -136,9 +136,10 @@ window.__AVER_SUPABASE_CLIENT__ = { auth: {
       return json({ ok: true });
     }
     if (request.method() === 'PATCH' && url.pathname === `/api/quiz/sessions/${sessionId}`) {
-      endBodies.push(body());
+      const payload = body();
+      endBodies.push(payload);
       if (endDelayMs) await new Promise((resolve) => setTimeout(resolve, endDelayMs));
-      return json({ ok: true });
+      return json({ ok: true, id: sessionId, ended_by: payload?.ended_by || 'completed' });
     }
     if (request.method() === 'POST' && url.pathname === '/api/quiz/banks/bank-1/reset') {
       resetPosts += 1;

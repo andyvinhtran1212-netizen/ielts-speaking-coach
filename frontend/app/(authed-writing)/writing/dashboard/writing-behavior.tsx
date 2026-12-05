@@ -42,6 +42,10 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { coreOperationHeaders, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
 import { createWritingAdmissionController, clearWritingAdmissionIntents, shouldUseWritingAdmission } from '@/lib/writing-admission.mjs';
 import { admitCorePlayer, corePlayerUrl } from '@/lib/core-player-affinity.mjs';
+import {
+  isWritingUnassignedProfileError,
+  renderWritingUnassignedProfileHtml,
+} from '@/lib/writing-empty-profile.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { getBrowserJson } from '@/lib/browser-api';
 import { normalizeWritingContentList } from '@/lib/writing-content-navigation.mjs';
@@ -65,6 +69,17 @@ import {
   readLocalDraft,
   settleSubmittedLocalDraft,
 } from '@/lib/writing-local-draft.mjs';
+import {
+  fetchSelfPracticeEligibility,
+  openSelfPracticeSession,
+  recordSelfPracticePaste,
+  renderSelfPracticeBanner,
+  saveSelfPracticeDraft,
+  submitSelfPracticeFromModal,
+  type SelfPracticeEligibility,
+  type SelfPracticeModalSession,
+  type SelfPracticeUiHooks,
+} from './writing-self-practice-behavior';
 
 /** Trạng thái toàn trang — giữ trong object để cleanup dứt điểm. */
 type ModalState = {
@@ -85,6 +100,8 @@ type ModalState = {
   draftBase: string | null;
   /** An unchosen tab copy must survive while the editor displays different text. */
   draftRecovery: 'offered' | 'receipt_pending' | null;
+  selfPractice: SelfPracticeModalSession | null;
+  elapsedInterval: NodeJS.Timeout | null;
 };
 
 type PageState = {
@@ -97,6 +114,8 @@ type PageState = {
   allPrompts: any[];
   pbRendered: boolean;
   pbFilter: string;
+  selfPractice: SelfPracticeEligibility | null;
+  selfPracticeLoading: boolean;
   writingPermitted: boolean;
   dead: boolean;
   generation: number;
@@ -116,7 +135,7 @@ function createPageState(): PageState {
   return {
     allEssays: [], currentFilter: 'all', allTips: [], tipsLoaded: false,
     tipFilter: 'all', tipTypeFilter: 'all', allPrompts: [], pbRendered: false,
-    pbFilter: 'all', writingPermitted: true, dead: false, generation: 0,
+    pbFilter: 'all', selfPractice: null, selfPracticeLoading: false, writingPermitted: true, dead: false, generation: 0,
     tipsRequest: 0, promptRequest: 0, contentNavigation: null,
   };
 }
@@ -127,7 +146,7 @@ function createModalState(page: PageState): ModalState {
     assignmentId: null, accountId: null, autoSaveTimer: null,
     countdownInterval: null, allowSoftCheck: false, returnFocus: null,
     dead: false, openGeneration: 0, workspaceReady: false, admission: null, room: null,
-    draftBase: null, draftRecovery: null,
+    draftBase: null, draftRecovery: null, selfPractice: null, elapsedInterval: null,
   };
 }
 
@@ -595,6 +614,9 @@ function renderEssays(essays: any[], ps: PageState) {
     const newBadge = e.has_new_feedback
       ? '<span class="essay-new-badge" title="Bạn có nhận xét mới chưa xem">Mới</span>'
       : '';
+    const spBadge = e.is_self_practice
+      ? '<span class="essay-sp-badge" title="Bài tự luyện từ Kho đề">Tự luyện</span>'
+      : '';
 
     const footerLeft = bandPill;
     const hasFooter = footerLeft || dlBtn || arrow;
@@ -604,6 +626,7 @@ function renderEssays(essays: any[], ps: PageState) {
         '<div class="flex items-center justify-between gap-3 mb-2">' +
           '<span class="text-xs text-gray-300 font-medium">' + escapeHtml(task) + ' · ' + escapeHtml(date) + '</span>' +
           '<div class="flex items-center gap-1">' +
+            spBadge +
             newBadge +
             '<span class="pill ' + status.pill + '">' + escapeHtml(status.text) + '</span>' +
           '</div>' +
@@ -856,6 +879,8 @@ function renderTipModal(tip: any) {
   const body = renderTipBody(tip.body_markdown, getTipRenderer());
   const bodyEl = $('tip-modal-body');
   if (bodyEl) bodyEl.innerHTML = head + body.html;
+  const footerEl = $('tip-modal-footer');
+  if (footerEl) { footerEl.classList.add('hidden'); footerEl.replaceChildren(); }
   if ((window as any).lucide && (window as any).lucide.createIcons) (window as any).lucide.createIcons();
   if (!body.markdown) {
     void upgradeTipWhenRendererArrives(getTipRenderer, () => tipModalShowing(tip.id), () => renderTipModal(tip));
@@ -873,7 +898,7 @@ function tipModalShowing(id: string) {
     && modal.dataset.contentState === 'ready');
 }
 
-async function loadPromptBank(api: any, ps: PageState) {
+async function loadPromptBank(api: any, ps: PageState, ms?: ModalState) {
   const generation = ps.generation;
   const request = ++ps.promptRequest;
   try {
@@ -886,7 +911,12 @@ async function loadPromptBank(api: any, ps: PageState) {
     const enabled = Boolean(data && typeof data === 'object' && 'enabled' in data && data.enabled === true);
     const btn = $('tab-prompt-bank');
     if (btn) btn.hidden = !enabled || ps.allPrompts.length === 0;
-    renderPromptBank(ps);
+    renderPromptBank(ps, ms);
+    if (enabled && ps.allPrompts.length > 0 && !ps.selfPractice && !ps.selfPracticeLoading) {
+      void fetchSelfPracticeEligibility($, ps).then((elig) => {
+        if (!ps.dead && ps.generation === generation && ps.pbRendered && elig) renderPromptBank(ps, ms);
+      });
+    }
     if (!enabled) {
       const list = $('pb-list');
       if (list) list.textContent = 'Kho đề hiện chưa được bật.';
@@ -901,8 +931,33 @@ async function loadPromptBank(api: any, ps: PageState) {
   }
 }
 
-function renderPromptBank(ps: PageState) {
+function spHooks(): SelfPracticeUiHooks {
+  return {
+    $,
+    escapeHtml,
+    countWords,
+    statusCode,
+    showSubmissionNotice,
+    showModalNotice,
+    hideModalNotice,
+    hideDraftSaveError,
+    showDraftSaveError,
+    updateModalWordCount,
+    applyModalPromptImage,
+    closeModal,
+    reloadLists: (api, ms) => Promise.all([loadAssignments(api, ms), loadEssays(api, ms)]),
+    onEligibilityChange: (targetMs) => {
+      if (targetMs?.page && !targetMs.page.dead && targetMs.page.pbRendered) {
+        renderPromptBank(targetMs.page, targetMs);
+      }
+    },
+    taskLabels: TASK_LABELS,
+  };
+}
+
+function renderPromptBank(ps: PageState, activeMs?: ModalState) {
   ps.pbRendered = true;
+  renderSelfPracticeBanner($, ps.selfPractice);
   const list = $('pb-list');
   if (!list) return;
   const filtered = ps.pbFilter === 'all'
@@ -912,43 +967,59 @@ function renderPromptBank(ps: PageState) {
     list.innerHTML = '<div class="wd-empty wd-empty--compact"><p class="wd-empty__hint">Không có đề nào trong nhóm này.</p></div>';
     return;
   }
+  const sp = ps.selfPractice;
+  const canPractice = Boolean(sp && sp.enabled && sp.eligible);
+  const activeMap = new Map((sp?.activeSessions || []).map((s: any) => [s.promptId, s]));
   list.innerHTML = filtered.map((p: any) => {
     const taskPill = '<span class="pill pill-wait">' + escapeHtml(PB_TASK_LABELS[p.task_type] || p.task_type) + '</span>';
     const diff = p.difficulty ? '<span class="tip-card__cat">' + escapeHtml(p.difficulty) + '</span>' : '';
     const imgFlag = p.prompt_image_url || p.has_prompt_image ? ' 🖼️' : '';
+    const existing = activeMap.get(String(p.id));
+    const writeBtn = canPractice
+      ? '<button type="button" class="pb-write-btn" data-pb-write-id="' + escapeHtml(p.id) + '"' +
+          (sp!.remaining <= 0 ? ' disabled title="Hôm nay bạn đã viết đủ suất tự luyện"' : '') + '>' +
+          (existing ? 'Tiếp tục nháp' : 'Viết đề này') + '</button>'
+      : '';
     return (
-      '<div class="essay-card tip-card clickable" role="button" aria-haspopup="dialog" tabindex="0"' +
-          ' data-pb-id="' + escapeHtml(p.id) + '">' +
-        '<div class="flex items-center justify-between gap-3 mb-2">' +
-          '<h3 class="tip-card__title font-semibold">' + escapeHtml(p.title || '(Đề bài)') + imgFlag + '</h3>' +
-          '<div class="flex items-center gap-1 flex-shrink-0 flex-wrap justify-end">' + diff + taskPill + '</div>' +
-        '</div>' +
-        '<p class="tip-card__preview text-sm text-gray-300 line-clamp-2">' + escapeHtml(p.prompt_text || '') + '</p>' +
-        '<div class="flex justify-end mt-2"><span class="essay-card__view">Đọc đề →</span></div>' +
+      '<div class="essay-card tip-card pb-card-wrap">' +
+        '<button type="button" class="pb-read-btn clickable" aria-haspopup="dialog"' +
+            ' data-pb-id="' + escapeHtml(p.id) + '">' +
+          '<div class="flex items-center justify-between gap-3 mb-2">' +
+            '<h3 class="tip-card__title font-semibold">' + escapeHtml(p.title || '(Đề bài)') + imgFlag + '</h3>' +
+            '<div class="flex items-center gap-1 flex-shrink-0 flex-wrap justify-end">' + diff + taskPill + '</div>' +
+          '</div>' +
+          '<p class="tip-card__preview text-sm text-gray-300 line-clamp-2">' + escapeHtml(p.prompt_text || '') + '</p>' +
+          '<span class="essay-card__view pb-card__read-link">Đọc đề →</span>' +
+        '</button>' +
+        (writeBtn ? '<div class="pb-card__actions">' + writeBtn + '</div>' : '') +
       '</div>'
     );
   }).join('');
 
-  list.querySelectorAll<HTMLElement>('.tip-card').forEach((card) => {
-    const go = () => {
-      const id = card.getAttribute('data-pb-id');
+  list.querySelectorAll<HTMLButtonElement>('[data-pb-write-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-pb-write-id');
+      if (!id || !activeMs) return;
+      void openSelfPracticeSession(id, (window as any).api, activeMs, spHooks(), btn);
+    });
+  });
+
+  list.querySelectorAll<HTMLButtonElement>('[data-pb-id]').forEach((readBtn) => {
+    readBtn.addEventListener('click', () => {
+      const id = readBtn.getAttribute('data-pb-id');
       const p = ps.allPrompts.find((x: any) => String(x.id) === id);
-      openPromptModal(p, ps, card);
-    };
-    card.addEventListener('click', go);
-    card.addEventListener('keydown', (ev: KeyboardEvent) => {
-      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); }
+      openPromptModal(p, ps, readBtn);
     });
   });
 }
 
-function wirePromptFilterTabs(ps: PageState, on: ListenerRegistrar) {
+function wirePromptFilterTabs(ps: PageState, ms: ModalState, on: ListenerRegistrar) {
   const btns = document.querySelectorAll<HTMLElement>('[data-pb-filter]');
   btns.forEach((btn) => {
     on(btn, 'click', () => {
       ps.pbFilter = btn.getAttribute('data-pb-filter') || 'all';
       btns.forEach((b) => b.classList.toggle('is-active', b === btn));
-      renderPromptBank(ps);
+      renderPromptBank(ps, ms);
     });
   });
 }
@@ -981,6 +1052,32 @@ function renderPromptModal(p: any) {
       : '';
   const bodyEl = $('tip-modal-body');
   if (bodyEl) bodyEl.innerHTML = img + '<p class="pb-modal-text">' + escapeHtml(p.prompt_text || '') + '</p>';
+  const footerEl = $('tip-modal-footer');
+  if (footerEl) {
+    footerEl.replaceChildren();
+    footerEl.classList.add('hidden');
+  }
+}
+
+function attachPromptModalSelfPracticeAction(p: any, ms: ModalState) {
+  const sp = ms.page.selfPractice;
+  const footerEl = $('tip-modal-footer');
+  if (!footerEl || !p || !sp || !sp.enabled || !sp.eligible) return;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'pb-write-btn';
+  const existing = sp.activeSessions.some((s: any) => s.promptId === String(p.id));
+  btn.textContent = existing ? 'Tiếp tục nháp' : 'Viết đề này';
+  if (sp.remaining <= 0) {
+    btn.disabled = true;
+    btn.title = 'Hôm nay bạn đã viết đủ suất tự luyện';
+  }
+  btn.addEventListener('click', () => {
+    ms.page.contentNavigation?.close();
+    void openSelfPracticeSession(String(p.id), (window as any).api, ms, spHooks(), btn);
+  });
+  footerEl.replaceChildren(btn);
+  footerEl.classList.remove('hidden');
 }
 
 function formatDeadline(iso: string | null | undefined): { urgency: string; label: string } | null {
@@ -1292,6 +1389,7 @@ function scheduleModalAutoSave(ms: ModalState) {
 }
 
 async function saveDraft(ms: ModalState) {
+  if (ms.selfPractice) return saveSelfPracticeDraft(ms, spHooks());
   if (!ms.assignmentId || !ms.workspaceReady || ms.dead || ms.draftRecovery) return;
   const generation = ms.openGeneration;
   const assignmentId = ms.assignmentId;
@@ -1399,6 +1497,10 @@ function setupAntiPaste(textarea: HTMLTextAreaElement, ms: ModalState, on: Liste
     if (len > PASTE_BLOCK_THRESHOLD) {
       ev.preventDefault();
       showModalNotice('warning', 'Không dán được đoạn dài ' + len + ' ký tự. Bạn hãy tự gõ bài.');
+      if (ms.selfPractice) {
+        recordSelfPracticePaste(ms.selfPractice, { char_count: len, timestamp: new Date().toISOString() });
+        return;
+      }
       if (ms.assignmentId) {
         try {
           await (window as any).api.post(
@@ -1409,6 +1511,11 @@ function setupAntiPaste(textarea: HTMLTextAreaElement, ms: ModalState, on: Liste
           console.warn('Paste log failed:', e);
         }
       }
+      return;
+    }
+
+    if (len >= PASTE_LOG_THRESHOLD && ms.selfPractice) {
+      recordSelfPracticePaste(ms.selfPractice, { char_count: len, timestamp: new Date().toISOString() });
       return;
     }
 
@@ -1490,6 +1597,7 @@ function hideSpellPanel() {
 }
 
 async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text: string) => Promise<any[]>) {
+  if (ms.selfPractice) return submitSelfPracticeFromModal(ms, force, spHooks());
   if (!ms.assignmentId || !ms.accountId || !ms.workspaceReady || ms.dead) return;
   if (ms.draftRecovery === 'offered' && !force) return;
   const assignmentId = ms.assignmentId;
@@ -1637,15 +1745,26 @@ function closeModal(ms: ModalState) {
     clearInterval(ms.countdownInterval);
     ms.countdownInterval = null;
   }
+  if (ms.elapsedInterval) {
+    clearInterval(ms.elapsedInterval);
+    ms.elapsedInterval = null;
+  }
   if (ms.autoSaveTimer) {
     clearTimeout(ms.autoSaveTimer);
     ms.autoSaveTimer = null;
+  }
+  const timerBanner = $('modal-timer');
+  if (timerBanner) {
+    timerBanner.classList.remove('wd-modal-timer--untimed');
+    const lbl = timerBanner.querySelector('.wd-modal-timer__label');
+    if (lbl) lbl.textContent = 'Bài viết có giới hạn thời gian';
   }
   const modal = $('submit-modal');
   if (modal) modal.classList.add('hidden');
   hideModalNotice();
   hideDraftSaveError();
   ms.assignmentId = null;
+  ms.selfPractice = null;
   const returnFocus = ms.returnFocus;
   ms.returnFocus = null;
   if (returnFocus?.isConnected) returnFocus.focus();
@@ -2162,11 +2281,13 @@ async function loadAssignments(api: any, ms: ModalState): Promise<boolean> {
     hide('assignments-loading');
     list?.removeAttribute('aria-busy');
     if (list) {
-      list.innerHTML = '<div class="wd-inline-error">' + escapeHtml(
-        err?.timeout ? err.message : loadFailureMessage(
-          err,
-          'Không tải được bài giao. Vui lòng thử lại.',
-        )) + '</div>';
+      list.innerHTML = isWritingUnassignedProfileError(err)
+        ? renderWritingUnassignedProfileHtml(escapeHtml)
+        : '<div class="wd-inline-error">' + escapeHtml(
+            err?.timeout ? err.message : loadFailureMessage(
+              err,
+              'Không tải được bài giao. Vui lòng thử lại.',
+            )) + '</div>';
     }
     return statusCode(err) === 403;
   }
@@ -2190,11 +2311,13 @@ async function loadEssays(api: any, ms: ModalState): Promise<boolean> {
     if (ps.dead || ps.generation !== generation) return true;
     const list = $('essays-list');
     if (list) {
-      list.innerHTML = '<div class="wd-inline-error">' + escapeHtml(
-        err?.timeout ? err.message : loadFailureMessage(
-          err,
-          'Không tải được bài viết. Vui lòng thử lại.',
-        )) + '</div>';
+      list.innerHTML = isWritingUnassignedProfileError(err)
+        ? renderWritingUnassignedProfileHtml(escapeHtml)
+        : '<div class="wd-inline-error">' + escapeHtml(
+            err?.timeout ? err.message : loadFailureMessage(
+              err,
+              'Không tải được bài viết. Vui lòng thử lại.',
+            )) + '</div>';
     }
     return statusCode(err) === 403;
   }
@@ -2492,10 +2615,21 @@ export function WritingBehavior() {
 
       const nav = createWritingContentDialog({
         account: user.id, current: isCurrent,
-        read: kind => kind === 'tip' ? loadTips(api, ps) : loadPromptBank(api, ps),
-        render: (kind, item) => kind === 'tip' ? renderTipModal(item) : renderPromptModal(item),
+        read: kind => kind === 'tip' ? loadTips(api, ps) : loadPromptBank(api, ps, ms),
+        render: (kind, item) => {
+          if (kind === 'tip') { renderTipModal(item); return; }
+          renderPromptModal(item);
+          attachPromptModalSelfPracticeAction(item, ms);
+        },
         prepare: kind => kind === 'tip' ? waitForTipRenderer(getTipRenderer) : Promise.resolve(),
-        selectTab: tab => setTabActive(tab, ps, api),
+        selectTab: tab => {
+          setTabActive(tab, ps, api);
+          if (tab === 'prompt-bank' && !ps.selfPractice && !ps.selfPracticeLoading) {
+            void fetchSelfPracticeEligibility($, ps).then((elig) => {
+              if (!ps.dead && ps.pbRendered && elig) renderPromptBank(ps, ms);
+            });
+          }
+        },
         filters: () => ({ tipFilter: ps.tipFilter, tipTypeFilter: ps.tipTypeFilter, pbFilter: ps.pbFilter }),
         restoreFilters: filters => {
           Object.assign(ps, { tipFilter: filters.tipFilter, tipTypeFilter: filters.tipTypeFilter, pbFilter: filters.pbFilter });
@@ -2513,7 +2647,7 @@ export function WritingBehavior() {
       on($('tips-retry'), 'click', () => { void loadTips(api, ps).catch(() => {}); });
 
       wireEssayFilterTabs(ps, on);
-      wirePromptFilterTabs(ps, on);
+      wirePromptFilterTabs(ps, ms, on);
       wireTipFilterTabs(ps, on);
 
       on(tipModalClose, 'click', nav.close);
@@ -2527,14 +2661,14 @@ export function WritingBehavior() {
           return;
         }
         if (ev.key === 'Escape' && !ms.room && !$('submit-modal')?.classList.contains('hidden')) {
-          if (textarea?.value) saveDraft(ms);
+          if (textarea?.value || ms.selfPractice) saveDraft(ms);
           closeModal(ms);
         }
       });
 
       // Modal wiring — dùng ms (modal state) duy nhất
       on(modalClose, 'click', () => {
-        if (textarea && textarea.value) {
+        if ((textarea && textarea.value) || ms.selfPractice) {
           saveDraft(ms);
         }
         closeModal(ms);
@@ -2609,7 +2743,16 @@ export function WritingBehavior() {
       if (!api || !isCurrent()) return;
       // Off the critical path: this read only decides whether the hidden "Kho
       // đề" tab appears, so it no longer competes with the two lists above.
-      if (new URLSearchParams(window.location.search).get('tab') !== 'prompt-bank') void loadPromptBank(api, ps).catch(() => {});
+      const urlParams = new URLSearchParams(window.location.search);
+      const wantsPromptBank = urlParams.get('tab') === 'prompt-bank';
+      const requestedSelfPracticePrompt = urlParams.get('self_practice_prompt_id');
+      const eligPromise = (wantsPromptBank || requestedSelfPracticePrompt)
+        ? fetchSelfPracticeEligibility($, ps).then((elig) => {
+            if (isCurrent() && ps.pbRendered) renderPromptBank(ps, ms);
+            return elig;
+          })
+        : Promise.resolve(null);
+      if (!wantsPromptBank) void loadPromptBank(api, ps, ms).catch(() => {});
       hideSubmissionNotice();
       if (ms.accountId) await reconcilePendingSubmissions(ms.accountId, api, ms);
       if (!isCurrent()) return;
@@ -2620,6 +2763,11 @@ export function WritingBehavior() {
         // Reload may recover a saved intent; URL presence alone must not mint
         // a new strict-admission nonce without an explicit learner action.
         await openSubmitModal(requestedAssignment, window as any, api, ms, false);
+        if (!isCurrent()) return;
+      } else if (requestedSelfPracticePrompt) {
+        await eligPromise;
+        if (!isCurrent()) return;
+        await openSelfPracticeSession(requestedSelfPracticePrompt, api, ms, spHooks());
         if (!isCurrent()) return;
       }
     })();
@@ -2634,6 +2782,7 @@ export function WritingBehavior() {
       }
       if (ms.autoSaveTimer) clearTimeout(ms.autoSaveTimer);
       if (ms.countdownInterval) clearInterval(ms.countdownInterval);
+      if (ms.elapsedInterval) clearInterval(ms.elapsedInterval);
       cleanups.forEach((fn) => fn());
     };
   }, [status, user?.id, retryNonce]);

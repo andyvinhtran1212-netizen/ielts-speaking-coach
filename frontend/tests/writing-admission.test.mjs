@@ -105,7 +105,7 @@ test('server-expired execution fences the same command once, never creates a rep
     if (path.endsWith('/execute')) throw Object.assign(Error('command expired'), { status: 410 });
     return h.reply(path.endsWith('/reconcile') ? 'unstarted_expired' : 'accepted');
   };
-  await assert.rejects(h.make().enter(h.account, h.assignment), /đã hết hạn và được khóa/);
+  await assert.rejects(h.make().enter(h.account, h.assignment), /đã hết hạn và được khoá/);
   assert.equal(h.record().state, 'fenced'); assert.equal(h.minted.length, 1);
   assert.deepEqual(h.calls.map(call => call[1].split('/').at(-1)), ['admissions', 'execute', 'reconcile']);
   assert.deepEqual(h.calls.at(-1)[2], { protocol: 'admission-v1' });
@@ -145,7 +145,7 @@ test('lost fence ACK retains pending identity; reload GET recovers fenced status
   assert.equal(h.record().state, 'pending');
   const nonce = h.record().nonce;
   h.respond = async () => h.reply('unstarted_expired');
-  await assert.rejects(h.make().enter(h.account, h.assignment, { allowCreate: false }), /đã hết hạn và được khóa/);
+  await assert.rejects(h.make().enter(h.account, h.assignment, { allowCreate: false }), /đã hết hạn và được khoá/);
   assert.equal(h.calls.length, 4); assert.equal(h.calls.at(-1)[0], 'GET');
   assert.equal(h.record().nonce, nonce); assert.equal(h.record().state, 'fenced');
 });
@@ -180,9 +180,9 @@ test('explicit re-entry after completed acknowledgment uses new command intent, 
 
 test('fenced command needs another explicit action, never automatic nonce rotation', async () => {
   const h = harness(); h.respond = async () => h.reply('unstarted_expired');
-  await assert.rejects(h.make().enter(h.account, h.assignment), /được khóa/);
+  await assert.rejects(h.make().enter(h.account, h.assignment), /được khoá/);
   assert.equal(h.calls.length, 1); assert.equal(h.record().state, 'fenced');
-  await assert.rejects(h.make().enter(h.account, h.assignment, { allowCreate: false }), /được khóa/);
+  await assert.rejects(h.make().enter(h.account, h.assignment, { allowCreate: false }), /được khoá/);
   assert.equal(h.minted.length, 1);
   h.command = randomUUID(); h.respond = async (method, path) => h.reply(path.endsWith('/execute') ? 'bound' : 'accepted');
   await h.make().enter(h.account, h.assignment);

@@ -38,7 +38,7 @@ const EVENT_STAGE: Record<EventName, number> = {
 
 const NEXT_ACTIONS: Record<Skill, Array<[string, string]>> = {
   reading: [
-    ['locate_first', 'Định vị câu chứa từ khóa trước khi chọn'],
+    ['locate_first', 'Định vị câu chứa từ khoá trước khi chọn'],
     ['compare_claim', 'So từng phần của claim với bằng chứng'],
     ['check_paraphrase', 'Gạch cặp paraphrase quyết định'],
     ['check_form', 'Kiểm tra giới hạn từ và dạng ngữ pháp'],

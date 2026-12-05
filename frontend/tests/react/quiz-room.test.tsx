@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { QuizPlayer } from '@/app/(authed-quiz-player)/quiz/quiz-player';
+import wire from '../fixtures/grammar-native-public-wire.json';
 
 const scope = vi.hoisted(() => ({ params: new URLSearchParams(), user: { id: 'learner-a' } as { id: string } | null, status: 'signed-in' }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => scope.params }));
@@ -64,7 +65,7 @@ beforeEach(() => {
         if (url.endsWith('/reset')) return reset(url);
         return {};
       }),
-      patchWith: vi.fn(async () => ({})),
+      patchWith: vi.fn(async (_url: string, body: Record<string, unknown> = {}) => ({ id: SESSION_ID, ended_by: body.ended_by ?? 'completed' })),
     },
   });
 });
@@ -217,5 +218,188 @@ describe('flag off: the page as today', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Làm lại từ đầu/ }));
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(reset).not.toHaveBeenCalled();
+  });
+});
+
+describe('D-022 return_to course lesson link on summary', () => {
+  async function finishRound() {
+    for (let i = 0; i < 4; i += 1) {
+      const choice = await screen.findByRole('button', { name: 'first' });
+      fireEvent.click(choice);
+      const nextBtn = await screen.findByRole('button', { name: /Câu tiếp theo|Hoàn thành|Tiếp/ });
+      fireEvent.click(nextBtn);
+    }
+    await screen.findByRole('heading', { name: /Xong phiên|Hoàn tất phiên/ });
+  }
+
+  it('shows "Về bài giảng" before "Về Luyện tập" for safe internal return_to and binds valid course_lesson_id on start (not end)', async () => {
+    const lessonUuid = '22222222-0000-0000-0000-000000000002';
+    scope.params = new URLSearchParams(`bank=${BANK_ID}&course_lesson_id=${lessonUuid}&return_to=/course/learn/C1/B02`);
+    render(<QuizPlayer />);
+    await finishRound();
+    const lessonLink = screen.getByRole('link', { name: 'Về bài giảng' }) as HTMLAnchorElement;
+    expect(lessonLink.getAttribute('href')).toBe('/course/learn/C1/B02');
+    const areaLink = screen.getByRole('link', { name: 'Về Luyện tập' }) as HTMLAnchorElement;
+    expect(areaLink.getAttribute('href')).toBe('/vocabulary/practice');
+    const postCalls = (window as any).api.postWith.mock.calls;
+    const startCall = postCalls.find((call: any[]) => call[0] === '/api/quiz/sessions');
+    expect(startCall?.[1]).toMatchObject({ bank_id: BANK_ID, course_lesson_id: lessonUuid });
+    const patchCalls = (window as any).api.patchWith.mock.calls;
+    expect(patchCalls.at(-1)?.[1]).toMatchObject({ ended_by: 'completed' });
+    expect(patchCalls.at(-1)?.[1]?.course_lesson_id).toBeUndefined();
+  });
+
+  it('omits course_lesson_id on start and end when opened without a lesson source', async () => {
+    scope.params = new URLSearchParams(`bank=${BANK_ID}`);
+    render(<QuizPlayer />);
+    await finishRound();
+    const postCalls = (window as any).api.postWith.mock.calls;
+    const startCall = postCalls.find((call: any[]) => call[0] === '/api/quiz/sessions');
+    expect(startCall?.[1]?.course_lesson_id).toBeUndefined();
+    const patchCalls = (window as any).api.patchWith.mock.calls;
+    expect(patchCalls.at(-1)?.[1]?.course_lesson_id).toBeUndefined();
+  });
+
+  it('shows "Về bài giảng" in legacy summary too when flag is off', async () => {
+    setFlag(false);
+    scope.params = new URLSearchParams(`bank=${BANK_ID}&return_to=/course/learn/C1/B02`);
+    render(<QuizPlayer />);
+    await finishRound();
+    const lessonLink = screen.getByRole('link', { name: 'Về bài giảng' }) as HTMLAnchorElement;
+    expect(lessonLink.getAttribute('href')).toBe('/course/learn/C1/B02');
+  });
+
+  it('ignores external or protocol-relative return_to and keeps standard buttons unchanged', async () => {
+    scope.params = new URLSearchParams(`bank=${BANK_ID}&return_to=https://evil.example/phish`);
+    render(<QuizPlayer />);
+    await finishRound();
+    expect(screen.queryByRole('link', { name: 'Về bài giảng' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Về Luyện tập' }).getAttribute('href')).toBe('/vocabulary/practice');
+  });
+
+  it('omits course_lesson_id and zero-scores end payload when reviewing a mastered unmanaged bank', async () => {
+    const lessonUuid = '22222222-0000-0000-0000-000000000002';
+    resume = MASTERED;
+    scope.params = new URLSearchParams(`bank=${BANK_ID}&course_lesson_id=${lessonUuid}&return_to=/course/learn/C1/B02`);
+    render(<QuizPlayer />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Ôn tập lại' }));
+    await finishRound();
+    const postCalls = (window as any).api.postWith.mock.calls;
+    const startCall = postCalls.find((call: any[]) => call[0] === '/api/quiz/sessions');
+    expect(startCall?.[1]?.course_lesson_id).toBeUndefined();
+    expect(postCalls.some((call: any[]) => String(call[0]).endsWith('/progress'))).toBe(false);
+    const patchCalls = (window as any).api.patchWith.mock.calls;
+    expect(patchCalls.at(-1)?.[1]).toMatchObject({ ended_by: 'completed', total_questions: 0, total_correct: 0, total_wrong: 0 });
+    expect(patchCalls.at(-1)?.[1]?.course_lesson_id).toBeUndefined();
+  });
+
+  it('retains sessionId and payload to retry end_session from summary after two 503 failures', async () => {
+    const lessonUuid = '22222222-0000-0000-0000-000000000002';
+    scope.params = new URLSearchParams(`bank=${BANK_ID}&course_lesson_id=${lessonUuid}&return_to=/course/learn/C1/B02`);
+    const patchMock = (window as any).api.patchWith;
+    patchMock
+      .mockRejectedValueOnce(Object.assign(new Error('lesson save unavailable'), { status: 503 }))
+      .mockRejectedValueOnce(Object.assign(new Error('lesson save unavailable'), { status: 503 }))
+      .mockResolvedValueOnce({ id: SESSION_ID, ended_by: 'completed' });
+    render(<QuizPlayer />);
+    await finishRound();
+    expect(await screen.findByText(/Chưa xác nhận lưu hết tiến độ/)).toBeTruthy();
+    const retryBtn = await screen.findByRole('button', { name: 'Thử lưu lại' });
+    expect(patchMock).toHaveBeenCalledTimes(2);
+    const firstEndUrl = patchMock.mock.calls[0][0];
+    const firstEndBody = patchMock.mock.calls[0][1];
+    expect(patchMock.mock.calls[1][0]).toBe(firstEndUrl);
+    fireEvent.click(retryBtn);
+    await waitFor(() => expect(screen.queryByText(/Chưa xác nhận lưu hết tiến độ/)).toBeNull());
+    expect(patchMock).toHaveBeenCalledTimes(3);
+    expect(patchMock.mock.calls[2][0]).toBe(firstEndUrl);
+    expect(patchMock.mock.calls[2][1]).toEqual(firstEndBody);
+  });
+
+  it('keeps session open instead of sending paused when initial outbox flush fails, then flushes answers before completing on retry', async () => {
+    const lessonUuid = '22222222-0000-0000-0000-000000000002';
+    scope.params = new URLSearchParams(`bank=${BANK_ID}&course_lesson_id=${lessonUuid}&return_to=/course/learn/C1/B02`);
+    const events: string[] = [];
+    let failProgress = true;
+    progress = vi.fn(async () => {
+      if (failProgress) throw Object.assign(new Error('progress offline'), { status: 503 });
+      events.push('progress');
+      return { ok: true };
+    });
+    const patchMock = vi.fn(async (_url: string, body: Record<string, unknown>) => {
+      events.push(`end:${String(body.ended_by)}`);
+      return { id: SESSION_ID, ended_by: 'completed' };
+    });
+    (window as any).api.patchWith = patchMock;
+
+    render(<QuizPlayer />);
+    await finishRound();
+
+    expect(await screen.findByText(/Chưa xác nhận lưu hết tiến độ/)).toBeTruthy();
+    expect(patchMock).not.toHaveBeenCalled();
+
+    failProgress = false;
+    events.length = 0;
+    fireEvent.click(await screen.findByRole('button', { name: 'Thử lưu lại' }));
+    await waitFor(() => expect(screen.queryByText(/Chưa xác nhận lưu hết tiến độ/)).toBeNull());
+    expect(patchMock).toHaveBeenCalledTimes(1);
+    expect(patchMock.mock.calls[0][1]).toMatchObject({ ended_by: 'completed' });
+    expect(events.at(-1)).toBe('end:completed');
+    expect(events).toContain('progress');
+  });
+
+  it.each([undefined, {}, { id: SESSION_ID, ended_by: 'paused' }, { id: SESSION_ID, ended_by: 'time_cap' }])(
+    'keeps unconfirmed-save warning when end ACK is %j and clears only on completed',
+    async (badAck) => {
+      const lessonUuid = '22222222-0000-0000-0000-000000000002';
+      scope.params = new URLSearchParams(`bank=${BANK_ID}&course_lesson_id=${lessonUuid}&return_to=/course/learn/C1/B02`);
+      const patchMock = (window as any).api.patchWith;
+      patchMock
+        .mockResolvedValueOnce(badAck as any)
+        .mockResolvedValueOnce(badAck as any)
+        .mockResolvedValueOnce({ id: SESSION_ID, ended_by: 'completed' });
+
+      render(<QuizPlayer />);
+      await finishRound();
+      expect(await screen.findByText(/Chưa xác nhận lưu hết tiến độ/)).toBeTruthy();
+      fireEvent.click(await screen.findByRole('button', { name: 'Thử lưu lại' }));
+      await waitFor(() => expect(patchMock).toHaveBeenCalledTimes(2));
+      expect(screen.getByText(/Chưa xác nhận lưu hết tiến độ/)).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Thử lưu lại' }));
+      await waitFor(() => expect(screen.queryByText(/Chưa xác nhận lưu hết tiến độ/)).toBeNull());
+    },
+  );
+
+  it('keeps safe return_to (and omits course_lesson_id) on superseded "Mở bản đã sửa" links in QuizRoom', async () => {
+    const legacyRow = wire.rows
+      .flatMap((row: any) => row.requests.map((req: any) => ({ ...req, case: row.case })))
+      .filter((r: any) => r.case.includes('test_eligible_n_minus_one_start_and_corrected_explicit_ack'));
+    const legacyBank = JSON.parse(JSON.stringify(
+      legacyRow.find((r: any) => r.method === 'GET' && r.status === 200 && r.response?.bank)!.response,
+    ));
+    const startedLegacy = JSON.parse(JSON.stringify(
+      legacyRow.find((r: any) => r.method === 'POST' && r.path === '/api/quiz/sessions' && r.status === 201
+        && r.response?.grammar?.bank_id === legacyBank.bank.id)!.response,
+    ));
+    const lessonUuid = '22222222-0000-0000-0000-000000000001';
+    const currentBankId = legacyBank.grammar.current_bank_id;
+    const expectedHref = `/quiz?bank=${currentBankId}&return_to=%2Fcourse%2Flearn%2FTMP-ONL-1%2FL01`;
+
+    (window as any).api.getWith = vi.fn(async (url: string) => (url.endsWith('/resume') ? startedLegacy.resume : legacyBank));
+    (window as any).api.postWith = vi.fn(async (url: string) => (url === '/api/quiz/sessions' ? startedLegacy : { ok: true }));
+    scope.params = new URLSearchParams(`bank=${legacyBank.bank.id}&course_lesson_id=${lessonUuid}&return_to=/course/learn/TMP-ONL-1/L01`);
+
+    const view = render(<QuizPlayer />);
+    await screen.findByRole('heading', { name: 'Bài Grammar trước khi sửa' });
+    expect(screen.getByRole('link', { name: 'Mở bản đã sửa' }).getAttribute('href')).toBe(expectedHref);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục bản trước' }));
+    await screen.findByText(legacyBank.bank.title || 'Quick Check');
+    expect(screen.getByRole('link', { name: 'Mở bản đã sửa' }).getAttribute('href')).toBe(expectedHref);
+
+    scope.params = new URLSearchParams(`bank=${legacyBank.bank.id}&course_lesson_id=${lessonUuid}&return_to=https://evil.example/phish`);
+    view.rerender(<QuizPlayer />);
+    await screen.findByRole('heading', { name: 'Bài Grammar trước khi sửa' });
+    expect(screen.getByRole('link', { name: 'Mở bản đã sửa' }).getAttribute('href')).toBe(`/quiz?bank=${currentBankId}`);
   });
 });

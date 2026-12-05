@@ -253,10 +253,26 @@ def _attempts_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
         student_ids = _student_ids(sb, user_id)
         if not student_ids:
             return out
-        rows = _paged(lambda: (
-            sb.table("writing_essays").select("id, task_type, created_at")
-            .in_("student_id", student_ids).is_("deleted_at", "null").is_("sitting_id", "null")
-            .order("created_at")))
+        from services.writing_self_practice import (
+            apply_committed_essay_filter,
+            filter_committed_essays,
+            run_committed_essay_filtered,
+        )
+
+        rows = filter_committed_essays(
+            run_committed_essay_filtered(
+                lambda extra, flt: _paged(
+                    lambda: (
+                        apply_committed_essay_filter(
+                            sb.table("writing_essays").select(f"id, task_type, created_at{extra}")
+                            .in_("student_id", student_ids).is_("deleted_at", "null").is_("sitting_id", "null"),
+                            flt,
+                        )
+                        .order("created_at")
+                    )
+                )
+            )
+        )
         for r in rows:
             group = "task2" if r.get("task_type") == "task2" else "task1"
             out.append({"group": group, "at": today._parse_ts(r.get("created_at")), "key": str(r["id"])})
@@ -503,11 +519,28 @@ def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
         student_ids = _student_ids(sb, user_id)
         if not student_ids:
             return []
+        from services.writing_self_practice import (
+            apply_committed_essay_filter,
+            filter_committed_essays,
+            run_committed_essay_filtered,
+        )
+
         # "*" so the history still reads before migration 384 adds review_mode
         # on a database (absent column = the review flow, like NULL).
-        rows = (sb.table("writing_essays").select("*")
-                .in_("student_id", student_ids).is_("deleted_at", "null").is_("sitting_id", "null")
-                .order("created_at", desc=True).limit(HISTORY_LIMIT).execute()).data or []
+        raw_rows = (
+            run_committed_essay_filtered(
+                lambda _extra, flt: (
+                    apply_committed_essay_filter(
+                        sb.table("writing_essays").select("*")
+                        .in_("student_id", student_ids).is_("deleted_at", "null").is_("sitting_id", "null"),
+                        flt,
+                    )
+                    .order("created_at", desc=True).limit(HISTORY_LIMIT).execute()
+                )
+            ).data
+            or []
+        )
+        rows = filter_committed_essays(raw_rows)[:HISTORY_LIMIT]
         delivered = [str(r["id"]) for r in rows if r.get("status") == "delivered"]
         bands: Dict[str, float] = {}
         if delivered:

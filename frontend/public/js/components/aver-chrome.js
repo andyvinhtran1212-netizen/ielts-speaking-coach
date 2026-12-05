@@ -309,7 +309,8 @@ const STYLE = /* css */ `
   position: absolute;
   top: calc(100% + var(--av-space-2));
   right: 0;
-  min-width: 180px;
+  min-width: 196px;
+  max-width: calc(100vw - 24px);
   background: var(--av-surface-elevated);
   border: 1px solid var(--av-border-default);
   border-radius: var(--av-radius-md);
@@ -324,6 +325,7 @@ const STYLE = /* css */ `
   display: none;
 }
 .user-menu-item {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: var(--av-space-2);
@@ -473,7 +475,10 @@ const TEMPLATE = /* html */ `
           <span id="user-pill-name">…</span>
         </button>
         <div class="user-menu-dropdown" role="menu" hidden>
+          <a href="/progress" class="user-menu-item" role="menuitem">Tiến độ</a>
+          <a href="/account" class="user-menu-item" role="menuitem">Khoá học và lượt AI</a>
           <a href="/profile" class="user-menu-item" role="menuitem">Hồ sơ</a>
+          <a href="/help" class="user-menu-item" role="menuitem">Trợ giúp</a>
           <!-- W-6b / Q-40 / ADMINIA-0074 FR-003, FR-004: the role links
                "Sang khu giáo viên" (#instructor-link, instructor/admin) and
                "Sang khu quản trị" (#admin-link, admin only) are NOT in this

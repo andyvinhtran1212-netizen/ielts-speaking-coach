@@ -452,9 +452,9 @@ describe('native Reading exam route contract', () => {
 
   test('hands completion off from a scannable result summary to protected review detail', () => {
     assert.match(layout, /exam-result-next\.css/);
-    assert.match(page, /READING · FULL TEST COMPLETE/);
+    assert.match(page, /READING · HOÀN THÀNH/);
     assert.match(page, /exam-result-question-map/);
-    assert.match(page, /Compare the passage, answers and explanations/);
+    assert.match(page, /So sánh bài đọc, đáp án và giải thích/);
     assert.match(page, /readingReviewHref\(attemptId, \{ anonId, from, sittingId \}\)/);
     assert.doesNotMatch(page, /<td>\{row\.expected/);
   });

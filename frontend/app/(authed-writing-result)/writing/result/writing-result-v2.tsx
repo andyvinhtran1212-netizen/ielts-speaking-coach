@@ -33,6 +33,7 @@ import { useTodayNextLesson } from '@/components/ui/result/use-today-next-lesson
 import styles from '@/components/ui/result/result-sheet.module.css';
 import { getBrowserJson } from '@/lib/browser-api';
 import { normalizeMyCourses } from '@/lib/account-model.mjs';
+import { selfPracticeRetryHref } from '@/lib/writing-self-practice-model.mjs';
 import { formatWritingDate } from '@/lib/writing-result-model.mjs';
 import { resultExits } from '@/lib/result-next-step-model.mjs';
 import { RETRY_CREDIT_UNITS } from '@/lib/retry-credit-model.mjs';
@@ -67,12 +68,13 @@ export function WritingSourceV2({ feedback, essay }: { feedback: any; essay: any
   );
 }
 
-export function WritingNextStepsV2({ hasAnnotations }: { hasAnnotations: boolean }) {
+export function WritingNextStepsV2({ hasAnnotations, essay }: { hasAnnotations: boolean; essay?: any }) {
   const [balance, setBalance] = useState<number | null>(null);
   const nextLesson = useTodayNextLesson();
+  const retryHref = selfPracticeRetryHref(essay) ?? WRITING_RETRY_HREF;
 
   useEffect(() => {
-    if (!WRITING_RETRY_HREF) return undefined;
+    if (!retryHref) return undefined;
     const abort = new AbortController();
     (async () => {
       try {
@@ -83,17 +85,17 @@ export function WritingNextStepsV2({ hasAnnotations }: { hasAnnotations: boolean
       }
     })();
     return () => abort.abort();
-  }, []);
+  }, [retryHref]);
 
   const exits = useMemo(() => resultExits({
     skill: 'writing',
     hasAnnotations,
-    retryHref: WRITING_RETRY_HREF,
+    retryHref,
     retryLabel: 'Viết lại bài này',
     nextLesson,
-  }), [hasAnnotations, nextLesson]);
+  }), [hasAnnotations, retryHref, nextLesson]);
 
-  const retryExtra = WRITING_RETRY_HREF ? (
+  const retryExtra = retryHref ? (
     <>
       <RetryCreditLine units={RETRY_CREDIT_UNITS.writing} balance={balance} />
       {balance === 0 ? <CreditsEmptyNotice className={styles.credit} /> : null}

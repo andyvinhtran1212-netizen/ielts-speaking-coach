@@ -87,7 +87,7 @@ it('a POST cut off while online backs off, re-reads, submits again and shows the
   submitFails = 1;
   await submitInRoom();
   await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
-  await screen.findByRole('heading', { level: 1, name: 'Test results' });
+  await screen.findByRole('heading', { level: 1, name: 'Kết quả' });
   // The shared request layer may retry once inside one attempt; the room adds
   // the backed-off attempt after the re-read.
   expect(submits).toBeGreaterThan(submitFails);
@@ -120,7 +120,7 @@ it('recovers a committed mock submit via its sealed receipt without opening scor
   expect(await screen.findByText(/Listening answers collected/)).toBeTruthy();
   expect(posts).toBe(2);
   expect(committed.size).toBe(1);
-  expect(screen.queryByRole('heading', { name: 'Test results' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Kết quả' })).toBeNull();
   expect(api.getWith.mock.calls.some(([path]) => path === '/api/listening/tests/attempts/attempt-a')).toBe(false);
 });
 

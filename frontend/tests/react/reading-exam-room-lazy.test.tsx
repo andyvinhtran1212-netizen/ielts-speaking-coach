@@ -89,12 +89,12 @@ describe('H49.5: the room loads on first use', () => {
 describe('H49.2 FR-016: the sealed screen keeps its words', () => {
   const overdue = () => attempt({ started_at: new Date(Date.now() - 2 * 3600_000).toISOString() });
 
-  it('a sealed submit receipt (confidence step, sealed mock) shows the words of the legacy page, not "Loading the test"', async () => {
+  it('a sealed submit receipt (confidence step, sealed mock) shows the words of the legacy page, not "Đang tải bài thi…"', async () => {
     setup({ sealedReply: true, inProgress: overdue() });
     render(<ReadingExamSession />);
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
     expect(await screen.findByText(SEALED)).toBeTruthy();
-    expect(screen.queryByText('Loading the test')).toBeNull();
+    expect(screen.queryByText('Đang tải bài thi…')).toBeNull();
     expect(screen.queryByRole('button', { name: /Submit|Exit/ })).toBeNull();
   });
 });

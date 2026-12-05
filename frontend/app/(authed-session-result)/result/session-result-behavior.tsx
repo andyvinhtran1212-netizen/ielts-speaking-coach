@@ -1,6 +1,10 @@
 'use client';
 
+import '@/styles/av2/tokens.css';
+import '@/styles/av2/base.css';
+
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -12,10 +16,16 @@ import {
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 
+import { Notice } from '@/components/ui/notice';
+import { ResultNextSteps, type ResultExit } from '@/components/ui/result/result-next-steps';
+import { useTodayNextLesson } from '@/components/ui/result/use-today-next-lesson';
+import styles from '@/components/ui/result/result-sheet.module.css';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { getAuthMeProfile, subscribeAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
 import { getSessionAudioUrls, getSessionDetail } from '@/lib/session-api';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
+import { resultExits } from '@/lib/result-next-step-model.mjs';
+import { speakingRateLimitNotice, type SpeakingRateLimitNotice } from '@/lib/speaking-error-notice.mjs';
 import {
   bandClass,
   buildSessionResult,
@@ -953,11 +963,23 @@ function QuestionAccordion({
   });
 }
 
-function ResultContent({ view, requestKey, vocabBankEnabled }: { view: any; requestKey: string; vocabBankEnabled: boolean }) {
+function ResultContent({
+  view,
+  requestKey,
+  vocabBankEnabled,
+  learnerV2Enabled,
+}: {
+  view: any;
+  requestKey: string;
+  vocabBankEnabled: boolean;
+  learnerV2Enabled: boolean;
+}) {
   const [toast, setToast] = useState<ToastState>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [retryBusy, setRetryBusy] = useState(false);
+  const [retryRateLimit, setRetryRateLimit] = useState<SpeakingRateLimitNotice | null>(null);
   const [activeAudio, setActiveAudio] = useState('');
+  const nextLesson = useTodayNextLesson(!view.isClassTask && learnerV2Enabled);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const blobUrls = useRef(new Set<string>());
   const actionControllers = useRef(new Set<AbortController>());
@@ -1096,6 +1118,8 @@ function ResultContent({ view, requestKey, vocabBankEnabled }: { view: any; requ
     }
     retryInFlight.current = true;
     setRetryBusy(true);
+    setRetryRateLimit(null);
+    setToast(null);
     const storageKey = `aver:result-retry:${requestKey}`;
     if (!retryRequestId.current) {
       try {
@@ -1126,6 +1150,14 @@ function ResultContent({ view, requestKey, vocabBankEnabled }: { view: any; requ
       if (alive.current) {
         retryInFlight.current = false;
         setRetryBusy(false);
+        const rateLimit = speakingRateLimitNotice(caught);
+        if (rateLimit) {
+          // Keep retryRequestId + sessionStorage intact on 429 so a lost-response
+          // first attempt followed by 429 resolves the same client_session_id once
+          // quota recovers instead of opening a duplicate session.
+          setRetryRateLimit(rateLimit);
+          return;
+        }
         showToast('Chưa xác nhận được phiên mới. Bấm lại sẽ kiểm tra cùng một yêu cầu, không tạo trùng.');
       }
     }
@@ -1231,12 +1263,61 @@ function ResultContent({ view, requestKey, vocabBankEnabled }: { view: any; requ
         <Link href={view.returnHref} className="btn-secondary result-icon-btn">▦ {view.returnLabel}</Link>
         {view.mode === 'test_full' ? (
           <a href="/tests" className="btn-secondary result-icon-btn">↻ Làm lại Full Test</a>
-        ) : (
+        ) : view.isClassTask ? (
           <button className="btn-secondary result-icon-btn" disabled={retryBusy} onClick={retry} type="button">
             ↻ {retryBusy ? 'Đang tạo phiên…' : 'Luyện lại chủ đề này'}
           </button>
-        )}
+        ) : null}
       </div>
+
+      {(() => {
+        const retryAlert = retryRateLimit ? (
+          <Notice
+            kind="warning"
+            title={retryRateLimit.message}
+            action={(
+              <>
+                {retryRateLimit.links.map((link, index) => (
+                  <Fragment key={link.href}>
+                    {index > 0 ? ' · ' : null}
+                    <Link href={link.href}>{link.label}</Link>
+                  </Fragment>
+                ))}
+              </>
+            )}
+          />
+        ) : null;
+
+        if (view.isClassTask) {
+          return retryAlert ? <div className={`av2-root ${styles.embed} pb-8`}>{retryAlert}</div> : null;
+        }
+
+        const baseExits = resultExits({
+          skill: 'speaking',
+          hasAnnotations: false,
+          retryHref: null,
+          nextLesson,
+        }) as ResultExit[];
+        const exits: ResultExit[] = view.mode === 'test_full'
+          ? baseExits
+          : [
+              {
+                key: 'retry',
+                label: 'Luyện lại chủ đề này',
+                onClick: retry,
+                disabled: retryBusy,
+                loading: retryBusy,
+                loadingLabel: 'Đang tạo phiên…',
+              },
+              ...baseExits,
+            ];
+
+        return (
+          <div className={`av2-root ${styles.embed} ${styles.embedNext} pb-8`}>
+            <ResultNextSteps exits={exits} retryExtra={retryAlert} />
+          </div>
+        );
+      })()}
 
       {toast ? (
         <div className="result-toast" role="alert" style={{
@@ -1264,6 +1345,11 @@ export function SessionResultBehavior() {
   const vocabBankEnabled = useSyncExternalStore(
     subscribeAuthMeProfile,
     () => status === 'signed-in' && getAuthMeProfile(user?.id || null)?.vocab_bank_enabled === true,
+    () => false,
+  );
+  const learnerV2Enabled = useSyncExternalStore(
+    subscribeAuthMeProfile,
+    () => status === 'signed-in' && getAuthMeProfile(user?.id || null)?.learner_v2_enabled === true,
     () => false,
   );
   const searchParams = useSearchParams();
@@ -1383,7 +1469,7 @@ export function SessionResultBehavior() {
       />
       {loading ? <LoadingFrame>Đang tải kết quả…</LoadingFrame> : null}
       {error ? <ErrorState message={error} /> : null}
-      {result ? <ResultContent key={requestKey || ''} requestKey={requestKey || ''} view={result} vocabBankEnabled={vocabBankEnabled} /> : null}
+      {result ? <ResultContent key={requestKey || ''} requestKey={requestKey || ''} view={result} vocabBankEnabled={vocabBankEnabled} learnerV2Enabled={learnerV2Enabled} /> : null}
     </>
   );
 }

@@ -568,6 +568,20 @@ async def import_reading_test_bundle(
         parsed = build_parsed_reading_test_from_prose(
             test_text, sol_text, published=published,
         )
+    except ValueError as exc:
+        ref = new_ref()
+        logger.warning("prose-bundle validation rejected ref=%s: %s", ref, exc)
+        return {
+            "parsed_data":       None,
+            "validation_errors": [{
+                "field":   "test_id",
+                "message": "Thiếu mã đề (Test ID) hợp lệ trong file đề Reading.",
+                "ref":     ref,
+            }],
+            "dry_run":           dry_run,
+            "committed_id":      None,
+            "action":            None,
+        }
     except Exception:                                            # noqa: BLE001
         ref = new_ref()
         logger.error("prose-bundle parse failed ref=%s", ref, exc_info=True)

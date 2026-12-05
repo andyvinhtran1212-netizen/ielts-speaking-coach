@@ -5,7 +5,7 @@
 // The ratio is computed from the colours the browser resolved (text colour over the first opaque background above it),
 // not read from the CSS, so it fails for any rule that brings the problem back. Axe is not a dependency of this suite.
 const { test, expect } = require('@playwright/test');
-const { ATTEMPT, completionBundle, installReadingHarness } = require('./reading-native-harness');
+const { ATTEMPT, completionBundle, cors, installReadingHarness, resumeTest, submitAnswers } = require('./reading-native-harness');
 
 const ROOM = '/reading/exam/session?test_id=RD-NATIVE-1&exam_room=on';
 const AA = 4.5;
@@ -13,7 +13,11 @@ const AA = 4.5;
 /** Compute WCAG contrast ratio of a foreground CSS property (e.g. color, borderBottomColor, outlineColor) over the resolved background. */
 function measureProperty(selector, property = 'color') {
   return (page) => page.evaluate(({ sel, prop }) => {
-    const parse = (value) => (value.match(/[\d.]+/g) || []).map(Number);
+    const parse = (value) => {
+      const nums = (value.match(/[\d.]+/g) || []).map(Number);
+      if (value.startsWith('color(srgb')) return [nums[0] * 255, nums[1] * 255, nums[2] * 255, ...(nums.length > 3 ? [nums[3]] : [])];
+      return nums;
+    };
     const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
     const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
     const over = (top, under) => { const a = top[3] ?? 1; return [0, 1, 2].map((i) => top[i] * a + under[i] * (1 - a)); };
@@ -164,5 +168,97 @@ for (const scheme of ['light', 'dark']) {
     });
     expect(m, 'the highlight pseudo-element resolves a colour and a background').not.toBeNull();
     expect(m.ratio, `highlight text ${JSON.stringify(m.fg)} on ${JSON.stringify(m.bg)}`).toBeGreaterThanOrEqual(AA);
+  });
+}
+
+// K-70: post-submit Reading result screen ("Làm gì tiếp", status pill, primary/secondary action buttons)
+// preserves accessibility exam presets (dark / cream / yellow-on-blue) even when the app is in dark mode,
+// and flips default-preset results onto dark --av-* tokens with >= 4.5:1 contrast.
+for (const [scheme, palette, mode] of [
+  ['light', 'default', 'explicit'],
+  ['dark', 'default', 'explicit'],
+  ['dark', 'default', 'os-unset'],
+  ['dark', 'default', 'os-no-data-theme'],
+  ['dark', 'yellow-on-blue', 'explicit'],
+  ['dark', 'dark', 'explicit'],
+  ['dark', 'cream', 'explicit'],
+]) {
+  test(`result screen (${scheme} app [${mode}], "${palette}" exam preset): Làm gì tiếp, status pill and buttons keep preset colours and >= 4.5:1 contrast`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 844 });
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.addInitScript(({ appTheme, examTheme, themeMode }) => {
+      if (themeMode === 'explicit') {
+        localStorage.setItem('av-theme', appTheme);
+      } else {
+        localStorage.removeItem('av-theme');
+      }
+      localStorage.setItem('ielts-exam-theme', examTheme);
+    }, { appTheme: scheme, examTheme: palette, themeMode: mode });
+    await installReadingHarness(page, {
+      inProgress: { attempt_id: ATTEMPT, started_at: new Date().toISOString(), time_limit_minutes: 60, renderer_affinity: 'next', answers: [] },
+      handleApi: async ({ route, request, url }) => {
+        if (request.method() === 'POST' && url.pathname === `/api/reading/test/attempts/${ATTEMPT}/submit`) {
+          await route.fulfill({
+            json: {
+              attempt_id: ATTEMPT, score: 2, max_score: 3, band_estimate: 6.5,
+              per_question: [
+                { q_num: 1, user_answer: 'first', correct: true },
+                { q_num: 2, user_answer: 'FALSE', correct: false },
+                { q_num: 3, user_answer: '', correct: false },
+              ],
+            },
+            headers: cors,
+          });
+          return true;
+        }
+        return false;
+      },
+    });
+    await resumeTest(page);
+    await submitAnswers(page);
+    await expect(page.getByRole('heading', { level: 1, name: 'Kết quả' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 2, name: 'Làm gì tiếp' })).toBeVisible();
+
+    if (mode === 'os-no-data-theme') {
+      await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
+    }
+
+    if (palette === 'yellow-on-blue') {
+      const preset = await page.evaluate(() => {
+        const heading = getComputedStyle(document.querySelector('.exam-result-next-step h2'));
+        const card = getComputedStyle(document.querySelector('.exam-result-review-card'));
+        const shell = getComputedStyle(document.querySelector('.exam-result-shell'));
+        return {
+          headingColor: heading.color,
+          cardBg: card.backgroundColor,
+          cardBorder: card.borderTopColor,
+          shellBg: shell.backgroundColor,
+        };
+      });
+      expect(preset.headingColor).toBe('rgb(255, 233, 107)');
+      expect(preset.cardBg).toBe('rgb(6, 33, 74)');
+      expect(preset.cardBorder).toBe('rgb(90, 122, 166)');
+      expect(preset.shellBg).toBe('rgb(10, 42, 90)');
+    } else if (scheme === 'dark' && palette === 'default') {
+      const darkSurfaces = await page.evaluate(() => ({
+        shellBg: getComputedStyle(document.querySelector('.exam-result-shell')).backgroundColor,
+        cardBg: getComputedStyle(document.querySelector('.exam-result-review-card')).backgroundColor,
+      }));
+      expect(darkSurfaces.shellBg).toBe('rgb(10, 22, 40)');
+      expect(darkSurfaces.cardBg).toBe('rgb(17, 34, 54)');
+    }
+
+    for (const [name, selector] of Object.entries({
+      'status pill': '.exam-result-status',
+      'next-step eyebrow': '.exam-result-next-step .exam-result-eyebrow',
+      'next-step heading': '.exam-result-next-step h2',
+      'next-step copy': '.exam-result-next-step div > p:last-child',
+      'primary button': '.exam-result-actions .exam-btn--primary',
+      'secondary button': '.exam-result-actions .exam-btn:not(.exam-btn--primary)',
+    })) {
+      const m = await measure(selector)(page);
+      expect(m, `${name} resolves on result screen`).not.toBeNull();
+      expect(m.ratio, `${name}: ${JSON.stringify(m.fg.map(Math.round))} on ${JSON.stringify(m.bg.map(Math.round))}`).toBeGreaterThanOrEqual(AA);
+    }
   });
 }

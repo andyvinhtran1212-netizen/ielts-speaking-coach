@@ -35,14 +35,16 @@ def _existing(db, course_id: str) -> list[dict]:
     return (db.table("course_lessons").select("*").eq("course_id", course_id).execute().data) or []
 
 
-def _banks_by_code(db, codes: set[str]) -> dict[str, list[str]]:
+def _banks_by_code(db, codes: set[str]) -> tuple[dict[str, list[str]], dict[str, dict]]:
     if not codes:
-        return {}
-    rows = (db.table("quiz_banks").select("id, code").in_("code", sorted(codes)).execute().data) or []
+        return {}, {}
+    rows = (db.table("quiz_banks").select("id, code, skill_area, is_published").in_("code", sorted(codes)).execute().data) or []
     out: dict[str, list[str]] = {}
+    meta: dict[str, dict] = {}
     for row in rows:
         out.setdefault(row["code"], []).append(row["id"])
-    return out
+        meta[str(row["id"])] = row
+    return out, meta
 
 
 class BatchLog:
@@ -88,7 +90,8 @@ def run(course_code: str, source: Path, *, execute: bool, db, out=print, batch_l
     parsed = parse_course_dir(source, course_code)
     existing = _existing(db, course["id"])
     wanted_banks = {l.practice_bank_slug for l in parsed.lessons if l.practice_bank_slug}
-    items, warnings, problems = build_plan(parsed, existing, _banks_by_code(db, wanted_banks))
+    banks_by_code, bank_meta = _banks_by_code(db, wanted_banks)
+    items, warnings, problems = build_plan(parsed, existing, banks_by_code, bank_meta=bank_meta)
 
     for item in items:
         if item.action != "unchanged":

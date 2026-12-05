@@ -31,15 +31,6 @@ test('home exposes explicit reference and learning modes using canonical learner
   assert.match(mode, /\/api\/me\/roadmap/);
 });
 
-test('search facets are shareable through the canonical URL', () => {
-  const search = read('search', 'page.tsx');
-  assert.match(search, /<form method="get"/);
-  assert.match(search, /name="level"/);
-  assert.match(search, /name="use"/);
-  assert.match(search, /typeof params\.level/);
-  assert.match(search, /typeof params\.use/);
-});
-
 test('article behavior records Grammar Lab checks through KP evidence API', () => {
   const behavior = read('[category]', '[slug]', 'article-behavior.tsx');
   assert.match(behavior, /\.gw-check/);

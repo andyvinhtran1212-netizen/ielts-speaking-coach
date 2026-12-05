@@ -517,8 +517,32 @@ def test_get_route_matches_response_model(monkeypatch, api):
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["state"] == "no_course" and body["student"]["name"] == "a"
+    assert body["completed_course"] is None
     assert res.headers["cache-control"] == "private, no-store"
     assert db.updates == []
+
+
+def test_get_route_returns_completed_course_when_course_done(monkeypatch, api):
+    client, student_home = api
+    db = _DB(_results_tables())
+    monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: db)
+    monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (False, [], False))
+    monkeypatch.setattr(st, "_course_state_for", lambda _uid: (
+        None,
+        {"course_code": "W1", "course_name": "Khoá Writing nền tảng", "lesson_count": 12, "href": "/course?course=W1"},
+    ))
+    res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["state"] == "learning"
+    assert body["next_lesson"] is None
+    assert body["completed_course"] == {
+        "course_code": "W1",
+        "course_name": "Khoá Writing nền tảng",
+        "lesson_count": 12,
+        "href": "/course?course=W1",
+    }
+    assert st._format_completed_course({"course_code": "W 1&x", "course_title": "A", "lesson_count": 1})["href"] == "/course?course=W+1%26x"
 
 
 def test_resume_view_reads_only_the_current_learner_without_reconciling(monkeypatch, api):

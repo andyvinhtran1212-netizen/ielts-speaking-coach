@@ -39,6 +39,8 @@ import styles from './course-hub.module.css';
 export const ASSIGNED_HREF = liveHref({ href: '/course/assigned', today: '/my-class' }) ?? '/my-class';
 const CLASS_HREF = liveHref({ href: '/course/class', today: null });
 const ACTIVATE_HREF = liveHref({ href: '/activate', today: null });
+const ACCOUNT_HREF = liveHref({ href: '/account', today: null });
+const LIBRARY_HREF = liveHref({ href: '/library', today: null });
 
 const ONLINE_NOTE = 'AI chấm và trả nhận xét ngay';
 const CLASS_NOTE = 'Speaking: AI chấm và trả ngay. Writing: AI chấm, giáo viên duyệt rồi mới trả';
@@ -102,13 +104,20 @@ function OnlineGroup({ course, current, collapsed, onToggle, onSelect }: {
     body = <BlockError title="Khoá online của bạn" />;
   } else if (!course.online.length) {
     body = (
-      <>
+      <div className={styles.emptyCard}>
+        <p className={styles.emptyTitle}>Bạn chưa đăng ký khoá online nào</p>
         <p className={styles.empty}>
-          Bạn chưa đăng ký khoá online nào. Sáu khoá kỹ năng dự kiến: Grammar, Listening, Reading,
-          Writing, Speaking, Vocabulary Skills + Ideas.
+          {ACTIVATE_HREF
+            ? 'Sáu khoá kỹ năng: Grammar, Listening, Reading, Writing, Speaking, Vocabulary Skills + Ideas. Nếu đã có mã, nhập mã để mở khoá.'
+            : 'Sáu khoá kỹ năng: Grammar, Listening, Reading, Writing, Speaking, Vocabulary Skills + Ideas. Bạn có thể đọc tài liệu miễn phí ở Thư viện hoặc xem gói học trong Tài khoản.'}
         </p>
-        {catalog ? <Button href={catalog} variant="secondary" size="sm">Xem các khoá</Button> : null}
-      </>
+        <div className={styles.actions}>
+          {ACTIVATE_HREF ? <Button href={ACTIVATE_HREF} variant="primary" size="sm">Nhập mã kích hoạt</Button> : null}
+          {LIBRARY_HREF ? <Button href={LIBRARY_HREF} variant={ACTIVATE_HREF ? 'secondary' : 'primary'} size="sm">Đọc thư viện miễn phí</Button> : null}
+          {catalog ? <Button href={catalog} variant="secondary" size="sm">Xem các khoá</Button> : null}
+          {ACCOUNT_HREF ? <Button href={ACCOUNT_HREF} variant="secondary" size="sm">Khoá học và lượt AI</Button> : null}
+        </div>
+      </div>
     );
   } else {
     body = (
@@ -134,14 +143,17 @@ function OnlineGroup({ course, current, collapsed, onToggle, onSelect }: {
     );
   }
   const others = course.degraded.has('other_products') ? null : course.others
-    .map((item) => ({ ...item, href: liveHref({ href: `/courses/${encodeURIComponent(item.slug)}`, today: null }) }))
+    .map((item) => {
+      const target = coursesHref(item.slug);
+      return { ...item, href: target ? liveHref({ href: target, today: null }) : null };
+    })
     .filter((item) => item.href);
   return (
     <Group title="Khoá online của bạn" note={ONLINE_NOTE} collapsed={collapsed} onToggle={onToggle}>
       {body}
       {others && others.length ? (
         <div className={styles.others}>
-          <h3 className={styles.subTitle}>Khoá online khác · dự kiến</h3>
+          <h3 className={styles.subTitle}>Khoá online khác</h3>
           <ul className={styles.list}>
             {others.map((item) => (
               <li key={item.slug} className={styles.row}>

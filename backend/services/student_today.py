@@ -266,17 +266,30 @@ def build_new_results(sb, user_id: str, now: datetime) -> Dict[str, Any]:
     student_ids = [str(r["id"]) for r in (
         sb.table("students").select("id").eq("user_id", user_id).execute().data or [])]
     if student_ids:
-        essays = (
-            sb.table("writing_essays")
-            .select("id, task_type, delivered_at")
-            .in_("student_id", student_ids)
-            .eq("status", "delivered")
-            .is_("deleted_at", "null")  # soft-deleted: its result page is a 404
-            .gte("delivered_at", _iso(floor))
-            .order("delivered_at")
-            .limit(NEW_RESULTS_SCAN)
-            .execute()
-        ).data or []
+        from services.writing_self_practice import (
+            apply_committed_essay_filter,
+            filter_committed_essays,
+            run_committed_essay_filtered,
+        )
+
+        essays = filter_committed_essays(
+            run_committed_essay_filtered(
+                lambda extra, flt: (
+                    apply_committed_essay_filter(
+                        sb.table("writing_essays")
+                        .select(f"id, task_type, delivered_at{extra}")
+                        .in_("student_id", student_ids)
+                        .eq("status", "delivered")
+                        .is_("deleted_at", "null")  # soft-deleted: its result page is a 404
+                        .gte("delivered_at", _iso(floor)),
+                        flt,
+                    )
+                    .order("delivered_at")
+                    .limit(NEW_RESULTS_SCAN)
+                    .execute()
+                ).data or []
+            )
+        )
         for e in essays:
             ts = _parse_ts(e.get("delivered_at"))
             if ts is None:
@@ -383,13 +396,7 @@ def _repeat_error_for(user_id: str) -> Optional[Dict[str, Any]]:  # GOI-12 error
     return None
 
 
-def _next_lesson_for(user_id: str) -> Optional[Dict[str, Any]]:  # COURSELESSON-0064
-    """The only adapter between ``course_outline.next_lesson`` and the 0063
-    contract (plan 5.3): renames fields and builds ``href``; no extra query.
-    A failed read raises; ``assemble_today`` logs it and hides the card
-    (``take`` records it as a failed part, the page still renders)."""
-    from services import course_outline
-    found = course_outline.next_lesson(user_id)
+def _format_next_lesson(found: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     if not found:
         return None
     return {
@@ -405,6 +412,37 @@ def _next_lesson_for(user_id: str) -> Optional[Dict[str, Any]]:  # COURSELESSON-
         "resume_seconds": found["video_position_seconds"],
         "href": f"/course/learn/{found['course_code']}/{found['lesson_code']}",
     }
+
+
+def _format_completed_course(found: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not found:
+        return None
+    code = found.get("course_code")
+    title = str(found.get("course_title") or code or "").strip()
+    if not title:
+        return None
+    return {
+        "course_code": code,
+        "course_name": title,
+        "lesson_count": int(found.get("lesson_count") or 0),
+        "href": f"/course?{urlencode({'course': code})}" if code else "/course",
+    }
+
+
+def _next_lesson_for(user_id: str) -> Optional[Dict[str, Any]]:  # COURSELESSON-0064
+    """The only adapter between ``course_outline.next_lesson`` and the 0063
+    contract (plan 5.3): renames fields and builds ``href``; no extra query.
+    A failed read raises; ``assemble_today`` logs it and hides the card
+    (``take`` records it as a failed part, the page still renders)."""
+    from services import course_outline
+    return _format_next_lesson(course_outline.next_lesson(user_id))
+
+
+def _course_state_for(user_id: str) -> tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    from services import course_outline
+    nxt, completed = course_outline.today_course_state(user_id)
+    next_card = _format_next_lesson(nxt)
+    return next_card, (_format_completed_course(completed) if next_card is None else None)
 
 
 def _open_surveys_for(user_id: str) -> List[Dict[str, Any]]:  # GOI-13
@@ -502,7 +540,7 @@ async def get_today_concurrent(
             "assigned": lambda: _visible_assignments_for(user_id, account_name, now),
             "resume": lambda: build_resume(make_sb(), user_id, now),
             "new_results": lambda: build_new_results(make_sb(), user_id, now),
-            "next_lesson": lambda: _next_lesson_for(user_id),
+            "course_state": lambda: _course_state_for(user_id),
         })
     outcomes = await asyncio.gather(*(asyncio.to_thread(fn) for fn in parts.values()),
                                     return_exceptions=True)
@@ -544,6 +582,7 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
         return {
             "student": {"name": name},
             "next_lesson": None,
+            "completed_course": None,
             **assigned,
             "resume": [],
             "state": state,
@@ -560,9 +599,17 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
             "mock_exams": [],
             "degraded": [key for key in _DEGRADABLE if key in degraded],
         }
+    if "course_state" in results:
+        next_lesson_val, completed_course_val = take("course_state", (None, None))
+    else:
+        next_lesson_val = take("next_lesson", None)
+        completed_course_val = take("completed_course", None) if next_lesson_val is None else None
+    if state in ("no_course", "order_pending") and (next_lesson_val is not None or completed_course_val is not None):
+        state = "learning"
     return {
         "student": {"name": name},
-        "next_lesson": take("next_lesson", None),
+        "next_lesson": next_lesson_val,
+        "completed_course": completed_course_val,
         **assigned,
         "resume": take("resume", []),
         "state": state,

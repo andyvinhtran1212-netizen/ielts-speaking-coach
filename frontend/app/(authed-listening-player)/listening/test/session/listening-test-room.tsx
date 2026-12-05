@@ -155,10 +155,10 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
   }))), [answers, questionsBySection, reviewQuestions, saveStates, sectionNums]);
   const total = questions.length;
 
-  if (phase === 'loading') return <main className="listening-next-shell" data-exam-room-pending><div className="empty-state">Loading the Listening test…</div></main>;
+  if (phase === 'loading') return <main className="listening-next-shell" data-exam-room-pending><div className="empty-state">Đang tải bài Listening…</div></main>;
   if (phase === 'error') {
     return <main className="listening-next-shell"><section className="error-banner" role="alert"><p>{error}</p>
-      <div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={onReload}>Retry</button><a className="ft-control-btn ghost" href={backHref}>← Back</a></div>
+      <div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={onReload}>Thử lại</button><a className="ft-control-btn ghost" href={backHref}>← Về danh sách đề</a></div>
     </section></main>;
   }
   if (phase === 'sealed') return <main className="listening-next-shell"><section className="ft-prestart"><p>Listening answers collected. Waiting for the next section…</p></section></main>;

@@ -118,11 +118,59 @@ def test_p1_unknown_label_warns_not_silent():
 def test_p1_warnings_surface_on_parsed_and_preview():
     """build_parsed_reading_test_from_prose carries warnings; as_preview()
     exposes them for the admin banner."""
-    test_md = "# T\nTest ID: TST-X\nTarget band: 7.0\n\n## PASSAGE 1 — A\n### P1\nbody\n"
+    test_md = "# T\n| Field | Value |\n| --- | --- |\n| Test ID | TST-X |\n| Target band | 7.0 |\n\n## PASSAGE 1 — A\n### P1\nbody\n"
     sol_md = "| 99 | Totally Made Up Type | x | 6.0 |"
     parsed = build_parsed_reading_test_from_prose(test_md, sol_md)
+    assert parsed.test_id == "TST-X"
     assert any("99" in w for w in parsed.warnings), "warning carried on ParsedReadingTest"
     assert any("99" in w for w in parsed.as_preview()["warnings"]), "warning in preview payload"
+
+
+@pytest.mark.parametrize("test_id_row", [
+    "",
+    "| Test ID |    |\n",
+    "| Test ID | UNKNOWN |\n",
+    "| Test ID | unknown |\n",
+])
+def test_missing_or_unknown_test_id_is_rejected(test_id_row):
+    """D-029 (a): Reading bundle without a real Test ID must fail closed — never 'UNKNOWN'."""
+    test_md = f"# T\n| Field | Value |\n| --- | --- |\n{test_id_row}| Target band | 7.0 |\n\n## PASSAGE 1 — A\n### P1\nbody\n"
+    sol_md = "| 1 | True/False/Not Given | TRUE | 6.0 |"
+    with pytest.raises(ValueError, match="Test ID"):
+        build_parsed_reading_test_from_prose(test_md, sol_md)
+
+
+def test_import_bundle_route_rejects_missing_test_id(monkeypatch):
+    """Admin prose import endpoint rejects bundles lacking Test ID cleanly before DB commit."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routers import admin_reading
+
+    app = FastAPI()
+    app.include_router(admin_reading.router)
+
+    async def _fake_admin(_auth):
+        return {"id": "admin-1"}
+
+    monkeypatch.setattr(admin_reading, "require_admin", _fake_admin)
+    client = TestClient(app)
+
+    test_md = "# No code\n| Target band | 6.5 |\n\n## PASSAGE 1 — A\n### P1\nbody\n"
+    sol_md = "| 1 | True/False/Not Given | TRUE | 6.0 |"
+    resp = client.post(
+        "/admin/reading/content/import-bundle?dry_run=false",
+        files={
+            "test_file": ("test.md", test_md.encode("utf-8"), "text/markdown"),
+            "solution_file": ("sol.md", sol_md.encode("utf-8"), "text/markdown"),
+        },
+        headers={"Authorization": "Bearer fake"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["committed_id"] is None
+    assert body["validation_errors"]
+    assert body["validation_errors"][0]["field"] == "test_id"
+    assert "Test ID" in body["validation_errors"][0]["message"]
 
 
 @_skip

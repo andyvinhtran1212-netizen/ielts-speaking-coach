@@ -145,6 +145,10 @@ def _read_failed(exc: Exception) -> HTTPException:
 def _build_outline(user_id: str, course: dict, item) -> dict:
     lessons = outline.fetch_published_lessons(course["id"])
     states = outline.compute_states(lessons, outline.fetch_progress(user_id, [r["id"] for r in lessons]))
+    bank_ids = [str(r["practice_bank_id"]) for r in lessons if r.get("practice_bank_id")]
+    banks_by_id = outline.fetch_quiz_banks(bank_ids, db=supabase_admin) if bank_ids else {}
+    has_openable_bank = any(outline.is_openable_practice_bank(b) for b in banks_by_id.values())
+    practice_ready = has_openable_bank and outline.is_course_lesson_binding_ready(db=supabase_admin)
     stages: list[dict] = []
     by_stage: dict[int, dict] = {}
     for row in sorted(lessons, key=lambda r: r["lesson_no"]):
@@ -153,10 +157,12 @@ def _build_outline(user_id: str, course: dict, item) -> dict:
             stage = by_stage[row["stage_no"]] = {"stage_no": row["stage_no"], "title": row.get("stage_title"),
                                                   "lessons": []}
             stages.append(stage)
+        bank = banks_by_id.get(str(row.get("practice_bank_id") or ""))
         stage["lessons"].append({
             "lesson_id": str(row["id"]), "lesson_code": row["lesson_code"], "lesson_no": row["lesson_no"],
             "title": row.get("title"), "kind": outline.lesson_kind(row),
-            "video_seconds": row.get("video_seconds"), "has_practice": bool(row.get("practice_bank_id")),
+            "video_seconds": row.get("video_seconds"),
+            "has_practice": practice_ready and outline.is_openable_practice_bank(bank),
             "state": states[str(row["id"])],
         })
     now = datetime.now(timezone.utc)
@@ -196,6 +202,75 @@ def _video_block(row: dict) -> Optional[dict]:
             "seconds": row.get("video_seconds"), "available": available}
 
 
+def _last_quiz_score(user_id: str, bank_id: str, question_count: int) -> Optional[dict]:
+    page_size = 20
+    offset = 0
+    floor = datetime.min.replace(tzinfo=timezone.utc)
+    while True:
+        rows = (supabase_admin.table("quiz_sessions")
+                .select("id, total_correct, total_questions, ended_at, ended_by, grammar_admission_kind")
+                .eq("user_id", str(user_id))
+                .eq("bank_id", str(bank_id))
+                .eq("ended_by", "completed")
+                .gt("total_questions", 0)
+                .or_("grammar_admission_kind.is.null,grammar_admission_kind.neq.review")
+                .order("ended_at", desc=True)
+                .order("id", desc=True)
+                .range(offset, offset + page_size - 1)
+                .execute().data) or []
+        if not rows:
+            return None
+        completed = [
+            r for r in rows
+            if r.get("ended_by") == "completed"
+            and r.get("ended_at")
+            and r.get("grammar_admission_kind") != "review"
+            and int(r.get("total_questions") or 0) > 0
+        ]
+        if completed:
+            completed.sort(
+                key=lambda r: (ent.parse_ts(r.get("ended_at")) or floor, str(r.get("id") or "")),
+                reverse=True,
+            )
+            for latest in completed:
+                sid = latest.get("id")
+                if sid:
+                    attempt_rows = (supabase_admin.table("quiz_attempts")
+                                    .select("id")
+                                    .eq("session_id", str(sid))
+                                    .eq("user_id", str(user_id))
+                                    .limit(1)
+                                    .execute().data) or []
+                    if not attempt_rows:
+                        continue
+                total_raw = latest.get("total_questions")
+                ended_at = latest.get("ended_at")
+                return {
+                    "score": int(latest.get("total_correct") or 0),
+                    "total": int(total_raw) if total_raw is not None else int(question_count),
+                    "attempted_at": _iso(ended_at) if isinstance(ended_at, datetime) else str(ended_at),
+                }
+        if len(rows) < page_size:
+            return None
+        offset += page_size
+
+
+def _practice_block(user_id: str, bank_id: Optional[str]) -> Optional[dict]:
+    if not bank_id:
+        return None
+    bank = outline.fetch_openable_practice_bank(str(bank_id), db=supabase_admin)
+    if bank is None or not outline.is_course_lesson_binding_ready(db=supabase_admin):
+        return None
+    res = supabase_admin.table("quiz_questions").select("id", count="exact").eq("bank_id", str(bank["id"])).execute()
+    question_count = int(res.count) if getattr(res, "count", None) is not None else len(res.data or [])
+    return {
+        "bank_id": str(bank["id"]),
+        "bank_slug": str(bank.get("code") or bank["id"]),
+        "question_count": question_count,
+        "last_score": _last_quiz_score(user_id, str(bank["id"]), question_count),
+    }
+
+
 def _build_lesson(user_id: str, course: dict, lesson_code: str) -> Optional[dict]:
     lessons = outline.fetch_published_lessons(course["id"], _DETAIL_COLUMNS)
     ordered = sorted(lessons, key=lambda r: r["lesson_no"])
@@ -213,7 +288,7 @@ def _build_lesson(user_id: str, course: dict, lesson_code: str) -> Optional[dict
         "stage": {"stage_no": row["stage_no"], "title": row.get("stage_title")},
         "body_md": row.get("body_md"),
         "video": _video_block(row),
-        "practice": None,
+        "practice": _practice_block(user_id, row.get("practice_bank_id")),
         "progress": {"video_position_seconds": int(progress.get("video_position_seconds") or 0),
                      "completed": bool(progress.get("completed_at"))},
         "prev": ref(ordered[index - 1] if index > 0 else None),

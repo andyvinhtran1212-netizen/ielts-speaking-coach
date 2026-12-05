@@ -627,6 +627,10 @@ jobs:
               - 'frontend/components/chrome-navigation-bridge.tsx'
               - 'frontend/lib/v2-routes.mjs'
               - 'frontend/tooling/verify-chrome-staff-link-race-flow.mjs'
+              - 'frontend/components/learner/**'
+              - 'frontend/styles/av2/**'
+              - 'frontend/lib/skill-program-v2-model.mjs'
+              - 'frontend/tooling/verify-skill-program-v2-flow.mjs'
               - 'frontend/public/js/theme-toggle.js'
               - 'frontend/public/js/user-pill.js'
               - 'frontend/public/js/components/perf-hints.js'
@@ -1168,6 +1172,12 @@ jobs:
       - name: Kiểm luồng Listening Review native
         if: env.RUN_BROWSER == 'true'
         run: node tooling/verify-listening-review-flow.mjs "http://localhost:$TEST_PORT"
+
+      # SkillProgramV2: real compiled CSS cascade at 375px mobile & 1280px desktop,
+      # dark/light av2 tokens, .av2-root shell wrapping and single /auth/me read.
+      - name: Kiểm luồng Chương trình kỹ năng v2 native
+        if: env.RUN_BROWSER == 'true'
+        run: node tooling/verify-skill-program-v2-flow.mjs "http://localhost:$TEST_PORT"
 
       # Dictation player owns multi-section practice and a durable completion
       # receipt. The fixture commits then drops the POST acknowledgement and

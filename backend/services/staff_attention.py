@@ -175,9 +175,19 @@ def _scope_essays(ctx: _Ctx, rows: list[dict], key: str = "id") -> list[dict]:
 def review_essays(ctx: _Ctx) -> list[dict]:
     """``[{id, student_id, status, created_at}]`` awaiting a person, in scope."""
     def read() -> list[dict]:
-        rows = directory._paged(lambda: supabase_admin.table("writing_essays")
-                                .select("id, student_id, status, created_at")
-                                .in_("status", list(_REVIEW_STATUSES)).is_("deleted_at", "null").order("id"))
+        try:
+            rows = directory._paged(lambda: supabase_admin.table("writing_essays")
+                                    .select("id, student_id, status, created_at, is_self_practice")
+                                    .in_("status", list(_REVIEW_STATUSES)).is_("deleted_at", "null")
+                                    .neq("is_self_practice", True).order("id"))
+        except Exception as exc:
+            from services.writing_self_practice import is_missing_column_error
+            if not is_missing_column_error(exc, "is_self_practice"):
+                raise
+            rows = directory._paged(lambda: supabase_admin.table("writing_essays")
+                                    .select("id, student_id, status, created_at")
+                                    .in_("status", list(_REVIEW_STATUSES)).is_("deleted_at", "null").order("id"))
+        rows = [r for r in rows if not r.get("is_self_practice")]
         return _scope_essays(ctx, rows)
     return ctx.memo("review_essays", read)
 
@@ -460,10 +470,20 @@ def review_wait_median_hours(ctx: _Ctx) -> Optional[float]:
         if key and at is not None and (key not in done or at < done[key]):
             done[key] = at
 
-    for e in directory._paged(lambda: supabase_admin.table("writing_essays")
-                              .select("id, admin_reviewed_at").gte("admin_reviewed_at", since)
-                              .is_("deleted_at", "null").order("id")):
-        keep(e.get("id"), _parse(e.get("admin_reviewed_at")))
+    try:
+        reviewed_rows = directory._paged(lambda: supabase_admin.table("writing_essays")
+                                         .select("id, admin_reviewed_at, is_self_practice").gte("admin_reviewed_at", since)
+                                         .is_("deleted_at", "null").neq("is_self_practice", True).order("id"))
+    except Exception as exc:
+        from services.writing_self_practice import is_missing_column_error
+        if not is_missing_column_error(exc, "is_self_practice"):
+            raise
+        reviewed_rows = directory._paged(lambda: supabase_admin.table("writing_essays")
+                                         .select("id, admin_reviewed_at").gte("admin_reviewed_at", since)
+                                         .is_("deleted_at", "null").order("id"))
+    for e in reviewed_rows:
+        if not e.get("is_self_practice"):
+            keep(e.get("id"), _parse(e.get("admin_reviewed_at")))
     teacher: dict[str, datetime] = {}
     for r in directory._paged(lambda: supabase_admin.table("instructor_reviews")
                               .select("id, essay_id, delivered_at").eq("status", "delivered")

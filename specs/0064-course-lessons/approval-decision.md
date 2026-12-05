@@ -27,3 +27,13 @@ The canonical rule, as `spec.md` now reads:
 > `lesson_code` có ký tự lạ trong URL: so khớp chính xác và phân biệt hoa thường (CHECK `^[A-Z0-9][A-Z0-9-]{0,15}$`). Mã viết thường hoặc có ký tự ngoài mẫu trả 404, không tự đổi sang chữ hoa.
 
 This approval covers only that clarification. It does not authorize merging #2617; that still needs Andy's own "merge #2617".
+
+## D-022 Amendment approved (03/12/2026)
+
+Ngày 03/12/2026, Andy duyệt **`D-022`** (thay quyết định 23/11 ẩn nút `"Bắt đầu luyện"`, nối tiếp `D-019` việc 2; ghi tại `02-DECISIONS.md` mục `D-022` và `03-BACKLOG.md` mục 8):
+
+> **Bài giảng có chỗ luyện (phương án B):** bài có bộ câu mở được (đã xuất bản, không phải loại bài giao) hiện khối "Luyện tập · N câu" với "Bắt đầu luyện" mở trình quiz có sẵn, có đường "Về bài giảng", điểm lần gần nhất và "Luyện lại"; bài **không có video** thì luyện xong được ghi "Đã học"; Hôm nay hiện "N câu luyện" theo cùng điều kiện. Không migration, không gọi AI.
+
+Phạm vi sửa spec `0064`:
+- Mở khối `"Luyện tập · N câu"` (`FR-040`, Non-goals, Open questions #2, `tasks.md`) khi bộ câu đã xuất bản và không phải loại `course`; giữ `practice = null` (ẩn khối) ở các trường hợp khác.
+- Mở trình quiz có sẵn từ bài giảng kèm nút nội bộ `"Về bài giảng"`, ghi `"Đã học"` khi hoàn thành một lượt luyện cho bài không có video, cập nhật đếm `"N câu luyện"` ở Hôm nay, và giữ việc kiểm quyền khoá bên trong quiz (phương án C) ngoài phạm vi đợt này.

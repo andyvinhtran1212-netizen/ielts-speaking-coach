@@ -405,6 +405,15 @@ def _pre_320() -> str:
             AS $$ BEGIN RETURN NEW; END $$;
         CREATE TRIGGER zz_grammar_quiz_bank_guard BEFORE INSERT OR UPDATE OR DELETE ON quiz_banks
             FOR EACH ROW EXECUTE FUNCTION grammar_quiz_guard_bank();
+        CREATE FUNCTION grammar_quiz_guard_session() RETURNS trigger LANGUAGE plpgsql
+            SET search_path = public, pg_temp
+            AS $$
+        BEGIN
+            IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER grammar_quiz_session_guard BEFORE INSERT OR UPDATE OR DELETE ON quiz_sessions
+            FOR EACH ROW EXECUTE FUNCTION grammar_quiz_guard_session();
         CREATE FUNCTION grammar_quiz_validate_receipt_envelope(jsonb, uuid, uuid) RETURNS void
             LANGUAGE plpgsql AS $$ BEGIN END $$;
         -- 501 grants service_role EXECUTE on 309/314's quiz_banks CHECK predicate.

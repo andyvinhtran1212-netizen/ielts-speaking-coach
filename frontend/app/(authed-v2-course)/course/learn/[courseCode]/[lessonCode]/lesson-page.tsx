@@ -12,6 +12,7 @@ import { Breadcrumb } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
+import { liveHref } from '@/components/ui/shell/learner-sections';
 import { VideoPlayer } from '@/components/ui/video-player';
 import { fetchCourseTitle, fetchLesson, saveProgress } from '@/lib/course-learner-api';
 import {
@@ -31,10 +32,41 @@ type Phase =
   | { kind: 'ready'; lesson: Lesson }
   | { kind: 'failed'; failure: LessonFailure };
 
+type OutlineLesson = { id: string; code: string; done: boolean; lessonNo: number | null };
+const TESTS_HREF = liveHref({ href: '/tests', today: null });
+const COURSE_HREF = liveHref({ href: '/course', today: null });
+
+function parseOutlinePayload(raw: unknown): { title: string | null; lessons: OutlineLesson[] } {
+  const data = raw as {
+    course?: { title?: unknown };
+    stages?: Array<{ lessons?: Array<{ lesson_id?: unknown; lesson_code?: unknown; lesson_no?: unknown; state?: unknown }> }>;
+  } | null;
+  const title = typeof data?.course?.title === 'string' && data.course.title ? data.course.title : null;
+  const stages = Array.isArray(data?.stages) ? data.stages : [];
+  const lessons = stages.flatMap((stage) => (
+    Array.isArray(stage?.lessons)
+      ? stage.lessons
+        .filter((item) => typeof item?.lesson_code === 'string' && item.lesson_code)
+        .map((item) => ({
+          id: typeof item.lesson_id === 'string' ? item.lesson_id : '',
+          code: String(item.lesson_code),
+          done: item.state === 'done',
+          lessonNo: typeof item.lesson_no === 'number' && Number.isFinite(item.lesson_no) ? item.lesson_no : null,
+        }))
+      : []
+  ));
+  return { title, lessons };
+}
+
 export default function LessonPage({ courseCode, lessonCode }: { courseCode: string; lessonCode: string }) {
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   const [courseTitle, setCourseTitle] = useState<string | null>(null);
+  const [outlineLessons, setOutlineLessons] = useState<OutlineLesson[] | null>(null);
   const [done, setDone] = useState(false);
+  const doneRef = useRef(false);
+  doneRef.current = done;
+  const outlineSeqRef = useRef(0);
+  const outlineAbortRef = useRef<AbortController | null>(null);
   const [saveFailed, setSaveFailed] = useState(false);
   const [sessionOpen, setSessionOpen] = useState(false);
   // A save the server refuses for good (access expired, lesson gone): retrying cannot succeed, so say so.
@@ -42,6 +74,25 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
   const refusedRef = useRef(false);
   const [html, setHtml] = useState('');
   const [attempt, setAttempt] = useState(0);
+
+  const loadOutline = useCallback((signal?: AbortSignal) => {
+    const seq = ++outlineSeqRef.current;
+    outlineAbortRef.current?.abort();
+    const localController = signal ? null : new AbortController();
+    outlineAbortRef.current = localController;
+    const activeSignal = signal ?? localController!.signal;
+    setOutlineLessons(null);
+    return fetchCourseTitle(courseCode, activeSignal)
+      .then((raw) => {
+        if (activeSignal.aborted || seq !== outlineSeqRef.current) return;
+        const parsed = parseOutlinePayload(raw);
+        if (parsed.title) setCourseTitle(parsed.title);
+        setOutlineLessons(parsed.lessons);
+      })
+      .catch(() => {
+        if (!activeSignal.aborted && seq === outlineSeqRef.current) setOutlineLessons(null);
+      });
+  }, [courseCode]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -51,6 +102,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
         const lesson = normalizeLesson(await fetchLesson(courseCode, lessonCode, controller.signal));
         if (controller.signal.aborted) return;
         if (!lesson) { setPhase({ kind: 'failed', failure: { kind: 'error', canRenew: false } }); return; }
+        doneRef.current = lesson.completed;
         setDone(lesson.completed);
         setPhase({ kind: 'ready', lesson });
       } catch (caught) {
@@ -58,19 +110,32 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
         setPhase({ kind: 'failed', failure: lessonFailure(caught) });
       }
     })();
-    // The course name is decoration: its failure never fails the lesson.
-    fetchCourseTitle(courseCode, controller.signal)
-      .then((raw) => {
-        const title = (raw as { course?: { title?: unknown } } | null)?.course?.title;
-        if (!controller.signal.aborted && typeof title === 'string' && title) setCourseTitle(title);
-      })
-      .catch(() => {});
-    return () => controller.abort();
-  }, [courseCode, lessonCode, attempt]);
+    // The course name and outline are secondary: their failure never fails the lesson.
+    void loadOutline(controller.signal);
+    return () => {
+      controller.abort();
+      outlineAbortRef.current?.abort();
+    };
+  }, [courseCode, lessonCode, attempt, loadOutline]);
 
   const lesson = phase.kind === 'ready' ? phase.lesson : null;
   useEffect(() => { setHtml(lesson ? renderLessonBody(lesson.body) : ''); }, [lesson]);
   const toc = useMemo(() => (lesson ? tableOfContents(lesson.body) : []), [lesson]);
+  const courseProgress = useMemo(() => {
+    if (!lesson || lesson.next || !done || !outlineLessons || outlineLessons.length === 0) return null;
+    let finalItem = outlineLessons[outlineLessons.length - 1];
+    let maxLessonNo = Number.NEGATIVE_INFINITY;
+    for (const item of outlineLessons) {
+      if (item.lessonNo !== null && item.lessonNo >= maxLessonNo) {
+        maxLessonNo = item.lessonNo;
+        finalItem = item;
+      }
+    }
+    const isFinalLesson = finalItem.code === lesson.code || (Boolean(finalItem.id) && finalItem.id === lesson.id);
+    if (!isFinalLesson) return null;
+    const allDone = outlineLessons.every((item) => item.done);
+    return allDone ? { total: outlineLessons.length } : null;
+  }, [lesson, done, outlineLessons]);
 
   // FR-045: "opened" is sent once the lesson page has drawn, never by a GET. The server answers
   // with this page session's epoch; every position save carries it, so the server can order
@@ -128,7 +193,11 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
         { keepalive: options.keepalive },
       );
       setSaveFailed(false);
-      if (saved.completed) setDone(true);
+      if (saved.completed && !doneRef.current) {
+        doneRef.current = true;
+        setDone(true);
+        void loadOutline();
+      }
       return saved;
     } catch (caught) {
       const failure = lessonFailure(caught);
@@ -140,14 +209,18 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
       }
       throw caught;
     }
-  }, [lesson]);
+  }, [lesson, loadOutline]);
 
   const markRead = useCallback(async () => {
     if (!lesson || refusedRef.current) return;
     try {
       const saved = await saveProgress(lesson.id, { completed: true });
       setSaveFailed(false);
-      if (saved.completed) setDone(true);
+      if (saved.completed && !doneRef.current) {
+        doneRef.current = true;
+        setDone(true);
+        void loadOutline();
+      }
     } catch (caught) {
       const failure = lessonFailure(caught);
       if (failure.kind === 'expired' || failure.kind === 'required' || failure.kind === 'missing') {
@@ -157,7 +230,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
         setSaveFailed(true);
       }
     }
-  }, [lesson]);
+  }, [lesson, loadOutline]);
 
   if (phase.kind === 'loading') return <PageState kind="loading" title="Đang tải bài giảng" />;
   if (phase.kind === 'failed') {
@@ -257,6 +330,42 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
         <div className={styles.markRead}>
           <Button variant="primary" onClick={() => void markRead()}>Đánh dấu đã đọc</Button>
         </div>
+      ) : null}
+
+      {l.practice ? (
+        <section className={styles.practice} aria-labelledby="lesson-practice-title">
+          <h2 id="lesson-practice-title" className={styles.practiceTitle}>
+            {`Luyện tập · ${l.practice.questionCount} câu`}
+          </h2>
+          <p className={styles.practiceMeta}>
+            {l.practice.lastScore
+              ? `Lần gần nhất: ${l.practice.lastScore.score}/${l.practice.lastScore.total}`
+              : 'Làm một lượt luyện nhanh để củng cố kiến thức của bài này.'}
+          </p>
+          <div className={styles.practiceActions}>
+            <Button
+              href={`/quiz?bank=${encodeURIComponent(l.practice.bankId)}&course_lesson_id=${encodeURIComponent(l.id)}&return_to=${encodeURIComponent(lessonHref(courseCode, l.code))}`}
+              variant="primary"
+            >
+              {l.practice.lastScore ? 'Luyện lại' : 'Bắt đầu luyện'}
+            </Button>
+          </div>
+        </section>
+      ) : null}
+
+      {courseProgress ? (
+        <section className={styles.completed} aria-labelledby="course-completed-title">
+          <h2 id="course-completed-title" className={styles.completedTitle}>Bạn đã học xong khoá</h2>
+          <p className={styles.completedSummary}>
+            {`Đã học ${courseProgress.total} trên ${courseProgress.total} bài của ${courseTitle ?? courseCode}.`}
+          </p>
+          {(TESTS_HREF || COURSE_HREF) ? (
+            <div className={styles.completedActions}>
+              {TESTS_HREF ? <Button href={TESTS_HREF} variant="primary">Thi thử</Button> : null}
+              {COURSE_HREF ? <Button href={COURSE_HREF} variant="secondary">Về Lộ trình</Button> : null}
+            </div>
+          ) : null}
+        </section>
       ) : null}
 
       <nav className={styles.pager} aria-label="Bài trước và bài sau">

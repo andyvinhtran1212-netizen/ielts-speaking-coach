@@ -26,6 +26,7 @@ const SHOT_DIR = option('--screenshots');
 const BASE = args.find((arg, index) => !arg.startsWith('--') && !args[index - 1]?.startsWith('--')) || 'http://localhost:3000';
 const SB = process.env.SUPABASE_URL || 'https://huwsmtubwulikhlmcirx.supabase.co';
 const PRODUCTION_BACKEND = 'https://ielts-speaking-coach-production.up.railway.app';
+const FORCE_PRODUCTION_RUNTIME = process.env.VERIFY_PRODUCTION_RUNTIME === '1';
 const ATTEMPT_ID = '11111111-1111-4111-8111-111111111126';
 const FAKE_USER_ID = '00000000-0000-0000-0000-000000000126';
 // Student delivery, the admin draft preview (how QA opens unpublished papers)
@@ -57,7 +58,10 @@ function synthetic(id, title, sections) {
   return {
     id, test_id: id, title, test_type: 'full', programme_id: 'ielts', scoring_policy: 'diagnostic',
     replay_policy: null, themes: {}, audio_url: 'https://audio.fixture/ready.wav', audio_duration_seconds: 120,
-    cue_points: [], sections: sections.map((exercises, index) => ({ section_num: index + 1, title: `Part ${index + 1}`, exercises })),
+    cue_points: sections.slice(1).map((_, index) => ({
+      type: 'section_start', section_num: index + 2, timestamp_seconds: (index + 1) * 10,
+    })),
+    sections: sections.map((exercises, index) => ({ section_num: index + 1, title: `Part ${index + 1}`, exercises })),
   };
 }
 const opts = (letters, text) => letters.split('').map((label) => ({ label, text: text(label) }));
@@ -199,8 +203,14 @@ async function launchChromium() {
   }
 }
 
+// EXAMLISTENT-0070 T003: the same matrix runs a second time with the exam
+// room on (runtime config `examRoomSurfaces: ['listening']`). The room has
+// its own bars (drawn by FocusShell around the room), so its fixed controls
+// are those buttons by name.
+const ROOM_CONTROL_NAMES = ['Submit answers', 'Leave test', 'Abandon test', 'Previous question', 'Next question', 'Review'];
+
 // Runs in the page. Returns human-readable offences for the active Part.
-function measureLayout() {
+function measureLayout(roomControlNames = null) {
   const offences = [];
   const vw = document.documentElement.clientWidth;
   const vh = document.documentElement.clientHeight;
@@ -209,6 +219,7 @@ function measureLayout() {
     const text = (el.innerText || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 40);
     return `${el.tagName.toLowerCase()}${cls}${text ? ` "${text}"` : ''}`;
   };
+  const controlName = (el) => (el.getAttribute('aria-label') || el.innerText || '').replace(/[‹›▶]/g, '').trim();
   for (const [name, el] of [['document', document.documentElement], ['body', document.body],
     ['shell', document.querySelector('.listening-next-shell')], ['paper', document.querySelector('#listening-paper')]]) {
     if (el && el.scrollWidth > el.clientWidth + 1) offences.push(`${name} scrolls sideways (${el.scrollWidth} > ${el.clientWidth})`);
@@ -234,14 +245,75 @@ function measureLayout() {
     for (const el of clipped.slice(0, 5)) offences.push(`clipped past paper edge by ${Math.round(el.getBoundingClientRect().right - edge)}px: ${label(el)}`);
     if (clipped.length > 5) offences.push(`…and ${clipped.length - 5} more clipped elements`);
   }
-  const controls = [...document.querySelectorAll('.listening-next-palette-label, .listening-next-nav-btn, .listening-next-review, .listening-next-palette .btn-submit-final, .listening-next-topbar button')];
-  if (!controls.length) offences.push('no fixed palette controls rendered');
+  const controls = Array.isArray(roomControlNames)
+    ? [...document.querySelectorAll('button')].filter((el) => {
+      const name = controlName(el);
+      const style = getComputedStyle(el);
+      const isNavControl = Boolean(el.closest('nav') && (el.hasAttribute('data-q') || /^Part \d+:/.test(name)));
+      const isFlagToggle = el.hasAttribute('aria-pressed') && (name === 'Flag for review' || name === 'Remove flag');
+      return (roomControlNames.includes(name) || isNavControl || isFlagToggle)
+        && el.getClientRects().length > 0 && style.visibility !== 'hidden'
+        && !el.closest('dialog:not([open])') && !el.closest('#listening-paper');
+    })
+    : roomControlNames === 'embedded' ? [] : [...document.querySelectorAll('.listening-next-palette-label, .listening-next-nav-btn, .listening-next-review, .listening-next-palette .btn-submit-final, .listening-next-topbar button')];
+  // Embedded, the room draws no bars (0066 FR-023), so it has no fixed controls.
+  if (!controls.length && roomControlNames !== 'embedded') offences.push('no fixed palette controls rendered');
+  if (Array.isArray(roomControlNames)) {
+    const names = new Set(controls.map(controlName));
+    if (!names.has('Submit answers')) offences.push('missing visible "Submit answers" control');
+    if (!names.has('Leave test')) offences.push('missing visible "Leave test" control');
+    if (!controls.some((el) => el.hasAttribute('aria-pressed') && (controlName(el) === 'Flag for review' || controlName(el) === 'Remove flag'))) {
+      offences.push('missing visible flag toggle control');
+    }
+    if (vw >= 1024) {
+      if (!controls.some((el) => el.hasAttribute('data-q'))) offences.push('no desktop navigator [data-q] controls rendered');
+    } else {
+      for (const expected of ['Previous question', 'Next question', 'Review']) {
+        if (!names.has(expected)) offences.push(`missing visible "${expected}" compact navigator control`);
+      }
+    }
+  }
   for (const el of controls) {
     const rect = el.getBoundingClientRect();
-    if (rect.left < -1 || rect.top < -1 || rect.right > vw + 1 || rect.bottom > vh + 1 || !rect.width) {
+    if (rect.left < -1 || rect.top < -1 || rect.right > vw + 1 || rect.bottom > vh + 1 || !rect.width || !rect.height) {
       offences.push(`fixed control outside viewport [${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.right)},${Math.round(rect.bottom)}] in ${vw}×${vh}: ${label(el)}`);
       continue;
     }
+    const createsFixedContainingBlock = (st) => (
+      st.transform !== 'none'
+      || st.perspective !== 'none'
+      || st.filter !== 'none'
+      || (st.backdropFilter && st.backdropFilter !== 'none')
+      || /\b(?:paint|layout|strict|content)\b/.test(st.contain || '')
+      || /\b(?:transform|perspective|filter|backdrop-filter)\b/.test(st.willChange || '')
+    );
+    let clippedByAncestor = false;
+    let awaitingFixedCB = getComputedStyle(el).position === 'fixed';
+    for (let parent = el.parentElement; parent && parent !== document.documentElement; parent = parent.parentElement) {
+      const pStyle = getComputedStyle(parent);
+      if (pStyle.display === 'contents') continue;
+      if (awaitingFixedCB) {
+        if (!createsFixedContainingBlock(pStyle)) continue;
+        awaitingFixedCB = false;
+      }
+      const clipsX = pStyle.overflowX === 'hidden' || pStyle.overflowX === 'clip' || pStyle.overflowX === 'auto' || pStyle.overflowX === 'scroll';
+      const clipsY = pStyle.overflowY === 'hidden' || pStyle.overflowY === 'clip' || pStyle.overflowY === 'auto' || pStyle.overflowY === 'scroll';
+      if (clipsX || clipsY) {
+        const pRect = parent.getBoundingClientRect();
+        const clipLeft = pRect.left + parent.clientLeft;
+        const clipTop = pRect.top + parent.clientTop;
+        const clipRight = clipLeft + parent.clientWidth;
+        const clipBottom = clipTop + parent.clientHeight;
+        if ((clipsX && (rect.left < clipLeft - 1 || rect.right > clipRight + 1))
+          || (clipsY && (rect.top < clipTop - 1 || rect.bottom > clipBottom + 1))) {
+          offences.push(`fixed control clipped by ancestor ${label(parent)} [${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.right)},${Math.round(rect.bottom)}] vs inner [${Math.round(clipLeft)},${Math.round(clipTop)},${Math.round(clipRight)},${Math.round(clipBottom)}]: ${label(el)}`);
+          clippedByAncestor = true;
+          break;
+        }
+      }
+      if (pStyle.position === 'fixed') awaitingFixedCB = true;
+    }
+    if (clippedByAncestor) continue;
     const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
     if (!hit || !(el === hit || el.contains(hit))) offences.push(`fixed control covered by ${hit ? label(hit) : 'nothing'}: ${label(el)}`);
   }
@@ -255,7 +327,19 @@ const pageErrors = [];
 const unhandledProductionRequests = [];
 const unstubbedRequests = [];
 
-for (const viewport of VIEWPORTS) {
+// Override only Listening in both runs. Keep the build's API base for CSP
+// and preserve any other enabled exam rooms.
+function listeningRoomConfigSuffix(enabled) {
+  return `\n(() => {
+    const config = window.__AVER_RUNTIME_CONFIG__ || {};
+    const surfaces = (Array.isArray(config.examRoomSurfaces) ? config.examRoomSurfaces : [])
+      .filter((surface) => surface !== 'listening');
+    if (${Boolean(enabled)}) surfaces.push('listening');
+    window.__AVER_RUNTIME_CONFIG__ = Object.freeze({ ...config, examRoomSurfaces: surfaces });
+  })();\n`;
+}
+
+for (const examRoom of [false, true]) for (const viewport of VIEWPORTS) {
   const context = await browser.newContext({ viewport });
   await context.addInitScript(([key, value]) => {
     try { localStorage.setItem(key, value); } catch (_) {}
@@ -270,6 +354,22 @@ for (const viewport of VIEWPORTS) {
     const url = new URL(request.url());
     if (url.origin === 'https://audio.fixture') return route.fulfill({ status: 200, contentType: 'audio/wav', body: silentWav() });
     if (url.origin === 'https://img.fixture') return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: fixtureImage() });
+    if (FORCE_PRODUCTION_RUNTIME && request.method() === 'GET' && url.pathname === '/js/runtime-config.js') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/javascript',
+        body: `window.__AVER_RUNTIME_CONFIG__ = Object.freeze(${JSON.stringify({
+          environment: 'production', apiBase: PRODUCTION_BACKEND,
+          supabaseUrl: SB, supabaseAnonKey: null, release: null, gitRef: null,
+          examRoomSurfaces: examRoom ? ['listening'] : [],
+        })});`,
+      });
+    }
+    if (request.method() === 'GET' && request.url().startsWith(BASE) && url.pathname === '/js/runtime-config.js') {
+      const original = await route.fetch();
+      const body = `${await original.text()}${listeningRoomConfigSuffix(examRoom)}`;
+      return route.fulfill({ response: original, contentType: 'application/javascript', body });
+    }
     if (request.url().startsWith(BASE) || request.url().startsWith('data:')) return route.continue();
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     if (/unpkg\.com|jsdelivr\.net|fonts\.(googleapis|gstatic)\.com/.test(request.url())) return route.continue();
@@ -277,10 +377,20 @@ for (const viewport of VIEWPORTS) {
     const json = (body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body), headers: cors });
     if (request.method() === 'GET' && url.pathname === '/auth/me') return json({ id: FAKE_USER_ID, display_name: 'Listening overflow fixture' });
     if (request.method() === 'GET' && url.pathname === '/auth/check-active') return json({ is_active: true }); // W-03 probe
+    const withCues = (fixture) => (Array.isArray(fixture.cue_points) && fixture.cue_points.length
+      ? fixture
+      : {
+        ...fixture,
+        cue_points: (fixture.sections || []).slice(1).map((section, idx) => ({
+          type: 'section_start',
+          section_num: Number(section.section_num || idx + 2),
+          timestamp_seconds: (idx + 1) * 10,
+        })),
+      });
     const previewMatch = url.pathname.match(/^\/admin\/listening\/tests\/([^/]+)\/player-preview$/);
-    if (request.method() === 'GET' && previewMatch && byId.has(decodeURIComponent(previewMatch[1]))) return json(byId.get(decodeURIComponent(previewMatch[1])));
+    if (request.method() === 'GET' && previewMatch && byId.has(decodeURIComponent(previewMatch[1]))) return json(withCues(byId.get(decodeURIComponent(previewMatch[1]))));
     const testMatch = url.pathname.match(/^\/api\/listening\/tests\/([^/]+)$/);
-    if (request.method() === 'GET' && testMatch && byId.has(decodeURIComponent(testMatch[1]))) return json(byId.get(decodeURIComponent(testMatch[1])));
+    if (request.method() === 'GET' && testMatch && byId.has(decodeURIComponent(testMatch[1]))) return json(withCues(byId.get(decodeURIComponent(testMatch[1]))));
     const inProgress = url.pathname.match(/^\/api\/listening\/tests\/([^/]+)\/attempts\/in-progress$/);
     if (request.method() === 'GET' && inProgress) {
       return json({ attempt: started.has(decodeURIComponent(inProgress[1])) ? {
@@ -291,6 +401,12 @@ for (const viewport of VIEWPORTS) {
     if (request.method() === 'POST' && start) {
       started.add(decodeURIComponent(start[1]));
       return json({ attempt_id: ATTEMPT_ID, status: 'in_progress' });
+    }
+    if (request.method() === 'POST' && (
+      url.pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/write-lease`
+      || url.pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/write-lease/renew`
+    )) {
+      return json({ attempt_id: ATTEMPT_ID, lease_token: 'fixture-lease-token', expires_in_seconds: 60 });
     }
     if (request.method() === 'POST' && url.pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/renderer-affinity`) return json({ attempt_id: ATTEMPT_ID, renderer_affinity: 'next' });
     if (request.method() === 'GET' && url.pathname === `/api/listening/tests/attempts/${ATTEMPT_ID}/review-flags`) {
@@ -317,17 +433,54 @@ for (const viewport of VIEWPORTS) {
     };
     // The mock embed enters its attempt automatically; the other modes start explicitly.
     if (mode.name === 'student') await page.getByRole('button', { name: 'Start test' }).click().catch(bootFailure);
-    await page.getByRole('dialog', { name: 'Check your headphones' }).getByRole('button', { name: /Play$/ }).click().catch(bootFailure);
-    await page.locator('#listening-paper .ielts-section').waitFor();
+    if (!examRoom) await page.getByRole('dialog', { name: 'Check your headphones' }).getByRole('button', { name: /Play$/ }).click().catch(bootFailure);
+    else await page.locator('[data-exam-room-listening]').waitFor().catch(bootFailure);
+    await page.locator('#listening-paper .ielts-section').waitFor().catch(bootFailure);
+    const room = examRoom ? ' exam room' : '';
+    const cues = Array.isArray(fixture.cue_points) && fixture.cue_points.length
+      ? fixture.cue_points
+      : (fixture.sections || []).slice(1).map((section, idx) => ({
+        type: 'section_start', section_num: Number(section.section_num || idx + 2), timestamp_seconds: (idx + 1) * 10,
+      }));
     for (const section of fixture.sections) {
       const partNum = Number(section.section_num);
-      await page.locator('.listening-next-palette-label', { hasText: `Part ${partNum}` }).click();
-      await page.locator('.listening-next-part-strip strong', { hasText: `Part ${partNum}` }).waitFor();
+      if (examRoom && mode.name === 'mock embed') {
+        if (partNum !== Number(fixture.sections[0]?.section_num)) {
+          const cue = cues.find((c) => c?.type === 'section_start' && Number(c.section_num) === partNum);
+          const cueSeconds = Number(cue?.timestamp_seconds ?? (partNum - 1) * 10);
+          await page.evaluate((t) => {
+            const audio = document.querySelector('audio');
+            if (!audio) return;
+            Object.defineProperty(audio, 'currentTime', { configurable: true, writable: true, value: t });
+            audio.dispatchEvent(new Event('timeupdate'));
+          }, cueSeconds);
+        }
+      } else if (examRoom) {
+        // The frame's question strip jumps by question; the first question of a Part switches to it.
+        const firstQ = Number((section.exercises || []).flatMap((exercise) => exercise.payload?.questions || exercise.payload?.items || [])[0]?.q_num || 0);
+        const jumped = firstQ ? await page.evaluate((q) => {
+          const cell = document.querySelector(`button[data-q="${q}"]`);
+          cell?.click();
+          return !!cell;
+        }, firstQ) : false;
+        // Desktop shows the active Part's cells and one button per other Part.
+        const partButton = page.locator(`button[aria-label^="Part ${partNum}:"]`);
+        if (!jumped && await partButton.count()) await partButton.first().click();
+        // Compact density (phones) shows only ‹ › until the list is opened.
+        for (let step = 0; !jumped && step < 80; step += 1) {
+          if (await page.locator('#listening-paper .ielts-section-label', { hasText: `PART ${partNum}` }).count()) break;
+          await page.locator('button[aria-label="Next question"]').first().click();
+        }
+      } else {
+        await page.locator('.listening-next-palette-label', { hasText: `Part ${partNum}` }).click();
+        await page.locator('.listening-next-part-strip strong', { hasText: `Part ${partNum}` }).waitFor();
+      }
       await page.locator('#listening-paper .ielts-section-label', { hasText: `PART ${partNum}` }).waitFor();
+      if (examRoom && mode.name !== 'mock embed') await page.locator('button[aria-pressed]').first().waitFor();
       await page.waitForFunction(() => [...document.images].every((image) => image.complete));
-      const offences = await page.evaluate(measureLayout);
-      if (SHOT_DIR) await page.screenshot({ path: join(SHOT_DIR, `${fixture.id}-${mode.name.replace(' ', '-')}-${viewport.width}-part${partNum}.png`) });
-      check(`${fixture.test_id || fixture.id} ${mode.name} Part ${partNum} @${viewport.width}px has no clipped or covered layout`,
+      const offences = await page.evaluate(measureLayout, examRoom ? (mode.name === 'mock embed' ? 'embedded' : ROOM_CONTROL_NAMES) : null);
+      if (SHOT_DIR) await page.screenshot({ path: join(SHOT_DIR, `${fixture.id}-${mode.name.replace(' ', '-')}${examRoom ? '-room' : ''}-${viewport.width}-part${partNum}.png`) });
+      check(`${fixture.test_id || fixture.id} ${mode.name}${room} Part ${partNum} @${viewport.width}px has no clipped or covered layout`,
         offences.length === 0, offences.join('; '));
     }
     await page.close();

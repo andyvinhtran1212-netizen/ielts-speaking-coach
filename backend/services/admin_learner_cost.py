@@ -51,11 +51,26 @@ def _essay_ids(person: Person) -> list[str]:
         uid = str(person.user["id"])
         student_ids |= {str(r["id"]) for r in _usage_paged(
             lambda: supabase_admin.table("students").select("id, user_id").eq("user_id", uid)) if r.get("id")}
+    from services.writing_self_practice import (
+        apply_committed_essay_filter,
+        filter_committed_essays,
+        run_committed_essay_filtered,
+    )
+
     essays: set[str] = set()
     for chunk in _chunks(sorted(student_ids)):
-        essays |= {str(r["id"]) for r in _usage_paged(
-            lambda c=chunk: supabase_admin.table("writing_essays").select("id, student_id").in_("student_id", c))
-            if r.get("id")}
+        rows = filter_committed_essays(
+            run_committed_essay_filtered(
+                lambda extra, flt, c=chunk: _usage_paged(
+                    lambda: apply_committed_essay_filter(
+                        supabase_admin.table("writing_essays")
+                        .select(f"id, student_id{extra}").in_("student_id", c),
+                        flt,
+                    )
+                )
+            )
+        )
+        essays |= {str(r["id"]) for r in rows if r.get("id")}
     return sorted(essays)
 
 

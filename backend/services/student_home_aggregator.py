@@ -254,16 +254,27 @@ def _build_writing(sb, user_id: str, account_name: str = "") -> Dict[str, Any]:
 
     student_id = student["id"]
 
-    essays_res = (
-        sb.table("writing_essays")
-        .select("id, created_at, status, student_first_viewed_at", count="exact")
-        .eq("student_id", student_id)
-        .is_("deleted_at", "null")          # exclude soft-deleted from home counts
-        .order("created_at", desc=True)
-        .limit(50)
-        .execute()
+    from services.writing_self_practice import (
+        apply_committed_essay_filter,
+        filter_committed_essays,
+        run_committed_essay_filtered,
     )
-    rows = essays_res.data or []
+
+    essays_res = run_committed_essay_filtered(
+        lambda extra, flt: (
+            apply_committed_essay_filter(
+                sb.table("writing_essays")
+                .select(f"id, created_at, status, student_first_viewed_at{extra}", count="exact")
+                .eq("student_id", student_id)
+                .is_("deleted_at", "null"),          # exclude soft-deleted from home counts
+                flt,
+            )
+            .order("created_at", desc=True)
+            .limit(50)
+            .execute()
+        )
+    )
+    rows = filter_committed_essays(essays_res.data or [])
     total = essays_res.count if essays_res.count is not None else len(rows)
 
     # R2b — "N bài mới": delivered essays the student hasn't opened/exported yet
@@ -285,17 +296,22 @@ def _build_writing(sb, user_id: str, account_name: str = "") -> Dict[str, Any]:
     # avoids a misleading band from a non-delivered draft.
     last_band: Optional[float] = None
     try:
-        delivered_res = (
-            sb.table("writing_essays")
-            .select("id")
-            .eq("student_id", student_id)
-            .eq("status", "delivered")
-            .is_("deleted_at", "null")          # exclude soft-deleted
-            .order("created_at", desc=True)
-            .limit(1)
-            .execute()
+        delivered_res = run_committed_essay_filtered(
+            lambda extra, flt: (
+                apply_committed_essay_filter(
+                    sb.table("writing_essays")
+                    .select(f"id{extra}")
+                    .eq("student_id", student_id)
+                    .eq("status", "delivered")
+                    .is_("deleted_at", "null"),          # exclude soft-deleted
+                    flt,
+                )
+                .order("created_at", desc=True)
+                .limit(1)
+                .execute()
+            )
         )
-        delivered_rows = delivered_res.data or []
+        delivered_rows = filter_committed_essays(delivered_res.data or [])
         if delivered_rows:
             essay_id = delivered_rows[0]["id"]
             fb_res = (
