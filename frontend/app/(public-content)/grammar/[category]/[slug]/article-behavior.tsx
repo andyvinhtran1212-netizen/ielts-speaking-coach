@@ -18,60 +18,19 @@ interface ArticleBehaviorProps {
  * sticky guest bar and guest modal are gone: the page has exactly one way to
  * the courses, at the end, never a pop-up (FR-003).
  */
-export function ArticleBehavior({
-  slug,
-  category,
-}: ArticleBehaviorProps) {
-  // ── Hash-based scroll to anchor with pulse ────────────────────────
-  useEffect(() => {
-    const scrollToHashAnchor = () => {
-      const hash = window.location.hash;
-      if (!hash || hash === '#') return;
-
-      let anchorId: string;
-      try {
-        anchorId = decodeURIComponent(hash.substring(1));
-      } catch (_) {
-        anchorId = hash.substring(1);
-      }
-      if (!anchorId) return;
-
-      requestAnimationFrame(() => {
-        const el = document.getElementById(anchorId);
-        if (!el) {
-          console.warn('Grammar deep-link: anchor not found', anchorId);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-          return;
-        }
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        _pulseAnchorHeading(el);
-      });
-    };
-
-    const handleHashChange = () => scrollToHashAnchor();
-
-    // Scroll on mount if hash exists
-    scrollToHashAnchor();
-
-    window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
-  }, []);
-
-  // ── View tracking ─────────────────────────────────────────────────
-  useEffect(() => {
-    _trackArticleView(slug);
-  }, [slug]);
-
-  // ── Exercise CTA ───────────────────────────────────────────────────
-  useEffect(() => {
-    _initExerciseCTA(category, slug);
-  }, [category, slug]);
-
+export function GrammarCheckBehavior({
+  scopeId,
+  scopeKey = '',
+}: {
+  scopeId?: string;
+  scopeKey?: string;
+}) {
   // ── Grammar Lab checks (cluster batch grading + standalone prechecks + open answers) ──
   useEffect(() => {
+    const root: ParentNode = (scopeId ? document.getElementById(scopeId) : null) ?? document;
     const cleanups: Array<() => void> = [];
 
-    const clusters = Array.from(document.querySelectorAll<HTMLElement>('.gw-check-cluster'));
+    const clusters = Array.from(root.querySelectorAll<HTMLElement>('.gw-check-cluster'));
     for (const cluster of clusters) {
       const checks = Array.from(cluster.querySelectorAll<HTMLElement>('.gw-check'));
       const submitBtn = cluster.querySelector<HTMLButtonElement>('.gw-cluster-submit');
@@ -161,7 +120,7 @@ export function ArticleBehavior({
       }
     }
 
-    const standaloneChecks = Array.from(document.querySelectorAll<HTMLElement>('.gw-check'))
+    const standaloneChecks = Array.from(root.querySelectorAll<HTMLElement>('.gw-check'))
       .filter((check) => !check.closest('.gw-check-cluster'));
     for (const check of standaloneChecks) {
       const options = Array.from(check.querySelectorAll<HTMLButtonElement>('.gw-check-option'));
@@ -176,7 +135,7 @@ export function ArticleBehavior({
       cleanups.push(() => options.forEach((option) => option.removeEventListener('click', handleClick)));
     }
 
-    const openAnswers = Array.from(document.querySelectorAll<HTMLElement>('.gw-open-answer'));
+    const openAnswers = Array.from(root.querySelectorAll<HTMLElement>('.gw-open-answer'));
     for (const wrap of openAnswers) {
       const toggle = wrap.querySelector<HTMLButtonElement>('.gw-open-answer-toggle');
       const body = wrap.querySelector<HTMLElement>('.gw-open-answer-body');
@@ -192,9 +151,61 @@ export function ArticleBehavior({
     }
 
     return () => cleanups.forEach((cleanup) => cleanup());
-  }, [slug]);
+  }, [scopeId, scopeKey]);
 
   return null;
+}
+
+export function ArticleBehavior({
+  slug,
+  category,
+}: ArticleBehaviorProps) {
+  // ── Hash-based scroll to anchor with pulse ────────────────────────
+  useEffect(() => {
+    const scrollToHashAnchor = () => {
+      const hash = window.location.hash;
+      if (!hash || hash === '#') return;
+
+      let anchorId: string;
+      try {
+        anchorId = decodeURIComponent(hash.substring(1));
+      } catch (_) {
+        anchorId = hash.substring(1);
+      }
+      if (!anchorId) return;
+
+      requestAnimationFrame(() => {
+        const el = document.getElementById(anchorId);
+        if (!el) {
+          console.warn('Grammar deep-link: anchor not found', anchorId);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
+        }
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        _pulseAnchorHeading(el);
+      });
+    };
+
+    const handleHashChange = () => scrollToHashAnchor();
+
+    // Scroll on mount if hash exists
+    scrollToHashAnchor();
+
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  // ── View tracking ─────────────────────────────────────────────────
+  useEffect(() => {
+    _trackArticleView(slug);
+  }, [slug]);
+
+  // ── Exercise CTA ───────────────────────────────────────────────────
+  useEffect(() => {
+    _initExerciseCTA(category, slug);
+  }, [category, slug]);
+
+  return <GrammarCheckBehavior scopeKey={slug} />;
 }
 
 type MicrocheckOutcome = { check: HTMLElement; correct: boolean };

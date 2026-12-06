@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ArticleBehavior } from '@/app/(public-content)/grammar/[category]/[slug]/article-behavior';
+import { ArticleBehavior, GrammarCheckBehavior } from '@/app/(public-content)/grammar/[category]/[slug]/article-behavior';
 import { ArticleShell, articleToc, type GrammarArticle } from '@/app/(public-content)/grammar/[category]/[slug]/page-shell';
 
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams() }));
@@ -237,5 +237,56 @@ describe('K-GW3 M1: Tự kiểm tra cluster batch grading, Xem đáp án toggle,
     fireEvent.click(toggleBtn);
     expect(ansBody.hidden).toBe(true);
     expect(toggleBtn.textContent).toBe('Xem đáp án');
+  });
+
+  it('operates cluster checks and Xem đáp án independently across both compare columns', () => {
+    const columnHtml = (prefix: string) => `
+      <div class="gw-check-cluster" data-check-cluster="tu-kiem-tra">
+        <div class="gw-check-cluster-items">
+          <section class="gw-lab gw-lab--check" data-learning-block="${prefix}-check-1">
+            <div class="gw-check" data-correct-index="0" data-kp-anchor="${prefix}.k1" data-article-slug="${prefix}">
+              <p class="gw-check-prompt">${prefix} prompt</p>
+              <div class="gw-check-options">
+                <button type="button" class="gw-check-option" data-option-index="0" data-feedback="OK">${prefix} A</button>
+                <button type="button" class="gw-check-option" data-option-index="1" data-feedback="No">${prefix} B</button>
+              </div>
+              <p class="gw-check-feedback" role="status" aria-live="polite"></p>
+            </div>
+          </section>
+        </div>
+        <div class="gw-check-cluster-controls">
+          <button type="button" class="gw-cluster-submit">Kiểm tra</button>
+          <button type="button" class="gw-cluster-retry" hidden>Làm lại</button>
+          <p class="gw-cluster-status" role="status" aria-live="polite"></p>
+        </div>
+      </div>
+      <div class="gw-open-answer" data-open-answer="1">
+        <button type="button" class="gw-open-answer-toggle" aria-expanded="false" aria-controls="${prefix}-open-answer-1">Xem đáp án</button>
+        <div id="${prefix}-open-answer-1" class="gw-open-answer-body" hidden><p>Đáp án ${prefix}</p></div>
+      </div>
+    `;
+
+    render(
+      <main id="compare-container">
+        <section id="compare-left" dangerouslySetInnerHTML={{ __html: columnHtml('gerund') }} />
+        <section id="compare-right" dangerouslySetInnerHTML={{ __html: columnHtml('infinitive') }} />
+        <GrammarCheckBehavior scopeId="compare-container" scopeKey="gerund-vs-infinitive" />
+      </main>,
+    );
+
+    const leftCol = document.getElementById('compare-left')!;
+    const rightCol = document.getElementById('compare-right')!;
+
+    fireEvent.click(leftCol.querySelector('.gw-open-answer-toggle')!);
+    expect(document.getElementById('gerund-open-answer-1')!.hidden).toBe(false);
+    expect(document.getElementById('infinitive-open-answer-1')!.hidden).toBe(true);
+
+    fireEvent.click(rightCol.querySelector('.gw-open-answer-toggle')!);
+    expect(document.getElementById('infinitive-open-answer-1')!.hidden).toBe(false);
+
+    fireEvent.click(rightCol.querySelector('[data-option-index="0"]')!);
+    fireEvent.click(rightCol.querySelector('.gw-cluster-submit')!);
+    expect(rightCol.querySelector('.gw-cluster-status')?.textContent).toBe('Kết quả: 1/1 câu đúng.');
+    expect(leftCol.querySelector('.gw-cluster-status')?.textContent).toBe('');
   });
 });
