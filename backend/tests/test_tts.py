@@ -23,8 +23,11 @@ def _run(coro):
         loop.close()
 
 
-def _body(text="Hello world", voice="nova"):
-    return tts_module.TTSRequest(text=text, voice=voice)
+Q_ID = "55555555-5555-4555-8555-555555555555"
+
+
+def _body(text="Hello world", voice="nova", question_id=Q_ID):
+    return tts_module.TTSRequest(question_id=question_id, text=text, voice=voice)
 
 
 def _patch(monkeypatch, *, key="sk-test", synth=b"MP3", raises=None):
@@ -42,6 +45,7 @@ def _patch(monkeypatch, *, key="sk-test", synth=b"MP3", raises=None):
     # F05 guards are pinned in test_tts_entitlement.py; entitle u1 here.
     monkeypatch.setattr(tts_module, "require_speaking_entitlement", lambda _u, _s: None)
     monkeypatch.setattr(tts_module, "_count_tts_today", lambda _u: 0)
+    monkeypatch.setattr(tts_module, "_resolve_db_question_text", lambda _u, _q, _s: "Hello world")
     monkeypatch.setattr(tts_module.settings, "OPENAI_API_KEY", key)
     monkeypatch.setattr(tts_module, "synthesize_mp3", _synth)
     logged = {}
@@ -60,6 +64,7 @@ def test_503_when_openai_key_missing(monkeypatch):
 
 def test_success_returns_audio_mpeg_no_store(monkeypatch):
     _synth, logged = _patch(monkeypatch, synth=b"AUDIOBYTES")
+    monkeypatch.setattr(tts_module, "_resolve_db_question_text", lambda _u, _q, _s: "Read this aloud")
     resp = _run(tts_module.text_to_speech(_body("Read this aloud"), authorization="Bearer x"))
     assert resp.media_type == "audio/mpeg"
     assert resp.body == b"AUDIOBYTES"

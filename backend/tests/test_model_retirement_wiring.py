@@ -161,6 +161,7 @@ def test_tts_route_returns_503_when_model_retired(monkeypatch):
     monkeypatch.setattr(tts_router.activation_gate, "ensure_account_active", lambda _u: None)
     monkeypatch.setattr(tts_router, "require_speaking_entitlement", lambda _u, _s: None)
     monkeypatch.setattr(tts_router, "_count_tts_today", lambda _u: 0)
+    monkeypatch.setattr(tts_router, "_resolve_db_question_text", lambda _u, _q, _s: "Read aloud")
     monkeypatch.setattr(tts_router.settings, "OPENAI_API_KEY", "sk-test")
     monkeypatch.setattr(tts_audio.settings, "OPENAI_API_KEY", "sk-test")
     monkeypatch.setattr(tts_router, "synthesize_mp3", tts_audio.synthesize_mp3)
@@ -176,7 +177,14 @@ def test_tts_route_returns_503_when_model_retired(monkeypatch):
     _freeze_utc(monkeypatch, 2027, 1, 6, 0)
 
     with pytest.raises(HTTPException) as ei:
-        asyncio.run(tts_router.text_to_speech(tts_router.TTSRequest(text="Read aloud", voice="nova"), authorization="Bearer x"))
+        asyncio.run(tts_router.text_to_speech(
+            tts_router.TTSRequest(
+                question_id="55555555-5555-4555-8555-555555555555",
+                text="Read aloud",
+                voice="nova",
+            ),
+            authorization="Bearer x",
+        ))
     assert ei.value.status_code == 503
     create.assert_not_called()
 

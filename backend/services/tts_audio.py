@@ -55,6 +55,8 @@ _PAD_TRAIL_MS = 320
 async def synthesize_mp3(text: str, voice: str = DEFAULT_VOICE) -> bytes:
     """Text → mp3 bytes via OpenAI TTS. Raises RuntimeError if no key configured.
     This is the SINGLE synth path — /tts awaits it too (no behaviour change)."""
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("question_tts")
     if not settings.OPENAI_API_KEY:
         raise RuntimeError("OPENAI_API_KEY not configured — TTS unavailable")
     guard_model(_MODEL)
@@ -182,6 +184,8 @@ VALID_ENGINES = ("openai", "elevenlabs")
 
 
 def _synth_openai_sync(text: str, voice: str = DEFAULT_VOICE) -> bytes:
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("question_tts")
     if not settings.OPENAI_API_KEY:
         raise RuntimeError("OPENAI_API_KEY not configured")
     guard_model(_MODEL)
@@ -199,6 +203,8 @@ def _synth_openai_sync(text: str, voice: str = DEFAULT_VOICE) -> bytes:
 def _synth_elevenlabs_sync(text: str) -> bytes:
     """ElevenLabs TTS (en-GB voice from config). Mirrors listening_renderer's REST
     call: POST /v1/text-to-speech/{voice_id} with xi-api-key → mp3 bytes."""
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("question_tts")
     if not settings.ELEVENLABS_API_KEY:
         raise RuntimeError("ELEVENLABS_API_KEY not configured")
     import requests

@@ -489,7 +489,7 @@ export interface paths {
         put?: never;
         /**
          * Text To Speech
-         * @description Convert text to speech via OpenAI TTS. Returns audio/mpeg bytes.
+         * @description Convert a DB-backed Speaking question to speech via OpenAI TTS. Returns audio/mpeg bytes.
          *     Used by the practice page to read questions aloud with a natural voice.
          */
         post: operations["text_to_speech_tts_post"];
@@ -27661,8 +27661,10 @@ export interface components {
         };
         /** TTSRequest */
         TTSRequest: {
+            /** Question Id */
+            question_id?: string | null;
             /** Text */
-            text: string;
+            text?: string | null;
             /**
              * Voice
              * @default nova

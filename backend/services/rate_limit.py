@@ -252,7 +252,13 @@ class PaidAIQuotaRefused(HTTPException):
     ``error_code`` lets it through the 5xx sanitizer (services/errors.py).
     """
 
-    def __init__(self, refusal: AIBudgetRefused, *, feature: str) -> None:
+    def __init__(
+        self,
+        refusal: AIBudgetRefused,
+        *,
+        feature: str,
+        work_saved: bool = False,
+    ) -> None:
         self.refusal = refusal
         self.feature = feature
         super().__init__(
@@ -260,10 +266,30 @@ class PaidAIQuotaRefused(HTTPException):
             detail={
                 "error_code": "ai_budget_exhausted",
                 "reason": "paused",
-                "work_saved": False,
+                "work_saved": work_saved,
                 "resource": {},
                 "message": PAID_AI_PAUSED_MESSAGE,
             },
+        )
+
+
+def enforce_ai_kill_switch(feature: str, *, work_saved: bool = False) -> None:
+    """Block any paid AI call while ``AI_KILL_SWITCH`` is active (G4-3 / FR-007).
+
+    Reads ``os.environ`` on every call without touching the database or
+    triggering hard ``ai_budget.guard`` reservations (N14).
+    """
+    from services import ai_budget_config
+
+    if ai_budget_config.kill_switch_on():
+        logger.warning(
+            "[ai_budget] decision=refuse feature=%s reason=kill_switch",
+            feature,
+        )
+        raise PaidAIQuotaRefused(
+            AIBudgetRefused("kill_switch", detail="AI_KILL_SWITCH"),
+            feature=feature,
+            work_saved=work_saved,
         )
 
 
@@ -323,6 +349,7 @@ def enforce_grading_rate_limit(user_id: str, daily_limit: int) -> None:
     """Raise HTTPException(429) when the user has met/exceeded the daily grading
     cap. A cap of zero or less, or a count lookup error, raises
     ``PaidAIQuotaRefused`` (503) before any provider call (FR-006)."""
+    enforce_ai_kill_switch(_GRADING_FEATURE)
     daily_limit = require_paid_ai_cap(daily_limit, quota=_GRADING_QUOTA,
                                       feature=_GRADING_FEATURE)
     used = count_gradings_today(user_id)

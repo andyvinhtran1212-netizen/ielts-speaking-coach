@@ -148,6 +148,9 @@ async def grade_rewrites(
     request (default) or after a failed one. Claude output must pass the same
     `_normalize_feedback` validation.
     """
+    from services.rate_limit import enforce_ai_kill_switch
+
+    enforce_ai_kill_switch("advanced_vocab_rewrite", work_saved=True)
     payload_json = json.dumps([{
         "item_id": item["item_id"],
         "prompt": item["prompt"][:500],
@@ -205,6 +208,9 @@ async def _grade_gemini(
     items: list[dict[str, str]], payload_json: str, *, user_id: str | None,
 ) -> tuple[dict[str, Any], str | None, str | None]:
     """The existing Gemini request (unchanged)."""
+    from services.rate_limit import enforce_ai_kill_switch
+
+    enforce_ai_kill_switch("advanced_vocab_rewrite", work_saved=True)
     try:
         name, model = _model()
     except Exception as exc:  # noqa: BLE001
