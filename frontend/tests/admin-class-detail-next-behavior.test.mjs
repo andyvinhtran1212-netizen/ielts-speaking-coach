@@ -170,6 +170,13 @@ describe('admin class detail model — canonical truth', () => {
           homework: { assigned: 2, submitted: 2, late: 0, missing: 0, on_time_pct: 100 },
         },
         {
+          student_id: 's-due-tomorrow',
+          name: 'Bảo',
+          activated: true,
+          skills: { speaking: { attempts: 1, last_activity: '2026-08-11T00:00:00Z' } },
+          homework: { assigned: 1, submitted: 0, late: 0, missing: 0, on_time_pct: null },
+        },
+        {
           student_id: 's-miss-1',
           name: 'Bình',
           activated: true,
@@ -195,19 +202,19 @@ describe('admin class detail model — canonical truth', () => {
 
     assert.deepEqual(
       selectProgressRows(rows, { sort: 'missing_desc' }).map((row) => row.student_id),
-      ['s-miss-3', 's-miss-1', 's-ok', 's-unknown'],
+      ['s-miss-3', 's-miss-1', 's-due-tomorrow', 's-ok', 's-unknown'],
     );
     assert.deepEqual(
       selectProgressRows(rows, { filter: 'unsubmitted', sort: 'missing_desc' }).map((row) => row.student_id),
-      ['s-miss-3', 's-miss-1'],
+      ['s-miss-3', 's-miss-1', 's-due-tomorrow'],
     );
     assert.deepEqual(
       selectProgressRows(rows, { sort: 'activity_desc' }).map((row) => row.student_id),
-      ['s-miss-3', 's-ok', 's-miss-1', 's-unknown'],
+      ['s-miss-3', 's-due-tomorrow', 's-ok', 's-miss-1', 's-unknown'],
     );
     assert.deepEqual(
       selectProgressRows(rows, { sort: 'activity_asc' }).map((row) => row.student_id),
-      ['s-miss-1', 's-ok', 's-miss-3', 's-unknown'],
+      ['s-miss-1', 's-ok', 's-due-tomorrow', 's-miss-3', 's-unknown'],
     );
   });
 });

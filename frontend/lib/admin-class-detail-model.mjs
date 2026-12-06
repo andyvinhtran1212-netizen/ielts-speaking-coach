@@ -211,22 +211,30 @@ function skillActivityMeta(skills) {
   return { known, time: Number.isFinite(time) ? time : null };
 }
 
+export function unsubmittedHomeworkCount(homework) {
+  if (!homework) return null;
+  return Math.max(0, homework.assigned - homework.submitted);
+}
+
 export function selectProgressRows(students, options = {}) {
   const rows = Array.isArray(students) ? students : [];
   const filter = text(options.filter) || 'all';
   const sort = text(options.sort) || 'default';
   const filtered = rows
-    .filter((row) => filter !== 'unsubmitted' || (row?.homework != null && row.homework.missing > 0))
+    .filter((row) => filter !== 'unsubmitted' || (unsubmittedHomeworkCount(row?.homework) ?? 0) > 0)
     .map((row, index) => ({ row, index }));
 
   if (sort === 'missing_desc') {
     filtered.sort((left, right) => {
-      const a = left.row?.homework;
-      const b = right.row?.homework;
-      const aRank = a == null ? 2 : a.missing > 0 ? 0 : 1;
-      const bRank = b == null ? 2 : b.missing > 0 ? 0 : 1;
+      const aCount = unsubmittedHomeworkCount(left.row?.homework);
+      const bCount = unsubmittedHomeworkCount(right.row?.homework);
+      const aRank = aCount == null ? 2 : aCount > 0 ? 0 : 1;
+      const bRank = bCount == null ? 2 : bCount > 0 ? 0 : 1;
       if (aRank !== bRank) return aRank - bRank;
-      if (aRank === 0 && a.missing !== b.missing) return b.missing - a.missing;
+      if (aRank === 0 && aCount !== bCount) return bCount - aCount;
+      if (aRank === 0 && left.row.homework.missing !== right.row.homework.missing) {
+        return right.row.homework.missing - left.row.homework.missing;
+      }
       return left.index - right.index;
     });
   } else if (sort === 'activity_desc' || sort === 'activity_asc') {

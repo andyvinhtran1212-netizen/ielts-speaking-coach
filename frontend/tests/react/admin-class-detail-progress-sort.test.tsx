@@ -50,8 +50,17 @@ afterEach(() => {
 });
 
 it('sorts progress by unsubmitted count and recent/inactive activity, showing missing count when on_time_pct is null', async () => {
+  const ROSTER_WITH_DUE = {
+    ...ROSTER,
+    member_count: 5,
+    members: [
+      ...ROSTER.members,
+      { student_id: 'st-giang', student_code: 'HV05', name: 'Giang', user_id: 'u-5', sessions: 0, last_active: null, ai_cost_usd: 0 },
+    ],
+  };
+
   const get = vi.fn(async (path: string) => {
-    if (path.endsWith('/members')) return ROSTER;
+    if (path.endsWith('/members')) return ROSTER_WITH_DUE;
     if (path.endsWith('/progress')) {
       return {
         students: [
@@ -82,6 +91,21 @@ it('sorts progress by unsubmitted count and recent/inactive activity, showing mi
               listening: { attempts: 0, last_activity: null, recent_bands: [] },
             },
             homework: { assigned: 1, submitted: 0, late: 0, missing: 1, on_time_pct: null },
+          },
+          {
+            student_id: 'st-giang',
+            student_code: 'HV05',
+            name: 'Giang',
+            activated: true,
+            target_band: 7,
+            skills: {
+              speaking: { attempts: 1, last_activity: '2026-12-03T10:00:00Z', recent_bands: [6.5] },
+              writing: { attempts: 0, last_activity: null, recent_bands: [] },
+              reading: { attempts: 0, last_activity: null, recent_bands: [] },
+              listening: { attempts: 0, last_activity: null, recent_bands: [] },
+            },
+            // Assigned, unsubmitted, due tomorrow (missing = 0)
+            homework: { assigned: 1, submitted: 0, late: 0, missing: 0, on_time_pct: null },
           },
           {
             student_id: 'st-chi',
@@ -121,27 +145,28 @@ it('sorts progress by unsubmitted count and recent/inactive activity, showing mi
     return el!;
   });
 
-  expect(rowNames(panel)).toEqual(['An', 'Bình', 'Chi', 'Dũng']);
+  expect(rowNames(panel)).toEqual(['An', 'Bình', 'Giang', 'Chi', 'Dũng']);
+  expect(within(panel).getByText('1 chưa nộp (1 quá hạn)')).toBeTruthy();
   expect(within(panel).getByText('1 chưa nộp')).toBeTruthy();
 
   const sortSelect = within(panel).getByLabelText('Sắp xếp') as HTMLSelectElement;
   fireEvent.change(sortSelect, { target: { value: 'missing_desc' } });
-  expect(rowNames(panel)).toEqual(['Chi', 'Bình', 'An', 'Dũng']);
+  expect(rowNames(panel)).toEqual(['Chi', 'Bình', 'Giang', 'An', 'Dũng']);
 
   fireEvent.change(sortSelect, { target: { value: 'activity_desc' } });
-  expect(rowNames(panel)).toEqual(['Chi', 'An', 'Bình', 'Dũng']);
+  expect(rowNames(panel)).toEqual(['Chi', 'Giang', 'An', 'Bình', 'Dũng']);
 
   fireEvent.change(sortSelect, { target: { value: 'activity_asc' } });
-  expect(rowNames(panel)).toEqual(['Bình', 'An', 'Chi', 'Dũng']);
+  expect(rowNames(panel)).toEqual(['Bình', 'An', 'Giang', 'Chi', 'Dũng']);
 
   const filterSelect = within(panel).getByLabelText('Bài tập') as HTMLSelectElement;
   fireEvent.change(filterSelect, { target: { value: 'unsubmitted' } });
   fireEvent.change(sortSelect, { target: { value: 'missing_desc' } });
-  expect(rowNames(panel)).toEqual(['Chi', 'Bình']);
+  expect(rowNames(panel)).toEqual(['Chi', 'Bình', 'Giang']);
 });
 
-it('distinguishes load errors, degraded homework filter state, and valid zero-unsubmitted empty state', async () => {
-  let progressMode: 'error' | 'degraded' | 'all_done' = 'error';
+it('distinguishes load errors, degraded/stale homework filter states, and valid zero-unsubmitted empty state', async () => {
+  let progressMode: 'error' | 'degraded' | 'stale' | 'all_done' = 'error';
   const get = vi.fn(async (path: string) => {
     if (path.endsWith('/members')) return ROSTER;
     if (path.endsWith('/progress')) {
@@ -158,6 +183,20 @@ it('distinguishes load errors, degraded homework filter state, and valid zero-un
             },
           ],
           degraded: ['homework'],
+        };
+      }
+      if (progressMode === 'stale') {
+        return {
+          students: [
+            {
+              student_id: 'st-an',
+              name: 'An',
+              activated: true,
+              skills: { speaking: { attempts: 1, last_activity: '2026-12-02T10:00:00Z', recent_bands: [7] } },
+              homework: { assigned: 2, submitted: 2, late: 0, missing: 0, on_time_pct: 100 },
+            },
+          ],
+          degraded: ['homework_stale'],
         };
       }
       return {
@@ -192,14 +231,30 @@ it('distinguishes load errors, degraded homework filter state, and valid zero-un
 
   const filterSelect = within(panel).getByLabelText('Bài tập') as HTMLSelectElement;
   fireEvent.change(filterSelect, { target: { value: 'unsubmitted' } });
-  expect(within(panel).getByText('Không lọc được trạng thái chưa nộp')).toBeTruthy();
+  expect(within(panel).getByText('Chưa xác định được đủ học viên chưa nộp')).toBeTruthy();
+  expect(within(panel).queryByText('Không có học viên chưa nộp bài')).toBeNull();
+
+  progressMode = 'stale';
+  fireEvent.click(within(panel).getByRole('button', { name: 'Thử lại' }));
+  await waitFor(() => expect(within(panel).getByText(/Cột bài tập có thể chưa cập nhật/)).toBeTruthy());
+  expect(within(panel).getByText('Chưa xác định được đủ học viên chưa nộp')).toBeTruthy();
   expect(within(panel).queryByText('Không có học viên chưa nộp bài')).toBeNull();
 
   progressMode = 'all_done';
   fireEvent.click(within(panel).getByRole('button', { name: 'Thử lại' }));
   await waitFor(() => expect(within(panel).getByText('Không có học viên chưa nộp bài')).toBeTruthy());
 
+  // Stale snapshot after a retry error must not falsely assert zero unsubmitted
+  progressMode = 'error';
+  fireEvent.click(within(panel).getByRole('button', { name: 'Hiện tất cả' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Tải lại' }));
+  await waitFor(() => expect(within(panel).getByText('Không đọc được tiến độ mới nhất')).toBeTruthy());
+  fireEvent.change(within(panel).getByLabelText('Bài tập'), { target: { value: 'unsubmitted' } });
+  expect(within(panel).getByText('Chưa xác định được đủ học viên chưa nộp')).toBeTruthy();
+  expect(within(panel).queryByText('Không có học viên chưa nộp bài')).toBeNull();
+
   // Account switch resets sort/filter back to default
+  progressMode = 'all_done';
   profileState.id = 'admin-p8-b';
   rerender(<AdminClassDetail cohortId="cohort-p8" />);
   const nextPanel = await waitFor(() => {
