@@ -1525,6 +1525,7 @@ def _mark_failed(
     # restored regrade keeps its earlier grade and holds nothing to return.
     # The RPC settles an open hold once, so a second terminal write is a no-op.
     if essay_status == "failed":
+        writing_assignment_status_sync.revert_assignment_to_submitted(essay_id)
         credits.release_for_resource(WRITING_CREDIT_RESOURCE, essay_id, "grader_failed")
         try:
             sp_rows = (

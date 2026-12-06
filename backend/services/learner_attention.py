@@ -94,6 +94,37 @@ def _read_items(ids: list[str]) -> list[dict]:
     return items
 
 
+def _read_writing_assignments(ids: list[str],
+                              cohort_ids: Optional[frozenset[str]]) -> list[dict]:
+    rows: list[dict] = []
+    for offset in range(0, len(ids), _ID_CHUNK):
+        chunk = ids[offset:offset + _ID_CHUNK]
+
+        def build(c=chunk):
+            q = (supabase_admin.table("writing_assignments")
+                 .select("id, student_id, cohort_id, prompt_id, assignment_group_id, "
+                         "name, deadline, submitted_at, status")
+                 .in_("student_id", c))
+            if cohort_ids is not None:
+                q = q.in_("cohort_id", sorted(cohort_ids))
+            return q.order("id")
+
+        rows.extend(_paged(build))
+    return rows
+
+
+def _writing_prompt_titles(prompt_ids: list[str]) -> dict[str, str]:
+    titles: dict[str, str] = {}
+    unique_ids = sorted(set(prompt_ids))
+    for offset in range(0, len(unique_ids), _ID_CHUNK):
+        chunk = unique_ids[offset:offset + _ID_CHUNK]
+        for row in _paged(lambda c=chunk: supabase_admin.table("writing_prompts")
+                          .select("id, title").in_("id", c).order("id")):
+            if row.get("id") and row.get("title"):
+                titles[str(row["id"])] = str(row["title"])
+    return titles
+
+
 # Durable Speaking hand-in evidence the class ledger is repaired from
 # (reconcile_ledger_from_sessions). ``(table, time column, extra filter)``.
 # Reading/Listening hand-ins are decided by the repair's own read-only half,
@@ -168,6 +199,7 @@ def class_work(student_ids: Iterable[str], now: datetime,
     if cohort_ids is not None and not cohort_ids:
         return {sid: [] for sid in ids}
     items = _read_items(ids)
+    writing_rows = _read_writing_assignments(ids, cohort_ids) if ids else []
     assignment_ids = list({str(i["assignment_id"]) for i in items if i.get("assignment_id")})
     assignments: dict[str, dict] = {}
     for offset in range(0, len(assignment_ids), _ID_CHUNK):
@@ -183,8 +215,19 @@ def class_work(student_ids: Iterable[str], now: datetime,
         for row in _paged(build):
             if row.get("status") == "published":
                 assignments[str(row["id"])] = row
-    archived = _archived_cohorts({str(a.get("cohort_id")) for a in assignments.values() if a.get("cohort_id")})
+    cohort_refs = {str(a.get("cohort_id")) for a in assignments.values() if a.get("cohort_id")}
+    cohort_refs |= {str(w.get("cohort_id")) for w in writing_rows if w.get("cohort_id")}
+    archived = _archived_cohorts(cohort_refs) if cohort_refs else set()
     assignments = {k: a for k, a in assignments.items() if str(a.get("cohort_id")) not in archived}
+    writing_rows = [
+        w for w in writing_rows
+        if str(w.get("cohort_id") or "") not in archived and _parse(w.get("deadline")) is not None
+    ]
+    missing_title_prompts = [
+        str(w["prompt_id"]) for w in writing_rows
+        if not w.get("name") and w.get("prompt_id")
+    ]
+    prompt_titles = _writing_prompt_titles(missing_title_prompts) if missing_title_prompts else {}
     items = [i for i in items if str(i.get("assignment_id")) in assignments]
     unledgered = [str(i["id"]) for i in items if not i.get("submitted_at") and i.get("id")]
     skill_of = {str(i["id"]): assignments[str(i["assignment_id"])].get("skill") for i in items}
@@ -219,6 +262,26 @@ def class_work(student_ids: Iterable[str], now: datetime,
             "cohort_id": str(a.get("cohort_id") or ""), "title": a.get("title") or "",
             "due_at": due, "submitted_at": submitted, "unconfirmed": unconfirmed,
             "handed_in": not unconfirmed and (submitted is not None or item.get("state") in ("submitted", "graded")),
+        })
+    for wa in writing_rows:
+        due = _parse(wa.get("deadline"))
+        submitted = _parse(wa.get("submitted_at"))
+        handed_in = submitted is not None or wa.get("status") in ("submitted", "graded", "delivered")
+        group_id = wa.get("assignment_group_id")
+        prompt_id = wa.get("prompt_id")
+        assignment_key = (
+            f"writing:{group_id}:{prompt_id}" if (group_id and prompt_id) else f"writing:{wa['id']}"
+        )
+        title = wa.get("name") or (prompt_titles.get(str(prompt_id)) if prompt_id else None) or "Bài viết"
+        out.setdefault(str(wa["student_id"]), []).append({
+            "item_id": f"wa:{wa['id']}",
+            "assignment_id": assignment_key,
+            "cohort_id": str(wa.get("cohort_id") or ""),
+            "title": title,
+            "due_at": due,
+            "submitted_at": submitted,
+            "unconfirmed": False,
+            "handed_in": handed_in,
         })
     return out
 

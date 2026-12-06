@@ -263,15 +263,51 @@ def _past_due_assignments(ctx: _Ctx) -> list[dict]:
     return ctx.memo("past_due", read)
 
 
+def _writing_group_key(row: dict) -> str:
+    group_id = row.get("assignment_group_id")
+    prompt_id = row.get("prompt_id")
+    if group_id and prompt_id:
+        return f"writing:{group_id}:{prompt_id}"
+    return f"writing:{row['id']}"
+
+
+def _past_due_writing_assignments(ctx: _Ctx) -> list[dict]:
+    def read() -> list[dict]:
+        if ctx.cohort_ids is not None and not ctx.cohort_ids:
+            return []
+
+        def build():
+            q = supabase_admin.table("writing_assignments").select(
+                "id, student_id, cohort_id, prompt_id, assignment_group_id, deadline")
+            if ctx.cohort_ids is not None:
+                q = q.in_("cohort_id", sorted(ctx.cohort_ids))
+            return q.order("id")
+
+        rows = directory._paged(build)
+        return [
+            r for r in rows
+            if (due := _parse(r.get("deadline"))) is not None and due < ctx.now
+        ]
+    return ctx.memo("past_due_writing", read)
+
+
 def _past_due_work(ctx: _Ctx) -> dict[str, list[dict]]:
     """``learner_attention.class_work`` rows of the past-due assignments,
     grouped by assignment id."""
     def read() -> dict[str, list[dict]]:
-        assignments = {str(a["id"]) for a in _past_due_assignments(ctx) if a.get("id")}
+        class_past_due = _past_due_assignments(ctx)
+        writing_past_due = _past_due_writing_assignments(ctx)
+        assignments = (
+            {str(a["id"]) for a in class_past_due if a.get("id")}
+            | {_writing_group_key(w) for w in writing_past_due if w.get("id")}
+        )
         if not assignments:
             return {}
-        students: set[str] = set()
-        for chunk in _chunks(sorted(assignments)):
+        students: set[str] = {
+            str(w["student_id"]) for w in writing_past_due if w.get("student_id")
+        }
+        class_ids = sorted({str(a["id"]) for a in class_past_due if a.get("id")})
+        for chunk in _chunks(class_ids):
             for item in directory._paged(lambda c=chunk: supabase_admin.table("class_assignment_items")
                                          .select("id, assignment_id, student_id").in_("assignment_id", c).order("id")):
                 if item.get("student_id"):
@@ -291,10 +327,13 @@ def q_assignments_overdue(ctx: _Ctx) -> dict[str, Any]:
     dues: list[datetime] = []
     for rows in work.values():
         # An undecided lesson item is neither counted as missing nor as handed in.
-        if any(not r["handed_in"] and not r["unconfirmed"] for r in rows):
-            due = rows[0]["due_at"]
-            if due is not None:
-                dues.append(due)
+        missing_dues = [
+            r["due_at"] for r in rows
+            if not r["handed_in"] and not r["unconfirmed"] and r["due_at"] is not None
+            and r["due_at"] < ctx.now
+        ]
+        if missing_dues:
+            dues.append(min(missing_dues))
     return _queue(len(dues), min(dues) if dues else None, None, ctx.now, overdue=bool(dues))
 
 
@@ -433,7 +472,7 @@ def on_time_rate(ctx: _Ctx) -> Optional[dict[str, Any]]:
     for rows in _past_due_work(ctx).values():
         for r in rows:
             due = r["due_at"]
-            if due is None or due < since or r["unconfirmed"]:
+            if due is None or due < since or r["unconfirmed"] or not r["cohort_id"]:
                 continue
             # A ledger row in state submitted/graded with no submitted_at has
             # no hand-in time to compare; learner_attention counts it as
