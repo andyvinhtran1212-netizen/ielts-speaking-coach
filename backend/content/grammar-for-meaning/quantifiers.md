@@ -129,10 +129,10 @@ learning_blocks:
     kind: microcheck
     eyebrow: Tự kiểm tra · câu 3
     title: Nhấn sự thiếu
-    prompt: There is ___ evidence to support this claim, so most experts reject it.
+    prompt: There is ___ evidence to support this claim, so most experts reject it. (Chọn cách diễn đạt nhấn mạnh bằng chứng quá ít, gần như không đủ.)
     options:
       - text: a little
-        feedback: Chưa đúng. A little nhấn là vẫn có một ít, không giải thích được vì sao chuyên gia bác bỏ.
+        feedback: Chưa phù hợp. A little nhấn là vẫn có một ít, chưa làm rõ ý nhấn mạnh sự thiếu hụt ở đây.
       - text: few
         feedback: Chưa đúng. Evidence không đếm được nên không dùng few.
       - text: little

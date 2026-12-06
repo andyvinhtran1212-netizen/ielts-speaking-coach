@@ -107,12 +107,12 @@ learning_blocks:
     kind: microcheck
     eyebrow: Tự kiểm tra · câu 2
     title: Tính từ dài, so sánh nhất
-    prompt: This coffee is ___ on the menu.
+    prompt: This is ___ coffee on the menu.
     options:
       - text: the more expensive
         feedback: Chưa đúng. Đây là so với mọi món trong menu nên cần so sánh nhất, không phải so sánh hơn.
       - text: most expensive
-        feedback: Chưa đúng. So sánh nhất trong câu này cần the đứng trước.
+        feedback: Chưa đúng. Có danh từ coffee đứng sau so sánh nhất nên cần có the đứng trước.
       - text: the most expensive
         feedback: Đúng. Expensive là tính từ dài, so sánh nhất là the most expensive.
     correct_index: 2
