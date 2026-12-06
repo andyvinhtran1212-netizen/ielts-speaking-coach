@@ -222,6 +222,19 @@ def _fetch_published_exercises_for_student(
     return safe_rows
 
 
+def _boot_listening_dictation_sync(content_id: str, viewer_user_id: str) -> dict:
+    content = _fetch_published_listening_content_with_signed_url(
+        content_id, viewer_user_id=viewer_user_id
+    )
+    # Cohort membership for this content row was already enforced above.
+    exercises = _fetch_published_exercises_for_student(
+        content_id=content_id,
+        exercise_type="dictation",
+        viewer_user_id=None,
+    )
+    return {"content": content, "exercises": exercises}
+
+
 @user_router.get("/content/{content_id}")
 async def get_listening_content(
     content_id: str,
@@ -237,8 +250,10 @@ async def get_listening_content(
     `audio_signed_url` is computed on each GET, never stored.
     """
     user = await _require_auth(authorization)  # 401 on missing/bad token
-    return _fetch_published_listening_content_with_signed_url(
-        content_id, viewer_user_id=user["id"]
+    return await run_in_threadpool(
+        _fetch_published_listening_content_with_signed_url,
+        content_id,
+        viewer_user_id=user["id"],
     )
 
 
@@ -255,15 +270,9 @@ async def boot_listening_dictation(
     segment, preserving the first-attempt rule in ``post_listening_attempt``.
     """
     user = await _require_auth(authorization)
-    content = _fetch_published_listening_content_with_signed_url(
-        content_id, viewer_user_id=user["id"]
+    return await run_in_threadpool(
+        _boot_listening_dictation_sync, content_id, user["id"]
     )
-    exercises = _fetch_published_exercises_for_student(
-        content_id=content_id,
-        exercise_type="dictation",
-        viewer_user_id=user["id"],
-    )
-    return {"content": content, "exercises": exercises}
 
 
 # ── User route — submit dictation attempt ─────────────────────────────────────
@@ -929,13 +938,13 @@ async def get_listening_exercises(
     # Keep every learner exercise surface on the same answer-stripping path.
     # Besides payload answer keys, Dictation must also withhold the reference
     # transcript stored in the top-level `segments` column.
-    return {
-        "exercises": _fetch_published_exercises_for_student(
-            content_id=content_id,
-            exercise_type=exercise_type,
-            viewer_user_id=user["id"],
-        ),
-    }
+    exercises = await run_in_threadpool(
+        _fetch_published_exercises_for_student,
+        content_id=content_id,
+        exercise_type=exercise_type,
+        viewer_user_id=user["id"],
+    )
+    return {"exercises": exercises}
 
 
 # ── Admin routes — content preview + list ─────────────────────────────────────

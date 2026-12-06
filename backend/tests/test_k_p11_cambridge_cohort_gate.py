@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
@@ -15,6 +18,7 @@ from routers import reading_student
 from services import cambridge_access_gate as gate
 from services import mock_correction_service as correction
 from services import student_skill_hub as skill_hub
+from tests.loop_gate import WAIT, LoopGate, until
 
 
 class _NotQuery:
@@ -1050,268 +1054,6 @@ def test_approved_opened_web_keeps_web_object_and_strips_untagged_fallback():
     assert l_item["web_explanation_object"]["why_correct"] == "Approved rationale"
     assert l_item["solution"] == {}
     assert l_item["self_review"] == {}
-
-
-def test_listening_section_browse_audio_dictation_exercises_attempts_and_overview_gate():
-    cam_lis = {
-        "id": "11111111-1111-4111-8111-111111111111",
-        "test_id": "ILR-LIS-CAM-B19-T1",
-        "title": "Cam 19 Listening",
-        "test_type": "full",
-        "status": "published",
-        "is_public": True,
-        "scoring_policy": "diagnostic",
-        "programme_id": "ielts",
-        "full_audio_storage_path": "tests/cam/full.mp3",
-        "metadata": {},
-    }
-    own_lis = {
-        **cam_lis,
-        "id": "22222222-2222-4222-8222-222222222222",
-        "test_id": "ILR-LIS-001",
-        "title": "Self Listening",
-    }
-    cam_c = {
-        "id": "c-cam-1",
-        "test_id": cam_lis["id"],
-        "title": "Cam Section 1",
-        "status": "published",
-        "audio_storage_path": "sections/cam1.mp3",
-        "audio_duration_seconds": 120,
-        "transcript": "Hello Cambridge",
-        "source_type": "test_section",
-    }
-    own_c = {
-        "id": "c-own-1",
-        "test_id": own_lis["id"],
-        "title": "Own Section 1",
-        "status": "published",
-        "audio_storage_path": "sections/own1.mp3",
-        "audio_duration_seconds": 120,
-        "transcript": "Hello Aver",
-        "source_type": "test_section",
-    }
-    exercises = [
-        {
-            "id": "ex-cam-1",
-            "content_id": "c-cam-1",
-            "exercise_type": "dictation",
-            "status": "published",
-            "order_num": 1,
-            "segments": [{"idx": 0, "start_sec": 0.0, "end_sec": 3.0, "transcript": "Hello Cambridge"}],
-            "payload": {},
-        },
-        {
-            "id": "ex-own-1",
-            "content_id": "c-own-1",
-            "exercise_type": "dictation",
-            "status": "published",
-            "order_num": 1,
-            "segments": [{"idx": 0, "start_sec": 0.0, "end_sec": 3.0, "transcript": "Hello Aver"}],
-            "payload": {},
-        },
-    ]
-
-    app = FastAPI()
-    app.include_router(listening_router.user_router)
-    client = TestClient(app)
-
-    for mode in ("outside", "ended_removed"):
-        db = _DB({
-            **_cohort_tables(mode),
-            "listening_tests": [cam_lis, own_lis],
-            "listening_public_practice_catalog": [cam_lis, own_lis],
-            "listening_content": [cam_c, own_c],
-            "listening_exercises": exercises,
-            "listening_attempts": [],
-            "listening_test_attempts": [],
-        })
-        with patch.object(listening_router, "_require_auth", AsyncMock(return_value={"id": "u-1", "email": "u@x"})), \
-             patch.object(listening_router, "supabase_admin", db):
-            res_browse = client.get("/api/listening/content", headers={"Authorization": "Bearer x"})
-            assert res_browse.status_code == 200
-            assert [r["id"] for r in res_browse.json()["items"]] == ["c-own-1"]
-            assert res_browse.json()["total"] == 1
-
-            res_over = client.get("/api/listening/overview", headers={"Authorization": "Bearer x"})
-            assert res_over.status_code == 200
-            assert res_over.json()["tests"]["full"] == 1
-            assert res_over.json()["content"] == 1
-            assert res_over.json()["playable_content"] == 1
-            assert res_over.json()["exercise_modes"]["dictation"] == 1
-
-            assert client.get("/api/listening/content/c-cam-1", headers={"Authorization": "Bearer x"}).status_code == 403
-            assert client.get("/api/listening/dictation/c-cam-1/boot", headers={"Authorization": "Bearer x"}).status_code == 403
-            assert client.get("/api/listening/exercises?content_id=c-cam-1", headers={"Authorization": "Bearer x"}).status_code == 403
-            assert client.post(
-                "/api/listening/attempts",
-                json={"content_id": "c-cam-1", "mode": "dictation", "segment_idx": 0, "user_transcript": "Hello Cambridge"},
-                headers={"Authorization": "Bearer x"},
-            ).status_code == 403
-
-            assert client.get("/api/listening/content/c-own-1", headers={"Authorization": "Bearer x"}).status_code == 200
-            assert client.get("/api/listening/dictation/c-own-1/boot", headers={"Authorization": "Bearer x"}).status_code == 200
-            assert client.get("/api/listening/exercises?content_id=c-own-1", headers={"Authorization": "Bearer x"}).status_code == 200
-            assert client.post(
-                "/api/listening/attempts",
-                json={"content_id": "c-own-1", "mode": "dictation", "segment_idx": 0, "user_transcript": "Hello Aver"},
-                headers={"Authorization": "Bearer x"},
-            ).status_code == 200
-
-    active_db = _DB({
-        **_cohort_tables("active"),
-        "listening_tests": [cam_lis, own_lis],
-        "listening_public_practice_catalog": [cam_lis, own_lis],
-        "listening_content": [cam_c, own_c],
-        "listening_exercises": exercises,
-        "listening_attempts": [],
-        "listening_test_attempts": [],
-    })
-    with patch.object(listening_router, "_require_auth", AsyncMock(return_value={"id": "u-1", "email": "u@x"})), \
-         patch.object(listening_router, "supabase_admin", active_db):
-        assert client.get("/api/listening/content", headers={"Authorization": "Bearer x"}).json()["total"] == 2
-        res_over_active = client.get("/api/listening/overview", headers={"Authorization": "Bearer x"}).json()
-        assert res_over_active["tests"]["full"] == 2
-        assert res_over_active["content"] == 2
-        assert res_over_active["playable_content"] == 2
-        assert res_over_active["exercise_modes"]["dictation"] == 2
-        assert client.get("/api/listening/content/c-cam-1", headers={"Authorization": "Bearer x"}).status_code == 200
-        assert client.get("/api/listening/dictation/c-cam-1/boot", headers={"Authorization": "Bearer x"}).status_code == 200
-        assert client.get("/api/listening/exercises?content_id=c-cam-1", headers={"Authorization": "Bearer x"}).status_code == 200
-        assert client.post(
-            "/api/listening/attempts",
-            json={"content_id": "c-cam-1", "mode": "dictation", "segment_idx": 0, "user_transcript": "Hello Cambridge"},
-            headers={"Authorization": "Bearer x"},
-        ).status_code == 200
-
-
-def test_skill_hub_catalog_groups_exclude_cambridge_for_non_active_learners():
-    cam_r = {"id": "r-cam", "test_id": "ILR-RDG-CAM-B19-T1", "test_type": "full", "status": "published", "is_public": True, "metadata": {}}
-    own_r = {"id": "r-own", "test_id": "AVR-READ-001", "test_type": "full", "status": "published", "is_public": True, "metadata": {}}
-    cam_l = {
-        "id": "l-cam", "test_id": "ILR-LIS-CAM-B19-T1", "test_type": "full",
-        "status": "published", "is_public": True, "scoring_policy": "diagnostic",
-        "full_audio_storage_path": "cam.mp3", "metadata": {},
-    }
-    own_l = {
-        "id": "l-own", "test_id": "ILR-LIS-001", "test_type": "full",
-        "status": "published", "is_public": True, "scoring_policy": "diagnostic",
-        "full_audio_storage_path": "own.mp3", "metadata": {},
-    }
-
-    for mode, expected_r, expected_l in (
-        ("outside", {"r-own"}, {"l-own"}),
-        ("ended_removed", {"r-own"}, {"l-own"}),
-        ("active", {"r-cam", "r-own"}, {"l-cam", "l-own"}),
-    ):
-        db = _DB({
-            **_cohort_tables(mode),
-            "reading_public_practice_catalog": [cam_r, own_r],
-            "listening_public_practice_catalog": [cam_l, own_l],
-        })
-        r_groups = {g["group"]: g for g in skill_hub._catalog_groups(db, "reading", "u-1")}
-        l_groups = {g["group"]: g for g in skill_hub._catalog_groups(db, "listening", "u-1")}
-        assert r_groups["full"]["count"] == len(expected_r)
-        assert r_groups["full"]["keys"] == expected_r
-        assert l_groups["full"]["count"] == len(expected_l)
-        assert l_groups["full"]["keys"] == expected_l
-
-
-def test_reading_review_detects_cambridge_via_passage_metadata_only():
-    att_id = "11111111-1111-4111-8111-111111111906"
-    attempt = {
-        "id": att_id,
-        "user_id": "u-1",
-        "test_id": "t-neutral",
-        "status": "submitted",
-        "attempt_purpose": "practice",
-        "score": 1,
-        "band_estimate": 6.0,
-        "skill_breakdown": {},
-        "grading_details": [
-            {"q_num": 1, "correct": True, "user_answer": "A", "expected": "A", "passage_order": 1, "explanation": "Untagged exp"},
-        ],
-    }
-    neutral_test = {
-        "id": "t-neutral",
-        "test_id": "CUSTOM-NEUTRAL-1",
-        "title": "Neutral Wrapper",
-        "module": "academic",
-        "status": "published",
-        "web_explanation_mode": "admin_release",
-        "web_explanations_released_at": "2026-11-01T00:00:00Z",
-        "web_explanation_content_version": "v1",
-        "metadata": {},
-    }
-    passages = [{
-        "id": "p1",
-        "test_id": "t-neutral",
-        "library": "l3_test",
-        "slug": "neutral-passage-1",
-        "title": "Neutral Passage",
-        "body_markdown": "Body.",
-        "passage_order": 1,
-        "metadata": {"source_package_id": "cambridge-19-test-1", "translation_vi": "Bản dịch Cambridge."},
-    }]
-    questions = [{
-        "id": "q1",
-        "q_num": 1,
-        "question_type": "mcq_single",
-        "prompt": "Q1",
-        "explanation": "Untagged exp",
-        "payload": {"solution": {"steps": "Untagged fallback step"}},
-        "passage_id": "p1",
-    }]
-
-    app = FastAPI()
-    app.include_router(reading_student.router)
-    client = TestClient(app)
-
-    outside_db = _DB({
-        **_cohort_tables("outside"),
-        "reading_test_attempts": [attempt],
-        "reading_tests": [neutral_test],
-        "reading_passages": passages,
-        "reading_questions": questions,
-        "web_explanation_objects": [],
-        "mock_post_test_captures": [{"reading_attempt_id": att_id, "id": "cap-r"}],
-    })
-    with patch.object(reading_student, "get_supabase_user", AsyncMock(return_value={"id": "u-1", "email": "u@x"})), \
-         patch.object(reading_student, "_is_admin", AsyncMock(return_value=False)), \
-         patch.object(reading_student, "supabase_admin", outside_db), \
-         patch.object(correction, "supabase_admin", outside_db):
-        res_out = client.get(f"/api/reading/test/attempts/{att_id}/review", headers={"Authorization": "Bearer x"})
-    assert res_out.status_code == 200
-    body_out = res_out.json()
-    assert body_out["passages"][0]["translation_vi"] is None
-    assert "metadata" not in body_out["passages"][0]
-    assert body_out["web_explanation_access"]["reason"] == "cohort_membership_required"
-    assert body_out["review"][0]["solution"] is None
-    assert body_out["review"][0]["explanation"] is None
-    assert body_out["review"][0]["stepper"] is None
-
-    active_db = _DB({
-        **_cohort_tables("active"),
-        "reading_test_attempts": [attempt],
-        "reading_tests": [neutral_test],
-        "reading_passages": passages,
-        "reading_questions": questions,
-        "web_explanation_objects": [],
-        "mock_post_test_captures": [{"reading_attempt_id": att_id, "id": "cap-r"}],
-    })
-    with patch.object(reading_student, "get_supabase_user", AsyncMock(return_value={"id": "u-1", "email": "u@x"})), \
-         patch.object(reading_student, "_is_admin", AsyncMock(return_value=False)), \
-         patch.object(reading_student, "supabase_admin", active_db), \
-         patch.object(correction, "supabase_admin", active_db):
-        res_act = client.get(f"/api/reading/test/attempts/{att_id}/review", headers={"Authorization": "Bearer x"})
-    assert res_act.status_code == 200
-    body_act = res_act.json()
-    assert body_act["passages"][0]["translation_vi"] == "Bản dịch Cambridge."
-    assert "metadata" not in body_act["passages"][0]
-    assert body_act["web_explanation_access"]["reason"] == "content_release_gates_blocked"
-    assert body_act["review"][0]["solution"] is None
-    assert body_act["review"][0]["explanation"] is None
-    assert body_act["review"][0]["stepper"] is None
     assert l_item["context_provenance"]["solution"] == "unavailable"
     assert l_item["context_provenance"]["self_review"] == "unavailable"
 
@@ -1698,3 +1440,119 @@ def test_reading_review_detects_cambridge_via_passage_metadata_only():
     assert body_act["review"][0]["solution"] is None
     assert body_act["review"][0]["explanation"] is None
     assert body_act["review"][0]["stepper"] is None
+
+
+def test_listening_content_boot_exercises_nonblocking_and_single_boot_cohort_check():
+    cam_lis = {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "test_id": "ILR-LIS-CAM-B19-T1",
+        "title": "Cam 19 Listening",
+        "status": "published",
+        "metadata": {},
+    }
+    own_lis = {
+        "id": "22222222-2222-4222-8222-222222222222",
+        "test_id": "ILR-LIS-001",
+        "title": "Self Listening",
+        "status": "published",
+        "metadata": {},
+    }
+    cam_c = {
+        "id": "c-cam-1",
+        "test_id": cam_lis["id"],
+        "title": "Cam Section 1",
+        "status": "published",
+        "audio_storage_path": "sections/cam1.mp3",
+        "audio_duration_seconds": 120,
+    }
+    own_c = {
+        "id": "c-own-1",
+        "test_id": own_lis["id"],
+        "title": "Own Section 1",
+        "status": "published",
+        "audio_storage_path": "sections/own1.mp3",
+        "audio_duration_seconds": 120,
+    }
+    exercises = [
+        {
+            "id": "ex-cam-1",
+            "content_id": "c-cam-1",
+            "exercise_type": "dictation",
+            "status": "published",
+            "order_num": 1,
+            "segments": [{"idx": 0, "start_sec": 0.0, "end_sec": 3.0}],
+            "payload": {},
+        },
+        {
+            "id": "ex-own-1",
+            "content_id": "c-own-1",
+            "exercise_type": "dictation",
+            "status": "published",
+            "order_num": 1,
+            "segments": [{"idx": 0, "start_sec": 0.0, "end_sec": 3.0}],
+            "payload": {},
+        },
+    ]
+    db = _DB({
+        **_cohort_tables("active"),
+        "listening_tests": [cam_lis, own_lis],
+        "listening_content": [cam_c, own_c],
+        "listening_exercises": exercises,
+    })
+    app = FastAPI()
+    app.include_router(listening_router.user_router)
+
+    # 1. Dictation boot verifies parent Cambridge cohort membership ONCE (not twice).
+    cohort_calls = 0
+    real_require = gate.require_active_cohort_for_cambridge
+
+    def counted_require(*args, **kwargs):
+        nonlocal cohort_calls
+        cohort_calls += 1
+        return real_require(*args, **kwargs)
+
+    with patch.object(listening_router, "_require_auth", AsyncMock(return_value={"id": "u-1", "email": "u@x"})), \
+         patch.object(listening_router, "supabase_admin", db), \
+         patch.object(gate, "require_active_cohort_for_cambridge", side_effect=counted_require):
+        client = TestClient(app)
+        res_boot = client.get("/api/listening/dictation/c-cam-1/boot", headers={"Authorization": "Bearer x"})
+        assert res_boot.status_code == 200
+        assert cohort_calls == 1
+
+    # 2. A held Cambridge lookup on /content/{id} does not block independent async requests.
+    pause = LoopGate()
+
+    def paused_require(db_arg, paper_row, user_id, **kwargs):
+        if gate.is_cambridge_paper(paper_row):
+            pause.park()
+        return real_require(db_arg, paper_row, user_id, **kwargs)
+
+    async def exercise_concurrency():
+        loop_tid = threading.get_ident()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as aclient:
+            cam_task = asyncio.create_task(
+                aclient.get("/api/listening/content/c-cam-1", headers={"Authorization": "Bearer x"})
+            )
+            try:
+                assert await until(lambda: pause.inside == 1, stop=cam_task)
+                assert loop_tid not in pause.threads
+                r_own_content, r_own_ex = await asyncio.wait_for(
+                    asyncio.gather(
+                        aclient.get("/api/listening/content/c-own-1", headers={"Authorization": "Bearer x"}),
+                        aclient.get("/api/listening/exercises?content_id=c-own-1", headers={"Authorization": "Bearer x"}),
+                    ),
+                    timeout=WAIT,
+                )
+                assert r_own_content.status_code == 200
+                assert r_own_ex.status_code == 200
+                assert not pause.timed_out
+            finally:
+                pause.release()
+            r_cam = await asyncio.wait_for(cam_task, timeout=WAIT)
+            assert r_cam.status_code == 200
+
+    with patch.object(listening_router, "_require_auth", AsyncMock(return_value={"id": "u-1", "email": "u@x"})), \
+         patch.object(listening_router, "supabase_admin", db), \
+         patch.object(gate, "require_active_cohort_for_cambridge", side_effect=paused_require):
+        asyncio.run(exercise_concurrency())
