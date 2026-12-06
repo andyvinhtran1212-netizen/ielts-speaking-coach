@@ -24,7 +24,7 @@ def collect_restricted_study_days(
     user_id: str,
     *,
     now: Optional[datetime] = None,
-    lookback_days: int = 400,
+    lookback_days: int = 784,
 ) -> set[date]:
     """Return Vietnam study dates from service-role-only tables for verified `user_id`."""
     if not isinstance(user_id, str) or not user_id.strip():

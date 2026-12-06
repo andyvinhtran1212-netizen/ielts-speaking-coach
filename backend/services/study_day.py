@@ -255,9 +255,9 @@ def streak_summary(days: set[date], *, today: date) -> dict[str, int]:
 def streak_cutoff_iso(
     *,
     now: Optional[datetime] = None,
-    lookback_days: int = 400,
+    lookback_days: int = 784,
 ) -> str:
-    """Earliest UTC timestamp included in streak lookback queries."""
+    """Earliest UTC timestamp included in streak lookback queries (matches admin 14*8w window)."""
     return (vn_day_start_utc(now) - timedelta(days=lookback_days)).isoformat()
 
 
@@ -266,7 +266,7 @@ def streak_for_user(
     user_id: str,
     *,
     now: Optional[datetime] = None,
-    lookback_days: int = 400,
+    lookback_days: int = 784,
     limit: Optional[int] = None,
     include_student_assignments: bool = True,
     include_restricted_sources: bool = True,
@@ -289,7 +289,7 @@ def current_streak_for_user(
     user_id: str,
     *,
     now: Optional[datetime] = None,
-    lookback_days: int = 400,
+    lookback_days: int = 784,
     limit: Optional[int] = None,
     include_student_assignments: bool = True,
     include_restricted_sources: bool = True,
