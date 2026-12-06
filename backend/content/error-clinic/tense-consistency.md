@@ -155,14 +155,16 @@ learning_blocks:
 
 ## Khi nào được đổi thì
 
-Đổi thì không phải lỗi nếu có lý do rõ:
+Đổi thì không phải lỗi nếu có lý do ngữ pháp hoặc ngữ cảnh rõ; dưới đây là một số lý do thường gặp (không phải danh sách duy nhất):
 
 - **Việc xảy ra trước một việc quá khứ** dùng Past Perfect: *When she arrived, she realised she **had forgotten** her laptop.*
+- **Hành động nền đang diễn ra** khi có sự việc xen vào: *I **was cooking** dinner when the phone **rang**.*
 - **Sự thật chung** vẫn ở hiện tại dù câu chuyện ở quá khứ: *He explained that the earth **orbits** the sun.*
 - **Câu tường thuật** lùi thì: *She said she **was** tired.*
+- **Câu điều kiện giả định** hoặc mong ước trái thực tế: *If governments **invested** more, public schools **would improve**.*
 - **Mốc thời gian đổi** trong câu: *I **lived** in Hue as a child, but now I **live** in Hanoi.*
 
-Đổi thì mà không có lý do nào ở trên mới là lỗi.
+Chỉ khi đổi thì giữa chừng mà thời điểm, chức năng giả định hoặc mạch ý không đổi thì mới bị tính là lỗi thiếu nhất quán.
 
 <!-- anchor: tense-consistency.past-narrative.main-timeline -->
 ## Kể chuyện quá khứ: giữ một mạch thời gian

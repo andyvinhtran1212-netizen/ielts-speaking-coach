@@ -79,30 +79,30 @@ learning_blocks:
     lang: en
     pairs:
       - wrong:
-          before: "I like cities"
-          error: ". Because"
+          before: "I like"
+          error: "cities. Because"
           after: "there are more jobs."
         right:
-          before: "I like cities"
-          fix: "because"
+          before: "I like"
+          fix: "cities because"
           after: "there are more jobs."
         reason_vi: Mệnh đề because không đứng riêng được; gắn nó vào câu chính.
       - wrong:
-          before: "I visited a park"
-          error: ". Which"
+          before: "I visited a"
+          error: "park. Which"
           after: "was built in 1900."
         right:
-          before: "I visited a park"
-          fix: ", which"
+          before: "I visited a"
+          fix: "park, which"
           after: "was built in 1900."
         reason_vi: Mệnh đề quan hệ phải đi liền danh từ nó bổ nghĩa.
       - wrong:
-          before: "Education is important"
-          error: ". Especially"
+          before: "Education is"
+          error: "important. Especially"
           after: "for poor children."
         right:
-          before: "Education is important"
-          fix: ", especially"
+          before: "Education is"
+          fix: "important, especially"
           after: "for poor children."
         reason_vi: Cụm especially không có chủ ngữ và động từ; nối vào câu trước bằng dấu phẩy.
   - id: fragments-check-1

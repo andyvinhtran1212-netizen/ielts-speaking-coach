@@ -211,7 +211,7 @@ Một số trạng từ không thêm -ly: *fast*, *hard*, *late*, *early*, *well
 | Vị trí | Cần | Ví dụ |
 |--------|-----|-------|
 | Trước danh từ | tính từ | *a **significant** change* |
-| Chủ ngữ, tân ngữ, sau a/the, sau giới từ | danh từ | ***Education** matters.* / *the **importance** of sleep* |
+| Chủ ngữ, tân ngữ, vị trí cuối cụm a/the (không còn danh từ khác theo sau), sau giới từ | danh từ | ***Education** matters.* / *the **importance** of sleep* |
 | Bổ nghĩa cho động từ | trạng từ | *She works **efficiently**.* |
 | Trước tính từ hoặc trạng từ khác | trạng từ | ***extremely** important* |
 | Sau be, seem, become (miêu tả) | tính từ | *She seems **confident**.* |
@@ -293,6 +293,6 @@ Lỗi dạng từ thường đi thành chùm trong một câu. So sánh:
 ## Tóm tắt nhanh
 
 - Trước danh từ, sau be (miêu tả), sau make/keep/find + tân ngữ: tính từ.
-- Chủ ngữ, tân ngữ, sau a/the và giới từ: danh từ.
+- Chủ ngữ, tân ngữ, đứng cuối cụm a/the (khi không còn danh từ khác phía sau) và sau giới từ: danh từ.
 - Bổ nghĩa cho động từ, tính từ: trạng từ.
 - Cặp hay nhầm: affect và effect, economic và economical, historic và historical.

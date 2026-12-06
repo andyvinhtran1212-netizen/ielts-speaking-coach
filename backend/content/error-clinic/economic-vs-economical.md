@@ -140,7 +140,7 @@ learning_blocks:
     prompt: LED lights are both environmentally friendly and ___.
     options:
       - text: economic
-        feedback: Chưa đúng. Ý ở đây là đèn LED ít tốn tiền điện, nên cần từ nghĩa tiết kiệm.
+        feedback: Chưa phù hợp. Ở đây nói đèn LED ít tốn tiền điện (tiết kiệm), nên dùng economical (economic mang nghĩa "thuộc kinh tế" hoặc "có lời", không đúng ý tiết kiệm chi phí vận hành).
       - text: economical
         feedback: Đúng. Economical nghĩa là tiết kiệm, ít tốn kém khi dùng.
     correct_index: 1
@@ -157,7 +157,7 @@ learning_blocks:
       - text: The economic crisis forced families to find more economical ways to live.
         feedback: Đúng. Economic crisis (khủng hoảng kinh tế), economical ways (cách tiết kiệm).
       - text: The economic crisis forced families to find more economic ways to live.
-        feedback: Chưa đúng. Economic crisis đúng, nhưng cách sống tiết kiệm nên dùng economical.
+        feedback: Chưa phù hợp. Economic crisis đúng, nhưng câu muốn nhấn mạnh cách sống ít tốn kém, tiết kiệm, nên cần economical.
     correct_index: 1
     kp_anchor: economic-vs-economical.loi-thuong-gap
 ---

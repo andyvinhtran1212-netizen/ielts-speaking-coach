@@ -121,30 +121,30 @@ learning_blocks:
     lang: en
     pairs:
       - wrong:
-          before: "I love cooking"
-          error: ","
+          before: "I love"
+          error: "cooking,"
           after: "I do it every day."
         right:
-          before: "I love cooking"
-          fix: ", and"
+          before: "I love"
+          fix: "cooking, and"
           after: "I do it every day."
         reason_vi: Dấu phẩy một mình không nối được hai câu hoàn chỉnh; thêm liên từ and.
       - wrong:
-          before: "She was tired"
-          error: "she went"
+          before: "She was"
+          error: "tired she went"
           after: "to bed early."
         right:
-          before: "She was tired"
-          fix: ", so she went"
+          before: "She was"
+          fix: "tired, so she went"
           after: "to bed early."
         reason_vi: Hai mệnh đề đứng sát nhau không có gì ngăn cách; thêm dấu phẩy và so.
       - wrong:
-          before: "The app is useful"
-          error: ", however it"
+          before: "The app is"
+          error: "useful, however it"
           after: "is expensive."
         right:
-          before: "The app is useful"
-          fix: ". However, it"
+          before: "The app is"
+          fix: "useful. However, it"
           after: "is expensive."
         reason_vi: However là trạng từ nối, không phải liên từ; đặt sau dấu chấm hoặc chấm phẩy.
   - id: run-on-check-1

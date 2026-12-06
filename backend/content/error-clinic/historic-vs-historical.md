@@ -131,7 +131,7 @@ learning_blocks:
     kind: microcheck
     eyebrow: Tự kiểm tra · câu 2
     title: Dữ liệu từ quá khứ
-    prompt: Scientists compare today's rainfall with ___ records from the 1900s.
+    prompt: "Scientists compare today's rainfall with routine annual ___ records from the 1900s (ordinary weather data, not landmark events)."
     options:
       - text: historic
         feedback: Chưa phù hợp. Historic records nhấn mạnh tầm quan trọng của hồ sơ; ở đây chỉ nói hồ sơ từ quá khứ.

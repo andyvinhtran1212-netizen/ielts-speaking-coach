@@ -132,11 +132,11 @@ learning_blocks:
     prompt: Lack of sleep ___ students' ability to concentrate.
     options:
       - text: affects
-        feedback: Đúng. Chỗ trống đứng sau chủ ngữ và cần động từ chia ngôi ba số ít.
+        feedback: Đúng. Cần động từ nghĩa "tác động lên" khả năng tập trung (chia ngôi ba số ít).
       - text: effects
-        feedback: Chưa đúng. Effect ở đây là danh từ; câu đang thiếu động từ chính.
+        feedback: Chưa đúng. Effect dùng làm danh từ thông thường (hoặc động từ mang nghĩa "tạo ra"), không mang nghĩa "tác động lên" ở đây.
       - text: effect
-        feedback: Chưa đúng. Câu cần động từ, và chủ ngữ số ít cần thêm -s.
+        feedback: Chưa đúng. Ở đây cần nghĩa "tác động lên" (affect) và chủ ngữ số ít cần thêm -s.
     correct_index: 0
     kp_anchor: affect-vs-effect.phan-1-hai-cach-dung-chinh
   - id: affect-vs-effect-check-2
@@ -230,8 +230,8 @@ So sánh: *affect change* là tác động lên sự thay đổi, còn *effect c
 
 **Bước 1. Nhìn từ đứng trước chỗ trống.**
 
-- Có a, an, the, tính từ (*a negative ___*) hoặc từ sở hữu (*its ___, their ___*) đứng trước: cần danh từ, chọn **effect**.
-- Có chủ ngữ đứng trước và câu đang thiếu động từ: chọn **affect**.
+- Có a, an, the, tính từ (*a negative ___*) hoặc từ sở hữu (*its ___, their ___*) đứng ở cuối cụm trước chỗ trống: thường cần danh từ, chọn **effect** (trừ nghĩa tâm lý học hiếm gặp của *affect*).
+- Cần động từ mang nghĩa "tác động lên, ảnh hưởng tới": chọn **affect** (còn **effect** chỉ làm động từ trang trọng khi mang nghĩa "tạo ra, thực hiện được", như *effect changes*).
 
 **Bước 2. Thử thay từ khác.**
 
