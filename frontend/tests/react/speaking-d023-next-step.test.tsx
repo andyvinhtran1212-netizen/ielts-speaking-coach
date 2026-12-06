@@ -105,11 +105,11 @@ describe('D-023 Speaking result next steps & 429 handling', () => {
 
     expect(await screen.findByRole('button', { name: /Tải báo cáo PDF/ })).toBeTruthy();
     const nextSection = await screen.findByRole('region', { name: 'Làm gì tiếp' });
-    const items = within(nextSection).getAllByRole('listitem');
-    expect(items.map((li) => li.getAttribute('data-exit'))).toEqual(['retry', 'next']);
     expect(within(nextSection).getByRole('button', { name: 'Luyện lại chủ đề này' })).toBeTruthy();
 
     await waitFor(() => {
+      const items = within(nextSection).getAllByRole('listitem');
+      expect(items.map((li) => li.getAttribute('data-exit'))).toEqual(['retry', 'next']);
       const nextLink = within(nextSection).getByRole('link', { name: 'Bài tiếp' });
       expect(nextLink.getAttribute('href')).toBe('/course/learn/ielts-speaking/fluency-linking');
     });
@@ -199,7 +199,7 @@ describe('D-023 Speaking result next steps & 429 handling', () => {
     expect(screen.getAllByRole('button', { name: 'Luyện lại chủ đề này' })).toHaveLength(1);
 
     const nextSection = await screen.findByRole('region', { name: 'Làm gì tiếp' });
-    const nextBtn = within(nextSection).getByRole('button', { name: 'Bài tiếp' });
+    const nextBtn = await within(nextSection).findByRole('button', { name: 'Bài tiếp' });
     expect(within(nextSection).getByText('Next Class Speaking')).toBeTruthy();
     expect(runtime.getWith.mock.calls.filter(([path]: [string]) => path === '/api/student/today')).toHaveLength(0);
 
