@@ -80,6 +80,11 @@ for (const [label, impl] of IMPLS) {
     assert.equal(w.primary.unit, 'band');
     assert.match(w.sub, /3 bài đã nộp/);
     assert.match(w.sub, /1 đang chờ/);
+    assert.doesNotMatch(w.sub, /mới/);
+    const wNew = M.writing({ last_band: 7.0, essays_count: 4, essays_in_progress: 1, new_feedback_count: 2 });
+    assert.match(wNew.sub, /4 bài đã nộp/);
+    assert.match(wNew.sub, /2 mới/);
+    assert.match(wNew.sub, /1 đang chờ/);
     assert.deepEqual(plain(M.writing({})), { primary: { value: '—', unit: 'band' }, sub: 'Chưa có bài nào' });
 
     const s = M.speaking({ last_band: 6.0, sessions_count: 12 });
@@ -127,7 +132,13 @@ for (const [label, impl] of IMPLS) {
 // ── Chốt chặn thật: hai bản phải TRÙNG trên cùng đầu vào ────────────────────
 test('hai bản cho kết quả TRÙNG KHỚP trên mọi ca', () => {
   const CASES = {
-    writing: [{}, { last_band: 6.5, essays_count: 3, essays_in_progress: 1 }, { essays_count: 2 }],
+    writing: [
+      {},
+      { last_band: 6.5, essays_count: 3, essays_in_progress: 1 },
+      { last_band: 7.0, essays_count: 4, essays_in_progress: 1, new_feedback_count: 2 },
+      { new_feedback_count: 1 },
+      { essays_count: 2 },
+    ],
     speaking: [{}, { last_band: 7.5, sessions_count: 1 }],
     grammar: [{}, { lessons_viewed: 0 }, { lessons_viewed: 99 },
       { catalogue_total: 137 }, { lessons_viewed: 7, catalogue_total: 137 }],

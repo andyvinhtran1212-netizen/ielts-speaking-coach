@@ -79,6 +79,12 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## K-P5 (#2949) — 2026-12-06
+
+| Test file | Retired / updated check | Covered by |
+|---|---|---|
+| `frontend/tests/quiz-player-next-behavior.test.mjs` | Removed `.tsx` source regex `assert.match(..., /\/quiz\?/)` for `article-behavior.tsx` after delegating CTA URL construction to `grammarArticleExerciseHref` (`lib/grammar-navigation-context.mjs`); retained negative `/pages/quiz.html` check. | `frontend/tests/grammar-navigation-context.test.mjs` + `frontend/tests/react/grammar-wiki-navigation-links.test.tsx` (`S-011` Grammar article quick-check `return_to` & quiz return link) |
+
 ## K-P7 (#2948) — 2026-12-06
 
 Removes the brittle `.tsx` source-regex assertion in `frontend/tests/full-test-next-behavior.test.mjs` (`TESTPOLICY-0057`) after `frontend/app/(authed-full-test)/tests/full-test-behavior.tsx` wrapped `ordered` in `exams ? [...exams].sort(...) : []` so published mock results render even when `exams` is empty or pending. Total test files updated: `2 <= 30`.
@@ -923,6 +929,14 @@ One source-reading regex over `session-result-behavior.tsx` checked the Full Tes
 | Removed assertion | Replacement (renders the screen) |
 |---|---|
 | `speaking-session-result-native-route.test.mjs`: `view.mode === 'test_full' ... href="/tests" ... Làm lại Full Test` regex over `session-result-behavior.tsx` | `SessionResultBehavior` with `mode: 'test_full'` renders `Làm lại Full Test` linking to `/speaking?tab=fulltest` and omits duplicate `/speaking` `"Bài tiếp"` (`speaking-d023-next-step.test.tsx`); `SpeakingShell` + `SpeakingBehavior` on `/speaking?tab=fulltest` activates `#tab-fulltest` across auth/draft hydration |
+
+## Admin class progress unsubmitted summary replacement — 2026-12-06 (K-P8 / #2951 / S-055)
+
+One `.tsx` source-reading regex in `frontend/tests/admin-classes-progress.test.mjs` pinned `{row.homework.missing} chưa nộp` directly inside `admin-class-detail.tsx`. `K-P8` replaced that JSX fragment with `unsubmittedHomeworkCount(row.homework)` (`assigned - submitted`) rendering a single summary (`{unsubmitted} chưa nộp` or `{unsubmitted} chưa nộp ({missing} quá hạn)`), retired the stale `.tsx` regex (`TESTPOLICY-0057`), and covered rendered behavior in `frontend/tests/react/admin-class-detail-progress-sort.test.tsx`:
+
+| Test file | Retired / updated check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-classes-progress.test.mjs` | Removed `.tsx` source-regex assertion `<strong>{row.homework.on_time_pct}%</strong>{row.homework.missing > 0 && <span>{row.homework.missing} chưa nộp</span>}` (`TESTPOLICY-0057`); kept `<th>Nộp đúng hạn</th>` and null/unknown checks. | `frontend/tests/react/admin-class-detail-progress-sort.test.tsx` (`3 chưa nộp (1 quá hạn)`, `2 chưa nộp (2 quá hạn)`, `1 chưa nộp`, no duplicate `missing` pill) |
 
 ## Curated availability rollout guard behavioral replacement — 2026-12-06 (K-G4-9 / #2953 / S-106)
 

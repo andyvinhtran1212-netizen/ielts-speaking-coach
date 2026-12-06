@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
 import { AuthProvider, useAuth } from '@/lib/auth/auth-provider';
+import { grammarLoginHref } from '@/lib/grammar-navigation-context.mjs';
 import { normalizePersonalRoadmap } from '@/lib/personal-roadmap-model.mjs';
 import { Button, PageState } from '@/components/ui';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -29,7 +30,7 @@ function EmptyRoadmap() {
       kind="empty"
       title="Chưa có lộ trình cá nhân"
       body="Làm bài luyện tập để hệ thống phát hiện điểm ngữ pháp cần củng cố — lộ trình sẽ tự dựng theo điểm yếu của bạn."
-      action={<Button href="/speaking" variant="primary">Bắt đầu luyện tập</Button>}
+      action={<Button href="/grammar/exercises" variant="primary">Bắt đầu luyện tập</Button>}
     />
   );
 }
@@ -56,7 +57,8 @@ function PersonalRoadmapBody() {
   useEffect(() => {
     if (status === 'signed-out') {
       setState(null);
-      window.location.replace('/login');
+      const current = `${window.location.pathname}${window.location.search}`;
+      window.location.replace(grammarLoginHref(current, '/grammar/roadmap'));
     }
   }, [status]);
 

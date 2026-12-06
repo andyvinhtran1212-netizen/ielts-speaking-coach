@@ -173,6 +173,7 @@ aver-admin-chrome[data-collapsed="1"] > .acd-shell {
   font: inherit;
   font-size: var(--av-fs-sm);
 }
+.acx-roster-toolbar .acd-field select { min-height: 44px; }
 .acd-field textarea { resize: vertical; }
 .acd-field small { color: var(--av-text-secondary); font-size: var(--av-fs-xs); line-height: 1.45; }
 .acd-field input:focus-visible, .acd-field select:focus-visible, .acd-field textarea:focus-visible {

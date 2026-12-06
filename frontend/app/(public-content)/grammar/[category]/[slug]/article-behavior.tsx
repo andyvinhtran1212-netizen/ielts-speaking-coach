@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 
+import { grammarArticleExerciseHref } from '../../../../../lib/grammar-navigation-context.mjs';
 import { whenGlobalReady } from '../../../../../lib/when-global-ready.mjs';
 
 interface ArticleBehaviorProps {
@@ -192,7 +193,10 @@ async function _initExerciseCTA(category: string, slug: string) {
 
     if (!link) return;
 
-    link.setAttribute('href', `/quiz?bank=${encodeURIComponent(info.bank_id)}`);
+    link.setAttribute(
+      'href',
+      grammarArticleExerciseHref(info.bank_id, category, slug, window.location.search),
+    );
     if (sub && info.questions) {
       sub.textContent = ` · ${info.questions} chủ điểm ngữ pháp`;
     }

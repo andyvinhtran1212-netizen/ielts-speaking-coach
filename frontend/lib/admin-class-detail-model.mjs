@@ -203,6 +203,58 @@ export function latestSkillActivity(skills) {
   return parsed.sort((left, right) => right.time - left.time)[0]?.stamp || null;
 }
 
+function skillActivityMeta(skills) {
+  const skillMap = object(skills);
+  const known = Object.values(skillMap).some((skill) => skill != null);
+  const stamp = latestSkillActivity(skillMap);
+  const time = stamp ? Date.parse(stamp) : NaN;
+  return { known, time: Number.isFinite(time) ? time : null };
+}
+
+export function unsubmittedHomeworkCount(homework) {
+  if (!homework) return null;
+  return Math.max(0, homework.assigned - homework.submitted);
+}
+
+export function selectProgressRows(students, options = {}) {
+  const rows = Array.isArray(students) ? students : [];
+  const filter = text(options.filter) || 'all';
+  const sort = text(options.sort) || 'default';
+  const filtered = rows
+    .filter((row) => filter !== 'unsubmitted' || (unsubmittedHomeworkCount(row?.homework) ?? 0) > 0)
+    .map((row, index) => ({ row, index }));
+
+  if (sort === 'missing_desc') {
+    filtered.sort((left, right) => {
+      const aCount = unsubmittedHomeworkCount(left.row?.homework);
+      const bCount = unsubmittedHomeworkCount(right.row?.homework);
+      const aRank = aCount == null ? 2 : aCount > 0 ? 0 : 1;
+      const bRank = bCount == null ? 2 : bCount > 0 ? 0 : 1;
+      if (aRank !== bRank) return aRank - bRank;
+      if (aRank === 0 && aCount !== bCount) return bCount - aCount;
+      if (aRank === 0 && left.row.homework.missing !== right.row.homework.missing) {
+        return right.row.homework.missing - left.row.homework.missing;
+      }
+      return left.index - right.index;
+    });
+  } else if (sort === 'activity_desc' || sort === 'activity_asc') {
+    const asc = sort === 'activity_asc';
+    filtered.sort((left, right) => {
+      const a = skillActivityMeta(left.row?.skills);
+      const b = skillActivityMeta(right.row?.skills);
+      const aGroup = !a.known ? 2 : a.time == null ? (asc ? 0 : 1) : (asc ? 1 : 0);
+      const bGroup = !b.known ? 2 : b.time == null ? (asc ? 0 : 1) : (asc ? 1 : 0);
+      if (aGroup !== bGroup) return aGroup - bGroup;
+      if (a.time != null && b.time != null && a.time !== b.time) {
+        return asc ? a.time - b.time : b.time - a.time;
+      }
+      return left.index - right.index;
+    });
+  }
+
+  return filtered.map((item) => item.row);
+}
+
 export function normalizeStudentOptions(value) {
   if (!Array.isArray(value)) return null;
   return value.map((item) => {

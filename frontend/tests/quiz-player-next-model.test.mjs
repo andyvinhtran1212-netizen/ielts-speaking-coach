@@ -65,12 +65,18 @@ describe('native Quiz player model', () => {
     assert.equal(quizAreaModel({ bank: { skill_area: 'grammar' } }).backHref, '/grammar');
     assert.equal(quizAreaModel({ bank: { skill_area: 'grammar' } }).lessonBackHref, null);
     assert.equal(safeInternalReturnTo('/course/learn/C1/B02'), '/course/learn/C1/B02');
+    assert.equal(safeInternalReturnTo('/grammar/verbs/tenses?from=learning'), '/grammar/verbs/tenses?from=learning');
     assert.equal(safeInternalReturnTo('https://evil.example/a'), null);
     assert.equal(safeInternalReturnTo('//evil.example/a'), null);
     assert.equal(safeInternalReturnTo('/\\evil.example/a'), null);
+    assert.equal(safeInternalReturnTo('/..//evil.example/a'), null);
+    assert.equal(safeInternalReturnTo('/%2e%2e//evil.example/a'), null);
     assert.equal(quizReturnTo('bank=b1&return_to=%2Fcourse%2Flearn%2FC1%2FB02'), '/course/learn/C1/B02');
     assert.equal(quizReturnTo('bank=b1&return_to=%2Fa&return_to=%2Fb'), null);
     assert.equal(quizAreaModel({ bank: { skill_area: 'vocab' } }, '/course/learn/C1/B02').lessonBackHref, '/course/learn/C1/B02');
+    assert.equal(quizAreaModel({ bank: { skill_area: 'vocab' } }, '/course/learn/C1/B02').lessonBackLabel, 'Về bài giảng');
+    assert.equal(quizAreaModel({ bank: { skill_area: 'grammar' } }, '/grammar/verbs/tenses').lessonBackHref, '/grammar/verbs/tenses');
+    assert.equal(quizAreaModel({ bank: { skill_area: 'grammar' } }, '/grammar/verbs/tenses').lessonBackLabel, 'Về bài vừa đọc');
     assert.equal(quizCorrectedBankHref('b2', '/course/learn/C1/B02'), '/quiz?bank=b2&return_to=%2Fcourse%2Flearn%2FC1%2FB02');
     assert.equal(quizCorrectedBankHref('b2', '/course/learn/C1/B02?tab=quiz'), '/quiz?bank=b2&return_to=%2Fcourse%2Flearn%2FC1%2FB02%3Ftab%3Dquiz');
     assert.equal(quizCorrectedBankHref('b2', null), '/quiz?bank=b2');
