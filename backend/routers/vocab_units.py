@@ -310,6 +310,18 @@ async def _require_curated_admin(authorization):
     return admin
 
 
+async def _probe_curated_admin_availability(authorization) -> bool:
+    """Authenticate AAL2 admin first, then report whether curated schema is ready."""
+    await require_admin(authorization)
+    try:
+        await to_thread(require_schema)
+        return True
+    except HTTPException as exc:
+        if exc.status_code == 503 and getattr(exc, "_expected_unavailable_warning", False) is True:
+            return False
+        raise
+
+
 class CuratedAvailability(BaseModel):
     available: bool
 
@@ -318,15 +330,8 @@ class CuratedAvailability(BaseModel):
 async def admin_get_curated_availability(
     authorization: str | None = Header(default=None),
 ):
-    # Reuse the canonical admin/schema guard: absent migrations return 200
-    # {available: False} instead of a noisy 503, while DB lookup errors stay 503.
-    try:
-        await _require_curated_admin(authorization)
-        return CuratedAvailability(available=True)
-    except HTTPException as exc:
-        if exc.status_code == 503 and getattr(exc, "_expected_unavailable_warning", False) is True:
-            return CuratedAvailability(available=False)
-        raise
+    available = await _probe_curated_admin_availability(authorization)
+    return CuratedAvailability(available=available)
 
 
 @router.get("/admin/vocabulary/pilot-metrics")

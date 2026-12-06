@@ -72,8 +72,13 @@ def test_missing_curated_schema_is_controlled_503_before_domain_service(monkeypa
 def test_all_curated_admin_routes_use_rollout_guard():
     import inspect
     for route in vocab_units.router.routes:
-        if route.path.startswith('/admin/'):
-            assert '_require_curated_admin(authorization)' in inspect.getsource(route.endpoint), route.path
+        if not route.path.startswith('/admin/'):
+            continue
+        source = inspect.getsource(route.endpoint)
+        if route.path == '/admin/vocabulary/curated-availability':
+            assert '_probe_curated_admin_availability(authorization)' in source, route.path
+        else:
+            assert '_require_curated_admin(authorization)' in source, route.path
 
 
 def test_health_degrades_for_missing_core_column_and_redacts_details(monkeypatch):
