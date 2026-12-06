@@ -16,12 +16,23 @@ from services import cambridge_access_gate as gate
 from services import mock_correction_service as correction
 
 
+class _NotQuery:
+    def __init__(self, query: "_Query"):
+        self._q = query
+
+    def in_(self, col: str, vals):
+        self._q._not_in.append((col, {str(v) for v in vals}))
+        return self._q
+
+
 class _Query:
     def __init__(self, fake_db, table: str):
         self._db = fake_db
         self._table = table
         self._eq: list[tuple[str, object]] = []
         self._in: list[tuple[str, set[str]]] = []
+        self._not_in: list[tuple[str, set[str]]] = []
+        self._range: tuple[int, int] | None = None
         self._limit: int | None = None
         self._op = "select"
         self._payload = None
@@ -37,8 +48,9 @@ class _Query:
         self._in.append((col, {str(v) for v in vals}))
         return self
 
+    @property
     def not_(self):
-        return self
+        return _NotQuery(self)
 
     def is_(self, *_a, **_k):
         return self
@@ -52,7 +64,8 @@ class _Query:
     def order(self, *_a, **_k):
         return self
 
-    def range(self, *_a, **_k):
+    def range(self, start: int, end: int):
+        self._range = (start, end)
         return self
 
     def limit(self, n: int):
@@ -83,6 +96,8 @@ class _Query:
                 continue
             if any(str(row.get(c)) not in vals for c, vals in self._in):
                 continue
+            if any(str(row.get(c)) in vals for c, vals in self._not_in):
+                continue
             matched.append(deepcopy(row))
         if self._op == "update":
             for orig in rows:
@@ -90,6 +105,9 @@ class _Query:
                     orig.update(self._payload or {})
             return SimpleNamespace(data=matched, count=len(matched))
         count = len(matched)
+        if self._range is not None:
+            start, end = self._range
+            matched = matched[start : end + 1]
         if self._limit is not None:
             matched = matched[: self._limit]
         return SimpleNamespace(data=matched, count=count)
@@ -463,10 +481,12 @@ def test_listening_review_strips_fallback_solution_when_unapproved_or_outside():
     }
     exercises = [{
         "id": "ex1",
+        "content_id": "c1",
         "payload": {
             "variant": "form_completion",
             "questions": [{"q_num": 1, "prompt": "Pet:"}],
             "solutions": {"1": {"why_correct": "Machine draft", "translation_vi": "Bản dịch câu 1"}},
+            "self_review": {"1": {"hint": "Machine hint"}},
             "audio_windows": {"1": {"start": 10.0, "end": 15.0, "section": "S1"}},
         },
     }]
@@ -476,7 +496,7 @@ def test_listening_review_strips_fallback_solution_when_unapproved_or_outside():
             **_cohort_tables(mode),
             "listening_test_attempts": [attempt],
             "listening_tests": [test_row],
-            "listening_content": [{"id": "c1", "section_num": 1, "title": "S1", "transcript": "Transcript", "metadata": {}}],
+            "listening_content": [{"id": "c1", "test_id": "t-cam-lis", "section_num": 1, "title": "S1", "transcript": "Transcript", "metadata": {}}],
             "listening_exercises": exercises,
             "web_explanation_objects": _web_objects(approved=approved),
             "mock_post_test_captures": [{"listening_attempt_id": att_id, "id": "cap-1"}],
@@ -501,6 +521,7 @@ def test_listening_review_strips_fallback_solution_when_unapproved_or_outside():
             assert out["web_explanation_access"]["allowed"] is False
             assert "web_explanation_object" not in item
             assert item["solution"] == {}
+            assert item["self_review"] == {}
             if mode == "outside":
                 assert out["web_explanation_access"]["reason"] == "cohort_membership_required"
             else:
@@ -573,3 +594,328 @@ def test_l1_vocab_cambridge_passage_requires_active_cohort_and_admin_review_bypa
     assert res_admin.status_code == 200
     assert res_admin.json()["passages"][0]["translation_vi"] == "Bản dịch admin."
     assert res_admin.json()["review"][0]["solution"]["steps"] == "Admin step"
+
+
+def test_l1_l2_metadata_cambridge_without_slug_hint_blocked_for_non_active_and_allowed_for_active():
+    cam_l1 = {
+        "id": "p-cam-l1",
+        "slug": "generic-passage-1",
+        "title": "Hidden Cam L1",
+        "body_markdown": "Passage text.",
+        "library": "l1_vocab",
+        "status": "published",
+        "difficulty_level": "foundation",
+        "topic_tags": [],
+        "glossary": [],
+        "metadata": {"source_package_id": "cambridge-18-test-1", "translation_vi": "Dịch"},
+    }
+    cam_l2 = {
+        **cam_l1,
+        "id": "p-cam-l2",
+        "slug": "generic-skill-1",
+        "title": "Hidden Cam L2",
+        "library": "l2_skill",
+        "skill_focus": "detail",
+    }
+    own_l1 = {**cam_l1, "id": "p-own-l1", "slug": "aver-vocab-1", "title": "Aver L1", "metadata": {}}
+    own_l2 = {**cam_l2, "id": "p-own-l2", "slug": "aver-skill-1", "title": "Aver L2", "metadata": {}}
+    questions = [
+        {"passage_id": "p-cam-l1", "q_num": 1, "question_type": "mcq_single", "prompt": "Q1", "payload": {}, "answer": {"answer": "A"}, "explanation": None, "skill_tag": None, "order_num": 1},
+        {"passage_id": "p-cam-l2", "q_num": 1, "question_type": "mcq_single", "prompt": "Q1", "payload": {}, "answer": {"answer": "A"}, "explanation": None, "skill_tag": "detail", "order_num": 1},
+    ]
+
+    app = FastAPI()
+    app.include_router(reading_student.router)
+    client = TestClient(app)
+
+    for mode in ("outside", "ended_removed"):
+        db = _DB({
+            **_cohort_tables(mode),
+            "reading_passages": [cam_l1, own_l1, cam_l2, own_l2],
+            "reading_questions": questions,
+        })
+        with patch.object(reading_student, "get_supabase_user", AsyncMock(return_value={"id": "u-1", "email": "u@x"})), \
+             patch.object(reading_student, "supabase_admin", db):
+            l1_list = client.get("/api/reading/vocab", headers={"Authorization": "Bearer x"})
+            assert [r["slug"] for r in l1_list.json()["items"]] == ["aver-vocab-1"]
+            assert l1_list.json()["total"] == 1
+            l2_list = client.get("/api/reading/skill", headers={"Authorization": "Bearer x"})
+            assert [r["slug"] for r in l2_list.json()["items"]] == ["aver-skill-1"]
+            assert l2_list.json()["total"] == 1
+
+            assert client.get("/api/reading/vocab/generic-passage-1", headers={"Authorization": "Bearer x"}).status_code == 403
+            assert client.post("/api/reading/vocab/generic-passage-1/check", json={"answers": [{"q_num": 1, "user_answer": "A"}]}, headers={"Authorization": "Bearer x"}).status_code == 403
+            assert client.get("/api/reading/skill/generic-skill-1", headers={"Authorization": "Bearer x"}).status_code == 403
+            assert client.post("/api/reading/skill/generic-skill-1/check", json={"answers": [{"q_num": 1, "user_answer": "A"}]}, headers={"Authorization": "Bearer x"}).status_code == 403
+
+    active_db = _DB({
+        **_cohort_tables("active"),
+        "reading_passages": [cam_l1, own_l1, cam_l2, own_l2],
+        "reading_questions": questions,
+    })
+    with patch.object(reading_student, "get_supabase_user", AsyncMock(return_value={"id": "u-1", "email": "u@x"})), \
+         patch.object(reading_student, "supabase_admin", active_db):
+        assert client.get("/api/reading/vocab/generic-passage-1", headers={"Authorization": "Bearer x"}).status_code == 200
+        assert client.post("/api/reading/vocab/generic-passage-1/check", json={"answers": [{"q_num": 1, "user_answer": "A"}]}, headers={"Authorization": "Bearer x"}).status_code == 200
+        assert client.get("/api/reading/skill/generic-skill-1", headers={"Authorization": "Bearer x"}).status_code == 200
+        assert client.post("/api/reading/skill/generic-skill-1/check", json={"answers": [{"q_num": 1, "user_answer": "A"}]}, headers={"Authorization": "Bearer x"}).status_code == 200
+
+
+def test_default_deny_legacy_unapproved_fallback_solutions_when_no_web_objects():
+    # Reading: zero web_explanation_objects + untagged legacy fallback solution/explanation
+    att_r = "11111111-1111-4111-8111-111111111903"
+    r_attempt = {
+        "id": att_r,
+        "user_id": "u-1",
+        "test_id": "t-cam-no-web",
+        "status": "submitted",
+        "attempt_purpose": "practice",
+        "score": 1,
+        "band_estimate": 6.0,
+        "skill_breakdown": {},
+        "grading_details": [
+            {"q_num": 1, "correct": True, "user_answer": "A", "expected": "A", "passage_order": 1, "explanation": "Untagged exp"},
+        ],
+    }
+    r_test = {
+        "id": "t-cam-no-web",
+        "test_id": "ILR-RDG-CAM-B18-T1",
+        "title": "Cam 18 T1",
+        "module": "academic",
+        "status": "published",
+        "metadata": {},
+    }
+    r_passages = [{
+        "id": "p1",
+        "test_id": "t-cam-no-web",
+        "library": "l3_test",
+        "slug": "cam-18-p1",
+        "title": "P1",
+        "body_markdown": "English body.",
+        "passage_order": 1,
+        "metadata": {"translation_vi": "Bản dịch bài đọc."},
+    }]
+    r_questions = [{
+        "id": "q1",
+        "q_num": 1,
+        "question_type": "mcq_single",
+        "prompt": "Q1",
+        "explanation": "Untagged Q exp",
+        "payload": {"solution": {"steps": "Untagged legacy step"}},
+        "passage_id": "p1",
+    }]
+
+    app = FastAPI()
+    app.include_router(reading_student.router)
+    app.include_router(listening_router.user_router)
+    client = TestClient(app)
+
+    for mode in ("active", "ended_removed"):
+        db = _DB({
+            **_cohort_tables(mode),
+            "reading_test_attempts": [r_attempt],
+            "reading_tests": [r_test],
+            "reading_passages": r_passages,
+            "reading_questions": r_questions,
+            "web_explanation_objects": [],
+            "mock_post_test_captures": [{"reading_attempt_id": att_r, "id": "cap-r"}],
+        })
+        with patch.object(reading_student, "get_supabase_user", AsyncMock(return_value={"id": "u-1", "email": "u@x"})), \
+             patch.object(reading_student, "_is_admin", AsyncMock(return_value=False)), \
+             patch.object(reading_student, "supabase_admin", db), \
+             patch.object(correction, "supabase_admin", db):
+            res = client.get(f"/api/reading/test/attempts/{att_r}/review", headers={"Authorization": "Bearer x"})
+        assert res.status_code == 200
+        body = res.json()
+        assert body["passages"][0]["translation_vi"] == "Bản dịch bài đọc."
+        assert body["web_explanation_access"]["allowed"] is False
+        assert body["web_explanation_access"]["reason"] == "content_release_gates_blocked"
+        item = body["review"][0]
+        assert item["solution"] is None
+        assert item["explanation"] is None
+        assert item["stepper"] is None
+        assert item["correct"] is True
+        assert item["user_answer"] == "A"
+        assert item["expected"] == "A"
+
+    # Explicit approval proof on fallback solution stays visible for active cohort, stripped for outside.
+    approved_fallback_q = [{
+        **r_questions[0],
+        "payload": {"solution": {"steps": "Verified step", "editorial_status": "APPROVED", "rights_status": "APPROVED"}},
+    }]
+    db_approved_active = _DB({
+        **_cohort_tables("active"),
+        "reading_test_attempts": [r_attempt],
+        "reading_tests": [r_test],
+        "reading_passages": r_passages,
+        "reading_questions": approved_fallback_q,
+        "web_explanation_objects": [],
+        "mock_post_test_captures": [{"reading_attempt_id": att_r, "id": "cap-r"}],
+    })
+    with patch.object(reading_student, "get_supabase_user", AsyncMock(return_value={"id": "u-1", "email": "u@x"})), \
+         patch.object(reading_student, "_is_admin", AsyncMock(return_value=False)), \
+         patch.object(reading_student, "supabase_admin", db_approved_active), \
+         patch.object(correction, "supabase_admin", db_approved_active):
+        res_ok = client.get(f"/api/reading/test/attempts/{att_r}/review", headers={"Authorization": "Bearer x"})
+    assert res_ok.status_code == 200
+    assert res_ok.json()["review"][0]["solution"]["steps"] == "Verified step"
+
+    # Listening: zero web_explanation_objects + untagged fallback solution & self_review
+    att_l = "33333333-3333-4333-8333-333333333902"
+    l_attempt = {
+        "id": att_l,
+        "user_id": "u-1",
+        "test_id": "t-cam-lis-no-web",
+        "status": "submitted",
+        "attempt_purpose": "practice",
+        "score": 1,
+        "band_estimate": 6.0,
+        "grading_details": [{"q_num": 1, "correct": True, "user_answer": "cat", "expected": "cat", "alternatives": ["cats"]}],
+    }
+    l_test = {
+        "id": "t-cam-lis-no-web",
+        "test_id": "ILR-LIS-CAM-B18-T1",
+        "title": "Cam 18 L1",
+        "test_type": "full",
+        "full_audio_storage_path": "tests/cam/full.mp3",
+        "full_audio_duration_seconds": 1800,
+        "metadata": {},
+        "themes": {},
+    }
+    l_exercises = [{
+        "id": "ex1",
+        "content_id": "c1",
+        "payload": {
+            "variant": "form_completion",
+            "questions": [{"q_num": 1, "prompt": "Animal:"}],
+            "solutions": {"1": {"why_correct": "Untagged draft", "translation_vi": "Dịch câu"}},
+            "self_review": {"1": {"hint": "Draft hint"}},
+            "audio_windows": {"1": {"start": 5.0, "end": 12.0, "section": "S1"}},
+        },
+    }]
+    db_l = _DB({
+        **_cohort_tables("active"),
+        "listening_test_attempts": [l_attempt],
+        "listening_tests": [l_test],
+        "listening_content": [{"id": "c1", "test_id": "t-cam-lis-no-web", "section_num": 1, "title": "S1", "transcript": "Transcript", "metadata": {}}],
+        "listening_exercises": l_exercises,
+        "web_explanation_objects": [],
+        "mock_post_test_captures": [{"listening_attempt_id": att_l, "id": "cap-l"}],
+    })
+    with patch.object(listening_router, "_require_auth", AsyncMock(return_value={"id": "u-1", "email": "u@x"})), \
+         patch.object(listening_router, "_is_admin", AsyncMock(return_value=False)), \
+         patch.object(listening_router, "supabase_admin", db_l), \
+         patch.object(correction, "supabase_admin", db_l):
+        res_l = client.get(f"/api/listening/tests/attempts/{att_l}/review", headers={"Authorization": "Bearer x"})
+    assert res_l.status_code == 200
+    out_l = res_l.json()
+    assert out_l["web_explanation_access"]["allowed"] is False
+    assert out_l["web_explanation_access"]["reason"] == "content_release_gates_blocked"
+    item_l = out_l["review"][0]
+    assert item_l["solution"] == {}
+    assert item_l["self_review"] == {}
+    assert item_l["correct"] is True
+    assert item_l["user_answer"] == "cat"
+    assert item_l["expected"] == "cat"
+    assert item_l["audio_window"]["start"] == 5.0
+
+    # Unit check on apply_cambridge_review_gate stripping Listening self_review & preserving non-solution fields
+    direct_item = {
+        "q_num": 1,
+        "correct": True,
+        "user_answer": "cat",
+        "expected": "cat",
+        "alternatives": ["cats"],
+        "audio_window": {"start": 5.0, "end": 12.0},
+        "question_context": {"prompt": "Animal:"},
+        "solution": {"why_correct": "Untagged draft"},
+        "self_review": {"steps": ["Untagged"]},
+        "context_provenance": {"solution": "question_payload", "self_review": "question_payload"},
+    }
+    out_access = gate.apply_cambridge_review_gate(
+        db_l,
+        skill="listening",
+        paper_row=l_test,
+        attempt=l_attempt,
+        review=[direct_item],
+        web_access=None,
+        viewer_user_id="u-1",
+        enforce_gate=True,
+    )
+    assert out_access == {
+        "has_content": False,
+        "allowed": False,
+        "reason": "content_release_gates_blocked",
+        "content_version": None,
+    }
+    assert direct_item["solution"] == {}
+    assert direct_item["self_review"] == {}
+    assert direct_item["context_provenance"] == {"solution": "unavailable", "self_review": "unavailable"}
+    assert direct_item["expected"] == "cat"
+    assert direct_item["alternatives"] == ["cats"]
+    assert direct_item["audio_window"] == {"start": 5.0, "end": 12.0}
+    assert direct_item["question_context"] == {"prompt": "Animal:"}
+
+
+def test_catalog_pre_pagination_exclusion_preserves_total_and_pages():
+    cam_r1 = {
+        "id": "r-cam-1", "test_id": "ILR-RDG-CAM-B19-T1", "title": "Cam R1",
+        "module": "academic", "test_type": "full", "status": "published",
+        "is_public": True, "time_limit_minutes": 60, "passage_count": 3, "total_questions": 40, "metadata": {},
+    }
+    cam_r2 = {**cam_r1, "id": "r-cam-2", "test_id": "ILR-RDG-CAM-B19-T2", "title": "Cam R2"}
+    own_r1 = {**cam_r1, "id": "r-own-1", "test_id": "AVR-READ-001", "title": "Own R1"}
+    own_r2 = {**cam_r1, "id": "r-own-2", "test_id": "AVR-READ-002", "title": "Own R2"}
+
+    cam_l1 = {
+        "id": "11111111-1111-4111-8111-111111111101", "test_id": "ILR-LIS-CAM-B19-T1",
+        "title": "Cam L1", "test_type": "full", "status": "published", "is_public": True,
+        "scoring_policy": "diagnostic", "programme_id": "ielts",
+        "full_audio_storage_path": "tests/cam/1.mp3", "full_audio_duration_seconds": 1800,
+        "metadata": {}, "themes": {},
+    }
+    cam_l2 = {**cam_l1, "id": "11111111-1111-4111-8111-111111111102", "test_id": "ILR-LIS-CAM-B19-T2", "title": "Cam L2"}
+    own_l1 = {**cam_l1, "id": "22222222-2222-4222-8222-222222222201", "test_id": "ILR-LIS-001", "title": "Own L1"}
+    own_l2 = {**cam_l1, "id": "22222222-2222-4222-8222-222222222202", "test_id": "ILR-LIS-002", "title": "Own L2"}
+
+    cam_v1 = {"id": "v-cam-1", "slug": "cam-v1", "title": "Cam V1", "body_markdown": "Body", "library": "l1_vocab", "status": "published", "metadata": {}}
+    cam_v2 = {**cam_v1, "id": "v-cam-2", "slug": "cam-v2", "title": "Cam V2"}
+    own_v1 = {**cam_v1, "id": "v-own-1", "slug": "own-v1", "title": "Own V1"}
+    own_v2 = {**cam_v1, "id": "v-own-2", "slug": "own-v2", "title": "Own V2"}
+
+    db = _DB({
+        **_cohort_tables("outside"),
+        "reading_public_practice_catalog": [cam_r1, cam_r2, own_r1, own_r2],
+        "listening_public_practice_catalog": [cam_l1, cam_l2, own_l1, own_l2],
+        "listening_test_attempts": [],
+        "reading_passages": [cam_v1, cam_v2, own_v1, own_v2],
+    })
+    app = FastAPI()
+    app.include_router(reading_student.router)
+    app.include_router(listening_router.user_router)
+    client = TestClient(app)
+
+    with patch.object(reading_student, "get_supabase_user", AsyncMock(return_value={"id": "u-1", "email": "u@x"})), \
+         patch.object(reading_student, "supabase_admin", db), \
+         patch.object(listening_router, "_require_auth", AsyncMock(return_value={"id": "u-1", "email": "u@x"})), \
+         patch.object(listening_router, "supabase_admin", db):
+        # Page 1 of Reading L3 (limit=2, offset=0) returns BOTH self-authored tests even though Cam rows precede them.
+        r_p1 = client.get("/api/reading/test?limit=2&offset=0", headers={"Authorization": "Bearer x"}).json()
+        assert [x["test_id"] for x in r_p1["items"]] == ["AVR-READ-001", "AVR-READ-002"]
+        assert r_p1["total"] == 2
+        r_p2 = client.get("/api/reading/test?limit=1&offset=1", headers={"Authorization": "Bearer x"}).json()
+        assert [x["test_id"] for x in r_p2["items"]] == ["AVR-READ-002"]
+        assert r_p2["total"] == 2
+
+        # Reading L1 Vocab pre-pagination exclusion preserves total & full first page.
+        v_p1 = client.get("/api/reading/vocab?limit=2&offset=0", headers={"Authorization": "Bearer x"}).json()
+        assert [x["slug"] for x in v_p1["items"]] == ["own-v1", "own-v2"]
+        assert v_p1["total"] == 2
+
+        # Listening catalog pre-pagination exclusion preserves total & pages.
+        l_p1 = client.get("/api/listening/tests?limit=2&offset=0", headers={"Authorization": "Bearer x"}).json()
+        assert [x["test_id"] for x in l_p1["items"]] == ["ILR-LIS-001", "ILR-LIS-002"]
+        assert l_p1["total"] == 2
+        l_p2 = client.get("/api/listening/tests?limit=1&offset=1", headers={"Authorization": "Bearer x"}).json()
+        assert [x["test_id"] for x in l_p2["items"]] == ["ILR-LIS-002"]
+        assert l_p2["total"] == 2

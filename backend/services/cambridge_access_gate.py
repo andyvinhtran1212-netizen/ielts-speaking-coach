@@ -29,6 +29,7 @@ CohortStatus = Literal["active", "ended", "outside"]
 CAMBRIDGE_COHORT_REQUIRED_MESSAGE = "Đề Cambridge chỉ dành cho học viên đang thuộc lớp."
 CAMBRIDGE_REVIEW_OUTSIDE_MESSAGE = "Lời giải và bản dịch đề Cambridge chỉ dành cho học viên của trung tâm."
 
+_CATALOG_PAGE_SIZE = 1000
 _CAMBRIDGE_CODE_RE = re.compile(r"(?:^|[-_/])cam(?:bridge)?(?:$|[-_/\d])", re.IGNORECASE)
 _APPROVED_EDITORIAL = frozenset({"APPROVED", "EDITORIAL_APPROVED"})
 _APPROVED_RIGHTS = frozenset({"APPROVED", "RIGHTS_APPROVED"})
@@ -189,18 +190,47 @@ def require_active_cohort_for_cambridge(
         raise HTTPException(403, CAMBRIDGE_COHORT_REQUIRED_MESSAGE)
 
 
-def filter_cambridge_catalog_for_user(
+def hidden_cambridge_ids(
     db,
-    rows: list[dict],
+    table: str,
     user_id: str | None,
-) -> tuple[list[dict], int]:
-    """Filter Cambridge papers out of public catalogs unless the caller is in an active cohort."""
-    if not rows or not any(is_cambridge_paper(row) for row in rows):
-        return rows, 0
+    *,
+    columns: str = "id,test_id,metadata",
+    filters: dict[str, Any] | None = None,
+) -> list[str]:
+    """Return Cambridge row IDs in ``table`` to exclude BEFORE pagination/count."""
+    rows: list[dict] = []
+    start = 0
+    while True:
+        query = db.table(table).select(columns)
+        for col, val in (filters or {}).items():
+            query = query.eq(col, val)
+        page = (
+            query.order("id")
+            .range(start, start + _CATALOG_PAGE_SIZE - 1)
+            .execute()
+            .data
+        ) or []
+        rows.extend(page)
+        if len(page) < _CATALOG_PAGE_SIZE:
+            break
+        start += _CATALOG_PAGE_SIZE
+
+    cam_ids = [str(row["id"]) for row in rows if isinstance(row, dict) and row.get("id") and is_cambridge_paper(row)]
+    if not cam_ids:
+        return []
     if learner_cambridge_cohort_status(db, user_id) == "active":
-        return rows, 0
-    kept = [row for row in rows if not is_cambridge_paper(row)]
-    return kept, len(rows) - len(kept)
+        return []
+    return cam_ids
+
+
+def _set_unavailable_provenance(item: dict, keys: Iterable[str]) -> None:
+    prov = item.get("context_provenance")
+    if not isinstance(prov, dict):
+        return
+    for key in keys:
+        if key in prov:
+            prov[key] = "unavailable"
 
 
 def _strip_item_solutions(skill: str, item: dict) -> None:
@@ -213,6 +243,12 @@ def _strip_item_solutions(skill: str, item: dict) -> None:
             item["stepper"] = None
     else:
         item["solution"] = {}
+        if "self_review" in item:
+            item["self_review"] = {}
+    _set_unavailable_provenance(
+        item,
+        ("explanation", "solution", "self_review", "web_explanation_object"),
+    )
 
 
 def _is_explicitly_unapproved_fallback(solution: Any) -> bool:
@@ -227,6 +263,18 @@ def _is_explicitly_unapproved_fallback(solution: Any) -> bool:
     if rights is not None and rights not in _APPROVED_RIGHTS:
         return True
     return False
+
+
+def _has_explicit_approval_proof(solution: Any) -> bool:
+    """Default-deny helper: standalone fallback solutions require explicit approval proof."""
+    if not isinstance(solution, dict):
+        return False
+    if solution.get("ai_generated") is True:
+        return False
+    return (
+        solution.get("editorial_status") in _APPROVED_EDITORIAL
+        and solution.get("rights_status") in _APPROVED_RIGHTS
+    )
 
 
 def apply_cambridge_review_gate(
@@ -272,11 +320,36 @@ def apply_cambridge_review_gate(
             "content_version": web_access.get("content_version") if isinstance(web_access, dict) else None,
         }
 
-    # Active or ended cohort: completed review allowed, but ONLY approved explanations.
-    web_blocked = isinstance(web_access, dict) and not web_access.get("allowed")
+    # Active or ended cohort: completed review allowed, ONLY with valid approval proof.
+    paper_web_approved = isinstance(web_access, dict) and web_access.get("allowed") is True
+    stripped_any = False
     for item in review:
         if not isinstance(item, dict):
             continue
-        if web_blocked or _is_explicitly_unapproved_fallback(item.get("solution")):
-            _strip_item_solutions(skill, item)
+        if paper_web_approved:
+            if _is_explicitly_unapproved_fallback(item.get("solution")):
+                item["solution"] = None if skill == "reading" else {}
+                if skill == "reading" and "stepper" in item:
+                    item["stepper"] = None
+                if "explanation" in item:
+                    item["explanation"] = None
+                _set_unavailable_provenance(item, ("explanation", "solution"))
+        else:
+            if not _has_explicit_approval_proof(item.get("solution")):
+                if (
+                    item.get("web_explanation_object")
+                    or item.get("explanation")
+                    or item.get("solution")
+                    or item.get("stepper")
+                    or item.get("self_review")
+                ):
+                    stripped_any = True
+                _strip_item_solutions(skill, item)
+    if not paper_web_approved and web_access is None and stripped_any:
+        return {
+            "has_content": False,
+            "allowed": False,
+            "reason": "content_release_gates_blocked",
+            "content_version": None,
+        }
     return web_access

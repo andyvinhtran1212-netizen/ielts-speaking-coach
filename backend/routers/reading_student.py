@@ -67,7 +67,7 @@ from services import reading_solution
 from services.cambridge_access_gate import (
     CAMBRIDGE_COHORT_REQUIRED_MESSAGE,
     apply_cambridge_review_gate,
-    filter_cambridge_catalog_for_user,
+    hidden_cambridge_ids,
     is_cambridge_paper,
     learner_cambridge_cohort_status,
     require_active_cohort_for_cambridge,
@@ -386,8 +386,18 @@ async def list_vocab_passages(
         .range(offset, offset + limit - 1)
     )
     hidden_ids = _hidden_passage_ids(user)
+    cam_hidden = await asyncio.to_thread(
+        hidden_cambridge_ids,
+        supabase_admin,
+        "reading_passages",
+        user["id"],
+        columns="id,slug,metadata",
+        filters={"library": "l1_vocab", "status": "published"},
+    )
+    if cam_hidden:
+        hidden_ids = sorted(set(hidden_ids) | set(cam_hidden))
     if hidden_ids:
-        # Staging test data (TASK B2) — excluded in SQL so total/paging hold.
+        # Staging test data (TASK B2) + outside-cohort Cambridge rows — excluded in SQL so total/paging hold.
         q = q.not_.in_("id", hidden_ids)
     if difficulty:
         q = q.eq("difficulty_level", difficulty)
@@ -397,14 +407,8 @@ async def list_vocab_passages(
         q = q.ilike("title", f"%{search.strip().replace('%', '').replace('_', '')}%")
 
     res = q.execute()
-    rows, dropped = await asyncio.to_thread(
-        filter_cambridge_catalog_for_user,
-        supabase_admin,
-        res.data or [],
-        user["id"],
-    )
     items = []
-    for row in rows:
+    for row in res.data or []:
         items.append({
             "id":                row["id"],
             "slug":              row["slug"],
@@ -416,12 +420,9 @@ async def list_vocab_passages(
             "word_count":        word_count(row.get("body_markdown") or "") or None,
             "estimated_minutes": row.get("estimated_minutes"),
         })
-    total = getattr(res, "count", None) or 0
-    if dropped:
-        total = max(len(items), total - dropped)
     return {
         "items":  items,
-        "total":  total,
+        "total":  getattr(res, "count", None) or 0,
         "limit":  limit,
         "offset": offset,
     }
@@ -430,7 +431,13 @@ async def list_vocab_passages(
 # ── Detail ────────────────────────────────────────────────────────────
 
 
-def _fetch_published_passage(slug: str, library: str, *, include_support_metadata: bool = False) -> dict:
+def _fetch_published_passage(
+    slug: str,
+    library: str,
+    *,
+    include_support_metadata: bool = False,
+    require_cohort_for_user_id: str | None = None,
+) -> dict:
     """Fetch one published passage by slug for the given library. The column
     list deliberately excludes the answer key and explanation — student fetches
     never carry those (strip-keys watch-item)."""
@@ -452,6 +459,12 @@ def _fetch_published_passage(slug: str, library: str, *, include_support_metadat
     # reading-l1l2-grammar-toggle). Absent → None / [], so the frontend hides the
     # corresponding toggle gracefully.
     meta = row.pop("metadata", None) or {}
+    if require_cohort_for_user_id is not None:
+        require_active_cohort_for_cambridge(
+            supabase_admin,
+            {"slug": row.get("slug"), "metadata": meta},
+            require_cohort_for_user_id,
+        )
     row["translation_vi"] = meta.get("translation_vi")
     row["grammar_focus"] = meta.get("grammar_focus") or []
     row["glossary"] = row.get("glossary") or []
@@ -473,9 +486,9 @@ async def get_vocab_passage(
     """One published L1 passage + its glossary + light comprehension Qs with
     the answer key STRIPPED (answer + explanation withheld until /check)."""
     user = await _require_auth(authorization)
-    passage = _fetch_published_passage(slug, "l1_vocab")
-    if is_cambridge_paper(passage):
-        await asyncio.to_thread(require_active_cohort_for_cambridge, supabase_admin, passage, user["id"])
+    passage = _fetch_published_passage(
+        slug, "l1_vocab", require_cohort_for_user_id=user["id"]
+    )
 
     q = (
         supabase_admin.table("reading_questions")
@@ -586,8 +599,18 @@ async def list_skill_exercises(
         .range(offset, offset + limit - 1)
     )
     hidden_ids = _hidden_passage_ids(user)
+    cam_hidden = await asyncio.to_thread(
+        hidden_cambridge_ids,
+        supabase_admin,
+        "reading_passages",
+        user["id"],
+        columns="id,slug,metadata",
+        filters={"library": "l2_skill", "status": "published"},
+    )
+    if cam_hidden:
+        hidden_ids = sorted(set(hidden_ids) | set(cam_hidden))
     if hidden_ids:
-        # Staging test data (TASK B2) — excluded in SQL so total/paging hold.
+        # Staging test data (TASK B2) + outside-cohort Cambridge rows — excluded in SQL so total/paging hold.
         q = q.not_.in_("id", hidden_ids)
     if difficulty:
         q = q.eq("difficulty_level", difficulty)
@@ -597,14 +620,8 @@ async def list_skill_exercises(
         q = q.ilike("title", f"%{search.strip().replace('%', '').replace('_', '')}%")
 
     res = q.execute()
-    rows, dropped = await asyncio.to_thread(
-        filter_cambridge_catalog_for_user,
-        supabase_admin,
-        res.data or [],
-        user["id"],
-    )
     items = []
-    for row in rows:
+    for row in res.data or []:
         items.append({
             "id":                row["id"],
             "slug":              row["slug"],
@@ -617,12 +634,9 @@ async def list_skill_exercises(
             "word_count":        word_count(row.get("body_markdown") or "") or None,
             "estimated_minutes": row.get("estimated_minutes"),
         })
-    total = getattr(res, "count", None) or 0
-    if dropped:
-        total = max(len(items), total - dropped)
     return {
         "items":  items,
-        "total":  total,
+        "total":  getattr(res, "count", None) or 0,
         "limit":  limit,
         "offset": offset,
     }
@@ -636,9 +650,9 @@ async def get_skill_exercise(
     """One published L2 exercise (passage body + skill-tagged Qs, answer
     keys stripped from the fetch — strip-keys watch-item)."""
     user = await _require_auth(authorization)
-    passage = _fetch_published_passage(slug, "l2_skill")
-    if is_cambridge_paper(passage):
-        await asyncio.to_thread(require_active_cohort_for_cambridge, supabase_admin, passage, user["id"])
+    passage = _fetch_published_passage(
+        slug, "l2_skill", require_cohort_for_user_id=user["id"]
+    )
 
     q = (
         supabase_admin.table("reading_questions")
@@ -674,13 +688,12 @@ def _check_for(slug: str, library: str, body: "_CheckRequest", user_id: str | No
     answer via _grade_one. The fetch column list intentionally INCLUDES
     `answer`/`explanation` here — those never leave the server (they're used
     to grade + the grading response includes only the public-safe fields)."""
-    passage = _fetch_published_passage(slug, library, include_support_metadata=True)
-    if user_id is not None:
-        passage_meta = {
-            "slug": passage.get("slug"),
-            "metadata": passage.get("_support_metadata") or {},
-        }
-        require_active_cohort_for_cambridge(supabase_admin, passage_meta, user_id)
+    passage = _fetch_published_passage(
+        slug,
+        library,
+        include_support_metadata=True,
+        require_cohort_for_user_id=user_id,
+    )
     if body.source_sha256 and body.source_sha256 != passage["source_sha256"]:
         raise HTTPException(409, "Reading passage changed; reload before checking")
     rows = (
@@ -1066,6 +1079,16 @@ async def list_reading_tests(
         if test_data_visibility.hide_for(email=user.get("email"), user_id=user.get("id"))
         else []
     )
+    cam_hidden = await asyncio.to_thread(
+        hidden_cambridge_ids,
+        supabase_admin,
+        "reading_public_practice_catalog",
+        user["id"],
+        columns="id,test_id,metadata",
+        filters={"status": "published", "is_public": True},
+    )
+    if cam_hidden:
+        hidden_ids = sorted(set(hidden_ids) | set(cam_hidden))
 
     q = (
         supabase_admin.table("reading_public_practice_catalog")
@@ -1089,18 +1112,9 @@ async def list_reading_tests(
         # Staging test data (TASK B2) — excluded in SQL so total/paging hold.
         q = q.not_.in_("id", hidden_ids)
     res = q.execute()
-    items, dropped = await asyncio.to_thread(
-        filter_cambridge_catalog_for_user,
-        supabase_admin,
-        res.data or [],
-        user["id"],
-    )
-    total = getattr(res, "count", None) or 0
-    if dropped:
-        total = max(len(items), total - dropped)
     return {
-        "items":  items,
-        "total":  total,
+        "items":  res.data or [],
+        "total":  getattr(res, "count", None) or 0,
         "limit":  limit,
         "offset": offset,
     }

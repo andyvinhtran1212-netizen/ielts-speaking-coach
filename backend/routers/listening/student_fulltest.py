@@ -881,7 +881,16 @@ async def list_published_listening_tests(
     explicit_programme = programme_id if isinstance(programme_id, str) else None
     if explicit_programme not in {None, "ielts", *_PROGRAMME_COPY}:
         raise HTTPException(422, "programme_id is not supported")
-    hidden_test_ids = (await run_in_threadpool(_hidden_listening_ids, user))[0]
+    hidden_test_ids = set((await run_in_threadpool(_hidden_listening_ids, user))[0])
+    cam_hidden = await run_in_threadpool(
+        cambridge_access_gate.hidden_cambridge_ids,
+        supabase_admin,
+        "listening_public_practice_catalog",
+        user["id"],
+        columns="id,test_id,metadata",
+        filters={"status": "published", "is_public": True},
+    )
+    hidden_test_ids.update(cam_hidden)
 
     q = (
         supabase_admin.table("listening_public_practice_catalog")
@@ -934,12 +943,6 @@ async def list_published_listening_tests(
         r for r in (res.data or [])
         if r.get("full_audio_storage_path") or r.get("assembled_audio_storage_path")
     ]
-    rows, dropped = await run_in_threadpool(
-        cambridge_access_gate.filter_cambridge_catalog_for_user,
-        supabase_admin,
-        rows,
-        user["id"],
-    )
 
     # Per-user stats — single round trip across all visible test IDs.
     test_ids = [r["id"] for r in rows]
@@ -1011,8 +1014,6 @@ async def list_published_listening_tests(
         })
 
     total = res.count if res.count is not None else len(out_items)
-    if dropped:
-        total = max(len(out_items), total - dropped)
     return {
         "items":  out_items,
         "total":  total,
