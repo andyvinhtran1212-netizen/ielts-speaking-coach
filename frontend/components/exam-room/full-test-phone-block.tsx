@@ -3,6 +3,7 @@
 // PHONEGATE-0081 FR-050/FR-056: English full-test phone block screen with
 // a single Vietnamese line (`lang="vi"`, configurable via `viNote` for G08 reuse).
 import { DEFAULT_FULL_TEST_MIN_VIEWPORT_PX, fullTestMinViewportPx } from '@/lib/full-test-device-gate.mjs';
+import { useReportFullTestPhoneBlocked } from '@/lib/use-full-test-gate';
 
 import { Button } from '../ui/button';
 import { Notice } from '../ui/notice';
@@ -16,6 +17,8 @@ export interface FullTestPhoneBlockProps {
   practiceHref?: string;
   practiceLabel?: string;
   viNote?: string;
+  surface?: string;
+  viewportWidth?: number | null;
 }
 
 export function FullTestPhoneBlock({
@@ -26,7 +29,11 @@ export function FullTestPhoneBlock({
   practiceHref = '/practice',
   practiceLabel = 'Go to section practice',
   viNote,
+  surface,
+  viewportWidth,
 }: FullTestPhoneBlockProps) {
+  useReportFullTestPhoneBlocked(Boolean(surface), surface, viewportWidth);
+
   const min = fullTestMinViewportPx({ fullTestMinViewportPx: minWidth });
   const statusDetail = alreadyRunning
     ? 'This exam is already running. Open it on a computer or tablet now.'
@@ -36,7 +43,7 @@ export function FullTestPhoneBlock({
     `Bài thi đầy đủ cần màn hình rộng từ ${min} điểm ảnh: máy tính hoặc máy tính bảng. Máy tính bảng thì xoay ngang. Mini test và luyện từng phần vẫn làm được trên điện thoại.`;
 
   return (
-    <section className={styles.block} lang="en" aria-labelledby="full-test-phone-block-title">
+    <section className={styles.block} lang="en" aria-label="Full tests cannot be taken on a phone">
       <Notice
         kind="warning"
         lang="en"
@@ -44,7 +51,7 @@ export function FullTestPhoneBlock({
         className={styles.notice}
         title="Full tests cannot be taken on a phone"
       >
-        <span id="full-test-phone-block-title">
+        <span>
           This test needs a screen at least {min} pixels wide: a computer or a tablet. On a tablet, turn it sideways. Open it there to start. {statusDetail}
         </span>
       </Notice>

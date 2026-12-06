@@ -65,6 +65,12 @@ it('useFullTestGate blocks <768px, allows >=768px, and updates on resize/orienta
     window.dispatchEvent(new Event('orientationchange'));
   });
   expect(probe.getAttribute('data-decision')).toBe('allowed');
+
+  await act(async () => {
+    setViewportWidth(0);
+    window.dispatchEvent(new Event('resize'));
+  });
+  expect(probe.getAttribute('data-decision')).toBe('blocked');
 });
 
 it('useFullTestGate keeps active attempts allowed and toggles narrowDuringAttempt on shrink/widen (FR-052)', async () => {
@@ -107,11 +113,21 @@ it('FullTestPhoneBlock renders English warning, tablet hint, practice link, and 
   );
 
   cleanup();
+  setViewportWidth(350);
+  const blockPost = vi.fn(async () => ({}));
+  (window as any).api = { post: blockPost };
   const customNote = 'Thiết bị chưa hỗ trợ micro để ghi âm bài thi nói.';
-  const custom = render(<FullTestPhoneBlock alreadyRunning minWidth={800} viNote={customNote} />);
+  const custom = render(
+    <FullTestPhoneBlock alreadyRunning minWidth={800} viNote={customNote} surface="/reading/exam/session" />,
+  );
   expect(screen.getByText(/This exam is already running\. Open it on a computer or tablet now\./)).toBeTruthy();
   expect(screen.queryByText(/Nothing has started/)).toBeNull();
   expect(custom.container.querySelector('p[lang="vi"]')?.textContent).toBe(customNote);
+  expect(blockPost).toHaveBeenCalledTimes(1);
+  expect(blockPost).toHaveBeenCalledWith('/api/analytics/events', {
+    event_name: 'full_test_phone_blocked',
+    event_data: { surface: '/reading/exam/session', width_bucket: '<360' },
+  });
 });
 
 it('FullTestNarrowNotice renders non-blocking status warning when open and omits when closed', () => {
@@ -129,7 +145,9 @@ it('FullTestNarrowNotice renders non-blocking status warning when open and omits
 
 it('/tests removes new full-test start links below 768px and restores them at >=768px (FR-054)', async () => {
   setViewportWidth(390);
+  const post = vi.fn(async () => ({}));
   (window as any).api = {
+    post,
     getWith: vi.fn(async () => ({
       exams: [
         { id: 'ex-1', code: 'MOCK-01', title: 'Mock Test 1', review_sla_days: 3 },
@@ -140,20 +158,32 @@ it('/tests removes new full-test start links below 768px and restores them at >=
 
   render(<FullTestBehavior />);
 
-  const alert = await screen.findByRole('alert');
-  expect(alert.textContent).toContain('Cảnh báo: Không thể làm full test trên điện thoại');
+  const alerts = await screen.findAllByRole('alert');
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0].textContent).toContain('Cảnh báo: Không thể làm full test trên điện thoại');
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(post).toHaveBeenCalledWith('/api/analytics/events', {
+    event_name: 'full_test_phone_blocked',
+    event_data: { surface: '/tests', width_bucket: '360-479' },
+  });
   expect(screen.queryByRole('link', { name: /Bắt đầu kỳ thi/ })).toBeNull();
-  expect(screen.getByRole('link', { name: /Luyện từng phần/ }).getAttribute('href')).toBe('/practice');
+  expect(screen.getAllByRole('link', { name: /Luyện từng phần/ })[0].getAttribute('href')).toBe('/practice');
   // Already-started sitting stays resumable (0081 Q28).
   expect(screen.getByRole('link', { name: /Tiếp tục bài đang làm/ }).getAttribute('href')).toBe('/mock-exam?sitting=sit-2');
 
-  // Rotating/widening to 820px restores the start button immediately.
+  // Rotating/widening to 820px restores the start button and shrinking again deduplicates per mount.
   await act(async () => {
     setViewportWidth(820);
     window.dispatchEvent(new Event('resize'));
   });
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.getByRole('link', { name: /Bắt đầu kỳ thi/ }).getAttribute('href')).toBe('/mock-exam?code=MOCK-01');
+
+  await act(async () => {
+    setViewportWidth(390);
+    window.dispatchEvent(new Event('resize'));
+  });
+  expect(post).toHaveBeenCalledTimes(1);
 });
 
 it('/tests also warns on a phone when no mock exams are open yet', async () => {

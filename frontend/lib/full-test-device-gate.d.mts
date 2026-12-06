@@ -18,3 +18,14 @@ export function fullTestEntryDecision(params?: {
 }): FullTestEntryDecision;
 
 export function fullTestWidthBucket(width?: number | null): FullTestWidthBucket;
+
+export function fullTestPhoneBlockedEvent(
+  surface: string,
+  width?: number | null,
+): {
+  event_name: 'full_test_phone_blocked';
+  event_data: {
+    surface: string;
+    width_bucket: FullTestWidthBucket;
+  };
+};

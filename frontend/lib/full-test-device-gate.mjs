@@ -44,3 +44,14 @@ export function fullTestWidthBucket(width) {
   if (width <= 479) return '360-479';
   return '480-767';
 }
+
+/** Build the `/api/analytics/events` payload when a full-test launch is phone-blocked. */
+export function fullTestPhoneBlockedEvent(surface, width) {
+  return {
+    event_name: 'full_test_phone_blocked',
+    event_data: {
+      surface,
+      width_bucket: fullTestWidthBucket(width),
+    },
+  };
+}

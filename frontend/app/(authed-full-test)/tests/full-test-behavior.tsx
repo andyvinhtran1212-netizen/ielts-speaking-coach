@@ -3,7 +3,11 @@
 import { useEffect, useState } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
-import { useFullTestGate, type FullTestGateDecision } from '@/lib/use-full-test-gate';
+import {
+  useFullTestGate,
+  useReportFullTestPhoneBlocked,
+  type FullTestGateDecision,
+} from '@/lib/use-full-test-gate';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 interface MockExamSummary {
@@ -50,12 +54,14 @@ function ExamAction({
 
   if (exam.my_sitting_id) {
     return (
-      <a
-        className="av-button av-button-primary"
-        href={`/mock-exam?sitting=${encodeURIComponent(exam.my_sitting_id)}`}
-      >
-        Tiếp tục bài đang làm <span aria-hidden="true">→</span>
-      </a>
+      <div className="ft-action">
+        <a
+          className="av-button av-button-primary"
+          href={`/mock-exam?sitting=${encodeURIComponent(exam.my_sitting_id)}`}
+        >
+          Tiếp tục bài đang làm <span aria-hidden="true">→</span>
+        </a>
+      </div>
     );
   }
 
@@ -65,7 +71,7 @@ function ExamAction({
 
   if (decision === 'blocked') {
     return (
-      <div className="ft-action is-phone-blocked" role="alert">
+      <div className="ft-action is-phone-blocked">
         <p>
           <strong>Cảnh báo: Không thể làm full test trên điện thoại</strong>
           <span>Cần màn hình rộng từ {minViewportPx}px (máy tính hoặc máy tính bảng xoay ngang). Mini test và luyện từng phần vẫn làm được trên điện thoại.</span>
@@ -78,9 +84,11 @@ function ExamAction({
   }
 
   return (
-    <a className="av-button av-button-primary" href={`/mock-exam?code=${encodeURIComponent(exam.code)}`}>
-      Bắt đầu kỳ thi <span aria-hidden="true">→</span>
-    </a>
+    <div className="ft-action">
+      <a className="av-button av-button-primary" href={`/mock-exam?code=${encodeURIComponent(exam.code)}`}>
+        Bắt đầu kỳ thi <span aria-hidden="true">→</span>
+      </a>
+    </div>
   );
 }
 
@@ -123,9 +131,24 @@ function ExamCard({
   );
 }
 
+function PhoneGateBanner({ minViewportPx }: { minViewportPx: number }) {
+  return (
+    <div className="ft-phone-notice" role="alert">
+      <div>
+        <strong>Cảnh báo: Không thể làm full test trên điện thoại</strong>
+        <p>Cần màn hình rộng từ {minViewportPx}px (máy tính hoặc máy tính bảng xoay ngang). Mini test và luyện từng phần vẫn làm được trên điện thoại.</p>
+      </div>
+      <a className="av-button av-button-secondary" href="/practice">
+        Luyện từng phần <span aria-hidden="true">→</span>
+      </a>
+    </div>
+  );
+}
+
 export function FullTestBehavior() {
   const { status, user } = useAuth();
   const gate = useFullTestGate();
+  useReportFullTestPhoneBlocked(gate.decision === 'blocked', '/tests', gate.width);
   const requestKey = status === 'signed-in' && user?.id ? user.id : null;
   const [examState, setExamState] = useState<KeyedState<MockExamSummary[]> | null>(null);
   const [errorState, setErrorState] = useState<KeyedState<string> | null>(null);
@@ -205,17 +228,7 @@ export function FullTestBehavior() {
   if (!exams.length) {
     return (
       <>
-        {gate.decision === 'blocked' ? (
-          <div className="ft-phone-notice" role="alert">
-            <div>
-              <strong>Cảnh báo: Không thể làm full test trên điện thoại</strong>
-              <p>Cần màn hình rộng từ {gate.minViewportPx}px (máy tính hoặc máy tính bảng xoay ngang). Mini test và luyện từng phần vẫn làm được trên điện thoại.</p>
-            </div>
-            <a className="av-button av-button-secondary" href="/practice">
-              Luyện từng phần <span aria-hidden="true">→</span>
-            </a>
-          </div>
-        ) : null}
+        {gate.decision === 'blocked' ? <PhoneGateBanner minViewportPx={gate.minViewportPx} /> : null}
         <div className="ft-state">
           <div><strong>Hiện chưa có kỳ thi nào được mở</strong><p>Quay lại khi giám khảo công bố lịch thi mới.</p></div>
         </div>
@@ -226,6 +239,7 @@ export function FullTestBehavior() {
   const ordered = [...exams].sort((first, second) => Number(Boolean(second.my_sitting_id)) - Number(Boolean(first.my_sitting_id)));
   return (
     <section className="ft-library" aria-labelledby="ft-library-title">
+      {gate.decision === 'blocked' ? <PhoneGateBanner minViewportPx={gate.minViewportPx} /> : null}
       <div className="ft-library__head"><div><p className="ft-eyebrow">Kỳ thi của bạn</p><h2 id="ft-library-title">Chọn kỳ thi để tiếp tục</h2></div><span>{exams.length} kỳ thi</span></div>
       <div className="ft-list">
         {ordered.map((exam) => (

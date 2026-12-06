@@ -5,6 +5,7 @@ import {
   DEFAULT_FULL_TEST_MIN_VIEWPORT_PX,
   fullTestEntryDecision,
   fullTestMinViewportPx,
+  fullTestPhoneBlockedEvent,
   fullTestWidthBucket,
   measureViewportWidth,
 } from '../lib/full-test-device-gate.mjs';
@@ -52,5 +53,16 @@ describe('PHONEGATE-0081 full-test-device-gate', () => {
     assert.equal(fullTestWidthBucket(479), '360-479');
     assert.equal(fullTestWidthBucket(480), '480-767');
     assert.equal(fullTestWidthBucket(767), '480-767');
+  });
+
+  test('fullTestPhoneBlockedEvent builds the analytics payload with surface and width_bucket', () => {
+    assert.deepEqual(fullTestPhoneBlockedEvent('/tests', 390), {
+      event_name: 'full_test_phone_blocked',
+      event_data: { surface: '/tests', width_bucket: '360-479' },
+    });
+    assert.deepEqual(fullTestPhoneBlockedEvent('/reading/exam/session', 350), {
+      event_name: 'full_test_phone_blocked',
+      event_data: { surface: '/reading/exam/session', width_bucket: '<360' },
+    });
   });
 });
