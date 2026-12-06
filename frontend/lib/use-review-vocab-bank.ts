@@ -1,0 +1,179 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+
+export type SavedReviewVocabEntry = {
+  id: string;
+  headword: string;
+  contextSentence: string | null;
+};
+
+export type ReviewVocabSaveResult = {
+  id: string | null;
+  alreadySaved: boolean;
+  contextUpdated: boolean;
+};
+
+export type ReviewVocabBankController = {
+  getSaved(headword: string): SavedReviewVocabEntry | null;
+  saveWord(input: {
+    headword: string;
+    definitionVi: string | null;
+    contextSentence: string | null;
+  }): Promise<ReviewVocabSaveResult>;
+};
+
+type BankRowPayload = {
+  id?: unknown;
+  headword?: unknown;
+  context_sentence?: unknown;
+  already_saved?: unknown;
+};
+
+function keyOf(headword: string): string {
+  return headword.trim().toLowerCase();
+}
+
+function normalizeContext(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed || null;
+}
+
+function statusOf(caught: unknown): number | null {
+  const value = (caught as { status?: unknown } | null)?.status;
+  return typeof value === 'number' ? value : null;
+}
+
+/**
+ * Fetches `/api/vocabulary/bank/stats` once per review workspace to decide if
+ * the signed-in viewer has the Vocab Bank enabled (`200`). Any 401/403/error
+ * returns `null` so save buttons stay completely hidden.
+ */
+export function useReviewVocabBank(enabled: boolean): ReviewVocabBankController | null {
+  const [available, setAvailable] = useState(false);
+  const [savedByWord, setSavedByWord] = useState<Record<string, SavedReviewVocabEntry>>({});
+
+  useEffect(() => {
+    setAvailable(false);
+    setSavedByWord({});
+    if (!enabled) return undefined;
+
+    const controller = new AbortController();
+    let disposed = false;
+
+    void (async () => {
+      const ready = await whenGlobalReady(() => !!window.api?.getWith, 'window.api (review vocab bank)');
+      if (disposed || controller.signal.aborted || !ready) return;
+
+      try {
+        const stats = await window.api.getWith<{ total?: unknown }>('/api/vocabulary/bank/stats', undefined, {
+          noRedirect: true,
+          signal: controller.signal,
+        });
+        if (typeof stats?.total !== 'number') return;
+      } catch {
+        return;
+      }
+      if (disposed || controller.signal.aborted) return;
+
+      let nextMap: Record<string, SavedReviewVocabEntry> = {};
+      try {
+        const rows = await window.api.getWith<unknown>('/api/vocabulary/bank/', undefined, {
+          noRedirect: true,
+          signal: controller.signal,
+        });
+        if (Array.isArray(rows)) {
+          for (const raw of rows as BankRowPayload[]) {
+            if (typeof raw?.id !== 'string' || typeof raw?.headword !== 'string') continue;
+            const k = keyOf(raw.headword);
+            if (!k) continue;
+            nextMap[k] = {
+              id: raw.id,
+              headword: raw.headword.trim(),
+              contextSentence: normalizeContext(raw.context_sentence),
+            };
+          }
+        }
+      } catch {
+        // Stats succeeded so the bank is on; list failure is fail-soft.
+        nextMap = {};
+      }
+      if (disposed || controller.signal.aborted) return;
+      setSavedByWord(nextMap);
+      setAvailable(true);
+    })();
+
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }, [enabled]);
+
+  const getSaved = useCallback((headword: string): SavedReviewVocabEntry | null => {
+    const k = keyOf(headword);
+    return k ? savedByWord[k] ?? null : null;
+  }, [savedByWord]);
+
+  const saveWord = useCallback(async ({
+    headword,
+    definitionVi,
+    contextSentence,
+  }: {
+    headword: string;
+    definitionVi: string | null;
+    contextSentence: string | null;
+  }): Promise<ReviewVocabSaveResult> => {
+    const cleanHeadword = headword.trim();
+    const k = keyOf(cleanHeadword);
+    const cleanContext = normalizeContext(contextSentence);
+    const previous = k ? savedByWord[k] ?? null : null;
+
+    let row: BankRowPayload | null = null;
+    try {
+      row = await window.api.post<BankRowPayload>('/api/vocabulary/bank/', {
+        headword: cleanHeadword,
+        definition_vi: definitionVi || null,
+        context_sentence: cleanContext,
+        category: 'topic',
+      });
+    } catch (caught) {
+      if (statusOf(caught) === 409) {
+        if (k) {
+          setSavedByWord((prev) => ({
+            ...prev,
+            [k]: prev[k] ?? { id: '', headword: cleanHeadword, contextSentence: previous?.contextSentence ?? null },
+          }));
+        }
+        return { id: previous?.id ?? null, alreadySaved: true, contextUpdated: false };
+      }
+      throw caught;
+    }
+
+    const alreadySaved = Boolean(row?.already_saved) || previous !== null;
+    const savedContext = normalizeContext(row?.context_sentence) ?? cleanContext ?? previous?.contextSentence ?? null;
+    const contextUpdated = Boolean(
+      alreadySaved && cleanContext && savedContext === cleanContext && previous?.contextSentence !== cleanContext,
+    );
+    const savedId = typeof row?.id === 'string' ? row.id : previous?.id ?? null;
+
+    if (k) {
+      setSavedByWord((prev) => ({
+        ...prev,
+        [k]: {
+          id: savedId || '',
+          headword: typeof row?.headword === 'string' && row.headword.trim() ? row.headword.trim() : cleanHeadword,
+          contextSentence: savedContext,
+        },
+      }));
+    }
+
+    return { id: savedId, alreadySaved, contextUpdated };
+  }, [savedByWord]);
+
+  return useMemo(
+    () => (available ? { getSaved, saveWord } : null),
+    [available, getSaved, saveWord],
+  );
+}

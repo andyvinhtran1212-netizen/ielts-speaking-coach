@@ -319,6 +319,7 @@
 .rr-sol__text { color: var(--av-text-primary); }
 .rr-sol__sec--trap .rr-sol__text,
 .rr-sol__sec--tip .rr-sol__text { padding: 0; background: transparent; }
+.rr-sol__vocab-row { align-items: center; }
 .rr-locate-btn { min-height: 44px; border-color: var(--av-primary-border); background: var(--av-primary-soft); color: var(--av-primary); }
 .rr-microcheck { border-style: solid; background: var(--av-primary-soft); }
 .rr-microcheck__prompt { display: grid; gap: var(--av-space-1); }

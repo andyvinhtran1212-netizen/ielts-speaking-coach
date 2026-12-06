@@ -6,12 +6,14 @@ Feature flag check: VOCAB_BANK_FEATURE_FLAG_ENABLED env var + users.feature_flag
 Prefix: /api/vocabulary/bank
 """
 
+import asyncio
 import csv
 import io
 import logging
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 from supabase import create_client
@@ -20,7 +22,6 @@ from config import settings
 from database import supabase_admin
 from routers.auth import get_supabase_user
 from services.analytics import fire_event
-from services.errors import clip_user_value
 from services.d1_question_generator import generate_d1_question
 from services.feature_flags import is_vocab_bank_enabled
 from services.mastery import (
@@ -948,6 +949,76 @@ async def get_vocab_detail(
 
 # ── POST / — Manual Add ───────────────────────────────────────────────────────
 
+
+def _upsert_duplicate_manual_vocab(
+    sb,
+    *,
+    user_id: str,
+    headword: str,
+    new_row: dict,
+    clean_context: str | None,
+    clean_definition: str | None,
+    category: str | None,
+    new_lemma: str | None,
+    new_pos: str | None,
+    new_lemma_version: str | None,
+) -> tuple[dict, bool]:
+    """Update an existing non-archived row on lower(headword) conflict.
+
+    Preserves the newly supplied `context_sentence` (D-053) instead of
+    rejecting with 409, unhides pending/skipped rows on explicit save, and
+    backfills blank definition/category/lemma fields. Returns `(row, already_saved)`.
+    """
+    existing_rows = (
+        sb.table("user_vocabulary")
+        .select("*")
+        .eq("user_id", user_id)
+        .eq("is_archived", False)
+        .execute()
+        .data
+        or []
+    )
+    target = headword.lower()
+    existing = next(
+        (r for r in existing_rows if (r.get("headword") or "").strip().lower() == target),
+        None,
+    )
+    if existing is None:
+        retried = sb.table("user_vocabulary").insert(new_row).execute()
+        return (dict(retried.data[0]) if retried.data else dict(new_row), False)
+
+    patch: dict = {}
+    existing_context = (existing.get("context_sentence") or "").strip() or None
+    if clean_context and clean_context != existing_context:
+        patch["context_sentence"] = clean_context
+    if clean_definition and not (existing.get("definition_vi") or "").strip():
+        patch["definition_vi"] = clean_definition
+    if category and not existing.get("category"):
+        patch["category"] = category
+    if new_lemma and not existing.get("lemma"):
+        patch["lemma"] = new_lemma
+        patch["pos"] = new_pos
+        patch["lemma_version"] = new_lemma_version
+    if existing.get("is_pending"):
+        patch["is_pending"] = False
+        patch["pending_created_at"] = None
+    if existing.get("is_skipped"):
+        patch["is_skipped"] = False
+
+    if not patch:
+        return dict(existing), True
+
+    updated = (
+        sb.table("user_vocabulary")
+        .update(patch)
+        .eq("id", existing["id"])
+        .eq("user_id", user_id)
+        .execute()
+    )
+    merged = updated.data[0] if updated.data else {**existing, **patch}
+    return dict(merged), True
+
+
 @router.post("/", status_code=201)
 async def add_vocab_manual(
     body: VocabManualAddRequest,
@@ -959,18 +1030,20 @@ async def add_vocab_manual(
     if not _vocab_bank_enabled(user_id):
         raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
 
-    if not body.headword.strip():
-        raise HTTPException(422, "headword is required")
-
     headword = body.headword.strip()
+    if not headword:
+        raise HTTPException(422, "headword is required")
+    if len(headword) > 100:
+        raise HTTPException(422, "headword must be at most 100 characters")
+
+    clean_context = body.context_sentence.strip() if body.context_sentence and body.context_sentence.strip() else None
+    clean_definition = body.definition_vi.strip() if body.definition_vi and body.definition_vi.strip() else None
 
     # Sprint 10.1 — compute lemma + POS at write time so the manual-add
     # path stays consistent with the auto-capture path (both populate
     # surface_form / lemma / pos / lemma_version on the row). Fail-soft:
     # spaCy load failure leaves the lemma columns NULL and the backfill
-    # script will retry. The DB UNIQUE constraint on lower(headword) is
-    # the existing dedup safety net; lemma-equality dedup is a separate
-    # Sprint 10.6 follow-up.
+    # script will retry.
     try:
         from services.lemmatizer import lemmatize, lemma_version
         new_lemma, new_pos = lemmatize(headword)
@@ -991,8 +1064,8 @@ async def add_vocab_manual(
         "lemma":           new_lemma,
         "pos":             new_pos,
         "lemma_version":   new_lemma_version,
-        "context_sentence": body.context_sentence,
-        "definition_vi":   body.definition_vi,
+        "context_sentence": clean_context,
+        "definition_vi":   clean_definition,
         "category":        body.category,
         "source_type":     "manual",
         # Sprint 10.6 (migration 055) — mastery_status column dropped;
@@ -1002,12 +1075,32 @@ async def add_vocab_manual(
     }
 
     token = _token_from_header(authorization)
+    sb = _user_sb(token)
     try:
-        result = _user_sb(token).table("user_vocabulary").insert(row).execute()
+        result = sb.table("user_vocabulary").insert(row).execute()
     except Exception as e:
         err = str(e)
         if "unique" in err.lower() or "duplicate" in err.lower():
-            raise HTTPException(409, f"'{clip_user_value(body.headword)}' is already in your vocab bank")
+            try:
+                resolved, already_saved = await asyncio.to_thread(
+                    _upsert_duplicate_manual_vocab,
+                    sb,
+                    user_id=user_id,
+                    headword=headword,
+                    new_row=row,
+                    clean_context=clean_context,
+                    clean_definition=clean_definition,
+                    category=body.category,
+                    new_lemma=new_lemma,
+                    new_pos=new_pos,
+                    new_lemma_version=new_lemma_version,
+                )
+            except Exception as dup_err:
+                logger.error("[vocab_bank POST] duplicate update failed for user=%s: %s", user_id, dup_err, exc_info=True)
+                raise HTTPException(500, "Không lưu được từ vựng. Vui lòng thử lại.") from None
+            if already_saved:
+                return JSONResponse(status_code=200, content=jsonable_encoder({**resolved, "already_saved": True}))
+            return resolved
         logger.error("[vocab_bank POST] manual insert failed for user=%s: %s", user_id, e, exc_info=True)
         raise HTTPException(500, "Không lưu được từ vựng. Vui lòng thử lại.") from None
 

@@ -1,0 +1,266 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ReadingReviewWorkspace } from '@/app/(reading-review)/reading/review/reading-review-workspace';
+import { ListeningReviewWorkspace } from '@/app/(authed-listening-review)/listening/review/listening-review-workspace';
+import { WebExplanationPanel } from '@/components/web-explanation-panel';
+import { useReviewVocabBank } from '@/lib/use-review-vocab-bank';
+
+let authState: { status: 'signed-in' | 'signed-out'; user: { id: string } | null } = {
+  status: 'signed-in',
+  user: { id: 'learner-p9' },
+};
+
+vi.mock('@/lib/auth/auth-provider', () => ({
+  useAuth: () => authState,
+}));
+
+let getWith: ReturnType<typeof vi.fn>;
+let postWith: ReturnType<typeof vi.fn>;
+let post: ReturnType<typeof vi.fn>;
+
+function httpError(status: number) {
+  return Object.assign(new Error(`HTTP ${status}`), { status });
+}
+
+function readingFixture(overrides: Record<string, unknown> = {}) {
+  return {
+    attempt_id: 'rd-p9-1',
+    status: 'submitted',
+    test_id: 'RD-P9-1',
+    title: 'Reading Vocab Save Fixture',
+    score: 1,
+    max_score: 2,
+    band_estimate: 6.5,
+    passages: [{ passage_order: 1, title: 'Passage 1', body_markdown: 'Bleaching is the cumulative result of stress.' }],
+    review: [
+      {
+        q_num: 1,
+        passage_order: 1,
+        question_type: 'summary_completion',
+        correct: false,
+        user_answer: 'acid',
+        expected: 'sea temperature',
+        prompt: 'The most significant pressure is elevated ____.',
+        solution: {
+          steps: 'Locate paragraph B.',
+          source_excerpt: 'Bleaching is the cumulative result of stress, of which elevated sea temperature is by far the most important.',
+          vocab: [
+            'elevated (adj.) = tăng cao',
+            'stressor (n.) = tác nhân gây stress',
+          ],
+        },
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function listeningFixture() {
+  return {
+    attempt_id: 'ls-p9-1',
+    status: 'submitted',
+    test_id: 'LS-P9-1',
+    title: 'Listening Vocab Save Fixture',
+    score: 1,
+    max_score: 2,
+    band_estimate: 6.5,
+    sections: [{ section_num: 1, title: 'Part 1', transcript: 'At the weekend, most stores stop serving lunch.' }],
+    review: [
+      {
+        q_num: 1,
+        correct: false,
+        user_answer: 'dinner',
+        expected: 'lunch',
+        section: '1',
+        prompt: 'Stores stop serving ____ at 2:30.',
+        solution: {
+          vocab_focus: '- **stop serving** /stɒp ˈsɜː.vɪŋ/ (phr) — ngừng phục vụ\n- **light pollution** /laɪt pəˈluː.ʃən/ — excessive artificial light; ô nhiễm ánh sáng',
+          script: '[M1]\nAt the [stress:weekend], most stores (Q1) stop serving lunch.',
+          why_correct: 'Mentions stop serving lunch.',
+        },
+      },
+    ],
+  };
+}
+
+beforeEach(() => {
+  authState = { status: 'signed-in', user: { id: 'learner-p9' } };
+  getWith = vi.fn();
+  postWith = vi.fn().mockResolvedValue({ links: [] });
+  post = vi.fn();
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: { getWith, postWith, post },
+  });
+  Object.defineProperty(window, 'AverFeedback', {
+    configurable: true,
+    value: { attachCardFlag: vi.fn(), mountSurvey: vi.fn() },
+  });
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    configurable: true,
+    value: vi.fn(),
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  window.history.replaceState(null, '', '/');
+});
+
+describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces', () => {
+  it('hides all save buttons when the account does not have Vocab Bank enabled (403)', async () => {
+    window.history.replaceState(null, '', '/reading/review?attempt_id=rd-p9-1');
+    getWith.mockImplementation(async (path: string) => {
+      if (path === '/api/vocabulary/bank/stats') throw httpError(403);
+      if (path.includes('/review')) return readingFixture();
+      return [];
+    });
+
+    const view = render(<ReadingReviewWorkspace />);
+    await screen.findByText(/elevated \(adj\.\)/);
+    fireEvent.click(view.container.querySelector('#reading-review-q-1 .rr-card__top')!);
+    await act(async () => {});
+    expect(screen.queryByRole('button', { name: /Lưu .* vào sổ từ/ })).toBeNull();
+  });
+
+  it('never checks vocab bank or renders save buttons in admin preview mode', async () => {
+    window.history.replaceState(null, '', '/reading/review?admin_test_id=RD-P9-1');
+    getWith.mockImplementation(async (path: string) => {
+      if (path.includes('/preview')) return readingFixture({ preview: true, attempt_id: null });
+      return [];
+    });
+
+    render(<ReadingReviewWorkspace />);
+    await screen.findByText(/XEM TRƯỚC/);
+    await act(async () => {});
+    expect(getWith).not.toHaveBeenCalledWith('/api/vocabulary/bank/stats', expect.anything(), expect.anything());
+    expect(screen.queryByRole('button', { name: /Lưu .* vào sổ từ/ })).toBeNull();
+  });
+
+  it('saves a new word with source_excerpt context from Reading review solution.vocab', async () => {
+    window.history.replaceState(null, '', '/reading/review?attempt_id=rd-p9-1');
+    getWith.mockImplementation(async (path: string) => {
+      if (path.includes('/review')) return readingFixture();
+      if (path === '/api/vocabulary/bank/stats') return { total: 1 };
+      if (path === '/api/vocabulary/bank/') {
+        return [{ id: 'v-old', headword: 'stressor', context_sentence: 'Older context.' }];
+      }
+      return [];
+    });
+    post.mockResolvedValueOnce({
+      id: 'v-new',
+      headword: 'elevated',
+      context_sentence: 'Bleaching is the cumulative result of stress, of which elevated sea temperature is by far the most important.',
+    });
+
+    const view = render(<ReadingReviewWorkspace />);
+    const card = await screen.findByRole('article');
+    fireEvent.click(card.querySelector('.rr-card__top')!);
+    const saveNewBtn = await within(card).findByRole('button', { name: 'Lưu "elevated" vào sổ từ kèm câu gốc' });
+    expect(saveNewBtn.textContent).toBe('Lưu từ kèm câu gốc');
+
+    // Already-saved word with different context advertises updating context_sentence.
+    const updateExistingBtn = within(card).getByRole('button', { name: 'Lưu "stressor" vào sổ từ kèm câu gốc' });
+    expect(updateExistingBtn.textContent).toBe('Đã có · cập nhật câu gốc');
+
+    fireEvent.click(saveNewBtn);
+    await waitFor(() => expect(saveNewBtn.textContent).toBe('Đã lưu vào sổ từ'));
+    expect(post).toHaveBeenCalledWith('/api/vocabulary/bank/', {
+      headword: 'elevated',
+      definition_vi: 'tăng cao',
+      context_sentence: 'Bleaching is the cumulative result of stress, of which elevated sea temperature is by far the most important.',
+      category: 'topic',
+    });
+  });
+
+  it('updates context_sentence without error on Listening review when word already exists in bank', async () => {
+    window.history.replaceState(null, '', '/listening/review?attempt_id=ls-p9-1');
+    getWith.mockImplementation(async (path: string) => {
+      if (path.includes('/review')) return listeningFixture();
+      if (path === '/api/vocabulary/bank/stats') return { total: 1 };
+      if (path === '/api/vocabulary/bank/') return [];
+      return [];
+    });
+    post.mockResolvedValueOnce({
+      id: 'v-dup',
+      headword: 'stop serving',
+      context_sentence: 'At the weekend, most stores stop serving lunch.',
+      already_saved: true,
+    });
+
+    const view = render(<ListeningReviewWorkspace />);
+    await screen.findByRole('button', { name: 'Câu 1 — sai', exact: true });
+    fireEvent.click(view.container.querySelector('#listening-review-q-1 .lr-card__top')!);
+    const saveBtn = await screen.findByRole('button', { name: 'Lưu "stop serving" vào sổ từ kèm câu gốc' });
+    fireEvent.click(saveBtn);
+
+    await waitFor(() => expect(saveBtn.textContent).toBe('Đã có · đã cập nhật câu gốc'));
+    expect(post).toHaveBeenCalledWith('/api/vocabulary/bank/', {
+      headword: 'stop serving',
+      definition_vi: 'ngừng phục vụ',
+      context_sentence: 'At the weekend, most stores stop serving lunch.',
+      category: 'topic',
+    });
+  });
+
+  it('renders Cambridge WebExplanationPanel vocabulary items with save buttons and source_evidence context', async () => {
+    getWith.mockImplementation(async (path: string) => {
+      if (path === '/api/vocabulary/bank/stats') return { total: 2 };
+      if (path === '/api/vocabulary/bank/') {
+        return [{
+          id: 'v-w',
+          headword: 'welfare',
+          context_sentence: "these could behave like a single 'brain' with a mind of its own, and with goals that may be contrary to human welfare.",
+        }];
+      }
+      return [];
+    });
+    post.mockResolvedValueOnce({
+      id: 'v-mind',
+      headword: 'mind of its own',
+      context_sentence: "these could behave like a single 'brain' with a mind of its own, and with goals that may be contrary to human welfare.",
+    });
+
+    const camObject = {
+      object_id: 'cambridge-20-test-3-reading-q31',
+      explanation: {
+        vocabulary: '`mind of its own` = ý chí/suy nghĩ riêng; `welfare (n)` = phúc lợi.',
+        source_evidence: [{
+          quote: "\"these could behave like a single 'brain' with a mind of its own, and with goals that may be contrary to human welfare.\"",
+          location: 'Passage 3',
+        }],
+      },
+    };
+
+    function Harness() {
+      const bank = useReviewVocabBank(true);
+      return (
+        <WebExplanationPanel
+          object={camObject}
+          skill="reading"
+          attemptId="att-1"
+          questionNumber={31}
+          persistenceEnabled={false}
+          correctionRequired={false}
+          vocabBank={bank}
+        />
+      );
+    }
+
+    render(<Harness />);
+    const saveMind = await screen.findByRole('button', { name: 'Lưu "mind of its own" vào sổ từ kèm câu gốc' });
+    const existingWelfare = screen.getByRole('button', { name: 'Lưu "welfare" vào sổ từ kèm câu gốc' });
+    expect(existingWelfare.textContent).toBe('Đã có trong sổ từ');
+
+    fireEvent.click(saveMind);
+    await waitFor(() => expect(saveMind.textContent).toBe('Đã lưu vào sổ từ'));
+    expect(post).toHaveBeenCalledWith('/api/vocabulary/bank/', {
+      headword: 'mind of its own',
+      definition_vi: 'ý chí/suy nghĩ riêng',
+      context_sentence: "these could behave like a single 'brain' with a mind of its own, and with goals that may be contrary to human welfare.",
+      category: 'topic',
+    });
+  });
+});

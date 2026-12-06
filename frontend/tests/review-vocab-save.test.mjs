@@ -1,0 +1,103 @@
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  extractReviewContextSentence,
+  hasAnyReviewVocab,
+  parseReviewVocabEntry,
+  splitReviewVocabRows,
+} from '../lib/review-vocab-save.mjs';
+
+describe('review-vocab-save model', () => {
+  test('splits Reading arrays, Listening bullets with semicolons, and Cambridge semicolon lists cleanly', () => {
+    assert.deepEqual(
+      splitReviewVocabRows(['elevated (adj.) = tăng cao', '  sea temperature (n.) = nhiệt độ nước biển  ']),
+      ['elevated (adj.) = tăng cao', 'sea temperature (n.) = nhiệt độ nước biển'],
+    );
+
+    // Listening bullet keeps semicolon between English gloss and Vietnamese gloss on the same word.
+    assert.deepEqual(
+      splitReviewVocabRows(
+        '- **light pollution** /laɪt pəˈluː.ʃən/ — excessive artificial light in the night sky; ô nhiễm ánh sáng\n- **disoriented** /dɪsˈɔː.ri.en.tɪd/ — confused about direction; mất phương hướng',
+      ),
+      [
+        '**light pollution** /laɪt pəˈluː.ʃən/ — excessive artificial light in the night sky; ô nhiễm ánh sáng',
+        '**disoriented** /dɪsˈɔː.ri.en.tɪd/ — confused about direction; mất phương hướng',
+      ],
+    );
+
+    // Cambridge Reading vocabulary separates distinct backtick/equals pairs on `; `.
+    assert.deepEqual(
+      splitReviewVocabRows('`mind of its own` = ý chí/suy nghĩ riêng; `welfare (n)` = phúc lợi; `dependent on` = phụ thuộc vào.'),
+      [
+        '`mind of its own` = ý chí/suy nghĩ riêng',
+        '`welfare (n)` = phúc lợi',
+        '`dependent on` = phụ thuộc vào.',
+      ],
+    );
+
+    // Simple semicolon-separated list keeps splitting unchanged.
+    assert.deepEqual(
+      splitReviewVocabRows('first term; second term'),
+      ['first term', 'second term'],
+    );
+    assert.equal(hasAnyReviewVocab([{ solution: {} }]), false);
+    assert.equal(hasAnyReviewVocab([{ solution: { vocab: ['term = nghĩa'] } }]), true);
+  });
+
+  test('extracts clean English headwords without IPA, POS tags, or markdown, and skips Vietnamese prose notes', () => {
+    assert.deepEqual(parseReviewVocabEntry('elevated (adj.) = tăng cao'), {
+      raw: 'elevated (adj.) = tăng cao',
+      headword: 'elevated',
+      definitionVi: 'tăng cao',
+    });
+
+    assert.deepEqual(parseReviewVocabEntry('**stop serving** /stɒp ˈsɜː.vɪŋ/ (phr) — ngừng phục vụ'), {
+      raw: '**stop serving** /stɒp ˈsɜː.vɪŋ/ (phr) — ngừng phục vụ',
+      headword: 'stop serving',
+      definitionVi: 'ngừng phục vụ',
+    });
+
+    // Preserves legitimate non-IPA slash alternatives like `solid / sound evidence`.
+    assert.deepEqual(parseReviewVocabEntry('- **solid / sound evidence** /ˈsɒl.ɪd ˈev.ɪ.dəns/ (phr) — bằng chứng vững chắc'), {
+      raw: '**solid / sound evidence** /ˈsɒl.ɪd ˈev.ɪ.dəns/ (phr) — bằng chứng vững chắc',
+      headword: 'solid / sound evidence',
+      definitionVi: 'bằng chứng vững chắc',
+    });
+
+    assert.deepEqual(parseReviewVocabEntry('`welfare (n)` = phúc lợi'), {
+      raw: '`welfare (n)` = phúc lợi',
+      headword: 'welfare',
+      definitionVi: 'phúc lợi',
+    });
+
+    // Pure Vietnamese prose note yields empty headword so no save button renders.
+    assert.equal(parseReviewVocabEntry('Lưu ý: không nhầm từ này với từ đồng âm.').headword, '');
+    assert.equal(parseReviewVocabEntry(`${'word '.repeat(25)}= too long`).headword, '');
+  });
+
+  test('extracts clean verbatim context_sentence from Reading excerpts, Listening scripts, and Cambridge evidence quotes', () => {
+    assert.equal(
+      extractReviewContextSentence({
+        evidenceQuote: '"these could behave like a single \'brain\' with a mind of its own, and with goals that may be contrary to human welfare."',
+        sourceExcerpt: 'Fallback excerpt',
+      }),
+      "these could behave like a single 'brain' with a mind of its own, and with goals that may be contrary to human welfare.",
+    );
+
+    assert.equal(
+      extractReviewContextSentence({
+        script: '```\n[M1]\nAt the [stress:weekend], most stores (Q12) stop serving lunch.\n```',
+        prompt: 'Fallback prompt',
+      }),
+      'At the weekend, most stores stop serving lunch.',
+    );
+
+    assert.equal(
+      extractReviewContextSentence({
+        prompt: '(see summary above)',
+      }),
+      null,
+    );
+  });
+});
