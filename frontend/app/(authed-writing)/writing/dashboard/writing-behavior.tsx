@@ -721,7 +721,7 @@ function attachEssayDownloadListeners() {
 }
 
 function wireEssayFilterTabs(ps: PageState, on: ListenerRegistrar) {
-  const btns = document.querySelectorAll<HTMLElement>('.essay-filter-btn');
+  const btns = document.querySelectorAll<HTMLElement>('.essay-filter-btn[data-filter]');
   btns.forEach((btn) => {
     on(btn, 'click', () => {
       const f = btn.getAttribute('data-filter');
@@ -2531,7 +2531,7 @@ export function WritingBehavior() {
     ps.allPrompts = [];
     ps.pbRendered = false;
     ps.tipFilter = 'all'; ps.tipTypeFilter = 'all'; ps.pbFilter = 'all'; ps.currentFilter = 'all';
-    document.querySelectorAll('.essay-filter-btn').forEach((btn) => {
+    document.querySelectorAll('.essay-filter-btn[data-filter]').forEach((btn) => {
       btn.classList.toggle('is-active', btn.getAttribute('data-filter') === 'all');
     });
     ps.contentNavigation?.dispose(); ps.contentNavigation = null;
@@ -2747,7 +2747,7 @@ export function WritingBehavior() {
             const requestedFilter = initialParams.get('filter');
             if (requestedFilter && ['all', 'delivered', 'pending', 'flagged'].includes(requestedFilter)) {
               ps.currentFilter = requestedFilter;
-              document.querySelectorAll('.essay-filter-btn').forEach((btn) => {
+              document.querySelectorAll('.essay-filter-btn[data-filter]').forEach((btn) => {
                 btn.classList.toggle('is-active', btn.getAttribute('data-filter') === requestedFilter);
               });
             }

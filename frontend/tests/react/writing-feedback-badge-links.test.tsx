@@ -244,6 +244,9 @@ it('preserves essays error message when GET /api/writing/my-essays fails and kee
 
   await waitFor(() => expect(container.querySelector('[data-essay-id="essay-pending"]')).toBeTruthy());
   expect(container.querySelector('[data-essay-id="essay-delivered"]')).toBeNull();
+  expect(container.querySelector('[data-tip-filter="all"]')?.classList.contains('is-active')).toBe(true);
+  expect(container.querySelector('[data-tip-type-filter="all"]')?.classList.contains('is-active')).toBe(true);
+  expect(container.querySelector('[data-pb-filter="all"]')?.classList.contains('is-active')).toBe(true);
   expect(essayAttempts).toBe(2);
 });
 
@@ -280,6 +283,14 @@ it('synchronously clears #essays-new-badge on account switch before the new acco
   const badge = container.querySelector('#essays-new-badge') as HTMLElement;
   await waitFor(() => expect(badge.textContent).toBe('1 mới'));
   expect(badge.classList.contains('hidden')).toBe(false);
+  expect(container.querySelector('[data-tip-filter="all"]')?.classList.contains('is-active')).toBe(true);
+  expect(container.querySelector('[data-tip-type-filter="all"]')?.classList.contains('is-active')).toBe(true);
+  expect(container.querySelector('[data-pb-filter="all"]')?.classList.contains('is-active')).toBe(true);
+
+  const deliveredFilterBtn = container.querySelector('.essay-filter-btn[data-filter="delivered"]') as HTMLElement;
+  fireEvent.click(deliveredFilterBtn);
+  expect(deliveredFilterBtn.classList.contains('is-active')).toBe(true);
+  expect(container.querySelector('[data-tip-filter="all"]')?.classList.contains('is-active')).toBe(true);
 
   accountPhase = 2;
   authState.user = { id: 'learner-p4-b' };
@@ -292,6 +303,11 @@ it('synchronously clears #essays-new-badge on account switch before the new acco
 
   expect(badge.textContent).toBe('');
   expect(badge.classList.contains('hidden')).toBe(true);
+  expect(container.querySelector('.essay-filter-btn[data-filter="all"]')?.classList.contains('is-active')).toBe(true);
+  expect(deliveredFilterBtn.classList.contains('is-active')).toBe(false);
+  expect(container.querySelector('[data-tip-filter="all"]')?.classList.contains('is-active')).toBe(true);
+  expect(container.querySelector('[data-tip-type-filter="all"]')?.classList.contains('is-active')).toBe(true);
+  expect(container.querySelector('[data-pb-filter="all"]')?.classList.contains('is-active')).toBe(true);
 
   resolveSecondAccount({ essays: [], student: null });
   await waitFor(() => expect(container.querySelector('#essays-list')?.textContent).not.toContain('Đang tải'));
