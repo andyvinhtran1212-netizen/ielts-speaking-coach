@@ -159,7 +159,7 @@ const STATUS_CONFIG: Record<string, { text: string; pill: string; clickable: boo
   graded:    { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
   reviewed:  { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
   delivered: { text: '✓ Đã chấm',  pill: 'pill-green', clickable: true  },
-  failed:    { text: '⚠ Lỗi, liên hệ giảng viên', pill: 'pill-red', clickable: false },
+  failed:    { text: '⚠ Lỗi, liên hệ giáo viên', pill: 'pill-red', clickable: false },
   flagged:   { text: '⚠ Bị đánh dấu', pill: 'pill-amber', clickable: false },
 };
 
@@ -1683,10 +1683,10 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
       showSubmissionNotice(
         'warning',
         (result.message || 'Bài đã nộp nhưng không được chấm.') +
-        ' Nếu bạn nghĩ đây là lỗi, vui lòng liên hệ giảng viên.'
+        ' Nếu bạn nghĩ đây là lỗi, vui lòng liên hệ giáo viên.'
       );
     } else if (!force) {
-      showSubmissionNotice('success', 'Đã gửi bài thành công! Giảng viên sẽ duyệt và trả bài trong 24–48 tiếng.');
+      showSubmissionNotice('success', 'Đã gửi bài thành công! Giáo viên sẽ duyệt và trả bài trong 24–48 tiếng.');
     }
 
     closeModal(ms);
