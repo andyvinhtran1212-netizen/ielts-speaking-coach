@@ -12,9 +12,16 @@ from html import escape
 import re
 from typing import Any
 
+from services.grammar_figures import (
+    ALLOWED_FIGURES,
+    MAX_FIGURES_PER_ARTICLE,
+    render_figure_block,
+    validate_figure_block,
+)
+
 
 BLOCK_MARKER_RE = re.compile(r"<!--\s*learning-block:\s*([\w.\-]+)\s*-->")
-ALLOWED_TYPES = frozenset({"check", "visual", "repair", "transfer", "takeaways"})
+ALLOWED_TYPES = frozenset({"check", "visual", "repair", "transfer", "takeaways", "figure"})
 ALLOWED_VISUALS = frozenset({"decision-tree", "timeline", "sentence-xray", "chart-map", "flow"})
 ALLOWED_KINDS = frozenset({"precheck", "microcheck"})
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9.\-]*$")
@@ -35,6 +42,7 @@ def validate_learning_blocks(raw_blocks: Any, body: str = "") -> tuple[list[dict
     blocks: list[dict] = []
     errors: list[str] = []
     seen: set[str] = set()
+    figure_count = 0
     for index, raw in enumerate(raw_blocks):
         prefix = f"learning_blocks[{index}]"
         if not isinstance(raw, dict):
@@ -134,6 +142,17 @@ def validate_learning_blocks(raw_blocks: Any, body: str = "") -> tuple[list[dict
                 errors.append(f"{prefix}.items must not be empty")
                 items_raw = []
             block["items"] = [_text(item) for item in items_raw if _text(item)]
+        elif block_type == "figure":
+            if figure_count >= MAX_FIGURES_PER_ARTICLE:
+                errors.append(
+                    f"{prefix}: max {MAX_FIGURES_PER_ARTICLE} figure blocks per article; '{block_id}' skipped"
+                )
+                continue
+            fig_errors = validate_figure_block(raw, block, prefix)
+            errors.extend(fig_errors)
+            if not block["title"] or fig_errors:
+                continue
+            figure_count += 1
 
         blocks.append(block)
 
@@ -160,10 +179,12 @@ def _header(block: dict) -> str:
     )
 
 
-def render_learning_block(block: dict, *, article_slug: str) -> str:
+def render_learning_block(block: dict, *, article_slug: str, figure_number: int = 1) -> str:
     """Render one already-normalized block using only escaped values."""
     block_id = escape(block["id"], quote=True)
     block_type = block["type"]
+    if block_type == "figure":
+        return render_figure_block(block, figure_number=figure_number)
     common = (
         f'<section class="gw-lab gw-lab--{escape(block_type)}" '
         f'data-learning-block="{block_id}" aria-labelledby="{block_id}-title">'
@@ -223,9 +244,16 @@ def render_learning_block(block: dict, *, article_slug: str) -> str:
 def inject_learning_blocks(html: str, blocks: list[dict], *, article_slug: str) -> str:
     """Replace known markers in rendered Markdown; leave no executable input."""
     by_id = {block["id"]: block for block in blocks}
+    figure_number = 0
 
     def replace(match: re.Match) -> str:
+        nonlocal figure_number
         block = by_id.get(match.group(1))
-        return render_learning_block(block, article_slug=article_slug) if block else ""
+        if not block:
+            return ""
+        if block["type"] == "figure":
+            figure_number += 1
+            return render_learning_block(block, article_slug=article_slug, figure_number=figure_number)
+        return render_learning_block(block, article_slug=article_slug)
 
     return BLOCK_MARKER_RE.sub(replace, html)
