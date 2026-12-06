@@ -163,6 +163,28 @@ it('omits "tính trên x/y câu" when partial session has no overall band yet', 
   expect(screen.queryByText(/tính trên/)).toBeNull();
 });
 
+it('omits "điểm đang tính trên 1/2 câu" when a missing-status response still contributes a band', async () => {
+  api.session = session(
+    [
+      practiceResponse('q1', { strengths: ['Ổn'], overall_band: 5 }, { grading_status: 'completed', overall_band: 5 }),
+      practiceResponse('q2', { strengths: ['Tốt'], overall_band: 9 }, { grading_status: null, overall_band: 9 }),
+    ],
+    {
+      status: 'completed',
+      overall_band: 7,
+      questions: ['q1', 'q2'].map((id, idx) => ({
+        id,
+        question_text: `Q${idx + 1}`,
+      })),
+    },
+  );
+  render(<SessionResultBehavior />);
+
+  const notice = await screen.findByText('Phiên này mới chấm 1/2 câu.');
+  expect(notice.closest('[role="status"]')).not.toBeNull();
+  expect(screen.queryByText(/điểm đang tính trên/)).toBeNull();
+});
+
 it('the teacher-graded Mock result page never labels its band as an AI estimate', () => {
   const source = readFileSync(resolve(
     process.cwd(),

@@ -253,6 +253,33 @@ async def test_endpoint_fallback_persists_winning_model_and_skips_target_band(mo
     base_db = _DB(sessions=[session], questions=[question], users=[user_row], responses=[])
     queried_tables: list[str] = []
 
+    class _TrackingTable:
+        def __init__(self, inner_query, base, table_name):
+            self._inner = inner_query
+            self._base = base
+            self._table = table_name
+            self._insert_payload = None
+
+        def insert(self, payload):
+            self._insert_payload = dict(payload)
+            return self
+
+        def execute(self):
+            if self._insert_payload is not None and self._table == "responses":
+                saved_row = {"id": str(uuid4()), **self._insert_payload}
+                self._base.responses.append(saved_row)
+                return SimpleNamespace(data=[dict(saved_row)])
+            return self._inner.execute()
+
+        def __getattr__(self, attr):
+            val = getattr(self._inner, attr)
+            if callable(val):
+                def _wrapped(*args, **kwargs):
+                    out = val(*args, **kwargs)
+                    return self if out is self._inner else out
+                return _wrapped
+            return val
+
     class _TrackingDB:
         def __init__(self, inner):
             self._inner = inner
@@ -260,7 +287,7 @@ async def test_endpoint_fallback_persists_winning_model_and_skips_target_band(mo
 
         def table(self, name: str):
             queried_tables.append(name)
-            return self._inner.table(name)
+            return _TrackingTable(self._inner.table(name), self._inner, name)
 
     db = _TrackingDB(base_db)
 
@@ -273,7 +300,6 @@ async def test_endpoint_fallback_persists_winning_model_and_skips_target_band(mo
     monkeypatch.setattr(grading_router, "require_speaking_entitlement", lambda *_a: None)
     monkeypatch.setattr(grading_router, "require_resume_active", lambda *_a: None)
     monkeypatch.setattr(grading_router, "bind_owned_attempt", lambda *_a: None)
-    monkeypatch.setattr(grading_router, "load_response", lambda *_a: None)
     monkeypatch.setattr(grading_router, "enforce_grading_rate_limit", lambda *_a: None)
     monkeypatch.setattr(grading_router, "record_grading_attempt", lambda *_a: None)
     monkeypatch.setattr(grading_router, "log_fallback_events", lambda **_k: None)
@@ -353,15 +379,6 @@ async def test_endpoint_fallback_persists_winning_model_and_skips_target_band(mo
     )
     monkeypatch.setattr(claude_grader, "_get_client", lambda: None)
 
-    saved_rows: list[dict] = []
-    response_id = str(uuid4())
-
-    def fake_save(_db, row, **_kwargs):
-        saved_rows.append(dict(row))
-        return response_id
-
-    monkeypatch.setattr(grading_router, "save_response", fake_save)
-
     payload = await grading_router.grade_response_endpoint(
         session_id,
         question_id,
@@ -372,8 +389,8 @@ async def test_endpoint_fallback_persists_winning_model_and_skips_target_band(mo
     assert provider_calls == ["claude_haiku", "claude_haiku", "grading_primary"]
     assert captured_prompts and "target band" not in captured_prompts[0].lower()
 
-    assert len(saved_rows) == 1
-    persisted_feedback = json.loads(saved_rows[0]["feedback"])
+    assert len(base_db.responses) == 1
+    persisted_feedback = json.loads(base_db.responses[0]["feedback"])
     for surface in (persisted_feedback, payload):
         assert surface["model_used"] == "gemini-3.8-flash"
         assert surface["prompt_version"] == claude_grader.GRADING_PROMPT_VERSION

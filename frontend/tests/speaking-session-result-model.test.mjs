@@ -504,7 +504,7 @@ describe('partial grading notice (tính trên x/y câu)', () => {
     assert.equal(noOverall.partialGrading?.notice, 'Phiên này mới chấm 1/3 câu.');
   });
 
-  test('excludes failed, metadata-only (null band), and missing-status rows from graded count', () => {
+  test('excludes failed, metadata-only (null band), and pending rows from graded count', () => {
     const questions = ['q1', 'q2', 'q3', 'q4', 'q5'].map((id) => question(id));
     const view = buildSessionResult({
       id: 's-partial-2',
@@ -515,13 +515,30 @@ describe('partial grading notice (tính trên x/y câu)', () => {
         response('q1', { overall_band: 6 }, { overall_band: 6 }),
         response('q2', { _failed: true }, { grading_status: 'failed', overall_band: null }),
         response('q3', { model_used: null, prompt_version: 'speaking-v4', overall_band: 6 }, { overall_band: null }),
-        response('q4', { overall_band: 6 }, { grading_status: null, overall_band: 6 }),
+        response('q4', {}, { grading_status: 'pending', overall_band: null }),
         response('q5', { overall_band: 6 }, { overall_band: 6 }),
       ],
     });
     assert.equal(view.partialGrading?.graded, 2);
     assert.equal(view.partialGrading?.total, 5);
     assert.match(view.partialGrading?.notice || '', /tính trên 2\/5 câu/);
+  });
+
+  test('omits "điểm đang tính trên x/y câu" when an unlisted missing-status row still contributes a band', () => {
+    const view = buildSessionResult({
+      id: 's-unlisted-band',
+      status: 'completed',
+      overall_band: 7,
+      questions: [question('q1'), question('q2')],
+      responses: [
+        response('q1', { overall_band: 5 }, { grading_status: 'completed', overall_band: 5 }),
+        response('q2', { overall_band: 9 }, { grading_status: null, overall_band: 9 }),
+      ],
+    });
+    assert.equal(view.partialGrading?.graded, 1);
+    assert.equal(view.partialGrading?.total, 2);
+    assert.equal(view.partialGrading?.notice, 'Phiên này mới chấm 1/2 câu.');
+    assert.doesNotMatch(view.partialGrading?.notice || '', /tính trên/);
   });
 
   test('legacy rows without grading_status=completed do not synthesize canonical criterion bands', () => {

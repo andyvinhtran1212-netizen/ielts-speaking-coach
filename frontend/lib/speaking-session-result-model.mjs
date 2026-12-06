@@ -530,6 +530,20 @@ function isScoredGradedResponse(response) {
   return numeric(response?.overall_band) != null || numeric(response?.final_overall_band) != null;
 }
 
+function hasAggregableScore(response) {
+  if (!response) return false;
+  if (
+    numeric(response?.final_overall_band) != null
+    || numeric(response?.overall_band) != null
+    || numeric(response?.final_band_p) != null
+  ) {
+    return true;
+  }
+  const feedback = parseFeedback(response?.feedback);
+  if (!feedback || feedback?._failed === true) return false;
+  return BAND_KEYS.some((key) => numeric(feedback[`band_${key}`]) != null);
+}
+
 function partialGradingSummary(questions, responses, { isSealed, isCompleted, overall }) {
   if (isSealed || !Array.isArray(questions) || questions.length === 0) return null;
   const byQuestion = new Map(responses.map((response) => [String(response?.question_id || ''), response]));
@@ -540,10 +554,13 @@ function partialGradingSummary(questions, responses, { isSealed, isCompleted, ov
   }
   const total = questions.length;
   if (graded <= 0 || graded >= total) return null;
+  const hasUnlistedScoreContribution = responses.some(
+    (response) => !isScoredGradedResponse(response) && hasAggregableScore(response),
+  );
   return {
     graded,
     total,
-    notice: isCompleted && overall != null
+    notice: isCompleted && overall != null && !hasUnlistedScoreContribution
       ? `Phiên này mới chấm ${graded}/${total} câu — điểm đang tính trên ${graded}/${total} câu.`
       : `Phiên này mới chấm ${graded}/${total} câu.`,
   };
