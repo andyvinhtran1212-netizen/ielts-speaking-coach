@@ -31,7 +31,7 @@ import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
 import { clearCoreOperationIntents } from '@/lib/core-operation-intent.mjs';
 import { clearLearnerTabDraftAccount, invalidateLearnerTabDraftOwner } from '@/lib/learner-tab-drafts.mjs';
-import { clearPersistedAuthSession } from '@/lib/auth/sign-out-state.mjs';
+import { clearPersistedAuthSession, sessionIdOf } from '@/lib/auth/sign-out-state.mjs';
 import { SESSION_DISPLACED_EVENT } from '@/lib/auth/session-claim.mjs';
 import { signOutDisplaced } from '@/lib/auth/displaced-sign-out';
 import { clearForeignLocalCopies, clearOwnerLocalCopies } from '@/lib/exam-room/local-copy.mjs';
@@ -60,12 +60,14 @@ interface AuthContextValue {
   status: AuthStatus;
   user: AuthUser | null;
   signOut: () => Promise<void>;
+  sessionGeneration?: number;
 }
 
 const AuthContext = createContext<AuthContextValue>({
   status: 'initial-loading',
   user: null,
   signOut: async () => {},
+  sessionGeneration: 0,
 });
 
 // If the deferred CDN/api.js scripts never arrive (blocked CDN, script error),
@@ -106,6 +108,8 @@ async function probeActivation() {
   }
 }
 
+let nextAuthEpoch = 0;
+
 function InactiveLearnerPage({ children }: { children: ReactNode }) {
   const routerPath = usePathname();
   const pathname = routerPath ?? (typeof window === 'undefined' ? '' : window.location.pathname);
@@ -129,15 +133,31 @@ export function AuthProvider({
 }) {
   const [status, setStatus] = useState<AuthStatus>('initial-loading');
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [sessionGeneration, setSessionGeneration] = useState(0);
+  const statusRef = useRef<AuthStatus>('initial-loading');
+  const hasAttachedOnceRef = useRef(false);
   const sbRef = useRef<any>(null);
   const confirmedAccountRef = useRef<string | null>(null);
+  const confirmedSessionIdRef = useRef<string | null>(null);
+  const activeAuthRef = useRef<{
+    epoch: number;
+    accountId: string | null;
+    email: string | null;
+    sessionId: string | null;
+  }>({
+    epoch: 0,
+    accountId: null,
+    email: null,
+    sessionId: null,
+  });
   // EXAMROOM-0066 FR-035: the last account seen signed in. Unlike
   // confirmedAccountRef it survives a null session (an expired session is not
   // a sign-out), so an explicit sign-out can still drop that account's copies.
   const lastSignedInAccountRef = useRef<string | null>(null);
   const sessionReadRef = useRef(0);
-  // Set while the user-initiated <aver-chrome> logout owns the navigation.
+  // Set while the user-initiated <aver-chrome> logout or displaced sign-out owns the navigation.
   const chromeSignOutRef = useRef(false);
+  const chromeExplicitSignOutRef = useRef(false);
   // ENROLL-0060 G05-T20: set once a displaced sign-out has started.
   const displacedRef = useRef(false);
   const userRef = useRef<AuthUser | null>(null);
@@ -158,14 +178,65 @@ export function AuthProvider({
   // Single transition point: every signal (initial getSession, refresh events,
   // cross-tab storage sync, chrome sign-out) funnels through here, so a null
   // session can only ever move us to signed-out — the fail-closed direction.
-  const applySession = useCallback((session: any | null) => {
+  const applySession = useCallback((session: any | null, options?: { forceGeneration?: boolean }) => {
     ++sessionReadRef.current; // A newer auth signal supersedes pending reads.
     const nextAccount = typeof session?.user?.id === 'string' ? session.user.id : null;
+    const nextEmail = typeof session?.user?.email === 'string' ? session.user.email : null;
+    const nextSessionId = sessionIdOf(session?.access_token);
     setAuthMeAccount(nextAccount);
     const previousAccount = confirmedAccountRef.current;
+    const previousSessionId = confirmedSessionIdRef.current;
+    const sessionIdentityChanged = Boolean(
+      nextAccount
+      && previousAccount === nextAccount
+      && previousSessionId
+      && nextSessionId
+      && previousSessionId !== nextSessionId,
+    );
+    const switchOccurred =
+      previousAccount !== nextAccount
+      || sessionIdentityChanged
+      || Boolean(options?.forceGeneration)
+      || (Boolean(previousAccount) && (!session || !session.user));
+    if (switchOccurred) {
+      const epoch = ++nextAuthEpoch;
+      activeAuthRef.current = {
+        epoch,
+        accountId: nextAccount,
+        email: nextEmail,
+        sessionId: nextSessionId,
+      };
+      (window as any).__averAuthSessionState = {
+        owner: activeAuthRef,
+        epoch,
+        accountId: nextAccount,
+        sessionId: nextSessionId,
+      };
+      if (nextAccount && (previousAccount !== nextAccount || sessionIdentityChanged)) {
+        displacedRef.current = false;
+        chromeSignOutRef.current = false;
+      }
+      if (typeof window?.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('aver:auth-session-switch', {
+          detail: { epoch, previousAccount, nextAccount, sessionId: nextSessionId },
+        }));
+      }
+    } else {
+      activeAuthRef.current.email = nextEmail;
+      if (nextSessionId && !activeAuthRef.current.sessionId) {
+        activeAuthRef.current.sessionId = nextSessionId;
+        if ((window as any).__averAuthSessionState?.owner === activeAuthRef) {
+          (window as any).__averAuthSessionState = {
+            ...(window as any).__averAuthSessionState,
+            sessionId: nextSessionId,
+          };
+        }
+      }
+    }
     if (previousAccount && previousAccount !== nextAccount) clearLearnerTabDraftAccount(previousAccount);
     else if (!nextAccount) invalidateLearnerTabDraftOwner();
     confirmedAccountRef.current = nextAccount;
+    confirmedSessionIdRef.current = nextAccount ? nextSessionId : null;
     if (inactiveOpenRef.current && inactiveOpenRef.current !== nextAccount) {
       inactiveOpenRef.current = null;
       setInactiveOpenAccount(null);
@@ -192,6 +263,7 @@ export function AuthProvider({
         // a newer auth signal (logout, account switch) supersedes this probe.
         const read = sessionReadRef.current;
         const store = sessionStore();
+        statusRef.current = 'initial-loading';
         setUser(null);
         setStatus('initial-loading');
         void probeActivation().then((decision) => {
@@ -208,50 +280,110 @@ export function AuthProvider({
             setInactiveOpenAccount(accountId);
           }
           activationSettledRef.current = accountId;
-          setUser(signedIn);
+          (window as any).__averAuthRuntimeRevalidating = false;
+          statusRef.current = 'signed-in';
+          setSessionGeneration((g) => g + 1);
+          setUser((prev) => (prev && prev.id === signedIn.id && prev.email === signedIn.email ? prev : signedIn));
           setStatus('signed-in');
         });
         return;
       }
-      setUser(signedIn);
+      (window as any).__averAuthRuntimeRevalidating = false;
+      const shouldBump = Boolean(options?.forceGeneration) || statusRef.current !== 'signed-in' || previousAccount !== accountId || sessionIdentityChanged;
+      statusRef.current = 'signed-in';
+      if (shouldBump) setSessionGeneration((g) => g + 1);
+      setUser((prev) => (prev && prev.id === signedIn.id && prev.email === signedIn.email ? prev : signedIn));
       setStatus('signed-in');
     } else {
-      setUser(null);
+      (window as any).__averAuthRuntimeRevalidating = false;
       // The chrome logout redirects to its canonical '/' itself. Pages react to
       // 'signed-out' with a fail-closed replace('/login') that would run after
       // — and override — that redirect, so hold them in the same
       // private-data-free loading state bfcache re-validation uses.
+      const prevStatus = statusRef.current;
+      statusRef.current = chromeSignOutRef.current ? 'initial-loading' : 'signed-out';
+      const shouldBump = Boolean(options?.forceGeneration) || prevStatus !== statusRef.current || previousAccount !== null;
+      if (shouldBump) setSessionGeneration((g) => g + 1);
+      setUser(null);
       setStatus(chromeSignOutRef.current ? 'initial-loading' : 'signed-out');
     }
   }, [activationGate]);
+
+  useLayoutEffect(() => {
+    if (hasAttachedOnceRef.current && (window as any).__averAuthSessionState?.owner !== activeAuthRef) {
+      statusRef.current = 'initial-loading';
+      setStatus((prev) => (prev === 'initial-loading' ? prev : 'initial-loading'));
+      setUser((prev) => (prev === null ? prev : null));
+    }
+    return () => {
+      if ((window as any).__averAuthSessionState?.owner === activeAuthRef) {
+        (window as any).__averAuthSessionState = null;
+      }
+      statusRef.current = 'initial-loading';
+      setStatus('initial-loading');
+      setUser(null);
+    };
+  }, []);
 
   useEffect(() => {
     let disposed = false;
     let unsubscribe: (() => void) | null = null;
 
-    (async () => {
-      const sb = await waitForSupabase();
-      if (disposed) return;
-      if (!sb) {
-        applySession(null); // fail-closed: auth stack unavailable
-        return;
-      }
+    const attachClient = async (sb: any) => {
+      if (disposed || sbRef.current) return;
       sbRef.current = sb;
+      const isReattach = hasAttachedOnceRef.current;
+      hasAttachedOnceRef.current = true;
+      let reattachForcePending = isReattach;
 
       // Subscribe before the initial read: logout/account changes must win
       // over an older getSession response.
       const { data: sub } = sb.auth.onAuthStateChange((_event: string, session: any) => {
-        if (!disposed) applySession(session ?? null);
+        if (disposed) return;
+        const force = reattachForcePending;
+        reattachForcePending = false;
+        applySession(session ?? null, force ? { forceGeneration: true } : undefined);
       });
       unsubscribe = () => sub?.subscription?.unsubscribe?.();
       const initialRead = ++sessionReadRef.current;
 
       try {
         const { data } = await sb.auth.getSession();
-        if (!disposed && initialRead === sessionReadRef.current) applySession(data?.session ?? null);
+        if (!disposed && initialRead === sessionReadRef.current) {
+          const force = reattachForcePending;
+          reattachForcePending = false;
+          applySession(data?.session ?? null, force ? { forceGeneration: true } : undefined);
+        }
       } catch {
-        if (!disposed && initialRead === sessionReadRef.current) applySession(null); // fail-closed
+        if (!disposed && initialRead === sessionReadRef.current) {
+          const force = reattachForcePending;
+          reattachForcePending = false;
+          applySession(null, force ? { forceGeneration: true } : undefined); // fail-closed
+        }
       }
+    };
+
+    const onRuntimeReady = () => {
+      if (disposed || sbRef.current) return;
+      const getSb = (window as any).getSupabase;
+      const lateSb = typeof getSb === 'function' ? getSb() : null;
+      if (!lateSb) return;
+      window.removeEventListener('aver:supabase-runtime-ready', onRuntimeReady, true);
+      (window as any).__averAuthRuntimeRevalidating = true;
+      statusRef.current = 'initial-loading';
+      setStatus('initial-loading');
+      void attachClient(lateSb);
+    };
+
+    (async () => {
+      const sb = await waitForSupabase();
+      if (disposed) return;
+      if (!sb) {
+        applySession(null); // fail-closed while bridge absent; recover if bridge arrives later
+        window.addEventListener('aver:supabase-runtime-ready', onRuntimeReady, true);
+        return;
+      }
+      await attachClient(sb);
 
       // supabase-js v2 covers refresh outcomes AND cross-tab sync (storage
       // events on its localStorage key): TOKEN_REFRESHED keeps signed-in,
@@ -264,13 +396,17 @@ export function AuthProvider({
     let chromeSignOutFallback: ReturnType<typeof setTimeout> | null = null;
     const clearChromeSignOut = () => {
       chromeSignOutRef.current = false;
+      chromeExplicitSignOutRef.current = false;
       if (chromeSignOutFallback !== null) clearTimeout(chromeSignOutFallback);
       chromeSignOutFallback = null;
     };
     // Announced before the revoke; it never navigates, so the review #762
     // ordering (revoke settles before any sign-out navigation) still holds.
     const onChromeSigningOut = () => {
-      if (!disposed) chromeSignOutRef.current = true;
+      if (!disposed) {
+        chromeExplicitSignOutRef.current = true;
+        chromeSignOutRef.current = true;
+      }
     };
     const onChromeSignedOut = () => {
       if (disposed) return;
@@ -301,15 +437,16 @@ export function AuthProvider({
       // page must fail closed again.
       clearChromeSignOut();
       const read = ++sessionReadRef.current;
+      statusRef.current = 'initial-loading';
       setUser(null);
       setStatus('initial-loading');
       sbRef.current.auth
         .getSession()
         .then(({ data }: any) => {
-          if (!disposed && read === sessionReadRef.current) applySession(data?.session ?? null);
+          if (!disposed && read === sessionReadRef.current) applySession(data?.session ?? null, { forceGeneration: true });
         })
         .catch(() => {
-          if (!disposed && read === sessionReadRef.current) applySession(null);
+          if (!disposed && read === sessionReadRef.current) applySession(null, { forceGeneration: true });
         });
     };
     window.addEventListener('pageshow', onPageShow);
@@ -320,22 +457,94 @@ export function AuthProvider({
     // chrome-logout flag) stops their fail-closed replace('/login') from
     // overriding that navigation.
     const onDisplaced = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        displacedAt?: unknown;
+        authEpoch?: unknown;
+        accountId?: unknown;
+        sessionId?: unknown;
+      }>).detail;
+      // Ignore stale 401 session_displaced notifications originating from a prior
+      // session before React committed the switch (e.g. Account A -> Account B).
+      if (typeof detail?.authEpoch === 'number' && detail.authEpoch !== activeAuthRef.current.epoch) {
+        event.preventDefault();
+        return;
+      }
+      if (detail?.accountId !== undefined && detail.accountId !== activeAuthRef.current.accountId) {
+        event.preventDefault();
+        return;
+      }
+      if (
+        typeof detail?.sessionId === 'string'
+        && activeAuthRef.current.sessionId
+        && detail.sessionId !== activeAuthRef.current.sessionId
+      ) {
+        event.preventDefault();
+        return;
+      }
       event.preventDefault();
       if (disposed || displacedRef.current) return;
       displacedRef.current = true;
       chromeSignOutRef.current = true;
-      const at = (event as CustomEvent<{ displacedAt?: unknown }>).detail?.displacedAt;
+      const expectedEpoch = activeAuthRef.current.epoch;
+      const expectedAccountId = activeAuthRef.current.accountId;
+      const expectedSessionId = activeAuthRef.current.sessionId;
+      const at = detail?.displacedAt;
       void signOutDisplaced({
         client: sbRef.current,
-        email: userRef.current?.email ?? null,
+        email: activeAuthRef.current.email ?? userRef.current?.email ?? null,
         displacedAt: typeof at === 'string' ? at : null,
+        authEpoch: expectedEpoch,
+        accountId: expectedAccountId,
+        sessionId: expectedSessionId,
+        isSessionCurrent: (phase) => {
+          if (disposed) return false;
+          const current = activeAuthRef.current;
+          const sameSid = !expectedSessionId || !current.sessionId || current.sessionId === expectedSessionId;
+          if (current.epoch === expectedEpoch && current.accountId === expectedAccountId && sameSid) {
+            return true;
+          }
+          return (
+            phase === 'before-cleanup'
+            && expectedAccountId !== null
+            && current.accountId === null
+            && current.epoch === expectedEpoch + 1
+          );
+        },
+        onLocalSignedOut: () => {
+          if (disposed) return;
+          const current = activeAuthRef.current;
+          const sameSid = !expectedSessionId || !current.sessionId || current.sessionId === expectedSessionId;
+          if (current.epoch !== expectedEpoch || current.accountId !== expectedAccountId || !sameSid) {
+            return;
+          }
+          applySession(null);
+          document.dispatchEvent(new CustomEvent('av-chrome-signed-out', { bubbles: true, composed: true }));
+        },
+        onAbort: () => {
+          if (
+            !disposed
+            && !chromeExplicitSignOutRef.current
+            && activeAuthRef.current.accountId === null
+            && statusRef.current === 'initial-loading'
+          ) {
+            chromeSignOutRef.current = false;
+            statusRef.current = 'signed-out';
+            setStatus('signed-out');
+          }
+        },
       });
     };
     window.addEventListener(SESSION_DISPLACED_EVENT, onDisplaced);
 
     return () => {
       disposed = true;
+      (window as any).__averAuthRuntimeRevalidating = false;
+      if ((window as any).__averAuthSessionState?.owner === activeAuthRef) {
+        (window as any).__averAuthSessionState = null;
+      }
       unsubscribe?.();
+      sbRef.current = null;
+      window.removeEventListener('aver:supabase-runtime-ready', onRuntimeReady, true);
       clearChromeSignOut();
       document.removeEventListener('av-chrome-signing-out', onChromeSigningOut);
       document.removeEventListener('av-chrome-signed-out', onChromeSignedOut);
@@ -396,7 +605,7 @@ export function AuthProvider({
 
   const inactiveLearner = activationGate && status === 'signed-in' && user && inactiveOpenAccount === user.id;
   return (
-    <AuthContext.Provider value={{ status, user, signOut }}>
+    <AuthContext.Provider value={{ status, user, signOut, sessionGeneration }}>
       {inactiveLearner ? (
         <Suspense fallback={null}>
           <InactiveLearnerPage>{children}</InactiveLearnerPage>

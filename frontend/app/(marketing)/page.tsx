@@ -9,8 +9,10 @@
 // - Library counts and the sample come from the Library API; no number is
 //   typed here. The testimonials block of the sheet (mục 4) is not drawn (no data
 //   source yet, tasks.md T03 "Không làm"), so the sections after it number on.
-// - The free-trial entry (G05-T21) is not wired: the secondary hero button is
-//   the Library reading ("Đọc thử Thư viện miễn phí", FR-021 state (c)).
+// - The free-trial entry (G05-T21, FR-021): the secondary hero button is the
+//   trial while `GET /api/trial/public-config` says it is open; the server HTML
+//   is the Library reading ("Đọc thử Thư viện miễn phí", state (c)) and the
+//   client upgrades it.
 import type { Metadata } from 'next';
 import { connection } from 'next/server';
 import { Suspense, type ReactNode } from 'react';
@@ -31,6 +33,7 @@ import { getHomeSample } from './home-sample';
 import { HomeFaq } from './home-faq';
 import { HomeFrame } from './home-frame';
 import { HomeHeroActions } from './home-hero-actions';
+import { TrialExhaustedLine, TrialLimitText } from './trial-entry';
 import styles from './home.module.css';
 
 export const metadata: Metadata = {
@@ -374,6 +377,7 @@ function LibrarySection() {
       <p className={styles.lead}>
         Đọc và xem miễn phí. Muốn nộp bài để AI chấm thì cần {COMMERCE ? 'đăng ký một khoá' : 'có khoá học'}.
       </p>
+      <TrialLimitText className={styles.lead} lead="Tài khoản miễn phí được chấm thử." />
       {/* While the Library reads load: every shelf, no numbers. */}
       <Suspense fallback={<LibraryShelves summary={null} sample={null} />}>
         <LibraryBody />
@@ -407,6 +411,8 @@ export default function HomePage() {
             <div className={styles.heroActions}>
               <HomeHeroActions coursesHref={coursesTarget} secondaryHref={PUBLIC_HREF.library} secondaryLabel="Đọc thử Thư viện miễn phí" />
             </div>
+            <TrialExhaustedLine className={styles.muted} />
+            <TrialLimitText className={styles.muted} />
             <p className={styles.muted}>Thư viện mở cho mọi người, không cần tài khoản.</p>
           </div>
           <figure className={styles.figure}>

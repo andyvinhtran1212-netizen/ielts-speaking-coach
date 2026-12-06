@@ -145,17 +145,52 @@
     } catch (_) { return null; }
   }
 
-  // Several calls can be refused at once: one announcement per page.
-  var _displacedAnnounced = false;
-  function _announceDisplaced(detail) {
-    if (_displacedAnnounced) return;
-    _displacedAnnounced = true;
+  function _jwtSessionId(accessToken) {
+    try {
+      var payload = String(accessToken || '').split('.')[1];
+      if (!payload) return null;
+      var claims = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
+      return typeof claims.session_id === 'string' && claims.session_id ? claims.session_id : null;
+    } catch (_) { return null; }
+  }
+
+  // Several calls can be refused at once: one announcement per displaced session.
+  var _displacedAnnouncedKey = null;
+  function _displacedScopeKey(originAuth) {
+    if (!originAuth) return '__none__';
+    if (originAuth.hasProvider || originAuth.sessionId) {
+      return String(originAuth.epoch == null ? '' : originAuth.epoch)
+        + '|' + String(originAuth.accountId == null ? '' : originAuth.accountId)
+        + '|' + String(originAuth.sessionId == null ? '' : originAuth.sessionId);
+    }
+    return '__no_provider__';
+  }
+  try {
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('aver:auth-session-switch', function () {
+        _displacedAnnouncedKey = null;
+      });
+    }
+  } catch (_) {}
+
+  function _announceDisplaced(detail, originAuth) {
+    var scopeKey = _displacedScopeKey(originAuth);
+    if (_displacedAnnouncedKey === scopeKey) return;
+    _displacedAnnouncedKey = scopeKey;
     var claimed = false;
     var at = typeof detail.displaced_at === 'string' ? detail.displaced_at : null;
+    var eventDetail = (originAuth && (originAuth.hasProvider || originAuth.sessionId))
+      ? {
+          displacedAt: at,
+          authEpoch: originAuth.epoch,
+          accountId: originAuth.accountId,
+          sessionId: originAuth.sessionId,
+        }
+      : { displacedAt: at };
     try {
       claimed = !window.dispatchEvent(new CustomEvent('aver:session-displaced', {
         cancelable: true,
-        detail: { displacedAt: at },
+        detail: eventDetail,
       }));
     } catch (_) { claimed = false; }
     if (claimed) return;
@@ -257,6 +292,23 @@
       body = versionedSessionBody;
     }
 
+    var _authState = /** @type {any} */ (window).__averAuthSessionState;
+    var _originAuth = _authState
+      ? {
+          hasProvider: true,
+          owner: _authState.owner || null,
+          epoch: _authState.epoch,
+          accountId: _authState.accountId,
+          sessionId: _authState.sessionId || null,
+        }
+      : {
+          hasProvider: false,
+          owner: null,
+          epoch: null,
+          accountId: undefined,
+          sessionId: null,
+        };
+
     var token;
     if (opts && opts.assertSessionOwner) {
       // Bind owner and credential to one snapshot, immediately before dispatch.
@@ -269,6 +321,8 @@
         ? _lastToken
         : await _getAuthToken();
     }
+    var _tokenSid = _jwtSessionId(token);
+    if (_tokenSid && !_originAuth.sessionId) _originAuth.sessionId = _tokenSid;
     var headers = /** @type {Record<string, string>} */ ({});
 
     // ADR-012 §2 — correlation id browser → FastAPI (middleware echoes it;
@@ -325,13 +379,7 @@
     // through to the throw path below. The default (authed) behaviour is
     // unchanged: bounce to login on 401.
     // A settled fetch can still reach this code after a view has cancelled it.
-    var signal = opts && opts.signal;
-    if (response.status === 401 && !(opts && opts.noRedirect) && !(signal && signal.aborted)) {
-      // ENROLL-0060 G05-T20 (FR-052): another device took this learner's
-      // session. Mirrors lib/auth/session-claim.mjs (SESSION_DISPLACED_EVENT /
-      // DISPLACED_LOGIN_PATH). The AuthProvider claims the event, keeps the
-      // page's drafts, signs out locally and goes to the 8c notice; unclaimed
-      // (a page without the provider) → straight to that notice.
+    async function _handleDisplaced401() {
       var displaced = await _displacedDetail(response);
       // Re-check after awaiting the 401 body so a cancellation fired while
       // parsing cannot announce session_displaced or redirect.
@@ -341,10 +389,33 @@
         abortErr.name = 'AbortError';
         throw abortErr;
       }
-      if (displaced) {
-        _announceDisplaced(displaced);
-        return null;
+      if (!displaced) return false;
+      var _curAuth = /** @type {any} */ (window).__averAuthSessionState;
+      if (_originAuth.hasProvider) {
+        if (
+          !_curAuth
+          || (_originAuth.owner && _curAuth.owner !== _originAuth.owner)
+          || _curAuth.epoch !== _originAuth.epoch
+          || _curAuth.accountId !== _originAuth.accountId
+          || (_originAuth.sessionId && _curAuth.sessionId && _curAuth.sessionId !== _originAuth.sessionId)
+        ) {
+          return true;
+        }
+      } else if (_originAuth.sessionId && _curAuth && _curAuth.sessionId && _curAuth.sessionId !== _originAuth.sessionId) {
+        return true;
       }
+      _announceDisplaced(displaced, _originAuth);
+      return true;
+    }
+
+    var signal = opts && opts.signal;
+    if (response.status === 401 && !(opts && opts.noRedirect) && !(signal && signal.aborted)) {
+      // ENROLL-0060 G05-T20 (FR-052): another device took this learner's
+      // session. Mirrors lib/auth/session-claim.mjs (SESSION_DISPLACED_EVENT /
+      // DISPLACED_LOGIN_PATH). The AuthProvider claims the event, keeps the
+      // page's drafts, signs out locally and goes to the 8c notice; unclaimed
+      // (a page without the provider) → straight to that notice.
+      if (await _handleDisplaced401()) return null;
       // The canonical login entry lives at the site root (/login). The
       // previous _appRoot+'login.html' build
       // resolved correctly for /pages/X.html but broke for any deeper
@@ -357,6 +428,8 @@
       // Callers awaiting a bodyless write can distinguish the redirect from
       // its successful 204. Preserve the legacy return for other callers.
       if (!(opts && opts.rejectUnauthorized)) return null;
+    } else if (response.status === 401 && opts && opts.noRedirect && opts.announceDisplaced && !(signal && signal.aborted)) {
+      if (await _handleDisplaced401()) return null;
     }
 
     if (!response.ok) {
@@ -463,8 +536,8 @@
     // which can hold a "/"), plus opts ({noRedirect:true} on public pages).
     /** @template T @param {string} path @param {*} [body] @param {Record<string,string>} [hdrs] @param {*} [opts] @returns {Promise<T>} */
     deleteWith: function (path, body, hdrs, opts) { return _apiRequest('DELETE', path, body, false, hdrs, opts); },
-    // U-07: sign-out drops the keepalive token so no later request reuses it.
-    clearAuthCache: function () { _lastToken = null; },
+    // U-07: sign-out drops the keepalive token and displaced notice key cleanly.
+    clearAuthCache: function () { _lastToken = null; _displacedAnnouncedKey = null; },
   };
 
   // Expose only what the page scripts need

@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { anonymousReadingScope, createCoreOperationTransport, coreOperationHeaders, clearCoreOperationIntents } from '../lib/core-operation-intent.mjs';
 import { clearLearnerTabDraftAccount, invalidateLearnerTabDraftOwner } from '../lib/learner-tab-drafts.mjs';
 import { setAuthMeAccount } from '../lib/auth/auth-me-single-flight.mjs';
+import { sessionIdOf } from '../lib/auth/sign-out-state.mjs';
 import { clearForeignLocalCopies } from '../lib/exam-room/local-copy.mjs';
 
 const HEADER = 'X-Core-Operation-ID';
@@ -240,13 +241,17 @@ test('actual AuthProvider transitions clear account hints without erasing capabi
   const browser = { sessionStorage: store, name: '' };
   const transition = actualHandler('auth', 'applySession', { clearCoreOperationIntents, window: browser,
     activationGate: false, // W-03 gate is exercised in tests/react/auth-activation-gate.test.tsx
-    sessionReadRef: { current: 0 }, confirmedAccountRef: { current: null }, chromeSignOutRef: { current: false },
+    sessionReadRef: { current: 0 }, confirmedAccountRef: { current: null }, confirmedSessionIdRef: { current: null },
+    nextAuthEpoch: 0, sessionIdOf, chromeSignOutRef: { current: false },
+    statusRef: { current: 'initial-loading' },
+    activeAuthRef: { current: { epoch: 0, accountId: null, email: null, sessionId: null } },
+    displacedRef: { current: false },
     inactiveOpenRef: { current: null }, setInactiveOpenAccount() {}, // FR-092 state (G07-T26)
     // EXAMROOM-0066 FR-035 (R162): the exam-room copy sweep runs on window.localStorage, absent here.
     lastSignedInAccountRef: { current: null }, clearForeignLocalCopies,
     clearLearnerTabDraftAccount: account => clearLearnerTabDraftAccount(account, browser),
     invalidateLearnerTabDraftOwner: () => invalidateLearnerTabDraftOwner(browser),
-    setUser() {}, setStatus: value => states.push(value) });
+    setUser() {}, setSessionGeneration() {}, setStatus: value => states.push(value) });
   transition({ user: { id: userId } });
   assert.equal(rows.size, 3);
   assert.ok([...rows.keys()].some(key => key.includes(userId)));
