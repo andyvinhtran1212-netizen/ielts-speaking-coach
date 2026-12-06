@@ -471,3 +471,37 @@ def test_timeline_span_endpoints_distinguish_past_now_and_ongoing():
     past_end, now_end, ongoing_end = span_x2
     assert past_end < now_end == 410 < ongoing_end
     assert 'class="gw-tl-dot gw-tl-dot--open"' in html
+
+
+def test_pilot_five_articles_validate_and_render_figures_cleanly(caplog):
+    import logging
+    from pathlib import Path
+
+    content_root = Path(__file__).resolve().parents[1] / "content"
+    pilot_paths = [
+        content_root / "sentence-structures" / "simple-sentence.md",
+        content_root / "grammar-for-meaning" / "conditionals.md",
+        content_root / "error-clinic" / "subject-verb-agreement.md",
+        content_root / "sentence-structures" / "relative-clauses.md",
+        content_root / "tenses" / "present-perfect.md",
+    ]
+    with caplog.at_level(logging.WARNING, logger="services.grammar_content"):
+        for md_path in pilot_paths:
+            doc = grammar_service._parse_file(md_path)
+            assert doc is not None, f"Failed to parse {md_path}"
+            fig_blocks = [b for b in doc["learning_blocks"] if b.get("type") == "figure"]
+            assert 1 <= len(fig_blocks) <= 4, f"Expected 1..4 figure blocks in {md_path.name}"
+            html = doc["html"]
+            assert html.count("<figure ") == len(fig_blocks)
+            assert "<!-- learning-block:" not in html
+            assert "<script" not in html.lower()
+            for n in range(1, len(fig_blocks) + 1):
+                assert f'id="fig-{n}"' in html
+                assert f"<strong>Hình {n}.</strong>" in html
+                assert f'href="#fig-{n}"' in html
+            assert 'role="img"' in html
+            assert 'aria-label="' in html
+            assert 'lang="en"' in html
+    assert not [rec for rec in caplog.records if rec.name == "services.grammar_content"], (
+        f"Unexpected grammar_content warnings: {[r.message for r in caplog.records]}"
+    )

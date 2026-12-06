@@ -87,6 +87,51 @@ learning_blocks:
       - label: Nơi hoặc thời gian
         value: where · when
         note: non-defining clause cần dấu phẩy và không dùng that
+  - id: relative-noun-phrase-fig
+    type: figure
+    figure: noun-phrase
+    title: Mệnh đề quan hệ đứng sau danh từ chính để xác định nghĩa
+    alt_vi: Danh từ chính student đứng sau mạo từ The và được mở rộng bởi mệnh đề quan hệ who won the prize trước động từ is from my class.
+    lang: en
+    before:
+      - text: The
+        label_vi: mạo từ xác định
+    head: student
+    after:
+      - text: who won the prize
+        n: 1
+    verb:
+      text: is from my class
+      note_vi: động từ chính chia theo student
+    inner:
+      text: who won the prize
+      head: who
+  - id: relative-clause-levels-fig
+    type: figure
+    figure: clause-levels
+    title: Tách mệnh đề chính và mệnh đề quan hệ không xác định
+    alt_vi: Câu gồm mệnh đề chính My sister is visiting next week ở tầng 1 và mệnh đề quan hệ bổ sung who lives in London ở tầng 2.
+    lang: en
+    sentence: "My sister, who lives in London, is visiting next week."
+    levels:
+      - level: 1
+        parts:
+          - text: My sister
+            role: S
+          - text: is visiting
+            role: V
+          - text: next week
+            role: A
+        note_vi: "mệnh đề chính vẫn trọn nghĩa khi bỏ phần giữa hai dấu phẩy"
+      - level: 2
+        parts:
+          - text: who
+            role: S
+          - text: lives
+            role: V
+          - text: in London
+            role: A
+        note_vi: "mệnh đề quan hệ không xác định (non-defining), bắt buộc có dấu phẩy"
 ---
 
 <!-- learning-block: relative-clause-reference -->
@@ -113,6 +158,10 @@ Mệnh đề quan hệ (Relative Clause) là một mệnh đề phụ đứng ng
 - The student **who won the prize** is from my class. (mô tả "student" nào)
 - The book **that I borrowed** was very interesting. (mô tả cuốn sách nào)
 - This is the city **where I was born**. (mô tả thành phố)
+
+Xem vị trí mệnh đề quan hệ trong cấu trúc cụm danh từ ở [Hình 1](#fig-1).
+
+<!-- learning-block: relative-noun-phrase-fig -->
 
 ## Tại sao quan trọng
 
@@ -184,6 +233,10 @@ Cung cấp thông tin **bổ sung** (có thể bỏ mà không ảnh hưởng đ
 
 ❌ My sister, that lives in London, is visiting. (sai — dùng "that" trong non-defining)
 ✅ My sister, **who** lives in London, is visiting.
+
+Xem cấu trúc hai tầng mệnh đề khi tách phần bổ sung thông tin ở [Hình 2](#fig-2).
+
+<!-- learning-block: relative-clause-levels-fig -->
 
 ## Whose — sở hữu
 
