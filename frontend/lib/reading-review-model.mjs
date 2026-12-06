@@ -150,6 +150,7 @@ export function normalizeReadingReview(payload) {
     selfPracticeEligible: payload.self_practice_eligible === true,
     testId: text(payload.test_id),
     title: text(payload.title) || text(payload.test_id) || 'Chữa bài Reading',
+    module: text(payload.module) || null,
     preview,
     contextSource: payload.context_source && typeof payload.context_source === 'object' ? payload.context_source : null,
     webExplanationAccess: payload.web_explanation_access && typeof payload.web_explanation_access === 'object' ? payload.web_explanation_access : null,

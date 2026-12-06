@@ -692,7 +692,11 @@ export function ReadingReviewWorkspace() {
       <div className="rr-topbar__right">
         {data?.preview ? <p className="rr-preview-banner" role="status">XEM TRƯỚC — chưa ai làm bài này. Ô trả lời để trống và không có điểm; đáp án + giải thích là thật.</p> : null}
         {data && !data.preview ? <div className="rr-topbar-summary" aria-live="polite">
-          <span className="rr-topbar-summary__band"><small>Ước tính</small>Band {data.bandEstimate ?? '—'}</span>
+          {data.module === 'general_training' && data.bandEstimate == null ? (
+            <span className="rr-topbar-summary__band"><small>General Training</small>Điểm thô {data.score ?? '—'}/{data.maxScore}</span>
+          ) : (
+            <span className="rr-topbar-summary__band"><small>Ước tính</small>Band {data.bandEstimate ?? '—'}</span>
+          )}
           <span className="rr-topbar-summary__score"><small>Kết quả</small>{data.score ?? '—'}/{data.maxScore} câu</span>
         </div> : null}
         {skills.length ? <div className="rr-skills" aria-label="Phân bố kỹ năng">{skills.map((skill: any) => <span

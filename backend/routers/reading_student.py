@@ -1748,6 +1748,7 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
 
     return {
         "attempt_id":         attempt_id,
+        "module":             test_row.get("module") or "academic",
         "score":              result["score"],
         "max_score":          result["max_score"],
         "band_estimate":      result["band_estimate"],
@@ -1915,6 +1916,7 @@ def _assemble_reading_review(
         "status":           attempt.get("status"),
         "test_id":          test_row.get("test_id"),
         "title":            test_row.get("title"),
+        "module":           test_row.get("module") or "academic",
         "self_practice_eligible": (
             _can_self_practice_reading_sync(attempt, test_row)
             if check_self_practice else False

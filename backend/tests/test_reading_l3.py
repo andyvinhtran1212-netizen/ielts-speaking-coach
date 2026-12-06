@@ -273,6 +273,13 @@ def test_band_estimate_general_training_is_phase_b_none():
     # Phase-B gate per Sprint 20.5 commission: GT returns None until its own
     # table ships, so the API surfaces the gap rather than mis-estimating.
     assert band_estimate(35, module="general_training") is None
+    assert band_estimate(38, module="general_training") is None
+    key = [{"q_num": i, "answer": "A", "skill_tag": "detail", "passage_order": 1} for i in range(1, 41)]
+    ans = [{"q_num": i, "user_answer": "A" if i <= 38 else "B"} for i in range(1, 41)]
+    graded = grade_attempt(ans, key, module="general_training")
+    assert graded["score"] == 38
+    assert graded["max_score"] == 40
+    assert graded["band_estimate"] is None
 
 
 # ── Grader: rollups + grade_attempt ───────────────────────────────────
