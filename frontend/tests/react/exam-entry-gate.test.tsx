@@ -8,6 +8,9 @@ const nav = vi.hoisted(() => ({ query: 'code=MOCK-01' }));
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(nav.query),
 }));
+vi.mock('next/link', () => ({
+  default: ({ href, children, ...rest }: any) => <a href={href} {...rest}>{children}</a>,
+}));
 const auth = vi.hoisted(() => ({
   status: 'signed-in',
   user: { id: 'learner-1', email: 'learner@example.test' } as { id: string; email: string } | null,
@@ -19,10 +22,16 @@ vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => tru
 vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
 
 import { ListeningTestSession } from '@/app/(authed-listening-player)/listening/test/session/listening-test-session';
+import {
+  resolveOuterViewportWindow,
+  verifyServerAuthorizedMockSection,
+} from '@/lib/use-full-test-gate';
 import { MockExamRunner } from '@/app/(authed-mock-exam)/mock-exam/mock-exam-runner';
 import { ReadingExamSession } from '@/app/(authed-reading-player)/reading/exam/session/reading-exam-session';
 import { SpeakingBehavior } from '@/app/(authed-speaking)/speaking/speaking-behavior';
 import { SpeakingShell } from '@/app/(authed-speaking)/speaking/page-shell';
+import { PracticePageShell } from '@/app/(authed-practice)/practice/session/practice-page-shell';
+import { SpeakingPlayerController } from '@/lib/speaking-player-controller.mjs';
 import { ExamEntryGate } from '@/components/exam-room/exam-entry-gate';
 import { ExamRoomShell } from '@/components/exam-room/exam-room-shell';
 import type { ExamRoomShellProps } from '@/components/exam-room/types';
@@ -251,6 +260,26 @@ describe('MockExamRunner full-test phone gate', () => {
     });
   });
 
+  it('shows alreadyRunning copy when /api/mock-exams reports scheduled exam in progress at 390px with 0 POST /sittings (Q29)', async () => {
+    setViewportWidth(390);
+    nav.query = 'code=SCHED-01';
+    const post = vi.fn(async () => ({}));
+    const postWith = vi.fn(async () => ({}));
+    const getWith = vi.fn(async (path: string) => {
+      if (path === '/api/mock-exams') {
+        return {
+          exams: [{ id: 'ex-s1', code: 'SCHED-01', title: 'Scheduled Mock', exam_mode: 'sequential', active_section: 'listening' }],
+        };
+      }
+      return sittingState();
+    });
+    (window as any).api = { get: getWith, getWith, post, postWith };
+
+    render(<MockExamRunner />);
+    expect(await screen.findByText(/This exam is already running\. Open it on a computer or tablet now\./)).toBeTruthy();
+    expect(postWith.mock.calls.filter((c) => String(c[0]).includes('/sittings'))).toHaveLength(0);
+  });
+
   it('resumes ?sitting=sit-1 at 390px with 0 POST /sittings and keeps active sitting open on 1024 -> 390 shrink (Q28/FR-052)', async () => {
     setViewportWidth(1024);
     nav.query = 'code=MOCK-01';
@@ -277,6 +306,234 @@ describe('MockExamRunner full-test phone gate', () => {
     await screen.findByText('Mock test · Mock Exam 01');
     expect(await screen.findByText(/Your screen is now narrower than 768 pixels/)).toBeTruthy();
     expect(resumePost.mock.calls.filter((c) => String(c[0]).split('?')[0].endsWith('/sittings'))).toHaveLength(0);
+  });
+
+  it('continues a running mock sitting at 390px into Reading/Listening with no prior section attempt, keeping 0 new sittings (Q28)', async () => {
+    setViewportWidth(1024);
+    nav.query = 'code=MOCK-01';
+    let currentSection: 'listening' | 'reading' = 'listening';
+    const sittingPayload = () => ({
+      sitting: {
+        id: 'sit-q28',
+        user_id: 'learner-1',
+        status: 'lrw_in_progress',
+        listening_attempt_id: 'att-l-done',
+        reading_attempt_id: null,
+        listening_submitted_at: currentSection === 'reading' ? '2026-12-06T03:00:00Z' : null,
+        reading_submitted_at: null,
+        writing_submitted_at: null,
+        writing_submission: { task1: { text: '' }, task2: { text: '' } },
+      },
+      exam: {
+        code: 'MOCK-01',
+        reading_title: 'Mock Exam Q28',
+        reading_test_code: 'read-full',
+        listening_test_id: 'listen-full',
+        writing_minutes: 60,
+        review_sla_days: 3,
+      },
+      exam_mode: 'sequential',
+      active_section: currentSection,
+      section_time_left_seconds: 1800,
+      section_duration_seconds: 3600,
+    });
+    const postWith = vi.fn(async (path: string) => (path.split('?')[0].endsWith('/sittings') ? { id: 'sit-q28', created: true } : {}));
+    const getWith = vi.fn(async () => sittingPayload());
+    (window as any).api = { get: getWith, getWith, post: vi.fn(async () => ({})), postWith };
+
+    render(<MockExamRunner />);
+    await screen.findByText('Mock test · Mock Exam Q28');
+    const listeningIframe = await screen.findByTitle('listening test') as HTMLIFrameElement;
+    expect(listeningIframe.getAttribute('src')).toContain('sitting_id=sit-q28');
+    expect(listeningIframe.getAttribute('src')).toContain('mock_embed=1');
+
+    await act(async () => {
+      setViewportWidth(390);
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(await screen.findByText(/Your screen is now narrower than 768 pixels/)).toBeTruthy();
+
+    // Advance sitting to Reading (no reading attempt created yet), staying at 390px.
+    currentSection = 'reading';
+    cleanup();
+    setViewportWidth(390);
+    nav.query = 'sitting=sit-q28';
+    const readingRunnerPost = vi.fn(async () => ({}));
+    (window as any).api = { get: getWith, getWith, post: vi.fn(async () => ({})), postWith: readingRunnerPost };
+    render(<MockExamRunner />);
+    await screen.findByText('Mock test · Mock Exam Q28');
+    const readingIframe = await screen.findByTitle('reading test') as HTMLIFrameElement;
+    expect(readingIframe.getAttribute('src')).toContain('test_id=read-full');
+    expect(readingIframe.getAttribute('src')).toContain('sitting_id=sit-q28');
+    expect(readingRunnerPost.mock.calls.filter((c) => String(c[0]).split('?')[0].endsWith('/sittings'))).toHaveLength(0);
+
+    // Mount the embedded Reading player with no prior Reading attempt at 390px:
+    // server sitting state authorizes entry in the running sitting (`purpose: 'mock_delivery'`).
+    cleanup();
+    setViewportWidth(390);
+    window.history.replaceState(null, '', readingIframe.getAttribute('src')!);
+    let readingStarted = false;
+    const readingPosts: unknown[] = [];
+    const readingPostWith = vi.fn(async (path: string, body: unknown) => {
+      const cleanPath = path.split('?')[0];
+      if (cleanPath.endsWith('/attempts')) {
+        readingStarted = true;
+        readingPosts.push({ path, body });
+        return { attempt_id: 'att-r-q28', renderer_affinity: 'next' };
+      }
+      if (cleanPath.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+      return {};
+    });
+    const readingGetWith = vi.fn(async (path: string) => {
+      const cleanPath = path.split('?')[0];
+      if (cleanPath.endsWith('/api/mock-exams/sittings/sit-q28')) return sittingPayload();
+      if (cleanPath.endsWith('/boot')) {
+        return {
+          test: READING_PAPER('full'),
+          in_progress: readingStarted
+            ? {
+                attempt_id: 'att-r-q28',
+                attempt_purpose: 'mock_delivery',
+                mock_sitting_id: 'sit-q28',
+                started_at: new Date().toISOString(),
+                time_limit_minutes: 60,
+                answers: [],
+                renderer_affinity: 'next',
+              }
+            : null,
+        };
+      }
+      if (cleanPath.endsWith('/review-flags')) return { attempt_id: 'att-r-q28', protocol: 'question-cas-v1', review_flags: [] };
+      return {};
+    });
+    (window as any).MockHook = { attach: vi.fn(async () => {}) };
+    (window as any).api = { get: readingGetWith, getWith: readingGetWith, post: vi.fn(async () => ({})), postWith: readingPostWith, patchWith: vi.fn(async () => ({})) };
+    render(<ReadingExamSession />);
+    await screen.findByLabelText('Answer 1');
+    expect(screen.queryByText('Full tests cannot be taken on a phone')).toBeNull();
+    expect(readingPosts).toHaveLength(1);
+    expect((readingPosts[0] as any).body).toMatchObject({ purpose: 'mock_delivery', mock_sitting_id: 'sit-q28' });
+
+    // Embedded Listening with no prior Listening attempt also enters at 390px when server confirms live sitting.
+    cleanup();
+    currentSection = 'listening';
+    setViewportWidth(390);
+    window.history.replaceState(null, '', listeningIframe.getAttribute('src')!);
+    let listeningStarted = false;
+    const listeningPosts: unknown[] = [];
+    const listeningAttemptObj = {
+      attempt_id: 'att-l-q28',
+      started_at: new Date().toISOString(),
+      time_limit_minutes: 30,
+      answers: [],
+      renderer_affinity: 'next',
+      attempt_purpose: 'mock_delivery',
+      mock_sitting_id: 'sit-q28',
+    };
+    const listeningGet = vi.fn(async (path: string) => {
+      const cleanPath = path.split('?')[0];
+      if (cleanPath.endsWith('/api/mock-exams/sittings/sit-q28')) return sittingPayload();
+      if (cleanPath.includes('/in-progress')) return { attempt: listeningStarted ? listeningAttemptObj : null };
+      return LISTENING_PAPER('full');
+    });
+    const listeningGetWith = vi.fn(async (path: string) => {
+      const cleanPath = path.split('?')[0];
+      if (cleanPath.endsWith('/review-flags')) return { attempt_id: 'att-l-q28', protocol: 'question-cas-v1', review_flags: [] };
+      if (cleanPath.includes('/in-progress')) return { attempt: listeningStarted ? listeningAttemptObj : null };
+      return {};
+    });
+    const listeningPostWith = vi.fn(async (path: string, body: unknown) => {
+      const cleanPath = path.split('?')[0];
+      if (cleanPath.endsWith('/attempts')) {
+        listeningStarted = true;
+        listeningPosts.push({ path, body });
+        return { attempt_id: 'att-l-q28', renderer_affinity: 'next' };
+      }
+      if (cleanPath.endsWith('/write-lease')) throw Object.assign(new Error('Not found'), { status: 404 });
+      return {};
+    });
+    (window as any).api = {
+      get: listeningGet,
+      getWith: listeningGetWith,
+      post: vi.fn(async (p: string) => (p.endsWith('/renderer-affinity') ? { renderer_affinity: 'next' } : {})),
+      postWith: listeningPostWith,
+      patchWith: vi.fn(async () => ({})),
+    };
+    render(<ListeningTestSession />);
+    await screen.findByLabelText('Answer 1');
+    expect(screen.queryByText('Full tests cannot be taken on a phone')).toBeNull();
+    expect(listeningPosts).toHaveLength(1);
+    expect((listeningPosts[0] as any).body).toMatchObject({ purpose: 'mock_delivery', mock_sitting_id: 'sit-q28' });
+  });
+
+  it('uses outer viewport width for embedded players at the 768px tablet boundary and rejects unstarted mock sittings at 390px', async () => {
+    const paddedIframeWindow = { innerWidth: 736, top: { innerWidth: 768 }, parent: { innerWidth: 768 } } as unknown as Window;
+    expect(resolveOuterViewportWindow(paddedIframeWindow, false).innerWidth).toBe(736);
+    expect(resolveOuterViewportWindow(paddedIframeWindow, true).innerWidth).toBe(768);
+
+    const waitingSittingOk = await verifyServerAuthorizedMockSection({
+      sittingId: 'sit-wait',
+      section: 'reading',
+      paperId: 'read-full',
+      get: async () => ({
+        sitting: { id: 'sit-wait', user_id: 'learner-1', status: 'registered', writing_submission: { task1: { text: '' }, task2: { text: '' } } },
+        exam: { reading_test_code: 'read-full', listening_test_id: 'listen-full' },
+        exam_mode: 'sequential',
+        active_section: 'not_started',
+      }),
+    });
+    expect(waitingSittingOk).toBe(false);
+
+    // At 768px boundary, embedded Reading and embedded Listening both auto-start with 0 phone block.
+    setViewportWidth(768);
+    window.history.replaceState(null, '', '/reading/exam/session?test_id=read-full&sitting_id=sit-768&mock_embed=1&from=mock');
+    let rStarted = false;
+    const rPosts: unknown[] = [];
+    const rGetWith = vi.fn(async (path: string) => {
+      const cleanPath = path.split('?')[0];
+      if (cleanPath.endsWith('/boot')) {
+        return {
+          test: READING_PAPER('full'),
+          in_progress: rStarted
+            ? { attempt_id: 'att-r-768', attempt_purpose: 'mock_delivery', mock_sitting_id: 'sit-768', started_at: new Date().toISOString(), time_limit_minutes: 60, answers: [], renderer_affinity: 'next' }
+            : null,
+        };
+      }
+      if (cleanPath.endsWith('/review-flags')) return { attempt_id: 'att-r-768', protocol: 'question-cas-v1', review_flags: [] };
+      return {};
+    });
+    const rPostWith = vi.fn(async (path: string) => {
+      const cleanPath = path.split('?')[0];
+      if (cleanPath.endsWith('/attempts')) { rStarted = true; rPosts.push(path); return { attempt_id: 'att-r-768', renderer_affinity: 'next' }; }
+      if (cleanPath.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+      return {};
+    });
+    (window as any).MockHook = { attach: vi.fn(async () => {}) };
+    (window as any).api = { get: rGetWith, getWith: rGetWith, post: vi.fn(async () => ({})), postWith: rPostWith, patchWith: vi.fn(async () => ({})) };
+    render(<ReadingExamSession />);
+    await screen.findByLabelText('Answer 1');
+    expect(rPosts).toHaveLength(1);
+    expect(screen.queryByText('Full tests cannot be taken on a phone')).toBeNull();
+
+    cleanup();
+    setViewportWidth(768);
+    window.history.replaceState(null, '', '/listening/test/session?id=listen-full&sitting_id=sit-768&mock_embed=1&from=mock');
+    let lStarted = false;
+    const lPosts: unknown[] = [];
+    const lAttempt = { attempt_id: 'att-l-768', started_at: new Date().toISOString(), time_limit_minutes: 30, answers: [], renderer_affinity: 'next', attempt_purpose: 'mock_delivery', mock_sitting_id: 'sit-768' };
+    const lGet = vi.fn(async (path: string) => (path.includes('/in-progress') ? { attempt: lStarted ? lAttempt : null } : LISTENING_PAPER('full')));
+    const lGetWith = vi.fn(async (path: string) => (path.endsWith('/review-flags') ? { attempt_id: 'att-l-768', protocol: 'question-cas-v1', review_flags: [] } : { attempt: lStarted ? lAttempt : null }));
+    const lPostWith = vi.fn(async (path: string) => {
+      const cleanPath = path.split('?')[0];
+      if (cleanPath.endsWith('/attempts')) { lStarted = true; lPosts.push(path); return { attempt_id: 'att-l-768', renderer_affinity: 'next' }; }
+      if (cleanPath.endsWith('/write-lease')) throw Object.assign(new Error('Not found'), { status: 404 });
+      return {};
+    });
+    (window as any).api = { get: lGet, getWith: lGetWith, post: vi.fn(async (p: string) => (p.endsWith('/renderer-affinity') ? { renderer_affinity: 'next' } : {})), postWith: lPostWith, patchWith: vi.fn(async () => ({})) };
+    render(<ListeningTestSession />);
+    await screen.findByLabelText('Answer 1');
+    expect(lPosts).toHaveLength(1);
+    expect(screen.queryByText('Full tests cannot be taken on a phone')).toBeNull();
   });
 });
 
@@ -506,5 +763,27 @@ describe('Speaking full-test phone gate', () => {
       const sessionStarts = postWith.mock.calls.filter((c) => c[0] === '/sessions' && (c[1] as any)?.mode === 'test_full');
       expect(sessionStarts).toHaveLength(1);
     });
+  });
+
+  it('shows FullTestNarrowNotice on /practice/session only during active test_full and never during practice (FR-052/FR-053)', async () => {
+    setViewportWidth(390);
+    const fullPlayer = new SpeakingPlayerController({ document });
+    fullPlayer.currentState = 'prep';
+    fullPlayer.updateView('frame', { examRoomMode: true, examRoomSessionMode: 'test_full' });
+    fullPlayer.updateView('prep', { inlineRecordingVisible: true });
+
+    render(<PracticePageShell player={fullPlayer as any} />);
+    await screen.findByRole('timer');
+    expect(await screen.findByText(/Your screen is now narrower than 768 pixels/)).toBeTruthy();
+
+    cleanup();
+    const practicePlayer = new SpeakingPlayerController({ document });
+    practicePlayer.currentState = 'prep';
+    practicePlayer.updateView('frame', { examRoomMode: true, examRoomSessionMode: 'practice' });
+    practicePlayer.updateView('prep', { inlineRecordingVisible: true });
+
+    render(<PracticePageShell player={practicePlayer as any} />);
+    await screen.findByRole('timer');
+    expect(screen.queryByText(/Your screen is now narrower than 768 pixels/)).toBeNull();
   });
 });

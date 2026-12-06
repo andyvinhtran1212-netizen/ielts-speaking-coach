@@ -41,7 +41,7 @@ import { ExamEntryGate } from '@/components/exam-room/exam-entry-gate';
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
 import type { ExamRoomQuestion, ExamRoomSaveStatus, ExamRoomSection, ExamRoomSession, ExamRoomSubmitOutcome } from '@/components/exam-room/types';
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
-import { useFullTestGate } from '@/lib/use-full-test-gate';
+import { useFullTestGate, useLiveMockSectionAuthorization } from '@/lib/use-full-test-gate';
 import type * as ReadingRoomModule from './reading-exam-room';
 import type { ReadingAskItem } from './reading-exam-room';
 
@@ -825,7 +825,25 @@ export function ReadingExamSession() {
   );
   const canResumeOnPhone = Boolean(resumeAvailable && attempt?.submit_deadline_passed !== true);
   const readingAttemptActive = Boolean(attempt?.attempt_id && ['inprogress', 'submitting'].includes(phase));
-  const phoneGate = useFullTestGate({ attemptActive: readingAttemptActive });
+  const phoneGate = useFullTestGate({
+    attemptActive: readingAttemptActive,
+    preferOuterViewport: Boolean(params?.mockEmbed),
+  });
+  const shouldCheckLiveMock = Boolean(
+    params?.sittingId
+    && isFullReadingEntry
+    && !canResumeOnPhone
+    && phoneGate.decision === 'blocked',
+  );
+  const liveMockAuth = useLiveMockSectionAuthorization({
+    enabled: shouldCheckLiveMock,
+    sittingId: params?.sittingId,
+    section: 'reading',
+    paperId: test?.test_id || params?.testId,
+  });
+  const mockSectionPermitted = liveMockAuth === 'authorized';
+  const mockSectionChecking = shouldCheckLiveMock && (liveMockAuth === 'idle' || liveMockAuth === 'checking');
+  const allowNarrowSectionEntry = phoneGate.decision === 'allowed' || mockSectionPermitted;
   const guarded = roomOn && !params?.adminPreview && !params?.mockEmbed;
   guardedRef.current = guarded;
   const writeAllowed = !guarded || canWrite;
@@ -1234,9 +1252,9 @@ export function ReadingExamSession() {
   }, [admissionRequired, anonHeaders, boot, enterAttempt, params, passwordHeaders, resumeAvailable, user?.id]);
 
   const startFreshIfAllowed = useCallback((opts?: { keepScreen?: boolean; previousId?: string; forceFresh?: boolean }): Promise<boolean | 'unreachable'> => {
-    if (isFullReadingEntry && phoneGate.decision !== 'allowed') return Promise.resolve(false);
+    if (isFullReadingEntry && !allowNarrowSectionEntry) return Promise.resolve(false);
     return startFresh(opts);
-  }, [isFullReadingEntry, phoneGate.decision, startFresh]);
+  }, [allowNarrowSectionEntry, isFullReadingEntry, startFresh]);
 
   const retryFromResult = useCallback(async () => {
     const loaded = await bootWithRecovery();
@@ -1245,15 +1263,15 @@ export function ReadingExamSession() {
       && !params?.adminPreview
       && loaded?.test?.test_type === 'full',
     );
-    if (loaded && !loaded.inProgress && (!loadedFull || phoneGate.decision === 'allowed')) await startFresh();
-  }, [bootWithRecovery, params?.adminPreview, params?.classItem, phoneGate.decision, startFresh]);
+    if (loaded && !loaded.inProgress && (!loadedFull || allowNarrowSectionEntry)) await startFresh();
+  }, [allowNarrowSectionEntry, bootWithRecovery, params?.adminPreview, params?.classItem, startFresh]);
 
   useEffect(() => {
     if (phase !== 'prestart' || !params?.mockEmbed || autoEnteredMockRef.current) return;
-    if (isFullReadingEntry && !canResumeOnPhone && phoneGate.decision !== 'allowed') return;
+    if (isFullReadingEntry && !canResumeOnPhone && !mockSectionPermitted && (phoneGate.decision !== 'allowed' || mockSectionChecking)) return;
     autoEnteredMockRef.current = true;
     if (resumeAvailable) resume(); else void startFreshIfAllowed();
-  }, [canResumeOnPhone, isFullReadingEntry, params?.mockEmbed, phase, phoneGate.decision, resume, resumeAvailable, startFreshIfAllowed]);
+  }, [canResumeOnPhone, isFullReadingEntry, mockSectionChecking, mockSectionPermitted, params?.mockEmbed, phase, phoneGate.decision, resume, resumeAvailable, startFreshIfAllowed]);
 
   const updateAnswer = useCallback((qNum: number, value: string) => {
     if (collectionFrozenRef.current || (guardedRef.current && !canWriteRef.current)) return;
@@ -1703,7 +1721,9 @@ export function ReadingExamSession() {
     }} />;
     if (phase === 'prestart' && admissionRequired) return (
       <ExamEntryGate
-        enabled={isFullReadingEntry}
+        enabled={isFullReadingEntry && !mockSectionPermitted}
+        measuring={mockSectionChecking}
+        preferOuterViewport={Boolean(params?.mockEmbed)}
         alreadyRunning
         surface="/reading/exam/session"
         backHref={backHref}
@@ -1730,7 +1750,7 @@ export function ReadingExamSession() {
           backHref={backHref}
           resumeAvailable={resumeAvailable}
           overdue={resumeAvailable && attempt?.submit_deadline_passed === true}
-          allowNewAttempt={!(isFullReadingEntry && phoneGate.decision !== 'allowed')}
+          allowNewAttempt={!(isFullReadingEntry && !allowNarrowSectionEntry)}
           onResume={resume}
           onStart={async () => {
             const outcome = await startFreshIfAllowed({ keepScreen: resumeAvailable && attempt?.submit_deadline_passed !== true, previousId: attempt?.attempt_id });
@@ -1739,10 +1759,12 @@ export function ReadingExamSession() {
           }}
         />
       );
-      if (isFullReadingEntry && !canResumeOnPhone) {
+      if (isFullReadingEntry && !canResumeOnPhone && !mockSectionPermitted) {
         return (
           <ExamEntryGate
             enabled
+            measuring={mockSectionChecking}
+            preferOuterViewport={Boolean(params?.mockEmbed)}
             surface="/reading/exam/session"
             backHref={backHref}
             backLabel="Back to Reading"
@@ -1777,7 +1799,7 @@ export function ReadingExamSession() {
         : unsavedPending ? { state: 'saving', lastSavedAt: lastSavedAt ?? undefined }
           : lastSavedAt ? { state: 'saved', lastSavedAt } : { state: 'idle' };
     const preview = !!params.adminPreview;
-    const isFullTest = roomFullTest;
+    const isFullTest = roomFullTest && !params.classItem;
     return (
       <ReadingWriteContext.Provider value={writeAllowed}>
         <ReadingExamRoom
@@ -1895,7 +1917,9 @@ export function ReadingExamSession() {
       </main> : null}
       {phase === 'prestart' && admissionRequired ? (
         <ExamEntryGate
-          enabled={isFullReadingEntry}
+          enabled={isFullReadingEntry && !mockSectionPermitted}
+          measuring={mockSectionChecking}
+          preferOuterViewport={Boolean(params?.mockEmbed)}
           alreadyRunning
           surface="/reading/exam/session"
           backHref={backHref}
@@ -1912,7 +1936,9 @@ export function ReadingExamSession() {
       ) : null}
       {phase === 'prestart' && test ? (
         <ExamEntryGate
-          enabled={isFullReadingEntry && !canResumeOnPhone}
+          enabled={isFullReadingEntry && !canResumeOnPhone && !mockSectionPermitted}
+          measuring={mockSectionChecking}
+          preferOuterViewport={Boolean(params?.mockEmbed)}
           surface="/reading/exam/session"
           backHref={backHref}
           backLabel="Back to Reading"
@@ -1927,7 +1953,7 @@ export function ReadingExamSession() {
               <div className="reading-next-prestart-actions">
                 <a className="exam-btn" href={backHref}>← Back</a>
                 {resumeAvailable ? <button className="exam-btn exam-btn--primary" type="button" onClick={resume}>Resume test</button> : null}
-                {!(isFullReadingEntry && phoneGate.decision !== 'allowed') ? (
+                {!(isFullReadingEntry && !allowNarrowSectionEntry) ? (
                   <button className="exam-btn" type="button" onClick={() => {
                     if (!resumeAvailable || window.confirm('Your current attempt will be discarded and replaced. Start a new attempt?')) void startFreshIfAllowed();
                   }}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</button>

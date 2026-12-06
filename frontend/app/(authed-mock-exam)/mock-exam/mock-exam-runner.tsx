@@ -782,6 +782,7 @@ export function MockExamRunner() {
 
   const sittingActive = Boolean(params.value?.sittingId || state?.sitting?.id);
   const phoneGate = useFullTestGate({ attemptActive: sittingActive });
+  const [scheduledAlreadyRunning, setScheduledAlreadyRunning] = useState(false);
 
   stateRef.current = state;
   const view = state ? mockExamView(state) : 'loading';
@@ -893,6 +894,48 @@ export function MockExamRunner() {
     });
     return () => { disposed = true; };
   }, [params.error]);
+
+  useEffect(() => {
+    const code = params.value?.code;
+    if (
+      status !== 'signed-in'
+      || params.error
+      || !code
+      || params.value?.sittingId
+      || state
+      || phoneGate.decision !== 'blocked'
+    ) {
+      setScheduledAlreadyRunning(false);
+      return undefined;
+    }
+    let disposed = false;
+    void (async () => {
+      try {
+        const ready = await whenGlobalReady(
+          () => typeof window.api?.getWith === 'function' || typeof window.api?.get === 'function',
+          'window.api (mock exam list)',
+        );
+        if (!ready || disposed) return;
+        const read = typeof window.api?.getWith === 'function' ? window.api.getWith : window.api?.get;
+        const payload = await read?.('/api/mock-exams') as { exams?: Array<Record<string, unknown>> } | null;
+        if (disposed || !Array.isArray(payload?.exams)) return;
+        const targetCode = code.trim().toUpperCase();
+        const match = payload.exams.find((item) => String(item?.code || '').trim().toUpperCase() === targetCode);
+        const running = Boolean(
+          match
+          && match.exam_mode !== 'retake'
+          && typeof match.active_section === 'string'
+          && match.active_section.trim()
+          && match.active_section !== 'not_started'
+          && match.active_section !== 'done',
+        );
+        if (!disposed) setScheduledAlreadyRunning(running);
+      } catch {
+        if (!disposed) setScheduledAlreadyRunning(false);
+      }
+    })();
+    return () => { disposed = true; };
+  }, [params.error, params.value, phoneGate.decision, state, status]);
 
   useEffect(() => {
     if (status !== 'signed-in' || !user?.id || !params.value) return undefined;
@@ -1485,6 +1528,7 @@ export function MockExamRunner() {
       <main className="me-test-shell">
         <FullTestPhoneBlock
           minWidth={phoneGate.minViewportPx}
+          alreadyRunning={scheduledAlreadyRunning}
           backHref="/tests"
           backLabel="Back to Mock tests"
           practiceHref="/practice"

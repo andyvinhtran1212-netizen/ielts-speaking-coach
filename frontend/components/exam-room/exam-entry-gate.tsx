@@ -19,8 +19,12 @@ export interface ExamEntryGateProps extends Omit<FullTestPhoneBlockProps, 'minWi
   attemptActive?: boolean;
   /** Render FullTestNarrowNotice above children when narrowDuringAttempt is true (ExamRoomShell draws its own inside .banners). */
   showNarrowNotice?: boolean;
-  /** Rendered while viewport width is still measuring before initial entry; defaults to null so auto-POST children stay unmounted. */
+  /** Rendered while viewport width or server sitting state is still measuring; defaults to null so auto-POST children stay unmounted. */
   loadingFallback?: ReactNode;
+  /** True while an external async pre-entry check (e.g. server sitting verification) is in flight. */
+  measuring?: boolean;
+  /** True for embedded mock iframes so outer container viewport width decides tablet vs phone. */
+  preferOuterViewport?: boolean;
   /** Tests only: width override matching ExamRoomShell.viewportWidth. */
   viewportWidth?: number;
   children: ReactNode;
@@ -31,6 +35,8 @@ export function ExamEntryGate({
   attemptActive = false,
   showNarrowNotice = false,
   loadingFallback = null,
+  measuring = false,
+  preferOuterViewport = false,
   viewportWidth,
   alreadyRunning = false,
   backHref,
@@ -41,7 +47,7 @@ export function ExamEntryGate({
   surface,
   children,
 }: ExamEntryGateProps) {
-  const gate = useFullTestGate({ attemptActive });
+  const gate = useFullTestGate({ attemptActive, preferOuterViewport });
 
   if (!enabled) {
     return <>{children}</>;
@@ -50,9 +56,11 @@ export function ExamEntryGate({
   const effectiveWidth = viewportWidth !== undefined ? viewportWidth : gate.width;
   const decision = attemptActive
     ? 'allowed'
-    : viewportWidth !== undefined
-      ? fullTestEntryDecision({ width: viewportWidth, min: gate.minViewportPx })
-      : gate.decision;
+    : measuring
+      ? 'measuring'
+      : viewportWidth !== undefined
+        ? fullTestEntryDecision({ width: viewportWidth, min: gate.minViewportPx })
+        : gate.decision;
   const narrowDuringAttempt = attemptActive
     && (viewportWidth !== undefined
       ? fullTestEntryDecision({ width: viewportWidth, min: gate.minViewportPx }) === 'blocked'

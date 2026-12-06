@@ -49,7 +49,7 @@ import {
 import { ExamEntryGate } from '@/components/exam-room/exam-entry-gate';
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
 import type { ExamRoomSession } from '@/components/exam-room/types';
-import { useFullTestGate } from '@/lib/use-full-test-gate';
+import { useFullTestGate, useLiveMockSectionAuthorization } from '@/lib/use-full-test-gate';
 import { ListeningTestRoom, type ListeningRoomSubmit } from './listening-test-room';
 
 type ListeningPhase = 'loading' | 'error' | 'prestart' | 'inprogress' | 'submitting' | 'capture' | 'results' | 'sealed';
@@ -594,7 +594,25 @@ export function ListeningTestSession() {
     && ((testData && !isPracticeListeningTest(testData) && String(testData.test_type || 'full') === 'full') || admissionRequired),
   );
   const listeningAttemptActive = Boolean(attempt?.attempt_id && ['inprogress', 'submitting'].includes(phase));
-  const phoneGate = useFullTestGate({ attemptActive: listeningAttemptActive });
+  const phoneGate = useFullTestGate({
+    attemptActive: listeningAttemptActive,
+    preferOuterViewport: Boolean(params?.mockEmbed),
+  });
+  const shouldCheckLiveMock = Boolean(
+    params?.sittingId
+    && isFullListeningEntry
+    && !resumeAvailable
+    && phoneGate.decision === 'blocked',
+  );
+  const liveMockAuth = useLiveMockSectionAuthorization({
+    enabled: shouldCheckLiveMock,
+    sittingId: params?.sittingId,
+    section: 'listening',
+    paperId: testData?.id || params?.testId,
+  });
+  const mockSectionPermitted = liveMockAuth === 'authorized';
+  const mockSectionChecking = shouldCheckLiveMock && (liveMockAuth === 'idle' || liveMockAuth === 'checking');
+  const allowNarrowSectionEntry = phoneGate.decision === 'allowed' || mockSectionPermitted;
 
   const flagApi = useAttemptReviewFlags({
     attemptId: attempt?.attempt_id, domain: 'listening', ownerScope: user?.id || '',
@@ -1099,9 +1117,9 @@ export function ListeningTestSession() {
   }, [admissionRequired, claimNextRenderer, enterAttempt, params, resumePath, resumeAvailable, user?.id]);
 
   const startFreshIfAllowed = useCallback((opts?: { forceFresh?: boolean }) => {
-    if (isFullListeningEntry && phoneGate.decision !== 'allowed') return Promise.resolve();
+    if (isFullListeningEntry && !allowNarrowSectionEntry) return Promise.resolve();
     return startFresh(opts);
-  }, [isFullListeningEntry, phoneGate.decision, startFresh]);
+  }, [allowNarrowSectionEntry, isFullListeningEntry, startFresh]);
 
   const retryFromResult = useCallback(async () => {
     const loaded = await bootWithRecovery();
@@ -1112,15 +1130,15 @@ export function ListeningTestSession() {
       && !isPracticeListeningTest(loaded.test)
       && String(loaded.test.test_type || 'full') === 'full',
     );
-    if (loaded && !loaded.inProgress && (!loadedFull || phoneGate.decision === 'allowed')) await startFresh();
-  }, [bootWithRecovery, params?.adminPreview, params?.classItem, phoneGate.decision, startFresh]);
+    if (loaded && !loaded.inProgress && (!loadedFull || allowNarrowSectionEntry)) await startFresh();
+  }, [allowNarrowSectionEntry, bootWithRecovery, params?.adminPreview, params?.classItem, startFresh]);
 
   useEffect(() => {
     if (phase !== 'prestart' || !params?.mockEmbed || autoEnteredMockRef.current) return;
-    if (isFullListeningEntry && !resumeAvailable && phoneGate.decision !== 'allowed') return;
+    if (isFullListeningEntry && !resumeAvailable && !mockSectionPermitted && (phoneGate.decision !== 'allowed' || mockSectionChecking)) return;
     autoEnteredMockRef.current = true;
     if (resumeAvailable) resume(); else void startFreshIfAllowed();
-  }, [isFullListeningEntry, params?.mockEmbed, phase, phoneGate.decision, resume, resumeAvailable, startFreshIfAllowed]);
+  }, [isFullListeningEntry, mockSectionChecking, mockSectionPermitted, params?.mockEmbed, phase, phoneGate.decision, resume, resumeAvailable, startFreshIfAllowed]);
 
   // Work that is not saved although the coordinator may look clean (FR-005/FR-006).
   const leaseBlockers = useCallback(() => divergencesRef.current.length
@@ -1718,7 +1736,7 @@ export function ListeningTestSession() {
       Number(section.section_num), questionsForSection(section).map((question: any) => Number(question.q_num)).filter(Number.isFinite),
     ]));
     const policy = testData ? listeningAudioPolicy(testData, { sittingId: params?.sittingId }) : 'practice';
-    const fullTest = !!testData && testData.test_type === 'full' && !params?.mockEmbed && !params?.adminPreview;
+    const fullTest = !!testData && testData.test_type === 'full' && !params?.mockEmbed && !params?.adminPreview && !params?.classItem;
     const roomView = <ListeningTestRoom
       phase={phase === 'submitting' ? 'inprogress' : phase}
       error={error}
@@ -1741,7 +1759,7 @@ export function ListeningTestSession() {
       flagsReady={!!params?.adminPreview || flagApi.ready}
       resumeAvailable={resumeAvailable}
       admissionRequired={admissionRequired}
-      allowNewAttempt={!(isFullListeningEntry && phoneGate.decision !== 'allowed')}
+      allowNewAttempt={!(isFullListeningEntry && !allowNarrowSectionEntry)}
       savedAnswerCount={answers.size}
       submitBlocked={roomNotice || submitBlocked}
       session={roomSession}
@@ -1797,10 +1815,12 @@ export function ListeningTestSession() {
       onWriteRightChange={onRoomWriteRight}
       nothingSavedAlarm={{ visible: nothingSavedVisible, onResendAll: resendEverything }}
     />;
-    if (phase === 'prestart' && isFullListeningEntry && !resumeAvailable && (admissionRequired || testData)) {
+    if (phase === 'prestart' && isFullListeningEntry && !resumeAvailable && !mockSectionPermitted && (admissionRequired || testData)) {
       return (
         <ExamEntryGate
           enabled
+          measuring={mockSectionChecking}
+          preferOuterViewport={Boolean(params?.mockEmbed)}
           alreadyRunning={admissionRequired}
           surface="/listening/test/session"
           backHref={backHref}
@@ -1836,7 +1856,9 @@ export function ListeningTestSession() {
       {phase === 'error' ? <section className="error-banner" role="alert"><p>{error}</p><div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={() => void bootWithRecovery()}>Thử lại</button><a className="ft-control-btn ghost" href={backHref}>← Về danh sách đề</a></div></section> : null}
       {phase === 'prestart' && admissionRequired ? (
         <ExamEntryGate
-          enabled={isFullListeningEntry}
+          enabled={isFullListeningEntry && !mockSectionPermitted}
+          measuring={mockSectionChecking}
+          preferOuterViewport={Boolean(params?.mockEmbed)}
           alreadyRunning
           surface="/listening/test/session"
           backHref={backHref}
@@ -1849,7 +1871,9 @@ export function ListeningTestSession() {
       ) : null}
       {phase === 'prestart' && testData ? (
         <ExamEntryGate
-          enabled={isFullListeningEntry && !resumeAvailable}
+          enabled={isFullListeningEntry && !resumeAvailable && !mockSectionPermitted}
+          measuring={mockSectionChecking}
+          preferOuterViewport={Boolean(params?.mockEmbed)}
           surface="/listening/test/session"
           backHref={backHref}
           backLabel="Back to Listening"
@@ -1863,7 +1887,7 @@ export function ListeningTestSession() {
             {resumeAvailable ? <p className="ft-resume-note">You have an unfinished attempt with {answers.size} saved answers. Resume to keep your answers and audio position.</p> : null}
             <div className="listening-next-actions"><a className="ft-control-btn ghost" href={backHref}>← Back</a>
               {resumeAvailable ? <button className="ft-control-btn" id="ft-resume-btn" type="button" onClick={resume}>Resume test</button> : null}
-              {!(isFullListeningEntry && phoneGate.decision !== 'allowed') ? (
+              {!(isFullListeningEntry && !allowNarrowSectionEntry) ? (
                 <button className="ft-control-btn ghost" id="btn-start" type="button" onClick={() => {
                   if (!resumeAvailable) { void startFreshIfAllowed(); return; }
                   if (window.confirm('Your current attempt will be discarded and replaced. Start a new attempt?')) void startFreshIfAllowed();
