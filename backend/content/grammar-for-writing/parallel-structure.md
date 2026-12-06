@@ -87,7 +87,7 @@ learning_blocks:
     kind: microcheck
     eyebrow: Tự kiểm tra · câu 2
     title: Sau not only… but also
-    prompt: "The new tram line is not only cheaper ___ ."
+    prompt: "The new tram line is not only cheaper ___."
     options:
       - text: but also it is faster
         feedback: Chưa đúng. Vế đầu là tính từ cheaper, vế sau lại là một mệnh đề.

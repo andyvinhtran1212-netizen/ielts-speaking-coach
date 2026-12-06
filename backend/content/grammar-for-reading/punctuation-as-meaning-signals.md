@@ -72,7 +72,7 @@ learning_blocks:
     figure: clause-levels
     title: Cặp gạch ngang bao một phần chêm
     caption_vi: tạm bỏ phần giữa hai gạch ngang để thấy khung câu
-    alt_vi: Câu The new policy, introduced without public consultation, proved unpopular, viết với một cặp gạch ngang dài quanh phần chêm, được chia hai tầng. Tầng một là khung câu gồm chủ ngữ the new policy, động từ proved và bổ ngữ unpopular. Tầng hai là phần chêm introduced without public consultation, có thể tạm bỏ.
+    alt_vi: Câu The new policy — introduced without public consultation — proved unpopular được chia hai tầng. Tầng một là khung câu gồm chủ ngữ the new policy, động từ proved và bổ ngữ unpopular. Tầng hai là phần chêm introduced without public consultation, có thể tạm bỏ.
     lang: en
     sentence: The new policy — introduced without public consultation — proved unpopular.
     levels:

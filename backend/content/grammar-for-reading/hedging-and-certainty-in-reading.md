@@ -139,9 +139,9 @@ learning_blocks:
 |---|---|
 | **Cam kết, nhấn khẳng định** | will, clearly, undoubtedly, certainly (động từ chia thường như *causes* cũng là khẳng định trực tiếp) |
 | **Xác suất** | likely, probably |
-| **Xu hướng, tần suất** | tends to, generally, usually |
+| **Xu hướng, tần suất** | tends to, generally, usually, often |
 | **Thận trọng (hedged)** | may, might, could, suggests, appears, seems, possibly |
-| **Hạn định phạm vi** | some, often, in many cases, to some extent |
+| **Hạn định phạm vi** | some, in many cases, to some extent |
 
 Các động từ *proves, shows, indicates, suggests, hints at* cho biết bằng chứng được trình bày mạnh hay yếu (*proves* mạnh nhất, *hints at* yếu nhất). Mức độ vẫn phụ thuộc ngữ cảnh: luôn xác định ai nói và dựa vào đâu.
 

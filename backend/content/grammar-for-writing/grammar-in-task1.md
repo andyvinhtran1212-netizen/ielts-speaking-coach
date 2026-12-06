@@ -230,7 +230,7 @@ S + is/are + V3
 ```
 
 - *First, the raw materials **are collected** and **transported** to the factory.*
-- *The mixture **is then heated** until it **is fully dissolved**.*
+- *The mixture **is then heated** until it **thickens**.*
 - *Once **packaged**, the products **are distributed** to shops.*
 
 Nối các bước bằng từ chỉ trình tự: *first, next, then, after that, finally*.

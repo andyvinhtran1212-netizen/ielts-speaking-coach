@@ -54,7 +54,7 @@ learning_blocks:
     figure: error-pair
     title: Từ nối phải khớp quan hệ giữa hai ý
     caption_vi: chọn từ nối sau khi đã biết hai ý là bổ sung, tương phản hay kết quả
-    alt_vi: Hai cặp câu. Cặp một, The gate was locked. Moreover, we could not enter, sửa thành As a result, vì việc không vào được là kết quả. Cặp hai, Cycling is cheap. On the other hand, it keeps you fit, sửa thành In addition, vì hai ý cùng ủng hộ việc đạp xe chứ không đối lập.
+    alt_vi: Hai cặp câu. Cặp một, The gate was locked. Moreover, we could not enter, sửa thành As a result, vì việc không vào được là kết quả. Cặp hai, Cycling is cheap. On the other hand, it keeps people fit, sửa thành In addition, vì hai ý cùng ủng hộ việc đạp xe chứ không đối lập.
     lang: en
     pairs:
       - wrong: {before: "The gate was locked.", error: "Moreover,", after: "we could not enter."}

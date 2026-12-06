@@ -91,7 +91,7 @@ learning_blocks:
     kind: microcheck
     eyebrow: Tự kiểm tra · câu 1
     title: Mở gói cụm danh từ
-    prompt: "The rapid expansion of the city surprised planners. Cụm in đầu câu nghĩa là gì?"
+    prompt: "The rapid expansion of the city surprised planners. Cụm danh từ đầu câu (The rapid expansion of the city) nghĩa là gì?"
     options:
       - text: The city expanded rapidly.
         feedback: Đúng. Expansion đến từ expand, rapid trở lại thành rapidly, của the city cho biết cái gì mở rộng.

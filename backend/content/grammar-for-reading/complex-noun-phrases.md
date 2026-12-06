@@ -181,7 +181,7 @@ Tiếng Việt đặt danh từ chính **trước**, phần bổ nghĩa **sau**:
 
 ### Bẫy 1: Chọn nhầm danh từ cuối cùng làm chủ ngữ
 
-Trong *the number of species is falling*, chủ ngữ là **number** (số ít) nên dùng *is*, không theo *species*. Ngược lại: ***A number of** species **are** falling* (*a number of* nghĩa là nhiều, nên động từ số nhiều).
+Trong *the number of species is declining*, chủ ngữ là **number** (số ít) nên dùng *is*, không theo *species*. Ngược lại: ***A number of** species **are** declining* (*a number of* nghĩa là nhiều, nên động từ số nhiều).
 
 ### Bẫy 2: Bị cụm giới từ dài làm mất dấu động từ chính
 
