@@ -19,26 +19,25 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  isListeningNothingSavedOverdue,
+  LISTENING_NOTHING_SAVED_AFTER_MS,
+  LISTENING_NOTHING_SAVED_CHECK_MS,
+} from '../lib/listening-test-controller.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pub = (...p) => readFileSync(join(__dirname, '..', 'public', ...p), 'utf8');
 
-const LIS = pub('js', 'listening-test-player.js');
+// LEGACYJS-0075 K-52f: listening-test-player.js retired; live Next Listening
+// >= 45s nothingSaved alarm, /api/error-logs reporting, and resume guard are
+// verified in tests/react/listening-nothing-saved-alarm.test.tsx + the
+// controller threshold tests below.
 const LIS_HTML = pub('pages', 'listening-test.html');
 const READ = pub('js', 'reading-exam.js');
 const READ_HTML = pub('pages', 'reading-exam.html');
 const READ_CSS = pub('css', 'reading-exam.css');
 
 const PAGES = [
-  {
-    name: 'listening',
-    js: LIS, html: LIS_HTML,
-    hostId: 'ft-nothing-saved',
-    tried: /STATE\.triedSaveAt === null\) STATE\.triedSaveAt = Date\.now\(\)/,
-    confirmed: /STATE\.serverHasOne = true;/,
-    gate: /if \(STATE\.serverHasOne \|\| !overdue \|\| STATE\.submitting\)/,
-    watch: /startNothingSavedWatch\(\)/,
-  },
   {
     name: 'reading',
     js: READ, html: READ_HTML,
@@ -148,44 +147,43 @@ for (const p of PAGES) {
 }
 
 describe('resuming an attempt the server already holds', () => {
-  test('listening seeds the flag from the resume payload', () => {
-    // Answers already on the attempt ARE proof the server has this student's
-    // work. Without seeding, resuming and then losing the link for 45s told a
-    // student with a full paper on the server that it held nothing and they
-    // would be graded 0 (Codex review, PR #860).
-    assert.match(LIS, /if \(\(att\.answers \|\| \[\]\)\.length\) STATE\.serverHasOne = true;/);
+  test('listening Next alarm stays silent until first attempt, fires at 45s, and disarms on serverHasOne', () => {
+    assert.ok(LISTENING_NOTHING_SAVED_AFTER_MS >= 20000 && LISTENING_NOTHING_SAVED_AFTER_MS <= 90000);
+    assert.equal(LISTENING_NOTHING_SAVED_CHECK_MS, 10000);
+    assert.equal(isListeningNothingSavedOverdue({ triedSaveAt: null, serverHasOne: false, now: 100000 }), false);
+    assert.equal(isListeningNothingSavedOverdue({ triedSaveAt: 1000, serverHasOne: false, now: 45999 }), false);
+    assert.equal(isListeningNothingSavedOverdue({ triedSaveAt: 1000, serverHasOne: false, now: 46000 }), true);
+    assert.equal(isListeningNothingSavedOverdue({ triedSaveAt: 1000, serverHasOne: true, now: 90000 }), false);
+    assert.equal(isListeningNothingSavedOverdue({ triedSaveAt: 1000, serverHasOne: false, submitting: true, now: 90000 }), false);
+    assert.equal(isListeningNothingSavedOverdue({ triedSaveAt: 1000, serverHasOne: false, adminPreview: true, now: 90000 }), false);
   });
 
   test('reading seeds it too', () => {
     assert.match(READ, /if \(\(inprog\.answers \|\| \[\]\)\.length\) SESSION\.server_has_one = true;/);
   });
 
-  test('the seed happens BEFORE the watcher starts, on both pages', () => {
-    // Ordering is the whole fix: a watcher armed first can fire on the very
-    // next tick, before the flag is set.
-    for (const [js, seed, watch] of [
-      [LIS, 'STATE.serverHasOne = true;', 'startNothingSavedWatch();'],
-      [READ, 'SESSION.server_has_one = true;', '_startNothingSavedWatch();'],
-    ]) {
-      const at = js.indexOf(seed);
-      assert.ok(at > 0, 'seed missing');
-      const nextWatch = js.indexOf(watch, at);
-      const prevWatch = js.lastIndexOf(watch, at);
-      assert.ok(nextWatch > 0 && (prevWatch === -1 || prevWatch < js.lastIndexOf('answers', at) - 400),
-        'the watcher starts before the resume payload is read');
-    }
+  test('the seed happens BEFORE the watcher starts on reading', () => {
+    const at = READ.indexOf('SESSION.server_has_one = true;');
+    assert.ok(at > 0, 'seed missing');
+    const nextWatch = READ.indexOf('_startNothingSavedWatch();', at);
+    const prevWatch = READ.lastIndexOf('_startNothingSavedWatch();', at);
+    assert.ok(nextWatch > 0 && (prevWatch === -1 || prevWatch < READ.lastIndexOf('answers', at) - 400),
+      'the watcher starts before the resume payload is read');
   });
 
   test('an EMPTY resumed attempt still arms the alarm', () => {
-    // Guarding on .length matters: resuming an attempt with nothing saved is
-    // exactly the case that must still be caught.
-    assert.match(LIS, /\(att\.answers \|\| \[\]\)\.length/);
     assert.match(READ, /\(inprog\.answers \|\| \[\]\)\.length/);
   });
 });
 
 describe('the alarm is visually louder than the per-question cue', () => {
-  test('listening uses the error token, not the warning one', () => {
+  test('listening retired HTML host uses error token, separate from warning cue', () => {
+    assert.ok(LIS_HTML.includes('id="ft-nothing-saved"'));
+    assert.match(LIS_HTML, /id="ft-nothing-saved"[^>]*hidden/);
+    const at = LIS_HTML.indexOf('id="ft-nothing-saved"');
+    const tag = LIS_HTML.slice(LIS_HTML.lastIndexOf('<', at), LIS_HTML.indexOf('>', at) + 1);
+    assert.match(tag, /role="alert"/);
+    assert.match(tag, /aria-live="assertive"/);
     const css = LIS_HTML.slice(LIS_HTML.indexOf('.ft-nothing-saved'));
     const block = css.slice(0, css.indexOf('}'));
     assert.match(block, /--av-error/);

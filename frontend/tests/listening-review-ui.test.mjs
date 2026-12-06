@@ -1,13 +1,13 @@
 /**
  * frontend/tests/listening-review-ui.test.mjs
  *
- * LEGACYJS-0075 W5c: listening-review.js retired; review filter/locate/TTS/
- * speaker-label/transcript/back-allowlist runtime checks moved to
+ * LEGACYJS-0075 W5c/K-52f: listening-review.js & listening-test-player.js
+ * retired; review filter/locate/TTS/speaker-label/transcript/back-allowlist and
+ * Next test-to-review CTA runtime checks moved to
  * listening-review-next-behavior.test.mjs and
- * tests/react/listening-w5c-behavior.test.tsx. Kept here: shared CSS, HTML
- * shell, <audio-player>, backend router cross-refs, and kept
- * listening-test-player.js review CTA + BACK_TARGETS alignment against Next
- * listeningReviewBackTarget/listeningReviewParams.
+ * tests/react/listening-{w5c-behavior,player-parity}.test.tsx. Kept here:
+ * shared CSS, HTML shell, <audio-player>, backend router cross-refs, and
+ * Next listeningReviewBackTarget origin checks.
  */
 
 import { test, describe } from 'node:test';
@@ -25,7 +25,6 @@ const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 const html = read('frontend/pages/listening-review.html');
 const css = read('frontend/css/listening-review.css');
 const playerHtml = read('frontend/pages/listening-test.html');
-const playerJs = read('frontend/js/listening-test-player.js');
 const router = readListeningRouterSource();
 
 
@@ -93,40 +92,21 @@ describe('Phase B — review shell, audio-player, CSS & backend cross-refs', () 
   });
 });
 
-describe('Phase B — CTA from the test result → this attempt review', () => {
-  test('results screen has a chữa-bài CTA the player points at the attempt', () => {
+describe('Phase B — retired HTML result CTA + Next review back-target allowlist', () => {
+  test('retired HTML results screen keeps chữa-bài CTA host', () => {
     assert.match(playerHtml, /id="res-chuabai"/);
-    assert.match(playerJs, /res-chuabai[\s\S]{0,160}\/listening\/review\?attempt_id='\s*\+\s*encodeURIComponent\(STATE\.attemptId\)/);
-  });
-});
-
-describe('back-target allowlist agrees with the player that feeds it', () => {
-  const keysOf = (src, decl) => {
-    const body = src.slice(src.indexOf(decl) + decl.length);
-    const block = body.slice(0, body.indexOf('};'));
-    return new Set([...block.matchAll(/^\s*(\w+):/gm)].map((m) => m[1]));
-  };
-  const hrefsOf = (src, decl) => {
-    const body = src.slice(src.indexOf(decl) + decl.length);
-    const block = body.slice(0, body.indexOf('};'));
-    return Object.fromEntries(
-      [...block.matchAll(/^\s*(\w+):.*?'(\/[\w/-]+)'/gm)]
-        .map((m) => [m[1], m[2]]),
-    );
-  };
-
-  const playerKeys = keysOf(playerJs, 'const BACK_TARGETS = {');
-
-  test('the player declares the four listening origins', () => {
-    assert.deepEqual([...playerKeys].sort(), ['drill', 'full', 'mini', 'practice']);
   });
 
-  test('every origin the player accepts is honoured by the Next review model', () => {
-    const playerHrefs = hrefsOf(playerJs, 'const BACK_TARGETS = {');
-    for (const k of playerKeys) {
+  test('every listening origin is honoured by the Next review model', () => {
+    for (const [k, expectedHref] of [
+      ['drill', '/listening/skills'],
+      ['full', '/listening/tests'],
+      ['mini', '/listening/mini-test'],
+      ['practice', '/listening/practice'],
+    ]) {
       const target = listeningReviewBackTarget(listeningReviewParams(`?attempt_id=a&from=${k}`));
-      assert.equal(target.href, playerHrefs[k],
-        `Next listeningReviewBackTarget("${k}") = ${target.href}, expected ${playerHrefs[k]}`);
+      assert.equal(target.href, expectedHref,
+        `Next listeningReviewBackTarget("${k}") = ${target.href}, expected ${expectedHref}`);
     }
   });
 });

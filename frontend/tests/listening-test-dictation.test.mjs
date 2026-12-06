@@ -92,15 +92,12 @@ describe('admin dictation-reports page', () => {
 
 
 describe('entry points — "Chép chính tả" buttons', () => {
-  // LEGACYJS-0075 W5b: listening-tests-list.js, listening-mini-test.js, and
-  // listening-skills.js are deleted; Next dictation buttons on full, mini, and
-  // skill cards are verified in tests/react/listening-w5b-behavior.test.tsx.
+  // LEGACYJS-0075 W5b+K-52f: listening-tests-list.js, listening-mini-test.js,
+  // listening-skills.js, and listening-test-player.js are deleted; Next
+  // dictation buttons on full, mini, skill, and submit result screens are
+  // verified in tests/react/listening-{w5b-behavior,player-parity}.test.tsx.
 
-  it('listening result panel links dictation to the finished test', () => {
+  it('retired listening result HTML panel retains #res-dictation shell', () => {
     assert.match(read('pages', 'listening-test.html'), /id="res-dictation"/);
-    assert.match(
-      read('js', 'listening-test-player.js'),
-      /listening-test-dictation\.html\?test_id=' \+ encodeURIComponent\(STATE\.testId\)/,
-    );
   });
 });

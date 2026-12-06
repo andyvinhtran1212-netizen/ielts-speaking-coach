@@ -587,3 +587,33 @@ function errorMessage(error) {
   if (typeof detail?.message === 'string' && detail.message.trim()) return detail.message;
   return typeof error?.message === 'string' && error.message.trim() ? error.message : null;
 }
+
+export const LISTENING_NOTHING_SAVED_AFTER_MS = 45000;
+export const LISTENING_NOTHING_SAVED_CHECK_MS = 10000;
+
+/**
+ * Fires only when a learner has attempted at least one save and the server has
+ * not confirmed any answer for the attempt after 45s. Resumed attempts with
+ * existing server answers set `serverHasOne = true` to avoid false alarms.
+ * @param {{
+ *   triedSaveAt: number | null | undefined,
+ *   serverHasOne: boolean,
+ *   submitting?: boolean,
+ *   adminPreview?: boolean,
+ *   now?: number,
+ *   thresholdMs?: number,
+ * }} state
+ */
+export function isListeningNothingSavedOverdue({
+  triedSaveAt,
+  serverHasOne,
+  submitting = false,
+  adminPreview = false,
+  now = Date.now(),
+  thresholdMs = LISTENING_NOTHING_SAVED_AFTER_MS,
+}) {
+  if (adminPreview || serverHasOne || submitting || triedSaveAt === null || triedSaveAt === undefined) {
+    return false;
+  }
+  return (now - triedSaveAt) >= thresholdMs;
+}
