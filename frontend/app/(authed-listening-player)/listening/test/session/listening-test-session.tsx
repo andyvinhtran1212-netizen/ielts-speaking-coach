@@ -878,12 +878,15 @@ export function ListeningTestSession() {
   useEffect(() => {
     coordinatorRef.current?.dispose?.();
     if (!attempt || phase === 'results' || phase === 'sealed') return undefined;
+    let active = true;
     const innerSave = examRoom ? saveAnswerInRoom : saveAnswer;
     const trackedSave = (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
       if (triedSaveAtRef.current === null) triedSaveAtRef.current = Date.now();
       return Promise.resolve(innerSave(qNum, value, options)).then((reply: any) => {
-        serverHasOneRef.current = true;
-        setNothingSavedVisible(false);
+        if (active) {
+          serverHasOneRef.current = true;
+          setNothingSavedVisible(false);
+        }
         return reply;
       });
     };
@@ -909,6 +912,7 @@ export function ListeningTestSession() {
     window.addEventListener('online', retryOnline);
     document.addEventListener('visibilitychange', flushHidden);
     return () => {
+      active = false;
       flushPage(); unsubscribe(); coordinator.dispose();
       window.removeEventListener('pagehide', flushPage);
       window.removeEventListener('online', retryOnline);
