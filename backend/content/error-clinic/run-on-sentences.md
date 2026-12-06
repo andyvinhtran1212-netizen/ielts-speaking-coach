@@ -2,12 +2,7 @@
 title: Run-On Sentences — Câu chạy liên tục không có dấu dừng
 slug: run-on-sentences
 category: error-clinic
-summary: 'Câu chạy (run-on sentence) xảy ra khi hai hoặc nhiều mệnh đề độc lập được
-  nối trực tiếp mà không có dấu câu hoặc liên từ phù hợp. Đây là lỗi ảnh hưởng đến
-  cả Writing lẫn cách đặt câu trong Speaking. Bài này giải thích câu chạy là gì và
-  dạy bốn cách sửa thực tế: dấu chấm, liên từ, từ phụ, và mệnh đề quan hệ.
-
-  '
+summary: 'Câu chạy (run-on sentence) là hai mệnh đề độc lập dính vào nhau chỉ bằng một dấu phẩy hoặc không có gì ngăn cách. Bài chỉ cách nhận ra comma splice và fused sentence, bốn cách sửa (dấu chấm, liên từ, từ phụ, mệnh đề quan hệ) và lỗi dùng however như liên từ.'
 level: intermediate
 tags:
 - error-clinic
@@ -33,7 +28,7 @@ compare_with:
 - sentence-fragments
 order: 13
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -56,19 +51,19 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: run-on-sentences.phan-1-dung-dau-cham-don-gian-nhat
-    location: '## PHẦN 1: DÙNG DẤU CHẤM — Đơn giản nhất'
+    location: '## Cách 1: Tách bằng dấu chấm'
     type: section
   - id: run-on-sentences.phan-2-dung-lien-tu-the-hien-moi-quan-he
-    location: '## PHẦN 2: DÙNG LIÊN TỪ — Thể hiện mối quan hệ'
+    location: '## Cách 2: Nối bằng liên từ'
     type: section
   - id: run-on-sentences.phan-3-dung-tu-phu-the-hien-quan-he-phuc-tap-hon
-    location: '## PHẦN 3: DÙNG TỪ PHỤ — Thể hiện quan hệ phức tạp hơn'
+    location: '## Cách 3: Biến một vế thành mệnh đề phụ'
     type: section
   - id: run-on-sentences.phan-4-dung-menh-de-quan-he-noi-thong-tin-ve-danh-tu
-    location: '## PHẦN 4: DÙNG MỆNH ĐỀ QUAN HỆ — Nối thông tin về danh từ'
+    location: '## Cách 4: Dùng mệnh đề quan hệ'
     type: section
   - id: run-on-sentences.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
   - id: run-on-sentences.tom-tat-nhanh
     location: '## Tóm tắt nhanh'
@@ -118,239 +113,203 @@ learning_blocks:
     before: Technology saves time, people depend on it, they lose basic skills.
     after: Although technology saves time, excessive dependence on it can gradually weaken basic skills.
     tip: Một từ nối có quan hệ rõ thường tốt hơn nhiều “and” liên tiếp.
+  - id: run-on-fig-pairs
+    type: figure
+    figure: error-pair
+    title: Ba kiểu câu chạy và cách sửa
+    alt_vi: Ba cặp câu sai và đúng. I love cooking, I do it every day sửa thành I love cooking, and I do it every day. She was tired she went to bed early sửa thành She was tired, so she went to bed early. The app is useful, however it is expensive sửa thành The app is useful. However, it is expensive.
+    lang: en
+    pairs:
+      - wrong:
+          before: "I love cooking"
+          error: ","
+          after: "I do it every day."
+        right:
+          before: "I love cooking"
+          fix: ", and"
+          after: "I do it every day."
+        reason_vi: Dấu phẩy một mình không nối được hai câu hoàn chỉnh; thêm liên từ and.
+      - wrong:
+          before: "She was tired"
+          error: "she went"
+          after: "to bed early."
+        right:
+          before: "She was tired"
+          fix: ", so she went"
+          after: "to bed early."
+        reason_vi: Hai mệnh đề đứng sát nhau không có gì ngăn cách; thêm dấu phẩy và so.
+      - wrong:
+          before: "The app is useful"
+          error: ", however it"
+          after: "is expensive."
+        right:
+          before: "The app is useful"
+          fix: ". However, it"
+          after: "is expensive."
+        reason_vi: However là trạng từ nối, không phải liên từ; đặt sau dấu chấm hoặc chấm phẩy.
+  - id: run-on-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Sửa bằng liên từ
+    prompt: "Chọn cách sửa đúng: My hometown is small, everyone knows each other."
+    options:
+      - text: My hometown is small, so everyone knows each other.
+        feedback: Đúng. So nối hai mệnh đề và nói rõ quan hệ kết quả.
+      - text: My hometown is small, however everyone knows each other.
+        feedback: Chưa đúng. However không nối được hai mệnh đề bằng dấu phẩy, và ý ở đây không phải tương phản.
+      - text: My hometown is small everyone knows each other.
+        feedback: Chưa đúng. Bỏ dấu phẩy biến câu thành fused sentence, vẫn là câu chạy.
+    correct_index: 0
+    kp_anchor: run-on-sentences.phan-2-dung-lien-tu-the-hien-moi-quan-he
+  - id: run-on-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Dấu câu với however
+    prompt: Câu nào đúng dấu câu?
+    options:
+      - text: The rent is high, however, many people still live downtown.
+        feedback: Chưa đúng. Hai dấu phẩy quanh however vẫn là comma splice vì trước however là một câu hoàn chỉnh.
+      - text: The rent is high. However, many people still live downtown.
+        feedback: Đúng. However mở đầu câu mới và có dấu phẩy theo sau.
+      - text: The rent is high however many people still live downtown.
+        feedback: Chưa đúng. Không có dấu câu nào ngăn hai mệnh đề.
+    correct_index: 1
+    kp_anchor: run-on-sentences.loi-thuong-gap
+  - id: run-on-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Nối bằng mệnh đề quan hệ
+    prompt: "Nối hai câu: I have a cousin. She works in Japan."
+    options:
+      - text: I have a cousin, she works in Japan.
+        feedback: Chưa đúng. Đây là comma splice.
+      - text: I have a cousin which works in Japan.
+        feedback: Chưa đúng. Cousin là người nên dùng who, không dùng which.
+      - text: I have a cousin who works in Japan.
+        feedback: Đúng. Who thay cho she và gắn thông tin vào danh từ cousin.
+    correct_index: 2
+    kp_anchor: run-on-sentences.phan-4-dung-menh-de-quan-he-noi-thong-tin-ve-danh-tu
 ---
-
-<!-- learning-block: run-on-precheck -->
 
 <!-- anchor: run-on-sentences.tom-tat -->
 ## Tóm tắt
 
+Đọc bài này khi bài viết bị báo "run-on" hoặc "comma splice". Mỗi mệnh đề độc lập (có chủ ngữ, động từ, đứng riêng được) là một câu. Hai câu như vậy không được dính vào nhau chỉ bằng dấu phẩy hay không có gì ngăn cách.
+
 | Loại | Ví dụ lỗi | Vấn đề |
 |------|-----------|--------|
-| **Comma splice** | "I love cooking, I do it every day." | Dấu phẩy không đủ để nối hai câu độc lập |
-| **Fused sentence** | "I love cooking I do it every day." | Không có dấu câu hoặc liên từ gì cả |
-| **Chuỗi and dài (văn phong)** | “I woke up and I ate breakfast and I went to work and I had a meeting.” | Đúng cú pháp; cân nhắc chia nếu lặp/khó theo dõi, không tự là run-on |
+| **Comma splice** | *I love cooking, I do it every day.* | Dấu phẩy không đủ để nối hai câu |
+| **Fused sentence** | *I love cooking I do it every day.* | Không có dấu câu hay liên từ |
+
+<!-- learning-block: run-on-fig-pairs -->
+
+<!-- learning-block: run-on-precheck -->
+
+<!-- anchor: run-on-sentences.phan-1-dung-dau-cham-don-gian-nhat -->
+## Cách 1: Tách bằng dấu chấm
+
+Cách đơn giản nhất: biến mỗi mệnh đề thành một câu riêng.
+
+- *The city is crowded. People are moving to the suburbs.*
+- *Technology has changed our lives. We cannot imagine living without it.*
+
+Nhiều câu ngắn liền nhau đọc dễ rời rạc. Khi hai ý liên quan chặt, dùng các cách bên dưới. Trong bài viết trang trọng có thể dùng dấu chấm phẩy: *The results were disappointing; however, the team stayed positive.*
+
+<!-- anchor: run-on-sentences.phan-2-dung-lien-tu-the-hien-moi-quan-he -->
+## Cách 2: Nối bằng liên từ
+
+Thêm dấu phẩy và một liên từ phối hợp (FANBOYS: for, and, nor, but, or, yet, so).
+
+```
+Mệnh đề 1, + and / but / so / or / yet + Mệnh đề 2.
+```
+
+- *She was tired, **so** she went to bed early.* (kết quả)
+- *The job pays well, **but** the hours are long.* (tương phản)
 
 <!-- learning-block: run-on-repair -->
 
----
-
-## Câu chạy là gì?
-
-Một **mệnh đề độc lập** (independent clause) là một câu hoàn chỉnh — có chủ ngữ và động từ, và diễn đạt ý nghĩa đầy đủ:
-
-- "I love cooking." ✅ *(câu đầy đủ)*
-- "She studies every night." ✅ *(câu đầy đủ)*
-
-Khi bạn đặt **hai mệnh đề độc lập cạnh nhau** mà không dùng cách nối phù hợp, bạn tạo ra câu chạy:
-
-- ❌ "I love cooking **,** I do it every day." *(comma splice — dấu phẩy không đủ)*
-- ❌ "I love cooking **I** do it every day." *(fused — không có gì ngăn cách)*
-
-Câu chạy khiến người đọc/nghe bị mất phương hướng vì không rõ ý nào kết thúc và ý nào bắt đầu.
-
----
-
-<!-- anchor: run-on-sentences.phan-1-dung-dau-cham-don-gian-nhat -->
-## PHẦN 1: DÙNG DẤU CHẤM — Đơn giản nhất
-
-Chia câu chạy thành hai câu riêng bằng dấu chấm.
-
-### Before → After:
-
-| ❌ Câu chạy | ✅ Sau khi sửa |
-|------------|--------------|
-| "I love cooking, I do it every day." | "I love cooking. **I do it every day.**" |
-| "She was tired she went to bed early." | "She was tired. **She went to bed early.**" |
-| "Technology has changed our lives, we cannot imagine living without it." | "Technology has changed our lives. **We cannot imagine living without it.**" |
-| "The city is crowded, people are moving to the suburbs." | "The city is crowded. **People are moving to the suburbs.**" |
-
-**Khi nào dùng:** Khi hai ý tương đối độc lập và không cần thể hiện mối quan hệ rõ ràng giữa chúng.
-
-**Lưu ý:** Chia câu làm nhiều câu ngắn có thể tạo ra cảm giác rời rạc (choppy). Xem xét các cách sửa khác bên dưới nếu hai ý có liên quan chặt chẽ.
-
----
-
-<!-- anchor: run-on-sentences.phan-2-dung-lien-tu-the-hien-moi-quan-he -->
-## PHẦN 2: DÙNG LIÊN TỪ — Thể hiện mối quan hệ
-
-Thêm liên từ phối hợp (coordinating conjunction) giữa hai mệnh đề. Nhớ quy tắc **FANBOYS**: **F**or, **A**nd, **B**ut, **O**r, **N**or, **Y**et, **S**o.
-
-```
-[Mệnh đề 1], + [liên từ] + [Mệnh đề 2].
-```
-
-### Before → After:
-
-| ❌ Câu chạy | ✅ Sau khi sửa | Mối quan hệ |
-|------------|--------------|-------------|
-| "She was tired, she went to bed early." | "She was tired, **so** she went to bed early." | Kết quả |
-| "The job pays well, the hours are terrible." | "The job pays well, **but** the hours are terrible." | Tương phản |
-| "I studied hard, I passed the exam." | "I studied hard **and** passed the exam." | Thêm thông tin |
-| "He didn't study, he failed the test." | "He didn't study, **so** he failed the test." | Kết quả |
-| "You should eat more vegetables, you need vitamins." | "You should eat more vegetables, **for** you need more vitamins." *(formal)* | Lý do |
-
----
-
 <!-- anchor: run-on-sentences.phan-3-dung-tu-phu-the-hien-quan-he-phuc-tap-hon -->
-## PHẦN 3: DÙNG TỪ PHỤ — Thể hiện quan hệ phức tạp hơn
+## Cách 3: Biến một vế thành mệnh đề phụ
 
-Biến một mệnh đề thành mệnh đề phụ (subordinate clause) bằng cách thêm **subordinating conjunction**: because, although, when, since, while, if, as, after, before...
+Thêm because, although, when, since, if, as soon as. Vế đó thành mệnh đề phụ, không còn đứng riêng được nữa.
 
-```
-[Mệnh đề phụ], [Mệnh đề chính].
-[Mệnh đề chính] [mệnh đề phụ].
-```
+- ***Since** I didn't have a car, I took the bus.*
+- ***Although** he worked late, his boss wasn't satisfied.*
+- *Everyone left quickly **as soon as** the meeting ended.*
 
-### Before → After:
-
-| ❌ Câu chạy | ✅ Sau khi sửa |
-|------------|--------------|
-| "She was tired, she went to bed early." | "**Because** she was tired, she went to bed early." |
-| "I didn't have a car, I took the bus." | "**Since** I didn't have a car, I took the bus." |
-| "He worked late, his boss wasn't satisfied." | "**Although** he worked late, his boss wasn't satisfied." |
-| "The meeting ended, everyone left quickly." | "**As soon as** the meeting ended, everyone left quickly." |
-| "Technology is expensive, many people still buy it." | "**Although** technology is expensive, many people still buy it." |
-
-**Khi nào dùng:** Khi bạn muốn thể hiện mối quan hệ cụ thể (lý do, tương phản, thời gian, điều kiện) giữa hai ý.
-
----
+Mệnh đề phụ đứng đầu câu thì có dấu phẩy; đứng sau thường không cần.
 
 <!-- anchor: run-on-sentences.phan-4-dung-menh-de-quan-he-noi-thong-tin-ve-danh-tu -->
-## PHẦN 4: DÙNG MỆNH ĐỀ QUAN HỆ — Nối thông tin về danh từ
+## Cách 4: Dùng mệnh đề quan hệ
 
-Nếu câu thứ hai cung cấp thêm thông tin về **một danh từ trong câu đầu**, dùng mệnh đề quan hệ với who/which/that.
+Khi câu sau nói thêm về một danh từ ở câu trước, dùng who, which, that.
 
-### Before → After:
-
-| ❌ Câu chạy | ✅ Sau khi sửa |
-|------------|--------------|
-| "I have a teacher, she inspires me a lot." | "I have a teacher **who** inspires me a lot." |
-| "He bought a car, it cost a fortune." | "He bought a car **that** cost a fortune." |
-| "She moved to London, it is a very expensive city." | "She moved to London, **which** is a very expensive city." |
-| "They opened a new café, it quickly became popular." | "They opened a new café **that** quickly became popular." |
-
----
-
-## PHẦN 5: DẤU CHẤM PHẨY — Dùng có chọn lọc
-
-Dấu chấm phẩy (`;`) nối hai câu độc lập **có liên quan chặt chẽ**. Dùng ít thôi — chủ yếu trong writing trang trọng.
-
-```
-[Mệnh đề 1]; [Mệnh đề 2].
-[Mệnh đề 1]; however/therefore/moreover, [Mệnh đề 2].
-```
-
-### Ví dụ:
-
-- "I love cooking**;** it helps me relax after a long day."
-- "The results were disappointing**;** however, the team remained optimistic."
-- "Air pollution is worsening**;** therefore, stricter regulations are urgently needed."
-
-**Lưu ý:** Dấu chấm phẩy không phổ biến trong speaking. Trong writing, chỉ dùng khi hai câu có mối quan hệ rõ ràng và bạn muốn nhấn mạnh sự liên kết đó.
-
----
+- **Sai:** *I have a teacher, she inspires me a lot.* **Đúng:** *I have a teacher **who** inspires me a lot.*
+- **Sai:** *She moved to London, it is very expensive.* **Đúng:** *She moved to London, **which** is very expensive.*
 
 <!-- anchor: run-on-sentences.loi-thuong-gap -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: Comma splice — Dùng dấu phẩy thay cho dấu chấm
+### Lỗi 1: Dùng dấu phẩy thay dấu chấm
 
-Đây là lỗi phổ biến nhất. Dấu phẩy **không đủ** để nối hai mệnh đề độc lập (trừ khi có thêm liên từ).
+- **Sai:** *I enjoy travelling, it helps me learn about other cultures.*
+- **Đúng:** *I enjoy travelling **because** it helps me learn about other cultures.*
+- **Vì sao:** Tiếng Việt hay nối hai ý bằng dấu phẩy. Tiếng Anh cần liên từ, từ phụ hoặc dấu chấm.
 
-- ❌ "I enjoy travelling, it helps me learn about different cultures."
-- ✅ "I enjoy travelling. It helps me learn about different cultures."
-- ✅ "I enjoy travelling **because** it helps me learn about different cultures."
-- ✅ "I enjoy travelling, **as** it helps me learn about different cultures."
+### Lỗi 2: Hai câu không có gì ngăn cách
 
-### Lỗi 2: Chuỗi "and...and...and" không dứt
+- **Sai:** *My brother lives in Hue he works at a hotel.*
+- **Đúng:** *My brother lives in Hue, **and** he works at a hotel.*
+- **Vì sao:** Mỗi vế có chủ ngữ và động từ riêng, nên cần dấu câu hoặc từ nối.
 
-- ❌ "I woke up and I ate breakfast and I went to work and I had a long meeting and I came home tired."
-- ✅ "After waking up and eating breakfast, I headed to work for a long meeting. By the time I got home, I was exhausted."
+### Lỗi 3: Dùng however như liên từ
 
-### Lỗi 3: Dùng "however" như liên từ (tạo comma splice)
+- **Sai:** *Technology is useful, however it can be addictive.*
+- **Đúng:** *Technology is useful. **However**, it can be addictive.* / *Technology is useful, **but** it can be addictive.*
+- **Vì sao:** However, therefore, moreover là trạng từ nối. Trước chúng cần dấu chấm hoặc chấm phẩy.
 
-- ❌ "Technology is useful, however it can be addictive."
-- ✅ "Technology is useful. **However**, it can be addictive."
-- ✅ "Technology is useful**;** however, it can be addictive."
-- ✅ "Technology is useful, **but** it can be addictive."
+### Lỗi 4: Chuỗi "and" không dứt
 
-*(Xem thêm: bài adding-contrast-naturally về lỗi dùng "however")*
-
-### Lỗi 4: Dùng "then" như liên từ
-
-"Then" không phải liên từ — nó không thể nối hai câu bằng dấu phẩy.
-
-- “She studied hard, then she passed the exam” gặp trong lối kể; trong bài luyện dấu câu học thuật này, dùng and then hoặc dấu chấm để đánh dấu hai mệnh đề rõ ràng.
-- ✅ "She studied hard, **and then** she passed the exam."
-- ✅ "She studied hard. **Then** she passed the exam."
-- ✅ "**After** studying hard, she passed the exam."
-
----
-
-## Nhận biết câu chạy nhanh
-
-Đọc câu của bạn và tìm:
-
-1. **Có hai chủ ngữ + động từ không?** → Kiểm tra xem chúng được nối đúng cách chưa.
-2. **Có dấu phẩy giữa hai câu đầy đủ không có liên từ?** → Comma splice.
-3. **Câu dài hơn 3-4 mệnh đề nối bằng "and"?** → Có thể cần chia nhỏ hoặc dùng từ nối khác.
+- **Kém tự nhiên:** *I woke up and I ate breakfast and I went to work and I had a meeting.*
+- **Đúng:** *After breakfast, I went to work, where I had a long meeting.*
+- **Vì sao:** Câu này đúng ngữ pháp, không phải run-on, nhưng khó theo dõi. Hãy chọn từ nối nói rõ quan hệ.
 
 <!-- learning-block: run-on-flow -->
 
+## Dùng trong IELTS
+
+### Writing Task 2
+
+Comma splice là lỗi dấu câu dễ thấy nhất trong bài viết. Trước khi nộp, tìm mọi dấu phẩy nằm giữa hai mệnh đề và hỏi: có liên từ chưa?
+
 <!-- learning-block: run-on-transfer -->
 
----
+### Speaking
 
-## Bài tập luyện
+Khi nói không có dấu phẩy, nên lỗi này hiện ra thành một chuỗi ý không có từ nối. Dùng because, so, but để người nghe biết quan hệ giữa các ý: *I moved to Da Nang **because** the job was better, **but** I still miss my family.*
 
-### Xác định và sửa câu chạy (có nhiều cách sửa đúng):
+## Tự kiểm tra
 
-1. "I like living in the city, there are many things to do."
-2. "She worked hard she got promoted."
-3. "The exam was difficult, I failed it."
-4. "He moved to Australia, it is a beautiful country."
-5. "I enjoy cooking I find it relaxing it also helps me de-stress after work."
+<!-- learning-block: run-on-check-1 -->
 
-### Đáp án gợi ý
+<!-- learning-block: run-on-check-2 -->
 
-1. "I like living in the city **because** there are many things to do." / "I like living in the city. There are many things to do."
-2. "She worked hard, **so** she got promoted." / "She worked hard **and** got promoted."
-3. "The exam was difficult, **so** I failed it." / "The exam was so difficult that I failed it."
-4. "He moved to Australia, **which** is a beautiful country." / "He moved to Australia. It is a beautiful country."
-5. "I enjoy cooking **because** I find it relaxing — it also helps me de-stress after work." / "I enjoy cooking, **which** I find both relaxing and a great way to de-stress after a long day."
+<!-- learning-block: run-on-check-3 -->
 
----
+**Câu 4. Sửa câu chạy sau theo hai cách khác nhau.**
+
+*I like living in the city there are many things to do.*
+
+Đáp án gợi ý: *I like living in the city **because** there are many things to do.* / *I like living in the city. There are many things to do.*
 
 <!-- anchor: run-on-sentences.tom-tat-nhanh -->
 ## Tóm tắt nhanh
 
-```
-CÂU CHẠY (RUN-ON) = hai mệnh đề độc lập không được nối đúng cách
-
-LOẠI PHỔ BIẾN:
-  Comma splice: "I studied, I passed."  ← dấu phẩy không đủ
-  Fused sentence: "I studied I passed." ← không có gì ngăn cách
-
-BỐN CÁCH SỬA:
-
-1. DÙNG DẤU CHẤM:
-   "I studied. I passed."
-
-2. DÙNG LIÊN TỪ (FANBOYS) + dấu phẩy:
-   "I studied hard, so I passed."
-   "The job pays well, but the hours are terrible."
-
-3. DÙNG TỪ PHỤ:
-   "Because I studied hard, I passed."
-   "Although it pays well, the hours are terrible."
-
-4. DÙNG MỆNH ĐỀ QUAN HỆ:
-   "I have a teacher who inspires me."
-
-LƯU Ý:
-  however/therefore/consequently = KHÔNG phải liên từ
-  → Cần dấu chấm hoặc chấm phẩy trước chúng
-  ❌ "It's useful, however it's expensive."
-  ✅ "It's useful. However, it's expensive."
-```
+- Câu chạy là hai mệnh đề độc lập nối bằng dấu phẩy (comma splice) hoặc không có gì (fused sentence).
+- Bốn cách sửa: dấu chấm, dấu phẩy + FANBOYS, từ phụ, mệnh đề quan hệ.
+- However, therefore, moreover không phải liên từ: đặt sau dấu chấm hoặc chấm phẩy.
+- Chuỗi and dài không sai ngữ pháp, nhưng nên chọn từ nối rõ nghĩa hơn.

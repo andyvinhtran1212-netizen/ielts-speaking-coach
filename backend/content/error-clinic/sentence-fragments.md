@@ -2,9 +2,7 @@
 title: Sentence Fragments — Câu không hoàn chỉnh
 slug: sentence-fragments
 category: error-clinic
-summary: 'Sentence fragment (câu không hoàn chỉnh) là câu thiếu chủ ngữ, thiếu động từ chính, hoặc là mệnh đề phụ đứng một mình. Đây là lỗi khiến Writing mất điểm nặng và khiến bài nói nghe không rõ ràng. Bài này dạy cách nhận biết ba loại fragment phổ biến nhất và sửa chúng đúng cách.
-
-  '
+summary: 'Sentence fragment là một cụm từ được chấm câu như câu nhưng thiếu chủ ngữ, thiếu động từ chính, hoặc là mệnh đề phụ đứng một mình. Bài chỉ cách nhận ra bốn loại fragment hay gặp trong Writing (because đứng riêng, cụm V-ing, to V, thiếu chủ ngữ) và cách gắn lại thành câu hoàn chỉnh.'
 level: intermediate
 tags:
 - error-clinic
@@ -28,7 +26,7 @@ compare_with:
 - run-on-sentences
 order: 14
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -50,13 +48,13 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: sentence-fragments.missing-main-verb
-    location: '## LOẠI 1: THIẾU ĐỘNG TỪ CHÍNH'
+    location: '## Thiếu động từ chính'
     type: pitfall
   - id: sentence-fragments.subordinate-clause-alone
-    location: '## LOẠI 2: MỆNH ĐỀ PHỤ ĐỨNG MỘT MÌNH'
+    location: '## Mệnh đề phụ đứng một mình'
     type: pitfall
   - id: sentence-fragments.ving-toinf-alone
-    location: '## LOẠI 4: CỤM V-ING HOẶC TO-INFINITIVE ĐỨNG MỘT MÌNH'
+    location: '## Cụm V-ing hoặc to V đứng một mình'
     type: pitfall
 learning_blocks:
   - id: fragment-completeness
@@ -73,224 +71,183 @@ learning_blocks:
         value: because/although mở đầu thường cần main clause
       - label: Đủ ý
         value: nếu thiếu, nối hoặc bổ sung phần lõi
+  - id: fragments-fig-pairs
+    type: figure
+    figure: error-pair
+    title: Ba fragment hay gặp trong bài viết
+    alt_vi: Ba cặp câu sai và đúng. I like cities. Because there are more jobs sửa thành I like cities because there are more jobs. I visited a park. Which was built in 1900 sửa thành I visited a park, which was built in 1900. Education is important. Especially for poor children sửa thành Education is important, especially for poor children.
+    lang: en
+    pairs:
+      - wrong:
+          before: "I like cities"
+          error: ". Because"
+          after: "there are more jobs."
+        right:
+          before: "I like cities"
+          fix: "because"
+          after: "there are more jobs."
+        reason_vi: Mệnh đề because không đứng riêng được; gắn nó vào câu chính.
+      - wrong:
+          before: "I visited a park"
+          error: ". Which"
+          after: "was built in 1900."
+        right:
+          before: "I visited a park"
+          fix: ", which"
+          after: "was built in 1900."
+        reason_vi: Mệnh đề quan hệ phải đi liền danh từ nó bổ nghĩa.
+      - wrong:
+          before: "Education is important"
+          error: ". Especially"
+          after: "for poor children."
+        right:
+          before: "Education is important"
+          fix: ", especially"
+          after: "for poor children."
+        reason_vi: Cụm especially không có chủ ngữ và động từ; nối vào câu trước bằng dấu phẩy.
+  - id: fragments-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Câu nào hoàn chỉnh
+    prompt: Câu nào là câu hoàn chỉnh?
+    options:
+      - text: People in big cities.
+        feedback: Chưa đúng. Có chủ ngữ nhưng không có động từ chính.
+      - text: Many people in big cities work long hours.
+        feedback: Đúng. Có chủ ngữ (many people in big cities) và động từ chính (work).
+      - text: Because the city is too crowded.
+        feedback: Chưa đúng. Đây là mệnh đề phụ, cần một mệnh đề chính đi kèm.
+    correct_index: 1
+    kp_anchor: sentence-fragments.missing-main-verb
+  - id: fragments-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Sửa fragment because
+    prompt: "Chọn cách sửa đúng: I want to study abroad. Because I want to improve my English."
+    options:
+      - text: I want to study abroad because I want to improve my English.
+        feedback: Đúng. Mệnh đề because được gắn vào mệnh đề chính.
+      - text: I want to study abroad. Because of I want to improve my English.
+        feedback: Chưa đúng. Because of đi với danh từ, không đi với mệnh đề, và câu thứ hai vẫn là fragment.
+      - text: I want to study abroad. Because improving my English.
+        feedback: Chưa đúng. Câu thứ hai vẫn không có chủ ngữ và động từ chính.
+    correct_index: 0
+    kp_anchor: sentence-fragments.subordinate-clause-alone
+  - id: fragments-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Cụm to V đứng một mình
+    prompt: "Sửa fragment: To improve your speaking skills."
+    options:
+      - text: To improve your speaking skills and practising every day.
+        feedback: Chưa đúng. Vẫn không có chủ ngữ và động từ chính.
+      - text: Improving your speaking skills every day.
+        feedback: Chưa đúng. Cụm V-ing đứng một mình cũng là fragment.
+      - text: To improve your speaking skills, you should practise every day.
+        feedback: Đúng. Cụm to V giờ đi kèm mệnh đề chính có chủ ngữ you và động từ should practise.
+    correct_index: 2
+    kp_anchor: sentence-fragments.ving-toinf-alone
 ---
-
-<!-- learning-block: fragment-completeness -->
 
 <!-- anchor: sentence-fragments.overview -->
 ## Tóm tắt
 
-| Loại fragment | Ví dụ lỗi | Vấn đề |
-|---------------|-----------|--------|
-| **Thiếu động từ chính** | "People in big cities." | Không có vị ngữ |
-| **Mệnh đề phụ đứng một mình** | "Because technology is changing." | Câu phụ, không có câu chính |
-| **Thiếu chủ ngữ** | "Is very important for students." | Không biết ai/cái gì |
-| **Cụm V-ing đứng một mình** | "Working hard every day." | Không phải câu hoàn chỉnh |
-| **Cụm to-infinitive đứng một mình** | "To improve your speaking skills." | Không phải câu hoàn chỉnh |
+Đọc bài này khi bài viết bị báo "fragment" hoặc "câu chưa hoàn chỉnh". Một câu tiếng Anh cần chủ ngữ, động từ chính đã chia, và phải đứng riêng được. Fragment hay gặp nhất là mệnh đề because tách khỏi câu chính. Cách sửa thường chỉ là gắn nó vào câu trước hoặc thêm phần còn thiếu.
 
----
+<!-- learning-block: fragments-fig-pairs -->
 
-## Fragment là gì?
+## Câu hoàn chỉnh cần gì
 
-Một câu hoàn chỉnh cần có **ba yếu tố**:
+Hỏi ba câu: có chủ ngữ không, có động từ chính đã chia không, có đứng riêng được không. Thiếu một trong ba là fragment.
 
-1. **Chủ ngữ** (Subject) — *ai* hoặc *cái gì* thực hiện hành động
-2. **Động từ chính** (Main verb) — hành động hoặc trạng thái
-3. **Ý nghĩa hoàn chỉnh** — câu diễn đạt ý trọn vẹn, không bị treo lửng
-
-Thiếu bất kỳ yếu tố nào trong số này → **fragment**.
-
----
+<!-- learning-block: fragment-completeness -->
 
 <!-- anchor: sentence-fragments.missing-main-verb -->
-## LOẠI 1: THIẾU ĐỘNG TỪ CHÍNH
+## Thiếu động từ chính
 
-Nhóm từ có chủ ngữ nhưng không có động từ diễn đạt hành động/trạng thái.
+Cụm có chủ ngữ nhưng không nói chủ ngữ làm gì hay thế nào.
 
-### Ví dụ và cách sửa:
+- **Sai:** *A major problem in modern life.* **Đúng:** *Stress **is** a major problem in modern life.*
+- **Sai:** *The main reason for this trend.* **Đúng:** *The main reason for this trend **is** the high cost of housing.*
 
-| ❌ Fragment | ✅ Câu hoàn chỉnh |
-|-----------|-----------------|
-| "People in big cities." | "**People in big cities** often face higher living costs." |
-| "Technology and its effects on society." | "Technology **has had** profound effects on society." |
-| "A major problem in modern life." | "Stress **is** a major problem in modern life." |
-| "Many young people today." | "Many young people today **prefer** working remotely." |
-| "The main reason for this trend." | "The main reason for this trend **is** a lack of affordable housing." |
-
-**Mẹo nhận biết:** Đọc nhóm từ và hỏi: "Cái gì xảy ra? Trạng thái là gì?" Nếu không trả lời được → thiếu động từ.
-
----
+Mẹo: hỏi "chuyện gì xảy ra?". Không trả lời được là thiếu động từ.
 
 <!-- anchor: sentence-fragments.subordinate-clause-alone -->
-## LOẠI 2: MỆNH ĐỀ PHỤ ĐỨNG MỘT MÌNH
+## Mệnh đề phụ đứng một mình
 
-Đây là loại fragment phổ biến nhất và dễ nhầm nhất. Mệnh đề phụ (subordinate clause) bắt đầu bằng các từ như **because, although, when, if, since, while, as, unless, until, after, before** — và **không thể đứng một mình** vì nó luôn cần câu chính đi kèm.
+Mệnh đề bắt đầu bằng because, although, when, if, since, while có chủ ngữ và động từ, nhưng không đứng riêng được vì còn chờ mệnh đề chính.
 
-### Ví dụ và cách sửa:
+- **Sai:** *Although many people disagree.*
+- **Đúng:** *I still support the idea, **although many people disagree**.*
+- **Sai:** *If students study regularly.*
+- **Đúng:** ***If students study regularly**, their results will improve.*
 
-| ❌ Fragment | ✅ Cách sửa |
-|-----------|-----------|
-| "**Because** technology is changing rapidly." | "**Because** technology is changing rapidly, many jobs are at risk." |
-| "**Although** many people disagree." | "I still support the idea, **although** many people disagree." |
-| "**When** the government introduces new policies." | "Problems arise **when** the government introduces new policies without consultation." |
-| "**If** students study regularly." | "**If** students study regularly, their results will improve." |
-| "**Since** she moved to the city." | "Life has changed dramatically **since** she moved to the city." |
-| "**While** others prefer working from home." | "Some people enjoy office life, **while** others prefer working from home." |
+## Thiếu chủ ngữ
 
-**Mẹo nhận biết:** Đọc câu bắt đầu bằng "because/although/when/if..." — nó nghe có vẻ như đang chờ thêm thứ gì đó không? → fragment.
+Tiếng Việt cho phép bỏ chủ ngữ khi người nghe đã hiểu. Tiếng Anh viết thì không.
 
----
-
-## LOẠI 3: THIẾU CHỦ NGỮ
-
-Câu có động từ nhưng không rõ ai/cái gì thực hiện hành động.
-
-### Ví dụ và cách sửa:
-
-| ❌ Fragment | ✅ Cách sửa |
-|-----------|-----------|
-| "Is very important for students." | "Grammar **is** very important for students." |
-| "Has changed significantly over the years." | "Education **has** changed significantly over the years." |
-| "Need to work harder to achieve their goals." | "Students **need** to work harder to achieve their goals." |
-| "Should invest more in public transport." | "**Governments** should invest more in public transport." |
-
-**Khi nào xảy ra:** Thường gặp khi người viết tiếp tục từ câu trước mà quên thêm chủ ngữ.
-
----
+- **Sai:** *Is very important for students.* **Đúng:** ***Grammar** is very important for students.*
+- **Sai:** *Should invest more in public transport.* **Đúng:** ***The government** should invest more in public transport.*
 
 <!-- anchor: sentence-fragments.ving-toinf-alone -->
-## LOẠI 4: CỤM V-ING HOẶC TO-INFINITIVE ĐỨNG MỘT MÌNH
+## Cụm V-ing hoặc to V đứng một mình
 
-Những cụm này trông giống câu nhưng không phải — chúng thiếu chủ ngữ và động từ chính.
+V-ing và to V không phải động từ chính. Cụm chỉ có chúng vẫn là fragment.
 
-### V-ing fragment:
+- **Sai:** *Studying for long hours without a break.*
+- **Đúng:** *Studying for long hours without a break **can damage your health**.*
+- **Sai:** *To reduce pollution in big cities.*
+- **Đúng:** ***Governments must act now** to reduce pollution in big cities.*
 
-| ❌ Fragment | ✅ Cách sửa |
-|-----------|-----------|
-| "Working hard every day." | "**She is** working hard every day." / "Working hard every day, **she slowly improved her skills.**" |
-| "Studying for long hours without a break." | "Studying for long hours without a break **can damage your health.**" |
-| "Living in a big city and dealing with high costs." | "Living in a big city means **dealing with** high costs." |
+## Lỗi người Việt hay gặp
 
-### To-infinitive fragment:
+### Lỗi 1: Tách mệnh đề because thành câu riêng
 
-| ❌ Fragment | ✅ Cách sửa |
-|-----------|-----------|
-| "To improve your speaking skills." | "**The best way** to improve your speaking skills **is to practise daily.**" |
-| "To succeed in IELTS Writing." | "**You need** to understand paragraph structure **to succeed** in IELTS Writing." |
-| "To reduce pollution and protect the environment." | "Governments must act now **to reduce** pollution and protect the environment." |
+- **Sai:** *I like cities. Because there are more opportunities.*
+- **Đúng:** *I like cities **because** there are more opportunities.*
+- **Vì sao:** Khi nói, ta hay ngừng một nhịp rồi mới thêm lý do. Khi viết, mệnh đề because phải gắn vào mệnh đề chính.
 
----
+### Lỗi 2: Tách mệnh đề which, that
 
-## LOẠI 5: FRAGMENT DO TÁCH CÂU QUÁ NHANH
+- **Sai:** *I visited an old temple. Which was built in the 17th century.*
+- **Đúng:** *I visited an old temple, **which** was built in the 17th century.*
+- **Vì sao:** Mệnh đề quan hệ không đứng riêng; nó phải đi liền danh từ nó bổ nghĩa.
 
-Đôi khi fragment xuất hiện khi người viết tách một phần của câu ra để nhấn mạnh — nhưng phần đó lại không đứng được một mình.
+### Lỗi 3: Thêm ý bằng especially, for example
 
-### Ví dụ và cách sửa:
+- **Sai:** *There are many benefits. For example, better health and more energy.*
+- **Đúng:** *There are many benefits. For example, regular exercise **gives** you better health and more energy.*
+- **Vì sao:** Sau for example vẫn cần một câu có chủ ngữ và động từ, hoặc nối cụm đó vào câu trước bằng dấu phẩy.
 
-- ❌ "There are many benefits. **For example, better health and more energy.**"
-  ✅ "There are many benefits. **For example, regular exercise leads to better health and more energy.**"
+### Lỗi 4: Because sau dấu hai chấm
 
-- ❌ "Technology has downsides. **Especially for young people.**"
-  ✅ "Technology has downsides, **especially for young people.**" *(gắn vào câu trước)*
+- **Sai:** *There is one main reason: because the government lacks funding.*
+- **Đúng:** *There is one main reason: the government lacks funding.*
+- **Vì sao:** Phần sau dấu hai chấm giải thích reason, nên không cần because.
 
-- ❌ "This is a serious problem. **A problem that affects millions.**"
-  ✅ "This is a serious problem **that affects millions.**" *(dùng relative clause)*
+## Dùng trong IELTS
 
----
+### Writing Task 1 và Task 2
 
-## Fragment trong Speaking
+Fragment hay xuất hiện ở câu giải thích hoặc câu ví dụ, nhất là sau because và for example. Khi đọc lại, kiểm mọi câu bắt đầu bằng because, which, especially, for example.
 
-Trong speaking, một số fragment là **bình thường và tự nhiên** khi trả lời câu hỏi ngắn:
+### Speaking
 
-> Q: "Do you enjoy cooking?"
-> A: "Absolutely." / "Not really." ← OK trong speaking, đây là ellipsis (tỉnh lược)
+Câu trả lời ngắn như *Absolutely.* hay *Not really.* là bình thường khi nói. Nhưng khi phát triển ý, hãy nói đủ câu: *I really enjoy it **because** I find it relaxing.*
 
-Tuy nhiên, khi phát triển ý dài hơn, cần câu hoàn chỉnh:
+## Tự kiểm tra
 
-- ✅ “Because it’s interesting and I like it.” *(đáp đủ nghĩa cho “Why do you enjoy it?” trong hội thoại; nếu đứng riêng trong văn học thuật thì cần mệnh đề chính)*
-- ✅ "**I really enjoy it** because I find it both creative and relaxing."
+<!-- learning-block: fragments-check-1 -->
 
----
+<!-- learning-block: fragments-check-2 -->
 
-## Lỗi thường gặp
+<!-- learning-block: fragments-check-3 -->
 
-### Lỗi 1: "Because" fragment — Phổ biến nhất
+**Câu 4. Sửa fragment trong đoạn sau.**
 
-- ❌ "I like cities. **Because there are more opportunities.**"
-- ✅ "I like cities **because there are more opportunities.**" *(gắn vào câu trước)*
-- ✅ "I like cities. **There are more opportunities there.**" *(tách thành câu mới hoàn chỉnh)*
+*Many students struggle with grammar. Especially with articles and prepositions.*
 
-### Lỗi 2: "Which" hoặc "That" fragment
-
-- ❌ "I visited a beautiful park. **Which was built in the 19th century.**"
-- ✅ "I visited a beautiful park **that was built in the 19th century.**"
-
-### Lỗi 3: Thêm ý bằng fragment thay vì nối câu
-
-- ❌ "Education is important. **Especially for children from disadvantaged backgrounds.**"
-- ✅ "Education is important, **especially for children from disadvantaged backgrounds.**"
-- ✅ "Education is particularly important **for children from disadvantaged backgrounds.**"
-
-### Lỗi 4: Fragment sau dấu hai chấm
-
-- ❌ "There is one main reason: **Because the government lacks funding.**"
-- ✅ "There is one main reason: **the government lacks funding.**"
-- ✅ "There is one main reason: **a lack of government funding.**"
-
----
-
-## Bài tập luyện
-
-### Xác định fragment và sửa thành câu hoàn chỉnh:
-
-1. "Many students struggle with grammar. Especially with articles and prepositions."
-2. "Because social media has become so widespread."
-3. "Working long hours and neglecting family time."
-4. "Is one of the most important skills in modern life."
-5. "Although many people believe technology is always beneficial."
-6. "The main advantage of living in a city. Such as better job opportunities and transport links."
-
-### Đáp án gợi ý
-
-1. "Many students struggle with grammar, **especially with articles and prepositions.**"
-2. "**Communication patterns have changed** because social media has become so widespread." / "Because social media has become so widespread, **people now communicate very differently.**"
-3. "Working long hours and neglecting family time **can seriously damage relationships.**" / "**Many professionals find themselves** working long hours and neglecting family time."
-4. "**Critical thinking** is one of the most important skills in modern life."
-5. "Although many people believe technology is always beneficial, **there is evidence of its negative effects.**"
-6. "The main advantage of living in a city **is access to better job opportunities and transport links.**"
-
----
-
-## Tóm tắt nhanh
-
-```
-CÂU HOÀN CHỈNH cần: Chủ ngữ + Động từ chính + Ý nghĩa trọn vẹn
-
-5 LOẠI FRAGMENT PHỔ BIẾN:
-
-1. THIẾU ĐỘNG TỪ CHÍNH:
-   ❌ "People in big cities."
-   ✅ "People in big cities face high living costs."
-
-2. MỆNH ĐỀ PHỤ ĐỨNG MỘT MÌNH (because/although/when/if/since...):
-   ❌ "Because technology is changing."
-   ✅ "Because technology is changing, many jobs are at risk."
-   → Luôn cần câu chính đi kèm!
-
-3. THIẾU CHỦ NGỮ:
-   ❌ "Is very important for students."
-   ✅ "Grammar is very important for students."
-
-4. CỤM V-ING ĐỨC MỘT MÌNH:
-   ❌ "Working hard every day."
-   ✅ "Working hard every day, she improved steadily."
-
-5. CỤM "FOR EXAMPLE / ESPECIALLY + fragment":
-   ❌ "There are benefits. For example, better health."
-   ✅ "There are benefits, for example better health outcomes."
-
-CÁCH SỬA NHANH:
-  → Gắn fragment vào câu trước/sau bằng dấu phẩy
-  → Thêm chủ ngữ + động từ
-  → Chuyển mệnh đề phụ thành một phần của câu chính
-```
+Đáp án: *Many students struggle with grammar, **especially** with articles and prepositions.* Cụm especially không có chủ ngữ và động từ, nên nối vào câu trước bằng dấu phẩy.
