@@ -107,5 +107,13 @@ describe('review-vocab-save model', () => {
       extractReviewContextSentence('elevated', {}),
       null,
     );
+
+    // Unbroken >500-char transcript with target word after the 500-char mark
+    // keeps a centered window containing the word within <= 500 chars.
+    const longPrefix = `${'word '.repeat(110)}`.trim(); // >550 chars
+    const longTranscript = `${longPrefix} and the team decided to mitigate coastal erosion right away after the storm`;
+    const windowed = extractReviewContextSentence('mitigate', { script: longTranscript });
+    assert.ok(windowed && windowed.length <= 500);
+    assert.match(windowed, /\bmitigate coastal erosion\b/);
   });
 });

@@ -110,13 +110,6 @@ export function parseReviewVocabEntry(raw) {
   };
 }
 
-function capSnippet(text) {
-  if (text.length > 500) {
-    return `${text.slice(0, 497).replace(/\s+\S*$/, '').trim()}…`;
-  }
-  return text;
-}
-
 function cleanSnippet(value) {
   let text = String(value ?? '')
     .replace(/```/g, '')
@@ -142,12 +135,51 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function headwordAppearsInSentence(headword, sentence) {
+function matchHeadwordInSentence(headword, sentence) {
   const cleanWord = String(headword ?? '').replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim();
   const cleanSent = String(sentence ?? '').replace(/[’‘]/g, "'");
-  if (!cleanWord || !cleanSent) return false;
-  const pattern = new RegExp(`(?:^|[^a-zA-Z0-9])${escapeRegExp(cleanWord)}(?=$|[^a-zA-Z0-9])`, 'i');
-  return pattern.test(cleanSent);
+  if (!cleanWord || !cleanSent) return null;
+  const pattern = new RegExp(`(?:^|[^a-zA-Z0-9])(${escapeRegExp(cleanWord)})(?=$|[^a-zA-Z0-9])`, 'i');
+  const match = pattern.exec(cleanSent);
+  if (!match) return null;
+  const wordStart = match.index + (match[0].length - match[1].length);
+  return { start: wordStart, end: wordStart + match[1].length };
+}
+
+function headwordAppearsInSentence(headword, sentence) {
+  return matchHeadwordInSentence(headword, sentence) !== null;
+}
+
+function capSnippetForHeadword(headword, sentence) {
+  if (sentence.length <= 500) return sentence;
+  const hit = matchHeadwordInSentence(headword, sentence);
+  if (!hit) return null;
+
+  if (hit.end <= 496) {
+    const head = `${sentence.slice(0, 497).replace(/\s+\S*$/, '').trim()}…`;
+    if (head.length <= 500 && headwordAppearsInSentence(headword, head)) {
+      return head;
+    }
+  }
+
+  const budget = 490;
+  const matchLen = hit.end - hit.start;
+  if (matchLen >= budget) return null;
+  const padBefore = Math.floor((budget - matchLen) / 2);
+  let start = Math.max(0, hit.start - padBefore);
+  let end = Math.min(sentence.length, start + budget);
+  if (end - start < budget) start = Math.max(0, end - budget);
+  if (start > 0) {
+    const nextSpace = sentence.indexOf(' ', start);
+    if (nextSpace !== -1 && nextSpace < hit.start) start = nextSpace + 1;
+  }
+  if (end < sentence.length) {
+    const prevSpace = sentence.lastIndexOf(' ', end);
+    if (prevSpace !== -1 && prevSpace >= hit.end) end = prevSpace;
+  }
+  const core = sentence.slice(start, end).trim();
+  const windowed = `${start > 0 ? '…' : ''}${core}${end < sentence.length ? '…' : ''}`;
+  return windowed.length <= 500 && headwordAppearsInSentence(headword, windowed) ? windowed : null;
 }
 
 function splitCandidateSentences(snippet) {
@@ -187,11 +219,13 @@ export function extractReviewContextSentence(
     if (!cleaned) continue;
     for (const sentence of splitCandidateSentences(cleaned)) {
       if (headwordAppearsInSentence(headword, sentence)) {
-        return capSnippet(sentence);
+        const capped = capSnippetForHeadword(headword, sentence);
+        if (capped) return capped;
       }
     }
     if (headwordAppearsInSentence(headword, cleaned)) {
-      return capSnippet(cleaned);
+      const capped = capSnippetForHeadword(headword, cleaned);
+      if (capped) return capped;
     }
   }
   return null;
