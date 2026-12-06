@@ -21,7 +21,6 @@ const TAB_IDS = PROFILE_TABS.map((t) => t.id);
  */
 export const TAB_PENDING = {
   'hoc-tap': 'Bảng bài làm mọi kỹ năng, lỗi lặp lại ở Writing và nhóm ngữ pháp yếu sẽ hiện ở đây khi có API bài làm của học viên.',
-  'ghi-chu': 'Ghi chú chăm sóc và việc đã hẹn sẽ hiện ở đây khi có bảng ghi chú chăm sóc.',
   'khoa-va-quyen': 'Khoá, hạn, quyền luyện lại và lượt chấm cần dữ liệu khoá học (G04); chi phí AI của học viên cần API chi phí.',
   'nhat-ky': 'Nhật ký các thao tác trên tài khoản này sẽ hiện ở đây khi có API nhật ký.',
 };
@@ -308,4 +307,152 @@ export function roleErrorText(caught) {
 /** "Gỡ khỏi lớp" confirm: what goes and what stays (CHUAN-ADMIN vùng nguy hiểm). */
 export function removeConfirmText(name, cohortName) {
   return `Gỡ ${name} khỏi lớp ${cohortName}? Người này không nhận bài giao mới và không có trong bảng điểm của lớp. Quyền khoá học và lịch sử bài làm giữ nguyên. Thêm lại được từ trang Lớp; bài giao trong thời gian bị gỡ không tự giao lại.`;
+}
+
+// ── Ghi chú chăm sóc (FR-032; G09-T11 / G09-T35) ────────────────────────────
+
+export const CARE_NOTE_BODY_MAX = 4000;
+export const CARE_NOTE_NEXT_ACTION_MAX = 500;
+const ISO_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** "10:30 16/11/2026" in Vietnam timezone; "—" when empty or invalid. */
+export function formatDayTime(iso) {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('vi-VN', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(date).map((p) => [p.type, p.value]),
+  );
+  if (!parts.hour || !parts.minute || !parts.day || !parts.month || !parts.year) return formatDay(iso);
+  return `${parts.hour}:${parts.minute} ${parts.day}/${parts.month}/${parts.year}`;
+}
+
+function isValidIsoDay(value) {
+  if (!ISO_DAY_RE.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+/**
+ * Validate compose/edit form fields against CareNoteIn / CareNotePatch rules.
+ * @returns {{ ok: true, payload: { body: string, next_action: string | null, due_on: string | null } } | { ok: false, error: string }}
+ */
+export function validateCareNoteInput({ body, nextAction = '', dueOn = '' }) {
+  const cleanBody = String(body ?? '').trim();
+  if (!cleanBody) return { ok: false, error: 'Nhập nội dung ghi chú.' };
+  if (cleanBody.length > CARE_NOTE_BODY_MAX) {
+    return { ok: false, error: `Nội dung ghi chú tối đa ${CARE_NOTE_BODY_MAX} ký tự.` };
+  }
+  const cleanNext = String(nextAction ?? '').trim();
+  if (cleanNext.length > CARE_NOTE_NEXT_ACTION_MAX) {
+    return { ok: false, error: `Việc tiếp theo tối đa ${CARE_NOTE_NEXT_ACTION_MAX} ký tự.` };
+  }
+  const cleanDue = String(dueOn ?? '').trim();
+  if (cleanDue && !isValidIsoDay(cleanDue)) {
+    return { ok: false, error: 'Ngày hẹn không hợp lệ.' };
+  }
+  return {
+    ok: true,
+    payload: {
+      body: cleanBody,
+      next_action: cleanNext || null,
+      due_on: cleanDue || null,
+    },
+  };
+}
+
+/**
+ * Build a minimal CareNotePatch payload for an edited stored note.
+ * @returns {{ ok: true, changed: boolean, payload: { body?: string, next_action?: string | null, due_on?: string | null } } | { ok: false, error: string }}
+ */
+export function careNotePayloadForPatch(original, draft) {
+  const checked = validateCareNoteInput(draft);
+  if (!checked.ok) return checked;
+  const next = checked.payload;
+  const origBody = String(original?.body ?? '').trim();
+  const origNext = String(original?.next_action ?? '').trim() || null;
+  const origDue = String(original?.due_on ?? '').trim() || null;
+  /** @type {{ body?: string, next_action?: string | null, due_on?: string | null }} */
+  const payload = {};
+  if (next.body !== origBody) payload.body = next.body;
+  if (next.next_action !== origNext) payload.next_action = next.next_action;
+  if (next.due_on !== origDue) payload.due_on = next.due_on;
+  return { ok: true, changed: Object.keys(payload).length > 0, payload };
+}
+
+export function canEditOrDeleteNote(note) {
+  return Boolean(note && !note.is_initial && note.id && note.editable);
+}
+
+export function canToggleDoneNote(note) {
+  return Boolean(note && !note.is_initial && note.id);
+}
+
+export function careNoteMetaLine(note) {
+  if (!note) return '';
+  if (note.is_initial) {
+    return note.created_at ? `Ghi chú ban đầu · ${formatDayTime(note.created_at)}` : 'Ghi chú ban đầu';
+  }
+  const author = (note.author_name || '').trim() || 'Quản trị viên';
+  return note.created_at ? `${author} · ${formatDayTime(note.created_at)}` : author;
+}
+
+export function careNoteStatusText(note) {
+  if (!note || note.is_initial) return '';
+  if (note.done_at) return `Đã xong lúc ${formatDayTime(note.done_at)}`;
+  if (note.due_on) return dueText(note.due_on);
+  return '';
+}
+
+/**
+ * Normalize backend/transport failures from care note endpoints without hiding
+ * committed-but-unreadable writes (503 care_note_saved_unreadable) or 409 lock.
+ * @returns {{ text: string, reloadRecommended: boolean, lockHit: boolean }}
+ */
+export function careNoteErrorInfo(caught, action = 'lưu') {
+  const err = /** @type {any} */ (caught) || {};
+  const code = typeof err.code === 'string' ? err.code : '';
+  const msg = typeof err.message === 'string' ? err.message.trim() : '';
+  if (code === 'care_note_saved_unreadable') {
+    return {
+      reloadRecommended: true,
+      lockHit: false,
+      text: msg || 'Đã lưu thay đổi nhưng chưa đọc lại được. Tải lại trang, đừng gửi lại.',
+    };
+  }
+  if (code === 'note_locked' || err.status === 409) {
+    return {
+      reloadRecommended: true,
+      lockHit: true,
+      text: msg || 'Ghi chú đã hết hạn sửa hoặc không phải do bạn viết.',
+    };
+  }
+  if (code === 'note_not_found' || err.status === 404) {
+    return {
+      reloadRecommended: true,
+      lockHit: false,
+      text: msg || 'Ghi chú không còn tồn tại. Tải lại danh sách để xem trạng thái mới nhất.',
+    };
+  }
+  if (code === 'care_notes_unavailable') {
+    return {
+      reloadRecommended: false,
+      lockHit: false,
+      text: msg || 'Chưa kết nối được bảng ghi chú chăm sóc.',
+    };
+  }
+  return {
+    reloadRecommended: false,
+    lockHit: false,
+    text: `Chưa ${action} được ghi chú: ${msg || 'lỗi không xác định'}`,
+  };
 }

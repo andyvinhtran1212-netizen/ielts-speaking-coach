@@ -7,6 +7,8 @@ import {
   PROFILE_TABS, ROLE_OPTIONS, TAB_PENDING, alertsView, removeConfirmText, roleChangeBlocked, roleConfirmText,
   roleErrorText, roleLabel, roleResultText, assignedView, canonicalHref, continuityView, failedText,
   goalConfirmText, goalErrorText, goalSeen, goalView, parseTab, scoresView, sideView, tabHref,
+  canEditOrDeleteNote, canToggleDoneNote, careNoteErrorInfo, careNoteMetaLine, careNotePayloadForPatch,
+  careNoteStatusText, validateCareNoteInput,
 } from '../lib/admin-learner-profile-model.mjs';
 import { adminRouteFor } from '../lib/admin-nav-registry.mjs';
 
@@ -23,7 +25,8 @@ describe('tabs in the URL (FR-023)', () => {
     assert.equal(parseTab('?tab=khoa-va-quyen'), 'khoa-va-quyen');
     assert.equal(parseTab('?tab=xoa'), 'tong-quan');
     assert.equal(parseTab(''), 'tong-quan');
-    for (const t of PROFILE_TABS.slice(1)) assert.ok(TAB_PENDING[t.id], t.id);
+    assert.equal(TAB_PENDING['ghi-chu'], undefined);
+    for (const id of ['hoc-tap', 'khoa-va-quyen', 'nhat-ky']) assert.ok(TAB_PENDING[id], id);
   });
 
   it('an s- ref of a person with an account moves to the u- ref and keeps the tab (FR-022)', () => {
@@ -161,5 +164,46 @@ describe('Khoá và quyền (FR-033; G09-T11b)', () => {
 
   it('"Gỡ khỏi lớp" names what stays', () => {
     assert.match(removeConfirmText('Lan', 'Tue–Thu'), /Quyền khoá học và lịch sử bài làm giữ nguyên/);
+  });
+});
+
+describe('Ghi chú chăm sóc (FR-032; G09-T11 / G09-T35)', () => {
+  it('validates body, next_action, and due_on before create', () => {
+    assert.deepEqual(validateCareNoteInput({ body: '   ' }), { ok: false, error: 'Nhập nội dung ghi chú.' });
+    assert.equal(validateCareNoteInput({ body: 'x'.repeat(4001) }).ok, false);
+    assert.equal(validateCareNoteInput({ body: 'ok', nextAction: 'y'.repeat(501) }).ok, false);
+    assert.deepEqual(validateCareNoteInput({ body: 'ok', dueOn: '2026-02-31' }), { ok: false, error: 'Ngày hẹn không hợp lệ.' });
+    assert.deepEqual(
+      validateCareNoteInput({ body: '  Đã gọi nhắc  ', nextAction: '  Gửi đề  ', dueOn: '2026-11-20' }),
+      { ok: true, payload: { body: 'Đã gọi nhắc', next_action: 'Gửi đề', due_on: '2026-11-20' } },
+    );
+  });
+
+  it('builds minimal patch payloads and enforces initial/editable capability boundaries', () => {
+    const note = { id: 'n1', body: 'Bản đầu', next_action: 'Gọi lại', due_on: '2026-11-20', is_initial: false, editable: true };
+    assert.deepEqual(
+      careNotePayloadForPatch(note, { body: 'Bản đầu', nextAction: 'Gọi lại', dueOn: '2026-11-20' }),
+      { ok: true, changed: false, payload: {} },
+    );
+    assert.deepEqual(
+      careNotePayloadForPatch(note, { body: 'Bản mới', nextAction: 'Gọi lại', dueOn: '' }),
+      { ok: true, changed: true, payload: { body: 'Bản mới', due_on: null } },
+    );
+    assert.equal(canEditOrDeleteNote({ id: null, is_initial: true, editable: false }), false);
+    assert.equal(canToggleDoneNote({ id: null, is_initial: true, editable: false }), false);
+    assert.equal(canEditOrDeleteNote({ id: 'n1', is_initial: false, editable: false }), false);
+    assert.equal(canToggleDoneNote({ id: 'n1', is_initial: false, editable: false }), true);
+  });
+
+  it('formats initial note metadata, status lines, and 409/503 error recovery prompts', () => {
+    assert.equal(careNoteMetaLine({ is_initial: true, created_at: '2026-11-17T03:30:00Z' }), 'Ghi chú ban đầu · 10:30 17/11/2026');
+    assert.equal(careNoteStatusText({ is_initial: false, done_at: '2026-11-17T03:45:00Z', due_on: '2026-11-20' }), 'Đã xong lúc 10:45 17/11/2026');
+    assert.equal(careNoteStatusText({ is_initial: false, done_at: null, due_on: '2026-11-20' }), 'Hạn 20/11/2026');
+    const unreadable = careNoteErrorInfo({ status: 503, code: 'care_note_saved_unreadable', message: 'Đã lưu thay đổi nhưng chưa đọc lại được. Tải lại trang, đừng gửi lại.' }, 'sửa');
+    assert.equal(unreadable.reloadRecommended, true);
+    assert.match(unreadable.text, /đừng gửi lại/);
+    const locked = careNoteErrorInfo({ status: 409, code: 'note_locked', message: 'Ghi chú đã khoá.' }, 'sửa');
+    assert.equal(locked.lockHit, true);
+    assert.equal(locked.reloadRecommended, true);
   });
 });

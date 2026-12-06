@@ -91,3 +91,18 @@ aver-admin-chrome[data-collapsed="1"] > .la-shell { width: min(1240px, calc(100v
 .lp-danger__row { display: flex; justify-content: space-between; gap: var(--av-space-3); align-items: flex-start; flex-wrap: wrap; padding: var(--av-space-3) 0; border-top: 1px solid var(--av-border-default); }
 .lp-danger__row p { margin: var(--av-space-1) 0 0; }
 .lp-danger__actions { display: flex; flex-direction: column; gap: var(--av-space-2); }
+
+/* Ghi chú chăm sóc (FR-032; G09-T11). */
+.lp-notes-tab { display: flex; flex-direction: column; gap: var(--av-space-4); }
+.lp-note-form { display: flex; flex-direction: column; gap: var(--av-space-3); }
+.lp-note-form__row { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: var(--av-space-3); align-items: end; }
+@media (max-width: 720px) { .lp-note-form__row { grid-template-columns: 1fr; } }
+.lp-note-form textarea, .lp-note-form input { width: 100%; }
+.lp-note-form__actions { display: flex; gap: var(--av-space-2); flex-wrap: wrap; align-items: center; }
+.lp-notes-list { list-style: none; margin: 0; padding: 0 !important; display: flex; flex-direction: column; gap: var(--av-space-3); }
+.lp-note-card { padding: var(--av-space-3) var(--av-space-4); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-card); display: flex; flex-direction: column; gap: var(--av-space-2); }
+.lp-note-card.is-done { opacity: 0.85; }
+.lp-note-card__head { display: flex; justify-content: space-between; align-items: center; gap: var(--av-space-2); flex-wrap: wrap; font-size: var(--av-fs-xs); color: var(--av-text-muted); }
+.lp-note-card__body { margin: 0; white-space: pre-wrap; color: var(--av-text-primary); }
+.lp-note-card__next { margin: 0; font-size: var(--av-fs-sm); color: var(--av-text-secondary); }
+.lp-note-card__actions { display: flex; gap: var(--av-space-2); flex-wrap: wrap; align-items: center; padding-top: var(--av-space-1); }
