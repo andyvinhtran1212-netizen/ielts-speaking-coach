@@ -2,7 +2,7 @@
 title: Word Order — Trật tự từ trong câu tiếng Anh
 slug: word-order
 category: foundations
-summary: 'Tiếng Anh giữ trật tự từ chặt hơn tiếng Việt: chủ ngữ, động từ, tân ngữ đi liền nhau; tính từ đứng trước danh từ; trạng từ tần suất đứng trước động từ thường; câu hỏi đưa trợ động từ lên trước chủ ngữ. Bài chỉ ra các chỗ người Việt hay đặt sai khi nói nhanh trong Speaking.'
+summary: 'Tiếng Anh giữ trật tự từ chặt hơn tiếng Việt: chủ ngữ, động từ, tân ngữ đi liền nhau; tính từ đứng trước danh từ; trạng từ tần suất đứng trước động từ thường; câu hỏi Yes/No và câu hỏi Wh (khi từ hỏi không làm chủ ngữ) đưa trợ động từ lên trước chủ ngữ. Bài chỉ ra các chỗ người Việt hay đặt sai khi nói nhanh trong Speaking.'
 level: beginner
 tags:
 - foundations
@@ -338,4 +338,4 @@ Khi câu hỏi nằm sau *Could you tell me, I wonder, Do you know*, phần sau 
 - Tính từ đứng trước danh từ; đánh giá và kích thước trước, chất liệu sát danh từ.
 - Trạng từ tần suất: trước động từ thường, sau be, sau trợ động từ.
 - Không chen trạng từ giữa động từ và tân ngữ.
-- Câu hỏi: đưa trợ động từ lên trước chủ ngữ; câu hỏi lồng giữ trật tự câu kể.
+- Câu hỏi: Yes/No và Wh (khi từ hỏi không làm chủ ngữ) đưa trợ động từ lên trước chủ ngữ; nếu từ hỏi là chủ ngữ (*Who called you?*) hoặc là câu hỏi lồng, giữ trật tự câu kể.
