@@ -907,3 +907,11 @@ Two source-reading assertions pinned Reading library tab labels and Grammar sear
 | `reading-libraries-redesign.test.mjs`: active-tab regex over Next Reading `.rv-libnav` TSX | `ReadingVocabShell`, `ReadingSkillShell`, `ReadingTestShell`, `ReadingMiniTestShell` render all four Vietnamese tabs and mark only the current tab with `aria-current="page"` and `.is-active` |
 | `grammar-search-next-behavior.test.mjs`: `"Nhập từ khoá để tìm kiếm."` regex over `grammar/search/page.tsx` | `SearchResults` (awaited with real `searchParams`) & `GrammarSearchBody` render `"Nhập từ khoá để tìm kiếm."` on empty query, `"Từ khoá"` label, and `"Thử từ khoá khác:"` when no results match |
 | `grammar-learning-workspace.test.mjs`: `<form method="get"`, `name="level"`, `name="use"`, `params.level/use` regex over `grammar/search/page.tsx` | `SearchResults` filters mocked `getSearch` articles by `q`/`level`/`use` from `searchParams`, renders `<form method="get" action="/grammar/search">` with `name="q"`, `name="level"`, `name="use"` values and `"Xóa bộ lọc"` link in `reading-libraries-and-search-labels.test.tsx` |
+
+## Speaking result & Full Test navigation replacement — 2026-12-06 (K-P2 / S-004 + S-005)
+
+One source-reading regex over `session-result-behavior.tsx` checked the Full Test retry link target (`/tests`). `K-P2` moved that link to `/speaking?tab=fulltest`, retired the `.tsx` source regex (`TESTPOLICY-0057`), and covered rendered link behavior in `frontend/tests/react/speaking-d023-next-step.test.tsx`:
+
+| Removed assertion | Replacement (renders the screen) |
+|---|---|
+| `speaking-session-result-native-route.test.mjs`: `view.mode === 'test_full' ... href="/tests" ... Làm lại Full Test` regex over `session-result-behavior.tsx` | `SessionResultBehavior` with `mode: 'test_full'` renders `Làm lại Full Test` linking to `/speaking?tab=fulltest` and omits duplicate `/speaking` `"Bài tiếp"` (`speaking-d023-next-step.test.tsx`); `SpeakingShell` + `SpeakingBehavior` on `/speaking?tab=fulltest` activates `#tab-fulltest` across auth/draft hydration |
