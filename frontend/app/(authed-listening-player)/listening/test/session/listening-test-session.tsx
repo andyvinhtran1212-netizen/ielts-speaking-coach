@@ -807,25 +807,20 @@ export function ListeningTestSession() {
 
   const saveAnswer = useCallback(async (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
     if (!attempt) return null;
-    if (triedSaveAtRef.current === null) triedSaveAtRef.current = Date.now();
     const path = `/api/listening/tests/attempts/${encodeURIComponent(attempt.attempt_id)}/answers`;
     const body = { q_num: qNum, user_answer: value };
-    const reply = await coreOperationRequest({
+    return coreOperationRequest({
       accountId: user?.id, method: 'PATCH', path, input: body, slot: String(qNum),
       acknowledged: (reply: any) => reply?.attempt_id === attempt.attempt_id,
     }, (headers: Record<string, string>) => window.api.patchWith(
       path, body, headers, { keepalive: !!options.keepalive, signal: options.signal, noRedirect: true },
     ));
-    serverHasOneRef.current = true;
-    setNothingSavedVisible(false);
-    return reply;
   }, [attempt, user?.id]);
 
   // EXAMLISTENT-0070 FR-009/FR-014 (flag on only): the same save; its ack
   // branch records the acked value and "Saved at", a 401 opens "Sign in again".
   const saveGuarded = useCallback(async (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
     if (!attempt) return null;
-    if (triedSaveAtRef.current === null) triedSaveAtRef.current = Date.now();
     const path = `/api/listening/tests/attempts/${encodeURIComponent(attempt.attempt_id)}/answers`;
     for (let round = 0; round < 4; round += 1) {
       const lease = leaseRef.current;
@@ -834,15 +829,12 @@ export function ListeningTestSession() {
       if (divergencesRef.current.some((item) => item.q === qNum)) throw Object.assign(new Error('answer_conflict'), { status: 409, detail: { reason: 'answer_conflict' } });
       const body = guardedSaveBody({ qNum, value, base: ackedRef.current.get(qNum) ?? null, token: lease.token });
       try {
-        const reply = await coreOperationRequest({
+        return await coreOperationRequest({
           accountId: user?.id, method: 'PATCH', path, input: body, slot: String(qNum),
           acknowledged: (reply: any) => reply?.attempt_id === attempt.attempt_id,
         }, (headers: Record<string, string>) => window.api.patchWith(
           path, body, headers, { keepalive: !!options.keepalive, signal: options.signal, noRedirect: true },
         ));
-        serverHasOneRef.current = true;
-        setNothingSavedVisible(false);
-        return reply;
       } catch (caught: any) {
         const verdict = classifyLeaseError(caught);
         if (verdict.kind === 'expired') { await renewLease(); continue; }
@@ -865,7 +857,6 @@ export function ListeningTestSession() {
   }, [attempt, markLeaseLost, renewLease, setDivergenceList, user?.id]);
 
   const saveAnswerInRoom = useCallback((qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
-    if (attempt && triedSaveAtRef.current === null) triedSaveAtRef.current = Date.now();
     const request = (async () => {
       if (leaseStateRef.current === 'pending') await leaseReadyRef.current.promise;
       // The lease could not be taken (network): a retriable failure, never an unguarded write.
@@ -887,7 +878,16 @@ export function ListeningTestSession() {
   useEffect(() => {
     coordinatorRef.current?.dispose?.();
     if (!attempt || phase === 'results' || phase === 'sealed') return undefined;
-    const coordinator = createListeningSaveCoordinator({ save: examRoom ? saveAnswerInRoom : saveAnswer });
+    const innerSave = examRoom ? saveAnswerInRoom : saveAnswer;
+    const trackedSave = (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
+      if (triedSaveAtRef.current === null) triedSaveAtRef.current = Date.now();
+      return Promise.resolve(innerSave(qNum, value, options)).then((reply: any) => {
+        serverHasOneRef.current = true;
+        setNothingSavedVisible(false);
+        return reply;
+      });
+    };
+    const coordinator = createListeningSaveCoordinator({ save: trackedSave });
     coordinator.seed(answersRef.current);
     if (examRoom && ackedForRef.current !== attempt.attempt_id) {
       // FR-014 `baseValue`: what the server holds for this attempt right now.
