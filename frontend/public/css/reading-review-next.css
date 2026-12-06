@@ -107,7 +107,19 @@
   text-transform: uppercase;
 }
 .rr-kp-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
-.rr-kp-link { text-decoration: none; }
+.rr-kp-link {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  text-decoration: none;
+}
+.rr-kp-link:hover .rr-kp-chip {
+  text-decoration: underline;
+}
+.rr-kp-link:focus-visible {
+  outline: 2px solid var(--av-primary);
+  outline-offset: 2px;
+}
 .rr-kp-chip {
   background: var(--av-primary-soft);
   border-radius: 999px;
@@ -205,6 +217,22 @@
 }
 .rr-topbar-summary small { color: var(--av-text-muted); font-family: var(--av-font-sans); font-size: var(--av-fs-xs); font-weight: var(--av-fw-semibold); letter-spacing: var(--av-tracking-wide); text-transform: uppercase; }
 .rr-skill-chip { min-height: 32px; box-sizing: border-box; background: var(--av-surface-card); }
+.rr-skill-chip--link {
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color .15s ease;
+}
+.rr-skill-chip--link:hover {
+  text-decoration: underline;
+  border-color: currentColor;
+}
+.rr-skill-chip--link:focus-visible {
+  outline: 2px solid var(--exam-accent);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rr-skill-chip--link { transition: none; }
+}
 
 .exam-split { grid-template-columns: minmax(0, 48%) 1px minmax(0, 1fr); }
 .exam-divider { cursor: default; background: var(--av-border-default); }
