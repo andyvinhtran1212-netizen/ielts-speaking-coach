@@ -57,9 +57,28 @@ def test_grader_match_hyphenated_word_counts_as_one():
 
 
 def test_grader_match_rejects_contractions():
-    # Andy's marking guide rejects contractions even if expanded form matches.
+    # Unauthored contractions (both straight ' and curly ’/‘) must not match expanded forms,
+    # and distinct contractions must never collide on a shared sentinel.
+    assert grader.normalize_answer("don't know") == "don't know"
+    assert grader.normalize_answer("don\u2019t know") == "don't know"
     assert not grader.answer_matches("don't know", "do not know", [])
+    assert not grader.answer_matches("don\u2019t know", "do not know", [])
+    assert not grader.answer_matches("it\u2019s fine", "it is fine", [])
+    assert not grader.answer_matches("can't", "don't know", [])
+    assert not grader.answer_matches("can\u2019t", "don\u2019t know", [])
+    assert not grader.answer_matches("I'm", "it's", [])
+    assert grader.answer_matches("don\u2019t know", "don't know", [])
     assert grader.answer_matches("do not know", "do not know", [])
+
+
+def test_grader_match_normalizes_curly_apostrophes_bidirectionally():
+    # Live AVER-U1-A02 Q4 & Q10 keys store curly U+2019; keyboard straight ' must match.
+    assert grader.answer_matches("25 St. Mary's", "25 St. Mary\u2019s", [])
+    assert grader.answer_matches("30 King's Road, Leeds", "30 King\u2019s Road, Leeds", [])
+    # Reverse: DB keys with straight ' match iOS/macOS smart punctuation ’ and ‘.
+    assert grader.answer_matches("winner\u2019s curse", "winner's curse", [])
+    assert grader.answer_matches("1 o\u2019clock", "1 o'clock", [])
+    assert grader.answer_matches("King\u2018s", "Kings", ["King's"])
 
 
 def test_grader_match_case_insensitive_and_punctuation_trimmed():

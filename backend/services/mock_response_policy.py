@@ -67,7 +67,10 @@ def _strip_edge_punct(value: str) -> str:
 
 
 def _literal(value: str, policy: dict) -> str:
-    return _text(_strip_edge_punct(value), policy)
+    # Strip wrapping quote pairs BEFORE straightening curly apostrophes so
+    # mismatched outer quotes stay rejected while inner ’/‘ match '.
+    stripped = _strip_edge_punct(value).replace("\u2019", "'").replace("\u2018", "'")
+    return _text(stripped, policy)
 
 
 def _number(value: str, settings: dict) -> tuple[bool, Decimal] | None:
