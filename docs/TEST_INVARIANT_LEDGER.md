@@ -929,3 +929,11 @@ One source-reading regex over `session-result-behavior.tsx` checked the Full Tes
 | Removed assertion | Replacement (renders the screen) |
 |---|---|
 | `speaking-session-result-native-route.test.mjs`: `view.mode === 'test_full' ... href="/tests" ... Làm lại Full Test` regex over `session-result-behavior.tsx` | `SessionResultBehavior` with `mode: 'test_full'` renders `Làm lại Full Test` linking to `/speaking?tab=fulltest` and omits duplicate `/speaking` `"Bài tiếp"` (`speaking-d023-next-step.test.tsx`); `SpeakingShell` + `SpeakingBehavior` on `/speaking?tab=fulltest` activates `#tab-fulltest` across auth/draft hydration |
+
+## Admin class progress unsubmitted summary replacement — 2026-12-06 (K-P8 / #2951 / S-055)
+
+One `.tsx` source-reading regex in `frontend/tests/admin-classes-progress.test.mjs` pinned `{row.homework.missing} chưa nộp` directly inside `admin-class-detail.tsx`. `K-P8` replaced that JSX fragment with `unsubmittedHomeworkCount(row.homework)` (`assigned - submitted`) rendering a single summary (`{unsubmitted} chưa nộp` or `{unsubmitted} chưa nộp ({missing} quá hạn)`), retired the stale `.tsx` regex (`TESTPOLICY-0057`), and covered rendered behavior in `frontend/tests/react/admin-class-detail-progress-sort.test.tsx`:
+
+| Test file | Retired / updated check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-classes-progress.test.mjs` | Removed `.tsx` source-regex assertion `<strong>{row.homework.on_time_pct}%</strong>{row.homework.missing > 0 && <span>{row.homework.missing} chưa nộp</span>}` (`TESTPOLICY-0057`); kept `<th>Nộp đúng hạn</th>` and null/unknown checks. | `frontend/tests/react/admin-class-detail-progress-sort.test.tsx` (`3 chưa nộp (1 quá hạn)`, `2 chưa nộp (2 quá hạn)`, `1 chưa nộp`, no duplicate `missing` pill) |
