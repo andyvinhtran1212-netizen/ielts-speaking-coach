@@ -217,6 +217,14 @@ describe('K-GW3 M1: Tự kiểm tra cluster batch grading, Xem đáp án toggle,
     expect(retryBtn.hidden).toBe(true);
     expect(submitBtn.hidden).toBe(false);
 
+    // 5b. Retrying and submitting again still displays updated score without recording a second mastery batch
+    fireEvent.click(q1A);
+    fireEvent.click(screen.getByRole('button', { name: 'Q2 B' }));
+    fireEvent.click(submitBtn);
+    expect(document.querySelector('.gw-cluster-status')?.textContent).toBe('Kết quả: 2/2 câu đúng.');
+    expect(document.querySelector('[data-learning-block="check-2"] .gw-check-feedback')?.textContent).toContain('Chính xác.');
+    expect(kpCalls()).toHaveLength(2);
+
     // 6. Open answer toggle reveals and hides answer
     const toggleBtn = screen.getByRole('button', { name: 'Xem đáp án' });
     const ansBody = document.getElementById('pv-open-answer-1')!;

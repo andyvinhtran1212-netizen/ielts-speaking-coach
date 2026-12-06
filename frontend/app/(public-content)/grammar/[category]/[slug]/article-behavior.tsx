@@ -133,7 +133,12 @@ export function ArticleBehavior({
           }
           submitBtn.hidden = true;
           if (retryBtn) retryBtn.hidden = false;
-          _recordMicrochecks(recorded);
+          // Only record KP mastery evidence on the first graded attempt per cluster
+          // before answers are revealed; Làm lại stays pure practice.
+          if (cluster.dataset.masteryRecorded !== '1') {
+            cluster.dataset.masteryRecorded = '1';
+            _recordMicrochecks(recorded);
+          }
         };
         submitBtn.addEventListener('click', onSubmit);
         cleanups.push(() => submitBtn.removeEventListener('click', onSubmit));
