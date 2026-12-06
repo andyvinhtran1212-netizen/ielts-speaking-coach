@@ -224,15 +224,60 @@ def _inline_sample_matches(row: dict, selected: SelectedSample) -> bool:
     return False
 
 
+def _resolve_assessed_window(
+    sample: SelectedSample,
+    *,
+    orig_audio_bytes: bytes,
+    prepared_audio_bytes: bytes,
+) -> tuple[str, Optional[float], Optional[float], str]:
+    """Return truthful (assessed_scope, audio_start_s, audio_end_s, selection_reason)
+    reflecting the audio Azure actually received (never claiming trimmed slice bounds
+    when segment extraction fell back to the full recording)."""
+    should_extract = (
+        sample.audio_start_s is not None
+        or sample.audio_end_s is not None
+        or sample.part == 2
+    )
+    extraction_succeeded = should_extract and (prepared_audio_bytes is not orig_audio_bytes)
+    if should_extract and extraction_succeeded and (
+        sample.audio_start_s is not None or sample.audio_end_s is not None
+    ):
+        return "segment", sample.audio_start_s, sample.audio_end_s, sample.selection_reason
+    if sample.audio_start_s is not None or sample.audio_end_s is not None:
+        return (
+            "full",
+            None,
+            None,
+            f"Full Part {sample.part} answer (full recording used)",
+        )
+    return "full", None, None, sample.selection_reason
+
+
 def _cached_sample_result(row: dict) -> dict:
     payload = _parse_pron_payload(row.get("pronunciation_payload"))
     sample_meta = payload.get("sample_meta") if isinstance(payload.get("sample_meta"), dict) else {}
     normalized = azure_pronunciation._normalize(payload) if payload.get("NBest") else {}
     if sample_meta.get("full_test_sample") is True:
-        selection_reason = sample_meta.get("selection_reason") or "cached"
-        audio_start_s = sample_meta.get("audio_start_s")
-        audio_end_s = sample_meta.get("audio_end_s")
+        assessed_scope = sample_meta.get("assessed_scope")
         low_confidence = bool(sample_meta.get("low_confidence_sample", False))
+        if assessed_scope == "segment":
+            audio_start_s = sample_meta.get("audio_start_s")
+            audio_end_s = sample_meta.get("audio_end_s")
+            selection_reason = sample_meta.get("selection_reason") or "cached"
+        elif assessed_scope == "full":
+            audio_start_s = None
+            audio_end_s = None
+            selection_reason = sample_meta.get("selection_reason") or "cached"
+        elif row.get("pronunciation_sample_scope") == "segment":
+            # Legacy full-test cache without assessed_scope: trust only explicit 502 DB slice bounds.
+            audio_start_s = row.get("pronunciation_sample_start_s")
+            audio_end_s = row.get("pronunciation_sample_end_s")
+            selection_reason = sample_meta.get("selection_reason") or "cached"
+        else:
+            # Legacy unverified full-test cache: do not assert unverified slice bounds.
+            audio_start_s = None
+            audio_end_s = None
+            selection_reason = "Cached full-test pronunciation"
     else:
         scope = row.get("pronunciation_sample_scope")
         audio_start_s = row.get("pronunciation_sample_start_s") if scope == "segment" else None
@@ -541,8 +586,12 @@ async def assess_full_test_pronunciation(
         # Extract segment for Part 2 (also converts to WAV). The extractor's
         # documented fallback is the original bytes, so the helper preserves
         # the original MIME type and full duration when conversion fails.
+        orig_audio_bytes = audio_bytes
         audio_bytes, content_type, assessed_audio_seconds = _prepare_assessment_audio(
             audio_bytes, content_type, sample,
+        )
+        actual_scope, actual_start_s, actual_end_s, actual_reason = _resolve_assessed_window(
+            sample, orig_audio_bytes=orig_audio_bytes, prepared_audio_bytes=audio_bytes,
         )
 
         # Azure assessment
@@ -563,13 +612,14 @@ async def assess_full_test_pronunciation(
             results[part_key] = None
             continue
 
-        # Persist with sample metadata
+        # Persist with sample metadata matching the audio Azure actually heard.
         sample_meta = {
             "full_test_sample":    True,
+            "assessed_scope":      actual_scope,
             "part":                sample.part,
-            "selection_reason":    sample.selection_reason,
-            "audio_start_s":       sample.audio_start_s,
-            "audio_end_s":         sample.audio_end_s,
+            "selection_reason":    actual_reason,
+            "audio_start_s":       actual_start_s,
+            "audio_end_s":         actual_end_s,
             "low_confidence_sample": sample.low_confidence_sample,
         }
         _upsert_pronunciation(sample.response_id, result, extra={"sample_meta": sample_meta})
@@ -584,10 +634,10 @@ async def assess_full_test_pronunciation(
             "prosody_score":       result.get("prosody_score"),
             "short_summary":       result.get("short_summary", []),
             "words":               result.get("words", []),
-            "selection_reason":    sample.selection_reason,
+            "selection_reason":    actual_reason,
             "duration_seconds":    sample.duration_seconds,
-            "audio_start_s":       sample.audio_start_s,
-            "audio_end_s":         sample.audio_end_s,
+            "audio_start_s":       actual_start_s,
+            "audio_end_s":         actual_end_s,
             "low_confidence_sample": sample.low_confidence_sample,
         }
 

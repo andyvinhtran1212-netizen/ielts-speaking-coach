@@ -1140,7 +1140,10 @@ async def complete_controlled_rewrite(*, user_id: str, bank_id: str, item_id: st
             existing_sub = _rewrite_submission(item_id)
             if not existing_sub or existing_sub.get("status") == "processing":
                 from services.rate_limit import enforce_ai_kill_switch
-                enforce_ai_kill_switch("advanced_vocab_rewrite", work_saved=False)
+                enforce_ai_kill_switch(
+                    "advanced_vocab_rewrite",
+                    work_saved=bool(existing_sub and existing_sub.get("status") == "processing"),
+                )
 
         try:
             claim = _admin().rpc("claim_advanced_vocab_rewrite_submission", {
