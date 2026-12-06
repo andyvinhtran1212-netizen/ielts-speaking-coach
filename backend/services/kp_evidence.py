@@ -39,6 +39,11 @@ WEIGHTS: dict[str, float] = {
 
 VALID_SOURCES = frozenset(WEIGHTS)
 
+# Direct practice sources whose ±1 signals adjust grammar_weak_areas (speaking_feedback
+# is excluded because Speaking recommendations are already counted directly from
+# grammar_recommendations and Speaking positive signals remain deferred).
+GRAMMAR_CLEARANCE_SOURCES = frozenset({"quiz", "microcheck", "exam_right", "exam_wrong"})
+
 # Recent evidence counts more: an evidence's weight halves every HALF_LIFE_DAYS.
 # Same time-based spirit as services/retention.py (there: hard expiry windows;
 # here: a continuous decay factor), so mastery fades if a KP is left unpracticed.
@@ -72,6 +77,43 @@ def _decay(age_days: float) -> float:
     return 0.5 ** (age_days / HALF_LIFE_DAYS)
 
 
+def _status_for_score(score: float) -> str:
+    if score >= STRONG_THRESHOLD:
+        return "strong"
+    if score <= -STRONG_THRESHOLD:
+        return "weak"
+    return "learning"
+
+
+def decay_snapshot_mastery(
+    score,
+    stored_status,
+    reference_ts,
+    now: Optional[datetime] = None,
+) -> tuple:
+    """Re-apply exponential time decay from a stored `user_kp_mastery` snapshot
+    (`updated_at` or fallback `last_evidence_at`) to `now`.
+
+    Because `score(t0) = Σ signal · weight · 0.5^((t0 - ti)/H)`, decaying by
+    `0.5^((t - t0)/H)` at read time produces the exact same score and status as
+    recomputing from raw `kp_evidence` rows, ensuring stale weaknesses fade out
+    even without new writes."""
+    if score is None:
+        return score, stored_status
+    try:
+        numeric_score = float(score)
+    except (TypeError, ValueError):
+        return score, stored_status
+    ref_dt = _parse_ts(reference_ts)
+    if ref_dt is None:
+        rounded = round(numeric_score, 4)
+        return rounded, stored_status or _status_for_score(rounded)
+    read_now = _parse_ts(now) or datetime.now(timezone.utc)
+    age_days = max(0.0, (read_now - ref_dt).total_seconds() / 86400.0)
+    decayed = round(numeric_score * _decay(age_days), 4)
+    return decayed, _status_for_score(decayed)
+
+
 # ── pure aggregate ───────────────────────────────────────────────────────────
 
 def compute_mastery(evidence_rows: list[dict], now: Optional[datetime] = None) -> dict:
@@ -98,16 +140,9 @@ def compute_mastery(evidence_rows: list[dict], now: Optional[datetime] = None) -
             continue
         score += signal * weight * _decay(age_days)
 
-    if score >= STRONG_THRESHOLD:
-        status = "strong"
-    elif score <= -STRONG_THRESHOLD:
-        status = "weak"
-    else:
-        status = "learning"
-
     return {
         "score": round(score, 4),
-        "status": status,
+        "status": _status_for_score(score),
         "evidence_count": len(evidence_rows),
         "last_evidence_at": last_at.isoformat() if last_at else None,
     }
@@ -245,17 +280,19 @@ def record_microcheck(user_id: str, *, kp_type: str, ref_slug: str, anchor: str 
 # ── mastery read (canonical, backend-owned) ──────────────────────────────────
 
 def get_user_mastery(user_id: str, *, status: Optional[str] = None,
-                     kp_type: Optional[str] = None, limit: int = 1000) -> list[dict]:
+                     kp_type: Optional[str] = None, limit: int = 1000,
+                     now: Optional[datetime] = None) -> list[dict]:
     """The learner's KP mastery profile — user_kp_mastery joined to its KP. Each
     item flattens the KP pointer (kp_type/ref_slug/anchor/level) next to the
-    score/status. Read-only; returns [] on any DB error."""
+    read-time decayed score/status. Read-only; returns [] on any DB error."""
+    read_now = _parse_ts(now) or datetime.now(timezone.utc)
     try:
+        # Do not pre-filter by stale stored `status`: old 'weak'/'strong' rows
+        # decay back into 'learning' at read time.
         q = (supabase_admin.table("user_kp_mastery")
              .select("kp_id,score,status,evidence_count,last_evidence_at,updated_at,"
                      "knowledge_points(kp_type,ref_slug,anchor,level)")
              .eq("user_id", user_id))
-        if status:
-            q = q.eq("status", status)
         rows = q.limit(limit).execute().data or []
     except Exception as e:  # noqa: BLE001
         logger.warning("[kp] get_user_mastery failed user=%s: %s", user_id, e)
@@ -264,6 +301,14 @@ def get_user_mastery(user_id: str, *, status: Optional[str] = None,
     for r in rows:
         kp = r.get("knowledge_points") or {}
         if kp_type and kp.get("kp_type") != kp_type:
+            continue
+        score, current_status = decay_snapshot_mastery(
+            r.get("score"),
+            r.get("status"),
+            r.get("updated_at") or r.get("last_evidence_at"),
+            now=read_now,
+        )
+        if status and current_status != status:
             continue
         # {title, category?} so the frontend shows a real title and can deep-link
         # grammar KPs to /grammar/{category}/{slug}.
@@ -276,9 +321,65 @@ def get_user_mastery(user_id: str, *, status: Optional[str] = None,
             "level":            kp.get("level") or "",
             "title":            meta.get("title"),
             "category":         meta.get("category"),
-            "score":            r.get("score"),
-            "status":           r.get("status"),
+            "score":            score,
+            "status":           current_status,
             "evidence_count":   r.get("evidence_count"),
             "last_evidence_at": r.get("last_evidence_at"),
         })
     return out
+
+
+def get_recent_grammar_practice_events(
+    user_id: str,
+    since_iso: str,
+    *,
+    page_size: int = 1000,
+) -> list[dict]:
+    """Read direct grammar practice `kp_evidence` rows (`quiz`, `microcheck`,
+    `exam_right`/`exam_wrong`) for `user_id` since `since_iso`. Best-effort:
+    returns [] on any DB/schema error so dashboard/admin callers never fail."""
+    if not user_id:
+        return []
+    events: list[dict] = []
+    id_to_meta: Optional[dict[str, tuple[str, str]]] = None
+    try:
+        offset = 0
+        while True:
+            batch = (
+                supabase_admin.table("kp_evidence")
+                .select("kp_id,source,signal,weight,created_at,knowledge_points(kp_type,ref_slug)")
+                .eq("user_id", user_id)
+                .in_("source", sorted(GRAMMAR_CLEARANCE_SOURCES))
+                .gte("created_at", since_iso)
+                .order("created_at", desc=False)
+                .range(offset, offset + page_size - 1)
+                .execute()
+                .data or []
+            )
+            for r in batch:
+                kp = r.get("knowledge_points")
+                kp_type_val = kp.get("kp_type") if isinstance(kp, dict) else None
+                ref_slug = kp.get("ref_slug") if isinstance(kp, dict) else None
+                if not ref_slug and r.get("kp_id"):
+                    if id_to_meta is None:
+                        id_to_meta = {
+                            kp_id: (kt, slug)
+                            for (kt, slug, _anchor), kp_id in _load_kp_index().items()
+                        }
+                    kp_type_val, ref_slug = id_to_meta.get(r["kp_id"], (None, None))
+                if kp_type_val != "grammar" or not ref_slug:
+                    continue
+                events.append({
+                    "ref_slug": ref_slug,
+                    "source": r.get("source"),
+                    "signal": r.get("signal"),
+                    "weight": r.get("weight"),
+                    "created_at": r.get("created_at"),
+                })
+            if len(batch) < page_size:
+                break
+            offset += page_size
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[kp] get_recent_grammar_practice_events failed user=%s: %s", user_id, e)
+        return []
+    return events
