@@ -130,7 +130,7 @@ it.each([
 
 it('shows the partial grading notice when only x/y questions were graded', async () => {
   api.session = session(
-    [practiceResponse('q1', { strengths: ['Rõ ràng'] })],
+    [practiceResponse('q1', { strengths: ['Rõ ràng'], overall_band: 6 }, { overall_band: 6 })],
     {
       questions: ['q1', 'q2', 'q3', 'q4', 'q5'].map((id, idx) => ({
         id,
@@ -142,6 +142,25 @@ it('shows the partial grading notice when only x/y questions were graded', async
 
   const notice = await screen.findByText(/tính trên 1\/5 câu/);
   expect(notice.closest('[role="status"]')).not.toBeNull();
+});
+
+it('omits "tính trên x/y câu" when partial session has no overall band yet', async () => {
+  api.session = session(
+    [practiceResponse('q1', { strengths: ['Rõ ràng'], overall_band: 6 }, { overall_band: 6 })],
+    {
+      status: 'in_progress',
+      overall_band: null,
+      questions: ['q1', 'q2', 'q3'].map((id, idx) => ({
+        id,
+        question_text: `Q${idx + 1}`,
+      })),
+    },
+  );
+  render(<SessionResultBehavior />);
+
+  const notice = await screen.findByText('Phiên này mới chấm 1/3 câu.');
+  expect(notice.closest('[role="status"]')).not.toBeNull();
+  expect(screen.queryByText(/tính trên/)).toBeNull();
 });
 
 it('the teacher-graded Mock result page never labels its band as an AI estimate', () => {

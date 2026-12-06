@@ -468,21 +468,43 @@ describe('native session-result view model — reliability note', () => {
 });
 
 describe('partial grading notice (tính trên x/y câu)', () => {
-  test('surfaces x/y graded notice for incomplete 1/5 session', () => {
+  test('surfaces x/y graded notice for completed partial 1/5 session with overall band', () => {
     const questions = ['q1', 'q2', 'q3', 'q4', 'q5'].map((id) => question(id));
     const view = buildSessionResult({
       id: 's-partial-1',
       status: 'completed',
       overall_band: 6,
       questions,
-      responses: [response('q1', { overall_band: 6 })],
+      responses: [response('q1', { overall_band: 6 }, { overall_band: 6 })],
     });
     assert.equal(view.partialGrading?.graded, 1);
     assert.equal(view.partialGrading?.total, 5);
     assert.match(view.partialGrading?.notice || '', /tính trên 1\/5 câu/);
   });
 
-  test('excludes failed and unanswered responses from graded count', () => {
+  test('omits "tính trên x/y câu" when session is incomplete or overall_band is null', () => {
+    const questions = ['q1', 'q2', 'q3'].map((id) => question(id));
+    const inProgress = buildSessionResult({
+      id: 's-partial-ip',
+      status: 'in_progress',
+      overall_band: null,
+      questions,
+      responses: [response('q1', { overall_band: 6 }, { overall_band: 6 })],
+    });
+    assert.equal(inProgress.partialGrading?.graded, 1);
+    assert.equal(inProgress.partialGrading?.notice, 'Phiên này mới chấm 1/3 câu.');
+
+    const noOverall = buildSessionResult({
+      id: 's-partial-null',
+      status: 'completed',
+      overall_band: null,
+      questions,
+      responses: [response('q1', { overall_band: 6 }, { overall_band: 6 })],
+    });
+    assert.equal(noOverall.partialGrading?.notice, 'Phiên này mới chấm 1/3 câu.');
+  });
+
+  test('excludes failed, metadata-only (null band), and missing-status rows from graded count', () => {
     const questions = ['q1', 'q2', 'q3', 'q4', 'q5'].map((id) => question(id));
     const view = buildSessionResult({
       id: 's-partial-2',
@@ -490,14 +512,27 @@ describe('partial grading notice (tính trên x/y câu)', () => {
       overall_band: 6,
       questions,
       responses: [
-        response('q1', { overall_band: 6 }),
-        response('q2', { _failed: true }, { grading_status: 'failed' }),
-        response('q3', { overall_band: 6 }),
+        response('q1', { overall_band: 6 }, { overall_band: 6 }),
+        response('q2', { _failed: true }, { grading_status: 'failed', overall_band: null }),
+        response('q3', { model_used: null, prompt_version: 'speaking-v4', overall_band: 6 }, { overall_band: null }),
+        response('q4', { overall_band: 6 }, { grading_status: null, overall_band: 6 }),
+        response('q5', { overall_band: 6 }, { overall_band: 6 }),
       ],
     });
     assert.equal(view.partialGrading?.graded, 2);
     assert.equal(view.partialGrading?.total, 5);
     assert.match(view.partialGrading?.notice || '', /tính trên 2\/5 câu/);
+  });
+
+  test('legacy rows without grading_status=completed do not synthesize canonical criterion bands', () => {
+    const view = buildSessionResult({
+      id: 'legacy-null-status',
+      status: 'completed',
+      overall_band: 6,
+      questions: [question('q1')],
+      responses: [response('q1', { band_fc: 6.5, band_lr: 6.5, band_gra: 6.0 }, { grading_status: null })],
+    });
+    assert.deepEqual(view.bands, { fc: null, lr: null, gra: null, p: null });
   });
 
   test('hides partial notice when all questions are graded, zero graded, or sealed', () => {
@@ -507,7 +542,10 @@ describe('partial grading notice (tính trên x/y câu)', () => {
       status: 'completed',
       overall_band: 6,
       questions,
-      responses: [response('q1', { overall_band: 6 }), response('q2', { overall_band: 6 })],
+      responses: [
+        response('q1', { overall_band: 6 }, { overall_band: 6 }),
+        response('q2', { overall_band: 6 }, { overall_band: 6 }),
+      ],
     });
     assert.equal(fullView.partialGrading, null);
 
@@ -526,7 +564,7 @@ describe('partial grading notice (tính trên x/y câu)', () => {
       overall_band: 6,
       results_sealed: true,
       questions,
-      responses: [response('q1', { overall_band: 6 })],
+      responses: [response('q1', { overall_band: 6 }, { overall_band: 6 })],
     });
     assert.equal(sealedView.partialGrading, null);
   });
