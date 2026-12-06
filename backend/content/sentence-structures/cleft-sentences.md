@@ -98,7 +98,7 @@ learning_blocks:
         reason_vi: It-cleft cần that hoặc who nối phần nhấn mạnh với phần còn lại.
       - wrong: {before: "What", error: "need", after: "is more time."}
         right: {before: "What", fix: "we need", after: "is more time."}
-        reason_vi: Mệnh đề What vẫn cần chủ ngữ và động từ riêng.
+        reason_vi: Khi What làm tân ngữ (như sau need là chủ thể thực hiện), mệnh đề What vẫn cần chủ ngữ riêng (khác khi chính What làm chủ ngữ như What surprised me).
   - id: cleft-sentences-check-1
     type: check
     kind: microcheck
@@ -154,7 +154,7 @@ learning_blocks:
 | Mẫu | Khung | Ví dụ |
 |-----|-------|-------|
 | It-cleft | It is/was + X + that/who... | *It was **the cost** that stopped many families.* |
-| Wh-cleft | What + S + V + is/was + X | *What we need **is more time**.* |
+| Wh-cleft | What + (S) + V + is/was + X | *What we need **is more time**.* |
 | All-cleft | All + S + V + is/was + X | *All she wanted **was a fair chance**.* |
 
 <!-- anchor: cleft-sentences.it-cleft -->
@@ -195,7 +195,7 @@ Khi phần nhấn mạnh là đại từ chỉ người, văn viết trang trọ
 ## Wh-cleft: nhấn mạnh bằng mệnh đề What
 
 ```
-What + S + V + is/was + phần được nhấn mạnh
+What + (S) + V + is/was + phần được nhấn mạnh
 ```
 
 Thông tin mới được đẩy về cuối câu, chỗ người nghe chú ý nhất.
@@ -251,7 +251,7 @@ Câu chẻ là cách nhấn mạnh, không phải cách nói thường ngày. Tr
 
 - **Sai:** *What need is more investment.* / *What is important is that act quickly.*
 - **Đúng:** *What **we** need is more investment.* / *What is important is that **we** act quickly.*
-- **Vì sao:** Mệnh đề sau What và sau that đều cần chủ ngữ riêng. Tiếng Việt hay lược chủ ngữ ("Cái cần là...") nên dễ bỏ sót.
+- **Vì sao:** Khi *What* làm tân ngữ (*What we need*) hoặc trong mệnh đề *that* (*that we act*), phía sau đều cần chủ ngữ riêng; chỉ khi chính *What* làm chủ ngữ (*What surprised me*, *What is important*) thì *What* đứng thẳng trước động từ chia số ít. Tiếng Việt hay lược chủ ngữ ("Cái cần là...") nên dễ bỏ sót.
 
 ### Lỗi 4: Thêm "it" theo kiểu "cái mà... nó là"
 

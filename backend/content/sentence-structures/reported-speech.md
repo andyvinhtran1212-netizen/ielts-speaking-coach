@@ -107,12 +107,12 @@ learning_blocks:
     kind: microcheck
     eyebrow: Tự kiểm tra · câu 1
     title: Lùi thì will
-    prompt: '"I will call you," she said. → She said she ___ call me.'
+    prompt: '"I will call you," she said. → She said she ___ call me. (Chọn dạng đã lùi thì của will.)'
     options:
       - text: would
         feedback: Đúng. Động từ tường thuật ở quá khứ (said) nên will lùi thành would.
       - text: is going to
-        feedback: Chưa đúng. Câu gốc dùng will; sau said cần lùi thì chứ không đổi sang một dạng hiện tại khác.
+        feedback: Chưa phù hợp. Khi sự việc sắp tới vẫn đúng ở hiện tại thì không phải mọi câu sau said đều bắt buộc lùi thì, nhưng câu này yêu cầu lùi will sang would.
       - text: can
         feedback: Chưa đúng. Can đổi nghĩa thành "có thể", không phải lời hứa sẽ gọi.
     correct_index: 0
@@ -241,7 +241,7 @@ Dùng **say (that)** hoặc **tell + người nghe + (that)**.
 - "I love this city." → She **said** (that) she loved the city.
 - "We will attend the conference." → He **told me** (that) they would attend the conference.
 
-Say không đi trực tiếp với người nghe; tell thì luôn cần người nghe.
+Say không đi trực tiếp với người nghe; khi nêu người nghe ngay sau động từ thì dùng tell.
 
 ### Câu hỏi
 

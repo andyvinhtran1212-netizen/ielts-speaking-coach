@@ -207,7 +207,7 @@ Trạng ngữ phủ định + trợ động từ + chủ ngữ + động từ ch
 ### Not only ... but also
 
 ```
-Not only + trợ động từ + S + V ..., but S + also + V
+Not only + trợ động từ + S + V ..., but S + also + V / but S + be + also + ...
 ```
 
 - *Not only **does** air pollution harm health, but it **also** costs the economy a lot.*

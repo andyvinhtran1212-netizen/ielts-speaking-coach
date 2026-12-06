@@ -159,7 +159,7 @@ learning_blocks:
 
 ## Mệnh đề chính và mệnh đề phụ
 
-Mệnh đề nào cũng có chủ ngữ và động từ. Khác nhau ở chỗ mệnh đề phụ bắt đầu bằng một từ nối khiến nó không còn đứng một mình được.
+Mỗi mệnh đề hữu hạn đều có chủ ngữ và động từ chia theo thì. Khác nhau ở chỗ mệnh đề phụ bắt đầu bằng một từ nối khiến nó không còn đứng một mình được.
 
 - *The economy grew.* là mệnh đề độc lập, đã là một câu.
 - *because the economy grew* là mệnh đề phụ, cần một mệnh đề chính đi kèm.
@@ -210,7 +210,7 @@ Không có dấu phẩy là thông tin giúp xác định người, vật nào. 
 | *I grew up in Hanoi. There were few tall buildings then.* | *I grew up in Hanoi, **where** there were few tall buildings at the time.* | nơi chốn |
 | *I was a student. I lived in a dormitory.* | ***When** I was a student, I lived in a dormitory.* | thời gian |
 
-Nối bằng and, but hay bằng cụm V-ing cũng gộp được câu, nhưng kết quả không phải câu phức vì không có mệnh đề phụ. Các cách gộp khác có ở bài [Combining Two Short Sentences](/grammar/sentence-structures/combining-two-short-sentences).
+Nối bằng and, but tạo câu ghép chứ không phải câu phức; còn rút gọn V-ing khi không có liên từ phụ thuộc tạo cụm phân từ (khác với mệnh đề phụ rút gọn như *Although working full time, she studied every evening*). Các cách gộp khác có ở bài [Combining Two Short Sentences](/grammar/sentence-structures/combining-two-short-sentences).
 
 Since và as cũng chỉ lý do và nghe trang trọng hơn because một chút: ***Since** public transport is unreliable, most people drive.* Since còn có nghĩa thời gian (since 2010), nên khi dễ hiểu nhầm thì dùng because.
 
