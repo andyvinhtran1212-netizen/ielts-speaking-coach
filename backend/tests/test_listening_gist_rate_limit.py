@@ -149,7 +149,7 @@ class _Ledger:
         return type("R", (), {"count": self.count, "data": []})()
 
 
-def test_daily_count_reads_only_this_users_gist_rows_since_utc_midnight(monkeypatch):
+def test_daily_count_reads_only_this_users_gist_rows_since_vn_midnight(monkeypatch):
     ledger = _Ledger(count=7)
     monkeypatch.setattr(listening, "supabase_admin", ledger)
     assert listening._count_gist_gradings_today("learner-1") == 7
@@ -157,7 +157,8 @@ def test_daily_count_reads_only_this_users_gist_rows_since_utc_midnight(monkeypa
     assert ("eq", "user_id", "learner-1") in ledger.filters
     assert ("eq", "feature", "listening_gist") in ledger.filters
     (gte,) = [f for f in ledger.filters if f[0] == "gte"]
-    assert gte[1] == "created_at" and gte[2].endswith("T00:00:00+00:00")
+    # 00:00:00+07:00 == 17:00:00+00:00
+    assert gte[1] == "created_at" and gte[2].endswith("T17:00:00+00:00")
 
 
 def test_ledger_lookup_error_fails_closed(monkeypatch):

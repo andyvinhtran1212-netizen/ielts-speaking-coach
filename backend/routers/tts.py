@@ -38,11 +38,11 @@ from routers.auth import get_supabase_user
 from routers.sessions import require_speaking_entitlement
 from services import activation_gate, ai_usage_logger
 from services.rate_limit import (
-    _utc_today_start,
-    _utc_tomorrow_start,
     counted_rows,
     refuse_paid_ai,
     require_paid_ai_cap,
+    vn_today_start,
+    vn_tomorrow_start,
 )
 from services.request_safety import request_client_ip
 from services.tts_audio import synthesize_mp3
@@ -123,7 +123,7 @@ def _count_tts_today(user_id: str) -> int:
             .select("id", count="exact")
             .eq("user_id", user_id)
             .eq("feature", "question_tts")
-            .gte("created_at", _utc_today_start().isoformat())
+            .gte("created_at", vn_today_start().isoformat())
             .execute()
         )
     except Exception as e:
@@ -138,7 +138,7 @@ def _enforce_daily_quota(user_id: str) -> None:
                                       quota="TTS_DAILY_LIMIT_PER_USER", feature=_FEATURE)
     used = _count_tts_today(user_id)
     if used >= daily_limit:
-        reset_at = _utc_tomorrow_start().isoformat()
+        reset_at = vn_tomorrow_start().isoformat()
         logger.info(
             "[tts] BLOCK user=%s used=%d limit=%d reset_at=%s",
             user_id, used, daily_limit, reset_at,

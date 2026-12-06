@@ -815,7 +815,7 @@ routers/sessions.py::get_session::db.execute	3	G2	Existing inline sync DB execut
 routers/sessions.py::get_session::routers.sessions._class_task_state	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/sessions.py::get_session::services.mock_exam_service.is_sealed	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/sessions.py::get_session_audio_urls::db.execute	2	G2	Existing inline sync DB execution; offload in G2.
-routers/sessions.py::get_session_stats::db.execute	4	G2	Existing inline sync DB execution; offload in G2.
+routers/sessions.py::get_session_stats::db.execute	3	G2	Existing inline sync DB execution; offload in G2.
 routers/sessions.py::list_sessions::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
 routers/tts.py::text_to_speech::routers.sessions.require_speaking_entitlement	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/tts.py::text_to_speech::routers.tts._enforce_daily_quota	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.

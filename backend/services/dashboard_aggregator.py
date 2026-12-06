@@ -41,12 +41,20 @@ import asyncio
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
+from services import study_day
+
 
 # ── Public ───────────────────────────────────────────────────────────────────
 
 
-def get_dashboard_payload(sb, user_id: str, *, chart_limit: int = 20,
-                          recent_updates_limit: int = 5) -> Dict[str, Any]:
+def get_dashboard_payload(
+    sb,
+    user_id: str,
+    *,
+    chart_limit: int = 20,
+    recent_updates_limit: int = 5,
+    restricted_study_days: Optional[set[date]] = None,
+) -> Dict[str, Any]:
     """
     Build the aggregate payload for the dashboard's first paint.
 
@@ -72,7 +80,12 @@ def get_dashboard_payload(sb, user_id: str, *, chart_limit: int = 20,
     errors: Dict[str, str] = {}
 
     try:
-        stats = _build_sessions_stats(sb, user_id, chart_limit=chart_limit)
+        stats = _build_sessions_stats(
+            sb,
+            user_id,
+            chart_limit=chart_limit,
+            restricted_study_days=restricted_study_days,
+        )
         payload["summary"] = stats["summary"]
         payload["sessions"] = stats["sessions"]
     except Exception as e:
@@ -102,6 +115,7 @@ async def get_dashboard_payload_concurrent(
     *,
     chart_limit: int = 20,
     recent_updates_limit: int = 5,
+    restricted_days_loader: Optional[Callable[[], set[date]]] = None,
 ) -> Dict[str, Any]:
     """Concurrent variant of :func:`get_dashboard_payload` for the hot
     ``/api/dashboard/init`` path.
@@ -122,7 +136,12 @@ async def get_dashboard_payload_concurrent(
     its key in ``_errors`` and the rest of the dashboard still renders.
     """
     def _stats():
-        return _build_sessions_stats(make_sb(), user_id, chart_limit=chart_limit)
+        return _build_sessions_stats_with_days(
+            make_sb(),
+            user_id,
+            chart_limit=chart_limit,
+            skip_restricted=(restricted_days_loader is not None),
+        )
 
     def _recent():
         return _build_recent_vocab_updates(make_sb(), user_id, limit=recent_updates_limit)
@@ -130,12 +149,30 @@ async def get_dashboard_payload_concurrent(
     def _flash():
         return _build_flashcard_due_count(make_sb(), user_id)
 
-    stats_r, recent_r, flash_r = await asyncio.gather(
-        asyncio.to_thread(_stats),
-        asyncio.to_thread(_recent),
-        asyncio.to_thread(_flash),
-        return_exceptions=True,
-    )
+    if restricted_days_loader is not None:
+        stats_r, recent_r, flash_r, restricted_r = await asyncio.gather(
+            asyncio.to_thread(_stats),
+            asyncio.to_thread(_recent),
+            asyncio.to_thread(_flash),
+            asyncio.to_thread(restricted_days_loader),
+            return_exceptions=True,
+        )
+        if not isinstance(stats_r, Exception):
+            base_days, now_utc = stats_r.pop("_study_days")
+            extra = restricted_r if not isinstance(restricted_r, Exception) else set()
+            stats_r["summary"]["current_streak"] = study_day.current_streak_from_days(
+                base_days | extra,
+                today=study_day.vn_today(now_utc),
+            )
+    else:
+        stats_r, recent_r, flash_r = await asyncio.gather(
+            asyncio.to_thread(_stats),
+            asyncio.to_thread(_recent),
+            asyncio.to_thread(_flash),
+            return_exceptions=True,
+        )
+        if not isinstance(stats_r, Exception):
+            stats_r.pop("_study_days", None)
 
     payload: Dict[str, Any] = {
         "summary": None,
@@ -173,7 +210,14 @@ async def get_dashboard_payload_concurrent(
 # Mirrors GET /sessions/stats (routers/sessions.py:417-512) but JWT-scoped via
 # the caller-provided client.  Kept self-contained; the legacy endpoint stays
 # on supabase_admin until HIGH-1 sprint migrates it.
-def _build_sessions_stats(sb, user_id: str, *, chart_limit: int) -> Dict[str, Any]:
+def _build_sessions_stats_with_days(
+    sb,
+    user_id: str,
+    *,
+    chart_limit: int,
+    restricted_study_days: Optional[set[date]] = None,
+    skip_restricted: bool = False,
+) -> Dict[str, Any]:
     # Last N completed sessions — chart data + last-topic source.
     s_res = (
         sb.table("sessions")
@@ -229,33 +273,29 @@ def _build_sessions_stats(sb, user_id: str, *, chart_limit: int) -> Dict[str, An
     except Exception:
         pass
 
-    # Streak: walk back from today through the date set of any-status sessions.
-    current_streak = 0
-    try:
-        streak_res = (
-            sb.table("sessions")
-            .select("started_at")
-            .eq("user_id", user_id)
-            .order("started_at", desc=True)
-            .limit(365)
-            .execute()
+    # Canonical cross-skill Vietnam-day streak (00:00 Asia/Ho_Chi_Minh, 1-day grace).
+    now_utc = datetime.now(timezone.utc)
+    if restricted_study_days is None and not skip_restricted:
+        days = study_day.collect_user_study_days(
+            sb,
+            user_id,
+            cutoff_iso=study_day.streak_cutoff_iso(now=now_utc),
+            include_student_assignments=True,
         )
-        day_set = {
-            r["started_at"][:10]
-            for r in (streak_res.data or [])
-            if r.get("started_at")
-        }
-        # UTC, not date.today(): day_set keys are UTC date strings
-        # (started_at[:10]), so the cursor must be UTC too — local date.today()
-        # broke the streak for ~7h/day in UTC+ timezones (UTC+7 users saw
-        # streak=0 between local midnight and 07:00). Mirrors the same fix in
-        # student_home_aggregator._build_streak.
-        cursor = datetime.now(timezone.utc).date()
-        while cursor.isoformat() in day_set:
-            current_streak += 1
-            cursor -= timedelta(days=1)
-    except Exception:
-        pass
+    else:
+        days = study_day.collect_user_study_days(
+            sb,
+            user_id,
+            cutoff_iso=study_day.streak_cutoff_iso(now=now_utc),
+            include_student_assignments=False,
+            include_restricted_sources=False,
+        )
+        if restricted_study_days:
+            days |= restricted_study_days
+    current_streak = study_day.current_streak_from_days(
+        days,
+        today=study_day.vn_today(now_utc),
+    )
 
     last_session = sessions[0] if sessions else None
     summary = {
@@ -268,7 +308,24 @@ def _build_sessions_stats(sb, user_id: str, *, chart_limit: int) -> Dict[str, An
         "last_session_at": last_session.get("started_at") if last_session else None,
     }
 
-    return {"summary": summary, "sessions": sessions}
+    return {"summary": summary, "sessions": sessions, "_study_days": (days, now_utc)}
+
+
+def _build_sessions_stats(
+    sb,
+    user_id: str,
+    *,
+    chart_limit: int,
+    restricted_study_days: Optional[set[date]] = None,
+) -> Dict[str, Any]:
+    result = _build_sessions_stats_with_days(
+        sb,
+        user_id,
+        chart_limit=chart_limit,
+        restricted_study_days=restricted_study_days,
+    )
+    result.pop("_study_days", None)
+    return result
 
 
 # Mirrors GET /api/vocabulary/bank/recent-updates
