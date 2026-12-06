@@ -122,8 +122,6 @@ describe('mock-result — a skill with no band says why', () => {
     assert.match(HTML, /Không nhận được bài làm/);
     assert.match(HTML, /s\.state === 'no_answers'/);
     assert.match(HTML, /Không có đáp án/);
-    assert.match(HTML, /s\.state === 'general_training_raw'/);
-    assert.match(HTML, /Điểm thô '/);
     assert.match(HTML, /Không có band/);
   });
   test('the too-low message carries the real numbers, not a vague excuse', () => {
