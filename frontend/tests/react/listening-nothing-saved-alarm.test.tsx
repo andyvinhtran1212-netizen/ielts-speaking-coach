@@ -120,8 +120,9 @@ describe('ListeningTestSession >= 45s nothingSaved alarm', () => {
     expect(document.getElementById('ft-nothing-saved')).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    // Advance past the 45s threshold + 10s check interval.
-    await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
+    // Advance past the 45s threshold + 10s check interval + 500ms save debounce
+    // regardless of interval phase under shouldAdvanceTime: true on slow runners.
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
     const alarm = document.getElementById('ft-nothing-saved');
     expect(alarm).toBeTruthy();
     expect(alarm?.getAttribute('role')).toBe('alert');
@@ -189,7 +190,8 @@ describe('ListeningTestSession >= 45s nothingSaved alarm', () => {
     const input = await screen.findByLabelText('Answer 1');
     fireEvent.change(input, { target: { value: 'museum' } });
 
-    await act(async () => { await vi.advanceTimersByTimeAsync(55000); });
+    // 70s covers 500ms save debounce + 45s threshold + 10s interval period with margin for CI wall-clock jitter.
+    await act(async () => { await vi.advanceTimersByTimeAsync(70000); });
     const alarm = document.getElementById('ft-nothing-saved');
     expect(alarm).toBeTruthy();
     expect(alarm?.textContent).toContain('CHƯA NHẬN ĐƯỢC CÂU TRẢ LỜI NÀO');
