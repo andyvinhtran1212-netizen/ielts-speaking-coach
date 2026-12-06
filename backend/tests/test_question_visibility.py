@@ -98,6 +98,7 @@ def test_every_reader_of_the_questions_table_is_accounted_for():
         "routers/grading.py",        # chỉ đọc để CHẤM, không trả về client
         "routers/pronunciation.py",  # select("id, part") — không lấy chữ
         "routers/admin/sessions.py",  # màn admin: giáo viên ĐƯỢC xem đề
+        "routers/tts.py",            # đọc question_text để tạo audio/mpeg, không trả chữ về client
         "services/pdf_generator.py", # lọc khi phiên chưa hoàn thành
     }
     assert hits == known, (
