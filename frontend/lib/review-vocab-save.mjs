@@ -184,7 +184,8 @@ function capSnippetForHeadword(headword, sentence) {
 
 function splitCandidateSentences(snippet) {
   const parts = snippet
-    .split(/(?<=[.!?])\s+(?=[A-Z0-9“"'(])/)
+    .replace(/([.!?])\s+(?=[A-Z0-9“"'(])/g, '$1\n')
+    .split('\n')
     .map((part) => part.trim())
     .filter(Boolean);
   return parts.length > 1 ? parts : [snippet];
