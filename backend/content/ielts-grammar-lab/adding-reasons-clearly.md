@@ -2,9 +2,7 @@
 title: Adding Reasons Clearly — Đưa ra lý do rõ ràng trong IELTS
 slug: adding-reasons-clearly
 category: ielts-grammar-lab
-summary: 'Đưa ra lý do là kỹ năng cốt lõi trong cả IELTS Speaking và Writing. Bài này tổng hợp các grammar patterns cụ thể để diễn đạt nguyên nhân — từ cơ bản (because) đến nâng cao (given that, on the grounds that, seeing as) — và hướng dẫn cách xây dựng luận điểm có lý do thuyết phục trong cả hai kỹ năng. Biết nhiều cách đưa lý do khác nhau giúp tránh lặp từ và tăng điểm Grammatical Range.
-
-  '
+summary: 'Cách nêu lý do bằng because, since, because of, due to, given that và this is because mà không sai cấu trúc. Điểm mấu chốt là phần đi sau: mệnh đề hay cụm danh từ. Bài có câu nói mẫu cho Speaking và câu viết cho Task 2.'
 level: intermediate
 tags:
 - ielts-grammar-lab
@@ -29,7 +27,7 @@ related_pages:
 compare_with: []
 order: 7
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -52,314 +50,234 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: adding-reasons-clearly.nhom-1-because-since-as-lien-tu-chi-nguyen-nhan-clause
-    location: '## NHÓM 1: BECAUSE, SINCE, AS — liên từ chỉ nguyên nhân (+ clause)'
+    location: '## Because, since, as: theo sau là mệnh đề'
     type: section
   - id: adding-reasons-clearly.nhom-2-because-of-due-to-owing-to-gioi-tu-noun-phrase
-    location: '## NHÓM 2: BECAUSE OF, DUE TO, OWING TO — giới từ (+ noun phrase)'
+    location: '## Because of, due to, owing to: theo sau là cụm danh từ'
     type: section
   - id: adding-reasons-clearly.nhom-3-given-that-seeing-as-trang-trong-va-nang-cao-clause
-    location: '## NHÓM 3: GIVEN THAT, SEEING AS — trang trọng và nâng cao (+ clause)'
+    location: '## Given that, seeing as: lý do ai cũng thấy'
     type: section
   - id: adding-reasons-clearly.cach-xay-dung-luan-diem-co-ly-do-ielts-writing-task-2
-    location: '## CÁCH XÂY DỰNG LUẬN ĐIỂM CÓ LÝ DO (IELTS Writing Task 2)'
+    location: '### Writing Task 2: nêu ý, giải thích, cho ví dụ'
     type: section
   - id: adding-reasons-clearly.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
+learning_blocks:
+  - id: adding-reasons-fig-clause-noun
+    type: figure
+    figure: sentence-anatomy
+    title: Because và because of
+    caption_vi: because cần mệnh đề, because of cần cụm danh từ
+    alt_vi: Hai câu cùng nghĩa trận đấu bị hoãn vì trời mưa. Câu một dùng because cộng mệnh đề it was raining. Câu hai dùng because of cộng cụm danh từ the rain.
+    lang: en
+    rows:
+      - formula: mệnh đề chính + because + S + V
+        parts:
+          - text: The match
+            role: S
+          - text: was postponed
+            role: V
+          - text: because it was raining
+            role: A
+            label_vi: because + mệnh đề
+      - formula: mệnh đề chính + because of + cụm danh từ
+        parts:
+          - text: The match
+            role: S
+          - text: was postponed
+            role: V
+          - text: because of the rain
+            role: A
+            label_vi: because of + danh từ
+  - id: adding-reasons-fig-errors
+    type: figure
+    figure: error-pair
+    title: Hai lỗi lý do hay gặp
+    alt_vi: Hai cặp câu sai và đúng. Because I wanted to save money, so I cooked at home sửa thành Because I wanted to save money, I cooked at home. I stayed home because of I was sick sửa thành I stayed home because I was sick.
+    lang: en
+    pairs:
+      - wrong:
+          before: "Because I wanted to save money,"
+          error: "so I cooked"
+          after: "at home."
+        right:
+          before: "Because I wanted to save money,"
+          fix: "I cooked"
+          after: "at home."
+        reason_vi: Because và so cùng nói một quan hệ nhân quả, chỉ giữ một từ.
+      - wrong:
+          before: "I stayed home"
+          error: "because of I was"
+          after: "sick."
+        right:
+          before: "I stayed home"
+          fix: "because I was"
+          after: "sick."
+        reason_vi: Because of đi với cụm danh từ; trước mệnh đề dùng because.
+  - id: adding-reasons-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Trước một mệnh đề
+    prompt: "I stayed at home all weekend ___ I had a bad cold."
+    options:
+      - text: because
+        feedback: Đúng. Sau chỗ trống là mệnh đề I had a bad cold, nên dùng because.
+      - text: because of
+        feedback: Chưa đúng. Because of cần cụm danh từ, ví dụ because of a bad cold.
+      - text: due to
+        feedback: Chưa đúng. Due to cũng là giới từ, không đứng trước mệnh đề.
+    correct_index: 0
+    kp_anchor: adding-reasons-clearly.nhom-1-because-since-as-lien-tu-chi-nguyen-nhan-clause
+  - id: adding-reasons-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Trước một cụm danh từ
+    prompt: "Our flight was delayed ___ the storm."
+    options:
+      - text: because
+        feedback: Chưa đúng. Because cần mệnh đề có chủ ngữ và động từ, ví dụ because there was a storm.
+      - text: since
+        feedback: Chưa đúng. Since chỉ lý do cũng cần mệnh đề đi sau.
+      - text: due to
+        feedback: Đúng. The storm là cụm danh từ, nên dùng due to (hoặc because of).
+    correct_index: 2
+    kp_anchor: adding-reasons-clearly.nhom-2-because-of-due-to-owing-to-gioi-tu-noun-phrase
+  - id: adding-reasons-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Giải thích câu trước
+    prompt: "A lot of people work from home now. ___ internet connections are much faster than before."
+    options:
+      - text: This is because of
+        feedback: Chưa đúng. This is because of cần cụm danh từ, còn phần sau là mệnh đề.
+      - text: This is because
+        feedback: Đúng. This is because + mệnh đề giải thích lý do cho câu vừa nói.
+      - text: Due to
+        feedback: Chưa đúng. Due to không đứng trước mệnh đề, và câu cũng cần một mệnh đề chính.
+    correct_index: 1
+    kp_anchor: adding-reasons-clearly.loi-thuong-gap
 ---
 
 <!-- anchor: adding-reasons-clearly.tom-tat -->
 ## Tóm tắt
 
-Có nhiều cách hơn "because" để đưa ra lý do — và dùng đúng cách trong đúng ngữ cảnh là điểm khác biệt giữa Band 6 và Band 7+:
+Đọc bài này khi bạn chỉ dùng *because*, hoặc hay nói "because... so...". Cách chọn từ nêu lý do rất đơn giản: trước **mệnh đề** dùng *because, since, as, given that*; trước **cụm danh từ** dùng *because of, due to, owing to*. Muốn giải thích câu vừa nói thì mở câu mới bằng *This is because...*
 
-| Nhóm | Patterns | Theo sau là |
-|------|----------|-------------|
-| **Cơ bản (clause)** | because, since, as | Subject + Verb |
-| **Giới từ (noun phrase)** | because of, due to, owing to | Noun / Noun phrase |
-| **Trang trọng (clause)** | given that, in that | Subject + Verb |
-| **Thân mật (clause)** | seeing as / seeing that | Subject + Verb |
-| **Kết quả (đầu câu)** | therefore, consequently, as a result | — |
-| **Giải thích thêm** | this is because, the reason is that | — |
-
----
-
-## Tại sao quan trọng
-
-Trong IELTS Writing Task 2, mỗi luận điểm cần được hỗ trợ bằng lý do rõ ràng. Một lý do được trình bày tốt gồm: **Claim (luận điểm) + Reason (lý do) + Evidence/Example (bằng chứng)**. Trong Speaking Part 3, examiner đánh giá khả năng bạn giải thích, lập luận, và defend quan điểm.
-
-Nếu chỉ biết dùng "because", câu viết sẽ đơn điệu và bị trừ điểm Grammatical Range.
-
----
+<!-- learning-block: adding-reasons-fig-clause-noun -->
 
 <!-- anchor: adding-reasons-clearly.nhom-1-because-since-as-lien-tu-chi-nguyen-nhan-clause -->
-## NHÓM 1: BECAUSE, SINCE, AS — liên từ chỉ nguyên nhân (+ clause)
-
-Cả ba đều nối mệnh đề nguyên nhân với mệnh đề chính.
-
-### BECAUSE — phổ biến nhất, rõ ràng nhất
+## Because, since, as: theo sau là mệnh đề
 
 ```
-[Main clause] because [S + V]
-Because [S + V], [Main clause]
+Mệnh đề chính + because / since / as + S + V
+Because / Since / As + S + V, mệnh đề chính
 ```
 
-- People avoid exercise **because** they lack time and motivation.
-- **Because** regular physical activity improves mental health, it should be encouraged in schools.
+- *I go to bed early **because** I start work at seven.* (because nêu thẳng lý do, dùng được mọi lúc)
+- ***Since** you're here, could you give me a hand with this?* (since thường dùng khi người nghe đã biết lý do)
+- ***As** it was getting late, we decided to head home.* (as hay đứng đầu câu, hơi trang trọng)
 
-> "Because" nhấn mạnh nguyên nhân trực tiếp — dùng khi muốn nêu rõ lý do cụ thể.
-
-### SINCE — lý do đã biết, được chấp nhận
-
-```
-Since [S + V], [Main clause]
-[Main clause] since [S + V]
-```
-
-- **Since** healthcare is a basic human right, governments have a responsibility to fund it.
-- The policy is controversial, **since** it disproportionately affects low-income households.
-
-> "Since" ngụ ý lý do đã được công nhận chung — phổ biến trong IELTS Writing học thuật.
-
-### AS — trang trọng, thường đứng đầu câu
-
-```
-As [S + V], [Main clause]
-```
-
-- **As** public transport is limited in rural areas, most residents rely on private cars.
-- **As** the clinic is closed, patients must wait until morning. *(nguyên nhân)*
-- “As the evidence suggests...” dẫn nguồn/theo bằng chứng, không phải as nguyên nhân.
-
-> "As" trang trọng hơn "because" một chút — phù hợp Writing Task 2 hơn Speaking.
-
----
+Khi nói, *because* và *since* là đủ. Không cần cố dùng *as* cho đa dạng.
 
 <!-- anchor: adding-reasons-clearly.nhom-2-because-of-due-to-owing-to-gioi-tu-noun-phrase -->
-## NHÓM 2: BECAUSE OF, DUE TO, OWING TO — giới từ (+ noun phrase)
-
-### BECAUSE OF — phổ biến nhất, không trang trọng lắm
+## Because of, due to, owing to: theo sau là cụm danh từ
 
 ```
-[Main clause] because of [noun phrase]
-Because of [noun phrase], [Main clause]
+Mệnh đề chính + because of / due to / owing to + cụm danh từ
 ```
 
-- Many students struggle **because of** a lack of access to quality resources.
-- **Because of** rising living costs, young people are postponing major life decisions.
+- *I couldn't sleep **because of** the noise outside.*
+- *The train was cancelled **due to** a technical problem.*
+- ***Owing to** rising costs, the company raised its prices.*
 
-### DUE TO — trang trọng, thường gặp trong học thuật
-
-```
-[Main clause] due to [noun phrase]
-Due to [noun phrase], [Main clause]
-```
-
-- The project was delayed **due to** unforeseen technical difficulties.
-- **Due to** rapid urbanisation, rural communities are losing their cultural identity.
-
-> "Due to" thường dùng để giải thích kết quả đã xảy ra — phổ biến trong Task 1 và Task 2 Writing.
-
-### OWING TO — rất trang trọng, thường đứng đầu câu
-
-```
-Owing to [noun phrase], [Main clause]
-```
-
-- **Owing to** a significant rise in demand, manufacturers have had to increase production.
-- **Owing to** budget constraints, the project was scaled back considerably.
-
----
+*Because of* tự nhiên nhất khi nói. *Due to* và *owing to* trang trọng hơn, gặp nhiều trong bài viết và thông báo.
 
 <!-- anchor: adding-reasons-clearly.nhom-3-given-that-seeing-as-trang-trong-va-nang-cao-clause -->
-## NHÓM 3: GIVEN THAT, SEEING AS — trang trọng và nâng cao (+ clause)
+## Given that, seeing as: lý do ai cũng thấy
 
-### GIVEN THAT — vì (đã biết rằng), lý do dựa trên thực tế đã được thiết lập
+Cả hai đều đi với mệnh đề và nêu một lý do đã rõ, người nghe khó phản đối.
 
-```
-Given that [S + V], [Main clause]
-[Main clause], given that [S + V]
-```
+- ***Given that** most students already have smartphones, schools could use them for learning.* (trang trọng, hợp bài viết)
+- ***Seeing as** it's your birthday, I'll pay for dinner.* (thân mật, hợp lời nói)
 
-- **Given that** climate change poses an existential threat, immediate action is not optional.
-- The decision seems reasonable, **given that** resources are severely limited.
-- **Given that** many students now learn online, schools need to adapt their teaching methods.
+## This is because, the reason is that
 
-> "Given that" = "considering the fact that" — ngụ ý lý do là thực tế đã rõ, không cần tranh luận.
-
-### SEEING AS / SEEING THAT — vì, bởi vì (thân mật hơn given that)
+Khi câu trước đã nêu ý, câu sau dùng các khung này để giải thích:
 
 ```
-Seeing as [S + V], [Main clause]
+Ý chính. This is because + S + V.
+Ý chính. The main reason is that + S + V.
+Ý chính. It's mostly down to + danh từ.   (thân mật)
 ```
 
-- **Seeing as** you've already started the project, it makes sense to continue.
-- **Seeing as** the economy is struggling, job creation should be the priority.
-
-> Seeing as thường thân mật, phù hợp lời nói. Because trung tính; given that thường trang trọng hơn.
-
-### IN THAT — theo nghĩa rằng, ở chỗ (giải thích cụ thể hơn)
-
-```
-[Main clause] in that [S + V]
-```
-
-- The policy is flawed **in that** it fails to address the root causes of poverty.
-- This approach is effective **in that** it targets the most vulnerable populations directly.
-
-> "In that" = "in the sense that / because specifically" — rất học thuật, phù hợp Task 2.
-
----
-
-## NHÓM 4: RESULT CONNECTORS — nêu kết quả sau khi đã có lý do
-
-Khi câu trước đã nêu lý do và câu sau nêu kết quả, mở câu sau bằng:
-
-| Connector | Ví dụ |
-|-----------|-------|
-| **Therefore** | **The** population is ageing rapidly. **Therefore**, healthcare spending will inevitably increase. |
-| **Consequently** | Investment fell sharply. **Consequently**, thousands of jobs were lost. |
-| **As a result** | Air pollution worsened. **As a result**, respiratory diseases became more common. |
-| **Hence** | Demand increased. **Hence**, prices rose. |
-| **Thus** | **The** data **were** inconclusive. **Thus**, further research is required. |
-
----
-
-## NHÓM 5: "THIS IS BECAUSE..." — giải thích nguyên nhân sau khi nêu luận điểm
-
-Pattern này rất hữu ích trong Writing Task 2 để tách luận điểm và lý do:
-
-```
-[Claim/Statement]. This is because [S + V].
-[Claim/Statement]. The reason (for this) is that [S + V].
-[Claim/Statement]. One key reason is that [S + V].
-[Claim/Statement]. This can be attributed to [noun phrase].
-```
-
-- Obesity rates have risen sharply in recent decades. **This is because** diets have become increasingly dominated by processed, calorie-dense foods while physical activity has declined.
-
-- Young people today report higher levels of anxiety than previous generations. **The reason for this is** partly the pressure of social media comparison and partly the economic uncertainty they face.
-
-- Many students perform poorly in exams despite spending long hours studying. **This can be attributed to** ineffective study techniques rather than a lack of effort.
-
----
-
-<!-- anchor: adding-reasons-clearly.cach-xay-dung-luan-diem-co-ly-do-ielts-writing-task-2 -->
-## CÁCH XÂY DỰNG LUẬN ĐIỂM CÓ LÝ DO (IELTS Writing Task 2)
-
-### Framework: Claim → Reason → Evidence/Example
-
-```
-[Topic sentence / Claim]
-[Reason — why is this true?]
-[Evidence or example — what shows this?]
-[Result or implication — so what?]
-```
-
-**Ví dụ đoạn văn hoàn chỉnh:**
-
-*"One significant benefit of higher education is improved career prospects. **This is because** universities equip graduates with both specialised knowledge and transferable skills such as critical thinking and communication. **For instance**, a study by the OECD found that degree holders earn, on average, 56% more than those with only secondary-level qualifications. **As a result**, access to higher education can be a powerful tool for reducing socioeconomic inequality."* (Trong phòng thi không cần số liệu chính xác; đừng bịa số. Có thể viết *research suggests that…*)
-
-**Phân tích:** Claim (improved career prospects) + Reason (because universities equip graduates) + Evidence (OECD study) + Result (reduce inequality).
-
----
-
-## SPEAKING — đưa lý do trong Part 3
-
-Trong Speaking Part 3, đưa lý do theo kiểu **thân mật hơn** — tránh quá cứng nhắc:
-
-| Writing | Speaking tương đương |
-|---------|----------------------|
-| This is because | Well, the main reason is... / I think it's because... |
-| Due to rapid urbanisation | Because cities are growing so fast... |
-| Given that resources are limited | Since/As we don't have unlimited resources... |
-| Consequently | So... / As a result... |
-| This can be attributed to | It's mostly down to... / It has a lot to do with... |
-
-**Part 3 example:**
-
-- Q: "Why do you think young people are less likely to vote than older people?"
-- ✅ "I think **the main reason is** that many young people feel disconnected from the political process — as if their vote doesn't actually make a difference. **And also**, young adults are often dealing with so many immediate pressures, like education and employment, that politics feels distant. **On top of that**, political messaging is rarely targeted at younger demographics in a way that resonates with them."
-
----
+- *Fewer people buy newspapers these days. **This is because** most news is free online.*
+- *I rarely drive in the city. **The main reason is that** parking is a nightmare.*
+- *"Why is your city so crowded?" "**It's mostly down to** jobs. Everyone moves there for work."*
 
 <!-- anchor: adding-reasons-clearly.loi-thuong-gap -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: Lặp "because" quá nhiều
+### Lỗi 1: Giữ cả "vì" và "nên"
 
-- ❌ "...because... because... because..."
-- ✅ Xen kẽ: because / since / as / given that / due to / this is because
+- **Sai:** *Because I wanted to save money, so I cooked at home.*
+- **Đúng:** *Because I wanted to save money, I cooked at home.* / *I wanted to save money, so I cooked at home.*
+- **Vì sao:** Tiếng Việt nói "vì... nên...", còn tiếng Anh chỉ dùng một từ nối cho cùng một cặp mệnh đề.
 
-### Lỗi 2: "Due to" + mệnh đề
+<!-- learning-block: adding-reasons-fig-errors -->
 
-- ❌ The project failed **due to** the team **was** underfunded.
-- ✅ The project failed **due to** insufficient funding. (noun phrase)
-- ✅ The project failed **because** the team **was** underfunded. (clause)
+### Lỗi 2: Because of, due to đi với mệnh đề
 
-### Lỗi 3: "This is because" mà không có câu trước
+- **Sai:** *The match was cancelled due to it rained heavily.*
+- **Đúng:** *The match was cancelled **due to** the heavy rain.* / *The match was cancelled **because** it rained heavily.*
+- **Vì sao:** Because of, due to, owing to là giới từ, chỉ đi với cụm danh từ.
 
-- ❌ Mở đoạn đầu tiên bằng *This is because…* khi chưa có nhận định nào để *this* quy chiếu.
-- ✅ "This is because" phải theo sau một statement đã nêu trước đó.
+### Lỗi 3: This is because of + mệnh đề
 
-### Lỗi 4: Nêu lý do nhưng không develop
+- **Sai:** *This is because of people are too busy.*
+- **Đúng:** *This is because people are too busy.* / *This is because of busy schedules.*
+- **Vì sao:** Of kéo theo cụm danh từ. Có mệnh đề thì bỏ of.
 
-- ❌ "Governments should invest in education because it is important."
-- ✅ "Governments should invest in education **because** it is the most effective way to equip citizens with the skills needed to adapt to a rapidly changing economy — and ultimately drives long-term growth."
+### Lỗi 4: Lý do quá chung
 
----
+- **Kém tự nhiên:** *I like my job because it is good.*
+- **Đúng:** *I like my job, mainly because my colleagues are really supportive.*
+- **Vì sao:** Câu đúng ngữ pháp nhưng lý do không nói thêm điều gì. Người nghe cần một chi tiết cụ thể.
 
-## Bài tập luyện
+## Dùng trong IELTS
 
-### Hoàn thành câu với lý do hợp lý
+### Speaking Part 1
 
-1. Many young people are choosing to live in cities ___...
-2. The education system needs significant reform ___...
-3. ___, many people are working from home more frequently.
-4. Social media has transformed communication. **___** it allows people to connect instantly across geographical boundaries.
+- *"Do you prefer mornings or evenings?" "Mornings, definitely. I think it's **because** my head is clearer early in the day."*
+- *I don't watch much TV, **mainly because** I'd rather watch things on my phone.*
 
-### Viết lại câu — dùng cấu trúc khác
+### Speaking Part 3
 
-1. Because climate change is accelerating, governments must act now.
-   → (Dùng "Given that")
+- *"Why do young people move to big cities?" "Well, **the main reason is that** there are more jobs. And **seeing as** most universities are in big cities, a lot of students just stay after they graduate."*
 
-2. She succeeded because of her determination.
-   → (Dùng "owing to")
+<!-- anchor: adding-reasons-clearly.cach-xay-dung-luan-diem-co-ly-do-ielts-writing-task-2 -->
+### Writing Task 2: nêu ý, giải thích, cho ví dụ
 
-3. Pollution is increasing. Because of this, health problems are rising.
-   → (Dùng "As a result of")
+Một đoạn thân bài thường đi theo thứ tự: ý chính, lý do, ví dụ, kết quả.
 
-### Đáp án (gợi ý)
+*One benefit of university education is better career prospects. **This is because** graduates gain both specialist knowledge and skills such as critical thinking. **For example**, many employers ask for a degree even for entry-level office jobs. **As a result**, a degree can open doors that would otherwise stay closed.*
 
-**Hoàn thành câu:**
+Không cần số liệu thật trong bài thi. Đừng bịa con số hay tên nghiên cứu; nêu ví dụ quen thuộc là đủ.
 
-1. ...because cities offer better employment and lifestyle opportunities.
-2. ...since the current model fails to prepare students for modern workplaces.
-3. Due to/Owing to advances in technology (hoặc: Because technology has made remote work possible...)
-4. This is because / The reason is that / One key reason is that
+## Tự kiểm tra
 
-**Viết lại:**
+<!-- learning-block: adding-reasons-check-1 -->
 
-1. Given that climate change is accelerating, governments must act now.
-2. She succeeded owing to her determination.
-3. As a result of increasing pollution, health problems are rising.
+<!-- learning-block: adding-reasons-check-2 -->
 
----
+<!-- learning-block: adding-reasons-check-3 -->
 
-## Tóm tắt nhanh
+**Câu 4. Sửa câu sau theo hai cách, viết ra giấy trước rồi mới đọc đáp án.**
 
-| Mục đích | Pattern | Ví dụ |
-|----------|---------|-------|
-| Lý do trực tiếp | because + clause | ...because it improves health |
-| Lý do đã biết | since / as + clause | Since education is vital... |
-| Lý do = noun | because of / due to / owing to + noun | due to budget cuts |
-| Lý do dựa thực tế | given that + clause | Given that time is limited... |
-| Giải thích sau luận điểm | This is because / The reason is that | ...This is because research shows... |
-| Kết quả từ lý do | therefore / consequently / as a result | ...Therefore, action is needed. |
+*Because the rent was cheap, so we moved to the suburbs.*
 
-**Quy tắc vàng:**
-
-- Mỗi luận điểm PHẢI có lý do hỗ trợ
-- Chọn cấu trúc theo quan hệ ý và văn phong; không có số loại tối thiểu để đạt band
-- Writing: dùng trang trọng hơn (given that, due to, this is because)
-- Speaking: dùng tự nhiên hơn (because, the reason is, it's mainly because)
+Đáp án: *Because the rent was cheap, we moved to the suburbs.* hoặc *The rent was cheap, so we moved to the suburbs.* Chỉ giữ một từ nối: because hoặc so.
