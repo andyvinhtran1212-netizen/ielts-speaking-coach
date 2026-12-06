@@ -105,7 +105,7 @@ learning_blocks:
           before: "Social media"
           fix: "affects"
           after: "teenagers."
-        reason_vi: Cần động từ sau chủ ngữ, nên dùng affects.
+        reason_vi: Cần động từ nghĩa "tác động lên" sau chủ ngữ, nên dùng affects.
       - wrong:
           before: "Poverty has a serious"
           error: "affect"
@@ -114,7 +114,7 @@ learning_blocks:
           before: "Poverty has a serious"
           fix: "effect"
           after: "on education."
-        reason_vi: Sau a serious cần danh từ; cụm cố định là have an effect on.
+        reason_vi: Cần danh từ chỉ tác động; cụm cố định là have an effect on.
       - wrong:
           before: "The village was"
           error: "effected"
@@ -248,9 +248,9 @@ Ví dụ:
 
 | Sai | Đúng | Vì sao |
 |-----|------|--------|
-| the affect of pollution | the **effect** of pollution | sau the cần danh từ |
-| pollution effects health | pollution **affects** health | cần động từ |
-| have a negative affect on | have a negative **effect** on | sau a negative cần danh từ |
+| the affect of pollution | the **effect** of pollution | danh từ cuối cụm sau the (trước of) |
+| pollution effects health | pollution **affects** health | cần động từ nghĩa "tác động lên" |
+| have a negative affect on | have a negative **effect** on | cụm cố định have an effect on |
 | was effected by the flood | was **affected** by the flood | bị động của affect |
 | side affects | side **effects** | cụm danh từ cố định |
 | take affect | take **effect** | cụm cố định |
@@ -262,7 +262,7 @@ Ví dụ:
 
 - **Sai:** *Social media effects teenagers in many ways.*
 - **Đúng:** *Social media **affects** teenagers in many ways.*
-- **Vì sao:** Sau chủ ngữ, câu cần động từ. Effect là danh từ trong cách dùng thông thường.
+- **Vì sao:** Câu cần động từ nghĩa "tác động lên, ảnh hưởng tới" (*affect*). *Effect* là danh từ thông thường (nghĩa động từ của *effect* là "tạo ra", không hợp nghĩa ở đây).
 
 ### Lỗi 2: Dùng affect thay cho danh từ effect
 
@@ -319,13 +319,13 @@ Ví dụ:
 
 *The new law has a big affect on drivers. It effects people who live far from the city.*
 
-Đáp án: *The new law has a big **effect** on drivers. It **affects** people who live far from the city.* Câu đầu cần danh từ sau *a big*; câu sau cần động từ sau chủ ngữ *It*.
+Đáp án: *The new law has a big **effect** on drivers. It **affects** people who live far from the city.* Câu đầu cần danh từ chỉ tác động (*have an effect on*); câu sau cần động từ nghĩa "tác động lên, ảnh hưởng tới" (*affect*).
 
 <!-- anchor: affect-vs-effect.tom-tat-nhanh -->
 ## Tóm tắt nhanh
 
 - **Affect** là động từ: *affects, affected, be affected by*. Không thêm *on* sau affect.
 - **Effect** là danh từ: *the effect of, have an effect on, side effects, take effect*.
-- Có a, an, the hoặc tính từ đứng trước thì chọn effect.
-- Chủ ngữ đang cần động từ thì chọn affect.
+- Cần danh từ chỉ tác động ở cuối cụm `a/an/the` (khi không còn danh từ khác phía sau, như *the affected area*): chọn **effect**.
+- Cần động từ mang nghĩa "tác động lên, ảnh hưởng tới": chọn **affect**.
 - Effect làm động từ (tạo ra) và affect làm danh từ (thuật ngữ tâm lý) đều hiếm.
