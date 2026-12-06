@@ -5,10 +5,12 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AuthMeWire } from '@/lib/auth-api';
 import {
   clearPersistedAuthSession,
+  clearWritingLocalDrafts,
   forgetSignedOutSession,
   isSignedOutSession,
   rememberSignedOutSession,
 } from '@/lib/auth/sign-out-state.mjs';
+import { clearForeignLocalDrafts } from '@/lib/writing-local-draft.mjs';
 import {
   activationErrorMessage,
   loginDestination,
@@ -190,6 +192,9 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
   const redirectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const applyProfile = useCallback((profile: LoginProfile) => {
+    if (profile.id) {
+      try { clearForeignLocalDrafts(window.sessionStorage, profile.id); } catch { /* login must proceed */ }
+    }
     if (profile.suspended) {
       setBusyMessage('');
       setSuspended(true);
@@ -379,6 +384,7 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
       } catch { /* purged below */ }
     }
     clearPersistedAuthSession();
+    clearWritingLocalDrafts();
     try { window.api?.clearAuthCache?.(); } catch { /* best effort */ }
     setActivationOpen(false);
     setSuspended(false);

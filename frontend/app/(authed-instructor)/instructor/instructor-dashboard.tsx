@@ -33,7 +33,7 @@ import {
   queueRowIdentity,
 } from '@/lib/instructor-dashboard-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
-import { clearPersistedAuthSession, rememberSignedOutSession } from '@/lib/auth/sign-out-state.mjs';
+import { clearPersistedAuthSession, clearWritingLocalDrafts, rememberSignedOutSession } from '@/lib/auth/sign-out-state.mjs';
 
 import { InstructorInactiveState, useInstructorInactiveGuard } from './instructor-inactive';
 
@@ -470,6 +470,7 @@ export function InstructorDashboard() {
     await rememberSignedOutSession(client); // U-07: /login must not boot this session
     try { await client?.auth?.signOut?.(); } catch { /* redirect still clears page state */ }
     clearPersistedAuthSession(); // a failed revoke leaves the session persisted
+    clearWritingLocalDrafts();
     window.location.replace('/');
   };
 

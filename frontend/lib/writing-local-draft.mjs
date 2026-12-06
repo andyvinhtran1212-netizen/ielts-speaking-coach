@@ -121,6 +121,44 @@ export function clearLocalDraft(storage, accountId, assignmentId) {
 }
 
 /**
+ * Drops every writing local draft belonging to `accountId` without reading
+ * values (H98). Storage failures never throw.
+ */
+export function clearOwnerLocalDrafts(storage, accountId) {
+  if (!storage || typeof accountId !== 'string' || accountId === '') return;
+  const ownerPrefix = PREFIX + encodeURIComponent(accountId) + ':';
+  try {
+    const keys = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const name = storage.key(i);
+      if (name && name.startsWith(ownerPrefix)) keys.push(name);
+    }
+    for (const name of keys) storage.removeItem(name);
+  } catch { /* optional: logout/account-switch must proceed */ }
+}
+
+/**
+ * Drops every writing local draft NOT belonging to `keepAccountId` (or every
+ * key when `keepAccountId` is null/empty) without reading values (H98).
+ */
+export function clearForeignLocalDrafts(storage, keepAccountId = null) {
+  if (!storage) return;
+  const keepPrefix = typeof keepAccountId === 'string' && keepAccountId !== ''
+    ? PREFIX + encodeURIComponent(keepAccountId) + ':'
+    : null;
+  try {
+    const keys = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const name = storage.key(i);
+      if (name && name.startsWith(PREFIX) && !(keepPrefix && name.startsWith(keepPrefix))) {
+        keys.push(name);
+      }
+    }
+    for (const name of keys) storage.removeItem(name);
+  } catch { /* optional: auth transition must proceed */ }
+}
+
+/**
  * Drops the copy only if the server acknowledged exactly its text, so a
  * keystroke typed while the save was in flight is not lost.
  */

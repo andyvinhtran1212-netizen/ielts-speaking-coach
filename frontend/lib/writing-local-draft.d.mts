@@ -18,6 +18,14 @@ export declare function clearLocalDraft(
   accountId: string | null,
   assignmentId: string | null,
 ): void;
+export declare function clearOwnerLocalDrafts(
+  storage: Storage | null | undefined,
+  accountId: string | null,
+): void;
+export declare function clearForeignLocalDrafts(
+  storage: Storage | null | undefined,
+  keepAccountId?: string | null,
+): void;
 export declare function settleLocalDraft(
   storage: Storage | null | undefined,
   accountId: string | null,
