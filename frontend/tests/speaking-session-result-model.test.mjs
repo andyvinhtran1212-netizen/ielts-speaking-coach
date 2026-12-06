@@ -603,6 +603,65 @@ describe('partial grading notice (tính trên x/y câu)', () => {
     assert.match(view.partialGrading?.notice || '', /tính trên 1\/2 câu/);
   });
 
+  test('round 5 parity: handles uncertain numbers, non-string array feedback, Python NaN JSON, and {} vs "{}"', () => {
+    const casesExpectShortNotice = [
+      // band_fc: true (Python float(True) === 1.0)
+      { q2Feedback: { band_fc: true }, q2Extra: { grading_status: 'failed', overall_band: null } },
+      // band_fc: "1_0" (Python float("1_0") === 10.0)
+      { q2Feedback: { band_fc: '1_0' }, q2Extra: { grading_status: 'failed', overall_band: null } },
+      // band_fc: [9] (JS Number([9]) === 9, Python raises TypeError)
+      { q2Feedback: { band_fc: [9] }, q2Extra: { grading_status: 'failed', overall_band: null } },
+      // band_fc: "0x9" (JS Number("0x9") === 9, Python raises ValueError)
+      { q2Feedback: { band_fc: '0x9' }, q2Extra: { grading_status: 'failed', overall_band: null } },
+      // non-JSON Python bare NaN string (Python json.loads extracts band_fc: 6)
+      { q2Feedback: '{"band_fc": 6, "x": NaN}', q2Extra: { grading_status: 'failed', overall_band: null } },
+      // JSON string "{}" is truthy in Python so final_band_p: 7 enters p_vals
+      { q2Feedback: '{}', q2Extra: { grading_status: 'failed', overall_band: null, final_band_p: 7 } },
+    ];
+    for (const { q2Feedback, q2Extra } of casesExpectShortNotice) {
+      const view = buildSessionResult({
+        id: 's-r5-short',
+        status: 'completed',
+        overall_band: 6,
+        questions: [question('q1'), question('q2'), question('q3')],
+        responses: [
+          response('q1', { band_fc: 6 }, { overall_band: 6 }),
+          response('q2', q2Feedback, q2Extra),
+        ],
+      });
+      assert.equal(view.partialGrading?.graded, 1);
+      assert.equal(view.partialGrading?.total, 3);
+      assert.equal(view.partialGrading?.notice, 'Phiên này mới chấm 1/3 câu.');
+    }
+
+    // feedback as array ['{"band_fc":9}'] is NOT a string/dict in Python or parseFeedback -> ignored safely
+    assert.equal(parseFeedback(['{"band_fc":9}']), null);
+    const arrayFeedbackView = buildSessionResult({
+      id: 's-r5-arr',
+      status: 'completed',
+      overall_band: 6,
+      questions: [question('q1'), question('q2')],
+      responses: [
+        response('q1', { band_fc: 6 }, { overall_band: 6 }),
+        response('q2', ['{"band_fc":9}'], { grading_status: 'failed', overall_band: null }),
+      ],
+    });
+    assert.match(arrayFeedbackView.partialGrading?.notice || '', /tính trên 1\/2 câu/);
+
+    // feedback as empty object {} is falsy in Python (`if not raw: continue`) -> final_band_p ignored
+    const emptyObjView = buildSessionResult({
+      id: 's-r5-empty-obj',
+      status: 'completed',
+      overall_band: 6,
+      questions: [question('q1'), question('q2')],
+      responses: [
+        response('q1', { overall_band: 6 }, { overall_band: 6 }),
+        response('q2', {}, { grading_status: 'failed', overall_band: null, final_band_p: 7 }),
+      ],
+    });
+    assert.match(emptyObjView.partialGrading?.notice || '', /tính trên 1\/2 câu/);
+  });
+
   test('legacy rows without grading_status=completed do not synthesize canonical criterion bands', () => {
     const view = buildSessionResult({
       id: 'legacy-null-status',

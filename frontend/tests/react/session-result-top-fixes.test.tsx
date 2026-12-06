@@ -207,6 +207,28 @@ it('omits "điểm đang tính trên 1/2 câu" when an orphan question response 
   expect(screen.queryByText(/điểm đang tính trên/)).toBeNull();
 });
 
+it('falls back to the short notice when feedback contains Python NaN or ambiguous numeric values', async () => {
+  api.session = session(
+    [
+      practiceResponse('q1', { strengths: ['Ổn'], overall_band: 6, band_fc: 6 }, { grading_status: 'completed', overall_band: 6 }),
+      { id: 'r-q2', question_id: 'q2', grading_status: 'failed', overall_band: null, feedback: '{"band_fc": 6, "x": NaN}' },
+    ],
+    {
+      status: 'completed',
+      overall_band: 6,
+      questions: ['q1', 'q2'].map((id, idx) => ({
+        id,
+        question_text: `Q${idx + 1}`,
+      })),
+    },
+  );
+  render(<SessionResultBehavior />);
+
+  const notice = await screen.findByText('Phiên này mới chấm 1/2 câu.');
+  expect(notice.closest('[role="status"]')).not.toBeNull();
+  expect(screen.queryByText(/điểm đang tính trên/)).toBeNull();
+});
+
 it('the teacher-graded Mock result page never labels its band as an AI estimate', () => {
   const source = readFileSync(resolve(
     process.cwd(),
