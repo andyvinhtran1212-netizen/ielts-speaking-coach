@@ -417,7 +417,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
   const room = examRoom?.slots ?? null;
   const fullTestGate = useFullTestGate({ attemptActive: true });
   const showLegacyNarrowNotice = !examRoom
-    && (view.frame.testModeBannerVisible === true || view.frame.examRoomSessionMode === 'test_full')
+    && (view.frame.fullTestMode === true || view.frame.examRoomSessionMode === 'test_full')
     && !['loading', 'error', 'completion', 'test-results'].includes(activeState)
     && fullTestGate.narrowDuringAttempt;
   const body = (

@@ -260,7 +260,7 @@ describe('MockExamRunner full-test phone gate', () => {
     });
   });
 
-  it('shows alreadyRunning copy when /api/mock-exams reports scheduled exam in progress at 390px with 0 POST /sittings (Q29)', async () => {
+  it('shows alreadyRunning copy when /api/mock-exams reports open scheduled exam at 390px with 0 POST /sittings (Q29)', async () => {
     setViewportWidth(390);
     nav.query = 'code=SCHED-01';
     const post = vi.fn(async () => ({}));
@@ -268,7 +268,7 @@ describe('MockExamRunner full-test phone gate', () => {
     const getWith = vi.fn(async (path: string) => {
       if (path === '/api/mock-exams') {
         return {
-          exams: [{ id: 'ex-s1', code: 'SCHED-01', title: 'Scheduled Mock', exam_mode: 'sequential', active_section: 'listening' }],
+          exams: [{ id: 'ex-s1', code: 'SCHED-01', title: 'Scheduled Mock', exam_mode: 'sequential', my_sitting_id: null, blocked_by_sitting_id: null }],
         };
       }
       return sittingState();
@@ -278,6 +278,20 @@ describe('MockExamRunner full-test phone gate', () => {
     render(<MockExamRunner />);
     expect(await screen.findByText(/This exam is already running\. Open it on a computer or tablet now\./)).toBeTruthy();
     expect(postWith.mock.calls.filter((c) => String(c[0]).includes('/sittings'))).toHaveLength(0);
+
+    cleanup();
+    nav.query = 'code=RETAKE-01';
+    getWith.mockImplementation(async (path: string) => {
+      if (path === '/api/mock-exams') {
+        return {
+          exams: [{ id: 'ex-r1', code: 'RETAKE-01', title: 'Retake Mock', exam_mode: 'retake', my_sitting_id: null, blocked_by_sitting_id: null }],
+        };
+      }
+      return sittingState();
+    });
+    render(<MockExamRunner />);
+    expect(await screen.findByText(/Nothing has started and no AI credits were used\./)).toBeTruthy();
+    expect(screen.queryByText(/This exam is already running\./)).toBeNull();
   });
 
   it('resumes ?sitting=sit-1 at 390px with 0 POST /sittings and keeps active sitting open on 1024 -> 390 shrink (Q28/FR-052)', async () => {
@@ -785,5 +799,22 @@ describe('Speaking full-test phone gate', () => {
     render(<PracticePageShell player={practicePlayer as any} />);
     await screen.findByRole('timer');
     expect(screen.queryByText(/Your screen is now narrower than 768 pixels/)).toBeNull();
+
+    cleanup();
+    const legacyPartPlayer = new SpeakingPlayerController({ document });
+    legacyPartPlayer.currentState = 'prep';
+    legacyPartPlayer.updateView('frame', { examRoomMode: false, testModeBannerVisible: true, fullTestMode: false });
+
+    render(<PracticePageShell player={legacyPartPlayer as any} />);
+    expect(screen.getByText(/TEST MODE/)).toBeTruthy();
+    expect(screen.queryByText(/Your screen is now narrower than 768 pixels/)).toBeNull();
+
+    cleanup();
+    const legacyFullPlayer = new SpeakingPlayerController({ document });
+    legacyFullPlayer.currentState = 'prep';
+    legacyFullPlayer.updateView('frame', { examRoomMode: false, testModeBannerVisible: true, fullTestMode: true });
+
+    render(<PracticePageShell player={legacyFullPlayer as any} />);
+    expect(await screen.findByText(/Your screen is now narrower than 768 pixels/)).toBeTruthy();
   });
 });

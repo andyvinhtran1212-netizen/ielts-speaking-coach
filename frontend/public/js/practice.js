@@ -6350,7 +6350,7 @@
       }
 
       if (_testMode) {
-        if (!_updateNativeView('frame', { testModeBannerVisible: true })) {
+        if (!_updateNativeView('frame', { testModeBannerVisible: true, fullTestMode: _testMode === 'test_full' })) {
           var banner = $('test-mode-banner');
           if (banner) banner.style.display = '';
         }

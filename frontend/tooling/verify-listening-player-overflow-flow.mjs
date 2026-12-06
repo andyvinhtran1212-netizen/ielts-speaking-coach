@@ -430,7 +430,7 @@ for (const examRoom of [false, true]) for (const viewport of VIEWPORTS) {
       if (SHOT_DIR) await page.screenshot({ path: join(SHOT_DIR, `boot-failure-${fixture.id}-${mode.name.replace(' ', '-')}-${viewport.width}.png`) });
       throw error;
     };
-    const narrowFullEntry = viewport.width < 768 && mode.name !== 'admin preview';
+    const narrowFullEntry = viewport.width < 768 && mode.name !== 'admin preview' && String(fixture.test_type || 'full') === 'full';
     if (narrowFullEntry && mode.name === 'mock embed') {
       // PHONEGATE-0081 (FR-050): full tests block pre-entry < 768px; enter at desktop width first.
       await page.setViewportSize({ width: 1024, height: viewport.height });

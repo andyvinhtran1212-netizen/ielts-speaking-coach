@@ -19,6 +19,7 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
     errorMessage: '',
     retryResumeCompletionVisible: false,
     testModeBannerVisible: false,
+    fullTestMode: false,
     returnHref: '/speaking',
     returnLabel: 'Quay lại',
     contextLabel: 'Speaking',

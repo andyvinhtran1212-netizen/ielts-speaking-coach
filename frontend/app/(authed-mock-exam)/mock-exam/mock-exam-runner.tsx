@@ -923,11 +923,7 @@ export function MockExamRunner() {
         const match = payload.exams.find((item) => String(item?.code || '').trim().toUpperCase() === targetCode);
         const running = Boolean(
           match
-          && match.exam_mode !== 'retake'
-          && typeof match.active_section === 'string'
-          && match.active_section.trim()
-          && match.active_section !== 'not_started'
-          && match.active_section !== 'done',
+          && (match.exam_mode !== 'retake' || match.my_sitting_id),
         );
         if (!disposed) setScheduledAlreadyRunning(running);
       } catch {
