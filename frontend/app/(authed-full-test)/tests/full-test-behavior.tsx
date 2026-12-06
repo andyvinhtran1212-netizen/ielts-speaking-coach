@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import {
@@ -43,6 +43,7 @@ interface KeyedState<T> {
 function PublishedResultsSection({
   items,
   error,
+  loadMoreError,
   loading,
   nextCursor,
   loadingMore,
@@ -51,6 +52,7 @@ function PublishedResultsSection({
 }: {
   items: PublishedMockResultItem[] | null;
   error: string | null;
+  loadMoreError: string | null;
   loading: boolean;
   nextCursor: string | null;
   loadingMore: boolean;
@@ -82,43 +84,60 @@ function PublishedResultsSection({
             <p>Đang kiểm tra các phiếu kết quả đã được giám khảo công bố…</p>
           </div>
         </div>
-      ) : !items.length ? (
-        <div className="ft-state">
-          <div>
-            <strong>Chưa có kết quả thi thử nào được công bố</strong>
-            <p>Khi giám khảo công bố phiếu điểm, bạn sẽ mở lại được điểm tổng, từng kỹ năng và phần chữa bài tại đây.</p>
-          </div>
-        </div>
       ) : (
         <>
-          <div className="ft-published__list">
-            {items.map((item) => {
-              const dateLabel = formatMockSubmittedAt(item.submittedAt);
-              const scoreLabel = item.overall !== null
-                ? `Overall ${item.overall.toFixed(1)}`
-                : item.pendingSkills.length
-                  ? `Còn thiếu band: ${item.pendingSkills.join(', ')}`
-                  : 'Đã có kết quả từng kỹ năng';
-              return (
-                <article className="ft-card ft-published__card" key={item.id}>
-                  <div className="ft-published__info">
-                    <div className="ft-card__head">
-                      <span className="ft-kind is-released">Đã công bố</span>
-                      {dateLabel ? <span className="ft-code">Nộp ngày {dateLabel}</span> : null}
+          {!items.length && !nextCursor && !loadMoreError ? (
+            <div className="ft-state">
+              <div>
+                <strong>Chưa có kết quả thi thử nào được công bố</strong>
+                <p>Khi giám khảo công bố phiếu điểm, bạn sẽ mở lại được điểm tổng, từng kỹ năng và phần chữa bài tại đây.</p>
+              </div>
+            </div>
+          ) : !items.length ? (
+            <div className="ft-state">
+              <div>
+                <strong>Các lượt gần đây chưa phải kỳ thi thử đã công bố</strong>
+                <p>Bấm xem thêm để kiểm tra các trang kết quả cũ hơn.</p>
+              </div>
+            </div>
+          ) : (
+            <div className="ft-published__list">
+              {items.map((item) => {
+                const dateLabel = formatMockSubmittedAt(item.submittedAt);
+                const scoreLabel = item.overall !== null
+                  ? `Overall ${item.overall.toFixed(1)}`
+                  : item.pendingSkills.length
+                    ? `Còn thiếu band: ${item.pendingSkills.join(', ')}`
+                    : 'Đã có kết quả từng kỹ năng';
+                return (
+                  <article className="ft-card ft-published__card" key={item.id}>
+                    <div className="ft-published__info">
+                      <div className="ft-card__head">
+                        <span className="ft-kind is-released">Đã công bố</span>
+                        {dateLabel ? <span className="ft-code">Nộp ngày {dateLabel}</span> : null}
+                      </div>
+                      <h3 className="ft-published__title">{item.title}</h3>
+                      <p className="ft-published__meta">{scoreLabel}</p>
                     </div>
-                    <h3 className="ft-published__title">{item.title}</h3>
-                    <p className="ft-published__meta">{scoreLabel}</p>
-                  </div>
-                  <div className="ft-published__action">
-                    <a className="av-button av-button-secondary" href={item.href}>
-                      Xem kết quả <span aria-hidden="true">→</span>
-                    </a>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-          {nextCursor ? (
+                    <div className="ft-published__action">
+                      <a className="av-button av-button-secondary" href={item.href}>
+                        Xem kết quả <span aria-hidden="true">→</span>
+                      </a>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+          {loadMoreError ? (
+            <div className="ft-state is-error" role="status">
+              <div>
+                <strong>Chưa tải được thêm kết quả</strong>
+                <p>{loadMoreError}</p>
+              </div>
+              <button type="button" onClick={onLoadMore}>Thử lại</button>
+            </div>
+          ) : nextCursor ? (
             <div className="ft-published__more">
               <button
                 type="button"
@@ -262,21 +281,32 @@ export function FullTestBehavior() {
   const [reloadVersion, setReloadVersion] = useState(0);
   const [publishedState, setPublishedState] = useState<PublishedMockState | null>(null);
   const [publishedErrorState, setPublishedErrorState] = useState<KeyedState<string> | null>(null);
+  const [loadMoreErrorState, setLoadMoreErrorState] = useState<KeyedState<string> | null>(null);
   const [publishedReloadVersion, setPublishedReloadVersion] = useState(0);
   const [loadingMorePublished, setLoadingMorePublished] = useState(false);
+  const publishedGenRef = useRef(0);
+  const loadMoreAbortRef = useRef<AbortController | null>(null);
+  const requestKeyRef = useRef<string | null>(requestKey);
+  requestKeyRef.current = requestKey;
 
   const exams = examState?.key === requestKey ? examState.value : null;
   const error = errorState?.key === requestKey ? errorState.value : null;
   const published = publishedState?.key === requestKey ? publishedState.items : null;
   const publishedNextCursor = publishedState?.key === requestKey ? publishedState.nextCursor : null;
   const publishedError = publishedErrorState?.key === requestKey ? publishedErrorState.value : null;
+  const loadMoreError = loadMoreErrorState?.key === requestKey ? loadMoreErrorState.value : null;
 
   useEffect(() => {
     if (status === 'signed-out') {
+      publishedGenRef.current += 1;
+      loadMoreAbortRef.current?.abort();
+      loadMoreAbortRef.current = null;
+      setLoadingMorePublished(false);
       setExamState(null);
       setErrorState(null);
       setPublishedState(null);
       setPublishedErrorState(null);
+      setLoadMoreErrorState(null);
       window.location.replace('/login');
     }
   }, [status]);
@@ -334,17 +364,22 @@ export function FullTestBehavior() {
     if (!requestKey) return;
 
     const controller = new AbortController();
+    const generation = ++publishedGenRef.current;
     let disposed = false;
+    loadMoreAbortRef.current?.abort();
+    loadMoreAbortRef.current = null;
+    setLoadingMorePublished(false);
     setPublishedState(null);
     setPublishedErrorState(null);
+    setLoadMoreErrorState(null);
 
     (async () => {
       const ready = await whenGlobalReady(
         () => !!window.api?.getWith,
         'window.api (student tests)',
       );
-      if (!ready || disposed) {
-        if (!disposed) {
+      if (!ready || disposed || publishedGenRef.current !== generation) {
+        if (!disposed && publishedGenRef.current === generation) {
           setPublishedErrorState({
             key: requestKey,
             value: 'Không tải được thành phần kết nối. Hãy thử lại.',
@@ -359,7 +394,7 @@ export function FullTestBehavior() {
           undefined,
           { signal: controller.signal },
         );
-        if (disposed) return;
+        if (disposed || publishedGenRef.current !== generation) return;
         const normalized = normalizePublishedMockResults(payload);
         if (!normalized.ok) {
           setPublishedErrorState({
@@ -374,7 +409,11 @@ export function FullTestBehavior() {
           nextCursor: normalized.nextCursor,
         });
       } catch (caught: unknown) {
-        if (!disposed && !(caught instanceof DOMException && caught.name === 'AbortError')) {
+        if (
+          !disposed
+          && publishedGenRef.current === generation
+          && !(caught instanceof DOMException && caught.name === 'AbortError')
+        ) {
           setPublishedErrorState({
             key: requestKey,
             value: 'Không tải được danh sách kết quả đã công bố. Vui lòng thử lại.',
@@ -385,38 +424,70 @@ export function FullTestBehavior() {
 
     return () => {
       disposed = true;
+      publishedGenRef.current += 1;
       controller.abort();
+      loadMoreAbortRef.current?.abort();
+      loadMoreAbortRef.current = null;
+      setLoadingMorePublished(false);
     };
   }, [requestKey, publishedReloadVersion]);
 
   const handleLoadMorePublished = async () => {
     if (!requestKey || !publishedNextCursor || loadingMorePublished || !window.api?.getWith) return;
+    const expectedKey = requestKey;
+    const cursorUsed = publishedNextCursor;
+    const generation = publishedGenRef.current;
+    loadMoreAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadMoreAbortRef.current = controller;
+    setLoadMoreErrorState(null);
     setLoadingMorePublished(true);
     try {
       const payload = await window.api.getWith<unknown>(
-        `/api/student/tests?cursor=${encodeURIComponent(publishedNextCursor)}`,
+        `/api/student/tests?cursor=${encodeURIComponent(cursorUsed)}`,
+        undefined,
+        { signal: controller.signal },
       );
+      if (
+        controller.signal.aborted
+        || publishedGenRef.current !== generation
+        || requestKeyRef.current !== expectedKey
+      ) {
+        return;
+      }
       const normalized = normalizePublishedMockResults(payload);
       if (!normalized.ok) {
-        setPublishedErrorState({
-          key: requestKey,
+        setLoadMoreErrorState({
+          key: expectedKey,
           value: 'Không tải được thêm kết quả. Vui lòng thử lại.',
         });
         return;
       }
       setPublishedState((prev) => {
-        const existing = prev?.key === requestKey ? prev.items : [];
-        const seen = new Set(existing.map((item) => item.id));
-        const merged = [...existing, ...normalized.items.filter((item) => !seen.has(item.id))];
-        return { key: requestKey, items: merged, nextCursor: normalized.nextCursor };
+        if (!prev || prev.key !== expectedKey || prev.nextCursor !== cursorUsed) return prev;
+        const seen = new Set(prev.items.map((item) => item.id));
+        const merged = [...prev.items, ...normalized.items.filter((item) => !seen.has(item.id))];
+        return { key: expectedKey, items: merged, nextCursor: normalized.nextCursor };
       });
-    } catch {
-      setPublishedErrorState({
-        key: requestKey,
-        value: 'Không tải được thêm kết quả. Vui lòng thử lại.',
-      });
+    } catch (caught: unknown) {
+      if (
+        !controller.signal.aborted
+        && publishedGenRef.current === generation
+        && requestKeyRef.current === expectedKey
+        && !(caught instanceof DOMException && caught.name === 'AbortError')
+      ) {
+        setLoadMoreErrorState({
+          key: expectedKey,
+          value: 'Không tải được thêm kết quả. Vui lòng thử lại.',
+        });
+      }
     } finally {
-      setLoadingMorePublished(false);
+      if (loadMoreAbortRef.current === controller) {
+        loadMoreAbortRef.current = null;
+        if (publishedGenRef.current === generation) {
+          setLoadingMorePublished(false);
+        }
+      }
     }
   };
 
@@ -424,6 +495,7 @@ export function FullTestBehavior() {
     <PublishedResultsSection
       items={published}
       error={publishedError}
+      loadMoreError={loadMoreError}
       loading={Boolean(requestKey) && published === null && publishedError === null}
       nextCursor={publishedNextCursor}
       loadingMore={loadingMorePublished}

@@ -154,3 +154,124 @@ it('renders back and practice navigation on the pending approval and error mock-
   expect(screen.getByRole('link', { name: 'Về Thi thử' }).getAttribute('href')).toBe('/tests');
   expect(screen.getByRole('link', { name: 'Về Trang chủ' }).getAttribute('href')).toBe('/home');
 });
+
+it('keeps Xem thêm kết quả available when page 1 has only non-mock/unreleased rows with a next cursor (C1)', async () => {
+  const getWith = vi.fn(async (path: string) => {
+    if (path === '/api/mock-exams') return { exams: [] };
+    if (path === '/api/student/tests') {
+      return {
+        results: [
+          { kind: 'listening_full', id: 'l-1', title: 'Listening 1', submitted_at: '2026-12-06T09:00:00Z', state: null },
+          { kind: 'mock', id: 'm-wait', title: 'Mock waiting', submitted_at: '2026-12-06T08:00:00Z', state: 'submitted' },
+        ],
+        results_next_cursor: 'p2',
+        degraded: [],
+      };
+    }
+    if (path === '/api/student/tests?cursor=p2') {
+      return {
+        results: [
+          { kind: 'mock', id: 'm-rel-2', title: 'Mock trang 2', submitted_at: '2026-11-28T08:00:00Z', state: 'released', overall: 7.5 },
+        ],
+        results_next_cursor: null,
+        degraded: [],
+      };
+    }
+    return {};
+  });
+  Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
+
+  render(<FullTestBehavior />);
+  const section = await screen.findByRole('region', { name: 'Kết quả thi thử đã công bố' });
+  const moreBtn = await within(section).findByRole('button', { name: 'Xem thêm kết quả' });
+  expect(within(section).queryByText('Chưa có kết quả thi thử nào được công bố')).toBeNull();
+
+  fireEvent.click(moreBtn);
+  expect(await within(section).findByText('Mock trang 2')).toBeTruthy();
+  expect(within(section).getByText('Overall 7.5')).toBeTruthy();
+});
+
+it('preserves page 1 items and retries the failed cursor when load-more fails (M2)', async () => {
+  let page2Calls = 0;
+  const getWith = vi.fn(async (path: string) => {
+    if (path === '/api/mock-exams') return { exams: [] };
+    if (path === '/api/student/tests') {
+      return {
+        results: [
+          { kind: 'mock', id: 'm-1', title: 'Mock trang 1', submitted_at: '2026-12-05T08:00:00Z', state: 'released', overall: 6.5 },
+        ],
+        results_next_cursor: 'cursor-page-2',
+        degraded: [],
+      };
+    }
+    if (path === '/api/student/tests?cursor=cursor-page-2') {
+      page2Calls += 1;
+      if (page2Calls === 1) throw new Error('page 2 transient failure');
+      return {
+        results: [
+          { kind: 'mock', id: 'm-2', title: 'Mock trang 2', submitted_at: '2026-12-01T08:00:00Z', state: 'released', overall: 7.0 },
+        ],
+        results_next_cursor: null,
+        degraded: [],
+      };
+    }
+    return {};
+  });
+  Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
+
+  render(<FullTestBehavior />);
+  const section = await screen.findByRole('region', { name: 'Kết quả thi thử đã công bố' });
+  expect(await within(section).findByText('Mock trang 1')).toBeTruthy();
+
+  fireEvent.click(within(section).getByRole('button', { name: 'Xem thêm kết quả' }));
+  const retryMore = await within(section).findByRole('button', { name: 'Thử lại' });
+  expect(within(section).getByText('Mock trang 1')).toBeTruthy();
+  expect(within(section).getByText('Chưa tải được thêm kết quả')).toBeTruthy();
+
+  fireEvent.click(retryMore);
+  expect(await within(section).findByText('Mock trang 2')).toBeTruthy();
+  expect(within(section).getByText('Mock trang 1')).toBeTruthy();
+  expect(page2Calls).toBe(2);
+});
+
+it('aborts and ignores stale load-more responses after unmount or remount (M3)', async () => {
+  let resolveStale!: (value: unknown) => void;
+  let capturedSignal: AbortSignal | undefined;
+  const stalePromise = new Promise((resolve) => { resolveStale = resolve; });
+  const getWith = vi.fn((path: string, _params?: unknown, options?: { signal?: AbortSignal }) => {
+    if (path === '/api/mock-exams') return Promise.resolve({ exams: [] });
+    if (path === '/api/student/tests') {
+      return Promise.resolve({
+        results: [
+          { kind: 'mock', id: 'm-1', title: 'Mock trang 1', submitted_at: '2026-12-05T08:00:00Z', state: 'released', overall: 6.5 },
+        ],
+        results_next_cursor: 'stale-cursor',
+        degraded: [],
+      });
+    }
+    if (path === '/api/student/tests?cursor=stale-cursor') {
+      capturedSignal = options?.signal;
+      return stalePromise;
+    }
+    return Promise.resolve({});
+  });
+  Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
+
+  const view = render(<FullTestBehavior />);
+  const section = await screen.findByRole('region', { name: 'Kết quả thi thử đã công bố' });
+  const moreBtn = await within(section).findByRole('button', { name: 'Xem thêm kết quả' });
+  fireEvent.click(moreBtn);
+  expect(capturedSignal?.aborted).toBe(false);
+
+  view.unmount();
+  expect(capturedSignal?.aborted).toBe(true);
+
+  resolveStale({
+    results: [
+      { kind: 'mock', id: 'm-stale', title: 'Stale Mock', submitted_at: '2026-12-01T08:00:00Z', state: 'released', overall: 8.0 },
+    ],
+    results_next_cursor: null,
+    degraded: [],
+  });
+  await Promise.resolve();
+});
