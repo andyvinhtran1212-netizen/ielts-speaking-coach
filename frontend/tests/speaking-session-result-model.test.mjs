@@ -541,6 +541,68 @@ describe('partial grading notice (tính trên x/y câu)', () => {
     assert.doesNotMatch(view.partialGrading?.notice || '', /tính trên/);
   });
 
+  test('omits "điểm đang tính trên x/y câu" when aggregate contributors diverge from counted rows (cases a/b/c)', () => {
+    // Case (a): completed response q3 whose question_id is absent from session.questions still contributes to overall_band.
+    const unlistedQuestionView = buildSessionResult({
+      id: 's-case-a',
+      status: 'completed',
+      overall_band: 7,
+      questions: [question('q1'), question('q2')],
+      responses: [
+        response('q1', { overall_band: 5 }, { overall_band: 5 }),
+        response('q3-orphan', { overall_band: 9 }, { overall_band: 9 }),
+      ],
+    });
+    assert.equal(unlistedQuestionView.partialGrading?.graded, 1);
+    assert.equal(unlistedQuestionView.partialGrading?.total, 2);
+    assert.equal(unlistedQuestionView.partialGrading?.notice, 'Phiên này mới chấm 1/2 câu.');
+
+    // Case (b): _failed feedback carrying a criterion band still contributes in sessions.py even with overall_band: null.
+    const failedWithCriterionView = buildSessionResult({
+      id: 's-case-b',
+      status: 'completed',
+      overall_band: 7,
+      questions: [question('q1'), question('q2')],
+      responses: [
+        response('q1', { overall_band: 5, band_fc: 5 }, { overall_band: 5 }),
+        response('q2', { _failed: true, band_fc: 9 }, { grading_status: 'failed', overall_band: null }),
+      ],
+    });
+    assert.equal(failedWithCriterionView.partialGrading?.graded, 1);
+    assert.equal(failedWithCriterionView.partialGrading?.notice, 'Phiên này mới chấm 1/2 câu.');
+
+    // Case (c): mixed criterion-scored row and overall-only row — sessions.py scores only the criterion row.
+    const mixedCritAndOverallView = buildSessionResult({
+      id: 's-case-c',
+      status: 'completed',
+      overall_band: 6.5,
+      questions: [question('q1'), question('q2'), question('q3')],
+      responses: [
+        response('q1', { band_fc: 6.5 }, { overall_band: 6.5 }),
+        response('q2', { overall_band: 6.0 }, { overall_band: 6.0 }),
+      ],
+    });
+    assert.equal(mixedCritAndOverallView.partialGrading?.graded, 2);
+    assert.equal(mixedCritAndOverallView.partialGrading?.total, 3);
+    assert.equal(mixedCritAndOverallView.partialGrading?.notice, 'Phiên này mới chấm 2/3 câu.');
+  });
+
+  test('case (d): final_band_p without valid feedback dict is ignored by sessions.py and keeps exact denominator', () => {
+    const view = buildSessionResult({
+      id: 's-case-d',
+      status: 'completed',
+      overall_band: 6,
+      questions: [question('q1'), question('q2')],
+      responses: [
+        response('q1', { overall_band: 6 }, { overall_band: 6 }),
+        response('q2', null, { grading_status: 'failed', overall_band: null, final_band_p: 7 }),
+      ],
+    });
+    assert.equal(view.partialGrading?.graded, 1);
+    assert.equal(view.partialGrading?.total, 2);
+    assert.match(view.partialGrading?.notice || '', /tính trên 1\/2 câu/);
+  });
+
   test('legacy rows without grading_status=completed do not synthesize canonical criterion bands', () => {
     const view = buildSessionResult({
       id: 'legacy-null-status',

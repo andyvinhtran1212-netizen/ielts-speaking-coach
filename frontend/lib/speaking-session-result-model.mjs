@@ -523,44 +523,55 @@ export function grammarResources(responses, categoriesPayload) {
   return scored.sort((a, b) => b.score - a.score).slice(0, 3);
 }
 
+function finiteNumber(value) {
+  if (value == null || typeof value === 'boolean') return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
+  const out = Number(value);
+  return Number.isFinite(out) ? out : null;
+}
+
 function isScoredGradedResponse(response) {
   if (!response || response?.grading_status !== 'completed') return false;
   const feedback = parseFeedback(response?.feedback);
   if (!feedback || feedback?._failed === true) return false;
-  return numeric(response?.overall_band) != null || numeric(response?.final_overall_band) != null;
+  return finiteNumber(response?.overall_band) != null || finiteNumber(response?.final_overall_band) != null;
 }
 
-function hasAggregableScore(response) {
-  if (!response) return false;
-  if (
-    numeric(response?.final_overall_band) != null
-    || numeric(response?.overall_band) != null
-    || numeric(response?.final_band_p) != null
-  ) {
-    return true;
-  }
+function hasAggregableCriterion(response) {
   const feedback = parseFeedback(response?.feedback);
-  if (!feedback || feedback?._failed === true) return false;
-  return BAND_KEYS.some((key) => numeric(feedback[`band_${key}`]) != null);
+  if (!feedback) return false;
+  if (finiteNumber(response?.final_band_p) != null) return true;
+  return BAND_KEYS.some((key) => finiteNumber(feedback[`band_${key}`]) != null);
+}
+
+function hasAggregableRowOverall(response) {
+  const overallBand = response?.final_overall_band ?? response?.overall_band;
+  return finiteNumber(overallBand) != null;
 }
 
 function partialGradingSummary(questions, responses, { isSealed, isCompleted, overall }) {
   if (isSealed || !Array.isArray(questions) || questions.length === 0) return null;
   const byQuestion = new Map(responses.map((response) => [String(response?.question_id || ''), response]));
-  let graded = 0;
+  const countedRows = [];
   for (const question of questions) {
     const response = byQuestion.get(String(question?.id || '')) || null;
-    if (isScoredGradedResponse(response)) graded += 1;
+    if (isScoredGradedResponse(response)) countedRows.push(response);
   }
+  const graded = countedRows.length;
   const total = questions.length;
   if (graded <= 0 || graded >= total) return null;
-  const hasUnlistedScoreContribution = responses.some(
-    (response) => !isScoredGradedResponse(response) && hasAggregableScore(response),
-  );
+
+  const contributors = responses.some(hasAggregableCriterion)
+    ? responses.filter(hasAggregableCriterion)
+    : responses.filter(hasAggregableRowOverall);
+  const countedSet = new Set(countedRows);
+  const matchesContributors = contributors.length === countedRows.length
+    && contributors.every((row) => countedSet.has(row));
+
   return {
     graded,
     total,
-    notice: isCompleted && overall != null && !hasUnlistedScoreContribution
+    notice: isCompleted && overall != null && matchesContributors
       ? `Phiên này mới chấm ${graded}/${total} câu — điểm đang tính trên ${graded}/${total} câu.`
       : `Phiên này mới chấm ${graded}/${total} câu.`,
   };
