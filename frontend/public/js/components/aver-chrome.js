@@ -55,7 +55,7 @@
 import { bindToggleButton } from '/js/theme-toggle.js';
 import { canonicalInitials } from '/js/user-pill.js';
 import { installPerfResourceHints } from '/js/components/perf-hints.js';
-import { clearPersistedAuthSession, rememberSignedOutSession } from '/js/auth-sign-out-state.js';
+import { clearPersistedAuthSession, clearWritingLocalDrafts, rememberSignedOutSession } from '/js/auth-sign-out-state.js';
 import { sharedAuthMe } from '/js/auth-me-single-flight.js';
 
 
@@ -947,6 +947,7 @@ export class AverChrome extends HTMLElement {
       // persisted — possibly already revoked server-side. Fail closed locally
       // before announcing, so no page can boot it and send it to /auth/me.
       clearPersistedAuthSession();
+      clearWritingLocalDrafts();
       try { window.api && window.api.clearAuthCache && window.api.clearAuthCache(); } catch (e) { /* page is leaving */ }
       this.dispatchEvent(new CustomEvent('av-chrome-signed-out', {
         bubbles: true,

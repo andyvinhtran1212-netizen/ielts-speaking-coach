@@ -62,6 +62,7 @@ import type { WritingBootstrapView } from '@/lib/writing-dashboard-bootstrap.mjs
 import { writingGreetingParts, writingStudentCode } from '@/lib/writing-dashboard-student.mjs';
 import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
 import {
+  clearForeignLocalDrafts,
   clearLocalDraft,
   keepLocalDraft,
   listLocalDrafts,
@@ -2556,6 +2557,7 @@ export function WritingBehavior() {
     const ms = lifecycle;
     ms.dead = false;
     ms.accountId = user.id;
+    clearForeignLocalDrafts(draftStorage(), user.id);
 
     const cleanups: Array<() => void> = [];
     const on = (el: Element | Document | null, ev: string, fn: any) => {
@@ -2563,6 +2565,7 @@ export function WritingBehavior() {
       el.addEventListener(ev, fn);
       cleanups.push(() => el.removeEventListener(ev, fn));
     };
+    on(document, 'av-chrome-signed-out', () => { clearForeignLocalDrafts(draftStorage(), null); });
     // R119 (ENROLL-0060 FR-052): when the server says another device took
     // the session, AuthProvider runs this before the local sign-out. It keeps
     // the open editor's text in this tab; `false` (nothing open or blank)
