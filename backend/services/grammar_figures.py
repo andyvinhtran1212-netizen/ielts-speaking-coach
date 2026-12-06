@@ -727,7 +727,12 @@ def _render_timeline(block: dict[str, Any], lang: str) -> str:
         cy = 24 + idx * row_h
         marker = chr(97 + idx)
         if bar["kind"] == "span":
-            end_x = future_x - 30 if bar["to"] in ("ongoing", "future") else now_x
+            if bar["to"] == "past":
+                end_x = now_x - 95
+            elif bar["to"] in ("ongoing", "future"):
+                end_x = future_x - 30
+            else:
+                end_x = now_x
             svg_shapes.append(
                 f'<line x1="{past_x}" y1="{cy}" x2="{end_x}" y2="{cy}" class="gw-tl-span" />'
             )

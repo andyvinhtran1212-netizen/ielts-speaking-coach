@@ -347,3 +347,127 @@ def test_figure_cap_of_four_and_invalid_figure_skip_without_breaking_article(tmp
     assert doc is not None
     assert "Paragraph survives." in doc["html"]
     assert "broken-fig" not in doc["html"]
+
+
+def test_duplicate_figure_marker_does_not_exceed_cap_four(tmp_path, caplog):
+    import logging
+
+    md_file = tmp_path / "dup-article.md"
+    md_file.write_text(
+        "---\n"
+        "title: Duplicate marker cap test\n"
+        "slug: dup-article\n"
+        "category: tenses\n"
+        "summary: Summary\n"
+        "level: B1\n"
+        "difficulty: co-ban\n"
+        "band_relevance: ['5.5']\n"
+        "speaking_relevance: high\n"
+        "writing_relevance: high\n"
+        "pathways: ['core']\n"
+        "common_error_tags: []\n"
+        "tags: []\n"
+        "order: 1\n"
+        "reading_time: 2\n"
+        "last_updated: '2026-12-06'\n"
+        "status: draft\n"
+        "learning_blocks:\n"
+        "  - id: f1\n"
+        "    type: figure\n"
+        "    figure: error-pair\n"
+        "    title: F1\n"
+        "    alt_vi: F1 alt\n"
+        "    pairs: [{wrong: {error: 'a'}, right: {fix: 'b'}, reason_vi: 'r'}]\n"
+        "  - id: f2\n"
+        "    type: figure\n"
+        "    figure: error-pair\n"
+        "    title: F2\n"
+        "    alt_vi: F2 alt\n"
+        "    pairs: [{wrong: {error: 'a'}, right: {fix: 'b'}, reason_vi: 'r'}]\n"
+        "  - id: f3\n"
+        "    type: figure\n"
+        "    figure: error-pair\n"
+        "    title: F3\n"
+        "    alt_vi: F3 alt\n"
+        "    pairs: [{wrong: {error: 'a'}, right: {fix: 'b'}, reason_vi: 'r'}]\n"
+        "  - id: f4\n"
+        "    type: figure\n"
+        "    figure: error-pair\n"
+        "    title: F4\n"
+        "    alt_vi: F4 alt\n"
+        "    pairs: [{wrong: {error: 'a'}, right: {fix: 'b'}, reason_vi: 'r'}]\n"
+        "---\n\n"
+        "<!-- learning-block: f1 -->\n\n"
+        "<!-- learning-block: f2 -->\n\n"
+        "<!-- learning-block: f3 -->\n\n"
+        "<!-- learning-block: f4 -->\n\n"
+        "<!-- learning-block: f4 -->\n",
+        encoding="utf-8",
+    )
+    with caplog.at_level(logging.WARNING):
+        doc = grammar_service._parse_file(md_file)
+    assert doc is not None
+    assert doc["html"].count("<figure ") == 4
+    assert 'id="fig-4"' in doc["html"]
+    assert 'id="fig-5"' not in doc["html"]
+    assert "Hình 5" not in doc["html"]
+    assert any("appears more than once" in rec.message for rec in caplog.records)
+
+
+def test_timeline_span_endpoints_distinguish_past_now_and_ongoing():
+    import re
+
+    blocks_raw = [
+        {
+            "id": "tl-past-now",
+            "type": "figure",
+            "figure": "timeline",
+            "title": "Completed past vs reaching now",
+            "alt_vi": "So sánh hành động kết thúc trong quá khứ với hành động chạm hiện tại.",
+            "bars": [
+                {
+                    "tense": "Past Simple",
+                    "sentence": "I lived in Hanoi for five years.",
+                    "kind": "span",
+                    "from": "2015",
+                    "to": "past",
+                },
+                {
+                    "tense": "Present Perfect",
+                    "sentence": "I have lived in Hanoi since 2021.",
+                    "kind": "span",
+                    "from": "2021",
+                    "to": "now",
+                },
+            ],
+        },
+        {
+            "id": "tl-ongoing",
+            "type": "figure",
+            "figure": "timeline",
+            "title": "Ongoing span",
+            "alt_vi": "Hành động tiếp diễn qua hiện tại.",
+            "bars": [
+                {
+                    "tense": "Present Perfect Continuous",
+                    "sentence": "I have been studying since morning.",
+                    "kind": "span",
+                    "from": "morning",
+                    "to": "ongoing",
+                }
+            ],
+        },
+    ]
+    body = "<!-- learning-block: tl-past-now -->\n\n<!-- learning-block: tl-ongoing -->"
+    blocks, errors = validate_learning_blocks(blocks_raw, body)
+    assert errors == []
+    html = inject_learning_blocks(body, blocks, article_slug="tl-endpoints")
+    # Extract all span lines' x2 coordinates in order: completed-past (< 410), present-reaching (== 410), ongoing (> 410)
+    span_x2 = [
+        int(val)
+        for val in re.findall(r'<line x1="135" y1="\d+" x2="(\d+)" y2="\d+" class="gw-tl-span" />', html)
+    ]
+    assert len(span_x2) == 3
+    past_end, now_end, ongoing_end = span_x2
+    assert past_end < now_end == 410 < ongoing_end
+    assert 'class="gw-tl-dot gw-tl-dot--open"' in html

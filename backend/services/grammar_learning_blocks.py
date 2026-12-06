@@ -245,13 +245,18 @@ def inject_learning_blocks(html: str, blocks: list[dict], *, article_slug: str) 
     """Replace known markers in rendered Markdown; leave no executable input."""
     by_id = {block["id"]: block for block in blocks}
     figure_number = 0
+    seen_figure_ids: set[str] = set()
 
     def replace(match: re.Match) -> str:
         nonlocal figure_number
-        block = by_id.get(match.group(1))
+        block_id = match.group(1)
+        block = by_id.get(block_id)
         if not block:
             return ""
         if block["type"] == "figure":
+            if block_id in seen_figure_ids or figure_number >= MAX_FIGURES_PER_ARTICLE:
+                return ""
+            seen_figure_ids.add(block_id)
             figure_number += 1
             return render_learning_block(block, article_slug=article_slug, figure_number=figure_number)
         return render_learning_block(block, article_slug=article_slug)
