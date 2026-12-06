@@ -182,7 +182,7 @@ Cần nhớ thêm:
 
 - *at night* là ban đêm nói chung; *in the night* là trong một đêm cụ thể: *I woke up in the night.*
 - *at the weekend* (Anh Anh) và *on the weekend* (Anh Mỹ) đều đúng.
-- **Không dùng *in, on, at*** trước *last, next, this, every, yesterday, tomorrow*: *I'll see you **next Monday**.* (Vẫn dùng giới từ mốc/khoảng khác như *since last week*, *by tomorrow*, *until next Monday*, *from next week*.)
+- **Không dùng *in, on, at*** trước *last, next, this, every* + mốc thời gian (*next Monday, this morning, every week*) và *yesterday, tomorrow*: *I'll see you **next Monday**.* (Vẫn dùng *in, on, at* khi *this* đi với khoảng/điểm khái quát như *in this century, at this point*, hoặc dùng giới từ mốc/khoảng khác như *since last week*, *by tomorrow*, *until next Monday*, *from next week*.)
 
 ### Giới từ chỉ hướng và chuyển động
 
@@ -269,7 +269,7 @@ Các kết hợp này phải học theo cụm:
 
 - **Sai:** *I'll see you on next Monday.* / *I saw her on last week.*
 - **Đúng:** *I'll see you next Monday.* / *I saw her last week.*
-- **Vì sao:** Không dùng *in, on, at* trước *next, last, this, every* (chỉ dùng giới từ mốc/khoảng như *since, by, until, from* khi cần, ví dụ *since last week*).
+- **Vì sao:** Không dùng *in, on, at* trước *next, last, this, every* + mốc thời gian (như *next Monday, last week*); vẫn dùng *in this century, at this point* hoặc giới từ mốc/khoảng như *since, by, until, from* khi cần (*since last week*).
 
 <!-- learning-block: prepositions-fig-errors -->
 
@@ -316,4 +316,4 @@ Các kết hợp này phải học theo cụm:
 - **Thời gian:** at (giờ, *at night*), on (ngày, thứ), in (tháng, năm, mùa, buổi khác)
 - arrive **in** thành phố, quốc gia; arrive **at** địa điểm cụ thể; không dùng arrive to + nơi đến
 - Không thêm giới từ trước tân ngữ trực tiếp: discuss the plan, reach the station, enter the room
-- Không dùng *in, on, at* trước next, last, this, every, yesterday, tomorrow (vẫn dùng *since, by, until, from* khi cần)
+- Không dùng *in, on, at* trước *next, last, this, every* + mốc thời gian (*next Monday, this morning, every week*) và *yesterday, tomorrow* (vẫn dùng *in this century, at this point* hoặc *since, by, until, from* khi cần)

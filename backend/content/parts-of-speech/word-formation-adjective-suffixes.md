@@ -54,7 +54,7 @@ learning_blocks:
   - id: word-formation-adjective-suffixes-fig-slot
     type: figure
     figure: word-slot
-    title: Sau very và to be là chỗ của tính từ
+    title: Sau to be + very (không có danh từ theo sau) là chỗ của tính từ
     caption_vi: không có danh từ theo sau, nên very cần một tính từ
     alt_vi: 'Câu The instructions were very, chỗ trống. Trước chỗ trống có động từ to be were và very, sau đó không có danh từ, nên chỗ trống cần tính từ. Bốn lựa chọn là clearly trạng từ, clear tính từ, clarity danh từ và clarify động từ; đáp án đúng là clear.'
     lang: en
@@ -116,7 +116,7 @@ learning_blocks:
       - text: harmless
         feedback: "Chưa đúng. -less nghĩa là thiếu: harmless là vô hại, ngược với ý câu."
       - text: harm
-        feedback: Chưa đúng. Harm là danh từ hoặc động từ; sau is cần tính từ.
+        feedback: Chưa đúng. Harm là danh từ hoặc động từ; sau is ở đây cần tính từ.
     correct_index: 0
     kp_anchor: word-formation-adjective-suffixes.suffix.ive-ous-al
   - id: word-formation-adjective-suffixes-check-3
@@ -194,7 +194,7 @@ Học nghĩa của cả từ: responsible là có trách nhiệm, sensible là h
 
 - **Sai:** *She spoke very confident.*
 - **Đúng:** *She spoke very **confidently**.* / *She is very **confident**.*
-- **Vì sao:** Sau động từ hành động (spoke) dùng trạng từ; sau *be* và động từ nối (*seem, become, look*) dùng tính từ.
+- **Vì sao:** Bổ nghĩa cho cách thực hiện hành động (spoke) dùng trạng từ; mô tả tính chất chủ ngữ sau *be* và động từ nối (*seem, become, look*) dùng tính từ.
 
 ### Lỗi 3: Nhầm cặp -ed / -ing
 
@@ -240,4 +240,4 @@ Trong bài word form của TOEIC và THPT, trước danh từ hoặc sau be, see
 - **-able/-ible** thường gợi khả năng, nhưng nhiều từ có nghĩa riêng cần học
 - **-ive/-ous/-al/-ic** nghĩa là có tính chất, thuộc về
 - **-ful/-less** thường là có/thiếu; kiểm tra nghĩa cả từ, không luôn là cặp trái nghĩa
-- Trước danh từ hoặc sau *be* / động từ nối (*seem, become, look*) dùng tính từ; sau động từ hành động dùng trạng từ (-ly)
+- Tính từ đứng trước danh từ, hoặc mô tả chủ ngữ sau *be* / động từ nối (*seem, become, look*) (trừ khi bổ ngữ là cụm danh từ như *is a doctor*); trạng từ (-ly) bổ nghĩa cho động từ hành động (*spoke confidently*)

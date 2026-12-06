@@ -184,7 +184,7 @@ Nối chủ ngữ với phần mô tả chủ ngữ (bổ ngữ), không có tâ
 - *The food **smells** delicious.*
 - *He **became** a famous writer.*
 
-Khi mô tả chủ ngữ, sau động từ nối dùng **tính từ**, không dùng trạng từ: *She **looks beautiful**.* / *The soup **tastes good**.*
+Khi mô tả chủ ngữ, sau động từ nối dùng **tính từ** (hoặc cụm danh từ mô tả chủ ngữ như ví dụ trên), không dùng trạng từ: *She **looks beautiful**.* / *The soup **tastes good**.*
 
 ### Trợ động từ (auxiliary verbs)
 
@@ -224,7 +224,7 @@ Câu hỏi hay gặp nhất: động từ này có dùng ở dạng tiếp diễ
 
 ### Động từ nối hay động từ hành động?
 
-Look, smell, taste, sound, feel có thể là động từ nối hoặc động từ hành động. Cách kiểm: nếu theo sau là **tính từ** mô tả chủ ngữ, đó là động từ nối; nếu có **tân ngữ**, đó là động từ hành động.
+Look, smell, taste, sound, feel có thể là động từ nối hoặc động từ hành động. Cách kiểm: nếu theo sau là **tính từ** mô tả chủ ngữ, đó là động từ nối; nếu có **tân ngữ** (trực tiếp hoặc qua giới từ như *look at me*), đó là động từ hành động.
 
 <!-- learning-block: verbs-fig-taste -->
 

@@ -156,7 +156,7 @@ learning_blocks:
 
 ## Các nhóm hậu tố danh từ
 
-Cách nhận ra chỗ cần danh từ: sau mạo từ, sau sở hữu cách, sau tính từ, sau giới từ, hoặc ở vị trí chủ ngữ.
+Cách nhận ra chỗ cần danh từ: đứng ở cuối cụm danh từ sau từ hạn định/sở hữu cách hoặc tính từ (khi không còn danh từ theo sau), sau giới từ, hoặc ở vị trí chủ ngữ.
 
 <!-- learning-block: word-formation-noun-suffixes-fig-slot -->
 
@@ -214,7 +214,7 @@ Chỉ **người** thực hiện hành động hoặc làm nghề:
 
 - **Sai:** *The manage of the project was excellent.* / *We need more inform.*
 - **Đúng:** *The **management** of the project was excellent.* / *We need more **information**.*
-- **Vì sao:** Sau the, sau more (khi nói lượng) là chỗ của danh từ. Tiếng Việt "sự quản lý", "thông tin" không đổi hình thức từ, nên người học dễ quên đổi đuôi.
+- **Vì sao:** Sau *the* và trước *of* (*the management of*), hoặc sau *more* khi chỉ lượng (*more information*) là chỗ của danh từ. Tiếng Việt "sự quản lý", "thông tin" không đổi hình thức từ, nên người học dễ quên đổi đuôi.
 
 ### Lỗi 2: Chọn sai hậu tố cho gốc từ
 

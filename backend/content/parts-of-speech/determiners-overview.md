@@ -73,7 +73,7 @@ learning_blocks:
     type: figure
     figure: error-pair
     title: Ba lỗi từ hạn định hay gặp
-    alt_vi: 'Ba cặp câu sai và đúng. Một, much friends sửa thành many friends vì friends đếm được số nhiều. Hai, the my house sửa thành my house vì một cụm chỉ có một từ hạn định chính. Ba, every students sửa thành every student vì every đi với danh từ số ít.'
+    alt_vi: 'Ba cặp câu sai và đúng. Một, much friends sửa thành many friends vì friends đếm được số nhiều. Hai, the my house sửa thành my house vì một cụm thường chỉ có một từ hạn định chính. Ba, every students sửa thành every student vì every đi với danh từ số ít.'
     lang: en
     pairs:
       - wrong: {before: "She has", error: "much", after: "friends."}

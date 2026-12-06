@@ -349,7 +349,7 @@ Số nhiều thông dụng của *person* là *people*. *Persons* không sai nh�
 ## Tóm tắt nhanh
 
 - Danh từ gọi tên người, nơi chốn, vật, ý niệm
-- Đếm được số ít cần a/an/the; đếm được có dạng số nhiều
+- Danh từ đếm được số ít thường cần từ hạn định (chẳng hạn a/an/the, my, this, each); đếm được có dạng số nhiều
 - Không đếm được: thường không dùng a/an (trừ gọi món như *a water*), không thêm -s, động từ chia số ít
 - Danh từ riêng viết hoa, thường không dùng mạo từ
 - Số nhiều bất quy tắc cần nhớ: children, people, teeth, feet, mice, leaves
