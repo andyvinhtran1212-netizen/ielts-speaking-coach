@@ -9,13 +9,13 @@
  *   - frontend/pages/admin/listening/mcq.html       (admin)
  *   - frontend/js/admin-listening-mcq.js            (admin, retired LEGACYJS-0075 W1)
  *   - frontend/pages/listening-browse.html          (content browse)
- *   - frontend/js/listening-browse.js
+ *   - frontend/js/listening-browse.js               (retired LEGACYJS-0075 W5b)
  *   - frontend/pages/listening-analytics.html       (analytics)
- *   - frontend/js/listening-analytics.js
+ *   - frontend/js/listening-analytics.js            (retired LEGACYJS-0075 W5b)
  *
- * LEGACYJS-0075 W5a: user listening-mcq.js was deleted; its Next behavior
- * pins live in listening-standalone-next-behavior.test.mjs and
- * verify-listening-standalone-flow.mjs.
+ * LEGACYJS-0075 W5a/W5b: user listening-{mcq,browse,analytics}.js were deleted;
+ * Next behavior pins live in listening-{standalone,browse,analytics}-next-behavior.test.mjs,
+ * tests/react/listening-w5b-behavior.test.tsx, and verify-listening-*-flow.mjs.
  *
  * The Mini-Test session-mixer (admin builder + user session runner) was
  * repurposed away into a graded 1-section test (test_type=mini); its
@@ -43,10 +43,8 @@ const ADMIN_MCQ_HTML       = read('pages', 'admin/listening/mcq.html');
 // chứng minh "HTML không còn CSS" — đúng nhưng vô nghĩa.
 const BROWSE_HTML          = read('pages', 'listening-browse.html')
                            + read('public', 'css', 'listening-browse.css');
-const BROWSE_JS            = read('js',    'listening-browse.js');
 const ANALYTICS_HTML       = read('pages', 'listening-analytics.html')
                            + read('public', 'css', 'listening-analytics.css');
-const ANALYTICS_JS         = read('js',    'listening-analytics.js');
 
 
 /* ── User MCQ ────────────────────────────────────────────────────── */
@@ -92,31 +90,6 @@ describe('Sprint 11.5 — content browse page contract', () => {
     assert.match(BROWSE_HTML, /id="filter-cefr"/);
     assert.match(BROWSE_HTML, /id="filter-section"/);
   });
-
-  it('GETs /api/listening/content with filter query string', () => {
-    assert.match(BROWSE_JS, /\/api\/listening\/content\?/);
-    assert.match(BROWSE_JS, /accent_tag/);
-    assert.match(BROWSE_JS, /cefr_level/);
-    assert.match(BROWSE_JS, /ielts_section/);
-  });
-
-  it('knows all 4 mode pages and deep-links them with content_id', () => {
-    // Was: four hard-coded `?content_id=` links per card. That promised every
-    // mode for every row, and three of the four dead-ended on
-    // "Bài này chưa có dạng ..." because no exercise had been authored. The
-    // pages are still all four — they are now emitted from the MODE_LINKS map
-    // and gated on the row's `available_modes`. Per-mode gating behaviour is
-    // pinned in listening-landing-counts.test.mjs.
-    for (const page of ['listening-dictation', 'listening-gist',
-                        'listening-tf', 'listening-mcq']) {
-      assert.match(BROWSE_JS, new RegExp(`/pages/${page}\\.html`),
-        `browse must still be able to link ${page}.html`);
-    }
-    assert.match(BROWSE_JS, /\?content_id=\$\{cid\}/,
-      'mode links must carry the content id');
-    assert.match(BROWSE_JS, /available_modes/,
-      'links must be gated on the backend-reported available_modes');
-  });
 });
 
 
@@ -133,10 +106,6 @@ describe('Sprint 11.5 — analytics dashboard contract', () => {
     assert.match(ANALYTICS_HTML, /data-range="all"/);
   });
 
-  it('GETs /api/listening/analytics with range param', () => {
-    assert.match(ANALYTICS_JS, /\/api\/listening\/analytics\?range=/);
-  });
-
   it('ships summary cards (total, avg, accuracy) + mode table + 14-day chart', () => {
     assert.match(ANALYTICS_HTML, /id="stat-total"/);
     assert.match(ANALYTICS_HTML, /id="stat-avg"/);
@@ -145,14 +114,6 @@ describe('Sprint 11.5 — analytics dashboard contract', () => {
     assert.match(ANALYTICS_HTML, /id="day-chart"/);
     assert.match(ANALYTICS_HTML, /id="recent-list"/);
     assert.match(ANALYTICS_HTML, /id="weakest-banner"/);
-  });
-
-  it('localises type names to Vietnamese (audit 2026-07-17: mini/drill/full)', () => {
-    // Nguồn thống kê đổi sang listening_test_attempts — nhãn theo test_type,
-    // không còn hệ exercise cũ (dictation/gist/tf/mcq, chết từ 05/2026).
-    assert.match(ANALYTICS_JS, /'Bài học \/ Mini test'/);
-    assert.match(ANALYTICS_JS, /'Luyện kỹ năng \(drill\)'/);
-    assert.match(ANALYTICS_JS, /'Full test'/);
   });
 });
 

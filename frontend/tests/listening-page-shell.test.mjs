@@ -34,7 +34,9 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const read = (...p) => readFileSync(join(__dirname, '..', ...p), 'utf8');
 
 const HTML = read('pages', 'listening.html');
-const LANDING_JS = read('js', 'listening-landing.js');
+// LEGACYJS-0075 W5b: listening-landing.js is deleted; /api/listening/overview
+// fetching is verified in listening-landing-next-behavior.test.mjs,
+// tests/react/listening-library-loading-navigation.test.tsx, and verify-listening-landing-flow.mjs.
 
 
 describe('listening.html — landing shell contract', () => {
@@ -120,9 +122,5 @@ describe('listening.html — landing shell contract', () => {
       'Listening shell must load its own decoupled listening.css (A6)');
     assert.doesNotMatch(HTML, /href=["']\/css\/vocabulary\.css["']/,
       'Listening must no longer borrow vocabulary.css (A6 decouple)');
-  });
-
-  it('landing controller fetches /api/listening/overview', () => {
-    assert.match(LANDING_JS, /\/api\/listening\/overview/);
   });
 });

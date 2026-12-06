@@ -79,6 +79,33 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## LEGACYJS-0075 W5b — 2026-12-05
+
+Retires the 8 student Listening hub/list/analytics/skills/practice legacy scripts (`1,429` lines) while preserving `course-listening.js` (live in `app/(authed)/course/exercises/course-behavior.tsx`) and W5c player/review/dictation scripts (`listening-review.js`, `listening-test-dictation.js`, `listening-test-player.js`). No `.tsx` source-regex assertions were added (`TESTPOLICY-0057`). Total test files touched/added in W5b: `15 <= 30` (`14` `.test.mjs` updated + `1` Vitest file `frontend/tests/react/listening-w5b-behavior.test.tsx` added).
+
+Known Next UI parity notes verified against live React components (kept as implemented, not masked):
+- `ListeningSkillsBehavior`: renders `disabled` skill buttons and `'—'` empty count instead of legacy `'Sắp có'` text.
+- `ListeningMiniTestBehavior`: omits duplicated subtitle using `'Mini test · <test_id>'` fallback instead of legacy `'Mini Listening Test'`.
+- `ListeningBrowseBehavior`: renders `'Chưa có dạng luyện nào cho bài này'` / `'Chưa đồng bộ được dạng luyện'` without trailing periods.
+
+| Test file | Retired / updated check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-listening-reporting-wave2.test.mjs` | Removed legacy `listening-analytics.js` mode-label, weighted completion, and status-text source regex block; kept admin overview & dictation report checks. | `tests/react/listening-w5b-behavior.test.tsx` + `tooling/verify-listening-analytics-flow.mjs` |
+| `frontend/tests/back-nav-origin.test.mjs` | Removed `listening-tests-list.js` & `listening-mini-test.js` `?from=full`/`?from=mini` regex test; kept reading + `listening-test-player.js` origin propagation checks. | `tests/react/listening-w5b-behavior.test.tsx` (`?from=full`, `?from=mini`) |
+| `frontend/tests/listening-analytics-next-behavior.test.mjs` | Removed `LEGACY_JS` regex checks (`Không tải được thống kê...`, `aria-pressed`, `data-label`, safe error) on deleted `listening-analytics.js`; kept Next parity gate + HTML checks. | `tests/react/listening-w5b-behavior.test.tsx` + `tooling/verify-listening-analytics-flow.mjs` |
+| `frontend/tests/listening-browse-next-behavior.test.mjs` | Removed `LEGACY` regex check (`available_modes`, safe error) on deleted `listening-browse.js`; kept Next parity gate checks. | `tests/react/listening-w5b-behavior.test.tsx` + `tooling/verify-listening-browse-flow.mjs` |
+| `frontend/tests/listening-landing-counts.test.mjs` | Removed imports & DOM/unit tests of deleted `listening-{landing,browse,list-paging,practice,skills,tests-list,analytics}.js` (incl. `throws rather than silently truncating at the guard`); kept `173_listening_tests_practice_type.sql`, router `types`, and W5c `listening-test-player.js` (`BACK_TARGETS`, practice scrub) checks. | `tests/react/listening-w5b-behavior.test.tsx` (`ListeningTestsBehavior` max-pages `20x100` guard boundary error + paging/counts) + `tests/react/listening-library-loading-navigation.test.tsx` + `tooling/verify-listening-*-flow.mjs` |
+| `frontend/tests/listening-landing-next-behavior.test.mjs` | Removed `LEGACY` regex fallback check on deleted `listening-landing.js`; kept Next parity gate checks. | `tests/react/listening-w5b-behavior.test.tsx` + `tests/react/listening-library-loading-navigation.test.tsx` + `tooling/verify-listening-landing-flow.mjs` |
+| `frontend/tests/listening-mcq-sessions-pages.test.mjs` | Removed `BROWSE_JS` and `ANALYTICS_JS` source regex assertions on deleted scripts; kept HTML/CSS + admin contract checks. | `tests/react/listening-w5b-behavior.test.tsx` + `tooling/verify-listening-{browse,analytics}-flow.mjs` |
+| `frontend/tests/listening-mini-test.test.mjs` | Removed `MINI_JS` and `LIST_JS` regex assertions (`test_type=mini`, `/40`, submitted-only completion, `fetchAllTests('full')`); kept HTML hierarchy & W5c player/review/hub link checks. | `tests/react/listening-w5b-behavior.test.tsx` + `tooling/verify-listening-{mini-test,tests}-flow.mjs` |
+| `frontend/tests/listening-page-shell.test.mjs` | Removed `LANDING_JS` `/api/listening/overview` regex test on deleted `listening-landing.js`; kept `listening.html` shell & CSS decouple checks. | `tests/react/listening-library-loading-navigation.test.tsx` + `tooling/verify-listening-landing-flow.mjs` |
+| `frontend/tests/listening-practice-next-behavior.test.mjs` | Removed `LEGACY` regex rollback checks on deleted `listening-practice.js`; kept Next parity gate checks. | `tests/react/listening-w5b-behavior.test.tsx` + `tooling/verify-listening-practice-flow.mjs` |
+| `frontend/tests/listening-skills.test.mjs` | Removed `JS` regex checks (`test_type=drill`, 11 `SKILLS`, paging, submitted attempts, labelled dictation); kept `listening-skills.html` structure & token checks. | `tests/react/listening-w5b-behavior.test.tsx` + `tooling/verify-listening-skills-flow.mjs` |
+| `frontend/tests/listening-supabase-bootstrap.test.mjs` | Lowered remaining `listening-*.js` threshold from `>= 10` to `>= 3` (`listening-{review,test-dictation,test-player}.js` left for W5c). | `tests/listening-supabase-bootstrap.test.mjs` |
+| `frontend/tests/listening-test-dictation.test.mjs` | Removed `listening-{tests-list,mini-test,skills}.js` `DICT_HREF` checks; kept `listening-test.html#res-dictation`, dictation page/API, and admin dictation report checks. | `tests/react/listening-w5b-behavior.test.tsx` |
+| `frontend/tests/listening-tests-list.test.mjs` | Removed `JS` regex assertions (`listening-tests-list.js`, `listening-list-paging.js`); kept `listening-tests.html` + `listening-tests.css` shell & status-filter button checks. | `tests/react/listening-w5b-behavior.test.tsx` + `tooling/verify-listening-tests-flow.mjs` |
+| `frontend/tests/react/listening-w5b-behavior.test.tsx` | Added `7` Vitest/jsdom behavioral parity tests covering `ListeningAnalyticsBehavior`, `ListeningTestsBehavior` (incl. max-pages `20x100` guard boundary rejection), `ListeningMiniTestBehavior`, `ListeningSkillsBehavior`, `ListeningPracticeBehavior`, `ListeningLandingBehavior`, and `ListeningBrowseBehavior`. | `npm --prefix frontend run test:react` |
+
 ## LEGACYJS-0075 W5a — 2026-12-05
 
 Spec `specs/0075-legacy-public-js-retirement` T006 (G10-T07-W5a) deletes 5

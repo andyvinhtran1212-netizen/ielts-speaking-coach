@@ -13,7 +13,8 @@ const BEHAVIOR = read(
   'app', '(authed-listening)', 'listening', 'browse', 'listening-browse-behavior.tsx',
 );
 const HARD_NAV_GATE = read('tests', 'legacy-module-routes-need-hard-nav.test.mjs');
-const LEGACY = read('public', 'js', 'listening-browse.js');
+// LEGACYJS-0075 W5b: listening-browse.js is deleted; lookup-failure and safe
+// backend error checks live in listening-w5b-behavior.test.tsx + verify-listening-browse-flow.mjs.
 const PARITY_WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
 
 describe('/listening/browse — native React behavior', () => {
@@ -97,11 +98,5 @@ describe('/listening/browse — native React behavior', () => {
 
   test('runs its browser-backed flow unconditionally in the parity gate', () => {
     assert.match(PARITY_WORKFLOW, /node tooling\/verify-listening-browse-flow\.mjs/);
-  });
-
-  test('keeps rollback behavior honest for malformed modes and backend errors', () => {
-    assert.match(LEGACY, /!item \|\| !Array\.isArray\(item\.available_modes\)/);
-    assert.match(LEGACY, /Không tải được danh sách bài nghe\. Vui lòng thử lại\./);
-    assert.doesNotMatch(LEGACY, /e && e\.message/);
   });
 });

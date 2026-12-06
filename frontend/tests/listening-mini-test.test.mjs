@@ -17,8 +17,9 @@ const read = (...rel) => readFileSync(join(__dirname, '..', ...rel), 'utf8');
 
 const MINI_HTML  = read('pages', 'listening-mini-test.html');
 const PLAYER_HTML = read('pages', 'listening-test.html');
-const MINI_JS    = read('js', 'listening-mini-test.js');
-const LIST_JS    = read('js', 'listening-tests-list.js');
+// LEGACYJS-0075 W5b: listening-mini-test.js and listening-tests-list.js are
+// deleted; their learner list/summary/filter/2-way segregation invariants live
+// in tests/react/listening-w5b-behavior.test.tsx + verify-listening-{mini-test,tests}-flow.mjs.
 const PLAYER_JS  = read('js', 'listening-test-player.js');
 const REVIEW_JS  = read('js', 'listening-review.js');
 const ADMIN_HTML = read('pages', 'admin', 'listening', 'import-fulltest.html');
@@ -26,12 +27,8 @@ const HUB_HTML   = read('pages', 'listening.html');
 
 
 describe('Mini test — list page reuses the full-test player', () => {
-  it('mini page loads listening-mini-test.js + cards open the SHARED player', () => {
+  it('mini page loads listening-mini-test.js', () => {
     assert.match(MINI_HTML, /src="\/js\/listening-mini-test\.js"/);
-    assert.match(MINI_JS, /\/pages\/listening-test\.html\?id=/);
-  });
-  it('mini list fetches ONLY mini tests (test_type=mini)', () => {
-    assert.match(MINI_JS, /\/api\/listening\/tests\?test_type=mini/);
   });
   it('hub Mini Test card points to the mini list page', () => {
     assert.match(HUB_HTML, /href="\/listening\/mini-test"/);
@@ -39,43 +36,13 @@ describe('Mini test — list page reuses the full-test player', () => {
 });
 
 describe('Mini test — learner library hierarchy', () => {
-  it('shows progress totals and status filters on both list shells', () => {
+  it('shows progress totals and status filters on the mini-test shell', () => {
     for (const id of ['lt-summary', 'lt-total-count', 'lt-new-count', 'lt-done-count', 'lt-library']) {
       assert.match(MINI_HTML, new RegExp(`id="${id}"`));
     }
     assert.match(MINI_HTML, /data-filter="all"/);
     assert.match(MINI_HTML, /data-filter="new"/);
     assert.match(MINI_HTML, /data-filter="done"/);
-    assert.match(MINI_JS, /function renderSummary\(\)/);
-    assert.match(MINI_JS, /function filteredTests\(\)/);
-  });
-
-  it('does not repeat title and test code when the source labels are identical', () => {
-    assert.match(MINI_JS, /sourceTitle\.toLowerCase\(\) !== sourceCode\.toLowerCase\(\)/);
-    assert.match(MINI_JS, /: 'Mini Listening Test'/);
-  });
-
-  it('does not invent a /40 denominator for variable-length mini tests', () => {
-    const card = MINI_JS.slice(MINI_JS.indexOf('function renderCard'), MINI_JS.indexOf('function filteredTests'));
-    assert.doesNotMatch(card, /\$\{esc\(best\)\}\/40/);
-    assert.match(card, /Điểm tốt nhất:[\s\S]*điểm/);
-  });
-
-  it('only submitted attempts count as completed practice', () => {
-    assert.match(MINI_JS, /function hasSubmittedAttempt\(t\)/);
-    assert.match(MINI_JS, /t\.user_submitted_attempt_count/);
-    assert.match(MINI_JS, /TESTS\.filter\(hasSubmittedAttempt\)/);
-    assert.doesNotMatch(MINI_JS, /const attempted = \(t\.user_attempt_count/);
-  });
-});
-
-
-describe('Mini test — 2-way segregation', () => {
-  it('Full Tests list explicitly excludes mini (test_type=full)', () => {
-    // The type is now the paging helper's argument rather than a literal in
-    // the URL — what matters is that this list asks for 'full' and nothing else.
-    assert.match(LIST_JS, /fetchAllTests\('full'/);
-    assert.doesNotMatch(LIST_JS, /fetchAllTests\('mini'/);
   });
 });
 

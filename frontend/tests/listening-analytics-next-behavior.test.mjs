@@ -14,7 +14,8 @@ const BEHAVIOR = read(
   'app', '(authed-listening)', 'listening', 'analytics', 'listening-analytics-behavior.tsx',
 );
 const LEGACY_HTML = read('pages', 'listening-analytics.html');
-const LEGACY_JS = read('public', 'js', 'listening-analytics.js');
+// LEGACYJS-0075 W5b: listening-analytics.js is deleted; error copy, aria-pressed
+// state, and data-label table cells are verified in listening-w5b-behavior.test.tsx.
 const HARD_NAV_GATE = read('tests', 'legacy-module-routes-need-hard-nav.test.mjs');
 const PARITY_WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
 
@@ -125,12 +126,6 @@ describe('/listening/analytics — native React behavior', () => {
     assert.doesNotMatch(LEGACY_HTML, /role="tab"|role="tablist"/);
     assert.match(LEGACY_HTML, /id="state-loading" role="status"/);
     assert.match(LEGACY_HTML, /id="state-error" role="alert"/);
-    assert.match(LEGACY_JS, /Không tải được thống kê\. Vui lòng thử lại\./);
-    assert.match(LEGACY_JS, /setAttribute\('aria-pressed'/);
-    for (const label of ['Dạng', 'Số bài', 'Đúng TB', 'Hoàn thành']) {
-      assert.match(LEGACY_JS, new RegExp(`data-label=["']${label}["']`));
-    }
-    assert.doesNotMatch(LEGACY_JS, /e && e\.message|e\.message/);
   });
 
   test('closes the final hard-navigation debt entry', () => {
