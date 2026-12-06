@@ -45,6 +45,14 @@ import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { onlyWrongFromSearch, withOnlyWrong } from '@/lib/review-v2-model.mjs';
 import { useReviewV2 } from '@/components/review-v2/review-v2-context';
 import { ReviewNote, useReviewNotes } from '@/components/review-v2/review-note';
+import {
+  extractReviewContextSentence,
+  hasAnyReviewVocab,
+  parseReviewVocabEntry,
+  splitReviewVocabRows,
+} from '@/lib/review-vocab-save.mjs';
+import { useReviewVocabBank, type ReviewVocabBankController } from '@/lib/use-review-vocab-bank';
+import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
 
 type Phase = 'loading' | 'ready' | 'empty' | 'error';
 type Filter = 'wrong' | 'blank' | 'all' | 'correct';
@@ -90,10 +98,6 @@ function inlineNodes(value: unknown): ReactNode[] {
       }
       return <span key={`${index}-${part}`}>{part}</span>;
     });
-}
-
-function bulletRows(value: unknown) {
-  return String(value ?? '').split(/\n+|;\s+/).map((row) => row.trim().replace(/^[-•]\s*/, '')).filter(Boolean);
 }
 
 function SolutionSection({ label, className = '', children }: {
@@ -193,11 +197,12 @@ function FeedbackCardBridge({ cardRef, topRef, item, attemptId, preview, flagged
   return null;
 }
 
-function QuestionCard({ item, expanded, selected, preview, attemptId, webExplanationAccess, flagged, note, onToggle, onLocate, onListenContinuously, onOpenSharedSolution, getAudioPosition }: {
+function QuestionCard({ item, expanded, selected, preview, attemptId, webExplanationAccess, flagged, note, vocabBank, onToggle, onLocate, onListenContinuously, onOpenSharedSolution, getAudioPosition }: {
   item: any;
   flagged: boolean;
   /** LEARNERCORE-0063 FR-106: the new tree's note box, under the solution. */
   note: ReactNode;
+  vocabBank?: ReviewVocabBankController | null;
   expanded: boolean;
   selected: boolean;
   preview: boolean;
@@ -216,7 +221,7 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, webExplana
   const answerState = item.self_check ? 'self_check' : preview ? (item.correct ? 'correct' : 'incorrect') : listeningReviewAnswerState(item);
   const neutral = answerState === 'self_check';
   const webExplanation = item.self_check ? null : item.web_explanation_object;
-  const vocab = bulletRows(solution.vocab_focus || solution.vocab);
+  const vocab = splitReviewVocabRows(solution.vocab_focus || solution.vocab);
   const hasSolutionDetail = Boolean(solution.translation_vi || vocab.length || solution.paraphrase
     || solution.why_correct || solution.script || solution.trap || webExplanation);
   const win = item.audio_window;
@@ -288,10 +293,24 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, webExplana
             replayWindow={win}
             getAudioPosition={getAudioPosition}
             correctionRequired={item.correct === false}
+            vocabBank={vocabBank}
+            script={solution.script}
           />
         : hasSolutionDetail ? <>
         <SolutionSection label="Dịch đoạn chứa đáp án">{solution.translation_vi ? <p>{inlineNodes(solution.translation_vi)}</p> : null}</SolutionSection>
-        <SolutionSection label="Từ vựng">{vocab.length ? <ul className="lr-sol__bullets">{vocab.map((row) => <li key={row}>{inlineNodes(row)}</li>)}</ul> : null}</SolutionSection>
+        <SolutionSection label="Từ vựng">{vocab.length ? <ul className="lr-sol__bullets">{vocab.map((row, index) => {
+          const entry = parseReviewVocabEntry(row);
+          const rowContext = extractReviewContextSentence(entry.headword, { script: solution.script });
+          return <li key={`${index}-${row}`} className={vocabBank && entry.headword ? 'lr-sol__vocab-row' : undefined}>
+            <span>{inlineNodes(row)}</span>
+            <ReviewVocabSaveButton
+              key={`${entry.headword}-${rowContext || ''}`}
+              bank={vocabBank}
+              entry={entry}
+              contextSentence={rowContext}
+            />
+          </li>;
+        })}</ul> : null}</SolutionSection>
         <SolutionSection label="Paraphrase">{solution.paraphrase ? <p>{inlineNodes(solution.paraphrase)}</p> : null}</SolutionSection>
         <SolutionSection label="Vì sao đúng">{solution.why_correct ? <WhyCorrect value={solution.why_correct} /> : null}</SolutionSection>
         <SolutionSection label="Script" className="lr-sol__sec--script">{solution.script ? <p><ScriptBlock value={solution.script} /></p> : null}</SolutionSection>
@@ -472,6 +491,11 @@ export function ListeningReviewWorkspace() {
   const notesEnabled = v2 && phase === 'ready' && Boolean(data?.attemptId) && !data?.preview;
   const notes = useReviewNotes('listening', notesEnabled ? data!.attemptId : null, notesEnabled);
   const flaggedSet = useMemo(() => new Set<number>(data?.myFlaggedQNums || []), [data]);
+  const hasVocab = useMemo(() => hasAnyReviewVocab(data?.review), [data?.review]);
+  const vocabBank = useReviewVocabBank(
+    phase === 'ready' && Boolean(data) && !data?.preview && status === 'signed-in' && hasVocab,
+    user?.id ?? null,
+  );
 
   // The new tree sits inside LearnerShell, which owns the page's <main> and banner.
   const MainTag = v2 ? 'div' : 'main';
@@ -588,6 +612,7 @@ export function ListeningReviewWorkspace() {
               attemptId={data.attemptId}
               webExplanationAccess={data.webExplanationAccess}
               flagged={flaggedSet.has(item.q_num)}
+              vocabBank={vocabBank}
               note={notesEnabled && (notes.status === 'loading' || notes.status === 'ready')
                 ? <ReviewNote skill="listening" attemptId={data.attemptId} qNum={item.q_num}
                   stored={notes.notes.get(item.q_num) ?? null} loading={notes.status === 'loading'}

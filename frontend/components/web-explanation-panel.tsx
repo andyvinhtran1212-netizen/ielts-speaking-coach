@@ -3,6 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { answerOptions, candidateErrorOptions, localiseSpeaker } from '@/lib/web-explanation-model.mjs';
 import { listeningReviewClipClock } from '@/lib/listening-review-model.mjs';
+import {
+  extractReviewContextSentence,
+  parseReviewVocabEntry,
+  splitReviewVocabRows,
+} from '@/lib/review-vocab-save.mjs';
+import type { ReviewVocabBankController } from '@/lib/use-review-vocab-bank';
+import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
 
 type Skill = 'reading' | 'listening';
 type EventName = 'correction_result_seen' | 'evidence_attempt_submitted'
@@ -181,6 +188,9 @@ export function WebExplanationPanel({
   replayWindow = null,
   getAudioPosition,
   correctionRequired = true,
+  vocabBank = null,
+  sourceExcerpt = null,
+  script = null,
 }: {
   object: any;
   skill: Skill;
@@ -194,6 +204,9 @@ export function WebExplanationPanel({
   replayWindow?: ReplayWindow | null;
   getAudioPosition?: () => number | null;
   correctionRequired?: boolean;
+  vocabBank?: ReviewVocabBankController | null;
+  sourceExcerpt?: unknown;
+  script?: unknown;
 }) {
   const explanation = object?.explanation || {};
   const answer = object?.item?.answer;
@@ -225,6 +238,14 @@ export function WebExplanationPanel({
   const errorChoices = useMemo(
     () => candidateErrorOptions(object, clean) as Array<[string, string]>,
     [object],
+  );
+  const vocabRows = useMemo(
+    () => splitReviewVocabRows(explanation.vocabulary),
+    [explanation.vocabulary],
+  );
+  const evidenceQuotes = useMemo(
+    () => sourceRows.map((row) => row.quote).filter(Boolean),
+    [sourceRows],
   );
   const [localEvidence, setLocalEvidence] = useState<EvidenceSelection | null>(evidenceSelection);
   const [correctedAnswer, setCorrectedAnswer] = useState('');
@@ -378,7 +399,29 @@ export function WebExplanationPanel({
       {explanation.why_other_answers_fail ? <details><summary>Vì sao phương án khác sai</summary><Prose value={explanation.why_other_answers_fail} /></details> : null}
       {explanation.paraphrase ? <details><summary>Paraphrase</summary><Prose value={explanation.paraphrase} /></details> : null}
       {explanation.trap ? <details><summary>Bẫy cần tránh</summary><Prose value={explanation.trap} /></details> : null}
-      {explanation.vocabulary || explanation.marking_note ? <details><summary>Từ vựng và lưu ý chấm</summary><Prose value={explanation.vocabulary} /><Prose value={explanation.marking_note} /></details> : null}
+      {vocabRows.length || explanation.marking_note ? <details><summary>Từ vựng và lưu ý chấm</summary>
+        {vocabRows.length === 1 && !vocabBank
+          ? <p>{inlineNodes(vocabRows[0])}</p>
+          : vocabRows.length ? <ul className="wex-list">{vocabRows.map((row, index) => {
+              const entry = parseReviewVocabEntry(row);
+              const rowContext = extractReviewContextSentence(entry.headword, {
+                evidenceQuotes,
+                scriptExtract: explanation.script_extract,
+                sourceExcerpt,
+                script,
+              });
+              return <li key={`${index}-${row}`} className={vocabBank && entry.headword ? 'wex-vocab-item' : undefined}>
+                <span>{inlineNodes(row)}</span>
+                <ReviewVocabSaveButton
+                  key={`${entry.headword}-${rowContext || ''}`}
+                  bank={vocabBank}
+                  entry={entry}
+                  contextSentence={rowContext}
+                />
+              </li>;
+            })}</ul> : null}
+        <Prose value={explanation.marking_note} />
+      </details> : null}
       {!correctionRequired ? <p className="wex-complete" role="status">✓ Bạn đã làm đúng câu này. Chỉ cần đối chiếu bằng chứng; hệ thống không yêu cầu nhập thêm bài sửa.</p> : stage < 5 ? <div className="wex-output">
         <div><b>Bài sửa của bạn</b><small>Bằng chứng đã được điền từ bước 1; bạn chỉ cần chốt ba lựa chọn ngắn.</small></div>
         <label><span>Đáp án sau khi sửa</span>{choices.length
