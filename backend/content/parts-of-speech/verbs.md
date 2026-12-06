@@ -2,9 +2,7 @@
 title: Verbs — Động từ
 slug: verbs
 category: parts-of-speech
-summary: 'Động từ là linh hồn của mọi câu tiếng Anh — không có động từ, không có câu. Bài này giải thích các loại động từ chính (action, stative, linking, modal, auxiliary), cách chia theo thì và ngôi, và những lỗi người học Việt Nam hay gặp nhất với động từ.
-
-  '
+summary: 'Động từ là phần không thể thiếu của một mệnh đề tiếng Anh. Bài này giải thích các loại động từ chính (hành động, trạng thái, nối, trợ động từ, khuyết thiếu), các dạng của động từ, cách chia theo chủ ngữ và những lỗi người Việt hay gặp nhất.'
 level: beginner
 tags:
 - parts-of-speech
@@ -27,7 +25,7 @@ related_pages:
 compare_with: []
 order: 2
 status: complete
-last_updated: 2026-09-30
+last_updated: 2026-12-06
 difficulty: beginner
 band_relevance:
 - '5.0'
@@ -47,85 +45,150 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: verbs.tai-sao-quan-trong
-    location: '## Tại sao quan trọng'
+    location: '## Dạng động từ và cách chia'
     type: section
   - id: verbs.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
   - id: verbs.bai-tap-luyen
-    location: '## Bài tập luyện'
+    location: '## Tự kiểm tra'
     type: section
+learning_blocks:
+  - id: verbs-fig-taste
+    type: figure
+    figure: sentence-anatomy
+    title: Taste là động từ nối hay động từ hành động
+    caption_vi: sau động từ nối là tính từ mô tả chủ ngữ; sau động từ hành động là tân ngữ
+    alt_vi: Hai câu được tách thành từng phần. Câu một, The soup tastes delicious, tastes là động từ nối và delicious là tính từ mô tả món súp. Câu hai, She is tasting the soup, is tasting là động từ hành động ở thì tiếp diễn và the soup là tân ngữ.
+    lang: en
+    rows:
+      - formula: động từ nối + tính từ
+        parts:
+          - text: The soup
+            role: S
+          - text: tastes
+            role: V
+            label_vi: động từ nối
+          - text: delicious
+            role: C
+            label_vi: tính từ
+      - formula: động từ hành động + tân ngữ
+        parts:
+          - text: She
+            role: S
+          - text: is tasting
+            role: V
+            label_vi: đang nếm
+          - text: the soup
+            role: O
+  - id: verbs-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba lỗi động từ hay gặp
+    alt_vi: 'Ba cặp câu sai và đúng. Một, She go to school sửa thành She goes to school vì ngôi thứ ba số ít thêm es. Hai, I have went there sửa thành I have been there vì sau have dùng V3. Ba, She looks beautifully sửa thành She looks beautiful vì sau động từ nối dùng tính từ.'
+    lang: en
+    pairs:
+      - wrong: {before: "She", error: "go", after: "to school by bike."}
+        right: {before: "She", fix: "goes", after: "to school by bike."}
+        reason_vi: Chủ ngữ ngôi thứ ba số ít ở hiện tại đơn thì động từ thêm -s hoặc -es.
+      - wrong: {before: "I have", error: "went", after: "there before."}
+        right: {before: "I have", fix: "been", after: "there before."}
+        reason_vi: Sau have dùng V3, không dùng quá khứ đơn. Nói đã từng đến thì dùng been (V3 của be).
+      - wrong: {before: "She looks", error: "beautifully.", after: ""}
+        right: {before: "She looks", fix: "beautiful.", after: ""}
+        reason_vi: Looks ở đây là động từ nối nên theo sau là tính từ.
+  - id: verbs-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Động từ trạng thái
+    prompt: She ___ the answer, but she won't tell us.
+    options:
+      - text: is knowing
+        feedback: Chưa đúng. Know chỉ trạng thái (biết), không dùng ở thì tiếp diễn.
+      - text: knows
+        feedback: Đúng. Know dùng thì đơn, chủ ngữ she nên thêm -s.
+      - text: know
+        feedback: Chưa đúng. Chủ ngữ she ở hiện tại đơn cần knows.
+    correct_index: 1
+    kp_anchor: verbs.loi-thuong-gap
+  - id: verbs-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Sau động từ nối
+    prompt: Something in the fridge smells ___.
+    options:
+      - text: badly
+        feedback: Chưa đúng. Smell ở đây là động từ nối, mô tả mùi của vật, nên cần tính từ.
+      - text: bad
+        feedback: "Đúng. Động từ nối + tính từ: smells bad (có mùi hôi)."
+      - text: badness
+        feedback: Chưa đúng. Badness là danh từ, không dùng để mô tả mùi ở đây.
+    correct_index: 1
+    kp_anchor: verbs.loi-thuong-gap
+  - id: verbs-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Dạng V3 sau have
+    prompt: I have ___ to Japan twice.
+    options:
+      - text: went
+        feedback: Chưa đúng. Went là quá khứ đơn; sau have cần V3.
+      - text: go
+        feedback: Chưa đúng. Sau have trong thì hiện tại hoàn thành cần V3, không dùng nguyên mẫu.
+      - text: been
+        feedback: Đúng. Have been to + nơi chốn nghĩa là đã từng đến và đã về.
+    correct_index: 2
+    kp_anchor: verbs.tai-sao-quan-trong
 ---
 
 <!-- anchor: verbs.tom-tat -->
 ## Tóm tắt
 
-Động từ (Verb) diễn tả **hành động**, **trạng thái**, hoặc **sự xảy ra** của một sự việc. Đây là thành phần bắt buộc trong mọi câu tiếng Anh — thiếu động từ là thiếu câu.
+Đọc bài này khi bạn hay quên thêm -s, nhầm went với gone, hoặc phân vân động từ nào dùng được -ing. Động từ (verb) diễn tả **hành động**, **trạng thái** hoặc **sự việc xảy ra**. Một mệnh đề đầy đủ luôn cần động từ, và động từ quyết định thì, cách chia theo chủ ngữ và chủ động hay bị động.
 
-<!-- anchor: verbs.tai-sao-quan-trong -->
-## Tại sao quan trọng
-
-Động từ kiểm soát thì (tense), thể (aspect), và chia theo chủ ngữ (subject-verb agreement). Sai động từ thường gây ra nhiều lỗi ngữ pháp nhất trong IELTS: sai thì, sai ngôi, nhầm active/passive, dùng stative verb sai.
+- *She **runs** every morning.* / *I **know** the answer.* / *The soup **tastes** good.*
 
 ## Các loại động từ
 
-### 1. Action Verbs — Động từ hành động
+### Động từ hành động (action verbs)
 
-Diễn tả hành động cụ thể, có thể nhìn thấy hoặc thực hiện:
+Diễn tả hành động cụ thể: *run, eat, write, study, travel, speak, build*.
 
-- *run, eat, write, study, travel, speak, build*
+- *She **runs** every morning.*
+- *They **built** a new school last year.*
 
-- She **runs** every morning.
-- They **built** a new school last year.
+### Động từ trạng thái (stative verbs)
 
-### 2. Stative Verbs — Động từ trạng thái
-
-Diễn tả trạng thái tâm lý, cảm xúc, nhận thức, sở hữu — **thường dùng thì đơn khi nói trạng thái nói chung**:
-
-**Nhóm stative verbs phổ biến:**
+Diễn tả cảm xúc, nhận thức, giác quan, sở hữu. Khi nói trạng thái chung, **thường dùng thì đơn**.
 
 | Nhóm | Động từ |
 |------|---------|
-| Cảm xúc / mong muốn | love, hate, like, dislike, prefer, want, need |
+| Cảm xúc, mong muốn | love, hate, like, dislike, prefer, want, need |
 | Nhận thức | know, understand, believe, think (= có ý kiến), remember, forget |
-| Tri giác | see, hear, smell, taste, feel (trạng thái) |
+| Giác quan | see, hear, smell, taste, feel (khi chỉ trạng thái) |
 | Sở hữu | have, own, belong, possess |
 | Đo lường | cost, weigh, contain, include |
 
-- I **love** this city. ✅
-- I'm **loving** this city! ✅ (có thể nhấn mạnh trải nghiệm hiện tại trong lời nói thân mật)
-- She **knows** the answer. ✅
-- She is knowing the answer. ❌
+- **Đúng:** *She **knows** the answer.*
+- **Sai:** *She is knowing the answer.*
+- *I'm **loving** this city!* vẫn gặp trong lời nói thân mật, để nhấn mạnh cảm xúc lúc này.
 
-> **Lưu ý:** Một số động từ vừa là action vừa là stative tùy ngữ cảnh:
->
-> - I **have** a car. (stative = sở hữu)
-> - I **am having** a meeting. (action = đang thực hiện)
-> - This soup **tastes** great. (stative)
-> - I **am tasting** the soup to see if it's ready. (action)
+### Động từ nối (linking verbs)
 
-> Quy tắc cho stative verbs là "thường tránh tiếp diễn", không phải "mọi dạng -ing đều sai". Hãy xét nghĩa, thời điểm và sắc thái của cả câu.
+Nối chủ ngữ với phần mô tả chủ ngữ (bổ ngữ), không có tân ngữ: *be, become, seem, appear, look, feel, sound, smell, taste, stay, remain*.
 
-### 3. Linking Verbs — Động từ nối
+- *She **is** a doctor.*
+- *The food **smells** delicious.*
+- *He **became** a famous writer.*
 
-Nối chủ ngữ với bổ ngữ (không có tân ngữ):
+Khi mô tả chủ ngữ, sau động từ nối dùng **tính từ**, không dùng trạng từ: *She **looks beautiful**.* / *The soup **tastes good**.*
 
-- *be (am/is/are/was/were), become, seem, appear, look, feel, sound, smell, taste, stay, remain*
+### Trợ động từ (auxiliary verbs)
 
-- She **is** a doctor.
-- The food **smells** delicious.
-- He **became** a famous writer.
-
-Sau linking verb dùng **adjective**, không phải adverb:
-
-- She **looks beautiful**. ✅ (không phải "beautifully")
-- The soup **tastes good**. ✅ (không phải "well")
-
-Đây là mẫu mô tả chủ ngữ bằng tính từ; linking verb cũng có thể nhận cụm danh từ, như **She became a doctor**. Động từ be còn đi với bổ ngữ chỉ nơi chốn.
-
-### 4. Auxiliary Verbs — Động từ trợ
-
-Hỗ trợ động từ chính để tạo thì hoặc thể:
+Đi cùng động từ chính để tạo thì, câu hỏi, câu phủ định, bị động:
 
 | Trợ động từ | Ví dụ |
 |-------------|-------|
@@ -133,172 +196,136 @@ Hỗ trợ động từ chính để tạo thì hoặc thể:
 | have (has/had) | I **have finished** my work. |
 | do (does/did) | **Do** you know him? / She **doesn't** live here. |
 
-### 5. Modal Verbs — Động từ khuyết thiếu
+### Động từ khuyết thiếu (modal verbs)
 
-Diễn tả khả năng, nghĩa vụ, sự cho phép:
+Diễn tả khả năng, nghĩa vụ, sự cho phép: *can, could, will, would, shall, should, may, might, must*. Các cụm *have to, need to, ought to* có nghĩa gần, nhưng *have to* và *need to* vẫn chia theo chủ ngữ và cần do khi hỏi: *She **has to** leave.* / ***Does** she **need to** leave?*
 
-Core modals: *can, could, will, would, shall, should, may, might, must*. Các cụm *have to, need to, ought to* diễn đạt nghĩa liên quan nhưng không theo mọi quy tắc của core modals: **She has to leave**, **Does she need to leave?** có biến tố hoặc trợ động từ do.
+- *You **should** practise every day.*
+- *She **can** speak three languages.*
 
-- You **should** practice every day.
-- She **can** speak three languages.
+Xem bài [Modal Verbs](/grammar/verb-patterns/modal-verbs) để học chi tiết.
 
-→ Xem bài [Modal Verbs](/grammar/verb-patterns/modal-verbs) để học chi tiết.
+## Stative hay action?
 
-## PHẦN QUYẾT ĐỊNH: Stative hay Action?
+Câu hỏi hay gặp nhất: động từ này có dùng ở dạng tiếp diễn (am/is/are + V-ing) được không? Hãy xét **nghĩa trong câu**: đang nói trạng thái chung hay một hoạt động đang diễn ra?
 
-Câu hỏi thực tế nhất khi dùng verb trong câu: *"Tôi có dùng -ing được không?"*
+- *I **am running**.* → hoạt động đang diễn ra, dùng tiếp diễn được.
+- *I **know** the answer.* → trạng thái, không nói *I am knowing*.
 
-### Kiểm tra nhanh:
+### Động từ đổi loại theo nghĩa
 
-> Trước hết xác định nghĩa trong câu: đang nói trạng thái nói chung hay một hoạt động/trải nghiệm hiện tại? Stative verbs thường dùng thì đơn, nhưng phép thử với **am/is/are + verb-ing** không phải quy tắc tuyệt đối để kết luận câu sai.
-
-- "I **am running**." → đang chạy, có nghĩa → action ✅
-- "I **am knowing** the answer." → know chỉ trạng thái, không dùng tiếp diễn → "I **know**" ✅
-
-Không dùng cảm giác "nghe vô lý" như phép thử độc lập cho người mới. Phân biệt tiếp diễn hữu hạn với gerund/non-finite **Knowing the answer**, **having free time**; hạn chế tiếp diễn không cấm mọi dạng -ing.
-
-### Động từ vừa là stative vừa là action (tùy nghĩa):
-
-| Động từ | Nghĩa stative (thường dùng thì đơn) | Nghĩa action (dùng -ing được) |
+| Động từ | Nghĩa trạng thái (thường dùng thì đơn) | Nghĩa hành động (dùng -ing được) |
 |---------|--------------------------------|------------------------------|
 | **have** | I **have** a car. *(sở hữu)* | I **am having** lunch. *(đang ăn)* |
 | **think** | I **think** it's right. *(ý kiến)* | I **am thinking** about it. *(đang suy nghĩ)* |
-| **see** | I **see** your point. *(hiểu)* | I **am seeing** a specialist. *(đang gặp)* |
-| **taste** | This **tastes** great. *(cảm nhận)* | I **am tasting** the sauce. *(đang nếm)* |
-| **look** | She **looks** tired. *(linking verb)* | She **is looking** at me. *(đang nhìn)* |
+| **see** | I **see** your point. *(hiểu)* | I **am seeing** a specialist. *(đang đi khám)* |
+| **taste** | This **tastes** great. *(có vị)* | I **am tasting** the sauce. *(đang nếm)* |
+| **look** | She **looks** tired. *(trông có vẻ)* | She **is looking** at me. *(đang nhìn)* |
 
-> **Nguyên tắc chốt:** Khi mô tả **trạng thái nói chung** (sở hữu, cảm xúc, nhận thức), thường dùng thì đơn. Khi mô tả **hành động đang diễn ra**, có thể dùng tiếp diễn. Một số động từ cảm xúc như love cũng có dạng tiếp diễn để nhấn mạnh trải nghiệm hiện tại, nhất là trong lời nói thân mật.
+### Động từ nối hay động từ hành động?
 
-### Khi nào dùng linking verb thay vì action verb?
+Look, smell, taste, sound, feel có thể là động từ nối hoặc động từ hành động. Cách kiểm: nếu theo sau là **tính từ** mô tả chủ ngữ, đó là động từ nối; nếu có **tân ngữ**, đó là động từ hành động.
 
-Các động từ *look, smell, taste, sound, feel* có thể là linking hoặc action tùy ngữ cảnh:
+<!-- learning-block: verbs-fig-taste -->
 
-- **Linking** (+ adjective mô tả chủ ngữ): *The soup **tastes** delicious.* → adjective ✅
-- **Action** (+ tân ngữ, hành động cụ thể): *She **is tasting** the soup.* → đang thực hiện ✅
+<!-- anchor: verbs.tai-sao-quan-trong -->
+## Dạng động từ và cách chia
 
-Kiểm tra: nếu sau động từ là **tính từ** mô tả chủ ngữ → linking verb. Nếu có **tân ngữ** rõ ràng → action verb.
-
-## Dạng động từ (Verb Forms)
+Động từ mang thông tin về thì và về chủ ngữ, nên chọn sai dạng là sai cả câu: sai thì, quên -s, nhầm V2 với V3.
 
 | Dạng | Ví dụ (go) | Dùng khi nào |
 |------|-----------|-------------|
-| Base form | go | Nguyên thể, Present Simple (I/you/we/they) |
-| -s/-es | goes | Present Simple ngôi thứ 3 (he/she/it) |
-| -ing | going | Present/Past Continuous, Gerund |
-| Past Simple | went | Past Simple (động từ bất quy tắc có dạng riêng: went) |
-| Past Participle | gone | Perfect tenses, Passive voice |
+| Nguyên mẫu | go | sau to, sau modal, hiện tại đơn với I/you/we/they |
+| -s/-es | goes | hiện tại đơn, ngôi thứ ba số ít |
+| V-ing | going | thì tiếp diễn, danh động từ (gerund) |
+| V2 (quá khứ đơn) | went | Past Simple |
+| V3 (quá khứ phân từ) | gone | thì hoàn thành, bị động |
 
-### Regular vs. Irregular Verbs
+### Động từ có quy tắc và bất quy tắc
 
-**Regular** (quy tắc): thêm **-ed** cho past simple và past participle
+**Có quy tắc:** thêm **-ed** cho cả V2 và V3: *work → worked → worked, study → studied → studied, stop → stopped → stopped*.
 
-- work → worked → worked
-- study → studied → studied
-- stop → stopped → stopped
+**Bất quy tắc:** phải học thuộc: *go → went → gone, eat → ate → eaten, write → wrote → written, see → saw → seen, come → came → come*.
 
-**Irregular** (bất quy tắc): phải học thuộc
-
-- go → went → gone
-- eat → ate → eaten
-- write → wrote → written
-- see → saw → seen
-- have → had → had
-- make → made → made
-- come → came → come
-
-## Chia động từ theo chủ ngữ (Present Simple)
+### Chia theo chủ ngữ ở hiện tại đơn
 
 | Chủ ngữ | Ví dụ |
 |---------|-------|
-| I | I **work** every day. |
-| You | You **work** every day. |
-| We / They | They **work** hard. |
-| He / She / It | She **works** at a bank. (+s) |
-
-> Quy tắc thêm -s/-es: Chỉ với ngôi thứ 3 số ít (he/she/it/danh từ số ít) trong Present Simple.
+| I / you / we / they | They **work** hard. |
+| He / she / it / danh từ số ít | She **works** at a bank. (+s) |
 
 <!-- anchor: verbs.loi-thuong-gap -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: Quên thêm -s/-es (ngôi 3 số ít)
+### Lỗi 1: Quên -s, -es ở ngôi thứ ba số ít
 
-- ❌ She go to school by bike.
-- ✅ She **goes** to school by bike.
+- **Sai:** *She go to school by bike.*
+- **Đúng:** *She **goes** to school by bike.*
+- **Vì sao:** Động từ tiếng Việt không đổi theo chủ ngữ, nên người học hay quên -s khi nói nhanh.
 
-### Lỗi 2: Dùng stative verb ở dạng tiếp diễn
+### Lỗi 2: Dùng động từ trạng thái ở dạng tiếp diễn
 
-- ❌ I am knowing you are right.
-- ✅ I **know** you are right.
-- **Mong muốn hiện tại, cách nói thông thường:** She **wants** to learn English.
-- **Nhấn mạnh mong muốn gần đây:** She's **been wanting** to learn English lately. Câu này có thể phù hợp; không xem mọi dạng "wanting" là sai.
+- **Sai:** *I am knowing you are right.*
+- **Đúng:** *I **know** you are right.*
+- **Vì sao:** Know chỉ trạng thái, không phải hoạt động đang diễn ra. Tiếng Việt "đang" dùng rộng hơn, nên dễ thêm -ing theo.
 
-### Lỗi 3: Nhầm past simple và past participle
+### Lỗi 3: Nhầm V2 và V3
 
-- ❌ I have **went** there before.
-- ✅ I have **been** there before. *(gone = đã đi và chưa về)*
-- ❌ She has **ate** already.
-- ✅ She has **eaten** already.
+- **Sai:** *I have went there before.* / *She has ate already.*
+- **Đúng:** *I have **been** there before.* / *She has **eaten** already.*
+- **Vì sao:** Sau have, has dùng V3. Have been là đã đến và đã về; have gone là đã đi và chưa về.
 
 ### Lỗi 4: Thiếu trợ động từ khi phủ định hoặc hỏi
 
-- ❌ She not like vegetables.
-- ✅ She **doesn't** like vegetables.
-- Trung tính, đầy đủ: **Do you understand?**
-- **You understand?** là câu trần thuật lên giọng để xác nhận trong hội thoại; không sai trong mọi ngữ cảnh.
+- **Sai:** *She not like vegetables.*
+- **Đúng:** *She **doesn't** like vegetables.*
+- **Vì sao:** Tiếng Việt chỉ cần thêm "không"; tiếng Anh cần do, does, did trước not với động từ thường.
 
-### Lỗi 5: Sau linking verb dùng adverb thay adjective
+### Lỗi 5: Dùng trạng từ sau động từ nối
 
-- ❌ She looks **beautifully**.
-- ✅ She looks **beautiful**.
-- ❌ The food smells **badly**.
-- ✅ The food smells **bad**.
+- **Sai:** *She looks beautifully.* / *The food smells badly.*
+- **Đúng:** *She looks **beautiful**.* / *The food smells **bad**.*
+- **Vì sao:** Ở đây looks, smells mô tả chủ ngữ nên cần tính từ.
 
-## Ứng dụng trong IELTS
+<!-- learning-block: verbs-fig-errors -->
 
-**IELTS Speaking:**
+## Dùng trong IELTS
 
-- Dùng đa dạng thì để thể hiện Grammatical Range and Accuracy: past simple khi kể chuyện, present perfect khi nói về kinh nghiệm, future forms khi nói về kế hoạch.
-- Stative verbs quan trọng cho Part 1 và 3: *I believe that..., I think..., I feel..., I prefer...*
+### Speaking
 
-**IELTS Writing:**
+- Chọn thì theo ý: quá khứ đơn khi kể chuyện, hiện tại hoàn thành khi nói về trải nghiệm, will hoặc be going to khi nói về kế hoạch.
+- Động từ trạng thái hay dùng ở Part 1 và Part 3 để nêu ý kiến: *I believe that..., I think..., I prefer...*
 
-- Passive voice trong Task 1 (process): *The tea leaves **are picked** by hand and then **dried** in the sun.*
-- Tránh lặp một động từ — thay bằng từ gần nghĩa phù hợp: show → indicate / reveal (chú ý sắc thái).
+### Writing Task 1
+
+- Bị động khi mô tả quy trình: *The tea leaves **are picked** by hand and then **dried** in the sun.*
+
+### Writing Task 2
+
+- Tránh lặp một động từ; thay bằng từ gần nghĩa và chú ý sắc thái: *show → indicate, reveal*.
 
 <!-- anchor: verbs.bai-tap-luyen -->
-## Bài tập luyện
+## Tự kiểm tra
 
-### Chia dạng đúng
-1. She ___ (go) to work at 8 AM every day.
-2. They ___ (study) right now.
-3. I ___ (finish) my homework before dinner. (present perfect)
-4. Water ___ (boil) at 100 degrees. (fact)
-5. He ___ (not like) spicy food.
+<!-- learning-block: verbs-check-1 -->
 
-### Sửa lỗi
-1. She is knowing the answer.
-2. I have went to Japan twice.
-3. The music sounds beautifully.
-4. He don't work on Sundays.
+<!-- learning-block: verbs-check-2 -->
 
-### Đáp án
-**Chia dạng:**
+<!-- learning-block: verbs-check-3 -->
 
-1. goes | 2. are studying | 3. have finished | 4. boils | 5. doesn't like
+**Câu 4. Chia động từ trong ngoặc, viết ra giấy trước rồi mới đọc đáp án.**
 
-**Sửa lỗi:**
+1. *She ___ (go) to work at 8 AM every day.*
+2. *They ___ (study) for the exam right now.*
+3. *He ___ (not like) spicy food.*
+4. *I ___ already ___ (finish) my homework.*
 
-1. knows (stative → không dùng -ing)
-2. **have been to Japan twice** nếu nói hai chuyến đi đã trở về. **Have gone** sửa hình thái went thành past participle, nhưng gone và been có khác biệt về nghĩa/ngữ cảnh; không kết luận mọi have gone twice đều sai.
-3. sounds beautiful (adjective sau linking verb)
-4. doesn't work (auxiliary "does" cần thiết)
+Đáp án: 1. *goes* 2. *are studying* 3. *doesn't like* 4. *have already finished*
 
 ## Tóm tắt nhanh
 
-- **Action verbs:** hành động → dùng được ở mọi thì
-- **Stative verbs:** trạng thái → thường dùng thì đơn; xét nghĩa và ngữ cảnh trước khi chọn -ing
-- **Linking verbs:** nối Subject + Adjective (không phải Adverb!)
-- **Auxiliary verbs:** be/have/do → hỗ trợ tạo thì
-- **Modal verbs:** can/should/must... → khả năng, nghĩa vụ
-- He/She/It + V-**s** trong Present Simple — đừng quên!
-- Irregular verbs: học thuộc past simple và past participle
+- **Động từ hành động:** dùng được ở mọi thì
+- **Động từ trạng thái:** thường dùng thì đơn; xét nghĩa trước khi dùng -ing
+- **Động từ nối** + tính từ (không phải trạng từ)
+- **Trợ động từ** be, have, do giúp tạo thì, câu hỏi, câu phủ định
+- He, she, it + V-s ở hiện tại đơn; động từ bất quy tắc phải học thuộc V2 và V3

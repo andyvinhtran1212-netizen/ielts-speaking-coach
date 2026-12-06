@@ -2,9 +2,7 @@
 title: Conjunctions — Liên từ
 slug: conjunctions
 category: parts-of-speech
-summary: 'Liên từ nối các từ, cụm từ, hoặc mệnh đề lại với nhau. Có ba loại chính: liên từ kết hợp (and, but, or, so...), liên từ phụ (because, although, when, if...), và cặp liên từ tương quan (both...and, either...or...). Dùng đúng liên từ giúp câu phức tạp và mạch lạc hơn — điều này quan trọng để đạt điểm cao Grammatical Range and Accuracy trong IELTS.
-
-  '
+summary: 'Liên từ nối từ, cụm từ hoặc mệnh đề với nhau. Có ba loại chính: liên từ kết hợp (and, but, or, so...), liên từ phụ thuộc (because, although, when, if...) và cặp liên từ tương quan (both...and, either...or). Dùng đúng và đa dạng liên từ giúp câu mạch lạc hơn khi nói và viết IELTS.'
 level: beginner
 tags:
 - parts-of-speech
@@ -28,7 +26,7 @@ related_pages:
 compare_with: []
 order: 6
 status: complete
-last_updated: 2026-04-18
+last_updated: 2026-12-06
 difficulty: beginner
 band_relevance:
 - '5.0'
@@ -48,39 +46,118 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: conjunctions.tai-sao-quan-trong
-    location: '## Tại sao quan trọng'
+    location: '## Dùng trong IELTS'
     type: section
   - id: conjunctions.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
   - id: conjunctions.bai-tap-luyen
-    location: '## Bài tập luyện'
+    location: '## Tự kiểm tra'
     type: section
+learning_blocks:
+  - id: conjunctions-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba lỗi liên từ hay gặp
+    alt_vi: 'Ba cặp câu sai và đúng. Một, Although he was tired, but he kept working, sửa bằng cách bỏ but. Hai, Because it was raining, so we stayed inside, sửa bằng cách bỏ so. Ba, Despite she was tired, sửa thành Although she was tired, vì despite không đi với mệnh đề.'
+    lang: en
+    pairs:
+      - wrong: {before: "Although he was tired,", error: "but he kept", after: "working."}
+        right: {before: "Although he was tired,", fix: "he kept", after: "working."}
+        reason_vi: Although đã nối hai mệnh đề, không thêm but.
+      - wrong: {before: "Because it was raining,", error: "so we stayed", after: "inside."}
+        right: {before: "Because it was raining,", fix: "we stayed", after: "inside."}
+        reason_vi: Because đã nối hai mệnh đề, không thêm so.
+      - wrong: {before: "", error: "Despite she was tired,", after: "she kept going."}
+        right: {before: "", fix: "Although she was tired,", after: "she kept going."}
+        reason_vi: Despite đi với cụm danh từ hoặc V-ing; although đi với mệnh đề.
+  - id: conjunctions-fig-translate
+    type: figure
+    figure: role-translation
+    title: '"Tuy… nhưng…" sang tiếng Anh'
+    caption_vi: tiếng Việt dùng cặp tuy và nhưng, tiếng Anh chỉ giữ một từ nối
+    alt_vi: Câu tiếng Việt Tuy anh ấy mệt nhưng anh ấy vẫn làm việc được đặt cạnh câu tiếng Anh Although he was tired, he kept working. Tuy ứng với although. Anh ấy mệt ứng với he was tired. Chữ nhưng không có từ tương ứng trong câu tiếng Anh. Anh ấy vẫn làm việc ứng với he kept working.
+    lang: en
+    rows:
+      - role: liên từ
+        en: Although
+        vi: Tuy
+      - role: mệnh đề phụ
+        en: he was tired,
+        vi: anh ấy mệt
+      - role: không dịch
+        en: (không có từ nào)
+        vi: nhưng
+      - role: mệnh đề chính
+        en: he kept working.
+        vi: anh ấy vẫn làm việc
+  - id: conjunctions-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Although hay despite
+    prompt: ___ it was raining, we went for a walk.
+    options:
+      - text: Despite
+        feedback: Chưa đúng. Despite đi với cụm danh từ hoặc V-ing (Despite the rain), không đi với mệnh đề có chủ ngữ và động từ.
+      - text: Although
+        feedback: Đúng. Although + mệnh đề (it was raining), rồi đến mệnh đề chính.
+      - text: But
+        feedback: "Chưa đúng. But nối hai mệnh đề ngang hàng và đứng giữa câu: It was raining, but we went for a walk."
+    correct_index: 1
+    kp_anchor: conjunctions.loi-thuong-gap
+  - id: conjunctions-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Vì… nên…
+    prompt: Because he missed the bus, ___ late for class.
+    options:
+      - text: so he was
+        feedback: Chưa đúng. Because đã nối hai mệnh đề; thêm so là dịch cả "vì… nên…" sang tiếng Anh.
+      - text: but he was
+        feedback: Chưa đúng. Không có ý tương phản, và because đã làm nhiệm vụ nối.
+      - text: he was
+        feedback: Đúng. Because + mệnh đề phụ, dấu phẩy, rồi mệnh đề chính không có từ nối thêm.
+    correct_index: 2
+    kp_anchor: conjunctions.loi-thuong-gap
+  - id: conjunctions-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Phòng khi
+    prompt: Take an umbrella ___ it rains.
+    options:
+      - text: in case
+        feedback: "Đúng. In case nghĩa là phòng khi: mang ô để sẵn nếu trời mưa."
+      - text: unless
+        feedback: Chưa đúng. Unless nghĩa là trừ khi; câu thành "mang ô trừ khi trời mưa", ngược ý.
+      - text: so that
+        feedback: Chưa đúng. So that chỉ mục đích; không ai mang ô để trời mưa.
+    correct_index: 0
+    kp_anchor: conjunctions.tom-tat
 ---
 
 <!-- anchor: conjunctions.tom-tat -->
 ## Tóm tắt
 
-Liên từ (Conjunction) là từ dùng để **nối** các thành phần trong câu — từ với từ, cụm từ với cụm từ, mệnh đề với mệnh đề. Liên từ không phải đường duy nhất tạo câu phức hoặc mạch lạc: còn có mệnh đề quan hệ, cấu trúc không hữu hạn, đại từ tham chiếu và liên kết diễn ngôn.
+Đọc bài này khi bạn muốn nối hai ý thành một câu dài hơn mà không sai. Liên từ (conjunction) **nối** các thành phần trong câu: từ với từ, cụm từ với cụm từ, mệnh đề với mệnh đề. Liên từ là cách cơ bản nhất để tạo câu ghép và câu phức.
 
-- I like coffee **and** tea.
-- She was tired **but** she kept studying.
-- He stayed home **because** it was raining.
+- *I like coffee **and** tea.*
+- *She was tired, **but** she kept studying.*
+- *He stayed home **because** it was raining.*
 
-<!-- anchor: conjunctions.tai-sao-quan-trong -->
-## Tại sao quan trọng
+Liên từ không phải cách duy nhất để nối ý: còn có mệnh đề quan hệ, đại từ thay thế và từ nối như *However*.
 
-Liên từ là chìa khóa để tạo câu ghép (compound) và câu phức (complex). Trong IELTS, dùng đa dạng liên từ thể hiện khả năng sử dụng Grammatical Range and Accuracy, giúp điểm Writing và Speaking tốt hơn.
+## Liên từ kết hợp (coordinating conjunctions)
 
-## Loại 1: Coordinating Conjunctions — Liên từ kết hợp
-
-Nối hai thành phần **ngang hàng** (cùng loại: từ + từ, hoặc mệnh đề độc lập + mệnh đề độc lập):
+Nối hai thành phần **ngang hàng**: từ với từ, hoặc mệnh đề độc lập với mệnh đề độc lập.
 
 **Từ gợi nhớ: FANBOYS**
 
 | Liên từ | Nghĩa | Ví dụ |
 |---------|-------|-------|
-| **F**or | vì (lý do — khá trang trọng) | She left early, **for** she had a meeting. |
+| **F**or | vì (lý do, khá trang trọng) | She left early, **for** she had a meeting. |
 | **A**nd | và | I like coffee **and** tea. |
 | **N**or | cũng không | He doesn't smoke, **nor** does he drink. |
 | **B**ut | nhưng | She's young **but** experienced. |
@@ -88,17 +165,17 @@ Nối hai thành phần **ngang hàng** (cùng loại: từ + từ, hoặc mện
 | **Y**et | nhưng (dù vậy) | It was expensive, **yet** worth it. |
 | **S**o | vì vậy | It rained, **so** we stayed inside. |
 
-**Quan trọng:** Khi nối hai mệnh đề độc lập, đặt dấu phẩy trước coordinating conjunction:
+Khi nối hai mệnh đề độc lập, thường đặt dấu phẩy **trước** liên từ:
 
-- I was hungry, **so** I made a sandwich. ✅
-- I was hungry **so** I made a sandwich. ✅ (cũng chấp nhận được)
-- I was hungry **so**, I made a sandwich. ❌
+- **Đúng:** *I was hungry, **so** I made a sandwich.*
+- **Đúng:** *I was hungry **so** I made a sandwich.* (hai mệnh đề ngắn, bỏ dấu phẩy vẫn chấp nhận được)
+- **Sai:** *I was hungry so, I made a sandwich.* (dấu phẩy đặt sau so)
 
-## Loại 2: Subordinating Conjunctions — Liên từ phụ
+## Liên từ phụ thuộc (subordinating conjunctions)
 
-Nối mệnh đề phụ (subordinate clause) với mệnh đề chính. Mệnh đề phụ **không đứng một mình được** — nó phụ thuộc vào mệnh đề chính.
+Nối mệnh đề phụ với mệnh đề chính. Mệnh đề phụ **không đứng một mình được** trong bài viết.
 
-### Chỉ Nguyên nhân / Lý do
+### Nguyên nhân, lý do
 
 | Liên từ | Ví dụ |
 |---------|-------|
@@ -106,7 +183,7 @@ Nối mệnh đề phụ (subordinate clause) với mệnh đề chính. Mệnh 
 | **since** | **Since** it was raining, we cancelled the trip. |
 | **as** | **As** the traffic was heavy, I was late. |
 
-### Chỉ Sự tương phản / Nhượng bộ
+### Tương phản, nhượng bộ
 
 | Liên từ | Ví dụ |
 |---------|-------|
@@ -114,12 +191,12 @@ Nối mệnh đề phụ (subordinate clause) với mệnh đề chính. Mệnh 
 | **while** | **While** some people prefer cities, others prefer rural life. |
 | **whereas** | He likes jazz, **whereas** his sister prefers pop. |
 
-> **Phân biệt:** "although" và "despite/in spite of" diễn đạt cùng ý, nhưng:
->
-> - **although** + mệnh đề (S + V): **Although** it was cold...
-> - **despite / in spite of** + cụm danh từ: **Despite** the cold weather...
+Although và despite (in spite of) cùng ý "mặc dù", nhưng khác cấu trúc:
 
-### Chỉ Điều kiện
+- **although** + mệnh đề (S + V): *Although it was cold...*
+- **despite / in spite of** + cụm danh từ hoặc V-ing: *Despite the cold weather...*
+
+### Điều kiện
 
 | Liên từ | Ví dụ |
 |---------|-------|
@@ -128,7 +205,7 @@ Nối mệnh đề phụ (subordinate clause) với mệnh đề chính. Mệnh 
 | **provided / as long as** | **As long as** you practise daily, you'll improve. |
 | **in case** | Take an umbrella **in case** it rains. |
 
-### Chỉ Thời gian
+### Thời gian
 
 | Liên từ | Ví dụ |
 |---------|-------|
@@ -140,17 +217,12 @@ Nối mệnh đề phụ (subordinate clause) với mệnh đề chính. Mệnh 
 | **since** | I've lived here **since** I was a child. |
 | **once** | **Once** you understand the grammar, it becomes easier. |
 
-### Chỉ Mục đích
+### Mục đích và kết quả
 
 | Liên từ | Ví dụ |
 |---------|-------|
 | **so that** | She practised daily **so that** she could improve. |
 | **in order that** | He saved money **in order that** he could travel. |
-
-### Chỉ Kết quả
-
-| Liên từ | Ví dụ |
-|---------|-------|
 | **so...that** | It was **so** cold **that** we couldn't go out. |
 | **such...that** | It was **such** a cold day **that** we stayed inside. |
 
@@ -158,12 +230,12 @@ Nối mệnh đề phụ (subordinate clause) với mệnh đề chính. Mệnh 
 
 Mệnh đề phụ có thể đứng **trước hoặc sau** mệnh đề chính:
 
-- **Because** it was raining, we stayed inside. ✅ (đứng đầu → có dấu phẩy)
-- We stayed inside **because** it was raining. ✅ (đứng sau → không cần dấu phẩy)
+- *Because it was raining, we stayed inside.* (đứng đầu: có dấu phẩy)
+- *We stayed inside because it was raining.* (đứng sau: không cần dấu phẩy)
 
-## Loại 3: Correlative Conjunctions — Cặp liên từ tương quan
+## Cặp liên từ tương quan (correlative conjunctions)
 
-Hai liên từ đi cặp với nhau:
+Hai từ đi thành cặp:
 
 | Cặp | Nghĩa | Ví dụ |
 |-----|-------|-------|
@@ -173,135 +245,93 @@ Hai liên từ đi cặp với nhau:
 | **not only...but also** | không chỉ...mà còn | She's **not only** smart **but also** hardworking. |
 | **whether...or** | dù...hay | **Whether** you like it **or** not, you must attend. |
 
-**Quan trọng về chia số:** Với "either...or" và "neither...nor", chia động từ theo chủ ngữ gần nhất:
+Với either...or và neither...nor, động từ chia theo chủ ngữ **gần nhất**:
 
-- **Either** the teacher **or** the students **are** responsible. (students → are)
-- **Neither** the students **nor** the teacher **is** here. (teacher → is)
+- *Either the teacher or the students **are** responsible.* (students → are)
+- *Neither the students nor the teacher **is** here.* (teacher → is)
 
 <!-- anchor: conjunctions.loi-thuong-gap -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: Dùng "although" và "but" cùng lúc
+### Lỗi 1: Dùng although và but cùng lúc
 
-- ❌ **Although** he was tired, **but** he kept working.
-- ✅ **Although** he was tired, he kept working.
-- ✅ He was tired, **but** he kept working.
-- **Tại sao:** Although và but không cùng nối một cặp mệnh đề. Một câu dài vẫn có thể có hai ý tương phản ở hai chỗ khác nhau.
+- **Sai:** *Although he was tired, but he kept working.*
+- **Đúng:** *Although he was tired, he kept working.* / *He was tired, but he kept working.*
+- **Vì sao:** Tiếng Việt nói "Tuy… nhưng…", tiếng Anh chỉ dùng một từ nối cho một cặp mệnh đề.
 
-### Lỗi 2: Dùng "because" và "so" cùng lúc
+### Lỗi 2: Dùng because và so cùng lúc
 
-- ❌ **Because** it was raining, **so** we stayed inside.
-- ✅ **Because** it was raining, we stayed inside.
-- ✅ It was raining, **so** we stayed inside.
+- **Sai:** *Because it was raining, so we stayed inside.*
+- **Đúng:** *Because it was raining, we stayed inside.* / *It was raining, so we stayed inside.*
+- **Vì sao:** Giống lỗi 1: "Vì… nên…" trong tiếng Việt, nhưng tiếng Anh chọn because hoặc so.
 
-Do tiếng Việt nói "Tuy… nhưng…", "Vì… nên…", người Việt hay dịch cả hai từ sang tiếng Anh.
+<!-- learning-block: conjunctions-fig-translate -->
 
-### Lỗi 3: Câu mảnh (Fragment) — mệnh đề phụ đứng một mình
+### Lỗi 3: Mệnh đề phụ đứng một mình (fragment)
 
-- ❌ Although she was tired. (không có mệnh đề chính)
-- ✅ **Although** she was tired, she finished the work.
-- "Because I like music" thường là fragment nếu đứng riêng trong bài luận, nhưng là câu trả lời tự nhiên cho "Why do you practise every day?" trong hội thoại.
-- ✅ **Because** I like music, I practise every day.
+- **Sai:** *Although she was tired.* (viết thành một câu riêng trong bài luận)
+- **Đúng:** *Although she was tired, she finished the work.*
+- **Vì sao:** Mệnh đề phụ cần mệnh đề chính đi kèm. Trong hội thoại, câu đáp ngắn như *Because I like music.* cho câu hỏi *Why?* vẫn tự nhiên.
 
-### Lỗi 4: Nhầm "despite" với "although"
+### Lỗi 4: Dùng despite trước mệnh đề
 
-- ❌ Despite she was tired, she kept going.
-- ✅ **Despite** being tired, she kept going. (despite + -ing)
-- ✅ **Despite** her tiredness, she kept going. (despite + danh từ)
-- ✅ **Although** she was tired, she kept going. (although + mệnh đề)
+- **Sai:** *Despite she was tired, she kept going.*
+- **Đúng:** *Despite being tired, she kept going.* / *Although she was tired, she kept going.*
+- **Vì sao:** Despite + V-ing hoặc cụm danh từ (*despite her tiredness*); although + mệnh đề.
 
-### Lỗi 5: Nhầm "so" (vì vậy) và "so that" (để)
+### Lỗi 5: Nhầm so (vì vậy) và so that (để)
 
-- ❌ She studied hard so that she passed. (*so that* không dấu phẩy = mục đích; muốn nói kết quả: ✅ She studied hard, so she passed.)
-- ✅ She studied hard **so** she could pass. (so có thể diễn đạt mục đích, nhất là trong lời nói)
-- ✅ She studied hard **so that** she could pass. (that làm quan hệ mục đích rõ hơn)
-- ✅ She studied hard, **so** she passed. (kết quả → so)
+- **Kém tự nhiên:** *She studied hard so that she passed.*
+- **Đúng (kết quả):** *She studied hard, **so** she passed.*
+- **Đúng (mục đích):** *She studied hard **so that** she could pass.*
+- **Vì sao:** So that không dấu phẩy thường hiểu là mục đích và hay đi với could, would, can. Muốn nói kết quả, dùng dấu phẩy và so.
 
-*Lưu ý: trong văn trang trọng, ", so that" (có dấu phẩy) có thể chỉ kết quả: The roads flooded, so that no buses could run.*
+<!-- learning-block: conjunctions-fig-errors -->
 
-## Ứng dụng trong IELTS
+<!-- anchor: conjunctions.tai-sao-quan-trong -->
+## Dùng trong IELTS
 
-### Nối ý kiến trong Writing Task 2:
+Liên từ giúp bạn tạo câu ghép và câu phức. Dùng đúng và đa dạng liên từ là một phần của tiêu chí Grammatical Range and Accuracy ở cả Writing và Speaking.
 
-**Thêm ý:**
+### Writing Task 2
 
-- Education is important, **and** it gives people opportunities to succeed.
-- **Not only** does education improve career prospects, **but it also** develops critical thinking.
+- *Education is important, **and** it gives people opportunities to succeed.*
+- ***Although** technology has many benefits, it also has drawbacks.*
+- *Some people prefer city life, **whereas** others value the peace of rural areas.*
+- ***If** governments invested more in education, inequality would decrease.*
+- *Urbanisation will continue **unless** rural areas receive more support.*
 
-**Tương phản:**
+### Speaking
 
-- **Although** technology has many benefits, it also has drawbacks.
-- Some people prefer city life, **whereas** others value the peace of rural areas.
-
-**Nguyên nhân:**
-
-- Many young people move to cities **because** they are looking for better job opportunities.
-
-**Thời gian:**
-
-- **Since** the internet became widely available, people's lives have changed dramatically.
-
-**Điều kiện:**
-
-- **If** governments invested more in education, inequality would decrease.
-- Urbanisation will continue **unless** rural areas receive more support.
-
-### Trong IELTS Speaking:
-
-- I enjoy travelling **and** learning about different cultures.
-- **Although** I was nervous at first, I gradually became more confident.
-- I chose this career **because** I've always been passionate about it.
+- *I enjoy travelling **and** learning about different cultures.*
+- ***Although** I was nervous at first, I gradually became more confident.*
+- *I chose this career **because** I've always been passionate about it.*
 
 <!-- anchor: conjunctions.bai-tap-luyen -->
-## Bài tập luyện
+## Tự kiểm tra
 
-### Điền liên từ phù hợp
+<!-- learning-block: conjunctions-check-1 -->
 
-1. She was cold, ___ she put on a coat. (kết quả)
-2. ___ he studied hard, he failed the exam. (tương phản)
-3. You'll miss the bus ___ you leave now. (điều kiện)
-4. I haven't spoken to her ___ we graduated. (thời gian)
-5. She bought a dictionary ___ she could look up words easily. (mục đích)
+<!-- learning-block: conjunctions-check-2 -->
 
-### Sửa lỗi
+<!-- learning-block: conjunctions-check-3 -->
 
-1. Although it was a long journey, but we enjoyed it.
-2. Because he was late, so the teacher was angry.
-3. Despite she had a headache, she went to work.
-4. He's not only intelligent but also works hard.
-5. I'll call you when I will arrive.
+**Câu 4. Sửa lỗi trong ba câu sau, viết ra giấy trước rồi mới đọc đáp án.**
 
-### Đáp án
+1. *Although it was a long journey, but we enjoyed it.*
+2. *Despite she had a headache, she went to work.*
+3. *I'll call you when I will arrive.*
 
-**Điền liên từ:**
+Đáp án:
 
-1. so | 2. Although / Even though | 3. unless (nếu dùng if you don't, viết lại toàn câu: You'll miss the bus if you don't leave now) | 4. since | 5. so that / so
-
-**Sửa lỗi:**
-
-1. Although it was a long journey, we enjoyed it. (bỏ "but")
-2. Because he was late, the teacher was angry. (bỏ "so") — hoặc: He was late, so the teacher was angry. (bỏ "because")
-3. **Despite** having a headache, she went to work. — hoặc: **Although** she had a headache...
-4. He's not only intelligent **but also** hardworking. (not only...but also + cùng cấu trúc ngữ pháp)
-5. I'll call you when I **arrive**. (sau when chỉ thời gian → hiện tại, không phải tương lai)
+1. *Although it was a long journey, we enjoyed it.* (bỏ but)
+2. *Despite having a headache, she went to work.* hoặc *Although she had a headache, she went to work.*
+3. *I'll call you when I **arrive**.* (sau when nói về tương lai dùng hiện tại đơn)
 
 ## Tóm tắt nhanh
 
-**Coordinating (FANBOYS):** for, and, nor, but, or, yet, so — nối hai thành phần ngang hàng
-
-**Subordinating:** nối mệnh đề phụ với mệnh đề chính
-
-- Nguyên nhân: because, since, as
-- Tương phản: although, though, even though, while, whereas
-- Điều kiện: if, unless, provided, as long as
-- Thời gian: when, while, before, after, until, as soon as, since
-
-**Correlative:** both...and | either...or | neither...nor | not only...but also
-
-**Bẫy phổ biến:**
-
-- Không dùng "although" + "but" cùng lúc
-- Không dùng "because" + "so" cùng lúc
-- Trong bài luận, mệnh đề phụ thường cần mệnh đề chính; trong hội thoại có thể là câu đáp ngắn
-- despite + noun/-ing (không + mệnh đề)
-- Sau when/if/as soon as, khi nói về tương lai → dùng present simple
+- **Kết hợp (FANBOYS):** for, and, nor, but, or, yet, so nối hai thành phần ngang hàng
+- **Phụ thuộc:** because, although, if, when, unless... nối mệnh đề phụ với mệnh đề chính
+- **Tương quan:** both...and, either...or, neither...nor, not only...but also
+- Không dùng although + but, because + so cùng lúc
+- despite + danh từ hoặc V-ing; although + mệnh đề

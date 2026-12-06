@@ -2,9 +2,7 @@
 title: Prepositions — Giới từ
 slug: prepositions
 category: parts-of-speech
-summary: 'Giới từ là những từ nhỏ nhưng cực kỳ quan trọng: in, on, at, to, for, with, by, of, about, from... Chúng nối danh từ, đại từ, hoặc cụm từ với phần còn lại của câu, diễn tả vị trí, thời gian, hướng, nguyên nhân, và nhiều quan hệ khác. Người Việt học tiếng Anh hay dùng sai giới từ vì tiếng Việt thường bỏ qua chúng hoặc dùng khác hoàn toàn.
-
-  '
+summary: 'Giới từ (in, on, at, to, for, with, by, of, about, from...) nối danh từ hoặc đại từ với phần còn lại của câu để nói vị trí, thời gian, hướng, nguyên nhân và cách thức. Người Việt hay dùng sai giới từ vì tiếng Việt thường bỏ qua hoặc dùng khác hẳn; bài này gom các mẫu cần nhớ và lỗi hay gặp.'
 level: beginner
 tags:
 - parts-of-speech
@@ -28,7 +26,7 @@ related_pages:
 compare_with: []
 order: 5
 status: complete
-last_updated: 2026-04-18
+last_updated: 2026-12-06
 difficulty: beginner
 band_relevance:
 - '5.0'
@@ -48,302 +46,274 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: prepositions.common-mistake.transfer-from-vietnamese
-    location: "## Lỗi thường gặp"
+    location: "## Lỗi người Việt hay gặp"
     type: pitfall
+learning_blocks:
+  - id: prepositions-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba lỗi giới từ hay gặp
+    alt_vi: 'Ba cặp câu sai và đúng. Một, I was born on 1995 sửa thành in 1995 vì năm đi với in. Hai, We arrived to London sửa thành arrived in London vì arrive không đi với to trước nơi đến. Ba, Let''s discuss about this problem sửa thành Let''s discuss this problem vì discuss không cần giới từ.'
+    lang: en
+    pairs:
+      - wrong: {before: "I was born", error: "on", after: "1995."}
+        right: {before: "I was born", fix: "in", after: "1995."}
+        reason_vi: Năm, tháng, mùa đi với in.
+      - wrong: {before: "We arrived", error: "to", after: "London last night."}
+        right: {before: "We arrived", fix: "in", after: "London last night."}
+        reason_vi: Arrive in + thành phố, quốc gia; arrive at + địa điểm cụ thể.
+      - wrong: {before: "Let's discuss", error: "about", after: "this problem."}
+        right: {before: "Let's", fix: "discuss", after: "this problem."}
+        reason_vi: Discuss nhận tân ngữ trực tiếp, không cần about.
+  - id: prepositions-fig-translate
+    type: figure
+    figure: role-translation
+    title: '"Thảo luận về vấn đề" sang tiếng Anh'
+    caption_vi: chữ về trong tiếng Việt không có giới từ tương ứng sau discuss
+    alt_vi: Cụm tiếng Việt thảo luận về vấn đề này được đặt cạnh cụm tiếng Anh discuss this problem. Thảo luận ứng với discuss. Chữ về không có từ tương ứng. Vấn đề này ứng với this problem làm tân ngữ.
+    lang: en
+    rows:
+      - role: V
+        en: discuss
+        vi: thảo luận
+      - role: không dịch
+        en: (không có giới từ)
+        vi: về
+      - role: O
+        en: this problem
+        vi: vấn đề này
+  - id: prepositions-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Giới từ chỉ năm
+    prompt: My grandfather was born ___ 1950.
+    options:
+      - text: "on"
+        feedback: Chưa đúng. On đi với ngày, thứ (on Monday, on 5 March).
+      - text: at
+        feedback: Chưa đúng. At đi với giờ và thời điểm (at 9 AM, at noon).
+      - text: in
+        feedback: Đúng. Năm, tháng, mùa, thế kỷ đi với in.
+    correct_index: 2
+    kp_anchor: prepositions.overview
+  - id: prepositions-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Sau arrive
+    prompt: We arrived ___ Da Nang late at night.
+    options:
+      - text: in
+        feedback: Đúng. Arrive in + thành phố hoặc quốc gia.
+      - text: to
+        feedback: Chưa đúng. Arrive không đi với to trước nơi đến. Người Việt hay dịch "đến" thành to.
+      - text: "on"
+        feedback: Chưa đúng. Arrive không đi với on trước tên thành phố. Với địa điểm cụ thể như sân bay, nhà ga thì dùng at (arrive at the airport).
+    correct_index: 0
+    kp_anchor: prepositions.common-mistake.transfer-from-vietnamese
+  - id: prepositions-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Động từ không cần giới từ
+    prompt: Let's ___ the plan at tomorrow's meeting.
+    options:
+      - text: discuss about
+        feedback: Chưa đúng. Discuss nhận tân ngữ trực tiếp; about là dịch theo chữ "về".
+      - text: discuss
+        feedback: Đúng. Discuss + tân ngữ, không có giới từ.
+      - text: discuss on
+        feedback: Chưa đúng. Discuss không đi với on.
+    correct_index: 1
+    kp_anchor: prepositions.common-mistake.transfer-from-vietnamese
 ---
 
 <!-- anchor: prepositions.overview -->
 ## Tóm tắt
 
-Giới từ (Preposition) là từ đứng trước danh từ hoặc đại từ để tạo ra **cụm giới từ**, diễn tả mối quan hệ giữa các thành phần trong câu — thường là về vị trí, thời gian, hướng, nguyên nhân, hoặc cách thức.
+Đọc bài này khi bạn hay phân vân in, on hay at, hoặc lỡ nói *arrive to*, *discuss about*. Giới từ (preposition) đứng trước danh từ hoặc đại từ để tạo **cụm giới từ**, cho biết vị trí, thời gian, hướng, nguyên nhân hoặc cách thức. Sai giới từ là lỗi rất phổ biến khi nói và viết.
 
-- She is **at** school.
-- The meeting is **on** Monday.
-- I bought this **for** you.
-
-## Tại sao quan trọng
-
-Tiếng Anh không thể thiếu giới từ. Nhầm giới từ — ví dụ "arrive **to**" thay vì "arrive **at/in**", hoặc "interested **on**" thay vì "interested **in**" — là lỗi rất phổ biến và bị trừ điểm Grammatical Range and Accuracy trong IELTS.
+- *She is **at** school.*
+- *The meeting is **on** Monday.*
+- *I bought this **for** you.*
 
 ## Các loại giới từ
 
-### 1. Giới từ chỉ Vị trí (Place/Location)
+### Giới từ chỉ vị trí
 
 | Giới từ | Nghĩa / Cách dùng | Ví dụ |
 |---------|-------------------|-------|
-| **in** | Bên trong một không gian/khu vực | in the room, in Vietnam, in the box |
-| **on** | Trên bề mặt | on the table, on the wall, on the floor |
-| **at** | Tại một điểm / địa điểm cụ thể | at school, at the door, at the station |
-| **under** | Bên dưới | under the bridge, under the table |
-| **above / over** | Bên trên (không tiếp xúc) | above sea level, a plane over the city |
-| **below / beneath** | Bên dưới | below zero, beneath the surface |
-| **beside / next to** | Bên cạnh | beside the river, next to me |
-| **between** | Quan hệ giữa các đối tượng phân biệt, thường hai nhưng có thể nhiều hơn | between the three countries |
-| **among** | Ở trong/thuộc một nhóm | among the students |
-| **in front of** | Phía trước | in front of the school |
-| **behind** | Phía sau | behind the door |
-| **near / close to** | Gần | near the station |
-| **opposite** | Đối diện | opposite the park |
+| **in** | bên trong một không gian, khu vực | in the room, in Vietnam, in the box |
+| **on** | trên bề mặt | on the table, on the wall, on the floor |
+| **at** | tại một điểm, địa điểm cụ thể | at school, at the door, at the station |
+| **under** | bên dưới | under the bridge, under the table |
+| **above / over** | bên trên (không chạm) | above sea level, a plane over the city |
+| **below / beneath** | bên dưới | below zero, beneath the surface |
+| **beside / next to** | bên cạnh | beside the river, next to me |
+| **between** | giữa các đối tượng tách biệt, thường là hai nhưng có thể nhiều hơn | between the three countries |
+| **among** | ở trong một nhóm | among the students |
+| **in front of / behind** | phía trước / phía sau | in front of the school, behind the door |
+| **near / opposite** | gần / đối diện | near the station, opposite the park |
 
-**Quy tắc in / on / at cho nơi chốn:**
+**In, on, at cho nơi chốn:**
 
 ```
-in  → không gian có kích thước: in a city, in a country, in a room, in a box
-on  → bề mặt phẳng: on a street, on the second floor, on a page
+in  → không gian có kích thước: in a city, in a country, in a room
+on  → bề mặt, con đường, tầng: on a street, on the second floor, on a page
 at  → điểm cụ thể: at home, at work, at the corner, at 10 Main Street
 ```
 
-- I live **in** Hanoi. (thành phố → in)
-- I live **on** Nguyen Hue Street. (đường phố → on)
-- I live **at** 15 Nguyen Hue Street. (địa chỉ cụ thể → at)
+- *I live **in** Hanoi.* (thành phố)
+- *I live **on** Nguyen Hue Street.* (đường phố)
+- *I live **at** 15 Nguyen Hue Street.* (địa chỉ cụ thể)
 
-### 2. Giới từ chỉ Thời gian (Time)
+### Giới từ chỉ thời gian
 
 | Giới từ | Dùng với | Ví dụ |
 |---------|----------|-------|
-| **at** | Giờ cụ thể, các buổi đặc biệt | at 8 AM, at noon, at midnight, at the weekend |
-| **on** | Ngày, thứ trong tuần, ngày tháng cụ thể | on Monday, on 15 April, on my birthday |
-| **in** | Tháng, năm, mùa, thế kỷ, khoảng thời gian dài | in April, in 2024, in summer, in the morning |
+| **at** | giờ cụ thể, một số thời điểm | at 8 AM, at noon, at midnight, at the weekend |
+| **on** | ngày, thứ, ngày tháng cụ thể | on Monday, on 15 April, on my birthday |
+| **in** | tháng, năm, mùa, thế kỷ, buổi trong ngày | in April, in 2024, in summer, in the morning |
 
-> **Mẹo nhớ AT-ON-IN cho thời gian:** nhỏ → lớn
->
-> - **AT** = điểm thời gian nhỏ nhất (giờ, phút)
-> - **ON** = ngày
-> - **IN** = khoảng thời gian lớn (tháng, năm, mùa)
+Mẹo nhớ: **at** cho điểm nhỏ nhất (giờ), **on** cho ngày, **in** cho khoảng lớn (tháng, năm, mùa).
 
-**Ngoại lệ quan trọng:**
+Cần nhớ thêm:
 
-- **at night** nói ban đêm nói chung; **in the night** có thể nói trong một đêm cụ thể: "I woke up in the night."
-- at the weekend / on the weekend (cả hai đều được — British vs American)
-- in the morning / afternoon / evening ✅
-- **Không dùng giới từ** trước: last, next, this, every, yesterday, tomorrow
-  - I'll see you **next Monday**. ✅ (không phải "on next Monday")
-  - I saw him **yesterday**. ✅
+- *at night* là ban đêm nói chung; *in the night* là trong một đêm cụ thể: *I woke up in the night.*
+- *at the weekend* (Anh Anh) và *on the weekend* (Anh Mỹ) đều đúng.
+- **Không dùng giới từ** trước *last, next, this, every, yesterday, tomorrow*: *I'll see you **next Monday**.*
 
-### 3. Giới từ chỉ Hướng và Chuyển động (Direction/Movement)
+### Giới từ chỉ hướng và chuyển động
 
 | Giới từ | Nghĩa | Ví dụ |
 |---------|-------|-------|
-| **to** | Đến / hướng về | go to school, travel to Japan |
-| **into** | Đi vào bên trong | walk into the room |
-| **out of** | Ra khỏi | come out of the building |
-| **from** | Từ | come from Vietnam, a letter from my friend |
-| **through** | Qua (xuyên qua) | walk through the park |
-| **across** | Qua (bên kia) | swim across the river |
-| **along** | Dọc theo | walk along the beach |
-| **past** | Đi ngang qua | drive past the school |
-| **towards** | Hướng về phía | walk towards the exit |
-| **up / down** | Lên / xuống | go up the stairs, walk down the street |
+| **to** | đến, hướng về | go to school, travel to Japan |
+| **into / out of** | vào trong / ra khỏi | walk into the room, come out of the building |
+| **from** | từ | come from Vietnam |
+| **through** | xuyên qua | walk through the park |
+| **across** | sang bên kia | swim across the river |
+| **along** | dọc theo | walk along the beach |
+| **past** | đi ngang qua | drive past the school |
+| **towards** | hướng về phía | walk towards the exit |
 
-- She walked **into** the café. (vào bên trong)
-- She walked **past** the café. (đi ngang qua, không vào)
-- She walked **through** the park. (xuyên qua công viên)
+- *She walked **into** the café.* (vào bên trong)
+- *She walked **past** the café.* (đi ngang qua, không vào)
 
-### 4. Giới từ chỉ Nguyên nhân và Mục đích (Cause/Purpose)
+### Giới từ chỉ nguyên nhân, mục đích và cách thức
 
 | Giới từ | Cách dùng | Ví dụ |
 |---------|-----------|-------|
-| **for** | Mục đích, lý do | a gift **for** you, famous **for** its food |
-| **because of** | Nguyên nhân (trước cụm danh từ) | cancelled **because of** the rain |
-| **due to** | Nguyên nhân (trang trọng hơn) | delayed **due to** technical issues |
-| **despite / in spite of** | Mặc dù (trước cụm danh từ) | succeeded **despite** the challenges |
+| **for** | mục đích, lý do | a gift **for** you, famous **for** its food |
+| **because of / due to** | nguyên nhân (due to trang trọng hơn) | cancelled **because of** the rain |
+| **despite / in spite of** | mặc dù (trước cụm danh từ) | succeeded **despite** the challenges |
+| **by** | phương tiện, cách thức | travel **by** bus, pay **by** card |
+| **with** | dụng cụ cầm tay; cùng với | write **with** a pen, go **with** friends |
+| **in** | ngôn ngữ, cách thức | write **in** English, speak **in** a low voice |
 
-### 5. Giới từ chỉ Cách thức và Công cụ (Manner/Means)
+*Travel **by** train* (phương tiện, không có the); *write **with** a pen* (dụng cụ cầm tay).
 
-| Giới từ | Cách dùng | Ví dụ |
-|---------|-----------|-------|
-| **by** | Phương tiện / cách thức | travel **by** bus, pay **by** card, made **by** hand |
-| **with** | Dùng bằng (công cụ cầm tay), cùng với | write **with** a pen, go **with** friends |
-| **without** | Không có | coffee **without** sugar |
-| **in** | Ngôn ngữ, cách thức | write **in** English, speak **in** a low voice |
+### Tính từ và động từ đi với giới từ cố định
 
-- Travel **by** train. (phương tiện → by, không có "the")
-- Write **with** a pen. (công cụ cầm tay → with)
-- Pay **in** cash / **by** card. ✅
+Các kết hợp này phải học theo cụm:
 
-### 6. Giới từ hay đi kèm Tính từ (Adjective + Preposition)
+| Tính từ + giới từ | Động từ + giới từ |
+|-------------------|-------------------|
+| interested **in** | listen **to** |
+| good **at** | look **for** / look **after** |
+| afraid **of** | depend **on** |
+| different **from** | belong **to** |
+| similar **to** | apply **for** |
+| responsible **for** | believe **in** |
+| satisfied **with** | agree **with** (ai đó, ý kiến) |
+| worried **about** | consist **of** |
 
-Các kết hợp cố định — phải học thuộc:
+- *I'm interested **in** music.* / *It depends **on** the weather.*
 
-| Tính từ + Giới từ | Ví dụ |
-|-------------------|-------|
-| interested **in** | I'm interested **in** music. |
-| good **at** | She's good **at** English. |
-| afraid **of** | He's afraid **of** dogs. |
-| different **from** | This is different **from** what I expected. |
-| similar **to** | Your idea is similar **to** mine. |
-| responsible **for** | Who is responsible **for** this project? |
-| famous **for** | Japan is famous **for** sushi. |
-| satisfied **with** | I'm satisfied **with** the result. |
-| excited **about** | She's excited **about** the trip. |
-| worried **about** | I'm worried **about** the exam. |
-| tired **of** | I'm tired **of** waiting. |
-| fond **of** | He's very fond **of** jazz music. |
-| aware **of** | Are you aware **of** the risks? |
-| proud **of** | She's proud **of** her achievement. |
-| married **to** | She's married **to** a doctor. |
-| dependent **on** | Children are dependent **on** their parents. |
-
-### 7. Giới từ hay đi kèm Động từ (Verb + Preposition)
-
-| Động từ + Giới từ | Ví dụ |
-|-------------------|-------|
-| listen **to** | Listen **to** the teacher. |
-| look **at** | Look **at** this photo. |
-| look **for** | I'm looking **for** my keys. |
-| look **after** | She looks **after** her parents. |
-| think **about** | I'm thinking **about** your suggestion. |
-| think **of** | I can't think **of** a solution. |
-| agree **with** | I agree **with** you. |
-| apply **for** | She applied **for** a scholarship. |
-| believe **in** | I believe **in** hard work. |
-| depend **on** | It depends **on** the weather. |
-| arrive **at / in** | Arrive **at** (điểm cụ thể); arrive **in** (thành phố/quốc gia) |
-| consist **of** | Water consists **of** hydrogen and oxygen. |
-| belong **to** | This bag belongs **to** me. |
-| complain **about** | He always complains **about** the food. |
-
-> **Lưu ý "arrive":**
->
-> - arrive **at** the airport / the station / the hotel ✅ (địa điểm cụ thể)
-> - arrive **in** Hanoi / Vietnam ✅ (thành phố / quốc gia)
-> - Không dùng arrive **to + địa điểm** trong các mẫu đích trên. **Arrive to find the door locked** có to mở động từ nguyên mẫu, không phải giới từ chỉ nơi chốn.
-
-## Cụm giới từ (Prepositional Phrases)
-
-Giới từ + danh từ tạo thành cụm giới từ, đóng vai trò là trạng ngữ hoặc tính ngữ:
-
-- She arrived **at the station** early. (trạng ngữ nơi chốn)
-- The book **on the table** is mine. (tính ngữ, bổ nghĩa cho "book")
-- He left **without a word**. (trạng ngữ cách thức)
+**Arrive:** *arrive **at** the airport / the station* (địa điểm cụ thể); *arrive **in** Hanoi / Vietnam* (thành phố, quốc gia). Không dùng *arrive to* + nơi đến. Câu như *We arrived to find the door locked* có to mở đầu động từ nguyên mẫu, không phải giới từ chỉ nơi chốn.
 
 <!-- anchor: prepositions.common-mistake.transfer-from-vietnamese -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: Nhầm in / on / at cho thời gian
+### Lỗi 1: Nhầm in, on, at cho thời gian
 
-- ❌ I was born **on** 1995.
-- ✅ I was born **in** 1995. (năm → in)
-- ❌ The class starts **in** 9 AM.
-- ✅ The class starts **at** 9 AM. (giờ → at)
-- ❌ I'll see you **on** the morning.
-- ✅ I'll see you **in** the morning. (buổi → in)
+- **Sai:** *I was born on 1995.* / *The class starts in 9 AM.*
+- **Đúng:** *I was born **in** 1995.* / *The class starts **at** 9 AM.*
+- **Vì sao:** Năm đi với in, giờ đi với at. Tiếng Việt "vào năm", "vào lúc" đều dùng "vào", nên dễ chọn bừa.
 
-### Lỗi 2: Dùng "to" trước địa điểm sau arrive
+### Lỗi 2: Dùng to sau arrive
 
-- ❌ We arrived **to** London last night.
-- ✅ We arrived **in** London last night. (thành phố → in)
-- ❌ She arrived **to** the office late.
-- ✅ She arrived **at** the office late. (địa điểm cụ thể → at)
+- **Sai:** *We arrived to London last night.* / *She arrived to the office late.*
+- **Đúng:** *We arrived **in** London last night.* / *She arrived **at** the office late.*
+- **Vì sao:** "Đến" trong tiếng Việt hay được dịch thành to, nhưng arrive đi với in hoặc at.
 
 ### Lỗi 3: Sai giới từ sau tính từ
 
-- ❌ She is good **in** English.
-- ✅ She is good **at** English.
-- ❌ I'm interested **about** history.
-- ✅ I'm interested **in** history.
-- ❌ This is different **with** what I said.
-- ✅ This is different **from** what I said.
+- **Sai:** *She is good in English.* / *I'm interested about history.*
+- **Đúng:** *She is good **at** English.* / *I'm interested **in** history.*
+- **Vì sao:** Tính từ đi với giới từ cố định; dịch theo nghĩa tiếng Việt ("giỏi về", "quan tâm về") dễ chọn sai.
 
-### Lỗi 4: Dùng "by" thay vì "with" (và ngược lại)
+### Lỗi 4: Nhầm by và with
 
-- ❌ She painted the picture **by** a brush.
-- ✅ She painted the picture **with** a brush. (công cụ cầm tay → with)
-- ❌ I go to work **with** bus.
-- ✅ I go to work **by** bus. (phương tiện giao thông → by, không dùng "the")
+- **Sai:** *She painted the picture by a brush.* / *I go to work with bus.*
+- **Đúng:** *She painted the picture **with** a brush.* / *I go to work **by** bus.*
+- **Vì sao:** Dụng cụ cầm tay dùng with; phương tiện đi lại dùng by (không có the).
 
-### Lỗi 5: Thêm about trước tân ngữ trực tiếp của discuss
+### Lỗi 5: Thêm about sau discuss
 
-- ❌ Let's discuss **about** this problem.
-- ✅ Let's discuss this problem. Không dùng about trước tân ngữ; vẫn có thể **discuss the problem with colleagues**.
+- **Sai:** *Let's discuss about this problem.*
+- **Đúng:** *Let's discuss this problem.*
+- **Vì sao:** "Thảo luận về" có chữ "về", nhưng discuss nhận tân ngữ trực tiếp. Vẫn nói được *discuss the problem **with** colleagues*.
 
-### Lỗi 6: Thêm giới từ trước "next/last"
+### Lỗi 6: Thêm giới từ trước next, last
 
-- ❌ I'll see you **on** next Monday.
-- ✅ I'll see you next Monday.
-- ❌ I saw her **on** last week.
-- ✅ I saw her last week.
+- **Sai:** *I'll see you on next Monday.* / *I saw her on last week.*
+- **Đúng:** *I'll see you next Monday.* / *I saw her last week.*
+- **Vì sao:** Next, last, this, every đã đủ nghĩa thời gian, không cần giới từ.
 
-## Ứng dụng trong IELTS
+<!-- learning-block: prepositions-fig-errors -->
 
-**IELTS Speaking Part 1 — mô tả nơi ở:**
+<!-- learning-block: prepositions-fig-translate -->
 
-- I live **in** a house **in** the suburbs, about 10 km **from** the city centre.
-- There's a park **next to** my building, which I love walking **through in** the evenings.
+## Dùng trong IELTS
 
-**IELTS Speaking Part 2 — mô tả sự vật:**
+### Speaking Part 1 · nơi ở
 
-- It's made **of** natural materials and decorated **with** traditional patterns.
-- I've been interested **in** photography **since** I was fifteen.
+- *I live **in** a house **in** the suburbs, about 10 km **from** the city centre.*
+- *There's a park **next to** my building, and I often walk **through** it **in** the evening.*
 
-**IELTS Writing Task 2 — kết hợp giới từ học thuật:**
+### Speaking Part 2 · mô tả đồ vật
 
-- **Despite** the challenges, many countries have succeeded **in** reducing pollution.
-- **Due to** advances **in** technology, the world has changed significantly **over** the past decade.
-- People **in** rural areas have less access **to** quality education **than** those in urban areas.
+- *It's made **of** natural materials and decorated **with** traditional patterns.*
+- *I've been interested **in** photography **since** I was fifteen.*
 
-## Bài tập luyện
+### Writing Task 2
 
-### Điền giới từ đúng: in / on / at / since
+- ***Despite** the challenges, many countries have succeeded **in** reducing pollution.*
+- *People **in** rural areas have less access **to** quality education than those **in** cities.*
 
-1. I was born ___ January.
-2. The meeting is ___ Friday morning.
-3. She goes to bed ___ 11 PM.
-4. We arrived ___ the airport two hours early.
-5. He's worked here ___ 2018.
+## Tự kiểm tra
 
-### Điền giới từ thích hợp
+<!-- learning-block: prepositions-check-1 -->
 
-1. Are you interested ___ learning guitar?
-2. She's very good ___ maths but afraid ___ public speaking.
-3. The company is famous ___ its innovative products.
-4. We need to think ___ a better solution.
-5. The flight was cancelled ___ bad weather.
+<!-- learning-block: prepositions-check-2 -->
 
-### Sửa lỗi
+<!-- learning-block: prepositions-check-3 -->
 
-1. We arrived to Tokyo at midnight.
-2. I'm really interested about this topic.
-3. She's been working here since three years.
-4. Let's discuss about the plan tomorrow.
-5. He goes to work with the subway every day.
+**Câu 4. Sửa lỗi trong hai câu sau, viết ra giấy trước rồi mới đọc đáp án.**
 
-### Đáp án
+1. *She's been working here since three years.*
+2. *He goes to work with the subway every day.*
 
-**Điền in/on/at/since:**
+Đáp án:
 
-1. in | 2. on | 3. at | 4. at | 5. since (since + mốc bắt đầu 2018, khoảng thời gian kéo dài đến nay; khác in 2018 chỉ thời điểm xảy ra sự việc)
-
-**Điền giới từ:**
-
-1. in | 2. at / of | 3. for | 4. of / about | 5. because of / due to
-
-**Sửa lỗi:**
-
-1. arrived **in** Tokyo (thành phố → in)
-2. interested **in** this topic
-3. working here **for** three years (khoảng thời gian → for, không phải since)
-4. discuss the plan (bỏ "about")
-5. goes to work **by** subway (phương tiện → by)
+1. *She's been working here **for** three years.* (khoảng thời gian dùng for; since đi với mốc bắt đầu như *since 2022*)
+2. *He goes to work **by** subway every day.* (phương tiện dùng by, không có the; nói *on the subway* cũng đúng)
 
 ## Tóm tắt nhanh
 
-**Vị trí:**
-
-- **in** = bên trong (phòng, thành phố, quốc gia)
-- **on** = trên bề mặt (bàn, đường phố, tầng)
-- **at** = tại điểm cụ thể (trường, nhà ga, địa chỉ)
-
-**Thời gian:**
-
-- **at** = giờ (at 8 AM, at night, at noon)
-- **on** = ngày / thứ (on Monday, on 5 March)
-- **in** = tháng / năm / mùa / buổi (in April, in 2024, in the morning)
-
-**Chuyển động:** to (đến) / into (vào trong) / from (từ) / through (xuyên qua)
-
-**Quan trọng:**
-
-- arrive **in** (thành phố/quốc gia) / arrive **at** (địa điểm cụ thể); arrive to + động từ nguyên mẫu là cấu trúc khác
-- Không tự thêm giới từ trước tân ngữ trực tiếp: discuss the plan, reach the station, enter the room, resemble her mother. Các cụm như discuss with colleagues / enter into an agreement vẫn hợp lệ.
-- Không dùng giới từ trước: next, last, this, every, yesterday, tomorrow
+- **Nơi chốn:** in (bên trong, thành phố, quốc gia), on (bề mặt, đường phố, tầng), at (điểm cụ thể, địa chỉ)
+- **Thời gian:** at (giờ), on (ngày, thứ), in (tháng, năm, mùa, buổi)
+- arrive **in** thành phố, quốc gia; arrive **at** địa điểm cụ thể; không dùng arrive to + nơi đến
+- Không thêm giới từ trước tân ngữ trực tiếp: discuss the plan, reach the station, enter the room
+- Không dùng giới từ trước next, last, this, every, yesterday, tomorrow
