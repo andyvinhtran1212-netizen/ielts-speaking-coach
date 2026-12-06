@@ -35,15 +35,35 @@ CORE_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
 
 # Tables introduced by optional / post-main migrations; pre-migration DBs may
 # omit them without invalidating the learner's streak.
-OPTIONAL_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
+LEARNER_OPTIONAL_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
     ("vocab_unit_attempts", "created_at"),
     ("course_lesson_progress", "opened_at"),
+)
+
+# Service-role-only optional tables (no direct authenticated SELECT RLS).
+RESTRICTED_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
     ("writing_self_practice_sessions", "submitted_at"),
+)
+
+OPTIONAL_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
+    LEARNER_OPTIONAL_STUDY_USER_SOURCES + RESTRICTED_STUDY_USER_SOURCES
 )
 
 STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
     CORE_STUDY_USER_SOURCES + OPTIONAL_STUDY_USER_SOURCES
 )
+
+# Tables whose primary/ordering key is not `id` (e.g. composite PKs).
+TABLE_KEY_COLUMNS: dict[str, str] = {
+    "course_lesson_progress": "lesson_id",
+}
+
+_PAGE_SIZE = 1000
+
+
+def table_key_column(table: str) -> str:
+    """Return the canonical key column for pagination on `table`."""
+    return TABLE_KEY_COLUMNS.get(table, "id")
 
 
 def parse_utc(value: Any) -> Optional[datetime]:
@@ -120,21 +140,30 @@ def _fetch_table_days(
     ts_col: str,
     *,
     cutoff_iso: str,
-    limit: int,
+    page_size: int = _PAGE_SIZE,
+    limit: Optional[int] = None,
 ) -> set[date]:
     days: set[date] = set()
-    res = (
-        sb.table(table)
-        .select(ts_col)
-        .eq(owner_col, owner_id)
-        .gte(ts_col, cutoff_iso)
-        .limit(limit)
-        .execute()
-    )
-    for row in res.data or []:
-        day = vn_day(row.get(ts_col))
-        if day is not None:
-            days.add(day)
+    step = min(page_size, limit) if limit else page_size
+    offset = 0
+    while True:
+        res = (
+            sb.table(table)
+            .select(ts_col)
+            .eq(owner_col, owner_id)
+            .gte(ts_col, cutoff_iso)
+            .order(ts_col, desc=True)
+            .range(offset, offset + step - 1)
+            .execute()
+        )
+        batch = res.data or []
+        for row in batch:
+            day = vn_day(row.get(ts_col))
+            if day is not None:
+                days.add(day)
+        if len(batch) < step or (limit is not None and offset + len(batch) >= limit):
+            break
+        offset += step
     return days
 
 
@@ -143,12 +172,18 @@ def collect_user_study_days(
     user_id: str,
     *,
     cutoff_iso: str,
-    limit: int = 2000,
+    limit: Optional[int] = None,
     include_student_assignments: bool = True,
+    include_restricted_sources: bool = True,
 ) -> set[date]:
     """Collect distinct Vietnam study dates across all skills for `user_id`."""
+    sources = (
+        STUDY_USER_SOURCES
+        if include_restricted_sources
+        else CORE_STUDY_USER_SOURCES + LEARNER_OPTIONAL_STUDY_USER_SOURCES
+    )
     days: set[date] = set()
-    for table, ts_col in STUDY_USER_SOURCES:
+    for table, ts_col in sources:
         try:
             days.update(
                 _fetch_table_days(
@@ -217,23 +252,34 @@ def streak_summary(days: set[date], *, today: date) -> dict[str, int]:
     return {"current_days": current, "longest_days": max(longest, current)}
 
 
+def streak_cutoff_iso(
+    *,
+    now: Optional[datetime] = None,
+    lookback_days: int = 400,
+) -> str:
+    """Earliest UTC timestamp included in streak lookback queries."""
+    return (vn_day_start_utc(now) - timedelta(days=lookback_days)).isoformat()
+
+
 def streak_for_user(
     sb: Any,
     user_id: str,
     *,
     now: Optional[datetime] = None,
     lookback_days: int = 400,
-    limit: int = 2000,
+    limit: Optional[int] = None,
     include_student_assignments: bool = True,
+    include_restricted_sources: bool = True,
 ) -> dict[str, int]:
     """Compute cross-skill Vietnam-day streak summary for `user_id`."""
-    cutoff_iso = (vn_day_start_utc(now) - timedelta(days=lookback_days)).isoformat()
+    cutoff_iso = streak_cutoff_iso(now=now, lookback_days=lookback_days)
     days = collect_user_study_days(
         sb,
         user_id,
         cutoff_iso=cutoff_iso,
         limit=limit,
         include_student_assignments=include_student_assignments,
+        include_restricted_sources=include_restricted_sources,
     )
     return streak_summary(days, today=vn_today(now))
 
@@ -244,8 +290,9 @@ def current_streak_for_user(
     *,
     now: Optional[datetime] = None,
     lookback_days: int = 400,
-    limit: int = 2000,
+    limit: Optional[int] = None,
     include_student_assignments: bool = True,
+    include_restricted_sources: bool = True,
 ) -> int:
     """Return `current_days` for `user_id` using the canonical study-day rules."""
     return streak_for_user(
@@ -255,4 +302,5 @@ def current_streak_for_user(
         lookback_days=lookback_days,
         limit=limit,
         include_student_assignments=include_student_assignments,
+        include_restricted_sources=include_restricted_sources,
     )["current_days"]

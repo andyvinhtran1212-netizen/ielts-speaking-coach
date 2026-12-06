@@ -25,6 +25,7 @@ from services.dashboard_aggregator import (
     get_dashboard_payload,
     get_dashboard_payload_concurrent,
 )
+from services.study_day_restricted import collect_restricted_study_days
 
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
@@ -71,4 +72,8 @@ async def get_dashboard_init(authorization: str | None = Header(default=None)):
     # sequential cross-region queries into ~max(section). _user_sb is the
     # per-section client factory.
     token = _bearer_token(authorization)
-    return await get_dashboard_payload_concurrent(lambda: _user_sb(token), user_id)
+    return await get_dashboard_payload_concurrent(
+        lambda: _user_sb(token),
+        user_id,
+        restricted_days_loader=lambda: collect_restricted_study_days(user_id),
+    )

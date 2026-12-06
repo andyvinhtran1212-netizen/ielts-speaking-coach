@@ -26,7 +26,7 @@ Covers all acceptance requirements:
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -34,7 +34,7 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
-from routers import listening, sessions as sessions_router, tts as tts_router
+from routers import dashboard as dashboard_router, listening, sessions as sessions_router, tts as tts_router
 from routers.admin import users_stats
 from services import (
     admin_learner_directory as directory,
@@ -48,6 +48,7 @@ from services import (
     staff_scope,
     student_home_aggregator,
     study_day,
+    study_day_restricted,
     test_data_visibility,
 )
 from test_admin_learners import DEFAULTS, U_ADMIN, _DB
@@ -225,8 +226,32 @@ def test_cross_skill_sources_and_teacher_student_parity(monkeypatch):
         {"id": "ve1", "user_id": uid, "attempted_at": "2026-06-23T01:00:00+00:00"},  # 08:00 ICT June 23
     ]
     db.rows["course_lesson_progress"] = [
-        {"id": "clp1", "user_id": uid, "opened_at": "2026-06-22T01:00:00+00:00"},    # 08:00 ICT June 22
+        {"user_id": uid, "lesson_id": "clp1", "opened_at": "2026-06-22T01:00:00+00:00"},  # 08:00 ICT June 22 (no id column)
     ]
+    orig_table = db.table
+
+    def _schema_checked_table(name: str):
+        q = orig_table(name)
+        if name == "course_lesson_progress":
+            orig_select = q.select
+            orig_order = q.order
+
+            def _checked_select(*cols, **kw):
+                joined = ",".join(str(c) for c in cols)
+                if "id" in [part.strip() for part in joined.split(",")] or joined.strip() == "id":
+                    raise RuntimeError("42703: column course_lesson_progress.id does not exist")
+                return orig_select(*cols, **kw)
+
+            def _checked_order(col, desc=False):
+                if col == "id":
+                    raise RuntimeError("42703: column course_lesson_progress.id does not exist")
+                return orig_order(col, desc=desc)
+
+            q.select = _checked_select
+            q.order = _checked_order
+        return q
+
+    db.table = _schema_checked_table
     # Admin-submitted writing essay on an unstudied day (2026-06-21) must NOT extend streak:
     db.rows["writing_essays"] = [
         {"id": "we1", "student_id": sid, "created_at": "2026-06-21T01:00:00+00:00", "status": "delivered"},
@@ -402,3 +427,133 @@ def test_sentence_lab_daily_cap_uses_vn_day(monkeypatch):
         sentence_lab_grader.enforce_daily_call_cap(uid, calls=2)
     assert exc.value.status_code == 429
     assert exc.value.detail["reset_at"] == "2026-06-28T00:00:00+07:00"
+
+
+def test_streak_pagination_exceeding_1000_rows_matches_admin_and_picks_recent_days(monkeypatch):
+    # 2026-06-27 08:00 ICT == 2026-06-27 01:00 UTC
+    now = datetime(2026, 6, 27, 1, 0, tzinfo=timezone.utc)
+    _freeze_clock(monkeypatch, now)
+    uid = str(uuid4())
+
+    class _PostgrestCappedDB(_DB):
+        """Simulates PostgREST's 1000-row response cap unless paginated via .range()."""
+
+        def table(self, name: str):
+            q = super().table(name)
+            orig_execute = q.execute
+
+            def _capped_execute():
+                res = orig_execute()
+                if len(res.data) > 1000:
+                    res.data = res.data[:1000]
+                return res
+
+            q.execute = _capped_execute
+            return q
+
+    db = _PostgrestCappedDB()
+    db.rows["users"] = [
+        {"id": uid, "email": "pag@example.test", "display_name": "Page", "role": "user",
+         "is_active": True, "last_seen_at": now.isoformat(), "created_at": "2026-01-01T00:00:00+00:00",
+         "target_band": None, "exam_date": None},
+    ]
+    # Store oldest rows FIRST so an unordered or unpaginated 1000-row read would
+    # drop the newest streak days (June 25, June 26, June 27).
+    # 1,200 reviews on June 24 (day -3), plus reviews on June 25, June 26, June 27 -> 4-day streak!
+    rows = [
+        {"id": f"old-{i:04d}", "user_id": uid,
+         "reviewed_at": (datetime(2026, 6, 24, 1, 0, tzinfo=timezone.utc) + timedelta(seconds=i)).isoformat()}
+        for i in range(1200)
+    ]
+    rows.extend([
+        {"id": "d-2", "user_id": uid, "reviewed_at": "2026-06-25T01:00:00+00:00"},
+        {"id": "d-1", "user_id": uid, "reviewed_at": "2026-06-26T01:00:00+00:00"},
+        {"id": "d-0", "user_id": uid, "reviewed_at": "2026-06-27T01:00:00+00:00"},
+    ])
+    db.rows["flashcard_review_log"] = rows
+
+    home = student_home_aggregator.get_home_summary(db, uid, name="Page", email="pag@example.test")
+    dash = dashboard_aggregator.get_dashboard_payload(db, uid)
+    monkeypatch.setattr(sessions_router, "supabase_admin", db)
+
+    async def _auth(_authz):
+        return {"id": uid}
+
+    monkeypatch.setattr(sessions_router, "get_supabase_user", _auth)
+    sess_stats = asyncio.run(sessions_router.get_session_stats(limit=10, authorization="Bearer x"))
+
+    for mod in (directory, learner_attention, staff_scope, profile, learner_care_notes):
+        monkeypatch.setattr(mod, "supabase_admin", db)
+    monkeypatch.setattr(ops_thresholds, "get", AsyncMock(return_value=dict(DEFAULTS)))
+    monkeypatch.setattr(test_data_visibility, "hide_for", lambda **_k: False)
+    person = directory.Person(user=db.rows["users"][0], student=None)
+    continuity = profile.continuity(person, now=now)
+
+    assert home["streak"]["current_days"] == 4
+    assert dash["summary"]["current_streak"] == 4
+    assert sess_stats["summary"]["current_streak"] == 4
+    assert continuity["streak_days"] == 4
+
+
+def test_dashboard_init_jwt_rls_blocked_preserves_restricted_streak(monkeypatch):
+    # 2026-06-27 08:00 ICT == 2026-06-27 01:00 UTC
+    now = datetime(2026, 6, 27, 1, 0, tzinfo=timezone.utc)
+    _freeze_clock(monkeypatch, now)
+    uid = str(uuid4())
+    sid = str(uuid4())
+
+    admin_db = _DB()
+    admin_db.rows["users"] = [
+        {"id": uid, "email": "rls@example.test", "display_name": "RLS", "role": "user",
+         "is_active": True, "last_seen_at": now.isoformat(), "created_at": "2026-01-01T00:00:00+00:00",
+         "target_band": None, "exam_date": None},
+    ]
+    admin_db.rows["students"] = [
+        {"id": sid, "user_id": uid, "student_code": "S2", "full_name": "RLS",
+         "target_band": None, "target_date": None, "archived_at": None, "created_at": "2026-01-01T00:00:00+00:00"},
+    ]
+    # Only restricted sources have activity: class_assignment_items (today) +
+    # writing_self_practice_sessions (yesterday) -> 2-day Vietnam streak.
+    admin_db.rows["class_assignment_items"] = [
+        {"id": "ca1", "student_id": sid, "submitted_at": "2026-06-27T01:00:00+00:00"},
+    ]
+    admin_db.rows["writing_self_practice_sessions"] = [
+        {"id": "wsp1", "user_id": uid, "submitted_at": "2026-06-26T16:30:00+00:00"},
+    ]
+
+    class _RlsBlockedJwtDB(_DB):
+        def table(self, name: str):
+            q = super().table(name)
+            if name in {"class_assignment_items", "writing_self_practice_sessions"}:
+                def _deny():
+                    raise RuntimeError(f"42501: permission denied for table {name}")
+                q.execute = _deny
+            return q
+
+    jwt_db = _RlsBlockedJwtDB()
+
+    async def _auth(_authz):
+        return {"id": uid}
+
+    monkeypatch.setattr(dashboard_router, "get_supabase_user", _auth)
+    monkeypatch.setattr(dashboard_router, "_user_sb", lambda _tok: jwt_db)
+    monkeypatch.setattr(study_day_restricted, "supabase_admin", admin_db)
+
+    dash_init = asyncio.run(dashboard_router.get_dashboard_init(authorization="Bearer tok"))
+    home = student_home_aggregator.get_home_summary(admin_db, uid, name="RLS", email="rls@example.test")
+
+    monkeypatch.setattr(sessions_router, "supabase_admin", admin_db)
+    monkeypatch.setattr(sessions_router, "get_supabase_user", _auth)
+    sess_stats = asyncio.run(sessions_router.get_session_stats(limit=10, authorization="Bearer tok"))
+
+    for mod in (directory, learner_attention, staff_scope, profile, learner_care_notes):
+        monkeypatch.setattr(mod, "supabase_admin", admin_db)
+    monkeypatch.setattr(ops_thresholds, "get", AsyncMock(return_value=dict(DEFAULTS)))
+    monkeypatch.setattr(test_data_visibility, "hide_for", lambda **_k: False)
+    person = directory.Person(user=admin_db.rows["users"][0], student=admin_db.rows["students"][0])
+    continuity = profile.continuity(person, now=now)
+
+    assert dash_init["summary"]["current_streak"] == 2
+    assert home["streak"]["current_days"] == 2
+    assert sess_stats["summary"]["current_streak"] == 2
+    assert continuity["streak_days"] == 2

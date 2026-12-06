@@ -241,9 +241,10 @@ def _activity(person: Person, since: datetime, until: Optional[datetime]) -> lis
                               window(supabase_admin.table(t).select(s).eq(o, uid), c).order("id")):
                 add(row.get(col), row.get(secs_col) if secs_col else None)
         for table, col in study_day.OPTIONAL_STUDY_USER_SOURCES:
+            key_col = study_day.table_key_column(table)
             try:
-                for row in _paged(lambda t=table, c=col:
-                                  window(supabase_admin.table(t).select(f"id, {c}").eq("user_id", uid), c).order("id")):
+                for row in _paged(lambda t=table, c=col, k=key_col:
+                                  window(supabase_admin.table(t).select(f"{k}, {c}").eq("user_id", uid), c).order(k)):
                     add(row.get(col))
             except Exception as exc:
                 if not study_day.is_missing_relation_error(exc):

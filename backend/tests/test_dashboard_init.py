@@ -47,6 +47,7 @@ class _Builder:
         self._table = table
         self._predicates: list = []
         self._order_calls: list = []
+        self._range_call: tuple[int, int] | None = None
         self._limit_call: int | None = None
         self._count_mode: str | None = None
         self._head: bool = False
@@ -77,6 +78,9 @@ class _Builder:
     def order(self, col, desc=False):
         self._order_calls.append((col, bool(desc))); return self
 
+    def range(self, lo, hi):
+        self._range_call = (lo, hi); return self
+
     def limit(self, n):
         self._limit_call = n; return self
 
@@ -102,6 +106,9 @@ class _Builder:
                 reverse=desc,
             )
         full_count = len(out)
+        if self._range_call is not None:
+            lo, hi = self._range_call
+            out = out[lo : hi + 1]
         if self._limit_call is not None:
             out = out[: self._limit_call]
 
