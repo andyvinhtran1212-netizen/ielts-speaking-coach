@@ -268,11 +268,6 @@ def _cached_sample_result(row: dict) -> dict:
             audio_start_s = None
             audio_end_s = None
             selection_reason = sample_meta.get("selection_reason") or "cached"
-        elif row.get("pronunciation_sample_scope") == "segment":
-            # Legacy full-test cache without assessed_scope: trust only explicit 502 DB slice bounds.
-            audio_start_s = row.get("pronunciation_sample_start_s")
-            audio_end_s = row.get("pronunciation_sample_end_s")
-            selection_reason = sample_meta.get("selection_reason") or "cached"
         else:
             # Legacy unverified full-test cache: do not assert unverified slice bounds.
             audio_start_s = None

@@ -842,7 +842,14 @@ def test_full_pronunciation_fallback_full_audio_never_reports_slice_bounds(monke
     assert "10s" not in second["samples"]["part2"]["selection_reason"]
 
 
-def test_full_pronunciation_legacy_cache_without_assessed_scope_omits_unverified_bounds(monkeypatch):
+@pytest.mark.parametrize(
+    "inline_cols",
+    [
+        {"pronunciation_sample_scope": None, "pronunciation_sample_start_s": None, "pronunciation_sample_end_s": None},
+        {"pronunciation_sample_scope": "segment", "pronunciation_sample_start_s": 41.0, "pronunciation_sample_end_s": 71.0},
+    ],
+)
+def test_full_pronunciation_legacy_cache_without_assessed_scope_omits_unverified_bounds(monkeypatch, inline_cols):
     monkeypatch.setenv("AI_KILL_SWITCH", "on")
     fb = json.dumps({"band_fc": 6.0, "band_lr": 6.0, "band_gra": 6.0, "band_p": 6.0})
     state = {
@@ -856,7 +863,7 @@ def test_full_pronunciation_legacy_cache_without_assessed_scope_omits_unverified
                 "feedback": fb, "overall_band": 6.0, "final_band_p": 6.5, "transcript_reliability": "high",
                 "pronunciation_status": "completed", "pronunciation_score": 80.0,
                 "pronunciation_fluency": 80.0, "pronunciation_accuracy": 80.0, "pronunciation_completeness": 80.0,
-                "pronunciation_sample_scope": None, "pronunciation_sample_start_s": None, "pronunciation_sample_end_s": None,
+                **inline_cols,
                 "pronunciation_payload": json.dumps({
                     "NBest": [{"PronScore": 80.0, "FluencyScore": 80.0, "AccuracyScore": 80.0, "CompletenessScore": 80.0, "Words": []}],
                     "sample_meta": {"full_test_sample": True, "part": 2, "selection_reason": "Segment 10s–45s", "audio_start_s": 10.0, "audio_end_s": 45.0},
@@ -874,7 +881,7 @@ def test_full_pronunciation_legacy_cache_without_assessed_scope_omits_unverified
     cached = _run(pron_router.assess_full_test_pronunciation(SESSION_ID, authorization="Bearer t"))
     assert cached["samples"]["part2"]["audio_start_s"] is None
     assert cached["samples"]["part2"]["audio_end_s"] is None
-    assert "10s" not in cached["samples"]["part2"]["selection_reason"]
+    assert cached["samples"]["part2"]["selection_reason"] == "Cached full-test pronunciation"
 
 
 def test_load_full_test_responses_falls_back_when_mig_502_columns_missing(monkeypatch):
