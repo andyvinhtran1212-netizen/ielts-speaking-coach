@@ -523,6 +523,30 @@ export function grammarResources(responses, categoriesPayload) {
   return scored.sort((a, b) => b.score - a.score).slice(0, 3);
 }
 
+function isGradedResponse(response) {
+  if (!response) return false;
+  const feedback = parseFeedback(response?.feedback);
+  if (!feedback || feedback?._failed === true) return false;
+  return response?.grading_status == null || response?.grading_status === 'completed';
+}
+
+function partialGradingSummary(questions, responses, isSealed) {
+  if (isSealed || !Array.isArray(questions) || questions.length === 0) return null;
+  const byQuestion = new Map(responses.map((response) => [String(response?.question_id || ''), response]));
+  let graded = 0;
+  for (const question of questions) {
+    const response = byQuestion.get(String(question?.id || '')) || null;
+    if (isGradedResponse(response)) graded += 1;
+  }
+  const total = questions.length;
+  if (graded <= 0 || graded >= total) return null;
+  return {
+    graded,
+    total,
+    notice: `Phiên này mới chấm ${graded}/${total} câu — điểm đang tính trên ${graded}/${total} câu.`,
+  };
+}
+
 export function buildSessionResult(session, categoriesPayload = null, audioItems = []) {
   const responses = Array.isArray(session?.responses) ? session.responses : [];
   const questions = Array.isArray(session?.questions) ? session.questions : [];
@@ -535,12 +559,7 @@ export function buildSessionResult(session, categoriesPayload = null, audioItems
     numeric(session?.[`band_${key}`]),
   ]));
   const hasAnyCanonicalBand = BAND_KEYS.some((key) => canonicalBands[key] != null);
-  const legacyFallbackComplete = responses.length > 0 && responses.every((response) => {
-    const feedback = parseFeedback(response?.feedback);
-    return response?.grading_status === 'completed'
-      && Boolean(feedback)
-      && feedback?._failed !== true;
-  });
+  const legacyFallbackComplete = responses.length > 0 && responses.every(isGradedResponse);
   const legacyBands = isCompleted && !hasAnyCanonicalBand && legacyFallbackComplete
     ? aggregateResponseBands(responses)
     : {};
@@ -584,6 +603,7 @@ export function buildSessionResult(session, categoriesPayload = null, audioItems
     cards: isSealed ? [] : responseCards(questions, responses, audioUrlMap),
     grammarResources: grammarResources(responses, categoriesPayload),
     topFixes: isCompleted && !isSealed ? topFixes(responses) : [],
+    partialGrading: partialGradingSummary(questions, responses, isSealed),
     reliabilityNote: isSealed ? null : reliabilityNote(responses),
   };
 }

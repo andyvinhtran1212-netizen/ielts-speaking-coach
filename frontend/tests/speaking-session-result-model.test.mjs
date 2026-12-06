@@ -466,3 +466,68 @@ describe('native session-result view model — reliability note', () => {
     assert.equal(buildSessionResult({ ...session, results_sealed: true }).reliabilityNote, null);
   });
 });
+
+describe('partial grading notice (tính trên x/y câu)', () => {
+  test('surfaces x/y graded notice for incomplete 1/5 session', () => {
+    const questions = ['q1', 'q2', 'q3', 'q4', 'q5'].map((id) => question(id));
+    const view = buildSessionResult({
+      id: 's-partial-1',
+      status: 'completed',
+      overall_band: 6,
+      questions,
+      responses: [response('q1', { overall_band: 6 })],
+    });
+    assert.equal(view.partialGrading?.graded, 1);
+    assert.equal(view.partialGrading?.total, 5);
+    assert.match(view.partialGrading?.notice || '', /tính trên 1\/5 câu/);
+  });
+
+  test('excludes failed and unanswered responses from graded count', () => {
+    const questions = ['q1', 'q2', 'q3', 'q4', 'q5'].map((id) => question(id));
+    const view = buildSessionResult({
+      id: 's-partial-2',
+      status: 'completed',
+      overall_band: 6,
+      questions,
+      responses: [
+        response('q1', { overall_band: 6 }),
+        response('q2', { _failed: true }, { grading_status: 'failed' }),
+        response('q3', { overall_band: 6 }),
+      ],
+    });
+    assert.equal(view.partialGrading?.graded, 2);
+    assert.equal(view.partialGrading?.total, 5);
+    assert.match(view.partialGrading?.notice || '', /tính trên 2\/5 câu/);
+  });
+
+  test('hides partial notice when all questions are graded, zero graded, or sealed', () => {
+    const questions = ['q1', 'q2'].map((id) => question(id));
+    const fullView = buildSessionResult({
+      id: 's-full',
+      status: 'completed',
+      overall_band: 6,
+      questions,
+      responses: [response('q1', { overall_band: 6 }), response('q2', { overall_band: 6 })],
+    });
+    assert.equal(fullView.partialGrading, null);
+
+    const zeroView = buildSessionResult({
+      id: 's-zero',
+      status: 'in_progress',
+      overall_band: null,
+      questions,
+      responses: [],
+    });
+    assert.equal(zeroView.partialGrading, null);
+
+    const sealedView = buildSessionResult({
+      id: 's-sealed',
+      status: 'completed',
+      overall_band: 6,
+      results_sealed: true,
+      questions,
+      responses: [response('q1', { overall_band: 6 })],
+    });
+    assert.equal(sealedView.partialGrading, null);
+  });
+});

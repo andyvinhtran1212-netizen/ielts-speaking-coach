@@ -953,21 +953,6 @@ async def grade_response_endpoint(
 
         word_count = len(transcript.split()) if transcript else 0
 
-        # Finding #7 (audit 2026-07-02) — personalize the grader with the
-        # learner's own target band (users.target_band) instead of the hardcoded
-        # 6.5. Best-effort: default 6.5 on any miss so grading never blocks on
-        # the profile read.
-        target_band = 6.5
-        try:
-            tb_res = await aexecute(
-                lambda db: db.table("users").select("target_band").eq("id", user_id).limit(1)
-            )
-            tb_val = (tb_res.data or [{}])[0].get("target_band")
-            if tb_val is not None:
-                target_band = float(tb_val)
-        except Exception as tb_exc:
-            logger.debug("[grading] target_band lookup skipped (non-fatal): %s", tb_exc)
-
         # Sprint 14.3 — collect orchestrator telemetry for the
         # `grading_events` audit table. The list is populated by
         # claude_grader regardless of whether grading ultimately
@@ -986,7 +971,6 @@ async def grade_response_endpoint(
                 question=question_text,
                 transcript=transcript,
                 part=part,
-                band_target=target_band,
                 mode=session_mode,
                 user_id=user_id,
                 session_id=session_id,
@@ -1181,6 +1165,12 @@ async def grade_response_endpoint(
             "length_warning":         length_warning_fires,
             "audio_duration_seconds": round(duration_sec, 2) if duration_known else None,
             "length_soft_threshold":  LENGTH_SOFT_WARNING_THRESHOLDS_SECONDS.get(part),
+            "model_used":             grading.get("model_used") if isinstance(grading, dict) else None,
+            "prompt_version":         (
+                grading.get("prompt_version")
+                if isinstance(grading, dict) and grading.get("prompt_version")
+                else getattr(claude_grader, "GRADING_PROMPT_VERSION", "speaking-v4")
+            ),
             # Structured grammar errors from services.grammar_check (Sprint 14.8;
             # named `grammar_check` to avoid collision with Sprint 14.5's
             # qualitative `grammar_issues` coaching text — both coexist).

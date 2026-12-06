@@ -128,6 +128,22 @@ it.each([
   expect(screen.queryByText(ESTIMATE)).toBeNull();
 });
 
+it('shows the partial grading notice when only x/y questions were graded', async () => {
+  api.session = session(
+    [practiceResponse('q1', { strengths: ['Rõ ràng'] })],
+    {
+      questions: ['q1', 'q2', 'q3', 'q4', 'q5'].map((id, idx) => ({
+        id,
+        question_text: `Q${idx + 1}`,
+      })),
+    },
+  );
+  render(<SessionResultBehavior />);
+
+  const notice = await screen.findByText(/tính trên 1\/5 câu/);
+  expect(notice.closest('[role="status"]')).not.toBeNull();
+});
+
 it('the teacher-graded Mock result page never labels its band as an AI estimate', () => {
   const source = readFileSync(resolve(
     process.cwd(),
