@@ -79,6 +79,14 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## K-P7 (#2948) — 2026-12-06
+
+Removes the brittle `.tsx` source-regex assertion in `frontend/tests/full-test-next-behavior.test.mjs` (`TESTPOLICY-0057`) after `frontend/app/(authed-full-test)/tests/full-test-behavior.tsx` wrapped `ordered` in `exams ? [...exams].sort(...) : []` so published mock results render even when `exams` is empty or pending. Total test files updated: `2 <= 30`.
+
+| Test file | Retired / updated check | Covered by |
+|---|---|---|
+| `frontend/tests/full-test-next-behavior.test.mjs` | Removed `.tsx` source-regex assertion `assert.match(BEHAVIOR, /const ordered = \[\.\.\.exams\]\.sort/)` (`TESTPOLICY-0057`); kept all behavioral/routing/error/XSS checks. | `frontend/tests/react/tests-published-list.test.tsx` (`orders open exams with an active my_sitting_id ahead of unstarted open exams`) |
+
 ## LEGACYJS-0075 K-52f (W5c completion) — 2026-12-06
 
 Completes `T006` by implementing the `>= 45s` `nothingSaved` mid-test alarm + `answers.length > 0` resume guard on Next `listening-test-session.tsx` / `listening-test-room.tsx` / `lib/listening-test-controller.mjs` and retiring the final student Listening legacy script `frontend/public/js/listening-test-player.js` (`2,097` lines). **Preserves** `frontend/public/js/course-listening.js` (live in `app/(authed)/course/exercises/course-behavior.tsx`). Zero `.tsx` source-regex assertions were added (`TESTPOLICY-0057`), and `sentence-split-no-lookbehind.test.mjs` / `listening-paper-layout.test.mjs` import `lib/listening-test-controller.mjs` directly without reading `.mjs` source. Total test files touched/added/retired in `K-52f`: `20 <= 30` (`15` `.test.mjs` updated + `1` `.test.mjs` retired + `2` `.test.tsx` updated + `2` Vitest files added).
