@@ -61,6 +61,31 @@ test('exits: three in order; one without a target is hidden, never a generic pag
   assert.deepEqual(resultExits({ skill: 'nope' }), []);
 });
 
+test('exits: hub next is hidden when it matches returnHref or hideHub is set', () => {
+  assert.deepEqual(
+    resultExits({ skill: 'speaking', hasAnnotations: false, retryHref: null, assignments: [], returnHref: '/speaking' }),
+    [],
+  );
+  assert.deepEqual(
+    resultExits({
+      skill: 'speaking',
+      assignments: [],
+      nextLesson: { href: '/course/learn/ielts-speaking/l1', title: 'Lesson 1' },
+      returnHref: '/speaking',
+    }).map((e) => ({ key: e.key, source: e.source })),
+    [{ key: 'next', source: 'lesson' }],
+  );
+  assert.deepEqual(
+    resultExits({
+      skill: 'speaking',
+      assignments: [],
+      returnHref: '/course/assigned',
+      hideHub: true,
+    }),
+    [],
+  );
+});
+
 const HOSTILE = [
   '//evil.example', '/\\evil.example', '/\\/evil.example', 'https://evil.example/x', 'javascript:alert(1)',
   '/a b', '/a\tb', '/a\nb', '/a\u0000b', '/a\u200bb'.replace('\u200b', '\u0085'), '/a/../b', '/./a', 'evil', '', ' /a', '/a\\b',

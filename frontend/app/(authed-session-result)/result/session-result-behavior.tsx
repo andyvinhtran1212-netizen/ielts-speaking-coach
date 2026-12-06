@@ -22,8 +22,11 @@ import { useTodayNextLesson } from '@/components/ui/result/use-today-next-lesson
 import styles from '@/components/ui/result/result-sheet.module.css';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { getAuthMeProfile, subscribeAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
+import { getBrowserJson } from '@/lib/browser-api';
+import { openClassAssignment } from '@/lib/class-assignment-open';
 import { getSessionAudioUrls, getSessionDetail } from '@/lib/session-api';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
+import { normalizeMyClassResponse } from '@/lib/my-class-model.mjs';
 import { resultExits } from '@/lib/result-next-step-model.mjs';
 import { speakingRateLimitNotice, type SpeakingRateLimitNotice } from '@/lib/speaking-error-notice.mjs';
 import {
@@ -977,8 +980,10 @@ function ResultContent({
   const [toast, setToast] = useState<ToastState>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [retryBusy, setRetryBusy] = useState(false);
+  const [openingNext, setOpeningNext] = useState(false);
   const [retryRateLimit, setRetryRateLimit] = useState<SpeakingRateLimitNotice | null>(null);
   const [activeAudio, setActiveAudio] = useState('');
+  const [classAssignments, setClassAssignments] = useState<any[] | null>(null);
   const nextLesson = useTodayNextLesson(!view.isClassTask && learnerV2Enabled);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const blobUrls = useRef(new Set<string>());
@@ -986,12 +991,53 @@ function ResultContent({
   const audioDownloads = useRef(new Set<string>());
   const pdfInFlight = useRef(false);
   const retryInFlight = useRef(false);
+  const openingNextInFlight = useRef(false);
   const retryRequestId = useRef('');
   const alive = useRef(true);
 
   const showToast = useCallback((message: string) => {
     setToast({ id: Date.now(), message });
   }, []);
+
+  useEffect(() => {
+    if (!view.isClassTask) {
+      setClassAssignments(null);
+      return undefined;
+    }
+    const abort = new AbortController();
+    (async () => {
+      try {
+        const raw = await getBrowserJson('/api/class/me', undefined, abort.signal);
+        const parsed = normalizeMyClassResponse(raw);
+        if (abort.signal.aborted) return;
+        const rows = parsed?.hasClass && Array.isArray(parsed.assignments)
+          ? parsed.assignments.filter((row: any) => row && row.itemId !== view.classTaskItemId)
+          : null;
+        setClassAssignments(rows);
+      } catch {
+        if (!abort.signal.aborted) setClassAssignments(null);
+      }
+    })();
+    return () => abort.abort();
+  }, [view.isClassTask, view.classTaskItemId]);
+
+  const openNextAssignment = useCallback(async (row: any) => {
+    if (openingNextInFlight.current) return;
+    openingNextInFlight.current = true;
+    setOpeningNext(true);
+    try {
+      await openClassAssignment(row, {
+        router: { push: (href: string) => { window.location.assign(href); } },
+        isCurrent: () => alive.current,
+      });
+    } catch (caught) {
+      if (!alive.current) return;
+      showToast(`Không mở được bài tiếp theo: ${messageOf(caught)}`);
+    } finally {
+      openingNextInFlight.current = false;
+      if (alive.current) setOpeningNext(false);
+    }
+  }, [showToast]);
 
   useEffect(() => {
     alive.current = true;
@@ -1262,11 +1308,7 @@ function ResultContent({
         </button>
         <Link href={view.returnHref} className="btn-secondary result-icon-btn">▦ {view.returnLabel}</Link>
         {view.mode === 'test_full' ? (
-          <a href="/tests" className="btn-secondary result-icon-btn">↻ Làm lại Full Test</a>
-        ) : view.isClassTask ? (
-          <button className="btn-secondary result-icon-btn" disabled={retryBusy} onClick={retry} type="button">
-            ↻ {retryBusy ? 'Đang tạo phiên…' : 'Luyện lại chủ đề này'}
-          </button>
+          <Link href="/speaking?tab=fulltest" className="btn-secondary result-icon-btn">↻ Làm lại Full Test</Link>
         ) : null}
       </div>
 
@@ -1288,16 +1330,32 @@ function ResultContent({
           />
         ) : null;
 
-        if (view.isClassTask) {
-          return retryAlert ? <div className={`av2-root ${styles.embed} pb-8`}>{retryAlert}</div> : null;
-        }
-
-        const baseExits = resultExits({
+        const assignmentHref = (row: { itemId?: string }) => (
+          row?.itemId ? `/course/assigned?item=${encodeURIComponent(row.itemId)}` : null
+        );
+        const baseExits = (resultExits({
           skill: 'speaking',
           hasAnnotations: false,
           retryHref: null,
-          nextLesson,
-        }) as ResultExit[];
+          assignments: view.isClassTask ? classAssignments : null,
+          assignmentHref: view.isClassTask ? assignmentHref : undefined,
+          nextLesson: view.isClassTask ? null : nextLesson,
+          returnHref: view.returnHref,
+          hideHub: view.isClassTask,
+        }) as Array<ResultExit & { source?: string }>).map((exit) => {
+          if (exit.source !== 'assignment' || !Array.isArray(classAssignments)) return exit;
+          const row = classAssignments.find((item: any) => assignmentHref(item) === exit.href);
+          if (!row) return exit;
+          return {
+            key: exit.key,
+            label: exit.label,
+            detail: exit.detail,
+            onClick: () => void openNextAssignment(row),
+            disabled: openingNext,
+            loading: openingNext,
+            loadingLabel: 'Đang mở…',
+          } satisfies ResultExit;
+        });
         const exits: ResultExit[] = view.mode === 'test_full'
           ? baseExits
           : [
@@ -1311,6 +1369,10 @@ function ResultContent({
               },
               ...baseExits,
             ];
+
+        if (exits.length === 0) {
+          return retryAlert ? <div className={`av2-root ${styles.embed} pb-8`}>{retryAlert}</div> : null;
+        }
 
         return (
           <div className={`av2-root ${styles.embed} ${styles.embedNext} pb-8`}>
