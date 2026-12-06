@@ -104,6 +104,7 @@ export function WritingShell() {
               <button id="tab-essays" type="button" className="tab-btn">
                 📝 Bài đã nộp
                 <span id="essays-count" className="ml-1 text-xs text-gray-500"></span>
+                <span id="essays-new-badge" className="essay-new-badge ml-1 hidden"></span>
               </button>
               <button id="tab-tips" type="button" className="tab-btn">
                 💡 Mẹo viết

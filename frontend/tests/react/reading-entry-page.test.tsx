@@ -64,6 +64,8 @@ it.each([
   ['?assignment_id=a-7', true],
   ['?essay_id=e-1', true],
   ['?session_id=s-1', true],
+  ['?tab=essays&filter=pending', true],
+  ['?tab=prompt-bank', true],
   ['?assignment_id=', false],
   ['?hub=1', false],
   ['', false],

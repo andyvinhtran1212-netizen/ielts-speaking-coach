@@ -153,14 +153,14 @@ function createModalState(page: PageState): ModalState {
 
 /** Status mapping (Sprint 19.1A): 6 backend states → 4 UI states. */
 const STATUS_CONFIG: Record<string, { text: string; pill: string; clickable: boolean }> = {
-  pending:   { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
-  submitted: { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
-  grading:   { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
-  graded:    { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
-  reviewed:  { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
-  delivered: { text: '✓ Đã chấm',  pill: 'pill-green', clickable: true  },
+  pending:   { text: '⏳ Chờ chấm',   pill: 'pill-wait',  clickable: true  },
+  submitted: { text: '⏳ Chờ chấm',   pill: 'pill-wait',  clickable: true  },
+  grading:   { text: '⏳ Chờ chấm',   pill: 'pill-wait',  clickable: true  },
+  graded:    { text: '⏳ Đang duyệt', pill: 'pill-wait',  clickable: true  },
+  reviewed:  { text: '⏳ Đang duyệt', pill: 'pill-wait',  clickable: true  },
+  delivered: { text: '✓ Đã chấm',    pill: 'pill-green', clickable: true  },
   failed:    { text: '⚠ Lỗi, liên hệ giáo viên', pill: 'pill-red', clickable: false },
-  flagged:   { text: '⚠ Bị đánh dấu', pill: 'pill-amber', clickable: false },
+  flagged:   { text: '⚠ Bị đánh dấu', pill: 'pill-amber', clickable: true  },
 };
 
 const TASK_LABELS: Record<string, string> = {
@@ -721,7 +721,7 @@ function attachEssayDownloadListeners() {
 }
 
 function wireEssayFilterTabs(ps: PageState, on: ListenerRegistrar) {
-  const btns = document.querySelectorAll<HTMLElement>('.essay-filter-btn');
+  const btns = document.querySelectorAll<HTMLElement>('.essay-filter-btn[data-filter]');
   btns.forEach((btn) => {
     on(btn, 'click', () => {
       const f = btn.getAttribute('data-filter');
@@ -2303,13 +2303,25 @@ async function loadEssays(api: any, ms: ModalState): Promise<boolean> {
     if (ps.dead || ps.generation !== generation) return true;
     if (!data) throw new Error('empty response');
     if (data.student) renderStudent(data.student);
-    renderEssays(data.essays || [], ps);
+    const essays = data.essays || [];
+    renderEssays(essays, ps);
     const countEl = $('essays-count');
-    const n = (data.essays || []).length;
+    const n = essays.length;
     if (countEl) countEl.textContent = n ? '(' + n + ')' : '';
+    const newBadgeEl = $('essays-new-badge');
+    if (newBadgeEl) {
+      const newCount = essays.filter((e: any) => Boolean(e?.has_new_feedback)).length;
+      newBadgeEl.textContent = newCount ? newCount + ' mới' : '';
+      newBadgeEl.classList.toggle('hidden', newCount === 0);
+    }
     return true;
   } catch (err: any) {
     if (ps.dead || ps.generation !== generation) return true;
+    const newBadgeEl = $('essays-new-badge');
+    if (newBadgeEl) {
+      newBadgeEl.textContent = '';
+      newBadgeEl.classList.add('hidden');
+    }
     const list = $('essays-list');
     if (list) {
       list.innerHTML = isWritingUnassignedProfileError(err)
@@ -2518,7 +2530,10 @@ export function WritingBehavior() {
     ps.tipsLoaded = false;
     ps.allPrompts = [];
     ps.pbRendered = false;
-    ps.tipFilter = 'all'; ps.tipTypeFilter = 'all'; ps.pbFilter = 'all';
+    ps.tipFilter = 'all'; ps.tipTypeFilter = 'all'; ps.pbFilter = 'all'; ps.currentFilter = 'all';
+    document.querySelectorAll('.essay-filter-btn[data-filter]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.getAttribute('data-filter') === 'all');
+    });
     ps.contentNavigation?.dispose(); ps.contentNavigation = null;
     ['tips-list', 'pb-list', 'tip-modal-body'].forEach(id => $(id)?.replaceChildren());
     hide('tip-modal');
@@ -2528,10 +2543,11 @@ export function WritingBehavior() {
     // momentary cross-account disclosure.
     $('content')?.classList.add('wd-permissions-pending');
     hide('writing-preview-banner');
-    ['assignments-count', 'essays-count'].forEach((id) => {
+    ['assignments-count', 'essays-count', 'essays-new-badge'].forEach((id) => {
       const el = $(id);
       if (el) el.textContent = '';
     });
+    $('essays-new-badge')?.classList.add('hidden');
     document.getElementById(RETAINED_DRAFTS_ID)?.remove();
     const assignmentsList = $('assignments-list');
     const essaysList = $('essays-list');
@@ -2726,6 +2742,17 @@ export function WritingBehavior() {
           if (!ok || !isCurrent()) return ok;
           api = (window as any).api;
           wire();
+          const initialParams = new URLSearchParams(window.location.search);
+          if (initialParams.get('tab') === 'essays') {
+            const requestedFilter = initialParams.get('filter');
+            if (requestedFilter && ['all', 'delivered', 'pending', 'flagged'].includes(requestedFilter)) {
+              ps.currentFilter = requestedFilter;
+              document.querySelectorAll('.essay-filter-btn[data-filter]').forEach((btn) => {
+                btn.classList.toggle('is-active', btn.getAttribute('data-filter') === requestedFilter);
+              });
+            }
+            setTabActive('essays', ps, api);
+          }
           return true;
         },
         load: async () => {
