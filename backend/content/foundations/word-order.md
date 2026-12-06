@@ -119,7 +119,7 @@ learning_blocks:
           error: "Where you live?"
         right:
           fix: "Where do you live?"
-        reason_vi: Câu hỏi Wh cần trợ động từ đứng trước chủ ngữ.
+        reason_vi: Với câu hỏi Wh mà từ để hỏi không làm chủ ngữ (như câu where này), cần trợ động từ đứng trước chủ ngữ.
   - id: word-order-check-1
     type: check
     kind: microcheck

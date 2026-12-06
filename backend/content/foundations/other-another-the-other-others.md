@@ -143,7 +143,7 @@ learning_blocks:
     kind: microcheck
     eyebrow: Tự kiểm tra · câu 3
     title: Phần còn lại đã biết
-    prompt: Eight people were invited. Three arrived on time; ___ came after the meeting had started.
+    prompt: "Eight people were invited. Three arrived on time; ___ came after the meeting had started. (Choose the phrase that explicitly refers to all five remaining guests.)"
     options:
       - text: others
         feedback: Chưa đúng. Đây là toàn bộ năm người còn lại đã xác định, nên cần the.
