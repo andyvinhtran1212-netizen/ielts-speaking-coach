@@ -147,13 +147,7 @@ export function GrammarLearningDashboard() {
 
   if (state === 'loading') return <div className={s.loading} role="status" aria-label="Đang tải lộ trình" />;
   if (state === 'guest') {
-    const rawNext = typeof window === 'undefined'
-      ? '/grammar?mode=learning'
-      : `${window.location.pathname}${window.location.search}`;
-    const loginHref = grammarLoginHref(
-      rawNext === '/grammar' ? '/grammar?mode=learning' : rawNext,
-      '/grammar?mode=learning',
-    );
+    const loginHref = grammarLoginHref(grammarModeHref({ mode: 'learning' }));
     return (
       <div className={`gw-personal-empty ${s.callout}`}>
         <span className={`gw-personal-orbit ${s.orbit}`} aria-hidden="true">◎</span>

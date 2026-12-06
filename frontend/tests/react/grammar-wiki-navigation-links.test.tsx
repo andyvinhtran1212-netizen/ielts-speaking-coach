@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ArticleBehavior } from '@/app/(public-content)/grammar/[category]/[slug]/article-behavior';
-import { GrammarLearningDashboard } from '@/app/(public-content)/grammar/grammar-home-mode';
+import { GrammarLearningDashboard, GrammarModeSwitcher } from '@/app/(public-content)/grammar/grammar-home-mode';
 import { PersonalRoadmap } from '@/app/(public-content)/grammar/roadmap/personal-roadmap';
 import { QuizPlayer } from '@/app/(authed-quiz-player)/quiz/quiz-player';
 
@@ -53,14 +53,22 @@ describe('S-010: Empty Grammar Personal Roadmap points to Grammar Exercises', ()
 });
 
 describe('S-012: Grammar Wiki & Roadmap login links preserve safe next=', () => {
-  it('sets ?next=/grammar?mode=learning on guest Learning tab CTA', async () => {
-    window.history.replaceState(null, '', '/grammar?mode=learning');
+  it('sets ?next=/grammar?mode=learning on guest Learning tab CTA even when switching from ?xem=az', async () => {
+    window.history.replaceState(null, '', '/grammar?xem=az');
+    scope.params = new URLSearchParams('xem=az');
     (window as any).getSupabase = () => ({
       auth: { getSession: async () => ({ data: { session: null } }) },
     });
     (window as any).api = { getWith: vi.fn() };
 
-    render(<GrammarLearningDashboard />);
+    const view = render(
+      <GrammarModeSwitcher reference={<div>Tra cứu</div>} learning={<GrammarLearningDashboard />} />,
+    );
+    fireEvent.click(screen.getByRole('tab', { name: /Học & luyện/ }));
+    scope.params = new URLSearchParams(window.location.search);
+    view.rerender(
+      <GrammarModeSwitcher reference={<div>Tra cứu</div>} learning={<GrammarLearningDashboard />} />,
+    );
     const link = await screen.findByRole('link', { name: /Đăng nhập/ });
     expect(link.getAttribute('href')).toBe('/login?next=%2Fgrammar%3Fmode%3Dlearning');
   });
