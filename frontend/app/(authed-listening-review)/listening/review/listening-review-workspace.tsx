@@ -222,10 +222,6 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, webExplana
   const neutral = answerState === 'self_check';
   const webExplanation = item.self_check ? null : item.web_explanation_object;
   const vocab = splitReviewVocabRows(solution.vocab_focus || solution.vocab);
-  const vocabContextSentence = extractReviewContextSentence({
-    script: solution.script,
-    prompt: item.prompt,
-  });
   const hasSolutionDetail = Boolean(solution.translation_vi || vocab.length || solution.paraphrase
     || solution.why_correct || solution.script || solution.trap || webExplanation);
   const win = item.audio_window;
@@ -298,19 +294,20 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, webExplana
             getAudioPosition={getAudioPosition}
             correctionRequired={item.correct === false}
             vocabBank={vocabBank}
-            contextSentence={vocabContextSentence}
+            script={solution.script}
           />
         : hasSolutionDetail ? <>
         <SolutionSection label="Dịch đoạn chứa đáp án">{solution.translation_vi ? <p>{inlineNodes(solution.translation_vi)}</p> : null}</SolutionSection>
         <SolutionSection label="Từ vựng">{vocab.length ? <ul className="lr-sol__bullets">{vocab.map((row, index) => {
           const entry = parseReviewVocabEntry(row);
+          const rowContext = extractReviewContextSentence(entry.headword, { script: solution.script });
           return <li key={`${index}-${row}`} className={vocabBank && entry.headword ? 'lr-sol__vocab-row' : undefined}>
             <span>{inlineNodes(row)}</span>
             <ReviewVocabSaveButton
-              key={`${entry.headword}-${vocabContextSentence || ''}`}
+              key={`${entry.headword}-${rowContext || ''}`}
               bank={vocabBank}
               entry={entry}
-              contextSentence={vocabContextSentence}
+              contextSentence={rowContext}
             />
           </li>;
         })}</ul> : null}</SolutionSection>

@@ -16,13 +16,29 @@ _USER_ID = "00000000-0000-0000-0000-000000000011"
 
 
 class _FakeTable:
-    def __init__(self, rows: list[dict], *, fail_update: bool = False):
+    def __init__(
+        self,
+        rows: list[dict],
+        *,
+        fail_update: bool = False,
+        default_limit: int | None = None,
+        support_ilike: bool = True,
+    ):
         self._rows = rows
         self._fail_update = fail_update
+        self._default_limit = default_limit
+        self._support_ilike = support_ilike
         self._op = "select"
-        self._filters: list[tuple[str, object]] = []
+        self._filters: list[tuple[str, str, object]] = []
+        self._order_col: str | None = None
+        self._range: tuple[int, int] | None = None
         self._patch: dict = {}
         self._insert_row: dict = {}
+
+    def __getattr__(self, name: str):
+        if name == "ilike" and not self._support_ilike:
+            raise AttributeError(name)
+        raise AttributeError(name)
 
     def select(self, *_a, **_k):
         self._op = "select"
@@ -39,8 +55,48 @@ class _FakeTable:
         return self
 
     def eq(self, col: str, val: object):
-        self._filters.append((col, val))
+        self._filters.append(("eq", col, val))
         return self
+
+    def ilike(self, col: str, pattern: str):
+        self._filters.append(("ilike", col, pattern))
+        return self
+
+    def order(self, col: str, **_k):
+        self._order_col = col
+        return self
+
+    def range(self, start: int, end: int):
+        self._range = (start, end)
+        return self
+
+    def _matches(self, row: dict) -> bool:
+        for kind, col, val in self._filters:
+            if kind == "eq" and row.get(col) != val:
+                return False
+            if kind == "ilike":
+                # Simulate PostgreSQL ILIKE with backslash escaping.
+                import re
+                escaped = str(val)
+                regex_parts: list[str] = ["^"]
+                i = 0
+                while i < len(escaped):
+                    ch = escaped[i]
+                    if ch == "\\" and i + 1 < len(escaped):
+                        regex_parts.append(re.escape(escaped[i + 1]))
+                        i += 2
+                        continue
+                    if ch == "%":
+                        regex_parts.append(".*")
+                    elif ch == "_":
+                        regex_parts.append(".")
+                    else:
+                        regex_parts.append(re.escape(ch))
+                    i += 1
+                regex_parts.append("$")
+                if not re.match("".join(regex_parts), str(row.get(col) or ""), re.IGNORECASE):
+                    return False
+        return True
 
     def execute(self):
         if self._op == "insert":
@@ -60,11 +116,14 @@ class _FakeTable:
             return SimpleNamespace(data=[saved])
 
         if self._op == "select":
-            matched = [
-                dict(r)
-                for r in self._rows
-                if all(r.get(col) == val for col, val in self._filters)
-            ]
+            matched = [dict(r) for r in self._rows if self._matches(r)]
+            if self._order_col:
+                matched.sort(key=lambda r: str(r.get(self._order_col) or ""))
+            if self._range is not None:
+                start, end = self._range
+                matched = matched[start : end + 1]
+            elif self._default_limit is not None:
+                matched = matched[: self._default_limit]
             return SimpleNamespace(data=matched)
 
         if self._op == "update":
@@ -72,7 +131,7 @@ class _FakeTable:
                 raise Exception('relation "user_vocabulary" update error')
             updated = []
             for r in self._rows:
-                if all(r.get(col) == val for col, val in self._filters):
+                if self._matches(r):
                     r.update(self._patch)
                     updated.append(dict(r))
             return SimpleNamespace(data=updated)
@@ -81,20 +140,46 @@ class _FakeTable:
 
 
 class _FakeSb:
-    def __init__(self, rows: list[dict], *, fail_update: bool = False):
+    def __init__(
+        self,
+        rows: list[dict],
+        *,
+        fail_update: bool = False,
+        default_limit: int | None = None,
+        support_ilike: bool = True,
+    ):
         self._rows = rows
         self._fail_update = fail_update
+        self._default_limit = default_limit
+        self._support_ilike = support_ilike
 
     def table(self, name: str):
         assert name == "user_vocabulary"
-        return _FakeTable(self._rows, fail_update=self._fail_update)
+        return _FakeTable(
+            self._rows,
+            fail_update=self._fail_update,
+            default_limit=self._default_limit,
+            support_ilike=self._support_ilike,
+        )
 
 
-def _setup(monkeypatch, rows: list[dict], *, fail_update: bool = False):
+def _setup(
+    monkeypatch,
+    rows: list[dict],
+    *,
+    fail_update: bool = False,
+    default_limit: int | None = None,
+    support_ilike: bool = True,
+):
     async def _auth(_authorization):
         return {"id": _USER_ID}
 
-    sb = _FakeSb(rows, fail_update=fail_update)
+    sb = _FakeSb(
+        rows,
+        fail_update=fail_update,
+        default_limit=default_limit,
+        support_ilike=support_ilike,
+    )
     monkeypatch.setattr(vb, "_require_auth", _auth)
     monkeypatch.setattr(vb, "_vocab_bank_enabled", lambda _uid: True)
     monkeypatch.setattr(vb, "_token_from_header", lambda _a: "tok")
@@ -291,3 +376,61 @@ async def test_overlong_headword_returns_422_and_db_failure_masks_detail(monkeyp
         )
     assert db_err.value.status_code == 500
     assert "user_vocabulary" not in str(db_err.value.detail)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("support_ilike", [True, False])
+async def test_duplicate_found_beyond_1000_rows_with_mixed_case_and_wildcards(monkeypatch, support_ilike):
+    rows = [
+        {
+            "id": f"v-{i:04d}",
+            "user_id": _USER_ID,
+            "headword": f"word-{i:04d}",
+            "context_sentence": f"Context {i}",
+            "is_archived": False,
+        }
+        for i in range(1200)
+    ]
+    rows.append(
+        {
+            "id": "v-1201-target",
+            "user_id": _USER_ID,
+            "headword": "Alleviate_Risk",
+            "context_sentence": "Old sentence before page cap.",
+            "definition_vi": "giảm nhẹ rủi ro",
+            "category": "topic",
+            "lemma": "alleviate_risk",
+            "is_archived": False,
+            "is_pending": False,
+            "is_skipped": False,
+        }
+    )
+    # Distractor matching `_` wildcard if unescaped!
+    rows.insert(
+        0,
+        {
+            "id": "v-0000-wildcard-trap",
+            "user_id": _USER_ID,
+            "headword": "alleviateXrisk",
+            "context_sentence": "Trap sentence.",
+            "is_archived": False,
+        },
+    )
+    _setup(monkeypatch, rows, default_limit=1000, support_ilike=support_ilike)
+
+    resp = await vb.add_vocab_manual(
+        vb.VocabManualAddRequest(
+            headword="ALLEVIATE_risk",
+            context_sentence="New policy measures alleviate_risk across sectors.",
+        ),
+        authorization="Bearer t",
+    )
+
+    assert isinstance(resp, JSONResponse)
+    assert resp.status_code == 200
+    payload = json.loads(resp.body.decode("utf-8"))
+    assert payload["id"] == "v-1201-target"
+    assert payload["already_saved"] is True
+    assert payload["context_sentence"] == "New policy measures alleviate_risk across sectors."
+    assert rows[-1]["context_sentence"] == "New policy measures alleviate_risk across sectors."
+    assert rows[0]["context_sentence"] == "Trap sentence."

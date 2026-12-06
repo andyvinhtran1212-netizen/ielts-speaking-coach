@@ -189,7 +189,8 @@ export function WebExplanationPanel({
   getAudioPosition,
   correctionRequired = true,
   vocabBank = null,
-  contextSentence = null,
+  sourceExcerpt = null,
+  script = null,
 }: {
   object: any;
   skill: Skill;
@@ -204,7 +205,8 @@ export function WebExplanationPanel({
   getAudioPosition?: () => number | null;
   correctionRequired?: boolean;
   vocabBank?: ReviewVocabBankController | null;
-  contextSentence?: string | null;
+  sourceExcerpt?: unknown;
+  script?: unknown;
 }) {
   const explanation = object?.explanation || {};
   const answer = object?.item?.answer;
@@ -241,12 +243,9 @@ export function WebExplanationPanel({
     () => splitReviewVocabRows(explanation.vocabulary),
     [explanation.vocabulary],
   );
-  const vocabContextSentence = useMemo(
-    () => extractReviewContextSentence({
-      evidenceQuote: sourceRows[0]?.quote,
-      scriptExtract: explanation.script_extract,
-    }) || contextSentence || null,
-    [contextSentence, explanation.script_extract, sourceRows],
+  const evidenceQuotes = useMemo(
+    () => sourceRows.map((row) => row.quote).filter(Boolean),
+    [sourceRows],
   );
   const [localEvidence, setLocalEvidence] = useState<EvidenceSelection | null>(evidenceSelection);
   const [correctedAnswer, setCorrectedAnswer] = useState('');
@@ -405,13 +404,19 @@ export function WebExplanationPanel({
           ? <p>{inlineNodes(vocabRows[0])}</p>
           : vocabRows.length ? <ul className="wex-list">{vocabRows.map((row, index) => {
               const entry = parseReviewVocabEntry(row);
+              const rowContext = extractReviewContextSentence(entry.headword, {
+                evidenceQuotes,
+                scriptExtract: explanation.script_extract,
+                sourceExcerpt,
+                script,
+              });
               return <li key={`${index}-${row}`} className={vocabBank && entry.headword ? 'wex-vocab-item' : undefined}>
                 <span>{inlineNodes(row)}</span>
                 <ReviewVocabSaveButton
-                  key={`${entry.headword}-${vocabContextSentence || ''}`}
+                  key={`${entry.headword}-${rowContext || ''}`}
                   bank={vocabBank}
                   entry={entry}
-                  contextSentence={vocabContextSentence}
+                  contextSentence={rowContext}
                 />
               </li>;
             })}</ul> : null}

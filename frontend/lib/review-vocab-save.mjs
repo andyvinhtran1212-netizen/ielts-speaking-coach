@@ -110,6 +110,13 @@ export function parseReviewVocabEntry(raw) {
   };
 }
 
+function capSnippet(text) {
+  if (text.length > 500) {
+    return `${text.slice(0, 497).replace(/\s+\S*$/, '').trim()}…`;
+  }
+  return text;
+}
+
 function cleanSnippet(value) {
   let text = String(value ?? '')
     .replace(/```/g, '')
@@ -128,25 +135,64 @@ function cleanSnippet(value) {
     const inner = text.slice(1, -1).trim();
     if (inner && !inner.includes('"')) text = inner;
   }
-  if (text.length > 500) {
-    text = `${text.slice(0, 497).replace(/\s+\S*$/, '').trim()}…`;
-  }
   return text;
 }
 
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function headwordAppearsInSentence(headword, sentence) {
+  const cleanWord = String(headword ?? '').replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim();
+  const cleanSent = String(sentence ?? '').replace(/[’‘]/g, "'");
+  if (!cleanWord || !cleanSent) return false;
+  const pattern = new RegExp(`(?:^|[^a-zA-Z0-9])${escapeRegExp(cleanWord)}(?=$|[^a-zA-Z0-9])`, 'i');
+  return pattern.test(cleanSent);
+}
+
+function splitCandidateSentences(snippet) {
+  const parts = snippet
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9“"'(])/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return parts.length > 1 ? parts : [snippet];
+}
+
 /**
- * Pick the cleanest original passage/transcript sentence for `context_sentence`.
+ * Pick the cleanest original passage/transcript sentence that actually contains
+ * `headword` for `context_sentence`. Never falls back to question `prompt`,
+ * and returns `null` when no source sentence mentions `headword` so an unrelated
+ * excerpt never overwrites an existing valid context sentence.
  */
-export function extractReviewContextSentence({
-  evidenceQuote = null,
-  sourceExcerpt = null,
-  script = null,
-  scriptExtract = null,
-  prompt = null,
-} = {}) {
-  for (const candidate of [evidenceQuote, sourceExcerpt, script, scriptExtract, prompt]) {
-    const cleaned = cleanSnippet(candidate);
-    if (cleaned) return cleaned;
+export function extractReviewContextSentence(
+  headword,
+  {
+    evidenceQuotes = [],
+    evidenceQuote = null,
+    sourceExcerpt = null,
+    script = null,
+    scriptExtract = null,
+  } = {},
+) {
+  if (!headword || !String(headword).trim()) return null;
+  const candidates = [
+    ...(Array.isArray(evidenceQuotes) ? evidenceQuotes : []),
+    evidenceQuote,
+    sourceExcerpt,
+    script,
+    scriptExtract,
+  ];
+  for (const raw of candidates) {
+    const cleaned = cleanSnippet(raw);
+    if (!cleaned) continue;
+    for (const sentence of splitCandidateSentences(cleaned)) {
+      if (headwordAppearsInSentence(headword, sentence)) {
+        return capSnippet(sentence);
+      }
+    }
+    if (headwordAppearsInSentence(headword, cleaned)) {
+      return capSnippet(cleaned);
+    }
   }
   return null;
 }

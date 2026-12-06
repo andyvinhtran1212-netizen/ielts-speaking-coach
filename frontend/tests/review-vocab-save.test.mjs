@@ -76,27 +76,35 @@ describe('review-vocab-save model', () => {
     assert.equal(parseReviewVocabEntry(`${'word '.repeat(25)}= too long`).headword, '');
   });
 
-  test('extracts clean verbatim context_sentence from Reading excerpts, Listening scripts, and Cambridge evidence quotes', () => {
+  test('extracts per-headword verbatim context_sentence and returns null when source has no match or only prompt exists', () => {
     assert.equal(
-      extractReviewContextSentence({
+      extractReviewContextSentence('mind of its own', {
         evidenceQuote: '"these could behave like a single \'brain\' with a mind of its own, and with goals that may be contrary to human welfare."',
         sourceExcerpt: 'Fallback excerpt',
       }),
       "these could behave like a single 'brain' with a mind of its own, and with goals that may be contrary to human welfare.",
     );
 
+    // Multi-sentence script selects only the sentence containing the headword.
+    const twoSentenceScript = '```\n[M1]\nAt the [stress:weekend], most stores (Q12) stop serving lunch. Light pollution also affects migratory birds.\n```';
     assert.equal(
-      extractReviewContextSentence({
-        script: '```\n[M1]\nAt the [stress:weekend], most stores (Q12) stop serving lunch.\n```',
-        prompt: 'Fallback prompt',
-      }),
+      extractReviewContextSentence('stop serving', { script: twoSentenceScript }),
       'At the weekend, most stores stop serving lunch.',
     );
-
     assert.equal(
-      extractReviewContextSentence({
-        prompt: '(see summary above)',
+      extractReviewContextSentence('light pollution', { script: twoSentenceScript }),
+      'Light pollution also affects migratory birds.',
+    );
+
+    // Unmatched word must NOT inherit another word's excerpt; prompt-only has no source sentence.
+    assert.equal(
+      extractReviewContextSentence('stressor', {
+        sourceExcerpt: 'Bleaching is the cumulative result of stress, of which elevated sea temperature is by far the most important.',
       }),
+      null,
+    );
+    assert.equal(
+      extractReviewContextSentence('elevated', {}),
       null,
     );
   });

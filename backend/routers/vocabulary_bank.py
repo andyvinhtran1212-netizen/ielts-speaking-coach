@@ -950,6 +950,65 @@ async def get_vocab_detail(
 # ── POST / — Manual Add ───────────────────────────────────────────────────────
 
 
+_DUP_LOOKUP_PAGE_SIZE = 1000
+
+
+def _escape_ilike_literal(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _find_existing_non_archived_vocab(sb, user_id: str, headword: str) -> dict | None:
+    """Locate the non-archived row owning `lower(headword)` in `user_vocabulary`.
+
+    Uses an exact case-insensitive DB `ilike` filter first (independent of
+    PostgREST's 1000-row default cap), and falls back to ordered range
+    pagination for simple test doubles or edge cases.
+    """
+    target = headword.lower()
+    base_query = (
+        sb.table("user_vocabulary")
+        .select("*")
+        .eq("user_id", user_id)
+        .eq("is_archived", False)
+    )
+    if hasattr(base_query, "ilike"):
+        rows = (
+            base_query.ilike("headword", _escape_ilike_literal(headword))
+            .execute()
+            .data
+            or []
+        )
+        match = next(
+            (r for r in rows if (r.get("headword") or "").strip().lower() == target),
+            None,
+        )
+        if match is not None:
+            return match
+        return None
+
+    offset = 0
+    while True:
+        q = (
+            sb.table("user_vocabulary")
+            .select("*")
+            .eq("user_id", user_id)
+            .eq("is_archived", False)
+        )
+        has_pagination = hasattr(q, "order") and hasattr(q, "range")
+        if has_pagination:
+            q = q.order("id").range(offset, offset + _DUP_LOOKUP_PAGE_SIZE - 1)
+        batch = q.execute().data or []
+        match = next(
+            (r for r in batch if (r.get("headword") or "").strip().lower() == target),
+            None,
+        )
+        if match is not None:
+            return match
+        if not has_pagination or len(batch) < _DUP_LOOKUP_PAGE_SIZE:
+            return None
+        offset += _DUP_LOOKUP_PAGE_SIZE
+
+
 def _upsert_duplicate_manual_vocab(
     sb,
     *,
@@ -969,20 +1028,7 @@ def _upsert_duplicate_manual_vocab(
     rejecting with 409, unhides pending/skipped rows on explicit save, and
     backfills blank definition/category/lemma fields. Returns `(row, already_saved)`.
     """
-    existing_rows = (
-        sb.table("user_vocabulary")
-        .select("*")
-        .eq("user_id", user_id)
-        .eq("is_archived", False)
-        .execute()
-        .data
-        or []
-    )
-    target = headword.lower()
-    existing = next(
-        (r for r in existing_rows if (r.get("headword") or "").strip().lower() == target),
-        None,
-    )
+    existing = _find_existing_non_archived_vocab(sb, user_id, headword)
     if existing is None:
         retried = sb.table("user_vocabulary").insert(new_row).execute()
         return (dict(retried.data[0]) if retried.data else dict(new_row), False)

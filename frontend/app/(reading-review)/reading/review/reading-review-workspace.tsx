@@ -231,23 +231,24 @@ function SolutionSection({ label, className = '', children }: {
 function VocabList({
   rows,
   vocabBank,
-  contextSentence,
+  sourceExcerpt,
 }: {
   rows: unknown[];
   vocabBank?: ReviewVocabBankController | null;
-  contextSentence?: string | null;
+  sourceExcerpt?: unknown;
 }) {
   return <dl className="rr-sol__vocab">{rows.map((raw, index) => {
     const parts = String(raw).split(/\s*(?:=|—)\s*/);
     const entry = parseReviewVocabEntry(raw);
+    const rowContext = extractReviewContextSentence(entry.headword, { sourceExcerpt });
     return <div className="rr-sol__vocab-row" key={`${index}-${String(raw)}`}>
       <dt>{proseNodes(parts[0] || raw)}</dt>
       {parts.length > 1 ? <dd>{parts.slice(1).join(' — ')}</dd> : null}
       <ReviewVocabSaveButton
-        key={`${entry.headword}-${contextSentence || ''}`}
+        key={`${entry.headword}-${rowContext || ''}`}
         bank={vocabBank}
         entry={entry}
-        contextSentence={contextSentence ?? null}
+        contextSentence={rowContext}
       />
     </div>;
   })}</dl>;
@@ -331,10 +332,6 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
   const typeLabel = QUESTION_TYPE_LABELS[displayType] || displayType;
   const tags = [typeLabel, skill, solution.band != null ? `Band ${solution.band}` : ''].filter(Boolean).join(' · ');
   const prompt = readingReviewPrompt(item);
-  const vocabContextSentence = extractReviewContextSentence({
-    sourceExcerpt: solution.source_excerpt,
-    prompt,
-  });
   const answerStatus = preview ? (item.correct ? 'correct' : 'incorrect') : readingReviewAnswerStatus(item);
 
   return <article
@@ -397,7 +394,7 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
           <button type="button" className="rr-locate-btn" onClick={() => onLocate(String(solution.source_excerpt))}>Đến đoạn này trong bài đọc</button></> : null}
       </SolutionSection>
       <SolutionSection label="Từ vựng" className="rr-sol__sec--vocab">
-        {Array.isArray(solution.vocab) && solution.vocab.length ? <VocabList rows={solution.vocab} vocabBank={vocabBank} contextSentence={vocabContextSentence} /> : null}
+        {Array.isArray(solution.vocab) && solution.vocab.length ? <VocabList rows={solution.vocab} vocabBank={vocabBank} sourceExcerpt={solution.source_excerpt} /> : null}
       </SolutionSection>
       <SolutionSection label="Paraphrase">
         {solution.paraphrase ? <ul className="rr-sol__bullets">{splitReviewProse(solution.paraphrase).map((row: string, index: number) => <li key={`${index}-${row}`}>{proseNodes(row)}</li>)}</ul> : null}
@@ -427,7 +424,7 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
         onStartReadingSelection={onStartEvidenceSelection}
         correctionRequired={!item.correct}
         vocabBank={vocabBank}
-        contextSentence={vocabContextSentence}
+        sourceExcerpt={solution.source_excerpt}
       /> : null}
       {note}
     </div> : note}

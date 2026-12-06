@@ -161,9 +161,9 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
     const saveNewBtn = await within(card).findByRole('button', { name: 'Lưu "elevated" vào sổ từ kèm câu gốc' });
     expect(saveNewBtn.textContent).toBe('Lưu từ kèm câu gốc');
 
-    // Already-saved word with different context advertises updating context_sentence.
-    const updateExistingBtn = within(card).getByRole('button', { name: 'Lưu "stressor" vào sổ từ kèm câu gốc' });
-    expect(updateExistingBtn.textContent).toBe('Đã có · cập nhật câu gốc');
+    // `stressor` is NOT in `source_excerpt` -> must keep existing context untouched (no overwrite).
+    const existingBtn = within(card).getByRole('button', { name: 'Lưu "stressor" vào sổ từ' });
+    expect(existingBtn.textContent).toBe('Đã có trong sổ từ');
 
     fireEvent.click(saveNewBtn);
     await waitFor(() => expect(saveNewBtn.textContent).toBe('Đã lưu vào sổ từ'));
@@ -175,32 +175,101 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
     });
   });
 
-  it('updates context_sentence without error on Listening review when word already exists in bank', async () => {
-    window.history.replaceState(null, '', '/listening/review?attempt_id=ls-p9-1');
+  it('never uses question prompt as context_sentence when source_excerpt is absent', async () => {
+    window.history.replaceState(null, '', '/reading/review?attempt_id=rd-p9-1');
+    const promptOnlyFixture = readingFixture({
+      review: [
+        {
+          q_num: 1,
+          passage_order: 1,
+          question_type: 'summary_completion',
+          correct: false,
+          user_answer: 'acid',
+          expected: 'sea temperature',
+          prompt: 'Elevated sea temperature is a major stressor.',
+          solution: {
+            steps: 'Locate paragraph B.',
+            vocab: ['stressor (n.) = tác nhân gây stress'],
+          },
+        },
+      ],
+    });
     getWith.mockImplementation(async (path: string) => {
-      if (path.includes('/review')) return listeningFixture();
+      if (path.includes('/review')) return promptOnlyFixture;
       if (path === '/api/vocabulary/bank/stats') return { total: 1 };
-      if (path === '/api/vocabulary/bank/') return [];
+      if (path === '/api/vocabulary/bank/') {
+        return [{ id: 'v-old', headword: 'stressor', context_sentence: 'Existing vetted context.' }];
+      }
       return [];
     });
     post.mockResolvedValueOnce({
-      id: 'v-dup',
-      headword: 'stop serving',
-      context_sentence: 'At the weekend, most stores stop serving lunch.',
+      id: 'v-old',
+      headword: 'stressor',
+      context_sentence: 'Existing vetted context.',
       already_saved: true,
     });
+
+    const view = render(<ReadingReviewWorkspace />);
+    const card = await screen.findByRole('article');
+    fireEvent.click(card.querySelector('.rr-card__top')!);
+    const btn = await within(card).findByRole('button', { name: 'Lưu "stressor" vào sổ từ' });
+    expect(btn.textContent).toBe('Đã có trong sổ từ');
+    fireEvent.click(btn);
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/api/vocabulary/bank/', {
+      headword: 'stressor',
+      definition_vi: 'tác nhân gây stress',
+      context_sentence: null,
+      category: 'topic',
+    }));
+  });
+
+  it('matches distinct per-entry sentences on the same card and avoids overwriting unmatched terms', async () => {
+    window.history.replaceState(null, '', '/listening/review?attempt_id=ls-p9-1');
+    const twoSentenceListening = listeningFixture();
+    twoSentenceListening.review[0].solution.script =
+      '[M1]\nAt the [stress:weekend], most stores (Q1) stop serving lunch. Light pollution confuses migratory birds.';
+    getWith.mockImplementation(async (path: string) => {
+      if (path.includes('/review')) return twoSentenceListening;
+      if (path === '/api/vocabulary/bank/stats') return { total: 1 };
+      if (path === '/api/vocabulary/bank/') {
+        return [{ id: 'v-dup', headword: 'stop serving', context_sentence: 'Old speaking sentence.' }];
+      }
+      return [];
+    });
+    post
+      .mockResolvedValueOnce({
+        id: 'v-dup',
+        headword: 'stop serving',
+        context_sentence: 'At the weekend, most stores stop serving lunch.',
+        already_saved: true,
+      })
+      .mockResolvedValueOnce({
+        id: 'v-light',
+        headword: 'light pollution',
+        context_sentence: 'Light pollution confuses migratory birds.',
+      });
 
     const view = render(<ListeningReviewWorkspace />);
     await screen.findByRole('button', { name: 'Câu 1 — sai', exact: true });
     fireEvent.click(view.container.querySelector('#listening-review-q-1 .lr-card__top')!);
-    const saveBtn = await screen.findByRole('button', { name: 'Lưu "stop serving" vào sổ từ kèm câu gốc' });
-    fireEvent.click(saveBtn);
-
-    await waitFor(() => expect(saveBtn.textContent).toBe('Đã có · đã cập nhật câu gốc'));
-    expect(post).toHaveBeenCalledWith('/api/vocabulary/bank/', {
+    const updateBtn = await screen.findByRole('button', { name: 'Lưu "stop serving" vào sổ từ kèm câu gốc' });
+    expect(updateBtn.textContent).toBe('Đã có · cập nhật câu gốc');
+    fireEvent.click(updateBtn);
+    await waitFor(() => expect(updateBtn.textContent).toBe('Đã có · đã cập nhật câu gốc'));
+    expect(post).toHaveBeenNthCalledWith(1, '/api/vocabulary/bank/', {
       headword: 'stop serving',
       definition_vi: 'ngừng phục vụ',
       context_sentence: 'At the weekend, most stores stop serving lunch.',
+      category: 'topic',
+    });
+
+    const lightBtn = screen.getByRole('button', { name: 'Lưu "light pollution" vào sổ từ kèm câu gốc' });
+    fireEvent.click(lightBtn);
+    await waitFor(() => expect(lightBtn.textContent).toBe('Đã lưu vào sổ từ'));
+    expect(post).toHaveBeenNthCalledWith(2, '/api/vocabulary/bank/', {
+      headword: 'light pollution',
+      definition_vi: 'excessive artificial light; ô nhiễm ánh sáng',
+      context_sentence: 'Light pollution confuses migratory birds.',
       category: 'topic',
     });
   });
