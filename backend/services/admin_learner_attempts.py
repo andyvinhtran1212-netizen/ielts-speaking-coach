@@ -55,7 +55,7 @@ from typing import Any, Callable, Optional
 from urllib.parse import quote
 
 from database import supabase_admin
-from services import grammar_weak_areas, writing_history
+from services import grammar_weak_areas, kp_evidence, writing_history
 from services.admin_learner_directory import Person
 from services.listening_test_grader import score_fields
 
@@ -300,7 +300,10 @@ def _weak_grammar(person: Person, now: datetime) -> Optional[list[dict]]:
     since = (now - timedelta(days=grammar_weak_areas.WINDOW_DAYS)).isoformat()
     rows = _paged(lambda: supabase_admin.table("grammar_recommendations")
                   .select("id, recommended_slug, created_at").eq("user_id", uid).gte("created_at", since))
-    return grammar_weak_areas.weak_areas(rows, grammar_service.get_article_by_slug)
+    practice_events = kp_evidence.get_recent_grammar_practice_events(uid, since)
+    return grammar_weak_areas.weak_areas(
+        rows, grammar_service.get_article_by_slug, practice_events=practice_events,
+    )
 
 
 def _encode(item: dict) -> str:
