@@ -923,3 +923,11 @@ One source-reading regex over `session-result-behavior.tsx` checked the Full Tes
 | Removed assertion | Replacement (renders the screen) |
 |---|---|
 | `speaking-session-result-native-route.test.mjs`: `view.mode === 'test_full' ... href="/tests" ... Làm lại Full Test` regex over `session-result-behavior.tsx` | `SessionResultBehavior` with `mode: 'test_full'` renders `Làm lại Full Test` linking to `/speaking?tab=fulltest` and omits duplicate `/speaking` `"Bài tiếp"` (`speaking-d023-next-step.test.tsx`); `SpeakingShell` + `SpeakingBehavior` on `/speaking?tab=fulltest` activates `#tab-fulltest` across auth/draft hydration |
+
+## Curated availability rollout guard behavioral replacement — 2026-12-06 (K-G4-9 / #2953 / S-106)
+
+`test_all_curated_admin_routes_use_rollout_guard` in `backend/tests/test_post_flip_hardening.py` previously asserted `_require_curated_admin(authorization)` in `inspect.getsource(route.endpoint)` for every `/admin/` route on `vocab_units.router`. Under `K-G4-9`, the readiness probe `GET /admin/vocabulary/curated-availability` intentionally uses `_probe_curated_admin_availability(authorization)` so absent migrations return `200 {"available": false}` without `503` noise while operational `/admin/` routes stay `503`-guarded. Per `TESTPOLICY-0057`, source inspection was dropped for `/admin/vocabulary/curated-availability` (retained for every other `/admin/` route) and replaced by HTTP behavioral coverage:
+
+| Removed assertion | Replacement (exercises HTTP endpoint & UI behavior) |
+|---|---|
+| `test_post_flip_hardening.py`: `inspect.getsource` substring check `_require_curated_admin(authorization)` on `GET /admin/vocabulary/curated-availability` | `test_curated_availability.py` exercises real `TestClient(app)` HTTP gates: `401` unauthenticated, `403` non-admin, and `403 mfa_required` for AAL1 admin without touching schema (`test_staff_guard_inventory.py` also AST-checks guard-first ordering); `200 {"available": false}` with `0` `error_logs` inserts when migrations `234..239` are absent; `503 feature_unavailable` when `_schema_migrations` lookup raises; `curated-availability.test.tsx` verifies `{ available: false }` -> `"Chưa khả dụng"` and `503 feature_unavailable` / malformed shapes -> `"Không kiểm tra được khả dụng"` |
