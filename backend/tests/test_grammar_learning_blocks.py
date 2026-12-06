@@ -510,3 +510,7 @@ def test_pilot_five_articles_validate_and_render_figures_cleanly(caplog):
     assert "Birds" in simple_doc["html"]
     assert "a gift" in simple_doc["html"]
     assert "S + V + O + O" in simple_doc["html"]
+    rel_doc = grammar_service._parse_file(content_root / "sentence-structures" / "relative-clauses.md")
+    assert rel_doc is not None
+    assert "Cụm lồng bên trong" not in rel_doc["html"]
+    assert "chính: <strong" not in rel_doc["html"]

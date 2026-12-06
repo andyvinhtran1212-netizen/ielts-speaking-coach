@@ -91,6 +91,7 @@ learning_blocks:
     type: figure
     figure: noun-phrase
     title: Mệnh đề quan hệ đứng sau danh từ chính để xác định nghĩa
+    caption_vi: who đóng vai trò chủ ngữ trong mệnh đề quan hệ who won the prize bổ nghĩa cho danh từ chính student.
     alt_vi: Danh từ chính student đứng sau mạo từ The và được mở rộng bởi mệnh đề quan hệ who won the prize trước động từ is from my class.
     lang: en
     before:
@@ -103,9 +104,6 @@ learning_blocks:
     verb:
       text: is from my class
       note_vi: động từ chính chia theo student
-    inner:
-      text: who won the prize
-      head: who
   - id: relative-clause-levels-fig
     type: figure
     figure: clause-levels
