@@ -79,8 +79,10 @@ def _probe_duration_seconds(*, audio_bytes: bytes | None = None, path: str | Non
     non-verbose_json model). Returns 0.0 if ffprobe is unavailable or fails —
     the caller then treats duration as unknown, exactly as before.
     """
+    whitelist = "file" if path is not None else "pipe"
     cmd = [
         "ffprobe", "-v", "error",
+        "-protocol_whitelist", whitelist,
         "-show_entries", "format=duration",
         "-of", "default=noprint_wrappers=1:nokey=1",
     ]

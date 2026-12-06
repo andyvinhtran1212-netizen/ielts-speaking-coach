@@ -32,9 +32,12 @@ from services.core_writing_observation import note_writing_mutation, observe_wri
 from services.errors import clip_user_value, validation_error_details
 from services.file_extract_service import (
     MAX_EXTRACTED_CHARS,
+    MAX_FILE_SIZE_BYTES,
     FileExtractError,
+    FileZipBombError,
     extract_text,
 )
+from services.storage_limits import aread_upload_capped
 from services.access_code_permissions import (
     get_student_access_code_permissions,
     has_writing_permission,
@@ -1348,15 +1351,22 @@ async def extract_essay_file(
     cap, all enforced inside extract_text(). Admin-gated."""
     await require_admin(authorization)
 
-    file_bytes = await file.read()
+    file_bytes = await aread_upload_capped(
+        file,
+        MAX_FILE_SIZE_BYTES,
+        lambda _size: HTTPException(
+            status_code=400,
+            detail=f"File quá lớn. Tối đa {MAX_FILE_SIZE_BYTES // 1024 // 1024}MB.",
+        ),
+    )
     filename = file.filename or ""
 
     try:
-        text = extract_text(filename, file_bytes)
+        text = await asyncio.to_thread(extract_text, filename, file_bytes)
     except FileExtractError as exc:
-        # Size / extension / empty / decode failures → 400 with the
-        # service's Vietnamese message intact.
-        raise HTTPException(status_code=400, detail=str(exc))
+        # Size / extension / empty / decode failures → 400; zip-bomb → 413.
+        status_code = 413 if isinstance(exc, FileZipBombError) else 400
+        raise HTTPException(status_code=status_code, detail=str(exc))
     except Exception as exc:
         _logger.error("[admin-writing] extract-text failed filename=%s: %s", filename, exc)
         raise HTTPException(status_code=500, detail="Lỗi xử lý file. Vui lòng thử lại.")
