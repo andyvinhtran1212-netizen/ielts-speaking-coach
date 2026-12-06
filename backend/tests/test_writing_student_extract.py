@@ -151,3 +151,36 @@ def test_extract_endpoint_rejects_docx_zip_bomb_with_413(_override_student_auth)
     }
     r = client.post("/api/writing/extract-text", files=files)
     assert r.status_code == 413, r.text
+
+
+def test_extract_endpoint_rejects_unsupported_docx_compression_and_corrupt_oserror(_override_student_auth):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_BZIP2) as zf:
+        zf.writestr("word/document.xml", b"<w:p><w:r><w:t>Hello</w:t></w:r></w:p>")
+    r_bzip = client.post(
+        "/api/writing/extract-text",
+        files={
+            "file": (
+                "bzip2.docx",
+                buf.getvalue(),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ),
+        },
+    )
+    assert r_bzip.status_code == 400, r_bzip.text
+
+    valid = _make_docx_bytes("Normal essay")
+    from unittest.mock import patch
+
+    with patch("services.file_extract_service.zipfile.ZipFile.open", side_effect=OSError("bad stream")):
+        r_err = client.post(
+            "/api/writing/extract-text",
+            files={
+                "file": (
+                    "broken.docx",
+                    valid,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                ),
+            },
+        )
+    assert r_err.status_code == 400, r_err.text

@@ -48,6 +48,7 @@ MAX_DOCX_COMPRESSION_RATIO = 100
 _RATIO_CHECK_MIN_BYTES = 64 * 1024
 _STREAM_CHUNK_BYTES = 64 * 1024
 ALLOWED_EXTENSIONS = {".docx", ".txt"}
+ALLOWED_DOCX_COMPRESS_TYPES = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
 MAX_EXTRACTED_CHARS = 15_000
 
 
@@ -82,6 +83,10 @@ def _validate_docx_archive(file_bytes: bytes) -> None:
         declared_total = 0
         archive_compressed = max(len(file_bytes), 1)
         for info in infos:
+            if info.compress_type not in ALLOWED_DOCX_COMPRESS_TYPES:
+                raise FileExtractError(
+                    "Phương thức nén trong file .docx không được hỗ trợ."
+                )
             declared_total += info.file_size
             if info.file_size > MAX_DOCX_ENTRY_BYTES or declared_total > MAX_DOCX_UNCOMPRESSED_BYTES:
                 raise FileZipBombError(
@@ -132,9 +137,9 @@ def _validate_docx_archive(file_bytes: bytes) -> None:
                             raise FileZipBombError(
                                 "File .docx có tỉ lệ nén bất thường (nghi ngờ zip bomb)."
                             )
-            except FileZipBombError:
+            except FileExtractError:
                 raise
-            except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as exc:
+            except (OSError, zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, ValueError) as exc:
                 raise FileExtractError(
                     f"Không đọc được file .docx ({type(exc).__name__})."
                 ) from exc

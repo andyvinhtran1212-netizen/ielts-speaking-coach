@@ -272,3 +272,40 @@ def test_extract_docx_rejects_forged_compress_size_bomb():
         with pytest.raises(FileZipBombError):
             extract_text_from_docx(patched)
     doc_cls.assert_not_called()
+
+
+@pytest.mark.parametrize("compress_type", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
+def test_extract_docx_rejects_unsupported_compression_method_before_open(compress_type):
+    """Only ZIP_STORED and ZIP_DEFLATED are permitted; BZIP2/LZMA must be
+    rejected from central-directory metadata BEFORE zf.open() or python-docx."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=compress_type) as zf:
+        zf.writestr("word/document.xml", b"<w:p><w:r><w:t>Small essay</w:t></w:r></w:p>")
+    raw = buf.getvalue()
+
+    with patch("services.file_extract_service.zipfile.ZipFile.open") as zf_open, \
+         patch("services.file_extract_service.docx.Document") as doc_cls:
+        with pytest.raises(FileExtractError, match="Phương thức nén"):
+            extract_text("unsupported.docx", raw)
+    zf_open.assert_not_called()
+    doc_cls.assert_not_called()
+
+
+def test_extract_docx_maps_corrupt_compressed_member_oserror_to_file_extract_error():
+    """M2 regression (PRRT_kwDOR6Uds87ARaNS): OSError or corrupt compressed stream
+    during zip validation must normalize to FileExtractError (HTTP 400), never 500."""
+    raw = _make_zip_bomb_entries([("word/document.xml", b"<w:p><w:r><w:t>Hello</w:t></w:r></w:p>")])
+
+    class _BoomMember:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def read(self, _n=-1):
+            raise OSError("Invalid data stream")
+
+    with patch("services.file_extract_service.zipfile.ZipFile.open", return_value=_BoomMember()):
+        with pytest.raises(FileExtractError, match=r"Không đọc được file \.docx \(OSError\)"):
+            extract_text("corrupt.docx", raw)
