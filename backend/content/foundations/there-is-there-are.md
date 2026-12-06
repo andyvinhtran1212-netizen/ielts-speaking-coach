@@ -139,8 +139,8 @@ learning_blocks:
     options:
       - text: In my city has many night markets.
         feedback: Chưa đúng. Câu thiếu chủ ngữ. In my city là trạng ngữ, không làm chủ ngữ cho has.
-      - text: In my city are many night markets.
-        feedback: Chưa đúng. Câu thiếu there.
+      - text: There is many night markets in my city.
+        feedback: Chưa đúng. Danh từ chính many night markets là số nhiều nên phải dùng There are, không dùng There is.
       - text: There are many night markets in my city.
         feedback: Đúng. There are + danh từ số nhiều + nơi chốn. Cũng có thể nói My city has many night markets.
     correct_index: 2
