@@ -62,14 +62,39 @@ export function formatUpdated(value: string | null | undefined): string | null {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : value;
 }
 
-/** Top-level sections of the article, numbered from 1 (tờ GrammarWikiBai: mục lục theo H2). */
+function isSummarySection(item: TOCItem): boolean {
+  const normalized = (item.name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  return item.id === 'tom-tat' || normalized === 'tóm tắt';
+}
+
+/** Top-level sections of the article, numbered from 1 while leaving `Tóm tắt` unnumbered. */
 export function articleToc(items: readonly TOCItem[] | null | undefined): ReadingTocItem[] {
   const list = (items || []).filter((item) => item.id && item.name);
   if (list.length === 0) return [];
   const top = Math.min(...list.map((item) => item.depth || 0));
+  let sectionNumber = 0;
   return list
     .filter((item) => (item.depth || 0) === top)
-    .map((item, i) => ({ id: item.id, label: item.name, n: String(i + 1) }));
+    .map((item) => {
+      if (isSummarySection(item)) return { id: item.id, label: item.name };
+      sectionNumber += 1;
+      return { id: item.id, label: item.name, n: String(sectionNumber) };
+    });
+}
+
+function relevanceNote(
+  speaking: string | null | undefined,
+  writing: string | null | undefined,
+): string | null {
+  const sp = (speaking || '').toLowerCase();
+  const wr = (writing || '').toLowerCase();
+  if (wr === 'high' && sp === 'high') return 'dùng nhiều trong Writing và Speaking';
+  if (wr === 'high') return 'dùng nhiều trong Writing';
+  if (sp === 'high') return 'dùng nhiều trong Speaking';
+  if (wr === 'medium' && sp === 'medium') return 'hữu ích cho Writing và Speaking';
+  if (wr === 'medium') return 'hữu ích cho Writing';
+  if (sp === 'medium') return 'hữu ích cho Speaking';
+  return null;
 }
 
 function categoryLabel(category: string): string {
@@ -93,13 +118,18 @@ export function ArticleShell({ article, source = '' }: { article: GrammarArticle
   const categoryHref = `/grammar?category=${encodeURIComponent(article.category)}`;
 
   const meta = [
+    article.group_number && article.group_article_number
+      ? `Bài ${article.group_number}.${article.group_article_number} trong nhóm ${article.group_number}`
+      : null,
     isUpdating ? 'Đang cập nhật' : null,
     level ? `Trình độ ${level}` : null,
     minutes ? `đọc khoảng ${minutes} phút` : null,
+    relevanceNote(article.speaking_relevance, article.writing_relevance),
     updated ? `cập nhật ${updated}` : null,
   ].filter(Boolean) as string[];
   if (meta.length) meta[0] = meta[0].charAt(0).toUpperCase() + meta[0].slice(1);
 
+  const prerequisites = article.prerequisite_articles || [];
   const nextArticles = (article.next_articles || []).slice(0, 3);
   const related = article.related_pages || [];
   const compareWith = article.compare_with || [];
@@ -114,6 +144,19 @@ export function ArticleShell({ article, source = '' }: { article: GrammarArticle
         {sub ? <span className={styles.subtitle}>{sub}</span> : null}
       </h1>
       <p id="article-meta" className={styles.meta}>{meta.join(' · ')}</p>
+      {prerequisites.length ? (
+        <p id="article-prerequisites" className={styles.prereqs}>
+          Nên đọc trước:{' '}
+          {prerequisites.map((p, index) => (
+            <span key={`${p.category}/${p.slug}`}>
+              {index > 0 ? ', ' : null}
+              <a href={grammarArticleHref(p.category, p.slug, source)} title={p.title}>
+                {splitTitle(p.title).main}
+              </a>
+            </span>
+          ))}
+        </p>
+      ) : null}
       {/* "Lưu bài" for a signed-in reader, the sign-in line for a guest (decided in the browser). */}
       <div id="article-save" className={styles.save}>
         <SaveControl slug={article.slug} />

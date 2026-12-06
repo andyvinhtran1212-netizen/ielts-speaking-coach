@@ -103,6 +103,13 @@
   font-style: italic;
 }
 
+.prose :global(.gw-section-num) {
+  margin-right: var(--av2-space-3);
+  color: var(--av2-muted);
+  font-weight: var(--av2-fw-regular);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Deep link from a feedback recommendation: anchor offset + a short mark. */
 .prose :global(.grammar-anchor) { scroll-margin-top: var(--av2-space-10); }
 .prose :global(.grammar-anchor-pulse) { animation: proseAnchorPulse 3s ease-out; }
@@ -185,12 +192,84 @@
 .prose :global(.gw-check-option:hover:not(:disabled)) { border-color: var(--av2-ink); }
 .prose :global(.gw-check-option:focus-visible) { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
 .prose :global(.gw-check-option:disabled) { cursor: default; }
+.prose :global(.gw-check-option.is-selected) {
+  border-color: var(--av2-accent);
+  border-width: var(--av2-rule-strong-w);
+  background: var(--av2-tint);
+}
 .prose :global(.gw-check-option.is-correct) { border-color: var(--av2-ok); background: var(--av2-ok-bg); }
 .prose :global(.gw-check-option.is-incorrect) { border-color: var(--av2-danger); background: var(--av2-error-bg); }
+.prose :global(.gw-lab.is-missing) { border-color: var(--av2-danger); border-width: var(--av2-rule-strong-w); }
 .prose :global(.gw-check-key) { flex: 0 0 auto; min-width: var(--av2-space-6); font-weight: var(--av2-fw-strong); color: var(--av2-muted); }
 .prose :global(.gw-check-feedback) { min-height: 1.5em; margin: var(--av2-space-3) 0 0; font-weight: var(--av2-fw-strong); }
 .prose :global(.gw-check-feedback.is-correct) { color: var(--av2-ok); }
 .prose :global(.gw-check-feedback.is-incorrect) { color: var(--av2-danger); }
+
+.prose :global(.gw-check-cluster-controls) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-4);
+  margin: var(--av2-space-5) 0 var(--av2-space-6);
+  font-family: var(--av2-font-sans);
+}
+.prose :global(.gw-cluster-submit),
+.prose :global(.gw-cluster-retry),
+.prose :global(.gw-open-answer-toggle) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-6);
+  border-radius: var(--av2-radius);
+  font: var(--av2-fw-strong) var(--av2-fs-15) / 1.2 var(--av2-font-sans);
+  cursor: pointer;
+}
+.prose :global(.gw-cluster-submit) {
+  border: var(--av2-rule-w) solid var(--av2-accent);
+  background: var(--av2-accent);
+  color: var(--av2-on-accent);
+}
+.prose :global(.gw-cluster-submit:hover) { background: var(--av2-accent-hover); border-color: var(--av2-accent-hover); }
+.prose :global(.gw-cluster-retry),
+.prose :global(.gw-open-answer-toggle) {
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+}
+.prose :global(.gw-cluster-retry:hover),
+.prose :global(.gw-open-answer-toggle:hover) { background: var(--av2-tint); }
+.prose :global(.gw-cluster-submit:focus-visible),
+.prose :global(.gw-cluster-retry:focus-visible),
+.prose :global(.gw-open-answer-toggle:focus-visible) {
+  outline: var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
+}
+.prose :global(.gw-cluster-submit[hidden]),
+.prose :global(.gw-cluster-retry[hidden]),
+.prose :global(.gw-open-answer-body[hidden]) {
+  display: none;
+}
+.prose :global(.gw-cluster-status) {
+  margin: 0;
+  font-size: var(--av2-fs-15);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+.prose :global(.gw-cluster-status.is-warning) { color: var(--av2-danger); }
+.prose :global(.gw-cluster-status.is-graded) { color: var(--av2-ink); }
+
+.prose :global(.gw-open-answer) { margin: var(--av2-space-4) 0 var(--av2-space-6); font-family: var(--av2-font-sans); }
+.prose :global(.gw-open-answer-body) {
+  margin-top: var(--av2-space-3);
+  padding: var(--av2-space-4);
+  border-left: var(--av2-rule-strong-w) solid var(--av2-accent);
+  background: var(--av2-tint);
+  font-family: var(--av2-font-serif);
+}
+.prose :global(.gw-open-answer-body > p:last-child),
+.prose :global(.gw-open-answer-body > ol:last-child),
+.prose :global(.gw-open-answer-body > ul:last-child) { margin-bottom: 0; }
 
 .prose :global(.gw-repair-grid) { display: grid; gap: var(--av2-space-3); margin-top: var(--av2-space-4); }
 .prose :global(.gw-repair-grid > div) { padding: var(--av2-space-2) var(--av2-space-4); border-left: var(--av2-rule-strong-w) solid var(--av2-rule); }
