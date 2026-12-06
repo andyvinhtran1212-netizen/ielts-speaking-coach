@@ -44,8 +44,9 @@ def _ts(days_after: float = 0.0) -> str:
 
 
 class _MasteryFakeDB:
-    def __init__(self, rows_by_table: dict[str, list[dict]]):
+    def __init__(self, rows_by_table: dict[str, list[dict]], *, max_page_rows: int = 1000):
         self.rows_by_table = rows_by_table
+        self.max_page_rows = max_page_rows
         self.eq_filters: list[tuple[str, str, object]] = []
 
     def table(self, name: str):
@@ -59,7 +60,7 @@ class _MasteryFakeQuery:
         self._filters: list = []
         self._limit: int | None = None
         self._range: tuple[int, int] | None = None
-        self._order: tuple[str, bool] | None = None
+        self._orders: list[tuple[str, bool]] = []
 
     def select(self, *_a, **_k):
         return self
@@ -79,7 +80,7 @@ class _MasteryFakeQuery:
         return self
 
     def order(self, col, desc=False):
-        self._order = (col, desc)
+        self._orders.append((col, bool(desc)))
         return self
 
     def range(self, lo, hi):
@@ -92,14 +93,15 @@ class _MasteryFakeQuery:
 
     def execute(self):
         out = [dict(r) for r in self.db.rows_by_table.get(self.name, []) if all(f(r) for f in self._filters)]
-        if self._order:
-            col, desc = self._order
+        for col, desc in reversed(self._orders):
             out.sort(key=lambda r: str(r.get(col) or ""), reverse=desc)
         if self._range is not None:
             lo, hi = self._range
             out = out[lo : hi + 1]
         if self._limit is not None:
             out = out[: self._limit]
+        if len(out) > self.db.max_page_rows:
+            out = out[: self.db.max_page_rows]
         return SimpleNamespace(data=out)
 
 
@@ -162,8 +164,9 @@ def test_read_time_decay_demotes_stale_weak_and_strong_rows(monkeypatch):
     learning_only = kp_evidence.get_user_mastery("u1", status="learning", kp_type="grammar", now=read_now)
     assert {it["kp_id"] for it in learning_only} == {"kp-weak-old", "kp-strong-old"}
 
-    # Ensure DB query did NOT pre-filter on stale `status` column.
-    assert not any(col == "status" for _tbl, col, _val in fake_db.eq_filters)
+    # status='learning' / None must NOT pre-filter stale DB status;
+    # status='weak' / 'strong' may safely pre-filter because decay only shrinks |score|.
+    assert ("user_kp_mastery", "status", "learning") not in fake_db.eq_filters
 
 
 def test_read_time_decay_matches_direct_compute_mastery_and_clears_roadmap(monkeypatch):
@@ -190,22 +193,107 @@ def test_read_time_decay_matches_direct_compute_mastery_and_clears_roadmap(monke
         }],
     })
     monkeypatch.setattr(kp_evidence, "supabase_admin", fake_db)
+    monkeypatch.setattr(
+        kp_roadmap,
+        "_article_kp_maps",
+        lambda: ({"articles": "kp-1"}, {"kp-1": "articles"}),
+    )
+    monkeypatch.setattr(kp_roadmap, "_prereq_edges_by_slug", lambda _id_to_slug: {})
+
+    warnings: list[tuple] = []
+    monkeypatch.setattr(kp_roadmap.logger, "warning", lambda *a: warnings.append(a))
+
+    orig_get_user_mastery = kp_evidence.get_user_mastery
 
     # Fresh at T1 -> weak; Roadmap is personal.
-    at_t1 = kp_evidence.get_user_mastery("u1", kp_type="grammar", now=t1)
+    at_t1 = orig_get_user_mastery("u1", kp_type="grammar", now=t1)
     assert at_t1[0]["status"] == "weak"
+    monkeypatch.setattr(
+        kp_roadmap.kp_evidence,
+        "get_user_mastery",
+        lambda uid, **kw: orig_get_user_mastery(uid, now=t1, **kw),
+    )
+    roadmap_t1 = kp_roadmap.build_roadmap("u1")
+    assert roadmap_t1["mode"] == "personal"
+    assert [node["slug"] for node in roadmap_t1["nodes"]] == ["articles"]
+    assert roadmap_t1["nodes"][0]["is_weak"] is True
 
     # At T2 (30 days later) -> matches compute_mastery(evidence_rows, t2) and Roadmap clears to static.
-    at_t2 = kp_evidence.get_user_mastery("u1", kp_type="grammar", now=t2)
+    at_t2 = orig_get_user_mastery("u1", kp_type="grammar", now=t2)
     assert abs(at_t2[0]["score"] - direct_t2["score"]) <= 1e-3
     assert at_t2[0]["status"] == direct_t2["status"] == "learning"
 
     monkeypatch.setattr(
         kp_roadmap.kp_evidence,
         "get_user_mastery",
-        lambda uid, **kw: kp_evidence.get_user_mastery(uid, now=t2, **kw),
+        lambda uid, **kw: orig_get_user_mastery(uid, now=t2, **kw),
     )
     assert kp_roadmap.build_roadmap("u1") == {"mode": "static", "nodes": []}
+    assert warnings == []
+
+
+def test_get_user_mastery_paginates_past_1000_nonmatching_rows_before_limit(monkeypatch):
+    # Page 1 (0..999) is filled with newer non-matching rows (vocab weak + grammar strong).
+    # Valid matching grammar rows sit older than row 1000 (sorted desc by updated_at).
+    read_now = T0 + timedelta(days=30)
+    rows: list[dict] = []
+    for i in range(600):
+        rows.append({
+            "kp_id": f"kp-v-{i:04d}",
+            "user_id": "u1",
+            "score": -4.0,
+            "status": "weak",
+            "evidence_count": 2,
+            "last_evidence_at": _ts(29),
+            "updated_at": (T0 + timedelta(days=29, seconds=i)).isoformat(),
+            "knowledge_points": {"kp_type": "vocab", "ref_slug": f"word-{i}", "anchor": "", "level": ""},
+        })
+    for i in range(400):
+        rows.append({
+            "kp_id": f"kp-gs-{i:04d}",
+            "user_id": "u1",
+            "score": 4.0,
+            "status": "strong",
+            "evidence_count": 2,
+            "last_evidence_at": _ts(28),
+            "updated_at": (T0 + timedelta(days=28, seconds=i)).isoformat(),
+            "knowledge_points": {"kp_type": "grammar", "ref_slug": f"grammar-{i}", "anchor": "", "level": ""},
+        })
+    # Past row 1000: one still-weak grammar row (updated day 25, -4.0 -> ~-3.56 at day 30)
+    # and one stale weak grammar row (updated day 0, -2.0 -> -1.0 'learning' at day 30).
+    rows.append({
+        "kp_id": "kp-grammar-valid-weak",
+        "user_id": "u1",
+        "score": -4.0,
+        "status": "weak",
+        "evidence_count": 4,
+        "last_evidence_at": _ts(25),
+        "updated_at": _ts(25),
+        "knowledge_points": {"kp_type": "grammar", "ref_slug": "articles", "anchor": "", "level": ""},
+    })
+    rows.append({
+        "kp_id": "kp-grammar-decayed-learning",
+        "user_id": "u1",
+        "score": -2.0,
+        "status": "weak",
+        "evidence_count": 2,
+        "last_evidence_at": _ts(0),
+        "updated_at": _ts(0),
+        "knowledge_points": {"kp_type": "grammar", "ref_slug": "tenses", "anchor": "", "level": ""},
+    })
+
+    fake_db = _MasteryFakeDB({"user_kp_mastery": rows}, max_page_rows=1000)
+    monkeypatch.setattr(kp_evidence, "supabase_admin", fake_db)
+
+    # Even with limit=10 or limit=1000, pagination scans past row 1000 cleanly.
+    weak_small_limit = kp_evidence.get_user_mastery("u1", status="weak", kp_type="grammar", limit=10, now=read_now)
+    assert [it["kp_id"] for it in weak_small_limit] == ["kp-grammar-valid-weak"]
+
+    weak_default_limit = kp_evidence.get_user_mastery("u1", status="weak", kp_type="grammar", limit=1000, now=read_now)
+    assert [it["kp_id"] for it in weak_default_limit] == ["kp-grammar-valid-weak"]
+
+    learning_small_limit = kp_evidence.get_user_mastery("u1", status="learning", kp_type="grammar", limit=10, now=read_now)
+    assert [it["kp_id"] for it in learning_small_limit] == ["kp-grammar-decayed-learning"]
 
 
 def test_get_user_mastery_handles_missing_timestamps_gracefully(monkeypatch):

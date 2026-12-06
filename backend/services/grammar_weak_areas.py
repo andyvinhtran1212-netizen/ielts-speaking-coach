@@ -87,7 +87,7 @@ def weak_areas(
                 weight = float(raw_weight) if raw_weight is not None else kp_evidence.WEIGHTS.get(row.get("source", ""), 1.0)
             except (TypeError, ValueError):
                 weight = kp_evidence.WEIGHTS.get(row.get("source", ""), 1.0)
-            if weight <= 0:
+            if not math.isfinite(weight) or weight <= 0:
                 continue
             if signal < 0:
                 if open_penalty > 0:

@@ -281,51 +281,69 @@ def record_microcheck(user_id: str, *, kp_type: str, ref_slug: str, anchor: str 
 
 def get_user_mastery(user_id: str, *, status: Optional[str] = None,
                      kp_type: Optional[str] = None, limit: int = 1000,
-                     now: Optional[datetime] = None) -> list[dict]:
+                     now: Optional[datetime] = None,
+                     page_size: int = 1000) -> list[dict]:
     """The learner's KP mastery profile — user_kp_mastery joined to its KP. Each
     item flattens the KP pointer (kp_type/ref_slug/anchor/level) next to the
     read-time decayed score/status. Read-only; returns [] on any DB error."""
+    if limit is not None and limit <= 0:
+        return []
     read_now = _parse_ts(now) or datetime.now(timezone.utc)
+    step = max(1, page_size)
+    out: list[dict] = []
     try:
-        # Do not pre-filter by stale stored `status`: old 'weak'/'strong' rows
-        # decay back into 'learning' at read time.
-        q = (supabase_admin.table("user_kp_mastery")
-             .select("kp_id,score,status,evidence_count,last_evidence_at,updated_at,"
-                     "knowledge_points(kp_type,ref_slug,anchor,level)")
-             .eq("user_id", user_id))
-        rows = q.limit(limit).execute().data or []
+        offset = 0
+        while True:
+            # Exponential decay shrinks |score| toward 0: non-weak/non-strong rows
+            # can never decay INTO 'weak'/'strong', so DB pre-filtering those
+            # two buckets is exact, whereas 'learning' / None must scan 'weak'
+            # and 'strong' snapshots so decayed rows transition cleanly.
+            q = (supabase_admin.table("user_kp_mastery")
+                 .select("kp_id,score,status,evidence_count,last_evidence_at,updated_at,"
+                         "knowledge_points(kp_type,ref_slug,anchor,level)")
+                 .eq("user_id", user_id))
+            if status in ("weak", "strong"):
+                q = q.eq("status", status)
+            rows = (q.order("updated_at", desc=True)
+                    .order("kp_id")
+                    .range(offset, offset + step - 1)
+                    .execute().data or [])
+            for r in rows:
+                kp = r.get("knowledge_points") or {}
+                if kp_type and kp.get("kp_type") != kp_type:
+                    continue
+                score, current_status = decay_snapshot_mastery(
+                    r.get("score"),
+                    r.get("status"),
+                    r.get("updated_at") or r.get("last_evidence_at"),
+                    now=read_now,
+                )
+                if status and current_status != status:
+                    continue
+                # {title, category?} so the frontend shows a real title and can deep-link
+                # grammar KPs to /grammar/{category}/{slug}.
+                meta = kp_registry.label_for(kp.get("kp_type"), kp.get("ref_slug"))
+                out.append({
+                    "kp_id":            r.get("kp_id"),
+                    "kp_type":          kp.get("kp_type"),
+                    "ref_slug":         kp.get("ref_slug"),
+                    "anchor":           kp.get("anchor") or "",
+                    "level":            kp.get("level") or "",
+                    "title":            meta.get("title"),
+                    "category":         meta.get("category"),
+                    "score":            score,
+                    "status":           current_status,
+                    "evidence_count":   r.get("evidence_count"),
+                    "last_evidence_at": r.get("last_evidence_at"),
+                })
+                if limit is not None and len(out) >= limit:
+                    return out[:limit]
+            if len(rows) < step:
+                break
+            offset += step
     except Exception as e:  # noqa: BLE001
         logger.warning("[kp] get_user_mastery failed user=%s: %s", user_id, e)
         return []
-    out: list[dict] = []
-    for r in rows:
-        kp = r.get("knowledge_points") or {}
-        if kp_type and kp.get("kp_type") != kp_type:
-            continue
-        score, current_status = decay_snapshot_mastery(
-            r.get("score"),
-            r.get("status"),
-            r.get("updated_at") or r.get("last_evidence_at"),
-            now=read_now,
-        )
-        if status and current_status != status:
-            continue
-        # {title, category?} so the frontend shows a real title and can deep-link
-        # grammar KPs to /grammar/{category}/{slug}.
-        meta = kp_registry.label_for(kp.get("kp_type"), kp.get("ref_slug"))
-        out.append({
-            "kp_id":            r.get("kp_id"),
-            "kp_type":          kp.get("kp_type"),
-            "ref_slug":         kp.get("ref_slug"),
-            "anchor":           kp.get("anchor") or "",
-            "level":            kp.get("level") or "",
-            "title":            meta.get("title"),
-            "category":         meta.get("category"),
-            "score":            score,
-            "status":           current_status,
-            "evidence_count":   r.get("evidence_count"),
-            "last_evidence_at": r.get("last_evidence_at"),
-        })
     return out
 
 
@@ -352,6 +370,7 @@ def get_recent_grammar_practice_events(
                 .in_("source", sorted(GRAMMAR_CLEARANCE_SOURCES))
                 .gte("created_at", since_iso)
                 .order("created_at", desc=False)
+                .order("id")
                 .range(offset, offset + page_size - 1)
                 .execute()
                 .data or []
