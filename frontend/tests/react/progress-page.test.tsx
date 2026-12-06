@@ -103,6 +103,7 @@ describe('/progress', () => {
     expect(screen.getByText('Gần nhất: Band 7.5')).toBeTruthy();
     expect(screen.getByText('9 lượt luyện')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Reading' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Lịch sử buổi luyện' }).getAttribute('href')).toBe('/speaking#history');
     expect(urls).toContain('/sessions?status=completed&page=1&page_size=5');
     expect(urls).toContain('/api/student/skill-hub?skill=reading');
     expect(urls).toContain('/api/quiz/progress?skill_area=vocab');

@@ -119,9 +119,11 @@ function renderHistory(sessions: any[], total: number | undefined, st: HistorySt
       // Bản legacy gắn `onmouseover`/`onmouseout` nội tuyến ở nút "Xem lại".
       // Bỏ: hiệu ứng hover thuộc về CSS, và vỏ Next không mang handler nội tuyến.
       const viewBtn = s.id
-        ? (isPending || isFailed)
-          ? `<span class="text-xs px-3 py-1.5 rounded-lg font-medium" style="color:var(--av-text-muted);border:1px solid var(--av-border-subtle);cursor:default;">${isFailed ? 'Xem lại' : 'Chờ kết quả'}</span>`
-          : `<a href="/result?id=${encodeURIComponent(s.id)}" class="text-xs px-3 py-1.5 rounded-lg transition font-medium" style="color:var(--av-primary);border:1px solid var(--av-primary-border);">Xem lại</a>`
+        ? isFailed
+          ? '<span class="inline-flex flex-wrap items-center justify-center gap-1.5"><span class="text-xs font-medium" style="color:var(--av-error);">Chấm lỗi</span><a href="/help#cham-loi-mat-luot" aria-label="Chấm lỗi — mở trợ giúp hoàn lượt" class="text-xs px-3 py-1.5 rounded-lg transition font-medium" style="color:var(--av-primary);border:1px solid var(--av-primary-border);white-space:nowrap;">Trợ giúp</a></span>'
+          : isPending
+            ? '<span class="text-xs px-3 py-1.5 rounded-lg font-medium" style="color:var(--av-text-muted);border:1px solid var(--av-border-subtle);cursor:default;">Chờ kết quả</span>'
+            : `<a href="/result?id=${encodeURIComponent(s.id)}" class="text-xs px-3 py-1.5 rounded-lg transition font-medium" style="color:var(--av-primary);border:1px solid var(--av-primary-border);">Xem lại</a>`
         : '—';
       const mode = s.mode || 'practice';
       const badge = (MODE_BADGE as any)[mode] || (MODE_BADGE as any).practice;
@@ -369,6 +371,12 @@ export function SpeakingStats() {
   const ranRef = useRef(false);
 
   useEffect(() => {
+    if (typeof window !== 'undefined' && window.location.hash === '#history') {
+      document.getElementById('history')?.scrollIntoView?.();
+    }
+  }, []);
+
+  useEffect(() => {
     if (status !== 'signed-in' || ranRef.current) return;
     ranRef.current = true;
 
@@ -424,6 +432,9 @@ export function SpeakingStats() {
       }
 
       await loadHistory(st, isDead);
+      if (!dead && typeof window !== 'undefined' && window.location.hash === '#history') {
+        document.getElementById('history')?.scrollIntoView?.();
+      }
 
       // ── Lọc + phân trang ────────────────────────────────────────────────
       on($('hf-apply'), 'click', () => {

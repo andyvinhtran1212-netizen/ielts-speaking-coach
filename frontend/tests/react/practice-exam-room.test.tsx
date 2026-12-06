@@ -535,3 +535,14 @@ describe('RecordingStatus (FR-004)', () => {
     expect(screen.getByRole('status').textContent).toContain(VI.recPaused);
   });
 });
+
+describe('Speaking completion history link (K-P1 S-002)', () => {
+  it('links to /speaking#history with "Lịch sử buổi luyện" copy', () => {
+    const p = player('completion');
+    p.updateView('completion', { ctasVisible: true, infoVisible: true });
+    shell(p);
+    const historyLink = screen.getByRole('link', { name: 'Lịch sử buổi luyện' });
+    expect(historyLink.getAttribute('href')).toBe('/speaking#history');
+    expect(document.getElementById('completion-info')?.textContent).toContain('Lịch sử buổi luyện');
+  });
+});
