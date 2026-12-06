@@ -5,6 +5,7 @@
 // are the ones the legacy editor sends today; what changes is the layer around
 // them: one PATCH at a time (FR-007), a device copy (FR-008/009), 410 by status
 // (FR-006) and `noRedirect` on every call (FR-011).
+import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
 import { coreOperationHeaders, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
 import {
   applyChoice, countWords, decideRecovery, verifyLocalCopy,
@@ -386,6 +387,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     window.removeEventListener('online', onOnline);
     window.removeEventListener('offline', onOffline);
     window.removeEventListener('pagehide', onPageHide);
+    unregisterDraftSaver();
     try {
       const url = new URL(window.location.href);
       if (clearUrl && url.searchParams.has('assignment_id')) {
@@ -410,6 +412,13 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
   window.addEventListener('online', onOnline);
   window.addEventListener('offline', onOffline);
   window.addEventListener('pagehide', onPageHide);
+  // ENROLL-0060 FR-052 / EXAMWRITE-0068 FR-008: displacement or shell session-expiry
+  // can fire saveAllDrafts() inside the 1s coalesce window before our own 401 runs.
+  const unregisterDraftSaver = registerDraftSaver(() => {
+    if (!live() || snap.readOnly || snap.phase !== 'ready' || snap.recovery || snap.outcome === 'confirmed') return false;
+    if (!queue.isDirty()) return false;
+    return flushCopy().kept;
+  });
 
   return {
     subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
