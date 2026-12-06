@@ -2,9 +2,7 @@
 title: Balanced Arguments Grammar — Ngữ pháp trình bày lập luận cân bằng trong IELTS
 slug: balanced-arguments-grammar
 category: ielts-grammar-lab
-summary: 'IELTS Speaking Part 3 và Writing Task 2 thường yêu cầu cân nhắc hai mặt của một vấn đề. Trình bày lập luận cân bằng cần ngữ pháp riêng: cặp tương phản (on the one hand... on the other hand), nhượng bộ (while it is true that..., admittedly), và cấu trúc song song (not only... but also, both... and). Bài này tổng hợp các cấu trúc đó kèm ví dụ Speaking và Writing.
-
-  '
+summary: 'Các khung câu để nói cả hai mặt của một vấn đề rồi chọn bên: on the one hand, while it is true that, admittedly, that said, not only... but also. Bài sửa lỗi on the other side, not only không đảo ngữ và hai vế không song song.'
 level: intermediate
 tags:
 - ielts-grammar-lab
@@ -29,7 +27,7 @@ compare_with:
 - adding-contrast-naturally
 order: 36
 status: complete
-last_updated: 2026-06-27
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.5'
@@ -48,217 +46,254 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: balanced-arguments-grammar.nhom-1-on-the-one-hand-on-the-other-hand
-    location: '## NHÓM 1: ON THE ONE HAND... ON THE OTHER HAND'
+    location: '## On the one hand... on the other hand'
     type: section
   - id: balanced-arguments-grammar.nhom-2-while-although-it-is-true-that-nhuong-bo-roi-phan-bien
-    location: '## NHÓM 2: WHILE / ALTHOUGH IT IS TRUE THAT... — nhượng bộ rồi phản biện'
+    location: '## While it is true that: nhượng bộ rồi phản biện'
     type: section
   - id: balanced-arguments-grammar.nhom-4-that-said-then-again-dao-huong-lap-luan
-    location: '## NHÓM 4: THAT SAID / THEN AGAIN — đảo hướng lập luận'
+    location: '## That said, then again: đổi hướng'
     type: section
   - id: balanced-arguments-grammar.nhom-5-cau-truc-song-song-not-only-but-also-both-and
-    location: '## NHÓM 5: CẤU TRÚC SONG SONG — not only... but also / both... and'
+    location: '## Not only... but also, both... and: giữ hai vế song song'
     type: structure
   - id: balanced-arguments-grammar.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
+learning_blocks:
+  - id: balanced-fig-concession
+    type: figure
+    figure: sentence-anatomy
+    title: Khung nhượng bộ rồi phản biện
+    caption_vi: vế đầu thừa nhận phía kia, vế sau là ý của bạn
+    alt_vi: Câu While it is true that tourism creates jobs, it can also push up rents được tách thành hai phần. Phần một là while it is true that cộng mệnh đề, thừa nhận phía kia. Phần hai là mệnh đề chính nêu ý của bạn.
+    lang: en
+    rows:
+      - formula: While it is true that + mệnh đề, + mệnh đề chính
+        parts:
+          - text: While it is true that tourism creates jobs,
+            role: A
+            label_vi: thừa nhận phía kia
+          - text: it
+            role: S
+          - text: can also push up
+            role: V
+          - text: rents for local people
+            role: O
+            label_vi: ý của bạn
+  - id: balanced-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba lỗi hay gặp khi trình bày hai mặt
+    alt_vi: Ba cặp câu sai và đúng. On the other side, cities are expensive sửa thành On the other hand, cities are expensive. Not only the course is useful sửa thành Not only is the course useful. She is both intelligent and works hard sửa thành She is both intelligent and hard-working.
+    lang: en
+    pairs:
+      - wrong:
+          error: "On the other side,"
+          after: "cities are expensive."
+        right:
+          fix: "On the other hand,"
+          after: "cities are expensive."
+        reason_vi: Chỉ mặt đối lập của lập luận thì dùng on the other hand.
+      - wrong:
+          before: "Not only"
+          error: "the course is"
+          after: "useful, but it is also cheap."
+        right:
+          before: "Not only"
+          fix: "is the course"
+          after: "useful, but it is also cheap."
+        reason_vi: Not only đứng đầu câu thì đảo trợ động từ lên trước chủ ngữ.
+      - wrong:
+          before: "She is both intelligent and"
+          error: "works hard."
+        right:
+          before: "She is both intelligent and"
+          fix: "hard-working."
+        reason_vi: Hai vế sau both... and phải cùng loại, ở đây là hai tính từ.
+  - id: balanced-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Nhượng bộ trong một câu
+    prompt: "___ tourism creates jobs, it can also push up rents for local people."
+    options:
+      - text: While
+        feedback: Đúng. While + mệnh đề thừa nhận một mặt, mệnh đề chính nêu mặt kia.
+      - text: Despite
+        feedback: Sai. Despite không đi với mệnh đề tourism creates jobs.
+      - text: On the other hand
+        feedback: Chưa đúng. On the other hand mở câu hoặc mệnh đề thứ hai, không đứng trước vế nhượng bộ như vậy.
+    correct_index: 0
+    kp_anchor: balanced-arguments-grammar.nhom-2-while-although-it-is-true-that-nhuong-bo-roi-phan-bien
+  - id: balanced-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Đưa ra mặt đối lập
+    prompt: "Big cities offer lots of jobs. ___, they can be noisy and stressful."
+    options:
+      - text: On the other side
+        feedback: Sai. On the other side chỉ vị trí, ví dụ phía bên kia đường.
+      - text: On the contrary
+        feedback: Chưa đúng. On the contrary dùng để bác bỏ ý vừa nói, còn ở đây cả hai ý đều đúng.
+      - text: On the other hand
+        feedback: Đúng. On the other hand đưa ra mặt đối lập, cả hai ý cùng đúng.
+    correct_index: 2
+    kp_anchor: balanced-arguments-grammar.nhom-1-on-the-one-hand-on-the-other-hand
+  - id: balanced-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Hai vế song song
+    prompt: "Good leaders need ___ vision and the ability to listen."
+    options:
+      - text: both
+        feedback: Đúng. Both + danh từ + and + danh từ, hai vế cùng loại.
+      - text: either
+        feedback: Sai. Either đi với or, không đi với and.
+      - text: neither
+        feedback: Sai. Neither đi với nor, và nghĩa phủ định không hợp câu này.
+    correct_index: 0
+    kp_anchor: balanced-arguments-grammar.nhom-5-cau-truc-song-song-not-only-but-also-both-and
 ---
 
 <!-- anchor: balanced-arguments-grammar.tom-tat -->
 ## Tóm tắt
 
-Câu hỏi IELTS hiếm khi có đáp án một chiều. "Discuss both views", "advantages and disadvantages", hay Part 3 "some people think... others think..." đều đòi **cân nhắc hai mặt**. Ngữ pháp lập luận cân bằng:
+Đọc bài này khi bạn gặp câu hỏi kiểu "Some people think... others think..." trong Speaking Part 3, hoặc đề "Discuss both views" trong Writing Task 2. Lập luận cân bằng là nêu cả hai mặt bằng khung câu rõ ràng, rồi vẫn nói bạn nghiêng về bên nào.
 
-| Mục đích | Cấu trúc | Ví dụ |
-|----------|----------|-------|
-| Hai mặt song song | on the one hand... on the other hand | On the one hand... |
-| Nhượng bộ rồi phản biện | while it is true that..., ... | While it's true that..., ... |
-| Thừa nhận | admittedly / granted / of course | Admittedly, ... |
-| Đảo hướng | that said / having said that / then again | That said, ... |
-| Liệt kê song song | not only... but also / both... and | Not only X but also Y |
-
-> Lập luận cân bằng KHÔNG có nghĩa là không có quan điểm — chọn mức đồng ý và cách kết luận theo yêu cầu đề, có thể giữ một lập trường rõ xuyên suốt.
-
----
-
-## Tại sao quan trọng
-
-Trong **Writing Task 2 discussion essay**, tiêu chí Task Response đòi bạn bàn cả hai quan điểm **và** nêu ý kiến của mình (có thể nêu ngay từ mở bài). Trong **Speaking Part 3**, một lập trường có thể được phát triển tốt bằng lý do và ví dụ; không bắt buộc hai phía. Cấu trúc cân bằng giúp bạn vừa thể hiện **Grammatical Range** (cấu trúc tương phản, song song) vừa **Coherence** (lập luận có tổ chức).
-
----
+| Mục đích | Khung câu |
+|----------|-----------|
+| Hai mặt song song | on the one hand... on the other hand |
+| Nhượng bộ rồi phản biện | while it is true that..., ... |
+| Thừa nhận một điểm | admittedly, granted |
+| Đổi hướng | that said, then again |
+| Hai vế cân nhau | not only... but also, both... and |
 
 <!-- anchor: balanced-arguments-grammar.nhom-1-on-the-one-hand-on-the-other-hand -->
-## NHÓM 1: ON THE ONE HAND... ON THE OTHER HAND
-
-Khung kinh điển để trình bày hai mặt:
+## On the one hand... on the other hand
 
 ```
-On the one hand, [view A]. On the other hand, [view B].
+On the one hand, mặt A. On the other hand, mặt B.
 ```
 
-- **On the one hand,** tourism creates jobs and income. **On the other hand,** it can strain local infrastructure and harm the environment.
+- ***On the one hand,** tourism brings money into the area. **On the other hand,** it can damage the environment.*
 
-> Có thể dùng riêng "**on the other hand**" để giới thiệu mặt đối lập. Lưu ý: "on the other hand" (đối lập) khác "on the other side" (vị trí vật lý).
-
----
+Bạn có thể dùng riêng *on the other hand* để đưa ra mặt đối lập. Khi nói, *on one hand* (không có the) cũng rất hay gặp.
 
 <!-- anchor: balanced-arguments-grammar.nhom-2-while-although-it-is-true-that-nhuong-bo-roi-phan-bien -->
-## NHÓM 2: WHILE / ALTHOUGH IT IS TRUE THAT... — nhượng bộ rồi phản biện
+## While it is true that: nhượng bộ rồi phản biện
 
-Công nhận một điểm của phía kia trước khi đưa quan điểm của mình:
+Thừa nhận một điểm của phía kia trước, rồi đưa ý của bạn ở mệnh đề chính:
 
 ```
-While it is true that [concession], [your stronger point].
-Although [concession], [your view].
+While it is true that + mệnh đề, + ý của bạn
+Although + mệnh đề, + ý của bạn
 ```
 
-- **While it is true that** social media can spread misinformation, it also gives ordinary people a powerful voice.
-- **Although** public transport requires heavy investment, the long-term benefits clearly justify the cost.
+<!-- learning-block: balanced-fig-concession -->
 
-> Đây là cấu trúc nhượng bộ rất hữu ích cho Task 2: cho thấy bạn hiểu phía đối lập nhưng vẫn bảo vệ được quan điểm.
+- ***While it is true that** social media spreads false information, it also gives ordinary people a voice.*
+- ***Although** public transport is expensive to build, it pays off in the long run.*
 
----
+Khi nói, khung ngắn hơn nghe tự nhiên hơn: *It's true that..., but...*
 
-## NHÓM 3: ADMITTEDLY, GRANTED, OF COURSE — thừa nhận
+## Admittedly, granted: thừa nhận một điểm
 
-Trạng từ/cụm thừa nhận một điểm hợp lý của phía kia:
+- ***Admittedly,** it's expensive, **but** the benefits are worth it.*
+- ***Granted,** the plan isn't perfect. **Still,** it's better than doing nothing.*
 
-- **Admittedly,** stricter rules would limit some freedoms.
-- **Granted,** the policy is not perfect.
-- **Of course,** there are exceptions to this.
-
-> Thường theo sau bằng "but / however" để quay lại quan điểm chính: *Admittedly, it's expensive, **but** the benefits outweigh the costs.*
-
----
+Hai từ này thường đi kèm *but* hoặc *still* ngay sau để quay về ý chính của bạn.
 
 <!-- anchor: balanced-arguments-grammar.nhom-4-that-said-then-again-dao-huong-lap-luan -->
-## NHÓM 4: THAT SAID / THEN AGAIN — đảo hướng lập luận
+## That said, then again: đổi hướng
 
-Dùng để chuyển từ một mặt sang mặt kia một cách mượt mà:
+- *The plan has clear benefits. **That said,** it raises some serious concerns.*
+- *I'd probably support it. **Then again,** I can see why some people wouldn't.*
+- ***Having said that,** the downsides shouldn't be ignored.*
 
-- The plan has clear benefits. **That said,** it raises some serious concerns.
-- I'd probably support it. **Then again,** I can see why others wouldn't.
-- **Having said that,** the downsides shouldn't be ignored.
-
-> Rất tự nhiên trong Speaking Part 3 để thể hiện bạn đang cân nhắc thật sự, không trả lời máy móc.
-
----
+Trong Speaking Part 3, các cụm này cho thấy bạn đang thật sự cân nhắc chứ không đọc thuộc.
 
 <!-- anchor: balanced-arguments-grammar.nhom-5-cau-truc-song-song-not-only-but-also-both-and -->
-## NHÓM 5: CẤU TRÚC SONG SONG — not only... but also / both... and
-
-Trình bày hai yếu tố cân bằng trong một câu (parallel structure):
+## Not only... but also, both... and: giữ hai vế song song
 
 ```
-not only [X] but also [Y]
-both [X] and [Y]
-neither [X] nor [Y]
+not only X but also Y
+both X and Y
+neither X nor Y
 ```
 
-- The policy is **not only** expensive **but also** difficult to enforce.
-- Good education develops **both** knowledge **and** character.
-- **Neither** banning the activity **nor** ignoring its consequences will work.
+- *The policy is **not only** expensive **but also** hard to enforce.*
+- *A good education builds **both** knowledge **and** character.*
+- ***Neither** banning it **nor** ignoring it will solve the problem.*
 
-⚠ **Song song về dạng từ:** hai vế phải cùng loại (danh từ–danh từ, động từ–động từ).
+Hai vế X và Y phải cùng loại: tính từ với tính từ, danh từ với danh từ. Khi *Not only* đứng đầu câu thì đảo ngữ: ***Not only is** the course useful, **but** it **is also** cheap.*
 
-- ❌ not only expensive but also it is hard. → ✅ not only **expensive** but also **hard**.
+<!-- anchor: balanced-arguments-grammar.loi-thuong-gap -->
+## Lỗi người Việt hay gặp
 
----
+### Lỗi 1: On the other side thay cho on the other hand
 
-## WRITING — bố cục lập luận cân bằng (Task 2)
+- **Sai:** *Cities offer many jobs. On the other side, they are expensive.*
+- **Đúng:** *Cities offer many jobs. **On the other hand**, they are expensive.*
+- **Vì sao:** "Mặt khác" dịch là on the other hand. On the other side chỉ vị trí: *on the other side of the river*.
 
-**Khung đoạn discussion:**
-```
-[Nêu view A + lý do]
-On the other hand, [view B + lý do]
-While both views have merit, [quan điểm nghiêng của bạn]
-```
+<!-- learning-block: balanced-fig-errors -->
 
-**Ví dụ:**
-*"**On the one hand,** supporters argue that university should be free, since education is a public good that benefits society as a whole. **On the other hand,** critics point out that free tuition is costly and may lower standards. **While both arguments have merit,** I would argue that targeted financial support is more sustainable than blanket free education."*
+### Lỗi 2: Not only đầu câu mà không đảo ngữ
 
----
+- **Sai:** *Not only the course is useful, but also it is cheap.*
+- **Đúng:** *Not only **is the course** useful, but it **is also** cheap.* / *The course is not only useful but also cheap.*
+- **Vì sao:** Not only đứng đầu câu kéo theo đảo trợ động từ. Muốn tránh đảo ngữ, đặt not only giữa câu.
 
-## SPEAKING — cân bằng tự nhiên trong Part 3
+### Lỗi 3: Hai vế không cùng loại
+
+- **Sai:** *She is both intelligent and works hard.*
+- **Đúng:** *She is both intelligent and **hard-working**.* / *She both **studies** and **works**.*
+- **Vì sao:** Sau both... and, not only... but also, hai vế phải cùng dạng từ.
+
+### Lỗi 4: Mở on the one hand rồi bỏ lửng
+
+- **Kém tự nhiên:** *On the one hand, tourism creates jobs. Also, it brings in money.*
+- **Đúng:** *On the one hand, tourism creates jobs. **On the other hand**, it can harm the environment.*
+- **Vì sao:** On the one hand báo trước một mặt đối lập. Nếu cả hai ý cùng một phía, dùng *also, what's more*.
+
+### Lỗi 5: Cân bằng tới mức không có quan điểm
+
+- **Kém tự nhiên:** *Both sides are good and both sides are bad.* (kết bài Task 2)
+- **Đúng:** *While both views have some merit, I believe the benefits are greater.*
+- **Vì sao:** Đề Discuss both views thường yêu cầu thêm ý kiến của bạn. Hãy đọc kỹ đề và nêu lập trường.
+
+## Dùng trong IELTS
+
+### Speaking Part 3
 
 | Trang trọng (Writing) | Tự nhiên (Speaking) |
 |-----------------------|---------------------|
 | On the one hand... on the other hand | There are two sides to this... |
 | While it is true that... | It's true that..., but... |
-| Admittedly | Sure, ... / Okay, ... |
+| Admittedly | Sure,... / OK,... |
 | That said | But then again... / But at the same time... |
 
-**Part 3 example:**
+*"Is it better for children to grow up in the city or the countryside?" "Well, **there are two sides to this**. **On one hand**, cities have better schools. **But then again**, the countryside is safer, and there's more space to play. **It's true that** city kids get more opportunities, **but** if you ask me, I'd go for the countryside, at least while they're small."*
 
-- Q: "Is it better for children to grow up in the city or the countryside?"
-- ✅ "Well, **there are two sides to this**. **On one hand,** cities offer better schools and opportunities. **But then again,** the countryside is safer and healthier, with more space to play. **It's true that** city kids get more exposure, **but** if you ask me, **I'd lean towards** the countryside for the early years."
+### Writing Task 2
 
----
+*On the one hand, supporters argue that university should be free, since education benefits society as a whole. On the other hand, critics point out that free tuition costs taxpayers a great deal. While both arguments have merit, I would argue that targeted financial support is a fairer solution.*
 
-<!-- anchor: balanced-arguments-grammar.loi-thuong-gap -->
-## Lỗi thường gặp
+Với đề Discuss both views, mỗi quan điểm thường được phát triển trong một đoạn thân bài riêng.
 
-### Lỗi 1: Chỉ trình bày một mặt khi đề yêu cầu cả hai
+## Tự kiểm tra
 
-- ❌ Task 2 "discuss both views" nhưng chỉ viết về một bên → mất điểm Task Response.
-- ✅ Với đề discuss both views, phát triển đủ cả hai quan điểm (thường mỗi quan điểm một đoạn thân bài).
+<!-- learning-block: balanced-check-1 -->
 
-### Lỗi 2: "On the one hand" mà không có "on the other hand"
+<!-- learning-block: balanced-check-2 -->
 
-- ⚠ Nếu mở bằng "On the one hand", phải có mặt đối lập theo sau.
+<!-- learning-block: balanced-check-3 -->
 
-### Lỗi 3: Cấu trúc song song lệch dạng
+**Câu 4. Sửa câu sau theo hai cách, viết ra giấy trước rồi mới đọc đáp án.**
 
-- ❌ She is both intelligent and works hard.
-- ✅ She is both intelligent **and hard-working**. / She both **studies** and **works**.
+*Not only the city is crowded, but also it is very polluted.*
 
-### Lỗi 4: Cân bằng đến mức không có quan điểm
-
-- ❌ "Both sides are good and both are bad." (Task 2 vẫn cần ý kiến của bạn)
-- ✅ Công nhận hai mặt, rồi **nghiêng về một bên** có lý do.
-
----
-
-## Bài tập luyện
-
-### Hoàn thành câu lập luận cân bằng
-
-1. ___ remote work saves commuting time, it can also feel isolating.
-2. The plan is expensive. ___, the long-term benefits are significant.
-3. Good leadership requires ___ vision ___ the ability to listen.
-4. Cities offer opportunities. ___, they can be stressful and crowded.
-
-### Viết lại thành câu song song
-
-1. The course is interesting and it teaches useful skills.
-   → (Dùng "not only... but also")
-
-### Đáp án (gợi ý)
-
-1. **While / Although** remote work saves commuting time, it can also feel isolating.
-2. **That said / However / Nevertheless,** the long-term benefits are significant. *(Câu đầu nêu nhược điểm; câu sau chuyển sang ý trái chiều.)*
-3. both **vision** and **the ability to listen**
-4. **On the other hand / That said,** they can be stressful and crowded.
-
-**Song song:**
-
-1. **Not only is** the course interesting, **but it also teaches** useful skills.
-
----
-
-## Tóm tắt nhanh
-
-| Mục đích | Cấu trúc |
-|----------|----------|
-| Hai mặt song song | On the one hand... on the other hand |
-| Nhượng bộ + phản biện | While it is true that..., ... |
-| Thừa nhận | Admittedly / Granted, ... but... |
-| Đảo hướng | That said / Then again / Having said that |
-| Liệt kê song song | not only... but also / both... and |
-
-**Quy tắc vàng:**
-
-- Đề "discuss both views" → bắt buộc trình bày CẢ HAI mặt
-- Công nhận phía đối lập (concession) làm lập luận của bạn mạnh hơn, không yếu hơn
-- Cấu trúc song song phải cân về dạng từ (not only ADJ but also ADJ)
-- Đáp ứng dạng đề và giữ lập trường rõ; không phải mọi bài đều cần một đoạn mỗi phía
+Đáp án: *Not only is the city crowded, but it is also very polluted.* hoặc *The city is not only crowded but also very polluted.* Not only đầu câu cần đảo ngữ; đặt giữa câu thì giữ hai vế cùng là tính từ.

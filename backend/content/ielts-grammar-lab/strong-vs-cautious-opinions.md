@@ -2,9 +2,7 @@
 title: Strong vs. Cautious Opinions — Thể hiện quan điểm đúng mức độ
 slug: strong-vs-cautious-opinions
 category: ielts-grammar-lab
-summary: 'Trong IELTS Speaking và Writing Task 2, việc biết khi nào nên khẳng định mạnh và khi nào nên dùng ngôn ngữ thận trọng là kỹ năng quan trọng để đạt Band 7+. Bài này cung cấp đầy đủ mẫu câu cho cả hai loại — từ các cấu trúc khẳng định dứt khoát đến các cấu trúc hedging tinh tế.
-
-  '
+summary: 'Mẫu câu để nói quan điểm mạnh (I strongly believe, There is no doubt that) và quan điểm thận trọng (It could be argued that, To some extent), cách kết hợp hai loại trong một câu trả lời Part 3 hoặc một đoạn Task 2.'
 level: advanced
 tags:
 - ielts-grammar-lab
@@ -29,7 +27,7 @@ compare_with:
 - academic-hedging
 order: 9
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: advanced
 band_relevance:
 - '7.0'
@@ -52,304 +50,283 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: strong-vs-cautious-opinions.phan-1-strong-opinions-quan-diem-manh
-    location: '## PHẦN 1: STRONG OPINIONS — Quan điểm mạnh'
+    location: '## Strong opinions: quan điểm mạnh'
     type: section
   - id: strong-vs-cautious-opinions.phan-2-cautious-opinions-quan-diem-than-trong
-    location: '## PHẦN 2: CAUTIOUS OPINIONS — Quan điểm thận trọng'
+    location: '## Cautious opinions: quan điểm thận trọng'
     type: section
   - id: strong-vs-cautious-opinions.ket-hop-strong-cautious-trong-mot-doan-van
-    location: '## Kết hợp strong + cautious trong một đoạn văn'
+    location: '## Kết hợp mạnh và thận trọng trong một câu trả lời'
     type: section
   - id: strong-vs-cautious-opinions.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
   - id: strong-vs-cautious-opinions.tom-tat-nhanh
     location: '## Tóm tắt nhanh'
     type: overview
+learning_blocks:
+  - id: opinions-fig-structure
+    type: figure
+    figure: sentence-anatomy
+    title: Hai khung mở đầu quan điểm
+    caption_vi: cả hai khung đều có that + một mệnh đề đầy đủ phía sau
+    alt_vi: Hai câu được tách thành từng phần. I strongly believe that every child should learn to swim là quan điểm mạnh, gồm chủ ngữ I, động từ strongly believe và mệnh đề that. It could be argued that social media does more harm than good là quan điểm thận trọng, dùng it, could be argued ở dạng bị động và mệnh đề that.
+    lang: en
+    rows:
+      - formula: I + strongly believe / am convinced + that + mệnh đề
+        parts:
+          - text: I
+            role: S
+          - text: strongly believe
+            role: V
+            label_vi: mạnh
+          - text: that every child should learn to swim
+            role: O
+            label_vi: mệnh đề that
+      - formula: It + could be argued + that + mệnh đề
+        parts:
+          - text: It
+            role: S
+          - text: could be argued
+            role: V
+            label_vi: thận trọng, bị động
+          - text: that social media does more harm than good
+            role: O
+            label_vi: mệnh đề that
+  - id: opinions-fig-errors
+    type: figure
+    figure: error-pair
+    title: Hai lỗi hình thức hay gặp
+    alt_vi: Hai cặp câu sai và đúng. I am agree that sửa thành I agree that. It could be argue that sửa thành It could be argued that.
+    lang: en
+    pairs:
+      - wrong:
+          before: "I"
+          error: "am agree"
+          after: "that public transport should be free."
+        right:
+          before: "I"
+          fix: "agree"
+          after: "that public transport should be free."
+        reason_vi: Agree là động từ, không đi sau am.
+      - wrong:
+          before: "It could be"
+          error: "argue"
+          after: "that exams are unfair."
+        right:
+          before: "It could be"
+          fix: "argued"
+          after: "that exams are unfair."
+        reason_vi: Đây là bị động, sau be cần V3.
+  - id: opinions-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Quan điểm mạnh
+    prompt: "I ___ that every child should learn to swim."
+    options:
+      - text: am strongly believe
+        feedback: Sai. Believe là động từ, không đi sau am.
+      - text: strongly believe
+        feedback: Đúng. Strongly đứng trước believe để nhấn mạnh quan điểm.
+      - text: strongly believing
+        feedback: Sai. Câu cần một động từ chia thì, không dùng V-ing đứng một mình.
+    correct_index: 1
+    kp_anchor: strong-vs-cautious-opinions.phan-1-strong-opinions-quan-diem-manh
+  - id: opinions-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Quan điểm thận trọng
+    prompt: "___ social media does more harm than good."
+    options:
+      - text: It could be argued that
+        feedback: Đúng. Khung bị động could be argued cho thấy đây là một cách nhìn, không phải khẳng định chắc chắn.
+      - text: It could be argue that
+        feedback: "Sai. Sau be cần V3, tức argued."
+      - text: It could argued that
+        feedback: Sai. Thiếu be; bị động cần could be + V3.
+    correct_index: 0
+    kp_anchor: strong-vs-cautious-opinions.phan-2-cautious-opinions-quan-diem-than-trong
+  - id: opinions-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Thừa nhận ý ngược lại
+    prompt: "___ it is true that cities offer more jobs, they also have serious problems such as pollution."
+    options:
+      - text: Despite
+        feedback: Sai. Despite đi với danh từ hoặc V-ing, không đi với một mệnh đề có chủ ngữ và động từ.
+      - text: However
+        feedback: Chưa đúng. However không nối hai mệnh đề trong cùng một câu theo cách này.
+      - text: While
+        feedback: Đúng. While nối mệnh đề thừa nhận với mệnh đề chính.
+    correct_index: 2
+    kp_anchor: strong-vs-cautious-opinions.ket-hop-strong-cautious-trong-mot-doan-van
 ---
 
 <!-- anchor: strong-vs-cautious-opinions.tom-tat -->
 ## Tóm tắt
 
-Trong IELTS, không phải lúc nào cũng phù hợp để nói "I think" hay "I believe" rồi dừng lại. Hai loại quan điểm có vai trò khác nhau:
+Đọc bài này khi câu nào bạn cũng mở bằng *I think*. Điều có bằng chứng rõ hoặc là lập trường chính thì nói **mạnh** (*I strongly believe that..., There is no doubt that...*); điều còn tranh cãi hoặc chỉ đúng một phần thì nói **thận trọng** (*It could be argued that..., To some extent...*).
 
-| | **Strong Opinion** | **Cautious Opinion** |
-|--|-------------------|---------------------|
-| **Khi nào dùng** | Luận điểm rõ ràng, có bằng chứng mạnh | Vấn đề phức tạp, còn tranh luận |
-| **Hiệu quả** | Nghe tự tin, thuyết phục | Nghe balanced, academic |
-| **Rủi ro** | Có thể bị phản bác dễ dàng | Có thể nghe thiếu tự tin nếu lạm dụng |
-| **Ví dụ** | "It is undeniable that..." | "It could be argued that..." |
-
----
-
-## Tại sao quan trọng
-
-Examiner IELTS đánh giá cao người biết **phân biệt** giữa:
-
-- Điều chắc chắn (undeniable facts)
-- Quan điểm cá nhân mạnh (strong personal views)
-- Nhận định cần thận trọng (debatable claims)
-- Ý kiến mang tính chung chung (generalised views)
-
-Nếu mọi câu đều dùng "I think", bạn không thể phân biệt những sắc thái này. Nếu mọi câu đều dùng "might", bạn nghe không tự tin. Mục tiêu là **sử dụng đúng loại** theo ngữ cảnh.
-
----
+| Mức | Mẫu câu | Khi nào dùng |
+|-----|---------|--------------|
+| Mạnh | *There is no doubt that... / I strongly believe that...* | Lập trường chính, bằng chứng rõ |
+| Trung bình | *I think... / I believe...* | Ý kiến cá nhân thông thường |
+| Thận trọng | *It could be argued that... / To some extent...* | Vấn đề còn tranh cãi, đúng một phần |
 
 <!-- anchor: strong-vs-cautious-opinions.phan-1-strong-opinions-quan-diem-manh -->
-## PHẦN 1: STRONG OPINIONS — Quan điểm mạnh
+## Strong opinions: quan điểm mạnh
 
-Dùng khi bạn có luận điểm rõ ràng và sẵn sàng bảo vệ nó.
+Dùng khi bạn có lập trường rõ và sẵn sàng bảo vệ nó.
 
-### Nhóm 1: Khẳng định thực tế (stating facts as strong basis)
+### Khẳng định dựa trên điều ai cũng thấy
 
 ```
-It is clear / obvious / evident / undeniable that...
+It is clear / evident that...
 There is no doubt that...
-It is a well-established fact that...
-Research clearly shows that...
+It is widely acknowledged that...
 ```
 
-- **It is clear that** technology has transformed how we communicate.
-- **There is no doubt that** exercise improves both physical and mental health.
-- **It is widely acknowledged that** climate change poses a serious threat.
-- **It is evident from** recent data **that** urban populations are growing rapidly.
+- ***It is clear that** technology has changed the way we communicate.*
+- ***There is no doubt that** exercise is good for both physical and mental health.*
 
-### Nhóm 2: Quan điểm cá nhân mạnh (strong personal stance)
+### Lập trường cá nhân mạnh
 
 ```
 I strongly believe that...
 I am convinced that...
-I firmly hold the view that...
-In my opinion, it is beyond question that...
-I have no doubt that...
+I firmly believe that...
 ```
 
-- **I strongly believe that** education is the most powerful tool for reducing inequality.
-- **I am convinced that** stricter environmental regulations are absolutely necessary.
-- **I firmly hold the view that** children benefit significantly from learning a second language.
-- **I have no doubt that** the government has a clear responsibility to provide affordable housing.
+- ***I strongly believe that** education is the best way to reduce inequality.*
+- ***I am convinced that** stricter rules on plastic packaging are necessary.*
 
-### Nhóm 3: Nhấn mạnh tầm quan trọng
+### Nhấn mạnh mức cần thiết
 
-```
-It is essential / crucial / vital that...
-[Subject] must / should / needs to...
-Above all, ...
-```
+- ***It is essential that** young people **learn** to think critically.* (sau *It is essential that*, động từ giữ nguyên mẫu)
+- *Children **should** be taught how to manage money from an early age.*
 
-- **It is crucial that** governments invest in renewable energy.
-- **It is essential that** young people develop critical thinking skills.
-- Young people **must** be taught financial literacy from an early age.
-
----
+<!-- learning-block: opinions-fig-structure -->
 
 <!-- anchor: strong-vs-cautious-opinions.phan-2-cautious-opinions-quan-diem-than-trong -->
-## PHẦN 2: CAUTIOUS OPINIONS — Quan điểm thận trọng
+## Cautious opinions: quan điểm thận trọng
 
-Dùng khi vấn đề phức tạp, còn tranh cãi, hoặc bạn muốn tránh overgeneralization.
+Dùng khi vấn đề phức tạp, còn tranh cãi, hoặc bạn muốn tránh nói quá.
 
-### Nhóm 1: Hedging với modal verbs
+### Dùng modal
 
 ```
 It could be argued that...
-It might be suggested that...
-One could argue that...
 It may be the case that...
-This could potentially...
+This could lead to...
 ```
 
-- **It could be argued that** social media does more harm than good.
-- **One might suggest that** the benefits of globalisation are not equally distributed.
-- **It may be the case that** remote work increases productivity for some people.
-- **This could potentially** lead to greater inequality in the long term.
+- ***It could be argued that** social media does more harm than good.*
+- ***It may be the case that** remote work suits some people better than others.*
 
-### Nhóm 2: Quan điểm được nhiều người chia sẻ (distancing from personal view)
+### Nói đây là ý kiến của nhiều người
 
-```
-Many people believe / feel / argue that...
-It is often said that...
-There is a view that...
-Some argue that...
-It is commonly held that...
-```
+- ***Many people believe that** traditional values are disappearing.*
+- ***Some argue that** exams do not show what students can really do.*
 
-- **Many people believe that** traditional values are being eroded by modern culture.
-- **It is often said that** money cannot buy happiness.
-- **Some argue that** standardised testing does not accurately reflect a student's ability.
-- **There is a growing view that** mental health should be treated like physical health.
+### Giới hạn phạm vi
 
-### Nhóm 3: Giới hạn phạm vi (qualifying a claim)
+- ***To some extent**, technology has made people more isolated.*
+- ***In many cases**, economic growth comes at an environmental cost.*
 
-```
-In many cases, ...
-To some extent, ...
-Under certain circumstances, ...
-For the most part, ...
-In general, although...
-```
+### Thừa nhận sự phức tạp
 
-- **To some extent**, the rise of technology has made people more isolated.
-- **In many cases**, economic growth comes at an environmental cost.
-- **For the most part**, students who study consistently perform better.
-- **Under certain circumstances**, strict regulations can stifle innovation.
-
-### Nhóm 4: Thừa nhận sự phức tạp
-
-```
-While it is true that..., it is also important to consider...
-Although..., there are still...
-[Strong claim]. However, it is worth noting that...
-The reality is more nuanced than...
-```
-
-- **While it is true that** cities offer more economic opportunities, they also present serious challenges such as overcrowding and pollution.
-- **Although** technology has improved healthcare, **it is also worth noting that** it has contributed to more sedentary lifestyles.
-- **The situation is more complex than** it first appears — both factors need to be weighed carefully.
-
----
-
-## Bảng mẫu câu đầy đủ
-
-### Bắt đầu câu opinion theo chức năng
-
-| Chức năng | Cấu trúc | Ngữ cảnh dùng |
-|---------|---------|--------------|
-| Mạnh | It is undeniable that... | Sự thật khó bác bỏ |
-| Mạnh | There is no doubt that... | Tự tin hoàn toàn |
-| Mạnh | I strongly believe that... | Quan điểm cá nhân mạnh |
-| Mạnh | It is clear that... | Dựa trên bằng chứng rõ |
-| Trung bình | I believe / think that... | Quan điểm cá nhân trung bình |
-| Thận trọng | It is often argued that... | Ý kiến phổ biến |
-| Thận trọng | It could be argued that... | Quan điểm còn tranh luận |
-| Thận trọng | To some extent... | Chỉ đúng một phần |
-| Thận trọng | It might be suggested that... | Giả thuyết, không chắc chắn |
-
----
+- ***While it is true that** cities offer more jobs, they also have serious problems such as pollution.*
+- *The situation is **more complicated than** it first appears.*
 
 <!-- anchor: strong-vs-cautious-opinions.ket-hop-strong-cautious-trong-mot-doan-van -->
-## Kết hợp strong + cautious trong một đoạn văn
+## Kết hợp mạnh và thận trọng trong một câu trả lời
 
-Đoạn văn mạnh thường dùng **cả hai loại** — bắt đầu với một luận điểm mạnh, sau đó thừa nhận sự phức tạp:
+Một câu trả lời rõ lập trường thường đi theo nhịp: **nêu ý chính mạnh, đưa lý do, thừa nhận ý ngược lại, quay về lập trường**.
 
-**Q: Should governments ban fast food advertising aimed at children?**
+*Should governments ban fast-food advertising aimed at children?*
 
-> "**I strongly believe that** governments should ban fast-food advertising directed at children. **It is undeniable that** children are highly susceptible to advertising, and **there is clear evidence that** food marketing shapes what they want to eat. **However**, **it could be argued that** parents ultimately bear the primary responsibility for their children's diet, and that blanket bans may infringe on commercial freedom. **That said**, **I am convinced that** the health of future generations must take precedence over commercial interests."
+*I **strongly believe** that governments should ban fast-food advertising aimed at children. Children are easily influenced by adverts, and **there is clear evidence** that food marketing shapes what they want to eat. **It could be argued that** parents are mainly responsible for their children's diet. **That said, I am convinced** that children's health should come before commercial interests.*
 
-**Phân tích cấu trúc:**
-
-- Câu 1: Strong stance (I strongly believe)
-- Câu 2: Strong evidence (it is undeniable, there is clear evidence)
-- Câu 3: Cautious acknowledgement (it could be argued)
-- Câu 4: Return to strong (I am convinced)
-
----
+- Câu 1: lập trường mạnh.
+- Câu 2: lý do và bằng chứng.
+- Câu 3: thừa nhận ý ngược lại một cách thận trọng.
+- Câu 4: quay về lập trường.
 
 <!-- anchor: strong-vs-cautious-opinions.loi-thuong-gap -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: Lạm dụng "I think" cho mọi câu
+### Lỗi 1: Thêm be trước agree, believe
 
-- ❌ "I think pollution is bad. I think governments should act. I think people should care."
-- ✅ Thay đổi: "**It is undeniable that** pollution poses a serious threat. Governments **must** act urgently, and **it could be argued that** individual behaviour is equally important."
+- **Sai:** *I am agree that public transport should be free.*
+- **Đúng:** *I **agree** that public transport should be free.*
+- **Vì sao:** "Tôi đồng ý" dễ bị dịch thành I am agree. Agree, believe là động từ, không cần be.
 
-### Lỗi 2: Dùng "maybe" thay vì cấu trúc học thuật
+### Lỗi 2: Quên V3 trong khung bị động
 
-- ❌ "**Maybe** this is because of economic reasons."
-- ✅ "**This may be due to** economic factors." / "**It could be argued that** economic pressures play a role."
+- **Sai:** *It could be argue that exams are unfair.*
+- **Đúng:** *It could be **argued** that exams are unfair.*
+- **Vì sao:** It could be argued / It is said / It is believed đều là bị động: be + V3.
 
-### Lỗi 3: Strong opinion không có bằng chứng
+<!-- learning-block: opinions-fig-errors -->
 
-- ❌ "**I am completely sure** that social media is bad." (không chứng minh được)
-- ✅ "**I strongly believe that** heavy social-media use can harm some teenagers' mental health, as several studies have suggested."
+### Lỗi 3: Câu nào cũng mở bằng I think
 
-### Lỗi 4: Cautious cả bài — nghe thiếu lập trường
+- **Kém tự nhiên:** *I think pollution is bad. I think governments should act. I think people should care more.*
+- **Đúng:** *There's no doubt that pollution is a serious problem. Governments **should** act quickly, and **it could be argued that** individuals have a role too.*
+- **Vì sao:** Câu không sai, nhưng lặp một khung và không cho thấy ý nào bạn chắc, ý nào bạn còn cân nhắc.
 
-- ❌ Mọi câu đều dùng "might", "could", "perhaps" → không có main argument rõ ràng
-- ✅ Cần có ít nhất một strong claim rõ ràng, sau đó mới hedging các điểm phụ
+### Lỗi 4: Chồng quá nhiều từ rào đón
 
----
+- **Kém tự nhiên:** *I think perhaps pollution might be a bit bad.*
+- **Đúng:** *Pollution **may** be one of the biggest health risks in big cities.*
+- **Vì sao:** Một từ rào đón là đủ. Chồng nhiều từ làm câu nghe như bạn không có ý kiến.
 
-## Ứng dụng trong IELTS
+### Lỗi 5: Dùng maybe trong bài viết học thuật
 
-### Speaking Part 3 (opinion questions):
+- **Kém tự nhiên:** *Maybe this is because of economic reasons.* (trong Writing Task 2)
+- **Đúng:** *This **may be due to** economic factors.*
+- **Vì sao:** Maybe hoàn toàn bình thường khi nói. Trong Task 2, *may, might, could* hợp giọng viết hơn.
 
-**Q: Do you think young people today are more stressed than previous generations?**
+## Dùng trong IELTS
 
-> "**I believe** they are, and **I think** there's strong evidence for this — **for instance**, academic pressure has intensified dramatically, and **there's no doubt that** social media has added a new layer of comparison and anxiety that previous generations didn't face. **That said**, **it could be argued that** young people today also have more resources for managing stress, such as therapy apps and greater mental health awareness."
+### Speaking Part 3 · giọng nói
 
-### Writing Task 2 (thesis statement):
+Khi nói, các khung viết như *It is undeniable that* nghe cứng. Dùng bản nói tự nhiên hơn: *I'm absolutely convinced that..., There's no doubt that..., I'd say..., I suppose it depends on...*
 
-> "**While it could be argued that** technology has improved quality of life in many ways, **I firmly believe that** its negative effects on social interaction and mental health represent a serious cause for concern that must be addressed urgently."
+*Do you think young people today are more stressed than previous generations?*
 
----
+- *I'd say they are, yes. There's **no doubt** that social media puts a lot of pressure on them. **That said**, they **probably** have more support now too, like counselling services at school.*
 
-## Bài tập luyện
+### Writing Task 2 · câu luận điểm
 
-### Xác định: Strong hay Cautious?
+- ***While it could be argued that** technology has improved our lives in many ways, **I firmly believe that** its effect on face-to-face communication is a serious concern.*
 
-1. "It is undeniable that urbanisation is accelerating worldwide."
-2. "It might be suggested that remote work reduces team cohesion."
-3. "I am firmly convinced that education is the only path out of poverty."
-4. "To some extent, technology can be said to have isolated people."
-5. "There is no doubt that regular exercise improves health outcomes."
+### Writing Task 2 · thừa nhận ý ngược lại
 
-### Viết lại: Thêm hedging vào câu quá strong
+- ***Admittedly**, some students may benefit from studying alone. **However**, most learners need regular feedback from a teacher.*
 
-1. "Social media is destroying relationships."
-2. "Young people are lazy and don't want to work."
-3. "Technology causes nothing but problems."
+## Tự kiểm tra
 
-### Viết lại: Thêm strength vào câu quá yếu
+<!-- learning-block: opinions-check-1 -->
 
-1. "Maybe education is possibly important."
-2. "I think perhaps pollution might be a bit bad."
-3. "It could be that exercise is sort of good."
+<!-- learning-block: opinions-check-2 -->
 
-### Gợi ý đáp án (Xác định):
+<!-- learning-block: opinions-check-3 -->
 
-1. Strong
-2. Cautious
-3. Strong (quá tuyệt đối với "the only path")
-4. Cautious
-5. Strong
+**Câu 4. Viết lại câu quá tuyệt đối sau cho thận trọng hơn, viết ra giấy trước rồi mới đọc đáp án.**
 
-### Gợi ý đáp án (Viết lại):
+*Young people are lazy and don't want to work.*
 
-**Thêm hedging:**
-
-1. "**It could be argued that** social media is **having a negative impact on** some relationships."
-2. "**There is a growing view that** some young people are **becoming less motivated**, possibly due to economic uncertainty."
-3. "**While** technology **has undoubtedly created challenges**, **it would be an oversimplification to say** it causes nothing but problems."
-
-**Thêm strength:**
-
-1. "**It is widely acknowledged that** education is **one of the most important factors** in personal and social development."
-2. "**There is no doubt that** pollution **poses a serious threat** to public health."
-3. "**It is clear from research that** regular exercise has **significant benefits** for both physical and mental wellbeing."
-
----
+Đáp án gợi ý: ***It could be argued that some** young people are **less motivated** to work than before because of economic uncertainty.* Có nhiều cách viết đúng; điểm chính là giới hạn phạm vi (*some*) và dùng một khung thận trọng.
 
 <!-- anchor: strong-vs-cautious-opinions.tom-tat-nhanh -->
 ## Tóm tắt nhanh
 
-```
-STRONG OPINIONS:
-  It is undeniable / clear / evident that...
-  There is no doubt that...
-  I strongly believe / am convinced that...
-  It is essential / crucial that...
-
-CAUTIOUS OPINIONS:
-  It could be argued / suggested that...
-  One might say that...
-  To some extent... / In many cases...
-  It may be the case that...
-  Many people believe / argue that...
-  While it is true that..., it is also...
-
-CHIẾN LƯỢC IELTS:
-  → Chọn strong/cautious theo ý định và bằng chứng; "I think" không tự xác định band
-  → Band IELTS xét phạm vi, độ chính xác và sự phù hợp trên toàn bài
-  → Giữ lập trường rõ và mức khẳng định phù hợp bằng chứng; không bắt buộc một strong claim mỗi đoạn
-  → Dùng cautious khi acknowledge counter-arguments
-```
+- Mạnh: *There is no doubt that..., I strongly believe that..., I am convinced that...*
+- Thận trọng: *It could be argued that..., It may be the case that..., To some extent...*
+- Thừa nhận ý ngược lại: *While it is true that..., That said, ..., Admittedly, ...*
+- Nhịp tốt: lập trường mạnh, lý do, thừa nhận ý ngược lại, quay về lập trường.
+- Không nói *I am agree*; khung bị động cần V3: *It could be argued*.

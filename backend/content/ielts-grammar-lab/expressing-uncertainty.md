@@ -2,9 +2,7 @@
 title: Expressing Uncertainty — Diễn đạt sự không chắc chắn trong IELTS
 slug: expressing-uncertainty
 category: ielts-grammar-lab
-summary: 'Bài này dạy cách diễn đạt khả năng và giới hạn của nhận định bằng modal verbs (might, could), trạng từ (perhaps, possibly) và cụm như it seems, it tends to. Dùng theo bằng chứng và ngữ cảnh trong Speaking và Writing; không phải mọi câu đều cần hedge và một cấu trúc không tự xác định band.
-
-  '
+summary: 'Cách nói mình chưa chắc bằng might, may, could, perhaps, probably, seem, tend to và các cụm như as far as I know. Bài sửa lỗi maybe với may be, might rains, tend to + V-ing, và chỉ cách làm mềm câu khái quát quá tuyệt đối.'
 level: intermediate
 tags:
 - ielts-grammar-lab
@@ -29,7 +27,7 @@ compare_with:
 - strong-vs-cautious-opinions
 order: 35
 status: complete
-last_updated: 2026-06-27
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -49,228 +47,246 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: expressing-uncertainty.nhom-1-modal-verbs-might-may-could
-    location: '## NHÓM 1: MODAL VERBS — might, may, could'
+    location: '## Might, may, could: nói khả năng'
     type: section
   - id: expressing-uncertainty.nhom-2-trang-tu-chi-do-chac-chan
-    location: '## NHÓM 2: TRẠNG TỪ CHỈ ĐỘ CHẮC CHẮN'
+    location: '## Trạng từ chỉ độ chắc chắn'
     type: section
   - id: expressing-uncertainty.nhom-3-dong-tu-nhan-thuc-seem-appear-tend-to
-    location: '## NHÓM 3: ĐỘNG TỪ NHẬN THỨC — seem, appear, tend to'
+    location: '## Seem, appear, tend to'
     type: section
   - id: expressing-uncertainty.nhom-4-cum-rao-don-thua-nhan-gioi-han-hieu-biet
-    location: '## NHÓM 4: CỤM RÀO ĐÓN — thừa nhận giới hạn hiểu biết'
+    location: '## Cụm thừa nhận giới hạn hiểu biết'
     type: section
   - id: expressing-uncertainty.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
   - id: expressing-uncertainty.tom-tat-nhanh
     location: '## Tóm tắt nhanh'
     type: overview
+learning_blocks:
+  - id: uncertainty-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba lỗi hình thức hay gặp
+    alt_vi: Ba cặp câu sai và đúng. He maybe late sửa thành He may be late. It might rains tomorrow sửa thành It might rain tomorrow. People tend to spending more online sửa thành People tend to spend more online.
+    lang: en
+    pairs:
+      - wrong:
+          before: "He"
+          error: "maybe"
+          after: "late."
+        right:
+          before: "He"
+          fix: "may be"
+          after: "late."
+        reason_vi: Maybe là trạng từ viết liền, không làm động từ. Câu cần động từ may be.
+      - wrong:
+          before: "It might"
+          error: "rains"
+          after: "tomorrow."
+        right:
+          before: "It might"
+          fix: "rain"
+          after: "tomorrow."
+        reason_vi: Sau might, may, could dùng V nguyên mẫu, không thêm s.
+      - wrong:
+          before: "People tend to"
+          error: "spending"
+          after: "more online."
+        right:
+          before: "People tend to"
+          fix: "spend"
+          after: "more online."
+        reason_vi: Tend to + V nguyên mẫu; to ở đây không phải giới từ.
+  - id: uncertainty-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: May be hay maybe
+    prompt: "I'm not sure, but the meeting ___ cancelled."
+    options:
+      - text: maybe
+        feedback: Sai. Maybe là trạng từ, câu vẫn thiếu động từ. Có thể nói Maybe the meeting will be cancelled.
+      - text: may be
+        feedback: Đúng. May là động từ khuyết thiếu, be cancelled là bị động.
+      - text: mays be
+        feedback: Sai. Động từ khuyết thiếu không thêm s.
+    correct_index: 1
+    kp_anchor: expressing-uncertainty.nhom-1-modal-verbs-might-may-could
+  - id: uncertainty-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Trạng từ đầu câu
+    prompt: "___ the main reason is cost, but I'm not completely sure."
+    options:
+      - text: Possible
+        feedback: Sai. Possible là tính từ, không đứng đầu câu như trạng từ. Có thể nói It's possible that...
+      - text: May
+        feedback: Sai. May là động từ khuyết thiếu, cần đi ngay trước động từ.
+      - text: Perhaps
+        feedback: Đúng. Perhaps là trạng từ, đứng đầu câu để làm mềm nhận định.
+    correct_index: 2
+    kp_anchor: expressing-uncertainty.nhom-2-trang-tu-chi-do-chac-chan
+  - id: uncertainty-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Nói xu hướng
+    prompt: "Young people ___ spend a lot of time online."
+    options:
+      - text: tend to
+        feedback: Đúng. Tend to + V nguyên mẫu nói xu hướng chung, có ngoại lệ.
+      - text: are tend to
+        feedback: Sai. Tend là động từ thường, không đi với are.
+      - text: tend
+        feedback: Sai. Thiếu to. Khung đúng là tend to + V.
+    correct_index: 0
+    kp_anchor: expressing-uncertainty.nhom-3-dong-tu-nhan-thuc-seem-appear-tend-to
 ---
 
 <!-- anchor: expressing-uncertainty.tom-tat -->
 ## Tóm tắt
 
-Chọn **mức độ chắc chắn** theo bằng chứng: "X is true" phù hợp khi đã xác minh; "X **might** be true" chỉ khả năng, "X **tends to** be true" chỉ xu hướng, "It **seems** that X" nêu điều có vẻ đúng. Các công cụ chính:
+Đọc bài này khi bạn gặp câu hỏi khó đoán như "Will robots replace teachers?" và chỉ biết trả lời *Yes* hoặc *No*. Chọn mức độ chắc chắn theo những gì bạn biết: *might* cho khả năng, *probably* cho khả năng cao, *tend to* cho xu hướng, *as far as I know* khi thừa nhận mình chưa biết hết.
 
-| Nhóm | Patterns | Độ chắc chắn |
-|------|----------|--------------|
-| **Modal verbs** | might, may, could | thấp–trung bình |
-| **Trạng từ** | perhaps, maybe, possibly, probably | thấp → cao |
-| **Động từ nhận thức** | seem, appear, tend to | quan sát có giới hạn |
-| **Cụm rào đón** | I'm not entirely sure, as far as I know | thừa nhận giới hạn hiểu biết |
-| **Định lượng mềm** | some, many, often, in many cases | tránh khái quát tuyệt đối |
-
-> Hedging KHÔNG phải là yếu đuối — nó cho thấy bạn nhận thức được sắc thái và ngoại lệ, điều examiner đánh giá cao ở Speaking Part 3 và Writing Task 2.
-
----
-
-## Tại sao quan trọng
-
-Trong **Speaking Part 3**, examiner hỏi câu trừu tượng ("Will robots replace teachers?"). Trả lời tuyệt đối ("Yes, definitely") đóng cuộc hội thoại và dễ sai. Hedging ("They **might** replace some roles, but it **seems unlikely** that...") cho phép bạn lập luận có sắc thái. Trong **Writing Task 2**, khái quát quá đà ("All young people are addicted to phones") là lỗi lập luận; hedging ("**Many** young people **tend to** spend excessive time on phones") an toàn và học thuật hơn.
-
----
+| Nhóm | Từ, cụm | Độ chắc chắn |
+|------|---------|--------------|
+| Động từ khuyết thiếu | might, may, could | thấp đến trung bình |
+| Trạng từ | perhaps, maybe, possibly, probably | thấp đến khá cao |
+| Động từ | seem, appear, tend to | dựa trên quan sát |
+| Cụm thừa nhận | as far as I know, I'm not entirely sure | giới hạn hiểu biết |
 
 <!-- anchor: expressing-uncertainty.nhom-1-modal-verbs-might-may-could -->
-## NHÓM 1: MODAL VERBS — might, may, could
+## Might, may, could: nói khả năng
 
 ```
-S + might/may/could + V (bare)
+S + might / may / could + V nguyên mẫu
+S + might / may + have + V3   (đoán về quá khứ)
 ```
 
-- Working from home **might** improve productivity for some people.
-- This trend **could** lead to serious social consequences.
-- The policy **may** not achieve its intended goals.
+- *Working from home **might** suit some people better.*
+- *This trend **could** cause problems later on.*
+- *The plan **may not** work as well as people hope.*
+- *The drop in sales **may have been** caused by the new competitor.*
 
-| Modal | Sắc thái |
-|-------|----------|
-| **might** | khả năng chưa chắc chắn; mức độ tùy ngữ cảnh và ngữ điệu |
-| **may** | giống might, trang trọng hơn một chút |
-| **could** | khả năng / tiềm năng ("có thể dẫn tới") |
-
-> "Might/may" + **have + V-ed** để suy đoán về quá khứ: *The decline **may have been** caused by the recession.*
-
----
+*Might* và *may* gần nghĩa nhau, *may* trang trọng hơn một chút. *Could* nhấn vào khả năng có thể xảy ra.
 
 <!-- anchor: expressing-uncertainty.nhom-2-trang-tu-chi-do-chac-chan -->
-## NHÓM 2: TRẠNG TỪ CHỈ ĐỘ CHẮC CHẮN
-
-Đặt ở đầu câu hoặc trước động từ chính:
+## Trạng từ chỉ độ chắc chắn
 
 | Trạng từ | Độ chắc chắn | Ví dụ |
 |----------|--------------|-------|
-| **perhaps / maybe** | thấp | **Perhaps** the biggest factor is cost. |
-| **possibly** | thấp | This is **possibly** the most effective solution. |
-| **probably / likely** | khá cao | The situation will **probably** improve. |
-| **arguably** | có thể lập luận rằng | This is **arguably** the best approach. |
+| perhaps, maybe | thấp | ***Perhaps** the biggest problem is cost.* |
+| possibly | thấp | *It's **possibly** the best option we have.* |
+| probably | khá cao | *Things will **probably** get better.* |
+| arguably | có thể lập luận như vậy | *It's **arguably** the most important skill.* |
 
-- **Maybe** people are simply too busy to cook these days.
-- Governments will **probably** have to intervene at some point.
-
-> "Maybe" thân mật (đầu câu, hợp Speaking); "perhaps/possibly" trang trọng hơn (hợp Writing).
-
----
+*Maybe* thân mật, hay đứng đầu câu khi nói. *Perhaps, possibly* trang trọng hơn. Chú ý vị trí của *probably*: đứng sau *will* nhưng đứng trước *won't*: *It will probably rain.* / *It probably won't rain.*
 
 <!-- anchor: expressing-uncertainty.nhom-3-dong-tu-nhan-thuc-seem-appear-tend-to -->
-## NHÓM 3: ĐỘNG TỪ NHẬN THỨC — seem, appear, tend to
+## Seem, appear, tend to
 
 ```
-It seems/appears (that) + clause
-S + seems/appears + to V
-S + tend(s) to + V
+It seems / appears (that) + mệnh đề
+S + seems / appears + to V
+S + tend(s) to + V nguyên mẫu
 ```
 
-- It **seems that** younger people are more open to change.
-- The economy **appears to** be recovering.
-- People **tend to** underestimate long-term risks. *(quy luật chung, có ngoại lệ)*
+- *It **seems that** younger people are more open to change.*
+- *The economy **appears to** be recovering.*
+- *People **tend to** underestimate how long things take.*
 
-> "Tend to" cực hữu ích để khái quát **an toàn**: thay "People are lazy" (sai, tuyệt đối) bằng "People **tend to** avoid effort when they can" (đúng, có sắc thái).
-
----
+*Tend to* rất hữu ích để khái quát an toàn: thay vì *People are lazy*, nói *People **tend to** take the easy option when they can*.
 
 <!-- anchor: expressing-uncertainty.nhom-4-cum-rao-don-thua-nhan-gioi-han-hieu-biet -->
-## NHÓM 4: CỤM RÀO ĐÓN — thừa nhận giới hạn hiểu biết
+## Cụm thừa nhận giới hạn hiểu biết
 
-- **As far as I know,** the policy hasn't changed.
-- **I'm not entirely sure, but** I'd say it's mainly economic.
-- **From what I've read/heard,** the situation is improving.
-- **It's hard to say for certain, but** ...
+- ***As far as I know,** the rules haven't changed.*
+- ***I'm not entirely sure, but** I'd say it's mainly about money.*
+- ***From what I've heard,** things are getting better.*
+- ***It's hard to say for sure, but** I don't think it'll happen soon.*
 
-> Trong Speaking, các cụm này vừa hedging vừa **mua thời gian** suy nghĩ — rất tự nhiên.
-
----
-
-## NHÓM 5: ĐỊNH LƯỢNG MỀM — tránh khái quát tuyệt đối
-
-| Tuyệt đối (rủi ro) | Mềm (an toàn) |
-|--------------------|----------------|
-| All / Everyone | Many / Most / A lot of people |
-| Always / Never | Often / Rarely / In many cases |
-| It is | It can be / It is often |
-
-- ❌ Everyone uses social media all the time.
-- ✅ **Most** people use social media **fairly regularly**.
-
----
-
-## WRITING — hedging trong Task 2
-
-**Quá tuyệt đối (rủi ro):**
-*"Banning cars will solve air pollution. Everyone will benefit and the environment will recover completely."*
-
-**Hedged (giới hạn nhận định):**
-*"Banning cars **could help reduce** air pollution. **Some** residents **may** benefit, and air quality **might** improve noticeably."*
-
-**Phân tích:** could/may/might giảm mức chắc chắn; *some* giới hạn phạm vi.
-
----
-
-## SPEAKING — hedging tự nhiên trong Part 1 & 3
-
-| Trang trọng (Writing) | Tự nhiên (Speaking) |
-|-----------------------|---------------------|
-| It appears that... | It kind of seems like... |
-| This may be due to... | It's probably because... |
-| People tend to... | People usually... / People sort of... |
-| I'm not entirely certain | I'm not 100% sure, but... |
-
-**Part 3 example:**
-
-- Q: "Will printed books disappear in the future?"
-- ✅ "Hmm, **it's hard to say for sure**, but I **don't think** they'll disappear completely. E-books **might** take over for things like textbooks, **but** a lot of people **still seem to** prefer the feel of a real book — **so probably** print will shrink rather than vanish."
-
----
+Khi nói, các cụm này còn cho bạn thêm vài giây để nghĩ.
 
 <!-- anchor: expressing-uncertainty.loi-thuong-gap -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: Khái quát tuyệt đối
+### Lỗi 1: Nhầm maybe với may be
 
-- ❌ Young people never read books.
-- ✅ Young people **tend to** read fewer books **these days**.
+- **Sai:** *He maybe late.*
+- **Đúng:** *He **may be** late.* / ***Maybe** he'll be late.*
+- **Vì sao:** "Có lẽ" dễ dịch thành maybe, nhưng maybe là trạng từ. Câu vẫn cần động từ.
 
-### Lỗi 2: Lạm dụng "maybe" (lặp đi lặp lại)
+### Lỗi 2: Chia động từ sau might, may, could
 
-- ❌ "Maybe... maybe... maybe..."
-- ✅ Xen kẽ: perhaps / possibly / it might be / it seems / probably
+- **Sai:** *It might rains tomorrow.* / *It might to rain tomorrow.*
+- **Đúng:** *It might **rain** tomorrow.*
+- **Vì sao:** Sau động từ khuyết thiếu là V nguyên mẫu, không s, không to.
 
-### Lỗi 3: Hedging chồng hedging quá đà
+<!-- learning-block: uncertainty-fig-errors -->
 
-- ❌ Maybe it might possibly perhaps be true. (loãng nghĩa)
-- ✅ Chọn **một** lớp hedging: *It might be true.* / *Perhaps it's true.*
+### Lỗi 3: Tend to + V-ing
 
-### Lỗi 4: Lặp *seem* trong cùng một câu
+- **Sai:** *People tend to spending more money online.*
+- **Đúng:** *People tend to **spend** more money online.*
+- **Vì sao:** To trong tend to là một phần của động từ nguyên mẫu, không phải giới từ.
 
-- ⚠ "It seems that he is tired" / "He seems tired" / "He seems to be tired" đều đúng — nhưng đừng dùng "It seems he seems...".
+### Lỗi 4: Chồng quá nhiều từ rào đón
 
----
+- **Kém tự nhiên:** *Maybe it might possibly be true.*
+- **Đúng:** *It might be true.* / *Perhaps it's true.*
+- **Vì sao:** Câu đúng ngữ pháp, nhưng ba từ cùng nghĩa "có lẽ" làm câu loãng.
 
-## Bài tập luyện
+### Lỗi 5: Khái quát quá tuyệt đối
 
-### Làm mềm các câu khái quát tuyệt đối sau
+- **Kém tự nhiên:** *Young people never read books.*
+- **Đúng:** *Young people **tend to** read fewer books these days.*
+- **Vì sao:** Câu đúng ngữ pháp, nhưng chỉ cần một người phản ví dụ là nhận định sai.
 
-1. Technology makes people lazy.
-2. City life is always stressful.
-3. Everyone prefers working from home.
-4. This policy will fix the problem.
+## Dùng trong IELTS
 
-### Viết lại dùng cấu trúc trong ngoặc
+### Speaking Part 1
 
-1. The decline was caused by the recession. *(may have + V-ed)*
-2. Students don't read enough. *(tend to)*
-3. This is the best solution. *(arguably / possibly)*
+*"Do you think you'll live in your hometown in the future?" "**I'm not 100% sure**, to be honest. I'll **probably** move to a bigger city for work, at least for a few years."*
 
-### Đáp án (gợi ý)
+### Speaking Part 3
 
-**Làm mềm:**
+*"Will printed books disappear in the future?" "Hmm, **it's hard to say for sure**, but I don't think they'll disappear completely. E-books **might** take over for things like textbooks, but a lot of people **still seem to** love the feel of a real book. So print will **probably** shrink rather than vanish."*
 
-1. Technology **can** make people **somewhat** lazy. / Technology **tends to** make people lazy **in some ways**.
-2. City life **can often be** stressful.
-3. **Many** people **seem to** prefer working from home.
-4. This policy **could** help **address** the problem.
+### Writing Task 2
 
-**Viết lại:**
+Thay từ tuyệt đối bằng từ giới hạn phạm vi:
 
-1. The decline **may have been** caused by the recession.
-2. Students **tend not to** read enough. / Students **tend to** read too little.
-3. This is **arguably / possibly** the best solution.
+| Tuyệt đối | Mềm hơn |
+|-----------|---------|
+| all, everyone | many, most people |
+| always, never | often, rarely, in many cases |
+| will solve | could help, may reduce |
 
----
+- **Kém tự nhiên:** *Banning cars will solve air pollution, and everyone will benefit.*
+- **Đúng:** *Banning cars **could help** reduce air pollution, and **many** residents **may** benefit.*
+
+## Tự kiểm tra
+
+<!-- learning-block: uncertainty-check-1 -->
+
+<!-- learning-block: uncertainty-check-2 -->
+
+<!-- learning-block: uncertainty-check-3 -->
+
+**Câu 4. Làm mềm câu sau, viết ra giấy trước rồi mới đọc đáp án.**
+
+*Everyone prefers working from home.*
+
+Đáp án gợi ý: *Many people seem to prefer working from home.* hoặc *A lot of people tend to prefer working from home.* Thay everyone bằng từ giới hạn phạm vi và thêm seem hoặc tend to.
 
 <!-- anchor: expressing-uncertainty.tom-tat-nhanh -->
 ## Tóm tắt nhanh
 
-| Mục đích | Pattern | Ví dụ |
-|----------|---------|-------|
-| Khả năng | might / may / could + V | It might help. |
-| Mức độ | perhaps / possibly / probably | Perhaps the main reason is... |
-| Quan sát có giới hạn | it seems / tends to | People tend to... |
-| Thừa nhận giới hạn | as far as I know / I'm not sure but | As far as I know, ... |
-| Tránh tuyệt đối | most / often / in many cases | In many cases, ... |
-
-**Quy tắc vàng:**
-
-- Tránh "all / always / never / everyone" trong câu lập luận — dùng "most / often / tend to"
-- Tránh chồng những từ gần nghĩa dư thừa; vẫn có thể kết hợp giới hạn xác suất, phạm vi và nguồn vì chúng có chức năng khác nhau
-- Speaking: "I'm not 100% sure, but..." vừa hedging vừa mua thời gian
-- Hedging thể hiện tư duy có sắc thái — là điểm cộng, không phải yếu đuối
+- Khả năng: might, may, could + V nguyên mẫu.
+- Mức độ: perhaps, maybe (thấp), probably (khá cao); probably đứng sau will, trước won't.
+- Xu hướng: it seems that, tend to + V.
+- Thừa nhận giới hạn: as far as I know, I'm not entirely sure, but...
+- Maybe là trạng từ; may be là động từ.
