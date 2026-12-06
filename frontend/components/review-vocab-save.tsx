@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ParsedReviewVocabEntry } from '@/lib/review-vocab-save.mjs';
 import type { ReviewVocabBankController } from '@/lib/use-review-vocab-bank';
 import styles from './review-vocab-save.module.css';
@@ -19,6 +19,15 @@ export function ReviewVocabSaveButton({
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<FeedbackState>('idle');
   const [error, setError] = useState(false);
+  const sessionKey = bank?.sessionKey ?? null;
+  const sessionRef = useRef(sessionKey);
+  sessionRef.current = sessionKey;
+
+  useEffect(() => {
+    setBusy(false);
+    setFeedback('idle');
+    setError(false);
+  }, [sessionKey, entry.headword]);
 
   if (!bank || !entry.headword) return null;
 
@@ -44,6 +53,7 @@ export function ReviewVocabSaveButton({
 
   async function onSave() {
     if (busy || !bank) return;
+    const requestSession = sessionRef.current;
     setBusy(true);
     setError(false);
     try {
@@ -52,6 +62,7 @@ export function ReviewVocabSaveButton({
         definitionVi: entry.definitionVi,
         contextSentence: cleanContext,
       });
+      if (result.stale || sessionRef.current !== requestSession) return;
       if (!result.alreadySaved) {
         setFeedback('created');
       } else if (result.contextUpdated) {
@@ -60,9 +71,13 @@ export function ReviewVocabSaveButton({
         setFeedback('duplicate');
       }
     } catch {
-      setError(true);
+      if (sessionRef.current === requestSession) {
+        setError(true);
+      }
     } finally {
-      setBusy(false);
+      if (sessionRef.current === requestSession) {
+        setBusy(false);
+      }
     }
   }
 

@@ -345,7 +345,7 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
     });
   });
 
-  it('clears cached savedByWord state when userId changes', async () => {
+  it('ignores in-flight POST results (success and 409) from account A after switching to account B', async () => {
     let activeUser = 'user-a';
     getWith.mockImplementation(async (path: string) => {
       if (path === '/api/vocabulary/bank/stats') return { total: 1 };
@@ -357,10 +357,16 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
       return [];
     });
 
+    let resolvePostA!: (value: unknown) => void;
+    let rejectPostA409!: (err: unknown) => void;
+    post
+      .mockImplementationOnce(() => new Promise((resolve) => { resolvePostA = resolve; }))
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectPostA409 = reject; }));
+
     const camObject = {
       object_id: 'cambridge-20-test-3-reading-q31',
       explanation: {
-        vocabulary: '`welfare (n)` = phúc lợi.',
+        vocabulary: '`mind of its own` = ý chí riêng; `welfare (n)` = phúc lợi; `dependent on` = phụ thuộc.',
         source_evidence: [],
       },
     };
@@ -382,9 +388,32 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
 
     const view = render(<Harness userId="user-a" />);
     await screen.findByRole('button', { name: 'Đã có trong sổ từ: welfare' });
+    const saveMindBtnA = screen.getByRole('button', { name: 'Lưu vào sổ từ: mind of its own' });
+    const saveDepBtnA = screen.getByRole('button', { name: 'Lưu vào sổ từ: dependent on' });
 
+    // Start two in-flight POSTs under account A (one will succeed, one will 409).
+    fireEvent.click(saveMindBtnA);
+    fireEvent.click(saveDepBtnA);
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+
+    // Switch to account B before either POST settles; B loads an empty bank.
     activeUser = 'user-b';
     view.rerender(<Harness userId="user-b" />);
     await screen.findByRole('button', { name: 'Lưu vào sổ từ: welfare' });
+    expect(screen.getByRole('button', { name: 'Lưu vào sổ từ: mind of its own' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Lưu vào sổ từ: dependent on' })).toBeDefined();
+
+    // Now account A's late 201 and 409 POST responses resolve after B has finished loading.
+    await act(async () => {
+      resolvePostA({ id: 'v-a-mind', headword: 'mind of its own', context_sentence: null });
+      rejectPostA409(httpError(409));
+      await Promise.resolve();
+    });
+
+    // Account B's UI and bank cache must remain completely clean (neither saved nor marked duplicate).
+    expect(screen.getByRole('button', { name: 'Lưu vào sổ từ: welfare' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Lưu vào sổ từ: mind of its own' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Lưu vào sổ từ: dependent on' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: /Đã lưu|Đã có/ })).toBeNull();
   });
 });

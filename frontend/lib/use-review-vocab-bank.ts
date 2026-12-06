@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 export type SavedReviewVocabEntry = {
@@ -13,9 +13,11 @@ export type ReviewVocabSaveResult = {
   id: string | null;
   alreadySaved: boolean;
   contextUpdated: boolean;
+  stale?: boolean;
 };
 
 export type ReviewVocabBankController = {
+  sessionKey?: string;
   getSaved(headword: string): SavedReviewVocabEntry | null;
   saveWord(input: {
     headword: string;
@@ -55,12 +57,17 @@ export function useReviewVocabBank(
   enabled: boolean,
   userId?: string | null,
 ): ReviewVocabBankController | null {
+  const epochRef = useRef(0);
   const [available, setAvailable] = useState(false);
   const [savedByWord, setSavedByWord] = useState<Record<string, SavedReviewVocabEntry>>({});
+  const [sessionKey, setSessionKey] = useState('0');
 
   useEffect(() => {
+    const epoch = epochRef.current + 1;
+    epochRef.current = epoch;
     setAvailable(false);
     setSavedByWord({});
+    setSessionKey(`${epoch}:${userId ?? ''}`);
     if (!enabled) return undefined;
 
     const controller = new AbortController();
@@ -110,6 +117,7 @@ export function useReviewVocabBank(
 
     return () => {
       disposed = true;
+      epochRef.current += 1;
       controller.abort();
     };
   }, [enabled, userId]);
@@ -128,6 +136,7 @@ export function useReviewVocabBank(
     definitionVi: string | null;
     contextSentence: string | null;
   }): Promise<ReviewVocabSaveResult> => {
+    const requestEpoch = epochRef.current;
     const cleanHeadword = headword.trim();
     const k = keyOf(cleanHeadword);
     const cleanContext = normalizeContext(contextSentence);
@@ -142,6 +151,9 @@ export function useReviewVocabBank(
         category: 'topic',
       });
     } catch (caught) {
+      if (epochRef.current !== requestEpoch) {
+        return { id: null, alreadySaved: false, contextUpdated: false, stale: true };
+      }
       if (statusOf(caught) === 409) {
         if (k) {
           setSavedByWord((prev) => ({
@@ -152,6 +164,10 @@ export function useReviewVocabBank(
         return { id: previous?.id ?? null, alreadySaved: true, contextUpdated: false };
       }
       throw caught;
+    }
+
+    if (epochRef.current !== requestEpoch) {
+      return { id: null, alreadySaved: false, contextUpdated: false, stale: true };
     }
 
     const alreadySaved = Boolean(row?.already_saved) || previous !== null;
@@ -176,7 +192,7 @@ export function useReviewVocabBank(
   }, [savedByWord]);
 
   return useMemo(
-    () => (available ? { getSaved, saveWord } : null),
-    [available, getSaved, saveWord],
+    () => (available ? { sessionKey, getSaved, saveWord } : null),
+    [available, getSaved, saveWord, sessionKey],
   );
 }
