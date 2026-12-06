@@ -18,7 +18,7 @@ afterEach(() => { cleanup(); document.body.innerHTML = ''; vi.restoreAllMocks();
 
 for (const ready of [false, true]) {
   it(`labels the menu and exactly two hub cards when schema ready=${ready}`, async () => {
-    const getWith = vi.fn(() => ready ? Promise.resolve({ available: true }) : Promise.reject({ status: 503, detail: { error_code: 'feature_unavailable' } }));
+    const getWith = vi.fn(() => Promise.resolve({ available: ready }));
     (window as any).api = { getWith };
     const { container } = render(<AdminVocabPage />);
     const chrome = container.querySelector('aver-admin-chrome')!;
@@ -47,9 +47,22 @@ it('shows a visible lookup failure without inventing a missing-schema result', a
   expect(screen.queryByText('Chưa khả dụng')).toBeNull();
 });
 
+it('treats 503 feature_unavailable and malformed shapes as lookup failures, not unavailable', async () => {
+  (window as any).api = { getWith: vi.fn().mockRejectedValue({ status: 503, detail: { error_code: 'feature_unavailable' } }) };
+  const first = render(<CuratedAvailabilityBadge />);
+  expect(await screen.findByText('Không kiểm tra được khả dụng')).toBeTruthy();
+  expect(screen.queryByText('Chưa khả dụng')).toBeNull();
+  first.unmount();
+
+  (window as any).api = { getWith: vi.fn().mockResolvedValue({ available: 'false' }) };
+  render(<CuratedAvailabilityBadge />);
+  expect(await screen.findByText('Không kiểm tra được khả dụng')).toBeTruthy();
+  expect(screen.queryByText('Chưa khả dụng')).toBeNull();
+});
+
 it('defers lookup on non-Vocab pages until Thí điểm & QA expands, then shares across redraws', async () => {
-  let reject!: (reason: unknown) => void;
-  const getWith = vi.fn(() => new Promise<{ available: boolean }>((_resolve, fail) => { reject = fail; }));
+  let resolve!: (value: { available: boolean }) => void;
+  const getWith = vi.fn(() => new Promise<{ available: boolean }>((ok) => { resolve = ok; }));
   (window as any).api = { getWith };
   const chrome = document.createElement('aver-admin-chrome');
   chrome.setAttribute('active', 'overview');
@@ -65,14 +78,14 @@ it('defers lookup on non-Vocab pages until Thí điểm & QA expands, then share
   await waitFor(() => expect(getWith).toHaveBeenCalledTimes(1));
 
   chrome.setAttribute('active', 'error-logs');
-  reject({ status: 503, detail: { error_code: 'feature_unavailable' } });
+  resolve({ available: false });
   await waitFor(() => expect(chrome.shadowRoot!.querySelector('[data-curated-availability]')?.textContent).toBe('Chưa khả dụng'));
   expect(getWith).toHaveBeenCalledTimes(1);
   chrome.remove();
 });
 
 it('rebinds Thí điểm & QA toggle after detach and reinsert on non-Vocab pages', async () => {
-  const getWith = vi.fn(() => Promise.reject({ status: 503, detail: { error_code: 'feature_unavailable' } }));
+  const getWith = vi.fn(() => Promise.resolve({ available: false }));
   (window as any).api = { getWith };
   const chrome = document.createElement('aver-admin-chrome');
   chrome.setAttribute('active', 'overview');
