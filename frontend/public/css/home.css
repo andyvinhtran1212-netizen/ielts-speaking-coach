@@ -308,6 +308,17 @@ section { margin-bottom: var(--av-space-12); }
   color: var(--av-text-secondary);
   line-height: var(--av-lh-normal);
 }
+.skill-card .sub-metric .home-new-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--av-radius-pill);
+  background: var(--av-primary);
+  color: var(--av-text-on-primary, #fff);
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-bold);
+  line-height: 1.4;
+}
 .skill-card .sub-metric .pulse {
   display: inline-block;
   width: 8px;

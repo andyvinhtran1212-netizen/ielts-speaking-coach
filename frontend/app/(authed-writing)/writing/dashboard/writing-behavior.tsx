@@ -153,14 +153,14 @@ function createModalState(page: PageState): ModalState {
 
 /** Status mapping (Sprint 19.1A): 6 backend states → 4 UI states. */
 const STATUS_CONFIG: Record<string, { text: string; pill: string; clickable: boolean }> = {
-  pending:   { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
-  submitted: { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
-  grading:   { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
-  graded:    { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
-  reviewed:  { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
-  delivered: { text: '✓ Đã chấm',  pill: 'pill-green', clickable: true  },
+  pending:   { text: '⏳ Chờ chấm',   pill: 'pill-wait',  clickable: true  },
+  submitted: { text: '⏳ Chờ chấm',   pill: 'pill-wait',  clickable: true  },
+  grading:   { text: '⏳ Chờ chấm',   pill: 'pill-wait',  clickable: true  },
+  graded:    { text: '⏳ Đang duyệt', pill: 'pill-wait',  clickable: true  },
+  reviewed:  { text: '⏳ Đang duyệt', pill: 'pill-wait',  clickable: true  },
+  delivered: { text: '✓ Đã chấm',    pill: 'pill-green', clickable: true  },
   failed:    { text: '⚠ Lỗi, liên hệ giáo viên', pill: 'pill-red', clickable: false },
-  flagged:   { text: '⚠ Bị đánh dấu', pill: 'pill-amber', clickable: false },
+  flagged:   { text: '⚠ Bị đánh dấu', pill: 'pill-amber', clickable: true  },
 };
 
 const TASK_LABELS: Record<string, string> = {
@@ -2303,13 +2303,25 @@ async function loadEssays(api: any, ms: ModalState): Promise<boolean> {
     if (ps.dead || ps.generation !== generation) return true;
     if (!data) throw new Error('empty response');
     if (data.student) renderStudent(data.student);
-    renderEssays(data.essays || [], ps);
+    const essays = data.essays || [];
+    renderEssays(essays, ps);
     const countEl = $('essays-count');
-    const n = (data.essays || []).length;
+    const n = essays.length;
     if (countEl) countEl.textContent = n ? '(' + n + ')' : '';
+    const newBadgeEl = $('essays-new-badge');
+    if (newBadgeEl) {
+      const newCount = essays.filter((e: any) => Boolean(e?.has_new_feedback)).length;
+      newBadgeEl.textContent = newCount ? newCount + ' mới' : '';
+      newBadgeEl.classList.toggle('hidden', newCount === 0);
+    }
     return true;
   } catch (err: any) {
     if (ps.dead || ps.generation !== generation) return true;
+    const newBadgeEl = $('essays-new-badge');
+    if (newBadgeEl) {
+      newBadgeEl.textContent = '';
+      newBadgeEl.classList.add('hidden');
+    }
     const list = $('essays-list');
     if (list) {
       list.innerHTML = isWritingUnassignedProfileError(err)
@@ -2747,7 +2759,19 @@ export function WritingBehavior() {
       // Off the critical path: this read only decides whether the hidden "Kho
       // đề" tab appears, so it no longer competes with the two lists above.
       const urlParams = new URLSearchParams(window.location.search);
-      const wantsPromptBank = urlParams.get('tab') === 'prompt-bank';
+      const requestedTab = urlParams.get('tab');
+      const requestedFilter = urlParams.get('filter');
+      if (requestedTab === 'essays') {
+        if (requestedFilter && ['all', 'delivered', 'pending', 'flagged'].includes(requestedFilter)) {
+          ps.currentFilter = requestedFilter;
+          document.querySelectorAll('.essay-filter-btn').forEach((btn) => {
+            btn.classList.toggle('is-active', btn.getAttribute('data-filter') === requestedFilter);
+          });
+          renderEssays(ps.allEssays, ps);
+        }
+        setTabActive('essays', ps, api);
+      }
+      const wantsPromptBank = requestedTab === 'prompt-bank';
       const requestedSelfPracticePrompt = urlParams.get('self_practice_prompt_id');
       const eligPromise = (wantsPromptBank || requestedSelfPracticePrompt)
         ? fetchSelfPracticeEligibility($, ps).then((elig) => {
