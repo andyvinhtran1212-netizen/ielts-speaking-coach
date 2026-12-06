@@ -70,12 +70,14 @@ export const METRIC_FORMATTERS = {
   writing(s) {
     const band = s.last_band != null ? s.last_band.toFixed(1) : '—';
     const inProgress = s.essays_in_progress || 0;
+    const newFeedback = s.new_feedback_count || 0;
+    const parts = [];
+    if (s.essays_count) parts.push(s.essays_count + ' bài đã nộp');
+    if (newFeedback) parts.push('<span class="home-new-badge">' + newFeedback + ' mới</span>');
+    if (inProgress) parts.push('<span class="pulse-wrap"><span class="pulse"></span>' + inProgress + ' đang chờ</span>');
     return {
       primary: { value: band, unit: 'band' },
-      sub: s.essays_count
-        ? (s.essays_count + ' bài đã nộp'
-            + (inProgress ? ' · <span class="pulse-wrap"><span class="pulse"></span>' + inProgress + ' đang chờ</span>' : ''))
-        : 'Chưa có bài nào',
+      sub: parts.length ? parts.join(' · ') : 'Chưa có bài nào',
     };
   },
   speaking(s) {

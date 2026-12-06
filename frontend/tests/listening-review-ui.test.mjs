@@ -14,7 +14,13 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readListeningRouterSource } from './fixtures/listening-router-source.mjs';
-import { listeningReviewBackTarget, listeningReviewParams } from '../lib/listening-review-model.mjs';
+import {
+  listeningReviewBackTarget,
+  listeningReviewParams,
+  listeningReviewRequestedOrigin,
+  listeningSkillPracticeHref,
+  listeningSkillsPrimaryHref,
+} from '../lib/listening-review-model.mjs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -108,5 +114,20 @@ describe('Phase B — retired HTML result CTA + Next review back-target allowlis
       assert.equal(target.href, expectedHref,
         `Next listeningReviewBackTarget("${k}") = ${target.href}, expected ${expectedHref}`);
     }
+  });
+
+  test('maps only matched K-codes to Listening skill/trap routes and keeps unmatched codes plain', () => {
+    assert.equal(listeningSkillPracticeHref('K1'), '/listening/skills?skill=form');
+    assert.equal(listeningSkillPracticeHref('K3'), '/listening/practice#trap');
+    assert.equal(listeningSkillPracticeHref('K4'), '/listening/practice#trap');
+    assert.equal(listeningSkillPracticeHref('K8'), '/listening/skills?skill=map');
+    for (const unmatched of ['K2', 'K5', 'K6', 'K7', '']) {
+      assert.equal(listeningSkillPracticeHref(unmatched), null);
+    }
+    assert.equal(listeningSkillsPrimaryHref([{ code: 'K2' }, { code: 'K4' }]), '/listening/practice#trap');
+    assert.equal(listeningSkillsPrimaryHref([{ code: 'K2' }, { code: 'K5' }]), '/listening/skills');
+    assert.equal(listeningReviewRequestedOrigin('?attempt_id=a'), null);
+    assert.equal(listeningReviewRequestedOrigin('?attempt_id=a&from=https://evil.test'), null);
+    assert.equal(listeningReviewRequestedOrigin('?attempt_id=a&from=mini'), 'mini');
   });
 });

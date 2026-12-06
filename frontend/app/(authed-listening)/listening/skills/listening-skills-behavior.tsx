@@ -218,13 +218,19 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
         const items = await fetchAllDrills(controller.signal);
         if (disposed) return;
         const drills = normalizeDrills(items);
+        const requestedSkill = typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search).get('skill')?.trim().toLowerCase() || ''
+          : '';
+        const matchedRequested = requestedSkill
+          ? SKILLS.find((skill) => skill.key === requestedSkill && drills.some((drill) => drill.drillType === skill.key))
+          : undefined;
         const firstIncomplete = SKILLS.find((skill) => drills.some(
           (drill) => drill.drillType === skill.key && drill.submittedAttemptCount === 0,
         ));
         const firstAvailable = SKILLS.find((skill) => drills.some(
           (drill) => drill.drillType === skill.key,
         ));
-        setActiveSkill((firstIncomplete || firstAvailable || SKILLS[0]).key);
+        setActiveSkill((matchedRequested || firstIncomplete || firstAvailable || SKILLS[0]).key);
         setState({ status: 'ready', drills });
       } catch (caught: unknown) {
         if (disposed || (caught instanceof DOMException && caught.name === 'AbortError')) return;

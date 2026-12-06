@@ -535,12 +535,26 @@ export function MockResultBehavior() {
           <p>
             Bài của bạn đã được ghi nhận. Giám khảo sẽ chấm và công bố kết quả trong thời gian cam kết — bạn sẽ thấy điểm và phần chữa bài tại đây ngay khi có.
           </p>
+          <div className="trf-state__actions">
+            <a className="av-button av-button-primary trf-state__btn" href="/tests">Về Thi thử</a>
+            <a className="av-button av-button-secondary trf-state__btn" href="/listening">Luyện tập trong lúc chờ</a>
+          </div>
         </div>
       </div>
     );
   }
   if (error) {
-    return <div className="trf-wrap"><div className="trf-state trf-state--error">{error}</div></div>;
+    return (
+      <div className="trf-wrap">
+        <div className="trf-state trf-state--error">
+          <p>{error}</p>
+          <div className="trf-state__actions">
+            <a className="av-button av-button-primary trf-state__btn" href="/tests">Về Thi thử</a>
+            <a className="av-button av-button-secondary trf-state__btn" href="/home">Về Trang chủ</a>
+          </div>
+        </div>
+      </div>
+    );
   }
   if (result) return <ResultContent data={result} sittingId={sittingId} v2={v2} />;
   return <MockResultLoading />;

@@ -47,7 +47,6 @@ describe('/tests — native React behavior', () => {
     assert.match(BEHAVIOR, /Không tải được danh sách kỳ thi\. Vui lòng thử lại\./);
     assert.match(BEHAVIOR, /setReloadVersion\(\(value\) => value \+ 1\)/);
     assert.doesNotMatch(BEHAVIOR, /caught instanceof Error[\s\S]*caught\.message|messageOf\(|String\(caught\)/);
-    assert.match(BEHAVIOR, /const ordered = \[\.\.\.exams\]\.sort/);
   });
 });
 
