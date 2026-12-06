@@ -7,6 +7,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { createWritingRoomController, type RoomHost } from '@/app/(authed-writing)/writing/dashboard/writing-exam-room-controller';
 import { WritingExamRoom } from '@/app/(authed-writing)/writing/dashboard/writing-exam-room';
+import { signOutDisplaced } from '@/lib/auth/displaced-sign-out';
+import { resetDraftSavers, saveAllDrafts } from '@/lib/auth/draft-savers.mjs';
+import { takeDisplaced } from '@/lib/auth/session-claim.mjs';
 import { readWritingCopy, writeWritingCopy } from '@/lib/writing-exam-room-model.mjs';
 
 const A = 'asg-1';
@@ -44,6 +47,7 @@ const writable = async () => { await screen.findByRole('textbox'); await waitFor
 beforeEach(() => {
   window.localStorage.clear();
   window.sessionStorage.clear();
+  resetDraftSavers();
   notices = [];
   api = {
     patchWith: vi.fn(async () => ({ assignment_id: A })),
@@ -62,7 +66,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
   HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
 });
-afterEach(() => { cleanup(); window.localStorage.clear(); rooms.splice(0).forEach((room) => room.dispose()); });
+afterEach(() => { cleanup(); window.localStorage.clear(); rooms.splice(0).forEach((room) => room.dispose()); resetDraftSavers(); });
 
 it('FR-004 / FR-002: counter uses the open Task target and keeps the legacy ids', async () => {
   setup();
@@ -331,4 +335,95 @@ it('FR-007: typing during a running save sends only one PATCH at a time', async 
   await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(2));
   expect(api.patchWith.mock.calls[1][1]).toEqual({ draft_text: 'one two' });
   await act(async () => { releases[1](); });
+});
+
+it('FR-008 / FR-011 / ENROLL-0060: registered draft saver flushes last keystrokes inside 1s coalesce window before displaced redirect', async () => {
+  const scope = { ownerKey: ACCOUNT, assignmentId: A };
+  const c = setup({ server: 'First para.' });
+  await writable();
+
+  // Type and immediately displace before the 1s coalesce timer or 3s autosave fires.
+  fireEvent.change(area(), { target: { value: 'First para. Final words inside 1s window.' } });
+  expect(readWritingCopy(window.localStorage, scope)).toBeNull();
+
+  let copiedAtRedirect: ReturnType<typeof readWritingCopy> = null;
+  let memoAtRedirect: ReturnType<typeof takeDisplaced> | null = null;
+  const navigate = vi.fn(() => {
+    copiedAtRedirect = readWritingCopy(window.localStorage, scope);
+    memoAtRedirect = takeDisplaced(window);
+  });
+
+  await signOutDisplaced({
+    client: { auth: { signOut: vi.fn(async () => undefined) } },
+    email: 'learner@example.com',
+    displacedAt: '2026-12-06T00:00:00Z',
+    navigate,
+  });
+
+  expect(navigate).toHaveBeenCalledWith('/login?notice=displaced');
+  expect(copiedAtRedirect).toMatchObject({
+    text: 'First para. Final words inside 1s window.',
+    baseText: 'First para.',
+    ownerKey: ACCOUNT,
+    attemptKey: A,
+  });
+  expect(memoAtRedirect).toMatchObject({ email: 'learner@example.com', draftsSaved: true });
+
+  // Closing/disposing the room unregisters its saver cleanly.
+  c.dispose();
+  expect(await saveAllDrafts()).toBe(0);
+});
+
+it('FR-008 / FR-011: registered draft saver returns 0 and leaves storage untouched when clean, read-only, pending recovery, confirmed, or storage refuses writes', async () => {
+  const scope = { ownerKey: ACCOUNT, assignmentId: A };
+
+  // 1) Clean room (no unsaved edits): does not write a redundant copy or claim saved.
+  const cleanRoom = setup({ server: 'Saved on server.' });
+  await writable();
+  expect(await saveAllDrafts()).toBe(0);
+  expect(readWritingCopy(window.localStorage, scope)).toBeNull();
+  cleanRoom.dispose();
+
+  // 2) Pending recovery choice: does not overwrite the unchosen local copy.
+  expect(writeWritingCopy(window.localStorage, { ...scope, text: 'older local copy', baseText: 'old server' })).toBe(true);
+  const recoveryRoom = setup({ server: 'newer server text' });
+  await screen.findByText('Viết tiếp bản nháp còn trên máy này?');
+  expect(await saveAllDrafts()).toBe(0);
+  expect(readWritingCopy(window.localStorage, scope)?.text).toBe('older local copy');
+  recoveryRoom.dispose();
+  window.localStorage.clear();
+
+  // 3) Read-only archived room: stays silent.
+  const archivedHost: RoomHost = {
+    api, accountId: ACCOUNT, isDead: () => false,
+    preflight: async () => ({ kind: 'archived', data: base('Archived essay.') }),
+    reconcile: async () => null, refreshLists: async () => {}, pageNotice: () => {}, runSpellCheck: async () => [],
+    storage: () => window.localStorage,
+  };
+  const archivedRoom = createWritingRoomController(archivedHost, A, () => {});
+  rooms.push(archivedRoom);
+  archivedRoom.start();
+  await waitFor(() => expect(archivedRoom.getSnapshot().phase).toBe('ready'));
+  expect(await saveAllDrafts()).toBe(0);
+  expect(readWritingCopy(window.localStorage, scope)).toBeNull();
+  archivedRoom.dispose();
+
+  // 4) Timed room after confirmed submit: does not recreate a cleared local copy.
+  const timed = { is_timed: true, time_limit_minutes: 40, time_remaining_seconds: 600, is_expired: false };
+  const timedRoom = bare(base('Initial.', timed));
+  await waitFor(() => expect(timedRoom.getSnapshot().phase).toBe('ready'));
+  timedRoom.setWriteRight(true);
+  timedRoom.setText('Final submitted essay.');
+  await timedRoom.submit();
+  await waitFor(() => expect(timedRoom.getSnapshot().outcome).toBe('confirmed'));
+  expect(await saveAllDrafts()).toBe(0);
+  expect(readWritingCopy(window.localStorage, scope)).toBeNull();
+  timedRoom.dispose();
+
+  // 5) Unwritable storage when dirty: reports 0 saved rather than claiming success.
+  const noStorageRoom = setup({ server: 'Base.', storage: null });
+  await writable();
+  fireEvent.change(area(), { target: { value: 'Base. Unsaved edit.' } });
+  expect(await saveAllDrafts()).toBe(0);
+  noStorageRoom.dispose();
 });
