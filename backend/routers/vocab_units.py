@@ -318,9 +318,15 @@ class CuratedAvailability(BaseModel):
 async def admin_get_curated_availability(
     authorization: str | None = Header(default=None),
 ):
-    # Reuse the exact admin/schema gate, including its feature_unavailable 503.
-    await _require_curated_admin(authorization)
-    return CuratedAvailability(available=True)
+    # Reuse the canonical admin/schema guard: absent migrations return 200
+    # {available: False} instead of a noisy 503, while DB lookup errors stay 503.
+    try:
+        await _require_curated_admin(authorization)
+        return CuratedAvailability(available=True)
+    except HTTPException as exc:
+        if exc.status_code == 503 and getattr(exc, "_expected_unavailable_warning", False) is True:
+            return CuratedAvailability(available=False)
+        raise
 
 
 @router.get("/admin/vocabulary/pilot-metrics")

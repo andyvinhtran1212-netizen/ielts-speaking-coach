@@ -18,7 +18,7 @@ afterEach(() => { cleanup(); document.body.innerHTML = ''; vi.restoreAllMocks();
 
 for (const ready of [false, true]) {
   it(`labels the menu and exactly two hub cards when schema ready=${ready}`, async () => {
-    const getWith = vi.fn(() => ready ? Promise.resolve({ available: true }) : Promise.reject({ status: 503, detail: { error_code: 'feature_unavailable' } }));
+    const getWith = vi.fn(() => Promise.resolve({ available: ready }));
     (window as any).api = { getWith };
     const { container } = render(<AdminVocabPage />);
     const chrome = container.querySelector('aver-admin-chrome')!;

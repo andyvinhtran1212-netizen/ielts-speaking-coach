@@ -2,6 +2,7 @@
 export async function readCuratedAvailability(request) {
   try {
     const result = await request();
+    if (result?.available === false) return 'unavailable';
     if (result?.available !== true) throw new Error('Invalid curated availability response');
     return 'ready';
   } catch (caught) {

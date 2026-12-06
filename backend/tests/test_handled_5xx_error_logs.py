@@ -199,11 +199,11 @@ def test_curated_availability_probe_503_feature_unavailable_is_warning(payloads,
     assert payloads[0]["url"] == route_path
 
 
-@pytest.mark.parametrize(("ledger_fails", "expected_level"), [
-    (False, "warning"),
-    (True, "error"),
+@pytest.mark.parametrize(("ledger_fails", "expected_status", "expected_level"), [
+    (False, 200, None),
+    (True, 503, "error"),
 ])
-def test_curated_availability_endpoint_distinguishes_missing_migration_vs_ledger_error(payloads, monkeypatch, ledger_fails, expected_level):
+def test_curated_availability_endpoint_distinguishes_missing_migration_vs_ledger_error(payloads, monkeypatch, ledger_fails, expected_status, expected_level):
     from routers import vocab_units
     from services import curated_readiness
 
@@ -226,12 +226,16 @@ def test_curated_availability_endpoint_distinguishes_missing_migration_vs_ledger
     finally:
         curated_readiness.clear_cache()
 
-    assert resp.status_code == 503
-    assert resp.json()["detail"]["error_code"] == "feature_unavailable"
-    assert len(payloads) == 1
-    assert payloads[0]["level"] == expected_level
-    assert payloads[0]["url"] == "/admin/vocabulary/curated-availability"
-    assert payloads[0]["extra"]["error_code"] == "feature_unavailable"
+    assert resp.status_code == expected_status
+    if ledger_fails:
+        assert resp.json()["detail"]["error_code"] == "feature_unavailable"
+        assert len(payloads) == 1
+        assert payloads[0]["level"] == expected_level
+        assert payloads[0]["url"] == "/admin/vocabulary/curated-availability"
+        assert payloads[0]["extra"]["error_code"] == "feature_unavailable"
+    else:
+        assert resp.json() == {"available": False}
+        assert payloads == []
 
 
 def test_failing_insert_keeps_the_same_503(live_activate_rate_limit, monkeypatch, caplog):
