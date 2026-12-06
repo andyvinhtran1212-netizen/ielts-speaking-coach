@@ -1,10 +1,8 @@
 ---
-title: Grammar cho IELTS Speaking
+title: Grammar for IELTS Speaking — Ngữ pháp cho IELTS Speaking
 slug: grammar-in-speaking
 category: ielts-grammar-lab
-summary: 'Hướng dẫn thực chiến về cách dùng ngữ pháp trong IELTS Speaking: tạo range ngữ pháp (Grammatical Range and Accuracy) qua 3 Parts, sử dụng thì đa dạng, modal verbs, conditionals và discourse markers trong ngôn ngữ nói tự nhiên.
-
-  '
+summary: 'Bài tổng quan về ngữ pháp trong IELTS Speaking: thì và cấu trúc hay dùng ở từng Part, cách mở rộng câu bằng mệnh đề quan hệ, modal, câu điều kiện và từ nối kiểu văn nói, cách tự sửa khi nói, và các lỗi người Việt hay lặp lại.'
 level: intermediate
 tags:
 - ielts-grammar-lab
@@ -30,7 +28,7 @@ related_pages:
 compare_with: []
 order: 3
 status: complete
-last_updated: 2026-04-23
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -53,310 +51,290 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: grammar-in-speaking.part1.tenses-and-frequency
-    location: "### Speaking Part 1 — Câu hỏi cá nhân"
+    location: "### Speaking Part 1: câu hỏi về bản thân"
     type: section
   - id: grammar-in-speaking.part2.narrative-tense-management
-    location: "### Speaking Part 2 — Long Turn (1-2 phút)"
+    location: "### Speaking Part 2: kể dài 1 đến 2 phút"
     type: section
   - id: grammar-in-speaking.part3.complex-structures-and-hedging
-    location: "### Speaking Part 3 — Thảo luận trừu tượng"
+    location: "### Speaking Part 3: thảo luận vấn đề chung"
     type: section
   - id: grammar-in-speaking.gra.band-7-criteria
-    location: "## Luyện phát triển câu trả lời"
+    location: "## Phát triển câu trả lời"
     type: concept
   - id: grammar-in-speaking.gra.band-8-criteria
-    location: "## Tóm tắt nhanh"
+    location: "## Cách làm câu trả lời đa dạng hơn"
     type: concept
   - id: grammar-in-speaking.cross-reference.core-topics
     location: "## Tóm tắt nhanh"
     type: section
+learning_blocks:
+  - id: grammar-speaking-fig-expand
+    type: figure
+    figure: sentence-anatomy
+    title: Mở rộng một câu ngắn bằng mệnh đề quan hệ
+    caption_vi: which thay cho cả ý phía trước và thêm nhận xét của bạn
+    alt_vi: Câu These days I tend to cook at the weekends, which I find really relaxing được tách thành từng phần. These days là trạng ngữ thời gian, I là chủ ngữ, tend to cook là động từ, at the weekends là trạng ngữ, và which I find really relaxing là mệnh đề quan hệ thêm nhận xét.
+    lang: en
+    rows:
+      - formula: câu chính + , which + nhận xét
+        parts:
+          - text: These days
+            role: A
+          - text: I
+            role: S
+          - text: tend to cook
+            role: V
+          - text: at the weekends,
+            role: A
+          - text: which I find really relaxing
+            role: REL
+            label_vi: mệnh đề quan hệ
+  - id: grammar-speaking-fig-errors
+    type: figure
+    figure: error-pair
+    title: Hai lỗi hay lặp lại khi nói
+    alt_vi: Hai cặp câu sai và đúng. Yes, I live here for 20 years sửa thành Yes, I've lived here for 20 years. Although it is expensive, but people still buy it sửa thành Although it is expensive, people still buy it.
+    lang: en
+    pairs:
+      - wrong:
+          before: "Yes, I"
+          error: "live"
+          after: "here for 20 years."
+        right:
+          before: "Yes, I"
+          fix: "'ve lived"
+          after: "here for 20 years."
+        reason_vi: Việc bắt đầu trong quá khứ và còn tiếp tục, đi với for, dùng Present Perfect.
+      - wrong:
+          before: "Although it is expensive,"
+          error: "but"
+          after: "people still buy it."
+        right:
+          before: "Although it is expensive,"
+          fix: "(bỏ but)"
+          after: "people still buy it."
+        reason_vi: Although và but cùng nối hai ý trái ngược, một câu chỉ dùng một từ.
+  - id: grammar-speaking-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Part 1 và Present Perfect
+    prompt: "Have you always lived here? Yes, I ___ here for about 20 years now."
+    options:
+      - text: live
+        feedback: Sai. Có for và việc vẫn còn tiếp diễn, nên không dùng hiện tại đơn.
+      - text: "'ve lived"
+        feedback: Đúng. Present Perfect nối khoảng thời gian từ quá khứ tới bây giờ.
+      - text: am living
+        feedback: Sai. Present Continuous không đi với for để nói khoảng thời gian tính tới hiện tại.
+    correct_index: 1
+    kp_anchor: grammar-in-speaking.part1.tenses-and-frequency
+  - id: grammar-speaking-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Part 2 và Past Perfect
+    prompt: "By the time we left Hoi An, I ___ in love with the place."
+    options:
+      - text: had completely fallen
+        feedback: Đúng. Việc yêu nơi này xảy ra trước mốc rời đi trong quá khứ, nên dùng Past Perfect.
+      - text: have completely fallen
+        feedback: Chưa đúng. Mốc so sánh là lúc rời đi trong quá khứ, không phải hiện tại.
+      - text: completely fall
+        feedback: Sai. Câu đang kể chuyện quá khứ, không dùng hiện tại đơn.
+    correct_index: 0
+    kp_anchor: grammar-in-speaking.part2.narrative-tense-management
+  - id: grammar-speaking-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Part 3 và câu phức
+    prompt: "___ it is expensive, people still buy it."
+    options:
+      - text: But
+        feedback: Sai. But không đứng đầu mệnh đề phụ để nối với mệnh đề phía sau như vậy.
+      - text: Despite
+        feedback: Sai. Despite đi với danh từ hoặc V-ing, không đi với mệnh đề có chủ ngữ và động từ.
+      - text: Although
+        feedback: Đúng. Although + mệnh đề, rồi mệnh đề chính, không thêm but.
+    correct_index: 2
+    kp_anchor: grammar-in-speaking.part3.complex-structures-and-hedging
 ---
 
 <!-- anchor: grammar-in-speaking.overview -->
 ## Tóm tắt
 
-IELTS Speaking được chấm theo 4 tiêu chí, mỗi tiêu chí 25%:
+Đọc bài này khi bạn muốn biết nên dùng ngữ pháp gì ở từng Part của Speaking. IELTS Speaking chấm bốn tiêu chí ngang nhau: Fluency and Coherence, Lexical Resource, **Grammatical Range and Accuracy** và Pronunciation. Bài này tập trung vào tiêu chí ngữ pháp: dùng cấu trúc **đa dạng** và **tránh lặp một lỗi**.
 
-- **Fluency and Coherence** — nói liên tục, mạch lạc
-- **Lexical Resource** — vốn từ đa dạng
-- **Grammatical Range and Accuracy (GRA)** — đa dạng cấu trúc, ít lỗi
-- **Pronunciation**
+Bạn không cần nói hoàn hảo. Thỉnh thoảng tự sửa là bình thường; điều cần tránh là cùng một lỗi lặp lại suốt bài.
 
-Bài viết này tập trung vào **GRA** — cách dùng ngữ pháp đúng và đa dạng trong cả 3 Parts.
-
-## Tại sao quan trọng
-
-Tóm lược tiêu chí GRA: đánh giá sự đa dạng cấu trúc, độ linh hoạt và độ chính xác trên toàn bài. Xem [IELTS Speaking band descriptors](https://ielts.org/cdn/ielts-guides/ielts-speaking-band-descriptors.pdf) (bản công khai, đối chiếu ngày 09/10/2026). Sự khác biệt chính là **variety** (đa dạng) và **accuracy** (ít lỗi hệ thống). Bạn không cần nói hoàn hảo — thỉnh thoảng sửa lại tự nhiên là bình thường — nhưng cần tránh cùng một lỗi lặp đi lặp lại.
-
----
-
-## Phần 1: Ngữ pháp theo từng Part
+## Ngữ pháp theo từng Part
 
 <!-- anchor: grammar-in-speaking.part1.tenses-and-frequency -->
-### Speaking Part 1 — Câu hỏi cá nhân
+### Speaking Part 1: câu hỏi về bản thân
 
-Part 1 hỏi về bản thân, sở thích, thói quen hàng ngày. Thì chính:
+Part 1 hỏi về bạn, sở thích, thói quen. Thì chính: Present Simple (thói quen), Present Continuous (việc đang làm dạo này), Past Simple (chuyện đã qua), Present Perfect (trải nghiệm tới giờ).
 
-- **Present Simple** — thói quen, sự thật hiện tại
-- **Present Continuous** — hoạt động đang diễn ra
-- **Past Simple** — kinh nghiệm quá khứ
-- **Present Perfect** — trải nghiệm đến hiện tại
+*Do you enjoy cooking?*
 
-**Ví dụ câu trả lời Part 1:**
+Câu trả lời ngắn không sai, nhưng trong bài thi nói bạn cần phát triển ý.
 
-*Q: Do you enjoy cooking?*
+- **Trước:** *Yes, I enjoy cooking.*
+- **Sau:** *Yes, I really enjoy it, **although** I **didn't use to** when I was younger. These days I **tend to** cook at the weekends, **which** I find really relaxing. I**'ve been trying** to learn some Thai dishes lately.*
 
-- ❌ "Yes, I enjoy cooking." (quá ngắn, không có range)
-- ✅ "Yes, I really enjoy cooking, **although** I **didn't use to** when I was younger. These days I **tend to** cook at the weekends, **which** I find really relaxing. **In fact**, I **have been trying** to learn more Asian recipes lately."
+Câu trả lời thứ hai có although (đối lập), didn't use to (thói quen cũ), tend to (thói quen hiện tại), which (mệnh đề quan hệ), have been trying (Present Perfect Continuous).
 
-Chú ý: câu trả lời tốt dùng: although (contrast), didn't use to (past habit), tend to (present habit), which (relative clause), have been trying (present perfect continuous).
+<!-- learning-block: grammar-speaking-fig-expand -->
 
 <!-- anchor: grammar-in-speaking.part2.narrative-tense-management -->
-### Speaking Part 2 — Long Turn (1-2 phút)
+### Speaking Part 2: kể dài 1 đến 2 phút
 
-Part 2 yêu cầu nói về một chủ đề trong 1-2 phút, dùng thẻ gợi ý. Cần:
+Chọn thì theo đề. Kể một chuyến đi đã qua thì phối hợp các thì quá khứ; tả một người bạn vẫn ngưỡng mộ thì dùng hiện tại cho tính cách và quá khứ cho sự việc cụ thể. Thêm từ nối để sắp xếp câu chuyện và mệnh đề quan hệ để thêm chi tiết.
 
-- **Mạch thời gian rõ ràng** — chọn thì theo đề. Kể chuyến đi đã qua có thể phối hợp các thì quá khứ; mô tả người hiện còn ngưỡng mộ dùng hiện tại cho phẩm chất và quá khứ cho sự kiện cụ thể.
-- **Discourse markers** để cấu trúc câu chuyện
-- **Relative clauses** để thêm chi tiết
+*Describe a memorable journey.*
 
-**Ví dụ Part 2 — Describe a memorable journey:**
+*I'd like to talk about a trip I took to Hoi An about two years ago. I **had never visited** central Vietnam before, so I **was really looking forward to** it. When we **arrived**, the old town **was lit up** with lanterns, **which was** absolutely beautiful. **What struck me most** was how well the old houses **had been preserved**. **By the time** we left, I **had completely fallen** in love with the place. **If I could**, I**'d go back** every year.*
 
-*"I'd like to talk about a trip I took to Hội An about two years ago. **To begin with**, I **had never visited** Central Vietnam before, so I **was really looking forward to** it. When we **arrived**, the old town **was lit up** with lanterns, **which was absolutely breathtaking**. **What struck me most** was how well the historic architecture **had been preserved**. **By the time** we left, I **had completely fallen** in love with the place. **If I could**, I **would go back** there every year."*
-
-Cấu trúc được dùng: Past Perfect (had never visited), Past Continuous (was really looking forward), bị động chỉ trạng thái (was lit up), relative clause (which was…), mệnh đề what làm chủ ngữ (What struck me most), câu điều kiện loại 2 (If I could…, I would go back).
+Cấu trúc trong đoạn: Past Perfect, Past Continuous, bị động, mệnh đề quan hệ, mệnh đề what làm chủ ngữ, câu điều kiện loại 2.
 
 <!-- anchor: grammar-in-speaking.part3.complex-structures-and-hedging -->
-### Speaking Part 3 — Thảo luận trừu tượng
+### Speaking Part 3: thảo luận vấn đề chung
 
-Part 3 yêu cầu ý kiến về các vấn đề xã hội rộng hơn. Đây là nơi thể hiện range ngữ pháp cao nhất:
+Part 3 hỏi ý kiến về vấn đề xã hội. Cấu trúc hữu ích: câu điều kiện (lập luận giả định), modal (nói mức độ chắc chắn), bị động, câu phức nối nhiều ý.
 
-- **Conditionals** — lập luận giả định
-- **Modal verbs** — hedging quan điểm
-- **Passive voice** — tông giọng học thuật nhẹ
-- **Complex sentences** — nối nhiều ý
+*Do you think technology has improved education?*
 
-**Ví dụ Part 3 — "Do you think technology has improved education?"**
+*I think it **depends** on how it's used. Students **can** now watch lectures from universities around the world, **which would have been** unimaginable thirty years ago. **That said**, there are concerns about screen time, **which is why** I**'d argue** technology **should be** introduced carefully. **If** schools **invested** more in teacher training, the results **would probably be** much better.*
 
-*"I think it **depends** a lot on how it's used. Technology **can** be an incredibly powerful tool — for instance, students **are now able to** access lectures from universities around the world, **which would have been unimaginable** thirty years ago. **That said**, there **are** concerns about screen time and distraction, **which is why** I **would argue** that technology **should be** integrated carefully, **rather than** simply replacing traditional teaching methods. **If schools were to** invest more in teacher training alongside new technology, the results **would probably be** far better."*
+<!-- anchor: grammar-in-speaking.gra.band-8-criteria -->
+## Cách làm câu trả lời đa dạng hơn
 
----
+### Đa dạng thì
 
-## Phần 2: Cách thể hiện range ngữ pháp
+| Thì | Ví dụ khi nói |
+|-----|---------------|
+| Present Perfect | *I've lived here for five years.* |
+| Present Perfect Continuous | *I've been studying English since I was ten.* |
+| Past Continuous | *I was working when I got the call.* |
+| Past Perfect | *I had never tried sushi before that trip.* |
+| be going to | *I'm going to start a new course next month.* |
+| Câu điều kiện | *If I had more time, I'd travel more.* |
 
-### Đa dạng thì (Tense Variety)
+Chỉ dùng thì khi ý cần thì đó. Ghép thì cho có thường làm câu sai nghĩa.
 
-Ngay cả khi trả lời câu hỏi hiện tại, cố gắng dùng nhiều thì:
+### Modal để nói mức độ chắc chắn
 
-| Thì | Ví dụ trong Speaking |
-|-----|---------------------|
-| Present Simple | I **work** in marketing. |
-| Present Continuous | I**'m currently working** on a new project. |
-| Present Perfect | I**'ve lived** here for five years. |
-| Present Perfect Continuous | I**'ve been studying** English since I was ten. |
-| Past Simple | I **studied** abroad for two years. |
-| Past Continuous | I **was working** when I got the call. |
-| Past Perfect | I **had never tried** sushi before that trip. |
-| Future (will) | I think remote work **will become** the norm. |
-| Future (going to) | I**'m going to** start a new course next month. |
-| Conditional | **If I had more time**, I **would** travel more. |
-
-### Modal Verbs để diễn đạt sắc thái
-
-Trong Speaking, tránh nói quá tuyệt đối:
-
-| Muốn nói | Cách nói tự nhiên |
-|----------|-----------------|
-| "I don't know the exact number" | It **might be** around 50%, I'm not sure. |
-| "I think this is probably true" | I **would say** this is largely true. |
-| "It's possible that..." | It **could** be because people are more stressed. |
-| "I believe this is important" | I **would argue** that this is crucial. |
-| "Maybe in the future" | This **may well** become more common. |
+- *It **might be** around half, but I'm not sure.*
+- *It **could be** because people are more stressed these days.*
+- *This **may well** become more common.*
+- *I**'d say** this is mostly true.*
 
 ### Câu điều kiện trong Part 3
 
-Conditionals rất tự nhiên trong thảo luận Part 3:
+- *If governments **invest** more in buses, air quality **will** improve.* (loại 1)
+- *If everyone **worked** from home, there **would** be far less traffic.* (loại 2)
+- *If we **had invested** in clean energy earlier, we **wouldn't be** in this situation now.* (hỗn hợp)
 
-**Type 1 — Thực tế:**
+### Từ nối kiểu văn nói
 
-- **If** governments invest more in public transport, air quality **will** definitely improve.
+Khi nói, các từ nối trang trọng như *Furthermore, Nevertheless* thường nghe cứng. Dùng bản nói:
 
-**Type 2 — Giả định:**
-
-- **If** I could change one thing about my city, I **would** definitely improve the roads.
-- **If** everyone worked from home, we **would** see a dramatic reduction in commuting.
-
-**Điều kiện hỗn hợp — quá khứ → hiện tại:**
-
-- **If** we **had invested** in renewable energy earlier, we **wouldn't be facing** such a severe climate crisis now.
-
----
-
-## Phần 3: Discourse Markers trong Speaking
-
-Trong Speaking, discourse markers nên nghe **tự nhiên** hơn trong Writing. Tránh dùng "Furthermore" hay "Nevertheless" — nghe quá cứng nhắc khi nói.
-
-### Speaking vs Writing equivalents
-
-| Writing (trang trọng) | Speaking (tự nhiên) |
-|-----------------------|---------------------|
-| Furthermore / Moreover | Also, On top of that, What's more, Plus |
-| However / Nevertheless | But, Though, Then again, That said |
-| In addition | And also, As well as that |
-| Consequently / Therefore | So, As a result, That's why |
-| For example / For instance | Like, For example, For instance, Say |
-| In conclusion | So overall, All in all, At the end of the day |
-| It is worth noting | The thing is, Actually, In fact |
-
-### Fillers tự nhiên (mua thời gian suy nghĩ)
-
-Không nên im lặng dài. Dùng fillers để mua thời gian:
-
-- "**That's an interesting question** — let me think about that..."
-- "**Well**, I suppose it depends on..."
-- "**To be honest**, I haven't really thought about this before, but..."
-- "**I mean**, there are so many factors to consider..."
-- "**Off the top of my head**, I'd say..."
-
-> Tránh lạm dụng "um", "uh". Thay bằng các cụm trên để vừa mua thời gian vừa nghe chuyên nghiệp.
-
----
-
-## Phần 4: Sửa lỗi trong khi nói
-
-Trong Speaking, tự sửa ngắn gọn là bình thường và giúp câu rõ nghĩa; không nên sửa quá nhiều lần.
-
-### Cách sửa tự nhiên
-
-- "I **went** — **I mean I've been** to Japan twice."
-- "She **works** — **well, she used to work** at a hospital."
-- "The problem **is** — **or rather, was** more serious ten years ago."
-
-### Cấu trúc "reformulation" — diễn đạt lại
-
-Khi không chắc từ, diễn đạt theo cách khác:
-
-- "It's... **what's the word**... it's like a feeling of being completely lost."
-- "I'd call it a kind of **restlessness**, you know, when you can't sit still."
-
----
-
-## Lỗi thường gặp trong Speaking
-
-### Lỗi 1: Chỉ dùng Present Simple
-
-Nhiều thí sinh trả lời mọi câu hỏi bằng Present Simple dù tình huống cần thì khác.
-
-- Q: "Have you always lived here?"
-- ❌ "Yes, I live here for 20 years." (sai thì — Present Perfect cần thiết)
-- ✅ "Yes, **I've lived** here for about 20 years now."
-
-### Lỗi 2: Câu quá ngắn — thiếu range
-
-- ❌ "Yes I like music. I listen to music every day. It is relaxing."
-- ✅ "Yes, I'm really into music — **I find it incredibly relaxing**, especially after a long day. I **tend to** listen to jazz **when I'm working**, **which** helps me concentrate."
-
-### Lỗi 3: Dùng cả *although* và *but* trong một câu
-
-- ❌ Although it is expensive, but people still buy it. (although + but = sai)
-- ✅ **Although** it is expensive, people still buy it. (bỏ "but")
-- ✅ It is expensive, **but** people still buy it.
-
-### Lỗi 4: Quên chia động từ sau modal
-
-- ❌ Technology can **to** help students learn faster.
-- ✅ Technology can help students learn faster. (không có "to" sau modal)
-
-### Lỗi 5: "Make" vs "Do" trong collocations
-
-- ❌ I **make** my homework every evening.
-- ✅ I **do** my homework every evening.
-- ❌ I **do** a mistake.
-- ✅ I **make** a mistake.
-
----
-
-## Chiến lược nâng cấp câu trả lời
-
-### Công thức PEEL cho Part 3
-
-**P**oint → **E**xplanation → **E**xample → **L**ink
-
-*"I **think** (P) that technology **has had** a largely positive effect on education. **This is because** (E) students **are now able to** access information instantly, **which would have been impossible** twenty years ago. **For instance**, (E) in remote areas **where** there **are** no good schools, children **can** still receive quality education through online platforms. **So overall**, (L) I **would say** technology **has opened up** opportunities **that** many people **would never have had** otherwise."*
-
-### Template câu Part 3 có range cao
-
-| Mục đích | Template |
+| Văn viết | Văn nói |
 |----------|---------|
-| Đồng ý một phần | "To some extent, I agree that X, **but** I think it's more complicated than that." |
-| Đưa ra hai mặt | "**On the one hand**, X. **On the other**, Y. **Personally**, I **would argue** that..." |
-| Lập luận giả định | "**If** we **were to** solve this problem, we **would need to** first understand the root causes." |
-| Nhìn lại quá khứ | "Looking back, **if** more resources **had been invested** earlier, the situation today **might be** very different." |
+| Furthermore, Moreover | Also, On top of that, What's more |
+| However, Nevertheless | But, Then again, That said |
+| Consequently, Therefore | So, That's why |
+| In conclusion | So overall, All in all |
 
----
+Khi cần thời gian nghĩ, dùng *Well, I suppose it depends on..., That's an interesting question, let me think..., To be honest, I haven't thought about it before, but...* thay vì im lặng lâu.
+
+## Tự sửa và diễn đạt lại khi nói
+
+Tự sửa ngắn rồi nói tiếp là bình thường:
+
+- *I went... **I mean, I've been** to Japan twice.*
+- *She works... **well, she used to work** at a hospital.*
+
+Khi quên từ, diễn đạt bằng cách khác: *It's... what's the word... it's like a feeling of being completely lost.*
+
+## Lỗi người Việt hay gặp
+
+### Lỗi 1: Dùng hiện tại đơn cho việc kéo dài tới bây giờ
+
+- **Sai:** *Yes, I live here for 20 years.*
+- **Đúng:** *Yes, I**'ve lived** here for about 20 years now.*
+- **Vì sao:** Tiếng Việt nói "tôi sống ở đây 20 năm" không cần đổi động từ. Tiếng Anh dùng Present Perfect khi có for, since và việc vẫn tiếp diễn.
+
+### Lỗi 2: Dùng cả although và but
+
+- **Sai:** *Although it is expensive, but people still buy it.*
+- **Đúng:** ***Although** it is expensive, people still buy it.* / *It is expensive, **but** people still buy it.*
+- **Vì sao:** Tiếng Việt nói "tuy... nhưng...", tiếng Anh chỉ dùng một từ.
+
+<!-- learning-block: grammar-speaking-fig-errors -->
+
+### Lỗi 3: Thêm to sau modal
+
+- **Sai:** *Technology can to help students learn faster.*
+- **Đúng:** *Technology **can help** students learn faster.*
+- **Vì sao:** Sau can, could, should, might là động từ nguyên mẫu không có to.
+
+### Lỗi 4: Nhầm make và do
+
+- **Sai:** *I make my homework every evening.* / *I do a lot of mistakes.*
+- **Đúng:** *I **do** my homework every evening.* / *I **make** a lot of mistakes.*
+- **Vì sao:** "Làm" trong tiếng Việt ứng với cả hai. Do homework, make a mistake là cụm cố định.
+
+### Lỗi 5: Chuỗi câu đơn ngắn
+
+- **Kém tự nhiên:** *Yes, I like music. I listen to music every day. It is relaxing.*
+- **Đúng:** *Yes, I'm really into music. I **tend to** listen to jazz **when I'm working**, **which** helps me concentrate.*
+- **Vì sao:** Các câu đều đúng, nhưng chỉ một khung câu và lặp từ. Nối ý bằng when, which làm câu trả lời liền mạch hơn.
 
 <!-- anchor: grammar-in-speaking.gra.band-7-criteria -->
-## Luyện phát triển câu trả lời
+## Phát triển câu trả lời
 
-Câu trả lời có thể được phát triển bằng thông tin và cấu trúc phù hợp. Các thao tác sau giúp phát triển câu khi phù hợp ý; không bảo đảm band từ một câu hay bốn đặc điểm:
+Bốn cách mở rộng câu khi hợp ý: thêm **mệnh đề quan hệ**, thêm **modal** để rào đón, thêm **từ nối**, **đổi thì** khi ngữ cảnh cho phép. Không cần dùng cả bốn trong một câu.
 
-1. **Thêm relative clause** — bổ sung thông tin sau noun
-2. **Thêm modal hoặc hedging** — tránh tuyệt đối hóa
-3. **Thêm discourse marker** — tạo cấu trúc và flow
-4. **Đổi hoặc kết hợp thì** — khi ngữ cảnh cho phép
+### Speaking Part 1 · nâng một câu ngắn
 
-### Ví dụ Upgrade:
-
-| Câu ban đầu | Câu phát triển |
+| Câu ban đầu | Câu mở rộng |
 |--------|--------|
-| "I think technology is very useful." | "I **would argue** that technology **has become** an indispensable part of modern life — particularly **when it comes to** communication and instant access to information." |
-| "The environment is a big problem." | "Environmental degradation **is undoubtedly** one of the most pressing challenges we face, **a problem that, if left unaddressed, could have** irreversible consequences for future generations." |
-| "Young people use social media a lot." | "Young people **tend to** spend considerable time on social media, **which** I think **reflects** a broader need for connection — **though** there **are** growing concerns about the impact on mental health." |
+| *My hometown is small.* | *My hometown is quite small, **which** I **used to find** boring. It's **changed** a lot recently, though.* |
+| *Young people use social media a lot.* | *Young people **tend to** spend a lot of time on social media, **though** there are growing concerns about mental health.* |
 
-### Bài tự luyện — Phát triển các câu sau:
+## Dùng trong IELTS
 
-1. "People like to travel a lot these days."
-2. "Education is important for everyone."
-3. "Cities are becoming more crowded."
+### Speaking Part 3 · khung PEEL
 
-*(Gợi ý: chọn 1–2 cách phù hợp: relative clause, modal/hedge hoặc discourse marker)*
+Ý chính, giải thích, ví dụ, chốt lại:
 
----
+*I think technology **has had** a mostly positive effect on education. **This is because** students can find information instantly. **For example**, in remote areas **where** there are no good schools, children can still study online. **So overall**, I'd say it **has opened up** opportunities that many people **wouldn't have had** otherwise.*
 
-## Bài tập luyện
+## Tự kiểm tra
 
-### Mở rộng câu trả lời
+<!-- learning-block: grammar-speaking-check-1 -->
 
-Mở rộng câu trả lời bằng cấu trúc phù hợp mục đích (relative clause, modal hoặc discourse marker); không bắt buộc có đủ cả ba trong mỗi câu.
+<!-- learning-block: grammar-speaking-check-2 -->
 
-1. "I enjoy reading." → (thêm: what kind of books, how long you've read, why)
-2. "My hometown is small." → (thêm: comparison, change over time, opinion)
-3. "People use technology too much." → (thêm: hedge, example, conditional)
+<!-- learning-block: grammar-speaking-check-3 -->
 
-### Đáp án gợi ý
+**Câu 4. Sửa lỗi trong câu sau, viết ra giấy trước rồi mới đọc đáp án.**
 
-1. "I really enjoy reading, **especially** fiction — **I've been an avid reader since** I was about eight. **What I love most** is that books **can transport** you to completely different worlds."
+*Although tablets are expensive, but many schools buy them because they can to help students.*
 
-2. "My hometown **is** quite small, **which** I **used to find** boring when I was younger. It **has changed** a lot over the past decade though — **in fact**, it's **becoming** increasingly popular with tourists, **which** I think **is partly because** of its beautiful countryside."
+Đáp án: *Although tablets are expensive, many schools buy them because they **can help** students.* Bỏ but vì đã có although; sau can không có to.
 
-3. "I **would say** people **do** tend to rely on technology quite heavily these days. **For instance**, most people **can't seem to** get through a meal without checking their phones. **If** this trend **continues**, I think we **might see** some serious consequences for face-to-face communication skills."
-
----
-
-<!-- anchor: grammar-in-speaking.gra.band-8-criteria -->
 <!-- anchor: grammar-in-speaking.cross-reference.core-topics -->
 ## Tóm tắt nhanh
 
 | Part | Thì chính | Cấu trúc nổi bật |
 |------|-----------|-----------------|
-| Part 1 | Present Simple, Past Simple, Present Perfect | Modal verbs, relative clauses |
-| Part 2 | Past tenses (simple, continuous, perfect) | Discourse markers, conditionals |
-| Part 3 | Mixed — Past + Present + Future + Conditional | Conditionals, hedging, complex sentences |
+| Part 1 | Present Simple, Past Simple, Present Perfect | tend to, used to, mệnh đề quan hệ |
+| Part 2 | Các thì quá khứ | từ nối kể chuyện, mệnh đề quan hệ |
+| Part 3 | Phối hợp nhiều thì | câu điều kiện, modal, câu phức |
 
-**Công thức tăng điểm GRA trong Speaking:**
-
-- Sau mỗi câu ngắn → **mở rộng** bằng relative clause, lý do hoặc ví dụ
-- Dùng **ít nhất 1 conditional** trong Part 3
-- Thay "very" bằng adverbs mạnh hơn: **remarkably, incredibly, considerably**
-- Xen kẽ **active và passive** để tạo tông giọng đa dạng
-- Tự sửa ngắn khi cần làm rõ nghĩa rồi tiếp tục; sửa nhiều lần và bỏ dở có thể ảnh hưởng độ trôi chảy, không tự là điểm cộng
+- Sau một câu ngắn, mở rộng bằng lý do, ví dụ hoặc mệnh đề quan hệ.
+- Dùng từ nối kiểu văn nói; tự sửa ngắn rồi nói tiếp.
+- Bài liên quan: [Modal Verbs](/grammar/verb-patterns/modal-verbs), [Conditionals](/grammar/grammar-for-meaning/conditionals), [Pronunciation–Grammar Link](/grammar/ielts-grammar-lab/pronunciation-grammar-link).

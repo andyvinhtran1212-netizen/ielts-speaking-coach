@@ -2,9 +2,7 @@
 title: Avoiding Repetitive Sentence Openings — Tránh mở câu lặp lại trong IELTS
 slug: avoiding-repetitive-sentence-openings
 category: ielts-grammar-lab
-summary: 'Lặp cách mở câu có thể gây máy móc khi không phục vụ ý nghĩa. Bài giới thiệu sáu cách luyện: đổi chủ ngữ, đưa trạng ngữ lên đầu, cụm phân từ, câu chẻ, trạng từ quan điểm và liên từ. Chọn theo nội dung; số kiểu mở câu không tự quyết định band IELTS.
-
-  '
+summary: 'Năm cách đổi phần mở câu khi bạn lặp I think, I like hay The government quá nhiều: đổi chủ ngữ, đưa trạng ngữ lên đầu, mở bằng cụm cố định hoặc mệnh đề phụ, câu chẻ và trạng từ quan điểm. Bài kèm câu nói mẫu và các lỗi hay gặp khi đổi cấu trúc.'
 level: intermediate
 tags:
 - ielts-grammar-lab
@@ -27,7 +25,7 @@ related_pages:
 compare_with: []
 order: 10
 status: complete
-last_updated: 2026-06-27
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.5'
@@ -47,203 +45,256 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: avoiding-repetitive-sentence-openings.cach-1-doi-chu-ngu-dung-luc-nao-cung-i-the
-    location: '## CÁCH 1: ĐỔI CHỦ NGỮ (đừng lúc nào cũng "I" / "The")'
+    location: '## Đổi chủ ngữ'
     type: section
   - id: avoiding-repetitive-sentence-openings.cach-2-dua-trang-ngu-len-dau-fronting
-    location: '## CÁCH 2: ĐƯA TRẠNG NGỮ LÊN ĐẦU (fronting)'
+    location: '## Đưa trạng ngữ lên đầu câu'
     type: section
   - id: avoiding-repetitive-sentence-openings.cach-4-cau-che-cleft-nhan-manh-doi-mo-cau
-    location: '## CÁCH 4: CÂU CHẺ (cleft) — nhấn mạnh + đổi mở câu'
+    location: '## Câu chẻ: What I like most is...'
     type: section
   - id: avoiding-repetitive-sentence-openings.cach-5-trang-tu-quan-diem-sentence-adverbs
-    location: '## CÁCH 5: TRẠNG TỪ QUAN ĐIỂM (sentence adverbs)'
+    location: '## Trạng từ quan điểm'
     type: section
   - id: avoiding-repetitive-sentence-openings.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
+learning_blocks:
+  - id: openings-fig-same-idea
+    type: figure
+    figure: sentence-anatomy
+    title: Cùng một ý, ba cách mở câu
+    caption_vi: phần đứng đầu câu thay đổi, ý chính giữ nguyên
+    alt_vi: Ba câu cùng nói về việc đọc sách vào buổi tối. Câu một mở bằng trạng ngữ in the evenings. Câu hai đổi chủ ngữ thành reading. Câu ba là câu chẻ what I enjoy most is reading.
+    lang: en
+    rows:
+      - formula: Trạng ngữ + S + V
+        parts:
+          - text: In the evenings,
+            role: A
+            label_vi: trạng ngữ lên đầu
+          - text: I
+            role: S
+          - text: usually read
+            role: V
+      - formula: Đổi chủ ngữ
+        parts:
+          - text: Reading
+            role: S
+            label_vi: chủ ngữ mới
+          - text: helps
+            role: V
+          - text: me
+            role: O
+          - text: relax after work
+            role: C
+      - formula: What + S + V + is + ...
+        parts:
+          - text: What I enjoy most
+            role: S
+            label_vi: mệnh đề what
+          - text: is
+            role: V
+          - text: reading
+            role: C
+  - id: openings-fig-errors
+    type: figure
+    figure: error-pair
+    title: Hai lỗi khi đổi cách mở câu
+    alt_vi: Hai cặp câu sai và đúng. What I like most it is the food sửa thành What I like most is the food. Having studied all night, the exam felt easy sửa thành Having studied all night, I found the exam easy.
+    lang: en
+    pairs:
+      - wrong:
+          before: "What I like most"
+          error: "it is"
+          after: "the food."
+        right:
+          before: "What I like most"
+          fix: "is"
+          after: "the food."
+        reason_vi: Cả cụm What I like most đã là chủ ngữ, không thêm it.
+      - wrong:
+          before: "Having studied all night,"
+          error: "the exam felt"
+          after: "easy."
+        right:
+          before: "Having studied all night,"
+          fix: "I found the exam"
+          after: "easy."
+        reason_vi: Chủ ngữ ngay sau cụm phân từ phải là người làm việc đó. Kỳ thi không học bài.
+  - id: openings-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Trạng ngữ lên đầu
+    prompt: "___, I spent most weekends at my grandparents' house."
+    options:
+      - text: As a child
+        feedback: Đúng. As a child là trạng ngữ thời gian, đứng đầu câu kèm dấu phẩy.
+      - text: When child
+        feedback: Sai. Cần When I was a child, hoặc gọn hơn là As a child.
+      - text: Being child
+        feedback: Sai. Thiếu mạo từ, và Being a child cũng không phải cách nói tự nhiên cho ý "hồi nhỏ".
+    correct_index: 0
+    kp_anchor: avoiding-repetitive-sentence-openings.cach-2-dua-trang-ngu-len-dau-fronting
+  - id: openings-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Câu chẻ với what
+    prompt: "___ is the food. You can find something delicious on every corner."
+    options:
+      - text: The thing what I like most about my city
+        feedback: Sai. Không dùng the thing what; nói the thing I like most hoặc what I like most.
+      - text: What I like most about my city
+        feedback: Đúng. Cả cụm What I like most about my city làm chủ ngữ, theo sau là is.
+      - text: What I like most about my city it
+        feedback: Sai. Cụm what đã là chủ ngữ, thêm it là thừa.
+    correct_index: 1
+    kp_anchor: avoiding-repetitive-sentence-openings.cach-4-cau-che-cleft-nhan-manh-doi-mo-cau
+  - id: openings-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Cụm phân từ đầu câu
+    prompt: Chọn câu đúng.
+    options:
+      - text: Having lived abroad for two years, my English is much better now.
+        feedback: Sai. Chủ ngữ sau dấu phẩy là my English, nhưng tiếng Anh không sống ở nước ngoài.
+      - text: Having lived abroad for two years, it made my English better.
+        feedback: Sai. It không phải người đã sống ở nước ngoài.
+      - text: Having lived abroad for two years, I feel much more confident speaking English.
+        feedback: Đúng. Chủ ngữ I chính là người đã sống ở nước ngoài.
+    correct_index: 2
+    kp_anchor: avoiding-repetitive-sentence-openings.loi-thuong-gap
 ---
 
 <!-- anchor: avoiding-repetitive-sentence-openings.tom-tat -->
 ## Tóm tắt
 
-Lặp *"I think..."* hoặc *"The government..."* có thể gây đơn điệu khi không có chức năng rõ. Đổi cách mở câu là một cách luyện diễn đạt, nhưng không tự chứng minh **Band 7+**; lặp có chủ ý vẫn có thể tạo liên kết hoặc nhấn mạnh. Sáu công cụ:
+Đọc bài này khi câu trả lời của bạn câu nào cũng bắt đầu bằng *I think*, *I like* hoặc *The government*. Đổi phần mở câu giúp bài nói đỡ đều đều, nhưng không cần đổi mọi câu. Lặp có chủ ý vẫn ổn; chỉ đổi khi chuỗi lặp nghe máy móc.
 
-| Cách mở câu | Ví dụ |
-|-------------|-------|
-| **Đổi chủ ngữ** | thay "I" bằng "Something I...", "What strikes me..." |
-| **Trạng ngữ lên đầu** | **In recent years,** ... / **For many people,** ... |
-| **Cụm phân từ** | **Having said that,** ... / **Looking ahead,** ... |
-| **Câu chẻ (cleft)** | **What I enjoy most is** ... / **It is X that** ... |
-| **Trạng từ quan điểm** | **Honestly,** ... / **Interestingly,** ... |
-| **Liên từ / linker** | **While** ... / **Despite** ... |
-
-> Giữ, lược bỏ hoặc đổi cách mở câu theo chức năng; không cần né mọi lần lặp "I think".
-
----
-
-## Tại sao quan trọng
-
-Writing xét **Coherence and Cohesion**; Speaking xét **Fluency and Coherence**. Cả hai xét **Grammatical Range and Accuracy**. Thay đổi phần mở câu có thể giúp tổ chức ý, nhưng riêng cách mở câu không chứng minh phạm vi hay độ chính xác ngữ pháp. Đánh giá sự phù hợp, mạch lạc và cấu trúc trên toàn bài, không suy ra band chỉ từ một kiểu mở câu.
-
----
+<!-- learning-block: openings-fig-same-idea -->
 
 <!-- anchor: avoiding-repetitive-sentence-openings.cach-1-doi-chu-ngu-dung-luc-nao-cung-i-the -->
-## CÁCH 1: ĐỔI CHỦ NGỮ (đừng lúc nào cũng "I" / "The")
+## Đổi chủ ngữ
 
-- ❌ I find exercise relaxing. I also think it's healthy.
-- ✅ **Exercise**, for me, is incredibly relaxing — and **it's** healthy too.
-- ✅ **Something I really value** is the chance to exercise outdoors.
+Thay vì luôn bắt đầu bằng *I*, đưa sự vật hoặc một cụm danh từ lên làm chủ ngữ:
 
-> Đưa đối tượng (exercise) hoặc một cụm danh từ ("Something I value") lên làm chủ ngữ thay vì luôn "I".
-
----
+- **Kém tự nhiên:** *I find exercise relaxing. I also think it's healthy.*
+- **Đúng:** ***Exercise** really helps me relax, and **it's** good for my health too.*
+- ***Something I really enjoy** is cooking for friends.*
+- ***My job** is quite demanding, but **my colleagues** make it fun.*
 
 <!-- anchor: avoiding-repetitive-sentence-openings.cach-2-dua-trang-ngu-len-dau-fronting -->
-## CÁCH 2: ĐƯA TRẠNG NGỮ LÊN ĐẦU (fronting)
-
-Chuyển trạng ngữ thời gian/nơi chốn/cách thức ra đầu câu + dấu phẩy.
+## Đưa trạng ngữ lên đầu câu
 
 ```
-[Adverbial], [main clause]
+Trạng ngữ (thời gian, nơi chốn, đối tượng), mệnh đề chính
 ```
 
-- **In recent years,** online learning has grown rapidly.
-- **For many young people,** owning a home feels increasingly out of reach.
-- **As a child,** I spent most weekends at my grandparents' house.
+- ***These days,** I mostly read on my phone.*
+- ***In my hometown,** most people get around by motorbike.*
+- ***For a lot of young people,** buying a flat feels almost impossible.*
+- ***As a child,** I spent most weekends at my grandparents' house.*
 
-> Vừa đa dạng mở câu, vừa nhấn mạnh bối cảnh. Đừng quên dấu phẩy sau trạng ngữ đứng đầu.
+Dấu phẩy sau trạng ngữ ngắn là tuỳ chọn khi câu vẫn rõ. Trạng ngữ dài thì nên có dấu phẩy.
 
----
+## Mở bằng cụm cố định hoặc mệnh đề phụ
 
-## CÁCH 3: MỞ BẰNG CỤM PHÂN TỪ / CỤM CỐ ĐỊNH
+- ***Looking back,** I wish I'd started learning English earlier.*
+- ***Having said that,** it's not perfect.*
+- ***When I was younger,** I hated vegetables.*
+- ***Although** I enjoy travelling, I always look forward to coming home.*
+- ***If** I had more free time, I'd probably take up photography.*
 
-- **Having lived abroad,** I've come to appreciate my own culture more.
-- **Looking back,** I realise how much that decision shaped my life.
-- **That said,** there are some real downsides to consider.
-
-> Các cụm "Having + V-ed", "Looking back/ahead", "That said", "Generally speaking" là cách mở câu trưởng thành, đặc biệt cho Part 3.
-
----
+Mệnh đề phụ với *when, if, although* là cách đổi mở câu dễ nhất và rất tự nhiên khi nói.
 
 <!-- anchor: avoiding-repetitive-sentence-openings.cach-4-cau-che-cleft-nhan-manh-doi-mo-cau -->
-## CÁCH 4: CÂU CHẺ (cleft) — nhấn mạnh + đổi mở câu
+## Câu chẻ: What I like most is...
 
-Câu chẻ vừa đa dạng cấu trúc vừa nhấn mạnh ý.
+```
+What + S + V + is + điều được nhấn mạnh
+It was + người / vật + who / that + V
+```
 
-- I love the freedom. → **What I love most is** the freedom.
-- Practice improved my speaking. → **It was** consistent practice **that** improved my speaking.
+- *I love the atmosphere.* → ***What I love about it is** the atmosphere.*
+- *My older sister got me into reading.* → ***It was** my older sister **who** got me into reading.*
 
-> Xem thêm bài [Cleft Sentences](/grammar/sentence-structures/cleft-sentences) để dùng "What... is..." và "It is... that..." cho đúng.
-
----
+Câu chẻ vừa đổi mở câu vừa nhấn mạnh. Dùng một hai lần trong một câu trả lời là đủ. Xem thêm [Cleft Sentences](/grammar/sentence-structures/cleft-sentences).
 
 <!-- anchor: avoiding-repetitive-sentence-openings.cach-5-trang-tu-quan-diem-sentence-adverbs -->
-## CÁCH 5: TRẠNG TỪ QUAN ĐIỂM (sentence adverbs)
+## Trạng từ quan điểm
 
-Mở câu bằng một trạng từ thể hiện thái độ/đánh giá:
+Một trạng từ ở đầu câu cho người nghe biết thái độ của bạn:
 
-- **Honestly,** I'd never really thought about that before.
-- **Interestingly,** the opposite seems to be true in my country.
-- **Admittedly,** there are exceptions to this.
+- ***Honestly,** I'd never really thought about that before.*
+- ***Luckily,** my office is only ten minutes from home.*
+- ***Interestingly,** my parents' generation saw it completely differently.*
+- ***Personally,** I'd rather live somewhere quieter.*
 
-> Trong Speaking, "Honestly / To be fair / Actually" nghe rất tự nhiên và mua thời gian suy nghĩ.
-
----
-
-## CÁCH 6: MỞ BẰNG LIÊN TỪ / LINKER
-
-- **While** city life is exciting, it can also be exhausting.
-- **Despite** the cost, more families are choosing private education.
-- **Although** I enjoy travelling, I always look forward to coming home.
-
----
-
-## SPEAKING — phá vỡ vòng lặp "I think"
-
-Thay vì mở mọi câu Part 3 bằng "I think", luân phiên:
-
-| Thay vì "I think..." | Dùng |
-|----------------------|------|
-| I think... | In my view, ... / I'd say... / From my perspective, ... |
-| I think... (again) | It seems to me that... / If you ask me, ... |
-| I think... (again) | Personally, ... / Honestly, ... |
-
-**Part 3 example (đa dạng mở câu):**
-
-- "**Personally,** I think social media has real benefits. **For my generation,** it's the main way we stay in touch. **That said,** it's not all positive — **what worries me most is** how much time people spend scrolling. **Honestly,** I think balance is the key."
-
----
-
-## WRITING — phá vỡ vòng lặp "The..."
-
-**Trước (đơn điệu):**
-*"The government should invest in education. The government also needs to fund healthcare. The government must reduce taxes."*
-
-**Sau (đa dạng):**
-*"Investing in education is something the government should do. **In addition,** the state needs to fund healthcare, and **reducing taxes** is something it must also do."*
-
-Giữ tác nhân, chính sách và mức should/needs to/must; phát triển thêm lập luận là bước khác.
-
----
+Trong Speaking, *honestly, to be fair, actually* còn cho bạn thêm một nhịp để nghĩ.
 
 <!-- anchor: avoiding-repetitive-sentence-openings.loi-thuong-gap -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: Lặp y hệt một kiểu mở câu
+### Lỗi 1: Thêm it sau cụm what
 
-- ❌ "I think... I think... I think..." / "The X... The X... The X..."
-- Khi lặp gây đơn điệu, thử giữ, gộp hoặc đổi một chỗ theo ý nghĩa; không có số kiểu mở câu tối thiểu bắt buộc.
+- **Sai:** *What I like most it is the food.*
+- **Đúng:** *What I like most **is** the food.*
+- **Vì sao:** Cả cụm What I like most là chủ ngữ. Thêm it là có hai chủ ngữ.
 
-### Lỗi 2: Dấu phẩy sau trạng ngữ đầu câu (tuỳ chọn)
+### Lỗi 2: Cụm phân từ không khớp chủ ngữ
 
-- **In recent years online learning has grown** có thể không dùng dấu phẩy sau trạng ngữ ngắn khi câu vẫn rõ.
-- **In recent years, online learning has grown** cũng đúng. Dấu phẩy giúp thể hiện ranh giới; cân nhắc độ dài, độ rõ nghĩa và quy ước văn phong, không bắt buộc với mọi trạng ngữ.
+- **Sai:** *Having studied all night, the exam felt easy.*
+- **Đúng:** *Having studied all night, **I** found the exam easy.*
+- **Vì sao:** Người đọc hiểu chủ ngữ sau dấu phẩy là người làm việc trong cụm phân từ. Kỳ thi không học bài.
 
-### Lỗi 3: Ép đa dạng đến mức gượng
+<!-- learning-block: openings-fig-errors -->
 
-- ❌ Nhồi cleft + inversion vào mọi câu → nghe giả tạo.
-- ✅ Đa dạng tự nhiên: vài câu đổi mở đầu, vài câu để bình thường.
+### Lỗi 3: Thêm đại từ trong câu chẻ it... who
 
-### Lỗi 4: Dangling khi mở bằng cụm phân từ
+- **Sai:** *It was my mother who she taught me to cook.*
+- **Đúng:** *It was my mother who taught me to cook.*
+- **Vì sao:** Who đã thay cho my mother, không cần she.
 
-- ❌ Having studied all night, the exam felt easy. (kỳ thi không "study")
-- ✅ Having studied all night, **I** found the exam easy.
+### Lỗi 4: Mở mọi câu bằng I think
 
----
+- **Kém tự nhiên:** *I think it's useful. I think people like it. I think it will grow.*
+- **Đúng:** *I think it's really useful. **Most people I know** seem to like it, and **in the future** it'll **probably** grow even more.*
+- **Vì sao:** Mỗi câu đều đúng, nhưng ba lần I think liền nhau nghe như đọc danh sách.
 
-## Bài tập luyện
+## Dùng trong IELTS
 
-### Viết lại để đổi cách mở câu (đừng bắt đầu bằng "I" hoặc "The")
+### Speaking Part 1
 
-1. I enjoy reading because it relaxes me.
-   → (Bắt đầu bằng trạng ngữ hoặc cleft)
-2. The city has changed a lot recently.
-   → (Đưa trạng ngữ thời gian lên đầu)
-3. I think the most important factor is motivation.
-   → (Dùng câu chẻ "What...")
+*"Do you enjoy cooking?" "Yeah, I do. **What I love about it** is trying new recipes. **At the weekend**, I usually cook something a bit special for my family."*
 
-### Đáp án (gợi ý)
+### Speaking Part 3
 
-1. **For me,** reading is the perfect way to relax. / **What I find most relaxing is** reading.
-2. **In recent years,** the city has changed a great deal.
-3. **What matters most, in my view, is** motivation. *(đúng yêu cầu mở bằng What; it-cleft là lựa chọn khác nếu nới yêu cầu)*
+| Thay vì I think lặp lại | Thử |
+|-------------------------|-----|
+| I think... | I'd say... / In my view,... |
+| I think... | It seems to me that... / If you ask me,... |
+| I think... | Personally,... / Honestly,... |
 
----
+*"**Personally,** I think social media has real benefits. **For my generation,** it's the main way we stay in touch. **That said,** what worries me is how much time people spend scrolling."*
 
-## Tóm tắt nhanh
+### Writing Task 2
 
-| Công cụ | Mở câu mẫu |
-|---------|-----------|
-| Trạng ngữ lên đầu | In recent years, / For many people, |
-| Cụm phân từ / cố định | Having said that, / Looking ahead, |
-| Câu chẻ | What I value most is... / It is X that... |
-| Trạng từ quan điểm | Honestly, / Interestingly, / Admittedly, |
-| Liên từ | While... / Although... / Despite... |
-| Đổi chủ ngữ | Something I... / Exercise, for me, ... |
+- **Kém tự nhiên:** *The government should invest in education. The government should fund healthcare. The government must reduce taxes.*
+- **Đúng:** *The government should invest in education and fund healthcare properly. **At the same time,** it must find a way to reduce taxes.*
 
-**Quy tắc vàng:**
+## Tự kiểm tra
 
-- Khi một kiểu mở câu lặp đến mức đơn điệu, đổi một vài câu theo ý nghĩa.
-- Speaking: luân phiên "I think / In my view / Honestly / What strikes me is..."
-- Writing: tránh chuỗi "The X... The X..."; đưa trạng ngữ hoặc V-ing lên đầu
-- Đa dạng tự nhiên, đừng gượng ép cấu trúc phức vào mọi câu
+<!-- learning-block: openings-check-1 -->
+
+<!-- learning-block: openings-check-2 -->
+
+<!-- learning-block: openings-check-3 -->
+
+**Câu 4. Viết lại đoạn sau để không câu nào bắt đầu bằng "I like", rồi mới đọc đáp án.**
+
+*I like my job. I like my colleagues. I like the location.*
+
+Đáp án gợi ý: *I really enjoy my job. My colleagues are great, and what I like most is the location. It's only ten minutes from home.* Có nhiều cách viết đúng; miễn là đổi chủ ngữ hoặc dùng câu chẻ cho tự nhiên.

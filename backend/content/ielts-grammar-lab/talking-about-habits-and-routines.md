@@ -2,9 +2,7 @@
 title: Talking About Habits and Routines — Kể về thói quen trong IELTS Speaking
 slug: talking-about-habits-and-routines
 category: ielts-grammar-lab
-summary: 'Câu hỏi về thói quen và thói quen hàng ngày xuất hiện rất thường xuyên trong IELTS Speaking Part 1. Người học thường chỉ dùng "I usually..." và "I always..." lặp đi lặp lại. Bài này cung cấp nhiều cách nói về thói quen hiện tại, thói quen trong quá khứ, và sự thay đổi thói quen — kèm cách phát triển câu trả lời Part 1 tự nhiên và đủ dài.
-
-  '
+summary: 'Cách nói về thói quen hiện tại, thói quen trong quá khứ và thói quen đang thay đổi: trạng từ tần suất, tend to, used to, would, I''ve started. Kèm cách kéo câu trả lời Part 1 thành 2 đến 4 câu tự nhiên.'
 level: beginner
 tags:
 - ielts-grammar-lab
@@ -30,7 +28,7 @@ related_pages:
 - talking-about-past-experiences
 order: 25
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: beginner
 band_relevance:
 - '5.0'
@@ -52,243 +50,276 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: talking-about-habits-and-routines.phan-1-thoi-quen-hien-tai-present-simple-frequency-adverbs
-    location: '## PHẦN 1: THÓI QUEN HIỆN TẠI — Present Simple + Frequency Adverbs'
+    location: '## Thói quen hiện tại: Present Simple và trạng từ tần suất'
     type: section
   - id: talking-about-habits-and-routines.phan-2-tend-to-noi-ve-thoi-quen-tu-nhien-hon
-    location: '## PHẦN 2: TEND TO — Nói về thói quen tự nhiên hơn'
+    location: '## Tend to: nói về xu hướng'
     type: section
   - id: talking-about-habits-and-routines.phan-3-thoi-quen-trong-qua-khu-used-to-would
-    location: '## PHẦN 3: THÓI QUEN TRONG QUÁ KHỨ — Used to / Would'
+    location: '## Thói quen trong quá khứ: used to và would'
     type: section
   - id: talking-about-habits-and-routines.phan-5-phat-trien-cau-tra-loi-part-1
-    location: '## PHẦN 5: PHÁT TRIỂN CÂU TRẢ LỜI PART 1'
+    location: '## Dùng trong IELTS'
     type: section
   - id: talking-about-habits-and-routines.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
   - id: talking-about-habits-and-routines.tom-tat-nhanh
     location: '## Tóm tắt nhanh'
     type: overview
+learning_blocks:
+  - id: habits-fig-adverb-position
+    type: figure
+    figure: sentence-anatomy
+    title: Vị trí trạng từ tần suất
+    caption_vi: trạng từ đứng trước động từ thường, đứng sau be
+    alt_vi: Hai câu được tách thành từng phần. Trong I usually walk to work, usually đứng trước động từ walk. Trong I'm always tired on Mondays, always đứng sau động từ be.
+    lang: en
+    rows:
+      - formula: S + trạng từ + động từ thường
+        parts:
+          - text: I
+            role: S
+          - text: usually
+            role: A
+            label_vi: trạng từ tần suất
+          - text: walk
+            role: V
+          - text: to work
+            role: A
+      - formula: S + be + trạng từ
+        parts:
+          - text: "I'm"
+            role: S+V
+            label_vi: be
+          - text: always
+            role: A
+            label_vi: trạng từ tần suất
+          - text: tired
+            role: C
+          - text: on Mondays
+            role: A
+  - id: habits-fig-errors
+    type: figure
+    figure: error-pair
+    title: Hai lỗi hình thức hay gặp
+    alt_vi: Hai cặp câu sai và đúng. I am usually wake up at 6 sửa thành I usually wake up at 6. I would be very shy as a child sửa thành I used to be very shy as a child.
+    lang: en
+    pairs:
+      - wrong:
+          before: "I"
+          error: "am usually wake up"
+          after: "at 6."
+        right:
+          before: "I"
+          fix: "usually wake up"
+          after: "at 6."
+        reason_vi: Câu đã có động từ thường wake up thì không thêm am.
+      - wrong:
+          before: "I"
+          error: "would be"
+          after: "very shy as a child."
+        right:
+          before: "I"
+          fix: "used to be"
+          after: "very shy as a child."
+        reason_vi: Would chỉ dùng cho hành động lặp lại, không dùng cho trạng thái như be, have, know.
+  - id: habits-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Vị trí trạng từ
+    prompt: "Which sentence is correct?"
+    options:
+      - text: "I go usually to the gym after work."
+        feedback: Chưa đúng. Trạng từ tần suất không chen giữa động từ và phần sau nó; đặt usually trước go.
+      - text: "I usually go to the gym after work."
+        feedback: Đúng. Usually đứng trước động từ thường go.
+      - text: "I am usually go to the gym after work."
+        feedback: Sai. Câu đã có động từ go nên không thêm am.
+    correct_index: 1
+    kp_anchor: talking-about-habits-and-routines.phan-1-thoi-quen-hien-tai-present-simple-frequency-adverbs
+  - id: habits-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Tend to
+    prompt: "I ___ stay up quite late at weekends."
+    options:
+      - text: tend
+        feedback: Sai. Khung đủ là tend to + V nguyên mẫu, không bỏ to.
+      - text: am tend to
+        feedback: Sai. Tend là động từ thường, không đi sau am.
+      - text: tend to
+        feedback: Đúng. Tend to + V nguyên mẫu nói về xu hướng chung.
+    correct_index: 2
+    kp_anchor: talking-about-habits-and-routines.phan-2-tend-to-noi-ve-thoi-quen-tu-nhien-hon
+  - id: habits-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Trạng thái trong quá khứ
+    prompt: "When I was at primary school, I ___ really shy."
+    options:
+      - text: used to be
+        feedback: Đúng. Used to dùng được cho cả trạng thái và hành động lặp lại trong quá khứ.
+      - text: would be
+        feedback: Chưa đúng. Would chỉ kể hành động lặp lại, không dùng với trạng thái như be.
+      - text: use to be
+        feedback: Sai. Câu khẳng định viết used to, có d.
+    correct_index: 0
+    kp_anchor: talking-about-habits-and-routines.phan-3-thoi-quen-trong-qua-khu-used-to-would
 ---
 
 <!-- anchor: talking-about-habits-and-routines.tom-tat -->
 ## Tóm tắt
 
+Đọc bài này khi bạn trả lời câu hỏi thói quen ở Part 1 mà chỉ có *I always...* hoặc *I usually...*. Thói quen hiện tại dùng **Present Simple** kèm trạng từ tần suất hoặc **tend to**; thói quen đã bỏ dùng **used to** hoặc **would**; thói quen mới dùng **I've started + V-ing**.
+
 | Loại thói quen | Cấu trúc | Ví dụ |
 |----------------|---------|-------|
-| **Thói quen hiện tại — thường xuyên** | usually / always / often + V | I usually wake up at 7. |
-| **Thói quen hiện tại — thỉnh thoảng** | sometimes / occasionally / now and then | I occasionally cook at home. |
-| **Thói quen/xu hướng chung** | tend to | I tend to exercise in the morning. |
-| **Thói quen mới** | I've started + V-ing / I've been + V-ing | I've started cycling to work. |
-| **Thói quen trong quá khứ** | used to + V / would + V (past habit) | I used to watch a lot of TV. |
-| **Thói quen đang thay đổi** | I'm trying to / I'm cutting down on | I'm trying to read more. |
-
----
-
-## Tại sao quan trọng
-
-IELTS Speaking Part 1 thường hỏi về daily routines: "Do you usually cook at home?", "How often do you exercise?", "Did you read much as a child?". Người học thường trả lời quá ngắn hoặc chỉ dùng "I always..." / "I never...". Bài này giúp bạn đa dạng hóa cách nói về thói quen và mở rộng câu trả lời một cách tự nhiên.
-
----
+| Hiện tại | usually, often, sometimes + V | *I usually wake up at 7.* |
+| Xu hướng chung | tend to + V | *I tend to exercise in the morning.* |
+| Quá khứ, nay không còn | used to + V, would + V | *I used to watch a lot of TV.* |
+| Mới hoặc đang đổi | I've started + V-ing, I'm trying to + V | *I'm trying to read more.* |
 
 <!-- anchor: talking-about-habits-and-routines.phan-1-thoi-quen-hien-tai-present-simple-frequency-adverbs -->
-## PHẦN 1: THÓI QUEN HIỆN TẠI — Present Simple + Frequency Adverbs
-
-### Trạng từ tần suất:
+## Thói quen hiện tại: Present Simple và trạng từ tần suất
 
 ```
-always → usually → often → sometimes → occasionally → rarely → hardly ever → never
-(100%)                                                                            (0%)
+always > usually > often > sometimes > occasionally > rarely > hardly ever > never
 ```
 
-- I **always** have coffee in the morning — I can't function without it.
-- I **usually** cook dinner at home, though I order takeaway on Fridays.
-- I **often** go for a walk after work — it helps me clear my head.
-- I **sometimes** stay up too late reading.
-- I **occasionally** go to the cinema, maybe once a month or so.
-- I **rarely** watch TV — I find it hard to sit still for that long.
-- I **hardly ever** skip breakfast.
-- I **never** exercise at night — it keeps me awake.
+- *I **always** have coffee in the morning. I can't function without it.*
+- *I **usually** cook dinner at home, though I order takeaway on Fridays.*
+- *I **occasionally** go to the cinema, maybe once a month or so.*
+- *I **hardly ever** skip breakfast.*
 
-> **Vị trí:** Trạng từ tần suất thường đứng **trước động từ chính** nhưng **sau "be"**:
->
-> - "I **usually** walk to work." ✅
-> - "I **am always** tired on Mondays." ✅
+Trạng từ tần suất đứng **trước động từ thường** nhưng **sau be**: *I **usually** walk to work.* / *I'm **always** tired on Mondays.*
 
-### Cụm thời gian thay thế:
+<!-- learning-block: habits-fig-adverb-position -->
 
-Thay vì chỉ dùng trạng từ, thêm cụm thời gian để cụ thể hơn:
+Thêm cụm thời gian để câu cụ thể hơn: *three times a week, most evenings, every other day, first thing in the morning, at weekends*.
 
-- "I go to the gym **three times a week**."
-- "I cook at home **most evenings**."
-- "I check my phone **first thing in the morning**."
-- "I try to read **for at least half an hour** before bed."
-- "I meet up with friends **every couple of weeks**."
-
----
+- *I go to the gym **three times a week**.*
+- *I meet up with friends **every couple of weeks**.*
 
 <!-- anchor: talking-about-habits-and-routines.phan-2-tend-to-noi-ve-thoi-quen-tu-nhien-hon -->
-## PHẦN 2: TEND TO — Nói về thói quen tự nhiên hơn
+## Tend to: nói về xu hướng
 
-Tend to chỉ xu hướng; usually chỉ tần suất. Cả hai tự nhiên theo ngữ cảnh, không có thứ hạng chung:
+*Tend to* nói về điều bạn thường có xu hướng làm; *usually* nói về tần suất. Cả hai đều tự nhiên, chọn theo ý bạn muốn nói.
 
-- "I **tend to** wake up quite early — usually around 6."
-- "I **tend to** prefer mornings for anything that requires focus."
-- "I **tend to** eat out more during the week when I'm busy."
-- "I **tend to** be quite active — I don't like sitting still for too long."
-- "I **make a point of** calling my parents every Sunday."
+- *I **tend to** wake up quite early, usually around 6.*
+- *I **tend to** eat out more during the week when I'm busy.*
+- *I **make a point of** calling my parents every Sunday.* (cố ý giữ thói quen này)
 
-### Kết hợp với "quite" / "fairly" để mềm hóa:
-
-- "I'm **quite** disciplined about exercise — I **tend to** go every other day."
-- "I'm **fairly** consistent with my sleep schedule during the week."
-
----
+Thêm *quite* hoặc *fairly* để câu mềm hơn: *I'm **fairly** consistent with my sleep schedule during the week.*
 
 <!-- anchor: talking-about-habits-and-routines.phan-3-thoi-quen-trong-qua-khu-used-to-would -->
-## PHẦN 3: THÓI QUEN TRONG QUÁ KHỨ — Used to / Would
+## Thói quen trong quá khứ: used to và would
 
-### used to + bare infinitive:
+**Used to + V nguyên mẫu** nói về thói quen hoặc trạng thái trong quá khứ, nay không còn:
 
-Dùng để nói về thói quen hoặc trạng thái **trong quá khứ, không còn đúng nữa**:
+- *I **used to** watch a lot of TV as a child, but I barely watch it now.*
+- *I **didn't use to** enjoy cooking. I only got into it recently.*
+- *I **used to** be quite shy about speaking English.*
 
-- "I **used to** watch a lot of TV as a child, but I barely watch it now."
-- "I **used to** cycle to school every day."
-- "I **didn't use to** enjoy cooking — it's only something I've gotten into recently."
-- "I **used to** be quite shy about speaking English, but I'm more confident now."
+**Would + V nguyên mẫu** kể hành động lặp lại trong quá khứ, hay dùng khi kể chuyện và thường cần bối cảnh thời gian đi trước:
 
-### would + bare infinitive (past habits — more literary):
+- *When I was at university, I **would** stay up until 2am studying.*
+- *Every summer, my family **would** drive to the coast for a week.*
 
-Dùng để kể về thói quen cụ thể trong quá khứ (thường kết hợp với bối cảnh):
+Would không dùng cho trạng thái (be, have, know, like). *I **used to have** a lot of free time*, không nói *I would have a lot of free time* với nghĩa này.
 
-- "When I was at university, I **would** stay up until 2am studying."
-- "Growing up, we **would** eat dinner together as a family every evening."
-- "Every summer, my family **would** drive to the coast for a week."
+Nếu chỉ kể lại mà không cần nhấn mạnh "nay không còn", quá khứ đơn vẫn đúng: *When I was a child, I watched TV a lot.*
 
-> **Lưu ý:** "Would" **không dùng** cho trạng thái (state verbs như be, have, know, believe):
->
-> - ❌ "I **would be** very shy." → ✅ "I **used to be** very shy."
+## Thói quen mới hoặc đang thay đổi
 
----
-
-## PHẦN 4: THÓI QUEN ĐANG THAY ĐỔI HOẶC MỚI
-
-### I've started / I've been + V-ing:
-
-- "I've **started** cycling to work recently — it saves time and keeps me fit."
-- "I've **been trying to** read more — I'm aiming for one book a month."
-- "I've **been making an effort to** cook at home more often."
-
-### I'm trying to / I'm working on:
-
-- "I'm **trying to** wake up earlier, but it's a work in progress."
-- "I'm **working on** building a better morning routine."
-- "I'm **cutting down on** caffeine — I was drinking way too much coffee."
-
-### I've gradually / slowly:
-
-- "I've **gradually** stopped watching TV and replaced it with podcasts."
-- "I've **slowly** gotten into meditation over the past year."
-
----
-
-<!-- anchor: talking-about-habits-and-routines.phan-5-phat-trien-cau-tra-loi-part-1 -->
-## PHẦN 5: PHÁT TRIỂN CÂU TRẢ LỜI PART 1
-
-Câu trả lời Part 1 lý tưởng: **2-4 câu** — không quá ngắn, không quá dài.
-
-### Cấu trúc: Habit + Reason/Context + Detail/Contrast
-
-```
-[Describe habit] + [reason/context] + [extra detail or contrast].
-```
-
-### Ví dụ Part 1:
-
-> Q: "Do you usually cook at home?"
->
-> ❌ "Yes, I usually cook at home."
->
-> ✅ "Yes, I **tend to** cook most evenings — I find it quite relaxing after a long day at work. I'm not a very adventurous cook, though. I **usually** stick to simple Vietnamese dishes, and I **occasionally** try something new at weekends."
-
-> Q: "How do you usually spend your evenings?"
->
-> ✅ "It **depends** on the day, honestly. On weekdays, I **tend to** keep things quite low-key — I **usually** read or listen to a podcast for a bit before bed. At weekends, I'm more likely to go out, though I **don't** do that every week. I've **been trying to** spend less time on my phone in the evenings — with mixed results."
-
-> Q: "Did you watch a lot of TV when you were younger?"
->
-> ✅ "Definitely — I **used to** watch TV for hours after school. There were a few shows I was completely obsessed with. These days, I **barely** watch it; I **tend to** stream things when I do, and I'm much more selective about what I watch."
-
----
-
-## PHẦN 6: TỪ VỰNG BỔ SUNG
-
-### Nói về tần suất cụ thể hơn:
-
-- "every day / every other day / every few days"
-- "once a week / twice a month / a few times a year"
-- "on weekdays / at weekends / on Friday evenings"
-- "in the morning / last thing at night / first thing when I wake up"
-
-### Nói về độ nhất quán:
-
-- "I'm **quite consistent** about it."
-- "I **try** to do it regularly, but I'm not always disciplined."
-- "It's become **second nature** to me."
-- "It's **part of my routine** — I don't really think about it anymore."
-- "I'm **hit or miss** — sometimes I stick to it, sometimes I don't."
-
----
+- *I've **started** cycling to work recently. It saves time and keeps me fit.*
+- *I've **been trying to** read more. I'm aiming for one book a month.*
+- *I'm **cutting down on** caffeine. I was drinking way too much coffee.*
+- *I've **gradually** stopped watching TV and replaced it with podcasts.*
 
 <!-- anchor: talking-about-habits-and-routines.loi-thuong-gap -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: Chỉ dùng "always" / "never" — nghe quá tuyệt đối
+### Lỗi 1: Thêm am, is, are trước động từ thường
 
-- ❌ "I always wake up at 6. I always have coffee. I never skip exercise."
-- ✅ "I **tend to** wake up around 6, and I **usually** have coffee first thing. I **try** not to skip exercise, though it does happen occasionally."
+- **Sai:** *I am usually wake up at 6.*
+- **Đúng:** *I **usually wake up** at 6.*
+- **Vì sao:** Người học hay thêm am như một dấu hiệu bắt buộc của câu. Câu đã có động từ thường thì không cần be.
 
-### Lưu ý 2: Dùng *used to* khi muốn nhấn mạnh thói quen nay không còn
+### Lỗi 2: Quên s ở ngôi thứ ba số ít
 
-- ✅ “When I was a child, I watched TV a lot.” *(thói quen quá khứ; chưa nói hiện nay khác ra sao)*
-- ✅ "I **used to** watch a lot of TV as a child, but I **barely** watch it now."
+- **Sai:** *My mum usually cook dinner for the whole family.*
+- **Đúng:** *My mum usually **cooks** dinner for the whole family.*
+- **Vì sao:** Present Simple với he, she, it hoặc danh từ số ít thêm s vào động từ.
 
-### Lỗi 3: Dùng "would" cho trạng thái
+### Lỗi 3: Dùng would cho trạng thái
 
-- ❌ "I **would have** a lot of free time at university."
-- ✅ "I **used to have** a lot of free time at university."
+- **Sai:** *I would have a lot of free time at university.* (khi muốn nói "hồi đó tôi có nhiều thời gian rảnh")
+- **Đúng:** *I **used to have** a lot of free time at university.*
+- **Vì sao:** Have ở đây là trạng thái, nên dùng used to hoặc quá khứ đơn.
 
-### Lỗi 4: Trả lời quá ngắn
+<!-- learning-block: habits-fig-errors -->
 
-- ❌ "Yes, I usually cook." *(1 câu — quá ngắn cho Part 1)*
-- ✅ Thêm lý do, ngữ cảnh, ví dụ, hoặc contrast (xem Phần 5)
+### Lỗi 4: Viết use to trong câu khẳng định
 
----
+- **Sai:** *I use to play football every afternoon.*
+- **Đúng:** *I **used to** play football every afternoon.*
+- **Vì sao:** Câu khẳng định viết used to. Khi nói, d gần như không nghe thấy nên dễ viết thiếu.
+
+### Lỗi 5: Câu nào cũng always, never
+
+- **Kém tự nhiên:** *I always wake up at 6. I always have coffee. I never skip exercise.*
+- **Đúng:** *I **tend to** wake up around 6, and I **usually** have coffee first thing. I **try** not to skip exercise, though it does happen occasionally.*
+- **Vì sao:** Câu không sai, nhưng lặp một khung và nghe tuyệt đối. Đổi trạng từ và thêm *tend to, try to* làm câu trả lời đa dạng hơn.
+
+<!-- anchor: talking-about-habits-and-routines.phan-5-phat-trien-cau-tra-loi-part-1 -->
+## Dùng trong IELTS
+
+Câu trả lời Part 1 nên dài 2 đến 4 câu theo khung: **thói quen + lý do hoặc bối cảnh + chi tiết hoặc ý đối lập**.
+
+### Speaking Part 1 · thói quen hiện tại
+
+*"Do you usually cook at home?"*
+
+Câu trả lời ngắn không sai, nhưng trong bài thi nói bạn cần phát triển ý.
+
+- **Trước:** *Yes, I usually cook at home.*
+- **Sau:** *Yes, I **tend to** cook most evenings. I find it quite relaxing after a long day. I'm not a very adventurous cook, though, so I **usually** stick to simple Vietnamese dishes.*
+
+### Speaking Part 1 · thói quen thay đổi
+
+*"How do you usually spend your evenings?"*
+
+- *It depends on the day. On weekdays I **usually** read or listen to a podcast before bed. At weekends I'm more likely to go out. I've **been trying to** spend less time on my phone, with mixed results.*
+
+### Speaking Part 1 · thói quen trong quá khứ
+
+*"Did you watch a lot of TV when you were younger?"*
+
+- *Definitely. I **used to** watch TV for hours after school. These days I **barely** watch it, and when I do, I'm much more selective.*
+
+## Tự kiểm tra
+
+<!-- learning-block: habits-check-1 -->
+
+<!-- learning-block: habits-check-2 -->
+
+<!-- learning-block: habits-check-3 -->
+
+**Câu 4. Sửa lỗi trong câu sau, viết ra giấy trước rồi mới đọc đáp án.**
+
+*I am usually wake up at 6, and I use to drink coffee every morning when I was a student.*
+
+Đáp án: *I **usually wake up** at 6, and I **used to drink** coffee every morning when I was a student.* Bỏ am vì đã có động từ wake up; câu khẳng định viết used to.
 
 <!-- anchor: talking-about-habits-and-routines.tom-tat-nhanh -->
 ## Tóm tắt nhanh
 
-```
-THÓI QUEN HIỆN TẠI:
-  I always / usually / often / sometimes / rarely + V
-  I tend to + V
-  I make a point of + V-ing
-  I try to + V
-
-CHI TIẾT HÓA:
-  three times a week / most evenings / first thing in the morning
-  every other day / once a month or so
-
-THÓI QUEN QUÁ KHỨ:
-  I used to + V (thói quen & trạng thái — không còn nữa)
-  I would + V (chỉ thói quen, không dùng cho state verbs)
-
-THÓI QUEN ĐANG THAY ĐỔI:
-  I've started + V-ing
-  I've been trying to + V
-  I've gradually + V3
-  I'm cutting down on + noun/V-ing
-
-MỞ RỘNG CÂU TRẢ LỜI:
-  Habit + Reason + Detail/Contrast (2-4 câu cho Part 1)
-```
+- Thói quen hiện tại: Present Simple + always, usually, often, rarely; trạng từ đứng trước động từ thường, sau be.
+- Xu hướng chung: tend to + V; cố ý giữ thói quen: make a point of + V-ing.
+- Quá khứ, nay không còn: used to + V cho cả hành động và trạng thái; would + V chỉ cho hành động lặp lại.
+- Thói quen mới: I've started + V-ing, I've been trying to + V, I'm cutting down on + danh từ.
+- Part 1: thói quen + lý do + chi tiết, 2 đến 4 câu.

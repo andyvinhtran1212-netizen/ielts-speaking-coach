@@ -2,9 +2,7 @@
 title: Softening Disagreement Politely — Phản đối lịch sự trong IELTS Speaking
 slug: softening-disagreement-politely
 category: ielts-grammar-lab
-summary: 'Trong IELTS Speaking Part 3, examiner đôi khi đưa ra một quan điểm để kiểm tra phản ứng của bạn. Nhiều người hoặc đồng ý hoàn toàn (mất cơ hội thể hiện tư duy), hoặc phản đối thẳng thừng (nghe không lịch sự và thiếu mềm mại). Bài này dạy cách không đồng ý một cách lịch sự, tự nhiên, và thuyết phục — kỹ năng thiết yếu cho Band 7+ Speaking.
-
-  '
+summary: 'Cách không đồng ý mà vẫn lịch sự trong Part 3: ghi nhận trước rồi phản bác, đồng ý một phần, dùng would để làm mềm, chuyển hướng câu hỏi, và luôn kèm lý do sau khi phản đối.'
 level: intermediate
 tags:
 - ielts-grammar-lab
@@ -32,7 +30,7 @@ compare_with:
 - agreeing-and-disagreeing-naturally
 order: 26
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -53,244 +51,257 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: softening-disagreement-politely.phan-1-acknowledge-before-countering-ghi-nhan-truoc-phan-doi-sau
-    location: '## PHẦN 1: ACKNOWLEDGE BEFORE COUNTERING — Ghi nhận trước, phản đối sau'
+    location: '## Ghi nhận trước, phản đối sau'
     type: section
   - id: softening-disagreement-politely.phan-2-partial-agreement-dong-y-mot-phan
-    location: '## PHẦN 2: PARTIAL AGREEMENT — Đồng ý một phần'
+    location: '## Đồng ý một phần'
     type: section
   - id: softening-disagreement-politely.phan-3-soft-modal-verbs-khong-dong-y-ma-khong-doi-dau
-    location: '## PHẦN 3: SOFT MODAL VERBS — Không đồng ý mà không đối đầu'
+    location: '## Dùng would để làm mềm'
     type: section
   - id: softening-disagreement-politely.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
   - id: softening-disagreement-politely.tom-tat-nhanh
     location: '## Tóm tắt nhanh'
     type: overview
+learning_blocks:
+  - id: softening-fig-structure
+    type: figure
+    figure: sentence-anatomy
+    title: Khung ghi nhận rồi phản bác
+    caption_vi: vế đầu ghi nhận ý kia, từ nối báo hiệu đổi hướng, vế sau nêu ý của bạn
+    alt_vi: Câu That's a fair point, but I think it's more complicated than that được chia thành ba phần. That's a fair point là phần ghi nhận. But là từ nối đổi hướng. I think it's more complicated than that là phần phản bác.
+    lang: en
+    rows:
+      - formula: ghi nhận + but / though / that said + phản bác
+        parts:
+          - text: "That's a fair point,"
+            role: P1
+            label_vi: ghi nhận
+          - text: but
+            role: LINK
+            label_vi: đổi hướng
+          - text: "I think it's more complicated than that."
+            role: P2
+            label_vi: ý của bạn
+  - id: softening-fig-errors
+    type: figure
+    figure: error-pair
+    title: Hai lỗi hình thức hay gặp khi phản đối
+    alt_vi: Hai cặp câu sai và đúng. I'm not agree with that sửa thành I don't agree with that. I don't think so that money is the main reason sửa thành I don't think money is the main reason.
+    lang: en
+    pairs:
+      - wrong:
+          before: "I"
+          error: "'m not agree"
+          after: "with that."
+        right:
+          before: "I"
+          fix: "don't agree"
+          after: "with that."
+        reason_vi: Agree là động từ thường, phủ định bằng don't.
+      - wrong:
+          before: "I don't think"
+          error: "so that"
+          after: "money is the main reason."
+        right:
+          before: "I don't think"
+          fix: "(that)"
+          after: "money is the main reason."
+        reason_vi: So thay cho cả một mệnh đề, nên không đứng trước một mệnh đề khác.
+  - id: softening-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Ghi nhận trước
+    prompt: "Some people say social media is destroying friendships. ___, but for people who live far from home, it actually helps them stay in touch."
+    options:
+      - text: "I'm not agree"
+        feedback: Sai. Agree là động từ thường, phủ định là I don't agree.
+      - text: "That's a fair point"
+        feedback: Đúng. Bạn ghi nhận ý kia trước, rồi dùng but để nêu ý khác.
+      - text: "No, that's wrong"
+        feedback: Chưa phù hợp. Câu này phản đối thẳng, đi với but phía sau nghe mâu thuẫn và kém lịch sự.
+    correct_index: 1
+    kp_anchor: softening-disagreement-politely.phan-1-acknowledge-before-countering-ghi-nhan-truoc-phan-doi-sau
+  - id: softening-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Đồng ý một phần
+    prompt: "To some ___, I agree, but it's not the whole picture."
+    options:
+      - text: extend
+        feedback: Sai. Extend là động từ; cụm cố định dùng danh từ extent.
+      - text: extents
+        feedback: Sai. Cụm cố định là to some extent, không thêm s.
+      - text: extent
+        feedback: Đúng. To some extent nghĩa là ở một mức độ nào đó.
+    correct_index: 2
+    kp_anchor: softening-disagreement-politely.phan-2-partial-agreement-dong-y-mot-phan
+  - id: softening-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Làm mềm bằng would
+    prompt: "I ___ say technology is ruining society. It's more that we're still getting used to it."
+    options:
+      - text: wouldn't
+        feedback: Đúng. I wouldn't say là cách phản đối nhẹ nhàng, hay dùng khi nói.
+      - text: won't
+        feedback: Chưa phù hợp. I won't say nghĩa là tôi sẽ không nói ra điều đó, khác ý phản đối.
+      - text: am not
+        feedback: Sai. Sau am not không dùng động từ nguyên mẫu say.
+    correct_index: 0
+    kp_anchor: softening-disagreement-politely.phan-3-soft-modal-verbs-khong-dong-y-ma-khong-doi-dau
 ---
 
 <!-- anchor: softening-disagreement-politely.tom-tat -->
 ## Tóm tắt
 
-| Kỹ thuật | Ví dụ | Hiệu quả |
-|----------|-------|---------|
-| **Acknowledge before countering** | "That's a fair point, but..." | Lịch sự, tư duy cân bằng |
-| **Partial agreement** | "To some extent, yes, but..." | Thể hiện sắc thái |
-| **Soft modal verbs** | "I'm not sure I'd go that far..." | Tránh đối đầu trực tiếp |
-| **Impersonal distancing** | "It could be argued that..." | Khách quan hóa |
-| **Reframing** | "I think it's more a question of..." | Chuyển hướng thông minh |
+Đọc bài này khi bạn gặp câu Part 3 dạng *Some people think... Do you agree?* và chỉ biết trả lời *I agree* hoặc *I disagree*. Cách phản đối lịch sự: **ghi nhận ý kia trước**, **đồng ý một phần**, **dùng would để làm mềm**, rồi **luôn nêu lý do**.
 
----
-
-## Tại sao quan trọng
-
-Trong IELTS Speaking Part 3, examiner thường nói những câu như:
-
-- "Some people think that technology is ruining communication. What do you think?"
-- "Do you agree that young people today are less hardworking than previous generations?"
-
-Đây là cơ hội để **thể hiện khả năng lập luận có chiều sâu**. Phản đối lịch sự không có nghĩa là thiếu tự tin — ngược lại, nó cho thấy bạn có tư duy phân tích và biết giao tiếp khéo léo.
-
----
+| Kỹ thuật | Ví dụ |
+|----------|-------|
+| Ghi nhận trước | *That's a fair point, but...* |
+| Đồng ý một phần | *To some extent, yes, but...* |
+| Làm mềm bằng would | *I'm not sure I'd go that far.* |
+| Chuyển hướng | *I think it's less about X and more about Y.* |
 
 <!-- anchor: softening-disagreement-politely.phan-1-acknowledge-before-countering-ghi-nhan-truoc-phan-doi-sau -->
-## PHẦN 1: ACKNOWLEDGE BEFORE COUNTERING — Ghi nhận trước, phản đối sau
+## Ghi nhận trước, phản đối sau
 
-Kỹ thuật quan trọng nhất: **thừa nhận có giá trị trong quan điểm kia**, rồi mới đưa ra phản bác. Điều này khiến bạn nghe thuyết phục hơn nhiều so với phản đối thẳng.
+Thừa nhận ý kia có phần hợp lý, rồi mới nêu ý của bạn. Câu trả lời nghe cân bằng và thuyết phục hơn phản đối thẳng.
 
-### Cấu trúc:
-
-```
-[Acknowledge the view] + [counter/qualification].
-```
-
-### Cụm thừa nhận:
+<!-- learning-block: softening-fig-structure -->
 
 | Cụm | Sắc thái |
 |-----|---------|
-| **That's a fair point, but...** | Trung lập, lịch sự |
-| **I can see where that's coming from, but...** | Thấu hiểu quan điểm đối lập |
-| **There's certainly some truth in that, though...** | Thừa nhận một phần |
-| **I understand why people might think that; however, I disagree.** | Đồng cảm nhưng không đồng ý |
-| **That's one way of looking at it, but I think...** | Mở ra góc nhìn khác |
-| **You could argue that, but on the other hand...** | Thừa nhận là lập luận hợp lệ |
+| *That's a fair point, but...* | Trung lập, lịch sự |
+| *I can see why people think that, but...* | Hiểu lý do của người kia |
+| *There's some truth in that, though...* | Thừa nhận một phần |
+| *That's one way of looking at it, but...* | Mở ra góc nhìn khác |
 
-### Ví dụ:
-
-> Examiner: "Some people say social media is destroying real human connection."
-> "**That's a fair point**, and I can see why people feel that way. **However**, I think it's a bit more nuanced than that — for people who live far from family, social media can actually strengthen connections rather than weaken them."
-
-> Examiner: "Do you think universities are becoming less valuable?"
-> "**I can see where that's coming from** — the cost of education is rising while job prospects aren't always guaranteed. **That said**, I'd argue that university still offers something beyond just job training: the critical thinking and social development are hard to replicate."
-
----
+- *"Some people say social media is destroying real friendships." "**That's a fair point**, and I can see why people feel that way. **But** for people who live far from their family, it can actually keep them close."*
+- *"Do you think universities are becoming less useful?" "**I can see why people think that**, because fees keep going up. **That said**, I'd argue university still teaches things that are hard to learn elsewhere, like thinking critically."*
 
 <!-- anchor: softening-disagreement-politely.phan-2-partial-agreement-dong-y-mot-phan -->
-## PHẦN 2: PARTIAL AGREEMENT — Đồng ý một phần
+## Đồng ý một phần
 
-Dùng khi bạn không hoàn toàn đồng ý cũng không hoàn toàn phản đối. Phản đối hẳn cũng vẫn lịch sự nếu có lý do và giọng điệu phù hợp.
-
-### Cấu trúc:
+Dùng khi bạn không hoàn toàn đồng ý mà cũng không hoàn toàn phản đối.
 
 ```
-To some extent, [agreement]. However / But [qualification].
-[Agreement side]. [Limitation or counter].
+To some extent, [đồng ý]. But [giới hạn hoặc ý ngược lại].
 ```
 
-### Cụm partial agreement:
+- *To some extent, I agree, but it's not the whole picture.*
+- *That's partly true, though I'd add that it depends on the person.*
+- *You're right that cost is a problem, but I wouldn't say it's the only factor.*
 
-- "**To some extent**, I agree — but it's not the whole picture."
-- "**I think there's something to that**, though it depends on the context."
-- "**In some cases**, that may be true. **But** I think it's a generalisation."
-- "**You're right that** [X] is a problem. **But** I wouldn't say it's the only factor."
-- "**That's partly true**, though I'd add that..."
-
-### Ví dụ:
-
-> Examiner: "Do you think people are too dependent on smartphones?"
-> "**To some extent**, yes — I think many people, myself included, probably spend more time on their phones than is ideal. **But** I'd stop short of saying it's a dependency problem for most people. It's more that smartphones have become genuinely necessary for daily life — navigation, banking, communication. **The issue**, I think, is about balance."
-
----
+*"Do you think people are too dependent on smartphones?" "**To some extent**, yes. Most of us probably spend more time on our phones than we should. **But** I'd stop short of calling it a dependency. Phones have become necessary for things like banking and getting around."*
 
 <!-- anchor: softening-disagreement-politely.phan-3-soft-modal-verbs-khong-dong-y-ma-khong-doi-dau -->
-## PHẦN 3: SOFT MODAL VERBS — Không đồng ý mà không đối đầu
+## Dùng would để làm mềm
 
-Sử dụng modal verbs để "hạ nhiệt" sự phản đối:
-
-### Cấu trúc:
+Would làm lời phản đối nghe như một ý kiến cá nhân, không phải phán xét:
 
 ```
-I’m not sure (that) I would/could agree with...
-I wouldn't (entirely) agree that...
 I wouldn't say (that)...
+I wouldn't necessarily agree...
+I'm not sure I'd go that far.
 I'm not entirely convinced that...
 ```
 
-### Ví dụ:
+- *I'm **not sure I'd go that far**. I think it's more complicated.*
+- *I **wouldn't say** technology is ruining society. It's more that we're still getting used to it.*
+- *I'm **not entirely convinced** that stricter laws are the answer. Education might work better.*
+- *I **wouldn't necessarily agree**. It really depends on the situation.*
 
-- "**I'm not sure I'd go that far** — I think it's more complicated."
-- "**I wouldn't say** technology is ruining society; it's more that we're still adapting to it."
-- "**I'm not entirely convinced** that stricter laws are the solution — education might be more effective."
-- "I **find it hard to agree completely** with that view, mainly because..."
-- "I **wouldn't necessarily agree** — it really depends on the situation."
-- "**I'm not sure that's always true**, though I can see why people might think so."
+## Chuyển hướng câu hỏi
 
----
+Thay vì nói "tôi không đồng ý", bạn đổi cách đặt vấn đề:
 
-## PHẦN 4: DISTANCING AND REFRAMING — Chuyển hướng khéo léo
+- *I think it's **less a question of** banning it and **more about** controlling it properly.*
+- ***Rather than** asking whether it's good or bad, I think **the real question is** how we use it.*
+- *The problem with that view is that it assumes everyone has the same opportunities.*
 
-### Impersonal distancing (không phải "tôi không đồng ý" mà "lập luận đó có vấn đề"):
-
-- "**It could be argued** that this overlooks a key point: [your counter]."
-- "**The issue with that argument** is that it assumes [X], which isn't always the case."
-- "**That reasoning tends to ignore** the fact that [counter]."
-- "**I think that view may be oversimplifying** a fairly complex issue."
-
-### Reframing — Thay đổi góc nhìn:
-
-- "**I think it's less a question of** [their frame] **and more about** [your frame]."
-- "**Rather than** asking whether [X] is good or bad, **I think the real question is** [Y]."
-- "**I'd frame it slightly differently** — it's not so much [their claim] as [your view]."
-
-### Ví dụ:
-
-> Examiner: "Some argue that governments should ban junk food advertising."
-> "**I think it's less a question of** banning and more about **finding the right level of regulation**. A complete ban **might** seem heavy-handed, but **I think the real issue** is that children are particularly susceptible to advertising — **so perhaps** the focus should be on restricting advertising during children's programming rather than banning it outright."
-
----
-
-## PHẦN 5: MẪU CÂU TRẢ LỜI HOÀN CHỈNH
-
-### Mẫu A — Acknowledge + Partial disagree + Reason + Alternative view:
-
-```
-[Acknowledge] + [soft disagreement] + [reason] + [alternative].
-```
-
-> Q: "Do you think learning a foreign language in school is a waste of time for some students?"
-> "**I understand why some might think that**, especially if students never end up using the language. **But I'm not sure I'd agree** with the idea that it's a waste of time. **Even if** someone never becomes fluent, learning another language **tends to** develop problem-solving skills and cultural awareness. **I think the real issue** is more about how languages are taught — if it's purely grammar and tests, students won't see the value."
-
-### Mẫu B — Grant concession + Counter + Reframe:
-
-```
-[Grant that X is true]. [However, counter]. [Reframe the issue].
-```
-
-> Q: "Some people say older workers can't adapt to new technology."
-> "**There's certainly some truth in the idea** that younger people often pick up new technology faster. **That said, I'd push back on the generalisation** that older workers can't adapt — in my experience, it's often a question of opportunity and training rather than ability. **I think the real issue** is that companies invest less in training older employees, rather than any inherent limitation."
-
----
-
-## PHẦN 6: CHUYỂN TIẾP SAU KHI PHẢN ĐỐI
-
-Sau khi đưa ra phản đối, luôn phát triển ý hoặc đưa bằng chứng:
-
-- "...and **the reason I say this** is that..."
-- "...which is supported by the fact that..."
-- "...**I think what's more likely** is..."
-- "...**a better explanation might be**..."
-- "...**and from what I've seen**, this is actually what happens in practice."
-
----
+Sau khi phản đối, luôn nối tiếp bằng lý do: *mainly because..., the reason I say this is..., from what I've seen...*
 
 <!-- anchor: softening-disagreement-politely.loi-thuong-gap -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: Đồng ý hoàn toàn để tránh khó
+### Lỗi 1: Phủ định agree bằng not
 
-- ❌ "Yes, I agree completely." *(mất cơ hội thể hiện tư duy)*
-- ✅ "**To some extent**, yes. **But** I think there's another side to this..."
+- **Sai:** *I'm not agree with that.*
+- **Đúng:** *I **don't agree** with that.*
+- **Vì sao:** "Tôi không đồng ý" dễ bị dịch từng chữ thành I'm not agree. Agree là động từ thường, phủ định bằng don't.
 
-### Lỗi 2: Phản đối thô lỗ hoặc quá trực tiếp
+### Lỗi 2: Đặt so trước một mệnh đề
 
-- ❌ "No, that's wrong." / "I totally disagree."
-- ✅ "**I can see the argument**, but **I'd suggest** that it's more complicated than that."
-- ✅ "**I'm not sure I'd agree entirely** — I think [nuanced view]."
+- **Sai:** *I don't think so that money is the main reason.*
+- **Đúng:** *I don't think (that) money is the main reason.*
+- **Vì sao:** *I don't think so* là câu trả lời ngắn, so đã thay cho cả ý. Nếu có mệnh đề phía sau thì bỏ so.
 
-### Lỗi 3: Phản đối mà không giải thích tại sao
+<!-- learning-block: softening-fig-errors -->
 
-- ❌ "I don't think that's right."
-- ✅ "I'm not sure that's entirely accurate, **mainly because**... / **the reason being that**..."
+### Lỗi 3: Thêm s vào to some extent
 
-### Lỗi 4: Mở đầu bằng "Actually" (nghe thách thức)
+- **Sai:** *To some extents, I agree.*
+- **Đúng:** *To some **extent**, I agree.*
+- **Vì sao:** Đây là cụm cố định, extent luôn ở số ít.
 
-- ❌ "**Actually**, that's not really true."
-- ✅ "**I think there's a different way of looking at that** — **from what I've seen**, ..."
-  
-  *(Actually có thể ở đầu hoặc giữa câu; độ lịch sự tùy ngữ điệu và ngữ cảnh.)*
+### Lỗi 4: Phản đối quá thẳng
 
----
+- **Kém tự nhiên:** *No, that's wrong.*
+- **Đúng:** *I can see the argument, but I think it's more complicated than that.*
+- **Vì sao:** Câu không sai ngữ pháp, nhưng nghe gắt khi bàn một vấn đề xã hội. Thêm phần ghi nhận làm câu mềm hơn.
+
+### Lỗi 5: Phản đối mà không có lý do
+
+Câu trả lời ngắn không sai, nhưng trong bài thi nói bạn cần phát triển ý.
+
+- **Trước:** *I don't think that's right.* (rồi dừng)
+- **Sau:** *I'm not sure that's entirely true, **mainly because** many older people are actually very good with technology.*
+- **Vì sao:** Câu trả lời Part 3 cần phần giải thích; một câu phản đối trơn không phát triển được ý.
+
+## Dùng trong IELTS
+
+### Speaking Part 3 · ghi nhận, phản đối, lý do, góc nhìn khác
+
+*Do you think learning a foreign language at school is a waste of time for some students?*
+
+- *I can understand why some people think that, especially if students never use the language later. But I'm not sure I'd agree that it's a waste of time. Even if someone never becomes fluent, learning a language helps them understand other cultures. I think the real issue is how languages are taught.*
+
+### Speaking Part 3 · đồng ý một phần, chuyển hướng
+
+*Some people say older workers can't adapt to new technology.*
+
+- *There's some truth in the idea that younger people pick up new technology faster. That said, I wouldn't say older workers can't adapt. From what I've seen, it's more about training than ability.*
+
+### Writing Task 2 · thừa nhận rồi phản bác
+
+Trong bài viết, dùng bản trang trọng hơn: *Although it is true that..., it could be argued that...* (xem bài [Strong vs. Cautious Opinions](/grammar/ielts-grammar-lab/strong-vs-cautious-opinions)).
+
+## Tự kiểm tra
+
+<!-- learning-block: softening-check-1 -->
+
+<!-- learning-block: softening-check-2 -->
+
+<!-- learning-block: softening-check-3 -->
+
+**Câu 4. Sửa lỗi trong câu sau, viết ra giấy trước rồi mới đọc đáp án.**
+
+*To some extents I agree, but I don't think so that money is the main reason.*
+
+Đáp án: *To some **extent** I agree, but I don't think (that) money is the main reason.* To some extent không có s; bỏ so khi có mệnh đề phía sau.
 
 <!-- anchor: softening-disagreement-politely.tom-tat-nhanh -->
 ## Tóm tắt nhanh
 
-```
-NGUYÊN TẮC: Acknowledge → Soft disagreement → Reason → Alternative
-
-ACKNOWLEDGE (trước):
-  That's a fair point, but...
-  I can see where that's coming from, but...
-  There's some truth in that, though...
-  I understand why people might think that, but...
-
-PARTIAL AGREEMENT:
-  To some extent, yes — but...
-  That's partly true, though I'd add...
-  You're right that X is an issue, but Y is equally important.
-
-SOFT MODAL:
-  I'm not sure I'd go that far.
-  I wouldn't say that's always the case.
-  I'm not entirely convinced that...
-  I find it hard to agree completely with...
-
-REFRAMING:
-  I think it's less a question of [X] and more about [Y].
-  Rather than asking [X], the real question is [Y].
-  I'd frame it slightly differently — it's more that...
-
-ALWAYS FOLLOW WITH REASON:
-  ...the reason I say this is...
-  ...mainly because...
-  ...and from what I've seen...
-```
+- Ghi nhận trước: *That's a fair point, but... / I can see why people think that, but...*
+- Đồng ý một phần: *To some extent, yes, but... / That's partly true, though...*
+- Làm mềm bằng would: *I wouldn't say... / I'm not sure I'd go that far.*
+- Chuyển hướng: *It's less a question of X and more about Y.*
+- Luôn thêm lý do; nói *I don't agree*, không nói *I'm not agree*.

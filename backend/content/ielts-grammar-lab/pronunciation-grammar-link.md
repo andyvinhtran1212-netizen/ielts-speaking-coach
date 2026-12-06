@@ -3,7 +3,7 @@ title: Pronunciation–Grammar Link — Liên hệ phát âm và ngữ pháp tro
 slug: pronunciation-grammar-link
 category: ielts-grammar-lab
 summary: |
-  IELTS Speaking chấm cả Pronunciation (25%) và Grammar (25%). Khi VN speakers drop -s/-ed cuối từ trong audio, có thể làm mờ thì/số lượng và ảnh hưởng mức dễ hiểu; không có phép trừ tự động cho từng âm. Bài này tập trung 4 điểm grammar bị rớt audio nhiều nhất: (1) plural/3rd-person -s với 3 phát âm /s,z,ɪz/, (2) past -ed với 3 phát âm /t,d,ɪd/, (3) weak forms function words, (4) contractions. Có drill cụ thể và checklist.
+  Bốn điểm ngữ pháp người Việt dễ đánh mất khi nói: đuôi -s (/s/, /z/, /ɪz/), đuôi -ed (/t/, /d/, /ɪd/), dạng yếu của từ chức năng và dạng rút gọn. Nói rớt đuôi làm người nghe khó nhận ra thì và số nhiều dù bạn biết đúng ngữ pháp.
 
 level: advanced
 difficulty: advanced
@@ -42,7 +42,7 @@ pathways:
   - grammar-for-ielts-speaking
 order: 18
 status: complete
-last_updated: 2026-05-28
+last_updated: 2026-12-06
 created_by: cowork-audit-2026-05-02
 audit_index: 129
 group: ielts-grammar-lab
@@ -56,213 +56,273 @@ anchors:
     location: "## Tóm tắt"
     type: overview
   - id: pronunciation-grammar-link.s-endings.plural-and-3rd-person
-    location: "### 1. Plural -s và 3rd person -s"
+    location: "### Đuôi -s của danh từ số nhiều và ngôi thứ ba"
     type: section
   - id: pronunciation-grammar-link.ed-endings.past-and-participial
-    location: "### 2. Past tense -ed"
+    location: "### Đuôi -ed của quá khứ và V3"
     type: section
   - id: pronunciation-grammar-link.weak-forms.function-words
-    location: "### 3. Weak forms của function words"
+    location: "### Dạng yếu của từ chức năng"
     type: section
   - id: pronunciation-grammar-link.contractions.have-not-isnt-im-going-to
-    location: "### 4. Contractions"
+    location: "### Dạng rút gọn"
     type: section
   - id: pronunciation-grammar-link.common-mistake.cluster-simplification
-    location: "### Lỗi 1: Cluster simplification"
+    location: "### Lỗi 1: Rớt phụ âm cuối trong cụm phụ âm"
     type: pitfall
   - id: pronunciation-grammar-link.common-mistake.full-form-overuse
-    location: "### Lỗi 2: Full form overuse (no contractions)"
+    location: "### Lỗi 2: Câu nào cũng nói dạng đầy đủ"
     type: pitfall
   - id: pronunciation-grammar-link.common-mistake.ed-sai-loai
-    location: "### Lỗi 3: -ed phát âm sai loại"
+    location: "### Lỗi 3: Đọc -ed sai loại"
     type: pitfall
   - id: pronunciation-grammar-link.common-mistake.stress-content-vs-function
-    location: "### Lỗi 4: Stress sai trên content vs function words"
+    location: "### Lỗi 4: Nhấn đều mọi từ"
     type: pitfall
   - id: pronunciation-grammar-link.ielts.intelligibility-impact
-    location: "## Ứng dụng IELTS"
+    location: "## Dùng trong IELTS"
     type: ielts-application
+learning_blocks:
+  - id: pron-grammar-fig-ed
+    type: figure
+    figure: morphemes
+    title: Ba cách đọc đuôi -ed
+    caption_vi: âm cuối của động từ quyết định cách đọc -ed
+    alt_vi: Ba động từ được tách thành gốc và đuôi -ed. Walked đọc đuôi là /t/ vì walk tận cùng bằng âm vô thanh /k/. Played đọc đuôi là /d/ vì play tận cùng bằng nguyên âm. Wanted đọc đuôi là /ɪd/ vì want tận cùng bằng /t/, nên có thêm một âm tiết.
+    lang: en
+    words:
+      - pieces:
+          - text: walk
+            kind: root
+            label_vi: tận cùng /k/, vô thanh
+          - text: ed
+            kind: inflectional
+            label_vi: đọc /t/
+        meaning_vi: walked /wɔːkt/, một âm tiết
+      - pieces:
+          - text: play
+            kind: root
+            label_vi: tận cùng nguyên âm
+          - text: ed
+            kind: inflectional
+            label_vi: đọc /d/
+        meaning_vi: played /pleɪd/, một âm tiết
+      - pieces:
+          - text: want
+            kind: root
+            label_vi: tận cùng /t/
+          - text: ed
+            kind: inflectional
+            label_vi: đọc /ɪd/
+        meaning_vi: wanted /ˈwɒntɪd/, hai âm tiết
+  - id: pron-grammar-fig-errors
+    type: figure
+    figure: error-pair
+    title: Rớt đuôi khi nói làm mất thông tin ngữ pháp
+    alt_vi: Hai cặp câu như người nghe nghe được. She work in a bank, thiếu âm s, sửa thành She works in a bank. Yesterday I walk to work, thiếu âm t, sửa thành Yesterday I walked to work.
+    lang: en
+    pairs:
+      - wrong:
+          before: "She"
+          error: "work"
+          after: "in a bank."
+        right:
+          before: "She"
+          fix: "works /wɜːks/"
+          after: "in a bank."
+        reason_vi: Rớt âm /s/ cuối thì người nghe không nghe được ngôi thứ ba số ít.
+      - wrong:
+          before: "Yesterday I"
+          error: "walk"
+          after: "to work."
+        right:
+          before: "Yesterday I"
+          fix: "walked /wɔːkt/"
+          after: "to work."
+        reason_vi: Rớt âm /t/ cuối thì động từ nghe như hiện tại.
+  - id: pron-grammar-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Đọc đuôi -s
+    prompt: "How is the ending of 'watches' pronounced?"
+    options:
+      - text: /s/
+        feedback: Chưa đúng. /s/ dùng sau âm vô thanh như /p/, /t/, /k/, ví dụ books.
+      - text: /z/
+        feedback: Chưa đúng. /z/ dùng sau âm hữu thanh hoặc nguyên âm, ví dụ dogs.
+      - text: /ɪz/
+        feedback: Đúng. Watch tận cùng bằng /tʃ/, nên đuôi đọc /ɪz/ và thêm một âm tiết.
+    correct_index: 2
+    kp_anchor: pronunciation-grammar-link.s-endings.plural-and-3rd-person
+  - id: pron-grammar-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Đọc đuôi -ed
+    prompt: "Which is the correct pronunciation of 'walked'?"
+    options:
+      - text: /wɔːkt/
+        feedback: Đúng. Walk tận cùng bằng /k/ vô thanh, nên -ed đọc /t/, không thêm âm tiết.
+      - text: /ˈwɔːkɪd/
+        feedback: Chưa đúng. Chỉ đọc /ɪd/ khi động từ tận cùng bằng /t/ hoặc /d/.
+      - text: /wɔːk/
+        feedback: Chưa đúng. Bỏ hẳn âm cuối thì người nghe không nhận ra thì quá khứ.
+    correct_index: 0
+    kp_anchor: pronunciation-grammar-link.ed-endings.past-and-participial
+  - id: pron-grammar-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Khi nào không rút gọn
+    prompt: "A: Are you ready? B: Yes, ___."
+    options:
+      - text: "I'm"
+        feedback: Sai. Không rút gọn khi am đứng cuối câu trả lời ngắn.
+      - text: I am
+        feedback: Đúng. Cuối câu trả lời ngắn dùng dạng đầy đủ và nhấn vào am.
+      - text: am
+        feedback: Sai. Câu trả lời ngắn vẫn cần chủ ngữ I.
+    correct_index: 1
+    kp_anchor: pronunciation-grammar-link.contractions.have-not-isnt-im-going-to
 ---
 
 <!-- anchor: pronunciation-grammar-link.overview -->
 ## Tóm tắt
 
-Trong IELTS Speaking, **Pronunciation và Grammar liên kết chặt chẽ**. Bạn có thể biết "she works", "two books", "I worked" về mặt grammar — nhưng nếu phát âm rớt -s hay -ed, thì/số lượng có thể khó nhận ra; cần đánh giá bản ghi âm và mức dễ hiểu trên toàn bài. Bài này tập trung vào 4 điểm grammar mà người Việt thường rớt audio: (1) plural / 3rd-person -s, (2) past tense -ed, (3) weak forms của function words, (4) contractions.
+Đọc bài này khi bạn viết đúng *she works, two books, I worked* nhưng khi nói lại rớt đuôi. Tiếng Việt không có cụm phụ âm cuối như /ks/, /kt/, /nts/, nên người Việt hay bỏ âm cuối, kéo theo mất **-s** số nhiều, **-s** ngôi thứ ba và **-ed** quá khứ. Bài tập trung bốn điểm: đuôi -s, đuôi -ed, dạng yếu, dạng rút gọn.
 
-## Tại sao quan trọng
+Ví dụ: bạn định nói *Yesterday I **worked** until 10 and **finished** the project*, nhưng nếu đọc thành "work" và "finish", người nghe chỉ còn *yesterday* để đoán đây là quá khứ.
 
-Tiếng Việt có cấu trúc âm tiết: **C-V-(C)** — chỉ vài phụ âm cuối cho phép, không cluster. Tiếng Anh cho phép cluster phụ âm cuối phức tạp: */ksts/* trong *texts*, */kts/* trong *acts*, */mpts/* trong *attempts*. Khi VN speakers áp dụng âm vị học VN sang EN, họ tự động drop final consonants → biến **grammatical morphemes** (-s plural, -ed past) thành im lặng → có thể làm mờ thông tin ngữ pháp.
-
-Ví dụ thực tế:
-
-- Candidate viết: "Yesterday I **worked** until 10pm and **finished** the project."
-- Candidate nói (ghi âm): "Yesterday I /wɜːk/ until 10pm and /ˈfɪnɪʃ/ the project."
-- Examiner có thể khó nhận ra đây là thì quá khứ.
-
-Ảnh hưởng được xét trong tiêu chí phù hợp trên toàn bài; không tự tính một lỗi hai lần hoặc suy mức band chỉ từ âm cuối.
-
-## 4 điểm grammar bị rớt audio nhiều nhất
+## Bốn điểm ngữ pháp dễ mất khi nói
 
 <!-- anchor: pronunciation-grammar-link.s-endings.plural-and-3rd-person -->
-### 1. Plural -s và 3rd person -s
+### Đuôi -s của danh từ số nhiều và ngôi thứ ba
 
-Trong English, -s ở cuối có 3 phát âm khác nhau theo phụ âm trước:
-
-| Trước -s là | Phát âm -s | Ví dụ |
+| Âm đứng trước -s | Đọc -s | Ví dụ |
 |---|---|---|
 | Phụ âm vô thanh (/p t k f θ/) | /s/ | books /bʊks/, cats /kæts/, walks /wɔːks/ |
-| Phụ âm hữu thanh hoặc nguyên âm | /z/ | dogs /dɒɡz/, runs /rʌnz/, sees /siːz/ |
-| Sibilants (/s z ʃ ʒ tʃ dʒ/) | /ɪz/ | buses /ˈbʌsɪz/, watches /ˈwɒtʃɪz/, judges /ˈdʒʌdʒɪz/ |
+| Phụ âm hữu thanh còn lại hoặc nguyên âm | /z/ | dogs /dɒɡz/, runs /rʌnz/, sees /siːz/ |
+| /s z ʃ ʒ tʃ dʒ/ | /ɪz/ | buses /ˈbʌsɪz/, watches /ˈwɒtʃɪz/, judges /ˈdʒʌdʒɪz/ |
 
-Điểm rớt audio thường gặp:
-
-- ❌ "two book" thay vì "two books" /tuː bʊks/
-- ❌ "she work" thay vì "she works" /ʃiː wɜːks/
-- ❌ "many student" thay vì "many students" /ˈmeniː ˈstjuːdənts/
-
-**Tại sao:** Cluster /ks/ (books, works) và /nts/ (students) ở cuối từ — không tồn tại trong VN.
-
-**Cách fix:**
-
-1. Practice cluster đơn giản trước: book**s**, cat**s**, work**s**. Phát âm /s/ rõ ràng và hơi kéo dài hơn bình thường ở giai đoạn đầu (over-correct).
-2. Trên 3rd-person -s, đặc biệt chú ý ở present simple — đây là lỗi người Việt rất hay mắc.
-3. Practice list 50 verb + -s mỗi sáng: "She likes, he works, it runs, she finishes, he watches..."
+Chỗ hay rớt: *two book*, *she work*, *many student*. Cách luyện: đọc chậm *books, works, students*, cố ý kéo dài âm /s/ một chút, rồi tăng dần tốc độ. Với ngôi thứ ba, luyện theo cặp: *she likes, he works, it runs, she finishes, he watches*.
 
 <!-- anchor: pronunciation-grammar-link.ed-endings.past-and-participial -->
-### 2. Past tense -ed
+### Đuôi -ed của quá khứ và V3
 
-Tương tự -s, -ed có 3 phát âm:
-
-| Trước -ed là | Phát âm -ed | Ví dụ |
+| Âm đứng trước -ed | Đọc -ed | Ví dụ |
 |---|---|---|
-| Phụ âm vô thanh (/p k f s ʃ tʃ/) | /t/ | walked /wɔːkt/, asked /ɑːskt/, washed /wɒʃt/ |
-| Phụ âm hữu thanh hoặc nguyên âm | /d/ | played /pleɪd/, opened /ˈəʊpənd/, robbed /rɒbd/ |
+| Phụ âm vô thanh (/p k f s ʃ tʃ θ/) | /t/ | walked /wɔːkt/, asked /ɑːskt/, washed /wɒʃt/ |
+| Phụ âm hữu thanh còn lại hoặc nguyên âm | /d/ | played /pleɪd/, opened /ˈəʊpənd/, robbed /rɒbd/ |
 | /t/ hoặc /d/ | /ɪd/ | wanted /ˈwɒntɪd/, needed /ˈniːdɪd/, started /ˈstɑːtɪd/ |
 
-⚠ **Lỗi #1 cho người Việt:** Nghĩ -ed luôn phát âm /əd/ → "walked" → /wɔːkəd/ (sai!). Hoặc bỏ hoàn toàn -ed → /wɔːk/ (cũng sai!).
+<!-- learning-block: pron-grammar-fig-ed -->
 
-**Cách fix:**
-
-1. Học rule 3 dạng -ed kỹ — đây là rule cơ bản mà nhiều người không nắm.
-2. Practice past simple narrative với rhythmic awareness: "Yesterday I walked to the market /wɔːkt/, bought some food /bɔːt/, cooked dinner /kʊkt/, and watched TV /wɒtʃt/."
-3. Chỉ thêm âm tiết /ɪd/ khi động từ tận cùng bằng /t/ hoặc /d/; các trường hợp khác dùng /t/ hoặc /d/, không thêm âm tiết.
+Chỉ thêm âm tiết /ɪd/ khi động từ tận cùng bằng /t/ hoặc /d/. Luyện bằng một đoạn kể ngắn: *Yesterday I walked to the market, cooked dinner and watched a film.*
 
 <!-- anchor: pronunciation-grammar-link.weak-forms.function-words -->
-### 3. Weak forms của function words
+### Dạng yếu của từ chức năng
 
-Trong English connected speech, function words (auxiliaries, prepositions, articles, pronouns) thường được phát âm yếu — không nhấn:
+Khi nói liền, từ chức năng (mạo từ, giới từ, trợ động từ) thường đọc yếu, không nhấn:
 
-| Strong form | Weak form | Ví dụ |
+| Từ | Dạng yếu | Ví dụ |
 |---|---|---|
-| **a** /eɪ/ | /ə/ | a book /ə bʊk/ |
-| **the** /ðiː/ | thường /ðə/ trước phụ âm, /ði/ trước nguyên âm | the book /ðə bʊk/ |
-| **to** /tuː/ | /tə/ | I want to go /tə ɡəʊ/ |
-| **for** /fɔː/ | /fə/ | a gift for you /fə juː/ |
-| **and** /ænd/ | /ən/ | bread and butter /brɛd ən ˈbʌtə/ |
-| **of** /ɒv/ | /əv/ | a cup of tea /ə kʌp əv tiː/ |
-| **have** (auxiliary) /hæv/ | /həv/ hoặc /əv/ tùy ngữ cảnh | I have done /aɪ əv dʌn/ |
-| **was** /wɒz/ | /wəz/ | He was happy /hi wəz ˈhæpiː/ |
+| a | /ə/ | a book /ə bʊk/ |
+| the | /ðə/ trước phụ âm, /ði/ trước nguyên âm | the book /ðə bʊk/ |
+| to | /tə/ | I want to go /tə ɡəʊ/ |
+| for | /fə/ | a gift for you /fə juː/ |
+| and | /ən/ | bread and butter /ˈbred ən ˈbʌtə/ |
+| of | /əv/ | a cup of tea /ə kʌp əv tiː/ |
+| was | /wəz/ | He was happy /hi wəz ˈhæpi/ |
 
-Trong mẫu trọng âm trung tính, function words thường yếu; chúng vẫn được nhấn khi đối lập: “I said TO the bank, not FROM it”. Chọn theo trọng tâm thông tin.
-
-**Cách fix:**
-
-1. Listen to native speakers slow → fast → notice weak forms.
-2. Practice với "shadowing" — nhái lại đúng rhythm và stress.
-3. Mark stress trên scripts trước khi practice. Stress goes on **content words** (nouns, main verbs, adjectives, adverbs); function words usually weak.
+Từ chức năng vẫn được nhấn khi bạn muốn đối lập: *I'm flying TO Hanoi, not FROM Hanoi.* Trọng âm thường rơi vào từ nội dung: danh từ, động từ chính, tính từ, trạng từ.
 
 <!-- anchor: pronunciation-grammar-link.contractions.have-not-isnt-im-going-to -->
-### 4. Contractions
+### Dạng rút gọn
 
-English natural speech uses contractions extensively. Avoid full forms:
-
-| Full | Contraction | Sound |
+| Đầy đủ | Rút gọn | Đọc |
 |---|---|---|
 | I am | I'm | /aɪm/ |
-| You are | You're | /jɔː/ or /jʊə/ |
-| He is / She is | He's / She's | /hiːz/ /ʃiːz/ |
 | I have | I've | /aɪv/ |
-| He has | He's | /hiːz/ (homophone with he is — context disambiguates) |
-| Cannot | Can't | /kɑːnt/ |
-| Will not | Won't | /wəʊnt/ |
+| He is / He has | He's | /hiːz/ |
+| cannot | can't | /kɑːnt/ |
+| will not | won't | /wəʊnt/ |
 | I would / I had | I'd | /aɪd/ |
-| Going to (informal) | gonna | /ˈɡɒnə/ |
-| Want to (informal) | wanna | /ˈwɒnə/ |
-| Have to (informal) | hafta | /ˈhæftə/ |
 
-Nói dạng đầy đủ ở mọi chỗ làm nhịp nói nặng và chậm hơn; dùng dạng rút gọn ở chỗ phù hợp giúp nói trôi chảy hơn.
+Rút gọn ở chỗ phù hợp giúp nhịp nói nhẹ và trôi hơn. Giữ dạng đầy đủ khi nhấn mạnh (*I DO like it*) và ở cuối câu trả lời ngắn (*Yes, I am.*, không nói *Yes, I'm*). *He's* và *I'd* có hai nghĩa, ngữ cảnh sẽ phân biệt. *Gonna, wanna* là cách nói thân mật; nghe thấy là bình thường, nhưng bạn không cần cố dùng.
 
-**Cách fix:**
-
-1. Luyện contractions ở vị trí cấu trúc cho phép; giữ dạng đầy đủ khi nhấn mạnh hoặc cuối câu trả lời ngắn: “Yes, I am”.
-2. gonna/wanna là dạng nói thân mật; có thể xuất hiện tự nhiên khi nói, nhưng không cần cố dùng.
-3. Lưu ý: "I'd" có 2 nghĩa (I would / I had) — context phân biệt. Đừng tránh "I'd" vì sợ nhầm.
-
-## Lỗi thường gặp (audio-specific)
+## Lỗi người Việt hay gặp
 
 <!-- anchor: pronunciation-grammar-link.common-mistake.cluster-simplification -->
-### Lỗi 1: Cluster simplification
+### Lỗi 1: Rớt phụ âm cuối trong cụm phụ âm
 
-VN phonotactics drop final consonant clusters:
+- **Sai:** *She work in a bank.* / *two text* / *It stop at nine.*
+- **Đúng:** *She **works** /wɜːks/ in a bank.* / *two **texts** /teksts/* / *It **stopped** /stɒpt/ at nine.*
+- **Vì sao:** Bỏ âm cuối của cụm /ks/, /sts/, /pt/ là bỏ luôn dấu hiệu ngữ pháp. Luyện chậm từng cụm, ghi âm và nghe lại.
 
-- "texts" /teksts/ → simplified /teks/ → loses plural marker
-- "asks" /ɑːsks/ → /ɑːs/ → loses 3rd-person marker
-- "stopped" /stɒpt/ → /stɒp/ → loses past marker
-
-**Cách fix:** Specific drill cho clusters /sts/ /sks/ /pts/ /kts/. Slow → fast. Record + listen back.
+<!-- learning-block: pron-grammar-fig-errors -->
 
 <!-- anchor: pronunciation-grammar-link.common-mistake.full-form-overuse -->
-### Lỗi 2: Full form overuse (no contractions)
+### Lỗi 2: Câu nào cũng nói dạng đầy đủ
 
-- "I am" mọi câu thay vì "I'm"
-- "I have" thay vì "I've"
-- "I will" thay vì "I'll"
-
-**Cách luyện:** So sánh “I’m ready” với “Yes, I am”; không rút gọn mọi I am. Gonna/wanna/hafta là cách nói thân mật, khác contractions chuẩn.
+- **Kém tự nhiên:** *I am a student. I have lived here for two years. I will probably stay.*
+- **Đúng:** *I'm a student. I've lived here for two years. I'll probably stay.*
+- **Vì sao:** Dạng đầy đủ không sai, nhưng dùng ở mọi chỗ làm nhịp nói nặng và chậm.
 
 <!-- anchor: pronunciation-grammar-link.common-mistake.ed-sai-loai -->
-### Lỗi 3: -ed phát âm sai loại
+### Lỗi 3: Đọc -ed sai loại
 
-- "walked" → /wɔːkəd/ (ép /əd/) — sai, đúng là /wɔːkt/
-- "needed" → /niːdt/ (drop /əd/) — sai, đúng là /ˈniːdɪd/
-
-**Cách fix:** Học 3 rule -ed kỹ, drill với 30 verb past tense.
+- **Sai:** *walked* đọc /ˈwɔːkɪd/; *needed* đọc /niːd/.
+- **Đúng:** *walked* /wɔːkt/; *needed* /ˈniːdɪd/.
+- **Vì sao:** Chỉ động từ tận cùng /t/, /d/ mới thêm âm tiết /ɪd/. Thêm âm tiết cho walked, hoặc bỏ âm tiết của needed, đều làm từ nghe khác đi.
 
 <!-- anchor: pronunciation-grammar-link.common-mistake.stress-content-vs-function -->
-### Lỗi 4: Stress sai trên content vs function words
+### Lỗi 4: Nhấn đều mọi từ
 
-- ❌ "I WANT TO GO TO THE BANK." (nhấn đều mọi từ, kể cả từ chức năng)
-- "I WANT to GO to the BANK." (đúng — content stressed)
-- “I want TO go TO the bank.” *(Nhấn TO chỉ đúng khi muốn đối lập, ví dụ TO the bank chứ không phải FROM the bank.)*
-
-**Cách fix:** Mark scripts. Practice với metronome (1 stress / beat).
+- **Kém tự nhiên:** *I WANT TO GO TO THE BANK.* (nhấn mọi từ như nhau)
+- **Đúng:** *I WANT to GO to the BANK.*
+- **Vì sao:** Tiếng Việt mỗi âm tiết đọc rõ như nhau; tiếng Anh nhấn từ nội dung và đọc lướt từ chức năng.
 
 <!-- anchor: pronunciation-grammar-link.ielts.intelligibility-impact -->
-## Ứng dụng IELTS
+## Dùng trong IELTS
 
-### Speaking impact
+### Speaking Part 1 và 2 · tự nghe lại
 
-Khi practice cho Speaking, **ghi âm** mọi practice và nghe lại với checklist:
+Ghi âm câu trả lời và nghe lại với các câu hỏi sau:
 
-- [ ] -s plural rõ ràng?
-- [ ] -s 3rd person rõ ràng?
-- [ ] -ed past tense (3 dạng) đúng?
-- [ ] Contractions used (không phải full form mọi nơi)?
-- [ ] Function words weak?
-- [ ] Content words stressed?
+- Đuôi -s số nhiều và ngôi thứ ba có nghe rõ không?
+- Đuôi -ed có đúng một trong ba cách đọc không?
+- Có chỗ nào nên rút gọn mà bạn nói đầy đủ không?
+- Từ chức năng có đọc yếu, từ nội dung có được nhấn không?
 
-Checklist này dùng luyện tập, không phải phép tính band. Đánh giá sự rõ nghĩa, nhịp và độ chính xác trong audio thực tế.
+Đây là danh sách để luyện tập, không phải cách tính điểm.
 
-### Bài tập specific
+### Speaking Part 2 · luyện kể chuyện quá khứ
 
-1. **Cluster drill:** Mỗi sáng đọc list 30 từ ending in cluster: books, asks, stops, texts, walked, finished. Luyện đuôi tạo âm tiết riêng: wanted, needed, started.
-2. **3rd-person drill:** "She likes coffee. He watches movies. It runs fast." — 30 sentences mỗi sáng.
-3. **Past tense narrative:** Mỗi tối kể 1-phút "Today I..." dùng past simple. Dùng dạng quá khứ đúng cho từng sự kiện; kiểm -ed ở động từ có quy tắc và dạng bất quy tắc riêng. Wanted/needed cần /ɪd/, không tùy đổi thành /t/ hoặc /d/.
-4. **Contraction force:** Luyện dạng rút gọn ở những vị trí phù hợp, giữ full form cho nhấn mạnh/câu trả lời ngắn.
+Mỗi tối kể một phút *Today I...* bằng quá khứ đơn. Nghe lại và đánh dấu từng động từ có quy tắc: đã có /t/, /d/ hay /ɪd/ chưa.
+
+### Speaking Part 1 · luyện ngôi thứ ba
+
+Kể về một người trong nhà: *My dad **works** in a factory. He **gets** up at five and **watches** the news before work.* Chú ý từng đuôi -s.
+
+## Tự kiểm tra
+
+<!-- learning-block: pron-grammar-check-1 -->
+
+<!-- learning-block: pron-grammar-check-2 -->
+
+<!-- learning-block: pron-grammar-check-3 -->
+
+**Câu 4. Đuôi -ed của ba từ sau đọc là /t/, /d/ hay /ɪd/? Viết ra giấy trước rồi mới đọc đáp án.**
+
+*wanted · played · stopped*
+
+Đáp án: *wanted* /ɪd/ (tận cùng /t/), *played* /d/ (tận cùng nguyên âm), *stopped* /t/ (tận cùng /p/ vô thanh).
 
 ## Tóm tắt nhanh
 
-- Pronunciation và Grammar liên kết chặt — drop -s/-ed = grammar lỗi
-- 4 điểm phải drill: plural/3rd-person -s (3 dạng /s,z,ɪz/), past -ed (3 dạng /t,d,ɪd/), weak forms function words, contractions
-- VN speakers drop clusters → drop -s/-ed → thông tin ngữ pháp khó nghe ra
-- Practice: ghi âm, nghe lại, force corrections cho 4 điểm trên
+- Đuôi -s: /s/ sau âm vô thanh còn lại, /z/ sau âm hữu thanh còn lại và nguyên âm, /ɪz/ sau /s z ʃ ʒ tʃ dʒ/.
+- Đuôi -ed: /t/ sau âm vô thanh còn lại, /d/ sau âm hữu thanh còn lại và nguyên âm, /ɪd/ chỉ sau /t/, /d/.
+- Từ chức năng đọc yếu, từ nội dung được nhấn.
+- Rút gọn ở chỗ phù hợp; giữ dạng đầy đủ khi nhấn mạnh và ở cuối câu trả lời ngắn.
+- Rớt âm cuối làm người nghe mất thông tin về thì và số nhiều.
