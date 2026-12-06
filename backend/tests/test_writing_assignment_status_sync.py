@@ -646,16 +646,23 @@ def test_revert_to_submitted_and_mark_failed_wiring(db, monkeypatch):
         graded_at="2026-10-26T09:00:00+00:00",
     )
 
+    r_delivered = _seed_assignment(
+        db, essay_id=uuid4(), status="delivered",
+        graded_at="2026-10-26T09:00:00+00:00",
+        delivered_at="2026-10-26T10:00:00+00:00",
+    )
+
     sync.revert_assignment_to_submitted(e_graded)
     assert r_graded["status"] == "submitted"
     assert r_graded["graded_at"] is None and r_graded["delivered_at"] is None
     sync.revert_assignment_to_submitted(e_submitted)
     assert r_submitted["status"] == "submitted"
+    sync.revert_assignment_to_submitted(r_delivered["essay_id"])
+    assert r_delivered["status"] == "delivered"
 
     r_graded_again = _seed_assignment(
-        db, essay_id=e_graded, status="delivered",
+        db, essay_id=e_graded, status="graded",
         graded_at="2026-10-26T09:00:00+00:00",
-        delivered_at="2026-10-26T10:00:00+00:00",
     )
     db.tables["writing_essays"] = [
         {"id": str(e_graded), "status": "grading", "is_self_practice": False},
@@ -704,10 +711,8 @@ class _ReconcileQuery:
         self.op = "select"
         return self
 
-    def update(self, payload):
-        self.op = "update"
-        self.payload = payload
-        return self
+    def update(self, _payload):
+        raise AssertionError("reconcile_writing_assignments must be strictly read-only (0 DB writes)")
 
     def eq(self, field, value):
         self.filters.append((field, "eq", value))
@@ -764,7 +769,7 @@ class _ReconcileDb:
         return _ReconcileQuery(self.tables, name)
 
 
-def test_reconcile_writing_assignments_dry_run_apply_and_cli(capsys):
+def test_reconcile_writing_assignments_dry_run_and_cli_readonly(capsys):
     from scripts import reconcile_writing_assignments as cli
 
     rdb = _ReconcileDb()
@@ -800,90 +805,50 @@ def test_reconcile_writing_assignments_dry_run_apply_and_cli(capsys):
         ("a4", "graded", "submitted"),
     }
     assert {f["assignment_id"] for f in preview["ai_failed"]} == {"a4", "a5"}
-    # Dry-run mutates nothing.
+    # Dry-run executes 0 writes and mutates nothing.
     assert a_graded["status"] == "submitted"
     assert a_rev["status"] == "delivered"
     assert a_deliv["status"] == "graded"
     assert a_fail_ahead["status"] == "graded"
 
-    # CLI defaults to dry-run (0 mutations)
+    # CLI prints dry-run diff + ai_failed, supports --limit & --json, and rejects --apply.
     with patch.object(sync, "supabase_admin", rdb):
         assert cli.main([]) == 0
     dry_out = capsys.readouterr().out
     assert "[DRY-RUN]" in dry_out and "[ai_failed] assignment=a5" in dry_out
-    assert a_graded["status"] == "submitted"
 
-    # Limit caps apply to 1 row
-    partial = sync.reconcile_writing_assignments(rdb, dry_run=False, limit=1)
-    assert partial["applied"] == 1
-
-    # Full apply finishes the rest
     with patch.object(sync, "supabase_admin", rdb):
-        assert cli.main(["--apply", "--json"]) == 0
+        assert cli.main(["--limit", "1", "--json"]) == 0
     import json
-    applied_report = json.loads(capsys.readouterr().out)
-    assert applied_report["dry_run"] is False
-    assert applied_report["applied"] == 3
-    assert a_graded["status"] == "graded" and a_graded["graded_at"] is not None
-    assert a_rev["status"] == "graded" and a_rev["delivered_at"] is None
-    assert a_deliv["status"] == "delivered" and a_deliv["delivered_at"] == "2026-10-26T12:00:00+00:00"
-    assert a_fail_ahead["status"] == "submitted" and a_fail_ahead["graded_at"] is None
-    # CHECK constraint preserved: submitted essay-failed row stays 'submitted'
-    assert a_fail_sub["status"] == "submitted"
-    assert a_deleted["status"] == "submitted"
-    assert a_pending["status"] == "pending"
+    limited_report = json.loads(capsys.readouterr().out)
+    assert limited_report["dry_run"] is True
+    assert limited_report["matched_changes"] == 1
+    assert limited_report["applied"] == 0
 
-    # Second run is a 0-change no-op while still listing ai_failed rows
-    rerun = sync.reconcile_writing_assignments(rdb, dry_run=False)
-    assert rerun["matched_changes"] == 0 and rerun["applied"] == 0
-    assert {f["assignment_id"] for f in rerun["ai_failed"]} == {"a4", "a5"}
+    with pytest.raises(SystemExit):
+        cli.main(["--apply"])
 
 
-def test_reconcile_preserves_active_regrade_and_skips_stale_snapshot_on_apply():
+def test_reconcile_preserves_active_regrade_and_delivered_on_failed():
     """M2 regression:
-      1) Active regrade (essay temporarily pending/grading) must NEVER pull
-         delivered/graded assignments back to submitted.
-      2) Delivered assignments are never pulled back to submitted even on failed.
-      3) --apply re-reads fresh essay + assignment link and skips if mutated
-         after the planning scan."""
+      1) Active regrade (essay temporarily pending/grading) must NEVER plan
+         downgrading delivered/graded assignments back to submitted.
+      2) Delivered assignments are never planned for downgrade even on failed."""
     rdb = _ReconcileDb()
-    e_regrade_deliv, e_regrade_graded, e_fail_deliv, e_race = (
-        str(uuid4()), str(uuid4()), str(uuid4()), str(uuid4()),
-    )
+    e_regrade_deliv, e_regrade_graded, e_fail_deliv = str(uuid4()), str(uuid4()), str(uuid4())
     rdb.tables["writing_essays"] = [
         {"id": e_regrade_deliv, "status": "grading", "delivered_at": "2026-10-26T10:00:00+00:00", "deleted_at": None},
         {"id": e_regrade_graded, "status": "pending", "delivered_at": None, "deleted_at": None},
         {"id": e_fail_deliv, "status": "failed", "delivered_at": "2026-10-26T10:00:00+00:00", "deleted_at": None},
-        {"id": e_race, "status": "graded", "delivered_at": None, "deleted_at": None},
     ]
-    a_regrade_deliv = {"id": "ar1", "essay_id": e_regrade_deliv, "status": "delivered", "submitted_at": "2026-10-26T08:00:00+00:00", "graded_at": "2026-10-26T09:00:00+00:00", "delivered_at": "2026-10-26T10:00:00+00:00"}
-    a_regrade_graded = {"id": "ar2", "essay_id": e_regrade_graded, "status": "graded", "submitted_at": "2026-10-26T08:00:00+00:00", "graded_at": "2026-10-26T09:00:00+00:00", "delivered_at": None}
-    a_fail_deliv = {"id": "ar3", "essay_id": e_fail_deliv, "status": "delivered", "submitted_at": "2026-10-26T08:00:00+00:00", "graded_at": "2026-10-26T09:00:00+00:00", "delivered_at": "2026-10-26T10:00:00+00:00"}
-    a_race = {"id": "ar4", "essay_id": e_race, "status": "submitted", "submitted_at": "2026-10-26T08:00:00+00:00", "graded_at": None, "delivered_at": None}
-    rdb.tables["writing_assignments"] = [a_regrade_deliv, a_regrade_graded, a_fail_deliv, a_race]
+    rdb.tables["writing_assignments"] = [
+        {"id": "ar1", "essay_id": e_regrade_deliv, "status": "delivered", "submitted_at": "2026-10-26T08:00:00+00:00", "graded_at": "2026-10-26T09:00:00+00:00", "delivered_at": "2026-10-26T10:00:00+00:00"},
+        {"id": "ar2", "essay_id": e_regrade_graded, "status": "graded", "submitted_at": "2026-10-26T08:00:00+00:00", "graded_at": "2026-10-26T09:00:00+00:00", "delivered_at": None},
+        {"id": "ar3", "essay_id": e_fail_deliv, "status": "delivered", "submitted_at": "2026-10-26T08:00:00+00:00", "graded_at": "2026-10-26T09:00:00+00:00", "delivered_at": "2026-10-26T10:00:00+00:00"},
+    ]
 
-    # Active regrades and delivered rows produce 0 downgrades; only a_race plans submitted->graded.
-    preview = sync.reconcile_writing_assignments(rdb, dry_run=True)
-    assert [c["assignment_id"] for c in preview["changes"]] == ["ar4"]
-    assert a_regrade_deliv["status"] == "delivered"
-    assert a_regrade_graded["status"] == "graded"
-    assert a_fail_deliv["status"] == "delivered"
-
-    # Simulate essay changing between scan and apply: mutate essay to 'delivered' on re-read.
-    orig_essays_by_id = sync._essays_by_id
-
-    def racing_essays_by_id(db, essay_ids):
-        out = orig_essays_by_id(db, essay_ids)
-        # Mutate live essay right after planning finishes!
-        rdb.tables["writing_essays"][3]["status"] = "delivered"
-        return out
-
-    with patch.object(sync, "_essays_by_id", side_effect=racing_essays_by_id):
-        res = sync.reconcile_writing_assignments(rdb, dry_run=False)
-
-    assert res["matched_changes"] == 1
-    assert res["applied"] == 0
-    assert res["skipped_stale"] == ["ar4"]
-    assert res["changes"][0]["skipped_reason"] == "stale_state"
-    # Stale snapshot did NOT overwrite a_race.
-    assert a_race["status"] == "submitted"
+    preview = sync.reconcile_writing_assignments(rdb)
+    assert preview["dry_run"] is True
+    assert preview["matched_changes"] == 0
+    assert preview["changes"] == []
+    assert [f["assignment_id"] for f in preview["ai_failed"]] == ["ar3"]

@@ -91,17 +91,16 @@ def revert_assignment_delivery(essay_id) -> None:
 
 
 def revert_assignment_to_submitted(essay_id) -> None:
-    """graded|delivered → submitted (graded_at & delivered_at cleared) when
-    AI grading fails without a restorable prior grade. Respects the 5-state
-    CHECK constraint (never writes 'failed'). Best-effort."""
+    """graded → submitted (graded_at & delivered_at cleared) when AI grading
+    fails without a restorable prior grade. Preserves `delivered` (only an
+    explicit revoke leaves delivered) and respects the 5-state CHECK constraint
+    (never writes 'failed'). Best-effort."""
     try:
         supabase_admin.table("writing_assignments").update({
             "status":       "submitted",
             "graded_at":    None,
             "delivered_at": None,
-        }).eq("essay_id", str(essay_id)).in_(
-            "status", ["graded", "delivered"],
-        ).execute()
+        }).eq("essay_id", str(essay_id)).eq("status", "graded").execute()
     except Exception as exc:  # noqa: BLE001 — best-effort, never break failure path
         logger.warning(
             "[assignment-sync] revert to submitted failed essay=%s: %s", essay_id, exc,
@@ -212,21 +211,18 @@ def _plan_reconcile_patch(
 def reconcile_writing_assignments(
     db=None,
     *,
-    dry_run: bool = True,
     limit: int | None = None,
 ) -> dict:
-    """Reconcile `writing_assignments.status` against canonical `writing_essays.status`.
+    """Dry-run audit comparing `writing_assignments.status` against `writing_essays.status`.
 
-    Stays strictly inside the 5-state `writing_assignments.status` CHECK
-    constraint (`pending | in_progress | submitted | graded | delivered`):
+    Strictly read-only (0 DB writes). Plans proposed transitions inside the
+    5-state `writing_assignments.status` CHECK constraint
+    (`pending | in_progress | submitted | graded | delivered`):
       • `essay='delivered'` -> assignment `'delivered'` (+ timestamps)
       • `essay in ('graded', 'reviewed')` -> assignment `'graded'` (clears `delivered_at` if pulled back)
-      • `essay in ('pending', 'grading', 'failed')` & assignment ahead (`graded`/`delivered`)
-        -> revert to `'submitted'` (clearing `graded_at`/`delivered_at`)
-      • `essay='failed'` is additionally surfaced in `ai_failed` so operators see
-        submissions awaiting retry/manual review without violating DB CHECK.
-
-    Defaults to `dry_run=True` so callers inspect the diff list before bulk write.
+      • `essay in ('pending', 'grading')` -> untouched (preserves active initial grading / active regrade)
+      • `essay='failed'` -> surfaced in `ai_failed`; if `assignment='graded'`,
+        plans `'submitted'` (`delivered` assignments are never downgraded)
     """
     client = db or supabase_admin
     now_iso = _now_iso()
@@ -236,7 +232,6 @@ def reconcile_writing_assignments(
 
     changes: list[dict] = []
     ai_failed: list[dict] = []
-    errors: list[dict] = []
 
     for assignment in assignments:
         eid = str(assignment.get("essay_id") or "")
@@ -269,84 +264,16 @@ def reconcile_writing_assignments(
             "after_status": target_status,
             "essay_status": e_status,
             "patch": patch,
-            "applied": False,
         })
 
     if limit is not None:
         changes = changes[:max(0, limit)]
 
-    applied = 0
-    skipped_stale: list[str] = []
-    if not dry_run:
-        for change in changes:
-            try:
-                fresh_a_rows = (
-                    client.table("writing_assignments")
-                    .select("id, essay_id, status, submitted_at, graded_at, delivered_at")
-                    .eq("id", change["assignment_id"])
-                    .execute()
-                    .data
-                    or []
-                )
-                fresh_e_rows = (
-                    client.table("writing_essays")
-                    .select("id, status, delivered_at, deleted_at")
-                    .eq("id", change["essay_id"])
-                    .execute()
-                    .data
-                    or []
-                )
-                fresh_a = fresh_a_rows[0] if fresh_a_rows else None
-                fresh_e = fresh_e_rows[0] if fresh_e_rows else None
-                if (
-                    not fresh_a
-                    or not fresh_e
-                    or fresh_e.get("deleted_at") is not None
-                    or str(fresh_a.get("essay_id") or "") != change["essay_id"]
-                    or fresh_a.get("status") != change["before_status"]
-                    or fresh_e.get("status") != change["essay_status"]
-                ):
-                    change["skipped_reason"] = "stale_state"
-                    skipped_stale.append(change["assignment_id"])
-                    continue
-                fresh_plan = _plan_reconcile_patch(fresh_a, fresh_e, now_iso)
-                if not fresh_plan or fresh_plan[0] != change["after_status"]:
-                    change["skipped_reason"] = "stale_state"
-                    skipped_stale.append(change["assignment_id"])
-                    continue
-                _, fresh_patch = fresh_plan
-                res = (
-                    client.table("writing_assignments")
-                    .update(fresh_patch)
-                    .eq("id", change["assignment_id"])
-                    .eq("essay_id", change["essay_id"])
-                    .eq("status", change["before_status"])
-                    .execute()
-                )
-                if res.data:
-                    change["applied"] = True
-                    applied += 1
-                else:
-                    change["skipped_reason"] = "stale_state"
-                    skipped_stale.append(change["assignment_id"])
-            except Exception as exc:  # noqa: BLE001 — isolate per-row errors
-                logger.warning(
-                    "[assignment-sync] reconcile failed assignment=%s essay=%s: %s",
-                    change["assignment_id"], change["essay_id"], exc,
-                )
-                errors.append({
-                    "assignment_id": change["assignment_id"],
-                    "essay_id": change["essay_id"],
-                    "error": str(exc),
-                })
-
     return {
-        "dry_run": dry_run,
+        "dry_run": True,
         "scanned": len(assignments),
         "matched_changes": len(changes),
-        "applied": applied,
-        "skipped_stale": skipped_stale,
+        "applied": 0,
         "changes": changes,
         "ai_failed": ai_failed,
-        "errors": errors,
     }
