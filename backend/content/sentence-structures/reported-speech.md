@@ -373,7 +373,7 @@ Khi dẫn quan điểm chung hay kết quả nghiên cứu, động từ tườn
 
 | Loại câu | Động từ | Cấu trúc |
 |----------|---------|----------|
-| Câu kể | say / tell | said (that) + mệnh đề lùi thì |
+| Câu kể | say / tell | said (that) + mệnh đề (thường) lùi thì |
 | Câu hỏi Yes/No | ask | asked if/whether + S + V |
 | Câu hỏi wh | ask | asked + wh-word + S + V |
 | Mệnh lệnh | tell | told + người + (not) to V |

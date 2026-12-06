@@ -98,7 +98,7 @@ learning_blocks:
         reason_vi: It-cleft cần that hoặc who nối phần nhấn mạnh với phần còn lại.
       - wrong: {before: "What", error: "need", after: "is more time."}
         right: {before: "What", fix: "we need", after: "is more time."}
-        reason_vi: Khi What làm tân ngữ (như sau need là chủ thể thực hiện), mệnh đề What vẫn cần chủ ngữ riêng (khác khi chính What làm chủ ngữ như What surprised me).
+        reason_vi: Khi What làm tân ngữ (What là thứ được "need"), mệnh đề What vẫn cần chủ ngữ riêng (we); khác khi chính What làm chủ ngữ như What surprised me.
   - id: cleft-sentences-check-1
     type: check
     kind: microcheck
