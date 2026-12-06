@@ -35,6 +35,13 @@ import {
   splitReviewSteps,
 } from '@/lib/reading-review-model.mjs';
 import { normalizeVocabContextLinks } from '@/lib/vocab-context-links-model.mjs';
+import {
+  extractReviewContextSentence,
+  hasAnyReviewVocab,
+  parseReviewVocabEntry,
+} from '@/lib/review-vocab-save.mjs';
+import { useReviewVocabBank, type ReviewVocabBankController } from '@/lib/use-review-vocab-bank';
+import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { onlyWrongFromSearch, withOnlyWrong } from '@/lib/review-v2-model.mjs';
 import { useReviewV2 } from '@/components/review-v2/review-v2-context';
@@ -221,12 +228,28 @@ function SolutionSection({ label, className = '', children }: {
   </section>;
 }
 
-function VocabList({ rows }: { rows: unknown[] }) {
+function VocabList({
+  rows,
+  vocabBank,
+  sourceExcerpt,
+}: {
+  rows: unknown[];
+  vocabBank?: ReviewVocabBankController | null;
+  sourceExcerpt?: unknown;
+}) {
   return <dl className="rr-sol__vocab">{rows.map((raw, index) => {
     const parts = String(raw).split(/\s*(?:=|—)\s*/);
+    const entry = parseReviewVocabEntry(raw);
+    const rowContext = extractReviewContextSentence(entry.headword, { sourceExcerpt });
     return <div className="rr-sol__vocab-row" key={`${index}-${String(raw)}`}>
       <dt>{proseNodes(parts[0] || raw)}</dt>
       {parts.length > 1 ? <dd>{parts.slice(1).join(' — ')}</dd> : null}
+      <ReviewVocabSaveButton
+        key={`${entry.headword}-${rowContext || ''}`}
+        bank={vocabBank}
+        entry={entry}
+        contextSentence={rowContext}
+      />
     </div>;
   })}</dl>;
 }
@@ -239,7 +262,7 @@ function LegacySteps({ value }: { value: unknown }) {
   return <p>{proseNodes(value)}</p>;
 }
 
-function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, evidenceSelection, webExplanationAccess, flagged, note, onToggle, onLocate, onStartEvidenceSelection, vocabUnits }: {
+function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, evidenceSelection, webExplanationAccess, flagged, note, onToggle, onLocate, onStartEvidenceSelection, vocabUnits, vocabBank }: {
   item: any;
   expanded: boolean;
   selected: boolean;
@@ -256,6 +279,7 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
   onLocate(excerpt: string): void;
   onStartEvidenceSelection(): void;
   vocabUnits?: Record<string, string>;
+  vocabBank?: ReviewVocabBankController | null;
 }) {
   const cardRef = useRef<HTMLElement | null>(null);
   const topRef = useRef<HTMLDivElement | null>(null);
@@ -370,7 +394,7 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
           <button type="button" className="rr-locate-btn" onClick={() => onLocate(String(solution.source_excerpt))}>Đến đoạn này trong bài đọc</button></> : null}
       </SolutionSection>
       <SolutionSection label="Từ vựng" className="rr-sol__sec--vocab">
-        {Array.isArray(solution.vocab) && solution.vocab.length ? <VocabList rows={solution.vocab} /> : null}
+        {Array.isArray(solution.vocab) && solution.vocab.length ? <VocabList rows={solution.vocab} vocabBank={vocabBank} sourceExcerpt={solution.source_excerpt} /> : null}
       </SolutionSection>
       <SolutionSection label="Paraphrase">
         {solution.paraphrase ? <ul className="rr-sol__bullets">{splitReviewProse(solution.paraphrase).map((row: string, index: number) => <li key={`${index}-${row}`}>{proseNodes(row)}</li>)}</ul> : null}
@@ -399,6 +423,8 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
         evidenceSelection={evidenceSelection}
         onStartReadingSelection={onStartEvidenceSelection}
         correctionRequired={!item.correct}
+        vocabBank={vocabBank}
+        sourceExcerpt={solution.source_excerpt}
       /> : null}
       {note}
     </div> : note}
@@ -642,6 +668,11 @@ export function ReadingReviewWorkspace() {
   const notesEnabled = v2 && phase === 'ready' && Boolean(data?.attemptId) && !data?.preview && !params?.anonId;
   const notes = useReviewNotes('reading', notesEnabled ? data!.attemptId : null, notesEnabled);
   const flaggedSet = useMemo(() => new Set<number>(data?.myFlaggedQNums || []), [data]);
+  const hasVocab = useMemo(() => hasAnyReviewVocab(data?.review), [data?.review]);
+  const vocabBank = useReviewVocabBank(
+    phase === 'ready' && Boolean(data) && !data?.preview && !params?.anonId && status === 'signed-in' && hasVocab,
+    user?.id ?? null,
+  );
   const [vocabUnits, setVocabUnits] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -831,6 +862,7 @@ export function ReadingReviewWorkspace() {
               });
             }}
             vocabUnits={vocabUnits}
+            vocabBank={vocabBank}
             key={item.q_num}
           />) : v2 && filter === 'wrong' && !wrongCount
             ? <div className="exam-review-empty rv-all-correct" role="status"><p>Bạn đã trả lời đúng toàn bộ bài này.</p><button type="button" className="rr-filter__button" onClick={() => setFilter('all')}>Tất cả</button></div>

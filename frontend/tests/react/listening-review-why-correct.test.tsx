@@ -39,7 +39,7 @@ async function review(whyCorrect: string, vocab = '') {
   const blocks = Array.from(view.container.querySelectorAll('.lr-why'));
   expect(JSON.stringify(raw)).toBe(before);
   expect(getWith.mock.calls.filter(([path]) => String(path).includes('/review'))).toHaveLength(1);
-  expect(getWith.mock.calls.every(([path]) => String(path).includes('/review') || String(path).startsWith('/api/listening/tests?test_type='))).toBe(true);
+  expect(getWith.mock.calls.every(([path]) => String(path).includes('/review') || String(path).startsWith('/api/listening/tests?test_type=') || String(path).startsWith('/api/vocabulary/bank'))).toBe(true);
   return { view, blocks };
 }
 
