@@ -83,6 +83,8 @@ def render_via_elevenlabs(
             classifies — 5xx + 429 retried, 4xx propagates).
         requests.Timeout on socket / network timeout.
     """
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("listening_tts")
     if not settings.ELEVENLABS_API_KEY:
         # Defensive — the router gates this already with a 503, but if a
         # backfill script or test calls the function directly we still
@@ -142,6 +144,8 @@ def render_via_elevenlabs_with_timestamps(
             the audio_base64 field.
     """
     import base64
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("listening_tts")
 
     if not settings.ELEVENLABS_API_KEY:
         raise RuntimeError("ELEVENLABS_API_KEY not configured")

@@ -42,6 +42,7 @@ from services.gemini_writing_grader import (
     get_grader,
     summary_flags_missing_image,
 )
+from services.rate_limit import PaidAIQuotaRefused
 from services.writing_feedback_grounding import UngroundedWritingFeedbackError
 from services.writing_image_access import attach_signed_image_urls, canonical_image_ref
 from services.writing_history import (
@@ -1416,17 +1417,20 @@ async def _bg_grade_essay(
             result.tokens_input, result.tokens_output, result.cost_usd,
         )
 
-    except AISafetyBlockError as exc:
+    except (PaidAIQuotaRefused, AISafetyBlockError) as exc:
+        failure_kind = (
+            "AIKillSwitchPaused" if isinstance(exc, PaidAIQuotaRefused) else "AISafetyBlockError"
+        )
         if not _owns_job(job_id, attempt_no):
             logger.warning(
-                "[grade %s] attempt %d superseded — abandoning safety-block failure",
-                essay_id, attempt_no,
+                "[grade %s] attempt %d superseded — abandoning %s",
+                essay_id, attempt_no, failure_kind,
             )
         else:
             _record_attempt_failure(job_id, attempt_no=attempt_no, model=model,
-                                    kind="AISafetyBlockError", exc=exc)
+                                    kind=failure_kind, exc=exc)
             _mark_failed(
-                essay_id, job_id, exc, kind="AISafetyBlockError",
+                essay_id, job_id, exc, kind=failure_kind,
                 restore_status=restore_status,
                 expected_job_status="running",
                 expected_attempt_count=attempt_no,

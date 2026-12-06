@@ -504,6 +504,9 @@ async def call_anthropic(
     ``success_metadata(parsed)`` may add operational fields (never model
     output) to the success row's ledger metadata.
     """
+    from services.rate_limit import enforce_ai_kill_switch
+
+    enforce_ai_kill_switch(feature)
     s = _settings(settings_obj)
     api_key = getattr(s, "ANTHROPIC_API_KEY", "") or ""
     model = anthropic_model(feature, s)

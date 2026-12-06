@@ -647,6 +647,8 @@ def _count_gist_gradings_today(user_id: str) -> int:
 
 
 def _enforce_gist_rate_limit(user_id: str) -> None:
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch(_GIST_FEATURE)
     per_minute = require_paid_ai_cap(settings.LISTENING_GIST_MAX_PER_MINUTE,
                                      quota="LISTENING_GIST_MAX_PER_MINUTE",
                                      feature=_GIST_FEATURE)

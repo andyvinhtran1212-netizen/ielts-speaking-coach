@@ -184,6 +184,69 @@ def _compute_final_overall_band(
     return _round_band((band_fc + band_lr + band_gra + final_band_p) / 4.0)
 
 
+# ── Cached pronunciation reconstruction ──────────────────────────────────────
+
+def _parse_pron_payload(raw_payload: object) -> dict:
+    if isinstance(raw_payload, dict):
+        return raw_payload
+    if isinstance(raw_payload, str) and raw_payload.strip():
+        try:
+            parsed = _json.loads(raw_payload)
+            return parsed if isinstance(parsed, dict) else {}
+        except Exception:
+            return {}
+    return {}
+
+
+def _is_completed_pron_row(row: dict) -> bool:
+    return (
+        row.get("pronunciation_status") == "completed"
+        and row.get("pronunciation_score") is not None
+    )
+
+
+def _cached_sample_result(row: dict, *, fallback_sample: Optional[SelectedSample] = None) -> dict:
+    payload = _parse_pron_payload(row.get("pronunciation_payload"))
+    sample_meta = payload.get("sample_meta") if isinstance(payload.get("sample_meta"), dict) else {}
+    normalized = azure_pronunciation._normalize(payload) if payload.get("NBest") else {}
+    return {
+        "response_id":           row["id"],
+        "pronunciation_score":   row.get("pronunciation_score"),
+        "fluency_score":         row.get("pronunciation_fluency"),
+        "accuracy_score":        row.get("pronunciation_accuracy"),
+        "completeness_score":    row.get("pronunciation_completeness"),
+        "prosody_score":         normalized.get("prosody_score"),
+        "short_summary":         normalized.get("short_summary", []),
+        "words":                 normalized.get("words", []),
+        "selection_reason":      sample_meta.get("selection_reason") or (fallback_sample.selection_reason if fallback_sample else "cached"),
+        "duration_seconds":      row.get("duration_seconds"),
+        "audio_start_s":         sample_meta.get("audio_start_s") if "audio_start_s" in sample_meta else (fallback_sample.audio_start_s if fallback_sample else None),
+        "audio_end_s":           sample_meta.get("audio_end_s") if "audio_end_s" in sample_meta else (fallback_sample.audio_end_s if fallback_sample else None),
+        "low_confidence_sample": bool(
+            sample_meta.get("low_confidence_sample")
+            if "low_confidence_sample" in sample_meta
+            else (fallback_sample.low_confidence_sample if fallback_sample else False)
+        ),
+        "_cached": True,
+    }
+
+
+def _find_cached_part_row(part_rows: list[dict], selected: Optional[SelectedSample]) -> Optional[dict]:
+    """Return an already-completed pronunciation row for a full-test part."""
+    for row in part_rows:
+        if not _is_completed_pron_row(row):
+            continue
+        payload = _parse_pron_payload(row.get("pronunciation_payload"))
+        meta = payload.get("sample_meta")
+        if isinstance(meta, dict) and meta.get("full_test_sample") is True:
+            return row
+    if selected is not None:
+        match = next((r for r in part_rows if r.get("id") == selected.response_id), None)
+        if match is not None and _is_completed_pron_row(match):
+            return match
+    return None
+
+
 # ── Shared DB upsert helper ────────────────────────────────────────────────────
 
 def _upsert_pronunciation(response_id: str, result: dict, extra: Optional[dict] = None) -> None:
@@ -260,7 +323,12 @@ async def assess_full_test_pronunciation(
     try:
         resp_res = (
             supabase_admin.table("responses")
-            .select("id, question_id, audio_storage_path, audio_url, duration_seconds")
+            .select(
+                "id, session_id, question_id, audio_storage_path, audio_url, duration_seconds, "
+                "pronunciation_status, pronunciation_score, pronunciation_fluency, "
+                "pronunciation_accuracy, pronunciation_completeness, pronunciation_payload, "
+                "final_band_p"
+            )
             .in_("session_id", list(found_ids))
             .execute()
         )
@@ -304,17 +372,40 @@ async def assess_full_test_pronunciation(
     if not any(by_part.values()):
         raise HTTPException(422, "Session này chưa có câu trả lời nào có audio để đánh giá.")
 
-    # ── 3. Select samples ────────────────────────────────────────────────────
-    samples: dict[str, Optional[SelectedSample]] = {
-        "part1": select_part1_sample(by_part[1]),
-        "part2": select_part2_sample(by_part[2]),
-        "part3": select_part3_sample(by_part[3]),
-    }
+    # ── 3. Resolve cached samples first, select missing parts ───────────────
+    cached_rows: dict[str, tuple[Optional[SelectedSample], Optional[dict]]] = {}
+    samples: dict[str, Optional[SelectedSample]] = {}
+    selectors = {1: select_part1_sample, 2: select_part2_sample, 3: select_part3_sample}
+    for part_num in (1, 2, 3):
+        part_key = f"part{part_num}"
+        selected = selectors[part_num](by_part[part_num])
+        cached = _find_cached_part_row(by_part[part_num], selected)
+        cached_rows[part_key] = (selected, cached)
+        samples[part_key] = selected
 
-    # ── 4. Assess each sample ────────────────────────────────────────────────
-    results: dict[str, dict] = {}
+    needs_ai = any(
+        selected is not None and cached is None
+        for selected, cached in cached_rows.values()
+    )
+    if needs_ai:
+        from services.rate_limit import enforce_ai_kill_switch
+        enforce_ai_kill_switch("pronunciation")
+
+    # ── 4. Assess missing samples; reuse stored results for cached ones ──────
+    results: dict[str, Optional[dict]] = {}
+    assessed_any = False
 
     for part_key, sample in samples.items():
+        selected, cached = cached_rows[part_key]
+        if cached is not None:
+            print(
+                f"[PRON/full] {part_key}: cache HIT response={cached['id']} "
+                f"(skipping Azure)",
+                flush=True,
+            )
+            results[part_key] = _cached_sample_result(cached, fallback_sample=selected)
+            continue
+
         if sample is None:
             print(f"[PRON/full] {part_key}: no responses available — skipping", flush=True)
             results[part_key] = None
@@ -382,6 +473,7 @@ async def assess_full_test_pronunciation(
             "low_confidence_sample": sample.low_confidence_sample,
         }
         _upsert_pronunciation(sample.response_id, result, extra={"sample_meta": sample_meta})
+        assessed_any = True
 
         results[part_key] = {
             "response_id":         sample.response_id,
@@ -432,7 +524,7 @@ async def assess_full_test_pronunciation(
             try:
                 fb_res = (
                     supabase_admin.table("responses")
-                    .select("id, feedback, overall_band, transcript_reliability, duration_seconds")
+                    .select("id, feedback, overall_band, transcript_reliability, duration_seconds, final_band_p")
                     .in_("id", sampled_response_ids)
                     .execute()
                 )
@@ -440,6 +532,7 @@ async def assess_full_test_pronunciation(
 
                 adjusted_p_values: list[float] = []
                 fc_vals, lr_vals, gra_vals = [], [], []
+                wrote_band_p = False
 
                 for part_key, r in results.items():
                     if r is None:
@@ -460,17 +553,18 @@ async def assess_full_test_pronunciation(
                             if bp is not None:
                                 adj = _compute_adjusted_band_p(float(bp), pron_s, flu_s, rel)
                                 adjusted_p_values.append(adj)
-                                # Persist final_band_p to this response row so session
-                                # re-aggregate can use the canonical field.
-                                try:
-                                    supabase_admin.table("responses").update(
-                                        {"final_band_p": adj}
-                                    ).eq("id", rid).execute()
-                                except Exception as _we:
-                                    logger.warning(
-                                        "[pronunciation/full] write final_band_p failed response=%s: %s",
-                                        rid, _we,
-                                    )
+                                # Persist final_band_p only when newly assessed or missing.
+                                if not r.get("_cached") or row.get("final_band_p") is None:
+                                    try:
+                                        supabase_admin.table("responses").update(
+                                            {"final_band_p": adj}
+                                        ).eq("id", rid).execute()
+                                        wrote_band_p = True
+                                    except Exception as _we:
+                                        logger.warning(
+                                            "[pronunciation/full] write final_band_p failed response=%s: %s",
+                                            rid, _we,
+                                        )
                                 if fb_obj.get("band_fc") is not None:
                                     fc_vals.append(float(fb_obj["band_fc"]))
                                 if fb_obj.get("band_lr") is not None:
@@ -504,22 +598,23 @@ async def assess_full_test_pronunciation(
                     # Loop over the OWNERSHIP-VERIFIED found_ids — never the raw
                     # extra_session_ids — so a caller cannot trigger update_session_bands()
                     # on another tenant's session, and duplicate ids don't double-write.
-                    for _sid in found_ids:
-                        try:
-                            _s_check = (
-                                supabase_admin.table("sessions")
-                                .select("status")
-                                .eq("id", _sid)
-                                .limit(1)
-                                .execute()
-                            )
-                            if (_s_check.data or [{}])[0].get("status") == "completed":
-                                update_session_bands(_sid)
-                        except Exception as _se:
-                            logger.warning(
-                                "[pronunciation/full] session re-aggregate failed session=%s (non-fatal): %s",
-                                _sid, _se,
-                            )
+                    if assessed_any or wrote_band_p:
+                        for _sid in found_ids:
+                            try:
+                                _s_check = (
+                                    supabase_admin.table("sessions")
+                                    .select("status")
+                                    .eq("id", _sid)
+                                    .limit(1)
+                                    .execute()
+                                )
+                                if (_s_check.data or [{}])[0].get("status") == "completed":
+                                    update_session_bands(_sid)
+                            except Exception as _se:
+                                logger.warning(
+                                    "[pronunciation/full] session re-aggregate failed session=%s (non-fatal): %s",
+                                    _sid, _se,
+                                )
 
             except Exception as e:
                 logger.warning("[pronunciation/full] aggregate band adjustment failed (non-fatal): %s", e)
@@ -542,10 +637,16 @@ async def assess_full_test_pronunciation(
     except Exception as _re:
         logger.warning("[pronunciation/full] failed to read back session overall_band (non-fatal): %s", _re)
 
+    public_samples = {
+        k: ({sk: sv for sk, sv in v.items() if sk != "_cached"} if v is not None else None)
+        for k, v in results.items()
+    }
+
     print(
         f"[PRON/full] done  session={session_id}  "
         f"overall={overall}  confidence={overall_confidence}  samples_assessed={len(pron_scores)}/3  "
-        f"final_band_p={agg_final_band_p}  session_overall_band={session_overall_band}",
+        f"final_band_p={agg_final_band_p}  session_overall_band={session_overall_band}  "
+        f"assessed_any={assessed_any}",
         flush=True,
     )
 
@@ -562,8 +663,8 @@ async def assess_full_test_pronunciation(
         # is intentionally not returned here to avoid ambiguity at session scope.
         "overall_band":            session_overall_band,
         "samples": {
-            "part1": results.get("part1"),
-            "part2": results.get("part2"),
-            "part3": results.get("part3"),
+            "part1": public_samples.get("part1"),
+            "part2": public_samples.get("part2"),
+            "part3": public_samples.get("part3"),
         },
     }

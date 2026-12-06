@@ -156,6 +156,9 @@ async def transcribe_audio(audio_file_path: str) -> dict:
     if not os.path.isfile(audio_file_path):
         raise FileNotFoundError(f"File không tồn tại: {audio_file_path}")
 
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("speaking_stt")
+
     model = _stt_model()
     _guard_stt_model(model)
 
@@ -225,6 +228,8 @@ async def transcribe_from_bytes(audio_bytes: bytes, filename: str = "audio.webm"
     Returns:
         Same schema as :func:`transcribe_audio`.
     """
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("speaking_stt")
     from services import provider_fixtures
     if provider_fixtures.fixture_mode_enabled():
         return provider_fixtures.fixture_transcription(filename)
@@ -303,6 +308,8 @@ async def transcribe_from_url(audio_url: str) -> dict:
         httpx.HTTPError: Nếu download thất bại.
         RuntimeError: Nếu OPENAI_API_KEY chưa cấu hình.
     """
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("speaking_stt")
     from services import provider_fixtures
     if provider_fixtures.fixture_mode_enabled():
         return provider_fixtures.fixture_transcription()

@@ -262,6 +262,8 @@ def _mark_started(user_id: str | None) -> None:
 
 def ensure_enabled() -> None:
     """Công tắc tắt khẩn (rollout: không gỡ code khi đã có bài giao lab)."""
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("sentence_lab", work_saved=True)
     if not getattr(settings, "SENTENCE_LAB_ENABLED", True) or not prompt_configured():
         from fastapi import HTTPException
         raise HTTPException(503, {
@@ -715,6 +717,8 @@ async def grade(entries: List[Dict[str, Any]], *, mode: str,
     """
     if mode not in MODES:
         raise ValueError(f"unknown mode {mode!r}")
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("sentence_lab", work_saved=True)
     name = model_name()
     results: Dict[str, Dict[str, Any]] = {}
     pending: List[Dict[str, Any]] = []

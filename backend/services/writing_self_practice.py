@@ -1193,6 +1193,8 @@ async def submit_session(
         )
 
     # Atomic reserve RPC first: checks daily quota, acquires single-executor lease token.
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("writing_grading", work_saved=True)
     limit = daily_limit()
     reserve_raw = await asyncio.to_thread(
         lambda: supabase_admin.rpc("fn_writing_self_practice_reserve", {

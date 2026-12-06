@@ -2054,6 +2054,9 @@ async def submit_my_assignment(
     if replay is not None:
         return replay
 
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("writing_grading", work_saved=True)
+
     # After the replay: a submission that committed before the archive keeps
     # returning its receipt. The auto-submit comes through here too (D3).
     await asyncio.to_thread(_require_class_accepts_work, assignment)

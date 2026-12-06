@@ -3296,8 +3296,9 @@
   // /tts body. session_id lets the backend admit a class-assignment session
   // without a Speaking access-code scope; without it any Speaking scope is
   // required.
-  function _ttsRequestBody(text) {
+  function _ttsRequestBody(text, questionId) {
     var body = { text: text, voice: 'nova' };
+    if (questionId) body.question_id = questionId;
     if (_sessionId) body.session_id = _sessionId;
     return JSON.stringify(body);
   }
@@ -3406,7 +3407,7 @@
       return fetch(base + '/tts', {
         method: 'POST',
         headers: headers,
-        body: _ttsRequestBody(text),
+        body: _ttsRequestBody(text, questionId),
       });
     })
       .then(function (res) {

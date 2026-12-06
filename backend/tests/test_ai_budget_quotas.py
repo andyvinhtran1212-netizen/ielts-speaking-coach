@@ -262,10 +262,11 @@ def tts(monkeypatch):
     monkeypatch.setattr(settings, "TTS_DAILY_LIMIT_PER_USER", 200)
     monkeypatch.setattr(settings, "TTS_IP_MAX_PER_MINUTE", 60)
     monkeypatch.setattr(tts_module, "_ip_hits", {})
+    monkeypatch.setattr(tts_module, "_resolve_db_question_text", lambda _u, _q, _s: "Hello")
     client = TestClient(main.app)
 
     def post():
-        return client.post("/tts", json={"text": "Hello"},
+        return client.post("/tts", json={"text": "Hello", "question_id": "55555555-5555-4555-8555-555555555555"},
                            headers={"Authorization": "Bearer t", "X-Real-IP": "203.0.113.40"})
 
     state.post = post
