@@ -81,7 +81,7 @@ learning_blocks:
         reason_vi: friends là danh từ đếm được số nhiều nên dùng many.
       - wrong: {before: "This is", error: "the my", after: "house."}
         right: {before: "This is", fix: "my", after: "house."}
-        reason_vi: Mỗi cụm danh từ chỉ có một từ hạn định chính.
+        reason_vi: Mỗi cụm danh từ thường chỉ có một từ hạn định chính.
       - wrong: {before: "", error: "Every students", after: "must register."}
         right: {before: "", fix: "Every student", after: "must register."}
         reason_vi: Every đi với danh từ số ít.
@@ -112,7 +112,7 @@ learning_blocks:
       - text: much
         feedback: Chưa đúng. Much đi với danh từ không đếm được, và nghĩa "nhiều" không khớp vế sau.
       - text: few
-        feedback: Đúng. Few + danh từ đếm được số nhiều, nghĩa là ít, không đủ. Vế sau "phải đứng" cho thấy ý thiếu.
+        feedback: Đúng. Few + danh từ đếm được số nhiều, nghĩa là rất ít (thường hàm ý ít hơn mong đợi hoặc không đủ). Vế sau "phải đứng" cho thấy ý thiếu.
     correct_index: 2
     kp_anchor: determiners-overview.quantity
   - id: determiners-overview-check-3
@@ -230,7 +230,7 @@ Trước một chỗ trống hay một danh từ, hỏi ngay: danh từ này đ�
 
 ## Tóm tắt nhanh
 
-- Từ hạn định đứng trước danh từ; mỗi cụm chỉ một từ hạn định chính
+- Từ hạn định đứng trước danh từ; mỗi cụm thường chỉ có một từ hạn định chính
 - **many/(a) few** + đếm được số nhiều; **much/(a) little** + không đếm được
-- **few/little** (ít, chưa đủ) khác **a few/a little** (một vài, một chút, nhấn mạnh là có)
-- **every** + danh từ số ít; **this/that** số ít, **these/those** số nhiều
+- **few/little** (rất ít, thường hàm ý ít hơn mong đợi hoặc chưa đủ) khác **a few/a little** (một vài, một chút, nhấn mạnh là có)
+- **every** + danh từ số ít (trừ cụm tần suất như *every two weeks*); **this/that** số ít, **these/those** số nhiều

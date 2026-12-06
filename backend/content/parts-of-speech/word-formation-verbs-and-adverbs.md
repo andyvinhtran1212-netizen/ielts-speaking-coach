@@ -81,7 +81,7 @@ learning_blocks:
     type: figure
     figure: error-pair
     title: Hai lỗi trạng từ hay gặp
-    alt_vi: 'Hai cặp câu sai và đúng. Một, He works hardly sửa thành He works hard, vì hardly nghĩa là hầu như không. Hai, She sings beautiful sửa thành She sings beautifully, vì sau động từ thường cần trạng từ.'
+    alt_vi: 'Hai cặp câu sai và đúng. Một, He works hardly sửa thành He works hard, vì hardly nghĩa là hầu như không. Hai, She sings beautiful sửa thành She sings beautifully, vì sau động từ hành động cần trạng từ.'
     lang: en
     pairs:
       - wrong: {before: "He works", error: "hardly", after: "every day."}

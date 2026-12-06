@@ -103,7 +103,7 @@ learning_blocks:
       - text: Although
         feedback: Đúng. Although + mệnh đề (it was raining), rồi đến mệnh đề chính.
       - text: But
-        feedback: "Chưa đúng. But nối hai mệnh đề ngang hàng và đứng giữa câu: It was raining, but we went for a walk."
+        feedback: "Chưa đúng. But là liên từ đẳng lập, không biến mệnh đề đầu thành mệnh đề phụ nên không thể nối hai mệnh đề độc lập chỉ bằng dấu phẩy. Muốn dùng but, đặt giữa hai mệnh đề: It was raining, but we went for a walk."
     correct_index: 1
     kp_anchor: conjunctions.loi-thuong-gap
   - id: conjunctions-check-2

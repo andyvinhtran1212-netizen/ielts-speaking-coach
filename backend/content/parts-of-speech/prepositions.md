@@ -182,7 +182,7 @@ Cần nhớ thêm:
 
 - *at night* là ban đêm nói chung; *in the night* là trong một đêm cụ thể: *I woke up in the night.*
 - *at the weekend* (Anh Anh) và *on the weekend* (Anh Mỹ) đều đúng.
-- **Không dùng giới từ** trước *last, next, this, every, yesterday, tomorrow*: *I'll see you **next Monday**.*
+- **Không dùng *in, on, at*** trước *last, next, this, every, yesterday, tomorrow*: *I'll see you **next Monday**.* (Vẫn dùng giới từ mốc/khoảng khác như *since last week*, *by tomorrow*, *until next Monday*, *from next week*.)
 
 ### Giới từ chỉ hướng và chuyển động
 
@@ -269,7 +269,7 @@ Các kết hợp này phải học theo cụm:
 
 - **Sai:** *I'll see you on next Monday.* / *I saw her on last week.*
 - **Đúng:** *I'll see you next Monday.* / *I saw her last week.*
-- **Vì sao:** Next, last, this, every đã đủ nghĩa thời gian, không cần giới từ.
+- **Vì sao:** Không dùng *in, on, at* trước *next, last, this, every* (chỉ dùng giới từ mốc/khoảng như *since, by, until, from* khi cần, ví dụ *since last week*).
 
 <!-- learning-block: prepositions-fig-errors -->
 
@@ -313,7 +313,7 @@ Các kết hợp này phải học theo cụm:
 ## Tóm tắt nhanh
 
 - **Nơi chốn:** in (bên trong, thành phố, quốc gia), on (bề mặt, đường phố, tầng), at (điểm cụ thể, địa chỉ)
-- **Thời gian:** at (giờ), on (ngày, thứ), in (tháng, năm, mùa, buổi)
+- **Thời gian:** at (giờ, *at night*), on (ngày, thứ), in (tháng, năm, mùa, buổi khác)
 - arrive **in** thành phố, quốc gia; arrive **at** địa điểm cụ thể; không dùng arrive to + nơi đến
 - Không thêm giới từ trước tân ngữ trực tiếp: discuss the plan, reach the station, enter the room
-- Không dùng giới từ trước next, last, this, every, yesterday, tomorrow
+- Không dùng *in, on, at* trước next, last, this, every, yesterday, tomorrow (vẫn dùng *since, by, until, from* khi cần)

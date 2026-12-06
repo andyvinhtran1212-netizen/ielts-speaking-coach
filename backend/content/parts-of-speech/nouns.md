@@ -212,9 +212,9 @@ Có từ viết liền, có từ dùng gạch nối (*mother-in-law*), có từ 
 
 ### Kiểm tra nhanh
 
-Thử nói *one ___, two ___s*:
+Thử nói *one + danh từ*, *two + dạng số nhiều thực tế*:
 
-- *one book, two books*: nói được, nên **đếm được**
+- *one book, two books* (hoặc bất quy tắc: *one child, two children*): nói được, nên **đếm được**
 - *one information, two informations*: không nói được, nên **không đếm được**; dùng *some information* hoặc *a piece of information*
 
 ### Danh từ không đếm được hay bị dùng sai nhất
@@ -350,6 +350,6 @@ Số nhiều thông dụng của *person* là *people*. *Persons* không sai nh�
 
 - Danh từ gọi tên người, nơi chốn, vật, ý niệm
 - Đếm được số ít cần a/an/the; đếm được có dạng số nhiều
-- Không đếm được: không dùng a/an, không thêm -s, động từ chia số ít
+- Không đếm được: thường không dùng a/an (trừ gọi món như *a water*), không thêm -s, động từ chia số ít
 - Danh từ riêng viết hoa, thường không dùng mạo từ
 - Số nhiều bất quy tắc cần nhớ: children, people, teeth, feet, mice, leaves

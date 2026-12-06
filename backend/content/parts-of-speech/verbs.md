@@ -58,7 +58,7 @@ learning_blocks:
     type: figure
     figure: sentence-anatomy
     title: Taste là động từ nối hay động từ hành động
-    caption_vi: sau động từ nối là tính từ mô tả chủ ngữ; sau động từ hành động là tân ngữ
+    caption_vi: sau động từ nối là tính từ hoặc danh từ mô tả chủ ngữ; sau động từ hành động là tân ngữ
     alt_vi: Hai câu được tách thành từng phần. Câu một, The soup tastes delicious, tastes là động từ nối và delicious là tính từ mô tả món súp. Câu hai, She is tasting the soup, is tasting là động từ hành động ở thì tiếp diễn và the soup là tân ngữ.
     lang: en
     rows:
@@ -326,6 +326,6 @@ Look, smell, taste, sound, feel có thể là động từ nối hoặc động 
 
 - **Động từ hành động:** dùng được ở mọi thì
 - **Động từ trạng thái:** thường dùng thì đơn; xét nghĩa trước khi dùng -ing
-- **Động từ nối** + tính từ (không phải trạng từ)
+- **Động từ nối** + tính từ hoặc danh từ mô tả chủ ngữ (không dùng trạng từ để mô tả chủ ngữ)
 - **Trợ động từ** be, have, do giúp tạo thì, câu hỏi, câu phủ định
 - He, she, it + V-s ở hiện tại đơn; động từ bất quy tắc phải học thuộc V2 và V3

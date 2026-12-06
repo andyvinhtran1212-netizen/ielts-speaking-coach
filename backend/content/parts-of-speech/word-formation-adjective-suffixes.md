@@ -194,7 +194,7 @@ Học nghĩa của cả từ: responsible là có trách nhiệm, sensible là h
 
 - **Sai:** *She spoke very confident.*
 - **Đúng:** *She spoke very **confidently**.* / *She is very **confident**.*
-- **Vì sao:** Sau động từ thường (spoke) dùng trạng từ; sau to be dùng tính từ.
+- **Vì sao:** Sau động từ hành động (spoke) dùng trạng từ; sau *be* và động từ nối (*seem, become, look*) dùng tính từ.
 
 ### Lỗi 3: Nhầm cặp -ed / -ing
 
@@ -240,4 +240,4 @@ Trong bài word form của TOEIC và THPT, trước danh từ hoặc sau be, see
 - **-able/-ible** thường gợi khả năng, nhưng nhiều từ có nghĩa riêng cần học
 - **-ive/-ous/-al/-ic** nghĩa là có tính chất, thuộc về
 - **-ful/-less** thường là có/thiếu; kiểm tra nghĩa cả từ, không luôn là cặp trái nghĩa
-- Trước danh từ hoặc sau to be dùng tính từ; sau động từ thường dùng trạng từ (-ly)
+- Trước danh từ hoặc sau *be* / động từ nối (*seem, become, look*) dùng tính từ; sau động từ hành động dùng trạng từ (-ly)

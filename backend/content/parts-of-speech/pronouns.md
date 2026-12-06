@@ -112,7 +112,7 @@ learning_blocks:
       - text: has
         feedback: "Đúng. Everyone + động từ số ít: everyone has."
     correct_index: 2
-    kp_anchor: pronouns.tom-tat
+    kp_anchor: pronouns.loi-thuong-gap
 ---
 
 <!-- anchor: pronouns.tom-tat -->
