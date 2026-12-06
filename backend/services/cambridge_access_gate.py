@@ -233,8 +233,8 @@ def _set_unavailable_provenance(item: dict, keys: Iterable[str]) -> None:
             prov[key] = "unavailable"
 
 
-def _strip_item_solutions(skill: str, item: dict) -> None:
-    item.pop("web_explanation_object", None)
+def _strip_fallback_solutions(skill: str, item: dict) -> None:
+    """Clear legacy fallback solution/explanation/stepper/self_review while keeping web_explanation_object."""
     if "explanation" in item:
         item["explanation"] = None
     if skill == "reading":
@@ -247,22 +247,14 @@ def _strip_item_solutions(skill: str, item: dict) -> None:
             item["self_review"] = {}
     _set_unavailable_provenance(
         item,
-        ("explanation", "solution", "self_review", "web_explanation_object"),
+        ("explanation", "solution", "self_review"),
     )
 
 
-def _is_explicitly_unapproved_fallback(solution: Any) -> bool:
-    if not isinstance(solution, dict):
-        return False
-    if solution.get("ai_generated") is True:
-        return True
-    editorial = solution.get("editorial_status")
-    if editorial is not None and editorial not in _APPROVED_EDITORIAL:
-        return True
-    rights = solution.get("rights_status")
-    if rights is not None and rights not in _APPROVED_RIGHTS:
-        return True
-    return False
+def _strip_item_solutions(skill: str, item: dict) -> None:
+    item.pop("web_explanation_object", None)
+    _set_unavailable_provenance(item, ("web_explanation_object",))
+    _strip_fallback_solutions(skill, item)
 
 
 def _has_explicit_approval_proof(solution: Any) -> bool:
@@ -320,20 +312,18 @@ def apply_cambridge_review_gate(
             "content_version": web_access.get("content_version") if isinstance(web_access, dict) else None,
         }
 
-    # Active or ended cohort: completed review allowed, ONLY with valid approval proof.
+    # Active or ended cohort: honor paper-level release policy FIRST, then per-item approval proof.
     paper_web_approved = isinstance(web_access, dict) and web_access.get("allowed") is True
+    paper_web_blocked = isinstance(web_access, dict) and web_access.get("allowed") is False
     stripped_any = False
     for item in review:
         if not isinstance(item, dict):
             continue
-        if paper_web_approved:
-            if _is_explicitly_unapproved_fallback(item.get("solution")):
-                item["solution"] = None if skill == "reading" else {}
-                if skill == "reading" and "stepper" in item:
-                    item["stepper"] = None
-                if "explanation" in item:
-                    item["explanation"] = None
-                _set_unavailable_provenance(item, ("explanation", "solution"))
+        if paper_web_blocked:
+            _strip_item_solutions(skill, item)
+        elif paper_web_approved:
+            if not _has_explicit_approval_proof(item.get("solution")):
+                _strip_fallback_solutions(skill, item)
         else:
             if not _has_explicit_approval_proof(item.get("solution")):
                 if (
@@ -345,7 +335,7 @@ def apply_cambridge_review_gate(
                 ):
                     stripped_any = True
                 _strip_item_solutions(skill, item)
-    if not paper_web_approved and web_access is None and stripped_any:
+    if not paper_web_approved and not paper_web_blocked and web_access is None and stripped_any:
         return {
             "has_content": False,
             "allowed": False,

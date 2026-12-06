@@ -443,6 +443,10 @@ def test_reading_review_cohort_and_approved_only_matrix(mode, approved, expect_s
     if expect_solution:
         assert body["web_explanation_access"]["allowed"] is True
         assert item["web_explanation_object"]["why_correct"] == "Approved rationale"
+        # Approved web explanation must not leak untagged legacy fallback fields.
+        assert item["solution"] is None
+        assert item["explanation"] is None
+        assert item["stepper"] is None
     else:
         assert body["web_explanation_access"]["allowed"] is False
         assert "web_explanation_object" not in item
@@ -919,3 +923,246 @@ def test_catalog_pre_pagination_exclusion_preserves_total_and_pages():
         l_p2 = client.get("/api/listening/tests?limit=1&offset=1", headers={"Authorization": "Bearer x"}).json()
         assert [x["test_id"] for x in l_p2["items"]] == ["ILR-LIS-002"]
         assert l_p2["total"] == 2
+
+
+def test_approved_opened_web_keeps_web_object_and_strips_untagged_fallback():
+    att_r = "11111111-1111-4111-8111-111111111904"
+    att_l = "33333333-3333-4333-8333-333333333904"
+    r_attempt = {
+        "id": att_r,
+        "user_id": "u-1",
+        "test_id": "t-cam",
+        "status": "submitted",
+        "attempt_purpose": "practice",
+        "score": 1,
+        "band_estimate": 6.0,
+        "skill_breakdown": {},
+        "grading_details": [
+            {"q_num": 1, "correct": True, "user_answer": "A", "expected": "A", "passage_order": 1, "explanation": "Untagged exp"},
+        ],
+    }
+    r_test = {
+        "id": "t-cam",
+        "test_id": "ILR-RDG-CAM-B19-T1",
+        "title": "Cam 19 T1",
+        "module": "academic",
+        "status": "published",
+        "web_explanation_mode": "admin_release",
+        "web_explanations_released_at": "2026-11-01T00:00:00Z",
+        "web_explanation_content_version": "v1",
+        "metadata": {},
+    }
+    r_passages = [{
+        "id": "p1", "test_id": "t-cam", "library": "l3_test", "slug": "cam-19-p1",
+        "title": "P1", "body_markdown": "Body.", "passage_order": 1, "metadata": {"translation_vi": "Dịch"},
+    }]
+    r_questions = [{
+        "id": "q1", "q_num": 1, "question_type": "mcq_single", "prompt": "Q1",
+        "explanation": "Untagged fallback exp",
+        "payload": {"solution": {"steps": "Untagged fallback step"}},
+        "passage_id": "p1",
+    }]
+
+    l_attempt = {
+        "id": att_l,
+        "user_id": "u-1",
+        "test_id": "t-cam-lis",
+        "status": "submitted",
+        "attempt_purpose": "practice",
+        "score": 1,
+        "band_estimate": 6.0,
+        "grading_details": [{"q_num": 1, "correct": True, "user_answer": "dog", "expected": "dog"}],
+    }
+    l_test = {
+        "id": "t-cam-lis",
+        "test_id": "ILR-LIS-CAM-B19-T1",
+        "title": "Cam 19 L1",
+        "test_type": "full",
+        "full_audio_storage_path": "tests/cam/full.mp3",
+        "full_audio_duration_seconds": 1800,
+        "web_explanation_mode": "admin_release",
+        "web_explanations_released_at": "2026-11-01T00:00:00Z",
+        "web_explanation_content_version": "v1",
+        "metadata": {},
+        "themes": {},
+    }
+    l_exercises = [{
+        "id": "ex1",
+        "content_id": "c1",
+        "payload": {
+            "variant": "form_completion",
+            "questions": [{"q_num": 1, "prompt": "Pet:"}],
+            "solutions": {"1": {"why_correct": "Untagged machine draft"}},
+            "self_review": {"1": {"hint": "Untagged self review"}},
+            "audio_windows": {"1": {"start": 10.0, "end": 15.0, "section": "S1"}},
+        },
+    }]
+
+    db = _DB({
+        **_cohort_tables("active"),
+        "reading_test_attempts": [r_attempt],
+        "reading_tests": [r_test],
+        "reading_passages": r_passages,
+        "reading_questions": r_questions,
+        "listening_test_attempts": [l_attempt],
+        "listening_tests": [l_test],
+        "listening_content": [{"id": "c1", "test_id": "t-cam-lis", "section_num": 1, "title": "S1", "transcript": "Transcript", "metadata": {}}],
+        "listening_exercises": l_exercises,
+        "web_explanation_objects": _web_objects(approved=True),
+        "mock_post_test_captures": [{"reading_attempt_id": att_r, "id": "cap-r"}, {"listening_attempt_id": att_l, "id": "cap-l"}],
+    })
+    app = FastAPI()
+    app.include_router(reading_student.router)
+    app.include_router(listening_router.user_router)
+    client = TestClient(app)
+
+    with patch.object(reading_student, "get_supabase_user", AsyncMock(return_value={"id": "u-1", "email": "u@x"})), \
+         patch.object(reading_student, "_is_admin", AsyncMock(return_value=False)), \
+         patch.object(reading_student, "supabase_admin", db), \
+         patch.object(listening_router, "_require_auth", AsyncMock(return_value={"id": "u-1", "email": "u@x"})), \
+         patch.object(listening_router, "_is_admin", AsyncMock(return_value=False)), \
+         patch.object(listening_router, "supabase_admin", db), \
+         patch.object(correction, "supabase_admin", db):
+        r_res = client.get(f"/api/reading/test/attempts/{att_r}/review", headers={"Authorization": "Bearer x"})
+        l_res = client.get(f"/api/listening/tests/attempts/{att_l}/review", headers={"Authorization": "Bearer x"})
+
+    assert r_res.status_code == 200
+    r_body = r_res.json()
+    assert r_body["web_explanation_access"]["allowed"] is True
+    r_item = r_body["review"][0]
+    assert r_item["web_explanation_object"]["why_correct"] == "Approved rationale"
+    assert r_item["solution"] is None
+    assert r_item["explanation"] is None
+    assert r_item["stepper"] is None
+
+    assert l_res.status_code == 200
+    l_body = l_res.json()
+    assert l_body["web_explanation_access"]["allowed"] is True
+    l_item = l_body["review"][0]
+    assert l_item["web_explanation_object"]["why_correct"] == "Approved rationale"
+    assert l_item["solution"] == {}
+    assert l_item["self_review"] == {}
+    assert l_item["context_provenance"]["solution"] == "unavailable"
+    assert l_item["context_provenance"]["self_review"] == "unavailable"
+
+
+def test_web_release_policy_blocked_strips_even_approved_fallback():
+    att_r = "11111111-1111-4111-8111-111111111905"
+    att_l = "33333333-3333-4333-8333-333333333905"
+    r_attempt = {
+        "id": att_r,
+        "user_id": "u-1",
+        "test_id": "t-cam",
+        "status": "submitted",
+        "attempt_purpose": "practice",
+        "score": 1,
+        "band_estimate": 6.0,
+        "skill_breakdown": {},
+        "grading_details": [
+            {"q_num": 1, "correct": True, "user_answer": "A", "expected": "A", "passage_order": 1, "explanation": "Approved fallback exp"},
+        ],
+    }
+    r_test_disabled = {
+        "id": "t-cam",
+        "test_id": "ILR-RDG-CAM-B19-T1",
+        "title": "Cam 19 T1",
+        "module": "academic",
+        "status": "published",
+        "web_explanation_mode": "disabled",
+        "web_explanations_released_at": None,
+        "web_explanation_content_version": "v1",
+        "metadata": {},
+    }
+    r_passages = [{
+        "id": "p1", "test_id": "t-cam", "library": "l3_test", "slug": "cam-19-p1",
+        "title": "P1", "body_markdown": "Body.", "passage_order": 1, "metadata": {"translation_vi": "Dịch"},
+    }]
+    r_questions = [{
+        "id": "q1", "q_num": 1, "question_type": "mcq_single", "prompt": "Q1",
+        "explanation": "Approved fallback exp",
+        "payload": {"solution": {"steps": "Approved fallback", "editorial_status": "APPROVED", "rights_status": "APPROVED"}},
+        "passage_id": "p1",
+    }]
+
+    l_attempt = {
+        "id": att_l,
+        "user_id": "u-1",
+        "test_id": "t-cam-lis",
+        "status": "submitted",
+        "attempt_purpose": "practice",
+        "score": 1,
+        "band_estimate": 6.0,
+        "grading_details": [{"q_num": 1, "correct": True, "user_answer": "dog", "expected": "dog"}],
+    }
+    l_test_waiting = {
+        "id": "t-cam-lis",
+        "test_id": "ILR-LIS-CAM-B19-T1",
+        "title": "Cam 19 L1",
+        "test_type": "full",
+        "full_audio_storage_path": "tests/cam/full.mp3",
+        "full_audio_duration_seconds": 1800,
+        "web_explanation_mode": "admin_release",
+        "web_explanations_released_at": None,
+        "web_explanation_content_version": "v1",
+        "metadata": {},
+        "themes": {},
+    }
+    l_exercises = [{
+        "id": "ex1",
+        "content_id": "c1",
+        "payload": {
+            "variant": "form_completion",
+            "questions": [{"q_num": 1, "prompt": "Pet:"}],
+            "solutions": {"1": {"why_correct": "Approved fallback", "editorial_status": "APPROVED", "rights_status": "APPROVED"}},
+            "self_review": {"1": {"hint": "Approved self review"}},
+            "audio_windows": {"1": {"start": 10.0, "end": 15.0, "section": "S1"}},
+        },
+    }]
+
+    db = _DB({
+        **_cohort_tables("active"),
+        "reading_test_attempts": [r_attempt],
+        "reading_tests": [r_test_disabled],
+        "reading_passages": r_passages,
+        "reading_questions": r_questions,
+        "listening_test_attempts": [l_attempt],
+        "listening_tests": [l_test_waiting],
+        "listening_content": [{"id": "c1", "test_id": "t-cam-lis", "section_num": 1, "title": "S1", "transcript": "Transcript", "metadata": {}}],
+        "listening_exercises": l_exercises,
+        "web_explanation_objects": _web_objects(approved=True),
+        "mock_post_test_captures": [{"reading_attempt_id": att_r, "id": "cap-r"}, {"listening_attempt_id": att_l, "id": "cap-l"}],
+    })
+    app = FastAPI()
+    app.include_router(reading_student.router)
+    app.include_router(listening_router.user_router)
+    client = TestClient(app)
+
+    with patch.object(reading_student, "get_supabase_user", AsyncMock(return_value={"id": "u-1", "email": "u@x"})), \
+         patch.object(reading_student, "_is_admin", AsyncMock(return_value=False)), \
+         patch.object(reading_student, "supabase_admin", db), \
+         patch.object(listening_router, "_require_auth", AsyncMock(return_value={"id": "u-1", "email": "u@x"})), \
+         patch.object(listening_router, "_is_admin", AsyncMock(return_value=False)), \
+         patch.object(listening_router, "supabase_admin", db), \
+         patch.object(correction, "supabase_admin", db):
+        r_res = client.get(f"/api/reading/test/attempts/{att_r}/review", headers={"Authorization": "Bearer x"})
+        l_res = client.get(f"/api/listening/tests/attempts/{att_l}/review", headers={"Authorization": "Bearer x"})
+
+    assert r_res.status_code == 200
+    r_body = r_res.json()
+    assert r_body["web_explanation_access"]["allowed"] is False
+    assert r_body["web_explanation_access"]["reason"] == "disabled_by_admin"
+    assert r_body["passages"][0]["translation_vi"] == "Dịch"
+    r_item = r_body["review"][0]
+    assert "web_explanation_object" not in r_item
+    assert r_item["solution"] is None
+    assert r_item["explanation"] is None
+    assert r_item["stepper"] is None
+
+    assert l_res.status_code == 200
+    l_body = l_res.json()
+    assert l_body["web_explanation_access"]["allowed"] is False
+    assert l_body["web_explanation_access"]["reason"] == "waiting_for_admin_explanation_release"
+    l_item = l_body["review"][0]
+    assert "web_explanation_object" not in l_item
+    assert l_item["solution"] == {}
+    assert l_item["self_review"] == {}
