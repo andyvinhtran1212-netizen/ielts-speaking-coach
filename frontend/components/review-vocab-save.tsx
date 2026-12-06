@@ -67,12 +67,11 @@ export function ReviewVocabSaveButton({
   }
 
   return (
-    <span className={styles.wrap}>
+    <span className={styles.wrap} aria-live="polite">
       <button
         type="button"
         className={isSaved || feedback !== 'idle' ? `${styles.button} ${styles.saved}` : styles.button}
-        aria-pressed={isSaved || feedback !== 'idle'}
-        aria-label={cleanContext ? `Lưu "${entry.headword}" vào sổ từ kèm câu gốc` : `Lưu "${entry.headword}" vào sổ từ`}
+        aria-label={`${label}: ${entry.headword}`}
         disabled={busy}
         onClick={() => void onSave()}
       >

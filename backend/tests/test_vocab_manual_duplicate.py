@@ -86,7 +86,7 @@ class _FakeTable:
                         regex_parts.append(re.escape(escaped[i + 1]))
                         i += 2
                         continue
-                    if ch == "%":
+                    if ch in {"%", "*"}:
                         regex_parts.append(".*")
                     elif ch == "_":
                         regex_parts.append(".")
@@ -433,4 +433,53 @@ async def test_duplicate_found_beyond_1000_rows_with_mixed_case_and_wildcards(mo
     assert payload["already_saved"] is True
     assert payload["context_sentence"] == "New policy measures alleviate_risk across sectors."
     assert rows[-1]["context_sentence"] == "New policy measures alleviate_risk across sectors."
+    assert rows[0]["context_sentence"] == "Trap sentence."
+
+
+@pytest.mark.asyncio
+async def test_asterisk_headword_bypasses_postgrest_ilike_wildcard(monkeypatch):
+    rows = [
+        {
+            "id": "v-0000-asterisk-trap",
+            "user_id": _USER_ID,
+            "headword": "fooXbar",
+            "context_sentence": "Trap sentence.",
+            "is_archived": False,
+        },
+        *[
+            {
+                "id": f"v-{i:04d}",
+                "user_id": _USER_ID,
+                "headword": f"word-{i:04d}",
+                "context_sentence": f"Context {i}",
+                "is_archived": False,
+            }
+            for i in range(1, 1050)
+        ],
+        {
+            "id": "v-target",
+            "user_id": _USER_ID,
+            "headword": "Foo*Bar",
+            "context_sentence": "Old asterisk context.",
+            "is_archived": False,
+            "is_pending": False,
+            "is_skipped": False,
+        },
+    ]
+    _setup(monkeypatch, rows, default_limit=1000, support_ilike=True)
+
+    resp = await vb.add_vocab_manual(
+        vb.VocabManualAddRequest(
+            headword="foo*bar",
+            context_sentence="Updated context for literal foo*bar.",
+        ),
+        authorization="Bearer t",
+    )
+
+    assert isinstance(resp, JSONResponse)
+    assert resp.status_code == 200
+    payload = json.loads(resp.body.decode("utf-8"))
+    assert payload["id"] == "v-target"
+    assert payload["already_saved"] is True
+    assert payload["context_sentence"] == "Updated context for literal foo*bar."
     assert rows[0]["context_sentence"] == "Trap sentence."

@@ -51,7 +51,10 @@ function statusOf(caught: unknown): number | null {
  * the signed-in viewer has the Vocab Bank enabled (`200`). Any 401/403/error
  * returns `null` so save buttons stay completely hidden.
  */
-export function useReviewVocabBank(enabled: boolean): ReviewVocabBankController | null {
+export function useReviewVocabBank(
+  enabled: boolean,
+  userId?: string | null,
+): ReviewVocabBankController | null {
   const [available, setAvailable] = useState(false);
   const [savedByWord, setSavedByWord] = useState<Record<string, SavedReviewVocabEntry>>({});
 
@@ -109,7 +112,7 @@ export function useReviewVocabBank(enabled: boolean): ReviewVocabBankController 
       disposed = true;
       controller.abort();
     };
-  }, [enabled]);
+  }, [enabled, userId]);
 
   const getSaved = useCallback((headword: string): SavedReviewVocabEntry | null => {
     const k = keyOf(headword);

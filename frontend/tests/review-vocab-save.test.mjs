@@ -43,6 +43,8 @@ describe('review-vocab-save model', () => {
     );
     assert.equal(hasAnyReviewVocab([{ solution: {} }]), false);
     assert.equal(hasAnyReviewVocab([{ solution: { vocab: ['term = nghĩa'] } }]), true);
+    assert.equal(hasAnyReviewVocab([{ solution: { vocab_focus: '', vocab: ['term = nghĩa'] } }]), true);
+    assert.equal(hasAnyReviewVocab([{ solution: { vocab_focus: '', vocab: '' } }]), false);
   });
 
   test('extracts clean English headwords without IPA, POS tags, or markdown, and skips Vietnamese prose notes', () => {
@@ -106,6 +108,21 @@ describe('review-vocab-save model', () => {
     assert.equal(
       extractReviewContextSentence('elevated', {}),
       null,
+    );
+
+    // Hyphenated compound boundary: `well` must not match inside `well-known`,
+    // while `well-known` and single-quoted `'brain'` still match cleanly.
+    assert.equal(
+      extractReviewContextSentence('well', {
+        sourceExcerpt: 'It is a well-known phenomenon in coastal ecosystems.',
+      }),
+      null,
+    );
+    assert.equal(
+      extractReviewContextSentence('well-known', {
+        sourceExcerpt: 'It is a well-known phenomenon in coastal ecosystems.',
+      }),
+      'It is a well-known phenomenon in coastal ecosystems.',
     );
 
     // Unbroken >500-char transcript with target word after the 500-char mark

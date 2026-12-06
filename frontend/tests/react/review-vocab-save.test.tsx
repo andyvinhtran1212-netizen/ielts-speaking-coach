@@ -122,7 +122,7 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
     await screen.findByText(/elevated \(adj\.\)/);
     fireEvent.click(view.container.querySelector('#reading-review-q-1 .rr-card__top')!);
     await act(async () => {});
-    expect(screen.queryByRole('button', { name: /Lưu .* vào sổ từ/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /sổ từ|câu gốc/ })).toBeNull();
   });
 
   it('never checks vocab bank or renders save buttons in admin preview mode', async () => {
@@ -136,7 +136,7 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
     await screen.findByText(/XEM TRƯỚC/);
     await act(async () => {});
     expect(getWith).not.toHaveBeenCalledWith('/api/vocabulary/bank/stats', expect.anything(), expect.anything());
-    expect(screen.queryByRole('button', { name: /Lưu .* vào sổ từ/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /sổ từ|câu gốc/ })).toBeNull();
   });
 
   it('saves a new word with source_excerpt context from Reading review solution.vocab', async () => {
@@ -158,15 +158,19 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
     const view = render(<ReadingReviewWorkspace />);
     const card = await screen.findByRole('article');
     fireEvent.click(card.querySelector('.rr-card__top')!);
-    const saveNewBtn = await within(card).findByRole('button', { name: 'Lưu "elevated" vào sổ từ kèm câu gốc' });
+    const saveNewBtn = await within(card).findByRole('button', { name: 'Lưu từ kèm câu gốc: elevated' });
     expect(saveNewBtn.textContent).toBe('Lưu từ kèm câu gốc');
+    expect(saveNewBtn.hasAttribute('aria-pressed')).toBe(false);
+    expect(saveNewBtn.closest('[aria-live="polite"]')).not.toBeNull();
 
     // `stressor` is NOT in `source_excerpt` -> must keep existing context untouched (no overwrite).
-    const existingBtn = within(card).getByRole('button', { name: 'Lưu "stressor" vào sổ từ' });
+    const existingBtn = within(card).getByRole('button', { name: 'Đã có trong sổ từ: stressor' });
     expect(existingBtn.textContent).toBe('Đã có trong sổ từ');
 
     fireEvent.click(saveNewBtn);
-    await waitFor(() => expect(saveNewBtn.textContent).toBe('Đã lưu vào sổ từ'));
+    await waitFor(() => {
+      expect(within(card).getByRole('button', { name: 'Đã lưu vào sổ từ: elevated' }).textContent).toBe('Đã lưu vào sổ từ');
+    });
     expect(post).toHaveBeenCalledWith('/api/vocabulary/bank/', {
       headword: 'elevated',
       definition_vi: 'tăng cao',
@@ -212,7 +216,7 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
     const view = render(<ReadingReviewWorkspace />);
     const card = await screen.findByRole('article');
     fireEvent.click(card.querySelector('.rr-card__top')!);
-    const btn = await within(card).findByRole('button', { name: 'Lưu "stressor" vào sổ từ' });
+    const btn = await within(card).findByRole('button', { name: 'Đã có trong sổ từ: stressor' });
     expect(btn.textContent).toBe('Đã có trong sổ từ');
     fireEvent.click(btn);
     await waitFor(() => expect(post).toHaveBeenCalledWith('/api/vocabulary/bank/', {
@@ -252,10 +256,14 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
     const view = render(<ListeningReviewWorkspace />);
     await screen.findByRole('button', { name: 'Câu 1 — sai', exact: true });
     fireEvent.click(view.container.querySelector('#listening-review-q-1 .lr-card__top')!);
-    const updateBtn = await screen.findByRole('button', { name: 'Lưu "stop serving" vào sổ từ kèm câu gốc' });
+    const updateBtn = await screen.findByRole('button', { name: 'Đã có · cập nhật câu gốc: stop serving' });
     expect(updateBtn.textContent).toBe('Đã có · cập nhật câu gốc');
     fireEvent.click(updateBtn);
-    await waitFor(() => expect(updateBtn.textContent).toBe('Đã có · đã cập nhật câu gốc'));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Đã có · đã cập nhật câu gốc: stop serving' }).textContent).toBe(
+        'Đã có · đã cập nhật câu gốc',
+      );
+    });
     expect(post).toHaveBeenNthCalledWith(1, '/api/vocabulary/bank/', {
       headword: 'stop serving',
       definition_vi: 'ngừng phục vụ',
@@ -263,9 +271,11 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
       category: 'topic',
     });
 
-    const lightBtn = screen.getByRole('button', { name: 'Lưu "light pollution" vào sổ từ kèm câu gốc' });
+    const lightBtn = screen.getByRole('button', { name: 'Lưu từ kèm câu gốc: light pollution' });
     fireEvent.click(lightBtn);
-    await waitFor(() => expect(lightBtn.textContent).toBe('Đã lưu vào sổ từ'));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Đã lưu vào sổ từ: light pollution' }).textContent).toBe('Đã lưu vào sổ từ');
+    });
     expect(post).toHaveBeenNthCalledWith(2, '/api/vocabulary/bank/', {
       headword: 'light pollution',
       definition_vi: 'excessive artificial light; ô nhiễm ánh sáng',
@@ -319,17 +329,62 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
     }
 
     render(<Harness />);
-    const saveMind = await screen.findByRole('button', { name: 'Lưu "mind of its own" vào sổ từ kèm câu gốc' });
-    const existingWelfare = screen.getByRole('button', { name: 'Lưu "welfare" vào sổ từ kèm câu gốc' });
+    const saveMind = await screen.findByRole('button', { name: 'Lưu từ kèm câu gốc: mind of its own' });
+    const existingWelfare = screen.getByRole('button', { name: 'Đã có trong sổ từ: welfare' });
     expect(existingWelfare.textContent).toBe('Đã có trong sổ từ');
 
     fireEvent.click(saveMind);
-    await waitFor(() => expect(saveMind.textContent).toBe('Đã lưu vào sổ từ'));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Đã lưu vào sổ từ: mind of its own' }).textContent).toBe('Đã lưu vào sổ từ');
+    });
     expect(post).toHaveBeenCalledWith('/api/vocabulary/bank/', {
       headword: 'mind of its own',
       definition_vi: 'ý chí/suy nghĩ riêng',
       context_sentence: "these could behave like a single 'brain' with a mind of its own, and with goals that may be contrary to human welfare.",
       category: 'topic',
     });
+  });
+
+  it('clears cached savedByWord state when userId changes', async () => {
+    let activeUser = 'user-a';
+    getWith.mockImplementation(async (path: string) => {
+      if (path === '/api/vocabulary/bank/stats') return { total: 1 };
+      if (path === '/api/vocabulary/bank/') {
+        return activeUser === 'user-a'
+          ? [{ id: 'v-a', headword: 'welfare', context_sentence: 'Context A' }]
+          : [];
+      }
+      return [];
+    });
+
+    const camObject = {
+      object_id: 'cambridge-20-test-3-reading-q31',
+      explanation: {
+        vocabulary: '`welfare (n)` = phúc lợi.',
+        source_evidence: [],
+      },
+    };
+
+    function Harness({ userId }: { userId: string }) {
+      const bank = useReviewVocabBank(true, userId);
+      return (
+        <WebExplanationPanel
+          object={camObject}
+          skill="reading"
+          attemptId="att-1"
+          questionNumber={31}
+          persistenceEnabled={false}
+          correctionRequired={false}
+          vocabBank={bank}
+        />
+      );
+    }
+
+    const view = render(<Harness userId="user-a" />);
+    await screen.findByRole('button', { name: 'Đã có trong sổ từ: welfare' });
+
+    activeUser = 'user-b';
+    view.rerender(<Harness userId="user-b" />);
+    await screen.findByRole('button', { name: 'Lưu vào sổ từ: welfare' });
   });
 });

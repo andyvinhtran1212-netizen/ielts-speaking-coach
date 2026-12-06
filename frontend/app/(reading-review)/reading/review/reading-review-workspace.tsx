@@ -671,6 +671,7 @@ export function ReadingReviewWorkspace() {
   const hasVocab = useMemo(() => hasAnyReviewVocab(data?.review), [data?.review]);
   const vocabBank = useReviewVocabBank(
     phase === 'ready' && Boolean(data) && !data?.preview && !params?.anonId && status === 'signed-in' && hasVocab,
+    user?.id ?? null,
   );
   const [vocabUnits, setVocabUnits] = useState<Record<string, string>>({});
 

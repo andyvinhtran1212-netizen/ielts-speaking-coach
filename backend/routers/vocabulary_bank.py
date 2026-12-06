@@ -971,7 +971,7 @@ def _find_existing_non_archived_vocab(sb, user_id: str, headword: str) -> dict |
         .eq("user_id", user_id)
         .eq("is_archived", False)
     )
-    if hasattr(base_query, "ilike"):
+    if hasattr(base_query, "ilike") and "*" not in headword:
         rows = (
             base_query.ilike("headword", _escape_ilike_literal(headword))
             .execute()

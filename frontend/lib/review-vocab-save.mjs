@@ -52,7 +52,7 @@ export function hasAnyReviewVocab(reviewItems) {
   return reviewItems.some((item) => {
     const sol = item?.solution;
     const webVocab = item?.web_explanation_object?.explanation?.vocabulary;
-    return splitReviewVocabRows(sol?.vocab_focus ?? sol?.vocab).length > 0
+    return splitReviewVocabRows(sol?.vocab_focus || sol?.vocab).length > 0
       || splitReviewVocabRows(webVocab).length > 0;
   });
 }
@@ -139,7 +139,7 @@ function matchHeadwordInSentence(headword, sentence) {
   const cleanWord = String(headword ?? '').replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim();
   const cleanSent = String(sentence ?? '').replace(/[’‘]/g, "'");
   if (!cleanWord || !cleanSent) return null;
-  const pattern = new RegExp(`(?:^|[^a-zA-Z0-9])(${escapeRegExp(cleanWord)})(?=$|[^a-zA-Z0-9])`, 'i');
+  const pattern = new RegExp(`(?:^|[^a-zA-Z0-9-])(${escapeRegExp(cleanWord)})(?=$|[^a-zA-Z0-9-])`, 'i');
   const match = pattern.exec(cleanSent);
   if (!match) return null;
   const wordStart = match.index + (match[0].length - match[1].length);
