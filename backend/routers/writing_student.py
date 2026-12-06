@@ -61,7 +61,13 @@ from services.access_code_permissions import (
     student_has_writing_assignment,
 )
 from services.student_service import account_display_name, fetch_linked_student
-from services.file_extract_service import FileExtractError, extract_text
+from services.file_extract_service import (
+    MAX_FILE_SIZE_BYTES,
+    FileExtractError,
+    FileZipBombError,
+    extract_text,
+)
+from services.storage_limits import aread_upload_capped
 from services.spam_detector import detect_flags, format_flag_explanation_vi
 
 logger = logging.getLogger(__name__)
@@ -2917,12 +2923,20 @@ async def extract_essay_text(
     # + the linked-student check before we read the upload body.
     _ = student
 
-    file_bytes = await file.read()
+    file_bytes = await aread_upload_capped(
+        file,
+        MAX_FILE_SIZE_BYTES,
+        lambda _size: HTTPException(
+            status_code=400,
+            detail=f"File quá lớn. Tối đa {MAX_FILE_SIZE_BYTES // 1024 // 1024}MB.",
+        ),
+    )
 
     try:
-        text = extract_text(file.filename or "", file_bytes)
+        text = await asyncio.to_thread(extract_text, file.filename or "", file_bytes)
     except FileExtractError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        status_code = 413 if isinstance(exc, FileZipBombError) else 400
+        raise HTTPException(status_code=status_code, detail=str(exc))
     except Exception as exc:
         # Unexpected failure shape — log enough to debug but don't
         # leak the SDK error string to the user.

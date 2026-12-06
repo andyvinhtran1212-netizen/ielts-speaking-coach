@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import io
 import sys
+import zipfile
 from pathlib import Path
 
 import docx
@@ -133,3 +134,20 @@ def test_extract_endpoint_unauthenticated():
     files = {"file": ("essay.txt", b"text", "text/plain")}
     r = client.post("/api/writing/extract-text", files=files)
     assert r.status_code in (401, 403)
+
+
+def test_extract_endpoint_rejects_docx_zip_bomb_with_413(_override_student_auth):
+    """A compressed .docx under 2 MB whose inflated XML trips zip-bomb bounds
+    returns HTTP 413 cleanly."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        zf.writestr("word/document.xml", b"X" * (512 * 1024))
+    files = {
+        "file": (
+            "bomb.docx",
+            buf.getvalue(),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ),
+    }
+    r = client.post("/api/writing/extract-text", files=files)
+    assert r.status_code == 413, r.text

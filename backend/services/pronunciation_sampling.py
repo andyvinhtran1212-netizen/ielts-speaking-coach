@@ -187,6 +187,7 @@ def extract_audio_segment(
     """
     cmd = [
         "ffmpeg", "-y",
+        "-protocol_whitelist", "pipe",
         "-i", "pipe:0",
         "-ar", "16000",
         "-ac", "1",

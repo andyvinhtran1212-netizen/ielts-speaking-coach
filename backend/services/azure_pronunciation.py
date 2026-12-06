@@ -60,6 +60,7 @@ def _convert_to_wav(audio_bytes: bytes) -> bytes | None:
         proc = subprocess.run(
             [
                 "ffmpeg", "-y",
+                "-protocol_whitelist", "pipe",
                 "-i", "pipe:0",         # read from stdin
                 "-ar", "16000",         # 16 kHz — Azure Speech optimal sample rate
                 "-ac", "1",             # mono

@@ -31,6 +31,8 @@ from __future__ import annotations
 
 import io
 import logging
+import zipfile
+import zlib
 from typing import Optional
 
 import docx  # python-docx — same dep used by services/word_export.py
@@ -39,6 +41,12 @@ logger = logging.getLogger(__name__)
 
 
 MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024
+MAX_DOCX_UNCOMPRESSED_BYTES = 10 * 1024 * 1024
+MAX_DOCX_ENTRY_BYTES = 5 * 1024 * 1024
+MAX_DOCX_ENTRIES = 200
+MAX_DOCX_COMPRESSION_RATIO = 100
+_RATIO_CHECK_MIN_BYTES = 64 * 1024
+_STREAM_CHUNK_BYTES = 64 * 1024
 ALLOWED_EXTENSIONS = {".docx", ".txt"}
 MAX_EXTRACTED_CHARS = 15_000
 
@@ -46,7 +54,95 @@ MAX_EXTRACTED_CHARS = 15_000
 class FileExtractError(Exception):
     """Raised on any user-facing extraction failure (bad file, bad
     encoding, oversize, empty).  The router maps every instance to a
-    400 with the original Vietnamese message intact."""
+    400 (or 413 for FileZipBombError) with the original Vietnamese message intact."""
+
+
+class FileZipBombError(FileExtractError):
+    """Raised when a .docx archive exceeds uncompressed size, entry count,
+    or compression-ratio limits (HTTP 413)."""
+
+
+def _validate_docx_archive(file_bytes: bytes) -> None:
+    """Validate zip metadata and bounded-stream all entries before `python-docx`
+    parses XML into memory (defends against both declared and forged-header zip bombs)."""
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(file_bytes), "r")
+    except Exception as exc:
+        raise FileExtractError(
+            f"Không đọc được file .docx ({type(exc).__name__})."
+        ) from exc
+
+    with zf:
+        infos = zf.infolist()
+        if len(infos) > MAX_DOCX_ENTRIES:
+            raise FileZipBombError(
+                f"File .docx chứa quá nhiều thành phần nén (tối đa {MAX_DOCX_ENTRIES})."
+            )
+
+        declared_total = 0
+        archive_compressed = max(len(file_bytes), 1)
+        for info in infos:
+            declared_total += info.file_size
+            if info.file_size > MAX_DOCX_ENTRY_BYTES or declared_total > MAX_DOCX_UNCOMPRESSED_BYTES:
+                raise FileZipBombError(
+                    "File .docx giải nén vượt quá giới hạn kích thước cho phép (tối đa 10MB)."
+                )
+            if info.compress_size > len(file_bytes):
+                raise FileZipBombError(
+                    "File .docx có cấu trúc nén bất thường (nghi ngờ zip bomb)."
+                )
+            if info.compress_size == 0 and info.file_size > 0:
+                raise FileZipBombError(
+                    "File .docx có tỉ lệ nén bất thường (nghi ngờ zip bomb)."
+                )
+            if (
+                info.file_size > _RATIO_CHECK_MIN_BYTES
+                and (info.file_size / info.compress_size) > MAX_DOCX_COMPRESSION_RATIO
+            ):
+                raise FileZipBombError(
+                    "File .docx có tỉ lệ nén bất thường (nghi ngờ zip bomb)."
+                )
+        if declared_total > 1024 * 1024 and (declared_total / archive_compressed) > MAX_DOCX_COMPRESSION_RATIO:
+            raise FileZipBombError(
+                "File .docx có tỉ lệ nén bất thường (nghi ngờ zip bomb)."
+            )
+
+        actual_total = 0
+        archive_compressed = max(len(file_bytes), 1)
+        for info in infos:
+            if info.is_dir():
+                continue
+            entry_actual = 0
+            try:
+                with zf.open(info, "r") as member:
+                    while True:
+                        chunk = member.read(_STREAM_CHUNK_BYTES)
+                        if not chunk:
+                            break
+                        entry_actual += len(chunk)
+                        actual_total += len(chunk)
+                        if entry_actual > MAX_DOCX_ENTRY_BYTES or actual_total > MAX_DOCX_UNCOMPRESSED_BYTES:
+                            raise FileZipBombError(
+                                "File .docx giải nén vượt quá giới hạn kích thước cho phép (tối đa 10MB)."
+                            )
+                        if (
+                            entry_actual > _RATIO_CHECK_MIN_BYTES
+                            and (info.compress_size == 0 or (entry_actual / info.compress_size) > MAX_DOCX_COMPRESSION_RATIO)
+                        ):
+                            raise FileZipBombError(
+                                "File .docx có tỉ lệ nén bất thường (nghi ngờ zip bomb)."
+                            )
+            except FileZipBombError:
+                raise
+            except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as exc:
+                raise FileExtractError(
+                    f"Không đọc được file .docx ({type(exc).__name__})."
+                ) from exc
+
+        if actual_total > 1024 * 1024 and (actual_total / archive_compressed) > MAX_DOCX_COMPRESSION_RATIO:
+            raise FileZipBombError(
+                "File .docx có tỉ lệ nén bất thường (nghi ngờ zip bomb)."
+            )
 
 
 def extract_text_from_docx(file_bytes: bytes) -> str:
@@ -57,6 +153,7 @@ def extract_text_from_docx(file_bytes: bytes) -> str:
     `BadZipFile`, and the occasional plain `Exception`, so we catch
     broadly here and surface a single user-readable message instead
     of leaking the SDK internals."""
+    _validate_docx_archive(file_bytes)
     try:
         document = docx.Document(io.BytesIO(file_bytes))
     except Exception as exc:
