@@ -98,12 +98,12 @@ learning_blocks:
     lang: en
     pairs:
       - wrong:
-          before: "Yes, I"
-          error: "live"
+          before: "Yes,"
+          error: "I live"
           after: "here for 20 years."
         right:
-          before: "Yes, I"
-          fix: "'ve lived"
+          before: "Yes,"
+          fix: "I've lived"
           after: "here for 20 years."
         reason_vi: Việc bắt đầu trong quá khứ và còn tiếp tục, đi với for, dùng Present Perfect.
       - wrong:

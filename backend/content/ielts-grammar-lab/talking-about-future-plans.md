@@ -96,29 +96,25 @@ learning_blocks:
     lang: en
     pairs:
       - wrong:
-          before: "I"
-          error: "will going to"
+          error: "I will going to"
           after: "study."
         right:
-          before: "I"
-          fix: "'m going to"
+          fix: "I'm going to"
           after: "study."
         reason_vi: Chọn một trong hai, will hoặc be going to, không ghép cả hai.
       - wrong:
-          before: "I"
-          error: "going to"
+          error: "I going to"
           after: "travel next year."
         right:
-          before: "I"
-          fix: "'m going to"
+          fix: "I'm going to"
           after: "travel next year."
         reason_vi: Be going to cần am, is hoặc are.
       - wrong:
-          before: "I hope I"
-          error: "will to pass."
+          before: "I hope"
+          error: "I will to pass."
         right:
-          before: "I hope I"
-          fix: "'ll pass."
+          before: "I hope"
+          fix: "I'll pass."
         reason_vi: Sau will là động từ nguyên mẫu không có to.
   - id: future-plans-check-1
     type: check

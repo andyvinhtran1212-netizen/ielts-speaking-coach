@@ -93,12 +93,10 @@ learning_blocks:
     lang: en
     pairs:
       - wrong:
-          before: "I"
-          error: "'m not agree"
+          error: "I'm not agree"
           after: "with that."
         right:
-          before: "I"
-          fix: "don't agree"
+          fix: "I don't agree"
           after: "with that."
         reason_vi: Agree là động từ thường, phủ định bằng don't.
       - wrong:
