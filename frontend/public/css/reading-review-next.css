@@ -106,10 +106,13 @@
   letter-spacing: .03em;
   text-transform: uppercase;
 }
-.rr-kp-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.rr-kp-chips { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 6px; }
 .rr-kp-link {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
   border-radius: 999px;
   text-decoration: none;
 }
@@ -218,6 +221,9 @@
 .rr-topbar-summary small { color: var(--av-text-muted); font-family: var(--av-font-sans); font-size: var(--av-fs-xs); font-weight: var(--av-fw-semibold); letter-spacing: var(--av-tracking-wide); text-transform: uppercase; }
 .rr-skill-chip { min-height: 32px; box-sizing: border-box; background: var(--av-surface-card); }
 .rr-skill-chip--link {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
   text-decoration: none;
   cursor: pointer;
   transition: border-color .15s ease;

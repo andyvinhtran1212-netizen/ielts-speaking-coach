@@ -313,7 +313,7 @@ export function collectVocabLookupTerms(reviewItems, limit = 30) {
     if (SAFE_VOCAB_UNIT_SLUG.test(direct)) return;
     const candidate = text(ref.title) || text(ref.slug).replace(/-/g, ' ');
     const normalized = normalizeVocabLookupTerm(candidate);
-    if (!normalized || seen.has(normalized)) return;
+    if (!normalized || candidate.length > 160 || seen.has(normalized)) return;
     seen.add(normalized);
     terms.push(candidate);
   };
