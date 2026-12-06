@@ -275,3 +275,43 @@ it('aborts and ignores stale load-more responses after unmount or remount (M3)',
   });
   await Promise.resolve();
 });
+
+it('orders open exams with an active my_sitting_id ahead of unstarted open exams', async () => {
+  const getWith = vi.fn(async (path: string) => {
+    if (path === '/api/mock-exams') {
+      return {
+        exams: [
+          {
+            id: 'exam-new',
+            code: 'MOCK-NEW',
+            title: 'Kỳ thi chưa bắt đầu',
+            status: 'open',
+            my_sitting_id: null,
+          },
+          {
+            id: 'exam-active',
+            code: 'MOCK-ACTIVE',
+            title: 'Kỳ thi đang làm dở',
+            status: 'open',
+            my_sitting_id: 'sit-active-1',
+            exam_mode: 'continue',
+          },
+        ],
+      };
+    }
+    if (path === '/api/student/tests') {
+      return { results: [], results_next_cursor: null, degraded: [] };
+    }
+    return {};
+  });
+  Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
+
+  render(<FullTestBehavior />);
+  const section = await screen.findByRole('region', { name: 'Chọn kỳ thi để tiếp tục' });
+  const headings = within(section).getAllByRole('heading', { level: 2 });
+  expect(headings.map((h) => h.textContent)).toEqual([
+    'Chọn kỳ thi để tiếp tục',
+    'Kỳ thi đang làm dở',
+    'Kỳ thi chưa bắt đầu',
+  ]);
+});
