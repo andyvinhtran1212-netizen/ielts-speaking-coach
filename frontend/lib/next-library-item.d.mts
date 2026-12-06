@@ -54,6 +54,7 @@ export function fetchNextListeningTest(input: {
 export type ListeningReviewNextSteps = {
   retry: NextListeningTestLink | null;
   next: NextListeningTestLink | null;
+  error?: boolean;
 };
 
 export function listeningReviewNextStepsFromList(input: {
@@ -74,4 +75,4 @@ export function fetchListeningReviewNextSteps(input: {
   sittingId?: string | null;
   classItem?: string | null;
   signal?: AbortSignal;
-}): Promise<ListeningReviewNextSteps>;
+}): Promise<ListeningReviewNextSteps & { error: boolean }>;

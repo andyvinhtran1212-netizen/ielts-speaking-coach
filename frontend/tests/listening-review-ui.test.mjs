@@ -17,6 +17,7 @@ import { readListeningRouterSource } from './fixtures/listening-router-source.mj
 import {
   listeningReviewBackTarget,
   listeningReviewParams,
+  listeningReviewRequestedOrigin,
   listeningSkillPracticeHref,
   listeningSkillsPrimaryHref,
 } from '../lib/listening-review-model.mjs';
@@ -125,5 +126,8 @@ describe('Phase B — retired HTML result CTA + Next review back-target allowlis
     }
     assert.equal(listeningSkillsPrimaryHref([{ code: 'K2' }, { code: 'K4' }]), '/listening/practice#trap');
     assert.equal(listeningSkillsPrimaryHref([{ code: 'K2' }, { code: 'K5' }]), '/listening/skills');
+    assert.equal(listeningReviewRequestedOrigin('?attempt_id=a'), null);
+    assert.equal(listeningReviewRequestedOrigin('?attempt_id=a&from=https://evil.test'), null);
+    assert.equal(listeningReviewRequestedOrigin('?attempt_id=a&from=mini'), 'mini');
   });
 });

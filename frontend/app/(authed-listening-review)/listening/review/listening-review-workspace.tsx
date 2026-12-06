@@ -20,6 +20,7 @@ import {
   listeningReviewClipClock,
   listeningReviewMatchesFilter,
   listeningReviewParams,
+  listeningReviewRequestedOrigin,
   listeningReviewSection,
   listeningReviewTotals,
   listeningSkillPracticeHref,
@@ -340,6 +341,7 @@ export function ListeningReviewWorkspace() {
   const { status, user } = useAuth();
   const v2 = useReviewV2().enabled;
   const [params, setParams] = useState<ReturnType<typeof listeningReviewParams> | null>(null);
+  const [explicitOrigin, setExplicitOrigin] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>('loading');
   const [error, setError] = useState('');
   const [snapshot, setSnapshot] = useState<{ ownerKey: string; data: any } | null>(null);
@@ -348,12 +350,16 @@ export function ListeningReviewWorkspace() {
   const [currentQuestion, setCurrentQuestion] = useState<number | null>(null);
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const [filter, setFilter] = useState<Filter>('all');
-  const [nextSteps, setNextSteps] = useState<ListeningReviewNextSteps>({ retry: null, next: null });
+  const [nextSteps, setNextSteps] = useState<ListeningReviewNextSteps>({ retry: null, next: null, error: false });
+  const [nextStepsRetryCount, setNextStepsRetryCount] = useState(0);
   const audioRef = useRef<AudioPlayerElement | null>(null);
   const surveyRef = useRef<HTMLDivElement | null>(null);
   const requestRef = useRef(0);
 
-  useEffect(() => { setParams(listeningReviewParams(window.location.search)); }, []);
+  useEffect(() => {
+    setParams(listeningReviewParams(window.location.search));
+    setExplicitOrigin(listeningReviewRequestedOrigin(window.location.search));
+  }, []);
   useEffect(() => {
     const previous = document.body.dataset.textSize;
     document.body.dataset.textSize = 'medium';
@@ -488,28 +494,29 @@ export function ListeningReviewWorkspace() {
 
   useEffect(() => {
     if (phase !== 'ready' || !showNextActions || !data?.testId || !params || status === 'signed-out') {
-      setNextSteps({ retry: null, next: null });
+      setNextSteps({ retry: null, next: null, error: false });
       return;
     }
     if (typeof window === 'undefined' || typeof window.api?.getWith !== 'function') {
-      setNextSteps({ retry: null, next: null });
+      setNextSteps({ retry: null, next: null, error: false });
       return;
     }
     const controller = new AbortController();
+    setNextSteps({ retry: null, next: null, error: false });
     void fetchListeningReviewNextSteps({
       fetchPage: (path, signal) => window.api!.getWith(path, undefined, { noRedirect: true, signal }),
       currentCatalogId: data.testId,
-      from: params.from,
+      from: explicitOrigin,
       adminPreview: Boolean(params.adminTestId),
       sittingId: params.sittingId,
       signal: controller.signal,
     }).then((resolved) => {
       if (!controller.signal.aborted) setNextSteps(resolved);
     }).catch(() => {
-      if (!controller.signal.aborted) setNextSteps({ retry: null, next: null });
+      if (!controller.signal.aborted) setNextSteps({ retry: null, next: null, error: true });
     });
     return () => controller.abort();
-  }, [data?.testId, params, phase, showNextActions, status]);
+  }, [data?.testId, explicitOrigin, nextStepsRetryCount, params, phase, showNextActions, status]);
 
   const locate = useCallback((item: any, continuously = false) => {
     const win = item.audio_window;
@@ -612,9 +619,11 @@ export function ListeningReviewWorkspace() {
             <div className="lr-review-feedback" ref={surveyRef} />
             {showNextActions ? <section className="lr-next" aria-labelledby="lr-next-title">
               <h2 className="lr-next__title" id="lr-next-title">Làm gì tiếp</h2>
+              {nextSteps.error ? <p className="lr-next__error" role="status">Không tải được gợi ý làm lại hoặc đề tiếp. Đáp án đã chấm vẫn xem bình thường ở trên.</p> : null}
               <div className="lr-next__actions">
                 {nextSteps.next ? <a className="lr-next__btn" href={nextSteps.next.href}>Đề tiếp: {nextSteps.next.title}</a> : null}
                 {nextSteps.retry ? <a className={nextSteps.next ? 'lr-next__btn2' : 'lr-next__btn'} href={nextSteps.retry.href}>Làm lại đề</a> : null}
+                {nextSteps.error ? <button type="button" className="lr-next__btn2" onClick={() => setNextStepsRetryCount((count) => count + 1)}>Thử lại</button> : null}
                 <a className="lr-next__btn2" href={back.href}>{back.href === '/listening' ? 'Về trang Listening' : 'Về danh sách đề'}</a>
               </div>
               {nextSteps.retry ? <p className="lr-next__cap">Lượt mới không xoá lượt này; câu trả lời cũ không điền sẵn.</p> : null}

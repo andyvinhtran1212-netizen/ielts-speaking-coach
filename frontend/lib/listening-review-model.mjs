@@ -50,6 +50,15 @@ export function listeningReviewParams(search) {
   return Object.freeze({ attemptId, adminTestId, from, sittingId });
 }
 
+/**
+ * Return the explicit allowlisted `from` query parameter, or null when omitted/invalid,
+ * so review next-step lookups can probe across catalogs while keeping `back` fallback.
+ */
+export function listeningReviewRequestedOrigin(search) {
+  const requestedOrigin = text(new URLSearchParams(search || '').get('from'));
+  return ORIGINS.has(requestedOrigin) ? requestedOrigin : null;
+}
+
 export function listeningReviewBackTarget(params) {
   if (params?.from === 'mini') return { href: '/listening/mini-test', label: '← Mini tests' };
   if (params?.from === 'drill') return { href: '/listening/skills', label: '← Luyện kĩ năng' };

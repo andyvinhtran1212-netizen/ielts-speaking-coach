@@ -289,7 +289,8 @@ export async function fetchListeningReviewNextSteps({
   classItem = null,
   signal,
 }) {
-  const empty = { retry: null, next: null };
+  const empty = { retry: null, next: null, error: false };
+  const failed = { retry: null, next: null, error: true };
   if (
     typeof fetchPage !== 'function'
     || (!currentId && !currentCatalogId)
@@ -314,7 +315,8 @@ export async function fetchListeningReviewNextSteps({
         LISTENING_PAGE_LIMIT,
         signal,
       );
-      if (!items || signal?.aborted) return empty;
+      if (signal?.aborted) return empty;
+      if (!items) return failed;
       const resolved = listeningReviewNextStepsFromList({
         items,
         currentId,
@@ -322,10 +324,10 @@ export async function fetchListeningReviewNextSteps({
         effectiveType,
         origin: effectiveType,
       });
-      if (resolved.retry || resolved.next) return resolved;
+      if (resolved.retry || resolved.next) return { ...resolved, error: false };
     }
     return empty;
   } catch {
-    return empty;
+    return signal?.aborted ? empty : failed;
   }
 }

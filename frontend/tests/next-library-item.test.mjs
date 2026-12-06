@@ -182,7 +182,35 @@ describe('listeningReviewNextStepsFromList / fetchListeningReviewNextSteps', () 
         href: '/core-player/launch?surface=listening_test&id=33333333-3333-4333-8333-333333333333&from=mini',
       },
       next: null,
+      error: false,
     });
+
+    assert.deepEqual(
+      await fetchListeningReviewNextSteps({
+        currentCatalogId: 'ILR-LST-F99',
+        from: 'full',
+        fetchPage: async () => ({ items: [] }),
+      }),
+      { retry: null, next: null, error: false },
+    );
+
+    assert.deepEqual(
+      await fetchListeningReviewNextSteps({
+        currentCatalogId: 'ILR-LST-F01',
+        from: 'full',
+        fetchPage: async () => { throw new Error('network down'); },
+      }),
+      { retry: null, next: null, error: true },
+    );
+
+    assert.deepEqual(
+      await fetchListeningReviewNextSteps({
+        currentCatalogId: 'ILR-LST-F01',
+        from: 'full',
+        fetchPage: async () => ({ unexpected: true }),
+      }),
+      { retry: null, next: null, error: true },
+    );
 
     assert.deepEqual(
       await fetchListeningReviewNextSteps({
@@ -190,7 +218,7 @@ describe('listeningReviewNextStepsFromList / fetchListeningReviewNextSteps', () 
         from: 'mock',
         fetchPage: async () => { throw new Error('should not fetch'); },
       }),
-      { retry: null, next: null },
+      { retry: null, next: null, error: false },
     );
   });
 });

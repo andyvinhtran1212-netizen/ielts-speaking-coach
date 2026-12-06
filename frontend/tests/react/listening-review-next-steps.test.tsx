@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { ListeningSkillsBehavior } from '@/app/(authed-listening)/listening/skills/listening-skills-behavior';
@@ -160,4 +160,73 @@ it('preselects the ?skill= query parameter in ListeningSkillsBehavior', async ()
   const mapButton = await screen.findByRole('button', { name: /Bản đồ \/ sơ đồ/ });
   expect(mapButton.getAttribute('aria-pressed')).toBe('true');
   expect(await screen.findByText('Town Park')).toBeTruthy();
+});
+
+it('shows catalog error + working "Thử lại" button on failure while keeping valid empty catalog error-free', async () => {
+  let catalogAttempts = 0;
+  getWith.mockImplementation(async (path: string) => {
+    if (path.includes('/review')) return buildReviewPayload({ 1: 'K1' });
+    catalogAttempts += 1;
+    if (catalogAttempts === 1) throw new Error('503 temporary');
+    return {
+      items: [
+        { id: '11111111-1111-4111-8111-111111111111', test_id: 'ILR-LST-F01', title: 'Listening Full 1' },
+        { id: '22222222-2222-4222-8222-222222222222', test_id: 'ILR-LST-F02', title: 'Listening Full 2' },
+      ],
+    };
+  });
+
+  const view = render(<ListeningReviewWorkspace />);
+  const nextSection = await screen.findByRole('region', { name: 'Làm gì tiếp' });
+  const retryBtn = await within(nextSection).findByRole('button', { name: 'Thử lại' });
+  expect(within(nextSection).getByText(/Không tải được gợi ý làm lại hoặc đề tiếp/)).toBeTruthy();
+  expect(within(nextSection).queryByRole('link', { name: 'Làm lại đề' })).toBeNull();
+  expect(within(nextSection).queryByRole('link', { name: /Đề tiếp/ })).toBeNull();
+  expect(within(nextSection).getByRole('link', { name: 'Về danh sách đề' }).getAttribute('href')).toBe('/listening/tests');
+
+  fireEvent.click(retryBtn);
+  const nextLink = await within(nextSection).findByRole('link', { name: 'Đề tiếp: Listening Full 2' });
+  expect(nextLink.getAttribute('href')).toBe('/core-player/launch?surface=listening_test&id=22222222-2222-4222-8222-222222222222&from=full');
+  expect(within(nextSection).getByRole('link', { name: 'Làm lại đề' }).getAttribute('href')).toBe('/core-player/launch?surface=listening_test&id=11111111-1111-4111-8111-111111111111&from=full');
+  expect(within(nextSection).queryByRole('button', { name: 'Thử lại' })).toBeNull();
+  expect(within(nextSection).queryByText(/Không tải được gợi ý làm lại hoặc đề tiếp/)).toBeNull();
+
+  view.unmount();
+
+  getWith.mockImplementation(async (path: string) => {
+    if (path.includes('/review')) return buildReviewPayload({ 1: 'K1' });
+    return { items: [] };
+  });
+  render(<ListeningReviewWorkspace />);
+  const emptyCatalogSection = await screen.findByRole('region', { name: 'Làm gì tiếp' });
+  await within(emptyCatalogSection).findByRole('link', { name: 'Về danh sách đề' });
+  expect(within(emptyCatalogSection).queryByRole('button', { name: 'Thử lại' })).toBeNull();
+  expect(within(emptyCatalogSection).queryByText(/Không tải được gợi ý làm lại hoặc đề tiếp/)).toBeNull();
+});
+
+it('falls back across Listening catalogs when ?from= is omitted in the review URL', async () => {
+  window.history.replaceState(null, '', '/listening/review?attempt_id=attempt-mini-no-from');
+  getWith.mockImplementation(async (path: string) => {
+    if (path.includes('/review')) {
+      return buildReviewPayload({ 1: 'K1' }, { attempt_id: 'attempt-mini-no-from', test_id: 'ILR-LST-M01' });
+    }
+    if (path.startsWith('/api/listening/tests?test_type=mini')) {
+      return {
+        items: [
+          { id: '33333333-3333-4333-8333-333333333333', test_id: 'ILR-LST-M01', title: 'Mini 1' },
+          { id: '44444444-4444-4444-8444-444444444444', test_id: 'ILR-LST-M02', title: 'Mini 2' },
+        ],
+      };
+    }
+    return { items: [] };
+  });
+
+  render(<ListeningReviewWorkspace />);
+  const nextSection = await screen.findByRole('region', { name: 'Làm gì tiếp' });
+  expect((await within(nextSection).findByRole('link', { name: 'Làm lại đề' })).getAttribute('href')).toBe(
+    '/core-player/launch?surface=listening_test&id=33333333-3333-4333-8333-333333333333&from=mini',
+  );
+  expect((await within(nextSection).findByRole('link', { name: 'Đề tiếp: Mini 2' })).getAttribute('href')).toBe(
+    '/core-player/launch?surface=listening_test&id=44444444-4444-4444-8444-444444444444&from=mini',
+  );
 });
