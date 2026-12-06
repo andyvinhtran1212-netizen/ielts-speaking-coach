@@ -17,9 +17,11 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { READING_QUESTION_LABELS } from '@/lib/admin-reading-preview-model.mjs';
 import { WebExplanationPanel, type EvidenceSelection } from '@/components/web-explanation-panel';
 import {
-  grammarKnowledgeHref,
+  collectVocabLookupTerms,
   normalizeReadingReview,
+  normalizeVocabLookupTerm,
   readingEvidenceMatchesTarget,
+  readingKnowledgeHref,
   readingReviewBackTarget,
   readingReviewAnswerStatus,
   readingReviewMatchesFilter,
@@ -28,9 +30,11 @@ import {
   readingReviewPrompt,
   readingReviewSkillRows,
   readingReviewTotals,
+  readingSkillPracticeHref,
   splitReviewProse,
   splitReviewSteps,
 } from '@/lib/reading-review-model.mjs';
+import { normalizeVocabContextLinks } from '@/lib/vocab-context-links-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { onlyWrongFromSearch, withOnlyWrong } from '@/lib/review-v2-model.mjs';
 import { useReviewV2 } from '@/components/review-v2/review-v2-context';
@@ -125,17 +129,17 @@ function useMarkdown(markdown: string) {
   return html;
 }
 
-function KnowledgeChips({ refs }: { refs: any[] | undefined }) {
+function KnowledgeChips({ refs, vocabUnits }: { refs: any[] | undefined; vocabUnits?: Record<string, string> }) {
   if (!Array.isArray(refs) || !refs.length) return null;
-  return <div className="rr-kp-chips">{refs.filter((ref) => ref?.slug).map((ref, index) => {
+  return <div className="rr-kp-chips">{refs.filter((ref) => ref?.slug || ref?.title).map((ref, index) => {
     const label = ref.title
       ? String(ref.title)
       : String(ref.slug || '').replace(/-/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
     const chip = <span className="rr-kp-chip">{KP_ICONS[ref.type] || '•'} {label}</span>;
-    const href = grammarKnowledgeHref(ref);
+    const href = readingKnowledgeHref(ref, { vocabUnits });
     return href
-      ? <a href={href} className="rr-kp-link" key={`${ref.type}-${ref.slug}-${index}`}>{chip}</a>
-      : <span key={`${ref.type}-${ref.slug}-${index}`}>{chip}</span>;
+      ? <a href={href} className="rr-kp-link" key={`${ref.type}-${ref.slug || label}-${index}`}>{chip}</a>
+      : <span key={`${ref.type}-${ref.slug || label}-${index}`}>{chip}</span>;
   })}</div>;
 }
 
@@ -188,17 +192,18 @@ function Microcheck({ value, refs, enabled, disabledNote }: {
   </div>;
 }
 
-function StructuredStepper({ stepper, microcheckEnabled, microcheckDisabledNote }: {
+function StructuredStepper({ stepper, microcheckEnabled, microcheckDisabledNote, vocabUnits }: {
   stepper: any;
   microcheckEnabled: boolean;
   microcheckDisabledNote: string | null;
+  vocabUnits?: Record<string, string>;
 }) {
   return <ol className="rr-stepper">{stepper.steps.map((step: any, index: number) => <li key={`${index}-${step.action}`}>
     <span className="rr-stepper__number">{index + 1}</span>
     <div className="rr-stepper__body">
       <div className="rr-stepper__action">{STEP_LABELS[step.action] || 'Bước'}</div>
       <p>{proseNodes(step.instruction_vi || '')}</p>
-      <KnowledgeChips refs={step.kp_refs} />
+      <KnowledgeChips refs={step.kp_refs} vocabUnits={vocabUnits} />
       <Microcheck value={step.microcheck} refs={step.kp_refs} enabled={microcheckEnabled} disabledNote={microcheckDisabledNote} />
     </div>
   </li>)}</ol>;
@@ -234,7 +239,7 @@ function LegacySteps({ value }: { value: unknown }) {
   return <p>{proseNodes(value)}</p>;
 }
 
-function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, evidenceSelection, webExplanationAccess, flagged, note, onToggle, onLocate, onStartEvidenceSelection }: {
+function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, evidenceSelection, webExplanationAccess, flagged, note, onToggle, onLocate, onStartEvidenceSelection, vocabUnits }: {
   item: any;
   expanded: boolean;
   selected: boolean;
@@ -250,6 +255,7 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
   onToggle(): void;
   onLocate(excerpt: string): void;
   onStartEvidenceSelection(): void;
+  vocabUnits?: Record<string, string>;
 }) {
   const cardRef = useRef<HTMLElement | null>(null);
   const topRef = useRef<HTMLDivElement | null>(null);
@@ -353,6 +359,7 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
               microcheckDisabledNote={preview
                 ? 'Micro-check không ghi tiến độ trong chế độ xem trước.'
                 : anonId ? 'Đăng nhập để làm micro-check và lưu tiến độ.' : null}
+              vocabUnits={vocabUnits}
             />
           : solution.steps
             ? <LegacySteps value={solution.steps} />
@@ -370,7 +377,7 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
       </SolutionSection>
       <SolutionSection label="Phân tích đáp án nhiễu" className="rr-sol__sec--trap">
         {authoredDistractors.length ? <ul className="rr-distractors">{authoredDistractors.map((row: any, index: number) => <li key={`${index}-${row.option}`}>
-          <b>{String(row.option)}.</b> {proseNodes(row.why_wrong_vi)}<KnowledgeChips refs={row.kp_refs} />
+          <b>{String(row.option)}.</b> {proseNodes(row.why_wrong_vi)}<KnowledgeChips refs={row.kp_refs} vocabUnits={vocabUnits} />
         </li>)}</ul> : null}
       </SolutionSection>
       <SolutionSection label="Phân tích bẫy & kỹ năng" className="rr-sol__sec--trap">
@@ -635,6 +642,36 @@ export function ReadingReviewWorkspace() {
   const notesEnabled = v2 && phase === 'ready' && Boolean(data?.attemptId) && !data?.preview && !params?.anonId;
   const notes = useReviewNotes('reading', notesEnabled ? data!.attemptId : null, notesEnabled);
   const flaggedSet = useMemo(() => new Set<number>(data?.myFlaggedQNums || []), [data]);
+  const [vocabUnits, setVocabUnits] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setVocabUnits({});
+    if (phase !== 'ready' || !data?.review || data.preview || params?.anonId || status !== 'signed-in') return undefined;
+    const terms = collectVocabLookupTerms(data.review);
+    if (!terms.length || typeof window.api?.postWith !== 'function') return undefined;
+    const controller = new AbortController();
+    let disposed = false;
+    void window.api.postWith<unknown>(
+      '/api/me/vocabulary/context-links',
+      { terms },
+      {},
+      { signal: controller.signal, noRedirect: true },
+    ).then((payload) => {
+      if (disposed || controller.signal.aborted) return;
+      const resolved: Record<string, string> = {};
+      for (const link of normalizeVocabContextLinks(payload)) {
+        const key = normalizeVocabLookupTerm(link.requestTerm);
+        if (key && !resolved[key]) resolved[key] = link.unitSlug;
+      }
+      setVocabUnits(resolved);
+    }).catch(() => {
+      if (!disposed) setVocabUnits({});
+    });
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }, [data, params?.anonId, phase, status]);
 
   // FR-105: the new tree writes the filter into `?only=wrong` (replace, no history entry).
   useEffect(() => {
@@ -699,11 +736,13 @@ export function ReadingReviewWorkspace() {
           )}
           <span className="rr-topbar-summary__score"><small>Kết quả</small>{data.score ?? '—'}/{data.maxScore} câu</span>
         </div> : null}
-        {skills.length ? <div className="rr-skills" aria-label="Phân bố kỹ năng">{skills.map((skill: any) => <span
-          className={`rr-skill-chip ${skill.percent >= 75 ? 'is-strong' : skill.percent >= 50 ? 'is-mid' : 'is-weak'}`}
+        {skills.length ? <div className="rr-skills" aria-label="Phân bố kỹ năng">{skills.map((skill: any) => <a
+          href={readingSkillPracticeHref(skill.key)}
+          className={`rr-skill-chip rr-skill-chip--link ${skill.percent >= 75 ? 'is-strong' : skill.percent >= 50 ? 'is-mid' : 'is-weak'}`}
           title={skill.label}
+          aria-label={`Luyện kỹ năng ${skill.label} (${skill.correct}/${skill.total})`}
           key={skill.key}
-        ><span className="rr-skill-chip__name">{skill.label}</span><span className="rr-skill-chip__count">{skill.correct}/{skill.total}</span></span>)}</div> : null}
+        ><span className="rr-skill-chip__name">{skill.label}</span><span className="rr-skill-chip__count">{skill.correct}/{skill.total}</span></a>)}</div> : null}
       </div>
     </header>
 
@@ -791,6 +830,7 @@ export function ReadingReviewWorkspace() {
                 passageOrder: Number(item.passage_order),
               });
             }}
+            vocabUnits={vocabUnits}
             key={item.q_num}
           />) : v2 && filter === 'wrong' && !wrongCount
             ? <div className="exam-review-empty rv-all-correct" role="status"><p>Bạn đã trả lời đúng toàn bộ bài này.</p><button type="button" className="rr-filter__button" onClick={() => setFilter('all')}>Tất cả</button></div>
