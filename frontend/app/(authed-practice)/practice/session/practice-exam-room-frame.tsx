@@ -15,8 +15,10 @@ import '@/styles/av2/base.css';
 import type { CSSProperties } from 'react';
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 
+import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
 import { FocusShell, FocusStatus, FocusTimer } from '@/components/ui/shell/focus-shell';
 import { speakingRoomStrings, type SpeakingRoomMode } from '@/lib/exam-room/strings-speaking.mjs';
+import { useFullTestGate } from '@/lib/use-full-test-gate';
 import { av2FontClass } from '@/styles/av2/fonts';
 
 import { callApp, elapsedClock } from './practice-exam-room';
@@ -89,6 +91,10 @@ export function PracticeExamRoom({
   useSpeakingLinkGuard(true);
   // R149 "Hai tab cùng phiên": one writing tab per session (EXAMROOM-0066 FR-017).
   const tab = useSpeakingTabGuard(speakingAttemptKey());
+  const fullTestGate = useFullTestGate({ attemptActive: true });
+  const showFullTestNarrowNotice = mode === 'test'
+    && !['loading', 'error', 'completion', 'test-results'].includes(activeState)
+    && fullTestGate.narrowDuringAttempt;
   return (
     <div className={av2FontClass} style={FONT_STACKS} data-speaking-room-root="">
       <FocusShell
@@ -119,6 +125,7 @@ export function PracticeExamRoom({
           onTakeover={() => { tab.takeover(); }}
           onReload={() => { tab.reload(); }}
         />
+        {showFullTestNarrowNotice ? <FullTestNarrowNotice open minWidth={fullTestGate.minViewportPx} /> : null}
         <div className="flex-1 flex flex-col" data-exam-room-speaking>{children}</div>
       </FocusShell>
       {/* The boxes are dialogs on the top layer; they sit outside the body, inside the room's fonts. */}

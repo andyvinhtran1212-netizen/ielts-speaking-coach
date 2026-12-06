@@ -12,6 +12,8 @@ import {
   type ReactNode,
 } from 'react';
 
+import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
+import { useFullTestGate } from '@/lib/use-full-test-gate';
 import { speakingRoomSlots } from './practice-exam-room';
 
 // EXAMSPEAK-0072: the focus bar, with the "Bản in" styles and fonts it brings,
@@ -413,6 +415,11 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
   // page below renders exactly as before.
   const examRoom = view.frame.examRoomMode === true ? speakingRoomSlots(view, activeState) : null;
   const room = examRoom?.slots ?? null;
+  const fullTestGate = useFullTestGate({ attemptActive: true });
+  const showLegacyNarrowNotice = !examRoom
+    && (view.frame.fullTestMode === true || view.frame.examRoomSessionMode === 'test_full')
+    && !['loading', 'error', 'completion', 'test-results'].includes(activeState)
+    && fullTestGate.narrowDuringAttempt;
   const body = (
     <>
         <div id="test-mode-banner" className="practice-test-banner" style={{ display: view.frame.testModeBannerVisible ? '' : 'none' }}>
@@ -634,6 +641,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
       {legacyHeader}
 
       <main className="flex-1 flex flex-col">
+        {showLegacyNarrowNotice ? <FullTestNarrowNotice open minWidth={fullTestGate.minViewportPx} /> : null}
         {body}
       </main>
     </>
