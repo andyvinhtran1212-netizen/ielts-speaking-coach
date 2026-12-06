@@ -511,16 +511,19 @@ def _drop_hidden_content(rows: list[dict], hidden: tuple[frozenset, frozenset]) 
 
 def _published_test_counts(
     hidden_test_ids: frozenset = frozenset(),
+    *,
+    viewer_user_id: str | None = None,
 ) -> tuple[dict[str, int], dict[str, int], set[str]]:
     """Count all diagnostic shelves in one paged metadata read, without keys."""
     tests = {kind: 0 for kind in ("full", "mini", "drill", "practice")}
     groups: dict[str, int] = {}
     public_test_ids: set[str] = set()
+    collected: list[dict] = []
     offset = 0
     while True:
         rows = (
             supabase_admin.table("listening_public_practice_catalog")
-            .select("id,test_type,practice_group:metadata->>practice_group")
+            .select("id,test_id,metadata,test_type,practice_group:metadata->>practice_group")
             .eq("status", "published")
             .eq("scoring_policy", "diagnostic")
             .eq("is_public", True)
@@ -529,19 +532,32 @@ def _published_test_counts(
             .range(offset, offset + 999)
             .execute().data or []
         )
-        for row in rows:
-            kind = row.get("test_type")
-            if kind not in tests or str(row["id"]) in hidden_test_ids:
-                continue
-            tests[kind] += 1
-            public_test_ids.add(str(row["id"]))
-            if kind == "practice":
-                group = (row.get("practice_group") or "").strip()
-                if group:
-                    groups[group] = groups.get(group, 0) + 1
+        collected.extend(rows)
         if len(rows) < 1000:
-            return tests, groups, public_test_ids
+            break
         offset += 1000
+
+    cambridge_hidden: set[str] = set()
+    if viewer_user_id is not None:
+        cam_ids = [
+            str(r["id"]) for r in collected
+            if r.get("id") and cambridge_access_gate.is_cambridge_paper(r)
+        ]
+        if cam_ids and cambridge_access_gate.learner_cambridge_cohort_status(supabase_admin, viewer_user_id) != "active":
+            cambridge_hidden = set(cam_ids)
+
+    for row in collected:
+        kind = row.get("test_type")
+        rid = str(row["id"])
+        if kind not in tests or rid in hidden_test_ids or rid in cambridge_hidden:
+            continue
+        tests[kind] += 1
+        public_test_ids.add(rid)
+        if kind == "practice":
+            group = (row.get("practice_group") or "").strip()
+            if group:
+                groups[group] = groups.get(group, 0) + 1
+    return tests, groups, public_test_ids
 
 
 def _browse_public_parents(content_rows: list[dict]) -> dict[str, dict]:
@@ -550,7 +566,7 @@ def _browse_public_parents(content_rows: list[dict]) -> dict[str, dict]:
     for start in range(0, len(parent_ids), 100):
         rows = (
             supabase_admin.table("listening_public_practice_catalog")
-            .select("id,test_type")
+            .select("id,test_type,test_id,metadata")
             .in_("id", parent_ids[start:start + 100])
             .eq("status", "published")
             .eq("is_public", True)
@@ -597,8 +613,21 @@ def _published_content_modes(content_ids: list[str]) -> tuple[dict[str, list[str
 
 def _published_library_counts(
     hidden: tuple[frozenset, frozenset] = _NO_HIDDEN,
+    *,
+    viewer_user_id: str | None = None,
 ) -> tuple[list[dict], dict[str, int], set[str]]:
     content_rows = _drop_hidden_content(_published_content_rows(), hidden)
+    if viewer_user_id is not None and content_rows:
+        cam_parents = cambridge_access_gate.hidden_cambridge_parent_ids(
+            supabase_admin,
+            [row.get("test_id") for row in content_rows if row.get("test_id")],
+            viewer_user_id,
+        )
+        if cam_parents:
+            content_rows = [
+                row for row in content_rows
+                if str(row.get("test_id") or "") not in cam_parents
+            ]
     audio_content_ids = [row["id"] for row in content_rows
                          if str(row.get("audio_storage_path") or "").strip()]
     by_content, modes = _published_content_modes(audio_content_ids)
@@ -616,12 +645,30 @@ async def listening_overview(authorization: str | None = Header(default=None)):
     unchanged. Independent reads run in worker threads: synchronous PostgREST
     must not block the application event loop or unrelated learner pages.
     """
+    import inspect
+
     user = await _require_auth(authorization)
     hidden = await run_in_threadpool(_hidden_listening_ids, user)
-    test_counts = (partial(_published_test_counts, hidden[0]) if hidden[0]
-                   else _published_test_counts)
-    library_counts = (partial(_published_library_counts, hidden) if hidden != _NO_HIDDEN
-                      else _published_library_counts)
+    test_kwargs = (
+        {"viewer_user_id": user["id"]}
+        if "viewer_user_id" in inspect.signature(_published_test_counts).parameters
+        else {}
+    )
+    lib_kwargs = (
+        {"viewer_user_id": user["id"]}
+        if "viewer_user_id" in inspect.signature(_published_library_counts).parameters
+        else {}
+    )
+    test_counts = (
+        partial(_published_test_counts, hidden[0], **test_kwargs)
+        if hidden[0] or test_kwargs
+        else _published_test_counts
+    )
+    library_counts = (
+        partial(_published_library_counts, hidden, **lib_kwargs)
+        if hidden != _NO_HIDDEN or lib_kwargs
+        else _published_library_counts
+    )
     (tests, practice_groups, public_test_ids), (content_rows, modes, runnable_ids), programme_data = await asyncio.gather(
         run_in_threadpool(test_counts),
         run_in_threadpool(library_counts),

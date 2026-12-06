@@ -685,8 +685,7 @@ def _check_for(slug: str, library: str, body: "_CheckRequest", user_id: str | No
     to grade + the grading response includes only the public-safe fields)."""
     passage = _fetch_published_passage(slug, library, include_support_metadata=True)
     cam_paper = passage.pop("_cambridge_paper", None) or passage
-    if user_id is not None:
-        require_active_cohort_for_cambridge(supabase_admin, cam_paper, user_id)
+    require_active_cohort_for_cambridge(supabase_admin, cam_paper, user_id)
     if body.source_sha256 and body.source_sha256 != passage["source_sha256"]:
         raise HTTPException(409, "Reading passage changed; reload before checking")
     rows = (
@@ -1905,6 +1904,7 @@ def _assemble_reading_review(
         # A private snapshot contains full rows: select only rendered fields.
         p = {key: row.get(key) for key in ("id", "slug", "title", "body_markdown", "passage_order")}
         meta = row.get("metadata") or {}
+        p["metadata"] = meta
         p["translation_vi"] = meta.get("translation_vi")
         p["context_provenance"] = {key: provenance(value, snapshot,
             present=(key in meta if key == "translation_vi" else key in row))
@@ -1985,6 +1985,8 @@ def _assemble_reading_review(
         viewer_user_id=viewer_user_id if viewer_user_id is not None else attempt.get("user_id"),
         enforce_gate=enforce_cambridge_gate,
     )
+    for passage in passages:
+        passage.pop("metadata", None)
 
     return {
         **({"test_type": "mini"} if test_row.get("test_type") == "mini" else {}),

@@ -224,6 +224,38 @@ def hidden_cambridge_ids(
     return cam_ids
 
 
+def hidden_cambridge_parent_ids(
+    db,
+    parent_ids: Iterable[str],
+    user_id: str | None,
+    *,
+    table: str = "listening_tests",
+    extra_parent_rows: Iterable[dict] | None = None,
+) -> set[str]:
+    """Return parent test IDs belonging to Cambridge papers when viewer lacks an active cohort."""
+    ids = sorted({str(pid) for pid in parent_ids if pid})
+    cam_ids: set[str] = set()
+    for row in extra_parent_rows or ():
+        if isinstance(row, dict) and row.get("id") and is_cambridge_paper(row):
+            cam_ids.add(str(row["id"]))
+    for start in range(0, len(ids), 100):
+        rows = (
+            db.table(table)
+            .select("id,test_id,metadata")
+            .in_("id", ids[start:start + 100])
+            .execute()
+            .data
+        ) or []
+        for row in rows:
+            if isinstance(row, dict) and row.get("id") and is_cambridge_paper(row):
+                cam_ids.add(str(row["id"]))
+    if not cam_ids:
+        return set()
+    if learner_cambridge_cohort_status(db, user_id) == "active":
+        return set()
+    return cam_ids
+
+
 def _set_unavailable_provenance(item: dict, keys: Iterable[str]) -> None:
     prov = item.get("context_provenance")
     if not isinstance(prov, dict):

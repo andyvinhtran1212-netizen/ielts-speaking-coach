@@ -46,6 +46,25 @@ from . import _common
 from ._common import *  # noqa: F401,F403 — _reexport below also brings names starting with "_"
 _reexport(_common)
 
+from services import cambridge_access_gate
+
+
+def _require_listening_content_cohort(parent_test_id: str | None, user_id: str | None) -> None:
+    if not parent_test_id:
+        return
+    parent_rows = (
+        supabase_admin.table("listening_tests")
+        .select("id,test_id,metadata")
+        .eq("id", str(parent_test_id))
+        .limit(1)
+        .execute()
+        .data
+    ) or []
+    if parent_rows:
+        cambridge_access_gate.require_active_cohort_for_cambridge(
+            supabase_admin, parent_rows[0], user_id
+        )
+
 # ── User route — single content fetch ─────────────────────────────────────────
 
 
@@ -60,7 +79,11 @@ _STUDENT_LISTENING_CONTENT_FIELDS = (
 )
 
 
-def _fetch_published_listening_content_with_signed_url(content_id: str) -> dict:
+def _fetch_published_listening_content_with_signed_url(
+    content_id: str,
+    *,
+    viewer_user_id: str | None = None,
+) -> dict:
     """Return student-safe metadata plus a fresh signed audio URL.
 
     The row also stores the reference transcript and alignment artifacts used
@@ -84,6 +107,8 @@ def _fetch_published_listening_content_with_signed_url(content_id: str) -> dict:
         raise HTTPException(404, "Listening content not found or not published")
 
     row = res.data[0]
+    if viewer_user_id is not None and row.get("test_id"):
+        _require_listening_content_cohort(row.get("test_id"), viewer_user_id)
     safe = {field: row.get(field) for field in _STUDENT_LISTENING_CONTENT_FIELDS}
 
     # Bundle sections may use only the parent test's audio. A missing section
@@ -120,6 +145,7 @@ def _fetch_published_exercises_for_student(
     *,
     content_id: str,
     exercise_type: str,
+    viewer_user_id: str | None = None,
 ) -> list[dict]:
     """Trả exercise đã publish, ĐÃ LỌC ĐÁP ÁN — chỉ dùng cho response học viên.
 
@@ -149,7 +175,7 @@ def _fetch_published_exercises_for_student(
     # learner exercise surface, including the direct /exercises route.
     content = (
         supabase_admin.table("listening_content")
-        .select("id,status,audio_duration_seconds")
+        .select("id,status,audio_duration_seconds,test_id")
         .eq("id", content_id)
         .eq("status", "published")
         .limit(1)
@@ -158,6 +184,8 @@ def _fetch_published_exercises_for_student(
     if not content.data:
         raise HTTPException(404, "Listening content not found or not published",
                             headers={"Cache-Control": "private, no-store"})
+    if viewer_user_id is not None and content.data[0].get("test_id"):
+        _require_listening_content_cohort(content.data[0].get("test_id"), viewer_user_id)
     res = (
         supabase_admin.table("listening_exercises")
         .select("*")
@@ -209,11 +237,9 @@ async def get_listening_content(
     `audio_signed_url` is computed on each GET, never stored.
     """
     user = await _require_auth(authorization)  # 401 on missing/bad token
-    # `user` reserved for future per-user gating (e.g. premium tier);
-    # Sprint 11.1 doesn't use it but the auth check still gates the route.
-    _ = user
-
-    return _fetch_published_listening_content_with_signed_url(content_id)
+    return _fetch_published_listening_content_with_signed_url(
+        content_id, viewer_user_id=user["id"]
+    )
 
 
 @user_router.get("/dictation/{content_id}/boot")
@@ -229,11 +255,13 @@ async def boot_listening_dictation(
     segment, preserving the first-attempt rule in ``post_listening_attempt``.
     """
     user = await _require_auth(authorization)
-    _ = user
-    content = _fetch_published_listening_content_with_signed_url(content_id)
+    content = _fetch_published_listening_content_with_signed_url(
+        content_id, viewer_user_id=user["id"]
+    )
     exercises = _fetch_published_exercises_for_student(
         content_id=content_id,
         exercise_type="dictation",
+        viewer_user_id=user["id"],
     )
     return {"content": content, "exercises": exercises}
 
@@ -338,6 +366,12 @@ async def post_listening_attempt(
 
     # ── Resolve exercise + parent content ─────────────────────────────────────
     exercise_row, content_row = await run_in_threadpool(_resolve_attempt_target, body)
+    if content_row.get("test_id"):
+        await run_in_threadpool(
+            _require_listening_content_cohort,
+            content_row.get("test_id"),
+            user_id,
+        )
 
     # ── Dispatch by mode ──────────────────────────────────────────────────────
     if body.mode == "dictation":
@@ -414,7 +448,7 @@ def _resolve_attempt_target(
 
     content_res = (
         supabase_admin.table("listening_content")
-        .select("id,transcript,status")
+        .select("id,transcript,status,test_id")
         .eq("id", content_id)
         .eq("status", "published")
         .limit(1)
@@ -886,7 +920,6 @@ async def get_listening_exercises(
     state pointing the admin at the segment editor.
     """
     user = await _require_auth(authorization)
-    _ = user
 
     if exercise_type not in _EXERCISE_TYPES:
         raise HTTPException(
@@ -900,6 +933,7 @@ async def get_listening_exercises(
         "exercises": _fetch_published_exercises_for_student(
             content_id=content_id,
             exercise_type=exercise_type,
+            viewer_user_id=user["id"],
         ),
     }
 
@@ -1594,6 +1628,19 @@ async def list_listening_content(
         modes_by_content = {}
     else:
         modes_by_content, _ = modes_result
+    cam_parent_ids = await run_in_threadpool(
+        cambridge_access_gate.hidden_cambridge_parent_ids,
+        supabase_admin,
+        [row.get("test_id") for row in content_rows if row.get("test_id")],
+        user["id"],
+        extra_parent_rows=parents.values(),
+    )
+    if cam_parent_ids:
+        content_rows = [
+            row for row in content_rows
+            if str(row.get("test_id") or "") not in cam_parent_ids
+        ]
+        parents = {k: v for k, v in parents.items() if k not in cam_parent_ids}
     standalone_modes = {"dictation", "gist", "true_false", "mcq"}
     eligible_rows = [row for row in content_rows
                      if str(row.get("test_id") or "") in parents
