@@ -79,6 +79,12 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## K-P5 (#2949) — 2026-12-06
+
+| Test file | Retired / updated check | Covered by |
+|---|---|---|
+| `frontend/tests/quiz-player-next-behavior.test.mjs` | Removed `.tsx` source regex `assert.match(..., /\/quiz\?/)` for `article-behavior.tsx` after delegating CTA URL construction to `grammarArticleExerciseHref` (`lib/grammar-navigation-context.mjs`); retained negative `/pages/quiz.html` check. | `frontend/tests/grammar-navigation-context.test.mjs` + `frontend/tests/react/grammar-wiki-navigation-links.test.tsx` (`S-011` Grammar article quick-check `return_to` & quiz return link) |
+
 ## K-P7 (#2948) — 2026-12-06
 
 Removes the brittle `.tsx` source-regex assertion in `frontend/tests/full-test-next-behavior.test.mjs` (`TESTPOLICY-0057`) after `frontend/app/(authed-full-test)/tests/full-test-behavior.tsx` wrapped `ordered` in `exams ? [...exams].sort(...) : []` so published mock results render even when `exams` is empty or pending. Total test files updated: `2 <= 30`.

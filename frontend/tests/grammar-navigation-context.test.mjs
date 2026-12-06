@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { grammarArticleHref, grammarMode, grammarModeHref, grammarReturnHref, grammarSource } from '../lib/grammar-navigation-context.mjs';
+import {
+  grammarArticleExerciseHref,
+  grammarArticleHref,
+  grammarLoginHref,
+  grammarMode,
+  grammarModeHref,
+  grammarReturnHref,
+  grammarSource,
+} from '../lib/grammar-navigation-context.mjs';
 
 test('Grammar mode accepts its actual enum and rejects invalid or duplicate query values', () => {
   assert.equal(grammarMode(new URLSearchParams('mode=learning')), 'learning');
@@ -25,4 +33,28 @@ test('Article reading chains encode identity and carry only the allowlisted orig
   assert.equal(grammarArticleHref('parts of speech', 'noun?from=other', 'learning'), '/grammar/parts%20of%20speech/noun%3Ffrom%3Dother?from=learning');
   assert.equal(grammarArticleHref('tenses', 'present-simple'), '/grammar/tenses/present-simple');
   assert.equal(grammarArticleHref('tenses', 'present-simple', 'https://example.invalid'), '/grammar/tenses/present-simple');
+});
+
+test('Article exercise links carry internal return_to and preserve learning origin safely', () => {
+  assert.equal(
+    grammarArticleExerciseHref('bank-1', 'verbs', 'tenses', ''),
+    '/quiz?bank=bank-1&return_to=%2Fgrammar%2Fverbs%2Ftenses',
+  );
+  assert.equal(
+    grammarArticleExerciseHref('bank-1', 'verbs', 'tenses', '?from=learning'),
+    '/quiz?bank=bank-1&return_to=%2Fgrammar%2Fverbs%2Ftenses%3Ffrom%3Dlearning',
+  );
+  assert.equal(
+    grammarArticleExerciseHref('bank-1', 'verbs', 'tenses', '?from=https://evil.invalid'),
+    '/quiz?bank=bank-1&return_to=%2Fgrammar%2Fverbs%2Ftenses',
+  );
+  assert.equal(grammarArticleExerciseHref('', 'verbs', 'tenses', ''), '#');
+});
+
+test('Grammar login links carry sanitized next= and reject open redirects', () => {
+  assert.equal(grammarLoginHref('/grammar?mode=learning'), '/login?next=%2Fgrammar%3Fmode%3Dlearning');
+  assert.equal(grammarLoginHref('/grammar/roadmap?foo=1', '/grammar/roadmap'), '/login?next=%2Fgrammar%2Froadmap%3Ffoo%3D1');
+  assert.equal(grammarLoginHref('https://evil.invalid/phish', '/grammar/roadmap'), '/login?next=%2Fgrammar%2Froadmap');
+  assert.equal(grammarLoginHref('//evil.invalid/phish', '/grammar?mode=learning'), '/login?next=%2Fgrammar%3Fmode%3Dlearning');
+  assert.equal(grammarLoginHref('/..//evil.invalid', '/grammar?mode=learning'), '/login?next=%2Fgrammar%3Fmode%3Dlearning');
 });
