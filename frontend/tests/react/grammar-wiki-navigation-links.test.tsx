@@ -29,6 +29,7 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
+  scope.params = new URLSearchParams();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   delete (window as any).getSupabase;
@@ -61,13 +62,17 @@ describe('S-012: Grammar Wiki & Roadmap login links preserve safe next=', () => 
     });
     (window as any).api = { getWith: vi.fn() };
 
+    const learning = <GrammarLearningDashboard />;
     const view = render(
-      <GrammarModeSwitcher reference={<div>Tra cứu</div>} learning={<GrammarLearningDashboard />} />,
+      <GrammarModeSwitcher reference={<div>Tra cứu</div>} learning={learning} />,
     );
+    const preSwitchLink = await screen.findByRole('link', { name: /Đăng nhập/, hidden: true });
+    expect(preSwitchLink.getAttribute('href')).toBe('/login?next=%2Fgrammar%3Fmode%3Dlearning');
+
     fireEvent.click(screen.getByRole('tab', { name: /Học & luyện/ }));
     scope.params = new URLSearchParams(window.location.search);
     view.rerender(
-      <GrammarModeSwitcher reference={<div>Tra cứu</div>} learning={<GrammarLearningDashboard />} />,
+      <GrammarModeSwitcher reference={<div>Tra cứu</div>} learning={learning} />,
     );
     const link = await screen.findByRole('link', { name: /Đăng nhập/ });
     expect(link.getAttribute('href')).toBe('/login?next=%2Fgrammar%3Fmode%3Dlearning');
