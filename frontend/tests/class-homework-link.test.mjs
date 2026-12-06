@@ -29,9 +29,7 @@ const codeOnly = (s) => s
   .replace(/\/\/[^\n]*/g, '');
 
 const READING = codeOnly(read('reading-exam.js'));
-// LEGACYJS-0075 W5c: listening-test-player.js retired; Next class_item +
-// sitting_id propagation on test GET, in-progress lookup, and attempt POST is
-// verified in tests/react/listening-w5c-behavior.test.tsx.
+const LISTENING = codeOnly(read('listening-test-player.js'));
 
 describe('reading-exam.js forwards the class item', () => {
   test('it reads class_item off the URL', () => {
@@ -57,13 +55,63 @@ describe('reading-exam.js forwards the class item', () => {
   });
 });
 
+describe('listening-test-player.js forwards the class item', () => {
+  test('every caller uses the defined URL helper', () => {
+    assert.doesNotMatch(
+      LISTENING,
+      /\bclassItemFromUrl\(/,
+      'an unqualified helper typo leaves the Legacy player stuck on loading',
+    );
+  });
+
+  test('it reads class_item off the URL', () => {
+    assert.match(LISTENING, /get\('class_item'\)/);
+  });
+
+  test('the attempt POST carries it', () => {
+    assert.match(
+      LISTENING,
+      /\/attempts`[\s\S]{0,160}?class_item=\$\{encodeURIComponent\(/,
+    );
+  });
+
+  test('free practice sends no empty parameter', () => {
+    assert.match(LISTENING, /classItem\s*\?[\s\S]{0,120}?:\s*''/);
+  });
+});
+
 describe('the RESUME lookup is scoped to the homework too', () => {
+  // Resuming is the one path that skips attempt creation, and creation is
+  // where the link is stamped. Unscoped, a student opening their homework is
+  // offered an unfinished free-practice attempt on the same paper, finishes
+  // it, submits it — and still owes the task, with nothing recording the work.
+
   test('reading boot carries the class item', () => {
     assert.match(
       READING,
       /getWith\(\s*'\/api\/reading\/test\/'[\s\S]{0,300}?class_item=/,
       'boot doubles as the resume lookup — it is what the page actually calls',
     );
+  });
+
+  test('listening in-progress carries the class item', () => {
+    // The query string is assembled BEFORE the call here, so match the two
+    // halves in the order they actually appear: class_item enters `qs`, and
+    // `qs` is what the in-progress URL appends.
+    assert.match(
+      LISTENING,
+      /class_item=\$\{encodeURIComponent\(classItem\)\}[\s\S]{0,400}?attempts\/in-progress`/,
+    );
+    assert.match(LISTENING, /attempts\/in-progress`\s*\+\s*\(qs \?/);
+  });
+
+  test('listening keeps the mock-sitting scope alongside it', () => {
+    // sitting_id guards a separate, already-shipped invariant (PR #834): a
+    // sealed exam attempt must never be resumed outside the runner. The new
+    // parameter is additive.
+    assert.match(LISTENING, /sitting_id=\$\{encodeURIComponent\(sid\)\}/);
+    assert.match(LISTENING, /filter\(Boolean\)\.join\('&'\)/,
+      'both scopes must be able to apply at once');
   });
 });
 

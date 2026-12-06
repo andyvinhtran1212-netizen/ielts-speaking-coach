@@ -10,7 +10,7 @@ PR đợt dùng lớp `high-risk` (spec `risk: high`: xoá file đang được p
 - [ ] T005 (G10-T07-W4a/b/c — W4a #2657 `f66bcba1c` và W4b #2668/#2720 `64c206186`/`d6c50e69e` đã merge; W4c còn mở tại PR #2895 nên T005 giữ `PENDING`) `admin-*.js` còn lại. `depends: T004`
   - 23/11 (G10-T07-W4, R156): 24 file còn lại tách thành **3** PR (không phải 2) để mỗi PR ≤ 30 file test. **W4a** = `admin-overview.js`, `admin-dashboard.js`, `admin-feedback.js`, `admin-alerts.js`, `admin-ai-usage.js`, `admin-usage.js`, `admin-usage-util.js`, `admin-foot-traffic.js`, `admin-instructors.js`, `admin-embed.js` (18 file test). **W4b** = `admin-error-logs.js`, `admin-grammar-{analytics,articles,recommend}.js`, `admin-speaking-{sessions,topics}.js`, `admin-vocab-{d1,exercises,lemmas,stats}.js`, `admin-writing-queue.js`. **W4c** = `admin-reading.js`, `admin-reading-preview.js`, `admin-reading-attempts.js` (ba file tham chiếu lẫn nhau). Mỗi PR xếp chồng trên PR trước; W4a xếp trên #2646.
   - 23/11: W4b xong (PR xếp chồng trên #2657). **W4c tạm dừng**: anh Andy ra lệnh 23/11 20:31 VN dừng mở việc mới để ưu tiên merge.
-- [x] T006 (G10-T07-W5a/b/c — W5a #2917 `c7813f7f0`, W5b #2922 `a91caf1b5`, W5c final wave) `listening-*.js` học viên (giữ `course-listening.js`). `depends: T005; nên trước khi G08 sửa phòng thi Listening`
+- [ ] T006 (G10-T07-W5a/b/c) `listening-*.js` học viên. `depends: T005; nên trước khi G08 sửa phòng thi Listening`
 - [ ] T007 (G10-T07-W6a/b/c) `reading-*.js`, `components/reading-*.js`, `mock-exam-runner.js`, `exam-player.js`, `full-test.js`. `depends: T006`
 
 Mỗi task: đo lại bằng T001 trên base mới nhất; bảng bằng chứng FR-006 trong thân PR; hàng ledger cho mỗi test sửa/retire; nghiệm thu theo `plan.md` "Verification strategy". W7+ không thuộc spec này.

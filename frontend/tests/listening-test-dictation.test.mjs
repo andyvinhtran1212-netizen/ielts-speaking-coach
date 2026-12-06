@@ -22,13 +22,14 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const read = (...p) => readFileSync(join(__dirname, '..', ...p), 'utf8');
 
 const HTML = read('pages', 'listening-test-dictation.html');
-// LEGACYJS-0075 W5c: listening-test-dictation.js and listening-test-player.js
-// retired; Next test-linked dictation session behavior, auto-clipping,
-// inline error, filler legend, completion report, and flagging live in
-// tests/react/listening-dictation-*.test.tsx, tests/react/listening-w5c-behavior.test.tsx,
-// and tooling/verify-listening-dictation-session-flow.mjs.
+// LEGACYJS-0075 W5c: listening-test-dictation.js retired; Next dictation
+// session, timing, inline error, filler token, report, and flag checks live in
+// tests/react/listening-dictation-*.test.tsx,
+// tests/react/listening-w5c-behavior.test.tsx, and
+// tooling/verify-listening-dictation-session-flow.mjs.
+// listening-test-player.js stays until 45s nothing-saved parity lands.
 
-describe('test-linked dictation — page shell & admin dictation-reports parity', () => {
+describe('test-linked dictation — page shell contract', () => {
   it('mounts <aver-chrome active="listening"> + <audio-player> without hard-pinned segment-start', () => {
     assert.match(HTML, /<aver-chrome\s+active=["']listening["']\s*>\s*<\/aver-chrome>/);
     assert.match(HTML, /<audio-player\s+id="player"[^>]*>/);
@@ -62,10 +63,6 @@ describe('test-linked dictation — page shell & admin dictation-reports parity'
     assert.ok(!/#[0-9a-fA-F]{3,6}\b/.test(HTML), 'no hex literals allowed');
     assert.ok(!/var\(--av-space-5\b/.test(HTML), 'the spacing scale skips 5');
   });
-
-  it('listening result shell exposes #res-dictation CTA', () => {
-    assert.match(read('pages', 'listening-test.html'), /id="res-dictation"/);
-  });
 });
 
 
@@ -95,10 +92,15 @@ describe('admin dictation-reports page', () => {
 
 
 describe('entry points — "Chép chính tả" buttons', () => {
-  // LEGACYJS-0075 W5b/W5c: listening library and player JS scripts deleted;
-  // Next dictation buttons live in tests/react/listening-w5b-behavior.test.tsx
-  // and listening-test-native-controller.test.mjs.
-  it('listening result panel declares #res-dictation', () => {
+  // LEGACYJS-0075 W5b: listening-tests-list.js, listening-mini-test.js, and
+  // listening-skills.js are deleted; Next dictation buttons on full, mini, and
+  // skill cards are verified in tests/react/listening-w5b-behavior.test.tsx.
+
+  it('listening result panel links dictation to the finished test', () => {
     assert.match(read('pages', 'listening-test.html'), /id="res-dictation"/);
+    assert.match(
+      read('js', 'listening-test-player.js'),
+      /listening-test-dictation\.html\?test_id=' \+ encodeURIComponent\(STATE\.testId\)/,
+    );
   });
 });

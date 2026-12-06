@@ -12,19 +12,31 @@
  * từ file nguồn (không chép lại) rồi so với bản lookbehind chạy trên Node.
  */
 
-// LEGACYJS-0075 W1/W5c: admin-listening-segments.js and listening-test-player.js
-// were deleted; both Next splitters (lib/admin-listening-segments-model.mjs and
-// lib/listening-test-controller.mjs) keep the lookbehind-free implementation.
+// LEGACYJS-0075 W1: admin-listening-segments.js was deleted; the Next splitter
+// (lib/admin-listening-segments-model.mjs) keeps the same cases in
+// admin-listening-segments-next-behavior.test.mjs.
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { listeningInstructionParts } from '../lib/listening-test-controller.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CONTROLLER_PATH = path.join(__dirname, '..', 'lib', 'listening-test-controller.mjs');
+const JS = path.join(__dirname, '..', 'public', 'js');
+
+/** Lấy đúng cặp `.replace(...)` + `.split(...)` trong file nguồn ra thành hàm. */
+function extractSplitter(file) {
+  const src = readFileSync(path.join(JS, file), 'utf8');
+  const m = /\.replace\((\/.+?\/g), ('(?:[^'\\]|\\.)*')\)\s*\n\s*\.split\(('(?:[^'\\]|\\.)*')\)/.exec(src);
+  assert.ok(m, `${file}: không tìm thấy chuỗi .replace(...).split(...) — bản vá đã bị sửa?`);
+  // eslint-disable-next-line no-new-func
+  const fn = new Function('raw', `
+    return String(raw).replace(${m[1]}, ${m[2]}).split(${m[3]})
+      .map((s) => s.trim()).filter(Boolean);
+  `);
+  return { fn, source: m[0] };
+}
 
 const CORPUS = [
   'Write NO MORE THAN TWO WORDS. Answer all questions.',
@@ -40,21 +52,33 @@ const CORPUS = [
 ];
 
 describe('tách câu không dùng lookbehind (DEBT-2026-07-29-K)', () => {
-  const reference = (raw) => String(raw).split(/(?<=[.?!])\s+(?=[A-Z])/).map((s) => s.trim()).filter(Boolean);
+  const cases = [
+    {
+      file: 'listening-test-player.js',
+      // Bản lookbehind TƯƠNG ĐƯƠNG — chạy được trên Node, dùng làm mốc so sánh.
+      //
+      // 02/08/2026: mốc đổi từ `(?<=\.)` sang `(?<=[.?!])`. Bài test này pin KỸ
+      // THUẬT ("bắt dấu câu vào nhóm + ký tự mốc" phải cho kết quả y hệt
+      // lookbehind), KHÔNG pin việc tách ở dấu nào. Khối matching mở đầu bằng
+      // chính câu hỏi ("What comment do the students make…?") rồi mới tới câu
+      // lệnh, nên chỉ tách ở dấu chấm thì hai thứ dính làm một trên đề học viên
+      // đang thi. Đổi mốc theo, phép so tương đương vẫn nguyên vẹn.
+      reference: (raw) => String(raw).split(/(?<=[.?!])\s+(?=[A-Z])/).map((s) => s.trim()).filter(Boolean),
+    },
+  ];
 
-  test('listeningInstructionParts: kết quả GIỐNG HỆT bản lookbehind cũ', () => {
-    for (const input of CORPUS) {
-      assert.deepEqual(
-        listeningInstructionParts(input).map((part) => part.text),
-        reference(input),
-        `khác nhau ở: ${JSON.stringify(input)}`,
-      );
-    }
-  });
+  for (const { file, reference } of cases) {
+    test(`${file}: kết quả GIỐNG HỆT bản lookbehind cũ`, () => {
+      const { fn } = extractSplitter(file);
+      for (const input of CORPUS) {
+        assert.deepEqual(fn(input), reference(input), `khác nhau ở: ${JSON.stringify(input)}`);
+      }
+    });
 
-  test('listening-test-controller.mjs: không còn lookbehind hay byte NUL trong nguồn', () => {
-    const src = readFileSync(CONTROLLER_PATH, 'utf8');
-    assert.ok(!src.includes('(?<='), 'lookbehind không được quay lại trong trình tách câu');
-    assert.ok(!src.includes('\u0000'), 'ký tự mốc phải viết bằng escape \\u0000, không nhúng byte NUL');
-  });
+    test(`${file}: không còn lookbehind trong nguồn`, () => {
+      const src = readFileSync(path.join(JS, file), 'utf8');
+      assert.ok(!src.includes('(?<='), 'iOS ≤16.3 không parse nổi cả file nếu còn');
+      assert.ok(!src.includes('\u0000'), 'ký tự mốc phải viết bằng escape \\u0000, không nhúng byte NUL');
+    });
+  }
 });

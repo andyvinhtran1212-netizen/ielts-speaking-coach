@@ -1,5 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { ListeningTestSession } from '@/app/(authed-listening-player)/listening/test/session/listening-test-session';
 import { ListeningReviewWorkspace } from '@/app/(authed-listening-review)/listening/review/listening-review-workspace';
 
@@ -82,37 +84,20 @@ it('keeps printed values and reference alternatives on a neutral self-check revi
   expect(card.hasAttribute('data-correct')).toBe(false);
 });
 
-it('Next test session restores KEEP/CHANGE answers on resume and saves the same string contract', async () => {
-  window.history.replaceState(null, '', '/listening/test/session?id=synthetic-kc');
-  get.mockImplementation(async (path: string) => {
-    if (path.includes('/attempts/in-progress')) {
-      return {
-        attempt: {
-          attempt_id: 'att-kc-1',
-          started_at: '2026-12-06T00:00:00Z',
-          renderer_affinity: 'next',
-          answers: [
-            { q_num: 1, user_answer: 'KEEP' },
-            { q_num: 2, user_answer: 'CHANGE: Westfield ZX4 9QP' },
-          ],
-        },
-      };
-    }
-    return paper;
-  });
-  post.mockResolvedValue({ attempt_id: 'att-kc-1', renderer_affinity: 'next' });
-  patch.mockResolvedValue({ ok: true });
-  render(<ListeningTestSession />);
-  const resumeBtn = await screen.findByRole('button', { name: 'Resume test' });
-  fireEvent.click(resumeBtn);
-
-  const input = await screen.findByRole('textbox', { name: 'Corrected value — Question 2' }) as HTMLInputElement;
-  expect(input.value).toBe('Westfield ZX4 9QP');
-  expect(input.disabled).toBe(false);
-  expect((screen.getByRole('radio', { name: 'KEEP — Question 1' }) as HTMLInputElement).checked).toBe(true);
-  expect((screen.getByRole('radio', { name: 'CHANGE — Question 2' }) as HTMLInputElement).checked).toBe(true);
-
+it('legacy claimed attempts restore KEEP/CHANGE and save the same string contract', () => {
+  vi.useFakeTimers();
+  const source = readFileSync(resolve(process.cwd(), 'public/js/listening-test-player.js'), 'utf8');
+  const hooks = new Function('window', 'document', `${source}\nreturn { renderKeepChange, attachQuestionHandlers, restoreAnswersIntoPaper, STATE };`)(window, document);
+  document.body.innerHTML = hooks.renderKeepChange(paper.sections[0].exercises[0].payload.questions);
+  hooks.STATE.totalQuestions = 2;
+  hooks.STATE.answers.set(2, 'CHANGE: Westfield ZX4 9QP');
+  hooks.attachQuestionHandlers(); hooks.restoreAnswersIntoPaper();
+  const input = screen.getByRole('textbox', { name: 'Corrected value — Question 2' }) as HTMLInputElement;
+  expect(input.value).toBe('Westfield ZX4 9QP'); expect(input.disabled).toBe(false);
   fireEvent.click(screen.getByRole('radio', { name: 'KEEP — Question 2' }));
-  expect(input.value).toBe('');
-  expect(input.disabled).toBe(true);
+  expect(hooks.STATE.answers.get(2)).toBe('KEEP'); expect(input.value).toBe(''); expect(input.disabled).toBe(true);
+  fireEvent.click(screen.getByRole('radio', { name: 'CHANGE — Question 2' }));
+  fireEvent.input(input, { target: { value: '9QP' } });
+  expect(hooks.STATE.answers.get(2)).toBe('CHANGE: 9QP'); expect(input.required).toBe(true);
+  vi.clearAllTimers(); document.body.innerHTML = '';
 });

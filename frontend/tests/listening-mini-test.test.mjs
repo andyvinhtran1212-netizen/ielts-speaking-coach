@@ -17,10 +17,12 @@ const read = (...rel) => readFileSync(join(__dirname, '..', ...rel), 'utf8');
 
 const MINI_HTML  = read('pages', 'listening-mini-test.html');
 const PLAYER_HTML = read('pages', 'listening-test.html');
-// LEGACYJS-0075 W5b/W5c: student Listening list/player/review JS files are
-// deleted; their learner list, 1-section shape, markdown inline gap, and
-// review palette invariants live in tests/react/listening-w5b-behavior.test.tsx
-// and tests/react/listening-w5c-behavior.test.tsx + verify-listening-*-flow.mjs.
+// LEGACYJS-0075 W5b: listening-mini-test.js and listening-tests-list.js are
+// deleted; their learner list/summary/filter/2-way segregation invariants live
+// in tests/react/listening-w5b-behavior.test.tsx + verify-listening-{mini-test,tests}-flow.mjs.
+const PLAYER_JS  = read('js', 'listening-test-player.js');
+// LEGACYJS-0075 W5c: listening-review.js retired; review prose *italic* and
+// section-driven palette separator are verified in tests/react/listening-w5c-behavior.test.tsx.
 const ADMIN_HTML = read('pages', 'admin', 'listening', 'import-fulltest.html');
 const HUB_HTML   = read('pages', 'listening.html');
 
@@ -46,12 +48,87 @@ describe('Mini test — learner library hierarchy', () => {
 });
 
 
-describe('Mini test — player footer denominator + admin import toggle', () => {
+describe('Mini test — player param-ized off the real shape (no hardcoded 4/40)', () => {
+  it('derives section count + total questions + q→section map from the test', () => {
+    assert.match(PLAYER_JS, /function computeTestShape\(test\)/);
+    assert.match(PLAYER_JS, /STATE\.totalQuestions\s*=/);
+    assert.match(PLAYER_JS, /STATE\.sectionCount\s*=/);
+    assert.match(PLAYER_JS, /STATE\.qToSection/);
+  });
+  it('renders one tab per real section (not a static 4)', () => {
+    assert.match(PLAYER_JS, /function renderTabs\(\)/);
+  });
+  it('progress loop + bounds use totalQuestions, not a literal 40', () => {
+    assert.match(PLAYER_JS, /q <= \(STATE\.totalQuestions \|\| 40\)/);
+    assert.doesNotMatch(PLAYER_JS, /for \(let q = 1; q <= 40; q\+\+\)/);
+  });
+  it('sectionForQ uses the data map, not only the /10 formula', () => {
+    assert.match(PLAYER_JS, /STATE\.qToSection && STATE\.qToSection\.has/);
+  });
+  it('setActiveTab guard uses sectionCount', () => {
+    assert.match(PLAYER_JS, /tabNum > \(STATE\.sectionCount \|\| 4\)/);
+  });
+});
+
+
+// ── PR follow-up: render bugs that only surface with REAL 1-section content
+//    (a mini may be "Section 3" → section_num=3, not 1). Pin the fixes so the
+//    full 4-section path can't regress and the 1-section path can't re-break.
+describe('Mini test — 1-section render fixes (#454 follow-up)', () => {
+  it('computeTestShape captures the FIRST real section number (mini may start at 3)', () => {
+    // CRITICAL blank-render root: a single "Section 3" panel was hidden because
+    // applyActiveTab hides every section whose num != activeTab, and activeTab
+    // was hardcoded to 1. Seed it from the real first section instead.
+    assert.match(PLAYER_JS, /STATE\.firstSection\s*=\s*sections\.length\s*\?\s*Number\(sections\[0\]\.section_num\)/);
+  });
+  it('activeTab is seeded from the first real section, NOT a hardcoded 1', () => {
+    assert.match(PLAYER_JS, /STATE\.activeTab\s*=\s*STATE\.firstSection/);
+    assert.doesNotMatch(PLAYER_JS, /STATE\.activeTab\s*=\s*1;/);
+  });
+  it('setActiveTab accepts any REAL section number (a mini section set may be {3})', () => {
+    assert.match(PLAYER_JS, /STATE\.sectionQCounts[\s\S]*?hasOwnProperty\.call\(STATE\.sectionQCounts,\s*tabNum\)/);
+  });
   it('footer answered-count denominator is param-ized (data-total-q), not a static "/ 40 câu"', () => {
     assert.match(PLAYER_HTML, /id="ft-answered-foot"[\s\S]*?data-total-q/);
     assert.doesNotMatch(PLAYER_HTML, /id="ft-answered-foot"[^<]*<\/strong>\s*\/\s*40 câu/);
   });
+  it('taking-player MCQ renders option {letter,text}, never [object Object]', () => {
+    // renderMCQ must read o.letter/o.text — escapeHtml(object) would print
+    // "[object Object]" as it did in the admin preview.
+    assert.match(PLAYER_JS, /const letter\s*=\s*o\.letter\s*\|\|\s*o\.label/);
+    assert.match(PLAYER_JS, /const text\s*=\s*o\.text/);
+  });
 });
+
+
+// ── PR #455 polish: generator-emitted markdown + gap placement. Andy's packs
+//    carry **bold**/*italic* in prompts/instructions/options and sentence-style
+//    gap-fill prompts (`___` inline). Pin: emphasis renders (XSS-safe), and the
+//    fallback gap input lands AT the blank, not appended.
+describe('Mini test — markdown emphasis + inline gap (polish)', () => {
+  it('player has an XSS-safe mdInline helper (escape THEN emphasis)', () => {
+    assert.match(PLAYER_JS, /function mdInline\(raw\)/);
+    // esc() must run BEFORE any emphasis tag is introduced (XSS-safe ordering).
+    assert.match(PLAYER_JS, /let s = esc\(raw\)/);
+    assert.match(PLAYER_JS, /<strong>\$\{t\}<\/strong>/);
+    assert.match(PLAYER_JS, /<em>\$\{t\}<\/em>/);
+  });
+  it('player renders emphasis in instruction + MCQ stem/option + sentence prefix/suffix', () => {
+    assert.match(PLAYER_JS, /<p>\$\{mdInline\(raw\)\}<\/p>/);
+    assert.match(PLAYER_JS, /ielts-mcq-stem[\s\S]*?\$\{mdInline\(q\.prompt/);
+    assert.match(PLAYER_JS, /ielts-mcq-option-text">\$\{mdInline\(text\)\}/);
+    assert.match(PLAYER_JS, /\$\{mdInline\(s\.prefix \|\| ''\)\}/);
+  });
+  it('fallback gap-fill renders the input INLINE at the blank, not appended', () => {
+    assert.match(PLAYER_JS, /const _GAP_TOKEN_RE = \/_\{2,\}/);
+    assert.match(PLAYER_JS, /function renderGapPrompt\(prompt, qNum\)/);
+    assert.match(PLAYER_JS, /\.replace\(_GAP_TOKEN_RE, \(\) => gapInput\(qNum\)\)/);
+    // renderFallback must delegate to renderGapPrompt (no bare esc(prompt)+gapInput).
+    assert.match(PLAYER_JS, /renderGapPrompt\(q\.prompt, q\.q_num\)/);
+    assert.doesNotMatch(PLAYER_JS, /<span>\$\{esc\(q\.prompt \|\| ''\)\}<\/span>\s*\$\{gapInput\(q\.q_num\)\}/);
+  });
+});
+
 
 describe('Mini test — admin import toggle', () => {
   it('import form has a Mini-test checkbox', () => {

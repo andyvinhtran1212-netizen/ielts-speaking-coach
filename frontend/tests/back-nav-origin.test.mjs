@@ -112,11 +112,48 @@ describe('reading-exam — back follows the library you came from', () => {
   });
 });
 
-// ── listening mirrors reading: Next models & components own ?from= allowlist ──
-// LEGACYJS-0075 W5c: listening-review.js and listening-test-player.js retired;
-// listening back-target origin propagation and allowlist enforcement are
-// verified in listening-review-next-behavior.test.mjs,
-// listening-test-native-controller.test.mjs, and tests/react/listening-w5c-behavior.test.tsx.
+// ── listening mirrors reading: player stays until 45s nothing-saved parity ──
+// LEGACYJS-0075 W5c: listening-review.js retired; Next review ?from= allowlist
+// is verified in listening-review-next-behavior.test.mjs &
+// tests/react/listening-w5c-behavior.test.tsx. listening-test-player.js stays.
+const LPLAYER_JS = read('public', 'js', 'listening-test-player.js');
+
+const lPlayerSrc = lift(
+  LPLAYER_JS,
+  /const BACK_TARGETS = \{[\s\S]*?a\.href = href; \}\);\n\}/,
+  'listening player wireBack',
+);
+function lPlayerBack(search) {
+  const links = [{ href: 'x' }, { href: 'x' }, { href: 'x' }];
+  const doc = { querySelectorAll: () => links };
+  const win = { location: { search } };
+  new Function('document', 'window', 'URLSearchParams',
+    `${lPlayerSrc}\nwireBack();`)(doc, win, URLSearchParams);
+  return [...new Set(links.map((l) => l.href))];
+}
+
+describe('listening player — back follows the library you came from', () => {
+  test('mini library entry backs to the mini library', () => {
+    assert.deepEqual(lPlayerBack('?id=T&from=mini'), ['/listening/mini-test']);
+  });
+  test('practice library entry backs to Luyện nhanh', () => {
+    // Before `practice` was in the allowlist this fell through to Full Tests,
+    // dumping a trap-drill learner onto the Cambridge shelf.
+    assert.deepEqual(lPlayerBack('?id=T&from=practice'), ['/listening/practice']);
+  });
+  test('skill-drill entry backs to Luyện kĩ năng', () => {
+    assert.deepEqual(lPlayerBack('?id=T&from=drill'), ['/listening/skills']);
+  });
+  test('full library entry backs to the full library', () => {
+    assert.deepEqual(lPlayerBack('?id=T&from=full'), ['/listening/tests']);
+  });
+  test('the mock embed (no ?from=) is unaffected — defaults to full', () => {
+    assert.deepEqual(lPlayerBack('?id=T&sitting_id=S&mock_embed=1'), ['/listening/tests']);
+  });
+  test('?from= is allowlisted here too', () => {
+    assert.deepEqual(lPlayerBack('?id=T&from=//evil.com'), ['/listening/tests']);
+  });
+});
 
 describe('the callers stamp the origin', () => {
   test('both reading libraries tag their link into the exam', () => {
@@ -126,9 +163,12 @@ describe('the callers stamp the origin', () => {
   test('the exam carries the origin through to the review page', () => {
     assert.match(EXAM_JS, /\/reading\/review\?attempt_id=[\s\S]{0,120}&from=' \+ originFromUrl\(\)/);
   });
-  // LEGACYJS-0075 W5b/W5c: student Listening list/player scripts are deleted;
-  // Next origin stamping (?from=full/mini/practice/drill) lives in
-  // tests/react/listening-w5b-behavior.test.tsx & listening-w5c-behavior.test.tsx.
+  // LEGACYJS-0075 W5b: listening-tests-list.js & listening-mini-test.js are deleted;
+  // ?from=full and ?from=mini origin stamping on Next cards is verified in
+  // tests/react/listening-w5b-behavior.test.tsx.
+  test('the listening player carries the origin through to its review page', () => {
+    assert.match(LPLAYER_JS, /\/listening\/review\?attempt_id=[\s\S]{0,120}&from=' \+ originFromUrl\(\)/);
+  });
   test('the mock result tags BOTH its reviews with the sitting to return to', () => {
     // Logic của trang đã TÁCH sang `/js/mock-result.js` khi port sang Next: bản Next
     // phải chạy CHÍNH mã đó chứ không chép lại. Khẳng định ở đây là "nguồn trang có

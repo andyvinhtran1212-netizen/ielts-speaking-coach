@@ -1,13 +1,13 @@
 /**
  * frontend/tests/listening-landing-counts.test.mjs
  *
- * LEGACYJS-0075 W5b/W5c: student Listening hub/list/player scripts are deleted.
- * Their count-gating, paging, lookup-failure, practice grouping, back targets,
- * practice scrub/replay, and analytics mode-label behaviors are verified in
- * listening-test-native-controller.test.mjs, tests/react/listening-w5b-behavior.test.tsx,
- * tests/react/listening-w5c-behavior.test.tsx,
+ * LEGACYJS-0075 W5b: listening-{landing,browse,list-paging,practice,skills,
+ * tests-list,mini-test,analytics}.js are deleted. Their count-gating, paging,
+ * lookup-failure, practice grouping, and analytics mode-label behaviors are
+ * verified in tests/react/listening-w5b-behavior.test.tsx,
  * listening-library-loading-navigation.test.tsx, and verify-listening-*-flow.mjs.
- * Kept here: backend migration/router cross-checks.
+ * Kept here: backend migration/router cross-checks and W5c listening-test-player.js
+ * guards.
  */
 
 import { describe, it } from 'node:test';
@@ -25,6 +25,25 @@ describe('Luyện nhanh — backend group vocabulary matches Next tabs', () => {
     const backend = read('..', 'backend', 'migrations', '173_listening_tests_practice_type.sql');
     for (const k of ['trap', 'section', 'curated']) {
       assert.match(backend, new RegExp(k), `migration must document group '${k}'`);
+    }
+  });
+});
+
+describe('shared player knows the practice library', () => {
+  const PLAYER = read('js', 'listening-test-player.js');
+
+  it('practice gets scrub/replay like the other practice modes', () => {
+    assert.match(PLAYER, /tt === 'mini' \|\| tt === 'drill' \|\| tt === 'practice'/);
+  });
+
+  it('back link returns to the library the learner came from', () => {
+    const block = PLAYER.split('const BACK_TARGETS = {')[1].split('};')[0];
+    for (const [k, href] of [['full', '/listening/tests'],
+                             ['mini', '/listening/mini-test'],
+                             ['drill', '/listening/skills'],
+                             ['practice', '/listening/practice']]) {
+      assert.match(block, new RegExp(`${k}:\\s*'${href.replace(/[/.]/g, '\\$&')}'`),
+        `back target for ${k} missing — the learner lands on the wrong shelf`);
     }
   });
 });
