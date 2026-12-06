@@ -2,9 +2,7 @@
 title: There is / There are vs. It is — Giới thiệu sự tồn tại hay mô tả?
 slug: there-is-vs-it-is
 category: foundations
-summary: '"There is/are" và "It is" đều bắt đầu bằng một chủ ngữ hình thức, nhưng mục đích hoàn toàn khác nhau: "there is/are" dùng để giới thiệu sự tồn tại của ai đó/cái gì đó, còn "it is" dùng để mô tả, nhận diện, hoặc nói về hoàn cảnh/thời gian/thời tiết. Nhầm hai cấu trúc này là lỗi cơ bản nhưng rất phổ biến.
-
-  '
+summary: 'There is, there are giới thiệu một thứ mới: có cái gì, ở đâu. It is mô tả hoặc nhận diện thứ đã biết, nói thời gian, thời tiết, và đứng trước tính từ + to V hoặc that. Nhầm hai cấu trúc tạo ra lỗi như "It is many problems" hay "There is important to..." trong Writing và Speaking.'
 level: beginner
 tags:
 - foundations
@@ -29,7 +27,7 @@ compare_with:
 - there-is-there-are
 order: 11
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: beginner
 band_relevance:
 - '5.0'
@@ -48,281 +46,273 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: there-is-vs-it-is.tai-sao-quan-trong
-    location: '## Tại sao quan trọng'
+    location: '### Vì sao hay nhầm'
     type: section
   - id: there-is-vs-it-is.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
   - id: there-is-vs-it-is.bai-tap-luyen
-    location: '## Bài tập luyện'
+    location: '## Tự kiểm tra'
     type: section
+learning_blocks:
+  - id: there-is-vs-it-is-fig-pair
+    type: figure
+    figure: sentence-anatomy
+    title: Giới thiệu trước, mô tả sau
+    caption_vi: câu đầu dùng there is để đưa thư viện vào; câu sau dùng it để mô tả thư viện vừa nhắc
+    alt_vi: Hai câu nối tiếp nhau. Câu một, There is a library near my house, gồm there giữ chỗ chủ ngữ, động từ is, a library là thứ mới được giới thiệu và near my house chỉ nơi chốn. Câu hai, It is very quiet, gồm it thay cho the library, động từ is và bổ ngữ very quiet.
+    lang: en
+    rows:
+      - formula: There is + thứ mới + nơi chốn
+        parts:
+          - text: There
+            role: there
+            label_vi: giữ chỗ
+          - text: is
+            role: V
+          - text: a library
+            role: S
+            label_vi: thứ mới
+          - text: near my house.
+            role: A
+      - formula: It is + mô tả
+        parts:
+          - text: It
+            role: S
+            label_vi: = the library
+          - text: is
+            role: V
+          - text: very quiet.
+            role: C
+            label_vi: mô tả
+  - id: there-is-vs-it-is-fig-slot
+    type: figure
+    figure: word-slot
+    title: Trước tính từ + to V
+    caption_vi: sau chỗ trống là tính từ important và to recycle, nên cần it is
+    alt_vi: Câu chỗ trống very important to recycle plastic. Dấu hiệu là tính từ important và cụm to recycle. Ba lựa chọn là There is, There are và It is. Đáp án đúng là It is.
+    lang: en
+    parts:
+      - blank: true
+        need_vi: it is trước tính từ + to V
+      - text: very important
+        label_vi: tính từ
+        clue: true
+      - text: to recycle
+        label_vi: to + V
+        clue: true
+      - text: plastic.
+    options:
+      - text: There is
+        pos_vi: giới thiệu thứ mới
+      - text: There are
+        pos_vi: giới thiệu nhiều thứ mới
+      - text: It is
+        pos_vi: chủ ngữ giả trước tính từ
+        correct: true
+  - id: there-is-vs-it-is-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Giới thiệu nhiều vấn đề
+    prompt: ___ many challenges facing young people today.
+    options:
+      - text: It is
+        feedback: Chưa đúng. It is không dùng để nói "có nhiều" thứ gì. Giới thiệu sự tồn tại dùng there.
+      - text: There are
+        feedback: Đúng. There are + danh từ số nhiều giới thiệu những thách thức.
+      - text: There is
+        feedback: Chưa đúng. Challenges là số nhiều nên cần are.
+    correct_index: 1
+    kp_anchor: there-is-vs-it-is.loi-thuong-gap
+  - id: there-is-vs-it-is-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Trước that
+    prompt: ___ clear from the graph that sales declined sharply.
+    options:
+      - text: There is
+        feedback: Chưa đúng. Clear là tính từ; there is không đứng trước tính từ + that theo cách này.
+      - text: It is
+        feedback: Đúng. It là chủ ngữ giả, thay cho mệnh đề that sales declined sharply.
+      - text: There are
+        feedback: Chưa đúng. Câu không giới thiệu thứ gì tồn tại.
+    correct_index: 1
+    kp_anchor: there-is-vs-it-is.tom-tat
+  - id: there-is-vs-it-is-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Có hay không có
+    prompt: "Ý cần nói: 'Không có gì bảo đảm giải pháp này sẽ hiệu quả.' ___ no guarantee that this solution will work."
+    options:
+      - text: There is
+        feedback: Đúng. There is no + danh từ nói rằng một thứ không tồn tại.
+      - text: It is
+        feedback: Chưa đúng. It is no guarantee chỉ dùng khi it thay cho một thứ đã nhắc; ở đây câu nói "không có gì bảo đảm".
+      - text: There are
+        feedback: Chưa đúng. Guarantee ở đây là số ít.
+    correct_index: 0
+    kp_anchor: there-is-vs-it-is.bai-tap-luyen
 ---
 
 <!-- anchor: there-is-vs-it-is.tom-tat -->
 ## Tóm tắt
 
-| | **THERE IS / ARE** | **IT IS** |
-|--|--------------------|-----------|
-| **Mục đích** | Giới thiệu sự tồn tại | Mô tả / nhận diện / hoàn cảnh |
-| **Trả lời câu hỏi** | Có/không có gì? Ở đâu? | Cái gì đó là gì? Như thế nào? |
-| **Ví dụ** | There is a cat. | It is a cat. / It is cold. |
-| **Sau "there"** | Thường là noun phrase mới | Thường là adj / noun / clause |
+Đọc bài này khi bạn phân vân mở câu bằng *there is* hay *it is*. Hỏi một câu: mình đang **giới thiệu một thứ mới**, hay đang **mô tả, nhận diện** một thứ đã biết?
 
----
+| | There is, there are | It is |
+|--|---------------------|-------|
+| Mục đích | giới thiệu sự tồn tại | mô tả, nhận diện, hoàn cảnh |
+| Trả lời câu hỏi | Có gì? Ở đâu? | Nó là gì? Thế nào? |
+| Theo sau thường là | cụm danh từ mới | tính từ, cụm danh từ, to V, that |
+| Ví dụ | *There is a cat in the garden.* | *It is very friendly.* / *It is cold.* |
 
 <!-- anchor: there-is-vs-it-is.tai-sao-quan-trong -->
-## Tại sao quan trọng
+### Vì sao hay nhầm
 
-Đây là hai cấu trúc căn bản nhưng rất hay bị nhầm, đặc biệt trong Writing Task 2 và Speaking Part 3:
+Tiếng Việt nói "Có nhiều vấn đề" và "Học là rất quan trọng" mà không cần chủ ngữ giả. Khi dịch, người học hay chọn đại một trong hai: *It is many problems* hoặc *There is very important to study*. Cả hai đều sai.
 
-- ❌ "**It is** many problems in today's society." — để giới thiệu nhiều vấn đề, dùng **there are many problems**.
-- ❌ "**There is** very important to study." (đang mô tả/nhấn mạnh, nên dùng it is)
+## There is, there are: giới thiệu sự tồn tại
 
-Hiểu rõ khi nào dùng cái nào giúp câu văn chính xác và tự nhiên hơn.
-
----
-
-## THERE IS / THERE ARE — giới thiệu sự tồn tại
-
-Cấu trúc "there is/are" dùng để **thông báo rằng ai đó hoặc cái gì đó tồn tại** — thường là lần đầu đề cập đến chủ thể đó. "There" ở đây không phải là trạng từ chỉ nơi chốn — nó là **chủ ngữ hình thức** (dummy/expletive subject).
+There ở đây không chỉ nơi chốn. Nó chỉ giữ chỗ chủ ngữ; động từ chia theo danh từ phía sau.
 
 ```
-There is  + singular noun / uncountable noun
-There are + plural noun
+There is  + danh từ số ít, không đếm được
+There are + danh từ số nhiều
 ```
 
-**Giới thiệu sự tồn tại:**
+- *There is a problem with this approach.*
+- *There are several reasons why people move abroad.*
+- *There is a large park near my house.*
+- *There has been a big increase in house prices.*
+- *There is no easy solution to this issue.*
 
-- **There is** a problem with this approach.
-- **There are** several reasons why people immigrate.
-- **There is** some evidence to support this theory.
-- **There are** many advantages to living in a city.
-- **There is** no easy solution to this issue.
+## It is: mô tả, nhận diện, hoàn cảnh
 
-**Mô tả một địa điểm:**
+### Thay cho thứ đã biết
 
-- **There is** a large park near my house.
-- **There are** three universities in this city.
-- **There is** a café on the corner.
+- *I watched a film last night. **It was** really interesting.*
+- *"What's that animal?" "**It's** a fox."*
 
-**Nói về sự tồn tại trừu tượng:**
+### Thời gian, thời tiết, khoảng cách
 
-- **There is** a strong correlation between education and income.
-- **There are** two sides to every argument.
-- **There has been** a significant increase in temperatures.
-- **There were** many challenges during the project.
+- ***It is** half past two.* / ***It is** Monday today.*
+- ***It is** raining outside.* / ***It is** cold here in winter.*
+- ***It is** about 50 kilometres from here.*
 
-**Phủ định:**
-
-- **There is no** reason to panic.
-- **There are no** simple answers.
-- **There isn't** enough time.
-
----
-
-## IT IS / IT'S — mô tả, nhận diện, hoàn cảnh
-
-"It is" dùng khi "it" đại diện cho một thứ **đã được đề cập hoặc đã biết**, hoặc khi dùng làm **chủ ngữ hình thức** để nói về thời gian, thời tiết, khoảng cách, hoàn cảnh, hoặc để giới thiệu một mệnh đề adj/that-clause.
+### Chủ ngữ giả trước tính từ + to V hoặc that
 
 ```
-It is + adjective
-It is + noun phrase (nhận diện)
-It is + time / weather / distance
-It + is + adjective + to-infinitive / that-clause
+It is + tính từ + to V
+It is + tính từ + that + mệnh đề
 ```
 
-### 1. Mô tả một thứ đã biết
+- ***It is** important **to study** regularly.*
+- ***It is** clear **that** online learning is here to stay.*
+- ***It is** widely believed **that** education reduces inequality.*
 
-- **It is** a beautiful day. (đang mô tả ngày hôm nay)
-- **It's** a complex issue. (đang mô tả issue đã đề cập)
-- "What is that animal?" — "**It is** a fox."
-- I watched a film last night. **It was** really interesting.
+*To study regularly is important* vẫn đúng ngữ pháp nhưng nghe cứng. Mở bằng *it is* tự nhiên hơn.
 
-### 2. Nói về thời gian, thời tiết, khoảng cách
+### Câu nhấn mạnh
 
-- **It is** Monday today.
-- **It is** half past two.
-- **It is** cold in winter here.
-- **It is** raining outside.
-- **It is** about 50 kilometres from here.
+- ***It is** the government **that** should take responsibility.*
+- ***It was** my grandmother **who** taught me to cook.*
 
-### 3. Chủ ngữ hình thức trước to-infinitive hoặc that-clause
+<!-- learning-block: there-is-vs-it-is-fig-pair -->
 
-```
-It is + adj + to-infinitive
-It is + adj + that + clause
-```
+## Đặt hai cấu trúc cạnh nhau
 
-- **It is** important **to study** regularly.
-- **It is** difficult **to predict** the future.
-- **It is** clear **that** climate change is a major threat.
-- **It is** widely believed **that** education is the key to success.
-- **It is** essential **that** students attend all classes.
+| Tình huống | There is, there are | It is |
+|-----------|---------------------|-------|
+| Lần đầu nhắc | *There is a new policy.* | |
+| Đã nhắc rồi | | *It is a controversial policy.* |
+| Thời tiết | *There is a storm coming.* (có một cơn bão) | *It is hot today.* (trời nóng) |
+| Thời gian | *There is time to finish.* (có đủ thời gian) | *It is 3 o'clock.* (giờ) |
 
-> **Đây là cấu trúc cực kỳ phổ biến trong IELTS Writing Task 2** — thay vì viết "To study regularly is important", viết "**It is** important to study regularly" nghe tự nhiên và học thuật hơn.
+Thời tiết và thời gian thường dùng it, nhưng khi nói "có" một thứ (một cơn bão, đủ thời gian) thì vẫn dùng there.
 
-### 4. Nhấn mạnh — Cleft sentence
-
-- **It is** the government **that** should take responsibility.
-- **It was** in 2020 **that** the pandemic began.
-- **It is** education **that** makes the biggest difference.
-
----
-
-## So sánh THERE IS vs. IT IS trong cùng ngữ cảnh
-
-| Tình huống | THERE IS/ARE | IT IS |
-|-----------|-------------|-------|
-| Lần đầu nhắc đến | **There is** a new policy. | — |
-| Đã nhắc đến rồi | — | **It is** a controversial policy. |
-| Sự tồn tại | **There are** many problems. | — |
-| Mô tả | — | **It is** a serious problem. |
-| Thời tiết | **There is** a storm coming. | **It is** hot today. |
-| Thời gian | **There is** time to finish. | **It is** 3 o'clock. |
-| Nhấn mạnh tầm quan trọng | — | **It is** vital that... |
-
----
-
-## THERE IS vs. THEY ARE — thêm một sự nhầm lẫn phổ biến
-
-Nhiều học sinh nhầm "there are" với "they are":
-
-| | THERE ARE | THEY ARE |
-|--|-----------|----------|
-| **Nghĩa** | Tồn tại (existence) | Mô tả chủ thể đã biết |
-| **Chủ ngữ thật** | Noun sau "there" | "They" (đã biết) |
-| **Ví dụ** | **There are** many stars in the sky. | **They are** very bright. |
-
-- **There are** two solutions to this problem. → (giới thiệu lần đầu)
-- **They are** both effective. → (mô tả hai giải pháp vừa nêu)
-
-- **There are** three main causes. → (giới thiệu)
-- **They are** pollution, deforestation, and overpopulation. → (liệt kê)
-
----
+**There are và they are** cũng theo cùng logic: *There are two solutions to this problem. They are both quite cheap.* Câu đầu giới thiệu, câu sau mô tả.
 
 <!-- anchor: there-is-vs-it-is.loi-thuong-gap -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: Dùng "it is" khi giới thiệu sự tồn tại
+### Lỗi 1: Dùng it is, it has để nói "có"
 
-- Hỏi “What is on the table?” → **There is a book on the table** giới thiệu sự tồn tại.
-- Chỉ vào vật đã được xác định, hỏi “What is it?” → **It is a book on the table** có thể nhận diện vật đó. Không gắn dấu sai nếu it có đối tượng quy chiếu rõ.
-- ✅ **It is** a book. (trả lời câu hỏi "Cái gì đó là gì?")
+- **Sai:** *It is many problems in today's society.* / *In my country, it has many festivals.*
+- **Đúng:** ***There are** many problems in today's society.* / *In my country, **there are** many festivals.*
+- **Vì sao:** Giới thiệu sự tồn tại thì dùng there. It is và it has không mang nghĩa "có".
 
-### Lỗi 2: Dùng "there is" khi muốn mô tả
+### Lỗi 2: Dùng there is trước tính từ + to V
 
-- ❌ **There is** very important to recycle.
-- ✅ **It is** very important to recycle.
+- **Sai:** *There is very important to recycle.*
+- **Đúng:** ***It is** very important to recycle.*
+- **Vì sao:** Câu đang nhận xét một việc (recycling) chứ không giới thiệu thứ gì tồn tại.
 
-### Lỗi 3: "There is" với plural noun
+<!-- learning-block: there-is-vs-it-is-fig-slot -->
 
-- ❌ **There is** many problems.
-- ✅ **There are** many problems.
-- ✅ **There is** a problem.
+### Lỗi 3: There is với danh từ số nhiều
 
-### Lỗi 4: Bỏ "there" hoặc "it"
+- **Sai:** *There is many problems.* / *There are a serious issue with traffic.*
+- **Đúng:** *There **are** many problems.* / *There **is** a serious issue with traffic.*
+- **Vì sao:** Động từ chia theo danh từ đứng sau there.
 
-- ❌ **Is** a park near my house.
-- ✅ **There is** a park near my house.
-- ❌ **Is** important to be honest.
-- ✅ **It is** important to be honest.
+### Lỗi 4: Bỏ there hoặc it
 
-### Lỗi 5: "There is" với trạng từ chỉ nơi chốn — nhầm nghĩa
+- **Sai:** *Is a park near my house.* / *Is important to be honest.*
+- **Đúng:** ***There is** a park near my house.* / ***It is** important to be honest.*
+- **Vì sao:** Câu tiếng Anh cần chủ ngữ; chọn there hay it theo mục đích câu.
 
-- "**There is** a cat." = Có một con mèo (tồn tại)
-- "The cat is **over there**." = Con mèo ở đằng kia (chỉ nơi chốn)
+### Lỗi 5: Nhầm it are
 
-Khi "there" chỉ nơi chốn, nó là trạng từ, không phải chủ ngữ hình thức.
+- **Sai:** *It are several solutions to consider.*
+- **Đúng:** ***There are** several solutions to consider.*
+- **Vì sao:** It là số ít nên không đi với are. Muốn nói "có nhiều giải pháp" thì dùng there are.
 
----
+### There chỉ nơi chốn
 
-## Ứng dụng trong IELTS
+*There is a cat.* nghĩa là có một con mèo. *The cat is **over there**.* nghĩa là con mèo ở đằng kia. Ở câu thứ hai, there là trạng từ chỉ nơi chốn, không phải chủ ngữ giả.
 
-### Writing Task 2 — mở bài và thân bài:
+## Dùng trong IELTS
 
-- "**There are** several reasons why urbanisation is accelerating."
-- "**It is** widely acknowledged that education is fundamental to development."
-- "**There is** no doubt that technology has transformed modern life."
-- "**It is** important to consider both the advantages and disadvantages."
-- "**There are** strong arguments both for and against this view."
+### Writing Task 2 · mở bài và thân bài
 
-### Writing Task 1 — mô tả biểu đồ:
+- ***There are** several reasons why cities are growing so fast.*
+- ***It is** widely accepted that education is key to development.*
+- ***There is** no doubt that technology has changed the way we work.*
 
-- "**It is** clear that sales peaked in 2020."
-- "**There was** a significant increase in the early years."
-- "**There are** three main categories shown in the chart."
-- "**It is** notable that the figures for Europe are consistently higher."
+### Writing Task 1 · biểu đồ
 
-### Speaking Part 1 — mô tả nơi sống:
+- ***It is** clear that sales peaked in 2020.*
+- ***There was** a significant increase in the early years.*
 
-- "**There are** lots of restaurants and cafés near my home."
-- "**It is** a fairly quiet neighbourhood."
-- "**There is** a market that opens every weekend."
+### Speaking Part 1 và 3
 
-### Speaking Part 3 — trình bày lý do:
-
-- "**There are** several factors contributing to this problem."
-- "**It is** difficult to say definitively, but I think..."
-- "**It is** often argued that young people are more adaptable."
-- "**There has been** a dramatic shift in attitudes over the past decade."
-
----
+- ***There are** lots of cafés near my home, and **it's** a fairly quiet neighbourhood.*
+- ***It's** difficult to say for sure, but I think young people adapt faster.*
 
 <!-- anchor: there-is-vs-it-is.bai-tap-luyen -->
-## Bài tập luyện
+## Tự kiểm tra
 
-### Điền THERE IS / THERE ARE / IT IS / IT ARE (chỉ chọn đúng 3 cái)
+<!-- learning-block: there-is-vs-it-is-check-1 -->
 
-1. ___ a strong relationship between poverty and crime.
-2. ___ important to maintain a healthy work-life balance.
-3. ___ three main causes of the problem: stress, poor diet, and lack of sleep.
-4. ___ a well-known fact that exercise improves mental health.
-5. ___ no guarantee that this solution will work.
-6. ___ generally believed that education reduces inequality.
-7. ___ many different interpretations of this data.
-8. ___ clear from the graph that sales declined sharply.
+<!-- learning-block: there-is-vs-it-is-check-2 -->
 
-### Sửa lỗi trong các câu sau
+<!-- learning-block: there-is-vs-it-is-check-3 -->
 
-1. It is many challenges facing young people today.
-2. There is very important to vote in elections.
-3. Is a large stadium in the centre of the city.
-4. There are a serious issue with traffic congestion.
-5. It are several solutions to consider.
+**Câu 4. Điền there is, there are hoặc it is, viết ra giấy trước rồi mới đọc đáp án.**
 
-### Đáp án
+1. *___ a strong link between sleep and memory.*
+2. *___ a well-known fact that exercise improves mood.*
+3. *___ many different ways to read this data.*
 
-**Điền:**
-
-1. There is | 2. It is | 3. There are | 4. It is | 5. There is | 6. It is | 7. There are | 8. It is
-
-**Sửa lỗi:**
-
-1. **There are** many challenges...
-2. **It is** very important to vote...
-3. **There is** a large stadium...
-4. **There is** a serious issue... (singular)
-5. **There are** several solutions... (không phải "it")
-
----
+Đáp án: 1. *There is* (giới thiệu một mối liên hệ). 2. *It is* (it thay cho mệnh đề that exercise improves mood). 3. *There are* (giới thiệu nhiều cách, số nhiều).
 
 ## Tóm tắt nhanh
 
-```
-THERE IS / THERE ARE:
-  → Giới thiệu sự tồn tại (lần đầu nhắc đến)
-  → There is a problem.
-  → There are many reasons.
-
-IT IS:
-  → Mô tả / nhận diện (đã biết từ ngữ cảnh)
-  → Thời gian, thời tiết, khoảng cách
-  → Chủ ngữ hình thức: It is important to...
-  → Nhấn mạnh: It is education that matters.
-
-KIỂM TRA NHANH:
-  "Đang giới thiệu một thứ mới?" → THERE IS/ARE
-  "Đang mô tả, nhận diện, hoặc nhấn mạnh?" → IT IS
-  "Nói về thời tiết/thời gian?" → IT IS (luôn luôn)
-```
+- Giới thiệu thứ mới: there is, there are.
+- Mô tả, nhận diện thứ đã biết: it is (nhiều thứ: they are).
+- Giờ, thời tiết, khoảng cách: it is; nhưng "có một cơn bão", "có thời gian" vẫn dùng there.
+- Tính từ + to V hoặc that: it is.
+- It không có nghĩa "có": không nói *it is many* hay *it has many* để giới thiệu.
