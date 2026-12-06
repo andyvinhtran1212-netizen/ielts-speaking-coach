@@ -22,11 +22,17 @@ import {
   listeningReviewParams,
   listeningReviewSection,
   listeningReviewTotals,
+  listeningSkillPracticeHref,
+  listeningSkillsPrimaryHref,
   listeningSkillsToPractise,
   listeningTranscriptDisplayText,
   listeningTranscriptParagraphs,
   normalizeListeningReview,
 } from '@/lib/listening-review-model.mjs';
+import {
+  fetchListeningReviewNextSteps,
+  type ListeningReviewNextSteps,
+} from '@/lib/next-library-item.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import {
   ReviewAnswerChoiceText,
@@ -342,6 +348,7 @@ export function ListeningReviewWorkspace() {
   const [currentQuestion, setCurrentQuestion] = useState<number | null>(null);
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const [filter, setFilter] = useState<Filter>('all');
+  const [nextSteps, setNextSteps] = useState<ListeningReviewNextSteps>({ retry: null, next: null });
   const audioRef = useRef<AudioPlayerElement | null>(null);
   const surveyRef = useRef<HTMLDivElement | null>(null);
   const requestRef = useRef(0);
@@ -466,7 +473,43 @@ export function ListeningReviewWorkspace() {
   const selfCheckCount = data?.review.filter((item: any) => listeningReviewAnswerState(item) === 'self_check').length || 0;
   const wrongCount = totals.incorrect + totals.unanswered;
   const skills = useMemo(() => listeningSkillsToPractise(data?.review, K_LABELS), [data]);
+  const skillsPrimaryHref = useMemo(() => listeningSkillsPrimaryHref(skills), [skills]);
+  const showNextActions = Boolean(
+    data
+    && !data.preview
+    && params
+    && !params.adminTestId
+    && !params.sittingId
+    && params.from !== 'mock'
+    && params.from !== 'admin'
+    && params.from !== 'my-class',
+  );
   const visibleItems = useMemo(() => (data?.review || []).filter((item: any) => listeningReviewMatchesFilter(item, filter)), [data, filter]);
+
+  useEffect(() => {
+    if (phase !== 'ready' || !showNextActions || !data?.testId || !params || status === 'signed-out') {
+      setNextSteps({ retry: null, next: null });
+      return;
+    }
+    if (typeof window === 'undefined' || typeof window.api?.getWith !== 'function') {
+      setNextSteps({ retry: null, next: null });
+      return;
+    }
+    const controller = new AbortController();
+    void fetchListeningReviewNextSteps({
+      fetchPage: (path, signal) => window.api!.getWith(path, undefined, { noRedirect: true, signal }),
+      currentCatalogId: data.testId,
+      from: params.from,
+      adminPreview: Boolean(params.adminTestId),
+      sittingId: params.sittingId,
+      signal: controller.signal,
+    }).then((resolved) => {
+      if (!controller.signal.aborted) setNextSteps(resolved);
+    }).catch(() => {
+      if (!controller.signal.aborted) setNextSteps({ retry: null, next: null });
+    });
+    return () => controller.abort();
+  }, [data?.testId, params, phase, showNextActions, status]);
 
   const locate = useCallback((item: any, continuously = false) => {
     const win = item.audio_window;
@@ -505,7 +548,7 @@ export function ListeningReviewWorkspace() {
     </header>
 
     {phase === 'loading' ? <MainTag className="exam-state-shell"><p className="exam-state-msg" role="status">Đang tải chữa bài…</p></MainTag> : null}
-    {phase === 'empty' ? <MainTag className="exam-state-shell"><p className="exam-state-msg">Không tìm thấy bài làm để chữa.</p></MainTag> : null}
+    {phase === 'empty' ? <MainTag className="exam-state-shell"><div className="listening-review-next-error"><p className="exam-state-msg">Không tìm thấy bài làm để chữa.</p><div className="lr-empty-actions"><a className="lr-next__btn" href={back.href}>{back.label}</a>{back.href !== '/listening' ? <a className="lr-next__btn2" href="/listening">Về trang Listening</a> : null}</div></div></MainTag> : null}
     {phase === 'error' ? <MainTag className="exam-state-shell"><div className="listening-review-next-error" role="alert"><p className="exam-state-msg exam-state-msg--error">{error}</p><a href={back.href}>{back.label}</a></div></MainTag> : null}
 
     {phase === 'ready' && data ? <>
@@ -523,7 +566,13 @@ export function ListeningReviewWorkspace() {
           ] as [Filter, string][]).map(([value, label]) => <button type="button" className={`lr-filter__button${filter === value ? ' is-active' : ''}`} aria-pressed={filter === value} onClick={() => setFilter(value)} key={value}>{label}</button>)}{v2 ? <button type="button" className={`lr-filter__button lr-filter__only-wrong${filter === 'wrong' ? ' is-active' : ''}`} aria-pressed={filter === 'wrong'} onClick={() => setFilter(filter === 'wrong' ? 'all' : 'wrong')}>Chỉ câu sai</button> : null}</div> : null}</header>
           <div className="lr-review">
             {!data.preview ? <div className="exam-review-guide" aria-label="Cách chữa bài hiệu quả"><span><b>1</b><span><small>Nghe</small>Đúng đoạn đáp án</span></span><span><b>2</b><span><small>Đối chiếu</small>Transcript và tín hiệu</span></span><span><b>3</b><span><small>Rút kinh nghiệm</small>Paraphrase và bẫy</span></span></div> : null}
-            {skills.length && filter !== 'correct' && !data.preview ? <section className="lr-skills-panel" aria-label="Kĩ năng cần luyện"><div><p className="lr-skills-panel__eyebrow">TỪ CÁC CÂU SAI</p><h3 className="lr-skills-panel__title">Kĩ năng cần luyện</h3><p className="lr-skills-panel__sub">Ưu tiên kĩ năng xuất hiện nhiều nhất trong bài này.</p></div><div className="lr-skills-panel__chips">{skills.map((skill) => <span className="lr-skill-chip" title={skill.label} key={skill.code}><span className="lr-skill-chip__code">{skill.code}</span><span className="lr-skill-chip__label">{skill.label}</span><span className="lr-skill-chip__count">×{skill.count}</span></span>)}</div><a className="lr-skills-panel__cta" href="/listening">Luyện nghe thêm →</a></section> : null}
+            {skills.length && filter !== 'correct' && !data.preview ? <section className="lr-skills-panel" aria-label="Kĩ năng cần luyện"><div><p className="lr-skills-panel__eyebrow">TỪ CÁC CÂU SAI</p><h3 className="lr-skills-panel__title">Kĩ năng cần luyện</h3><p className="lr-skills-panel__sub">Ưu tiên kĩ năng xuất hiện nhiều nhất trong bài này.</p></div><div className="lr-skills-panel__chips">{skills.map((skill) => {
+              const practiceHref = listeningSkillPracticeHref(skill.code);
+              const chipBody = <><span className="lr-skill-chip__code">{skill.code}</span><span className="lr-skill-chip__label">{skill.label}</span><span className="lr-skill-chip__count">×{skill.count}</span></>;
+              return practiceHref
+                ? <a className="lr-skill-chip lr-skill-chip--link" href={practiceHref} title={skill.label} key={skill.code}>{chipBody}</a>
+                : <span className="lr-skill-chip" title={skill.label} key={skill.code}>{chipBody}</span>;
+            })}</div><a className="lr-skills-panel__cta" href={skillsPrimaryHref}>Luyện nghe thêm →</a></section> : null}
             {visibleItems.map((item: any) => <QuestionCard
               item={item}
               expanded={expanded.has(item.q_num)}
@@ -561,6 +610,15 @@ export function ListeningReviewWorkspace() {
               ? <div className="exam-review-empty rv-all-correct" role="status"><p>Bạn đã trả lời đúng toàn bộ bài này.</p><button type="button" className="lr-filter__button" onClick={() => setFilter('all')}>Tất cả</button></div>
               : <p className="exam-review-empty">Không có câu nào trong bộ lọc này.</p>) : null}
             <div className="lr-review-feedback" ref={surveyRef} />
+            {showNextActions ? <section className="lr-next" aria-labelledby="lr-next-title">
+              <h2 className="lr-next__title" id="lr-next-title">Làm gì tiếp</h2>
+              <div className="lr-next__actions">
+                {nextSteps.next ? <a className="lr-next__btn" href={nextSteps.next.href}>Đề tiếp: {nextSteps.next.title}</a> : null}
+                {nextSteps.retry ? <a className={nextSteps.next ? 'lr-next__btn2' : 'lr-next__btn'} href={nextSteps.retry.href}>Làm lại đề</a> : null}
+                <a className="lr-next__btn2" href={back.href}>{back.href === '/listening' ? 'Về trang Listening' : 'Về danh sách đề'}</a>
+              </div>
+              {nextSteps.retry ? <p className="lr-next__cap">Lượt mới không xoá lượt này; câu trả lời cũ không điền sẵn.</p> : null}
+            </section> : null}
           </div>
         </section>
       </MainTag>

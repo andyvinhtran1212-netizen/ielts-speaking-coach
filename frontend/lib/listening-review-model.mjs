@@ -338,3 +338,30 @@ export function listeningReviewClipClock(raw) {
   const seconds = Math.floor(tenths / 10);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}.${tenths % 10}`;
 }
+
+const LISTENING_SKILL_PRACTICE_HREFS = {
+  K1: '/listening/skills?skill=form',
+  K3: '/listening/practice#trap',
+  K4: '/listening/practice#trap',
+  K8: '/listening/skills?skill=map',
+};
+
+/**
+ * Map a Listening K1-K8 weakness code to an exact matching practice route,
+ * or null when no dedicated exercise matches (keep rendered as plain chip).
+ */
+export function listeningSkillPracticeHref(code) {
+  const key = String(code ?? '').trim().toUpperCase();
+  return Object.prototype.hasOwnProperty.call(LISTENING_SKILL_PRACTICE_HREFS, key)
+    ? LISTENING_SKILL_PRACTICE_HREFS[key]
+    : null;
+}
+
+/** Primary CTA route for the "Kĩ năng cần luyện" panel based on matched skills. */
+export function listeningSkillsPrimaryHref(skills) {
+  for (const skill of Array.isArray(skills) ? skills : []) {
+    const href = listeningSkillPracticeHref(skill?.code);
+    if (href) return href;
+  }
+  return '/listening/skills';
+}
