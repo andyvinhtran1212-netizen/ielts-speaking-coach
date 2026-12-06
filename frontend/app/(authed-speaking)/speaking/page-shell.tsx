@@ -232,7 +232,7 @@ export function SpeakingShell() {
             renderVocabUpdates()/loadVocabUpdates() below are now dormant no-ops. */}
 
           {/* ── PART 3: Session history ──────────────────────────── */}
-          <section>
+          <section id="history">
             <div className="flex items-center justify-between mb-5">
               <h2 className="text-lg font-bold">Lịch sử buổi luyện</h2>
               <span id="history-count" className="ds-badge">0 buổi</span>
