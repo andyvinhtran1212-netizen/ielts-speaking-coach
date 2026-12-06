@@ -256,7 +256,6 @@ jobs:
               - 'frontend/app/(authed-listening-review)/**'
               - 'frontend/lib/listening-review-model.mjs'
               - 'frontend/public/pages/listening-review.html'
-              - 'frontend/public/js/listening-review.js'
               - 'frontend/public/css/listening-review.css'
               - 'frontend/public/css/listening-review-next.css'
               - 'frontend/tests/listening-review-next-behavior.test.mjs'

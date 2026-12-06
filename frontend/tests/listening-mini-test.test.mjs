@@ -21,7 +21,8 @@ const PLAYER_HTML = read('pages', 'listening-test.html');
 // deleted; their learner list/summary/filter/2-way segregation invariants live
 // in tests/react/listening-w5b-behavior.test.tsx + verify-listening-{mini-test,tests}-flow.mjs.
 const PLAYER_JS  = read('js', 'listening-test-player.js');
-const REVIEW_JS  = read('js', 'listening-review.js');
+// LEGACYJS-0075 W5c: listening-review.js retired; review prose *italic* and
+// section-driven palette separator are verified in tests/react/listening-w5c-behavior.test.tsx.
 const ADMIN_HTML = read('pages', 'admin', 'listening', 'import-fulltest.html');
 const HUB_HTML   = read('pages', 'listening.html');
 
@@ -125,18 +126,6 @@ describe('Mini test — markdown emphasis + inline gap (polish)', () => {
     // renderFallback must delegate to renderGapPrompt (no bare esc(prompt)+gapInput).
     assert.match(PLAYER_JS, /renderGapPrompt\(q\.prompt, q\.q_num\)/);
     assert.doesNotMatch(PLAYER_JS, /<span>\$\{esc\(q\.prompt \|\| ''\)\}<\/span>\s*\$\{gapInput\(q\.q_num\)\}/);
-  });
-  it('review formatProse renders *italic* (not just bold) + prompt uses it', () => {
-    assert.match(REVIEW_JS, /<em>' \+ t \+ '<\/em>/);
-    assert.match(REVIEW_JS, /lr-card__prompt">' \+ formatProse\(item\.prompt\)/);
-  });
-});
-
-
-describe('Mini test — review palette is section-driven (not %10)', () => {
-  it('palette inserts a separator on SECTION change, not q_num % 10', () => {
-    assert.match(REVIEW_JS, /sec != null && sec !== prevSec/);
-    assert.doesNotMatch(REVIEW_JS, /it\.q_num % 10 === 1/);
   });
 });
 

@@ -86,8 +86,9 @@ describe('/tests/mock/result — canonical entry points', () => {
       read('public', 'js', 'home-mock-tiles.js'),
       read('public', 'js', 'mock-exam-runner.js'),
       read('public', 'js', 'reading-review.js'),
-      read('public', 'js', 'listening-review.js'),
       read('public', 'js', 'speaking-result.js'),
+      // LEGACYJS-0075 W5c: listening-review.js retired; Next back link covered
+      // in listening-review-next-behavior.test.mjs + tests/react/listening-w5c-behavior.test.tsx.
     ];
     for (const source of callers) {
       assert.match(source, /\/tests\/mock\/result/);

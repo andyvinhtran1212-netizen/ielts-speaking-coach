@@ -446,14 +446,11 @@ describe('assignment start contract', () => {
     });
   });
 
-  test('Reading and Listening review pages preserve class return paths', () => {
+  test('Reading review preserves class return paths (Listening Next return paths tested in listening-review-next-behavior)', () => {
     const readingReview = readFileSync(new URL('../public/js/reading-review.js', import.meta.url), 'utf8');
-    const listeningReview = readFileSync(new URL('../public/js/listening-review.js', import.meta.url), 'utf8');
 
-    for (const source of [readingReview, listeningReview]) {
-      assert.match(source, /'my-class':\s*\{\s*href:\s*'\/course\/assigned'/);
-      assert.match(source, /admin:\s*\{\s*href:\s*'\/admin\/classes'/);
-    }
+    assert.match(readingReview, /'my-class':\s*\{\s*href:\s*'\/course\/assigned'/);
+    assert.match(readingReview, /admin:\s*\{\s*href:\s*'\/admin\/classes'/);
   });
 
   test('completed Speaking sessions go to canonical result, never a historical player', () => {

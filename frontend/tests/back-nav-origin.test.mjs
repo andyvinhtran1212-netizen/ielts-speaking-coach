@@ -112,23 +112,11 @@ describe('reading-exam — back follows the library you came from', () => {
   });
 });
 
-// ── listening mirrors reading: same dual library + mock, same fix ────
-const LREVIEW_JS = read('public', 'js', 'listening-review.js');
+// ── listening mirrors reading: player stays until 45s nothing-saved parity ──
+// LEGACYJS-0075 W5c: listening-review.js retired; Next review ?from= allowlist
+// is verified in listening-review-next-behavior.test.mjs &
+// tests/react/listening-w5c-behavior.test.tsx. listening-test-player.js stays.
 const LPLAYER_JS = read('public', 'js', 'listening-test-player.js');
-
-const lReviewSrc = lift(
-  LREVIEW_JS,
-  /var BACK_TARGETS = \{[\s\S]*?el\.textContent = t\.label; \}\n  \}/,
-  'listening-review wireBack',
-);
-function lReviewBack(search) {
-  const el = { href: null, textContent: null };
-  const $ = (id) => (id === 'lr-back' ? el : null);
-  const win = { location: { search } };
-  new Function('$', 'window', 'URLSearchParams', 'encodeURIComponent',
-    `${lReviewSrc}\nwireBack();`)($, win, URLSearchParams, encodeURIComponent);
-  return el;
-}
 
 const lPlayerSrc = lift(
   LPLAYER_JS,
@@ -143,25 +131,6 @@ function lPlayerBack(search) {
     `${lPlayerSrc}\nwireBack();`)(doc, win, URLSearchParams);
   return [...new Set(links.map((l) => l.href))];
 }
-
-describe('listening-review — back follows the entry point', () => {
-  test('mini-test taker goes back to the MINI library', () => {
-    assert.equal(lReviewBack('?attempt_id=A&from=mini').href, '/listening/mini-test');
-  });
-  test('mock taker goes back to THEIR sitting, not a test shelf', () => {
-    assert.equal(lReviewBack('?attempt_id=A&from=mock&sitting=S9').href,
-      '/tests/mock/result?sitting=S9');
-  });
-  test('legacy link with no origin → the full library (unchanged behaviour)', () => {
-    assert.equal(lReviewBack('?attempt_id=A').href, '/listening/tests');
-  });
-  test('?from= is allowlisted — never navigated to raw', () => {
-    for (const evil of ['//evil.com', 'javascript:alert(1)', 'https://evil.com']) {
-      assert.equal(lReviewBack(`?attempt_id=A&from=${encodeURIComponent(evil)}`).href,
-        '/listening/tests', `raw ?from=${evil} must not survive`);
-    }
-  });
-});
 
 describe('listening player — back follows the library you came from', () => {
   test('mini library entry backs to the mini library', () => {

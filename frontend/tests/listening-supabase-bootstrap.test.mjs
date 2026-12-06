@@ -30,9 +30,9 @@ const scripts = readdirSync(JS_DIR)
 
 describe('Listening page-scripts initialise Supabase before calling the API', () => {
   it('finds the remaining Listening scripts at all (a moved directory must not pass silently)', () => {
-    // LEGACYJS-0075 W5b retired 8 student scripts; 3 W5c scripts remain
-    // (listening-review.js, listening-test-dictation.js, listening-test-player.js).
-    assert.ok(scripts.length >= 3,
+    // LEGACYJS-0075 W5b+W5c retired 10 student scripts; listening-test-player.js
+    // remains until 45s nothing-saved parity lands (K-52f).
+    assert.ok(scripts.length >= 1,
       `expected the Listening page-scripts, found ${scripts.length}`);
   });
 
