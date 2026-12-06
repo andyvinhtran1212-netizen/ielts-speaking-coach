@@ -2,9 +2,7 @@
 title: Other / Another / The Other / Others — Phân biệt 4 cấu trúc dễ nhầm
 slug: other-another-the-other-others
 category: foundations
-summary: '"Another", "other", "the other", "others" và "the others" là nhóm từ cực dễ nhầm nhưng lại xuất hiện hầu như trong mọi bài thi IELTS. Mỗi từ mang nghĩa khác nhau và đòi hỏi cấu trúc khác nhau. Bài này phân tích từng từ rõ ràng với bảng so sánh và ví dụ thực tế.
-
-  '
+summary: 'Another, other, the other, others và the others đều mang nghĩa "khác" nhưng khác nhau ở hai điểm: có danh từ đi sau hay không, và có nói tới phần còn lại đã xác định hay không. Bài này giúp bạn chọn đúng từ khi so sánh quan điểm trong Speaking và Writing.'
 level: beginner
 tags:
 - foundations
@@ -27,7 +25,7 @@ compare_with:
 - few-a-few-little-a-little
 order: 10
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: beginner
 band_relevance:
 - '5.0'
@@ -47,305 +45,261 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: other-another-the-other-others.tai-sao-quan-trong
-    location: '## Tại sao quan trọng'
+    location: '## Lỗi người Việt hay gặp'
     type: section
   - id: other-another-the-other-others.bai-tap-luyen
-    location: '## Bài tập luyện'
+    location: '## Tự kiểm tra'
     type: section
+learning_blocks:
+  - id: other-another-fig-slot
+    type: figure
+    figure: word-slot
+    title: Chọn từ cho "người còn lại"
+    caption_vi: nhóm chỉ có hai người và chỗ trống không có danh từ đi sau, nên chọn the other
+    alt_vi: Câu She has two brothers. One is a lawyer, and chỗ trống works in finance. Dấu hiệu là two brothers và one. Bốn lựa chọn là another, other, others và the other. Đáp án đúng là the other, vì đó là người còn lại trong nhóm hai người.
+    lang: en
+    parts:
+      - text: She has
+      - text: two brothers.
+        label_vi: nhóm hai người
+        clue: true
+      - text: One
+        label_vi: người thứ nhất
+        clue: true
+      - text: is a lawyer, and
+      - blank: true
+        need_vi: người còn lại, đã xác định
+      - text: works in finance.
+    options:
+      - text: another
+        pos_vi: thêm một, chưa xác định
+      - text: other
+        pos_vi: cần danh từ đi sau
+      - text: others
+        pos_vi: nhiều người, chưa xác định
+      - text: the other
+        pos_vi: người còn lại
+        correct: true
+  - id: other-another-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba lỗi gặp nhiều nhất
+    alt_vi: Ba cặp câu sai và đúng. I need another options sửa thành I need other options. Others people think differently sửa thành Other people think differently. The others students went home sửa thành The other students went home.
+    lang: en
+    pairs:
+      - wrong:
+          before: "I need"
+          error: "another options"
+        right:
+          before: "I need"
+          fix: "other options"
+        reason_vi: Another đi với danh từ số ít; số nhiều dùng other.
+      - wrong:
+          error: "Others people"
+          after: "think differently."
+        right:
+          fix: "Other people"
+          after: "think differently."
+        reason_vi: Others là đại từ, không đứng trước danh từ.
+      - wrong:
+          error: "The others students"
+          after: "went home."
+        right:
+          fix: "The other students"
+          after: "went home."
+        reason_vi: Có danh từ đi sau thì dùng the other, không thêm s.
+  - id: other-another-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Thêm một nữa
+    prompt: This coffee is really good. Could I have ___ cup, please?
+    options:
+      - text: other
+        feedback: Chưa đúng. Other không đứng một mình trước danh từ đếm được số ít.
+      - text: another
+        feedback: Đúng. Another + danh từ số ít nghĩa là thêm một cái nữa.
+      - text: the others
+        feedback: Chưa đúng. The others là đại từ, không có danh từ đi sau.
+    correct_index: 1
+    kp_anchor: other-another-the-other-others.tom-tat
+  - id: other-another-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Some... và phần khác
+    prompt: Some students finished the test early; ___ were still writing when time was up.
+    options:
+      - text: others
+        feedback: Đúng. Others là đại từ số nhiều, thay cho other students, không cần danh từ đi sau.
+      - text: other
+        feedback: Chưa đúng. Other cần danh từ đi sau (other students).
+      - text: another
+        feedback: Chưa đúng. Another chỉ một người, không đi với were.
+    correct_index: 0
+    kp_anchor: other-another-the-other-others.tai-sao-quan-trong
+  - id: other-another-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Phần còn lại đã biết
+    prompt: Eight people were invited. Three arrived on time; ___ came after the meeting had started.
+    options:
+      - text: others
+        feedback: Chưa đúng. Đây là toàn bộ năm người còn lại đã xác định, nên cần the.
+      - text: the other
+        feedback: Chưa đúng. The other cần danh từ đi sau khi nói nhiều người (the other guests), hoặc chỉ một người còn lại.
+      - text: the others
+        feedback: Đúng. The others là toàn bộ phần còn lại trong một nhóm đã biết.
+    correct_index: 2
+    kp_anchor: other-another-the-other-others.bai-tap-luyen
 ---
 
 <!-- anchor: other-another-the-other-others.tom-tat -->
 ## Tóm tắt
 
-Năm cấu trúc, một bảng tổng hợp:
+Đọc bài này khi bạn phân vân giữa *another*, *other*, *the other*, *others* hay *the others*. Hỏi hai câu: sau nó có danh từ không, và có phải phần còn lại đã xác định không.
 
-| Từ | Nghĩa cốt lõi | Dùng với | Ví dụ |
-|----|--------------|---------|-------|
-| **another** | thêm một / một cái khác | thường số ít đếm được; cũng another + số đếm + plural | another coffee; another three months |
-| **other** | khác | thường plural/uncountable; singular khi có định từ trước | other people; my other hand |
-| **the other** | cái còn lại (đã xác định) | số ít hoặc số nhiều xác định | the other day |
-| **others** | những người/vật khác (đại từ) | không đi với noun | others think differently |
-| **the others** | những người/vật còn lại (đại từ) | không đi với noun | the others are waiting |
+| Từ | Có danh từ sau? | Nghĩa | Ví dụ |
+|----|-----------------|-------|-------|
+| another | có (số ít) hoặc không | thêm một, một cái khác | *another option* |
+| other | có (số nhiều, không đếm được) | khác | *other people* |
+| the other | có hoặc không | cái còn lại, những cái còn lại | *the other hand* |
+| others | không | những người, vật khác | *Others disagree.* |
+| the others | không | toàn bộ phần còn lại | *The others left.* |
 
----
+## Another: thêm một, một cái khác
+
+Another là *an + other*, nên thường đi với **danh từ đếm được số ít**. Có hai nghĩa:
+
+- Thêm một nữa: *Would you like **another slice** of cake?*
+- Một cái khác: *This plan isn't working. We need **another approach**.*
+
+Another cũng đứng một mình: *This pen doesn't work. Can I borrow **another** (one)?*
+
+Có một mẫu đặc biệt: **another + số đếm + danh từ số nhiều**, nghĩa là thêm bao nhiêu nữa: *We need **another three weeks** to finish the project.*
+
+## Other: khác (đi với danh từ số nhiều hoặc không đếm được)
+
+Other đứng trước danh từ số nhiều hoặc danh từ không đếm được.
+
+- ***Other students** in the class did better.*
+- *There are **other ways** to solve this problem.*
+- *Is there any **other evidence** for this claim?*
+
+Khi có một từ hạn định đứng trước (my, no, any, the), other đi được với danh từ số ít: *Hold it in your **other hand**.* / *We had **no other choice**.*
+
+## The other: cái còn lại đã xác định
+
+Dùng khi người nghe biết rõ nhóm đang nói tới.
+
+- Còn lại một trong hai: *He has two children. One is a doctor; **the other** is a teacher.*
+- Những cái còn lại có danh từ: *Two candidates were shortlisted; **the other candidates** were rejected.*
+
+Cụm cố định hay dùng:
+
+- *on the other hand*: mặt khác
+- *the other day*: hôm trước, một ngày gần đây
+- *every other day*: cách ngày một lần
+- *in other words*: nói cách khác (không có the)
+
+## Others và the others: đại từ, không có danh từ sau
+
+**Others** thay cho *other people* hoặc *other things*, chưa xác định là ai:
+
+- *Some people prefer city life; **others** prefer the countryside.*
+- *Think about how your actions affect **others**.*
+
+**The others** là toàn bộ phần còn lại trong một nhóm đã biết:
+
+- *Three students arrived on time. **The others** were late.*
+- *I've read two of these books. **The others** are still on my shelf.*
+
+<!-- learning-block: other-another-fig-slot -->
 
 <!-- anchor: other-another-the-other-others.tai-sao-quan-trong -->
-## Tại sao quan trọng
+## Lỗi người Việt hay gặp
 
-Đây là nhóm từ xuất hiện liên tục trong cả 4 kỹ năng IELTS. Lỗi thường gặp:
+Tiếng Việt chỉ có một chữ "khác" và không đổi theo số ít, số nhiều, nên người học hay chọn theo cảm giác.
 
-- ❌ "I have **another** options." (another + plural — sai)
-- ❌ "**The others** people didn't agree." (the others + noun — sai, cần dùng "the other")
-- ❌ "**Other** thinks it's fine." (other không là đại từ số ít — sai)
+<!-- learning-block: other-another-fig-errors -->
 
-Hiểu đúng 5 từ này giúp bạn diễn đạt chính xác và tự nhiên hơn.
+### Lỗi 1: Another với danh từ số nhiều
 
----
+- **Sai:** *I need another options.*
+- **Đúng:** *I need **other options**.* / *I need **another option**.*
+- **Vì sao:** Another chứa an, chỉ một. Số nhiều dùng other (trừ mẫu another + số đếm).
 
-## 1. ANOTHER — thêm một, một khác (không xác định)
+### Lỗi 2: Others đứng trước danh từ
 
-"Another" = **an + other** → luôn dùng với danh từ **đếm được số ít**.
+- **Sai:** *Others people think differently.*
+- **Đúng:** ***Other people** think differently.* / ***Others** think differently.*
+- **Vì sao:** Others đã là đại từ. Có danh từ thì bỏ s.
 
-Có hai nghĩa chính:
+### Lỗi 3: The others đứng trước danh từ
 
-- **Thêm một cái nữa** (one more): "Can I have another cup?"
-- **Một cái khác** (a different one): "This room is too small. Let's find another one."
+- **Sai:** *The others students went home early.*
+- **Đúng:** ***The other students** went home early.* / ***The others** went home early.*
+- **Vì sao:** Giống lỗi 2: có danh từ thì dùng the other.
 
-```
-another + singular countable noun
-```
+### Lỗi 4: Other dùng như đại từ số ít
 
-**Ví dụ:**
+- **Sai:** *One person agreed, but other said no.*
+- **Đúng:** *One person agreed, but **another** said no.* / *..., but **the other** said no.* (nếu chỉ có hai người)
+- **Vì sao:** Other không đứng một mình làm chủ ngữ số ít.
 
-- Would you like **another slice** of cake?
-- I need to try **another approach** — this one isn't working.
-- She applied to **another university** after being rejected.
-- We'll need **another hour** to finish this.
-- That's **another matter** entirely — let's not mix the two.
+### Lỗi 5: Another khi chỉ có hai
 
-**Dùng "another" như đại từ (không có noun sau):**
+- **Sai:** *I have two sisters. One lives in Hanoi, and another lives in Da Nang.*
+- **Đúng:** *I have two sisters. One lives in Hanoi, and **the other** lives in Da Nang.*
+- **Vì sao:** Nhóm có hai, người thứ hai là người còn lại đã xác định. Another gợi ý còn nhiều người nữa.
 
-- "This pen doesn't work." — "Here, use **another** (one)."
-- I didn't like that idea — do you have **another**?
+### Lỗi 6: Another với danh từ không đếm được
 
-> Another thường đi trực tiếp với danh từ đếm được số ít. Mẫu another + số đếm + danh từ số nhiều cũng đúng: another three options / another three months. Không nhầm nó với another options không có số đếm.
->
-> - ❌ another people / another information
-> - ✅ other people / other information
+- **Sai:** *Can you give me another advice?*
+- **Đúng:** *Can you give me **another piece of advice**?* / *Can you give me **some other advice**?*
+- **Vì sao:** Advice không đếm được nên không đi với another.
 
----
+## Dùng trong IELTS
 
-## 2. OTHER — những cái khác (số nhiều hoặc không đếm được)
+### Speaking Part 3 · so sánh quan điểm
 
-"Other" là **tính từ** (determiner) — luôn đứng trước danh từ.
+- *Some people put their career first, while **others** care more about family.*
+- *That's one reason. **Another** is that housing is simply too expensive.*
+- ***On the other hand**, living in the countryside can feel isolating.*
 
-Dùng với:
+### Writing Task 2 · phân tích
 
-- **Danh từ số nhiều** (plural countable)
-- **Danh từ không đếm được** (uncountable)
+- *Some governments invest heavily in renewable energy; **others** still rely on coal.*
+- ***Another** factor worth considering is the long-term cost to the environment.*
+- *There are also **other** benefits beyond the economic ones.*
 
-Khi có một định từ khác đứng trước, other còn bổ nghĩa cho danh từ số ít: my other hand, no other option, the other book. The other book nói cuốn còn lại trong tập đã xác định; the other day là thành ngữ về một ngày gần đây, cần học riêng.
+### Writing Task 1 · so sánh hai đối tượng
 
-```
-other + plural noun
-other + uncountable noun
-```
-
-**Với plural noun:**
-
-- **Other students** in the class performed better.
-- There are **other ways** to solve this problem.
-- She has **other plans** for the weekend.
-- **Other countries** have adopted similar policies.
-- We considered **other options** before making a decision.
-
-**Với uncountable noun:**
-
-- I need **other information** to make my decision.
-- They discussed **other research** on the same topic.
-- Is there **other evidence** to support this claim?
-
-**Dùng "other" như đại từ (số nhiều):**
-
-- Some students passed; **others** (= other students) failed.
-  *(Khi "other" dùng như đại từ số nhiều, ta thêm -s: "others")*
-
----
-
-## 3. THE OTHER — cái còn lại (đã xác định)
-
-"The other" dùng khi nói đến **cái còn lại** trong một nhóm đã xác định — người nghe biết rõ đang nói đến cái gì.
-
-```
-the other + singular noun (cái còn lại trong hai cái)
-the other + plural noun (những cái còn lại đã xác định)
-```
-
-**Số ít — trong hai vật/người:**
-
-- I have two hands. One is hurt, and **the other** (hand) is fine.
-- He has two children. One is a doctor; **the other** is a teacher.
-- I've visited one of the two museums. I'll visit **the other** tomorrow.
-
-**Số nhiều — trong nhóm đã biết:**
-
-- Five students came early; **the other students** arrived late.
-- Some people agreed; **the other people** in the room were skeptical.
-- Two of the candidates were qualified; **the other candidates** were rejected.
-
-**Cụm cố định hay dùng:**
-
-- **on the other hand** — mặt khác
-- **the other day** — hôm trước (một ngày không xác định gần đây)
-- **in other words** — nói cách khác *(dùng "other" không có "the")*
-- **every other day** — cách ngày một
-
----
-
-## 4. OTHERS — những người/vật khác (đại từ)
-
-"Others" là **đại từ số nhiều** — thay thế cho "other people" hoặc "other things" mà không cần nhắc lại noun.
-
-```
-Others + verb (không theo sau noun)
-```
-
-**Ví dụ:**
-
-- **Others** may disagree with my opinion.
-- Some prefer city life; **others** prefer the countryside.
-- I finished my work early, but **others** are still working.
-- While some technologies create jobs, **others** eliminate them.
-- You should consider how your actions affect **others**.
-
-> **Lưu ý:** "Others" là đại từ — KHÔNG đứng trước danh từ.
->
-> - ❌ Others people think differently.
-> - ✅ **Other** people think differently. (dùng "other" khi có noun)
-> - ✅ **Others** think differently. (đại từ, không có noun)
-
----
-
-## 5. THE OTHERS — những người/vật còn lại (đại từ xác định)
-
-"The others" = the other + people/things (đã biết từ ngữ cảnh) — nói đến **phần còn lại trong một nhóm đã xác định**.
-
-```
-The others + verb (không theo sau noun)
-```
-
-**Ví dụ:**
-
-- Three students arrived on time. **The others** were all late.
-- I've read two of the books. **The others** are still on my shelf.
-- Some of the team left early. **The others** stayed until midnight.
-- She went ahead; **the others** followed later.
-- Two seats are taken. **The others** are still available.
-
-> **Lưu ý quan trọng:**
->
-> - "**Others**" = some other people/things (không xác định, số nhiều)
-> - "**The others**" = the remaining people/things (đã xác định, biết rõ)
-
----
-
-## Bảng so sánh toàn diện
-
-| | Đứng trước noun? | Số | Xác định? | Ví dụ hoàn chỉnh |
-|--|------------------|----|-----------|-----------------|
-| **another** | ✅ | Thường số ít; số đếm + số nhiều | Không | another student; another three months |
-| **other** | ✅ | Số nhiều / không đếm; số ít với định từ trước | Theo định từ | other students; my other hand |
-| **the other** | ✅ hoặc dùng một mình | Số ít hoặc nhiều | Có (the) | the other student(s) |
-| **others** | ❌ (đại từ) | Số nhiều | Không | Others agreed. |
-| **the others** | ❌ (đại từ) | Số nhiều | Có (the) | The others agreed. |
-
----
-
-## Tình huống dễ nhầm
-
-### Tình huống 1: Chọn "others" hay "other people"?
-
-- ✅ **Others** don't share my view. (đại từ, không có noun)
-- ✅ **Other people** don't share my view. (có noun sau)
-- ❌ **Others people** don't share my view. (sai — không thể cả hai)
-
-### Tình huống 2: Chọn "the others" hay "the other students"?
-
-- ✅ **The others** went home early. (đại từ, đã biết từ ngữ cảnh ai là "the others")
-- ✅ **The other students** went home early. (có noun, xác định rõ)
-- ❌ **The others students** went home early. (sai cả hai)
-
-### Tình huống 3: Chọn "another" hay "other" với plural?
-
-- ❌ I need **another** options.
-- ✅ I need **other** options. (plural → other)
-- ✅ I need **another** option. (singular → another)
-
-### Tình huống 4: "Another" vs "other" với cùng nghĩa "khác"
-
-- "I want **another** coffee." = one more coffee (thêm một ly nữa)
-- "I want a different coffee — **another** type." = a different one
-- "Let's try **other** methods." = methods ≠ the ones we tried (plural)
-
----
-
-## Ứng dụng trong IELTS
-
-### Speaking Part 3 — so sánh quan điểm:
-
-- "Some people prioritise career success, while **others** value family above all else."
-- "On **the other** hand, there are valid arguments for the opposing view."
-- "There are **other** factors to consider, such as cultural context."
-- "I've considered this approach, but **another** solution might work better."
-
-### Writing Task 2 — phân tích:
-
-- "**Some** governments invest in renewable energy; **others** continue to rely on fossil fuels."
-- "While one group benefits from globalisation, **the other** faces economic displacement."
-- "There are **other** implications beyond the immediate economic impact."
-- "**Another** perspective worth considering is the long-term environmental cost."
-
-### Writing Task 1 — so sánh:
-
-- "While one country showed steady growth, **the other** experienced a sharp decline."
-- "**The other** three categories all declined over the period."
-
----
+- *While one country showed steady growth, **the other** saw a sharp decline.*
+- ***The other** three categories all fell over the period.*
 
 <!-- anchor: other-another-the-other-others.bai-tap-luyen -->
-## Bài tập luyện
+## Tự kiểm tra
 
-### Điền another / other / the other / others / the others
+<!-- learning-block: other-another-check-1 -->
 
-1. There are three candidates. I've met two of them. ___ will be interviewed tomorrow.
-2. Some students finished the test early; ___ were still writing when time was called.
-3. Could I have ___ glass of water, please?
-4. There are ___ reasons why this policy has failed.
-5. She has two brothers. One is a lawyer; ___ works in finance.
-6. I don't agree with what ___ say about this issue.
-7. We need ___ approach — this one clearly isn't effective.
-8. Three members voted in favour; ___ (all five remaining) voted against.
+<!-- learning-block: other-another-check-2 -->
 
-### Đáp án
+<!-- learning-block: other-another-check-3 -->
 
-1. **The other** — còn đúng một ứng viên trong nhóm ba người đã xác định.
-2. **others** (đại từ, không xác định rõ)
-3. **another** (thêm một ly nữa — singular)
-4. **other** (đứng trước plural noun)
-5. **the other** (còn lại trong hai người)
-6. **others** (= other people — đại từ)
-7. **another** (một cách tiếp cận khác — singular)
-8. **the others** (năm người còn lại đã xác định)
+**Câu 4. Điền another, other, the other, others hoặc the others, viết ra giấy trước rồi mới đọc đáp án.**
 
----
+1. *There are three candidates. I've met two of them. ___ will be interviewed tomorrow.*
+2. *There are ___ reasons why this policy has failed.*
+3. *I don't agree with what ___ say about this issue.*
+
+Đáp án: 1. *The other* (còn đúng một người trong nhóm ba đã biết). 2. *other* (đứng trước danh từ số nhiều). 3. *others* (= other people).
 
 ## Tóm tắt nhanh
 
-```
-ANOTHER   = thêm 1 (số ít, không xác định)
-            → another + singular noun
-            → another coffee, another option
-            → another + số đếm + plural: another three months
-
-OTHER     = những cái khác (số nhiều / uncountable)
-            → other + plural/uncountable noun
-            → other people, other information
-            → singular với định từ trước: my other hand, no other option
-
-THE OTHER = cái còn lại (đã xác định)
-            → the other + noun, hoặc dùng như đại từ
-            → the other day, on the other hand
-
-OTHERS    = đại từ (= other people/things, chưa xác định)
-            → Others think..., Some...others...
-
-THE OTHERS = đại từ (= phần còn lại đã biết)
-            → The others are waiting.
-```
-
-**Kiểm tra nhanh:**
-
-- Có danh từ số ít đếm được sau không? → **another**
-- Có danh từ số nhiều sau không? → **other**
-- Nói đến "cái còn lại" đã biết? → **the other** (có noun) hoặc **the others** (không có noun)
-- Dùng như đại từ, không có noun? → **others** (không xác định) hoặc **the others** (đã xác định)
+- Danh từ số ít sau: another (chưa xác định) hoặc the other (cái còn lại).
+- Danh từ số nhiều hoặc không đếm được sau: other, hoặc the other khi đã xác định.
+- Không có danh từ sau, nhiều người: others (chưa xác định), the others (phần còn lại đã biết).
+- Others và the others không bao giờ đứng trước danh từ.
+- Nhóm có hai: one... the other.

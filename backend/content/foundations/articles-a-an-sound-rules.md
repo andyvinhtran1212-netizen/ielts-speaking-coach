@@ -1,10 +1,8 @@
 ---
-title: A vs. An — Quy tắc dựa trên âm, không dựa trên chữ cái
+title: A vs. An — Chọn a hay an theo âm đầu, không theo chữ cái
 slug: articles-a-an-sound-rules
 category: foundations
-summary: 'Người học hay nhầm "a" và "an" vì nghĩ rằng quy tắc dựa trên chữ cái đầu (nguyên âm hay phụ âm). Thực ra quy tắc dựa trên ÂM — âm đầu tiên khi đọc to. Bài này giải thích đầy đủ, bao gồm các trường hợp dễ nhầm nhất: a university, an hour, a one-day trip, an MBA — kèm bảng phát âm và bài tập.
-
-  '
+summary: 'Chọn a hay an dựa vào âm đầu tiên khi đọc to từ đứng ngay sau, không dựa vào chữ cái. Bài này gom các trường hợp hay nhầm: u đọc /j/ (a university), h câm (an hour), o đọc /w/ (a one-day trip) và chữ viết tắt (an MBA).'
 level: beginner
 tags:
 - foundations
@@ -26,7 +24,7 @@ compare_with:
 - articles
 order: 15
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: beginner
 band_relevance:
 - '5.0'
@@ -46,250 +44,209 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: articles-a-an-sound-rules.core.sound-not-letter
-    location: '## QUY TẮC CỐT LÕI: ÂM ĐẦU, KHÔNG PHẢI CHỮ CÁI ĐẦU'
+    location: '## Quy tắc cốt lõi: nghe âm đầu, không nhìn chữ đầu'
     type: concept
   - id: articles-a-an-sound-rules.h-silent-vs-pronounced
-    location: '## PHẦN 2: CHỮ "H" — Câm hay không câm?'
+    location: '## Chữ h: câm hay được đọc'
     type: pitfall
   - id: articles-a-an-sound-rules.initialisms-and-letters
-    location: '## PHẦN 4: TỪ VIẾT TẮT VÀ CHỮ CÁI ĐƠN'
+    location: '## Chữ viết tắt và con số'
     type: section
+learning_blocks:
+  - id: a-an-fig-pairs
+    type: figure
+    figure: error-pair
+    title: Ba chỗ nhầm a và an hay gặp nhất
+    alt_vi: Ba cặp câu sai và đúng. She studies at an university sửa thành a university. I waited for a hour sửa thành an hour. He has a MBA sửa thành an MBA.
+    lang: en
+    pairs:
+      - wrong:
+          before: "She studies at"
+          error: "an university"
+        right:
+          before: "She studies at"
+          fix: "a university"
+        reason_vi: University đọc bắt đầu bằng âm /j/, là phụ âm.
+      - wrong:
+          before: "I waited for"
+          error: "a hour"
+        right:
+          before: "I waited for"
+          fix: "an hour"
+        reason_vi: Chữ h trong hour câm, âm đầu là nguyên âm /aʊ/.
+      - wrong:
+          before: "He has"
+          error: "a MBA"
+        right:
+          before: "He has"
+          fix: "an MBA"
+        reason_vi: MBA đọc từng chữ, M đọc là /em/, bắt đầu bằng nguyên âm.
+  - id: a-an-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Chữ u ở đầu từ
+    prompt: This is ___ useful website for IELTS listening practice.
+    options:
+      - text: a
+        feedback: Đúng. Useful đọc là /ˈjuːs-/, âm đầu /j/ là phụ âm nên dùng a.
+      - text: an
+        feedback: Chưa đúng. Chữ u ở đây đọc là /juː/, bắt đầu bằng phụ âm /j/. So sánh với an umbrella, nơi u đọc là /ʌ/.
+    correct_index: 0
+    kp_anchor: articles-a-an-sound-rules.core.sound-not-letter
+  - id: a-an-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Chữ h ở đầu từ
+    prompt: Cụm nào đúng?
+    options:
+      - text: an hospital
+        feedback: Chưa đúng. Chữ h trong hospital được đọc rõ, âm đầu là phụ âm /h/ nên dùng a.
+      - text: a honest answer
+        feedback: Chưa đúng. Chữ h trong honest câm, âm đầu là nguyên âm /ɒ/ nên dùng an.
+      - text: an honest answer
+        feedback: Đúng. Honest có h câm nên dùng an.
+    correct_index: 2
+    kp_anchor: articles-a-an-sound-rules.h-silent-vs-pronounced
+  - id: a-an-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Chữ viết tắt
+    prompt: She works for ___ NGO that helps children in rural areas.
+    options:
+      - text: a
+        feedback: Chưa đúng. NGO đọc từng chữ, N đọc là /en/, bắt đầu bằng nguyên âm nên dùng an.
+      - text: an
+        feedback: Đúng. N đọc là /en/, âm đầu là nguyên âm.
+    correct_index: 1
+    kp_anchor: articles-a-an-sound-rules.initialisms-and-letters
 ---
 
 <!-- anchor: articles-a-an-sound-rules.overview -->
 ## Tóm tắt
 
-| Dùng **A** | Dùng **AN** |
-|-----------|------------|
-| Từ bắt đầu bằng **phụ âm** khi đọc | Từ bắt đầu bằng **nguyên âm** khi đọc |
-| a book, a cat, a university | an apple, an hour, an honest man |
+Đọc bài này khi bạn còn viết *an university* hay nói *a hour*. Quy tắc chỉ có một: đọc to từ đứng ngay sau a/an và nghe âm đầu tiên. Âm nguyên âm thì dùng **an**, âm phụ âm thì dùng **a**. Chữ cái đầu chỉ là gợi ý, nhiều khi đánh lừa.
 
-> **Quy tắc vàng:** Nhìn vào **âm** — không phải chữ cái. Đọc to từ đó, nghe âm đầu tiên là gì.
-
----
-
-## Tại sao quan trọng
-
-Lỗi "a apple" hoặc "an university" thuộc Grammatical Range and Accuracy trong IELTS Speaking và Writing. Điểm được đánh giá trên toàn bộ phần thể hiện, không có mức trừ cố định cho từng lỗi này. Chữ cái và âm không phải lúc nào cũng khớp nhau.
-
----
+<!-- learning-block: a-an-fig-pairs -->
 
 <!-- anchor: articles-a-an-sound-rules.core.sound-not-letter -->
-## QUY TẮC CỐT LÕI: ÂM ĐẦU, KHÔNG PHẢI CHỮ CÁI ĐẦU
+## Quy tắc cốt lõi: nghe âm đầu, không nhìn chữ đầu
 
-### Dùng AN khi từ tiếp theo bắt đầu bằng âm nguyên âm
+| Dùng | Khi âm đầu là | Ví dụ |
+|------|---------------|-------|
+| **an** | nguyên âm | *an apple, an egg, an idea, an orange, an umbrella* |
+| **a** | phụ âm | *a book, a car, a table, a university, a one-day trip* |
 
-Ví dụ âm đầu: apple /æ/, egg /e/, idea /aɪ/, orange /ɒ/ trong Anh Anh, umbrella /ʌ/. Các chữ a, e, i, o, u là chữ viết, không phải danh sách đầy đủ các âm nguyên âm tiếng Anh.
+Các chữ a, e, i, o, u là chữ viết. Điều quyết định là âm khi đọc. Vì vậy cùng chữ u mà có *an umbrella* (/ʌ/) và *a university* (/j/).
 
-- **an** apple, **an** egg, **an** idea, **an** orange, **an** umbrella
-- **an** argument, **an** elevator, **an** island, **an** option, **an** update
+### Xét từ đứng ngay sau, kể cả tính từ
 
-### Dùng A khi từ tiếp theo bắt đầu bằng phụ âm
+A/an đi theo âm của **từ đứng liền sau**, không phải theo danh từ chính:
 
-- **a** book, **a** car, **a** dog, **a** flower, **a** table
+- ***an** old house* nhưng ***a** small house*
+- ***a** young engineer* nhưng ***an** engineer*
+- ***an** important reason* nhưng ***a** major reason*
 
-Đây là phần đơn giản. Khó khăn xảy ra khi chữ cái và âm không khớp.
+## Chữ u, e, o đọc thành phụ âm
 
----
+Một số từ viết bằng nguyên âm nhưng đọc bắt đầu bằng phụ âm /j/ hoặc /w/, nên dùng **a**:
 
-## PHẦN 1: CHỮ "U" — Đọc như /j/ (y) → dùng A
+| Chữ đầu | Âm đầu | Ví dụ |
+|---------|--------|-------|
+| u đọc /juː/ | /j/ | *a university, a unique chance, a useful tool, a uniform, a user* |
+| eu đọc /jʊə/ hoặc /jɔː/ | /j/ | *a European country, a euro coin* |
+| o trong one, once | /w/ | *a one-way ticket, a once-in-a-lifetime trip* |
 
-Một số từ bắt đầu bằng chữ **U** nhưng phát âm là **/juː/** — tức là bắt đầu bằng âm phụ âm /j/ (như chữ Y). Những từ này dùng **A**, không phải **AN**.
-
-| Từ | Phát âm | Dùng |
-|----|---------|------|
-| university | /ˌjuːnɪˈvɜːsɪti/ | **a** university |
-| union | /ˈjuːniən/ | **a** union |
-| united | /juːˈnaɪtɪd/ | **a** united effort |
-| unique | /juːˈniːk/ | **a** unique opportunity |
-| useful | /ˈjuːsfəl/ | **a** useful tool |
-| user | /ˈjuːzər/ | **a** user |
-| uniform | /ˈjuːnɪfɔːm/ | **a** uniform |
-| unit | /ˈjuːnɪt/ | **a** unit |
-| URL | (nếu đọc từng chữ /juː-ɑːr-ɛl/) | **a** URL |
-
-**Ví dụ câu:**
-
-- She studied at **a** university in Hanoi.
-- This is **a** unique chance to improve your skills.
-- It is **a** useful reference guide for IELTS candidates.
-
----
+So sánh với từ có cùng chữ cái mà đọc bằng nguyên âm: *an unusual idea* (/ʌ/), *an economy* (/ɪ/), *an open question* (/əʊ/).
 
 <!-- anchor: articles-a-an-sound-rules.h-silent-vs-pronounced -->
-## PHẦN 2: CHỮ "H" — Câm hay không câm?
+## Chữ h: câm hay được đọc
 
-Một số từ bắt đầu bằng **H** nhưng chữ H không được đọc (silent H). Những từ này bắt đầu bằng nguyên âm khi đọc → dùng **AN**.
+Phần lớn từ bắt đầu bằng h có đọc /h/, nên dùng **a**: *a hotel, a hospital, a house, a holiday, a history lesson*.
 
-### Dùng AN — chữ H câm:
+Một nhóm nhỏ từ có **h câm**, âm đầu là nguyên âm, nên dùng **an**:
 
-| Từ | Phát âm | Dùng |
-|----|---------|------|
-| hour | /ˈaʊər/ | **an** hour |
-| honest | /ˈɒnɪst/ | **an** honest person |
-| honour | /ˈɒnər/ | **an** honour |
-| heir | /eər/ | **an** heir |
-| herb | /ɝːb/ *(cách đọc thường gặp trong Anh Mỹ, không có /h/)* | **an** herb |
+- ***an** hour*, ***an** honest person*, ***an** honour*, ***an** heir*
+- Từ ghép từ các gốc này cũng vậy: *an hourly rate*, *an honorary degree*.
 
-- I waited for **an** hour.
-- She is **an** honest and hardworking student.
-- It is **an** honour to meet you.
+Hai trường hợp phụ thuộc cách đọc:
 
-### Dùng A — chữ H được đọc:
+- *herb*: tiếng Anh Mỹ thường không đọc h nên nói *an herb*; tiếng Anh Anh đọc h nên nói *a herb*.
+- *historic*: cách phổ biến hiện nay là *a historic event* vì h được đọc. *An historic* vẫn gặp trong văn trang trọng kiểu cũ, bạn không cần dùng.
 
-| Từ | Phát âm | Dùng |
-|----|---------|------|
-| hotel | /həʊˈtel/ | **a** hotel |
-| hospital | /ˈhɒspɪtəl/ | **a** hospital |
-| house | /haʊs/ | **a** house |
-| history | /ˈhɪstəri/ | **a** history lesson |
-| hand | /hænd/ | **a** hand |
-| herb | /hɜːb/ *(cách đọc thường gặp trong Anh Anh)* | **a** herb |
-
-> **Mẹo:** Nếu bạn có thể nghe tiếng "h" rõ khi đọc từ → dùng **a**. Nếu không nghe thấy → dùng **an**.
-
----
-
-## PHẦN 3: CHỮ "O" — Một số từ bắt đầu bằng /w/
-
-Chữ **O** đôi khi phát âm là /wʌ/ (giống "wuh") → phụ âm → dùng **A**.
-
-| Từ | Phát âm | Dùng |
-|----|---------|------|
-| one | /wʌn/ | **a** one-day trip |
-| once | /wʌns/ | **a** once-in-a-lifetime experience |
-| one-sided | /wʌn-saɪdɪd/ | **a** one-sided argument |
-
-- **A** one-day workshop was held at the conference centre.
-- It was **a** one-in-a-million opportunity.
-
-So sánh: "**an** open-book exam" (O đọc là nguyên âm /əʊ/)
-
----
+Mẹo: nếu nghe rõ hơi /h/ khi đọc thì dùng a.
 
 <!-- anchor: articles-a-an-sound-rules.initialisms-and-letters -->
-## PHẦN 4: TỪ VIẾT TẮT VÀ CHỮ CÁI ĐƠN
+## Chữ viết tắt và con số
 
-Với chữ viết tắt, quy tắc vẫn dựa trên **âm của chữ đầu tiên khi đọc to**.
+Với chữ viết tắt đọc từng chữ cái, xét **tên của chữ cái đầu**. Các chữ F, H, L, M, N, R, S, X có tên bắt đầu bằng nguyên âm (/ef/, /eɪtʃ/, /el/, /em/, /en/, /ɑː/, /es/, /eks/), nên dùng **an**:
 
-### Các chữ cái đọc bắt đầu bằng nguyên âm → AN:
+- ***an** MBA, **an** NGO, **an** MRI scan, **an** X-ray, **an** SMS*
 
-| Viết tắt | Đọc là | Dùng |
-|---------|--------|------|
-| MBA | /em-biː-eɪ/ | **an** MBA |
-| MP | /em-piː/ | **an** MP (Member of Parliament) |
-| NGO | /en-dʒiː-əʊ/ | **an** NGO |
-| FAQ | /ef-eɪ-kjuː/ (đọc từng chữ) | **an** FAQ |
-| X-ray | /eks-reɪ/ | **an** X-ray |
-| MRI | /em-ɑːr-aɪ/ | **an** MRI scan |
-| SMS | /es-em-es/ | **an** SMS |
+Chữ U có tên /juː/, các chữ như B, C, P có tên bắt đầu bằng phụ âm, nên dùng **a**:
 
-### Các chữ cái đọc bắt đầu bằng phụ âm → A:
+- ***a** UN report, **a** CV, **a** PDF file, **a** BBC journalist*
 
-| Viết tắt | Đọc là | Dùng |
-|---------|--------|------|
-| UN | /juː-en/ | **a** UN resolution |
-| URL | /juː-ɑːr-el/ | **a** URL |
-| PDF | /piː-diː-ef/ | **a** PDF |
-| CV | /siː-viː/ | **a** CV |
+Chữ viết tắt đọc như một từ thì xét âm của từ đó: *NATO* đọc /ˈneɪtəʊ/, nên nói *a NATO member*.
 
-**Ví dụ:**
+Con số cũng vậy: *an 8* (eight /eɪt/), *an 18-year-old student*, *an 11-hour flight*, nhưng *a 7*, *a 5-star hotel*.
 
-- She completed **an** MBA at a top business school.
-- **An** NGO was set up to address the issue of child poverty.
-- He attached **a** PDF to the email.
-- They passed **a** UN resolution on climate change.
+## Lỗi người Việt hay gặp
 
-Nếu FAQ được đọc như một từ /fæk/, dùng **a FAQ**. Bài tập dùng cách đọc được ghi trong đề. Tương tự, **a historic event** là mẫu trung tính khi /h/ được phát âm; cách dùng **an historic** có thể xuất hiện theo cách đọc và văn phong, không phải quy tắc mọi từ viết H đều dùng a.
+### Lỗi 1: Nhìn chữ u rồi chọn an
 
----
+- **Sai:** *It was an unique experience.*
+- **Đúng:** *It was **a** unique experience.*
+- **Vì sao:** Unique đọc /juːˈniːk/, âm đầu /j/ là phụ âm.
 
-## PHẦN 5: CHỮ "E" — Vẫn phải xét âm đầu
+### Lỗi 2: Quên h câm
 
-Nhiều từ bắt đầu bằng **E** có âm đầu nguyên âm và dùng **AN**:
+- **Sai:** *The bus was a hour late.*
+- **Đúng:** *The bus was **an** hour late.*
+- **Vì sao:** Hour đọc /ˈaʊə/, không có âm /h/.
 
-- **an** economy, **an** education system, **an** effective solution
-- **an** example, **an** expert, **an** elderly person
-- **an** EU country (/iː-juː/ — chữ E đọc là /iː/ → AN)
+### Lỗi 3: Đọc chữ viết tắt theo kiểu tiếng Việt
 
-Nhưng **a European country**, **a euro** bắt đầu bằng phụ âm /j/. Chính âm đầu quyết định, không phải chữ E.
+- **Sai:** *I'm doing a MA in linguistics.*
+- **Đúng:** *I'm doing **an** MA in linguistics.*
+- **Vì sao:** Trong tiếng Anh, M đọc là /em/. Người Việt hay đọc "mờ" nên chọn a theo thói quen.
 
----
+### Lỗi 4: Chọn theo danh từ, quên tính từ đứng trước
 
-## Bảng tổng hợp các trường hợp hay nhầm
+- **Sai:** *She is an excellent teacher and a experienced one.*
+- **Đúng:** *She is **an** excellent teacher and **an** experienced one.*
+- **Vì sao:** Từ ngay sau a/an là *experienced*, âm đầu /ɪ/ là nguyên âm.
 
-| Từ | Sai thường gặp | Đúng | Lý do |
-|----|---------------|------|-------|
-| university | ~~an~~ university | **a** university | /j/ ở đầu |
-| hour | ~~a~~ hour | **an** hour | H câm, đọc /aʊ/ |
-| honest | ~~a~~ honest | **an** honest | H câm, đọc /ɒ/ |
-| one-day | ~~an~~ one-day | **a** one-day | O đọc /wʌ/ |
-| MBA | ~~a~~ MBA | **an** MBA | M đọc /em/ |
-| European | ~~an~~ European | **a** European | /j/ ở đầu |
-| unique | ~~an~~ unique | **a** unique | /j/ ở đầu |
-| X-ray | ~~a~~ X-ray | **an** X-ray | X đọc /eks/ |
+## Dùng trong IELTS
 
----
+### Speaking
 
-## Lỗi thường gặp của người Việt
+Nói nhanh dễ trượt a/an, nhất là với con số và tên kỳ thi:
 
-### Lỗi 1: Nhìn chữ cái thay vì nghe âm
+- *I took **an** IELTS course last summer.* (IELTS đọc /ˈaɪelts/)
+- *I got **an** 8 in Listening, but my Writing score was lower.*
+- *It takes me about **an** hour to get to work, so I usually listen to **a** podcast on the bus.*
 
-- ❌ "She studied at **an** university."
-- ✅ "She studied at **a** university." *(U đọc là /j/)*
+### Writing
 
-### Lỗi 2: Quên rằng H có thể câm
+Các danh từ hay gặp trong Task 2 có âm đầu dễ nhầm:
 
-- ❌ "He waited for **a** hour."
-- ✅ "He waited for **an** hour."
+- *Having **a** university degree no longer guarantees **a** well-paid job.*
+- *Each student should spend at least **an** hour a day on reading.*
+- *Joining **a** European exchange programme is **a** useful experience for young people.*
 
-### Lỗi 3: Không để ý đến adjective đứng trước noun
+## Tự kiểm tra
 
-Khi có tính từ trước danh từ, a/an phụ thuộc vào âm của **tính từ**, không phải danh từ:
+<!-- learning-block: a-an-check-1 -->
 
-- **an** old man *(old bắt đầu bằng /ɒ/)*
-- **a** young man *(young bắt đầu bằng /j/)*
-- **an** important factor *(important bắt đầu bằng /ɪ/)*
-- **a** major factor *(major bắt đầu bằng /m/)*
+<!-- learning-block: a-an-check-2 -->
 
----
+<!-- learning-block: a-an-check-3 -->
 
-## Bài tập luyện
+**Câu 4. Điền a hoặc an, viết ra giấy trước rồi mới đọc đáp án.**
 
-### Điền A hoặc AN
+*She has ___ honours degree, ___ one-year work visa and ___ offer from ___ US company.*
 
-1. She is ___ honest and dedicated employee.
-2. He took ___ one-hour break after lunch.
-3. This is ___ unique solution to ___ old problem.
-4. She completed ___ MBA and then worked for ___ NGO.
-5. It is ___ honour to be invited to ___ European summit.
-6. He spent ___ hour reading ___ useful article.
-7. They launched ___ new product — ___ innovative device designed for ___ urban market.
-8. This represents ___ historic achievement for ___ united team. (Đọc historic với /h/ ở đầu.)
-
-### Đáp án
-
-1. an | 2. a | 3. a / an | 4. an / an | 5. an / a | 6. an / a | 7. a / an / an | 8. a / a
-
----
-
-## Tóm tắt nhanh
-
-```
-QUY TẮC: Dựa trên ÂM đầu tiên, không phải chữ cái đầu.
-
-AN khi từ tiếp theo bắt đầu bằng NGUYÊN ÂM khi đọc:
-  an apple, an egg, an hour (H câm), an MBA (M đọc /em/)
-
-A khi từ tiếp theo bắt đầu bằng PHỤ ÂM khi đọc:
-  a book, a university (U đọc /j/), a one-day (O đọc /w/)
-  a European (E đọc /j/), a unique (U đọc /j/)
-
-TRƯỜNG HỢP ĐẶC BIỆT:
-  H câm → AN: an hour, an honest, an heir
-  U /j/ → A: a university, a union, a unique
-  O /w/ → A: a one-day trip
-  Chữ cái đọc bắt đầu bằng nguyên âm → AN: an MBA, an NGO, an X-ray
-
-MẸO: Đọc to → nghe âm đầu → quyết định.
-```
+Đáp án: *an honours degree* (h câm); *a one-year work visa* (one đọc /wʌn/); *an offer* (âm /ɒ/); *a US company* (U đọc /juː/).

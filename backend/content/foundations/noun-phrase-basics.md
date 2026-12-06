@@ -2,9 +2,7 @@
 title: Noun Phrase Basics — Cấu trúc cụm danh từ cơ bản
 slug: noun-phrase-basics
 category: foundations
-summary: 'Cụm danh từ (noun phrase) là đơn vị ngữ pháp quan trọng nhất trong tiếng Anh. Cấu trúc đầy đủ gồm determiner + adjective(s) + noun + modifier. Người Việt thường sắp xếp sai thứ tự, thiếu mạo từ, hoặc dùng danh từ đơn lẻ thay vì noun phrase đầy đủ. Bài này xây dựng từ đơn giản đến phức tạp với nhiều ví dụ thực tế.
-
-  '
+summary: 'Cụm danh từ gồm từ hạn định, tính từ, danh từ chính và phần bổ nghĩa đứng sau. Tiếng Việt đặt bổ ngữ sau danh từ, tiếng Anh đặt phần lớn bổ ngữ trước danh từ, nên người Việt hay đảo thứ tự, quên mạo từ hoặc thêm s vào danh từ đứng trước. Bài đi từ cụm ngắn tới cụm dài dùng được trong Writing và Speaking.'
 level: beginner
 tags:
 - foundations
@@ -32,7 +30,7 @@ compare_with:
 - articles
 order: 18
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: beginner
 band_relevance:
 - '5.0'
@@ -51,395 +49,294 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: noun-phrase-basics.tai-sao-quan-trong
-    location: '## Tại sao quan trọng'
+    location: '### Vì sao người Việt hay đặt sai'
     type: section
   - id: noun-phrase-basics.phan-1-thanh-phan-cua-noun-phrase
-    location: '## PHẦN 1: THÀNH PHẦN CỦA NOUN PHRASE'
+    location: '## Thành phần của noun phrase'
     type: section
   - id: noun-phrase-basics.phan-2-build-up-tu-don-gian-den-phuc-tap
-    location: '## PHẦN 2: BUILD-UP TỪ ĐƠN GIẢN ĐẾN PHỨC TẠP'
+    location: '## Từ cụm ngắn đến cụm dài'
     type: section
   - id: noun-phrase-basics.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
   - id: noun-phrase-basics.bai-tap-luyen
-    location: '## Bài tập luyện'
+    location: '## Tự kiểm tra'
     type: section
+learning_blocks:
+  - id: noun-phrase-basics-fig-structure
+    type: figure
+    figure: noun-phrase
+    title: Một cụm danh từ đầy đủ
+    caption_vi: các từ bổ nghĩa ngắn đứng trước danh từ chính; cụm dài đứng sau
+    alt_vi: Cụm the two most important economic issues in the country. Danh từ chính là issues. Đứng trước là the (từ hạn định), two (số đếm), most important (tính từ chỉ đánh giá ở dạng so sánh nhất) và economic (tính từ phân loại). Đứng sau là cụm giới từ in the country.
+    lang: en
+    head: issues
+    before:
+      - text: the
+        label_vi: từ hạn định
+      - text: two
+        label_vi: số đếm
+      - text: most important
+        label_vi: đánh giá
+      - text: economic
+        label_vi: phân loại
+    after:
+      - text: in the country
+  - id: noun-phrase-basics-fig-errors
+    type: figure
+    figure: error-pair
+    title: Hai lỗi do dịch từng chữ từ tiếng Việt
+    alt_vi: Hai cặp câu sai và đúng. This is a problem serious sửa thành This is a serious problem. They built a cars factory sửa thành They built a car factory.
+    lang: en
+    pairs:
+      - wrong:
+          before: "This is"
+          error: "a problem serious"
+        right:
+          before: "This is"
+          fix: "a serious problem"
+        reason_vi: Tính từ đứng trước danh từ nó bổ nghĩa.
+      - wrong:
+          before: "They built"
+          error: "a cars factory"
+        right:
+          before: "They built"
+          fix: "a car factory"
+        reason_vi: Danh từ đứng trước làm bổ ngữ thường ở dạng số ít.
+  - id: noun-phrase-basics-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Thứ tự tính từ
+    prompt: My grandmother has ___ in her kitchen.
+    options:
+      - text: a wooden beautiful old table
+        feedback: Chưa đúng. Tính từ chỉ chất liệu (wooden) đứng sát danh từ, sau tính từ đánh giá và tuổi.
+      - text: a beautiful old wooden table
+        feedback: Đúng. Đánh giá (beautiful), tuổi (old), chất liệu (wooden), rồi tới danh từ.
+      - text: an old beautiful wooden table
+        feedback: Chưa đúng. Tính từ đánh giá (beautiful) thường đứng trước tính từ chỉ tuổi (old).
+    correct_index: 1
+    kp_anchor: noun-phrase-basics.phan-1-thanh-phan-cua-noun-phrase
+  - id: noun-phrase-basics-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Danh từ bổ nghĩa cho danh từ
+    prompt: Many international students live in the ___ near the campus.
+    options:
+      - text: students dormitory
+        feedback: Chưa đúng. Danh từ đứng trước làm bổ ngữ thường ở dạng số ít.
+      - text: dormitory students
+        feedback: Chưa đúng. Danh từ chính (dormitory) phải đứng cuối cụm.
+      - text: student dormitory
+        feedback: Đúng. Student bổ nghĩa cho dormitory và ở dạng số ít.
+    correct_index: 2
+    kp_anchor: noun-phrase-basics.loi-thuong-gap
+  - id: noun-phrase-basics-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Bổ ngữ đứng sau danh từ
+    prompt: The government has announced a plan ___ traffic in the city centre.
+    options:
+      - text: to reduce
+        feedback: Đúng. To + V đứng sau danh từ plan để nói kế hoạch nhằm làm gì.
+      - text: reduce
+        feedback: Chưa đúng. Sau danh từ plan không dùng V nguyên mẫu trơn.
+      - text: reduced
+        feedback: Chưa đúng. Reduced traffic là một cụm khác; ở đây cần nói mục đích của kế hoạch.
+    correct_index: 0
+    kp_anchor: noun-phrase-basics.phan-2-build-up-tu-don-gian-den-phuc-tap
 ---
 
 <!-- anchor: noun-phrase-basics.tom-tat -->
 ## Tóm tắt
 
+Đọc bài này khi bạn viết được từng từ đúng nhưng ghép thành cụm lại nghe lạ, ví dụ *a problem serious* hay *the countries economy*. Cụm danh từ có khung sau, và thường chỉ dùng 2 đến 3 phần cùng lúc.
+
 ```
-CẤU TRÚC CỤM DANH TỪ ĐẦY ĐỦ:
-
-[Determiner] + [Adjective(s)] + NOUN + [Post-modifier]
-
-Ví dụ đầy đủ:
-the  →  two  →  most  →  important  →  economic  →  issues  →  in the country
-(det)  (num)  (suprl)  (opinion)    (classifier)  (noun)     (prepositional phrase)
+[Từ hạn định] + [Tính từ] + DANH TỪ CHÍNH + [Bổ ngữ đứng sau]
+the             most important economic   issues   in the country
 ```
 
----
+<!-- learning-block: noun-phrase-basics-fig-structure -->
 
 <!-- anchor: noun-phrase-basics.tai-sao-quan-trong -->
-## Tại sao quan trọng
+### Vì sao người Việt hay đặt sai
 
-Người Việt thường dịch thẳng từ tiếng Việt sang tiếng Anh khi xây dựng cụm danh từ. Tiếng Việt đặt bổ ngữ **sau** danh từ ("vấn đề quan trọng nhất"), còn tiếng Anh đặt **trước** ("the most important issue"). Thiếu mạo từ, sai thứ tự tính từ, hoặc thiếu số nhiều làm câu văn nghe rất không tự nhiên — dù nội dung đúng.
-
----
+Tiếng Việt đặt bổ ngữ **sau** danh từ: "vấn đề quan trọng nhất". Tiếng Anh đặt tính từ **trước**: *the most important issue*. Dịch từng chữ sẽ dễ sai thứ tự, quên mạo từ hoặc quên số nhiều. Nội dung vẫn đúng nhưng câu nghe không tự nhiên.
 
 <!-- anchor: noun-phrase-basics.phan-1-thanh-phan-cua-noun-phrase -->
-## PHẦN 1: THÀNH PHẦN CỦA NOUN PHRASE
+## Thành phần của noun phrase
 
-### Vị trí trước danh từ (pre-modifiers):
+### Từ hạn định (determiner)
 
-```
-[Determiner] + [Number] + [Superlative/comparative] + [Opinion] + [Size/Age] 
-+ [Shape] + [Colour] + [Origin/Nationality] + [Material] + [Classifier] + NOUN
-```
-
-Không phải lúc nào cũng có đủ tất cả — thường chỉ dùng 2–3 thành phần.
-
-### 1.1 Determiner (bắt buộc nếu danh từ là singular countable)
-
-Determiner xác định danh từ là cụ thể hay chung chung, số ít hay nhiều:
+Danh từ đếm được số ít bắt buộc có từ hạn định. Từ hạn định cho biết danh từ là cụ thể hay chung chung, số ít hay số nhiều.
 
 | Loại | Ví dụ |
 |------|-------|
-| **Mạo từ** | a, an, the |
-| **Chỉ thị** | this, that, these, those |
-| **Sở hữu** | my, your, his, her, its, our, their |
-| **Số lượng** | some, any, no, each, every, both, all, either |
-| **Số đếm** | one, two, three... |
-| **Thứ tự** | first, second, last, next |
+| Mạo từ | a, an, the |
+| Chỉ định | this, that, these, those |
+| Sở hữu | my, your, his, her, its, our, their |
+| Số lượng | some, any, no, each, every, both, all, several |
+| Số đếm, số thứ tự | one, two; first, second, last, next |
 
-- **The** project → dự án cụ thể đã biết
-- **This** decision → quyết định vừa đề cập
-- **Several** factors → một số yếu tố
-- **Every** student → mỗi học sinh (không có số nhiều)
+- ***The** project*: dự án cụ thể đã biết.
+- ***This** decision*: quyết định vừa nhắc tới.
+- ***Several** factors*: một vài yếu tố.
+- ***Every** student*: mỗi học sinh. Sau every dùng danh từ số ít.
 
-### 1.2 Adjective(s) — trước danh từ
+### Tính từ đứng trước danh từ
 
-Thứ tự tính từ trong tiếng Anh theo quy tắc **OSASCOMP** (Opinion → Size → Age → Shape → Colour → Origin → Material → Purpose/Classifier):
+Khi có nhiều tính từ, thứ tự thường gặp là:
 
 ```
-Opinion → Size → Age → Shape → Colour → Origin → Material → Noun
+Đánh giá → Kích thước → Tuổi → Hình dạng → Màu → Nguồn gốc → Chất liệu → Phân loại → DANH TỪ
 ```
 
-| Thứ tự | Loại | Ví dụ |
-|--------|------|-------|
-| 1 | Opinion | beautiful, interesting, important, terrible |
-| 2 | Size | large, small, tiny, huge |
-| 3 | Age | young, old, ancient, modern |
-| 4 | Shape | round, square, long, flat |
-| 5 | Colour | red, blue, dark, bright |
-| 6 | Origin | French, Vietnamese, urban, rural |
-| 7 | Material | wooden, steel, plastic, stone |
-| 8 | Classifier/Purpose | economic, medical, environmental, cooking |
+| Loại | Ví dụ |
+|------|-------|
+| Đánh giá (opinion) | beautiful, interesting, terrible |
+| Kích thước (size) | large, small, huge |
+| Tuổi (age) | young, old, modern |
+| Hình dạng (shape) | round, square, flat |
+| Màu (colour) | red, dark, bright |
+| Nguồn gốc (origin) | French, Vietnamese, Japanese |
+| Chất liệu (material) | wooden, steel, plastic |
+| Phân loại (classifier) | economic, medical, urban, rural |
 
-**Ví dụ từng bước:**
+Tính từ phân loại (economic, urban) cho biết danh từ thuộc loại nào, nên đứng sát danh từ nhất.
 
-- a **problem** *(chỉ có danh từ)*
-- a **serious** problem *(opinion)*
-- a **serious economic** problem *(+ classifier)*
-- a **serious long-term economic** problem *(+ age/duration)*
-- **the** serious long-term economic problems *(+ determiner, số nhiều)*
+- *an **important environmental** issue*
+- *a **large urban** population*
+- *the **old wooden** bridge*
+- *a **beautiful French** painting*
 
-Thêm ví dụ thực tế:
-
-- an **important environmental** issue
-- a **large urban** population
-- the **old wooden** bridge
-- a **beautiful French** painting
-- a **small circular** table
-
-> **Ít dùng hơn 3 tính từ** trong một cụm — quá nhiều nghe nặng nề.
-
----
+Một cụm hiếm khi cần quá ba tính từ; nhiều hơn sẽ nặng nề.
 
 <!-- anchor: noun-phrase-basics.phan-2-build-up-tu-don-gian-den-phuc-tap -->
-## PHẦN 2: BUILD-UP TỪ ĐƠN GIẢN ĐẾN PHỨC TẠP
+## Từ cụm ngắn đến cụm dài
 
-### Level 1 — Chỉ có danh từ:
+| Bước | Ví dụ |
+|------|-------|
+| Danh từ | *problems* |
+| + từ hạn định | ***some** problems* |
+| + tính từ | *some **serious** problems* |
+| + nhiều tính từ | *some serious **long-term economic** problems* |
+| + bổ ngữ đứng sau | *some serious long-term economic problems **facing developing countries*** |
 
-- students
-- problems
-- technology
+Thêm hai chuỗi khác:
 
-### Level 2 — Determiner + noun:
+- *the students → the international students → the highly motivated international students **in this programme***
+- *this technology → this digital technology → this rapidly developing digital technology **which is transforming education***
 
-- **the** students
-- **some** problems
-- **this** technology
+## Bổ ngữ đứng sau danh từ
 
-### Level 3 — Determiner + adjective + noun:
+Thông tin dài thì đặt sau danh từ. Có bốn dạng hay gặp.
 
-- **the** international students
-- **some** serious problems
-- **this** advanced technology
+**Cụm giới từ:** *the president **of the country***, *students **from rural areas***, *an increase **in unemployment***, *a solution **to this issue***.
 
-### Level 4 — Determiner + adjective(s) + noun:
+**Mệnh đề quan hệ:** *the students **who passed the exam***, *the policy **that was introduced last year***, *a situation **which requires immediate attention***.
 
-- **the** highly motivated international students
-- **some** serious long-term economic problems
-- **this** rapidly developing digital technology
+**Cụm V-ing hoặc V3:** *the problems **facing young people today***, *a solution **proposed by the committee***, *the data **collected over three years***.
 
-### Level 5 — Đầy đủ với post-modifier:
+**To + V:** *an opportunity **to improve***, *the ability **to communicate effectively***, *a plan **to address this issue***.
 
-- **the** highly motivated international students **in this programme**
-- **some** serious long-term economic problems **facing developing countries**
-- **this** rapidly developing digital technology **which is transforming education**
+## Danh từ bổ nghĩa cho danh từ
 
----
+Tiếng Anh dùng được một danh từ đặt trước danh từ khác để bổ nghĩa: *education system* (hệ thống giáo dục), *government policy* (chính sách của chính phủ), *job market* (thị trường việc làm), *water supply* (nguồn cung nước), *city centre* (trung tâm thành phố).
 
-## PHẦN 3: POST-MODIFIERS — Bổ ngữ sau danh từ
+Danh từ đứng trước thường ở dạng số ít: *a **car** factory*, *a **book**shop*. Một số tổ hợp cố định dùng số nhiều: *sports facilities*, *sales figures*, *admissions office*. *Students' dormitory* là sở hữu cách số nhiều, khác cấu trúc với *student dormitory*.
 
-Khi thông tin quá dài để đặt trước, dùng bổ ngữ sau danh từ:
-
-### Prepositional phrase (giới từ + cụm):
+## Lượng từ trong cụm danh từ
 
 ```
-noun + [preposition + noun/pronoun/noun phrase]
+most / many / some / all + of + the / my / these + danh từ
 ```
 
-- the president **of the country**
-- students **from rural areas**
-- an increase **in unemployment**
-- problems **with the current system**
-- a solution **to this issue**
+- ***Most of the** students in my class* (một nhóm cụ thể)
+- ***Many of these** problems*
+- ***A number of** factors*, ***the majority of** respondents*
 
-### Relative clause (mệnh đề quan hệ):
-
-```
-noun + [who/which/that + verb...]
-```
-
-- the students **who passed the exam**
-- the policy **that was introduced last year**
-- a situation **which requires immediate attention**
-- the factor **that contributes most to this problem**
-
-### Participial phrase (V-ing hoặc V-pp):
-
-```
-noun + [V-ing / V3 + ...]
-```
-
-- the problems **facing young people today**
-- a solution **proposed by the committee**
-- the data **collected over three years**
-- countries **experiencing rapid urbanisation**
-
-### To-infinitive phrase:
-
-```
-noun + [to + verb ...]
-```
-
-- an opportunity **to improve**
-- the ability **to communicate effectively**
-- a plan **to address this issue**
-- the need **to reform the system**
-
----
-
-## PHẦN 4: NOUN MODIFIERS (danh từ bổ nghĩa cho danh từ)
-
-Tiếng Anh cho phép dùng danh từ để bổ nghĩa cho danh từ khác — đặt **trước** danh từ chính:
-
-```
-[noun modifier] + noun
-```
-
-| Cụm | Nghĩa |
-|-----|-------|
-| **education** system | hệ thống giáo dục |
-| **government** policy | chính sách chính phủ |
-| **health care** reform | cải cách y tế |
-| **climate change** effects | tác động của biến đổi khí hậu |
-| **city** centre | trung tâm thành phố |
-| **water** supply | nguồn cung nước |
-| **job** market | thị trường việc làm |
-| **tax** system | hệ thống thuế |
-
-> **Lưu ý:** Noun modifier thường ở dạng số ít; đây là mặc định, không phải lệnh cấm mọi dạng -s:
->
-> - ❌ "a cars factory" → ✅ "a **car** factory"
-> - ❌ "a books store" → ✅ "a **book** store"
-> - ❌ "a problems solution" → ✅ "a **problem** solution"
-> Tổ hợp cố định có thể dùng số nhiều: **sports facilities**, **sales figures**, **admissions office**. **Students' dormitory** là sở hữu cách số nhiều, khác với noun modifier **student dormitory**.
-
----
-
-## PHẦN 5: QUANTIFIER + NOUN PHRASE
-
-Quantifier đứng trước determiner hoặc thay thế determiner:
-
-### Quantifier + of + the/my/this + noun:
-
-```
-all / most / some / many / a number / the majority + of + [determiner] + noun
-```
-
-- **all the** students
-- **most of the** population
-- **some of my** ideas
-- **many of these** problems
-- **a number of** factors
-- **the majority of** respondents
-- **a minority of** cases
-
-> So sánh:
->
-> - "**Most** students..." *(most không có "of" + danh từ không có "the")* — dùng khi nói chung
-> - "**Most of the** students..." *(most of the + danh từ cụ thể)* — dùng khi nói về nhóm cụ thể
-
----
+So sánh: *Most students* nói về học sinh nói chung; *most of the students* nói về một nhóm đã xác định.
 
 <!-- anchor: noun-phrase-basics.loi-thuong-gap -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: Sắp xếp tính từ sai thứ tự
+<!-- learning-block: noun-phrase-basics-fig-errors -->
 
-- ❌ "a **wooden beautiful** table"
-- ✅ "a **beautiful wooden** table" *(opinion trước material)*
+### Lỗi 1: Đặt tính từ sau danh từ
 
-- ❌ "a **French old** building"
-- ✅ "an **old French** building" *(age trước origin)*
+- **Sai:** *It is a problem serious.* / *We discussed the factors economic.*
+- **Đúng:** *It is a **serious** problem.* / *We discussed the **economic** factors.*
+- **Vì sao:** Tính từ đứng trước danh từ. Thói quen "vấn đề nghiêm trọng" của tiếng Việt kéo tính từ ra sau.
 
-- ❌ "a **urban large** area"
-- ✅ "a **large urban** area" *(size trước classifier)*
+### Lỗi 2: Sắp xếp tính từ sai thứ tự
 
-### Lỗi 2: Thiếu determiner trước singular countable noun
+- **Sai:** *a wooden beautiful table* / *a French old building*
+- **Đúng:** *a **beautiful wooden** table* / *an **old French** building*
+- **Vì sao:** Đánh giá đứng trước chất liệu; tuổi đứng trước nguồn gốc. Lưu ý mạo từ đổi theo từ đứng ngay sau nó: *an old*.
 
-- ❌ "She is **student**."
-- ✅ "She is **a student**."
+### Lỗi 3: Thiếu từ hạn định trước danh từ đếm được số ít
 
-- ❌ "**Problem** with this approach is clear."
-- ✅ "**The problem** with this approach is clear."
+- **Sai:** *She is student.* / *Problem with this approach is clear.*
+- **Đúng:** *She is **a** student.* / ***The** problem with this approach is clear.*
+- **Vì sao:** Danh từ đếm được số ít không đứng một mình.
 
-### Lỗi 3: Thêm "s" vào noun modifier
+### Lỗi 4: Thêm s vào danh từ đứng trước, hoặc quên dấu sở hữu
 
-- ❌ "a **students** dormitory"
-- ✅ "a **student** dormitory"
+- **Sai:** *a students dormitory* / *the countries economy*
+- **Đúng:** *a **student** dormitory* / *the **country's** economy* (hoặc *the national economy*)
+- **Vì sao:** Danh từ làm bổ ngữ thường số ít. Muốn nói "của đất nước" thì dùng sở hữu cách, không chỉ thêm s.
 
-- ❌ "the **countries** economy"
-- ✅ "the **country's** economy", "the **national** economy", hoặc "the **economy of the country**" là các mẫu tự nhiên trong ngữ cảnh chung này.
+### Lỗi 5: Dùng the khi nói chung
 
-### Lỗi 4: Đặt tính từ sau danh từ (ảnh hưởng của tiếng Việt)
+- **Sai:** *The technology is changing our lives.* (khi muốn nói công nghệ nói chung)
+- **Đúng:** ***Technology** is changing our lives.* / *The technology **that we use today** is changing our lives.*
+- **Vì sao:** Danh từ không đếm được nói chung không cần the. Khi có bổ ngữ phía sau làm nó cụ thể thì dùng the.
 
-- ❌ "a problem **serious**"
-- ✅ "a **serious** problem"
+## Dùng trong IELTS
 
-- ❌ "the factors **economic**"
-- ✅ "the **economic** factors"
+### Writing Task 2 · thêm chi tiết có căn cứ
 
-### Lỗi 5: Dùng "the" với noun phrase chung chung
+Phần in đậm **thêm thông tin**, không phải cách nói khác giữ nguyên nghĩa. Cụm dài hơn không tự làm điểm cao hơn; chỉ thêm khi bạn có ý thật.
 
-- ❌ "**The** technology is changing **the** world." *(nếu muốn nói về công nghệ nói chung)*
-- ✅ "**Technology** is changing **the** world."
-- ✅ "**The** technology **that we use today** is changing the world." *(khi có post-modifier cụ thể)*
+| Ngắn | Có thêm chi tiết |
+|------|------------------|
+| *young people* | *young people **from low-income families*** |
+| *a change* | *a **significant structural** change **in the job market*** |
+| *the government* | *the **national** government **responsible for environmental protection*** |
 
-### Mở rộng noun phrase khi có thông tin hỗ trợ
+Danh từ hoá cũng giúp câu gọn: *the government decided* thành *the government's **decision***; *people are poor* thành ***poverty***.
 
-- "This affects **people**." đúng ngữ pháp; có thể cần cụ thể hơn theo lập luận.
-- "This disproportionately affects **young people from low-income backgrounds**." chỉ phù hợp khi đã có căn cứ về nhóm người và tác động không cân xứng. Đây là bổ sung thông tin, không phải paraphrase giữ nguyên nghĩa.
+### Speaking Part 2 · mô tả
 
----
-
-## Ứng dụng trong IELTS
-
-### Writing Task 2 — Xây dựng noun phrase học thuật:
-
-Dùng noun phrase để diễn đạt chi tiết có căn cứ. Những phần in đậm dưới đây **thêm thông tin**, không phải phép thay giữ nguyên nghĩa; cụm dài hơn không tự xác định band IELTS:
-
-| Đơn giản | Học thuật hơn |
-|---------|--------------|
-| young people | young people **from disadvantaged backgrounds** |
-| problems | **the persistent socioeconomic problems facing** developing nations |
-| a change | **a significant structural change in** the job market |
-| the government | **the national government responsible for** environmental protection |
-
-> **Kỹ thuật nominalization:** Biến động từ/tính từ thành danh từ để tăng tính học thuật:
->
-> - "people are poor" → "**poverty**" hoặc "**the prevalence of poverty**"
-> - "the government decided" → "**the government's decision**"
-> - "it is necessary to" → "**the necessity of**"
-
-### Speaking Part 2 — Mô tả chi tiết:
-
-Dùng noun phrase dài để mở rộng câu trả lời:
-
-> "I'd like to talk about **a very memorable trip I took to the northern mountains of Vietnam** — it was **a three-day hiking expedition through some of the most stunning landscapes I've ever seen**..."
-
----
+- *I'd like to talk about **a short trip I took to the mountains in the north of Vietnam**.*
+- *It was **a three-day hike through some of the most beautiful scenery I've ever seen**.*
 
 <!-- anchor: noun-phrase-basics.bai-tap-luyen -->
-## Bài tập luyện
+## Tự kiểm tra
 
-### Sắp xếp thành noun phrase đúng thứ tự
+<!-- learning-block: noun-phrase-basics-check-1 -->
 
-1. [system / education / the / current]
-2. [Vietnamese / young / talented / a / woman]
-3. [serious / the / environmental / most / problems]
-4. [urban / large / a / developing / area]
-5. [wooden / beautiful / a / old / table]
+<!-- learning-block: noun-phrase-basics-check-2 -->
 
-### Thêm post-modifier phù hợp
+<!-- learning-block: noun-phrase-basics-check-3 -->
 
-6. "The policy ___" *(gợi ý: được giới thiệu năm ngoái)*
-7. "The students ___" *(gợi ý: đang học chương trình này)*
-8. "A solution ___" *(gợi ý: để giải quyết vấn đề này)*
+**Câu 4. Sắp xếp thành cụm danh từ đúng thứ tự, viết ra giấy trước rồi mới đọc đáp án.**
 
-### Mở rộng noun phrase với giả định được nêu
+1. *system / education / the / current*
+2. *Vietnamese / young / talented / a / woman*
+3. *serious / the / environmental / most / problems*
 
-9. "young people" → ___ (Giả sử ngữ cảnh xác nhận họ có thu nhập thấp; giữ trung tâm people.)
-10. "lots of problems" → ___ (Giữ nghĩa nhiều vấn đề, không thêm ý đa dạng.)
-
-### Đáp án
-
-1. the current education system
-2. a talented young Vietnamese woman
-3. the most serious environmental problems
-4. a large developing urban area
-5. a beautiful old wooden table
-6. The policy **that was introduced last year / introduced last year**
-7. The students **studying in this programme / who are enrolled in this programme**
-8. A solution **to this problem / to address this issue**
-9. young people **from low-income backgrounds**. Young graduates sẽ thu hẹp sang người đã tốt nghiệp, không tương đương với young people nói chung.
-10. **numerous problems** / **a large number of problems**. A range of challenges thêm ý đa dạng và đổi sắc thái, nên không dùng cho yêu cầu giữ nghĩa này.
-
----
+Đáp án: 1. *the current education system* 2. *a talented young Vietnamese woman* 3. *the most serious environmental problems*
 
 ## Tóm tắt nhanh
 
-```
-CẤU TRÚC NOUN PHRASE:
-[Determiner] + [Adjective(s)] + NOUN + [Post-modifier]
-
-DETERMINER: a/an/the, this/that/these/those, my/your/his...
-  → bắt buộc với singular countable noun
-
-THỨ TỰ TÍNH TỪ (OSASCOMP):
-Opinion → Size → Age → Shape → Colour → Origin → Material → Classifier
-
-POST-MODIFIERS (sau danh từ):
-  Prepositional phrase: the problems WITH this approach
-  Relative clause:     the policy THAT was introduced
-  Participial phrase:  the students STUDYING here
-  Infinitive phrase:   an opportunity TO improve
-
-NOUN MODIFIER (danh từ bổ nghĩa danh từ):
-  car factory, education system, health care reform
-  → Thường dùng số ít: a book store.
-  → Tổ hợp cố định có số nhiều: sports facilities, sales figures.
-  → Sở hữu cách: students' dormitory.
-
-QUANTIFIER + OF:
-  most of the / many of these / a number of / the majority of
-
-IELTS TIP:
-  Dùng noun phrase dài → tăng Grammatical Range
-  Nominalization: "decide" → "decision" | "poor" → "poverty"
-```
+- Khung: từ hạn định + tính từ + danh từ chính + bổ ngữ đứng sau.
+- Danh từ đếm được số ít gần như luôn cần từ hạn định (trừ vài cụm cố định như *by bus, go to bed*).
+- Thứ tự tính từ: đánh giá, kích thước, tuổi, hình dạng, màu, nguồn gốc, chất liệu, phân loại.
+- Bổ ngữ dài đứng sau: cụm giới từ, mệnh đề quan hệ, V-ing hoặc V3, to + V.
+- Danh từ đứng trước danh từ thường ở dạng số ít: *car factory*, *student dormitory*.
