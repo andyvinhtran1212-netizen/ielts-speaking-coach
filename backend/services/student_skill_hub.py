@@ -33,6 +33,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlencode
 
 from services import student_today as today
+from services.cambridge_access_gate import is_cambridge_paper, learner_cambridge_cohort_status
 
 logger = logging.getLogger(__name__)
 
@@ -304,7 +305,7 @@ def _test_types(sb, skill: str, ids) -> Dict[str, str]:
 # ── catalog (FR-114) ──────────────────────────────────────────────────────────
 
 
-def _catalog_groups(sb, skill: str) -> List[Dict[str, Any]]:
+def _catalog_groups(sb, skill: str, user_id: str | None = None) -> List[Dict[str, Any]]:
     """Group, label, paper count and href, read with the list page's filters.
 
     `keys` (internal, never sent) is the set of papers the group counts, in the
@@ -343,20 +344,27 @@ def _catalog_groups(sb, skill: str) -> List[Dict[str, Any]]:
              "keys": None, "no_done": True},
         ]
     groups = []
+    cam_cohort_checked: Optional[bool] = None
     for test_type in ("full", "mini"):
         if skill == "listening":
             from routers.listening.student_fulltest import _AUDIO_READY_OR
 
             def build(test_type=test_type):
-                return (sb.table("listening_public_practice_catalog").select("id")
+                return (sb.table("listening_public_practice_catalog").select("id, test_id, metadata")
                         .eq("status", "published").eq("is_public", True).or_(_AUDIO_READY_OR)
                         .eq("scoring_policy", "diagnostic").eq("test_type", test_type).order("id"))
         else:
             def build(test_type=test_type):
-                return (sb.table("reading_public_practice_catalog").select("id")
+                return (sb.table("reading_public_practice_catalog").select("id, test_id, metadata")
                         .eq("status", "published").eq("is_public", True).eq("test_type", test_type)
                         .order("id"))
-        keys = {str(r["id"]) for r in _paged(build)}
+        rows = _paged(build)
+        if any(is_cambridge_paper(r) for r in rows):
+            if cam_cohort_checked is None:
+                cam_cohort_checked = learner_cambridge_cohort_status(sb, user_id) == "active"
+            if not cam_cohort_checked:
+                rows = [r for r in rows if not is_cambridge_paper(r)]
+        keys = {str(r["id"]) for r in rows}
         groups.append({"group": test_type, "label": _TEST_TYPE_LABEL[test_type], "count": len(keys),
                        "href": _TEST_TYPE_HREF[skill][test_type], "keys": keys})
     return groups
@@ -639,7 +647,7 @@ async def get_skill_hub_concurrent(
         "assigned": lambda: today._visible_assignments_for(
             user_id, account_name, now, read_only=True
         ),
-        "groups": lambda: _catalog_groups(make_sb(), skill),
+        "groups": lambda: _catalog_groups(make_sb(), skill, user_id),
         "attempts": lambda: _attempts_for(make_sb(), user_id, skill),
         "history": lambda: _history_for(make_sb(), user_id, skill),
     }

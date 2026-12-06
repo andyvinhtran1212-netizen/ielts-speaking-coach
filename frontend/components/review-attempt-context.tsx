@@ -127,6 +127,7 @@ const UNAVAILABLE_REASONS: Readonly<Record<string, string>> = {
   post_test_capture_required: 'Lời giải chi tiết sẽ mở sau khi bạn hoàn thành phần tự đánh giá sau bài làm.',
   content_release_gates_blocked: 'Lời giải chi tiết của đề này đang được biên tập, chưa phát hành.',
   content_version_unavailable: 'Phiên bản lời giải dành cho bài này chưa sẵn sàng.',
+  cohort_membership_required: 'Lời giải và bản dịch đề Cambridge chỉ dành cho học viên của trung tâm.',
   report_only: 'Bài này chỉ báo cáo kết quả, không có lời giải chi tiết.',
 };
 

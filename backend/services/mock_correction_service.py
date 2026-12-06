@@ -493,6 +493,17 @@ def explanation_access(skill: str, attempt: dict, *, admin_preview: bool = False
         allowed, reason = False, "invalid_policy"
     if allowed and policy.get("capture_required") and not _capture_row(skill, attempt["id"]):
         allowed, reason = False, "post_test_capture_required"
+    if allowed:
+        from services.cambridge_access_gate import learner_cambridge_cohort_status
+        if (
+            learner_cambridge_cohort_status(
+                supabase_admin,
+                None if attempt.get("anon_id") else attempt.get("user_id"),
+                attempt=attempt,
+            )
+            == "outside"
+        ):
+            allowed, reason = False, "cohort_membership_required"
     return {
         "has_content": True,
         "allowed": allowed,

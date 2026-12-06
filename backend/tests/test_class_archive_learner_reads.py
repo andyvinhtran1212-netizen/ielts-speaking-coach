@@ -578,6 +578,8 @@ EXPECTED_CALLERS = {
     "services/student_today.py::_visible_assignments_for": "filtered",
     # LEARNERCORE-0063 "Khoá học": the class on the course page, active classes only.
     "services/student_course.py::_class_for": "filtered",
+    # K-P11 (D-047 + D-055): active-cohort check for opening/browsing Cambridge content.
+    "services/cambridge_access_gate.py::learner_cambridge_cohort_status": "filtered",
 }
 
 
