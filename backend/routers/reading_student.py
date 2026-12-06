@@ -64,6 +64,14 @@ from routers.auth import get_supabase_user
 from services.listening_test_grader import answer_matches
 from services.reading_diagnostic_engine import build_reading_diagnostic
 from services import reading_solution
+from services.cambridge_access_gate import (
+    CAMBRIDGE_COHORT_REQUIRED_MESSAGE,
+    apply_cambridge_review_gate,
+    filter_cambridge_catalog_for_user,
+    is_cambridge_paper,
+    learner_cambridge_cohort_status,
+    require_active_cohort_for_cambridge,
+)
 from services import kp_registry
 from services import test_data_visibility
 from services.request_safety import request_client_ip
@@ -389,8 +397,14 @@ async def list_vocab_passages(
         q = q.ilike("title", f"%{search.strip().replace('%', '').replace('_', '')}%")
 
     res = q.execute()
+    rows, dropped = await asyncio.to_thread(
+        filter_cambridge_catalog_for_user,
+        supabase_admin,
+        res.data or [],
+        user["id"],
+    )
     items = []
-    for row in (res.data or []):
+    for row in rows:
         items.append({
             "id":                row["id"],
             "slug":              row["slug"],
@@ -402,9 +416,12 @@ async def list_vocab_passages(
             "word_count":        word_count(row.get("body_markdown") or "") or None,
             "estimated_minutes": row.get("estimated_minutes"),
         })
+    total = getattr(res, "count", None) or 0
+    if dropped:
+        total = max(len(items), total - dropped)
     return {
         "items":  items,
-        "total":  getattr(res, "count", None) or 0,
+        "total":  total,
         "limit":  limit,
         "offset": offset,
     }
@@ -455,8 +472,10 @@ async def get_vocab_passage(
 ):
     """One published L1 passage + its glossary + light comprehension Qs with
     the answer key STRIPPED (answer + explanation withheld until /check)."""
-    await _require_auth(authorization)
+    user = await _require_auth(authorization)
     passage = _fetch_published_passage(slug, "l1_vocab")
+    if is_cambridge_paper(passage):
+        await asyncio.to_thread(require_active_cohort_for_cambridge, supabase_admin, passage, user["id"])
 
     q = (
         supabase_admin.table("reading_questions")
@@ -525,8 +544,8 @@ async def check_vocab_answers(
     """Grade submitted answers for a passage's light Qs and return per-question
     feedback (correct + expected + explanation + skill_tag). No persistence —
     L1 is ungraded practice."""
-    await _require_auth(authorization)
-    return _check_for(slug, "l1_vocab", body)
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(_check_for, slug, "l1_vocab", body, user["id"])
 
 
 # ── Sprint 20.3 — L2 Skill Practice ────────────────────────────────────
@@ -578,8 +597,14 @@ async def list_skill_exercises(
         q = q.ilike("title", f"%{search.strip().replace('%', '').replace('_', '')}%")
 
     res = q.execute()
+    rows, dropped = await asyncio.to_thread(
+        filter_cambridge_catalog_for_user,
+        supabase_admin,
+        res.data or [],
+        user["id"],
+    )
     items = []
-    for row in (res.data or []):
+    for row in rows:
         items.append({
             "id":                row["id"],
             "slug":              row["slug"],
@@ -592,9 +617,12 @@ async def list_skill_exercises(
             "word_count":        word_count(row.get("body_markdown") or "") or None,
             "estimated_minutes": row.get("estimated_minutes"),
         })
+    total = getattr(res, "count", None) or 0
+    if dropped:
+        total = max(len(items), total - dropped)
     return {
         "items":  items,
-        "total":  getattr(res, "count", None) or 0,
+        "total":  total,
         "limit":  limit,
         "offset": offset,
     }
@@ -607,8 +635,10 @@ async def get_skill_exercise(
 ):
     """One published L2 exercise (passage body + skill-tagged Qs, answer
     keys stripped from the fetch — strip-keys watch-item)."""
-    await _require_auth(authorization)
+    user = await _require_auth(authorization)
     passage = _fetch_published_passage(slug, "l2_skill")
+    if is_cambridge_paper(passage):
+        await asyncio.to_thread(require_active_cohort_for_cambridge, supabase_admin, passage, user["id"])
 
     q = (
         supabase_admin.table("reading_questions")
@@ -631,20 +661,26 @@ async def check_skill_answers(
 ):
     """Grade L2 exercise answers server-side, return per-question feedback.
     No persistence (L2 is ungraded practice; the graded path is L3, 20.5)."""
-    await _require_auth(authorization)
-    return _check_for(slug, "l2_skill", body)
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(_check_for, slug, "l2_skill", body, user["id"])
 
 
 # ── Shared check helper (DRY across L1 + L2) ──────────────────────────
 
 
-def _check_for(slug: str, library: str, body: "_CheckRequest") -> dict:
+def _check_for(slug: str, library: str, body: "_CheckRequest", user_id: str | None = None) -> dict:
     """Library-agnostic check: look up the passage by slug+library, load its
     questions with their answer keys (server-side only), grade each submitted
     answer via _grade_one. The fetch column list intentionally INCLUDES
     `answer`/`explanation` here — those never leave the server (they're used
     to grade + the grading response includes only the public-safe fields)."""
     passage = _fetch_published_passage(slug, library, include_support_metadata=True)
+    if user_id is not None:
+        passage_meta = {
+            "slug": passage.get("slug"),
+            "metadata": passage.get("_support_metadata") or {},
+        }
+        require_active_cohort_for_cambridge(supabase_admin, passage_meta, user_id)
     if body.source_sha256 and body.source_sha256 != passage["source_sha256"]:
         raise HTTPException(409, "Reading passage changed; reload before checking")
     rows = (
@@ -770,6 +806,8 @@ def _build_reading_test_detail(test_id: str, password: str | None = None,
     password to the client)."""
     test = dict(_fetch_published_test(test_id))
     decision = _assert_exam_content_allowed(test, user_id, class_item, sitting_id=sitting_id)
+    if not decision.get("attempt_id"):
+        require_active_cohort_for_cambridge(supabase_admin, test, user_id)
     _require_test_unlocked(test, password)
     from services.mock_paper_policy import owned_delivery_snapshot
     attempt, snapshot = owned_delivery_snapshot(supabase_admin, "reading", test["id"], user_id, decision)
@@ -1051,9 +1089,18 @@ async def list_reading_tests(
         # Staging test data (TASK B2) — excluded in SQL so total/paging hold.
         q = q.not_.in_("id", hidden_ids)
     res = q.execute()
+    items, dropped = await asyncio.to_thread(
+        filter_cambridge_catalog_for_user,
+        supabase_admin,
+        res.data or [],
+        user["id"],
+    )
+    total = getattr(res, "count", None) or 0
+    if dropped:
+        total = max(len(items), total - dropped)
     return {
-        "items":  res.data or [],
-        "total":  getattr(res, "count", None) or 0,
+        "items":  items,
+        "total":  total,
         "limit":  limit,
         "offset": offset,
     }
@@ -1141,6 +1188,8 @@ async def boot_shared_reading_test(
     student-safe bundle (lock bypassed), and — if the caller already holds an
     anon_id for an in-progress attempt on this test — the resume payload."""
     test = _resolve_share(share_token, by_token=True)
+    if is_cambridge_paper(test):
+        raise HTTPException(403, CAMBRIDGE_COHORT_REQUIRED_MESSAGE)
     _assert_exam_content_allowed(test, None, purpose="practice")
     if not _test_is_public(test):
         # A share link is by definition anonymous, so there is no sitting to
@@ -1202,6 +1251,8 @@ async def start_shared_reading_test_attempt(
     import uuid as _uuid
     _throttle_share_start(request)        # before any DB read or write
     test = _resolve_share(share_token, by_token=True)
+    if is_cambridge_paper(test):
+        raise HTTPException(403, CAMBRIDGE_COHORT_REQUIRED_MESSAGE)
     _assert_exam_content_allowed(test, None, purpose="practice")
     if not _test_is_public(test):
         # Share links are anonymous by definition, so there is no sitting that
@@ -1341,6 +1392,7 @@ def _start_reading_test_attempt_sync(test_id: str, body: _ReadingAttemptStartReq
     from datetime import datetime, timezone
 
     test = _fetch_published_test(test_id)
+    require_active_cohort_for_cambridge(supabase_admin, test, user["id"])
     # Reserved for a mock exam. Gating the DETAIL route was not enough: a caller
     # who starts an attempt here owns it, and the review endpoint trusts attempt
     # ownership rather than exam entitlement — so a blank submit then hands back
@@ -1763,7 +1815,7 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
 # ── reading-rich Part C — post-submit chữa-bài (solution review) ──────
 
 
-def _can_self_practice_reading_sync(attempt: dict, test_row: dict) -> bool:
+def _can_self_practice_reading_sync(attempt: dict, test_row: dict, *, viewer_user_id: str | None = None) -> bool:
     """Canonical standalone retry check matching fn_resolve_mock_paper_access(purpose='practice')."""
     if attempt.get("_admin_preview") or attempt.get("sitting_id"):
         return False
@@ -1775,6 +1827,10 @@ def _can_self_practice_reading_sync(attempt: dict, test_row: dict) -> bool:
         return False
     if test_row.get("status", "published") != "published" or not _test_is_public(test_row):
         return False
+    if is_cambridge_paper(test_row):
+        uid = viewer_user_id if viewer_user_id is not None else attempt.get("user_id")
+        if learner_cambridge_cohort_status(supabase_admin, uid) != "active":
+            return False
     test_uuid = attempt.get("test_id")
     if not test_uuid:
         return False
@@ -1791,6 +1847,8 @@ def _assemble_reading_review(
     attempt_id,
     *,
     check_self_practice: bool = True,
+    viewer_user_id: str | None = None,
+    enforce_cambridge_gate: bool = False,
 ) -> dict:
     """Build the chữa-bài payload from an attempt + its test.
 
@@ -1815,7 +1873,7 @@ def _assemble_reading_review(
     else:
         test_res = (
             supabase_admin.table("reading_tests")
-            .select("id,test_id,title,module,test_type,status,is_public,public_practice_enabled,exam_only")
+            .select("id,test_id,title,module,test_type,status,is_public,public_practice_enabled,exam_only,metadata")
             .eq("id", test_uuid).limit(1).execute()
         )
         test_row = (test_res.data or [{}])[0]
@@ -1909,6 +1967,17 @@ def _assemble_reading_review(
             bucket["correct"] += 1
 
     web_access = attach_review_web_explanations("reading", attempt, review, snapshot)
+    web_access = apply_cambridge_review_gate(
+        supabase_admin,
+        skill="reading",
+        paper_row=test_row,
+        attempt=attempt,
+        review=review,
+        passages=passages,
+        web_access=web_access,
+        viewer_user_id=viewer_user_id if viewer_user_id is not None else attempt.get("user_id"),
+        enforce_gate=enforce_cambridge_gate,
+    )
 
     return {
         **({"test_type": "mini"} if test_row.get("test_type") == "mini" else {}),
@@ -1918,7 +1987,7 @@ def _assemble_reading_review(
         "title":            test_row.get("title"),
         "module":           test_row.get("module") or "academic",
         "self_practice_eligible": (
-            _can_self_practice_reading_sync(attempt, test_row)
+            _can_self_practice_reading_sync(attempt, test_row, viewer_user_id=viewer_user_id)
             if check_self_practice else False
         ),
         "score":            attempt.get("score"),
@@ -1998,6 +2067,8 @@ async def review_reading_test_attempt(
         attempt,
         attempt_id,
         check_self_practice=not is_admin,
+        viewer_user_id=user["id"] if user else None,
+        enforce_cambridge_gate=not is_admin,
     )
     # LEARNERCORE-0063 FR-109: the questions the caller already flagged here
     # (a share-link taker by its anon_id capability token).

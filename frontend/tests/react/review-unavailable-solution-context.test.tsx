@@ -172,6 +172,7 @@ it.each([
   [{ allowed: false, reason: 'post_test_capture_required' }, 'Lời giải chi tiết sẽ mở sau khi bạn hoàn thành phần tự đánh giá sau bài làm.'],
   [{ allowed: false, reason: 'content_release_gates_blocked' }, 'Lời giải chi tiết của đề này đang được biên tập, chưa phát hành.'],
   [{ allowed: false, reason: 'content_version_unavailable' }, 'Phiên bản lời giải dành cho bài này chưa sẵn sàng.'],
+  [{ allowed: false, reason: 'cohort_membership_required' }, 'Lời giải và bản dịch đề Cambridge chỉ dành cho học viên của trung tâm.'],
   [{ allowed: false, reason: 'invalid_policy' }, 'Lời giải chi tiết chưa mở cho bài này.'],
   // Listening report_only papers (backend/routers/listening/__init__.py) use `available`, not `allowed`.
   [{ available: false, reason: 'report_only' }, 'Bài này chỉ báo cáo kết quả, không có lời giải chi tiết.'],
@@ -181,4 +182,15 @@ it.each([
   [{ available: false }, 'Lời giải chi tiết chưa mở cho bài này.'],
 ])('explains web_explanation_access %j in Vietnamese', (access, expected) => {
   expect(reviewExplanationUnavailableReason(access)).toBe(expected);
+});
+
+it('Reading: outside-cohort Cambridge review explains translation gate in Bài dịch tab', async () => {
+  window.history.replaceState(null, '', '/reading/review?attempt_id=rv02-reading');
+  const data = readingFixture({ has_content: true, allowed: false, reason: 'cohort_membership_required', content_version: 'v1' });
+  getWith.mockResolvedValue(data);
+  const view = render(<ReadingReviewWorkspace />);
+  await screen.findByText(data.title);
+  fireEvent.click(screen.getByRole('button', { name: 'Bài dịch' }));
+  expect(view.container.querySelector('.rr-passage__notrans')?.textContent)
+    .toBe('Bản dịch đề Cambridge chỉ dành cho học viên của trung tâm.');
 });

@@ -409,13 +409,14 @@ const MiniReviewSource = memo(function MiniReviewSource({ html }: { html: string
   return <div dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
-function PassagePane({ passage, mode, highlight, evidenceQuestion, onMode, onEvidenceSelection, practiceReview, onReturn }: {
+function PassagePane({ passage, mode, highlight, evidenceQuestion, webExplanationAccess, onMode, onEvidenceSelection, practiceReview, onReturn }: {
   passage: any;
   practiceReview: boolean;
   onReturn(): void;
   mode: PassageMode;
   highlight: string | null;
   evidenceQuestion: number | null;
+  webExplanationAccess?: unknown;
   onMode(mode: PassageMode): void;
   onEvidenceSelection(selection: EvidenceSelection): void;
 }) {
@@ -486,7 +487,9 @@ function PassagePane({ passage, mode, highlight, evidenceQuestion, onMode, onEvi
     {mode === 'translation' ? <div ref={bodyRef} className="rr-passage__body md-body">
       {String(passage?.translation_vi || '').trim()
         ? String(passage.translation_vi).split(/\n\s*\n/).filter(Boolean).map((paragraph, index) => <p key={`${index}-${paragraph}`}>{paragraph.trim()}</p>)
-        : <p className="rr-passage__notrans">Chưa có bản dịch cho phần này.</p>}
+        : <p className="rr-passage__notrans">{(webExplanationAccess as { reason?: string } | null)?.reason === 'cohort_membership_required'
+          ? 'Bản dịch đề Cambridge chỉ dành cho học viên của trung tâm.'
+          : 'Chưa có bản dịch cho phần này.'}</p>}
     </div> : html
       ? practiceReview
         ? <div ref={bodyRef} className="rr-passage__body md-body" onMouseUp={captureSelection}><MiniReviewSource html={html} /></div>
@@ -760,6 +763,7 @@ export function ReadingReviewWorkspace() {
           highlight={highlight}
           evidenceQuestion={evidenceTarget?.passageOrder === currentPart
             ? evidenceTarget.questionNumber : null}
+          webExplanationAccess={data.webExplanationAccess}
           onMode={(next) => { setMode(next); setHighlight(null); }}
           onEvidenceSelection={(selection) => {
             const target = evidenceTarget;

@@ -35,6 +35,7 @@ from services.class_assignment_service import (
     TaskMismatchError,
     validate_class_item_for_test,
 )
+from services import cambridge_access_gate
 from services import test_data_visibility
 from services.active_player_lifecycle import (
     is_active_player_expired_error,
@@ -933,6 +934,12 @@ async def list_published_listening_tests(
         r for r in (res.data or [])
         if r.get("full_audio_storage_path") or r.get("assembled_audio_storage_path")
     ]
+    rows, dropped = await run_in_threadpool(
+        cambridge_access_gate.filter_cambridge_catalog_for_user,
+        supabase_admin,
+        rows,
+        user["id"],
+    )
 
     # Per-user stats — single round trip across all visible test IDs.
     test_ids = [r["id"] for r in rows]
@@ -1003,9 +1010,12 @@ async def list_published_listening_tests(
             "user_submitted_attempt_count": user_submitted_count.get(r["id"], 0),
         })
 
+    total = res.count if res.count is not None else len(out_items)
+    if dropped:
+        total = max(len(out_items), total - dropped)
     return {
         "items":  out_items,
-        "total":  res.count if res.count is not None else len(out_items),
+        "total":  total,
         "limit":  limit,
         "offset": offset,
     }
@@ -1275,6 +1285,13 @@ async def get_published_listening_test(
     from services.mock_paper_policy import owned_delivery_snapshot, attempt_receipt
     attempt, snapshot = owned_delivery_snapshot(supabase_admin, "listening", test_id, _user["id"], decision,
                                                attempt_id=attempt_id)
+    if attempt is None:
+        await run_in_threadpool(
+            cambridge_access_gate.require_active_cohort_for_cambridge,
+            supabase_admin,
+            test,
+            _user.get("id"),
+        )
     if (attempt is not None and test.get("test_type") == "drill" and not sitting_id
             and decision["attempt_purpose"] != "mock_delivery"
             and attempt.get("class_assignment_item_id") != class_item):
