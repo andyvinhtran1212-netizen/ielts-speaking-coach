@@ -284,7 +284,7 @@ Xem bài [Present Continuous](/grammar/tenses/present-continuous).
 
 - **Sai:** *Where you live?* / *What your sister do?*
 - **Đúng:** *Where **do** you live?* / *What **does** your sister do?*
-- **Vì sao:** Tiếng Việt hỏi bằng cách thêm "không", "ở đâu" mà không cần trợ động từ. Tiếng Anh cần do hoặc does trước chủ ngữ. Trong hội thoại thân mật, câu *You like coffee?* nói lên giọng vẫn được dùng để xác nhận, nhưng câu hỏi có từ để hỏi thì không bỏ do, does.
+- **Vì sao:** Tiếng Việt hỏi bằng cách thêm "không", "ở đâu" mà không cần trợ động từ. Tiếng Anh cần do hoặc does trước chủ ngữ. Trong hội thoại thân mật, câu *You like coffee?* nói lên giọng vẫn được dùng để xác nhận; còn với câu hỏi Wh mà từ hỏi không làm chủ ngữ thì cần do hoặc does (chỉ khi từ hỏi chính là chủ ngữ như *Who lives here?* mới không thêm do/does).
 
 ### Lỗi 4: Dùng do với be
 
