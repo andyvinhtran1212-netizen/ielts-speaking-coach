@@ -120,12 +120,10 @@ learning_blocks:
         reason_vi: Does đã mang đuôi -s, động từ sau nó trở về nguyên mẫu.
       - wrong:
           before: "Where"
-          error: "you live"
-          after: "?"
+          error: "you live?"
         right:
           before: "Where"
-          fix: "do you live"
-          after: "?"
+          fix: "do you live?"
         reason_vi: Khi từ để hỏi không làm chủ ngữ (như câu where này), câu hỏi với động từ thường cần do hoặc does đứng trước chủ ngữ.
   - id: present-simple-check-1
     type: check
