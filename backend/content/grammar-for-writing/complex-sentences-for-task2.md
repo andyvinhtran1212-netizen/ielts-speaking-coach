@@ -2,9 +2,7 @@
 title: Complex Sentences for Task 2 — Câu phức cho essay
 slug: complex-sentences-for-task2
 category: grammar-for-writing
-summary: 'Band 7+ ở Grammatical Range đòi hỏi câu phức dùng đúng và đa dạng: mệnh đề điều kiện, nhượng bộ, nguyên nhân và quan hệ. Bài này chỉ cách xây câu phức có kiểm soát cho IELTS Writing Task 2 mà không rơi vào run-on.
-
-  '
+summary: 'Câu phức gồm một mệnh đề chính và một hay nhiều mệnh đề phụ. Bài chỉ bốn kiểu mệnh đề phụ hữu ích cho IELTS Writing Task 2 (nguyên nhân, nhượng bộ, điều kiện, quan hệ) và cách viết chúng có kiểm soát, không thành run-on hay mảnh câu.'
 level: advanced
 tags:
 - grammar-for-writing
@@ -22,7 +20,7 @@ compare_with:
 - complex-sentence
 order: 8
 status: complete
-last_updated: 2026-07-05
+last_updated: 2026-12-06
 difficulty: advanced
 band_relevance:
 - '6.5'
@@ -43,91 +41,186 @@ anchors:
   location: '## Tóm tắt'
   type: overview
 - id: complex-sentences-for-task2.types
-  location: '### Bốn kiểu mệnh đề phụ hữu ích'
+  location: '## Bốn kiểu mệnh đề phụ hữu ích'
   type: section
 - id: complex-sentences-for-task2.control
-  location: '### Viết câu phức có kiểm soát'
+  location: '## Viết câu phức có kiểm soát'
   type: section
 - id: complex-sentences-for-task2.pitfall
-  location: '## Lỗi thường gặp'
+  location: '## Lỗi người Việt hay gặp'
   type: pitfall
+learning_blocks:
+  - id: complex-sentences-for-task2-fig-levels
+    type: figure
+    figure: clause-levels
+    title: Một câu phức có hai tầng
+    caption_vi: mệnh đề chính đứng được một mình; mệnh đề phụ phải gắn vào nó
+    alt_vi: Câu Although public transport is cheap, many people still prefer cars được chia hai tầng. Tầng một là mệnh đề chính many people still prefer cars. Tầng hai là mệnh đề phụ nhượng bộ although public transport is cheap, không đứng một mình được.
+    lang: en
+    sentence: Although public transport is cheap, many people still prefer cars.
+    levels:
+      - level: 1
+        parts:
+          - {text: many people, role: S}
+          - {text: still prefer, role: V}
+          - {text: cars, role: O}
+        note_vi: mệnh đề chính, tự thành câu
+      - level: 2
+        parts:
+          - {text: although, role: conj}
+          - {text: public transport, role: S}
+          - {text: is cheap, role: V}
+        note_vi: mệnh đề phụ nhượng bộ, cần mệnh đề chính đi kèm
+  - id: complex-sentences-for-task2-fig-errors
+    type: figure
+    figure: error-pair
+    title: Một quan hệ, một từ nối
+    caption_vi: tiếng Việt nói "mặc dù… nhưng", "vì… nên"; tiếng Anh chỉ giữ một từ
+    alt_vi: Hai cặp câu. Although the bag was heavy, but Mai carried it home sửa thành bỏ but. Because the shop was closed, so we went home sửa thành bỏ so.
+    lang: en
+    pairs:
+      - wrong: {before: "Although the bag was heavy,", error: "but", after: "Mai carried it home."}
+        right: {before: "Although the bag was heavy,", fix: "Mai carried it home."}
+        reason_vi: Although đã báo quan hệ nhượng bộ, không thêm but.
+      - wrong: {before: "Because the shop was closed,", error: "so", after: "we went home."}
+        right: {before: "Because the shop was closed,", fix: "we went home."}
+        reason_vi: Because đã báo nguyên nhân, không thêm so.
+  - id: complex-sentences-for-task2-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Chọn liên từ điều kiện
+    prompt: "___ governments act quickly, air pollution will continue to rise."
+    options:
+      - text: Unless
+        feedback: Đúng. Unless nghĩa là "trừ khi", khớp với ý ô nhiễm sẽ tăng nếu chính phủ không hành động.
+      - text: Although
+        feedback: Chưa đúng. Although nói nhượng bộ, không tạo quan hệ điều kiện cho will continue.
+      - text: Because
+        feedback: Chưa đúng. Hành động nhanh không phải nguyên nhân khiến ô nhiễm tăng.
+    correct_index: 0
+    kp_anchor: complex-sentences-for-task2.types
+  - id: complex-sentences-for-task2-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Câu hoàn chỉnh hay mảnh câu
+    prompt: Câu nào là một câu hoàn chỉnh?
+    options:
+      - text: Although the policy was expensive.
+        feedback: Chưa đúng. Đây chỉ là mệnh đề phụ, còn thiếu mệnh đề chính.
+      - text: Although the policy was expensive, it reduced traffic.
+        feedback: Đúng. Mệnh đề phụ đã gắn vào mệnh đề chính it reduced traffic.
+      - text: Because it reduced traffic in the city centre.
+        feedback: Chưa đúng. Mệnh đề because đứng một mình là mảnh câu.
+    correct_index: 1
+    kp_anchor: complex-sentences-for-task2.control
+  - id: complex-sentences-for-task2-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Bỏ từ nối thừa
+    prompt: Câu nào đúng?
+    options:
+      - text: Although the café was busy, but we found a table.
+        feedback: Chưa đúng. Although và but cùng nói nhượng bộ; chỉ giữ một từ.
+      - text: Although the café was busy, we found a table.
+        feedback: Đúng. Một quan hệ nhượng bộ, một liên từ.
+      - text: Although the café was busy, so we found a table.
+        feedback: Chưa đúng. So nói kết quả và không đi cùng although.
+    correct_index: 1
+    kp_anchor: complex-sentences-for-task2.pitfall
 ---
 
 <!-- anchor: complex-sentences-for-task2.overview -->
 ## Tóm tắt
 
-Câu phức = một mệnh đề chính + một hay nhiều mệnh đề phụ. Dùng **đúng và đa dạng** là điều kiện cho band 7 ở tiêu chí Grammatical Range and Accuracy (mô tả band 7: "a variety of complex structures" và "frequent error-free sentences").
+Đọc bài này khi bài Task 2 của bạn toàn câu đơn, hoặc câu dài mà hay sai. Câu phức gồm **một mệnh đề chính và một hay nhiều mệnh đề phụ**. Tiêu chí Grammatical Range and Accuracy xét cả độ đa dạng lẫn độ chính xác, nên mục tiêu là câu phức đúng, không phải câu dài.
+
+<!-- learning-block: complex-sentences-for-task2-fig-levels -->
 
 <!-- anchor: complex-sentences-for-task2.types -->
-### Bốn kiểu mệnh đề phụ hữu ích
+## Bốn kiểu mệnh đề phụ hữu ích
 
 | Kiểu | Liên từ | Ví dụ Task 2 |
 |---|---|---|
 | **Nguyên nhân** | because, since, as | *…because it reduces traffic.* |
-| **Nhượng bộ** | although, while, even though | *Although costly, it benefits society.* |
+| **Nhượng bộ** | although, while, even though | *Although costly, the scheme benefits society.* |
 | **Điều kiện** | if, unless, provided that | *If governments act, emissions will fall.* |
 | **Quan hệ** | who, which, that | *…policies that target the poor.* |
 
-Trộn vài kiểu này trong một đoạn cho thấy "range" — nhưng chất lượng quan trọng hơn số lượng.
+Trộn vài kiểu này trong một đoạn cho thấy độ đa dạng. Nhưng một câu phức đúng có giá trị hơn ba câu phức sai.
 
 <!-- anchor: complex-sentences-for-task2.control -->
-### Viết câu phức có kiểm soát
+## Viết câu phức có kiểm soát
 
-1. Thường **1–2 mệnh đề phụ** mỗi câu là đủ; đừng nhồi 4 mệnh đề.
-2. Đặt mệnh đề nhượng bộ/điều kiện **đầu câu** (kèm phẩy) để nhấn ý chính ở sau.
-3. Kiểm tra mỗi mệnh đề phụ đều **gắn** vào mệnh đề chính, không đứng một mình (fragment).
+1. Thường **một đến hai mệnh đề phụ** mỗi câu là đủ; đừng nhồi bốn mệnh đề.
+2. Đặt mệnh đề nhượng bộ hoặc điều kiện **đầu câu** (kèm dấu phẩy) để ý chính rơi vào cuối câu.
+3. Kiểm tra mỗi mệnh đề phụ đều **gắn** vào một mệnh đề chính, không đứng một mình.
+4. Mỗi quan hệ chỉ cần **một** liên từ: *although* hoặc *but*, *because* hoặc *so*.
+
+Ví dụ một câu có hai mệnh đề phụ, mỗi mệnh đề một việc rõ ràng:
+
+- ***Although** the route was longer, we chose it **because** it was quieter.*
 
 <!-- anchor: complex-sentences-for-task2.pitfall -->
-## Lỗi thường gặp
-
-### Lỗi 1: Câu phức thành run-on
-Nhồi nhiều mệnh đề không có liên từ/dấu câu đúng → run-on. Chia nhỏ.
-
-- ❌ *Cities are crowded people still move there.*
-- ✅ *Although cities are crowded, people still move there.*
-
-### Lỗi 2: Mệnh đề phụ đứng một mình (fragment)
-- ❌ *Although the policy was expensive.* *(chưa đủ câu)*
-- ✅ *Although the policy was expensive**, it worked**.*
-
-### Lỗi 3: Nhồi câu phức để "khoe" nhưng sai
-Giám khảo chấm **độ chính xác**; một câu phức đúng hơn ba câu phức sai.
-
-## Ứng dụng trong bài thi
-
-**Task 2:** mỗi đoạn thân bài nên có ít nhất một câu phức dùng đúng (nhượng bộ hoặc điều kiện) để có độ đa dạng mà vẫn chính xác.
-
 ## Lỗi người Việt hay gặp
 
-Trong tiếng Việt, "mặc dù… nhưng…" và "vì… nên…" rất tự nhiên. Khi chuyển sang tiếng Anh, người học dễ giữ cả hai từ nối cho cùng một cặp mệnh đề.
+### Lỗi 1: Giữ cả hai từ nối như tiếng Việt
 
-- ❌ *Although the bag was heavy, but Mai carried it home.*
-- ✅ *Although the bag was heavy, Mai carried it home.* Hoặc: *The bag was heavy, but Mai carried it home.*
-- ❌ *Because the shop was closed, so we went home.*
-- ✅ *Because the shop was closed, we went home.*
+- **Sai:** *Although the bag was heavy, but Mai carried it home.* / *Because the shop was closed, so we went home.*
+- **Đúng:** *Although the bag was heavy, Mai carried it home.* / *Because the shop was closed, we went home.*
+- **Vì sao:** "Mặc dù… nhưng", "vì… nên" rất tự nhiên trong tiếng Việt, nhưng tiếng Anh chỉ dùng một từ cho một quan hệ.
 
-Sau khi chọn liên từ, kiểm tra vế còn lại có chủ ngữ và động từ chính. Cụm bắt đầu bằng *although* hay *because* không tự thành câu hoàn chỉnh. Đừng kéo dài câu chỉ để thêm mệnh đề; mỗi mệnh đề phải đóng góp một quan hệ rõ ràng.
+<!-- learning-block: complex-sentences-for-task2-fig-errors -->
 
-## Bài tập luyện
+### Lỗi 2: Mệnh đề phụ đứng một mình
 
-### Gộp hoặc sửa câu
+- **Sai:** *Although the policy was expensive.*
+- **Đúng:** *Although the policy was expensive, **it worked**.*
+- **Vì sao:** Cụm bắt đầu bằng *although* hay *because* không tự thành câu. Nó cần một mệnh đề chính.
 
-1. Gộp bằng *because*: *We stayed indoors. It was raining.*
-2. Bỏ từ nối thừa: *Although the café was busy, but we found a table.*
-3. Hoàn thành ý bằng mệnh đề chính: *If the library opens early, ___.*
-4. Gộp bằng mệnh đề quan hệ: *I borrowed a ladder. The ladder belongs to my neighbour.*
-5. Sửa mảnh câu bằng cách gộp hai phần: *Although the route was longer. We chose it because it was quieter.*
+### Lỗi 3: Nối hai mệnh đề không có liên từ
 
-### Đáp án và giải thích
+- **Sai:** *Cities are crowded people still move there.*
+- **Đúng:** ***Although** cities are crowded, people still move there.*
+- **Vì sao:** Hai mệnh đề độc lập đặt cạnh nhau không có liên từ hay dấu câu là lỗi run-on.
 
-1. *We stayed indoors **because it was raining**.* *Because* đưa nguyên nhân vào mệnh đề phụ, gắn với ý chính là ở trong nhà.
-2. ***Although** the café was busy, we found a table.* Bỏ **but**, vì *although* đã biểu thị quan hệ nhượng bộ cho hai vế này.
-3. *If the library opens early, **we will return the books before work**.* Đây là một gợi ý; mệnh đề chính có chủ ngữ *we* và động từ *will return*. Vế *if* dùng hiện tại đơn để nói điều kiện tương lai.
-4. *I borrowed a ladder **that belongs to my neighbour**.* *That* thay cho *the ladder* và làm chủ ngữ của mệnh đề quan hệ, nên không thêm *it* sau *that*.
-5. ***Although the route was longer, we chose it because it was quieter**.* Đổi dấu chấm thành dấu phẩy để nối mệnh đề nhượng bộ với mệnh đề chính. Mệnh đề *because* giải thích lý do lựa chọn; hai liên từ phục vụ hai quan hệ khác nhau.
+### Lỗi 4: Dùng despite trước một mệnh đề
+
+- **Sai:** *Despite the policy was expensive, it worked.*
+- **Đúng:** ***Although** the policy was expensive, it worked.* / ***Despite** the high cost, the policy worked.*
+- **Vì sao:** *Despite* là giới từ, theo sau là danh từ hoặc V-ing. Muốn theo sau là mệnh đề thì dùng *although*.
+
+## Dùng trong IELTS
+
+### Writing Task 2
+
+- Mỗi đoạn thân bài nên có ít nhất một câu phức dùng đúng, ví dụ nhượng bộ hoặc điều kiện.
+- *Although online learning is flexible, it requires strong self-discipline.*
+- *If cities invested more in cycling lanes, fewer people would drive to work.*
+
+### Speaking Part 3
+
+- Câu phức cũng giúp trả lời có lý do: *I think more people will work from home **because** it saves commuting time.*
+
+## Tự kiểm tra
+
+<!-- learning-block: complex-sentences-for-task2-check-1 -->
+
+<!-- learning-block: complex-sentences-for-task2-check-2 -->
+
+<!-- learning-block: complex-sentences-for-task2-check-3 -->
+
+**Câu 4. Gộp hai câu bằng although, viết ra giấy trước rồi mới đọc đáp án.**
+
+*Public transport is cheap. Many people still prefer to drive.*
+
+Đáp án: ***Although** public transport is cheap, many people still prefer to drive.* Dấu phẩy ngăn mệnh đề phụ mở đầu với mệnh đề chính; không thêm *but*.
 
 ## Tóm tắt nhanh
 
-- Câu phức = chính + phụ; dùng đúng & đa dạng cho band 7
-- Đặt nhượng bộ/điều kiện đầu câu (kèm phẩy) để nhấn ý chính
-- Tránh run-on và fragment; chất lượng hơn số lượng
+- Câu phức gồm mệnh đề chính và mệnh đề phụ; dùng đúng và đa dạng.
+- Đặt nhượng bộ hoặc điều kiện đầu câu, kèm dấu phẩy.
+- Một quan hệ, một liên từ: không *although… but*, không *because… so*.
+- Tránh run-on và mảnh câu; chất lượng hơn số lượng.
