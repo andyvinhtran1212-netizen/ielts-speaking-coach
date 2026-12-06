@@ -66,11 +66,11 @@ from routers.admin import require_admin as _staff_admin_guard
 from routers.auth import get_supabase_user
 from services.listening_gist_grader import grade_gist_response
 from services.rate_limit import (
-    _utc_today_start,
-    _utc_tomorrow_start,
     counted_rows,
     refuse_paid_ai,
     require_paid_ai_cap,
+    vn_today_start,
+    vn_tomorrow_start,
 )
 from services.pg_search import ilike_or_filter
 from services.dictation_trends import classify_trends

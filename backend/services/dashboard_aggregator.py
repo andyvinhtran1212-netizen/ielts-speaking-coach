@@ -38,8 +38,10 @@ Design rules:
 from __future__ import annotations
 
 import asyncio
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
+
+from services.study_day import current_streak_for_user
 
 
 # ── Public ───────────────────────────────────────────────────────────────────
@@ -229,33 +231,13 @@ def _build_sessions_stats(sb, user_id: str, *, chart_limit: int) -> Dict[str, An
     except Exception:
         pass
 
-    # Streak: walk back from today through the date set of any-status sessions.
-    current_streak = 0
-    try:
-        streak_res = (
-            sb.table("sessions")
-            .select("started_at")
-            .eq("user_id", user_id)
-            .order("started_at", desc=True)
-            .limit(365)
-            .execute()
-        )
-        day_set = {
-            r["started_at"][:10]
-            for r in (streak_res.data or [])
-            if r.get("started_at")
-        }
-        # UTC, not date.today(): day_set keys are UTC date strings
-        # (started_at[:10]), so the cursor must be UTC too — local date.today()
-        # broke the streak for ~7h/day in UTC+ timezones (UTC+7 users saw
-        # streak=0 between local midnight and 07:00). Mirrors the same fix in
-        # student_home_aggregator._build_streak.
-        cursor = datetime.now(timezone.utc).date()
-        while cursor.isoformat() in day_set:
-            current_streak += 1
-            cursor -= timedelta(days=1)
-    except Exception:
-        pass
+    # Canonical cross-skill Vietnam-day streak (00:00 Asia/Ho_Chi_Minh, 1-day grace).
+    current_streak = current_streak_for_user(
+        sb,
+        user_id,
+        now=datetime.now(timezone.utc),
+        include_student_assignments=True,
+    )
 
     last_session = sessions[0] if sessions else None
     summary = {

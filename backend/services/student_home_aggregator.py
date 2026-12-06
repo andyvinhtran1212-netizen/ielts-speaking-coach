@@ -43,6 +43,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 from config import settings
+from services import study_day
 
 logger = logging.getLogger(__name__)
 
@@ -653,72 +654,13 @@ def _build_listening(sb, user_id: str) -> Dict[str, Any]:
 
 
 def _build_streak(sb, user_id: str) -> Dict[str, Any]:
-    """Cross-skill streak. Definition: consecutive days, walking back from
-    today, on which the student has at least one activity in *any* skill
-    (Speaking session, Grammar view, vocab capture, Reading test attempt,
-    or Listening attempt/test). Writing essays are admin-submitted on the
-    student's behalf, so they're excluded — counting them would credit the
-    student for the admin's actions.
-
-    Pulls 365 most-recent activity dates per skill (cheap given the
-    indexes), unions, walks. Longest-streak is computed in the same pass."""
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=400)).isoformat()
-    day_set: set[str] = set()
-
-    sources = [
-        ("sessions", "started_at"),
-        ("article_views", "last_viewed_at"),
-        ("user_vocabulary", "created_at"),
-        ("reading_test_attempts", "submitted_at"),
-        ("listening_attempts", "created_at"),
-        ("listening_test_attempts", "submitted_at"),
-    ]
-
-    for table, ts_col in sources:
-        try:
-            res = (
-                sb.table(table)
-                .select(ts_col)
-                .eq("user_id", user_id)
-                .gte(ts_col, cutoff)
-                .limit(2000)
-                .execute()
-            )
-            for row in res.data or []:
-                ts = row.get(ts_col)
-                if ts:
-                    day_set.add(ts[:10])
-        except Exception as e:
-            logger.debug("streak source %s failed: %s", table, _short_error(e))
-
-    current = 0
-    # UTC, not date.today(): day_set keys are UTC date strings (ts[:10] of
-    # UTC-stored timestamps), so the walk-back cursor must be UTC too. Local
-    # date.today() broke the streak for ~7h/day in UTC+ timezones — the UTC+7
-    # user base saw streak=0 between local midnight and 07:00, when the local
-    # date is one day ahead of the UTC date that keys day_set.
-    cursor = datetime.now(timezone.utc).date()
-    while cursor.isoformat() in day_set:
-        current += 1
-        cursor -= timedelta(days=1)
-
-    # Longest-streak: scan all days in set, find the longest consecutive run.
-    longest = 0
-    if day_set:
-        sorted_days = sorted(day_set)
-        run = 1
-        prev = date.fromisoformat(sorted_days[0])
-        longest = 1
-        for d_str in sorted_days[1:]:
-            d = date.fromisoformat(d_str)
-            if (d - prev).days == 1:
-                run += 1
-            else:
-                run = 1
-            longest = max(longest, run)
-            prev = d
-
-    return {"current_days": current, "longest_days": longest}
+    """Cross-skill Vietnam-day streak (00:00 Asia/Ho_Chi_Minh, 1-day yesterday grace)."""
+    return study_day.streak_for_user(
+        sb,
+        user_id,
+        now=datetime.now(timezone.utc),
+        include_student_assignments=True,
+    )
 
 
 # ── Util ─────────────────────────────────────────────────────────────

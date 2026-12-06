@@ -303,7 +303,7 @@ def test_session_id_over_http_is_uuid_validated(env):
 
 # ── Per-user daily quota ───────────────────────────────────────────────────
 
-def test_quota_counts_this_users_question_tts_rows_since_utc_midnight(env):
+def test_quota_counts_this_users_question_tts_rows_since_vn_midnight(env):
     env.db.count = 5
     _run(tts_module.text_to_speech(_body(), authorization="Bearer x"))
     assert env.db.tables == ["ai_usage_logs"]
@@ -311,7 +311,7 @@ def test_quota_counts_this_users_question_tts_rows_since_utc_midnight(env):
     assert ("eq", "user_id", OWNER) in env.db.log
     assert ("eq", "feature", "question_tts") in env.db.log
     gte = [entry for entry in env.db.log if entry[0] == "gte"]
-    assert gte == [("gte", "created_at", tts_module._utc_today_start().isoformat())]
+    assert gte == [("gte", "created_at", tts_module.vn_today_start().isoformat())]
 
 
 def test_quota_exceeded_returns_429_and_openai_is_never_called(env, monkeypatch):
@@ -323,7 +323,7 @@ def test_quota_exceeded_returns_429_and_openai_is_never_called(env, monkeypatch)
     detail = error.value.detail
     assert detail["error"] == "rate_limit_exceeded"
     assert detail["limit"] == 3 and detail["used"] == 3
-    assert detail["reset_at"] == tts_module._utc_tomorrow_start().isoformat()
+    assert detail["reset_at"] == tts_module.vn_tomorrow_start().isoformat()
     assert env.synth_calls == []
 
 

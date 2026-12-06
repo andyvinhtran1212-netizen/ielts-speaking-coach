@@ -665,16 +665,12 @@ async def create_session(
     # factor under ADMIN_AAL2_ENFORCE, or a failed lookup, gets the learner quota.
     is_admin = staff_guard.holds_admin_privilege(auth_user, authorization, db=supabase_admin)
 
-    # UTC day-start (matches the "(UTC)" intent). date.today() is the LOCAL date,
-    # so in UTC+ timezones it pointed today_start at a FUTURE UTC instant for
-    # ~7h/day (local midnight–07:00 in UTC+7), zeroing the daily count and letting
-    # users exceed the cap. Use the UTC date. Computed here (not in SQL) so the
-    # day-boundary logic stays in one place; passed to the atomic-create RPC.
-    today_start = (
-        datetime.combine(datetime.now(timezone.utc).date(), datetime.min.time())
-        .replace(tzinfo=timezone.utc)
-        .isoformat()
-    )
+    # Vietnam study-day start (00:00 Asia/Ho_Chi_Minh in UTC). Computed here
+    # (not in SQL) so the day-boundary logic stays in one place and resets
+    # daily session caps at 00:00 Vietnam time without changing the SQL RPC.
+    from services.study_day import vn_day_start_utc
+
+    today_start = vn_day_start_utc().isoformat()
 
     # Per-code lifetime quota (Sprint 5.2 wish #1), via the canonical quota so
     # admin display and enforcement agree. session_limit = total lượt a code
@@ -1081,32 +1077,15 @@ async def get_session_stats(
     except Exception:
         avg_band_30d = None
 
-    # current_streak — consecutive days with at least one session (any status)
-    current_streak = 0
-    try:
-        streak_res = (
-            supabase_admin.table("sessions")
-            .select("started_at")
-            .eq("user_id", user_id)
-            .order("started_at", desc=True)
-            .limit(365)
-            .execute()
-        )
-        day_set = {
-            r["started_at"][:10]
-            for r in (streak_res.data or [])
-            if r.get("started_at")
-        }
-        # UTC, not date.today(): day_set keys are UTC date strings, so the
-        # walk-back cursor must be UTC too — local date.today() broke the streak
-        # for ~7h/day in UTC+ timezones (same bug/fix as the home + dashboard
-        # aggregators).
-        cursor = datetime.now(timezone.utc).date()
-        while cursor.isoformat() in day_set:
-            current_streak += 1
-            cursor -= timedelta(days=1)
-    except Exception:
-        pass
+    # current_streak — canonical cross-skill Vietnam-day streak (with yesterday grace)
+    from services import study_day
+
+    current_streak = await asyncio.to_thread(
+        study_day.current_streak_for_user,
+        supabase_admin,
+        user_id,
+        include_student_assignments=True,
+    )
 
     last_session = sessions[0] if sessions else None
 

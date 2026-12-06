@@ -245,19 +245,19 @@ def planned_calls(n_items: int) -> int:
     return -(-n_items // MAX_ITEMS_PER_CALL) + 1
 
 
-def _utc_day() -> str:
-    from datetime import datetime, timezone
-    return datetime.now(timezone.utc).date().isoformat()
+def _vn_day() -> str:
+    from services.study_day import vn_today
+    return vn_today().isoformat()
 
 
 def _started_today(user_id: str) -> int:
     day, n = _STARTED.get(user_id, ("", 0))
-    return n if day == _utc_day() else 0
+    return n if day == _vn_day() else 0
 
 
 def _mark_started(user_id: str | None) -> None:
     if user_id:
-        _STARTED[user_id] = (_utc_day(), _started_today(user_id) + 1)
+        _STARTED[user_id] = (_vn_day(), _started_today(user_id) + 1)
 
 
 def ensure_enabled() -> None:
@@ -296,7 +296,7 @@ async def single_flight(user_id: str):
 
 
 def enforce_daily_call_cap(user_id: str, calls: int = 1) -> int:
-    """Trần CỨNG lượt gọi model mỗi học viên mỗi ngày UTC (FR-007). Đồng bộ — gọi
+    """Trần CỨNG lượt gọi model mỗi học viên mỗi ngày giờ Việt Nam (00:00 Asia/Ho_Chi_Minh). Đồng bộ — gọi
     qua `asyncio.to_thread`, trong `single_flight`.
 
     Giữ chỗ cả đợt: `calls` là số lượt tối đa đợt này có thể dùng
@@ -307,14 +307,13 @@ def enforce_daily_call_cap(user_id: str, calls: int = 1) -> int:
     "Đã dùng" = bộ đếm tiến trình, nâng lên bằng số dòng `ai_usage_logs` hôm nay
     mỗi khi sổ cao hơn, rồi cộng mọi lượt tiến trình này bắt đầu sau đó. Đếm hỏng hoặc trần không hợp lệ thì TỪ CHỐI (503 paid-AI).
     """
-    from datetime import datetime, timedelta, timezone
     from fastapi import HTTPException
     from database import supabase_admin
     from services import rate_limit as rl
+    from services.study_day import vn_day_start_utc, vn_next_midnight
     cap = rl.require_paid_ai_cap(getattr(settings, _CAP_QUOTA, 0),
                                  quota=_CAP_QUOTA, feature=FEATURE)
-    now = datetime.now(timezone.utc)
-    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    start = vn_day_start_utc()
     try:
         res = (supabase_admin.table("ai_usage_logs").select("id", count="exact")
                .eq("user_id", user_id).eq("feature", FEATURE)
@@ -328,14 +327,14 @@ def enforce_daily_call_cap(user_id: str, calls: int = 1) -> int:
     # đã gọi) sổ có N dòng mà bộ đếm còn 0, nên các lượt gọi mới của tiến trình
     # này phải cộng TRÊN N, không phải so max với N (Codex #2371).
     if ledger > _started_today(user_id):
-        _STARTED[user_id] = (_utc_day(), ledger)
+        _STARTED[user_id] = (_vn_day(), ledger)
     used = _started_today(user_id)
     if int(calls) > 0 and used + int(calls) > cap:
         raise HTTPException(429, {
             "error": "rate_limit_exceeded",
             "message": "Hôm nay em đã dùng hết lượt chấm bài viết câu. "
                        "Bài vẫn còn nguyên — thử lại vào ngày mai nhé.",
-            "reset_at": (start + timedelta(days=1)).isoformat(),
+            "reset_at": vn_next_midnight().isoformat(),
         })
     return cap - used
 

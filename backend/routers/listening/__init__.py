@@ -635,7 +635,7 @@ def _count_gist_gradings_today(user_id: str) -> int:
             .select("id", count="exact")
             .eq("user_id", user_id)
             .eq("feature", "listening_gist")
-            .gte("created_at", _utc_today_start().isoformat())
+            .gte("created_at", vn_today_start().isoformat())
             .execute()
         )
     except Exception as exc:
@@ -677,7 +677,7 @@ def _enforce_gist_rate_limit(user_id: str) -> None:
         )
     used = _count_gist_gradings_today(user_id)
     if used >= daily:
-        reset_at = _utc_tomorrow_start().isoformat()
+        reset_at = vn_tomorrow_start().isoformat()
         logger.info("[listening] BLOCK gist daily user=%s used=%d limit=%d", user_id, used, daily)
         raise HTTPException(
             status_code=429,
