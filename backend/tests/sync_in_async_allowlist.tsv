@@ -743,7 +743,7 @@ routers/listening/attempts.py::submit_listening_test_attempt::services.mock_pape
 routers/listening_source_collection.py::get_source_audio::routers.listening_source_collection._context	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
 routers/listening_source_collection.py::get_source_audio::storage.create_signed_urls	1	G1	Existing sync Storage network call; offload in G1.
 routers/listening_source_collection.py::open_source_study::routers.listening_source_collection._context	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/pronunciation.py::assess_full_test_pronunciation::db.execute	7	G2	Existing inline sync DB execution; offload in G2.
+routers/pronunciation.py::assess_full_test_pronunciation::db.execute	6	G2	Existing inline sync DB execution; offload in G2.
 routers/pronunciation.py::assess_full_test_pronunciation::routers.pronunciation._upsert_pronunciation	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/pronunciation.py::assess_full_test_pronunciation::routers.sessions.require_speaking_entitlement	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/pronunciation.py::assess_full_test_pronunciation::routers.sessions.update_session_bands	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.

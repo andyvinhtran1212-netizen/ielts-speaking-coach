@@ -1135,6 +1135,13 @@ async def complete_controlled_rewrite(*, user_id: str, bank_id: str, item_id: st
             "content_checksum": (lesson.get("provenance") or {}).get("content_checksum"),
             "prompts": parts["prompts"],
         }
+        from services import ai_budget_config
+        if ai_budget_config.kill_switch_on():
+            existing_sub = _rewrite_submission(item_id)
+            if not existing_sub or existing_sub.get("status") == "processing":
+                from services.rate_limit import enforce_ai_kill_switch
+                enforce_ai_kill_switch("advanced_vocab_rewrite", work_saved=False)
+
         try:
             claim = _admin().rpc("claim_advanced_vocab_rewrite_submission", {
                 "p_item_id": item_id, "p_user_id": user_id, "p_bank_id": bank_id,
