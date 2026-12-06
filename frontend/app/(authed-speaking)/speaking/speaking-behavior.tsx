@@ -1128,6 +1128,7 @@ export function SpeakingBehavior() {
 
       // ── Full Test ───────────────────────────────────────────────────────
       on($('ft-start'), 'click', async (e: any) => {
+        if (e?.currentTarget?.closest?.('[data-fulltest-blocked="true"]')) return;
         const errEl = $('ft-error');
         if (errEl) errEl.textContent = '';
         const btn = e.currentTarget as HTMLButtonElement;

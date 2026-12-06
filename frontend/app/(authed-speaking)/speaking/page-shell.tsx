@@ -15,6 +15,8 @@
 // TRẠNG THÁI: MỚI CÓ VỎ. Chưa có tầng hành vi, chưa có ai trỏ tới route này, và
 // `/pages/speaking.html` vẫn là canonical.
 
+import { SpeakingFullTestGate } from './speaking-full-test-gate';
+
 export function SpeakingShell() {
   return (
     <>
@@ -566,6 +568,7 @@ export function SpeakingShell() {
             </dl>
           </div>
 
+          <SpeakingFullTestGate>
           <div className="fulltest-setup-grid">
           <div className="fulltest-part-list space-y-4">
 
@@ -643,6 +646,7 @@ export function SpeakingShell() {
             <p className="fulltest-start-panel__fineprint">Kết quả tổng hợp xuất hiện sau khi hoàn thành đủ cả ba Part.</p>
           </aside>
           </div>
+          </SpeakingFullTestGate>
 
         </div>
         </div>{/* /tab-fulltest */}

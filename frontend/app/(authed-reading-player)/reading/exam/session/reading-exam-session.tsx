@@ -37,8 +37,11 @@ import { useMockEmbedAnswers } from '@/lib/use-mock-embed-answers';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { clockTime } from '@/lib/exam-room/submit-guard.mjs';
 import { clearLocalCopy, localCopyExpiry, planLocalCopyReplay, readLocalCopy, removeAckedFromCopy, writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
+import { ExamEntryGate } from '@/components/exam-room/exam-entry-gate';
+import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
 import type { ExamRoomQuestion, ExamRoomSaveStatus, ExamRoomSection, ExamRoomSession, ExamRoomSubmitOutcome } from '@/components/exam-room/types';
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
+import { useFullTestGate } from '@/lib/use-full-test-gate';
 import type * as ReadingRoomModule from './reading-exam-room';
 import type { ReadingAskItem } from './reading-exam-room';
 
@@ -815,6 +818,14 @@ export function ReadingExamSession() {
   const displayPersistReady = useRef(false);
   // FR-004: the server's `test_type` decides; `from=full` in the URL only picks the way back.
   const roomFullTest = roomOn && isFullTestRoom({ testType: test?.test_type, mockEmbed: !!params?.mockEmbed, adminPreview: !!params?.adminPreview });
+  const isFullReadingEntry = Boolean(
+    !params?.classItem
+    && !params?.adminPreview
+    && (test?.test_type === 'full' || admissionRequired),
+  );
+  const canResumeOnPhone = Boolean(resumeAvailable && attempt?.submit_deadline_passed !== true);
+  const readingAttemptActive = Boolean(attempt?.attempt_id && ['inprogress', 'submitting'].includes(phase));
+  const phoneGate = useFullTestGate({ attemptActive: readingAttemptActive });
   const guarded = roomOn && !params?.adminPreview && !params?.mockEmbed;
   guardedRef.current = guarded;
   const writeAllowed = !guarded || canWrite;
@@ -1222,16 +1233,27 @@ export function ReadingExamSession() {
     }
   }, [admissionRequired, anonHeaders, boot, enterAttempt, params, passwordHeaders, resumeAvailable, user?.id]);
 
+  const startFreshIfAllowed = useCallback((opts?: { keepScreen?: boolean; previousId?: string; forceFresh?: boolean }): Promise<boolean | 'unreachable'> => {
+    if (isFullReadingEntry && phoneGate.decision !== 'allowed') return Promise.resolve(false);
+    return startFresh(opts);
+  }, [isFullReadingEntry, phoneGate.decision, startFresh]);
+
   const retryFromResult = useCallback(async () => {
     const loaded = await bootWithRecovery();
-    if (loaded && !loaded.inProgress) await startFresh();
-  }, [bootWithRecovery, startFresh]);
+    const loadedFull = Boolean(
+      !params?.classItem
+      && !params?.adminPreview
+      && loaded?.test?.test_type === 'full',
+    );
+    if (loaded && !loaded.inProgress && (!loadedFull || phoneGate.decision === 'allowed')) await startFresh();
+  }, [bootWithRecovery, params?.adminPreview, params?.classItem, phoneGate.decision, startFresh]);
 
   useEffect(() => {
     if (phase !== 'prestart' || !params?.mockEmbed || autoEnteredMockRef.current) return;
+    if (isFullReadingEntry && !canResumeOnPhone && phoneGate.decision !== 'allowed') return;
     autoEnteredMockRef.current = true;
-    if (resumeAvailable) resume(); else void startFresh();
-  }, [params?.mockEmbed, phase, resume, resumeAvailable, startFresh]);
+    if (resumeAvailable) resume(); else void startFreshIfAllowed();
+  }, [canResumeOnPhone, isFullReadingEntry, params?.mockEmbed, phase, phoneGate.decision, resume, resumeAvailable, startFreshIfAllowed]);
 
   const updateAnswer = useCallback((qNum: number, value: string) => {
     if (collectionFrozenRef.current || (guardedRef.current && !canWriteRef.current)) return;
@@ -1679,21 +1701,60 @@ export function ReadingExamSession() {
       try { sessionStorage.setItem(`reading-pw:${params.testId}`, value); } catch { /* the header is then simply absent */ }
       void bootWithRecovery();
     }} />;
-    if (phase === 'prestart' && admissionRequired) return <ReadingRoomPrestart
-      title="Reading test" meta="The timer starts when you begin the test." backHref={backHref}
-      resumeAvailable={false} overdue={false} onResume={resume} onStart={() => void startFresh()} />;
-    if (phase === 'prestart' && test) return <ReadingRoomPrestart
-      title={test.title}
-      meta={`${test.passages.length} passages · ${total} questions · ${test.time_limit_minutes} minutes`}
-      backHref={backHref}
-      resumeAvailable={resumeAvailable}
-      overdue={resumeAvailable && attempt?.submit_deadline_passed === true}
-      onResume={resume}
-      onStart={async () => {
-        const outcome = await startFresh({ keepScreen: resumeAvailable && attempt?.submit_deadline_passed !== true, previousId: attempt?.attempt_id });
-        unverifiedAttemptRef.current = outcome === 'unreachable';
-        return outcome;
-      }} />;
+    if (phase === 'prestart' && admissionRequired) return (
+      <ExamEntryGate
+        enabled={isFullReadingEntry}
+        alreadyRunning
+        surface="/reading/exam/session"
+        backHref={backHref}
+        backLabel="Back to Reading"
+        practiceHref="/practice"
+        loadingFallback={<ReadingRoomState kind="loading" backHref={backHref} />}
+      >
+        <ReadingRoomPrestart
+          title="Reading test"
+          meta="The timer starts when you begin the test."
+          backHref={backHref}
+          resumeAvailable={false}
+          overdue={false}
+          onResume={resume}
+          onStart={() => void startFreshIfAllowed()}
+        />
+      </ExamEntryGate>
+    );
+    if (phase === 'prestart' && test) {
+      const prestartCard = (
+        <ReadingRoomPrestart
+          title={test.title}
+          meta={`${test.passages.length} passages · ${total} questions · ${test.time_limit_minutes} minutes`}
+          backHref={backHref}
+          resumeAvailable={resumeAvailable}
+          overdue={resumeAvailable && attempt?.submit_deadline_passed === true}
+          allowNewAttempt={!(isFullReadingEntry && phoneGate.decision !== 'allowed')}
+          onResume={resume}
+          onStart={async () => {
+            const outcome = await startFreshIfAllowed({ keepScreen: resumeAvailable && attempt?.submit_deadline_passed !== true, previousId: attempt?.attempt_id });
+            unverifiedAttemptRef.current = outcome === 'unreachable';
+            return outcome;
+          }}
+        />
+      );
+      if (isFullReadingEntry && !canResumeOnPhone) {
+        return (
+          <ExamEntryGate
+            enabled
+            surface="/reading/exam/session"
+            backHref={backHref}
+            backLabel="Back to Reading"
+            practiceHref="/practice"
+            loadingFallback={<ReadingRoomState kind="loading" backHref={backHref} />}
+          >
+            {prestartCard}
+          </ExamEntryGate>
+        );
+      }
+      return prestartCard;
+    }
     if (phase === 'sealed') return <ReadingRoomState kind="sealed" backHref={backHref} />;
     if (!['inprogress', 'submitting'].includes(phase) || !test) return null;
 
@@ -1832,26 +1893,52 @@ export function ReadingExamSession() {
         <p className="exam-state-msg exam-state-msg--error" role="alert">{error}</p>
         <div className="reading-next-error-actions"><button className="exam-btn exam-btn--primary" type="button" onClick={() => void bootWithRecovery()}>Thử lại</button><a className="exam-btn" href={backHref}>← Về danh sách đề</a></div>
       </main> : null}
-      {phase === 'prestart' && admissionRequired ? <main className="exam-state-shell reading-next-state"><div className="exam-card">
-        <h1 className="exam-card__title">Reading test</h1><p>The timer starts when you begin the test.</p>
-        <button className="exam-btn exam-btn--primary" type="button" onClick={() => void startFresh()}>Start test</button>
-        <a className="exam-btn" href={backHref}>← Back</a>
-      </div></main> : null}
-      {phase === 'prestart' && test ? <main className="exam-state-shell reading-next-state">
-        <div className="exam-card">
-          <h1 className="exam-card__title">{test.title}</h1>
-          <div className="exam-card__meta">{test.passages.length} passages · {total} questions · {test.time_limit_minutes} minutes</div>
-          <div className="exam-rules"><h3>Before you start</h3><ul><li>The timer runs continuously once you start.</li><li>Your answers are saved automatically.</li><li>Reloading the page resumes your current attempt.</li><li>Your answers are submitted automatically when time runs out.</li></ul></div>
-          <div className="reading-next-prestart-actions">
+      {phase === 'prestart' && admissionRequired ? (
+        <ExamEntryGate
+          enabled={isFullReadingEntry}
+          alreadyRunning
+          surface="/reading/exam/session"
+          backHref={backHref}
+          backLabel="Back to Reading"
+          practiceHref="/practice"
+          loadingFallback={<main className="exam-state-shell reading-next-state"><p className="exam-state-msg">Đang tải bài thi…</p></main>}
+        >
+          <main className="exam-state-shell reading-next-state"><div className="exam-card">
+            <h1 className="exam-card__title">Reading test</h1><p>The timer starts when you begin the test.</p>
+            <button className="exam-btn exam-btn--primary" type="button" onClick={() => void startFreshIfAllowed()}>Start test</button>
             <a className="exam-btn" href={backHref}>← Back</a>
-            {resumeAvailable ? <button className="exam-btn exam-btn--primary" type="button" onClick={resume}>Resume test</button> : null}
-            <button className="exam-btn" type="button" onClick={() => {
-              if (!resumeAvailable || window.confirm('Your current attempt will be discarded and replaced. Start a new attempt?')) void startFresh();
-            }}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</button>
-          </div>
-        </div>
-      </main> : null}
+          </div></main>
+        </ExamEntryGate>
+      ) : null}
+      {phase === 'prestart' && test ? (
+        <ExamEntryGate
+          enabled={isFullReadingEntry && !canResumeOnPhone}
+          surface="/reading/exam/session"
+          backHref={backHref}
+          backLabel="Back to Reading"
+          practiceHref="/practice"
+          loadingFallback={<main className="exam-state-shell reading-next-state"><p className="exam-state-msg">Đang tải bài thi…</p></main>}
+        >
+          <main className="exam-state-shell reading-next-state">
+            <div className="exam-card">
+              <h1 className="exam-card__title">{test.title}</h1>
+              <div className="exam-card__meta">{test.passages.length} passages · {total} questions · {test.time_limit_minutes} minutes</div>
+              <div className="exam-rules"><h3>Before you start</h3><ul><li>The timer runs continuously once you start.</li><li>Your answers are saved automatically.</li><li>Reloading the page resumes your current attempt.</li><li>Your answers are submitted automatically when time runs out.</li></ul></div>
+              <div className="reading-next-prestart-actions">
+                <a className="exam-btn" href={backHref}>← Back</a>
+                {resumeAvailable ? <button className="exam-btn exam-btn--primary" type="button" onClick={resume}>Resume test</button> : null}
+                {!(isFullReadingEntry && phoneGate.decision !== 'allowed') ? (
+                  <button className="exam-btn" type="button" onClick={() => {
+                    if (!resumeAvailable || window.confirm('Your current attempt will be discarded and replaced. Start a new attempt?')) void startFreshIfAllowed();
+                  }}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</button>
+                ) : null}
+              </div>
+            </div>
+          </main>
+        </ExamEntryGate>
+      ) : null}
       {['inprogress', 'submitting'].includes(phase) && test ? <>
+        {isFullReadingEntry && !params?.mockEmbed && phoneGate.narrowDuringAttempt ? <FullTestNarrowNotice open minWidth={phoneGate.minViewportPx} /> : null}
         {params?.adminPreview ? <aside className="exam-admin-preview" role="status"><strong>Admin preview</strong><span>Preview only. Answers stay in this tab and no test attempt or result is saved.</span><span className="exam-admin-preview__actions"><a className="exam-btn" href={`/reading/review?admin_test_id=${encodeURIComponent(test.test_id)}`}>Review answers</a><a className="exam-btn" href={backHref}>Back to tests</a></span></aside> : null}
         <section className="reading-next-part-strip" aria-label={`Part ${currentPart}`}>
           <strong>Part {currentPart}</strong>

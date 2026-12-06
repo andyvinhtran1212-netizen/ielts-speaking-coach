@@ -80,6 +80,7 @@ export type ListeningTestRoomProps = {
   flagsReady: boolean;
   resumeAvailable: boolean;
   admissionRequired: boolean;
+  allowNewAttempt?: boolean;
   savedAnswerCount: number;
   submitBlocked: string;
   session: ExamRoomSession;
@@ -141,7 +142,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
   const {
     phase, error, title, practice, isFullTest, adminPreview, embedded, attemptId, ownerKey, backHref,
     sectionNums, activeSection, questionsBySection, answers, saveStates, lastSavedAt, currentQuestion,
-    reviewQuestions, flagsReady, resumeAvailable, admissionRequired, savedAnswerCount, submitBlocked,
+    reviewQuestions, flagsReady, resumeAvailable, admissionRequired, allowNewAttempt = true, savedAnswerCount, submitBlocked,
     session, audio, submit, renderSection, onStartFresh, onResume, onReload, onJump, onToggleFlag,
     onRetrySaves, flush, abandon, saveLocalCopy, reloadFromServer, onWriteRightChange, lease,
     nothingSavedAlarm,
@@ -177,7 +178,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
         {resumeAvailable ? <p className="ft-resume-note">You have an unfinished attempt with {savedAnswerCount} saved answers. Resume to keep your answers and audio position.</p> : null}
         <div className="listening-next-actions"><a className="ft-control-btn ghost" href={backHref}>← Back</a>
           {resumeAvailable ? <button className="ft-control-btn" type="button" onClick={onResume}>Resume test</button> : null}
-          <button className="ft-control-btn ghost" type="button" onClick={() => { if (resumeAvailable) setConfirmNewOpen(true); else onStartFresh(); }}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</button>
+          {allowNewAttempt ? <button className="ft-control-btn ghost" type="button" onClick={() => { if (resumeAvailable) setConfirmNewOpen(true); else onStartFresh(); }}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</button> : null}
         </div>
       </section>}
       <ConfirmDialog

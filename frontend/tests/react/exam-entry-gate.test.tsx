@@ -1,0 +1,510 @@
+// PHONEGATE-0081 T020 (G11-T20): ExamEntryGate, ExamRoomShell narrow notice,
+// and full-test device gating across Mock Exam, Reading, Listening, and Speaking.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { renderToString } from 'react-dom/server';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const nav = vi.hoisted(() => ({ query: 'code=MOCK-01' }));
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(nav.query),
+}));
+const auth = vi.hoisted(() => ({
+  status: 'signed-in',
+  user: { id: 'learner-1', email: 'learner@example.test' } as { id: string; email: string } | null,
+}));
+vi.mock('@/lib/auth/auth-provider', () => ({
+  useAuth: () => auth,
+}));
+vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
+
+import { ListeningTestSession } from '@/app/(authed-listening-player)/listening/test/session/listening-test-session';
+import { MockExamRunner } from '@/app/(authed-mock-exam)/mock-exam/mock-exam-runner';
+import { ReadingExamSession } from '@/app/(authed-reading-player)/reading/exam/session/reading-exam-session';
+import { SpeakingBehavior } from '@/app/(authed-speaking)/speaking/speaking-behavior';
+import { SpeakingShell } from '@/app/(authed-speaking)/speaking/page-shell';
+import { ExamEntryGate } from '@/components/exam-room/exam-entry-gate';
+import { ExamRoomShell } from '@/components/exam-room/exam-room-shell';
+import type { ExamRoomShellProps } from '@/components/exam-room/types';
+
+function setViewportWidth(width: number) {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width });
+}
+
+function shellProps(overrides: Partial<ExamRoomShellProps> = {}): ExamRoomShellProps {
+  return {
+    mode: 'test',
+    surface: 'reading',
+    isFullTest: true,
+    attemptKey: 'att-1',
+    title: 'Reading · Academic Test 1',
+    subtitle: 'Passage 1 of 3',
+    timer: { kind: 'countdown', remainingSeconds: 1200, onExpire: vi.fn() },
+    saveStatus: { state: 'saved', lastSavedAt: new Date(2026, 10, 23, 10, 42) },
+    sections: [{ id: 'p1', kind: 'passage', index: 1, firstQ: 1, lastQ: 1 }],
+    questions: [{ q: 1, sectionId: 'p1', answered: false, flagged: false }],
+    currentQ: 1,
+    onJump: vi.fn(),
+    layout: { kind: 'split', left: <p>Passage text</p>, right: <input aria-label="Answer 1" />, leftLabel: 'Passage', rightLabel: 'Questions' },
+    submit: { label: 'Submit test', onSubmit: vi.fn(async () => {}) },
+    exit: { href: '/reading/test', flush: vi.fn(async () => ({ unsaved: 0 })), losesWork: () => false },
+    ownerKey: 'learner-1',
+    track: vi.fn(),
+    ...overrides,
+  };
+}
+
+const READING_PAPER = (testType: 'full' | 'mini') => ({
+  test_id: `read-${testType}`,
+  title: testType === 'full' ? 'Full Reading Paper' : 'Mini Reading Paper',
+  test_type: testType,
+  time_limit_minutes: 60,
+  total_questions: 1,
+  passages: [{ passage_order: 1, title: 'Passage 1', body_markdown: 'Reading passage body.' }],
+  questions: [{ q_num: 1, passage_order: 1, question_type: 'short_answer', prompt: 'Question 1' }],
+});
+
+const LISTENING_PAPER = (testType: 'full' | 'mini' | 'practice') => ({
+  id: `listen-${testType}`,
+  title: `${testType} Listening Paper`,
+  test_type: testType,
+  audio_url: 'https://fixture.test/audio.wav',
+  sections: [{
+    section_num: 1,
+    title: 'Part 1',
+    exercises: [{
+      id: 'ex-1',
+      exercise_type: 'dictation',
+      payload: {
+        questions: [{ q_num: 1, prompt: 'First answer' }],
+        template: { heading: 'Notes', groups: [{ heading: 'Items', items: [{ q_num: 1, prefix: 'Item 1' }] }] },
+      },
+    }],
+  }],
+});
+
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
+
+beforeEach(() => {
+  setViewportWidth(1024);
+  nav.query = 'code=MOCK-01';
+  auth.status = 'signed-in';
+  auth.user = { id: 'learner-1', email: 'learner@example.test' };
+  localStorage.clear();
+  sessionStorage.clear();
+  window.name = '';
+  Object.assign(window, {
+    renderMarkdown: (t: string) => `<p>${t}</p>`,
+    __AVER_RUNTIME_CONFIG__: { environment: 'staging', examRoomSurfaces: ['reading', 'listening', 'mock'] },
+  });
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  localStorage.clear();
+  sessionStorage.clear();
+  window.name = '';
+  window.history.replaceState(null, '', '/');
+  delete (window as any).__AVER_RUNTIME_CONFIG__;
+  delete (window as any).api;
+  delete (window as any).getSupabase;
+  delete (window as any).MockHook;
+});
+
+describe('ExamEntryGate and ExamRoomShell narrow-screen guard', () => {
+  it('holds SSR neutral, blocks enabled full-test entry at 390px without mounting child, and allows non-full tests (FR-050/FR-053)', async () => {
+    const ssrHtml = renderToString(
+      <ExamEntryGate enabled loadingFallback={<p data-testid="neutral-wait">Measuring</p>} surface="/mock-exam">
+        <div data-testid="gated-child">Started</div>
+      </ExamEntryGate>,
+    );
+    expect(ssrHtml).toContain('neutral-wait');
+    expect(ssrHtml).not.toContain('gated-child');
+    expect(ssrHtml).not.toContain('Full tests cannot be taken on a phone');
+
+    setViewportWidth(390);
+    const analyticsPost = vi.fn(async () => ({}));
+    const mountedSpy = vi.fn();
+    function AutoPostChild() {
+      mountedSpy();
+      return <div data-testid="gated-child">Started</div>;
+    }
+    (window as any).api = { post: analyticsPost };
+
+    render(
+      <ExamEntryGate enabled surface="/mock-exam" backHref="/tests" backLabel="Back to Mock tests">
+        <AutoPostChild />
+      </ExamEntryGate>,
+    );
+    expect(screen.getByText('Full tests cannot be taken on a phone')).toBeTruthy();
+    expect(screen.queryByTestId('gated-child')).toBeNull();
+    expect(mountedSpy).not.toHaveBeenCalled();
+    expect(analyticsPost).toHaveBeenCalledWith('/api/analytics/events', {
+      event_name: 'full_test_phone_blocked',
+      event_data: { surface: '/mock-exam', width_bucket: '360-479' },
+    });
+
+    await act(async () => {
+      setViewportWidth(1024);
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(screen.getByTestId('gated-child')).toBeTruthy();
+    expect(mountedSpy).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    setViewportWidth(390);
+    render(
+      <ExamEntryGate enabled={false} surface="/reading/exam/session">
+        <div data-testid="mini-child">Mini test ready</div>
+      </ExamEntryGate>,
+    );
+    expect(screen.getByTestId('mini-child')).toBeTruthy();
+    expect(screen.queryByText('Full tests cannot be taken on a phone')).toBeNull();
+  });
+
+  it('shows non-blocking FullTestNarrowNotice in ExamRoomShell only for non-embedded full tests when narrow (FR-052)', async () => {
+    setViewportWidth(1024);
+    render(<ExamRoomShell {...shellProps()} />);
+    expect(screen.queryByText(/Your screen is now narrower than 768 pixels/)).toBeNull();
+
+    await act(async () => {
+      setViewportWidth(390);
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(screen.getByText(/Your screen is now narrower than 768 pixels/)).toBeTruthy();
+    expect(screen.getByLabelText('Answer 1')).toBeTruthy();
+
+    await act(async () => {
+      setViewportWidth(1024);
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(screen.queryByText(/Your screen is now narrower than 768 pixels/)).toBeNull();
+
+    cleanup();
+    setViewportWidth(390);
+    render(<ExamRoomShell {...shellProps({ embedded: true })} />);
+    expect(screen.queryByText(/Your screen is now narrower than 768 pixels/)).toBeNull();
+
+    cleanup();
+    render(<ExamRoomShell {...shellProps({ isFullTest: false })} />);
+    expect(screen.queryByText(/Your screen is now narrower than 768 pixels/)).toBeNull();
+  });
+});
+
+describe('MockExamRunner full-test phone gate', () => {
+  const sittingState = (status = 'waiting') => ({
+    sitting: {
+      id: 'sit-1',
+      user_id: 'learner-1',
+      status,
+      active_section: status === 'lrw_in_progress' ? 'writing' : 'not_started',
+      exam_mode: 'sequential',
+      writing_submission: { task1: { text: '' }, task2: { text: '' } },
+    },
+    exam: {
+      code: 'MOCK-01',
+      reading_title: 'Mock Exam 01',
+      reading_test_code: 'rt-1',
+      listening_test_id: 'lt-1',
+      writing_minutes: 60,
+      review_sla_days: 3,
+    },
+    exam_mode: 'sequential',
+    active_section: status === 'lrw_in_progress' ? 'writing' : 'not_started',
+    section_time_left_seconds: 1800,
+    section_duration_seconds: 3600,
+  });
+
+  it('blocks /mock-exam?code=MOCK-01 at 390px with 0 POST /sittings calls and allows after widen to 1024px', async () => {
+    setViewportWidth(390);
+    nav.query = 'code=MOCK-01';
+    const post = vi.fn(async () => ({}));
+    const postWith = vi.fn(async () => ({}));
+    const getWith = vi.fn(async () => sittingState());
+    (window as any).api = { get: getWith, getWith, post, postWith };
+
+    render(<MockExamRunner />);
+    expect(await screen.findByText('Full tests cannot be taken on a phone')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Back to Mock tests' }).getAttribute('href')).toBe('/tests');
+    const sittingPosts = [...post.mock.calls, ...postWith.mock.calls].filter((c) => String(c[0]).includes('/sittings'));
+    expect(sittingPosts).toHaveLength(0);
+    expect(post).toHaveBeenCalledWith('/api/analytics/events', {
+      event_name: 'full_test_phone_blocked',
+      event_data: { surface: '/mock-exam', width_bucket: '360-479' },
+    });
+
+    postWith.mockImplementation(async (path: string) => (path.includes('/sittings') ? { id: 'sit-1', created: true } : {}));
+    await act(async () => {
+      setViewportWidth(1024);
+      window.dispatchEvent(new Event('resize'));
+    });
+    await waitFor(() => {
+      const createdPosts = postWith.mock.calls.filter((c) => String(c[0]).includes('/api/mock-exams/MOCK-01/sittings'));
+      expect(createdPosts).toHaveLength(1);
+    });
+  });
+
+  it('resumes ?sitting=sit-1 at 390px with 0 POST /sittings and keeps active sitting open on 1024 -> 390 shrink (Q28/FR-052)', async () => {
+    setViewportWidth(1024);
+    nav.query = 'code=MOCK-01';
+    const postWith = vi.fn(async (path: string) => (path.includes('/sittings') ? { id: 'sit-1', created: true } : {}));
+    const getWith = vi.fn(async () => sittingState('lrw_in_progress'));
+    (window as any).api = { get: getWith, getWith, post: vi.fn(async () => ({})), postWith };
+
+    render(<MockExamRunner />);
+    await screen.findByText('Mock test · Mock Exam 01');
+
+    await act(async () => {
+      setViewportWidth(390);
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(screen.getByText(/Your screen is now narrower than 768 pixels/)).toBeTruthy();
+    expect(screen.queryByText('Full tests cannot be taken on a phone')).toBeNull();
+
+    cleanup();
+    setViewportWidth(390);
+    nav.query = 'sitting=sit-1';
+    const resumePost = vi.fn(async () => ({}));
+    (window as any).api = { get: getWith, getWith, post: vi.fn(async () => ({})), postWith: resumePost };
+    render(<MockExamRunner />);
+    await screen.findByText('Mock test · Mock Exam 01');
+    expect(await screen.findByText(/Your screen is now narrower than 768 pixels/)).toBeTruthy();
+    expect(resumePost.mock.calls.filter((c) => String(c[0]).split('?')[0].endsWith('/sittings'))).toHaveLength(0);
+  });
+});
+
+describe('ReadingExamSession full-test phone gate', () => {
+  function setupReading(testType: 'full' | 'mini', inProgress: unknown = null) {
+    const attemptPosts: unknown[] = [];
+    const post = vi.fn(async () => ({}));
+    const postWith = vi.fn(async (path: string) => {
+      const cleanPath = path.split('?')[0];
+      if (cleanPath.endsWith('/attempts')) {
+        attemptPosts.push(path);
+        return { attempt_id: 'att-r-1', renderer_affinity: 'next' };
+      }
+      if (cleanPath.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+      return {};
+    });
+    const getWith = vi.fn(async (path: string) => {
+      const cleanPath = path.split('?')[0];
+      if (cleanPath.endsWith('/boot')) {
+        return {
+          test: READING_PAPER(testType),
+          in_progress: inProgress,
+        };
+      }
+      if (cleanPath.endsWith('/review-flags')) return { attempt_id: 'att-r-1', protocol: 'question-cas-v1', review_flags: [] };
+      return {};
+    });
+    (window as any).api = { get: getWith, getWith, post, postWith, patchWith: vi.fn(async () => ({ attempt_id: 'att-r-1' })) };
+    return { attemptPosts, post, postWith };
+  }
+
+  it('blocks full Reading at 390px (including mock_embed=1) with 0 POST /attempts, while mini & assigned_practice stay open', async () => {
+    setViewportWidth(390);
+    window.history.replaceState(null, '', '/reading/exam/session?test_id=read-full&mock_embed=1&sitting_id=sit-1');
+    const embedMock = setupReading('full', null);
+    render(<ReadingExamSession />);
+    expect(await screen.findByText('Full tests cannot be taken on a phone')).toBeTruthy();
+    expect(embedMock.attemptPosts).toHaveLength(0);
+
+    cleanup();
+    window.history.replaceState(null, '', '/reading/exam/session?test_id=read-mini');
+    const mini = setupReading('mini', null);
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start test' }));
+    await waitFor(() => expect(mini.attemptPosts).toHaveLength(1));
+
+    cleanup();
+    window.history.replaceState(null, '', '/reading/exam/session?test_id=read-full&class_item=ci-1');
+    const assigned = setupReading('full', null);
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start test' }));
+    await waitFor(() => expect(assigned.attemptPosts).toHaveLength(1));
+  });
+
+  it('starts full Reading at 1024px and renders non-blocking FullTestNarrowNotice on 1024 -> 390 shrink (FR-052)', async () => {
+    setViewportWidth(1024);
+    window.history.replaceState(null, '', '/reading/exam/session?test_id=read-full');
+    let started = false;
+    const postWith = vi.fn(async (path: string) => {
+      if (path.endsWith('/attempts')) {
+        started = true;
+        return { attempt_id: 'att-r-1', renderer_affinity: 'next' };
+      }
+      if (path.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+      return {};
+    });
+    const getWith = vi.fn(async (path: string) => {
+      if (path.endsWith('/boot')) {
+        return {
+          test: READING_PAPER('full'),
+          in_progress: started
+            ? { attempt_id: 'att-r-1', started_at: new Date().toISOString(), time_limit_minutes: 60, answers: [], renderer_affinity: 'next' }
+            : null,
+        };
+      }
+      if (path.endsWith('/review-flags')) return { attempt_id: 'att-r-1', protocol: 'question-cas-v1', review_flags: [] };
+      return {};
+    });
+    (window as any).api = { get: getWith, getWith, post: vi.fn(async () => ({})), postWith, patchWith: vi.fn(async () => ({})) };
+
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start test' }));
+    await screen.findByLabelText('Answer 1');
+    expect(screen.queryByText(/Your screen is now narrower than 768 pixels/)).toBeNull();
+
+    await act(async () => {
+      setViewportWidth(390);
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(screen.getByText(/Your screen is now narrower than 768 pixels/)).toBeTruthy();
+    expect(screen.getByLabelText('Answer 1')).toBeTruthy();
+  });
+});
+
+describe('ListeningTestSession full-test phone gate', () => {
+  function setupListening(testType: 'full' | 'mini' | 'practice') {
+    const attemptPosts: unknown[] = [];
+    let created = false;
+    const attemptObj = {
+      attempt_id: 'att-l-1',
+      started_at: new Date().toISOString(),
+      time_limit_minutes: 30,
+      answers: [],
+      renderer_affinity: 'next',
+      attempt_purpose: 'practice',
+    };
+    const get = vi.fn(async (path: string) => {
+      if (path.includes('/in-progress')) return { attempt: created ? attemptObj : null };
+      return LISTENING_PAPER(testType);
+    });
+    const getWith = vi.fn(async (path: string) => {
+      if (path.endsWith('/review-flags')) return { attempt_id: 'att-l-1', protocol: 'question-cas-v1', review_flags: [] };
+      if (path.includes('/in-progress')) return { attempt: created ? attemptObj : null };
+      return {};
+    });
+    const postWith = vi.fn(async (path: string) => {
+      const cleanPath = path.split('?')[0];
+      if (cleanPath.endsWith('/attempts')) {
+        created = true;
+        attemptPosts.push(path);
+        return { attempt_id: 'att-l-1', renderer_affinity: 'next' };
+      }
+      if (cleanPath.endsWith('/write-lease')) throw Object.assign(new Error('Not found'), { status: 404 });
+      return {};
+    });
+    const post = vi.fn(async (path: string) => (path.endsWith('/renderer-affinity') ? { renderer_affinity: 'next' } : {}));
+    (window as any).api = { get, getWith, post, postWith, patchWith: vi.fn(async () => ({})) };
+    return { attemptPosts, post };
+  }
+
+  it('blocks full Listening at 390px (including mock_embed=1) with 0 POST /attempts, while mini/practice/assigned_practice open', async () => {
+    setViewportWidth(390);
+    window.history.replaceState(null, '', '/listening/test/session?id=listen-full&mock_embed=1&sitting_id=sit-1');
+    const embedMock = setupListening('full');
+    render(<ListeningTestSession />);
+    expect(await screen.findByText('Full tests cannot be taken on a phone')).toBeTruthy();
+    expect(embedMock.attemptPosts).toHaveLength(0);
+
+    cleanup();
+    window.history.replaceState(null, '', '/listening/test/session?id=listen-mini');
+    const mini = setupListening('mini');
+    render(<ListeningTestSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start test' }));
+    await waitFor(() => expect(mini.attemptPosts).toHaveLength(1));
+
+    cleanup();
+    window.history.replaceState(null, '', '/listening/test/session?id=listen-full&class_item=ci-1');
+    const assigned = setupListening('full');
+    render(<ListeningTestSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start test' }));
+    await waitFor(() => expect(assigned.attemptPosts).toHaveLength(1));
+  });
+
+  it('starts full Listening at 1024px and keeps active test open with FullTestNarrowNotice on 1024 -> 390 shrink (FR-052)', async () => {
+    setViewportWidth(1024);
+    window.history.replaceState(null, '', '/listening/test/session?id=listen-full');
+    setupListening('full');
+
+    render(<ListeningTestSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start test' }));
+    await screen.findByLabelText('Answer 1');
+    expect(screen.queryByText(/Your screen is now narrower than 768 pixels/)).toBeNull();
+
+    await act(async () => {
+      setViewportWidth(390);
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(await screen.findByText(/Your screen is now narrower than 768 pixels/)).toBeTruthy();
+    expect(screen.getByLabelText('Answer 1')).toBeTruthy();
+  });
+});
+
+describe('Speaking full-test phone gate', () => {
+  function setupSpeaking() {
+    const userId = '550e8400-e29b-41d4-a716-446655440000';
+    auth.user = { id: userId, email: 'learner@example.test' };
+    const post = vi.fn(async () => ({}));
+    const postWith = vi.fn(async (_path: string, body: Record<string, unknown>) => ({ session_id: 'sp-1', mode: body?.mode }));
+    const get = vi.fn(async (path: string) => {
+      if (path === '/auth/me') return { id: userId, email: 'learner@example.test', permissions: ['all'] };
+      if (path.startsWith('/topics?')) return [{ title: 'Daily Life', category: 'Public' }];
+      return [];
+    });
+    (window as any).api = { get, getWith: get, post, postWith };
+    (window as any).getSupabase = () => ({ auth: { getSession: async () => ({ data: { session: { user: { id: userId }, access_token: 'tok' } } }) } });
+    return { get, post, postWith };
+  }
+
+  it('blocks Full Test on /speaking at 390px with 0 POST /sessions while Practice/Part-by-Part stay open, and restores on 1024px', async () => {
+    setViewportWidth(390);
+    const { get, post, postWith } = setupSpeaking();
+
+    render(<><SpeakingShell /><SpeakingBehavior /></>);
+    await waitFor(() => expect(get).toHaveBeenCalledWith('/auth/me'));
+
+    // Opening Practice at 390px must stay open and emit 0 phone-block events.
+    fireEvent.click(document.querySelector('.mode-card[data-mode="practice"]')!);
+    expect(document.getElementById('tab-practice')?.classList.contains('active')).toBe(true);
+    expect(post).not.toHaveBeenCalled();
+
+    // Opening Full Test tab at 390px blocks #ft-start and emits full_test_phone_blocked.
+    fireEvent.click(document.querySelector('.mode-card[data-mode="fulltest"]')!);
+    const fullTab = document.getElementById('tab-fulltest')!;
+    expect(fullTab.classList.contains('active')).toBe(true);
+    expect(await within(fullTab).findByText('Full tests cannot be taken on a phone')).toBeTruthy();
+    expect((document.getElementById('ft-start')!.closest('[hidden]') as HTMLElement | null)).toBeTruthy();
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledWith('/api/analytics/events', {
+        event_name: 'full_test_phone_blocked',
+        event_data: { surface: '/speaking', width_bucket: '360-479' },
+      });
+    });
+
+    // Even a programmatic click on #ft-start while blocked creates 0 full-test sessions.
+    fireEvent.click(document.getElementById('ft-start')!);
+    expect(postWith).not.toHaveBeenCalled();
+
+    // Widening to 1024px reveals #ft-start and allows starting a full test.
+    await act(async () => {
+      setViewportWidth(1024);
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(within(fullTab).queryByText('Full tests cannot be taken on a phone')).toBeNull();
+    expect(document.getElementById('ft-start')!.closest('[data-fulltest-blocked]')?.getAttribute('data-fulltest-blocked')).toBe('false');
+    fireEvent.click(document.getElementById('ft-start')!);
+    await waitFor(() => {
+      const sessionStarts = postWith.mock.calls.filter((c) => c[0] === '/sessions' && (c[1] as any)?.mode === 'test_full');
+      expect(sessionStarts).toHaveLength(1);
+    });
+  });
+});
