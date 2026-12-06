@@ -123,7 +123,7 @@ learning_blocks:
           before: "I"
           fix: "used to be"
           after: "very shy as a child."
-        reason_vi: Would chỉ dùng cho hành động lặp lại, không dùng cho trạng thái như be, have, know.
+        reason_vi: Khi nói về trạng thái kéo dài suốt cả một giai đoạn quá khứ (như tính cách hồi nhỏ), dùng used to; would hợp cho hành động hoặc trạng thái lặp lại theo từng dịp (như Whenever guests visited, I would be shy).
   - id: habits-check-1
     type: check
     kind: microcheck
@@ -159,12 +159,12 @@ learning_blocks:
     kind: microcheck
     eyebrow: Tự kiểm tra · câu 3
     title: Trạng thái trong quá khứ
-    prompt: "When I was at primary school, I ___ really shy."
+    prompt: "Nói về tính cách chung kéo dài suốt thời tiểu học: When I was at primary school, I ___ really shy."
     options:
       - text: used to be
-        feedback: Đúng. Used to dùng được cho cả trạng thái và hành động lặp lại trong quá khứ.
+        feedback: Đúng. Used to dùng được cho cả trạng thái kéo dài và hành động lặp lại trong quá khứ.
       - text: would be
-        feedback: Chưa đúng. Would chỉ kể hành động lặp lại, không dùng với trạng thái như be.
+        feedback: Chưa phù hợp. Với trạng thái kéo dài suốt cả một giai đoạn (không gắn một dịp lặp lại cụ thể), dùng used to be thay vì would be.
       - text: use to be
         feedback: Sai. Câu khẳng định viết used to, có d.
     correct_index: 0
@@ -224,12 +224,12 @@ Thêm *quite* hoặc *fairly* để câu mềm hơn: *I'm **fairly** consistent 
 - *I **didn't use to** enjoy cooking. I only got into it recently.*
 - *I **used to** be quite shy about speaking English.*
 
-**Would + V nguyên mẫu** kể hành động lặp lại trong quá khứ, hay dùng khi kể chuyện và thường cần bối cảnh thời gian đi trước:
+**Would + V nguyên mẫu** kể hành động (hoặc trạng thái gắn với từng dịp lặp lại) trong quá khứ, hay dùng khi kể chuyện và thường cần bối cảnh thời gian đi trước:
 
 - *When I was at university, I **would** stay up until 2am studying.*
 - *Every summer, my family **would** drive to the coast for a week.*
 
-Would không dùng cho trạng thái (be, have, know, like). *I **used to have** a lot of free time*, không nói *I would have a lot of free time* với nghĩa này.
+Với trạng thái kéo dài liên tục suốt một thời kỳ (*be, have, know, like*), không dùng *would* mà dùng *used to*: *I **used to have** a lot of free time*, không nói *I would have a lot of free time* cho cả giai đoạn đó (*would* chỉ dùng cho trạng thái khi lặp lại theo tình huống cụ thể, như *Whenever strangers visited, I **would be** shy*).
 
 Nếu chỉ kể lại mà không cần nhấn mạnh "nay không còn", quá khứ đơn vẫn đúng: *When I was a child, I watched TV a lot.*
 
@@ -255,11 +255,11 @@ Nếu chỉ kể lại mà không cần nhấn mạnh "nay không còn", quá kh
 - **Đúng:** *My mum usually **cooks** dinner for the whole family.*
 - **Vì sao:** Present Simple với he, she, it hoặc danh từ số ít thêm s vào động từ.
 
-### Lỗi 3: Dùng would cho trạng thái
+### Lỗi 3: Dùng would cho trạng thái kéo dài
 
-- **Sai:** *I would have a lot of free time at university.* (khi muốn nói "hồi đó tôi có nhiều thời gian rảnh")
+- **Sai:** *I would have a lot of free time at university.* (khi muốn nói trạng thái kéo dài suốt thời đại học)
 - **Đúng:** *I **used to have** a lot of free time at university.*
-- **Vì sao:** Have ở đây là trạng thái, nên dùng used to hoặc quá khứ đơn.
+- **Vì sao:** Với trạng thái kéo dài cả một thời kỳ, dùng *used to* hoặc quá khứ đơn; *would* hợp cho hành động hoặc trạng thái lặp lại theo từng dịp cụ thể.
 
 <!-- learning-block: habits-fig-errors -->
 
@@ -320,6 +320,6 @@ Câu trả lời ngắn không sai, nhưng trong bài thi nói bạn cần phát
 
 - Thói quen hiện tại: Present Simple + always, usually, often, rarely; trạng từ đứng trước động từ thường, sau be.
 - Xu hướng chung: tend to + V; cố ý giữ thói quen: make a point of + V-ing.
-- Quá khứ, nay không còn: used to + V cho cả hành động và trạng thái; would + V chỉ cho hành động lặp lại.
+- Quá khứ, nay không còn: used to + V cho cả hành động và trạng thái kéo dài; would + V cho hành động hoặc trạng thái lặp lại theo từng dịp.
 - Thói quen mới: I've started + V-ing, I've been trying to + V, I'm cutting down on + danh từ.
 - Part 1: thói quen + lý do + chi tiết, 2 đến 4 câu.

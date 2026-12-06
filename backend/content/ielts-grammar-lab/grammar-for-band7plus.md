@@ -133,7 +133,7 @@ learning_blocks:
           before: "It is education"
           fix: "that offers"
           after: "the best path out of poverty."
-        reason_vi: Câu chẻ It is... cần that (hoặc who) nối với phần còn lại.
+        reason_vi: Education làm chủ ngữ của offers nên cần that/who; văn nói chỉ lược khi là tân ngữ (It was your sister I saw).
       - wrong:
           before: "If I"
           error: "studied"
@@ -233,12 +233,14 @@ Not only + trợ động từ + S + V, but S also + V
 
 ```
 It is / was + phần nhấn mạnh + that / who + phần còn lại
-What + S + V + is / was + phần nhấn mạnh
+What + (S) + V + is / was + phần nhấn mạnh
 ```
 
 - ***It is** education **that** offers the best path out of poverty.*
 - ***What** young people need **is** affordable housing.*
 - *(Speaking)* ***What I like most about my hometown is** the food.*
+
+Làm **chủ ngữ** (*education that offers*): giữ *that/who*; làm **tân ngữ** (*It was your sister I saw*): văn nói có thể lược.
 
 ### Câu điều kiện hỗn hợp
 
@@ -325,7 +327,7 @@ Thay vì câu nào cũng bắt đầu bằng *I* hoặc *It is*, đặt trạng 
 
 - **Sai:** *It is education offers the best path out of poverty.*
 - **Đúng:** *It is education **that** offers the best path out of poverty.*
-- **Vì sao:** Câu chẻ có hai vế; that nối vế nhấn mạnh với phần còn lại.
+- **Vì sao:** *Education* làm chủ ngữ của *offers*, nên cần *that* (văn nói chỉ lược khi là tân ngữ: *It was your sister I saw*).
 
 <!-- learning-block: band7-fig-errors -->
 
