@@ -2,12 +2,7 @@
 title: Past Continuous — Thì Quá khứ tiếp diễn
 slug: past-continuous
 category: tenses
-summary: 'Past Continuous (was/were + V-ing) diễn tả hành động đang xảy ra tại một
-  thời điểm cụ thể trong quá khứ. Thường dùng để mô tả bối cảnh, hành động bị gián
-  đoạn, hoặc hai hành động song song xảy ra cùng lúc. Kết hợp với Past Simple tạo
-  ra cấu trúc câu phong phú và tự nhiên trong IELTS Writing và Speaking.
-
-  '
+summary: 'Past Continuous (was/were + V-ing) diễn tả việc đang diễn ra tại một thời điểm trong quá khứ. Thì này dựng bối cảnh khi kể chuyện, đi với Past Simple để nói việc đang làm thì có chuyện xảy đến, và đi với while để nói hai việc song song.'
 level: beginner
 tags:
 - tenses
@@ -32,7 +27,7 @@ compare_with:
 - past-perfect
 order: 7
 status: complete
-last_updated: 2026-09-30
+last_updated: 2026-12-06
 difficulty: beginner
 band_relevance:
 - '5.0'
@@ -60,37 +55,112 @@ anchors:
   location: '## Dấu hiệu nhận biết'
   type: concept
 - id: past-continuous.compare-with-simple
-  location: '## So sánh Past Continuous vs Past Simple'
+  location: '## So sánh Past Continuous và Past Simple'
   type: compare-with
 - id: past-continuous.common-mistakes
-  location: '## Lỗi thường gặp'
+  location: '## Lỗi người Việt hay gặp'
   type: pitfall
 - id: past-continuous.ielts-applications
-  location: '## Ứng dụng trong IELTS'
+  location: '## Dùng trong IELTS'
   type: concept
+learning_blocks:
+  - id: past-continuous-fig-timeline
+    type: figure
+    figure: timeline
+    title: Việc đang diễn ra và sự việc xen vào
+    caption_vi: vạch dài là nền đang diễn ra, chấm là sự việc xảy đến giữa chừng
+    alt_vi: Trục thời gian có hai dòng. Dòng a là Past Continuous, một vạch kéo dài trong quá khứ cho câu I was cooking dinner. Dòng b là Past Simple, một điểm nằm giữa vạch đó cho câu The phone rang. Cuộc gọi đến khi việc nấu ăn đang diễn ra.
+    lang: en
+    bars:
+      - tense: Past Continuous
+        sentence: I was cooking dinner...
+        kind: span
+        to: past
+        note_vi: việc đang diễn ra, làm nền
+      - tense: Past Simple
+        sentence: ...when the phone rang.
+        kind: point
+        to: past
+        note_vi: sự việc xảy đến trong lúc đó
+  - id: past-continuous-fig-errors
+    type: figure
+    figure: error-pair
+    title: Hai lỗi hình thức hay gặp
+    alt_vi: Hai cặp câu sai và đúng. She was study when I called sửa thành She was studying when I called. While she arrived, I was cooking sửa thành When she arrived, I was cooking.
+    lang: en
+    pairs:
+      - wrong:
+          before: "She"
+          error: "was study"
+          after: "when I called."
+        right:
+          before: "She"
+          fix: "was studying"
+          after: "when I called."
+        reason_vi: Sau was/were phải là V-ing.
+      - wrong:
+          error: "While"
+          after: "she arrived, I was cooking."
+        right:
+          fix: "When"
+          after: "she arrived, I was cooking."
+        reason_vi: While đi với việc kéo dài; arrive là việc xảy ra trong chốc lát nên dùng when.
+  - id: past-continuous-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Việc đang làm thì bị cắt ngang
+    prompt: I ___ a shower when the doorbell rang.
+    options:
+      - text: was having
+        feedback: Đúng. Việc tắm đang diễn ra thì chuông reo, nên dùng Past Continuous.
+      - text: had
+        feedback: Chưa phù hợp. I had a shower when the doorbell rang nghe như chuông reo xong bạn mới đi tắm.
+      - text: were having
+        feedback: Sai hình thức. Chủ ngữ I đi với was, không đi với were.
+    correct_index: 0
+    kp_anchor: past-continuous.structure-usage
+  - id: past-continuous-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Từ nối cho việc kéo dài
+    prompt: ___ I was waiting for the bus, I read the news on my phone.
+    options:
+      - text: During
+        feedback: Sai. During đi với danh từ (during the trip), không đi với một mệnh đề có chủ ngữ và động từ.
+      - text: While
+        feedback: Đúng. While mở ra một khoảng thời gian đang diễn ra.
+      - text: Meanwhile
+        feedback: Sai. Meanwhile là trạng từ, không nối hai mệnh đề theo cách này.
+    correct_index: 1
+    kp_anchor: past-continuous.recognition
+  - id: past-continuous-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Động từ chỉ trạng thái
+    prompt: At that moment, she ___ the answer, so she put up her hand.
+    options:
+      - text: was knowing
+        feedback: Sai. Know chỉ trạng thái biết, không dùng ở dạng tiếp diễn.
+      - text: was know
+        feedback: Sai hình thức. Sau was không dùng động từ nguyên mẫu.
+      - text: knew
+        feedback: Đúng. Trạng thái biết dùng Past Simple.
+    correct_index: 2
+    kp_anchor: past-continuous.common-mistakes
 ---
 
 <!-- anchor: past-continuous.overview -->
 ## Tóm tắt
 
-Past Continuous diễn tả **hành động đang diễn ra** tại một thời điểm xác định trong quá khứ.
+Đọc bài này khi bạn kể chuyện quá khứ mà mọi động từ đều chia một kiểu. Past Continuous nói việc **đang diễn ra** tại một lúc trong quá khứ. Thì này dựng bối cảnh cho câu chuyện, nên rất hay dùng trong Speaking Part 2 khi kể sự kiện.
 
 | | Khẳng định | Phủ định | Nghi vấn |
 |--|-----------|---------|---------|
 | **I/He/She/It** | was working | was not working | Was ... working? |
 | **You/We/They** | were working | were not working | Were ... working? |
-
-- At 8 pm last night, I **was studying** for the exam.
-- They **were not sleeping** when we arrived.
-- **Were** you **watching** TV when I called?
-
-## Tại sao quan trọng
-
-Past Continuous là công cụ kể chuyện quan trọng trong IELTS:
-
-- **Speaking Part 2:** mô tả bối cảnh khi kể về sự kiện quá khứ
-- **Writing Task 1:** diễn tả xu hướng đang diễn ra tại một thời điểm
-- Tạo sự phong phú về ngữ pháp khi kết hợp với Past Simple
 
 <!-- anchor: past-continuous.structure-usage -->
 ## Cấu trúc và cách dùng
@@ -101,183 +171,148 @@ Past Continuous là công cụ kể chuyện quan trọng trong IELTS:
 Subject + was/were + V-ing
 ```
 
-**Lưu ý:** Dùng **was** cho I/he/she/it; **were** cho you/we/they.
+Dùng **was** cho I/he/she/it; **were** cho you/we/they.
 
-### 4 cách dùng chính
+- *At 8 pm last night, I **was studying** for the exam.*
+- *They **were not sleeping** when we arrived.*
+- ***Were** you **watching** TV when I called?*
 
-**1. Hành động đang diễn ra tại một thời điểm cụ thể trong quá khứ**
+### Bốn cách dùng chính
 
-Thường đi với: *at 8 o'clock, at this time yesterday, at noon last Tuesday...*
+**1. Việc đang diễn ra tại một thời điểm cụ thể trong quá khứ**
 
-- This time last year, she **was living** in London.
-- At midnight, the children **were still sleeping**.
-- What **were** you **doing** at 3 pm on Monday?
+Thường đi với *at 8 o'clock, at this time yesterday, at noon last Tuesday*.
 
-**2. Hành động đang diễn ra thì bị gián đoạn (Past Continuous + Past Simple)**
+- *This time last year, she **was living** in London.*
+- *At midnight, the children **were still sleeping**.*
+- *What **were** you **doing** at 3 pm on Monday?*
+
+**2. Việc đang diễn ra thì có sự việc xen vào**
 
 ```
-Past Continuous (background) + when + Past Simple (interruption)
+Past Continuous (nền) + when + Past Simple (sự việc xen vào)
 ```
 
-- I **was reading** a book when the phone **rang**.
-- She **was cooking** dinner when he **arrived** home.
-- They **were discussing** the plan when the power **went** out.
+- *I **was reading** a book when the phone **rang**.*
+- *She **was cooking** dinner when he **arrived** home.*
+- *They **were discussing** the plan when the power **went** out.*
 
-> **Mẹo:** Past Continuous thường tạo nền đang diễn ra, Past Simple nêu sự kiện trong khung đó. Sự kiện không buộc ngắn/bất ngờ, và **She was cooking when he arrived** không chứng minh cô ấy ngừng nấu.
+Past Continuous tạo nền đang diễn ra, Past Simple nêu sự việc xảy ra trong khung đó. Câu *She was cooking when he arrived* không cho biết cô ấy có ngừng nấu hay không.
 
-**3. Hai hành động song song trong quá khứ**
+<!-- learning-block: past-continuous-fig-timeline -->
+
+**3. Hai việc song song trong quá khứ**
 
 ```
 Past Continuous + while + Past Continuous
 ```
 
-- She **was reading** while he **was watching** TV.
-- The students **were taking** notes while the teacher **was explaining**.
-- I **was cooking** while my sister **was setting** the table.
+- *She **was reading** while he **was watching** TV.*
+- *The students **were taking** notes while the teacher **was explaining**.*
+- *I **was cooking** while my sister **was setting** the table.*
 
-**4. Mô tả bối cảnh / tạo không khí trong kể chuyện**
+**4. Tả bối cảnh, tạo không khí khi kể chuyện**
 
-- The sun **was shining**, birds **were singing**, and children **were playing** in the park.
-- When we **arrived**, everyone **was enjoying** themselves.
-- The city **was buzzing** with excitement — it **was** the night before the festival.
+- *The sun **was shining**, birds **were singing**, and children **were playing** in the park.*
+- *When we **arrived**, everyone **was enjoying** themselves.*
 
 <!-- anchor: past-continuous.recognition -->
-### Dấu hiệu nhận biết
+## Dấu hiệu nhận biết
 
-| Từ/Cụm từ | Ví dụ |
+| Từ, cụm từ | Ví dụ |
 |-----------|-------|
-| at + thời điểm + yesterday/last... | at 5 pm yesterday |
+| at + giờ + yesterday/last... | at 5 pm yesterday |
 | this time + last week/year | this time last month |
 | when (+ Past Simple) | when I arrived |
 | while | while they were working |
 | all morning/evening/day | all morning yesterday |
 
+Dấu hiệu chỉ là gợi ý. Chọn thì theo nghĩa: việc đó đang diễn ra hay đã xong.
+
 <!-- anchor: past-continuous.compare-with-simple -->
-## So sánh Past Continuous vs Past Simple
+## So sánh Past Continuous và Past Simple
 
 | | Past Continuous | Past Simple |
 |--|---------------|------------|
-| **Ý nghĩa** | Đang xảy ra (chưa xong) | Đã xảy ra và kết thúc |
-| **Thời gian** | Kéo dài / nền | Điểm thời gian / hoàn thành |
-| **Kết hợp** | when + PS định vị sự kiện trong bối cảnh đang diễn ra | Sự kiện không tự là ngắn/bất ngờ hoặc chứng minh hành động kia dừng |
+| **Ý nghĩa** | Đang diễn ra tại lúc đó | Đã xảy ra, thường là trọn vẹn |
+| **Vai trò khi kể** | Nền, bối cảnh | Sự việc chính, nối tiếp nhau |
 
-- I **was walking** home when it **started** to rain. (đang đi thì trời bắt đầu mưa)
-- I **walked** home when it **stopped** raining. (đợi tạnh mưa rồi đi bộ về)
+- *I **was walking** home when it **started** to rain.* (đang đi thì trời bắt đầu mưa)
+- *I **walked** home when it **stopped** raining.* (tạnh mưa rồi mới đi bộ về)
 
 <!-- anchor: past-continuous.common-mistakes -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: Dùng was/were nhầm
+### Lỗi 1: Nhầm was và were
 
-- ❌ You **was** sleeping.
-- ✅ You **were** sleeping.
-- ❌ They **was** playing football.
-- ✅ They **were** playing football.
+- **Sai:** *You was sleeping.* / *They was playing football.*
+- **Đúng:** *You **were** sleeping.* / *They **were** playing football.*
+- **Vì sao:** You, we, they và chủ ngữ số nhiều luôn đi với were.
 
 ### Lỗi 2: Quên -ing
 
-- ❌ She was study when I called.
-- ✅ She **was studying** when I called.
+- **Sai:** *She was study when I called.*
+- **Đúng:** *She **was studying** when I called.*
+- **Vì sao:** Tiếng Việt chỉ thêm "đang", động từ giữ nguyên. Tiếng Anh cần đủ hai phần: was/were và V-ing.
 
-### Lỗi 3: Dùng state verbs (stative verbs) với Past Continuous
+<!-- learning-block: past-continuous-fig-errors -->
 
-Khi nói trạng thái nói chung, các động từ như know, believe, understand, want, need, like, love, hate, have (sở hữu), see (nhìn thấy), hear... **thường dùng thì đơn**, không dùng tiếp diễn. Một số động từ có nghĩa hành động hoặc sắc thái nhấn mạnh trải nghiệm tạm thời nên cần xét ngữ cảnh.
+### Lỗi 3: Dùng động từ chỉ trạng thái ở dạng tiếp diễn
 
-- ❌ I was knowing the answer.
-- ✅ I **knew** the answer.
-- **Cảm nhận chung:** She **loved** the film.
-- **Trải nghiệm đang diễn ra, thân mật:** She **was loving** the film until her phone rang. Không tự xem "was loving" là sai khi ngữ cảnh này phù hợp.
+- **Sai:** *I was knowing the answer.*
+- **Đúng:** *I **knew** the answer.*
+- **Vì sao:** Khi nói trạng thái, các động từ như know, believe, understand, want, need, own thường dùng thì đơn. Một số động từ có nghĩa hành động thì vẫn dùng tiếp diễn được, ví dụ *She was having lunch* (đang ăn trưa).
 
-### Lỗi 4: Nhầm khi dùng "when" và "while"
+### Lỗi 4: Dùng while với việc xảy ra trong chốc lát
 
-- **When** thường đi với Past Simple: *When she **arrived**, I was cooking.*
-- **While** thường đi với Past Continuous: *While she **was cooking**, I was reading.*
+- **Sai:** *While she arrived, I was cooking.*
+- **Đúng:** ***When** she arrived, I was cooking.*
+- **Vì sao:** While mở ra một khoảng thời gian kéo dài. Arrive xảy ra trong chốc lát nên đi với when. Câu *While I was sleeping, he knocked* đúng vì sleeping là việc kéo dài.
 
-- ❌ While she arrived, I was cooking.
-- ✅ **When** she arrived, I was cooking.
-- **When I was sleeping, he knocked** đúng với when mở khoảng thời gian nền. **While I was sleeping, he knocked** cũng đúng và làm nền đồng thời rõ hơn.
+### Lỗi 5: Kể chuỗi việc nối tiếp bằng Past Continuous
 
-### Lỗi 5: Dùng Past Continuous thay vì Past Simple cho hành động đã hoàn thành
-
-- **Yesterday, I was finishing my homework at 9 pm** nói công đoạn cuối đang diễn ra lúc đó; không tự sai hay phủ nhận hoàn tất về sau.
-- **Yesterday, I finished my homework at 9 pm** khẳng định hoàn tất tại mốc đó, có khác biệt về nghĩa.
-- ✅ Yesterday, at 9 pm, I **was finishing** my homework. (đang làm tại thời điểm đó)
+- **Kém tự nhiên:** *Last Sunday I was getting up early, was cooking breakfast and was going to the market.*
+- **Đúng:** *Last Sunday I **got up** early, **cooked** breakfast and **went** to the market.*
+- **Vì sao:** Các việc xảy ra lần lượt, việc này xong mới tới việc kia, nên kể bằng Past Simple. Past Continuous làm người nghe chờ một sự việc chính xen vào.
 
 <!-- anchor: past-continuous.ielts-applications -->
-## Ứng dụng trong IELTS
+## Dùng trong IELTS
 
-### Speaking Part 2 — Kể chuyện sự kiện:
+### Speaking Part 2 · kể một sự kiện
 
-*"I'd like to talk about a memorable trip to Hội An. When we **arrived**, the sun **was setting** and the lanterns **were glowing** everywhere. While my friends **were taking** photos, I **was just standing** there, taking it all in. It **was** one of the most magical moments I've ever experienced."*
+*"I'd like to talk about a trip to Hoi An. When we **arrived**, the sun **was setting** and the lanterns **were glowing** everywhere. While my friends **were taking** photos, I **was just standing** there, taking it all in."*
 
-### Speaking Part 1 — Mô tả quá khứ:
+### Speaking Part 1 · nói về quá khứ
 
-- "When I **was studying** at university, I **was living** near the campus."
-- "This time last year, I **was preparing** for my IELTS exam."
+- *When I **was studying** at university, I **was living** near the campus.*
+- *This time last year, I **was preparing** for my IELTS exam.*
 
-### Writing Task 1 — Mô tả xu hướng tại thời điểm:
+### Writing Task 1 · xu hướng song song
 
-- "In 2005, the rate **was rising** steadily before it peaked in 2008."
-- "While the number of urban residents **was increasing**, rural populations **were declining**."
+- *While the number of urban residents **was increasing**, the rural population **was declining**.*
 
-### Writing Task 2 — Mô tả bối cảnh lịch sử:
+### Writing Task 2 · bối cảnh lịch sử
 
-- "In the early 20th century, scientists **were beginning** to understand the link between diet and health."
-- "While governments **were focusing** on economic growth, environmental concerns **were being** largely ignored."
+- *In the early 20th century, scientists **were beginning** to understand the link between diet and health.*
 
-## Bài tập luyện
+## Tự kiểm tra
 
-### Chia động từ đúng (Past Simple hoặc Past Continuous)
+<!-- learning-block: past-continuous-check-1 -->
 
-1. I (read) ___ a book when she (call) ___ me.
-2. They (play) ___ football when it (start) ___ raining.
-3. At 10 pm, he (sleep) ___.
-4. While she (cook) ___ dinner, I (do) ___ my homework.
-5. What (you/do) ___ at midnight last night?
+<!-- learning-block: past-continuous-check-2 -->
 
-### Chọn "when" hoặc "while"
+<!-- learning-block: past-continuous-check-3 -->
 
-1. ___ I was studying, my phone rang.
-2. ___ she arrived, we were having dinner.
-3. He was reading ___ his wife was watching TV.
-4. The alarm went off ___ I was sleeping.
+**Câu 4. Sửa lỗi trong câu sau, viết ra giấy trước rồi mới đọc đáp án.**
 
-### Sửa lỗi
+*They was playing football when it start to rain.*
 
-1. She was know the truth all along.
-2. You was working very hard yesterday.
-3. While he arrived, I was cooking.
-4. I was finishing the report at 6 pm yesterday.
-
-### Đáp án
-
-**Chia động từ:**
-
-1. was reading / called | 2. were playing / started | 3. was sleeping | 4. was cooking / was doing | 5. were you doing
-
-**When/While:**
-
-1. While | 2. When | 3. while | 4. while / when
-
-**Sửa lỗi:**
-
-1. She **knew** the truth all along. (stative verb)
-2. **You were** working very hard yesterday.
-3. **When** he arrived, I was cooking.
-4. **I was finishing the report at 6 pm yesterday** đúng nếu công đoạn cuối đang diễn ra lúc ấy. **I finished...** nói hoàn tất đúng sáu giờ; thiếu ngữ cảnh thì không buộc đổi thể.
+Đáp án: *They **were playing** football when it **started** to rain.* They đi với were; trời bắt đầu mưa là sự việc xen vào nên dùng Past Simple.
 
 ## Tóm tắt nhanh
 
-| Cách dùng | Cấu trúc | Ví dụ |
-|-----------|---------|-------|
-| Hành động đang xảy ra tại thời điểm QK | was/were + V-ing | At noon, I was eating. |
-| Hành động bị gián đoạn | PC + when + PS | I was studying when she called. |
-| Hai hành động song song | PC + while + PC | He was reading while she was cooking. |
-| Mô tả bối cảnh | PC (nền) + PS (sự kiện) | The rain was falling when we left. |
-
-**Quy tắc vàng:**
-
-- **was** = I / he / she / it
-- **were** = you / we / they
-- Stative verbs thường dùng Past Simple khi nói trạng thái; một số nghĩa/ngữ cảnh cho phép Past Continuous.
-- Past Continuous = **nền/bối cảnh**; Past Simple = **sự kiện xảy đến**
+- **was** đi với I/he/she/it; **were** đi với you/we/they.
+- Past Continuous là **nền** đang diễn ra; Past Simple là **sự việc** xảy đến.
+- **when** + việc xảy ra trong chốc lát; **while** + việc kéo dài.
+- Động từ chỉ trạng thái (know, want, own) thường dùng thì đơn.
+- Chuỗi việc nối tiếp nhau thì kể bằng Past Simple.

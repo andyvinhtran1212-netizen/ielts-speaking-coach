@@ -2,9 +2,7 @@
 title: Modal Verbs — Động từ khuyết thiếu
 slug: modal-verbs
 category: verb-patterns
-summary: 'Modal verbs (can, could, may, might, will, would, shall, should, must, ought to, need to, have to) diễn tả khả năng, khả năng xảy ra, sự cho phép, nghĩa vụ, và lời khuyên. Chúng là công cụ quan trọng để diễn đạt sắc thái trong tiếng Anh — đặc biệt trong IELTS Speaking và Writing khi muốn hedging ý kiến hoặc đưa ra đề xuất.
-
-  '
+summary: 'Modal (can, could, may, might, will, would, should, must) và các cụm gần nghĩa (have to, need to, ought to, be able to) nói khả năng, mức chắc chắn, nghĩa vụ, lời khuyên và sự cho phép. Bài này đi qua từng nhóm nghĩa, cặp dễ nhầm mustn''t và don''t have to, dạng modal + have + V3, và cách dùng modal để nói dè dặt trong IELTS.'
 level: intermediate
 tags:
 - verb-patterns
@@ -32,7 +30,7 @@ compare_with:
 - wish-hope
 order: 1
 status: complete
-last_updated: 2026-04-18
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -55,25 +53,25 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: modal-verbs.structure.bare-infinitive-required
-    location: "## Đặc điểm ngữ pháp của Modal Verbs"
+    location: '## Modal + V nguyên mẫu'
     type: pitfall
   - id: modal-verbs.ability.can-could-be-able-to
-    location: "## Nhóm 1: Khả năng (Ability)"
+    location: '## Khả năng: can, could, be able to'
     type: section
   - id: modal-verbs.permission.can-may-could
-    location: "## Nhóm 5: Sự cho phép (Permission)"
+    location: '## Xin phép và đề nghị'
     type: section
   - id: modal-verbs.obligation.must-have-to-should
-    location: "## Nhóm 4: Nghĩa vụ và Sự cần thiết (Obligation/Necessity)"
+    location: '## Nghĩa vụ và lời khuyên'
     type: section
   - id: modal-verbs.epistemic.speculation-must-might-could
-    location: "## Nhóm 2: Khả năng xảy ra (Possibility)"
+    location: '## Mức chắc chắn và suy luận'
     type: section
   - id: modal-verbs.compare.must-vs-have-to
-    location: "### Must vs. Have to"
+    location: '### Must và have to'
     type: compare-with
   - id: modal-verbs.ielts.part3-speculation-examples
-    location: "### Speaking — diễn đạt không chắc chắn:"
+    location: '### Speaking Part 3: nói khi chưa chắc chắn'
     type: ielts-application
 learning_blocks:
   - id: modal-strength-scale
@@ -92,313 +90,242 @@ learning_blocks:
       - label: Suy luận không thể
         value: can't
         note: modal + bare infinitive, không thêm to
+  - id: modal-verbs-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba lỗi hình thức hay gặp với modal
+    alt_vi: Ba cặp câu sai và đúng. Một, She can to drive sửa thành She can drive. Hai, I will can speak English fluently sửa thành I will be able to speak English fluently. Ba, After three hours, we could find the hotel sửa thành we were able to find the hotel.
+    lang: en
+    pairs:
+      - wrong: {before: "She can", error: "to drive.", after: ""}
+        right: {before: "She can", fix: "drive.", after: ""}
+        reason_vi: Modal đi với V nguyên mẫu, không có to.
+      - wrong: {before: "I", error: "will can", after: "speak English fluently."}
+        right: {before: "I", fix: "will be able to", after: "speak English fluently."}
+        reason_vi: Hai modal không đứng liền nhau; tương lai của can là will be able to.
+      - wrong: {before: "After three hours, we", error: "could find", after: "the hotel."}
+        right: {before: "After three hours, we", fix: "were able to find", after: "the hotel."}
+        reason_vi: Một lần làm được trong quá khứ (câu khẳng định) dùng was/were able to hoặc managed to, không dùng could.
+  - id: modal-verbs-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Không bắt buộc hay bị cấm
+    prompt: You ___ bring your own laptop. The school provides one for every student.
+    options:
+      - text: don't have to
+        feedback: "Đúng. Không bắt buộc mang, vì trường đã có máy."
+      - text: mustn't
+        feedback: "Chưa đúng. Mustn't là cấm mang, không hợp với lý do trường đã có máy."
+      - text: can't to
+        feedback: "Chưa đúng. Modal không đi với to, và nghĩa cũng không phải không có khả năng."
+    correct_index: 0
+    kp_anchor: modal-verbs.obligation.must-have-to-should
+  - id: modal-verbs-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Suy luận phủ định
+    prompt: Her car isn't in the garage and the lights are off, so she ___ be at home.
+    options:
+      - text: mustn't
+        feedback: "Chưa đúng. Mustn't nghĩa là cấm, không dùng để suy luận điều không thể."
+      - text: can't
+        feedback: "Đúng. Can't dùng để suy luận một điều gần như chắc chắn không đúng."
+      - text: doesn't have to
+        feedback: "Chưa đúng. Doesn't have to là không bắt buộc, không phải suy luận."
+    correct_index: 1
+    kp_anchor: modal-verbs.epistemic.speculation-must-might-could
+  - id: modal-verbs-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Làm được một lần trong quá khứ
+    prompt: The fire spread quickly, but everyone ___ get out of the building safely.
+    options:
+      - text: could
+        feedback: "Chưa đúng. Could ở câu khẳng định nói khả năng chung trong quá khứ, không dùng cho một lần làm được cụ thể."
+      - text: was able to
+        feedback: "Đúng. Một việc cụ thể đã làm được trong quá khứ dùng was able to (hoặc managed to)."
+      - text: can
+        feedback: "Chưa đúng. Câu kể chuyện đã xảy ra, cần dạng quá khứ."
+    correct_index: 1
+    kp_anchor: modal-verbs.ability.can-could-be-able-to
 ---
-
-<!-- learning-block: modal-strength-scale -->
 
 <!-- anchor: modal-verbs.overview -->
 ## Tóm tắt
 
-> **Quy tắc cơ bản:** Modal cốt lõi (can/could/may/might/will/would/shall/should/must) đi với **bare infinitive** (động từ nguyên mẫu KHÔNG "to"):
->
-> <!-- anchor: modal-verbs.structure.bare-infinitive-required -->
->
-> ✅ "I can **swim**." / "She must **study**." / "We should **go**."
-> ❌ "I can **to swim**." / "She must **to study**." / "We should **going**."
->
-> Người Việt hay slip "to" vào sau modal vì thói quen "có thể + làm gì" → "can to do". Drill bằng repeated practice 30 câu mỗi sáng.
+Đọc bài này khi bạn muốn nói "có thể", "chắc là", "phải", "nên" hoặc "được phép". Modal đứng trước động từ chính để cho biết thái độ của người nói: chắc chắn đến đâu, bắt buộc hay không, lịch sự đến mức nào. Trong IELTS, modal là cách chính để nêu ý kiến dè dặt và đưa ra đề xuất.
 
+- *She **can** speak three languages.* (khả năng)
+- *It **might** rain later.* (chưa chắc chắn)
+- *You **should** see a doctor.* (lời khuyên)
 
-Modal verbs là nhóm động từ đặc biệt đứng trước động từ chính (ở dạng nguyên thể không "to") để diễn đạt thái độ của người nói đối với hành động — không phải bản thân hành động.
+<!-- anchor: modal-verbs.structure.bare-infinitive-required -->
+## Modal + V nguyên mẫu
 
-- She **can** speak three languages. (khả năng)
-- You **should** see a doctor. (lời khuyên)
-- It **might** rain later. (khả năng xảy ra)
-- You **must** wear a seatbelt. (bắt buộc)
+Modal cốt lõi (can, could, may, might, will, would, shall, should, must) có bốn đặc điểm:
 
-## Tại sao quan trọng
+| Đặc điểm | Đúng | Sai |
+|----------|------|-----|
+| Theo sau là V nguyên mẫu | *She must **study**.* | *She must to study.* |
+| Không thêm -s ở ngôi thứ ba | *He **can** drive.* | *He cans drive.* |
+| Hỏi và phủ định không cần do | ***Can** you help?* / *I **can't** come.* | *Do you can help?* |
+| Không đứng liền hai modal | *I **will be able to** come.* | *I will can come.* |
 
-Modal verbs cho phép diễn đạt nhiều sắc thái: chắc chắn / không chắc, bắt buộc / tự nguyện, lịch sự / thẳng thắn, suy luận / thực tế. Trong IELTS, chúng giúp:
-
-- **Hedging** quan điểm trong Writing Task 2: *This **may** lead to..., It **could** be argued...*
-- **Đề xuất** và **khuyến nghị**: *Governments **should** invest..., **Would** you mind...*
-- **Suy luận** về quá khứ: *He **must have** forgotten...*
-
-## Đặc điểm ngữ pháp của Modal Verbs
-
-Các modal cốt lõi khác động từ thường ở những điểm sau. Ought to có to; have to/need to là cụm liên quan, có has to/needs to và dùng do để hỏi/phủ định. Need khi dùng như modal có needn’t + V-bare.
-
-| Đặc điểm | Ví dụ |
-|-----------|-------|
-| Không thêm -s/-es cho ngôi 3 | She **can** (không phải "cans") |
-| Không dùng "do/does/did" để hỏi/phủ định | **Can** you help? (không phải "Do you can?") |
-| Theo sau là V-bare (không "to") | You should **go**. (không phải "to go") |
-| Không có dạng -ing hay -ed | ❌ canning, canned |
-| Không có dạng infinitive | ❌ to can |
-
-**Phủ định:** modal + **not**
-
-- You should**n't** smoke here.
-- She can**not** (can't) come tomorrow.
-
-**Câu hỏi:** đảo modal lên trước
-
-- **Can** you help me?
-- **Should** I apply for this job?
+Các cụm *have to, need to, ought to, be able to* gần nghĩa với modal nhưng có to. *Have to* và *need to* chia như động từ thường: *She **has to** leave.* / *Do you **need to** go?* Xem thêm các chỗ khác không dùng to ở bài [Bare Infinitive](/grammar/verb-patterns/bare-infinitive).
 
 <!-- anchor: modal-verbs.ability.can-could-be-able-to -->
-## Nhóm 1: Khả năng (Ability)
+## Khả năng: can, could, be able to
 
-### Can / Could
+- *I **can** swim, but not very well.* (khả năng hiện tại)
+- *When I was a child, I **could** run for hours.* (khả năng chung trong quá khứ)
+- *I'll **be able to** help you tomorrow.* (tương lai: can không có dạng will can)
 
-| | Hiện tại / Tương lai | Quá khứ |
-|--|----------------------|---------|
-| Khả năng thực tế | **can** | **could** |
+Khi kể **một lần** làm được việc khó trong quá khứ, dùng *was able to* hoặc *managed to*, không dùng could ở câu khẳng định: *The road was flooded, but we **managed to** get home.* Ở câu phủ định thì couldn't dùng được cả hai nghĩa: *We **couldn't** get home.*
 
-- I **can** swim quite well. (có khả năng bây giờ)
-- When I was a child, I **could** run very fast. (có khả năng trong quá khứ)
-- **Can** you speak Japanese? — Yes, I can.
-
-**Could** cũng dùng để đề nghị lịch sự:
-
-- **Could** you open the window? (lịch sự hơn "Can you...?")
-- **Could** I use your phone?
+Ngoại lệ: với động từ tri giác (see, hear, smell, feel…), could vẫn dùng được trong câu khẳng định cho một lần cụ thể: *When I opened the window, I **could hear** the sea.*
 
 <!-- anchor: modal-verbs.epistemic.speculation-must-might-could -->
-## Nhóm 2: Khả năng xảy ra (Possibility)
+## Mức chắc chắn và suy luận
 
-### May / Might / Could
+### May, might, could: chưa chắc chắn
 
-Diễn tả sự không chắc chắn — từ ít chắc đến chắc hơn:
+- *It **may** rain this afternoon.*
+- *Prices **might** go up again next year.*
+- *This **could** be a sign of a bigger problem.*
 
-```
-might (ít chắc) → may → could (chắc hơn một chút)
-```
+Ba modal này đều nói điều có thể xảy ra. Không có thứ tự cố định nào cho biết từ nào chắc hơn; ngữ cảnh và cách nói mới quyết định.
 
-- It **might** rain this afternoon. (khả năng chưa chắc chắn)
-- It **may** rain this afternoon. (khả năng chưa chắc chắn)
-- It **could** rain — you should take an umbrella. (khả năng chưa chắc chắn; khuyên chuẩn bị)
+<!-- learning-block: modal-strength-scale -->
 
-**Quá khứ** (suy luận về điều có thể đã xảy ra):
+### Must, can't: suy luận gần như chắc chắn
 
-- She **may have missed** the bus. (có thể đã lỡ xe)
-- He **might have forgotten** about our meeting.
-- They **could have taken** a different route.
+- *She's been working since 6 a.m. She **must** be exhausted.*
+- *That **can't** be right. I checked the numbers twice.*
 
-## Nhóm 3: Chắc chắn / Suy luận (Deduction/Certainty)
+Phủ định của must khi suy luận là **can't**, không phải mustn't.
 
-### Must / Can't
+### Should: điều được dự tính
 
-| | Khẳng định | Phủ định |
-|--|------------|---------|
-| Suy luận chắc chắn | **must** | **can't / couldn't** |
-
-- She's been studying for 12 hours — she **must** be exhausted. (chắc chắn mệt)
-- He passed without studying — he **must be** very intelligent.
-- That **can't be** right — I checked the numbers twice. (không thể đúng)
-- She **couldn't have** done it — she wasn't there.
-
-**Quá khứ:**
-
-- It **must have been** very difficult for them. (chắc là đã rất khó khăn)
-- She **can't have known** about this — she would have told us.
-
-### Should (expectation)
-
-Dùng khi dự đoán điều gì đó sẽ xảy ra theo kỳ vọng:
-
-- The package **should** arrive tomorrow. (dự kiến sẽ đến)
-- He left two hours ago, so he **should be** home by now.
+- *The parcel **should** arrive tomorrow.*
 
 <!-- anchor: modal-verbs.obligation.must-have-to-should -->
-## Nhóm 4: Nghĩa vụ và Sự cần thiết (Obligation/Necessity)
+## Nghĩa vụ và lời khuyên
 
 <!-- anchor: modal-verbs.compare.must-vs-have-to -->
-### Must vs. Have to
+### Must và have to
 
-| | **Must** | **Have to** |
-|--|---------|------------|
-| Xu hướng về nghĩa vụ | Thường nhấn thái độ người nói | Thường nhấn hoàn cảnh/quy tắc |
-| Ngữ cảnh | Cá nhân, cảm xúc | Chính sách, luật pháp |
-| Ví dụ | You **must** try this cake! | You **have to** show your ID at the border. |
+Cả hai đều nói việc bắt buộc và nhiều khi thay nhau được. Xu hướng thường gặp: *must* hay dùng khi người nói tự đặt ra yêu cầu, *have to* khi yêu cầu đến từ quy định hoặc hoàn cảnh.
 
-- I **must** remember to call my mother. (tôi tự nhắc mình)
-- Students **have to** submit assignments by Friday. (quy định của trường)
+- *I **must** call my mother tonight.* (tự nhắc mình)
+- *Students **have to** wear a uniform.* (quy định của trường)
 
-Must và have to có thể dùng cho cùng một nghĩa vụ; phân biệt internal/external chỉ là xu hướng, không phải phép chấm cứng.
+Quá khứ của cả hai là *had to*: *I **had to** wait for an hour.*
 
-**Phủ định — ý nghĩa KHÁC NHAU:**
+### Mustn't, don't have to, needn't
 
-- You **mustn't** smoke here. = cấm không được (prohibition)
-- You **don't have to** wear a tie. = không bắt buộc (no obligation)
+Ở phủ định, mustn't khác hẳn don't have to và needn't:
 
-### Should / Ought to — lời khuyên, bổn phận nhẹ
+- *You **mustn't** smoke here.* (cấm)
+- *You **don't have to** wear a tie.* (không bắt buộc, muốn thì mặc)
+- *You **needn't** bring anything.* (= don't need to, không cần)
 
-- You **should** exercise more regularly. (lời khuyên)
-- She **ought to** apologise for what she said. (bổn phận đạo đức)
-- **Shouldn't** you be at work right now?
+### Should và ought to
 
-### Need to / Need not (needn't)
-
-- You **need to** apply before the deadline.
-- You **needn't** bring anything — we have everything ready. (không cần phải)
-- You **don't need to** pay now.
+- *You **should** get more sleep.*
+- *We **ought to** leave now if we want to catch the train.*
 
 <!-- anchor: modal-verbs.permission.can-may-could -->
-## Nhóm 5: Sự cho phép (Permission)
+## Xin phép và đề nghị
 
-| | Trang trọng hơn | Thường dùng |
-|--|----------------|------------|
-| Xin phép | May I...? | Can I...? |
-| Cho phép | You may... | You can... |
-| Không cho phép | You may not... | You can't... / mustn't |
+| | Thường dùng | Trang trọng hơn |
+|--|-------------|-----------------|
+| Xin phép | ***Can** I sit here?* | ***May** I ask a question?* |
+| Nhờ ai | ***Can** you help me?* | ***Could** you help me?* / ***Would** you mind helping me?* |
+| Cho phép | *You **can** leave early.* | *You **may** leave early.* |
+| Mời, đề nghị | ***Shall** I open the window?* | ***Would** you like some tea?* |
 
-- **May I** borrow your pen? (trang trọng — phòng họp, với người lớn tuổi hơn)
-- **Can I** use the bathroom? (thông thường)
-- You **can** leave early today. (cho phép)
-- You **may not** enter without a ticket. (trang trọng)
+Sau *Would you mind* dùng V-ing: *Would you mind **closing** the door?*
 
-## Nhóm 6: Lịch sự và Đề nghị (Politeness/Requests)
+## Modal + have + V3
 
-| Mức độ lịch sự | Cách nói |
-|----------------|----------|
-| Thông thường | Can you help me? |
-| Lịch sự | Could you help me? |
-| Rất lịch sự | Would you mind helping me? |
+Dạng này nói về một việc trước thời điểm đang nói, thường là trong quá khứ.
 
-- **Would** you like some tea?
-- **Would** you mind closing the door?
-- **Shall** I help you with that? (Anh/British English — đề nghị giúp đỡ)
-- **Shall** we go? (đề xuất)
+| Mẫu | Nghĩa | Ví dụ |
+|-----|-------|-------|
+| must have V3 | chắc là đã | *He **must have forgotten** our meeting.* |
+| can't have V3 | không thể nào đã | *She **can't have seen** us. She didn't wave.* |
+| may / might / could have V3 | có thể đã | *They **might have missed** the bus.* |
+| should have V3 | đáng lẽ nên (mà không làm) | *I **should have booked** earlier.* |
+| could have V3 | đã có thể (mà không làm) | *You **could have asked** me for help.* |
 
-## Modal Verbs + Have + V3 (Perfect Modal)
+*Should have V3* cũng dùng cho điều được dự tính: *They **should have arrived** by now.* Ngữ cảnh cho biết đó là tiếc nuối hay dự tính.
 
-Diễn tả hành động trước một mốc tham chiếu, thường là quá khứ nhưng có thể trước mốc tương lai: “By tomorrow, she should have finished”. Should have còn chỉ kỳ vọng: “They should have arrived by now”; không tự chứng minh họ chưa đến. Ngữ cảnh quyết định nghĩa suy luận, cơ hội hay hối tiếc.
+## Lỗi người Việt hay gặp
 
-| Cấu trúc | Nghĩa | Ví dụ |
-|----------|-------|-------|
-| must have + V3 | chắc chắn đã... | She **must have worked** very hard. |
-| can't have + V3 | không thể đã... | He **can't have left** — his car is still here. |
-| should have + V3 | kỳ vọng hoặc đáng lẽ phải... tùy ngữ cảnh | You **should have told** me earlier! |
-| shouldn't have + V3 | đáng lẽ không nên... (nhưng đã làm) | I **shouldn't have eaten** so much. |
-| could have + V3 | đáng lẽ có thể đã... | They **could have won** if they'd practised more. |
-| might/may have + V3 | có thể đã... | She **might have missed** the deadline. |
-| would have + V3 | (nếu...) đã... | I **would have called** you if I'd known. |
+### Lỗi 1: Thêm to sau modal
 
-## Lỗi thường gặp
+- **Sai:** *She can to drive.* / *You must to submit it today.*
+- **Đúng:** *She can **drive**.* / *You must **submit** it today.*
+- **Vì sao:** "Có thể lái", "phải nộp" không có từ nào ứng với to; to là thói quen mượn từ *want to, need to*.
 
-### Lỗi 1: Thêm "to" sau modal verb
+### Lỗi 2: Ghép hai modal
 
-- ❌ She can **to** speak English well.
-- ✅ She can speak English well.
-- ❌ You must **to** submit the form today.
-- ✅ You must submit the form today.
-- **Ngoại lệ:** "ought **to**" và "used **to**" có "to"
+- **Sai:** *I will can speak English fluently next year.*
+- **Đúng:** *I **will be able to** speak English fluently next year.*
+- **Vì sao:** Tiếng Việt nói "sẽ có thể" được, nhưng tiếng Anh không để hai modal liền nhau.
 
-### Lỗi 2: Thêm -s cho ngôi thứ 3
+### Lỗi 3: Dùng mustn't khi muốn nói "không bắt buộc"
 
-- ❌ She **cans** drive.
-- ✅ She **can** drive.
-- ❌ He **musts** finish.
-- ✅ He **must** finish.
+- **Sai:** *You mustn't bring a gift. It's just a small party.* (muốn nói không cần mang quà)
+- **Đúng:** *You **don't have to** bring a gift.*
+- **Vì sao:** Mustn't là cấm. "Không phải mang" là don't have to hoặc needn't.
 
-### Lỗi 3: Dùng "must" khi muốn nói "don't have to"
+### Lỗi 4: Dùng could cho một lần làm được
 
-- ❌ You must not bring a gift. (→ nghe như "cấm mang quà")
-- ✅ You **don't have to** bring a gift. (→ không bắt buộc mang quà)
+- **Sai:** *After three hours of searching, we could find the hotel.*
+- **Đúng:** *After three hours of searching, we **were able to** / **managed to** find the hotel.*
+- **Vì sao:** Could khẳng định nói khả năng chung, không kể một việc cụ thể đã làm được.
 
-### Lỗi 4: Nhầm could (ability) và could have (past deduction)
+### Lỗi 5: Dùng mustn't để suy luận
 
-- She could swim when she was five. (có khả năng bơi lúc 5 tuổi) ✅
-- She **could have** swum across the lake but didn't. (đáng lẽ có thể bơi nhưng không bơi) ✅
+- **Sai:** *He mustn't be at home. His car isn't there.*
+- **Đúng:** *He **can't** be at home.*
+- **Vì sao:** Suy luận phủ định dùng can't. Mustn't chỉ dùng cho việc cấm.
 
-### Lỗi 5: Dùng "will" thay vì "would" trong câu điều kiện loại 2
+<!-- learning-block: modal-verbs-fig-errors -->
 
-- ❌ If I had more time, I will travel the world.
-- ✅ If I had more time, I **would** travel the world.
-
-## Ứng dụng trong IELTS
-
-### Writing Task 2 — hedging và đề xuất:
-
-**Hedging quan điểm (tránh nói quá tuyệt đối):**
-
-- Technology **could** transform education in ways we haven't yet imagined.
-- This **may** lead to higher unemployment rates.
-- It **might** be argued that social media has had more negative than positive effects.
-
-**Đưa ra khuyến nghị:**
-
-- Governments **should** invest more heavily in renewable energy.
-- Schools **ought to** incorporate digital literacy into their curriculum.
-- More needs to be done — public awareness campaigns **could** be a good starting point.
+## Dùng trong IELTS
 
 <!-- anchor: modal-verbs.ielts.part3-speculation-examples -->
-### Speaking — diễn đạt không chắc chắn:
+### Speaking Part 3: nói khi chưa chắc chắn
 
-- I'm not entirely sure, but I think it **might** be around 1990.
-- It **could** be because people are more stressed these days.
-- I **would** say the biggest challenge is probably the cost of living.
+- *I'm not entirely sure, but it **might** have something to do with rising rents.*
+- *It **could** be because young people spend more time online.*
+- *I **would** say the biggest problem is probably the cost of living.*
 
-### Speaking — nói về khả năng và kinh nghiệm:
+### Writing Task 2 · nêu ý kiến dè dặt và đề xuất
 
-- I **can** speak a little French, but not fluently.
-- When I was younger, I **could** stay up all night without feeling tired.
-- I **should have** prepared more before the exam — I regret it now.
+- *Online learning **may** not suit every student.*
+- *Governments **should** invest more in public transport.*
+- *Stricter rules **could** reduce plastic waste, but they **would** also increase costs for small businesses.*
 
-## Bài tập luyện
+### Speaking Part 2 · kể chuyện quá khứ
 
-### Điền modal verb phù hợp
+- *Looking back, I **should have** prepared more before the interview.*
 
-1. You ___ park here — it's a no-parking zone. (cấm)
-2. She ___ speak five languages — she's incredibly talented. (suy luận chắc chắn)
-3. ___ I use your charger for a moment? (xin phép lịch sự)
-4. It ___ snow tomorrow — the forecast is uncertain. (nêu khả năng, không xác suất cố định)
-5. We ___ have left earlier — we missed the first half. (hối tiếc về quá khứ)
+## Tự kiểm tra
 
-### Sửa lỗi
+<!-- learning-block: modal-verbs-check-1 -->
 
-1. He can to drive a truck.
-2. She musts submit the assignment by Friday.
-3. You must not bring a present — it's not obligatory.
-4. I would travel more if I have more money.
-5. They might to know the answer.
+<!-- learning-block: modal-verbs-check-2 -->
 
-### Đáp án
+<!-- learning-block: modal-verbs-check-3 -->
 
-**Điền modal:**
+**Câu 4. Dịch sang tiếng Anh bằng modal + have + V3, viết ra giấy trước rồi mới đọc đáp án.**
 
-1. mustn't / can't | 2. must | 3. Could / May | 4. might | 5. should
+*Chắc là anh ấy đã quên cuộc hẹn rồi.*
 
-**Sửa lỗi:**
-
-1. He **can** drive a truck. (bỏ "to")
-2. She **must** submit / **has to** submit (bỏ -s)
-3. You **don't have to** bring a present. (mustn't = cấm; don't have to = không bắt buộc)
-4. I **would** travel more if I **had** more money. (conditional type 2: would + had)
-5. They **might** know the answer. (bỏ "to")
-
-## Tóm tắt nhanh
-
-| Chức năng | Modal |
-|-----------|-------|
-| Khả năng hiện tại | can |
-| Khả năng quá khứ | could |
-| Xác suất cao | must / should |
-| Xác suất trung bình | may / could |
-| Xác suất thấp | might |
-| Bắt buộc (chủ quan) | must |
-| Nghĩa vụ do hoàn cảnh/quy tắc (xu hướng) | have to; must cũng có thể phù hợp |
-| Cấm | mustn't |
-| Không bắt buộc | don't have to / needn't |
-| Lời khuyên | should / ought to |
-| Cho phép (trang trọng) | may |
-| Cho phép (thông thường) | can |
-| Đề nghị lịch sự | could / would |
-
-**Nguyên tắc vàng:**
-
-- Modal + **V-bare** (không "to") — trừ ought **to**, used **to**, have **to**, need **to**
-- Không thêm -s/-es cho ngôi 3
-- Modal + **have + V3** = suy luận/đánh giá về quá khứ
-- **mustn't** = cấm ≠ **don't have to** = không bắt buộc
+Đáp án: *He **must have forgotten** the appointment.* Nếu chỉ đoán là có thể, dùng *He **might have forgotten** the appointment.*
