@@ -922,6 +922,7 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
                     or (
                         error_code == "feature_unavailable"
                         and safe_path == "/admin/vocabulary/curated-availability"
+                        and getattr(exc, "_expected_unavailable_warning", False) is True
                     )
                 )
                 payload = {

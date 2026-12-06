@@ -70,3 +70,23 @@ it('defers lookup on non-Vocab pages until Thí điểm & QA expands, then share
   expect(getWith).toHaveBeenCalledTimes(1);
   chrome.remove();
 });
+
+it('rebinds Thí điểm & QA toggle after detach and reinsert on non-Vocab pages', async () => {
+  const getWith = vi.fn(() => Promise.reject({ status: 503, detail: { error_code: 'feature_unavailable' } }));
+  (window as any).api = { getWith };
+  const chrome = document.createElement('aver-admin-chrome');
+  chrome.setAttribute('active', 'overview');
+  document.body.append(chrome);
+  expect(getWith).not.toHaveBeenCalled();
+
+  chrome.remove();
+  document.body.append(chrome);
+  expect(getWith).not.toHaveBeenCalled();
+
+  const details = chrome.shadowRoot!.querySelector('[data-curated-availability]')!.closest('details') as HTMLDetailsElement;
+  details.open = true;
+  details.dispatchEvent(new Event('toggle'));
+  await waitFor(() => expect(getWith).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(chrome.shadowRoot!.querySelector('[data-curated-availability]')?.textContent).toBe('Chưa khả dụng'));
+  chrome.remove();
+});

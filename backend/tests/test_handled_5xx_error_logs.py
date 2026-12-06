@@ -177,15 +177,19 @@ def test_feature_disabled_aliases_stay_sanitized_errors(payloads, key):
     assert payloads[0]["message"] == "HTTP 503 internal_error"
 
 
-@pytest.mark.parametrize(("route_path", "level"), [
-    ("/admin/vocabulary/curated-availability", "warning"),
-    ("/admin/vocabulary/editorial/units", "error"),
+@pytest.mark.parametrize(("route_path", "warning_marker", "level"), [
+    ("/admin/vocabulary/curated-availability", True, "warning"),
+    ("/admin/vocabulary/curated-availability", False, "error"),
+    ("/admin/vocabulary/editorial/units", True, "error"),
 ])
-def test_curated_availability_probe_503_feature_unavailable_is_warning(payloads, route_path, level):
+def test_curated_availability_probe_503_feature_unavailable_is_warning(payloads, route_path, warning_marker, level):
     detail = {"error_code": "feature_unavailable", "message": "Công cụ Vocabulary Curated chưa sẵn sàng."}
     request = _req(path=route_path, concrete=route_path)
     request.state.request_id = "k-g4-9-probe"
-    resp = _handle(HTTPException(503, detail), request)
+    exc = HTTPException(503, detail)
+    if warning_marker:
+        setattr(exc, "_expected_unavailable_warning", True)
+    resp = _handle(exc, request)
 
     assert resp.status_code == 503
     assert json.loads(resp.body) == {"detail": detail}
@@ -193,6 +197,41 @@ def test_curated_availability_probe_503_feature_unavailable_is_warning(payloads,
     assert payloads[0]["level"] == level
     assert payloads[0]["message"] == "HTTP 503 feature_unavailable"
     assert payloads[0]["url"] == route_path
+
+
+@pytest.mark.parametrize(("ledger_fails", "expected_level"), [
+    (False, "warning"),
+    (True, "error"),
+])
+def test_curated_availability_endpoint_distinguishes_missing_migration_vs_ledger_error(payloads, monkeypatch, ledger_fails, expected_level):
+    from routers import vocab_units
+    from services import curated_readiness
+
+    curated_readiness.clear_cache()
+    db = MagicMock()
+    query = db.table.return_value.select.return_value.in_.return_value
+    if ledger_fails:
+        query.execute.side_effect = RuntimeError("ledger read timeout")
+    else:
+        query.execute.return_value.data = [
+            {"filename": name} for name in curated_readiness.REQUIRED_MIGRATIONS[:-1]
+        ]
+
+    monkeypatch.setattr(curated_readiness, "supabase_admin", db)
+    monkeypatch.setattr(vocab_units, "require_admin", AsyncMock(return_value={"id": "admin"}))
+
+    try:
+        with TestClient(main.app, raise_server_exceptions=False) as client:
+            resp = client.get("/admin/vocabulary/curated-availability", headers={"Authorization": BEARER})
+    finally:
+        curated_readiness.clear_cache()
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"]["error_code"] == "feature_unavailable"
+    assert len(payloads) == 1
+    assert payloads[0]["level"] == expected_level
+    assert payloads[0]["url"] == "/admin/vocabulary/curated-availability"
+    assert payloads[0]["extra"]["error_code"] == "feature_unavailable"
 
 
 def test_failing_insert_keeps_the_same_503(live_activate_rate_limit, monkeypatch, caplog):
