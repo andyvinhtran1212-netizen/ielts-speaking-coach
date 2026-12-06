@@ -85,11 +85,11 @@ learning_blocks:
     alt_vi: Ba cặp câu sai và đúng. The job is well paid, however the hours are long sửa thành The job is well paid. However, the hours are long. She worked hard, therefore she succeeded sửa thành She worked hard; therefore, she succeeded. This leads to damaged the environment sửa thành This leads to damage to the environment.
     lang: en
     pairs:
-      - wrong: {before: "The job is well paid", error: ", however the hours", after: "are long."}
-        right: {before: "The job is well paid", fix: ". However, the hours", after: "are long."}
+      - wrong: {before: "The job is well", error: "paid, however the hours", after: "are long."}
+        right: {before: "The job is well", fix: "paid. However, the hours", after: "are long."}
         reason_vi: However không phải liên từ; nó đứng đầu câu mới hoặc sau dấu chấm phẩy.
-      - wrong: {before: "She worked hard", error: ", therefore she", after: "succeeded."}
-        right: {before: "She worked hard", fix: "; therefore, she", after: "succeeded."}
+      - wrong: {before: "She worked", error: "hard, therefore she", after: "succeeded."}
+        right: {before: "She worked", fix: "hard; therefore, she", after: "succeeded."}
         reason_vi: Therefore cũng là trạng từ liên kết, không nối hai mệnh đề bằng dấu phẩy.
       - wrong: {before: "This leads to", error: "damaged the environment."}
         right: {before: "This leads to", fix: "damage to the environment."}
