@@ -7,9 +7,17 @@ import { HomeBehavior } from '@/app/(authed-home)/home/home-behavior';
 import { HomeShell } from '@/app/(authed-home)/home/page-shell';
 import { WritingShell } from '@/app/(authed-writing)/writing/dashboard/page-shell';
 import { WritingBehavior } from '@/app/(authed-writing)/writing/dashboard/writing-behavior';
+import { SkillHubSwitch } from '@/components/learner/skill-hub/skill-hub-switch';
 
+const authState = vi.hoisted(() => ({ status: 'signed-in', user: { id: 'learner-p4' } }));
 vi.mock('@/lib/auth/auth-provider', () => ({
-  useAuth: () => ({ status: 'signed-in', user: { id: 'learner-p4' } }),
+  useAuth: () => authState,
+}));
+
+const profileState = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
+vi.mock('@/lib/auth/auth-me-single-flight.mjs', () => ({
+  getAuthMeProfile: (id: string | null) => (id && profileState.current?.id === id ? profileState.current : null),
+  subscribeAuthMeProfile: () => () => {},
 }));
 
 let navigatedTo = '';
@@ -17,6 +25,9 @@ const originalLocation = window.location;
 
 beforeEach(() => {
   navigatedTo = '';
+  authState.status = 'signed-in';
+  authState.user = { id: 'learner-p4' };
+  profileState.current = null;
   window.history.replaceState(null, '', '/writing/dashboard');
   Object.defineProperty(window, 'location', {
     configurable: true,
@@ -171,4 +182,119 @@ it('renders "2 mới" on the /home Writing skill card when new_feedback_count > 
 
   await waitFor(() => expect(container.querySelector('[data-skill="writing"] .home-new-badge')?.textContent).toBe('2 mới'));
   expect(container.querySelector('[data-skill="writing"] .js-sub')?.textContent).toContain('3 bài đã nộp');
+});
+
+it('renders classic Writing dashboard with tab=essays&filter=pending through SkillHubSwitch when learner_v2 is enabled (M1)', async () => {
+  profileState.current = { id: 'learner-p4', learner_v2_enabled: true };
+  window.history.replaceState(null, '', '/writing/dashboard?tab=essays&filter=pending');
+  setupWritingApi([
+    { id: 'essay-delivered', status: 'delivered', is_flagged: false, has_new_feedback: false, task_type: 'task2', created_at: '2026-12-01T10:00:00Z', prompt_preview: 'Delivered essay' },
+    { id: 'essay-pending', status: 'pending', is_flagged: false, has_new_feedback: false, task_type: 'task2', created_at: '2026-12-02T10:00:00Z', prompt_preview: 'Pending essay' },
+  ]);
+
+  const { container } = render(
+    <SkillHubSwitch skill="writing">
+      <WritingShell />
+      <WritingBehavior />
+    </SkillHubSwitch>,
+  );
+
+  await waitFor(() => expect(container.querySelector('#tab-essays')?.classList.contains('active')).toBe(true));
+  expect(container.querySelector('[data-essay-id="essay-pending"]')).toBeTruthy();
+  expect(container.querySelector('[data-essay-id="essay-delivered"]')).toBeNull();
+});
+
+it('preserves essays error message when GET /api/writing/my-essays fails and keeps requested filter across retry (M2)', async () => {
+  window.history.replaceState(null, '', '/writing/dashboard?tab=essays&filter=pending');
+  let essayAttempts = 0;
+  const get = vi.fn(async (path: string) => {
+    if (path.includes('/api/writing/my-assignments')) return { assignments: [], student: null };
+    if (path.includes('/api/writing/my-essays')) {
+      essayAttempts += 1;
+      if (essayAttempts === 1) throw Object.assign(new Error('Service unavailable'), { status: 503 });
+      return {
+        essays: [
+          { id: 'essay-delivered', status: 'delivered', is_flagged: false, has_new_feedback: false, task_type: 'task2', created_at: '2026-12-01T10:00:00Z', prompt_preview: 'Delivered essay' },
+          { id: 'essay-pending', status: 'pending', is_flagged: false, has_new_feedback: false, task_type: 'task2', created_at: '2026-12-02T10:00:00Z', prompt_preview: 'Pending essay' },
+        ],
+        student: null,
+      };
+    }
+    if (path.includes('/api/student/permissions')) return { writing: true };
+    if (path.includes('/api/writing/prompt-bank')) return { enabled: false, prompts: [] };
+    return {};
+  });
+  Object.defineProperty(window, 'api', { configurable: true, value: { get, post: vi.fn(async () => ({})) } });
+
+  const { container } = render(
+    <>
+      <WritingShell />
+      <WritingBehavior />
+    </>,
+  );
+
+  await waitFor(() => expect(container.querySelector('#essays-list .wd-inline-error')).toBeTruthy());
+  expect(container.querySelector('#tab-essays')?.classList.contains('active')).toBe(true);
+  expect(container.querySelector('#essays-list')?.textContent).not.toContain('Chưa có');
+
+  const retryBtn = container.querySelector('#error-retry') as HTMLElement;
+  expect(retryBtn).toBeTruthy();
+  expect(retryBtn.classList.contains('hidden')).toBe(false);
+  fireEvent.click(retryBtn);
+
+  await waitFor(() => expect(container.querySelector('[data-essay-id="essay-pending"]')).toBeTruthy());
+  expect(container.querySelector('[data-essay-id="essay-delivered"]')).toBeNull();
+  expect(essayAttempts).toBe(2);
+});
+
+it('synchronously clears #essays-new-badge on account switch before the new account response arrives (M3)', async () => {
+  let resolveSecondAccount!: (value: unknown) => void;
+  const pendingSecondAccount = new Promise((resolve) => { resolveSecondAccount = resolve; });
+  let accountPhase = 1;
+  const get = vi.fn((path: string) => {
+    if (path.includes('/api/writing/my-assignments')) return Promise.resolve({ assignments: [], student: null });
+    if (path.includes('/api/writing/my-essays')) {
+      if (accountPhase === 1) {
+        return Promise.resolve({
+          essays: [
+            { id: 'essay-a1', status: 'delivered', is_flagged: false, has_new_feedback: true, task_type: 'task2', created_at: '2026-12-01T10:00:00Z', prompt_preview: 'A1' },
+          ],
+          student: null,
+        });
+      }
+      return pendingSecondAccount;
+    }
+    if (path.includes('/api/student/permissions')) return Promise.resolve({ writing: true });
+    if (path.includes('/api/writing/prompt-bank')) return Promise.resolve({ enabled: false, prompts: [] });
+    return Promise.resolve({});
+  });
+  Object.defineProperty(window, 'api', { configurable: true, value: { get, post: vi.fn(async () => ({})) } });
+
+  const { container, rerender } = render(
+    <>
+      <WritingShell />
+      <WritingBehavior />
+    </>,
+  );
+
+  const badge = container.querySelector('#essays-new-badge') as HTMLElement;
+  await waitFor(() => expect(badge.textContent).toBe('1 mới'));
+  expect(badge.classList.contains('hidden')).toBe(false);
+
+  accountPhase = 2;
+  authState.user = { id: 'learner-p4-b' };
+  rerender(
+    <>
+      <WritingShell />
+      <WritingBehavior />
+    </>,
+  );
+
+  expect(badge.textContent).toBe('');
+  expect(badge.classList.contains('hidden')).toBe(true);
+
+  resolveSecondAccount({ essays: [], student: null });
+  await waitFor(() => expect(container.querySelector('#essays-list')?.textContent).not.toContain('Đang tải'));
+  expect(badge.textContent).toBe('');
+  expect(badge.classList.contains('hidden')).toBe(true);
 });

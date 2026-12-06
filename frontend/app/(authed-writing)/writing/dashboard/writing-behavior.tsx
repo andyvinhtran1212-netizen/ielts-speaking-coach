@@ -2530,7 +2530,10 @@ export function WritingBehavior() {
     ps.tipsLoaded = false;
     ps.allPrompts = [];
     ps.pbRendered = false;
-    ps.tipFilter = 'all'; ps.tipTypeFilter = 'all'; ps.pbFilter = 'all';
+    ps.tipFilter = 'all'; ps.tipTypeFilter = 'all'; ps.pbFilter = 'all'; ps.currentFilter = 'all';
+    document.querySelectorAll('.essay-filter-btn').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.getAttribute('data-filter') === 'all');
+    });
     ps.contentNavigation?.dispose(); ps.contentNavigation = null;
     ['tips-list', 'pb-list', 'tip-modal-body'].forEach(id => $(id)?.replaceChildren());
     hide('tip-modal');
@@ -2540,10 +2543,11 @@ export function WritingBehavior() {
     // momentary cross-account disclosure.
     $('content')?.classList.add('wd-permissions-pending');
     hide('writing-preview-banner');
-    ['assignments-count', 'essays-count'].forEach((id) => {
+    ['assignments-count', 'essays-count', 'essays-new-badge'].forEach((id) => {
       const el = $(id);
       if (el) el.textContent = '';
     });
+    $('essays-new-badge')?.classList.add('hidden');
     document.getElementById(RETAINED_DRAFTS_ID)?.remove();
     const assignmentsList = $('assignments-list');
     const essaysList = $('essays-list');
@@ -2738,6 +2742,17 @@ export function WritingBehavior() {
           if (!ok || !isCurrent()) return ok;
           api = (window as any).api;
           wire();
+          const initialParams = new URLSearchParams(window.location.search);
+          if (initialParams.get('tab') === 'essays') {
+            const requestedFilter = initialParams.get('filter');
+            if (requestedFilter && ['all', 'delivered', 'pending', 'flagged'].includes(requestedFilter)) {
+              ps.currentFilter = requestedFilter;
+              document.querySelectorAll('.essay-filter-btn').forEach((btn) => {
+                btn.classList.toggle('is-active', btn.getAttribute('data-filter') === requestedFilter);
+              });
+            }
+            setTabActive('essays', ps, api);
+          }
           return true;
         },
         load: async () => {
@@ -2759,19 +2774,7 @@ export function WritingBehavior() {
       // Off the critical path: this read only decides whether the hidden "Kho
       // đề" tab appears, so it no longer competes with the two lists above.
       const urlParams = new URLSearchParams(window.location.search);
-      const requestedTab = urlParams.get('tab');
-      const requestedFilter = urlParams.get('filter');
-      if (requestedTab === 'essays') {
-        if (requestedFilter && ['all', 'delivered', 'pending', 'flagged'].includes(requestedFilter)) {
-          ps.currentFilter = requestedFilter;
-          document.querySelectorAll('.essay-filter-btn').forEach((btn) => {
-            btn.classList.toggle('is-active', btn.getAttribute('data-filter') === requestedFilter);
-          });
-          renderEssays(ps.allEssays, ps);
-        }
-        setTabActive('essays', ps, api);
-      }
-      const wantsPromptBank = requestedTab === 'prompt-bank';
+      const wantsPromptBank = urlParams.get('tab') === 'prompt-bank';
       const requestedSelfPracticePrompt = urlParams.get('self_practice_prompt_id');
       const eligPromise = (wantsPromptBank || requestedSelfPracticePrompt)
         ? fetchSelfPracticeEligibility($, ps).then((elig) => {
