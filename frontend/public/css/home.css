@@ -314,7 +314,7 @@ section { margin-bottom: var(--av-space-12); }
   padding: 1px 8px;
   border-radius: var(--av-radius-pill);
   background: var(--av-primary);
-  color: var(--av-text-on-primary, #fff);
+  color: var(--av-text-on-primary);
   font-size: var(--av-fs-xs);
   font-weight: var(--av-fw-bold);
   line-height: 1.4;
