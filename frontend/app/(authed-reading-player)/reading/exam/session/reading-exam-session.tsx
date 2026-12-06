@@ -662,7 +662,7 @@ function QuestionRun({ run, part, answers, saveStates, flagged, flagReady, curre
   </section>;
 }
 
-function ResultView({ result, title, attemptId, anonId, from, sittingId, testId, testType, adminPreview, share, classItem, onRetry }: {
+export function ResultView({ result, title, attemptId, anonId, from, sittingId, testId, testType, module, adminPreview, share, classItem, onRetry }: {
   result: any;
   title: string;
   attemptId: string | null;
@@ -671,6 +671,7 @@ function ResultView({ result, title, attemptId, anonId, from, sittingId, testId,
   sittingId: string | null;
   testId?: string | null;
   testType?: string | null;
+  module?: string | null;
   adminPreview?: boolean;
   share?: string | null;
   classItem?: string | null;
@@ -705,6 +706,7 @@ function ResultView({ result, title, attemptId, anonId, from, sittingId, testId,
   const score = Number.isFinite(Number(result?.score)) ? Number(result.score) : rows.filter((row: any) => row.correct).length;
   const outcomes = examResultOutcomes(rows);
   const accuracy = maxScore ? Math.round((score / maxScore) * 100) : 0;
+  const isGeneralTrainingRaw = (result?.module || module) === 'general_training' && result?.band_estimate == null;
   return (
     <main className="exam-result-shell reading-next-state">
       <section className="exam-result-page" aria-labelledby="reading-result-title">
@@ -719,9 +721,9 @@ function ResultView({ result, title, attemptId, anonId, from, sittingId, testId,
 
         <section className="exam-result-hero" aria-label="Tổng quan kết quả">
           <div className="exam-result-band">
-            <span>Band ước lượng</span>
-            <strong>{result?.band_estimate == null ? '—' : Number(result.band_estimate).toFixed(1)}</strong>
-            <small>Kết quả luyện tập</small>
+            <span>{isGeneralTrainingRaw ? 'Điểm thô' : 'Band ước lượng'}</span>
+            <strong>{isGeneralTrainingRaw ? `${score}/${maxScore}` : (result?.band_estimate == null ? '—' : Number(result.band_estimate).toFixed(1))}</strong>
+            <small>{isGeneralTrainingRaw ? 'General Training · chưa quy đổi band' : 'Kết quả luyện tập'}</small>
           </div>
           <div className="exam-result-metrics">
             <div><span>Đúng</span><strong>{score}<small>/{maxScore}</small></strong></div>
@@ -1694,6 +1696,7 @@ export function ReadingExamSession() {
     sittingId={params?.sittingId || null}
     testId={test?.test_id || params?.testId || null}
     testType={(test as any)?.test_type || null}
+    module={(test as any)?.module || null}
     adminPreview={!!params?.adminPreview}
     share={params?.share || null}
     classItem={params?.classItem || null}

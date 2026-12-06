@@ -50,6 +50,8 @@ describe('/tests/mock/result — native React behavior', () => {
     assert.match(BEHAVIOR, /Giám khảo yêu cầu thi lại:/);
     assert.match(BEHAVIOR, /Không nhận được bài làm/);
     assert.match(BEHAVIOR, /Không có đáp án/);
+    assert.match(BEHAVIOR, /general_training_raw/);
+    assert.match(BEHAVIOR, /Điểm thô \$\{rawScore\}\/\$\{maxScore\}/);
     assert.match(BEHAVIOR, /dưới mức thấp nhất của bảng quy đổi band IELTS/);
     assert.match(BEHAVIOR, /Bài không đạt yêu cầu/);
     assert.match(BEHAVIOR, /Không có bài nộp/);

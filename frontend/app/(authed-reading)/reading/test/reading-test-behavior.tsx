@@ -219,7 +219,7 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
               </div>
               <div className="rv-card__footer">
                 <span className="rv-card__code">
-                  {test.bandTarget ? `MỤC TIÊU BAND ${test.bandTarget}` : 'ACADEMIC READING'}
+                  {test.bandTarget ? `MỤC TIÊU BAND ${test.bandTarget}` : (test.moduleLabel === 'General Training' ? 'GENERAL TRAINING' : 'ACADEMIC READING')}
                 </span>
                 <span className="rv-card__cta">Bắt đầu bài thi <span aria-hidden="true">→</span></span>
               </div>

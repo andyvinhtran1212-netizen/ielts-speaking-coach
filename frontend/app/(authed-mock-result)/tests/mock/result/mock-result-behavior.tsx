@@ -260,6 +260,11 @@ function LrGaps({ skills, finalBands }: {
         } else if (skill.state === 'no_answers') {
           why = 'Không có đáp án';
           detail = `Bài ${label} đã nộp nhưng không có câu trả lời nào, nên không chấm được.`;
+        } else if (skill.state === 'general_training_raw') {
+          const rawScore = skill.score == null ? 0 : skill.score;
+          const maxScore = skill.max ?? '?';
+          why = `Điểm thô ${rawScore}/${maxScore}`;
+          detail = `Bạn đúng ${rawScore}/${maxScore} câu. Đề Reading General Training hiện hiển thị điểm thô, chưa áp dụng bảng quy đổi band IELTS.`;
         } else {
           why = 'Không có band';
           detail = `Bạn đúng ${skill.score == null ? 0 : skill.score}/${skill.max ?? '?'} câu — dưới mức thấp nhất của bảng quy đổi band IELTS, nên không có band cho phần này.`;

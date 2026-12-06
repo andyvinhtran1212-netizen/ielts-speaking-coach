@@ -1711,6 +1711,8 @@ def lr_skill_states(sitting: dict) -> list:
       self_check_only — reference-answer review, no auto-scored questions
       mixed_no_band — scored and reference-answer questions, no official band
       no_band      — a paper without exactly 40 auto-scored questions
+      general_training_raw — Reading General Training (no Phase-1 band table yet;
+                             surface raw score instead of "below table")
       below_table  — answered some, scored too low for the published table
                      (e.g. 3/40): a real attempt, just no band to give
 
@@ -1736,9 +1738,12 @@ def lr_skill_states(sitting: dict) -> list:
             out.append({"skill": skill, "state": "no_attempt",
                         "score": None, "max": None, "answered": None})
             continue
-        rows = supabase_admin.table(table).select(
-            "score, band_estimate, grading_details",
-        ).eq("id", str(aid)).limit(1).execute().data
+        cols = (
+            "test_id, score, band_estimate, grading_details"
+            if skill == "reading"
+            else "score, band_estimate, grading_details"
+        )
+        rows = supabase_admin.table(table).select(cols).eq("id", str(aid)).limit(1).execute().data
         if not rows:
             # The sitting points at an attempt that isn't there — broken data, not
             # a blank paper. "Never received" is the honest thing to say.
@@ -1749,6 +1754,20 @@ def lr_skill_states(sitting: dict) -> list:
         gd = r.get("grading_details") or []
         answered = sum(1 for q in gd if str(q.get("user_answer") or "").strip())
         mode = score_mode(gd) if skill == "listening" else "scored"
+        module = None
+        if skill == "reading" and mode == "scored" and r.get("band_estimate") is None and answered > 0:
+            test_id = r.get("test_id")
+            if test_id:
+                t_rows = (
+                    supabase_admin.table("reading_tests")
+                    .select("module")
+                    .eq("id", str(test_id))
+                    .limit(1)
+                    .execute()
+                    .data
+                )
+                if t_rows and isinstance(t_rows[0], dict):
+                    module = t_rows[0].get("module")
         if mode == "self_check_only":
             state = "self_check_only"
         elif mode == "mixed":
@@ -1759,6 +1778,8 @@ def lr_skill_states(sitting: dict) -> list:
             state = "scored"
         elif answered == 0:
             state = "no_answers"
+        elif module == "general_training":
+            state = "general_training_raw"
         else:
             state = "below_table"
         out.append({
