@@ -79,6 +79,12 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## K-P5 (#2949) — 2026-12-06
+
+| Test file | Retired / updated check | Covered by |
+|---|---|---|
+| `frontend/tests/quiz-player-next-behavior.test.mjs` | Removed `.tsx` source regex `assert.match(..., /\/quiz\?/)` for `article-behavior.tsx` after delegating CTA URL construction to `grammarArticleExerciseHref` (`lib/grammar-navigation-context.mjs`); retained negative `/pages/quiz.html` check. | `frontend/tests/grammar-navigation-context.test.mjs` + `frontend/tests/react/grammar-wiki-navigation-links.test.tsx` (`S-011` Grammar article quick-check `return_to` & quiz return link) |
+
 ## LEGACYJS-0075 K-52f (W5c completion) — 2026-12-06
 
 Completes `T006` by implementing the `>= 45s` `nothingSaved` mid-test alarm + `answers.length > 0` resume guard on Next `listening-test-session.tsx` / `listening-test-room.tsx` / `lib/listening-test-controller.mjs` and retiring the final student Listening legacy script `frontend/public/js/listening-test-player.js` (`2,097` lines). **Preserves** `frontend/public/js/course-listening.js` (live in `app/(authed)/course/exercises/course-behavior.tsx`). Zero `.tsx` source-regex assertions were added (`TESTPOLICY-0057`), and `sentence-split-no-lookbehind.test.mjs` / `listening-paper-layout.test.mjs` import `lib/listening-test-controller.mjs` directly without reading `.mjs` source. Total test files touched/added/retired in `K-52f`: `20 <= 30` (`15` `.test.mjs` updated + `1` `.test.mjs` retired + `2` `.test.tsx` updated + `2` Vitest files added).
