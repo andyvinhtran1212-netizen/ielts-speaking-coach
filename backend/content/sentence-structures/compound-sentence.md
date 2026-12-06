@@ -1,12 +1,8 @@
 ---
-title: Compound Sentence (Câu ghép)
+title: Compound Sentence — Câu ghép
 slug: compound-sentence
 category: sentence-structures
-summary: 'Compound sentence là câu gồm hai hoặc nhiều independent clauses nối với
-  nhau bằng coordinating conjunction (FANBOYS), semicolon, hoặc conjunctive adverb.
-  Dùng để phối hợp các ý; band IELTS phụ thuộc toàn bài, không suy trực tiếp từ loại câu.
-
-  '
+summary: 'Câu ghép gồm hai hoặc nhiều mệnh đề độc lập, nối bằng liên từ FANBOYS, dấu chấm phẩy hoặc trạng từ liên kết như however. Bài chỉ cách chọn từ nối theo quan hệ ý và cách đặt dấu câu cho đúng, hai chỗ người Việt hay sai khi viết.'
 level: beginner-intermediate
 tags:
 - sentence-structures
@@ -28,7 +24,7 @@ compare_with:
 - complex-sentence
 order: 2
 status: complete
-last_updated: 2026-04-13
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -51,19 +47,19 @@ anchors:
   location: '## Tóm tắt'
   type: overview
 - id: compound-sentence.fanboys
-  location: '## Cấu trúc'
+  location: '## Ba cách nối hai mệnh đề độc lập'
   type: structure
 - id: compound-sentence.usage
-  location: '## Cách dùng phổ biến'
+  location: '## Chọn từ nối theo quan hệ ý'
   type: section
 - id: compound-sentence.recognition
-  location: '## Dấu hiệu nhận biết'
+  location: '## Nhận biết câu ghép'
   type: concept
 - id: compound-sentence.common-mistakes
-  location: '## Lỗi thường gặp'
+  location: '## Lỗi người Việt hay gặp'
   type: pitfall
 - id: compound-sentence.compare-with
-  location: '## So sánh với'
+  location: '## Câu ghép, câu đơn và câu phức'
   type: compare-with
 learning_blocks:
   - id: compound-sentence-bridge
@@ -80,333 +76,251 @@ learning_blocks:
         value: It offers many opportunities.
       - label: Câu ghép
         value: The city is expensive, but it offers many opportunities.
+  - id: compound-sentence-fig-anatomy
+    type: figure
+    figure: sentence-anatomy
+    title: Hai mệnh đề độc lập và cây cầu ở giữa
+    caption_vi: mỗi vế có chủ ngữ và động từ riêng, đứng một mình vẫn thành câu
+    alt_vi: Hai câu được tách thành từng phần. Câu một, Prices rose, so many families spent less, có mệnh đề một prices rose, dấu phẩy và liên từ so, rồi mệnh đề hai many families spent less. Câu hai, The plan looked good; however, it failed, có mệnh đề một, dấu chấm phẩy và however kèm dấu phẩy, rồi mệnh đề hai it failed.
+    lang: en
+    rows:
+      - formula: mệnh đề 1 + , so + mệnh đề 2
+        parts:
+          - text: Prices rose
+            role: clause-1
+            label_vi: mệnh đề độc lập
+          - text: ', so'
+            role: FANBOYS
+            label_vi: phẩy + liên từ
+          - text: many families spent less
+            role: clause-2
+            label_vi: mệnh đề độc lập
+      - formula: mệnh đề 1 + ; however, + mệnh đề 2
+        parts:
+          - text: The plan looked good
+            role: clause-1
+          - text: '; however,'
+            role: adverb
+            label_vi: chấm phẩy + trạng từ + phẩy
+          - text: it failed
+            role: clause-2
+  - id: compound-sentence-fig-errors
+    type: figure
+    figure: error-pair
+    title: Hai lỗi dấu câu hay gặp
+    alt_vi: Hai cặp câu sai và đúng. Một, She worked hard, she passed chỉ có dấu phẩy, sửa thành She worked hard, so she passed. Hai, She studied hard, however she failed, sửa thành She studied hard; however, she failed.
+    lang: en
+    pairs:
+      - wrong: {before: "She worked", error: "hard, she", after: "passed."}
+        right: {before: "She worked", fix: "hard, so she", after: "passed."}
+        reason_vi: Dấu phẩy một mình không nối được hai mệnh đề độc lập.
+      - wrong: {before: "She studied", error: "hard, however she", after: "failed."}
+        right: {before: "She studied", fix: "hard; however, she", after: "failed."}
+        reason_vi: However là trạng từ, cần dấu chấm phẩy hoặc dấu chấm phía trước.
+  - id: compound-sentence-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Sau dấu chấm phẩy
+    prompt: She studied hard; ___, she failed the exam.
+    options:
+      - text: but
+        feedback: Chưa đúng. But là liên từ, thường đứng sau dấu phẩy (She studied hard, but she failed) và không có dấu phẩy theo sau.
+      - text: however
+        feedback: 'Đúng. However là trạng từ liên kết: chấm phẩy trước, phẩy sau.'
+      - text: so
+        feedback: Chưa đúng. So là liên từ và mang nghĩa kết quả; học chăm nên trượt thì không hợp lý.
+    correct_index: 1
+    kp_anchor: compound-sentence.fanboys
+  - id: compound-sentence-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Câu nào là câu ghép
+    prompt: Câu nào dưới đây là câu ghép?
+    options:
+      - text: She and her friend studied hard.
+        feedback: 'Chưa đúng. Đây là câu đơn: một chủ ngữ ghép (she and her friend) và một động từ.'
+      - text: She studied hard, and her friend did too.
+        feedback: Đúng. Có hai mệnh đề độc lập, mỗi vế có chủ ngữ và động từ riêng, nối bằng and.
+      - text: Because she studied hard, she passed.
+        feedback: Chưa đúng. Because she studied hard là mệnh đề phụ, nên đây là câu phức.
+    correct_index: 1
+    kp_anchor: compound-sentence.recognition
+  - id: compound-sentence-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Chọn liên từ đúng nghĩa
+    prompt: Pollution levels kept rising, ___ the city banned old motorbikes from the centre.
+    options:
+      - text: yet
+        feedback: Chưa đúng. Yet chỉ sự trái ngược, nhưng lệnh cấm là hệ quả của ô nhiễm.
+      - text: for
+        feedback: Chưa đúng. For nghĩa là "vì", câu thành "ô nhiễm tăng vì thành phố cấm xe", ngược logic.
+      - text: so
+        feedback: 'Đúng. So chỉ kết quả: ô nhiễm tăng nên thành phố cấm xe cũ.'
+    correct_index: 2
+    kp_anchor: compound-sentence.usage
 ---
-
-<!-- learning-block: compound-sentence-bridge -->
 
 <!-- anchor: compound-sentence.overview -->
 ## Tóm tắt
 
-**Compound sentence** = hai (hoặc nhiều) **independent clauses** nối với nhau bằng **coordinating conjunction** (*for, and, nor, but, or, yet, so* — FANBOYS), **semicolon** (;), hoặc **conjunctive adverb** (*however, therefore, moreover...*).
+Đọc bài này khi bạn muốn nối hai ý ngang hàng thành một câu mà không sai dấu câu. **Câu ghép** gồm ít nhất hai **mệnh đề độc lập**: mỗi vế có chủ ngữ và động từ riêng, đứng một mình vẫn thành câu.
 
-## Tại sao quan trọng
+| Cách nối | Ví dụ |
+|----------|-------|
+| dấu phẩy + FANBOYS | *The city is expensive, **but** it offers many jobs.* |
+| dấu chấm phẩy | *The problem is complex; simple solutions rarely work.* |
+| chấm phẩy + trạng từ liên kết + phẩy | *The plan looked good; **however**, it failed.* |
 
-Compound sentences là công cụ cơ bản để:
-
-- **Kết nối ý liên quan** mà không cần hai câu ngắn rời rạc
-- **Thể hiện mối quan hệ logic** giữa hai ý (tương phản, nguyên nhân-kết quả, bổ sung)
-- **Tăng điểm Coherence and Cohesion** trong IELTS Writing và tính lưu loát trong Speaking
-
-Trong IELTS Writing:
-
-- Hai câu đơn đúng: "Air pollution is a serious problem. Governments should act immediately."
-- Một câu ghép làm rõ kết quả: "Air pollution is a serious problem, **so** governments should act immediately."
-
-IELTS xét phạm vi cấu trúc, độ linh hoạt, độ chính xác và tác động của lỗi trên toàn bài. Một câu ghép hoặc câu phức riêng lẻ không quyết định band; chọn cấu trúc phục vụ quan hệ ý.
-
-## Định nghĩa
-
-### Independent Clause (nhắc lại)
-Nhóm từ có **đủ chủ ngữ + vị ngữ**, có thể đứng thành câu hoàn chỉnh:
-
-- *She studies hard.*
-- *The economy grew.*
-- *Many people disagree.*
-
-### Compound Sentence
-Câu gồm **ít nhất hai independent clauses** được nối với nhau. Cả hai vế đều có thể đứng độc lập — chúng được kết hợp để thể hiện mối quan hệ ý nghĩa.
-
-**Quan trọng:** Compound sentence **không có** dependent clause — đó là đặc điểm phân biệt với complex sentence.
+<!-- learning-block: compound-sentence-bridge -->
 
 <!-- anchor: compound-sentence.fanboys -->
-## Cấu trúc
+## Ba cách nối hai mệnh đề độc lập
 
-### Cách 1: Coordinating Conjunctions (FANBOYS)
+<!-- learning-block: compound-sentence-fig-anatomy -->
 
-**[Independent Clause], [conjunction] [Independent Clause]**
+### Dấu phẩy và FANBOYS
 
-Dấu phẩy thường đặt **trước** conjunction nối hai mệnh đề độc lập. Có thể lược khi các vế ngắn, rõ và gần nghĩa theo văn phong; không có ngưỡng cứng 5–6 từ:
+```
+Mệnh đề 1, for / and / nor / but / or / yet / so + Mệnh đề 2
+```
 
-| Conjunction | Nghĩa | Ví dụ |
-|------------|-------|-------|
-| **F**or | vì, bởi vì (formal, giải thích lý do) | *She left early, **for** she had an appointment.* |
-| **A**nd | và (bổ sung) | *She studied hard, **and** she passed the exam.* |
-| **N**or | cũng không (phủ định cả hai) | *He didn't study, **nor** did he ask for help.* |
-| **B**ut | nhưng (tương phản) | *She worked hard, **but** she didn't succeed.* |
-| **O**r | hoặc (lựa chọn) | *You can study now, **or** you can regret it later.* |
-| **Y**et | tuy nhiên (tương phản, formal hơn but) | *The task was difficult, **yet** they completed it.* |
-| **S**o | vì vậy (kết quả) | *She prepared thoroughly, **so** she did well.* |
+| Liên từ | Nghĩa | Ví dụ |
+|---------|-------|-------|
+| for | vì (trang trọng) | *She left early, **for** she had an appointment.* |
+| and | và | *I cooked dinner, **and** my sister washed up.* |
+| nor | cũng không | *He didn't call, **nor** did he text.* |
+| but | nhưng | *She worked hard, **but** she didn't get the job.* |
+| or | hoặc | *You can take the bus, **or** you can walk.* |
+| yet | vậy mà | *The task was difficult, **yet** they finished on time.* |
+| so | nên | *She prepared well, **so** she did well.* |
 
-**Mẹo nhớ FANBOYS:** **F**or – **A**nd – **N**or – **B**ut – **O**r – **Y**et – **S**o
+Dấu phẩy đứng **trước** liên từ. Khi hai vế rất ngắn, có thể bỏ phẩy: *She studied and she passed.* Sau **nor**, trợ động từ đảo lên trước chủ ngữ: *nor **did he** text*.
 
-**Lưu ý về *nor*:** Sau *nor*, cấu trúc đảo ngữ: *He didn't call, nor **did** he text.* (không phải *nor he texted*)
+### Dấu chấm phẩy
 
-### Cách 2: Semicolon (;)
+Dùng khi hai ý gắn chặt với nhau và không cần từ nối:
 
-**[Independent Clause]; [Independent Clause]**
-
-Dùng khi hai ý liên quan chặt chẽ và cân bằng nhau:
-
-- *She studies hard; she always gets top marks.*
+- *She trains every morning; she rarely misses a session.*
 - *The problem is complex; simple solutions rarely work.*
 
-Semicolon thường nối các mệnh đề độc lập không có coordinating conjunction. Với vế dài hoặc có dấu câu nội bộ, một số hướng dẫn văn phong cho phép **; and / ; but** để làm rõ ranh giới; không cấm tuyệt đối.
+### Trạng từ liên kết
 
-### Cách 3: Conjunctive Adverb (Trạng từ liên kết)
+```
+Mệnh đề 1; however / therefore / moreover, Mệnh đề 2
+```
 
-**[Independent Clause]; [conjunctive adverb], [Independent Clause]**
+- *The plan was ambitious; **however**, it lacked funding.*
+- *Demand increased; **consequently**, prices rose.*
+- *The policy is costly; **moreover**, it is unpopular.*
 
-| Conjunctive Adverb | Nghĩa | Ví dụ |
-|-------------------|-------|-------|
-| **however** | tuy nhiên | *The plan seemed good; **however**, it failed in practice.* |
-| **therefore** | vì vậy | *She worked hard; **therefore**, she deserved the award.* |
-| **moreover** / **furthermore** | hơn nữa | *The policy is costly; **moreover**, it is ineffective.* |
-| **nevertheless** / **nonetheless** | tuy vậy | *The challenge was great; **nevertheless**, they succeeded.* |
-| **otherwise** | nếu không | *Study hard; **otherwise**, you will fail.* |
-| **consequently** | do đó | *Demand increased; **consequently**, prices rose.* |
-| **meanwhile** | trong khi đó | *The economy shrank; **meanwhile**, unemployment soared.* |
-| **thus** | vì thế (formal) | *Resources are limited; **thus**, prioritization is crucial.* |
-
-**Quan trọng:** Conjunctive adverbs là **trạng từ, không phải liên từ** — không thể thay thế coordinating conjunction mà không có semicolon hoặc dấu chấm.
-
-❌ SAI: *She worked hard, however she failed.*
-✅ ĐÚNG: *She worked hard; however, she failed.*
-✅ ĐÚNG: *She worked hard. However, she failed.*
+However, therefore, moreover là **trạng từ**, không phải liên từ. Phía trước chúng phải là dấu chấm phẩy hoặc dấu chấm, không phải dấu phẩy.
 
 <!-- anchor: compound-sentence.usage -->
-## Cách dùng phổ biến
+## Chọn từ nối theo quan hệ ý
 
-### 1. Thể hiện mối quan hệ logic
-
-Chọn conjunction/adverb phù hợp với mối quan hệ thực sự giữa hai ý:
-
-**Bổ sung (Addition):** *and, moreover, furthermore, in addition*
-
-- *Technology improves our lives, **and** it creates new challenges.*
-
-**Tương phản (Contrast):** *but, yet, however, nevertheless, nonetheless*
+| Quan hệ | Liên từ | Trạng từ liên kết |
+|---------|---------|-------------------|
+| thêm ý | and | moreover, furthermore |
+| trái ngược | but, yet | however, nevertheless |
+| kết quả | so | therefore, consequently |
+| lý do | for | (dùng because, xem câu phức) |
+| lựa chọn | or | otherwise |
+| phủ định thêm | nor | |
 
 - *The economy grew, **but** inequality increased.*
-- *The plan was ambitious; **however**, it lacked funding.*
+- *Pollution rose, **so** the government introduced stricter rules.*
+- *We can invest in clean energy now, **or** we can pay more later.*
 
-**Nguyên nhân-Kết quả (Cause-Effect):** *so, therefore, consequently, thus, for*
-
-- *Pollution levels rose, **so** the government imposed stricter regulations.*
-- *Demand fell; **consequently**, many factories closed.*
-
-**Lựa chọn (Alternative):** *or, otherwise*
-
-- *We can invest in renewable energy, **or** we can face an energy crisis.*
-
-**Phủ định bổ sung (Negative addition):** *nor*
-
-- *He didn't apologise, **nor** did he acknowledge the mistake.*
-
-### 2. Tránh câu ngắn đơn điệu
-
-Thay vì viết nhiều câu ngắn:
-> *"The internet is useful. It has some disadvantages. People should use it carefully."*
-
-Kết hợp bằng compound sentence:
-> *"The internet is extremely useful, **yet** it has significant disadvantages, **so** people should use it carefully."*
-
-### 3. Punctuation (Dấu câu)
-
-**Với FANBOYS:**
-
-- Hai mệnh đề độc lập (nhất là khi dài): dùng dấu phẩy trước conjunction
-  - *She studied for months, and she finally passed the exam.*
-- Hai vế rất ngắn: có thể bỏ dấu phẩy
-  - *She studied and she passed.* (chấp nhận được, nhưng ít phổ biến trong writing)
-
-**Với semicolon:**
-
-- Với câu ngắn, ưu tiên *She studied hard, but she failed*. Semicolon trước coordinating conjunction có thể phù hợp với các vế dài/phức tạp, không phải lệnh cấm mọi trường hợp.
-- Có thể dùng kèm conjunctive adverb: ✅ *She studied hard; however, she failed.*
+Liên từ thường dùng nhiều khi nói và viết thường. Trạng từ liên kết nghe trang trọng hơn, hợp với Writing.
 
 <!-- anchor: compound-sentence.recognition -->
-## Dấu hiệu nhận biết
+## Nhận biết câu ghép
 
-Nhận ra compound sentence khi thấy:
+Một câu là câu ghép khi có **hai cặp chủ ngữ và động từ riêng**, nối bằng FANBOYS, chấm phẩy hoặc trạng từ liên kết, và **không có mệnh đề phụ**.
 
-1. **Hai chủ ngữ + động từ riêng biệt**, nối với nhau
-2. **FANBOYS** đứng giữa hai clauses (với dấu phẩy trước)
-3. **Semicolon** nối hai clauses
-4. **Conjunctive adverb** sau semicolon
-
-**Phân biệt compound vs. simple sentence với "and":**
-
-- *She and her friend studied hard.* → **Simple** (một chủ ngữ ghép, một vị ngữ)
-- *She studied hard, and her friend did too.* → **Compound** (hai independent clauses)
-
-## Ví dụ
-
-### Phân tích câu thực tế
-
-**Câu 1:**
-> *"Social media connects people around the world, but it also spreads misinformation rapidly."*
-
-- *"Social media connects people around the world"* → Independent clause 1
-- *but* → Coordinating conjunction (tương phản)
-- *"it also spreads misinformation rapidly"* → Independent clause 2
-- Mối quan hệ: tương phản (benefits vs. drawbacks)
-
-**Câu 2:**
-> *"The government introduced new environmental policies; however, many companies failed to comply."*
-
-- *"The government introduced new environmental policies"* → Independent clause 1
-- *;* → Semicolon
-- *however,* → Conjunctive adverb
-- *"many companies failed to comply"* → Independent clause 2
-- Mối quan hệ: tương phản (action vs. response)
-
-### Ví dụ IELTS
-
-**(Writing Task 2 — tương phản và kết quả):**
-> "Urbanisation brings significant economic benefits, **yet** it also places enormous pressure on infrastructure and social services. Cities attract investment and create jobs, **so** rural-to-urban migration continues to accelerate; **consequently**, urban planners must prepare for sustained population growth."
-
-Phân tích: Câu 1 dùng *yet* (tương phản); Câu 2 dùng *so* (kết quả) + semicolon + *consequently* (kết quả tiếp theo) — 3 independent clauses được kết nối.
-
-**(Speaking Part 3):**
-> "Technology has made our lives easier in many ways, **but** it has also created new problems. People can now work from anywhere, **so** the traditional office is becoming less important; **however**, many employers still prefer face-to-face interaction."
-
-<!-- anchor: compound-sentence.common-mistakes -->
-## Lỗi thường gặp
-
-### Lỗi 1: Comma splice — dùng chỉ dấu phẩy, không có conjunction
-
-- ❌ SAI: *She worked hard, she passed the exam.*
-- ✅ ĐÚNG: *She worked hard, **so** she passed the exam.*
-- ✅ ĐÚNG: *She worked hard; she passed the exam.*
-- **TẠI SAO:** Dấu phẩy không đủ mạnh để nối hai independent clauses. Phải có conjunction hoặc semicolon.
-
-### Lỗi 2: Dùng conjunctive adverb như coordinating conjunction
-
-- ❌ SAI: *She studied hard, however she failed.*
-- ✅ ĐÚNG: *She studied hard; however, she failed.*
-- ✅ ĐÚNG: *She studied hard. However, she failed.*
-- **TẠI SAO:** *however/therefore/moreover* là trạng từ, không phải liên từ. Chúng không thể nối hai clauses chỉ với dấu phẩy.
-
-### Lỗi 3: Run-on sentence — không có dấu câu hay conjunction
-
-- ❌ SAI: *The problem is serious the government must act now.*
-- ✅ ĐÚNG: *The problem is serious, **so** the government must act now.*
-- **TẠI SAO:** Hai independent clauses không thể đứng cạnh nhau không có liên từ hay dấu câu.
-
-### Lỗi 4: Chọn sai conjunction — nghĩa không logic
-
-- ❌ SAI: *She studied hard, **for** she passed the exam.* (*for* diễn giải lý do, không phải kết quả)
-- ✅ ĐÚNG: *She studied hard, **so** she passed the exam.*
-- ❌ (kém rõ ý) *Pollution is increasing, **and** the government should take action.* (ý muốn nói kết quả → nên dùng so)
-- ✅ ĐÚNG: *Pollution is increasing, **so** the government should take action.*
-- **TẠI SAO:** Mỗi conjunction có nghĩa cụ thể — phải chọn đúng mối quan hệ logic.
-
-### Lỗi 5: Đặt sai dấu phẩy với FANBOYS
-
-- ❌ SAI: *She is smart but, she is not experienced.*
-- ✅ ĐÚNG: *She is smart, but she is not experienced.* (dấu phẩy trước conjunction, không sau)
-- **TẠI SAO:** Khi dùng dấu phẩy, nó đứng **trước** coordinating conjunction, không đứng sau.
-
-### Lỗi 6: Nhầm "for" (conjunction) với "for" (preposition)
-
-- *She left early, **for** she had a meeting.* → *for* = conjunction (vì/bởi vì)
-- *She left early **for** a meeting.* → *for* = preposition (để, vì)
-- **TẠI SAO:** Khi *for* là conjunction, sau nó là một independent clause đầy đủ; khi là preposition, sau nó là noun phrase.
+- *She and her friend studied hard.* là câu đơn: một chủ ngữ ghép, một động từ.
+- *She studied hard and passed.* vẫn là câu đơn: một chủ ngữ, hai động từ.
+- *She studied hard, and her friend did too.* là câu ghép: hai mệnh đề độc lập.
 
 <!-- anchor: compound-sentence.compare-with -->
-## So sánh với
+## Câu ghép, câu đơn và câu phức
 
-| | Simple Sentence | Compound Sentence | Complex Sentence |
-|--|----------------|-------------------|-----------------|
-| **Số clauses** | 1 independent | 2+ independent | 1 independent + 1+ dependent |
-| **Liên từ** | Không | FANBOYS / semicolon | Subordinating conjunction (*because, although, when...*) |
-| **Ví dụ** | *She works hard.* | *She works hard, so she succeeds.* | *Because she works hard, she succeeds.* |
-| **Cả hai vế bình đẳng?** | — | Có | Không (dependent clause phụ thuộc) |
-| **Vai trò** | Nêu một ý | Phối hợp các ý | Làm rõ quan hệ chính phụ |
+| | Câu đơn | Câu ghép | Câu phức |
+|--|---------|----------|----------|
+| Số mệnh đề | 1 độc lập | từ 2 độc lập | 1 độc lập + ít nhất 1 phụ |
+| Từ nối | không | FANBOYS, ;, however | because, although, when, which |
+| Ví dụ | *She works hard.* | *She works hard, so she succeeds.* | *Because she works hard, she succeeds.* |
+| Quan hệ hai ý | | ngang hàng | chính và phụ |
 
-**Compound vs. Complex sentence — sự khác biệt quan trọng:**
+Câu ghép đặt hai ý ngang nhau. Câu phức cho biết ý nào là chính, ý nào là lý do hay điều kiện. Xem bài [Complex Sentence](/grammar/sentence-structures/complex-sentence).
 
-- Compound: **hai ý bình đẳng**, cùng quan trọng như nhau
-- Complex: **một ý chính + một ý phụ**, ý phụ hỗ trợ ý chính
+<!-- anchor: compound-sentence.common-mistakes -->
+## Lỗi người Việt hay gặp
 
-So sánh:
+<!-- learning-block: compound-sentence-fig-errors -->
 
-- *She studied hard, **and** she passed.* → Compound (hai ý ngang nhau)
-- ***Because** she studied hard, she passed.* → Complex (lý do phụ trợ cho kết quả chính)
+### Lỗi 1: Nối hai mệnh đề chỉ bằng dấu phẩy
 
-## Lưu ý cho người học Việt Nam
+- **Sai:** *She worked hard, she passed the exam.*
+- **Đúng:** *She worked hard, **so** she passed the exam.* / *She worked hard; she passed the exam.*
+- **Vì sao:** Tiếng Việt cho phép "Cô ấy học chăm, cô ấy đỗ", tiếng Anh thì không. Dấu phẩy cần đi kèm liên từ.
 
-Tiếng Việt có nhiều cách nối câu tương tự: "và", "nhưng", "vì vậy" — về nghĩa khá gần với FANBOYS. Tuy nhiên, người học hay mắc lỗi về **dấu câu**:
+### Lỗi 2: Dùng however, therefore như liên từ
 
-- Tiếng Việt: "Cô ấy học chăm, vì vậy cô ấy đậu." → "vì vậy" nối trực tiếp sau dấu phẩy
-- Tiếng Anh: KHÔNG thể viết *"She studied hard, therefore she passed."*
-  - Phải dùng: *"She studied hard; therefore, she passed."* hoặc *"She studied hard, so she passed."*
+- **Sai:** *She studied hard, however she failed.* / *She studied hard, therefore she passed.*
+- **Đúng:** *She studied hard; **however**, she failed.* / *She studied hard. **Therefore**, she passed.*
+- **Vì sao:** "Tuy nhiên", "vì vậy" trong tiếng Việt đứng sau dấu phẩy được, nhưng however, therefore là trạng từ, cần chấm phẩy hoặc dấu chấm trước và dấu phẩy sau.
 
-**Quy tắc đơn giản để nhớ:**
+### Lỗi 3: Hai mệnh đề đứng sát nhau
 
-- *and, but, or, so, yet, for, nor* → dấu **phẩy** trước
-- *however, therefore, moreover* → dấu **chấm phẩy** hoặc **dấu chấm** trước, dấu phẩy sau
+- **Sai:** *The problem is serious the government must act now.*
+- **Đúng:** *The problem is serious, **so** the government must act now.*
+- **Vì sao:** Không có dấu câu hay liên từ thì người đọc không biết mệnh đề thứ nhất kết thúc ở đâu.
 
-## Ứng dụng trong IELTS
+### Lỗi 4: Đặt dấu phẩy sau liên từ
 
-### IELTS Speaking — Compound sentences tạo sự lưu loát
+- **Sai:** *She is smart but, she is not experienced.*
+- **Đúng:** *She is smart, **but** she is not experienced.*
+- **Vì sao:** Dấu phẩy đứng trước FANBOYS, không đứng sau.
 
-Thay vì dừng lại sau mỗi ý ngắn, nối mượt mà:
+### Lỗi 5: Quên đảo ngữ sau nor
 
-- "I enjoy reading books, **and** I try to read at least one book a month."
-- "Social media can be addictive, **but** it also helps people stay connected."
-- "I used to dislike exercising; **however**, I've developed a love for it recently."
+- **Sai:** *He didn't study, nor he asked for help.*
+- **Đúng:** *He didn't study, **nor did he ask** for help.*
+- **Vì sao:** Nor mang nghĩa phủ định nên trợ động từ (did) đứng trước chủ ngữ, động từ chính về nguyên mẫu.
 
-### IELTS Writing Task 2 — Kết hợp compound + complex sentences
+## Dùng trong IELTS
 
-**Ba câu đơn:**
-> "Education is important. It opens doors to better opportunities. Governments should invest in it."
+### Speaking Part 1 · nối hai ý ngắn
 
-**Kết hợp phối hợp và phụ thuộc, có thêm thông tin:**
-> "**Although education requires significant investment**, the long-term economic returns are substantial, **so** governments should prioritise funding for schools and universities; **moreover**, an educated workforce is essential **if** a country wants to remain competitive globally."
+- *I enjoy reading, **and** I try to finish one book a month.*
+- *I used to hate running, **but** now I go three times a week.*
+- *My flat is small, **so** I don't invite many friends over.*
 
-(Complex: *Although...*, *if...*; Compound: *so*, *moreover*)
+### Writing Task 2 · trình bày hai mặt
 
-## Bài tập luyện
+- *Social media connects people around the world, **but** it also spreads false information quickly.*
+- *Urban growth creates jobs; **however**, it puts heavy pressure on housing.*
+- *Cities attract investment, **so** young people keep moving there.*
 
-### Nối hai câu thành compound sentence
+### Kết hợp câu ghép và câu phức
 
-Dùng conjunction hoặc dấu câu phù hợp:
+*Although education requires large investment, the long-term returns are high, **so** governments should fund schools properly.* Câu này có mệnh đề phụ (although) và hai mệnh đề độc lập nối bằng so.
 
-1. "The traffic was heavy." + "She arrived on time." (tương phản)
-2. "The government raised taxes." + "Public spending was cut." (bổ sung)
-3. "He didn't study." + "He didn't ask for help." (phủ định cả hai)
-4. "Pollution is a serious issue." + "Immediate action is needed." (kết quả)
-5. "She worked hard." + "She deserved the promotion." (kết quả/lý do)
+## Tự kiểm tra
 
-### Sửa lỗi
+<!-- learning-block: compound-sentence-check-1 -->
 
-1. "Technology is advancing rapidly, however many people are left behind."
-2. "She loves travelling she has visited 20 countries."
-3. "The plan failed, for it succeeded later."
-4. The policy is costly, moreover it is ineffective.
+<!-- learning-block: compound-sentence-check-2 -->
 
-### Đáp án
+<!-- learning-block: compound-sentence-check-3 -->
 
-**Nối câu:**
+**Câu 4. Sửa lỗi dấu câu, viết ra giấy trước rồi mới đọc đáp án.**
 
-1. *The traffic was heavy, **yet** she arrived on time.*
-2. *The government raised taxes, **and** public spending was cut.*
-3. *He didn't study, **nor** did he ask for help.*
-4. *Pollution is a serious issue, **so** immediate action is needed.*
-5. *She worked hard; **therefore**, she deserved the promotion.* hoặc *She worked hard, **so** she deserved the promotion.*
+*Technology is advancing rapidly, however many older people are left behind.*
 
-**Sửa lỗi:**
-
-1. → *Technology is advancing rapidly**; however**, many people are left behind.* (semicolon trước *however*)
-2. → *She loves travelling, **and** she has visited 20 countries.* (run-on → thêm conjunction)
-3. → *The plan failed; **however**, it succeeded later.* (for = vì/bởi vì, không phải tương phản)
-4. → The policy is costly; **moreover**, it is ineffective.
-
-## Tóm tắt nhanh
-1. **Compound sentence** = 2+ independent clauses nối với nhau
-2. Ba cách nối: **FANBOYS** (dấu phẩy + conjunction) | **Semicolon** (;) | **Conjunctive adverb** (; however,)
-3. FANBOYS: **F**or, **A**nd, **N**or, **B**ut, **O**r, **Y**et, **S**o
-4. Conjunctive adverbs (*however, therefore, moreover*) cần semicolon trước — không dùng chỉ dấu phẩy
-5. Lỗi phổ biến: comma splice (*She studied, she passed* ❌) và dùng sai conjunction sai nghĩa
-6. Dùng cấu trúc đa dạng, đúng và phù hợp ý; không gán band theo một loại câu
+Đáp án: *Technology is advancing rapidly; **however**, many older people are left behind.* Cũng có thể tách thành hai câu: *... rapidly. However, many ...*

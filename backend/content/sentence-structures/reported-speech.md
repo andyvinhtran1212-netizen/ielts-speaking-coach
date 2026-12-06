@@ -2,9 +2,7 @@
 title: Reported Speech — Câu tường thuật
 slug: reported-speech
 category: sentence-structures
-summary: 'Reported Speech (Indirect Speech) là cách thuật lại những gì người khác đã nói mà không trích dẫn nguyên văn. Khi tường thuật, thì động từ thường lùi về quá khứ (backshift), đại từ và trạng từ thời gian/nơi chốn thay đổi. Đây là cấu trúc quan trọng trong IELTS Writing Task 2 khi trích dẫn quan điểm và trong Speaking khi kể lại câu chuyện.
-
-  '
+summary: 'Câu tường thuật thuật lại lời người khác mà không trích nguyên văn. Khi động từ tường thuật ở quá khứ, thì của động từ thường lùi một bậc, đại từ và trạng từ thời gian, nơi chốn cũng đổi theo. Dùng khi kể lại lời ai đó trong Speaking và khi dẫn quan điểm trong Writing Task 2.'
 level: intermediate
 tags:
 - sentence-structures
@@ -27,7 +25,7 @@ related_pages:
 compare_with: []
 order: 6
 status: complete
-last_updated: 2026-04-18
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -50,36 +48,130 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: reported-speech.tense-backshift.vietnamese-skip
-    location: "## Backshift — Lùi thì động từ"
+    location: '## Backshift: lùi thì động từ'
     type: pitfall
+learning_blocks:
+  - id: reported-speech-fig-anatomy
+    type: figure
+    figure: sentence-anatomy
+    title: Từ lời nói trực tiếp sang câu tường thuật
+    caption_vi: đại từ đổi theo người nói, thì lùi một bậc, câu hỏi về trật tự câu kể
+    alt_vi: Hai câu tường thuật được tách thành từng phần. Câu một, She said that she was tired, thuật lại lời I am tired; I đổi thành she, am đổi thành was. Câu hai, He asked where I lived, thuật lại câu hỏi Where do you live; sau where là chủ ngữ I rồi động từ lived, không đảo trợ động từ.
+    lang: en
+    rows:
+      - formula: '"I am tired." → said (that) + S + V lùi thì'
+        parts:
+          - text: She
+            role: S
+          - text: said
+            role: V
+            label_vi: động từ tường thuật
+          - text: that
+            role: that
+            optional: true
+          - text: she
+            role: S
+            label_vi: I đổi thành she
+          - text: was tired
+            role: V
+            label_vi: am lùi thành was
+      - formula: '"Where do you live?" → asked + wh-word + S + V'
+        parts:
+          - text: He
+            role: S
+          - text: asked
+            role: V
+          - text: where
+            role: wh
+          - text: I
+            role: S
+            label_vi: chủ ngữ trước
+          - text: lived
+            role: V
+            label_vi: không đảo, không do
+  - id: reported-speech-fig-errors
+    type: figure
+    figure: error-pair
+    title: Hai lỗi hay gặp khi tường thuật
+    alt_vi: Hai cặp câu sai và đúng. Một, She asked where did I live, sửa thành She asked where I lived. Hai, She said me that she was tired, sửa thành She told me that she was tired.
+    lang: en
+    pairs:
+      - wrong: {before: "She asked where", error: "did I live."}
+        right: {before: "She asked where", fix: "I lived."}
+        reason_vi: Câu hỏi tường thuật dùng trật tự câu kể, không đảo.
+      - wrong: {before: "She", error: "said me", after: "that she was tired."}
+        right: {before: "She", fix: "told me", after: "that she was tired."}
+        reason_vi: Có người nghe ngay sau động từ thì dùng tell, không dùng say.
+  - id: reported-speech-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Lùi thì will
+    prompt: '"I will call you," she said. → She said she ___ call me.'
+    options:
+      - text: would
+        feedback: Đúng. Động từ tường thuật ở quá khứ (said) nên will lùi thành would.
+      - text: is going to
+        feedback: Chưa đúng. Câu gốc dùng will; sau said cần lùi thì chứ không đổi sang một dạng hiện tại khác.
+      - text: can
+        feedback: Chưa đúng. Can đổi nghĩa thành "có thể", không phải lời hứa sẽ gọi.
+    correct_index: 0
+    kp_anchor: reported-speech.tense-backshift.vietnamese-skip
+  - id: reported-speech-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Trật tự trong câu hỏi tường thuật
+    prompt: He asked me where ___.
+    options:
+      - text: did I live
+        feedback: Chưa đúng. Câu hỏi tường thuật không đảo trợ động từ.
+      - text: I lived
+        feedback: Đúng. Sau where là chủ ngữ rồi động từ, như câu kể.
+      - text: do I live
+        feedback: Chưa đúng. Vừa đảo trợ động từ vừa không lùi thì.
+    correct_index: 1
+    kp_anchor: reported-speech.overview
+  - id: reported-speech-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Say hay tell
+    prompt: She ___ me that the class was cancelled.
+    options:
+      - text: said
+        feedback: Chưa đúng. Say không đi trực tiếp với người nghe; phải nói said to me hoặc bỏ me.
+      - text: spoke
+        feedback: Chưa đúng. Speak không dùng để thuật lại nội dung bằng that.
+      - text: told
+        feedback: Đúng. Tell + người nghe + (that) + nội dung.
+    correct_index: 2
+    kp_anchor: reported-speech.overview
 ---
 
 <!-- anchor: reported-speech.overview -->
 ## Tóm tắt
 
-Reported Speech thuật lại lời nói mà **không trích dẫn trực tiếp**, thường qua động từ tường thuật như: *say, tell, explain, claim, argue, suggest, ask, warn, advise...*
+Đọc bài này khi bạn kể lại lời ai đó trong Speaking, hoặc dẫn quan điểm, nghiên cứu trong Writing Task 2. Câu tường thuật thuật lại lời nói **không trích nguyên văn**, qua các động từ như *say, tell, explain, claim, argue, suggest, ask, warn, advise*.
 
-| Direct Speech | Reported Speech |
-|--------------|----------------|
+| Lời nói trực tiếp | Câu tường thuật |
+|-------------------|-----------------|
 | "I **am** tired." | She said she **was** tired. |
 | "I **will help** you." | He promised he **would help** me. |
 | "I **have finished**." | She said she **had finished**. |
 | "Do you **like** it?" | He asked if I **liked** it. |
 
-## Tại sao quan trọng
-
-- **IELTS Writing Task 2:** trích dẫn quan điểm từ nghiên cứu, chuyên gia, số đông
-- **IELTS Speaking:** kể lại điều ai đó nói, khuyên, hỏi
-- Là cấu trúc ngữ pháp phức tạp thể hiện Grammatical Range and Accuracy (Band 7+)
-- Giúp viết đa dạng hơn thay vì chỉ dùng trích dẫn trực tiếp
+<!-- learning-block: reported-speech-fig-anatomy -->
 
 <!-- anchor: reported-speech.tense-backshift.vietnamese-skip -->
-## Backshift — Lùi thì động từ
+## Backshift: lùi thì động từ
 
-### Quy tắc cơ bản: Thì lùi về quá khứ
+### Quy tắc cơ bản
 
-| Direct Speech | Reported Speech |
-|--------------|----------------|
+Khi động từ tường thuật ở quá khứ (said, told, asked), thì trong lời thuật lại thường lùi một bậc.
+
+| Lời nói trực tiếp | Câu tường thuật |
+|-------------------|-----------------|
 | Present Simple | Past Simple |
 | Present Continuous | Past Continuous |
 | Present Perfect | Past Perfect |
@@ -88,11 +180,11 @@ Reported Speech thuật lại lời nói mà **không trích dẫn trực tiếp
 | can | could |
 | may | might |
 | must chỉ nghĩa vụ | thường had to; must suy luận thường giữ nguyên |
-| shall | có thể would trong lời hứa/dự định; should trong câu hỏi/đề nghị |
+| shall | would trong lời hứa, dự định; should trong câu hỏi, đề nghị |
 
-**Mustn't** chỉ cấm đoán có thể giữ nguyên. Lùi modal theo nghĩa và tình huống, không theo phép thay chữ bắt buộc.
+Mustn't chỉ sự cấm đoán có thể giữ nguyên. Lùi modal theo nghĩa và tình huống, không phải phép thay chữ máy móc.
 
-### Ví dụ backshift đầy đủ:
+### Ví dụ
 
 - "I **work** in London." → She said she **worked** in London.
 - "I **am working** on it." → He said he **was working** on it.
@@ -102,97 +194,80 @@ Reported Speech thuật lại lời nói mà **không trích dẫn trực tiếp
 - "I **can** help." → He said he **could** help.
 - "You **must** leave." → She told me I **had to** leave.
 
-### Khi KHÔNG cần backshift
+### Khi không cần lùi thì
 
-1. **Sự thật luôn đúng** (scientific facts, general truths):
-   - "The Earth **orbits** the sun." → He said the Earth **orbits** the sun. ✅
-   - "Water **boils** at 100°C." → She explained that water **boils** at 100°C. ✅
+1. **Sự thật luôn đúng:** "Water **boils** at 100°C." → She explained that water **boils** at 100°C.
+2. **Động từ tường thuật ở hiện tại** (says, has said, argues): *She says she is tired.*
+3. **Điều được thuật lại vẫn còn đúng lúc kể:** *He said he **is moving** to Da Nang next month.* (dùng *was moving* cũng đúng)
 
-2. **Động từ tường thuật ở hiện tại** (says, has said, argue…): *She says she is tired.*
-
-3. **Điều được thuật lại vẫn đúng lúc nói:** *He said he is moving to Da Nang next month.* (lùi thì cũng đúng)
+Tiếng Việt không chia thì ("Anh ấy nói anh ấy mệt"), nên người Việt hay giữ nguyên thì của lời nói gốc. Đây là lỗi thường gặp nhất của bài này.
 
 ## Thay đổi đại từ và trạng từ
 
 ### Đại từ
 
-| Direct | Reported |
-|--------|---------|
-| I / me / my / mine | he/she / him/her / his/her / his/hers |
+| Trực tiếp | Tường thuật |
+|-----------|-------------|
+| I / me / my | he, she / him, her / his, her |
 | we / us / our | they / them / their |
-| you / your | I/he/she, me/him/her (tùy ngữ cảnh) |
+| you / your | I, he, she / my, his, her (tùy ngữ cảnh) |
 
-Bảng chỉ áp dụng khi thuật lại lời người khác. Tự thuật lời mình thì giữ I. Với tổ chức (the company), dùng *it* (hoặc *they* trong Anh Anh).
+Bảng này dùng khi thuật lại lời người khác. Kể lại lời của chính mình thì vẫn giữ I. Với tổ chức (the company), dùng *it*, hoặc *they* trong Anh Anh.
 
 ### Trạng từ thời gian và nơi chốn
 
-| Direct | Reported |
-|--------|---------|
+| Trực tiếp | Tường thuật |
+|-----------|-------------|
 | now | then |
 | today | that day |
-| yesterday | the day before / the previous day |
-| tomorrow | the next day / the following day |
-| this week | that week |
+| yesterday | the day before, the previous day |
+| tomorrow | the next day, the following day |
 | last week | the week before |
 | next year | the following year |
 | here | there |
-| this | that |
-| these | those |
-
-**Ví dụ:**
+| this / these | that / those |
 
 - "I will call you **tomorrow**." → She said she would call me **the next day**.
-- "I finished **yesterday**." → He said he had finished **the day before**.
 - "I'm working **here** **now**." → She said she was working **there** **then**.
 
-## Câu tường thuật — Các loại câu
+Nếu bạn thuật lại ngay trong ngày, *tomorrow* vẫn đúng: *She said she'd call me tomorrow.* Đổi trạng từ theo thời điểm kể, không theo bảng.
 
-### 1. Tường thuật câu phát biểu (Statements)
+## Các loại câu tường thuật
 
-Dùng: **say (that) / tell + O (that)**
+### Câu kể
 
-- "I love this city." → She **said** (that) she loved that city.
-- "We will attend the conference." → He **told** me (that) they would attend the conference.
+Dùng **say (that)** hoặc **tell + người nghe + (that)**.
 
-> **say vs tell:**
->
-> - **say**: say (that)... — không cần tân ngữ người
-> - **tell**: tell + PERSON + (that)... — luôn cần tân ngữ người
-> - ❌ She told that she was tired.
-> - ✅ She **said** (that) she was tired. / She **told me** she was tired.
+- "I love this city." → She **said** (that) she loved the city.
+- "We will attend the conference." → He **told me** (that) they would attend the conference.
 
-### 2. Tường thuật câu hỏi (Questions)
+Say không đi trực tiếp với người nghe; tell thì luôn cần người nghe.
 
-**Yes/No questions → if / whether**
+### Câu hỏi
+
+**Câu hỏi Yes/No: dùng if hoặc whether**
 
 ```
-asked + if/whether + Subject + verb (không đảo ngữ)
+asked + if/whether + chủ ngữ + động từ (không đảo)
 ```
 
-- "Do you like music?" → He **asked** if I **liked** music.
-- "Are you coming?" → She **asked** whether I **was coming**.
-- "Have you seen the film?" → He **asked** if I **had seen** the film.
+- "Do you like music?" → He **asked if** I **liked** music.
+- "Are you coming?" → She **asked whether** I **was coming**.
 
-**Wh- questions → wh-word + Subject + verb (không đảo ngữ)**
-
-```
-asked + wh-word + Subject + verb
-```
-
-- "Where do you live?" → She **asked** where I **lived**.
-- "What are you doing?" → He **asked** what I **was doing**.
-- "Why did you leave?" → She **asked** why I **had left**.
-
-> **Quan trọng:** Trong tường thuật câu hỏi, **không đảo ngữ** — viết như câu thông thường.
->
-> - ❌ She asked where **did I live**.
-> - ✅ She asked where **I lived**.
-
-### 3. Tường thuật mệnh lệnh và yêu cầu (Commands/Requests)
+**Câu hỏi có từ để hỏi: giữ từ để hỏi, không đảo**
 
 ```
-told/asked/advised/ordered + Object + to-infinitive
-Phủ định: told + Object + NOT to + infinitive
+asked + wh-word + chủ ngữ + động từ
+```
+
+- "Where do you live?" → She **asked where** I **lived**.
+- "Why did you leave?" → She **asked why** I **had left**.
+
+### Mệnh lệnh và lời đề nghị
+
+```
+told / asked / advised + người nghe + to V
+Phủ định: told + người nghe + not to V
 ```
 
 - "Close the door!" → He **told** me **to close** the door.
@@ -200,142 +275,107 @@ Phủ định: told + Object + NOT to + infinitive
 - "Don't be late!" → He **told** me **not to be** late.
 - "You should apply for the job." → She **advised** me **to apply** for the job.
 
-## Reporting Verbs — Động từ tường thuật
+## Động từ tường thuật
 
-Thay vì chỉ dùng "say" và "tell", dùng đa dạng reporting verbs:
+Thay vì chỉ dùng say và tell, chọn động từ nói rõ thái độ của người nói.
 
-| Reporting verb | Cấu trúc | Nghĩa |
-|---------------|---------|-------|
+| Động từ | Cấu trúc | Nghĩa |
+|---------|----------|-------|
 | **claim** | claim (that) | khẳng định (ngụ ý có thể sai) |
 | **argue** | argue (that) | lập luận |
-| **suggest** | suggest + V-ing / suggest (that) + subj | đề xuất |
+| **suggest** | suggest + V-ing / suggest (that) + S + V | đề xuất |
 | **admit** | admit (that) / admit + V-ing | thừa nhận |
 | **deny** | deny + V-ing / deny (that) | phủ nhận |
-| **promise** | promise (that) / promise + to-inf | hứa |
-| **warn** | warn + O + (not) to-inf / warn (that) | cảnh báo |
-| **explain** | explain (that) | giải thích |
-| **insist** | insist (that) | khẳng định mạnh |
-| **complain** | complain (that) | phàn nàn |
-| **confirm** | confirm (that) | xác nhận |
-| **refuse** | refuse + to-inf | từ chối |
+| **promise** | promise + to V / promise (that) | hứa |
+| **warn** | warn + người + (not) to V / warn (that) | cảnh báo |
+| **refuse** | refuse + to V | từ chối |
 
-**Ví dụ:**
+- "I didn't take anything." → He **denied taking** anything.
+- "I will definitely finish it." → She **promised to finish** it.
+- "This approach is wrong." → They **argued that** the approach **was** wrong.
 
-- "I didn't steal anything." → He **denied stealing** anything.
-- "You should exercise more." → The doctor **advised** him **to exercise** more.
-- "I will definitely finish it." → She **promised to finish** it / **promised (that) she would finish** it.
-- "This approach is wrong." → They **argued (that)** this approach **was** wrong.
+## Lỗi người Việt hay gặp
 
-## Lỗi thường gặp
+<!-- learning-block: reported-speech-fig-errors -->
 
-### Lỗi 1: Quên backshift thì
+### Lỗi 1: Quên lùi thì
 
-- ❌ Last Monday he said he **is** ill, but he's fine now. → ✅ … he **was** ill.
-- ❌ She told me she **will** come.
-- ✅ She told me she **would** come.
-- **TẠI SAO:** Tiếng Việt không chia thì ("Anh ấy nói anh ấy mệt"), nên người Việt hay giữ nguyên thì của lời nói trực tiếp.
+- **Sai:** *Last Monday he said he is ill, but he's fine now.* / *She told me she will come, but she didn't.*
+- **Đúng:** *Last Monday he said he **was** ill, ...* / *She told me she **would** come, ...*
+- **Vì sao:** Lời nói đã qua và không còn đúng nữa, nên thì phải lùi theo said, told.
 
-### Lỗi 2: Đảo ngữ trong tường thuật câu hỏi
+### Lỗi 2: Đảo trợ động từ trong câu hỏi tường thuật
 
-- ❌ She asked where **did I live**.
-- ✅ She asked where **I lived**.
-- ❌ He asked what **was I doing**.
-- ✅ He asked what **I was doing**.
+- **Sai:** *She asked where did I live.* / *He asked what was I doing.*
+- **Đúng:** *She asked where **I lived**.* / *He asked what **I was doing**.*
+- **Vì sao:** Câu hỏi tường thuật đã thành câu kể, nên dùng trật tự chủ ngữ rồi động từ.
 
-### Lỗi 3: Dùng "say" thay vì "tell" khi có tân ngữ
+### Lỗi 3: Dùng say với người nghe
 
-- ❌ She said me that she was tired.
-- ✅ She **told me** (that) she was tired. / She **said** (that) she was tired.
+- **Sai:** *She said me that she was tired.*
+- **Đúng:** *She **told me** (that) she was tired.* / *She **said** (that) she was tired.*
+- **Vì sao:** Tiếng Việt "nói với tôi" dễ dịch thành said me. Có người nghe thì dùng tell.
 
-### Lỗi 4: Quên thay đổi đại từ và trạng từ
+### Lỗi 4: Không đổi trạng từ thời gian
 
-- ❌ (thuật lại sau một tuần) He said he would come **tomorrow**.
-- ✅ He said he would come **the next day**.
+- **Sai:** (kể lại sau một tuần) *He said he would come tomorrow.*
+- **Đúng:** *He said he would come **the next day**.*
+- **Vì sao:** "Ngày mai" của lời nói gốc đã là quá khứ lúc bạn kể.
 
-### Lỗi 5: Dùng cấu trúc sai với "suggest"
+### Lỗi 5: Dùng suggest + người + to V
 
-- ❌ She suggested me to try again.
-- ✅ She **suggested (that) I try** again. / She **suggested trying** again.
+- **Sai:** *She suggested me to try again.*
+- **Đúng:** *She **suggested (that) I try** again.* / *She **suggested trying** again.*
+- **Vì sao:** Suggest không đi với cấu trúc người + to V như advise, tell.
 
-## Ứng dụng trong IELTS
+## Dùng trong IELTS
 
-### Writing Task 2 — Trích dẫn quan điểm và nghiên cứu:
+### Writing Task 2 · dẫn quan điểm và nghiên cứu
 
-- Research **suggests** that regular exercise **can reduce** the risk of chronic disease.
-- Many economists **argue** that free trade **benefits** all participating nations.
-- Critics **claim** that social media **has damaged** interpersonal relationships.
-- The report **concludes** that governments **need** to invest more in renewable energy.
-- Experts **warn** that if action **is not taken** immediately, the consequences **will be** severe.
+- *Research **suggests** that regular exercise **can reduce** the risk of heart disease.*
+- *Many economists **argue** that free trade **benefits** all countries involved.*
+- *Critics **claim** that social media **has damaged** face-to-face relationships.*
 
-### Speaking Part 2/3 — Kể lại điều ai nói:
+Khi dẫn quan điểm chung hay kết quả nghiên cứu, động từ tường thuật thường ở hiện tại, nên không cần lùi thì.
 
-- "My teacher once **told** me **to read** widely in English — **the best advice I've ever received**."
-- "A friend of mine **suggested** that I **try** speaking English every day, even to myself."
-- "My parents always **said** that education **was** the most important investment."
+### Speaking Part 2 và 3 · kể lại lời ai đó
 
-### Academic Reporting — Passive structures:
+- *My teacher once **told** me **to read** widely in English, and that was the best advice I've ever had.*
+- *A friend **suggested** that I **try** speaking English every day, even to myself.*
+- *My parents always **said** that education **was** the most important investment.*
 
-- It **is argued** that technology has transformed society.
-- It **has been suggested** that diet plays a major role.
-- **It is widely believed** that climate change poses the greatest threat.
+### Bị động tường thuật trong văn học thuật
 
-## Bài tập luyện
+- *It **is argued** that technology has changed society.*
+- *It **has been suggested** that diet plays a major role.*
 
-### Chuyển sang Reported Speech
+## Tự kiểm tra
 
-1. "I am very happy today," she said.
-2. "Did you finish your homework?" the teacher asked me.
-3. "Don't touch the equipment," the supervisor told us.
-4. "We will announce the results tomorrow," the company said.
-5. "Why did you leave early?" he asked her.
+<!-- learning-block: reported-speech-check-1 -->
 
-### Sửa lỗi
+<!-- learning-block: reported-speech-check-2 -->
 
-1. She said me that she was tired.
-2. He asked where did she live.
-3. They told that they would return next week.
-4. She suggested me to apply for the job.
-5. He said he will help me the next day.
+<!-- learning-block: reported-speech-check-3 -->
 
-### Đáp án
+**Câu 4. Chuyển sang câu tường thuật, viết ra giấy trước rồi mới đọc đáp án.**
 
-**Reported Speech:**
+1. *"Don't touch the equipment," the supervisor told us.*
+2. *"Did you finish your homework?" the teacher asked me.*
+3. *"We will announce the results tomorrow," the company said.*
 
-1. She said (that) she was very happy that day.
-2. The teacher asked me if I had finished my homework.
-3. The supervisor told us not to touch the equipment.
-4. The company said (that) **it/they** would announce the results the next/following day. (It nhìn công ty như đơn vị; they có thể dùng trong Anh Anh theo nghĩa tập hợp.)
-5. He asked her why she had left early.
+Đáp án:
 
-**Sửa lỗi:**
-
-1. She **told me** (that) she was tired. / She **said** (that) she was tired.
-2. He asked where **she lived**. (không đảo ngữ)
-3. They **said** (that) they would return the following week. (say không cần tân ngữ người)
-4. She **suggested that I apply** for the job. / She **suggested applying** for the job.
-5. He said he **would** help me **the next day**. (backshift + thay trạng từ)
+1. *The supervisor told us **not to touch** the equipment.*
+2. *The teacher asked me **if I had finished** my homework.*
+3. *The company said (that) **it would** announce the results **the next day**.* (they cũng được dùng trong Anh Anh)
 
 ## Tóm tắt nhanh
 
-| Loại câu | Reporting verb | Cấu trúc |
-|---------|---------------|---------|
-| Phát biểu | say / tell | said (that) + backshifted clause |
-| Yes/No question | ask | asked if/whether + S + V |
-| Wh- question | ask | asked + wh-word + S + V |
-| Mệnh lệnh | tell / order | told + O + (not) to-inf |
-| Lời khuyên | advise | advised + O + (not) to-inf |
-| Đề xuất | suggest | suggested + V-ing / that S (should) V |
-
-**Backshift nhanh:**
-
-- Present Simple → Past Simple
-- will → would | can → could | must → had to
-- Present Perfect → Past Perfect
-- Past Simple → Past Perfect
-
-**Quy tắc vàng:**
-
-- **say** (that): không cần tân ngữ người
-- **tell** + NGƯỜI + (that): luôn cần tân ngữ người
-- Câu hỏi tường thuật: **KHÔNG đảo ngữ**
-- Sự thật khoa học: **có thể không backshift**
+| Loại câu | Động từ | Cấu trúc |
+|----------|---------|----------|
+| Câu kể | say / tell | said (that) + mệnh đề lùi thì |
+| Câu hỏi Yes/No | ask | asked if/whether + S + V |
+| Câu hỏi wh | ask | asked + wh-word + S + V |
+| Mệnh lệnh | tell | told + người + (not) to V |
+| Lời khuyên | advise | advised + người + (not) to V |
+| Đề xuất | suggest | suggested + V-ing / that + S + V |
