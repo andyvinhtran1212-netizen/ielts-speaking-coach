@@ -50,3 +50,29 @@ export function fetchNextListeningTest(input: {
   classItem?: string | null;
   signal?: AbortSignal;
 }): Promise<NextListeningTestLink | null>;
+
+export type ListeningReviewNextSteps = {
+  retry: NextListeningTestLink | null;
+  next: NextListeningTestLink | null;
+  error?: boolean;
+};
+
+export function listeningReviewNextStepsFromList(input: {
+  items: unknown[];
+  currentId?: string | null;
+  currentCatalogId?: string | null;
+  effectiveType?: string;
+  origin?: string;
+}): ListeningReviewNextSteps;
+
+export function fetchListeningReviewNextSteps(input: {
+  fetchPage: LibraryPageFetcher;
+  currentId?: string | null;
+  currentCatalogId?: string | null;
+  testType?: string | null;
+  from?: string | null;
+  adminPreview?: boolean;
+  sittingId?: string | null;
+  classItem?: string | null;
+  signal?: AbortSignal;
+}): Promise<ListeningReviewNextSteps & { error: boolean }>;

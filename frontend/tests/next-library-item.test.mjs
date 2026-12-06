@@ -2,8 +2,10 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  fetchListeningReviewNextSteps,
   fetchNextListeningTest,
   fetchNextReadingTest,
+  listeningReviewNextStepsFromList,
   nextListeningItemFromList,
   nextReadingItemFromList,
 } from '../lib/next-library-item.mjs';
@@ -130,5 +132,93 @@ describe('examResultNextStepSummaryVi', () => {
     assert.equal(examResultNextStepSummaryVi({ incorrect: 1, unanswered: 0 }, 'fallback'), 'Xem lại 1 câu sai.');
     assert.equal(examResultNextStepSummaryVi({ incorrect: 0, unanswered: 2 }, 'fallback'), 'Xem lại 2 câu chưa làm.');
     assert.equal(examResultNextStepSummaryVi({ incorrect: 0, unanswered: 0 }, 'fallback'), 'fallback');
+  });
+});
+
+describe('listeningReviewNextStepsFromList / fetchListeningReviewNextSteps', () => {
+  test('resolves retry UUID and next item from catalog code without leaking non-UUID code into href', async () => {
+    const items = [
+      { id: '11111111-1111-4111-8111-111111111111', test_id: 'ILR-LST-F01', title: 'Listening Full 1' },
+      { id: '22222222-2222-4222-8222-222222222222', test_id: 'ILR-LST-F02', title: 'Listening Full 2' },
+    ];
+    assert.deepEqual(
+      listeningReviewNextStepsFromList({ items, currentCatalogId: 'ILR-LST-F01', effectiveType: 'full', origin: 'full' }),
+      {
+        retry: {
+          id: '11111111-1111-4111-8111-111111111111',
+          title: 'Listening Full 1',
+          href: '/core-player/launch?surface=listening_test&id=11111111-1111-4111-8111-111111111111&from=full',
+        },
+        next: {
+          id: '22222222-2222-4222-8222-222222222222',
+          title: 'Listening Full 2',
+          href: '/core-player/launch?surface=listening_test&id=22222222-2222-4222-8222-222222222222&from=full',
+        },
+      },
+    );
+    assert.deepEqual(
+      listeningReviewNextStepsFromList({ items, currentCatalogId: 'ILR-LST-F99', effectiveType: 'full', origin: 'full' }),
+      { retry: null, next: null },
+    );
+
+    const calls = [];
+    const resolved = await fetchListeningReviewNextSteps({
+      currentCatalogId: 'ILR-LST-M01',
+      fetchPage: async (path) => {
+        calls.push(path);
+        if (path.includes('test_type=mini')) {
+          return {
+            items: [{ id: '33333333-3333-4333-8333-333333333333', test_id: 'ILR-LST-M01', title: 'Mini 1' }],
+          };
+        }
+        return { items: [] };
+      },
+    });
+    assert.equal(calls.length, 2);
+    assert.deepEqual(resolved, {
+      retry: {
+        id: '33333333-3333-4333-8333-333333333333',
+        title: 'Mini 1',
+        href: '/core-player/launch?surface=listening_test&id=33333333-3333-4333-8333-333333333333&from=mini',
+      },
+      next: null,
+      error: false,
+    });
+
+    assert.deepEqual(
+      await fetchListeningReviewNextSteps({
+        currentCatalogId: 'ILR-LST-F99',
+        from: 'full',
+        fetchPage: async () => ({ items: [] }),
+      }),
+      { retry: null, next: null, error: false },
+    );
+
+    assert.deepEqual(
+      await fetchListeningReviewNextSteps({
+        currentCatalogId: 'ILR-LST-F01',
+        from: 'full',
+        fetchPage: async () => { throw new Error('network down'); },
+      }),
+      { retry: null, next: null, error: true },
+    );
+
+    assert.deepEqual(
+      await fetchListeningReviewNextSteps({
+        currentCatalogId: 'ILR-LST-F01',
+        from: 'full',
+        fetchPage: async () => ({ unexpected: true }),
+      }),
+      { retry: null, next: null, error: true },
+    );
+
+    assert.deepEqual(
+      await fetchListeningReviewNextSteps({
+        currentCatalogId: 'ILR-LST-F01',
+        from: 'mock',
+        fetchPage: async () => { throw new Error('should not fetch'); },
+      }),
+      { retry: null, next: null, error: false },
+    );
   });
 });
