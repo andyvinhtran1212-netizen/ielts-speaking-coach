@@ -68,8 +68,9 @@ const GRAMMAR_META_FALLBACK = Object.freeze({
 export function parseFeedback(raw) {
   if (!raw) return null;
   if (typeof raw === 'object' && !Array.isArray(raw)) return raw;
+  if (typeof raw !== 'string') return null;
   try {
-    const parsed = JSON.parse(String(raw));
+    const parsed = JSON.parse(raw);
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
   } catch (_) {
     return null;
@@ -523,6 +524,105 @@ export function grammarResources(responses, categoriesPayload) {
   return scored.sort((a, b) => b.score - a.score).slice(0, 3);
 }
 
+const STRICT_DECIMAL_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+function classifyBandValue(value) {
+  if (value == null) return 'missing';
+  if (typeof value === 'number') return Number.isFinite(value) ? 'valid' : 'uncertain';
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed === '') return 'missing';
+    return STRICT_DECIMAL_RE.test(trimmed) && Number.isFinite(Number(trimmed)) ? 'valid' : 'uncertain';
+  }
+  return 'uncertain';
+}
+
+function isScoredGradedResponse(response) {
+  if (!response || response?.grading_status !== 'completed') return false;
+  const feedback = parseFeedback(response?.feedback);
+  if (!feedback || feedback?._failed === true) return false;
+  return numeric(response?.overall_band) != null || numeric(response?.final_overall_band) != null;
+}
+
+function parsePyFeedbackForAggregate(raw) {
+  if (raw == null || raw === '') return { fb: null, uncertain: false };
+  if (typeof raw === 'object') {
+    if (Array.isArray(raw)) return { fb: null, uncertain: false };
+    return { fb: Object.keys(raw).length > 0 ? raw : null, uncertain: false };
+  }
+  if (typeof raw !== 'string') return { fb: null, uncertain: false };
+  if (raw.trim() === '') return { fb: null, uncertain: false };
+  try {
+    const parsed = JSON.parse(raw);
+    return {
+      fb: parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null,
+      uncertain: false,
+    };
+  } catch (_) {
+    return { fb: null, uncertain: true };
+  }
+}
+
+function inspectResponseContribution(response) {
+  let uncertain = false;
+
+  const overallState = classifyBandValue(response?.final_overall_band ?? response?.overall_band);
+  if (overallState === 'uncertain') uncertain = true;
+  const hasRowOverall = overallState === 'valid';
+
+  const { fb, uncertain: fbUncertain } = parsePyFeedbackForAggregate(response?.feedback);
+  if (fbUncertain) uncertain = true;
+
+  let hasCrit = false;
+  if (fb) {
+    for (const key of ['fc', 'lr', 'gra']) {
+      const state = classifyBandValue(fb[`band_${key}`]);
+      if (state === 'uncertain') uncertain = true;
+      if (state === 'valid') hasCrit = true;
+    }
+    const pRaw = response?.final_band_p != null ? response.final_band_p : fb.band_p;
+    const pState = classifyBandValue(pRaw);
+    if (pState === 'uncertain') uncertain = true;
+    if (pState === 'valid') hasCrit = true;
+  }
+
+  return { hasCrit, hasRowOverall, uncertain };
+}
+
+function partialGradingSummary(questions, responses, { isSealed, isCompleted, overall }) {
+  if (isSealed || !Array.isArray(questions) || questions.length === 0) return null;
+  const byQuestion = new Map(responses.map((response) => [String(response?.question_id || ''), response]));
+  const countedRows = [];
+  for (const question of questions) {
+    const response = byQuestion.get(String(question?.id || '')) || null;
+    if (isScoredGradedResponse(response)) countedRows.push(response);
+  }
+  const graded = countedRows.length;
+  const total = questions.length;
+  if (graded <= 0 || graded >= total) return null;
+
+  const inspected = responses.map((response) => ({
+    response,
+    ...inspectResponseContribution(response),
+  }));
+  const anyUncertain = inspected.some((item) => item.uncertain);
+  const contributors = inspected.some((item) => item.hasCrit)
+    ? inspected.filter((item) => item.hasCrit).map((item) => item.response)
+    : inspected.filter((item) => item.hasRowOverall).map((item) => item.response);
+  const countedSet = new Set(countedRows);
+  const matchesContributors = !anyUncertain
+    && contributors.length === countedRows.length
+    && contributors.every((row) => countedSet.has(row));
+
+  return {
+    graded,
+    total,
+    notice: isCompleted && overall != null && matchesContributors
+      ? `Phiên này mới chấm ${graded}/${total} câu — điểm đang tính trên ${graded}/${total} câu.`
+      : `Phiên này mới chấm ${graded}/${total} câu.`,
+  };
+}
+
 export function buildSessionResult(session, categoriesPayload = null, audioItems = []) {
   const responses = Array.isArray(session?.responses) ? session.responses : [];
   const questions = Array.isArray(session?.questions) ? session.questions : [];
@@ -584,6 +684,7 @@ export function buildSessionResult(session, categoriesPayload = null, audioItems
     cards: isSealed ? [] : responseCards(questions, responses, audioUrlMap),
     grammarResources: grammarResources(responses, categoriesPayload),
     topFixes: isCompleted && !isSealed ? topFixes(responses) : [],
+    partialGrading: partialGradingSummary(questions, responses, { isSealed, isCompleted, overall }),
     reliabilityNote: isSealed ? null : reliabilityNote(responses),
   };
 }

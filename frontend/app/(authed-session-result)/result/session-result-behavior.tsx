@@ -1196,6 +1196,12 @@ function ResultContent({
             </p>
           ) : null}
         </div>
+        {view.partialGrading ? (
+          <div className="ds-warning-banner mb-4" role="status">
+            <span className="ds-warning-icon" aria-hidden="true">ℹ️</span>
+            <p className="ds-warning-message">{view.partialGrading.notice}</p>
+          </div>
+        ) : null}
         {view.reliabilityNote ? (
           <div className="ds-warning-banner mb-4" role="status">
             <span className="ds-warning-icon" aria-hidden="true">🎙️</span>

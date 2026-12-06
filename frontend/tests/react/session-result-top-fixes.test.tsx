@@ -128,6 +128,107 @@ it.each([
   expect(screen.queryByText(ESTIMATE)).toBeNull();
 });
 
+it('shows the partial grading notice when only x/y questions were graded', async () => {
+  api.session = session(
+    [practiceResponse('q1', { strengths: ['Rõ ràng'], overall_band: 6 }, { overall_band: 6 })],
+    {
+      questions: ['q1', 'q2', 'q3', 'q4', 'q5'].map((id, idx) => ({
+        id,
+        question_text: `Q${idx + 1}`,
+      })),
+    },
+  );
+  render(<SessionResultBehavior />);
+
+  const notice = await screen.findByText(/tính trên 1\/5 câu/);
+  expect(notice.closest('[role="status"]')).not.toBeNull();
+});
+
+it('omits "tính trên x/y câu" when partial session has no overall band yet', async () => {
+  api.session = session(
+    [practiceResponse('q1', { strengths: ['Rõ ràng'], overall_band: 6 }, { overall_band: 6 })],
+    {
+      status: 'in_progress',
+      overall_band: null,
+      questions: ['q1', 'q2', 'q3'].map((id, idx) => ({
+        id,
+        question_text: `Q${idx + 1}`,
+      })),
+    },
+  );
+  render(<SessionResultBehavior />);
+
+  const notice = await screen.findByText('Phiên này mới chấm 1/3 câu.');
+  expect(notice.closest('[role="status"]')).not.toBeNull();
+  expect(screen.queryByText(/tính trên/)).toBeNull();
+});
+
+it('omits "điểm đang tính trên 1/2 câu" when a missing-status response still contributes a band', async () => {
+  api.session = session(
+    [
+      practiceResponse('q1', { strengths: ['Ổn'], overall_band: 5 }, { grading_status: 'completed', overall_band: 5 }),
+      practiceResponse('q2', { strengths: ['Tốt'], overall_band: 9 }, { grading_status: null, overall_band: 9 }),
+    ],
+    {
+      status: 'completed',
+      overall_band: 7,
+      questions: ['q1', 'q2'].map((id, idx) => ({
+        id,
+        question_text: `Q${idx + 1}`,
+      })),
+    },
+  );
+  render(<SessionResultBehavior />);
+
+  const notice = await screen.findByText('Phiên này mới chấm 1/2 câu.');
+  expect(notice.closest('[role="status"]')).not.toBeNull();
+  expect(screen.queryByText(/điểm đang tính trên/)).toBeNull();
+});
+
+it('omits "điểm đang tính trên 1/2 câu" when an orphan question response contributes to overall band', async () => {
+  api.session = session(
+    [
+      practiceResponse('q1', { strengths: ['Ổn'], overall_band: 5 }, { grading_status: 'completed', overall_band: 5 }),
+      practiceResponse('q-orphan', { strengths: ['Tốt'], overall_band: 9 }, { grading_status: 'completed', overall_band: 9 }),
+    ],
+    {
+      status: 'completed',
+      overall_band: 7,
+      questions: ['q1', 'q2'].map((id, idx) => ({
+        id,
+        question_text: `Q${idx + 1}`,
+      })),
+    },
+  );
+  render(<SessionResultBehavior />);
+
+  const notice = await screen.findByText('Phiên này mới chấm 1/2 câu.');
+  expect(notice.closest('[role="status"]')).not.toBeNull();
+  expect(screen.queryByText(/điểm đang tính trên/)).toBeNull();
+});
+
+it('falls back to the short notice when feedback contains Python NaN or ambiguous numeric values', async () => {
+  api.session = session(
+    [
+      practiceResponse('q1', { strengths: ['Ổn'], overall_band: 6, band_fc: 6 }, { grading_status: 'completed', overall_band: 6 }),
+      { id: 'r-q2', question_id: 'q2', grading_status: 'failed', overall_band: null, feedback: '{"band_fc": 6, "x": NaN}' },
+    ],
+    {
+      status: 'completed',
+      overall_band: 6,
+      questions: ['q1', 'q2'].map((id, idx) => ({
+        id,
+        question_text: `Q${idx + 1}`,
+      })),
+    },
+  );
+  render(<SessionResultBehavior />);
+
+  const notice = await screen.findByText('Phiên này mới chấm 1/2 câu.');
+  expect(notice.closest('[role="status"]')).not.toBeNull();
+  expect(screen.queryByText(/điểm đang tính trên/)).toBeNull();
+});
+
 it('the teacher-graded Mock result page never labels its band as an AI estimate', () => {
   const source = readFileSync(resolve(
     process.cwd(),
