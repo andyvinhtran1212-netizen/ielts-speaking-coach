@@ -240,43 +240,12 @@ describe('Sprint 13.5.6 — tests-detail map-image panel + controller', () => {
 
 // ── Sprint 13.5.6 — student renderer extension ────────────────────────────
 
+// Sprint 13.5.6 + 13.5.8 plan-label CSS clamp & student rendering:
+// LEGACYJS-0075 W5c deleted listening-test-player.js; Next SelectTemplate
+// parity (renders map_svg / map_image_url, shows unavailable fallback, and
+// suppresses map_description) is verified in tests/react/listening-w5c-behavior.test.tsx.
 describe('Sprint 13.5.6 — student plan-label renderer accepts map image', () => {
-  const playerJs = read('js', 'listening-test-player.js');
   const css      = read('css', 'ielts-test-paper.css');
-
-  test('renderPlanLabel reads payload.map_image_url (not metadata.map_image_url)', () => {
-    assert.match(playerJs, /payload\.map_image_url/);
-  });
-
-  test('renderPlanLabel emits an <img class="ielts-map-rendered"> when URL present', () => {
-    assert.match(playerJs, /class="ielts-plan-image"/);
-    assert.match(playerJs, /class="ielts-map-rendered"/);
-    assert.match(playerJs, /alt="Floor plan map"/);
-  });
-
-  test('renderPlanLabel falls back to .ielts-plan-no-image notice when no map_image_url (Sprint 13.5.8)', () => {
-    // Sprint 13.5.8 — the no-image branch used to render an empty
-    // string + description text. It now emits a yellow notice block
-    // that tells the admin to generate a map.
-    // Skill drills (2026-07): the visualBlock ternary now tries an inline
-    // payload.map_svg FIRST, then the map_image_url PNG, then this fallback —
-    // so the no-image notice must still trail the mapImage branch.
-    assert.match(playerJs, /const visualBlock = mapSvg[\s\S]*?mapImage[\s\S]*?class="ielts-plan-no-image"/);
-  });
-
-  test('renderPlanLabel suppresses map_description from the student view (Sprint 13.5.8)', () => {
-    // Sprint 13.5.6 wired this in as an admin-only-with-fallback
-    // legend. Sprint 13.5.8 removed it because real Cambridge plan-
-    // label tasks present a visual map only — leaking the textual
-    // description gives the answer key away.
-    const fn = /function\s+renderPlanLabel\([\s\S]+?\n\}\s*\n/.exec(playerJs);
-    assert.ok(fn, 'renderPlanLabel() not found');
-    const code = fn[0].replace(/\/\/[^\n]*/g, '');
-    assert.ok(!/meta\.map_description/.test(code),
-      'student renderer must not access meta.map_description');
-    assert.ok(!/payload\.map_description/.test(code),
-      'student renderer must not access payload.map_description');
-  });
 
   test('CSS clamps the rendered map image so it stays inside the test paper column', () => {
     assert.match(css, /\.ielts-map-rendered[\s\S]+?max-width:\s*100%/);

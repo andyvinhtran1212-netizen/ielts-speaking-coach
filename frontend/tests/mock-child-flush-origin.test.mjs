@@ -35,16 +35,14 @@ function messageListener(js) {
   throw new Error('no mock-flush listener');
 }
 
+// LEGACYJS-0075 W5c: listening-test-player.js retired; Next Listening
+// `mock-flush` same-origin parent enforcement is verified in
+// tests/react/listening-w5c-behavior.test.tsx. Reading stays until W6.
 const PAPERS = {
   reading: {
     js: read('public', 'js', 'reading-exam.js'),
     deps: '_postMockAnswers, _flushPendingSavesForMock, SESSION',
     args: () => [() => {}, () => Promise.resolve(true), { unsaved: new Set() }],
-  },
-  listening: {
-    js: read('public', 'js', 'listening-test-player.js'),
-    deps: 'postMockAnswers, flushAllPendingSaves, failedAnswerNumbers',
-    args: () => [() => {}, async () => true, () => []],
   },
 };
 

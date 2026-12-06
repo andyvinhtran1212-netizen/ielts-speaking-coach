@@ -222,12 +222,13 @@ describe('back to back (FR-014, Scenario 5)', () => {
   });
 
   it('the embedded pages report their questions to the same-origin parent and answer a request', () => {
-    for (const [file, section] of [['public/js/reading-exam.js', 'reading'], ['public/js/listening-test-player.js', 'listening']]) {
-      const source = readFileSync(file, 'utf8');
-      expect(source).toContain(`type: 'mock-answers', section: '${section}'`);
-      expect(source).toMatch(/postMessage\(\{ type: 'mock-answers'[^\n]*window\.location\.origin\)/);
-      expect(source).toMatch(/mock-answers-request' && ev\.source === window\.parent/);
-    }
+    // LEGACYJS-0075 W5c: listening-test-player.js retired; Next Listening
+    // mock-answers + mock-answers-request behavior is verified in
+    // tests/react/listening-w5c-behavior.test.tsx. Reading stays until W6.
+    const source = readFileSync('public/js/reading-exam.js', 'utf8');
+    expect(source).toContain("type: 'mock-answers', section: 'reading'");
+    expect(source).toMatch(/postMessage\(\{ type: 'mock-answers'[^\n]*window\.location\.origin\)/);
+    expect(source).toMatch(/mock-answers-request' && ev\.source === window\.parent/);
   });
 
   it('"Submit section" goes through the frame box to the runner submit', async () => {

@@ -21,24 +21,18 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
+import { listeningTableCellLines, listeningInstructionParts } from '../lib/listening-test-controller.mjs';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 
-const JS = read('frontend/js/listening-test-player.js');
+const CONTROLLER = read('frontend/lib/listening-test-controller.mjs');
 const CSS = read('frontend/css/ielts-test-paper.css');
 const NEXT_CSS = read('frontend/css/listening-test-next.css');
 
-/** Lấy chính hàm cellLines trong file nguồn ra chạy — test hành vi, không so chuỗi. */
-function loadCellLines() {
-  const m = JS.match(/function cellLines\(segments\) \{[\s\S]*?\n\}/);
-  assert.ok(m, 'không tìm thấy cellLines');
-  // eslint-disable-next-line no-new-func
-  return new Function(`${m[0]}; return cellLines;`)();
-}
-
 describe('ô bảng — ngắt dòng theo dữ liệu, không ngắt bừa', () => {
-  const cellLines = loadCellLines();
+  const cellLines = listeningTableCellLines;
 
   test('hai Ý ĐỘC LẬP tách thành hai dòng (gap tự mang prefix)', () => {
     const cell = ['Checking portions, etc. are correct',
@@ -113,41 +107,30 @@ describe('ô bảng — ngắt dòng theo dữ liệu, không ngắt bừa', () 
   });
 });
 
-describe('câu chọn-nhiều — thuần tiếng Anh, mỗi lựa chọn một dòng', () => {
-  test('không còn dòng gợi ý tiếng Việt trong đề', () => {
-    assert.doesNotMatch(JS, /ielts-mc-hint/, 'dòng "Chọn N đáp án" vẫn còn');
-    assert.doesNotMatch(JS, /Chọn \$\{esc\(choose\)\} đáp án/);
-  });
-
+describe('câu chọn-nhiều — CSS và giữ slot đa chọn Next', () => {
   test('mỗi lựa chọn xuống dòng riêng', () => {
     assert.match(CSS, /\.ielts-mc-opt \{[^}]*display:\s*flex/);
     assert.match(CSS, /\.ielts-mc-opt \{[^}]*margin-top/);
-  });
-
-  test('vẫn giữ nguyên cơ chế gán slot cho bộ chấm', () => {
-    // data-mm-slots/data-mm-choose là thứ handler dùng để map N ô tích vào N
-    // q_num; bỏ dòng tiếng Việt không được đụng tới chúng.
-    assert.match(JS, /data-mm-slots="\$\{esc\(slots\.join\(','\)\)\}"/);
-    assert.match(JS, /data-mm-choose="\$\{esc\(choose\)\}"/);
   });
 });
 
 describe('hướng dẫn — tách câu hỏi khỏi câu lệnh', () => {
   test('bộ tách câu bắt cả dấu hỏi và chấm than', () => {
-    assert.match(JS, /replace\(\/\(\[\.\?!\]\)\\s\+\(\?=\[A-Z\]\)\/g/);
+    assert.match(CONTROLLER, /replace\(\/\(\[\.\?!\]\)\\s\+\(\?=\[A-Z\]\)\/g/);
   });
 
-  test('vẫn KHÔNG dùng lookbehind (iOS ≤16.3 không parse nổi cả file)', () => {
-    const fn = JS.match(/function formatInstruction\(raw\)[\s\S]{0,1600}?\n\}/);
-    assert.ok(fn, 'không tìm thấy formatInstruction');
-    assert.doesNotMatch(fn[0], /\(\?<=/, 'lookbehind sẽ làm iOS ≤16.3 chết cả trình phát');
+  test('vẫn KHÔNG dùng lookbehind (iOS ≤16.3 an toàn)', () => {
+    const fn = CONTROLLER.match(/export function listeningInstructionParts\(raw\)[\s\S]{0,1600}?\n\}/);
+    assert.ok(fn, 'không tìm thấy listeningInstructionParts');
+    assert.doesNotMatch(fn[0], /\(\?<=/, 'lookbehind không được dùng trong listeningInstructionParts');
   });
 
   test('đánh dấu theo vai trò: câu lệnh vs câu hỏi', () => {
-    const fn = JS.match(/function formatInstruction\(raw\)[\s\S]{0,1600}?\n\}/)[0];
-    assert.match(fn, /DIRECTIVE_RE = \/\^\(Choose\|Write\|Complete\|Label\|Match\|Answer\|Select\)/);
-    assert.match(fn, /is-directive/);
-    assert.match(fn, /is-question/);
+    const parts = listeningInstructionParts('What did they decide? Choose TWO letters, A-E.');
+    assert.deepEqual(parts, [
+      { text: 'What did they decide?', role: 'question' },
+      { text: 'Choose TWO letters, A-E.', role: 'directive' },
+    ]);
   });
 
   test('CSS bám vai trò và thắng quy tắc theo-vị-trí', () => {
