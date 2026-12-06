@@ -431,13 +431,7 @@ async def list_vocab_passages(
 # ── Detail ────────────────────────────────────────────────────────────
 
 
-def _fetch_published_passage(
-    slug: str,
-    library: str,
-    *,
-    include_support_metadata: bool = False,
-    require_cohort_for_user_id: str | None = None,
-) -> dict:
+def _fetch_published_passage(slug: str, library: str, *, include_support_metadata: bool = False) -> dict:
     """Fetch one published passage by slug for the given library. The column
     list deliberately excludes the answer key and explanation — student fetches
     never carry those (strip-keys watch-item)."""
@@ -459,12 +453,7 @@ def _fetch_published_passage(
     # reading-l1l2-grammar-toggle). Absent → None / [], so the frontend hides the
     # corresponding toggle gracefully.
     meta = row.pop("metadata", None) or {}
-    if require_cohort_for_user_id is not None:
-        require_active_cohort_for_cambridge(
-            supabase_admin,
-            {"slug": row.get("slug"), "metadata": meta},
-            require_cohort_for_user_id,
-        )
+    row["_cambridge_paper"] = {"slug": row.get("slug"), "metadata": meta}
     row["translation_vi"] = meta.get("translation_vi")
     row["grammar_focus"] = meta.get("grammar_focus") or []
     row["glossary"] = row.get("glossary") or []
@@ -478,6 +467,14 @@ def _fetch_published_passage(
     return row
 
 
+async def _require_passage_cohort_if_cambridge(passage: dict, user_id: str) -> None:
+    cam_paper = passage.pop("_cambridge_paper", None) or passage
+    if is_cambridge_paper(cam_paper):
+        await asyncio.to_thread(
+            require_active_cohort_for_cambridge, supabase_admin, cam_paper, user_id
+        )
+
+
 @router.get("/vocab/{slug}", response_model=ReadingPracticeDetail)
 async def get_vocab_passage(
     slug: str,
@@ -486,9 +483,8 @@ async def get_vocab_passage(
     """One published L1 passage + its glossary + light comprehension Qs with
     the answer key STRIPPED (answer + explanation withheld until /check)."""
     user = await _require_auth(authorization)
-    passage = _fetch_published_passage(
-        slug, "l1_vocab", require_cohort_for_user_id=user["id"]
-    )
+    passage = _fetch_published_passage(slug, "l1_vocab")
+    await _require_passage_cohort_if_cambridge(passage, user["id"])
 
     q = (
         supabase_admin.table("reading_questions")
@@ -650,9 +646,8 @@ async def get_skill_exercise(
     """One published L2 exercise (passage body + skill-tagged Qs, answer
     keys stripped from the fetch — strip-keys watch-item)."""
     user = await _require_auth(authorization)
-    passage = _fetch_published_passage(
-        slug, "l2_skill", require_cohort_for_user_id=user["id"]
-    )
+    passage = _fetch_published_passage(slug, "l2_skill")
+    await _require_passage_cohort_if_cambridge(passage, user["id"])
 
     q = (
         supabase_admin.table("reading_questions")
@@ -688,12 +683,10 @@ def _check_for(slug: str, library: str, body: "_CheckRequest", user_id: str | No
     answer via _grade_one. The fetch column list intentionally INCLUDES
     `answer`/`explanation` here — those never leave the server (they're used
     to grade + the grading response includes only the public-safe fields)."""
-    passage = _fetch_published_passage(
-        slug,
-        library,
-        include_support_metadata=True,
-        require_cohort_for_user_id=user_id,
-    )
+    passage = _fetch_published_passage(slug, library, include_support_metadata=True)
+    cam_paper = passage.pop("_cambridge_paper", None) or passage
+    if user_id is not None:
+        require_active_cohort_for_cambridge(supabase_admin, cam_paper, user_id)
     if body.source_sha256 and body.source_sha256 != passage["source_sha256"]:
         raise HTTPException(409, "Reading passage changed; reload before checking")
     rows = (
