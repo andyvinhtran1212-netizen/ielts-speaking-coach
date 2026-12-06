@@ -20844,6 +20844,16 @@ export interface components {
             related_pages: components["schemas"]["GrammarArticleRef"][];
             /** Next Articles */
             next_articles: components["schemas"]["GrammarArticleRef"][];
+            /** Prerequisite Articles */
+            prerequisite_articles?: components["schemas"]["GrammarArticleRef"][];
+            /** Group Number */
+            group_number?: number | null;
+            /** Group Article Number */
+            group_article_number?: number | null;
+            /** Group Slug */
+            group_slug?: string | null;
+            /** Group Title */
+            group_title?: string | null;
             prev_article?: components["schemas"]["GrammarArticleSummary"] | null;
             next_article?: components["schemas"]["GrammarArticleSummary"] | null;
         };

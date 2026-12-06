@@ -18,6 +18,144 @@ interface ArticleBehaviorProps {
  * sticky guest bar and guest modal are gone: the page has exactly one way to
  * the courses, at the end, never a pop-up (FR-003).
  */
+export function GrammarCheckBehavior({
+  scopeId,
+  scopeKey = '',
+}: {
+  scopeId?: string;
+  scopeKey?: string;
+}) {
+  // ── Grammar Lab checks (cluster batch grading + standalone prechecks + open answers) ──
+  useEffect(() => {
+    const root: ParentNode = (scopeId ? document.getElementById(scopeId) : null) ?? document;
+    const cleanups: Array<() => void> = [];
+
+    const clusters = Array.from(root.querySelectorAll<HTMLElement>('.gw-check-cluster'));
+    for (const cluster of clusters) {
+      const checks = Array.from(cluster.querySelectorAll<HTMLElement>('.gw-check'));
+      const submitBtn = cluster.querySelector<HTMLButtonElement>('.gw-cluster-submit');
+      const retryBtn = cluster.querySelector<HTMLButtonElement>('.gw-cluster-retry');
+      const statusEl = cluster.querySelector<HTMLElement>('.gw-cluster-status');
+
+      for (const check of checks) {
+        const options = Array.from(check.querySelectorAll<HTMLButtonElement>('.gw-check-option'));
+        const onSelect = (event: Event) => {
+          if (check.dataset.answered === '1') return;
+          const button = event.currentTarget as HTMLButtonElement;
+          const idx = button.dataset.optionIndex ?? '';
+          check.dataset.selectedIndex = idx;
+          delete check.dataset.missing;
+          check.closest('.gw-lab')?.classList.remove('is-missing');
+          for (const opt of options) {
+            const selected = opt === button;
+            opt.classList.toggle('is-selected', selected);
+            opt.setAttribute('aria-pressed', selected ? 'true' : 'false');
+          }
+        };
+        options.forEach((option) => option.addEventListener('click', onSelect));
+        cleanups.push(() => options.forEach((option) => option.removeEventListener('click', onSelect)));
+      }
+
+      if (submitBtn) {
+        const onSubmit = () => {
+          const missing: number[] = [];
+          checks.forEach((check, i) => {
+            const hasSelection = check.dataset.selectedIndex !== undefined && check.dataset.selectedIndex !== '';
+            check.closest('.gw-lab')?.classList.toggle('is-missing', !hasSelection);
+            if (hasSelection) delete check.dataset.missing;
+            else {
+              check.dataset.missing = '1';
+              missing.push(i + 1);
+            }
+          });
+          if (missing.length > 0) {
+            if (statusEl) {
+              statusEl.textContent = `Còn câu ${missing.join(', ')} chưa chọn đáp án.`;
+              statusEl.classList.remove('is-graded');
+              statusEl.classList.add('is-warning');
+            }
+            return;
+          }
+
+          let correctCount = 0;
+          const recorded: MicrocheckOutcome[] = [];
+          for (const check of checks) {
+            const selected = Number(check.dataset.selectedIndex);
+            const isCorrect = _gradeCheckCard(check, selected);
+            if (isCorrect) correctCount += 1;
+            recorded.push({ check, correct: isCorrect });
+          }
+          if (statusEl) {
+            statusEl.textContent = `Kết quả: ${correctCount}/${checks.length} câu đúng.`;
+            statusEl.classList.remove('is-warning');
+            statusEl.classList.add('is-graded');
+          }
+          submitBtn.hidden = true;
+          if (retryBtn) retryBtn.hidden = false;
+          // Only record KP mastery evidence on the first graded attempt per cluster
+          // before answers are revealed; Làm lại stays pure practice.
+          if (cluster.dataset.masteryRecorded !== '1') {
+            cluster.dataset.masteryRecorded = '1';
+            _recordMicrochecks(recorded);
+          }
+        };
+        submitBtn.addEventListener('click', onSubmit);
+        cleanups.push(() => submitBtn.removeEventListener('click', onSubmit));
+      }
+
+      if (retryBtn) {
+        const onRetry = () => {
+          for (const check of checks) {
+            _resetCheckCard(check);
+          }
+          if (statusEl) {
+            statusEl.textContent = '';
+            statusEl.classList.remove('is-warning', 'is-graded');
+          }
+          retryBtn.hidden = true;
+          if (submitBtn) submitBtn.hidden = false;
+        };
+        retryBtn.addEventListener('click', onRetry);
+        cleanups.push(() => retryBtn.removeEventListener('click', onRetry));
+      }
+    }
+
+    const standaloneChecks = Array.from(root.querySelectorAll<HTMLElement>('.gw-check'))
+      .filter((check) => !check.closest('.gw-check-cluster'));
+    for (const check of standaloneChecks) {
+      const options = Array.from(check.querySelectorAll<HTMLButtonElement>('.gw-check-option'));
+      const handleClick = (event: Event) => {
+        const button = event.currentTarget as HTMLButtonElement;
+        if (check.dataset.answered === '1') return;
+        const selected = Number(button.dataset.optionIndex);
+        const isCorrect = _gradeCheckCard(check, selected);
+        _recordMicrochecks([{ check, correct: isCorrect }]);
+      };
+      options.forEach((option) => option.addEventListener('click', handleClick));
+      cleanups.push(() => options.forEach((option) => option.removeEventListener('click', handleClick)));
+    }
+
+    const openAnswers = Array.from(root.querySelectorAll<HTMLElement>('.gw-open-answer'));
+    for (const wrap of openAnswers) {
+      const toggle = wrap.querySelector<HTMLButtonElement>('.gw-open-answer-toggle');
+      const body = wrap.querySelector<HTMLElement>('.gw-open-answer-body');
+      if (!toggle || !body) continue;
+      const onToggle = () => {
+        const willOpen = body.hidden;
+        body.hidden = !willOpen;
+        toggle.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+        toggle.textContent = willOpen ? 'Ẩn đáp án' : 'Xem đáp án';
+      };
+      toggle.addEventListener('click', onToggle);
+      cleanups.push(() => toggle.removeEventListener('click', onToggle));
+    }
+
+    return () => cleanups.forEach((cleanup) => cleanup());
+  }, [scopeId, scopeKey]);
+
+  return null;
+}
+
 export function ArticleBehavior({
   slug,
   category,
@@ -67,44 +205,70 @@ export function ArticleBehavior({
     _initExerciseCTA(category, slug);
   }, [category, slug]);
 
-  // ── Grammar Lab checks ───────────────────────────────────────────
-  useEffect(() => {
-    const checks = Array.from(document.querySelectorAll<HTMLElement>('.gw-check'));
-    const cleanups = checks.map((check) => {
-      const options = Array.from(check.querySelectorAll<HTMLButtonElement>('.gw-check-option'));
-      const feedback = check.querySelector<HTMLElement>('.gw-check-feedback');
-      const handleClick = (event: Event) => {
-        const button = event.currentTarget as HTMLButtonElement;
-        if (check.dataset.answered === '1') return;
-        const selected = Number(button.dataset.optionIndex);
-        const correct = Number(check.dataset.correctIndex);
-        const isCorrect = selected === correct;
-        check.dataset.answered = '1';
-        options.forEach((option, index) => {
-          option.disabled = true;
-          option.classList.toggle('is-correct', index === correct);
-          option.classList.toggle('is-incorrect', index === selected && !isCorrect);
-        });
-        if (feedback) {
-          const explanation = button.dataset.feedback || '';
-          feedback.textContent = `${isCorrect ? 'Chính xác.' : 'Chưa đúng.'}${explanation ? ` ${explanation}` : ''}`;
-          feedback.classList.add(isCorrect ? 'is-correct' : 'is-incorrect');
-        }
-        _recordMicrocheck(check, isCorrect);
-      };
-      options.forEach((option) => option.addEventListener('click', handleClick));
-      return () => options.forEach((option) => option.removeEventListener('click', handleClick));
-    });
-    return () => cleanups.forEach((cleanup) => cleanup());
-  }, [slug]);
-
-  return null;
+  return <GrammarCheckBehavior scopeKey={slug} />;
 }
 
-async function _recordMicrocheck(check: HTMLElement, correct: boolean) {
-  const anchor = check.dataset.kpAnchor;
-  const articleSlug = check.dataset.articleSlug;
-  if (!anchor || !articleSlug || typeof window === 'undefined') return;
+type MicrocheckOutcome = { check: HTMLElement; correct: boolean };
+
+function _gradeCheckCard(check: HTMLElement, selected: number): boolean {
+  const options = Array.from(check.querySelectorAll<HTMLButtonElement>('.gw-check-option'));
+  const feedback = check.querySelector<HTMLElement>('.gw-check-feedback');
+  const correct = Number(check.dataset.correctIndex);
+  const isCorrect = selected === correct;
+  check.dataset.answered = '1';
+  delete check.dataset.missing;
+  check.closest('.gw-lab')?.classList.remove('is-missing');
+  const chosen = options.find((opt) => Number(opt.dataset.optionIndex) === selected);
+  options.forEach((option, index) => {
+    option.disabled = true;
+    option.classList.remove('is-selected');
+    option.classList.toggle('is-correct', index === correct);
+    option.classList.toggle('is-incorrect', index === selected && !isCorrect);
+  });
+  if (feedback) {
+    const explanation = chosen?.dataset.feedback || '';
+    feedback.textContent = `${isCorrect ? 'Chính xác.' : 'Chưa đúng.'}${explanation ? ` ${explanation}` : ''}`;
+    feedback.classList.add(isCorrect ? 'is-correct' : 'is-incorrect');
+  }
+  return isCorrect;
+}
+
+function _resetCheckCard(check: HTMLElement) {
+  const options = Array.from(check.querySelectorAll<HTMLButtonElement>('.gw-check-option'));
+  const feedback = check.querySelector<HTMLElement>('.gw-check-feedback');
+  delete check.dataset.answered;
+  delete check.dataset.selectedIndex;
+  delete check.dataset.missing;
+  check.closest('.gw-lab')?.classList.remove('is-missing');
+  for (const option of options) {
+    option.disabled = false;
+    option.setAttribute('aria-pressed', 'false');
+    option.classList.remove('is-selected', 'is-correct', 'is-incorrect');
+  }
+  if (feedback) {
+    feedback.textContent = '';
+    feedback.classList.remove('is-correct', 'is-incorrect');
+  }
+}
+
+async function _recordMicrochecks(items: readonly MicrocheckOutcome[]) {
+  if (typeof window === 'undefined' || items.length === 0) return;
+  const answers = items
+    .map(({ check, correct }) => {
+      const anchor = check.dataset.kpAnchor;
+      const articleSlug = check.dataset.articleSlug;
+      if (!anchor || !articleSlug) return null;
+      return {
+        kp: { type: 'grammar', slug: articleSlug, anchor },
+        correct,
+        context: {
+          surface: 'grammar-wiki',
+          block_id: check.closest('[data-learning-block]')?.getAttribute('data-learning-block'),
+        },
+      };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+  if (answers.length === 0) return;
   try {
     if (!await whenGlobalReady(
       () => !!(window as any).getSupabase && !!(window as any).api?.post,
@@ -113,13 +277,7 @@ async function _recordMicrocheck(check: HTMLElement, correct: boolean) {
     const sb = (window as any).getSupabase?.();
     const session = await sb?.auth.getSession();
     if (!session?.data?.session) return;
-    await (window as any).api.post('/api/kp/microcheck-answers', {
-      answers: [{
-        kp: { type: 'grammar', slug: articleSlug, anchor },
-        correct,
-        context: { surface: 'grammar-wiki', block_id: check.closest('[data-learning-block]')?.getAttribute('data-learning-block') },
-      }],
-    });
+    await (window as any).api.post('/api/kp/microcheck-answers', { answers });
   } catch (_) {
     // Interaction remains useful offline; evidence recording is best-effort.
   }
