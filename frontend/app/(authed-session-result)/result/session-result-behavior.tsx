@@ -983,7 +983,11 @@ function ResultContent({
   const [openingNext, setOpeningNext] = useState(false);
   const [retryRateLimit, setRetryRateLimit] = useState<SpeakingRateLimitNotice | null>(null);
   const [activeAudio, setActiveAudio] = useState('');
-  const [classAssignments, setClassAssignments] = useState<any[] | null>(null);
+  const [classAssignmentsState, setClassAssignmentsState] = useState<{
+    status: 'idle' | 'loading' | 'ready' | 'error';
+    rows: any[] | null;
+  }>({ status: 'idle', rows: null });
+  const [classAssignmentsAttempt, setClassAssignmentsAttempt] = useState(0);
   const nextLesson = useTodayNextLesson(!view.isClassTask && learnerV2Enabled);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const blobUrls = useRef(new Set<string>());
@@ -999,27 +1003,48 @@ function ResultContent({
     setToast({ id: Date.now(), message });
   }, []);
 
+  const reloadClassAssignments = useCallback(() => {
+    setClassAssignmentsAttempt((attempt) => attempt + 1);
+  }, []);
+
   useEffect(() => {
     if (!view.isClassTask) {
-      setClassAssignments(null);
+      setClassAssignmentsState({ status: 'idle', rows: null });
       return undefined;
     }
     const abort = new AbortController();
+    setClassAssignmentsState((prev) => ({ status: 'loading', rows: prev.rows }));
     (async () => {
       try {
         const raw = await getBrowserJson('/api/class/me', undefined, abort.signal);
         const parsed = normalizeMyClassResponse(raw);
         if (abort.signal.aborted) return;
-        const rows = parsed?.hasClass && Array.isArray(parsed.assignments)
-          ? parsed.assignments.filter((row: any) => row && row.itemId !== view.classTaskItemId)
-          : null;
-        setClassAssignments(rows);
+        if (!parsed) {
+          setClassAssignmentsState({ status: 'error', rows: null });
+          return;
+        }
+        if (!parsed.hasClass) {
+          setClassAssignmentsState({ status: 'ready', rows: [] });
+          return;
+        }
+        if (
+          parsed.warnings?.includes('assignments')
+          || parsed.warnings?.includes('assignments_contract')
+          || !Array.isArray(parsed.assignments)
+        ) {
+          setClassAssignmentsState({ status: 'error', rows: null });
+          return;
+        }
+        setClassAssignmentsState({
+          status: 'ready',
+          rows: parsed.assignments.filter((row: any) => row && row.itemId !== view.classTaskItemId),
+        });
       } catch {
-        if (!abort.signal.aborted) setClassAssignments(null);
+        if (!abort.signal.aborted) setClassAssignmentsState({ status: 'error', rows: null });
       }
     })();
     return () => abort.abort();
-  }, [view.isClassTask, view.classTaskItemId]);
+  }, [view.isClassTask, view.classTaskItemId, classAssignmentsAttempt]);
 
   const openNextAssignment = useCallback(async (row: any) => {
     if (openingNextInFlight.current) return;
@@ -1330,6 +1355,23 @@ function ResultContent({
           />
         ) : null;
 
+        const classAssignmentsErrorNotice = view.isClassTask && classAssignmentsState.status === 'error' ? (
+          <Notice
+            kind="warning"
+            title="Không tải được danh sách bài tập tiếp theo của lớp."
+            action={(
+              <button
+                type="button"
+                className="underline font-medium"
+                onClick={reloadClassAssignments}
+              >
+                Thử lại
+              </button>
+            )}
+          />
+        ) : null;
+
+        const classAssignments = view.isClassTask ? classAssignmentsState.rows : null;
         const assignmentHref = (row: { itemId?: string }) => (
           row?.itemId ? `/course/assigned?item=${encodeURIComponent(row.itemId)}` : null
         );
@@ -1337,7 +1379,7 @@ function ResultContent({
           skill: 'speaking',
           hasAnnotations: false,
           retryHref: null,
-          assignments: view.isClassTask ? classAssignments : null,
+          assignments: classAssignments,
           assignmentHref: view.isClassTask ? assignmentHref : undefined,
           nextLesson: view.isClassTask ? null : nextLesson,
           returnHref: view.returnHref,
@@ -1371,12 +1413,18 @@ function ResultContent({
             ];
 
         if (exits.length === 0) {
-          return retryAlert ? <div className={`av2-root ${styles.embed} pb-8`}>{retryAlert}</div> : null;
+          return retryAlert || classAssignmentsErrorNotice ? (
+            <div className={`av2-root ${styles.embed} pb-8 space-y-3`}>
+              {retryAlert}
+              {classAssignmentsErrorNotice}
+            </div>
+          ) : null;
         }
 
         return (
-          <div className={`av2-root ${styles.embed} ${styles.embedNext} pb-8`}>
+          <div className={`av2-root ${styles.embed} ${styles.embedNext} pb-8 space-y-4`}>
             <ResultNextSteps exits={exits} retryExtra={retryAlert} />
+            {classAssignmentsErrorNotice}
           </div>
         );
       })()}

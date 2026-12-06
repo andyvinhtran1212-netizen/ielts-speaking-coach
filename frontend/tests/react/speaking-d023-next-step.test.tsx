@@ -224,6 +224,68 @@ describe('D-023 Speaking result next steps & 429 handling', () => {
     expect(within(nextSection).getAllByRole('listitem').map((li) => li.getAttribute('data-exit'))).toEqual(['retry']);
     expect(within(nextSection).queryByRole('button', { name: 'Bài tiếp' })).toBeNull();
     expect(within(nextSection).queryByRole('link', { name: 'Bài tiếp' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('shows a visible warning and retry button when /api/class/me fails on class-assigned Speaking, and recovers on retry (S-005)', async () => {
+    runtime.session = practiceSession({ class_assignment_item_id: 'item-123' });
+    let failFirst = true;
+    runtime.getWith.mockImplementation(async (path: string) => {
+      if (path === '/api/class/me') {
+        if (failFirst) throw new Error('Class service unavailable');
+        return {
+          has_class: true,
+          class: { id: 'c1', name: 'IELTS 6.5' },
+          classes: [{ id: 'c1', name: 'IELTS 6.5' }],
+          assignments: [
+            {
+              item_id: 'item-next',
+              state: 'assigned',
+              submitted_at: null,
+              passed_at: null,
+              score: null,
+              writing_expected: false,
+              is_late: false,
+              is_missing: false,
+              assignment: { id: 'a-next', skill: 'speaking', title: 'Recovered Class Task', due_at: '2026-12-12T00:00:00Z' },
+            },
+          ],
+          lessons: [],
+          progress: { total: 1, submitted: 0, todo: 1, missing: 0, late: 0, on_time_pct: null },
+        };
+      }
+      return [];
+    });
+    render(<SessionResultBehavior />);
+
+    expect(await screen.findByRole('button', { name: /Tải báo cáo PDF/ })).toBeTruthy();
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Không tải được danh sách bài tập tiếp theo của lớp.');
+
+    failFirst = false;
+    fireEvent.click(within(alert).getByRole('button', { name: 'Thử lại' }));
+
+    const nextSection = await screen.findByRole('region', { name: 'Làm gì tiếp' });
+    await waitFor(() => expect(within(nextSection).getByText('Recovered Class Task')).toBeTruthy());
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('shows a visible warning when /api/class/me returns degraded assignments on class-assigned Speaking (S-005)', async () => {
+    runtime.session = practiceSession({ class_assignment_item_id: 'item-123' });
+    runtime.classMe = {
+      has_class: true,
+      degraded: ['assignments'],
+      class: { id: 'c1', name: 'IELTS 6.5' },
+      classes: [{ id: 'c1', name: 'IELTS 6.5' }],
+      assignments: null,
+      lessons: [],
+      progress: null,
+    };
+    render(<SessionResultBehavior />);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Không tải được danh sách bài tập tiếp theo của lớp.');
+    expect(within(alert).getByRole('button', { name: 'Thử lại' })).toBeTruthy();
   });
 
   it('renders server message + /account and /help links and keeps pending client_session_id across lost response -> 429 -> retry', async () => {
