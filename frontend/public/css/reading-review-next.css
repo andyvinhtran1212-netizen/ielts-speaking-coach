@@ -106,7 +106,7 @@
   letter-spacing: .03em;
   text-transform: uppercase;
 }
-.rr-kp-chips { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 6px; }
+.rr-kp-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 6px; }
 .rr-kp-link {
   display: inline-flex;
   align-items: center;

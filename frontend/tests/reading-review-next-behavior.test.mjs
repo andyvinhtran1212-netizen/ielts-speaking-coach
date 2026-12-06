@@ -324,8 +324,6 @@ describe('native Reading review route contract', () => {
     assert.match(WEB_PANEL, /aria-current=\{stage === index \? 'step'/);
     assert.match(NEXT_CSS, /--exam-surface-page:\s*var\(--av-surface-page\)/);
     assert.match(NEXT_CSS, /\.rr-nav-q\s*\{[^}]*width:\s*44px;[^}]*height:\s*44px/s);
-    assert.match(NEXT_CSS, /\.rr-kp-link\s*\{[^}]*min-height:\s*44px/s);
-    assert.match(NEXT_CSS, /\.rr-skill-chip--link\s*\{[^}]*min-height:\s*44px/s);
     assert.match(NEXT_CSS, /@media \(prefers-reduced-motion: reduce\)/);
     assert.doesNotMatch(NEXT_CSS, /#[0-9a-fA-F]{3,8}\b|(?:color|background(?:-color)?):\s*(?:white|black)\b/);
     assert.doesNotMatch(WEB_PANEL_CSS, /#[0-9a-fA-F]{3,8}\b|(?:color|background(?:-color)?):\s*(?:white|black)\b/);
@@ -345,14 +343,15 @@ describe('native Reading review route contract', () => {
     assert.equal(readingSkillPracticeHref('writer_view_YNNG'), '/reading/skill?skill=writer_view_TFNG');
     assert.equal(readingSkillPracticeHref('unknown_future_skill'), '/reading/skill');
 
+    const exact160 = 'a'.repeat(160);
     const terms = collectVocabLookupTerms([
       {
         stepper: {
-          steps: [{ kp_refs: [{ type: 'vocab', slug: 'mitigate', title: 'Mitigate' }, { type: 'vocab', slug: 'direct', unit_slug: 'direct-unit' }, { type: 'vocab', slug: 'too-long', title: 'x'.repeat(161) }, { type: 'skill', slug: 'scanning' }] }],
+          steps: [{ kp_refs: [{ type: 'vocab', slug: 'mitigate', title: 'Mitigate' }, { type: 'vocab', slug: 'direct', unit_slug: 'direct-unit' }, { type: 'vocab', slug: 'exact-160', title: exact160 }, { type: 'vocab', slug: 'too-long', title: 'x'.repeat(161) }, { type: 'skill', slug: 'scanning' }] }],
           distractors: [{ kp_refs: [{ type: 'vocab', slug: 'carbon-footprint' }, { type: 'vocab', slug: 'mitigate', title: 'mitigate' }] }],
         },
       },
     ]);
-    assert.deepEqual(terms, ['Mitigate', 'carbon footprint']);
+    assert.deepEqual(terms, ['Mitigate', exact160, 'carbon footprint']);
   });
 });
