@@ -241,7 +241,7 @@ So sánh: *affect change* là tác động lên sự thay đổi, còn *effect c
 Ví dụ:
 
 - *Climate change will ___ every country.* Thay bằng *influence* (động từ) được, nên dùng **affect**.
-- *The ___ of climate change will be severe.* Có *the* đứng trước, nên dùng **effect**.
+- *The ___ of climate change will be severe.* Có *the* đứng trước và *of* theo sau (danh từ cuối cụm, thay bằng *result* được), nên dùng **effect**.
 
 <!-- anchor: affect-vs-effect.so-sanh-cac-cum-de-nham -->
 ## So sánh các cụm dễ nhầm
@@ -326,6 +326,6 @@ Ví dụ:
 
 - **Affect** là động từ: *affects, affected, be affected by*. Không thêm *on* sau affect.
 - **Effect** là danh từ: *the effect of, have an effect on, side effects, take effect*.
-- Cần danh từ chỉ tác động ở cuối cụm `a/an/the` (khi không còn danh từ khác phía sau, như *the affected area*): chọn **effect**.
+- Cần danh từ chỉ tác động ở cuối cụm *a/an/the* (khi không còn danh từ khác phía sau): chọn **effect** (nếu sau chỗ trống còn danh từ, như *the affected area*, thì dùng tính từ *affected*).
 - Cần động từ mang nghĩa "tác động lên, ảnh hưởng tới": chọn **affect**.
 - Effect làm động từ (tạo ra) và affect làm danh từ (thuật ngữ tâm lý) đều hiếm.

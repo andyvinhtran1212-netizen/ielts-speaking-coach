@@ -246,6 +246,6 @@ Bàn chuyện hiện nay thì quay về hiện tại: *I think young people **ar
 ## Tóm tắt nhanh
 
 - Mỗi mạch thời gian có một thì chủ đạo: kể chuyện dùng Past Simple, Task 2 dùng Present Simple.
-- Đổi thì khi có lý do rõ: việc xảy ra trước, hành động nền đang diễn ra, sự thật chung, câu tường thuật, điều kiện giả định, hoặc mốc thời gian đổi.
+- Đổi thì khi có lý do rõ, ví dụ: việc xảy ra trước, hành động nền đang diễn ra, sự thật chung, câu tường thuật, điều kiện giả định, hoặc mốc thời gian đổi.
 - Có mốc quá khứ cụ thể thì không dùng Present Perfect; nói từ một mốc quá khứ tới bây giờ (since + mốc) thì mệnh đề chính dùng Present Perfect.
-- Đọc lại, gạch chân mọi động từ và hỏi: thời điểm có đổi không?
+- Đọc lại, gạch chân mọi động từ và hỏi: thời điểm, chức năng giả định hoặc mạch ý có đổi không?
