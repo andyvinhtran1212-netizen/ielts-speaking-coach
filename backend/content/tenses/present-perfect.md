@@ -136,13 +136,12 @@ learning_blocks:
       - tense: Past Simple
         sentence: I visited Hanoi last year.
         kind: point
-        from: last year
         to: past
-        note_vi: mốc quá khứ đã khép lại
+        note_vi: "last year — mốc quá khứ đã khép lại"
   - id: present-perfect-errors-fig
     type: figure
     figure: error-pair
-    title: Sửa ba lỗi Present Perfect hay gặp nhất
+    title: Sửa lỗi mốc thời gian, V2/V3 và since/for (Lỗi 1, 5, 6)
     alt_vi: Đối chiếu lỗi dùng Present Perfect với last year, dùng sai V2 saw thay cho V3 seen, và nhầm since với for.
     lang: en
     pairs:

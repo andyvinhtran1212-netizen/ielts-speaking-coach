@@ -83,9 +83,15 @@ learning_blocks:
     figure: sentence-anatomy
     variant: block
     title: Năm khung tạo câu đơn và phần trạng ngữ tùy chọn
-    alt_vi: Sơ đồ giải phẫu câu minh họa các khung SVO, SVC, SVOC và phần trạng ngữ every night có thể bỏ.
+    alt_vi: Sơ đồ giải phẫu câu minh họa đủ 5 mẫu câu cơ bản SV, SVO, SVC, SVOO, SVOC và câu mở rộng có trạng ngữ every night tùy chọn.
     lang: en
     rows:
+      - parts:
+          - text: Birds
+            role: S
+          - text: fly
+            role: V
+        formula: "S + V"
       - parts:
           - text: She
             role: S
@@ -102,6 +108,16 @@ learning_blocks:
           - text: a teacher
             role: C
         formula: "S + V + C"
+      - parts:
+          - text: She
+            role: S
+          - text: gave
+            role: V
+          - text: me
+            role: O
+          - text: a gift
+            role: O
+        formula: "S + V + O + O"
       - parts:
           - text: They
             role: S
@@ -145,8 +161,9 @@ learning_blocks:
           after: works at a bank.
         right:
           before: My brother
-          fix: works at a bank.
-        reason_vi: "Tiếng Anh không dùng hai chủ ngữ cho cùng một động từ."
+          fix: works
+          after: at a bank.
+        reason_vi: "Bỏ đại từ thừa he vì tiếng Anh không dùng hai chủ ngữ cho cùng một động từ."
 ---
 
 <!-- learning-block: simple-sentence-core -->

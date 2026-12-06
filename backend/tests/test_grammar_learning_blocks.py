@@ -505,3 +505,8 @@ def test_pilot_five_articles_validate_and_render_figures_cleanly(caplog):
     assert not [rec for rec in caplog.records if rec.name == "services.grammar_content"], (
         f"Unexpected grammar_content warnings: {[r.message for r in caplog.records]}"
     )
+    simple_doc = grammar_service._parse_file(content_root / "sentence-structures" / "simple-sentence.md")
+    assert simple_doc is not None
+    assert "Birds" in simple_doc["html"]
+    assert "a gift" in simple_doc["html"]
+    assert "S + V + O + O" in simple_doc["html"]
