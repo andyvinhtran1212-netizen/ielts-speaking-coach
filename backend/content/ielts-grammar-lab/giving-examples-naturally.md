@@ -173,7 +173,7 @@ learning_blocks:
 
 | Văn phong | Cách đưa ví dụ |
 |-----------|----------------|
-| Viết, trang trọng | for example, for instance, such as, to illustrate, namely |
+| Viết, trang trọng | for instance, such as, to illustrate, namely |
 | Dùng cả hai | for example, a good example is, in particular |
 | Nói, thân mật | like, take... for example |
 
@@ -206,6 +206,7 @@ Danh từ (,) such as + ví dụ 1 and ví dụ 2 (,) + phần còn lại
 - *I enjoy outdoor stuff, **like** hiking or just walking in the park.*
 - ***Take** my cousin, **for example**. She moved abroad two years ago and she's still getting used to the food.*
 - ***Think about** how much time people spend on their phones every day.*
+
 *Like* thay cho *such as* rất tự nhiên khi nói, nhưng trong Writing Task 2 nên dùng *such as*.
 
 Ghi chú: *I mean* dùng để làm rõ ý, không phải để nêu ví dụ: *I love cooking. **I mean**, nothing fancy, just simple home food.*

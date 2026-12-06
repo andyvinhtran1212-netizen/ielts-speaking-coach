@@ -320,7 +320,7 @@ Khi nói, các khung viết như *It is undeniable that* nghe cứng. Dùng bả
 
 *Young people are lazy and don't want to work.*
 
-Đáp án gợi ý: ***It could be argued that some** young people are **less motivated** to work than before, **possibly** because of economic uncertainty.* Có nhiều cách viết đúng; điểm chính là giới hạn phạm vi (*some*) và dùng một khung thận trọng.
+Đáp án gợi ý: ***It could be argued that some** young people are **less motivated** to work than before because of economic uncertainty.* Có nhiều cách viết đúng; điểm chính là giới hạn phạm vi (*some*) và dùng một khung thận trọng.
 
 <!-- anchor: strong-vs-cautious-opinions.tom-tat-nhanh -->
 ## Tóm tắt nhanh

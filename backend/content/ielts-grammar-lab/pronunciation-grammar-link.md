@@ -148,7 +148,7 @@ learning_blocks:
     prompt: "How is the ending of 'watches' pronounced?"
     options:
       - text: /s/
-        feedback: Chưa đúng. /s/ dùng sau âm vô thanh như /p/, /t/, /k/, ví dụ books.
+        feedback: Chưa đúng. /s/ dùng sau âm vô thanh còn lại (không phải nhóm xì như /p/, /t/, /k/, /f/, /θ/), ví dụ books.
       - text: /z/
         feedback: Chưa đúng. /z/ dùng sau âm hữu thanh hoặc nguyên âm, ví dụ dogs.
       - text: /ɪz/

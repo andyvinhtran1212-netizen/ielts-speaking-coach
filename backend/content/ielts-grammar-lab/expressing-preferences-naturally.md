@@ -71,7 +71,7 @@ learning_blocks:
           before: "I prefer coffee"
           fix: "to"
           after: "tea."
-        reason_vi: Prefer A to B. Than đi với would rather, không đi với prefer.
+        reason_vi: Giữa hai danh từ hoặc V-ing, dùng prefer A to B (chỉ dùng rather than với hai động từ như prefer to stay in rather than go out).
       - wrong:
           before: "I'd rather"
           error: "to stay"
@@ -91,7 +91,7 @@ learning_blocks:
       - text: to
         feedback: Đúng. Prefer A to B là khung chuẩn.
       - text: than
-        feedback: Sai. Than đi với would rather, không đi với prefer.
+        feedback: Sai. Giữa hai danh từ (tea, coffee), dùng prefer A to B (khung prefer to V rather than V chỉ dùng cho hai động từ).
       - text: from
         feedback: Sai. Prefer không đi với from trong nghĩa này.
     correct_index: 0
@@ -233,7 +233,7 @@ Thêm một ví dụ ngắn từ trải nghiệm thật càng giúp câu trả l
 
 - **Sai:** *I prefer coffee than tea.*
 - **Đúng:** *I prefer coffee **to** tea.* / *I'd rather have coffee **than** tea.*
-- **Vì sao:** Prefer A to B; would rather A than B. Hai khung không trộn lẫn.
+- **Vì sao:** Giữa hai danh từ hoặc V-ing, dùng prefer A to B (còn prefer to V đi với rather than V); would rather dùng than. Hai khung không trộn lẫn.
 
 <!-- learning-block: preferences-fig-errors -->
 
@@ -283,4 +283,4 @@ Khi nói về người khác, chuyển sang ngôi thứ ba: *Older people **tend
 
 *I prefer going by bus than going by motorbike, because I'd rather to relax on the way.*
 
-Đáp án: *I prefer going by bus **to** going by motorbike, because I'd rather **relax** on the way.* Prefer đi với to; would rather đi với V nguyên mẫu không to.
+Đáp án: *I prefer going by bus **to** going by motorbike, because I'd rather **relax** on the way.* Giữa hai V-ing, prefer đi với to; would rather đi với V nguyên mẫu không to.

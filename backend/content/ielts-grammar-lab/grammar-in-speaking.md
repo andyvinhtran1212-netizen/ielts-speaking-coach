@@ -108,25 +108,25 @@ learning_blocks:
         reason_vi: Việc bắt đầu trong quá khứ và còn tiếp tục, đi với for, dùng Present Perfect.
       - wrong:
           before: "Although it is expensive,"
-          error: "but"
-          after: "people still buy it."
+          error: "but people"
+          after: "still buy it."
         right:
           before: "Although it is expensive,"
-          fix: "(bỏ but)"
-          after: "people still buy it."
+          fix: "people"
+          after: "still buy it."
         reason_vi: Although và but cùng nối hai ý trái ngược, một câu chỉ dùng một từ.
   - id: grammar-speaking-check-1
     type: check
     kind: microcheck
     eyebrow: Tự kiểm tra · câu 1
     title: Part 1 và Present Perfect
-    prompt: "Have you always lived here? Yes, I ___ here for about 20 years now."
+    prompt: "Have you always lived here? Yes, ___ here for about 20 years now."
     options:
-      - text: live
+      - text: I live
         feedback: Sai. Có for và việc vẫn còn tiếp diễn, nên không dùng hiện tại đơn.
-      - text: "'ve lived"
+      - text: I've lived
         feedback: Đúng. Present Perfect nối khoảng thời gian từ quá khứ tới bây giờ.
-      - text: am living
+      - text: I'm living
         feedback: Sai. Present Continuous không đi với for để nói khoảng thời gian tính tới hiện tại.
     correct_index: 1
     kp_anchor: grammar-in-speaking.part1.tenses-and-frequency
