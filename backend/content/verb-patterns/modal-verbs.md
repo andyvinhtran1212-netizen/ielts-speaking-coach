@@ -105,7 +105,7 @@ learning_blocks:
         reason_vi: Hai modal không đứng liền nhau; tương lai của can là will be able to.
       - wrong: {before: "After three hours, we", error: "could find", after: "the hotel."}
         right: {before: "After three hours, we", fix: "were able to find", after: "the hotel."}
-        reason_vi: Một lần làm được trong quá khứ (câu khẳng định) dùng was/were able to hoặc managed to, không dùng could.
+        reason_vi: Một lần làm được trong quá khứ (câu khẳng định, trừ động từ tri giác như see, hear, smell, feel) dùng was/were able to hoặc managed to, không dùng could.
   - id: modal-verbs-check-1
     type: check
     kind: microcheck
@@ -128,10 +128,10 @@ learning_blocks:
     title: Suy luận phủ định
     prompt: Her car isn't in the garage and the lights are off, so she ___ be at home.
     options:
-      - text: mustn't
-        feedback: "Chưa đúng. Mustn't nghĩa là cấm, không dùng để suy luận điều không thể."
+      - text: must
+        feedback: "Chưa đúng. Must dùng để suy luận khẳng định (chắc là ở nhà), ngược với bằng chứng xe không có và đèn tắt."
       - text: can't
-        feedback: "Đúng. Can't dùng để suy luận một điều gần như chắc chắn không đúng."
+        feedback: "Đúng. Can't là cách thông dụng để suy luận một điều gần như chắc chắn không đúng."
       - text: doesn't have to
         feedback: "Chưa đúng. Doesn't have to là không bắt buộc, không phải suy luận."
     correct_index: 1
@@ -144,7 +144,7 @@ learning_blocks:
     prompt: The fire spread quickly, but everyone ___ get out of the building safely.
     options:
       - text: could
-        feedback: "Chưa đúng. Could ở câu khẳng định nói khả năng chung trong quá khứ, không dùng cho một lần làm được cụ thể."
+        feedback: "Chưa đúng. Could ở câu khẳng định nói khả năng chung trong quá khứ, không dùng cho một lần làm được cụ thể (trừ động từ tri giác như see, hear, smell, feel)."
       - text: was able to
         feedback: "Đúng. Một việc cụ thể đã làm được trong quá khứ dùng was able to (hoặc managed to)."
       - text: can
@@ -205,7 +205,7 @@ Ba modal này đều nói điều có thể xảy ra. Không có thứ tự cố
 - *She's been working since 6 a.m. She **must** be exhausted.*
 - *That **can't** be right. I checked the numbers twice.*
 
-Phủ định của must khi suy luận là **can't**, không phải mustn't.
+Phủ định thông dụng của *must* khi suy luận là **can't** (*That **can't** be right*). (*Must not* vẫn có thể mang nghĩa suy luận phủ định tùy ngữ cảnh, nhất là tiếng Anh Mỹ, nhưng *can't* tự nhiên và phổ biến hơn; *mustn't* thường dùng để cấm.)
 
 ### Should: điều được dự tính
 
@@ -287,13 +287,13 @@ Dạng này nói về một việc trước thời điểm đang nói, thường
 
 - **Sai:** *After three hours of searching, we could find the hotel.*
 - **Đúng:** *After three hours of searching, we **were able to** / **managed to** find the hotel.*
-- **Vì sao:** Could khẳng định nói khả năng chung, không kể một việc cụ thể đã làm được.
+- **Vì sao:** Could khẳng định nói khả năng chung, không kể một việc cụ thể đã làm được (trừ động từ tri giác như *see, hear, smell, feel*).
 
 ### Lỗi 5: Dùng mustn't để suy luận
 
-- **Sai:** *He mustn't be at home. His car isn't there.*
+- **Kém tự nhiên:** *He mustn't be at home. His car isn't there.*
 - **Đúng:** *He **can't** be at home.*
-- **Vì sao:** Suy luận phủ định dùng can't. Mustn't chỉ dùng cho việc cấm.
+- **Vì sao:** Trong câu suy luận phủ định, **can't** là cách dùng chuẩn và thông dụng; *mustn't* chủ yếu mang nghĩa cấm (*must not* đôi khi vẫn mang nghĩa suy luận trong tiếng Anh Mỹ, nhưng dễ gây hiểu nhầm).
 
 <!-- learning-block: modal-verbs-fig-errors -->
 

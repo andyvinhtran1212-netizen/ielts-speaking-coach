@@ -313,6 +313,6 @@ Dấu hiệu chỉ là gợi ý. Chọn thì theo nghĩa: việc đó đang di�
 
 - **was** đi với I/he/she/it; **were** đi với you/we/they.
 - Past Continuous là **nền** đang diễn ra; Past Simple là **sự việc** xảy đến.
-- **when** + việc xảy ra trong chốc lát; **while** + việc kéo dài.
+- **while** dùng cho hành động kéo dài làm nền; **when** thường dùng cho sự việc xen vào (nhưng cũng dùng được cho một quãng thời gian như *When I was studying…*).
 - Động từ chỉ trạng thái (know, want, own) thường dùng thì đơn.
 - Chuỗi việc nối tiếp nhau thì kể bằng Past Simple.

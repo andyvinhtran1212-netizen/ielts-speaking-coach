@@ -131,12 +131,12 @@ learning_blocks:
     kind: microcheck
     eyebrow: Tự kiểm tra · câu 2
     title: Quá trình hay số lượng
-    prompt: She ___ three essays this morning.
+    prompt: "She has finished all the tasks. She ___ three essays this morning."
     options:
       - text: has been writing
-        feedback: Chưa phù hợp. Câu nêu số lượng cụ thể (three essays), nên dùng Present Perfect đơn.
+        feedback: Chưa phù hợp. Đề cho biết đã viết xong hoàn toàn và nhấn mạnh số lượng kết quả (three essays), nên dùng Present Perfect đơn.
       - text: has written
-        feedback: Đúng. Nói kết quả, số lượng đã làm được thì dùng have/has + V3.
+        feedback: Đúng. Nhấn mạnh kết quả đã hoàn thành và số lượng bài viết xong thì dùng have/has + V3.
       - text: has been write
         feedback: Sai hình thức. Sau been phải là V-ing.
     correct_index: 1

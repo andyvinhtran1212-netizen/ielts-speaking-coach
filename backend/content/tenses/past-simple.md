@@ -197,7 +197,7 @@ Be không dùng did mà có dạng riêng: **was** cho I/he/she/it, **were** cho
 | Hầu hết động từ | + ed | work → worked, play → played |
 | Tận cùng -e | + d | live → lived |
 | Phụ âm + y | đổi y thành i, + ed | study → studied |
-| Một âm tiết, phụ âm + nguyên âm + phụ âm | nhân đôi phụ âm cuối | stop → stopped, plan → planned |
+| Một âm tiết, phụ âm + nguyên âm + phụ âm (trừ tận cùng bằng w, x, y) | nhân đôi phụ âm cuối | stop → stopped, plan → planned |
 
 Cách đọc đuôi -ed:
 

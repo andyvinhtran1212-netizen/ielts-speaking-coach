@@ -226,7 +226,7 @@ look the children after                      (sai)
 
 ### Loại 4: Cụm ba từ
 
-Động từ + hai tiểu từ, không tách được.
+Động từ + hai tiểu từ, thường không tách được.
 
 | Phrasal verb | Nghĩa | Ví dụ |
 |-------------|-------|-------|
@@ -357,12 +357,12 @@ Cách dùng hợp lý: trong Speaking cứ dùng phrasal verb; trong Writing, k�
 2. *Please fill ___ the application form.* (điền vào)
 3. *She set ___ her own business at 25.* (thành lập)
 
-Đáp án: 1. *run **out of*** · 2. *fill **in*** · 3. *set **up***.
+Đáp án: 1. *run **out of*** · 2. *fill **in*** (hoặc *fill **out***) · 3. *set **up***.
 
 ## Tóm tắt nhanh
 
 - Phrasal verb = động từ + tiểu từ, mang nghĩa mới.
 - Cụm tách được: *turn the light off* hoặc *turn off the light*; đại từ bắt buộc ở giữa: *turn it off*.
-- Cụm không tách được và cụm ba từ: tân ngữ luôn sau tiểu từ: *look after them*, *put up with it*.
+- Cụm không tách được và cụm ba từ: tân ngữ thường đặt sau tiểu từ: *look after them*, *put up with it*.
 - Một số cụm không có tân ngữ: *grow up, break down, drop out*.
 - Trong Writing, biết từ trang trọng tương đương: *carry out* → *conduct*, *put off* → *postpone*.

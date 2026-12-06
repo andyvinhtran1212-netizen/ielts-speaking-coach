@@ -85,7 +85,7 @@ learning_blocks:
       - tense: be used to + V-ing
         sentence: I'm used to getting up early.
         kind: span
-        to: now
+        to: ongoing
         note_vi: đã quen, bây giờ không thấy khó nữa
   - id: used-to-fig-errors
     type: figure

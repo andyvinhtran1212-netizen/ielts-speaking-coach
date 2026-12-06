@@ -178,7 +178,7 @@ Gerund cũng có dạng phủ định và bị động:
 - ***Cooking** at home saves a lot of money.*
 - ***Travelling** alone can be both scary and exciting.*
 
-Gerund làm chủ ngữ đi với động từ số ít: *Reading books **is** my favourite hobby.*
+Một cụm gerund làm chủ ngữ đi với động từ số ít: *Reading books **is** my favourite hobby.*
 
 ### Sau giới từ
 
@@ -257,7 +257,7 @@ Muốn biết to V dùng ở đâu, xem [To-Infinitive](/grammar/verb-patterns/i
 
 - **Sai:** *Reading books are my favourite hobby.*
 - **Đúng:** *Reading books **is** my favourite hobby.*
-- **Vì sao:** Chủ ngữ là cả hoạt động *reading books*, tính là một việc, nên động từ chia số ít.
+- **Vì sao:** Chủ ngữ là một cụm hoạt động *reading books*, tính là một việc, nên động từ chia số ít.
 
 ### Lỗi 5: Dùng to V sau have difficulty, spend time
 

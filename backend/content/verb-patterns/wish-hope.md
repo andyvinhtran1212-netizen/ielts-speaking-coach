@@ -158,7 +158,7 @@ learning_blocks:
 | | Hope | Wish |
 |--|------|------|
 | Dùng khi | điều có thể xảy ra, chưa biết kết quả | điều trái thực tế, điều đáng tiếc |
-| Theo sau | hiện tại đơn, will, to V | quá khứ đơn, quá khứ hoàn thành, would |
+| Theo sau | hiện tại đơn, quá khứ đơn, will, to V | quá khứ đơn, quá khứ hoàn thành, would |
 | Ví dụ | *I hope it doesn't rain tomorrow.* | *I wish it weren't raining.* |
 
 <!-- anchor: wish-hope.hope-structure -->
@@ -342,7 +342,7 @@ Người bản ngữ đôi khi nói *I wish I would…* trong văn nói. Trong b
 
 ## Tóm tắt nhanh
 
-- **Hope** + hiện tại đơn, will hoặc to V: điều có thể xảy ra.
+- **Hope** + hiện tại đơn, quá khứ đơn, will hoặc to V: điều có thể xảy ra (hoặc hy vọng chuyện đã qua đúng như mong muốn).
 - **Wish** + quá khứ đơn: ước hiện tại khác đi.
 - **Wish** + had V3: tiếc chuyện đã qua.
 - **Wish** + would: mong người khác hoặc tình hình thay đổi, không dùng cho chính mình.

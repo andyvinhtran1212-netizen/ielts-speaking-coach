@@ -230,7 +230,7 @@ Dùng để gợi ý hoặc hỏi lại một cách nhẹ nhàng trong văn nói
 | make, let + người | V nguyên mẫu | *She let me **borrow** her notes.* |
 | see, hear, watch + người | V nguyên mẫu hoặc V-ing | *I heard her **sing**.* |
 | had better, would rather | V nguyên mẫu | *I'd rather **walk**.* |
-| be made, be seen (bị động) | to V | *He was seen **to leave** early.* |
+| be made, be seen (bị động) | to V (hoặc V-ing với tri giác) | *He was seen **to leave** early.* / *be seen **leaving*** |
 
 Dòng cuối là điểm dễ quên: khi make hoặc see chuyển sang bị động, to xuất hiện trở lại.
 
@@ -268,7 +268,7 @@ Các dạng và cách dùng của to V nằm ở bài [To-Infinitive](/grammar/v
 
 - **Sai:** *We were made work overtime.*
 - **Đúng:** *We were made **to work** overtime.*
-- **Vì sao:** Bị động của make và của động từ tri giác cần to: *be made to V*, *be seen to V*.
+- **Vì sao:** Bị động của make cần to (*be made to V*); bị động của động từ tri giác cũng dùng *be seen to V* (hoặc *be seen V-ing* khi đang diễn ra).
 
 ### Lỗi 4: Chia động từ sau modal
 
@@ -280,7 +280,7 @@ Các dạng và cách dùng của to V nằm ở bài [To-Infinitive](/grammar/v
 
 - **Sai:** *I enjoy swim.* / *She decided go by train.*
 - **Đúng:** *I enjoy **swimming**.* / *She decided **to go** by train.*
-- **Vì sao:** Chỉ những chỗ trong bài này mới dùng V nguyên mẫu. Các động từ khác cần to V hoặc V-ing.
+- **Vì sao:** Các động từ thường như *enjoy* hay *decide* cần V-ing hoặc to V, không dùng V nguyên mẫu.
 
 <!-- learning-block: bare-infinitive-fig-errors -->
 

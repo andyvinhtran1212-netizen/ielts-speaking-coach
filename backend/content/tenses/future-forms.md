@@ -135,7 +135,7 @@ learning_blocks:
         right:
           before: "I'll call you when I"
           fix: "arrive"
-        reason_vi: Sau when, after, before, as soon as, until, mệnh đề nói về tương lai dùng hiện tại đơn, không dùng will.
+        reason_vi: Sau when, after, before, as soon as, until, mệnh đề nói về tương lai dùng hiện tại đơn (hoặc hiện tại hoàn thành khi nhấn mạnh việc xong trước), không dùng will.
       - wrong:
           before: "I'm"
           error: "going study"
