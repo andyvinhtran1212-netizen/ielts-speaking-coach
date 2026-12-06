@@ -2,9 +2,7 @@
 title: Passive Voice — Câu bị động
 slug: passive-voice
 category: sentence-structures
-summary: 'Câu bị động (Passive Voice) dùng khi ta muốn nhấn mạnh vào hành động hoặc đối tượng bị tác động, thay vì người thực hiện. Cấu trúc: be + past participle. Dùng phổ biến trong văn viết học thuật, báo cáo khoa học, và IELTS Writing Task 1. Người Việt hay gặp khó khăn vì tiếng Việt thường bỏ qua sự phân biệt này.
-
-  '
+summary: 'Câu bị động đưa đối tượng chịu tác động lên làm chủ ngữ, theo khung be + V3. Dùng khi không biết hoặc không cần nêu ai làm, khi mô tả quy trình trong Writing Task 1 và trong văn phong học thuật. Bài cũng chỉ lúc không nên dùng bị động và vì sao "bị", "được" không phải lúc nào cũng dịch bằng bị động.'
 level: intermediate
 tags:
 - sentence-structures
@@ -32,7 +30,7 @@ related_pages:
 compare_with: []
 order: 3
 status: complete
-last_updated: 2026-09-30
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -55,309 +53,269 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: passive-voice.structure.be-pp
-    location: "## Cấu trúc cơ bản"
+    location: '## Cấu trúc cơ bản'
     type: structure
   - id: passive-voice.usage.unknown-or-irrelevant-agent
-    location: "## Khi nào dùng bị động"
+    location: '## Khi nào dùng bị động'
     type: section
   - id: passive-voice.usage.formal-academic
-    location: "### 4. Văn phong học thuật / trang trọng"
+    location: '### Văn phong học thuật và trang trọng'
     type: section
   - id: passive-voice.when-not-to-use.speaking
-    location: "## Khi nào KHÔNG nên dùng passive (đặc biệt trong Speaking)"
+    location: '## Khi nào không nên dùng bị động, nhất là khi nói'
     type: pitfall
   - id: passive-voice.vietnamese-pitfall.bi-duoc-overuse
-    location: '## Lưu ý — VN bị/được không phải lúc nào cũng map sang passive'
+    location: '### Lưu ý cho người Việt: bị, được không phải lúc nào cũng là bị động'
     type: pitfall
+learning_blocks:
+  - id: passive-voice-fig-shift
+    type: figure
+    figure: voice-shift
+    title: Đổi câu chủ động sang bị động
+    caption_vi: tân ngữ lên làm chủ ngữ, động từ thành be + V3, người làm có thể bỏ
+    alt_vi: Câu chủ động The city built a new bridge đổi thành câu bị động A new bridge was built by the city. A new bridge từ tân ngữ chuyển lên làm chủ ngữ. Built thành was built. The city chuyển thành by the city ở cuối câu và có thể bỏ.
+    lang: en
+    source:
+      - {key: a, text: The city, role: S}
+      - {key: b, text: built, role: V}
+      - {key: c, text: a new bridge, role: O}
+    target:
+      - {key: c, text: A new bridge, role: S mới}
+      - {key: b, text: was built, role: be + V3}
+      - {key: a, text: by the city, role: by + người làm, optional: true}
+    moves:
+      - {n: 1, from: c, to: c, required: true}
+      - {n: 2, from: b, to: b, required: true}
+      - {n: 3, from: a, to: a, required: false}
+  - id: passive-voice-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba lỗi bị động hay gặp
+    alt_vi: Ba cặp câu sai và đúng. Một, The accident was happened yesterday, sửa thành The accident happened yesterday. Hai, The policy has implemented since 2020, sửa thành The policy has been implemented since 2020. Ba, I was borned in 2005, sửa thành I was born in 2005.
+    lang: en
+    pairs:
+      - wrong: {before: "The accident", error: "was happened", after: "yesterday."}
+        right: {before: "The accident", fix: "happened", after: "yesterday."}
+        reason_vi: Happen không có tân ngữ nên không có dạng bị động.
+      - wrong: {before: "The policy", error: "has implemented", after: "since 2020."}
+        right: {before: "The policy", fix: "has been implemented", after: "since 2020."}
+        reason_vi: Bị động hoàn thành cần been.
+      - wrong: {before: "I was", error: "borned", after: "in 2005."}
+        right: {before: "I was", fix: "born", after: "in 2005."}
+        reason_vi: Born đã là V3, không thêm -ed.
+  - id: passive-voice-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: be + V3
+    prompt: The new bridge ___ in 2020.
+    options:
+      - text: was built
+        feedback: Đúng. Cây cầu không tự xây; bị động quá khứ là was + V3.
+      - text: built
+        feedback: Chưa đúng. The bridge built nghĩa là cây cầu tự xây, thiếu be.
+      - text: was build
+        feedback: Chưa đúng. Sau be phải là V3 (built), không phải V nguyên mẫu.
+    correct_index: 0
+    kp_anchor: passive-voice.structure.be-pp
+  - id: passive-voice-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Kể việc mình làm khi nói
+    prompt: 'Speaking Part 1, kể về cuối tuần. Câu nào tự nhiên nhất?'
+    options:
+      - text: Dinner was cooked by me for my family.
+        feedback: Chưa phù hợp. Câu đúng ngữ pháp nhưng nghe gượng, vì bạn là người làm và đang là chủ đề câu chuyện.
+      - text: I cooked dinner for my family.
+        feedback: Đúng. Kể việc chính mình làm thì dùng chủ động.
+      - text: My family was cooked dinner by me.
+        feedback: Chưa đúng. Câu này rất gượng và dễ hiểu nhầm là gia đình bị nấu; với cook, người được nấu cho gần như không đưa lên làm chủ ngữ bị động.
+    correct_index: 1
+    kp_anchor: passive-voice.when-not-to-use.speaking
+  - id: passive-voice-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Mô tả quy trình
+    prompt: First, the raw milk ___ from local farms.
+    options:
+      - text: collects
+        feedback: Chưa đúng. Sữa không tự thu gom; cần dạng bị động.
+      - text: is collect
+        feedback: Chưa đúng. Sau is phải dùng V3 (collected).
+      - text: is collected
+        feedback: 'Đúng. Quy trình dùng bị động hiện tại đơn: is + V3. Người làm không quan trọng nên bỏ.'
+    correct_index: 2
+    kp_anchor: passive-voice.usage.formal-academic
 ---
 
 <!-- anchor: passive-voice.overview -->
 ## Tóm tắt
 
-Câu bị động (Passive Voice) là khi đối tượng chịu tác động của hành động trở thành **chủ ngữ** của câu. Người thực hiện hành động (agent) có thể được đề cập hoặc bỏ qua.
+Đọc bài này khi bạn mô tả quy trình, viết văn học thuật, hoặc kể chuyện mà không biết ai làm. Câu bị động đưa **đối tượng chịu tác động** lên làm chủ ngữ. Người làm có thể nêu bằng by hoặc bỏ đi.
 
-- **Active:** The government **built** a new bridge.
-- **Passive:** A new bridge **was built** (by the government).
-
-## Tại sao quan trọng
-
-Câu bị động:
-
-1. Nhấn mạnh vào **kết quả / đối tượng** thay vì người thực hiện
-2. Dùng khi người thực hiện **không biết**, **không quan trọng**, hoặc **hiển nhiên**
-3. Phổ biến trong văn học thuật, báo chí, IELTS Writing Task 1
-
-Bị động là một trong các cấu trúc thể hiện độ đa dạng ở tiêu chí Grammatical Range and Accuracy, nhất là trong Task 1 dạng quy trình; dùng đúng chỗ quan trọng hơn dùng nhiều.
+- **Chủ động:** *The city **built** a new bridge.*
+- **Bị động:** *A new bridge **was built** (by the city).*
 
 <!-- anchor: passive-voice.structure.be-pp -->
 ## Cấu trúc cơ bản
 
 ```
-Subject + be (chia theo thì) + past participle + (by + agent)
+Chủ ngữ + be (chia theo thì) + V3 + (by + người làm)
 ```
 
-| Thì | Cấu trúc bị động | Ví dụ |
-|-----|-------------------|-------|
-| **Present Simple** | am/is/are + V3 | The data **is collected** daily. |
-| **Present Continuous** | am/is/are being + V3 | The bridge **is being repaired**. |
-| **Past Simple** | was/were + V3 | The report **was published** last year. |
-| **Past Continuous** | was/were being + V3 | The system **was being updated**. |
-| **Present Perfect** | has/have been + V3 | The problem **has been solved**. |
-| **Past Perfect** | had been + V3 | The building **had been demolished** before I arrived. |
-| **Future Simple** | will be + V3 | The results **will be announced** tomorrow. |
-| **Future Perfect** | will have been + V3 | The project **will have been completed** by June. |
-| **Modal** | modal + be + V3 | This **can be improved**. |
+<!-- learning-block: passive-voice-fig-shift -->
 
-> **V3** = Past Participle (cột 3 trong bảng động từ bất quy tắc)
+| Thì | Bị động | Ví dụ |
+|-----|---------|-------|
+| Present Simple | am/is/are + V3 | *The data **is collected** every day.* |
+| Present Continuous | am/is/are being + V3 | *The road **is being repaired**.* |
+| Past Simple | was/were + V3 | *The report **was published** last year.* |
+| Present Perfect | has/have been + V3 | *The problem **has been solved**.* |
+| Past Perfect | had been + V3 | *The house **had been sold** before we arrived.* |
+| will | will be + V3 | *The results **will be announced** tomorrow.* |
+| modal | modal + be + V3 | *This **can be improved**.* |
 
-## Cách chuyển từ chủ động sang bị động
+### Bốn bước đổi sang bị động
 
-**Bước 1:** Tân ngữ (Object) của câu chủ động → Chủ ngữ (Subject) của câu bị động  
-**Bước 2:** Chia "be" theo thì của câu gốc  
-**Bước 3:** Động từ chính → Past Participle (V3)  
-**Bước 4:** Chủ ngữ câu chủ động → "by + agent" (có thể bỏ)
+1. Tân ngữ của câu chủ động lên làm chủ ngữ.
+2. Chia be theo thì của câu gốc.
+3. Động từ chính đổi thành V3.
+4. Chủ ngữ cũ thành by + người làm, hoặc bỏ đi nếu không cần.
 
-**Ví dụ:**
-
-| | Câu | Phân tích |
-|--|-----|-----------|
-| **Active** | Shakespeare **wrote** *Hamlet* around 1600. | Subject=Shakespeare, V=wrote, O=Hamlet |
-| **Passive** | *Hamlet* **was written** by Shakespeare around 1600. | O→Subject, wrote→was written |
-
-| | Câu | Phân tích |
-|--|-----|-----------|
-| **Active** | Scientists **have discovered** a new species. | |
-| **Passive** | A new species **has been discovered** (by scientists). | agent bỏ — hiển nhiên |
+*Scientists **have discovered** a new species.* → *A new species **has been discovered**.* (bỏ by scientists vì ai cũng hiểu)
 
 <!-- anchor: passive-voice.usage.unknown-or-irrelevant-agent -->
 ## Khi nào dùng bị động
 
-### 1. Không biết ai làm
+### Không biết ai làm
 
-- My car **was stolen** last night. (không biết thủ phạm)
-- The ancient temple **was built** over 2,000 years ago. (không biết người xây)
+- *My bike **was stolen** last night.*
+- *This temple **was built** about 900 years ago.*
 
-### 2. Người làm không quan trọng / hiển nhiên
+### Người làm không quan trọng hoặc ai cũng hiểu
 
-- Rice **is grown** in tropical countries. (ai trồng — nông dân, không cần đề cập)
-- The medicine **is taken** twice a day. (người dùng — bệnh nhân, hiển nhiên)
+- *Rice **is grown** in both the north and the south.*
+- *The medicine **is taken** twice a day.*
 
-### 3. Nhấn mạnh vào kết quả hoặc đối tượng
+### Muốn nhấn mạnh kết quả
 
-- **Over 500 people were injured** in the accident. (nhấn mạnh số nạn nhân)
-- **Three new policies have been introduced** this year.
+- *Over 200 people **were injured** in the storm.*
+- *Three new rules **have been introduced** this year.*
 
 <!-- anchor: passive-voice.usage.formal-academic -->
-### 4. Văn phong học thuật / trang trọng
+### Văn phong học thuật và trang trọng
 
-- *The experiment **was conducted** at 25°C.*
-- *Data **were collected** from 200 participants.*
-- *It **is widely believed** that education is the key to success.*
+- *The experiment **was carried out** at room temperature.*
+- *Data **were collected** from 300 students.*
+- *It **is widely believed** that education reduces poverty.*
 
-### 5. IELTS Writing Task 1 — mô tả quy trình (process)
-
-- First, the raw materials **are transported** to the factory.
-- Then, they **are processed** and **sorted** by size.
-- Finally, the product **is packaged** and **shipped** to retailers.
+Trong Writing Task 1 dạng quy trình, bị động gần như là cách viết mặc định: *First, the leaves **are picked** by hand. Then they **are dried** and **sorted**.*
 
 ## Dạng đặc biệt
 
-### Bị động với Modal Verbs
+### Bị động với modal
 
-```
-modal + be + V3
-```
+- *More trees **should be planted** in the city centre.*
+- *This problem **can be solved** with better planning.*
 
-- This problem **can be solved** with better planning.
-- More trees **should be planted** in urban areas.
-- The deadline **must be met** by all team members.
-- The report **needs to be submitted** by Friday.
+### Bị động với get
 
-### Bị động với "get"
+*She **got fired**.* / *He **got hurt** during the match.* Get thay be khi nói, thường cho chuyện bất ngờ hoặc không mong muốn. Trong Writing học thuật, be + V3 hợp hơn.
 
-Dùng trong ngữ cảnh không trang trọng, thường chỉ điều không mong muốn:
+### Động từ có hai tân ngữ
 
-- She **got fired** from her job.
-- He **got hurt** during the game.
-- The car **got stolen**.
+*They gave **her** **a prize**.* có hai cách đổi:
 
-Không dùng "get passive" trong IELTS Writing chính thức.
+- ***She was given** a prize.* (thường gặp hơn)
+- ***A prize was given** to her.*
 
-### Bị động với hai tân ngữ
+### It is said that, is said to
 
-Một số động từ có hai tân ngữ (give, send, show, offer, tell, teach...):
-
-- **Active:** They gave **her** a prize.
-- **Passive (O1 làm subject):** **She was given** a prize.
-- **Passive (O2 làm subject):** A prize **was given to her**.
-
-### Reporting verbs — bị động với "it"
-
-Phổ biến trong văn học thuật và IELTS:
-
-```
-It is + V3 + that-clause
-```
-
-- **It is believed that** climate change is accelerating.
-- **It has been reported that** unemployment has risen.
-- **It is widely known that** smoking causes cancer.
-
-Hoặc:
-
-```
-Subject + is/are + V3 + to-infinitive
-```
-
-- The economy **is expected to grow** by 3% next year.
-- The suspect **is believed to have fled** the country.
-
-## Lỗi thường gặp
-
-### Lỗi 1: Quên chia "be" theo đúng thì
-
-- ❌ The book publish last year.
-- ✅ The book **was published** last year.
-- ❌ The bridge build in 1990.
-- ✅ The bridge **was built** in 1990.
-
-### Lỗi 2: Dùng "by" với bị động nhưng không cần
-
-- Câu yếu: The report was written **by someone**.
-- Câu tốt: The report was written. (bỏ agent không rõ ràng)
-
-### Lỗi 3: Dùng bị động tiếp diễn cho một trạng thái không mang nghĩa diễn tiến
-
-- ❌ The truth is being known by everyone.
-- ✅ The truth is known by everyone. (know chỉ trạng thái biết trong câu này, nên dùng bị động đơn; với động từ khác, cần xét nghĩa và ngữ cảnh trước khi chọn tiếp diễn.)
-
-### Lỗi 4: Viết sai dạng V3 "born" (❌ borned)
-
-- ❌ I was borned in 1999.
-- ✅ I was born in 1999. (born không thêm -ed — đây là past participle đặc biệt)
-
-### Lỗi 5: Quên "been" trong perfect passive
-
-- ❌ The policy has implemented since last year.
-- ✅ The policy **has been implemented** since last year.
-
-### Lỗi 6: Dùng bị động cho động từ nội động (intransitive verbs)
-
-Các động từ như arrive/happen/occur/exist không có tân ngữ trực tiếp trong nghĩa đang xét, nên không tạo bị động thông thường từ tân ngữ ấy. Phân biệt bị động có giới từ: **The bed has been slept in**, **The office was broken into** vẫn hợp lệ:
-
-- ❌ The accident was happened yesterday.
-- ✅ The accident **happened** yesterday.
-- ❌ The problem was occurred due to human error.
-- ✅ The problem **occurred** due to human error.
-
-## Ứng dụng trong IELTS
-
-### Writing Task 1 — mô tả biểu đồ
-
-- A significant increase **was recorded** in 2020.
-- The highest figures **were observed** in urban areas.
-- Steady growth **can be seen** throughout the period.
-
-### Writing Task 1 — mô tả quy trình
-
-- First, the milk **is collected** from farms.
-- It **is then heated** to eliminate bacteria.
-- Finally, the product **is bottled** and **distributed** to shops.
-
-### Writing Task 2 — học thuật
-
-- **It is generally accepted that** education plays a vital role in reducing inequality.
-- More investment **should be directed** towards renewable energy.
-- The environment **has been severely damaged** by industrial activities.
-
-### Speaking — kể chuyện tự nhiên
-
-- My phone **was stolen** on the subway.
-- The concert **was cancelled** due to bad weather.
-- I **was advised** by my manager to apply for this position.
-
-## Bài tập luyện
-
-### Chuyển sang bị động
-
-1. Scientists discovered a new planet in 2023.
-2. The company has launched three new products this year.
-3. The government will introduce new regulations next month.
-4. Someone broke into the office last night.
-5. People widely believe that technology improves our lives.
-
-### Sửa lỗi
-
-1. The accident was happened on the highway.
-2. The project has complete by the team.
-3. Rice is being grown in many countries around the world.
-4. She was borned in a small village in the north.
-5. The results will announced next week.
-
-### Đáp án
-
-**Chuyển sang bị động:**
-
-1. A new planet **was discovered** (by scientists) in 2023.
-2. Three new products **have been launched** (by the company) this year.
-3. New regulations **will be introduced** (by the government) next month.
-4. The office **was broken into** last night.
-5. It **is widely believed** that technology improves our lives.
-
-**Sửa lỗi:**
-
-1. The accident **happened** on the highway. (happen = intransitive)
-2. The project **has been completed** by the team.
-3. Rice **is grown** in many countries around the world. (sự thật chung → bị động hiện tại đơn, không dùng tiếp diễn)
-4. She was **born** in a small village. (born — không thêm -d/-ed)
-5. The results **will be announced** next week.
-
-## Tóm tắt nhanh
-
-**Cấu trúc:** be (đúng thì) + past participle (V3)
-
-| Thì | Bị động |
-|-----|---------|
-| Present Simple | is/are + V3 |
-| Past Simple | was/were + V3 |
-| Present Perfect | has/have been + V3 |
-| Future | will be + V3 |
-| Modal | modal + be + V3 |
-
-**Khi nào dùng:** không biết ai làm / người làm không quan trọng / nhấn mạnh kết quả / văn học thuật
-
-**Khi nào KHÔNG dùng:** động từ nội động (happen, occur, arrive...) / bị động tiếp diễn khi động từ chỉ một trạng thái ổn định, như know trong ví dụ trên; không áp dụng thành lệnh cấm cho mọi nghĩa của mọi stative verb.
-
-**Reporting passive phổ biến trong IELTS:**
-
-- It is believed / reported / suggested / known that...
-- ...is expected / considered / said to...
-
-## Khi nào KHÔNG nên dùng passive (đặc biệt trong Speaking)
+- ***It is believed that** the climate is changing faster than expected.*
+- *The economy **is expected to grow** by 5% next year.*
+- *The suspect **is believed to have left** the country.*
 
 <!-- anchor: passive-voice.when-not-to-use.speaking -->
+## Khi nào không nên dùng bị động, nhất là khi nói
 
-Người học VN hay lạm dụng bị động khi nói → nghe sách vở, kém tự nhiên. Quy tắc:
+Dùng bị động quá nhiều khiến câu nói nghe như văn bản. Dùng chủ động khi:
 
-**Tránh passive khi:**
+- Kể việc chính mình làm: *I cooked dinner*, không nói *Dinner was cooked by me*.
+- Người làm là thông tin chính: *My mum taught me to swim.*
 
-1. Kể việc chính mình làm: *I cooked dinner* (không nói *Dinner was cooked by me*).
-2. Người làm là thông tin chính và đang là chủ đề: *My mum taught me to swim*. (Nhưng *I was born…*, *I was offered a place…* vẫn tự nhiên.)
+Bị động vẫn tự nhiên khi nói trong các trường hợp quen thuộc: *I was born in Hue.* / *I was offered a place at the university.* / *My phone was stolen.* Bị động cũng giúp giữ cùng một chủ đề qua nhiều câu: *The company was founded in 1990. It was bought by a Japanese group in 2010.*
 
-**Dùng passive khi:**
+## Lỗi người Việt hay gặp
 
-1. Không biết hoặc không cần nêu người làm: "My phone was stolen yesterday." (không biết ai trộm)
-2. Mô tả quy trình (văn phong học thuật): "The data was collected over 6 months."
-3. Giữ chủ đề xuyên suốt: "The company was founded in 1990. It was acquired in 2010." (the company/it luôn ở vị trí chủ ngữ)
+<!-- learning-block: passive-voice-fig-errors -->
 
-## Lưu ý — VN bị/được không phải lúc nào cũng map sang passive
+### Lỗi 1: Thiếu be
+
+- **Sai:** *The book publish last year.* / *The bridge built in 1990.*
+- **Đúng:** *The book **was published** last year.* / *The bridge **was built** in 1990.*
+- **Vì sao:** Tiếng Việt nói "Cuốn sách xuất bản năm ngoái" không cần từ nào thêm, nhưng tiếng Anh bắt buộc có be.
+
+### Lỗi 2: Thiếu been ở thì hoàn thành
+
+- **Sai:** *The policy has implemented since 2020.*
+- **Đúng:** *The policy **has been implemented** since 2020.*
+- **Vì sao:** Bị động hoàn thành là has/have been + V3. Thiếu been thì câu thành chủ động, như thể chính sách tự thực hiện.
+
+### Lỗi 3: Đổi động từ không có tân ngữ sang bị động
+
+- **Sai:** *The accident was happened yesterday.* / *The problem was occurred because of human error.*
+- **Đúng:** *The accident **happened** yesterday.* / *The problem **occurred** because of human error.*
+- **Vì sao:** Happen, occur, arrive, exist không có tân ngữ nên không có dạng bị động.
+
+### Lỗi 4: Viết borned
+
+- **Sai:** *I was borned in 2005.*
+- **Đúng:** *I was **born** in 2005.*
+- **Vì sao:** Born đã là V3 của bear theo nghĩa sinh ra; không thêm -ed.
+
+### Lỗi 5: Dùng V nguyên mẫu sau be
+
+- **Sai:** *The new rules were introduce last month.* / *The results will be announce next week.*
+- **Đúng:** *The new rules **were introduced** last month.* / *The results **will be announced** next week.*
+- **Vì sao:** Sau be trong câu bị động luôn là V3.
 
 <!-- anchor: passive-voice.vietnamese-pitfall.bi-duoc-overuse -->
+### Lưu ý cho người Việt: bị, được không phải lúc nào cũng là bị động
 
-Tiếng Việt có "bị" (kết quả xấu) và "được" (kết quả tốt) — cả hai có thể dịch là passive trong English, nhưng không bắt buộc.
+"Tôi bị mất ví" nói tự nhiên là *I lost my wallet*, không phải *My wallet was lost by me*. "Tôi được nhận học bổng" nói *I got a scholarship* hoặc *I was awarded a scholarship*, không phải *A scholarship was received by me*. Hãy hỏi: ai làm hành động trong tiếng Anh? Đừng dịch máy móc mọi chữ "bị", "được" thành be + V3.
 
-"Tôi **bị** mất ví" — không cần passive: "I lost my wallet" (active, idiomatic) tốt hơn "My wallet was lost (by me)".
+## Dùng trong IELTS
 
-"Tôi **được** nhận học bổng" — không cần passive: "I got a scholarship" / "I received a scholarship" (active) tốt hơn "A scholarship was received by me".
+### Writing Task 1 · biểu đồ và quy trình
 
-Không dịch bị/được máy móc thành passive. Trong **I received a scholarship**, I là **bên nhận**, không phải người cấp học bổng dù câu ở active voice. Chủ ngữ ngữ pháp và vai nghĩa agent không đồng nhất ở mọi động từ.
+- *A sharp rise **was recorded** in 2020.*
+- *Steady growth **can be seen** throughout the period.*
+- *Finally, the product **is bottled** and **sent** to shops.*
+
+### Writing Task 2 · văn học thuật
+
+- ***It is generally accepted that** education reduces inequality.*
+- *More money **should be invested** in public transport.*
+- *Many rivers **have been seriously polluted** by factories.*
+
+### Speaking · kể chuyện
+
+- *My phone **was stolen** on the bus.*
+- *The concert **was cancelled** because of the rain.*
+- *I **was advised** by my manager to apply for this job.*
+
+## Tự kiểm tra
+
+<!-- learning-block: passive-voice-check-1 -->
+
+<!-- learning-block: passive-voice-check-2 -->
+
+<!-- learning-block: passive-voice-check-3 -->
+
+**Câu 4. Đổi sang bị động, viết ra giấy trước rồi mới đọc đáp án.**
+
+*The government will introduce new traffic rules next month.*
+
+Đáp án: *New traffic rules **will be introduced** next month.* Có thể thêm *by the government*, nhưng thường bỏ vì người đọc đã hiểu.

@@ -1,10 +1,8 @@
 ---
-title: Adjective vs. Adverb (Tính từ hay Trạng từ?)
+title: Adjective vs. Adverb — Tính từ hay trạng từ
 slug: adjective-vs-adverb
 category: modifiers
-summary: 'Adjective bổ nghĩa cho danh từ ("a fast car"), còn adverb bổ nghĩa cho động từ, tính từ, hoặc cả câu ("She drives fast"). Nhầm lẫn giữa hai loại này — đặc biệt dùng "quick" thay vì "quickly" — là lỗi Grammar rất phổ biến trong IELTS Speaking và Writing của người học Việt Nam.
-
-  '
+summary: 'Tính từ mô tả danh từ (a careful driver), trạng từ mô tả động từ, tính từ hoặc cả câu (she drives carefully). Sau linking verb như be, look, seem dùng tính từ. Bài giúp bạn chọn đúng dạng và tránh các cặp dễ nhầm như good và well, hard và hardly, late và lately.'
 level: beginner-intermediate
 tags:
 - modifiers
@@ -27,7 +25,7 @@ compare_with:
 - adverbs
 order: 3
 status: complete
-last_updated: 2026-04-13
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -49,392 +47,205 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: adjective-vs-adverb.tai-sao-quan-trong
-    location: '## Tại sao quan trọng'
+    location: '## Vì sao người Việt hay nhầm'
     type: section
   - id: adjective-vs-adverb.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
   - id: adjective-vs-adverb.bai-tap-luyen
-    location: '## Bài tập luyện'
+    location: '## Tự kiểm tra'
     type: section
+learning_blocks:
+  - id: adjective-vs-adverb-fig-slot
+    type: figure
+    figure: word-slot
+    title: Chỗ trống này cần từ loại nào
+    caption_vi: từ đứng sau động từ hành động và nói cách làm thì là trạng từ
+    alt_vi: Câu She drives có một chỗ trống ở cuối, cần một từ nói cách lái xe. Hai lựa chọn là careful, tính từ, và carefully, trạng từ. Đáp án đúng là carefully.
+    lang: en
+    parts:
+      - text: She
+        label_vi: chủ ngữ
+      - text: drives
+        label_vi: động từ hành động
+        clue: true
+      - blank: true
+        need_vi: từ nói cách lái xe
+    options:
+      - text: careful
+        pos_vi: tính từ
+      - text: carefully
+        pos_vi: trạng từ
+        correct: true
+  - id: adjective-vs-adverb-fig-errors
+    type: figure
+    figure: error-pair
+    title: Hai lỗi chọn sai dạng hay gặp
+    alt_vi: Hai cặp câu sai và đúng. Cặp một, He seems nervously sửa thành He seems nervous vì sau seem dùng tính từ. Cặp hai, surprising difficult sửa thành surprisingly difficult vì từ đứng trước tính từ phải là trạng từ.
+    lang: en
+    pairs:
+      - wrong: {before: "He seems", error: "nervously", after: "about the interview."}
+        right: {before: "He seems", fix: "nervous", after: "about the interview."}
+        reason_vi: Seem là linking verb, từ theo sau mô tả chủ ngữ nên dùng tính từ.
+      - wrong: {before: "The test was", error: "surprising", after: "difficult."}
+        right: {before: "The test was", fix: "surprisingly", after: "difficult."}
+        reason_vi: Từ bổ nghĩa cho tính từ difficult phải là trạng từ.
+  - id: adjective-vs-adverb-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Sau linking verb
+    prompt: Your plan sounds ___ to me.
+    options:
+      - text: reasonable
+        feedback: Đúng. Sound ở đây là linking verb, từ theo sau mô tả chủ ngữ your plan nên dùng tính từ.
+      - text: reasonably
+        feedback: Chưa đúng. Trạng từ không đứng một mình sau sound để mô tả chủ ngữ.
+      - text: reason
+        feedback: Chưa đúng. Reason là danh từ hoặc động từ, không mô tả được tính chất của kế hoạch.
+    correct_index: 0
+    kp_anchor: adjective-vs-adverb.tom-tat
+  - id: adjective-vs-adverb-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Mô tả cách làm
+    prompt: The teacher explained the rules very ___.
+    options:
+      - text: clear
+        feedback: Chưa đúng. Clear là tính từ. Từ cần điền nói cách giải thích nên phải là trạng từ.
+      - text: clearly
+        feedback: Đúng. Clearly mô tả động từ explained.
+      - text: clearness
+        feedback: Chưa đúng. Clearness là danh từ, không đứng sau very để mô tả hành động.
+    correct_index: 1
+    kp_anchor: adjective-vs-adverb.loi-thuong-gap
+  - id: adjective-vs-adverb-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Hai từ trông giống nhau
+    prompt: I've been sleeping badly ___.
+    options:
+      - text: late
+        feedback: Chưa đúng. Late nghĩa là muộn, không mang nghĩa gần đây.
+      - text: lately
+        feedback: Đúng. Lately nghĩa là gần đây, hay đi với hiện tại hoàn thành.
+      - text: hardly
+        feedback: Chưa đúng. Hardly nghĩa là hầu như không, không hợp với nghĩa câu.
+    correct_index: 1
+    kp_anchor: adjective-vs-adverb.loi-thuong-gap
 ---
 
 <!-- anchor: adjective-vs-adverb.tom-tat -->
 ## Tóm tắt
 
-**Adjective** mô tả **danh từ** (noun/pronoun); **adverb** mô tả **động từ, tính từ, hoặc adverb khác** — và cách phân biệt nhanh nhất là hỏi: từ này đang mô tả *vật/người* hay mô tả *hành động/tính chất/mức độ*?
+Đọc bài này khi bạn phân vân giữa *careful* và *carefully*, *good* và *well*. **Tính từ** mô tả người hoặc vật. **Trạng từ** mô tả hành động, mức độ của một tính từ, hoặc cả câu. Hỏi một câu là đủ: từ này đang mô tả cái gì?
+
+- *She is a **careful** driver.* (careful mô tả driver)
+- *She drives **carefully**.* (carefully mô tả drives)
+
+## Cách chọn nhanh
+
+| Từ đang mô tả | Dùng | Ví dụ |
+|---------------|------|-------|
+| danh từ, đứng trước nó | tính từ | *a **quick** decision* |
+| chủ ngữ, sau linking verb | tính từ | *The room looks **tidy**.* |
+| động từ hành động | trạng từ | *He answered **quickly**.* |
+| một tính từ hoặc trạng từ khác | trạng từ | ***extremely** busy*, ***really** well* |
+| cả câu | trạng từ | ***Luckily**, nobody was hurt.* |
+
+<!-- learning-block: adjective-vs-adverb-fig-slot -->
+
+### Linking verb đi với tính từ
+
+Linking verb như **be, seem, look, feel, sound, smell, taste, become, get, stay** nối chủ ngữ với tính chất của nó. Sau chúng, dùng tính từ: *The soup tastes **salty**. She became **famous**.*
+
+Cùng một động từ có thể đổi vai. *She **looks** tired.* nói cô ấy trông thế nào, nên dùng tính từ. *She **looked** at me angrily.* nói cách nhìn, nên dùng trạng từ.
+
+Tính từ đôi khi đứng sau động từ hành động để nói trạng thái của chủ ngữ: *He came home **hungry**.* Câu này nghĩa là anh ấy đói khi về, không nói cách về nhà.
+
+## Tạo trạng từ và các từ ngoại lệ
+
+Phần lớn trạng từ cách thức là tính từ thêm **-ly**: *quick → quickly, happy → happily, gentle → gently, basic → basically*.
+
+Một số từ không theo quy tắc này:
+
+- **good → well**: *She is a good singer. She sings well.*
+- **fast, hard, early** giữ nguyên: *He runs fast. They work hard. We left early.*
+- **hard ≠ hardly**: *hardly* nghĩa là hầu như không. *I hardly slept.* là tôi gần như không ngủ.
+- **late ≠ lately**: *late* là muộn, *lately* là gần đây.
+- **friendly, lovely, lonely** kết thúc bằng -ly nhưng là tính từ. Muốn mô tả cách làm, dùng *in a friendly way*.
 
 <!-- anchor: adjective-vs-adverb.tai-sao-quan-trong -->
-## Tại sao quan trọng
+## Vì sao người Việt hay nhầm
 
-Nhầm adjective và adverb là lỗi rất dễ lộ:
-
-- "She drives **careful**." → người chấm nhận ra ngay — thiếu -ly
-- "He is an **incredible** talented musician." → cần **incredibly** (adverb bổ nghĩa cho talented).
-
-Trong IELTS:
-Độ chính xác của dạng từ được xét trên toàn bài; một mẫu lỗi không tự xác định band.
-
-## Định nghĩa
-
-| | Adjective | Adverb |
-|--|-----------|--------|
-| **Bổ nghĩa cho** | Danh từ (noun), đại từ | Động từ, tính từ, adverb khác, cả câu |
-| **Trả lời câu hỏi** | What kind? How many? Which one? | How? When? Where? How much? |
-| **Vị trí thường gặp** | Trước danh từ / sau linking verb | Sau động từ, trước tính từ |
-| **Ví dụ** | a **quick** decision | She decided **quickly** |
-
-## Cấu trúc
-
-### Từ Adjective sang Adverb
-
-**Quy tắc chính: Thêm -ly**
-
-| Adjective | Adverb |
-|-----------|--------|
-| quick | quick**ly** |
-| careful | careful**ly** |
-| beautiful | beautiful**ly** |
-| sudden | sudden**ly** |
-| clear | clear**ly** |
-| serious | serious**ly** |
-| perfect | perfect**ly** |
-
-**Quy tắc đặc biệt:**
-
-| Trường hợp | Adjective | Adverb |
-|-----------|-----------|--------|
-| Kết thúc -y | happy | happi**ly** |
-| Kết thúc -y | easy | easi**ly** |
-| Kết thúc -le | terrible | terri**bly** |
-| Kết thúc -le | gentle | gent**ly** |
-| Kết thúc -ic | dramatic | dramatic**ally** |
-| Kết thúc -ic | basic | basic**ally** |
-
-**Bất quy tắc (PHẢI học thuộc):**
-
-| Adjective | Adverb |
-|-----------|--------|
-| good | **well** |
-| fast | **fast** *(không thêm -ly)* |
-| hard | **hard** *(không thêm -ly)* |
-| late | **late** *(không thêm -ly)* |
-| early | **early** *(không thêm -ly)* |
-| high | **high** *(không thêm -ly)* |
-| near | **near** / nearly *(khác nghĩa)* |
-| far | **far** |
-
-> **Bẫy "hardly" và "lately" và "nearly":**
->
-> - **hard** (adj) = khó; **hard** (adv) = chăm chỉ → "She works **hard**."
-> - **hardly** (adv) = hầu như không → "I **hardly** know him." *(nghĩa khác hoàn toàn!)*
-> - **late** (adj/adv) = muộn → "He arrived **late**."
-> - **lately** (adv) = gần đây → "**Lately**, I've been feeling tired." *(nghĩa khác!)*
-> - **near** (adj/adv) = gần (khoảng cách)
-> - **nearly** (adv) = gần như (= almost) → "I **nearly** fell asleep."
-
-## Cách dùng phổ biến
-
-### 1. Adjective sau Linking Verbs
-
-**Linking verbs** (be, seem, look, feel, sound, smell, taste, appear, become, get, remain, stay...) không diễn tả hành động — chúng nối chủ ngữ với từ mô tả chủ ngữ. Sau linking verb dùng **adjective**, không phải adverb.
-
-```
-Subject + linking verb + adjective (không phải adverb)
-```
-
-| Đúng | Sai | Giải thích |
-|------|-----|-----------|
-| She looks **beautiful**. | She looks *beautifully*. | "looks" = linking verb → adjective |
-| He seems **nervous**. | He seems *nervously*. | "seems" = linking verb → adjective |
-| The food tastes **good**. | The food tastes *well*. | "tastes" = linking verb → adjective |
-| I feel **tired**. | I feel *tiredly*. | "feel" = linking verb → adjective |
-| The situation became **serious**. | The situation became *seriously*. | "became" = linking verb → adjective |
-
-> **Phân biệt "look" là linking verb và "look" là action verb:**
->
-> - "She looks **beautiful**." → "looks" = linking verb → adjective (mô tả "she")
-> - "She looked at me **suspiciously**." → "looked at" = action verb → adverb (mô tả cách nhìn)
-
-### 2. Adverb sau Action Verbs
-
-Khi động từ diễn tả hành động thực sự (walk, run, speak, write, work, drive...), dùng **adverb** để mô tả *cách thực hiện hành động đó*.
-
-Tính từ vẫn có thể đứng sau động từ hành động để mô tả **trạng thái chủ ngữ**: "She arrived **tired**" không nói cách đến nơi mà nói cô ấy mệt khi đến. Hai tính từ phối hợp như "a talented, confident musician" khác với "an incredibly talented musician", trong đó incredibly bổ nghĩa mức độ cho talented.
-
-```
-Subject + action verb + (object) + adverb
-```
-
-| Đúng | Sai |
-|------|-----|
-| She speaks **clearly**. | She speaks *clear*. |
-| He drives **carefully**. | He drives *careful*. |
-| They worked **hard**. | They worked *hardly*. *(nghĩa sai)* |
-| She sings **beautifully**. | She sings *beautiful*. |
-| He answered **confidently**. | He answered *confident*. |
-
-### 3. Adverb bổ nghĩa cho Adjective
-
-Khi bổ nghĩa cho *tính từ*, phải dùng adverb (thường là degree adverb):
-
-```
-adverb + adjective + noun
-```
-
-| Đúng | Sai |
-|------|-----|
-| an **incredibly** talented musician | an *incredible* talented musician |
-| a **surprisingly** difficult question | a *surprising* difficult question |
-| a **highly** competitive market | a *high* competitive market |
-| **completely** different approaches | *complete* different approaches |
-
-### 4. Adjective vs. Adverb — Bảng đối chiếu nhanh
-
-| Câu | Dùng | Tại sao |
-|-----|------|---------|
-| She is a **careful** driver. | Adjective | "careful" mô tả "driver" (danh từ) |
-| She drives **carefully**. | Adverb | "carefully" mô tả "drives" (động từ) |
-| He is a **fast** runner. | Adjective | "fast" mô tả "runner" |
-| He runs **fast**. | Adverb | "fast" mô tả "runs" (không thêm -ly) |
-| She has a **good** voice. | Adjective | "good" mô tả "voice" |
-| She sings **well**. | Adverb | "well" mô tả "sings" (bất quy tắc) |
-| The exam was **hard**. | Adjective | "hard" mô tả "exam" |
-| I studied **hard**. | Adverb | "hard" mô tả "studied" (không thêm -ly) |
-| She gave a **beautiful** speech. | Adjective | "beautiful" mô tả "speech" |
-| She spoke **beautifully**. | Adverb | "beautifully" mô tả "spoke" |
-
-## Dấu hiệu nhận biết
-
-**→ Dùng Adjective khi:**
-
-| Tình huống | Ví dụ |
-|-----------|-------|
-| Đứng trước danh từ | a **quick** decision |
-| Sau linking verb (be/seem/look/feel/taste/smell/sound/become/remain) | She **is** tired. / It **seems** easy. |
-| Sau "get" (khi = become) | It's getting **cold**. |
-
-**→ Dùng Adverb khi:**
-
-| Tình huống | Ví dụ |
-|-----------|-------|
-| Mô tả hành động của động từ | She runs **fast**. |
-| Bổ nghĩa cho tính từ | **extremely** important |
-| Bổ nghĩa cho adverb khác | She works **incredibly hard**. |
-| Mô tả cả câu (đầu câu) | **Unfortunately**, he failed. |
-
-## Ví dụ
-
-### Ví dụ đối chiếu rõ ràng
-
-**(1) fast:**
-
-- "She is a **fast** learner." → fast = adjective (mô tả "learner")
-- "She learns **fast**." → fast = adverb (mô tả "learns")
-
-**(2) hard:**
-
-- "This is a **hard** question." → hard = adjective (mô tả "question")
-- "She studied **hard** for the exam." → hard = adverb (mô tả "studied")
-- "She **hardly** studied." → hardly = adverb (= almost not — nghĩa hoàn toàn khác!)
-
-**(3) good vs. well:**
-
-- "He is a **good** speaker." → good = adjective (mô tả "speaker")
-- "He speaks **well**." → well = adverb (mô tả "speaks")
-- "I feel **good** today." → good = adjective (sau linking verb "feel")
-- "She sings **well**." → well = adverb (mô tả "sings")
-
-**(4) clear / clearly:**
-
-- "The instructions were **clear**." → adjective (mô tả "instructions")
-- "She explained it **clearly**." → adverb (mô tả "explained")
-- "He has a **clear** understanding." → adjective (mô tả "understanding")
-- "He understood it **clearly**." → adverb (mô tả "understood")
-
-### Ví dụ IELTS
-
-**(Speaking Part 2):**
-"She was an **incredibly** talented and **incredibly** hard-working person. She always prepared **thoroughly** for every lesson and explained things **clearly**. Even when topics were **difficult**, she made them seem **surprisingly** manageable."
-
-**(Writing Task 2):**
-"**Highly** educated workers are **significantly** more productive than those with limited training. This has led to a **rapidly** growing gap between **skilled** and unskilled labour. **Consequently**, governments need to invest more **heavily** in vocational education."
+Tiếng Việt dùng cùng một từ cho cả hai vai: "lái xe **cẩn thận**" và "người **cẩn thận**". Tiếng Anh tách thành *carefully* và *careful*. Vì vậy khi nói nhanh, người học hay giữ nguyên dạng tính từ: *She drives careful.* Thói quen này dễ thấy trong Speaking vì bạn không có thời gian soát lại.
 
 <!-- anchor: adjective-vs-adverb.loi-thuong-gap -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: Dùng adjective thay adverb sau action verb
+### Lỗi 1: Dùng tính từ để mô tả hành động
 
-- ❌ SAI: She speaks English **perfect**.
-- ✅ ĐÚNG: She speaks English **perfectly**.
-- ❌ SAI: He drives very **careless**.
-- ✅ ĐÚNG: He drives very **carelessly**.
-- ❌ SAI: Please answer **honest**.
-- ✅ ĐÚNG: Please answer **honestly**.
-- **TẠI SAO:** Tiếng Việt không thêm -ly nên người học hay quên. Khi mô tả cách thực hiện hành động → phải dùng adverb.
+- **Sai:** *She speaks English perfect.*
+- **Đúng:** *She speaks English **perfectly**.*
+- **Vì sao:** Từ nói cách nói tiếng Anh mô tả động từ speaks, nên phải là trạng từ.
 
-### Lỗi 2: Dùng "good" thay "well" sau action verb
+### Lỗi 2: Dùng good thay well
 
-- ❌ SAI: She sings very **good**.
-- ✅ ĐÚNG: She sings very **well**.
-- ❌ SAI: He performed **good** in the exam.
-- ✅ ĐÚNG: He performed **well** in the exam.
-- **TẠI SAO:** "good" là tính từ — không bao giờ mô tả động từ. "well" là adverb bất quy tắc của "good".
-- **Ngoại lệ:** "I feel **good**." → đúng vì "feel" là linking verb ở đây, mô tả trạng thái → adjective.
+- **Sai:** *She sings very good.*
+- **Đúng:** *She sings very **well**.*
+- **Vì sao:** Good là tính từ. Trạng từ tương ứng là well. Riêng *I feel good* vẫn đúng vì feel là linking verb.
 
-### Lỗi 3: Dùng adverb thay adjective sau linking verb
+### Lỗi 3: Dùng trạng từ sau linking verb
 
-- ❌ SAI: She looks **beautifully** today.
-- ✅ ĐÚNG: She looks **beautiful** today.
-- ❌ SAI: The food smells **wonderfully**.
-- ✅ ĐÚNG: The food smells **wonderful**.
-- ❌ SAI: He seems **nervously** about the exam.
-- ✅ ĐÚNG: He seems **nervous** about the exam.
-- **TẠI SAO:** Linking verbs nối chủ ngữ với tính chất của chủ ngữ — dùng adjective.
+- **Sai:** *The situation became dangerously.*
+- **Đúng:** *The situation became **dangerous**.*
+- **Vì sao:** Become nối chủ ngữ với tính chất của nó, nên dùng tính từ.
 
-### Lỗi 4: Nhầm "hard" và "hardly"
+### Lỗi 4: Dùng tính từ trước một tính từ khác
 
-- ❌ Viết sai nghĩa: "I **hardly** worked." *(= tôi hầu như không làm việc)*
-- ✅ Đúng nghĩa: "I worked **hard**." *(= tôi làm việc chăm chỉ)*
-- **TẠI SAO:** "hardly" = almost not (phủ định gần như hoàn toàn) — không phải adverb của "hard" theo nghĩa "chăm chỉ".
+- **Sai:** *The test was surprising difficult.*
+- **Đúng:** *The test was **surprisingly** difficult.*
+- **Vì sao:** Từ nói mức độ của difficult phải là trạng từ.
 
-### Lỗi 5: Nhầm "late" và "lately"
+<!-- learning-block: adjective-vs-adverb-fig-errors -->
 
-- "He arrived **late**." *(= đến muộn)*
-- "**Lately**, I've been feeling tired." *(= gần đây, recently)*
-- **TẠI SAO:** "lately" không có nghĩa là "một cách muộn màng" — nó nghĩa là "recently/gần đây".
+### Lỗi 5: Nhầm hard và hardly
 
-### Lỗi 6: Dùng adjective thay adverb trước adjective khác
+- **Sai:** *I worked hardly all week to finish the project.*
+- **Đúng:** *I worked **hard** all week to finish the project.*
+- **Vì sao:** Trạng từ của hard (chăm chỉ) vẫn là hard. Hardly nghĩa là hầu như không.
 
-- ❌ SAI: She is **incredible** intelligent.
-- ✅ ĐÚNG: She is **incredibly** intelligent.
-- ❌ SAI: It's **surprising** difficult.
-- ✅ ĐÚNG: It's **surprisingly** difficult.
-- **TẠI SAO:** Khi bổ nghĩa cho tính từ, phải dùng adverb (không phải tính từ).
+### Lỗi 6: Nhầm late và lately
 
-## So sánh với
+- **Sai:** *The bus came lately, so I missed the meeting.*
+- **Đúng:** *The bus came **late**, so I missed the meeting.*
+- **Vì sao:** Late nghĩa là muộn. Lately nghĩa là gần đây.
 
-Xem thêm:
+## Dùng trong IELTS
 
-- [Adjectives](/grammar/modifiers/adjectives) — học về tính từ
-- [Adverbs](/grammar/modifiers/adverbs) — học về trạng từ
+### Speaking Part 2
 
-**Bảng phân biệt tổng quát:**
+- *My grandmother is a **patient** person. She explains things **slowly** and **clearly**.*
+- *The trip was **really** tiring, but the view made it **completely** worth it.*
 
-| Tiêu chí | Adjective | Adverb |
-|---------|-----------|--------|
-| Mô tả | Danh từ / đại từ | Động từ / tính từ / adverb / cả câu |
-| Câu hỏi | What kind? Which? | How? How much? When? Where? |
-| Vị trí | Trước noun / sau linking verb | Sau action verb / trước adjective |
-| Hình thức | Không thêm -ly | Thường thêm -ly (trừ bất quy tắc) |
-| Ví dụ | a **careful** driver | She drives **carefully** |
+### Writing Task 2
 
-## Lưu ý cho người học Việt Nam
-
-Tiếng Việt dùng cùng một từ cho cả tính từ và trạng từ:
-
-- "cô ấy lái xe **cẩn thận**" = She drives **carefully**. (cẩn thận = adverb)
-- "cô ấy là người **cẩn thận**" = She is a **careful** person. (cẩn thận = adjective)
-
-Trong tiếng Anh, hai vai trò này **phải dùng hình thức khác nhau**. Cần hỏi:
-
-> "Từ này đang mô tả **danh từ** hay mô tả **động từ / tính từ**?"
-
-**Quy trình quyết định nhanh:**
-
-```
-Từ này mô tả cách thực hiện hành động → ADVERB (thường -ly, có ngoại lệ)
-Từ này mô tả trạng thái chủ ngữ → có thể là ADJECTIVE, kể cả She arrived tired
-Sau linking verb: adjective để mô tả chủ ngữ; be cũng có thể có noun phrase/place complement
-Từ này đứng trước danh từ → ADJECTIVE (không + -ly)
-Từ này đứng trước tính từ/adverb khác → ADVERB (+ -ly)
-```
-
-## Ứng dụng trong IELTS
-
-### IELTS Speaking — Cách dùng phổ biến
-
-**Mô tả người / vật (adjective):**
-
-- "She is an **incredibly talented** and **genuinely humble** person."
-- "It was a **surprisingly difficult** situation to navigate."
-- "The city is **extremely vibrant** and **surprisingly affordable**."
-
-**Mô tả hành động (adverb):**
-
-- "She handled the situation **extremely** well."
-- "People **generally** respond **positively** to these changes."
-- "I worked **incredibly** hard to achieve that result."
-
-### IELTS Writing — Precision với adjective và adverb
-
-**Degree adverbs trước adjectives:**
-
-- "The effects are **largely** positive, though **potentially** problematic in the long term."
-- "This is a **highly** controversial and **deeply** complex issue."
-- "The data provides **statistically** significant evidence for this claim."
-
-**Adverbs mô tả động từ:**
-
-- "Governments have **consistently** failed to address the root causes."
-- "The situation has **gradually** improved over the past decade."
-- "Many people **genuinely** believe that technology will solve this problem."
+- *Prices have risen **sharply**, so many young people find housing **unaffordable**.*
+- *This is a **highly** effective way to reduce traffic.*
 
 <!-- anchor: adjective-vs-adverb.bai-tap-luyen -->
-## Bài tập luyện
+## Tự kiểm tra
 
-### Chọn đúng
+<!-- learning-block: adjective-vs-adverb-check-1 -->
 
-1. She is a _____ (careful / carefully) worker.
-2. She always works _____ (careful / carefully).
-3. The music sounds _____ (beautiful / beautifully).
-4. She sings _____ (beautiful / beautifully).
-5. He is an _____ (extreme / extremely) fast reader.
-6. He reads _____ (extreme / extremely) fast.
-7. I feel _____ (good / well) about the presentation.
-8. She presented her ideas _____ (good / well).
-9. He _____ (hard / hardly) ever misses a class.
-10. She studied _____ (hard / hardly) for the exam.
+<!-- learning-block: adjective-vs-adverb-check-2 -->
 
-### Sửa lỗi
+<!-- learning-block: adjective-vs-adverb-check-3 -->
 
-1. The situation became dangerously.
-2. She spoke to the audience very confident.
-3. He is a incredibly talented musician.
-4. I worked hardly all week to finish the project.
-5. She seems nervously before exams.
-6. The exam was surprising difficult.
+**Câu 4. Sửa hai lỗi trong câu sau, viết ra giấy trước rồi mới đọc đáp án.**
 
-### Đáp án
+*She dresses elegant and always looks confidently.*
 
-**Chọn đúng:**
-
-1. **careful** (adjective — mô tả "worker")
-2. **carefully** (adverb — mô tả "works")
-3. **beautiful** (adjective — sau linking verb "sounds")
-4. **beautifully** (adverb — mô tả "sings")
-5. **extremely** (adverb — mô tả tính từ "fast")
-6. **extremely** (adverb — mô tả adverb "fast")
-7. **good** (adjective — sau linking verb "feel": mô tả trạng thái)
-8. **well** (adverb — mô tả "presented")
-9. **hardly** (adverb = almost not: "hầu như không bao giờ")
-10. **hard** (adverb — mô tả "studied" theo nghĩa "chăm chỉ")
-
-**Sửa lỗi:**
-
-1. The situation became **dangerous**. (linking verb "became" → adjective)
-2. She spoke to the audience very **confidently**. (action verb → adverb)
-3. He is **an** incredibly talented musician. (Đổi a thành an trước âm nguyên âm /ɪ/; incredibly vốn đã đúng là adverb bổ nghĩa talented.)
-4. I worked **hard** all week. ("hardly" = almost not — sai nghĩa)
-5. She seems **nervous** before exams. (linking verb "seems" → adjective)
-6. The exam was **surprisingly** difficult. (bổ nghĩa cho adjective → adverb)
-
-## Tóm tắt nhanh
-1. **Adjective** → mô tả **danh từ**: a *careful* driver, she is *beautiful*
-2. **Adverb** → mô tả **động từ / tính từ / adverb khác**: she drives *carefully*, *incredibly* fast
-3. Sau **linking verbs** (be/seem/look/feel/taste/smell/sound/become): dùng **adjective** — "she looks *beautiful*"
-4. Mô tả cách thực hiện hành động: dùng **adverb** — "she drives *carefully*"; mô tả trạng thái chủ ngữ: "she arrived *tired*"
-5. **good** (adj) → **well** (adv) — bất quy tắc, PHẢI nhớ
-6. **hard** (adj/adv = chăm chỉ) ≠ **hardly** (adv = hầu như không)
-7. **late** (adj/adv = muộn) ≠ **lately** (adv = gần đây)
-8. Trước tính từ/adverb khác: luôn dùng **adverb** — "*incredibly* talented", "*extremely* well"
+Đáp án: *She dresses **elegantly** and always looks **confident**.* Elegantly mô tả cách ăn mặc; confident mô tả chủ ngữ sau linking verb looks.
