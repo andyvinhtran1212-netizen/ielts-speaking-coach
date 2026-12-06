@@ -119,7 +119,21 @@ it('sorts progress by unsubmitted count and recent/inactive activity, showing mi
               reading: { attempts: 0, last_activity: null, recent_bands: [] },
               listening: { attempts: 0, last_activity: null, recent_bands: [] },
             },
-            homework: { assigned: 4, submitted: 1, late: 0, missing: 3, on_time_pct: 100 },
+            homework: { assigned: 4, submitted: 1, late: 0, missing: 1, on_time_pct: 100 },
+          },
+          {
+            student_id: 'st-ha',
+            student_code: 'HV06',
+            name: 'Hà',
+            activated: true,
+            target_band: 7,
+            skills: {
+              speaking: { attempts: 1, last_activity: '2026-12-04T10:00:00Z', recent_bands: [7] },
+              writing: { attempts: 0, last_activity: null, recent_bands: [] },
+              reading: { attempts: 0, last_activity: null, recent_bands: [] },
+              listening: { attempts: 0, last_activity: null, recent_bands: [] },
+            },
+            homework: { assigned: 3, submitted: 1, late: 0, missing: 2, on_time_pct: 100 },
           },
           {
             student_id: 'st-dung',
@@ -145,24 +159,28 @@ it('sorts progress by unsubmitted count and recent/inactive activity, showing mi
     return el!;
   });
 
-  expect(rowNames(panel)).toEqual(['An', 'Bình', 'Giang', 'Chi', 'Dũng']);
+  expect(rowNames(panel)).toEqual(['An', 'Bình', 'Giang', 'Chi', 'Hà', 'Dũng']);
   expect(within(panel).getByText('1 chưa nộp (1 quá hạn)')).toBeTruthy();
   expect(within(panel).getByText('1 chưa nộp')).toBeTruthy();
+  expect(within(panel).getByText('3 chưa nộp (1 quá hạn)')).toBeTruthy();
+  expect(within(panel).getByText('2 chưa nộp (2 quá hạn)')).toBeTruthy();
+  const chiRow = within(panel).getByText('Chi').closest('tr')!;
+  expect(within(chiRow).queryByText('1 chưa nộp')).toBeNull();
 
   const sortSelect = within(panel).getByLabelText('Sắp xếp') as HTMLSelectElement;
   fireEvent.change(sortSelect, { target: { value: 'missing_desc' } });
-  expect(rowNames(panel)).toEqual(['Chi', 'Bình', 'Giang', 'An', 'Dũng']);
+  expect(rowNames(panel)).toEqual(['Chi', 'Hà', 'Bình', 'Giang', 'An', 'Dũng']);
 
   fireEvent.change(sortSelect, { target: { value: 'activity_desc' } });
-  expect(rowNames(panel)).toEqual(['Chi', 'Giang', 'An', 'Bình', 'Dũng']);
+  expect(rowNames(panel)).toEqual(['Chi', 'Hà', 'Giang', 'An', 'Bình', 'Dũng']);
 
   fireEvent.change(sortSelect, { target: { value: 'activity_asc' } });
-  expect(rowNames(panel)).toEqual(['Bình', 'An', 'Giang', 'Chi', 'Dũng']);
+  expect(rowNames(panel)).toEqual(['Bình', 'An', 'Giang', 'Hà', 'Chi', 'Dũng']);
 
   const filterSelect = within(panel).getByLabelText('Bài tập') as HTMLSelectElement;
   fireEvent.change(filterSelect, { target: { value: 'unsubmitted' } });
   fireEvent.change(sortSelect, { target: { value: 'missing_desc' } });
-  expect(rowNames(panel)).toEqual(['Chi', 'Bình', 'Giang']);
+  expect(rowNames(panel)).toEqual(['Chi', 'Hà', 'Bình', 'Giang']);
 });
 
 it('distinguishes load errors, degraded/stale homework filter states, and valid zero-unsubmitted empty state', async () => {
