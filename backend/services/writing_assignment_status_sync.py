@@ -192,8 +192,13 @@ def _plan_reconcile_patch(
             }
         return None
 
-    if e_status in ("pending", "grading", "failed"):
-        if a_status in ("graded", "delivered"):
+    if e_status in ("pending", "grading"):
+        # Active initial grading or active regrade in flight — never pull
+        # graded/delivered assignments backwards while a job is running.
+        return None
+
+    if e_status == "failed":
+        if a_status == "graded":
             return "submitted", {
                 "status": "submitted",
                 "graded_at": None,
@@ -271,19 +276,59 @@ def reconcile_writing_assignments(
         changes = changes[:max(0, limit)]
 
     applied = 0
+    skipped_stale: list[str] = []
     if not dry_run:
         for change in changes:
             try:
+                fresh_a_rows = (
+                    client.table("writing_assignments")
+                    .select("id, essay_id, status, submitted_at, graded_at, delivered_at")
+                    .eq("id", change["assignment_id"])
+                    .execute()
+                    .data
+                    or []
+                )
+                fresh_e_rows = (
+                    client.table("writing_essays")
+                    .select("id, status, delivered_at, deleted_at")
+                    .eq("id", change["essay_id"])
+                    .execute()
+                    .data
+                    or []
+                )
+                fresh_a = fresh_a_rows[0] if fresh_a_rows else None
+                fresh_e = fresh_e_rows[0] if fresh_e_rows else None
+                if (
+                    not fresh_a
+                    or not fresh_e
+                    or fresh_e.get("deleted_at") is not None
+                    or str(fresh_a.get("essay_id") or "") != change["essay_id"]
+                    or fresh_a.get("status") != change["before_status"]
+                    or fresh_e.get("status") != change["essay_status"]
+                ):
+                    change["skipped_reason"] = "stale_state"
+                    skipped_stale.append(change["assignment_id"])
+                    continue
+                fresh_plan = _plan_reconcile_patch(fresh_a, fresh_e, now_iso)
+                if not fresh_plan or fresh_plan[0] != change["after_status"]:
+                    change["skipped_reason"] = "stale_state"
+                    skipped_stale.append(change["assignment_id"])
+                    continue
+                _, fresh_patch = fresh_plan
                 res = (
                     client.table("writing_assignments")
-                    .update(change["patch"])
+                    .update(fresh_patch)
                     .eq("id", change["assignment_id"])
+                    .eq("essay_id", change["essay_id"])
                     .eq("status", change["before_status"])
                     .execute()
                 )
                 if res.data:
                     change["applied"] = True
                     applied += 1
+                else:
+                    change["skipped_reason"] = "stale_state"
+                    skipped_stale.append(change["assignment_id"])
             except Exception as exc:  # noqa: BLE001 — isolate per-row errors
                 logger.warning(
                     "[assignment-sync] reconcile failed assignment=%s essay=%s: %s",
@@ -300,6 +345,7 @@ def reconcile_writing_assignments(
         "scanned": len(assignments),
         "matched_changes": len(changes),
         "applied": applied,
+        "skipped_stale": skipped_stale,
         "changes": changes,
         "ai_failed": ai_failed,
         "errors": errors,

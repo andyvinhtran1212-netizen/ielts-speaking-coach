@@ -316,7 +316,8 @@ def _past_due_work(ctx: _Ctx) -> dict[str, list[dict]]:
         out: dict[str, list[dict]] = {}
         for rows in work.values():
             for row in rows:
-                if row["assignment_id"] in assignments:
+                due = row.get("due_at")
+                if row["assignment_id"] in assignments and due is not None and due < ctx.now:
                     out.setdefault(row["assignment_id"], []).append(row)
         return out
     return ctx.memo("past_due_work", read)
@@ -472,7 +473,7 @@ def on_time_rate(ctx: _Ctx) -> Optional[dict[str, Any]]:
     for rows in _past_due_work(ctx).values():
         for r in rows:
             due = r["due_at"]
-            if due is None or due < since or r["unconfirmed"] or not r["cohort_id"]:
+            if due is None or due < since or due >= ctx.now or r["unconfirmed"] or not r["cohort_id"]:
                 continue
             # A ledger row in state submitted/graded with no submitted_at has
             # no hand-in time to compare; learner_attention counts it as

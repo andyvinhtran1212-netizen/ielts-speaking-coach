@@ -478,3 +478,23 @@ def test_writing_assignments_overdue_scoped_and_excludes_archived(db, monkeypatc
     db.rows["cohorts"][1].update(is_active=False, archived_at=_ago(days=1))
     assert _admin()["queues"]["assignments_overdue"]["count"] == 4
     assert _teacher(monkeypatch, db, U_TEACH_B)["queues"]["assignments_overdue"]["count"] == 0
+
+
+def test_shared_writing_group_excludes_future_extended_deadline_from_on_time_rate(db):
+    """M1 regression: in one shared Writing group (group_id:prompt_id), a peer
+    whose deadline was extended into the future must NOT enter _past_due_work or
+    on_time_rate while another peer is already past due."""
+    future_due = (NOW + timedelta(days=1)).isoformat()
+    db.rows["writing_prompts"] = [{"id": "p-split", "title": "Task 2 · Split"}]
+    db.rows["writing_assignments"].extend([
+        {"id": "wa-due", "cohort_id": C_A, "student_id": S_LAN, "prompt_id": "p-split",
+         "assignment_group_id": "g-split", "deadline": _ago(days=2), "submitted_at": None, "status": "pending"},
+        {"id": "wa-ext", "cohort_id": C_A, "student_id": S_OFFLINE, "prompt_id": "p-split",
+         "assignment_group_id": "g-split", "deadline": future_due, "submitted_at": None, "status": "pending"},
+    ])
+
+    admin_out = _admin()
+    # 2 class overdue + 1 writing group overdue (g-split)
+    assert admin_out["queues"]["assignments_overdue"]["count"] == 3
+    # Class A had 1/4 on-time; only wa-due (0/1) enters on_time_rate -> 1/5 = 0.2 (wa-ext excluded!)
+    assert admin_out["ops_week"]["on_time_rate"] == {"value": 0.2, "lowest_cohort_id": C_A}

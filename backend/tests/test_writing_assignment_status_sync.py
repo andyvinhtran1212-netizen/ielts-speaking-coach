@@ -674,7 +674,10 @@ def test_revert_to_submitted_and_mark_failed_wiring(db, monkeypatch):
 
     assert r_graded_again["status"] == "submitted"
     assert r_graded_again["graded_at"] is None and r_graded_again["delivered_at"] is None
-    assert r_restored["status"] == "graded"
+    assert essay_service._mark_failed(
+        str(e_restored), "j2", RuntimeError("err"), kind="llm", restore_status="delivered",
+    ) is True
+    assert r_restored["status"] == "graded"  # restore_status!='failed' never reverts assignment
 
 
 class _ReconcileNotProxy:
@@ -834,3 +837,53 @@ def test_reconcile_writing_assignments_dry_run_apply_and_cli(capsys):
     rerun = sync.reconcile_writing_assignments(rdb, dry_run=False)
     assert rerun["matched_changes"] == 0 and rerun["applied"] == 0
     assert {f["assignment_id"] for f in rerun["ai_failed"]} == {"a4", "a5"}
+
+
+def test_reconcile_preserves_active_regrade_and_skips_stale_snapshot_on_apply():
+    """M2 regression:
+      1) Active regrade (essay temporarily pending/grading) must NEVER pull
+         delivered/graded assignments back to submitted.
+      2) Delivered assignments are never pulled back to submitted even on failed.
+      3) --apply re-reads fresh essay + assignment link and skips if mutated
+         after the planning scan."""
+    rdb = _ReconcileDb()
+    e_regrade_deliv, e_regrade_graded, e_fail_deliv, e_race = (
+        str(uuid4()), str(uuid4()), str(uuid4()), str(uuid4()),
+    )
+    rdb.tables["writing_essays"] = [
+        {"id": e_regrade_deliv, "status": "grading", "delivered_at": "2026-10-26T10:00:00+00:00", "deleted_at": None},
+        {"id": e_regrade_graded, "status": "pending", "delivered_at": None, "deleted_at": None},
+        {"id": e_fail_deliv, "status": "failed", "delivered_at": "2026-10-26T10:00:00+00:00", "deleted_at": None},
+        {"id": e_race, "status": "graded", "delivered_at": None, "deleted_at": None},
+    ]
+    a_regrade_deliv = {"id": "ar1", "essay_id": e_regrade_deliv, "status": "delivered", "submitted_at": "2026-10-26T08:00:00+00:00", "graded_at": "2026-10-26T09:00:00+00:00", "delivered_at": "2026-10-26T10:00:00+00:00"}
+    a_regrade_graded = {"id": "ar2", "essay_id": e_regrade_graded, "status": "graded", "submitted_at": "2026-10-26T08:00:00+00:00", "graded_at": "2026-10-26T09:00:00+00:00", "delivered_at": None}
+    a_fail_deliv = {"id": "ar3", "essay_id": e_fail_deliv, "status": "delivered", "submitted_at": "2026-10-26T08:00:00+00:00", "graded_at": "2026-10-26T09:00:00+00:00", "delivered_at": "2026-10-26T10:00:00+00:00"}
+    a_race = {"id": "ar4", "essay_id": e_race, "status": "submitted", "submitted_at": "2026-10-26T08:00:00+00:00", "graded_at": None, "delivered_at": None}
+    rdb.tables["writing_assignments"] = [a_regrade_deliv, a_regrade_graded, a_fail_deliv, a_race]
+
+    # Active regrades and delivered rows produce 0 downgrades; only a_race plans submitted->graded.
+    preview = sync.reconcile_writing_assignments(rdb, dry_run=True)
+    assert [c["assignment_id"] for c in preview["changes"]] == ["ar4"]
+    assert a_regrade_deliv["status"] == "delivered"
+    assert a_regrade_graded["status"] == "graded"
+    assert a_fail_deliv["status"] == "delivered"
+
+    # Simulate essay changing between scan and apply: mutate essay to 'delivered' on re-read.
+    orig_essays_by_id = sync._essays_by_id
+
+    def racing_essays_by_id(db, essay_ids):
+        out = orig_essays_by_id(db, essay_ids)
+        # Mutate live essay right after planning finishes!
+        rdb.tables["writing_essays"][3]["status"] = "delivered"
+        return out
+
+    with patch.object(sync, "_essays_by_id", side_effect=racing_essays_by_id):
+        res = sync.reconcile_writing_assignments(rdb, dry_run=False)
+
+    assert res["matched_changes"] == 1
+    assert res["applied"] == 0
+    assert res["skipped_stale"] == ["ar4"]
+    assert res["changes"][0]["skipped_reason"] == "stale_state"
+    # Stale snapshot did NOT overwrite a_race.
+    assert a_race["status"] == "submitted"
