@@ -2,9 +2,7 @@
 title: Because vs. Because of — Nối nguyên nhân đúng cách
 slug: because-vs-because-of
 category: grammar-for-meaning
-summary: '"Because" và "because of" đều diễn đạt nguyên nhân, nhưng cấu trúc đi sau hoàn toàn khác nhau: "because" nối một mệnh đề (subject + verb), còn "because of" nối một cụm danh từ (noun phrase). Nhầm hai cấu trúc này là lỗi ngữ pháp rất phổ biến trong IELTS Writing và Speaking.
-
-  '
+summary: 'Because và because of đều nêu nguyên nhân, nhưng because đi với mệnh đề (chủ ngữ + động từ), còn because of đi với cụm danh từ hoặc V-ing. Bài này chỉ cách chọn, cách chuyển qua lại giữa hai cấu trúc và các cách nói nguyên nhân khác như due to, since, as.'
 level: intermediate
 tags:
 - grammar-for-meaning
@@ -30,7 +28,7 @@ compare_with:
 - despite-vs-in-spite-of
 order: 7
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -55,10 +53,10 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: because-vs-because-of.because-menh-de-subject-verb
-    location: '## BECAUSE + Mệnh đề (Subject + Verb)'
+    location: '## Because + mệnh đề (chủ ngữ + động từ)'
     type: section
   - id: because-vs-because-of.because-of-cum-danh-tu
-    location: '## BECAUSE OF + Cụm danh từ'
+    location: '## Because of + cụm danh từ'
     type: section
   - id: because-vs-because-of.bang-so-sanh-truc-tiep
     location: '## Bảng so sánh trực tiếp'
@@ -70,255 +68,273 @@ anchors:
     location: '## Các cấu trúc nguyên nhân khác cần biết'
     type: structure
   - id: because-vs-because-of.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
   - id: because-vs-because-of.ung-dung-trong-ielts
-    location: '## Ứng dụng trong IELTS'
+    location: '## Dùng trong IELTS'
     type: section
+learning_blocks:
+  - id: because-vs-because-of-fig-anatomy
+    type: figure
+    figure: sentence-anatomy
+    title: Cùng một nguyên nhân, hai cách nối
+    caption_vi: because mở đầu một mệnh đề có chủ ngữ và động từ; because of đứng trước một cụm danh từ
+    alt_vi: Hai câu được tách thành từng phần. Câu một, The match was cancelled because it rained, sau because là chủ ngữ it và động từ rained. Câu hai, The match was cancelled because of the rain, sau because of là cụm danh từ the rain.
+    lang: en
+    rows:
+      - formula: because + chủ ngữ + động từ
+        parts:
+          - text: The match was cancelled
+            role: main
+            label_vi: mệnh đề chính
+          - text: because
+            role: conj
+            label_vi: liên từ
+          - text: it
+            role: S
+          - text: rained
+            role: V
+      - formula: because of + cụm danh từ
+        parts:
+          - text: The match was cancelled
+            role: main
+            label_vi: mệnh đề chính
+          - text: because of
+            role: prep
+            label_vi: giới từ
+          - text: the rain
+            role: NP
+            label_vi: cụm danh từ
+  - id: because-vs-because-of-fig-errors
+    type: figure
+    figure: error-pair
+    title: Hai lỗi nối nguyên nhân hay gặp
+    alt_vi: Hai cặp câu sai và đúng. She left early because of she was tired sửa thành She left early because she was tired. The match was delayed because bad weather sửa thành The match was delayed because of bad weather.
+    lang: en
+    pairs:
+      - wrong: {before: "She left early", error: "because of she was tired"}
+        right: {before: "She left early", fix: "because she was tired"}
+        reason_vi: Sau đó là mệnh đề có chủ ngữ she và động từ was, nên dùng because.
+      - wrong: {before: "The match was delayed", error: "because bad weather"}
+        right: {before: "The match was delayed", fix: "because of bad weather"}
+        reason_vi: Bad weather là cụm danh từ, không có động từ, nên dùng because of.
+  - id: because-vs-because-of-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Sau chỗ trống là cụm danh từ
+    prompt: She was promoted ___ her excellent performance.
+    options:
+      - text: because
+        feedback: Chưa đúng. Her excellent performance là cụm danh từ, không có động từ, nên không dùng because.
+      - text: because of
+        feedback: Đúng. Because of + cụm danh từ.
+    correct_index: 1
+    kp_anchor: because-vs-because-of.because-of-cum-danh-tu
+  - id: because-vs-because-of-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Sau chỗ trống là mệnh đề
+    prompt: They cancelled the trip ___ heavy snow was forecast.
+    options:
+      - text: because of
+        feedback: Chưa đúng. Heavy snow was forecast có động từ was forecast, tức là một mệnh đề.
+      - text: because
+        feedback: Đúng. Because + mệnh đề (heavy snow + was forecast).
+      - text: due to
+        feedback: Chưa đúng. Due to giống because of, chỉ đi với cụm danh từ.
+    correct_index: 1
+    kp_anchor: because-vs-because-of.because-menh-de-subject-verb
+  - id: because-vs-because-of-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Chuyển sang because of
+    prompt: "Câu nào giữ nghĩa của: He left because the noise was unbearable."
+    options:
+      - text: He left because of the noise was unbearable.
+        feedback: Chưa đúng. Because of không đi với mệnh đề.
+      - text: He left because of the unbearable noise.
+        feedback: Đúng. Mệnh đề the noise was unbearable được rút thành cụm danh từ the unbearable noise.
+      - text: He left because the unbearable noise.
+        feedback: Chưa đúng. Because cần một mệnh đề có động từ.
+    correct_index: 1
+    kp_anchor: because-vs-because-of.cach-chuyen-doi-giua-hai-cau-truc
 ---
 
 <!-- anchor: because-vs-because-of.tom-tat -->
 ## Tóm tắt
 
-Hai cấu trúc, một quy tắc đơn giản:
+Đọc bài này khi bạn muốn nói "vì, bởi vì" mà hay phân vân giữa because và because of. Cách chọn: nhìn phần đứng sau. Có chủ ngữ và động từ thì dùng **because**. Chỉ có danh từ, cụm danh từ hoặc V-ing thì dùng **because of**.
 
-| | **BECAUSE** | **BECAUSE OF** |
-|--|-------------|----------------|
-| **Theo sau là** | Mệnh đề (subject + verb) | Cụm danh từ (noun/noun phrase) |
-| **Loại từ** | Liên từ (conjunction) | Giới từ kép (preposition) |
-| **Ví dụ** | because it **rained** | because of the **rain** |
+| | because | because of |
+|--|---------|------------|
+| Theo sau là | mệnh đề (chủ ngữ + động từ) | cụm danh từ, V-ing |
+| Loại từ | liên từ | giới từ hai từ |
+| Ví dụ | *because it **rained*** | *because of the **rain*** |
 
----
-
-## Tại sao quan trọng
-
-Đây là lỗi cực phổ biến trong IELTS Writing Band 5-6: học sinh viết "because of it rained" (dùng preposition + clause — sai) hoặc "because the heavy rain" (dùng conjunction + noun phrase — sai). Cả hai đều là lỗi ngữ pháp cơ bản bị trừ điểm nặng.
-
----
+<!-- learning-block: because-vs-because-of-fig-anatomy -->
 
 <!-- anchor: because-vs-because-of.because-menh-de-subject-verb -->
-## BECAUSE + Mệnh đề (Subject + Verb)
+## Because + mệnh đề (chủ ngữ + động từ)
 
-"Because" là **liên từ** — nó nối hai mệnh đề.
+Because là **liên từ**, nối hai mệnh đề.
 
 ```
-[Main clause] + because + [subject] + [verb] + ...
+[Mệnh đề chính] + because + chủ ngữ + động từ
 ```
 
-- She stayed home **because** she **was** sick.
-- He failed the exam **because** he **didn't** study.
-- The event was cancelled **because** it **rained** heavily.
-- Many people struggle with English **because** the grammar **is** complex.
+- *She stayed home **because** she **was** sick.*
+- *He failed the exam **because** he **didn't** study.*
+- *Many people struggle with English **because** the grammar **is** complex.*
 
-Because có thể mở đầu câu trong IELTS Writing; viết đủ mệnh đề phụ và chính, dùng dấu phẩy khi mệnh đề phụ đứng trước:
+Because đứng đầu câu cũng đúng, kể cả trong IELTS Writing, miễn câu có đủ mệnh đề chính. Mệnh đề because đứng trước thì đặt dấu phẩy:
 
-- **Because** she **was** tired, she went to bed early.
-- **Because** the costs **were** too high, the project was abandoned.
+- ***Because** she **was** tired, she went to bed early.*
+- ***Because** the costs **were** too high, the project was abandoned.*
 
-> **Lưu ý:** Because đứng đầu câu là đúng, miễn câu có đủ mệnh đề chính. Chỉ tránh viết riêng 'Because + mệnh đề.' thành một câu (câu cụt).
-
----
+Chỉ tránh viết riêng "Because + mệnh đề." thành một câu, vì câu đó thiếu mệnh đề chính.
 
 <!-- anchor: because-vs-because-of.because-of-cum-danh-tu -->
-## BECAUSE OF + Cụm danh từ
+## Because of + cụm danh từ
 
-"Because of" là **giới từ kép** — theo sau là danh từ hoặc cụm danh từ (noun phrase).
+Because of là **giới từ hai từ**, theo sau là danh từ, cụm danh từ hoặc V-ing.
 
 ```
-[Main clause] + because of + [noun phrase]
+[Mệnh đề chính] + because of + cụm danh từ
 ```
 
-- She stayed home **because of** her **illness**.
-- He failed the exam **because of** his **lack of preparation**.
-- The event was cancelled **because of** the **heavy rain**.
-- Many people struggle with English **because of** its complex **grammar**.
+- *She stayed home **because of** her **illness**.*
+- *He failed the exam **because of** his **lack of preparation**.*
+- *The event was cancelled **because of** the **heavy rain**.*
 
-Có thể đứng đầu câu:
+Because of cũng đứng đầu câu được:
 
-- **Because of** the **traffic**, I arrived late.
-- **Because of** rising **costs**, many businesses had to close.
+- ***Because of** the **traffic**, I arrived late.*
+- ***Because of** rising **costs**, many businesses had to close.*
 
----
+Because of + V-ing đúng ngữ pháp, nhưng thường nghe cứng hơn hai cách còn lại:
+
+- *He succeeded **because of** working hard.* (đúng, hơi cứng)
+- *He succeeded **because of** his hard work.* (tự nhiên hơn)
+- *He succeeded **because** he worked hard.* (thông dụng nhất)
 
 <!-- anchor: because-vs-because-of.bang-so-sanh-truc-tiep -->
 ## Bảng so sánh trực tiếp
 
-| BECAUSE (+ clause) | BECAUSE OF (+ noun phrase) |
-|--------------------|---------------------------|
-| because it **rained** | because of the **rain** |
-| because she **was** ill | because of her **illness** |
-| because prices **increased** | because of the **price increase** |
-| because they **lacked** resources | because of the **lack of resources** |
-| because he **worked** hard | because of his **hard work** |
-| because the weather **was** bad | because of the **bad weather** |
-| because demand **fell** | because of **falling demand** |
-
----
+| because + mệnh đề | because of + cụm danh từ |
+|-------------------|--------------------------|
+| *because it rained* | *because of the rain* |
+| *because she was ill* | *because of her illness* |
+| *because prices increased* | *because of the price increase* |
+| *because they lacked resources* | *because of the lack of resources* |
+| *because the weather was bad* | *because of the bad weather* |
+| *because demand fell* | *because of falling demand* |
 
 <!-- anchor: because-vs-because-of.cach-chuyen-doi-giua-hai-cau-truc -->
 ## Cách chuyển đổi giữa hai cấu trúc
 
-Khi có động từ → chuyển thành danh từ tương ứng:
+Muốn đổi because sang because of, bạn biến động từ hoặc tính từ thành danh từ tương ứng:
 
-| Câu với BECAUSE | Câu với BECAUSE OF |
-|-----------------|-------------------|
-| because he **arrived** late | because of his **late arrival** |
-| because she **failed** | because of her **failure** |
-| because it **improved** | because of the **improvement** |
-| because they **refused** | because of their **refusal** |
-| because demand **increased** | because of the **increase in demand** |
+| because | because of |
+|---------|------------|
+| *because he arrived late* | *because of his late arrival* |
+| *because they refused* | *because of their refusal* |
+| *because demand increased* | *because of the increase in demand* |
 
-**Luyện tập chuyển đổi:**
+Ví dụ cả câu:
 
-*Because* traffic was congested, we missed the train.
-→ *Because of* the **traffic congestion**, we missed the train.
-
-*Because* the company invested wisely, it expanded rapidly.
-→ *Because of* its **wise investment**, the company expanded rapidly.
-
----
+- *Because traffic was congested, we missed the train.* → ***Because of** the **traffic congestion**, we missed the train.*
+- *Because the company invested wisely, it expanded rapidly.* → ***Because of** its **wise investment**, the company expanded rapidly.*
 
 <!-- anchor: because-vs-because-of.cac-cau-truc-nguyen-nhan-khac-can-biet -->
 ## Các cấu trúc nguyên nhân khác cần biết
 
-Khi viết IELTS, tránh lặp lại "because / because of" — thay bằng các cấu trúc sau:
+Khi viết, bạn có thể thay because, because of bằng các cách sau để bớt lặp.
 
-### + Noun phrase (giống "because of"):
-
-| Cấu trúc | Ví dụ |
-|----------|-------|
-| **due to** | The delay was **due to** bad weather. |
-| **owing to** | **Owing to** staff shortages, the service suffered. |
-| **as a result of** | **As a result of** the recession, unemployment rose. |
-| **on account of** | He was absent **on account of** illness. |
-
-### + Clause (giống "because"):
+**Đi với cụm danh từ (giống because of):**
 
 | Cấu trúc | Ví dụ |
 |----------|-------|
-| **since** | **Since** prices rose, many consumers cut back. |
-| **as** | **As** the economy weakened, spending fell. |
-| **given that** | **Given that** resources are limited, priorities must be set. |
+| due to | *The delay was **due to** bad weather.* |
+| owing to | ***Owing to** staff shortages, the service suffered.* |
+| as a result of | ***As a result of** the recession, unemployment rose.* |
+| on account of | *He was absent **on account of** illness.* |
 
-> **Lưu ý mức độ trang trọng:**
->
-> - **since / as** — trung tính, thường gặp trong writing học thuật
-> - **due to** — rất trang trọng, phổ biến trong writing
-> - **on account of** — rất trang trọng, ít dùng hơn
-> - **because** — phổ biến nhất, phù hợp cả speaking và writing
+**Đi với mệnh đề (giống because):**
 
----
+| Cấu trúc | Ví dụ |
+|----------|-------|
+| since | ***Since** prices rose, many consumers cut back.* |
+| as | ***As** it was getting late, we decided to leave.* |
+| given that | ***Given that** resources are limited, priorities must be set.* |
+
+Mức trang trọng: because dùng được ở mọi nơi. Since, as và due to hay gặp trong bài viết. Owing to và on account of trang trọng hơn và ít dùng khi nói.
 
 <!-- anchor: because-vs-because-of.loi-thuong-gap -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-Tiếng Việt chỉ có 'vì/bởi vì' cho cả danh từ lẫn mệnh đề, nên người học hay viết 'because of + mệnh đề' hoặc 'because + danh từ'.
+Tiếng Việt chỉ có "vì, bởi vì" cho cả danh từ lẫn mệnh đề, nên người học hay viết because of + mệnh đề hoặc because + danh từ.
 
-### Lỗi 1: "Because of" + mệnh đề
+<!-- learning-block: because-vs-because-of-fig-errors -->
 
-- ❌ She left early **because of** she was tired.
-- ✅ She left early **because** she was tired.
-- ✅ She left early **because of** her tiredness.
+### Lỗi 1: Because of + mệnh đề
 
-### Lỗi 2: "Because" + cụm danh từ
+- **Sai:** *She left early because of she was tired.*
+- **Đúng:** *She left early **because** she was tired.* / *She left early **because of** her tiredness.*
+- **Vì sao:** Because of là giới từ, không đi với mệnh đề có chủ ngữ và động từ.
 
-- ❌ The match was delayed **because** bad weather.
-- ✅ The match was delayed **because of** bad weather.
-- ✅ The match was delayed **because** the weather was bad.
+### Lỗi 2: Because + cụm danh từ
 
-### Lỗi 3: "Due to" + mệnh đề
+- **Sai:** *The match was delayed because bad weather.*
+- **Đúng:** *The match was delayed **because of** bad weather.* / *... **because** the weather was bad.*
+- **Vì sao:** Because là liên từ, cần một mệnh đề theo sau.
 
-- ❌ The flight was cancelled **due to** the storm was severe.
-- ✅ The flight was cancelled **due to** the severe storm.
-- ✅ The flight was cancelled **because** the storm was severe.
+### Lỗi 3: Due to + mệnh đề
 
-### Lưu ý: because of + V-ing
-
-- ✅ He succeeded **because of** working hard. (đúng ngữ pháp nhưng hơi cứng)
-- ✅ He succeeded **because of** his hard work. (noun phrase — tự nhiên hơn)
-- ✅ He succeeded **because** he worked hard. (clause — thông dụng nhất)
-
----
+- **Sai:** *The flight was cancelled due to the storm was severe.*
+- **Đúng:** *The flight was cancelled **due to** the severe storm.* / *... **because** the storm was severe.*
+- **Vì sao:** Due to cũng là giới từ, giống because of.
 
 <!-- anchor: because-vs-because-of.ung-dung-trong-ielts -->
-## Ứng dụng trong IELTS
+## Dùng trong IELTS
 
-### Writing Task 1 — mô tả xu hướng:
+### Writing Task 1 · chỉ nêu nguyên nhân khi đề cho
 
-- Nếu đề có dữ kiện xác nhận nguyên nhân: Sales increased **because** online shopping **became** more popular. Nếu biểu đồ chỉ cho xu hướng: Sales increased.
-- The decline in public transport use was partly **due to** rising fares.
-- Figures fell in 2008 **because of** the global financial crisis *(chỉ viết khi đề bài cho thông tin này)*
-- **Because** the population **grew** rapidly, demand for housing increased. *(chỉ viết khi đề bài cho thông tin này)*
+Biểu đồ thường chỉ cho số liệu, không cho lý do. Chỉ viết câu nguyên nhân khi đề bài có thông tin đó:
 
-### Writing Task 2 — phân tích nguyên nhân:
+- *The decline in public transport use was partly **due to** rising fares.*
+- *Figures fell in 2008 **because of** the global financial crisis.*
 
-- Many young people are unemployed **because** they **lack** practical skills.
-- **Because of** the high cost of living, young adults are delaying marriage.
-- Childhood obesity is rising **due to** poor diet and reduced physical activity.
-- **Since** access to technology **has become** widespread, information is more accessible than ever.
+### Writing Task 2 · phân tích nguyên nhân
 
-### Speaking Part 3 — giải thích lý do:
+- *Many young people are unemployed **because** they **lack** practical skills.*
+- ***Because of** the high cost of living, young adults are delaying marriage.*
+- ***Since** access to technology **has become** widespread, information is easier to find than ever.*
 
-- "I think people prefer city life **because** there are more job opportunities."
-- "**Because of** social media, young people feel more pressure about their appearance."
-- "Crime rates are rising in some areas **because** unemployment is high."
+### Speaking Part 3 · giải thích lý do
 
----
+- *I think people prefer city life **because** there are more job opportunities.*
+- ***Because of** social media, young people feel more pressure about their appearance.*
 
-## Bài tập luyện
+## Tự kiểm tra
 
-### Chọn BECAUSE hoặc BECAUSE OF
+<!-- learning-block: because-vs-because-of-check-1 -->
 
-1. She was promoted ___ her excellent performance.
-2. He couldn't attend ___ he was travelling abroad.
-3. The project failed ___ a lack of funding.
-4. I was nervous ___ it was my first interview.
-5. ___ the cold weather, many people stayed indoors.
-6. They cancelled the trip ___ heavy snow was forecast.
-7. She improved quickly ___ her dedication to practice.
-8. ___ studying hard, she passed with distinction.
+<!-- learning-block: because-vs-because-of-check-2 -->
 
-### Viết lại câu
+<!-- learning-block: because-vs-because-of-check-3 -->
 
-Dùng "because of" thay cho "because":
+**Câu 4. Viết lại bằng because, viết ra giấy trước rồi mới đọc đáp án.**
 
-1. She cried because she was disappointed.
-2. He left because the noise was unbearable.
-3. They succeeded because they cooperated effectively.
+*Because of rising inflation, people are spending less.*
 
-Dùng "because" thay cho "because of":
-
-4. Because of the poor weather, the match was postponed.
-5. Because of his experience, he got the job.
-6. Because of rising inflation, people are spending less.
-
-### Đáp án
-
-**Chọn:**
-
-1. because of | 2. because | 3. because of | 4. because | 5. Because of | 6. because | 7. because of | 8. Because of
-
-**Viết lại:**
-
-1. She cried **because of** her disappointment.
-2. He left **because of** the unbearable noise.
-3. They succeeded **because of** their effective cooperation.
-4. **Because** the weather **was** poor, the match was postponed.
-5. **Because** he **was** experienced, he got the job.
-6. **Because** inflation **is** rising, people are spending less.
-
----
+Đáp án: ***Because** inflation **is rising**, people are spending less.* Cụm danh từ rising inflation được mở thành mệnh đề có chủ ngữ inflation và động từ is rising.
 
 ## Tóm tắt nhanh
 
-| | BECAUSE | BECAUSE OF |
-|--|---------|------------|
-| **Theo sau** | Subject + Verb (clause) | Noun / Noun phrase |
-| **Loại từ** | Liên từ (conjunction) | Giới từ kép (preposition) |
-| **Ví dụ** | because it **rained** | because of the **rain** |
-| **Tương đương** | since, as, given that | due to, owing to, as a result of |
-
-**Kiểm tra nhanh:** Sau "because/because of" là gì?
-
-- Bổ ngữ trực tiếp là mệnh đề đầy đủ → **BECAUSE**. Động từ nằm trong mệnh đề quan hệ của cụm danh từ không quyết định lựa chọn.
-- Bổ ngữ là cụm danh từ hoặc V-ing → **BECAUSE OF**: because of the rain / missing the train / the storm that hit the coast.
+- Có chủ ngữ + động từ: **because** (cùng nhóm: since, as, given that).
+- Cụm danh từ hoặc V-ing: **because of** (cùng nhóm: due to, owing to, as a result of).
+- Mệnh đề because đứng đầu câu thì cần mệnh đề chính đi kèm và dấu phẩy.
+- Đổi qua lại bằng cách biến động từ thành danh từ: *arrived late* thành *late arrival*.
