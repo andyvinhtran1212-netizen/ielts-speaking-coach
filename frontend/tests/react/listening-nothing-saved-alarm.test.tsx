@@ -115,14 +115,20 @@ describe('ListeningTestSession >= 45s nothingSaved alarm', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
 
     // Enter an answer whose saves keep failing (400 + 1200 + 3000ms retries).
+    // Wait for the 500ms save debounce first so triedSaveAtRef is stamped deterministically.
     fireEvent.change(input, { target: { value: 'airport' } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(35000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await flushMicrotasks();
+    expect(api.patchWith).toHaveBeenCalled();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(34000); });
     expect(document.getElementById('ft-nothing-saved')).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
 
     // Advance past the 45s threshold + 10s check interval + 500ms save debounce
     // regardless of interval phase under shouldAdvanceTime: true on slow runners.
     await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+    await flushMicrotasks();
     const alarm = document.getElementById('ft-nothing-saved');
     expect(alarm).toBeTruthy();
     expect(alarm?.getAttribute('role')).toBe('alert');
@@ -175,8 +181,12 @@ describe('ListeningTestSession >= 45s nothingSaved alarm', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
     const input2 = await screen.findByLabelText('Answer 2');
     fireEvent.change(input2, { target: { value: 'station' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await flushMicrotasks();
+    expect(api.patchWith).toHaveBeenCalled();
 
     await act(async () => { await vi.advanceTimersByTimeAsync(70000); });
+    await flushMicrotasks();
     expect(document.getElementById('ft-nothing-saved')).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
   });
@@ -189,9 +199,13 @@ describe('ListeningTestSession >= 45s nothingSaved alarm', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Start test' }));
     const input = await screen.findByLabelText('Answer 1');
     fireEvent.change(input, { target: { value: 'museum' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await flushMicrotasks();
+    expect(api.patchWith).toHaveBeenCalled();
 
-    // 70s covers 500ms save debounce + 45s threshold + 10s interval period with margin for CI wall-clock jitter.
-    await act(async () => { await vi.advanceTimersByTimeAsync(70000); });
+    // 69s + 1s above covers 500ms save debounce + 45s threshold + 10s interval period with margin.
+    await act(async () => { await vi.advanceTimersByTimeAsync(69000); });
+    await flushMicrotasks();
     const alarm = document.getElementById('ft-nothing-saved');
     expect(alarm).toBeTruthy();
     expect(alarm?.textContent).toContain('CHƯA NHẬN ĐƯỢC CÂU TRẢ LỜI NÀO');
