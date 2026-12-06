@@ -197,9 +197,9 @@ Con số cũng vậy: *an 8* (eight /eɪt/), *an 18-year-old student*, *an 11-ho
 
 ### Lỗi 1: Nhìn chữ u rồi chọn an
 
-- **Sai:** *It was an unique experience.*
-- **Đúng:** *It was **a** unique experience.*
-- **Vì sao:** Unique đọc /juːˈniːk/, âm đầu /j/ là phụ âm.
+- **Sai:** *She studies at ~~an~~ university.* / *It was ~~an~~ unique experience.*
+- **Đúng:** *She studies at **a** university.* / *It was **a** unique experience.*
+- **Vì sao:** University (/ˌjuːnɪˈvɜːsəti/) và unique (/juːˈniːk/) đều bắt đầu bằng phụ âm /j/.
 
 ### Lỗi 2: Quên h câm
 
