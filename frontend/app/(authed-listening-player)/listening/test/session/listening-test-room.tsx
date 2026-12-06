@@ -98,6 +98,7 @@ export type ListeningTestRoomProps = {
   reloadFromServer(): Promise<unknown>;
   onWriteRightChange(canWrite: boolean): void;
   lease?: ListeningRoomLease;
+  nothingSavedAlarm?: { visible: boolean; onResendAll(): void };
 };
 
 const RULES_FULL = 'The recording plays once. You cannot rewind or restart it.';
@@ -143,6 +144,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     reviewQuestions, flagsReady, resumeAvailable, admissionRequired, savedAnswerCount, submitBlocked,
     session, audio, submit, renderSection, onStartFresh, onResume, onReload, onJump, onToggleFlag,
     onRetrySaves, flush, abandon, saveLocalCopy, reloadFromServer, onWriteRightChange, lease,
+    nothingSavedAlarm,
   } = props;
   const [confirmNewOpen, setConfirmNewOpen] = useState(false);
 
@@ -248,6 +250,12 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
       </li>)}</ul>
     </section> : null}
     <div className="ielts-test-paper" id="listening-paper">{renderSection(activeSection)}</div>
+    {nothingSavedAlarm?.visible ? (
+      <p className="ft-nothing-saved" id="ft-nothing-saved" role="alert" aria-live="assertive">
+        ⚠ MÁY CHỦ CHƯA NHẬN ĐƯỢC CÂU TRẢ LỜI NÀO của bạn. Nếu để nguyên, bài này sẽ bị chấm 0. BÁO GIÁM THỊ NGAY và đừng đóng tab.{' '}
+        <button className="ft-unsaved-retry" type="button" onClick={nothingSavedAlarm.onResendAll}>Gửi lại toàn bộ</button>
+      </p>
+    ) : null}
     {submitBlocked ? <p className="ft-nothing-saved" role="alert">{submitBlocked}{unsavedList.length || lease?.stopped ? <button className="ft-unsaved-retry" type="button" onClick={onRetrySaves}>Retry</button> : null}</p> : null}
   </div>;
 

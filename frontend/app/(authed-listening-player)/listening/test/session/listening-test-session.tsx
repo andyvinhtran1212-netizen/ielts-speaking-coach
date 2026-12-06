@@ -11,9 +11,11 @@ import { examResultNextStepSummaryVi, examResultOutcomes } from '@/lib/exam-resu
 import { fetchNextListeningTest, type NextListeningTestLink } from '@/lib/next-library-item.mjs';
 import {
   createListeningSaveCoordinator,
+  isListeningNothingSavedOverdue,
   isPracticeListeningTest,
   listeningAudioPolicy,
   listeningSubmitOutcome,
+  LISTENING_NOTHING_SAVED_CHECK_MS,
   listeningAnswersFromRows,
   listeningDictationHref,
   listeningInlineTokens,
@@ -510,6 +512,10 @@ export function ListeningTestSession() {
   const [result, setResult] = useState<any>(null);
   const [submitOpen, setSubmitOpen] = useState(false);
   const [submitBlocked, setSubmitBlocked] = useState('');
+  const [nothingSavedVisible, setNothingSavedVisible] = useState(false);
+  const triedSaveAtRef = useRef<number | null>(null);
+  const serverHasOneRef = useRef(false);
+  const nothingReportedRef = useRef(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -730,6 +736,7 @@ export function ListeningTestSession() {
     // 404 is "legacy" only for an attempt the server never marked guarded.
     if ((notFound || !token) && (target.write_guarded || canonical.write_guarded)) throw new Error('lease-unavailable-for-guarded-attempt');
     const stored = listeningAnswersFromRows(canonical.answers);
+    if (stored.size > 0) { serverHasOneRef.current = true; setNothingSavedVisible(false); }
     const copy: any = readLocalCopy(storage, scope);
     if (!token) {
       // Legacy attempt (FR-001): the unguarded replay of EXAMLISTENT-0070 FR-014.
@@ -800,20 +807,25 @@ export function ListeningTestSession() {
 
   const saveAnswer = useCallback(async (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
     if (!attempt) return null;
+    if (triedSaveAtRef.current === null) triedSaveAtRef.current = Date.now();
     const path = `/api/listening/tests/attempts/${encodeURIComponent(attempt.attempt_id)}/answers`;
     const body = { q_num: qNum, user_answer: value };
-    return coreOperationRequest({
+    const reply = await coreOperationRequest({
       accountId: user?.id, method: 'PATCH', path, input: body, slot: String(qNum),
       acknowledged: (reply: any) => reply?.attempt_id === attempt.attempt_id,
     }, (headers: Record<string, string>) => window.api.patchWith(
       path, body, headers, { keepalive: !!options.keepalive, signal: options.signal, noRedirect: true },
     ));
+    serverHasOneRef.current = true;
+    setNothingSavedVisible(false);
+    return reply;
   }, [attempt, user?.id]);
 
   // EXAMLISTENT-0070 FR-009/FR-014 (flag on only): the same save; its ack
   // branch records the acked value and "Saved at", a 401 opens "Sign in again".
   const saveGuarded = useCallback(async (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
     if (!attempt) return null;
+    if (triedSaveAtRef.current === null) triedSaveAtRef.current = Date.now();
     const path = `/api/listening/tests/attempts/${encodeURIComponent(attempt.attempt_id)}/answers`;
     for (let round = 0; round < 4; round += 1) {
       const lease = leaseRef.current;
@@ -822,12 +834,15 @@ export function ListeningTestSession() {
       if (divergencesRef.current.some((item) => item.q === qNum)) throw Object.assign(new Error('answer_conflict'), { status: 409, detail: { reason: 'answer_conflict' } });
       const body = guardedSaveBody({ qNum, value, base: ackedRef.current.get(qNum) ?? null, token: lease.token });
       try {
-        return await coreOperationRequest({
+        const reply = await coreOperationRequest({
           accountId: user?.id, method: 'PATCH', path, input: body, slot: String(qNum),
           acknowledged: (reply: any) => reply?.attempt_id === attempt.attempt_id,
         }, (headers: Record<string, string>) => window.api.patchWith(
           path, body, headers, { keepalive: !!options.keepalive, signal: options.signal, noRedirect: true },
         ));
+        serverHasOneRef.current = true;
+        setNothingSavedVisible(false);
+        return reply;
       } catch (caught: any) {
         const verdict = classifyLeaseError(caught);
         if (verdict.kind === 'expired') { await renewLease(); continue; }
@@ -850,6 +865,7 @@ export function ListeningTestSession() {
   }, [attempt, markLeaseLost, renewLease, setDivergenceList, user?.id]);
 
   const saveAnswerInRoom = useCallback((qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
+    if (attempt && triedSaveAtRef.current === null) triedSaveAtRef.current = Date.now();
     const request = (async () => {
       if (leaseStateRef.current === 'pending') await leaseReadyRef.current.promise;
       // The lease could not be taken (network): a retriable failure, never an unguarded write.
@@ -900,6 +916,74 @@ export function ListeningTestSession() {
     };
   }, [attempt?.attempt_id, phase === 'results' || phase === 'sealed', saveAnswer, examRoom, saveAnswerInRoom]);
 
+  const reportNothingSaved = useCallback(() => {
+    if (nothingReportedRef.current || !attempt || params?.adminPreview) return;
+    nothingReportedRef.current = true;
+    try {
+      const apiBase = typeof (window.api as any)?.base === 'string' ? (window.api as any).base : '';
+      void window.fetch(`${apiBase}/api/error-logs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          level: 'error',
+          source: 'frontend',
+          message: 'MOCK/LISTENING: no answer save has reached the server',
+          url: window.location.pathname + window.location.search,
+          user_agent: navigator.userAgent,
+          extra: {
+            attempt_id: attempt.attempt_id,
+            answers_held_locally: answersRef.current.size,
+            seconds_since_first_try: Math.round((Date.now() - (triedSaveAtRef.current ?? Date.now())) / 1000),
+          },
+        }),
+      }).catch(() => {});
+    } catch { /* logging must never interrupt a live exam */ }
+  }, [attempt, params?.adminPreview]);
+
+  const resendEverything = useCallback(() => {
+    setRoomNotice('');
+    if (examRoom && leaseStateRef.current === 'failed') {
+      if (leaseRetryRef.current) { clearTimeout(leaseRetryRef.current); leaseRetryRef.current = null; }
+      if (leaseOnlineRef.current) { window.removeEventListener('online', leaseOnlineRef.current); leaseOnlineRef.current = null; }
+      leaseFailuresRef.current = 0; setLeaseStopped(false);
+      leaseStateRef.current = 'pending';
+      let resolve: () => void = () => {};
+      leaseReadyRef.current = { promise: new Promise<void>((done) => { resolve = done; }), resolve };
+      void applyLeaseRef.current(true);
+    }
+    coordinatorRef.current?.retryFailed?.();
+    const pendingSnapshot: Map<number, string> | undefined = coordinatorRef.current?.snapshot?.();
+    for (const qNum of [...answersRef.current.keys()].sort((a, b) => a - b)) {
+      if (!pendingSnapshot?.has(qNum)) {
+        coordinatorRef.current?.update?.(qNum, answersRef.current.get(qNum) ?? '');
+      }
+    }
+  }, [examRoom]);
+
+  useEffect(() => {
+    if (!attempt || params?.adminPreview || !['inprogress', 'submitting'].includes(phase)) {
+      setNothingSavedVisible(false);
+      return undefined;
+    }
+    const tick = () => {
+      const overdue = isListeningNothingSavedOverdue({
+        triedSaveAt: triedSaveAtRef.current,
+        serverHasOne: serverHasOneRef.current,
+        submitting: phase === 'submitting',
+        adminPreview: !!params?.adminPreview,
+        now: Date.now(),
+      });
+      if (!overdue) {
+        setNothingSavedVisible(false);
+        return;
+      }
+      reportNothingSaved();
+      setNothingSavedVisible(true);
+    };
+    const timer = setInterval(tick, LISTENING_NOTHING_SAVED_CHECK_MS);
+    return () => clearInterval(timer);
+  }, [attempt, params?.adminPreview, phase, reportNothingSaved]);
+
   const resolveAudioOffset = useCallback(async (nextAttempt: Attempt, nextTest: ListeningTest | null) => {
     const hook = (window as any).MockHook;
     if (params?.sittingId && typeof hook?.sectionElapsedSeconds === 'function') {
@@ -944,6 +1028,12 @@ export function ListeningTestSession() {
       if (nextAttempt.write_guarded) setExamRoom(true);
     } else leaseStateRef.current = 'idle';
     answersRef.current = restored;
+    triedSaveAtRef.current = null;
+    nothingReportedRef.current = false;
+    // Seed from the resume payload: existing server answers prove the server
+    // holds this learner's work so a transient failure later does not raise a false zero-grade alarm.
+    serverHasOneRef.current = Array.isArray(nextAttempt.answers) && nextAttempt.answers.length > 0;
+    setNothingSavedVisible(false);
     setAnswers(new Map(restored)); setResult(null); setSubmitOpen(false); setSubmitBlocked('');
     setRoomSubmit({ outcome: 'idle', message: null });
     setPlaying(false); setPlaybackStarted(false); setAudioEnded(false); setAudioError('');
@@ -1535,6 +1625,7 @@ export function ListeningTestSession() {
     const canonical = normalizeListeningResume(payload);
     if (!canonical || canonical.attempt_id !== attempt.attempt_id) return;
     const restored = listeningAnswersFromRows(canonical.answers);
+    if (restored.size > 0) { serverHasOneRef.current = true; setNothingSavedVisible(false); }
     ackedRef.current = new Map(restored);
     answersRef.current = restored;
     setAnswers(new Map(restored));
@@ -1675,6 +1766,7 @@ export function ListeningTestSession() {
       saveLocalCopy={saveRoomLocalCopy}
       reloadFromServer={reloadRoomFromServer}
       onWriteRightChange={onRoomWriteRight}
+      nothingSavedAlarm={{ visible: nothingSavedVisible, onResendAll: resendEverything }}
     />;
   }
 
@@ -1750,6 +1842,7 @@ export function ListeningTestSession() {
             </div>;
           })}</div>
           {saveStates.size ? <p className="ft-unsaved-note" role="status">{unsavedPending ? `Saving ${unsavedPending} answers. ` : ''}{unsavedRetrying ? `Retrying ${unsavedRetrying} answers. ` : ''}{unsavedFailed ? `${unsavedFailed} answers have not been saved to the server.` : 'Keep this tab open until saving finishes.'}{unsavedFailed ? <button className="ft-unsaved-retry" type="button" onClick={() => coordinatorRef.current?.retryFailed?.()}>Retry</button> : null}</p> : null}
+          {nothingSavedVisible ? <p className="ft-nothing-saved" id="ft-nothing-saved" role="alert" aria-live="assertive">⚠ MÁY CHỦ CHƯA NHẬN ĐƯỢC CÂU TRẢ LỜI NÀO của bạn. Nếu để nguyên, bài này sẽ bị chấm 0. BÁO GIÁM THỊ NGAY và đừng đóng tab. <button className="ft-unsaved-retry" type="button" onClick={resendEverything}>Gửi lại toàn bộ</button></p> : null}
           {submitBlocked ? <p className="ft-nothing-saved" role="alert">{submitBlocked}</p> : null}
           {!params?.adminPreview ? <AttemptReviewFlagStatus ready={flagApi.ready} states={flagApi.states} error={flagApi.error} onRetry={flagApi.retry} /> : null}
           <div className="listening-next-submit-row"><button className="listening-next-nav-btn" type="button" disabled={currentQuestion === Number(allQuestions[0]?.question?.q_num)} onClick={() => moveQuestion(-1)}>‹ Previous</button><label className="listening-next-review"><input type="checkbox" checked={currentQuestion != null && reviewQuestions.has(currentQuestion)} disabled={currentQuestion == null || phase !== 'inprogress' || (!params?.adminPreview && !flagApi.ready)} onChange={() => { if (currentQuestion != null) toggleFlag(currentQuestion); }} /> Review</label><button className="listening-next-nav-btn" type="button" disabled={currentQuestion === Number(allQuestions.at(-1)?.question?.q_num)} onClick={() => moveQuestion(1)}>Next ›</button>{params?.adminPreview ? <a className="btn-submit-final" href={`/listening/review?admin_test_id=${encodeURIComponent(testData.id)}`}>Review answers</a> : !params?.mockEmbed ? <button className="btn-submit-final" id="btn-submit" type="button" disabled={phase === 'submitting'} onClick={() => setSubmitOpen(true)}>{phase === 'submitting' ? 'Submitting…' : 'Submit answers'}</button> : null}</div>
