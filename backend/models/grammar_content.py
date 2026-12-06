@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 GrammarArticleStatus = Literal["complete", "updating", "draft"]
@@ -73,6 +73,11 @@ class GrammarArticleDocument(GrammarArticleDocumentBase):
 
     related_pages: list[GrammarArticleRef]
     next_articles: list[GrammarArticleRef]
+    prerequisite_articles: list[GrammarArticleRef] = Field(default_factory=list)
+    group_number: int | None = None
+    group_article_number: int | None = None
+    group_slug: str | None = None
+    group_title: str | None = None
     prev_article: GrammarArticleSummary | None = None
     next_article: GrammarArticleSummary | None = None
 

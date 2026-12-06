@@ -241,6 +241,65 @@ def render_learning_block(block: dict, *, article_slug: str, figure_number: int 
     return f"{common}{header}{body}</section>"
 
 
+_CHECK_SECTION_RE = re.compile(
+    r'(<h2\b[^>]*\bid="tu-kiem-tra"[^>]*>.*?</h2>)(.*?)(?=(?:<a\s+id="[^"]+"\s+class="grammar-anchor"\s*></a>\s*)*<h2\b|\Z)',
+    re.DOTALL,
+)
+_CHECK_BLOCK_SEQ_RE = re.compile(
+    r'(?:<section class="gw-lab gw-lab--check"[\s\S]*?</section>\s*)+',
+)
+_OPEN_ANSWER_RE = re.compile(
+    r'<p>(?:<strong>\s*(?:Đáp án(?:\s+gợi\s+ý)?|Gợi ý)\s*(?::\s*</strong>|</strong>\s*:)|(?:Đáp án(?:\s+gợi\s+ý)?|Gợi ý)\s*:).*?</p>(?:\s*<(?:ol|ul)>.*?</(?:ol|ul)>)?',
+    re.DOTALL,
+)
+
+
+def enhance_self_check_section(html: str, *, article_slug: str) -> str:
+    """Group `Tự kiểm tra` microchecks for batch grading and wrap open-ended answers.
+
+    Prechecks outside `#tu-kiem-tra` keep their single-click grading behavior.
+    Inside `#tu-kiem-tra`, check cards are wrapped in `.gw-check-cluster` with
+    "Kiểm tra" / "Làm lại" controls, and `Đáp án:` / `Gợi ý:` blocks are
+    wrapped behind a "Xem đáp án" disclosure button.
+    """
+    slug_attr = escape(article_slug, quote=True)
+
+    def transform_section(section_match: re.Match) -> str:
+        heading, body = section_match.group(1), section_match.group(2)
+
+        def wrap_checks(check_match: re.Match) -> str:
+            items_html = check_match.group(0).strip()
+            return (
+                '<div class="gw-check-cluster" data-check-cluster="tu-kiem-tra">'
+                f'<div class="gw-check-cluster-items">{items_html}</div>'
+                '<div class="gw-check-cluster-controls">'
+                '<button type="button" class="gw-cluster-submit">Kiểm tra</button>'
+                '<button type="button" class="gw-cluster-retry" hidden>Làm lại</button>'
+                '<p class="gw-cluster-status" role="status" aria-live="polite"></p>'
+                '</div></div>\n'
+            )
+
+        updated = _CHECK_BLOCK_SEQ_RE.sub(wrap_checks, body, count=1)
+
+        answer_index = 0
+
+        def wrap_open_answer(ans_match: re.Match) -> str:
+            nonlocal answer_index
+            answer_index += 1
+            answer_id = f"{slug_attr}-open-answer-{answer_index}"
+            return (
+                f'<div class="gw-open-answer" data-open-answer="{answer_index}">'
+                f'<button type="button" class="gw-open-answer-toggle" aria-expanded="false" aria-controls="{answer_id}">Xem đáp án</button>'
+                f'<div id="{answer_id}" class="gw-open-answer-body" hidden>{ans_match.group(0)}</div>'
+                '</div>'
+            )
+
+        updated = _OPEN_ANSWER_RE.sub(wrap_open_answer, updated)
+        return f"{heading}{updated}"
+
+    return _CHECK_SECTION_RE.sub(transform_section, html, count=1)
+
+
 def inject_learning_blocks(html: str, blocks: list[dict], *, article_slug: str) -> str:
     """Replace known markers in rendered Markdown; leave no executable input."""
     by_id = {block["id"]: block for block in blocks}

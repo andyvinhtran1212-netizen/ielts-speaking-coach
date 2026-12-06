@@ -44,6 +44,15 @@
   color: var(--av2-muted);
 }
 
+.prereqs.prereqs {
+  margin: var(--av2-space-2) 0 0;
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-15);
+  color: var(--av2-muted);
+}
+.prereqs a { color: var(--av2-link); }
+.prereqs a:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
+
 .save { margin-top: var(--av2-space-4); font-family: var(--av2-font-sans); font-size: var(--av2-fs-15); }
 .save:empty { display: none; }
 .saveNote.saveNote { margin: 0; color: var(--av2-ink); }
