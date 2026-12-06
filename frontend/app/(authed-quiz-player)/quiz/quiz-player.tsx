@@ -849,7 +849,7 @@ export function QuizPlayer() {
               </div>
             ) : null}
             <div className="qz-actions">
-              {area.lessonBackHref ? <a className="av-button av-button-primary" href={area.lessonBackHref}>Về bài giảng</a> : null}
+              {area.lessonBackHref ? <a className="av-button av-button-primary" href={area.lessonBackHref}>{area.lessonBackLabel}</a> : null}
               <a className={area.lessonBackHref ? 'av-button av-button-secondary' : 'av-button av-button-primary'} href={area.backHref}>{area.summaryBackLabel}</a>
               <a className="av-button av-button-secondary" href={area.statsHref}>📊 Thống kê của tôi</a>
             </div>
