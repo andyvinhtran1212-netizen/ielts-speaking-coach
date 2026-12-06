@@ -917,8 +917,15 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
             error_code = str(error_code or "internal_error")[:100]
             safe_path, _ = _safe_error_request_context(request)
             if _handled_5xx_log_allowed(error_code, safe_path):
+                is_expected_gate = exc.status_code == 503 and (
+                    error_code == "feature_disabled"
+                    or (
+                        error_code == "feature_unavailable"
+                        and safe_path == "/admin/vocabulary/curated-availability"
+                    )
+                )
                 payload = {
-                    "level":      "warning" if exc.status_code == 503 and error_code == "feature_disabled" else "error",
+                    "level":      "warning" if is_expected_gate else "error",
                     "source":     "backend",
                     "message":    f"HTTP {exc.status_code} {error_code}",
                     "url":        safe_path,

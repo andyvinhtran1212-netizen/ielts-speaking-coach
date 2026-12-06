@@ -177,6 +177,24 @@ def test_feature_disabled_aliases_stay_sanitized_errors(payloads, key):
     assert payloads[0]["message"] == "HTTP 503 internal_error"
 
 
+@pytest.mark.parametrize(("route_path", "level"), [
+    ("/admin/vocabulary/curated-availability", "warning"),
+    ("/admin/vocabulary/editorial/units", "error"),
+])
+def test_curated_availability_probe_503_feature_unavailable_is_warning(payloads, route_path, level):
+    detail = {"error_code": "feature_unavailable", "message": "Công cụ Vocabulary Curated chưa sẵn sàng."}
+    request = _req(path=route_path, concrete=route_path)
+    request.state.request_id = "k-g4-9-probe"
+    resp = _handle(HTTPException(503, detail), request)
+
+    assert resp.status_code == 503
+    assert json.loads(resp.body) == {"detail": detail}
+    assert len(payloads) == 1
+    assert payloads[0]["level"] == level
+    assert payloads[0]["message"] == "HTTP 503 feature_unavailable"
+    assert payloads[0]["url"] == route_path
+
+
 def test_failing_insert_keeps_the_same_503(live_activate_rate_limit, monkeypatch, caplog):
     baseline = _activate()
 

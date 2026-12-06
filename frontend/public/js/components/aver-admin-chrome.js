@@ -908,6 +908,20 @@ export class AverAdminChrome extends HTMLElement {
     const badge = this.shadowRoot?.querySelector('[data-curated-availability]');
     if (!badge) return;
     const signal = this._abortController?.signal;
+    const details = badge.closest('details');
+    const active = this._normalizeActive(this.getAttribute('active'));
+    // Defer the availability probe on non-Vocab pages while "Thí điểm & QA" stays
+    // collapsed so normal admin navigation never triggers unnecessary 503 probes.
+    const needed = !details || details.open || active === 'vocab' || Boolean(this._curatedAvailability);
+    if (!needed) {
+      if (!details.dataset.curatedToggleBound) {
+        details.dataset.curatedToggleBound = '1';
+        details.addEventListener('toggle', () => {
+          if (details.open) this._updateCuratedAvailability();
+        }, signal ? { signal } : undefined);
+      }
+      return;
+    }
     let tries = 0;
     const tick = async () => {
       if (signal?.aborted || !this.isConnected || !badge.isConnected) return;

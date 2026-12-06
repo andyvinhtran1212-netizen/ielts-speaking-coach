@@ -47,16 +47,24 @@ it('shows a visible lookup failure without inventing a missing-schema result', a
   expect(screen.queryByText('Chưa khả dụng')).toBeNull();
 });
 
-it('shares a pending lookup across redraws on non-Vocab pages', async () => {
+it('defers lookup on non-Vocab pages until Thí điểm & QA expands, then shares across redraws', async () => {
   let reject!: (reason: unknown) => void;
   const getWith = vi.fn(() => new Promise<{ available: boolean }>((_resolve, fail) => { reject = fail; }));
   (window as any).api = { getWith };
   const chrome = document.createElement('aver-admin-chrome');
   chrome.setAttribute('active', 'overview');
   document.body.append(chrome);
-  await waitFor(() => expect(getWith).toHaveBeenCalledTimes(1));
   chrome.setAttribute('active', 'grammar');
   chrome.setAttribute('active', 'users');
+  await waitFor(() => expect(chrome.shadowRoot!.querySelector('details [data-curated-availability]')).toBeTruthy());
+  expect(getWith).not.toHaveBeenCalled();
+
+  const details = chrome.shadowRoot!.querySelector('[data-curated-availability]')!.closest('details') as HTMLDetailsElement;
+  details.open = true;
+  details.dispatchEvent(new Event('toggle'));
+  await waitFor(() => expect(getWith).toHaveBeenCalledTimes(1));
+
+  chrome.setAttribute('active', 'error-logs');
   reject({ status: 503, detail: { error_code: 'feature_unavailable' } });
   await waitFor(() => expect(chrome.shadowRoot!.querySelector('[data-curated-availability]')?.textContent).toBe('Chưa khả dụng'));
   expect(getWith).toHaveBeenCalledTimes(1);
