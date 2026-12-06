@@ -497,6 +497,8 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
     ['exam-content-library.tsx (backend test read)', 'frontend/app/(authed-admin)/(mock-exams)/admin/mock-exams/exam-content-library.tsx'],
     ['non-UI script under frontend/lib', 'frontend/lib/build-script.sh'],
     ['frontend/tests/fixtures/data.json', 'frontend/tests/fixtures/data.json'],
+    ['backend/content/_groups.yaml', 'backend/content/_groups.yaml'],
+    ['backend/content/feedback-anchor-mapping.yaml', 'backend/content/feedback-anchor-mapping.yaml'],
     ['specs/README.md', 'specs/README.md'],
     ['specs/_meta/rules.md', 'specs/_meta/rules.md'],
     ['specs/_templates/spec.md', 'specs/_templates/spec.md'],
@@ -519,6 +521,31 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
       }
     });
   }
+
+  test('runs targeted grammar/anchor pytest only when topic push changes solely backend/content/*/*.md (plus safe skip paths)', () => {
+    const { temp, main, env, git, commitFiles, resetMarkers, pytestMarker } = setupFastPathRepo();
+    try {
+      commitFiles({
+        'backend/tests/test_grammar_learning_blocks.py': 'def test_ok(): pass\n',
+        'backend/tests/test_anchor_drift.py': 'def test_anchor(): pass\n',
+      }, 'seed grammar tests');
+      git(main, 'push', 'origin', 'HEAD:staging');
+      git(main, 'fetch', 'origin', 'staging');
+      git(main, 'checkout', '-qb', 'topic/grammar-md-only');
+      commitFiles({
+        'backend/content/foundations/articles.md': '# Articles\n',
+        'docs/TEST_INVARIANT_LEDGER.md': '# Ledger\n',
+      }, 'grammar md + ledger');
+      resetMarkers();
+      const out = execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/grammar-md-only'], {
+        cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.match(out, /running targeted grammar\/anchor pytest \(2 file\(s\)\)/);
+      assert.equal(existsSync(pytestMarker), true);
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  });
 
   test('fails closed for staging/main pushes, tags, deletes, PREPUSH_FORCE=1, and direct empty stdin', () => {
     const { temp, main, env, git, commitFiles, resetMarkers, pytestMarker } = setupFastPathRepo();
