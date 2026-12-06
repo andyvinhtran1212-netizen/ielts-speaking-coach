@@ -157,7 +157,7 @@ Chú ý **not as … as** và **less … than**: cả hai đảo chiều so vớ
 <!-- anchor: comparison-structures-in-reading.multiples -->
 ## Gấp bội và mức độ thay đổi
 
-- **Gấp bội:** *twice as many as, three times as high as, doubled, tripled*. *Three times higher than* cũng hay gặp, trong bài thi thường được hiểu là gấp ba; muốn chắc thì dùng *three times as high as*.
+- **Gấp bội:** *twice as many as, three times as high as, doubled, tripled*. *Three times higher than* dễ gây hiểu nhầm giữa gấp ba và cao hơn ba lần mốc; cách diễn đạt rõ cho tỉ lệ 30 so với 10 là *three times as high as* hoặc *200% higher than*.
 - **Mức độ thay đổi:** *rose slightly / sharply / dramatically*; *a marginal increase* khác *a substantial increase*.
 - **Tương đương:** *as high as, comparable to, on a par with, similar to*.
 

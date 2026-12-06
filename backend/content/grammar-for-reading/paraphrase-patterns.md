@@ -134,7 +134,7 @@ learning_blocks:
     kind: microcheck
     eyebrow: Tự kiểm tra · câu 3
     title: Trùng chữ, khác ý
-    prompt: "Bài: Only a minority of the students surveyed used the library every week. Câu hỏi: Most of the students surveyed visited the library weekly. Kết luận nào đúng?"
+    prompt: "Bài: Only a minority of the students surveyed used the library every week. Câu hỏi: Most of the students surveyed used the library weekly. Kết luận nào đúng?"
     options:
       - text: Cùng ý, vì gần như mọi chữ đều trùng.
         feedback: Chưa đúng. Trùng chữ không chứng minh trùng nghĩa.

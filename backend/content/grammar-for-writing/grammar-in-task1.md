@@ -249,7 +249,7 @@ Nối các bước bằng từ chỉ trình tự: *first, next, then, after that
 | (not) as … as | *Sales were **not as high as** in 2015.* |
 | twice / three times as … as | *Imports were **twice as high as** exports.* |
 
-*Three times higher than* cũng hay gặp, trong bài thi thường được hiểu là gấp ba; muốn chắc thì dùng *three times as high as*.
+Tránh *three times higher than* vì cụm này dễ gây hiểu nhầm giữa gấp ba và cao hơn ba lần mốc. Khi so sánh 30 với 10 (số tự đặt), viết *three times as high as* hoặc *200% higher than*.
 
 Dùng **that of / those of** (hoặc **that for**) để tránh lặp danh từ: *The rate for men was higher than **that for** women.*
 
