@@ -15,6 +15,7 @@ import {
   normalizeRosterPayload,
   normalizeStudentOptions,
   rosterSummary,
+  selectProgressRows,
   selectRoster,
   validateLessonDraft,
 } from '@/lib/admin-class-detail-model.mjs';
@@ -28,6 +29,7 @@ import type {
   LessonDraft,
   Member,
   ProgressPayload,
+  ProgressRow,
   SkillProgress,
   StudentOption,
   RosterPayload,
@@ -127,6 +129,8 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
   const [progress, setProgress] = useState<ProgressPayload | null>(null);
   const [progressLoading, setProgressLoading] = useState(false);
   const [progressError, setProgressError] = useState<string | null>(null);
+  const [progressSort, setProgressSort] = useState<'default' | 'missing_desc' | 'activity_desc' | 'activity_asc'>('default');
+  const [progressFilter, setProgressFilter] = useState<'all' | 'unsubmitted'>('all');
   const [homeworkRefreshKey, setHomeworkRefreshKey] = useState(0);
   const [markingAssignment, setMarkingAssignment] = useState<SubmissionAssignment | null>(null);
   const [markingStudent, setMarkingStudent] = useState<SubmissionStudent | null>(null);
@@ -202,6 +206,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
     setRosterError(null); setCoursesError(null); setLessonsError(null); setProgressError(null);
     setLessonsLoading(false); setProgressLoading(false);
     setSearch(''); setAccount('all');
+    setProgressSort('default'); setProgressFilter('all');
     const params = new URLSearchParams(window.location.search);
     const requestedTab = params.get('tab');
     const assignmentId = params.get('assignment_id');
@@ -259,6 +264,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
 
   const members = roster?.members || [];
   const visibleMembers = useMemo(() => selectRoster(members, { search, account }) as Member[], [members, search, account]);
+  const visibleProgress = useMemo(() => selectProgressRows(progress?.students, { sort: progressSort, filter: progressFilter }) as ProgressRow[], [progress?.students, progressSort, progressFilter]);
   const summary = useMemo(() => rosterSummary(members), [members]);
   const course = courses.find((item) => item.id === roster?.cohort.course_id) || null;
   const selectedStudentRow = students.find((student) => student.id === selectedStudent) || null;
@@ -574,15 +580,38 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
           {progressError && <div className={progress ? 'acd-warning' : 'acd-state is-error'} role="alert"><strong>Không đọc được tiến độ mới nhất</strong><span>{progressError}{progress ? ' Bảng dưới đây là ảnh chụp lần tải trước.' : ''}</span><button className="adm-btn-secondary" type="button" onClick={() => void loadProgress()} disabled={busy || progressLoading}>Thử lại</button></div>}
           {progress?.degraded.length ? <div className="acd-warning" role="alert">{progress.degraded.includes('homework_stale') && 'Cột bài tập có thể chưa cập nhật một số bài nộp mới nhất. '}{progress.degraded.filter((item) => item !== 'homework_stale').length > 0 && `Không đọc được: ${progress.degraded.filter((item) => item !== 'homework_stale').join(', ')}.`}</div> : null}
           {progressLoading && !progress ? <EmptyState title="Đang tính tiến độ…" text="Đang đối chiếu dữ liệu bốn kỹ năng và sổ bài tập." /> : progress && !progress.students.length ? <EmptyState title="Chưa có dữ liệu tiến độ" text="Lớp chưa có học viên trong sổ điểm danh." /> : progress ? (
-            <div className="acd-table-scroll" tabIndex={0} role="region" aria-label="Bảng tiến độ bốn kỹ năng, có thể cuộn ngang"><table className="acd-table acx-progress-table"><thead><tr><th>Học viên</th>{SKILLS.map((skill) => <th key={skill}>{SKILL_LABEL[skill]}</th>)}<th>Nộp đúng hạn</th><th>Hoạt động gần nhất</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>
-              {progress.students.map((row) => <tr key={row.student_id}>
-                <td><div className="acx-person"><strong>{row.name}</strong><span className={row.activated ? 'is-active' : 'is-warning'}>{row.activated ? row.student_code || 'Đã kích hoạt' : 'Chưa kích hoạt'}</span></div></td>
-                {SKILLS.map((skill) => <td key={skill}><SkillCell value={row.skills[skill]} target={row.target_band} /></td>)}
-                <td>{row.homework == null ? <span className="acd-unknown">Không đọc được</span> : row.homework.on_time_pct == null ? <span className="acd-muted">Chưa có bài nộp</span> : <div className="acx-punctual"><strong>{row.homework.on_time_pct}%</strong>{row.homework.missing > 0 && <span>{row.homework.missing} chưa nộp</span>}</div>}</td>
-                <td>{formatActivity(latestSkillActivity(row.skills))}</td>
-                <td><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => { const member = members.find((item) => item.student_id === row.student_id); openStudentWork({ student_id: row.student_id, name: row.name, student_code: row.student_code, user_id: member?.user_id || null }); }} disabled={busy}>Xem bài</button></td>
-              </tr>)}
-            </tbody></table></div>
+            <>
+              <div className="acx-roster-toolbar">
+                <Field label="Sắp xếp"><select value={progressSort} onChange={(event) => setProgressSort(event.target.value as 'default' | 'missing_desc' | 'activity_desc' | 'activity_asc')} disabled={busy}><option value="default">Thứ tự sổ điểm danh</option><option value="missing_desc">Chưa nộp nhiều nhất</option><option value="activity_desc">Hoạt động gần nhất</option><option value="activity_asc">Lâu chưa hoạt động nhất</option></select></Field>
+                <Field label="Bài tập"><select value={progressFilter} onChange={(event) => setProgressFilter(event.target.value as 'all' | 'unsubmitted')} disabled={busy}><option value="all">Tất cả học viên</option><option value="unsubmitted">Chưa nộp bài</option></select></Field>
+                <span>{visibleProgress.length.toLocaleString('vi-VN')} / {progress.students.length.toLocaleString('vi-VN')} học viên</span>
+              </div>
+              {!visibleProgress.length ? (
+                progressFilter === 'unsubmitted' && (progress.degraded.includes('homework') || progress.students.every((row) => row.homework == null)) ? (
+                  <EmptyState
+                    title="Không lọc được trạng thái chưa nộp"
+                    text="Dữ liệu bài tập đang bị gián đoạn nên chưa thể xác định học viên nào chưa nộp bài."
+                    action={<div className="acx-row-actions"><button className="adm-btn-secondary" type="button" onClick={() => setProgressFilter('all')}>Hiện tất cả</button><button className="adm-btn-secondary" type="button" onClick={() => void loadProgress()} disabled={busy || progressLoading}>Thử lại</button></div>}
+                  />
+                ) : (
+                  <EmptyState
+                    title="Không có học viên chưa nộp bài"
+                    text="Tất cả học viên trong lớp hiện không có bài giao nào chưa nộp."
+                    action={<button className="adm-btn-secondary" type="button" onClick={() => setProgressFilter('all')}>Hiện tất cả</button>}
+                  />
+                )
+              ) : (
+                <div className="acd-table-scroll" tabIndex={0} role="region" aria-label="Bảng tiến độ bốn kỹ năng, có thể cuộn ngang"><table className="acd-table acx-progress-table"><thead><tr><th>Học viên</th>{SKILLS.map((skill) => <th key={skill}>{SKILL_LABEL[skill]}</th>)}<th>Nộp đúng hạn</th><th>Hoạt động gần nhất</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>
+                  {visibleProgress.map((row) => <tr key={row.student_id}>
+                    <td><div className="acx-person"><strong>{row.name}</strong><span className={row.activated ? 'is-active' : 'is-warning'}>{row.activated ? row.student_code || 'Đã kích hoạt' : 'Chưa kích hoạt'}</span></div></td>
+                    {SKILLS.map((skill) => <td key={skill}><SkillCell value={row.skills[skill]} target={row.target_band} /></td>)}
+                    <td>{row.homework == null ? <span className="acd-unknown">Không đọc được</span> : row.homework.on_time_pct == null ? <span className="acd-muted">Chưa có bài nộp</span> : <div className="acx-punctual"><strong>{row.homework.on_time_pct}%</strong>{row.homework.missing > 0 && <span>{row.homework.missing} chưa nộp</span>}</div>}{row.homework != null && row.homework.on_time_pct == null && row.homework.missing > 0 && <div className="acx-punctual"><span>{row.homework.missing} chưa nộp</span></div>}</td>
+                    <td>{formatActivity(latestSkillActivity(row.skills))}</td>
+                    <td><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => { const member = members.find((item) => item.student_id === row.student_id); openStudentWork({ student_id: row.student_id, name: row.name, student_code: row.student_code, user_id: member?.user_id || null }); }} disabled={busy}>Xem bài</button></td>
+                  </tr>)}
+                </tbody></table></div>
+              )}
+            </>
           ) : null}
         </section>
       )}

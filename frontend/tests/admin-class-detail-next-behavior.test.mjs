@@ -11,6 +11,7 @@ import {
   normalizeProgressPayload,
   normalizeRosterPayload,
   rosterSummary,
+  selectProgressRows,
   selectRoster,
   validateLessonDraft,
 } from '../lib/admin-class-detail-model.mjs';
@@ -156,5 +157,57 @@ describe('admin class detail model — canonical truth', () => {
     assert.equal(latestSkillActivity(progress.students[0].skills), '2026-08-12T00:00:00Z');
     assert.equal(latestSkillActivity({ a: { last_activity: '2026-08-12T08:00:00+07:00' }, b: { last_activity: '2026-08-12T02:00:00Z' } }), '2026-08-12T02:00:00Z');
     assert.equal(latestSkillActivity({ a: { last_activity: 'not-a-date' } }), null);
+  });
+
+  test('selectProgressRows filters unsubmitted and sorts missing/activity without turning nulls into zeros', () => {
+    const rows = normalizeProgressPayload({
+      students: [
+        {
+          student_id: 's-ok',
+          name: 'An',
+          activated: true,
+          skills: { speaking: { attempts: 1, last_activity: '2026-08-10T00:00:00Z' } },
+          homework: { assigned: 2, submitted: 2, late: 0, missing: 0, on_time_pct: 100 },
+        },
+        {
+          student_id: 's-miss-1',
+          name: 'Bình',
+          activated: true,
+          skills: { speaking: { attempts: 0, last_activity: null } },
+          homework: { assigned: 1, submitted: 0, late: 0, missing: 1, on_time_pct: null },
+        },
+        {
+          student_id: 's-unknown',
+          name: 'Chi',
+          activated: true,
+          skills: { speaking: null, writing: null, reading: null, listening: null },
+          homework: null,
+        },
+        {
+          student_id: 's-miss-3',
+          name: 'Dũng',
+          activated: true,
+          skills: { reading: { attempts: 2, last_activity: '2026-08-15T00:00:00Z' } },
+          homework: { assigned: 4, submitted: 1, late: 0, missing: 3, on_time_pct: 100 },
+        },
+      ],
+    }).students;
+
+    assert.deepEqual(
+      selectProgressRows(rows, { sort: 'missing_desc' }).map((row) => row.student_id),
+      ['s-miss-3', 's-miss-1', 's-ok', 's-unknown'],
+    );
+    assert.deepEqual(
+      selectProgressRows(rows, { filter: 'unsubmitted', sort: 'missing_desc' }).map((row) => row.student_id),
+      ['s-miss-3', 's-miss-1'],
+    );
+    assert.deepEqual(
+      selectProgressRows(rows, { sort: 'activity_desc' }).map((row) => row.student_id),
+      ['s-miss-3', 's-ok', 's-miss-1', 's-unknown'],
+    );
+    assert.deepEqual(
+      selectProgressRows(rows, { sort: 'activity_asc' }).map((row) => row.student_id),
+      ['s-miss-1', 's-ok', 's-miss-3', 's-unknown'],
+    );
   });
 });
