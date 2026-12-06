@@ -3,8 +3,12 @@
 Mỗi task một PR vào `staging`, nhánh `claude/<thread>-<mã việc>` (nhóm Codex đã dừng 19/11), lớp `feature`, `Spec: PHONEGATE-0081`, sau khi spec `approved`.
 G11-T03 là chính PR spec này. Số task = số nhiệm vụ trong gói.
 
-- [ ] T19 (G11-T19) Thư viện cổng, màn chặn và `/tests`. `depends: spec approved; xem bảng gói mục 6`
-- [ ] T20 (G11-T20) Nối cổng vào các phòng thi. `depends: spec approved; xem bảng gói mục 6`
+- [x] T19 (G11-T19) Thư viện cổng, màn chặn và `/tests`. `PR #2929` merged `staging@4c8ebd73c368f6ac0c3f43ade030de2551c5bdf9`; live staging `D-021` PASS (`final_step_767.png`)
+- [x] T20 (G11-T20) Nối cổng vào các phòng thi. `PR #2931` merged `staging@fa2bb7286bd6fde18aaac2a7e01022de5913b70c`; live staging `D-021` PASS (`final_step_858.png`; standalone Reading/Listening idempotency `CHƯA AN TOÀN` tách sang `K-PHONEGATE-IDEMPOTENCY`)
+
+### Trạng thái hoàn tất & bàn giao trên `staging`
+- **PR `#2929` (`G11-T19`) → `staging@4c8ebd73c368f6ac0c3f43ade030de2551c5bdf9`:** `full-test-device-gate.mjs`, `use-full-test-gate.ts`, `full-test-phone-block.tsx`, `full-test-narrow-notice.tsx`, `fullTestMinViewportPx: 768` trong `runtime-config.js`, nối `/tests`. Kiểm tra live staging `https://staging.averlearning.com` (`final_step_767.png`, `0` paid AI calls, `0` console/4xx/5xx): `/js/runtime-config.js` có `fullTestMinViewportPx: 768`, `/tests` chặn tại `390×844` và mở tại `820×1180`.
+- **PR `#2931` (`G11-T20`) → `staging@fa2bb7286bd6fde18aaac2a7e01022de5913b70c`:** `ExamEntryGate`, `ExamRoomShell` + Speaking `/practice/session` `FullTestNarrowNotice`, cổng vào Mock Exam (`/mock-exam` + `Q29` `alreadyRunning`), Reading (`/reading/exam/session`), Listening (`/listening/test/session`), và Speaking Full Test (`/speaking`). Kiểm tra live staging (`final_step_858.png`, `0` paid AI calls, `0` console/4xx/5xx): Reading full test `AVR-READ-001`, Listening full test `ee300001-0000-4000-8000-000000000001`, và Speaking Full Test (`/speaking?view=all` & `/tests`) đều chặn tại `390×844` với `0` POST tạo lượt và mở tại `820×1180`, còn mini test `ILR-RDG-LSN-L01&from=mini-test` vẫn mở tại `390×844`. Phần `Q28`/`Q29` và shrink `1024 → 390` được phủ bằng unit/mocked React tests (`exam-entry-gate.test.tsx`); tạo lượt standalone Reading/Listening `CHƯA AN TOÀN` (`plan.md:31`, `_abandon_open_attempts` + `uuid4()` mới) tách riêng sang `K-PHONEGATE-IDEMPOTENCY` (`FR-055`).
 
 Bảng phụ thuộc của cả gói và chi tiết từng nhiệm vụ (gói mục 6, chép nguyên):
 
