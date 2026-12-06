@@ -21,32 +21,46 @@ logger = logging.getLogger(__name__)
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
 # Cross-skill study activity sources keyed by user_id -> (table, timestamp column).
-CORE_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
+# Split into learner-JWT-readable sources vs sources whose RLS/column GRANTs
+# restrict `authenticated` SELECT (served via `study_day_restricted`).
+LEARNER_CORE_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
     ("sessions", "started_at"),
     ("article_views", "last_viewed_at"),
     ("user_vocabulary", "created_at"),
     ("vocabulary_exercise_attempts", "attempted_at"),
     ("flashcard_review_log", "reviewed_at"),
     ("quiz_sessions", "started_at"),
-    ("reading_test_attempts", "submitted_at"),
     ("listening_attempts", "created_at"),
+)
+
+# Mig 306 revokes `submitted_at` from `authenticated` on test attempt tables.
+RESTRICTED_CORE_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
+    ("reading_test_attempts", "submitted_at"),
     ("listening_test_attempts", "submitted_at"),
+)
+
+CORE_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
+    LEARNER_CORE_STUDY_USER_SOURCES + RESTRICTED_CORE_STUDY_USER_SOURCES
 )
 
 # Tables introduced by optional / post-main migrations; pre-migration DBs may
 # omit them without invalidating the learner's streak.
 LEARNER_OPTIONAL_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
-    ("vocab_unit_attempts", "created_at"),
     ("course_lesson_progress", "opened_at"),
 )
 
-# Service-role-only optional tables (no direct authenticated SELECT RLS).
-RESTRICTED_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
+# Optional tables without direct `authenticated` SELECT RLS (mig 235, mig 515).
+RESTRICTED_OPTIONAL_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
+    ("vocab_unit_attempts", "created_at"),
     ("writing_self_practice_sessions", "submitted_at"),
 )
 
+RESTRICTED_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
+    RESTRICTED_CORE_STUDY_USER_SOURCES + RESTRICTED_OPTIONAL_STUDY_USER_SOURCES
+)
+
 OPTIONAL_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
-    LEARNER_OPTIONAL_STUDY_USER_SOURCES + RESTRICTED_STUDY_USER_SOURCES
+    LEARNER_OPTIONAL_STUDY_USER_SOURCES + RESTRICTED_OPTIONAL_STUDY_USER_SOURCES
 )
 
 STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
@@ -180,7 +194,7 @@ def collect_user_study_days(
     sources = (
         STUDY_USER_SOURCES
         if include_restricted_sources
-        else CORE_STUDY_USER_SOURCES + LEARNER_OPTIONAL_STUDY_USER_SOURCES
+        else LEARNER_CORE_STUDY_USER_SOURCES + LEARNER_OPTIONAL_STUDY_USER_SOURCES
     )
     days: set[date] = set()
     for table, ts_col in sources:

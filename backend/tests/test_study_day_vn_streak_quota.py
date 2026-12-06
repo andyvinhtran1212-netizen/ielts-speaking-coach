@@ -512,19 +512,38 @@ def test_dashboard_init_jwt_rls_blocked_preserves_restricted_streak(monkeypatch)
         {"id": sid, "user_id": uid, "student_code": "S2", "full_name": "RLS",
          "target_band": None, "target_date": None, "archived_at": None, "created_at": "2026-01-01T00:00:00+00:00"},
     ]
-    # Only restricted sources have activity: class_assignment_items (today) +
-    # writing_self_practice_sessions (yesterday) -> 2-day Vietnam streak.
+    # Restricted sources across 5 consecutive days (no learner-RLS tables):
+    # day 0: class_assignment_items (mig 177)
+    # day -1: writing_self_practice_sessions (mig 515)
+    # day -2: vocab_unit_attempts (mig 235)
+    # day -3: reading_test_attempts (mig 306 column grant)
+    # day -4: listening_test_attempts (mig 306 column grant)
     admin_db.rows["class_assignment_items"] = [
         {"id": "ca1", "student_id": sid, "submitted_at": "2026-06-27T01:00:00+00:00"},
     ]
     admin_db.rows["writing_self_practice_sessions"] = [
         {"id": "wsp1", "user_id": uid, "submitted_at": "2026-06-26T16:30:00+00:00"},
     ]
+    admin_db.rows["vocab_unit_attempts"] = [
+        {"id": "vu1", "user_id": uid, "created_at": "2026-06-25T01:00:00+00:00"},
+    ]
+    admin_db.rows["reading_test_attempts"] = [
+        {"id": "rt1", "user_id": uid, "submitted_at": "2026-06-24T01:00:00+00:00"},
+    ]
+    admin_db.rows["listening_test_attempts"] = [
+        {"id": "lt1", "user_id": uid, "submitted_at": "2026-06-23T01:00:00+00:00"},
+    ]
 
     class _RlsBlockedJwtDB(_DB):
         def table(self, name: str):
             q = super().table(name)
-            if name in {"class_assignment_items", "writing_self_practice_sessions"}:
+            if name in {
+                "class_assignment_items",
+                "writing_self_practice_sessions",
+                "vocab_unit_attempts",
+                "reading_test_attempts",
+                "listening_test_attempts",
+            }:
                 def _deny():
                     raise RuntimeError(f"42501: permission denied for table {name}")
                 q.execute = _deny
@@ -551,6 +570,59 @@ def test_dashboard_init_jwt_rls_blocked_preserves_restricted_streak(monkeypatch)
     monkeypatch.setattr(ops_thresholds, "get", AsyncMock(return_value=dict(DEFAULTS)))
     monkeypatch.setattr(test_data_visibility, "hide_for", lambda **_k: False)
     person = directory.Person(user=admin_db.rows["users"][0], student=admin_db.rows["students"][0])
+    continuity = profile.continuity(person, now=now)
+
+    assert dash_init["summary"]["current_streak"] == 5
+    assert home["streak"]["current_days"] == 5
+    assert sess_stats["summary"]["current_streak"] == 5
+    assert continuity["streak_days"] == 5
+
+
+def test_dashboard_init_jwt_vocab_unit_attempts_only_matches_other_surfaces(monkeypatch):
+    # Dedicated Vocabulary-only parity check (mig 235: vocab_unit_attempts RLS enabled,
+    # no authenticated SELECT policy — JWT client returns 0 rows under RLS).
+    now = datetime(2026, 6, 27, 1, 0, tzinfo=timezone.utc)
+    _freeze_clock(monkeypatch, now)
+    uid = str(uuid4())
+
+    admin_db = _DB()
+    admin_db.rows["users"] = [
+        {"id": uid, "email": "vocab@example.test", "display_name": "Vocab", "role": "user",
+         "is_active": True, "last_seen_at": now.isoformat(), "created_at": "2026-01-01T00:00:00+00:00",
+         "target_band": None, "exam_date": None},
+    ]
+    admin_db.rows["vocab_unit_attempts"] = [
+        {"id": "vu-y", "user_id": uid, "created_at": "2026-06-26T01:00:00+00:00"},
+        {"id": "vu-t", "user_id": uid, "created_at": "2026-06-27T01:00:00+00:00"},
+    ]
+
+    class _VocabRlsJwtDB(_DB):
+        def table(self, name: str):
+            q = super().table(name)
+            if name == "vocab_unit_attempts":
+                # RLS with no SELECT policy returns 0 rows to authenticated JWT.
+                q.execute = lambda: SimpleNamespace(data=[])
+            return q
+
+    async def _auth(_authz):
+        return {"id": uid}
+
+    monkeypatch.setattr(dashboard_router, "get_supabase_user", _auth)
+    monkeypatch.setattr(dashboard_router, "_user_sb", lambda _tok: _VocabRlsJwtDB())
+    monkeypatch.setattr(study_day_restricted, "supabase_admin", admin_db)
+
+    dash_init = asyncio.run(dashboard_router.get_dashboard_init(authorization="Bearer tok"))
+    home = student_home_aggregator.get_home_summary(admin_db, uid, name="Vocab", email="vocab@example.test")
+
+    monkeypatch.setattr(sessions_router, "supabase_admin", admin_db)
+    monkeypatch.setattr(sessions_router, "get_supabase_user", _auth)
+    sess_stats = asyncio.run(sessions_router.get_session_stats(limit=10, authorization="Bearer tok"))
+
+    for mod in (directory, learner_attention, staff_scope, profile, learner_care_notes):
+        monkeypatch.setattr(mod, "supabase_admin", admin_db)
+    monkeypatch.setattr(ops_thresholds, "get", AsyncMock(return_value=dict(DEFAULTS)))
+    monkeypatch.setattr(test_data_visibility, "hide_for", lambda **_k: False)
+    person = directory.Person(user=admin_db.rows["users"][0], student=None)
     continuity = profile.continuity(person, now=now)
 
     assert dash_init["summary"]["current_streak"] == 2

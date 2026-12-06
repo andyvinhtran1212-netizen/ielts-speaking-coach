@@ -1,11 +1,12 @@
-"""Service-role reader for streak sources without direct learner RLS policies.
+"""Service-role reader for streak sources without direct learner RLS/column GRANTs.
 
-`class_assignment_items` (mig 177) and `writing_self_practice_sessions`
-(mig 515) are intentionally restricted from direct `authenticated` JWT reads.
-Keeping their narrowly scoped `user_id` lookup in this separate service-role
-module lets `dashboard_aggregator` and `routers/dashboard` remain strictly
-JWT-scoped for all learner-RLS tables while ensuring cross-skill streak
-parity when a learner only submits class assignments or self-practice writing.
+`class_assignment_items` (mig 177), `vocab_unit_attempts` (mig 235),
+`reading_test_attempts` / `listening_test_attempts` (`submitted_at` revoked from
+`authenticated` in mig 306), and `writing_self_practice_sessions` (mig 515)
+cannot be read directly via a learner JWT client. Keeping their narrowly scoped
+`user_id` lookup in this separate service-role module lets `dashboard_aggregator`
+and `routers/dashboard` remain strictly JWT-scoped for all learner-RLS tables
+while ensuring cross-skill streak parity across all surfaces.
 """
 
 from __future__ import annotations
