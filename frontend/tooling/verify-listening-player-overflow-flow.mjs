@@ -426,16 +426,35 @@ for (const examRoom of [false, true]) for (const viewport of VIEWPORTS) {
     // A fresh tab per paper keeps renderer memory bounded across the matrix.
     const page = await context.newPage();
     page.on('pageerror', (error) => pageErrors.push(String(error)));
-    await page.goto(`${BASE}/listening/test/session?id=${encodeURIComponent(fixture.id)}${mode.query}`, { waitUntil: 'domcontentloaded' });
     const bootFailure = async (error) => {
       if (SHOT_DIR) await page.screenshot({ path: join(SHOT_DIR, `boot-failure-${fixture.id}-${mode.name.replace(' ', '-')}-${viewport.width}.png`) });
       throw error;
     };
+    const narrowFullEntry = viewport.width < 768 && mode.name !== 'admin preview';
+    if (narrowFullEntry && mode.name === 'mock embed') {
+      // PHONEGATE-0081 (FR-050): full tests block pre-entry < 768px; enter at desktop width first.
+      await page.setViewportSize({ width: 1024, height: viewport.height });
+    }
+    await page.goto(`${BASE}/listening/test/session?id=${encodeURIComponent(fixture.id)}${mode.query}`, { waitUntil: 'domcontentloaded' });
+    if (narrowFullEntry && mode.name === 'student') {
+      await page.getByText(/768 pixels/i).waitFor().catch(bootFailure);
+      const blockOverflows = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+      check(`${fixture.test_id || fixture.id} ${mode.name}${examRoom ? ' exam room' : ''} phone block @${viewport.width}px fits`,
+        !blockOverflows, blockOverflows ? 'document overflows horizontally' : '');
+      await page.setViewportSize({ width: 1024, height: viewport.height });
+    }
     // The mock embed enters its attempt automatically; the other modes start explicitly.
     if (mode.name === 'student') await page.getByRole('button', { name: 'Start test' }).click().catch(bootFailure);
     if (!examRoom) await page.getByRole('dialog', { name: 'Check your headphones' }).getByRole('button', { name: /Play$/ }).click().catch(bootFailure);
     else await page.locator('[data-exam-room-listening]').waitFor().catch(bootFailure);
     await page.locator('#listening-paper .ielts-section').waitFor().catch(bootFailure);
+    if (narrowFullEntry) {
+      await page.setViewportSize(viewport);
+      await page.waitForFunction((w) => document.documentElement.clientWidth === w, viewport.width).catch(bootFailure);
+      if (mode.name === 'student') {
+        await page.getByRole('status').filter({ hasText: /768 pixels/i }).waitFor().catch(bootFailure);
+      }
+    }
     const room = examRoom ? ' exam room' : '';
     const cues = Array.isArray(fixture.cue_points) && fixture.cue_points.length
       ? fixture.cue_points
