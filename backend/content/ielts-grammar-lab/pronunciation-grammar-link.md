@@ -148,11 +148,11 @@ learning_blocks:
     prompt: "How is the ending of 'watches' pronounced?"
     options:
       - text: /s/
-        feedback: Chưa đúng. /s/ dùng sau âm vô thanh còn lại (không phải nhóm xì như /p/, /t/, /k/, /f/, /θ/), ví dụ books.
+        feedback: Chưa đúng. /s/ dùng sau /p, t, k, f, θ/ (ví dụ books); watch kết thúc bằng /tʃ/.
       - text: /z/
-        feedback: Chưa đúng. /z/ dùng sau âm hữu thanh hoặc nguyên âm, ví dụ dogs.
+        feedback: Chưa đúng. /z/ dùng sau nguyên âm và phụ âm hữu thanh còn lại ngoài nhóm /s, z, ʃ, ʒ, tʃ, dʒ/ (ví dụ dogs).
       - text: /ɪz/
-        feedback: Đúng. Watch tận cùng bằng /tʃ/, nên đuôi đọc /ɪz/ và thêm một âm tiết.
+        feedback: Đúng. Watch tận cùng bằng /tʃ/, thuộc nhóm /s, z, ʃ, ʒ, tʃ, dʒ/, nên đuôi đọc /ɪz/ và thêm một âm tiết (như watches, roses).
     correct_index: 2
     kp_anchor: pronunciation-grammar-link.s-endings.plural-and-3rd-person
   - id: pron-grammar-check-2

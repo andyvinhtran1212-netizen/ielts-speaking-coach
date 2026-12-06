@@ -71,7 +71,7 @@ learning_blocks:
           before: "I prefer coffee"
           fix: "to"
           after: "tea."
-        reason_vi: Giữa hai danh từ hoặc V-ing, dùng prefer A to B (chỉ dùng rather than với hai động từ như prefer to stay in rather than go out).
+        reason_vi: Giữa hai danh từ hoặc V-ing, dùng prefer A to B (không dùng than đứng một mình; khung prefer to V có thể đi với rather than).
       - wrong:
           before: "I'd rather"
           error: "to stay"
@@ -91,7 +91,7 @@ learning_blocks:
       - text: to
         feedback: Đúng. Prefer A to B là khung chuẩn.
       - text: than
-        feedback: Sai. Giữa hai danh từ (tea, coffee), dùng prefer A to B (khung prefer to V rather than V chỉ dùng cho hai động từ).
+        feedback: Sai. Than đứng một mình không dùng ở đây; giữa hai danh từ (tea, coffee), khung chuẩn là prefer A to B (prefer to V có thể đi với rather than).
       - text: from
         feedback: Sai. Prefer không đi với from trong nghĩa này.
     correct_index: 0
@@ -233,7 +233,7 @@ Thêm một ví dụ ngắn từ trải nghiệm thật càng giúp câu trả l
 
 - **Sai:** *I prefer coffee than tea.*
 - **Đúng:** *I prefer coffee **to** tea.* / *I'd rather have coffee **than** tea.*
-- **Vì sao:** Giữa hai danh từ hoặc V-ing, dùng prefer A to B (còn prefer to V đi với rather than V); would rather dùng than. Hai khung không trộn lẫn.
+- **Vì sao:** Giữa hai danh từ hoặc V-ing, dùng prefer A to B, không dùng than đứng một mình (prefer to V có thể đi với rather than; would rather dùng than). Hai khung không trộn lẫn.
 
 <!-- learning-block: preferences-fig-errors -->
 
