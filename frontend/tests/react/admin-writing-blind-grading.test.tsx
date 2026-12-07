@@ -32,10 +32,10 @@ function makeBlindEssay() {
       overall_band_score: null,
       feedback_json: {
         overallBandScore: null,
-        overallBandScoreSummary: 'Cần bổ sung dẫn chứng cụ thể.',
+        overallBandScoreSummary: 'Bài viết đạt band 6.5. Cần bổ sung dẫn chứng cụ thể.',
         bandTrajectoryAnalysis: null,
         criteriaFeedback: {
-          mainCriterion: { title: 'Task Response', explanation: 'Ok', feedback: 'Good focus', bandScore: null },
+          mainCriterion: { title: 'Task Response', explanation: 'Ok', feedback: 'Good focus. Band 6 là phù hợp.', bandScore: null },
           coherenceCohesion: { title: 'Coherence & Cohesion', explanation: 'Ok', feedback: 'Clear', bandScore: null },
           lexicalResource: { title: 'Lexical Resource', explanation: 'Ok', feedback: 'Varied', bandScore: null },
           grammaticalRange: { title: 'Grammatical Range', explanation: 'Ok', feedback: 'Accurate', bandScore: null },
@@ -115,6 +115,10 @@ it('hides AI scores, blocks incomplete blind saves, persists 4 human scores + ti
   expect(document.querySelector('#band-score')?.textContent).toBe('Chấm mù — chờ nhập điểm');
   expect((document.querySelector('#btn-copy') as HTMLButtonElement).disabled).toBe(true);
   expect((document.querySelector('#btn-download') as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText('Synthetic mock essay for blind grading.')).toBeTruthy();
+  expect(document.body.textContent).not.toContain('Band 6 là phù hợp');
+  expect(document.body.textContent).not.toContain('6.5');
+  expect(document.querySelector('.grade-tabs')).toBeNull();
 
   await waitFor(() => {
     expect(post).toHaveBeenCalledWith('/admin/writing/essays/essay-blind-1/review-start', {});

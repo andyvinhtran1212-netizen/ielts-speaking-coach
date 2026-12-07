@@ -539,6 +539,29 @@ async def mark_essay_review_start(
     return await asyncio.to_thread(essay_service.mark_admin_review_started, str(essay_id))
 
 
+def _restore_blind_redacted_prose(submitted: dict, original: dict, redacted: dict) -> None:
+    """Restore DB prose/trajectory fields stripped by blind redaction when unmodified on save."""
+    if submitted.get("bandTrajectoryAnalysis") is None and original.get("bandTrajectoryAnalysis") is not None:
+        submitted["bandTrajectoryAnalysis"] = copy.deepcopy(original["bandTrajectoryAnalysis"])
+    for key in ("overallBandScoreSummary", "keyTakeaways", "nextSteps", "improvedEssay"):
+        if key in original and key in redacted and submitted.get(key) == redacted.get(key):
+            submitted[key] = copy.deepcopy(original[key])
+    orig_criteria = original.get("criteriaFeedback")
+    red_criteria = redacted.get("criteriaFeedback")
+    sub_criteria = submitted.get("criteriaFeedback")
+    if isinstance(orig_criteria, dict) and isinstance(red_criteria, dict) and isinstance(sub_criteria, dict):
+        for slot, sub_entry in sub_criteria.items():
+            orig_entry = orig_criteria.get(slot)
+            red_entry = red_criteria.get(slot)
+            if not (isinstance(sub_entry, dict) and isinstance(orig_entry, dict) and isinstance(red_entry, dict)):
+                continue
+            for field, orig_val in orig_entry.items():
+                if field == "bandScore":
+                    continue
+                if sub_entry.get(field) == red_entry.get(field):
+                    sub_entry[field] = copy.deepcopy(orig_val)
+
+
 @router.patch("/essays/{essay_id}/feedback")
 @observe_writing_partial_failure
 async def update_feedback(
@@ -568,19 +591,27 @@ async def update_feedback(
     except ValidationError as exc:
         if isinstance(edits, dict) and not essay_service.has_explicit_four_criterion_bands(edits):
             try:
-                meta = await asyncio.to_thread(essay_service.get_essay_review_meta, str(essay_id))
-                if meta.get("blind_grading_active"):
-                    raise HTTPException(
-                        422,
-                        detail={
-                            "error_code": "blind_scores_required",
-                            "message": "Chế độ chấm mù: cần nhập đủ 4 điểm tiêu chí (0–9) trước khi lưu.",
-                        },
-                    )
-            except HTTPException:
-                raise
-            except Exception:  # noqa: BLE001 — fall back to generic 422 when DB stub unavailable
-                pass
+                meta = await asyncio.to_thread(
+                    essay_service.get_essay_review_meta, str(essay_id), db=supabase_admin,
+                )
+            except LookupError:
+                raise HTTPException(404, "Essay not found")
+            except Exception:
+                raise HTTPException(
+                    503,
+                    detail={
+                        "error_code": "review_meta_unavailable",
+                        "message": "Không đọc được thông tin bài viết để kiểm tra chấm mù. Vui lòng thử lại.",
+                    },
+                )
+            if meta.get("blind_grading_active"):
+                raise HTTPException(
+                    422,
+                    detail={
+                        "error_code": "blind_scores_required",
+                        "message": "Chế độ chấm mù: cần nhập đủ 4 điểm tiêu chí (0–9) trước khi lưu.",
+                    },
+                )
         raise HTTPException(422, detail={
             "error_code": "edits_invalid", "message": _EDITS_INVALID_MESSAGE,
             "errors": validation_error_details(exc),
@@ -600,9 +631,20 @@ async def update_feedback(
             ),
         )
 
-    review_meta = await asyncio.to_thread(
-        essay_service.get_essay_review_meta, str(essay_id), status=current_status,
-    )
+    try:
+        review_meta = await asyncio.to_thread(
+            essay_service.get_essay_review_meta, str(essay_id), status=current_status, db=supabase_admin,
+        )
+    except LookupError:
+        raise HTTPException(404, "Essay not found")
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "review_meta_unavailable",
+                "message": "Không đọc được thông tin bài viết để kiểm tra chấm mù. Vui lòng thử lại.",
+            },
+        )
     blind_mode_active = bool(review_meta.get("blind_grading_active"))
     if blind_mode_active and not essay_service.has_explicit_four_criterion_bands(edits):
         raise HTTPException(
@@ -626,22 +668,11 @@ async def update_feedback(
 
     if blind_mode_active and isinstance(current_fj, dict):
         merged_edits = copy.deepcopy(edits)
-        if (
-            merged_edits.get("bandTrajectoryAnalysis") is None
-            and current_fj.get("bandTrajectoryAnalysis") is not None
-        ):
-            merged_edits["bandTrajectoryAnalysis"] = copy.deepcopy(
-                current_fj["bandTrajectoryAnalysis"]
-            )
-        redacted_summary = essay_service._redact_summary_text(
-            current_fj.get("overallBandScoreSummary")
-        )
-        submitted_summary = merged_edits.get("overallBandScoreSummary")
-        if (
-            isinstance(current_fj.get("overallBandScoreSummary"), str)
-            and submitted_summary in (redacted_summary, essay_service._BLIND_SUMMARY_PLACEHOLDER)
-        ):
-            merged_edits["overallBandScoreSummary"] = current_fj["overallBandScoreSummary"]
+        redacted_fj = essay_service._redact_feedback_scores(
+            {"feedback_json": current_fj}
+        ).get("feedback_json")
+        if isinstance(redacted_fj, dict):
+            _restore_blind_redacted_prose(merged_edits, current_fj, redacted_fj)
         if current_fj.get("overallBandScore") is not None:
             # Seed model's original band so align_overall_band_feedback() detects
             # band changes against the human's 4 criterion bands and updates summary/trajectory.

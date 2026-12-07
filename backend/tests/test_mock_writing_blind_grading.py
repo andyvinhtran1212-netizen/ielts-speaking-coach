@@ -52,6 +52,9 @@ def _sample_feedback_row(*, source: str = "ai_pro", version: int = 1) -> dict:
     fj = deepcopy(_valid_feedback_edits())
     fj["overallBandScore"] = 6.5
     fj["overallBandScoreSummary"] = "Bài viết đạt band 6.5. Bạn cần cải thiện phần kết bài."
+    fj["criteriaFeedback"]["mainCriterion"]["feedback"] = (
+        "Giữ được mạch lập luận. Band 6 là phù hợp."
+    )
     fj["bandTrajectoryAnalysis"] = {
         "current_band": 6.5,
         "average_last_5": 6.0,
@@ -120,11 +123,12 @@ class _EssayDetailDB:
         return _Q()
 
 
-def test_blind_trial_defaults_off_when_flag_absent_and_honors_trial_cutoff(monkeypatch):
+def test_blind_trial_defaults_off_when_flag_absent_or_cutoff_missing_and_honors_cutoff(monkeypatch):
     from config import settings
     from services import essay_service, runtime_flags
 
     runtime_flags.clear_cache()
+    monkeypatch.setattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", "2099-01-01T00:00:00+00:00")
     db_absent = _EssayDetailDB(
         essay=_sample_essay_row(status="graded", sitting_id="sit-1"),
         current_fb=_sample_feedback_row(),
@@ -142,6 +146,21 @@ def test_blind_trial_defaults_off_when_flag_absent_and_honors_trial_cutoff(monke
         current_fb=_sample_feedback_row(),
         blind_flag=True,
     )
+    # Flag enabled WITHOUT a configured cutoff must stay False (cannot run indefinitely).
+    monkeypatch.setattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", None)
+    with patch.object(essay_service, "supabase_admin", db_on), \
+         patch.object(runtime_flags, "supabase_admin", db_on):
+        assert essay_service.is_mock_blind_trial_active(
+            now=datetime(2026, 12, 7, 0, 0, tzinfo=timezone.utc)
+        ) is False
+
+    monkeypatch.setattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", "")
+    with patch.object(essay_service, "supabase_admin", db_on), \
+         patch.object(runtime_flags, "supabase_admin", db_on):
+        assert essay_service.is_mock_blind_trial_active(
+            now=datetime(2026, 12, 7, 0, 0, tzinfo=timezone.utc)
+        ) is False
+
     monkeypatch.setattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", "2026-12-01T00:00:00+00:00")
     with patch.object(essay_service, "supabase_admin", db_on), \
          patch.object(runtime_flags, "supabase_admin", db_on):
@@ -153,10 +172,12 @@ def test_blind_trial_defaults_off_when_flag_absent_and_honors_trial_cutoff(monke
         ) is True
 
 
-def test_mock_essay_graded_redacts_ai_scores_and_summary_band_claims_when_enabled():
+def test_mock_essay_graded_redacts_ai_scores_and_summary_and_criterion_claims_when_enabled(monkeypatch):
+    from config import settings
     from services import essay_service, runtime_flags
 
     runtime_flags.clear_cache()
+    monkeypatch.setattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", "2099-01-01T00:00:00+00:00")
     db = _EssayDetailDB(
         essay=_sample_essay_row(status="graded", sitting_id="sit-1"),
         current_fb=_sample_feedback_row(),
@@ -177,6 +198,8 @@ def test_mock_essay_graded_redacts_ai_scores_and_summary_band_claims_when_enable
     assert fj["bandTrajectoryAnalysis"] is None
     assert "6.5" not in fj["overallBandScoreSummary"]
     assert "cải thiện phần kết bài" in fj["overallBandScoreSummary"]
+    assert "Band 6" not in fj["criteriaFeedback"]["mainCriterion"]["feedback"]
+    assert "Giữ được mạch lập luận" in fj["criteriaFeedback"]["mainCriterion"]["feedback"]
     for slot in ("mainCriterion", "coherenceCohesion", "lexicalResource", "grammaticalRange"):
         assert fj["criteriaFeedback"][slot]["bandScore"] is None
         assert fj["criteriaFeedback"][slot]["feedback"]
@@ -235,10 +258,12 @@ def test_mock_essay_reviewed_unblinds_and_exposes_timing_and_ai_comparison():
     assert out["ai_original_bands"]["overall_band_score"] == 6.5
 
 
-def test_render_and_export_blocked_while_blind_grading_active():
+def test_render_and_export_blocked_while_blind_grading_active(monkeypatch):
+    from config import settings
     from services import essay_service, runtime_flags
 
     runtime_flags.clear_cache()
+    monkeypatch.setattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", "2099-01-01T00:00:00+00:00")
     db = _EssayDetailDB(
         essay=_sample_essay_row(status="graded", sitting_id="sit-1"),
         current_fb=_sample_feedback_row(),
@@ -253,10 +278,12 @@ def test_render_and_export_blocked_while_blind_grading_active():
     assert r_docx.status_code == 409
 
 
-def test_queue_enrichment_hides_band_for_unreviewed_mock_essays_only():
+def test_queue_enrichment_hides_band_for_unreviewed_mock_essays_only(monkeypatch):
+    from config import settings
     from services import essay_service, runtime_flags
 
     runtime_flags.clear_cache()
+    monkeypatch.setattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", "2099-01-01T00:00:00+00:00")
     rows = [
         {"id": "m-graded", "student_id": _STUDENT_ID, "sitting_id": "sit-1", "status": "graded", "task_type": "task2", "is_self_practice": False},
         {"id": "m-rev", "student_id": _STUDENT_ID, "sitting_id": "sit-1", "status": "reviewed", "task_type": "task2", "is_self_practice": False},
@@ -295,10 +322,12 @@ def test_queue_enrichment_hides_band_for_unreviewed_mock_essays_only():
     assert by_id["reg"]["band"] == 6.0
 
 
-def test_sync_writing_band_skips_when_other_task_still_graded_under_blind_mode():
+def test_sync_writing_band_skips_when_other_task_still_graded_under_blind_mode(monkeypatch):
+    from config import settings
     from services import mock_review_workflow as wf, runtime_flags
 
     runtime_flags.clear_cache()
+    monkeypatch.setattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", "2099-01-01T00:00:00+00:00")
 
     class _MockSyncDB:
         def __init__(self):
@@ -340,10 +369,12 @@ def test_sync_writing_band_skips_when_other_task_still_graded_under_blind_mode()
     assert db.updated == []
 
 
-def test_blind_save_rejects_incomplete_scores_and_preserves_summary_and_trajectory_on_valid_save():
+def test_blind_save_rejects_incomplete_scores_and_preserves_summary_and_trajectory_on_valid_save(monkeypatch):
+    from config import settings
     from services import essay_service, runtime_flags
 
     runtime_flags.clear_cache()
+    monkeypatch.setattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", "2099-01-01T00:00:00+00:00")
     db = _EssayDetailDB(
         essay=_sample_essay_row(status="graded", sitting_id="sit-1"),
         current_fb=_sample_feedback_row(),
@@ -397,6 +428,26 @@ def test_blind_save_rejects_incomplete_scores_and_preserves_summary_and_trajecto
     assert "6.5" not in saved_feedback.overallBandScoreSummary
     assert saved_feedback.bandTrajectoryAnalysis is not None
     assert saved_feedback.bandTrajectoryAnalysis["current_band"] == 7.0
+    assert "Band 6 là phù hợp." in saved_feedback.criteriaFeedback.mainCriterion.feedback
+
+
+def test_blind_save_fails_closed_when_review_meta_unreadable_without_writing():
+    from services import essay_service
+
+    fake = _fake_supabase(status="graded")
+    with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.supabase_admin", fake), \
+         patch.object(essay_service, "get_essay_review_meta", side_effect=RuntimeError("db down")), \
+         patch("services.essay_service.upsert_composed_version") as mock_upsert:
+        r = _client().patch(
+            f"/admin/writing/essays/{_ESSAY_ID}/feedback",
+            json=_valid_feedback_edits(),
+            headers=_ADMIN_AUTH,
+        )
+    assert r.status_code == 503
+    assert r.json()["detail"]["error_code"] == "review_meta_unavailable"
+    mock_upsert.assert_not_called()
+    fake.table.return_value.update.assert_not_called()
 
 
 def test_review_start_and_resave_preserves_existing_started_at():

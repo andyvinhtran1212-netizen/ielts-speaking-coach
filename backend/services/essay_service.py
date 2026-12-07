@@ -2401,26 +2401,27 @@ _CRITERIA_SLOTS = (
 def is_mock_blind_trial_active(now: Optional[datetime] = None) -> bool:
     """True when the D-054 2-week mock Writing blind-grading trial is explicitly enabled.
 
-    Defaults to False when the runtime_flags row is absent so unconfigured
-    environments preserve existing behavior. When MOCK_WRITING_BLIND_TRIAL_UNTIL
-    is configured, automatically stops once the trial window ends.
+    Requires BOTH the runtime flag (default False when absent) AND a valid,
+    unexpired MOCK_WRITING_BLIND_TRIAL_UNTIL cutoff so the trial can never run
+    indefinitely if toggled on without a 2-week end timestamp.
     """
     from services import runtime_flags
 
     if not runtime_flags.is_enabled(MOCK_BLIND_GRADING_FLAG, default=False):
         return False
     until_raw = getattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", None)
-    if isinstance(until_raw, str) and until_raw.strip():
-        try:
-            cutoff = datetime.fromisoformat(until_raw.strip().replace("Z", "+00:00"))
-            if cutoff.tzinfo is None:
-                cutoff = cutoff.replace(tzinfo=timezone.utc)
-            current = now or datetime.now(timezone.utc)
-            if current > cutoff:
-                return False
-        except ValueError:
-            logger.warning("[writing-blind] invalid MOCK_WRITING_BLIND_TRIAL_UNTIL=%r", until_raw)
+    if not isinstance(until_raw, str) or not until_raw.strip():
+        return False
+    try:
+        cutoff = datetime.fromisoformat(until_raw.strip().replace("Z", "+00:00"))
+        if cutoff.tzinfo is None:
+            cutoff = cutoff.replace(tzinfo=timezone.utc)
+        current = now or datetime.now(timezone.utc)
+        if current > cutoff:
             return False
+    except ValueError:
+        logger.warning("[writing-blind] invalid MOCK_WRITING_BLIND_TRIAL_UNTIL=%r", until_raw)
+        return False
     return True
 
 
@@ -2435,15 +2436,27 @@ def is_mock_blind_grading_active(essay: dict, *, now: Optional[datetime] = None)
     return is_mock_blind_trial_active(now=now)
 
 
-def _redact_summary_text(summary: object) -> str:
-    """Strip AI score-bearing sentences/clauses while keeping qualitative advice."""
-    if not isinstance(summary, str) or not summary.strip():
-        return _BLIND_SUMMARY_PLACEHOLDER
+_BLIND_BAND_MENTION_RE = None
+
+
+def _strip_band_claims(text: object, *, empty_fallback: str = "") -> str:
+    """Remove sentences/lines containing numeric AI band scores while keeping qualitative notes."""
+    global _BLIND_BAND_MENTION_RE
+    if not isinstance(text, str) or not text.strip():
+        return empty_fallback
     import re
     from services.gemini_writing_grader import MISSING_IMAGE_CAVEAT_MARKER, summary_flags_missing_image
     from services.writing_band_consistency import _SENTENCE_START, _WARNING, _as_sentence, _without_stale_claim
 
-    body = summary.strip()
+    if _BLIND_BAND_MENTION_RE is None:
+        _BLIND_BAND_MENTION_RE = re.compile(
+            r"(?:\b(?:ielts\s*)?(?:overall\s*)?(?:band|score|điểm(?:\s*số)?)\s*(?:score\s*)?"
+            r"(?:is|are|was|were|around|at|of|là|đạt|khoảng|tầm|=|:|\s){0,3}\s*[0-9](?:\.[05])?\b"
+            r"|\b[0-9](?:\.[05])?\s*/\s*9(?:\.0)?\b)",
+            re.IGNORECASE,
+        )
+
+    body = text.strip()
     leading = []
     while summary_flags_missing_image(body):
         body = body.lstrip()[len(_WARNING):]
@@ -2457,19 +2470,46 @@ def _redact_summary_text(summary: object) -> str:
         end = re.search(r"[.!?](?:\s|$)|[\r\n]", body[marker_end:])
         body = body[marker_end + end.end():].lstrip() if end else ""
     body = " ".join(part for part in [*leading, body] if part)
-    sentences = [s for s in re.split(r"(?<=[.!?])\s+", body) if s.strip()]
-    # Sentinel -1.0 never matches any real band (0..9), so every non-target
-    # band claim is treated as redacted while keeping target advice/qualitative text.
-    kept = [
-        cleaned for cleaned in (_without_stale_claim(s, -1.0) for s in sentences)
-        if cleaned is not None and cleaned.strip()
-    ]
-    return " ".join(kept) if kept else _BLIND_SUMMARY_PLACEHOLDER
+    sentences = [s for s in re.split(r"(?<=[.!?])\s+|\r?\n+", body) if s.strip()]
+    kept: list[str] = []
+    for sentence in sentences:
+        cleaned = _without_stale_claim(sentence, -1.0)
+        if cleaned is None or not cleaned.strip():
+            continue
+        if _BLIND_BAND_MENTION_RE.search(cleaned):
+            continue
+        kept.append(cleaned.strip())
+    return " ".join(kept) if kept else empty_fallback
+
+
+def _redact_summary_text(summary: object) -> str:
+    """Strip AI score-bearing sentences/clauses while keeping qualitative advice."""
+    return _strip_band_claims(summary, empty_fallback=_BLIND_SUMMARY_PLACEHOLDER)
+
+
+def _redact_prose_tree(value: object) -> object:
+    """Recursively strip AI band claims from nested criterion/summary strings."""
+    if isinstance(value, str):
+        return _strip_band_claims(value, empty_fallback="")
+    if isinstance(value, list):
+        out = []
+        for item in value:
+            redacted = _redact_prose_tree(item)
+            if isinstance(redacted, str) and not redacted.strip():
+                continue
+            out.append(redacted)
+        return out
+    if isinstance(value, dict):
+        return {
+            key: (None if key == "bandScore" else _redact_prose_tree(val))
+            for key, val in value.items()
+        }
+    return value
 
 
 def _redact_feedback_scores(feedback: dict) -> dict:
     """Return a copy of the current feedback with AI numeric band scores and
-    score-bearing summary claims hidden."""
+    score-bearing summary/criterion prose hidden."""
     redacted = copy.deepcopy(dict(feedback))
     for col in (
         "overall_band_score",
@@ -2484,12 +2524,15 @@ def _redact_feedback_scores(feedback: dict) -> dict:
         fj["overallBandScore"] = None
         fj["overallBandScoreSummary"] = _redact_summary_text(fj.get("overallBandScoreSummary"))
         fj["bandTrajectoryAnalysis"] = None
+        for prose_key in ("keyTakeaways", "nextSteps", "improvedEssay"):
+            if fj.get(prose_key) is not None:
+                fj[prose_key] = _redact_prose_tree(fj[prose_key])
         criteria = fj.get("criteriaFeedback")
         if isinstance(criteria, dict):
             for slot in _CRITERIA_SLOTS:
                 entry = criteria.get(slot)
                 if isinstance(entry, dict):
-                    entry["bandScore"] = None
+                    criteria[slot] = _redact_prose_tree(entry)
     return redacted
 
 
@@ -2569,19 +2612,29 @@ def has_explicit_four_criterion_bands(edits: dict) -> bool:
     return True
 
 
-def get_essay_review_meta(essay_id: str, *, status: Optional[str] = None) -> dict:
-    """Lightweight metadata lookup for update_feedback (sitting_id + start timestamp + blind flag)."""
-    try:
-        rows = (
-            supabase_admin.table("writing_essays")
-            .select("id, status, sitting_id, admin_review_started_at")
-            .eq("id", essay_id)
-            .limit(1)
-            .execute()
-        ).data or []
-    except Exception:  # noqa: BLE001 — degrade gracefully on minimal test mocks
-        return {"blind_trial_active": False, "blind_grading_active": False}
-    row = dict(rows[0]) if rows and isinstance(rows[0], dict) else {}
+def get_essay_review_meta(
+    essay_id: str,
+    *,
+    status: Optional[str] = None,
+    db=None,
+) -> dict:
+    """Fail-closed metadata lookup for update_feedback (sitting_id + start timestamp + blind flag).
+
+    Raises LookupError if the essay row does not exist and propagates DB errors
+    so blind grading checks can never degrade to blind_grading_active=False.
+    """
+    client = db if db is not None else supabase_admin
+    rows = (
+        client.table("writing_essays")
+        .select("id, status, sitting_id, admin_review_started_at")
+        .eq("id", essay_id)
+        .is_("deleted_at", "null")
+        .limit(1)
+        .execute()
+    ).data or []
+    if not rows or not isinstance(rows[0], dict):
+        raise LookupError(f"Essay {essay_id} metadata not found")
+    row = dict(rows[0])
     effective_status = row.get("status") or status
     blind_trial = is_mock_blind_trial_active() if row.get("sitting_id") is not None else False
     row["blind_trial_active"] = blind_trial
