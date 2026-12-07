@@ -54,6 +54,7 @@ def get_dashboard_payload(
     chart_limit: int = 20,
     recent_updates_limit: int = 5,
     restricted_study_days: Optional[set[date]] = None,
+    sealed_sittings_loader=None,
 ) -> Dict[str, Any]:
     """
     Build the aggregate payload for the dashboard's first paint.
@@ -85,6 +86,7 @@ def get_dashboard_payload(
             user_id,
             chart_limit=chart_limit,
             restricted_study_days=restricted_study_days,
+            sealed_sittings_loader=sealed_sittings_loader,
         )
         payload["summary"] = stats["summary"]
         payload["sessions"] = stats["sessions"]
@@ -116,6 +118,7 @@ async def get_dashboard_payload_concurrent(
     chart_limit: int = 20,
     recent_updates_limit: int = 5,
     restricted_days_loader: Optional[Callable[[], set[date]]] = None,
+    sealed_sittings_loader=None,
 ) -> Dict[str, Any]:
     """Concurrent variant of :func:`get_dashboard_payload` for the hot
     ``/api/dashboard/init`` path.
@@ -141,6 +144,7 @@ async def get_dashboard_payload_concurrent(
             user_id,
             chart_limit=chart_limit,
             skip_restricted=(restricted_days_loader is not None),
+            sealed_sittings_loader=sealed_sittings_loader,
         )
 
     def _recent():
@@ -217,12 +221,13 @@ def _build_sessions_stats_with_days(
     chart_limit: int,
     restricted_study_days: Optional[set[date]] = None,
     skip_restricted: bool = False,
+    sealed_sittings_loader=None,
 ) -> Dict[str, Any]:
     # Last N completed sessions — chart data + last-topic source.
     s_res = (
         sb.table("sessions")
         .select(
-            "id, started_at, mode, part, topic, "
+            "id, started_at, mode, part, topic, sitting_id, "
             "band_fc, band_lr, band_gra, band_p, overall_band, status"
         )
         .eq("user_id", user_id)
@@ -251,27 +256,54 @@ def _build_sessions_stats_with_days(
     except Exception:
         total_sessions = 0
 
-    # 30-day average overall band, completed sessions only.
+    # 30-day average overall band, completed sessions only (excluding sealed sittings).
+    band_rows: List[Dict[str, Any]] = []
     avg_band_30d: Optional[float] = None
+    band_lookup_ok = False
     try:
         thirty_ago = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
         band_res = (
             sb.table("sessions")
-            .select("overall_band")
+            .select("overall_band, sitting_id")
             .eq("user_id", user_id)
             .eq("status", "completed")
             .gte("started_at", thirty_ago)
             .execute()
         )
+        band_rows = band_res.data or []
+        band_lookup_ok = True
+    except Exception:
+        pass
+
+    sitting_ids = sorted({
+        str(row["sitting_id"])
+        for row in [*sessions, *band_rows]
+        if row.get("sitting_id")
+    })
+    sealed_sittings: set[str] = set()
+    if sitting_ids:
+        if sealed_sittings_loader is None:
+            sealed_sittings = set(sitting_ids)
+        else:
+            try:
+                sealed_sittings = set(sealed_sittings_loader(sitting_ids) or ())
+            except Exception:
+                sealed_sittings = set(sitting_ids)
+
+    if sealed_sittings:
+        from services.mock_exam_service import redact_sealed_session_rows
+
+        redact_sealed_session_rows(sessions, sealed_sittings)
+
+    if band_lookup_ok:
         bands = [
             r["overall_band"]
-            for r in (band_res.data or [])
+            for r in band_rows
             if r.get("overall_band") is not None
+            and not (r.get("sitting_id") and str(r["sitting_id"]) in sealed_sittings)
         ]
         if bands:
             avg_band_30d = round(sum(bands) / len(bands), 1)
-    except Exception:
-        pass
 
     # Canonical cross-skill Vietnam-day streak (00:00 Asia/Ho_Chi_Minh, 1-day grace).
     now_utc = datetime.now(timezone.utc)
@@ -317,12 +349,14 @@ def _build_sessions_stats(
     *,
     chart_limit: int,
     restricted_study_days: Optional[set[date]] = None,
+    sealed_sittings_loader=None,
 ) -> Dict[str, Any]:
     result = _build_sessions_stats_with_days(
         sb,
         user_id,
         chart_limit=chart_limit,
         restricted_study_days=restricted_study_days,
+        sealed_sittings_loader=sealed_sittings_loader,
     )
     result.pop("_study_days", None)
     return result

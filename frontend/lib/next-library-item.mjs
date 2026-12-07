@@ -1,6 +1,10 @@
 import { admitCorePlayer } from './core-player-affinity.mjs';
+import { readingSkillArticleHref, readingSkillContext } from './reading-skill-context.mjs';
+import { readingVocabArticleHref, readingVocabContext } from './reading-vocab-context.mjs';
+import { validReadingSlug } from './reading-detail-model.mjs';
 
 const READING_PAGE_LIMIT = 50;
+const READING_PRACTICE_PAGE_LIMIT = 100;
 const LISTENING_PAGE_LIMIT = 100;
 const MAX_PAGES = 20;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -73,6 +77,96 @@ export function nextReadingItemFromList({ items, currentTestId, effectiveType = 
     title: next.title,
     href: admitCorePlayer('reading_exam', { test_id: next.testId, from: origin }),
   };
+}
+
+/** Resolve the next Reading Vocab or Skill Practice item in library order, preserving active filters. */
+export function nextReadingPracticeItemFromList({
+  items,
+  currentSlug,
+  library,
+  rawParams = undefined,
+}) {
+  if (!Array.isArray(items) || !validReadingSlug(currentSlug) || (library !== 'vocab' && library !== 'skill')) {
+    return null;
+  }
+  const normalized = [];
+  const seen = new Set();
+  for (const raw of items) {
+    if (!raw || typeof raw !== 'object') continue;
+    const slug = text(raw.slug);
+    if (!validReadingSlug(slug) || seen.has(slug)) continue;
+    seen.add(slug);
+    const rawTitle = text(raw.title);
+    const title = library === 'skill'
+      ? (displayDrillTitle(rawTitle) || 'Bài luyện')
+      : (rawTitle || 'Bài đọc');
+    normalized.push({ slug, title });
+  }
+  const currentIndex = normalized.findIndex((item) => item.slug === currentSlug);
+  if (currentIndex < 0 || currentIndex + 1 >= normalized.length) return null;
+  const next = normalized[currentIndex + 1];
+  return {
+    slug: next.slug,
+    title: next.title,
+    href: library === 'vocab'
+      ? readingVocabArticleHref(next.slug, rawParams)
+      : readingSkillArticleHref(next.slug, rawParams),
+  };
+}
+
+/** Fetch the next published Reading Vocab or Skill Practice item under the active filters. */
+export async function fetchNextReadingPractice({
+  fetchPage,
+  currentSlug,
+  library,
+  rawParams = undefined,
+  signal,
+}) {
+  if (typeof fetchPage !== 'function' || !validReadingSlug(currentSlug) || (library !== 'vocab' && library !== 'skill')) {
+    return { item: null, error: false };
+  }
+  const queryParams = new URLSearchParams();
+  if (library === 'vocab') {
+    const context = readingVocabContext(rawParams);
+    if (context.difficulty) queryParams.set('difficulty', context.difficulty);
+    if (context.tag) queryParams.set('tag', context.tag);
+    if (context.q) queryParams.set('q', context.q);
+  } else {
+    const context = readingSkillContext(rawParams);
+    if (context.difficulty) queryParams.set('difficulty', context.difficulty);
+    if (context.skill) queryParams.set('skill', context.skill);
+    if (context.q) queryParams.set('q', context.q);
+  }
+  try {
+    const all = [];
+    let offset = 0;
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      if (signal?.aborted) return { item: null, error: false };
+      const pageQuery = new URLSearchParams(queryParams);
+      pageQuery.set('limit', String(READING_PRACTICE_PAGE_LIMIT));
+      pageQuery.set('offset', String(offset));
+      const payload = await fetchPage(`/api/reading/${library}?${pageQuery.toString()}`, signal);
+      if (signal?.aborted) return { item: null, error: false };
+      if (!payload || typeof payload !== 'object' || !Array.isArray(payload.items)) {
+        return { item: null, error: true };
+      }
+      all.push(...payload.items);
+      const next = nextReadingPracticeItemFromList({
+        items: all,
+        currentSlug,
+        library,
+        rawParams,
+      });
+      if (next) return { item: next, error: false };
+      if (payload.items.length < READING_PRACTICE_PAGE_LIMIT) {
+        return { item: null, error: false };
+      }
+      offset += READING_PRACTICE_PAGE_LIMIT;
+    }
+    return { item: null, error: false };
+  } catch {
+    return signal?.aborted ? { item: null, error: false } : { item: null, error: true };
+  }
 }
 
 /** Resolve the next Listening test or practice exercise according to library order, or null at the end. */

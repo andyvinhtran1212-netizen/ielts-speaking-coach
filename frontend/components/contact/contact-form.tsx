@@ -6,7 +6,10 @@
 // sit under their field and an error summary at the top takes focus. The button
 // is disabled while sending. A server failure keeps everything the visitor typed.
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  createContext, useContext, useEffect, useRef, useState,
+  type Dispatch, type FormEvent, type MutableRefObject, type ReactNode, type SetStateAction,
+} from 'react';
 
 import { Button, Notice, Select, TextArea, TextField } from '@/components/ui';
 import { postBrowserJsonAtWith } from '@/lib/browser-api';
@@ -17,6 +20,98 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 type Field = 'name' | 'email' | 'topic' | 'body';
 type Errors = Partial<Record<Field, string>>;
+type ContactValues = { name: string; email: string; topic: string; body: string; website: string };
+
+type ContactSlot = {
+  owner: string | null;
+  epoch: number;
+  values: ContactValues;
+  errors: Errors;
+  failure: string | null;
+  busy: boolean;
+  sent: boolean;
+};
+
+type ContactFormStore = {
+  values: ContactValues;
+  setValues: Dispatch<SetStateAction<ContactValues>>;
+  errors: Errors;
+  setErrors: Dispatch<SetStateAction<Errors>>;
+  failure: string | null;
+  setFailure: Dispatch<SetStateAction<string | null>>;
+  busy: boolean;
+  setBusy: Dispatch<SetStateAction<boolean>>;
+  sent: boolean;
+  setSent: Dispatch<SetStateAction<boolean>>;
+  mounted: MutableRefObject<boolean>;
+  epochRef: MutableRefObject<number>;
+};
+
+const EMPTY_VALUES: ContactValues = { name: '', email: '', topic: '', body: '', website: '' };
+const ContactDraftContext = createContext<ContactFormStore | null>(null);
+
+function emptySlot(owner: string | null, epoch = 0): ContactSlot {
+  return { owner, epoch, values: EMPTY_VALUES, errors: {}, failure: null, busy: false, sent: false };
+}
+
+/**
+ * Keeps /contact form state alive across same-user PublicShell <-> LearnerShell
+ * swaps (cold hydration or session expiry/sign-out) while resetting and bumping
+ * `epochRef` whenever a different authenticated account takes over the tab.
+ */
+export function ContactDraftProvider({ accountId, children }: { accountId: string | null; children: ReactNode }) {
+  const [slot, setSlot] = useState<ContactSlot>(() => emptySlot(accountId));
+  const mounted = useRef(true);
+  const epochRef = useRef(slot.epoch);
+
+  if (accountId && slot.owner !== accountId) {
+    if (slot.owner === null) {
+      setSlot((prev) => ({ ...prev, owner: accountId }));
+    } else {
+      const nextEpoch = slot.epoch + 1;
+      epochRef.current = nextEpoch;
+      setSlot(emptySlot(accountId, nextEpoch));
+    }
+  }
+  epochRef.current = slot.epoch;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const setValues: Dispatch<SetStateAction<ContactValues>> = (next) =>
+    setSlot((prev) => ({ ...prev, values: typeof next === 'function' ? next(prev.values) : next }));
+  const setErrors: Dispatch<SetStateAction<Errors>> = (next) =>
+    setSlot((prev) => ({ ...prev, errors: typeof next === 'function' ? next(prev.errors) : next }));
+  const setFailure: Dispatch<SetStateAction<string | null>> = (next) =>
+    setSlot((prev) => ({ ...prev, failure: typeof next === 'function' ? next(prev.failure) : next }));
+  const setBusy: Dispatch<SetStateAction<boolean>> = (next) =>
+    setSlot((prev) => ({ ...prev, busy: typeof next === 'function' ? next(prev.busy) : next }));
+  const setSent: Dispatch<SetStateAction<boolean>> = (next) =>
+    setSlot((prev) => ({ ...prev, sent: typeof next === 'function' ? next(prev.sent) : next }));
+
+  return (
+    <ContactDraftContext.Provider
+      value={{
+        values: slot.values,
+        setValues,
+        errors: slot.errors,
+        setErrors,
+        failure: slot.failure,
+        setFailure,
+        busy: slot.busy,
+        setBusy,
+        sent: slot.sent,
+        setSent,
+        mounted,
+        epochRef,
+      }}
+    >
+      {children}
+    </ContactDraftContext.Provider>
+  );
+}
 
 const FIELD_ID: Record<Field, string> = {
   name: 'contact-name', email: 'contact-email', topic: 'contact-topic', body: 'contact-body',
@@ -37,19 +132,34 @@ type ContactFormProps = {
 };
 
 export function ContactForm({ headingLevel = 2, prefillBody, prefillSignal = 0 }: ContactFormProps = {}) {
-  const [values, setValues] = useState({ name: '', email: '', topic: '', body: '', website: '' });
-  const [errors, setErrors] = useState<Errors>({});
-  const [failure, setFailure] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState(false);
+  const shared = useContext(ContactDraftContext);
+  const [localValues, setLocalValues] = useState<ContactValues>(EMPTY_VALUES);
+  const [localErrors, setLocalErrors] = useState<Errors>({});
+  const [localFailure, setLocalFailure] = useState<string | null>(null);
+  const [localBusy, setLocalBusy] = useState(false);
+  const [localSent, setLocalSent] = useState(false);
+  const localMounted = useRef(true);
+  const localEpochRef = useRef(0);
+  const values = shared ? shared.values : localValues;
+  const setValues = shared ? shared.setValues : setLocalValues;
+  const errors = shared ? shared.errors : localErrors;
+  const setErrors = shared ? shared.setErrors : setLocalErrors;
+  const failure = shared ? shared.failure : localFailure;
+  const setFailure = shared ? shared.setFailure : setLocalFailure;
+  const busy = shared ? shared.busy : localBusy;
+  const setBusy = shared ? shared.setBusy : setLocalBusy;
+  const sent = shared ? shared.sent : localSent;
+  const setSent = shared ? shared.setSent : setLocalSent;
+  const mounted = shared ? shared.mounted : localMounted;
+  const epochRef = shared ? shared.epochRef : localEpochRef;
   const summary = useRef<HTMLDivElement>(null);
-  const mounted = useRef(true);
   const [focusSummary, setFocusSummary] = useState(0);
 
   useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
+    if (shared) return undefined;
+    localMounted.current = true;
+    return () => { localMounted.current = false; };
+  }, [shared]);
   useEffect(() => {
     if (focusSummary > 0) summary.current?.focus();
   }, [focusSummary]);
@@ -77,20 +187,22 @@ export function ContactForm({ headingLevel = 2, prefillBody, prefillSignal = 0 }
       setFocusSummary((n) => n + 1);
       return;
     }
+    const submitEpoch = epochRef.current;
     setErrors({});
     setBusy(true);
     try {
       await transportReady();
+      if (!mounted.current || epochRef.current !== submitEpoch) return;
       await postBrowserJsonAtWith('/api/contact', '/api/contact', contactPayload(values), { noRedirect: true });
-      if (mounted.current) setSent(true);
+      if (mounted.current && epochRef.current === submitEpoch) setSent(true);
     } catch (caught) {
-      if (!mounted.current) return;
+      if (!mounted.current || epochRef.current !== submitEpoch) return;
       const { message, field } = contactErrorMessage(caught);
       if (field) setErrors({ [field]: message });
       else setFailure(message);
       setFocusSummary((n) => n + 1);
     } finally {
-      if (mounted.current) setBusy(false);
+      if (mounted.current && epochRef.current === submitEpoch) setBusy(false);
     }
   }
 

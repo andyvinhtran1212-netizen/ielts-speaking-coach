@@ -127,7 +127,8 @@ it('new start negotiates v2 explicitly and preserves a legacy attempt won by a c
   freshResponse = { ...current, created: false, grading_version: 'legacy-whitespace-v1', reference_sha256: null };
   render(<ListeningDictationSession />); await screen.findByLabelText('Câu trả lời câu 1');
   expect(calls.find((call) => call.path.endsWith('/dictation/attempts?section_num=1'))?.body.grading_version).toBe('lexical-v2');
-  expect(screen.getByText(/Chấm cũ v1/)).toBeTruthy();
+  expect(screen.getByText('Điểm đã lưu được giữ nguyên')).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/\bv1\b|\bv2\b/i);
 });
 
 it('legacy in-progress keeps punctuation denominator and saved score without capability negotiation', async () => {
@@ -136,7 +137,8 @@ it('legacy in-progress keeps punctuation denominator and saved score without cap
       correct_words: 2, total_words: 3, diff: [{ op: 'miss', expected: '—' }] }] };
   render(<ListeningDictationSession />); await screen.findByText('67% · 2/3 token theo cách chấm cũ');
   expect(calls.some((call) => call.path.includes('capabilities'))).toBe(false);
-  expect(screen.getByText(/Chấm cũ v1/)).toBeTruthy();
+  expect(screen.getByText('Điểm đã lưu được giữ nguyên')).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/\bv1\b|\bv2\b/i);
 });
 
 it.each(['policy', 'mean', 'evidence'])('wrong-%s completion keeps receipt pending; reload confirms canonical v2 without regrading', async (fault) => {

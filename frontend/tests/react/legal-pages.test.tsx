@@ -1,5 +1,8 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const nav = vi.hoisted(() => ({ pathname: '/terms' }));
+vi.mock('next/navigation', () => ({ usePathname: () => nav.pathname }));
 
 import AboutPage, { metadata as aboutMeta } from '@/app/(public-v2)/about/page';
 import ContactPage, { metadata as contactMeta } from '@/app/(public-v2)/contact/page';
@@ -9,8 +12,13 @@ import TermsPage, { metadata as termsMeta } from '@/app/(public-v2)/terms/page';
 // G02-T13 (FR-02-011): four public pages, each marked as a draft awaiting
 // legal review, cross-linked from the shared footer, and kept out of search
 // indexes until legal sign-off. G03-T13 moved them onto the "Bản in" tree:
-// PublicShell footer, plain <a> links, a table of contents built from articles.
-afterEach(cleanup);
+// PublicShell for guests, LearnerShell when signed in (K-D52-S063), plain <a> links.
+afterEach(() => {
+  cleanup();
+  delete (window as any).getSupabase;
+  delete (window as any).aver;
+  delete (window as any).api;
+});
 
 const PAGES = [
   { name: 'terms', Page: TermsPage, meta: termsMeta, h1: 'Điều khoản sử dụng' },
@@ -18,6 +26,58 @@ const PAGES = [
   { name: 'contact', Page: ContactPage, meta: contactMeta, h1: 'Liên hệ' },
   { name: 'about', Page: AboutPage, meta: aboutMeta, h1: 'Giới thiệu' },
 ];
+
+const me = (over: object = {}) => ({
+  id: 'A', email: 'bao@example.com', display_name: 'Trần Quốc Bảo', avatar_url: null, role: 'student',
+  is_active: true, onboarding_completed: true, target_band: null, exam_date: null, self_level: null,
+  preferred_topics: [], permissions: [], vocab_bank_enabled: false, d1_enabled: false, d3_enabled: false,
+  flashcard_enabled: false, vocab_curated_enabled: false, ...over,
+});
+
+function setupAuth(
+  sessionOrGetter: unknown,
+  replyOrHandler: { status: number; body?: unknown } | ((path: string, opts?: any) => Promise<unknown>),
+  postHandler?: (path: string, body: unknown, opts?: any) => Promise<unknown>,
+) {
+  const calls: { path: string; opts: any }[] = [];
+  const reportError = vi.fn();
+  let redirectedTo: string | null = null;
+  let authListener: ((event: string, nextSession: unknown) => void) | null = null;
+  Object.assign(window, {
+    api: {
+      getWith: vi.fn(async (path: string, _hdrs?: unknown, opts?: any) => {
+        calls.push({ path, opts });
+        if (typeof replyOrHandler === 'function') return replyOrHandler(path, opts);
+        if (replyOrHandler.status === 401 && !opts?.noRedirect) { redirectedTo = '/login'; return null; }
+        if (replyOrHandler.status !== 200) throw Object.assign(new Error(`HTTP ${replyOrHandler.status}`), { status: replyOrHandler.status });
+        return replyOrHandler.body;
+      }),
+      postWith: vi.fn(async (path: string, body: unknown, opts?: any) => (
+        postHandler ? postHandler(path, body, opts) : { ok: true }
+      )),
+    },
+    aver: { reportError },
+    getSupabase: () => ({
+      auth: {
+        getSession: async () => ({
+          data: {
+            session: typeof sessionOrGetter === 'function' ? await sessionOrGetter() : sessionOrGetter,
+          },
+        }),
+        onAuthStateChange: (cb: (event: string, nextSession: unknown) => void) => {
+          authListener = cb;
+          return { data: { subscription: { unsubscribe() { authListener = null; } } } };
+        },
+      },
+    }),
+  });
+  return {
+    calls,
+    reportError,
+    wasRedirected: () => redirectedTo,
+    emitAuth: (event: string, nextSession: unknown) => authListener?.(event, nextSession),
+  };
+}
 
 describe.each(PAGES)('/$name', ({ Page, meta, h1 }) => {
   it('shows its title, the draft notice and footer links to all four pages', () => {
@@ -73,4 +133,197 @@ it('no page links with next/link: every v2 → v1 click must be a full load (FR-
   const offenders = [...files.map((f) => path.join(dir, f)), ...shellFiles]
     .filter((f) => /from ['"]next\/link['"]/.test(readFileSync(f, 'utf8')));
   expect(offenders).toEqual([]);
+});
+
+describe('PublicV2Frame auth awareness (K-D52-S063)', () => {
+  it.each(PAGES)('/$name renders LearnerShell with 5 learner links and account menu when signed in as a student', async ({ name, Page, h1 }) => {
+    nav.pathname = `/${name}`;
+    const { calls } = setupAuth({ user: { id: 'A', email: 'bao@example.com' } }, { status: 200, body: me() });
+    render(<Page />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(calls).toEqual([{ path: '/auth/me', opts: expect.objectContaining({ noRedirect: true }) }]);
+    const learnerNav = screen.getByRole('navigation', { name: 'Mục chính' });
+    const links = within(learnerNav).getAllByRole('link');
+    expect(links.map((a) => a.textContent)).toEqual(['Hôm nay', 'Lộ trình', 'Luyện tập', 'Thi thử', 'Thư viện']);
+    expect(links.every((a) => !a.hasAttribute('aria-current'))).toBe(true);
+    expect(screen.queryByRole('navigation', { name: 'Khu công khai' })).toBeNull();
+    expect(screen.getAllByRole('main')).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(h1);
+    fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: Trần Quốc Bảo' }));
+    expect(screen.queryByRole('link', { name: /Đổi vai trò/ })).toBeNull();
+  });
+
+  it('guest stays on PublicShell without calling /auth/me', async () => {
+    nav.pathname = '/terms';
+    const { calls } = setupAuth(null, { status: 200, body: me() });
+    render(<TermsPage />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(calls).toEqual([]);
+    expect(screen.getByRole('navigation', { name: 'Khu công khai' })).toBeTruthy();
+    expect(screen.queryByRole('navigation', { name: 'Mục chính' })).toBeNull();
+  });
+
+  it('instructor and admin see server-confirmed role switches from /auth/me', async () => {
+    nav.pathname = '/about';
+    setupAuth({ user: { id: 'A', email: 'gv@example.com' } }, { status: 200, body: me({ role: 'instructor', display_name: 'Cô Hà' }) });
+    render(<AboutPage />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: Cô Hà' }));
+    expect(screen.getByRole('link', { name: 'Đổi vai trò: sang Giáo viên' }).getAttribute('href')).toBe('/instructor');
+    expect(screen.queryByRole('link', { name: 'Đổi vai trò: sang Quản trị' })).toBeNull();
+
+    cleanup();
+    setupAuth({ user: { id: 'B', email: 'ad@example.com' } }, { status: 200, body: me({ id: 'B', role: 'admin', display_name: 'Quản Trị' }) });
+    render(<ContactPage />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: Quản Trị' }));
+    expect(screen.getByRole('link', { name: 'Đổi vai trò: sang Quản trị' }).getAttribute('href')).toBe('/admin');
+    expect(screen.getByRole('link', { name: 'Đổi vai trò: sang Giáo viên' }).getAttribute('href')).toBe('/instructor');
+  });
+
+  it('expired session (401) stays on the public page in PublicShell without redirecting or reporting an error', async () => {
+    nav.pathname = '/privacy';
+    const { reportError, wasRedirected } = setupAuth({ user: { id: 'A', email: 'bao@example.com' } }, { status: 401 });
+    render(<PrivacyPage />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(wasRedirected()).toBeNull();
+    expect(screen.getByRole('navigation', { name: 'Khu công khai' })).toBeTruthy();
+    expect(screen.queryByRole('navigation', { name: 'Mục chính' })).toBeNull();
+    expect(reportError).not.toHaveBeenCalled();
+  });
+
+  it('/auth/me 500 keeps LearnerShell with email, fails closed on role switches, and reports error', async () => {
+    nav.pathname = '/terms';
+    const { reportError } = setupAuth({ user: { id: 'A', email: 'bao@example.com' } }, { status: 500 });
+    render(<TermsPage />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: bao@example.com' }));
+    expect(screen.queryByRole('link', { name: /Đổi vai trò/ })).toBeNull();
+    expect(reportError).toHaveBeenCalledWith(
+      'public-v2 frame: /auth/me failed',
+      expect.objectContaining({ type: 'public_v2_frame_profile_failed' }),
+    );
+  });
+
+  it('ignores mismatched me.id and late stale /auth/me responses across account switch', async () => {
+    nav.pathname = '/terms';
+    let resolveA!: (value: unknown) => void;
+    let resolveB!: (value: unknown) => void;
+    let count = 0;
+    const { emitAuth } = setupAuth({ user: { id: 'A', email: 'a@example.com' } }, async () => {
+      count += 1;
+      return new Promise((resolve) => {
+        if (count === 1) resolveA = resolve;
+        else resolveB = resolve;
+      });
+    });
+    render(<TermsPage />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    await act(async () => {
+      emitAuth('SIGNED_IN', { user: { id: 'B', email: 'b@example.com' } });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    // Late stale response for A arrives after switching to B: must not apply A's name/role.
+    await act(async () => {
+      resolveA(me({ id: 'A', role: 'admin', display_name: 'Admin A' }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(screen.queryByRole('button', { name: 'Tài khoản: Admin A' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: b@example.com' }));
+    expect(screen.queryByRole('link', { name: /Đổi vai trò/ })).toBeNull();
+
+    // Even if un-aborted response returns wrong me.id for B, refuse to apply name/role.
+    await act(async () => {
+      resolveB(me({ id: 'WRONG', role: 'admin', display_name: 'Wrong Admin' }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(screen.queryByRole('button', { name: 'Tài khoản: Wrong Admin' })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Đổi vai trò/ })).toBeNull();
+  });
+
+  it('preserves typed ContactForm values across cold auth hydration and PublicShell <-> LearnerShell swaps', async () => {
+    nav.pathname = '/contact';
+    let resolveSession!: (value: unknown) => void;
+    let resolveMe!: (value: unknown) => void;
+    const { emitAuth } = setupAuth(
+      () => new Promise((r) => { resolveSession = r; }),
+      () => new Promise((r) => { resolveMe = r; }),
+    );
+    render(<ContactPage />);
+    // Visitor types during initial auth hydration while PublicShell is visible.
+    expect(screen.getByRole('navigation', { name: 'Khu công khai' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Họ tên'), { target: { value: 'Minh Anh' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'minhanh@example.com' } });
+    fireEvent.change(screen.getByLabelText('Chủ đề'), { target: { value: 'enrollment' } });
+    fireEvent.change(screen.getByLabelText('Nội dung'), { target: { value: 'Em cần hỗ trợ đăng ký lớp tối.' } });
+
+    await waitFor(() => expect(typeof resolveSession).toBe('function'));
+    await act(async () => {
+      resolveSession({ user: { id: 'A', email: 'bao@example.com' } });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await waitFor(() => expect(typeof resolveMe).toBe('function'));
+    await act(async () => {
+      resolveMe(me());
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(screen.getByRole('navigation', { name: 'Mục chính' })).toBeTruthy();
+    expect((screen.getByLabelText('Họ tên') as HTMLInputElement).value).toBe('Minh Anh');
+    expect((screen.getByLabelText('Nội dung') as HTMLTextAreaElement).value).toBe('Em cần hỗ trợ đăng ký lớp tối.');
+
+    // Sign out from another tab: LearnerShell -> PublicShell swap must preserve entered draft.
+    await act(async () => {
+      emitAuth('SIGNED_OUT', null);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(screen.getByRole('navigation', { name: 'Khu công khai' })).toBeTruthy();
+    expect((screen.getByLabelText('Họ tên') as HTMLInputElement).value).toBe('Minh Anh');
+    expect((screen.getByLabelText('Email') as HTMLInputElement).value).toBe('minhanh@example.com');
+    expect((screen.getByLabelText('Chủ đề') as HTMLSelectElement).value).toBe('enrollment');
+    expect((screen.getByLabelText('Nội dung') as HTMLTextAreaElement).value).toBe('Em cần hỗ trợ đăng ký lớp tối.');
+  });
+
+  it('isolates ContactForm draft and ignores late in-flight submit responses when switching to another account', async () => {
+    nav.pathname = '/contact';
+    let resolvePost!: (value: unknown) => void;
+    const { emitAuth } = setupAuth(
+      { user: { id: 'A', email: 'a@example.com' } },
+      async () => me({ id: 'A', display_name: 'Người A' }),
+      () => new Promise((r) => { resolvePost = r; }),
+    );
+    render(<ContactPage />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+    fireEvent.change(screen.getByLabelText('Họ tên'), { target: { value: 'Người A' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'a@example.com' } });
+    fireEvent.change(screen.getByLabelText('Chủ đề'), { target: { value: 'account' } });
+    fireEvent.change(screen.getByLabelText('Nội dung'), { target: { value: 'Tin nhắn riêng tư của A.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi' }));
+    await waitFor(() => expect(typeof resolvePost).toBe('function'));
+
+    // Switch A -> SIGNED_OUT -> B while A's submit is still in flight.
+    await act(async () => {
+      emitAuth('SIGNED_OUT', null);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await act(async () => {
+      emitAuth('SIGNED_IN', { user: { id: 'B', email: 'b@example.com' } });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    // B sees a clean empty form, never A's draft or busy/sent state.
+    expect(document.querySelector('[data-contact="sent"]')).toBeNull();
+    expect((screen.getByLabelText('Họ tên') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Email') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Nội dung') as HTMLTextAreaElement).value).toBe('');
+
+    // Late resolution of A's submit does not flip B's form to sent or touch B's typed draft.
+    fireEvent.change(screen.getByLabelText('Nội dung'), { target: { value: 'Tin nhắn của B.' } });
+    await act(async () => {
+      resolvePost({ ok: true });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(document.querySelector('[data-contact="sent"]')).toBeNull();
+    expect((screen.getByLabelText('Nội dung') as HTMLTextAreaElement).value).toBe('Tin nhắn của B.');
+  });
 });

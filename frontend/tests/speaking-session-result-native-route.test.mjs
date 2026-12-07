@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { resolveSpeakingHistoryAction } from '../lib/speaking-stats.mjs';
+
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
 const PAGE = read('app', '(authed-session-result)', 'result', 'page.tsx');
@@ -97,7 +99,23 @@ describe('/result — coexistence entry points', () => {
   });
 
   test('native Speaking history links to native result', () => {
-    assert.match(STATS, /href="\/result\?id=\$\{encodeURIComponent\(s\.id\)\}"/);
+    assert.equal(
+      resolveSpeakingHistoryAction({ id: 's-1', mode: 'practice', part: 1, status: 'completed', overall_band: 6.5 }).href,
+      '/result?id=s-1',
+    );
+    assert.equal(
+      resolveSpeakingHistoryAction({
+        id: 'ft-1',
+        mode: 'test_full',
+        part: 1,
+        full_test_attempt_id: 'att-1',
+        full_test_p1_id: 'ft-1',
+        full_test_complete: true,
+        status: 'completed',
+        overall_band: 7.0,
+      }).href,
+      '/speaking/full-test/result?session_id=ft-1',
+    );
     assert.doesNotMatch(STATS, /href="\/pages\/result\.html\?id=/);
   });
 

@@ -134,4 +134,6 @@ it('ListeningStandaloneDictation mounts AverFeedback.attachCardFlag with content
   expect(call.label).toBe('Báo lỗi bài này');
   expect(call.card).toBe(view.container.querySelector('header.lse-header'));
   expect(call.top).toBe(call.card);
+  expect(screen.getByText('Lần đầu tính điểm chính thức · lượt làm thêm không thay điểm đã lưu.')).toBeTruthy();
+  expect(document.body.textContent).not.toContain('Chấm cũ v1');
 });

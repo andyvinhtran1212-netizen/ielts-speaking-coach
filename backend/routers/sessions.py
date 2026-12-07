@@ -1000,6 +1000,40 @@ async def list_sessions(
     # policy client-side.
     for row in rows:
         row["retention"] = compute_expiry(row, now, policy)
+
+    # K-D52-S016: resolve Part 1 session id ONLY when backend confirms all 3
+    # parts (1, 2, 3) exist under the same full_test_attempt_id. Legacy rows
+    # without full_test_attempt_id or partial/backfilled attempts omit
+    # full_test_p1_id (and full_test_complete=False) so UI keeps /result?id=.
+    complete_p1_by_attempt: dict[str, str] = {}
+    if any(row.get("mode") == "test_full" and row.get("full_test_attempt_id") for row in rows):
+        from services.speaking_session_links import resolve_complete_full_test_p1_map
+
+        try:
+            complete_p1_by_attempt = await asyncio.to_thread(
+                resolve_complete_full_test_p1_map, supabase_admin, user_id, rows,
+            )
+        except Exception as e:
+            logger.warning("[sessions] full_test_p1_id lookup failed: %s", e)
+
+    # Respect sealed 4-skill mock sitting gates in history using one batched
+    # fail-closed lookup instead of N sequential is_sealed() reads.
+    sitting_ids = sorted({str(row["sitting_id"]) for row in rows if row.get("sitting_id")})
+    sealed_sittings: set[str] = set()
+    if sitting_ids:
+        from services import mock_exam_service
+
+        sealed_sittings = await asyncio.to_thread(mock_exam_service.sealed_sitting_ids, sitting_ids)
+        mock_exam_service.redact_sealed_session_rows(rows, sealed_sittings)
+
+    for row in rows:
+        if row.get("mode") == "test_full":
+            att = row.get("full_test_attempt_id")
+            p1_id = complete_p1_by_attempt.get(str(att)) if att else None
+            row["full_test_complete"] = bool(p1_id)
+            if p1_id:
+                row["full_test_p1_id"] = p1_id
+
     if not paginated:
         return rows
 
@@ -1033,7 +1067,7 @@ async def get_session_stats(
     try:
         s_res = (
             supabase_admin.table("sessions")
-            .select("id, started_at, mode, part, topic, band_fc, band_lr, band_gra, band_p, overall_band, status")
+            .select("id, started_at, mode, part, topic, sitting_id, band_fc, band_lr, band_gra, band_p, overall_band, status")
             .eq("user_id", user_id)
             .eq("status", "completed")
             .order("started_at", desc=True)
@@ -1058,24 +1092,44 @@ async def get_session_stats(
         total_sessions = 0
 
     # avg_band_30d — average overall_band for completed sessions in last 30 days
+    band_rows: list[dict] = []
+    avg_band_30d = None
+    band_lookup_ok = False
     try:
         thirty_ago = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
         band_res = (
             supabase_admin.table("sessions")
-            .select("overall_band")
+            .select("overall_band, sitting_id")
             .eq("user_id", user_id)
             .eq("status", "completed")
             .gte("started_at", thirty_ago)
             .execute()
         )
+        band_rows = band_res.data or []
+        band_lookup_ok = True
+    except Exception:
+        pass
+
+    sitting_ids = sorted({
+        str(row["sitting_id"])
+        for row in [*sessions, *band_rows]
+        if row.get("sitting_id")
+    })
+    sealed_sittings: set[str] = set()
+    if sitting_ids:
+        from services import mock_exam_service
+
+        sealed_sittings = await asyncio.to_thread(mock_exam_service.sealed_sitting_ids, sitting_ids)
+        mock_exam_service.redact_sealed_session_rows(sessions, sealed_sittings)
+
+    if band_lookup_ok:
         bands = [
             r["overall_band"]
-            for r in (band_res.data or [])
+            for r in band_rows
             if r.get("overall_band") is not None
+            and not (r.get("sitting_id") and str(r["sitting_id"]) in sealed_sittings)
         ]
         avg_band_30d = round(sum(bands) / len(bands), 1) if bands else None
-    except Exception:
-        avg_band_30d = None
 
     # current_streak — canonical cross-skill Vietnam-day streak (with yesterday grace)
     from services import study_day

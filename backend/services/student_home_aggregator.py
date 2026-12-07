@@ -210,10 +210,16 @@ def _is_viewable_completed_speaking_session(row: Dict[str, Any]) -> bool:
 
 
 def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
+    from services.mock_exam_service import sealed_sitting_ids
+    from services.speaking_session_links import (
+        resolve_complete_full_test_p1_map,
+        resolve_speaking_completed_target,
+    )
+
     sessions_res = (
         sb.table("sessions")
         .select(
-            "id, started_at, overall_band, status, mode, sitting_id, resume_expires_at",
+            "id, started_at, overall_band, status, mode, part, sitting_id, full_test_attempt_id, resume_expires_at",
             count="exact",
         )
         .eq("user_id", user_id)
@@ -227,6 +233,7 @@ def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
     latest = rows[0] if rows else None
     last_band: Optional[float] = None
     last_activity: Optional[str] = None
+    latest_sitting_id = latest.get("sitting_id") if latest else None
     if latest:
         last_activity = latest.get("started_at")
         last_band = latest.get("overall_band")
@@ -237,22 +244,41 @@ def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
         latest and _is_viewable_completed_speaking_session(latest)
     )
 
-    # Find the latest *completed* band if the most recent session hasn't been
-    # graded yet — keep band fallback behavior unchanged.
-    if last_band is None:
+    # Find recent graded sessions whenever latest has no band or belongs to a
+    # mock sitting so sealed 4-skill mock scores are redacted without blanking
+    # valid older self-practice bands.
+    completed_rows: List[Dict[str, Any]] = []
+    if last_band is None or latest_sitting_id:
         completed_res = (
             sb.table("sessions")
-            .select("overall_band")
+            .select("overall_band, sitting_id")
             .eq("user_id", user_id)
             .eq("status", "completed")
             .not_.is_("overall_band", "null")
             .order("started_at", desc=True)
-            .limit(1)
+            .limit(10)
             .execute()
         )
         completed_rows = completed_res.data or []
-        if completed_rows:
-            last_band = completed_rows[0].get("overall_band")
+
+    sitting_ids = sorted({
+        str(r["sitting_id"])
+        for r in [*rows, *completed_rows]
+        if r.get("sitting_id")
+    })
+    sealed = sealed_sitting_ids(sitting_ids, db=sb) if sitting_ids else set()
+
+    if latest_sitting_id and str(latest_sitting_id) in sealed:
+        last_band = None
+
+    if last_band is None:
+        for row in completed_rows:
+            sid = row.get("sitting_id")
+            if sid and str(sid) in sealed:
+                continue
+            if row.get("overall_band") is not None:
+                last_band = row.get("overall_band")
+                break
 
     # For the quick CTA link, filter out mock sitting rows BEFORE limit(1) so
     # an older completed self-practice session still surfaces even when the most
@@ -261,7 +287,7 @@ def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
     if not latest_resumable and not latest_completed_viewable:
         fallback_res = (
             sb.table("sessions")
-            .select("id")
+            .select("id, mode, part, full_test_attempt_id")
             .eq("user_id", user_id)
             .eq("status", "completed")
             .is_("sitting_id", "null")
@@ -281,14 +307,25 @@ def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
         last_session_id = str(latest["id"])
         last_session_status = "in_progress"
         last_session_url = f"/practice/session?{urlencode({'session_id': last_session_id})}"
-    elif latest and latest_completed_viewable:
-        last_session_id = str(latest["id"])
-        last_session_status = "completed"
-        last_session_url = f"/result?{urlencode({'id': last_session_id})}"
-    elif fallback_completed_row and fallback_completed_row.get("id"):
-        last_session_id = str(fallback_completed_row["id"])
-        last_session_status = "completed"
-        last_session_url = f"/result?{urlencode({'id': last_session_id})}"
+    else:
+        chosen_completed = (
+            latest if latest and latest_completed_viewable
+            else fallback_completed_row if fallback_completed_row and fallback_completed_row.get("id")
+            else None
+        )
+        if chosen_completed:
+            complete_p1_by_attempt: Dict[str, str] = {}
+            if chosen_completed.get("mode") == "test_full" and chosen_completed.get("full_test_attempt_id"):
+                try:
+                    complete_p1_by_attempt = resolve_complete_full_test_p1_map(
+                        sb, user_id, [chosen_completed],
+                    )
+                except Exception:
+                    complete_p1_by_attempt = {}
+            last_session_id, last_session_url = resolve_speaking_completed_target(
+                chosen_completed, complete_p1_by_attempt,
+            )
+            last_session_status = "completed"
 
     return {
         "status": "active",
