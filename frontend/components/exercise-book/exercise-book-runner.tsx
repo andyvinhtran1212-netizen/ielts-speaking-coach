@@ -160,7 +160,7 @@ function RunnerSession({ testId, classItem, navigate, embedded = false }: {
   if (phase.kind === 'loading') {
     return (
       <ShellTag className={shellClass}>
-        <p className={embedded ? styles.noticeBox : undefined} role="status">Đang mở activity…</p>
+        <p className={embedded ? styles.noticeBox : undefined} role="status">Đang mở bài tập…</p>
       </ShellTag>
     );
   }
@@ -181,7 +181,7 @@ function RunnerSession({ testId, classItem, navigate, embedded = false }: {
     return (
       <ShellTag className={shellClass}>
         <div className={embedded ? styles.noticeBox : undefined}>
-          <h1 className={embedded ? styles.title : undefined}>Activity chưa mở</h1>
+          <h1 className={embedded ? styles.title : undefined}>Bài tập chưa mở</h1>
           <p className={embedded ? styles.metaText : undefined} role="status">{readinessText(phase.reasons)}</p>
           <p className={embedded ? styles.footerNav : undefined}>
             <a className={embedded ? styles.textAction : undefined} href={LEARNER_LIST_HREF}>Về danh sách bài</a>
@@ -425,8 +425,8 @@ function AttemptForm({ api, player: initialPlayer, attempt, testId, classItem, n
       </header>
       <section className={embedded ? styles.audioPanel : 'programme-audio'} aria-label="Audio">
         {audio.url
-          ? <audio className={embedded ? styles.audioElement : undefined} controls preload="none" src={audio.url} aria-label="Audio của activity" onError={onAudioError} onPlay={onPlay} />
-          : <p className={embedded ? styles.metaText : undefined}>Chưa có audio cho activity này.</p>}
+          ? <audio className={embedded ? styles.audioElement : undefined} controls preload="none" src={audio.url} aria-label="Audio của bài tập" onError={onAudioError} onPlay={onPlay} />
+          : <p className={embedded ? styles.metaText : undefined}>Chưa có audio cho bài tập này.</p>}
         {audioNote && <p className={embedded ? styles.metaText : undefined} role="status">{audioNote}</p>}
         {audioNote && (
           <div className={embedded ? styles.actionRow : undefined}>
@@ -510,8 +510,8 @@ function KeepChangeField({ id, label, item, value, onChange, embedded }: {
         <select id={`${id}-action`} className={embedded ? styles.inputControl : undefined} value={pair.action || ''} style={embedded ? undefined : { minHeight: 44 }}
           onChange={(event) => onChange(item, encodeKeepChange({ ...pair, action: (event.target.value || null) as typeof pair.action }), true)}>
           <option value="">Chưa chọn</option>
-          <option value="KEEP">Giữ nguyên (KEEP)</option>
-          <option value="CHANGE">Sửa (CHANGE)</option>
+          <option value="KEEP">Giữ nguyên</option>
+          <option value="CHANGE">Sửa</option>
         </select>
       </label>
       <label className={embedded ? styles.fieldLabel : undefined} htmlFor={`${id}-text`}>{label} · Chữ sửa
