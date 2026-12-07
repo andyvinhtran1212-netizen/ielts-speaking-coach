@@ -68,6 +68,7 @@ describe('K-D52-S056 admin student search via GET /admin/students?search=', () =
 
     render(<AdminWritingNew />);
     await flushMicrotasks();
+    expect(get).toHaveBeenCalledWith('/admin/students?limit=200');
 
     const searchInput = screen.getByLabelText('Tìm theo tên hoặc mã') as HTMLInputElement;
     expect(searchInput.disabled).toBe(false);
@@ -126,6 +127,7 @@ describe('K-D52-S056 admin student search via GET /admin/students?search=', () =
 
     render(<AdminWritingNew />);
     await flushMicrotasks();
+    expect(get).toHaveBeenCalledWith('/admin/students?limit=200');
 
     const searchInput = screen.getByLabelText('Tìm theo tên hoặc mã') as HTMLInputElement;
     const select = screen.getByLabelText('Học viên') as HTMLSelectElement;
@@ -207,6 +209,14 @@ describe('K-D52-S056 admin student search via GET /admin/students?search=', () =
     const dialog = screen.getByRole('dialog');
     const searchInput = within(dialog).getByLabelText('Tìm theo tên hoặc mã') as HTMLInputElement;
     const studentSelect = within(dialog).getByLabelText(/^Học viên/) as HTMLSelectElement;
+    const addSubmit = within(dialog).getByRole('button', { name: 'Thêm vào lớp' }) as HTMLButtonElement;
+    expect(get).toHaveBeenCalledWith('/admin/students?limit=200');
+    expect(document.activeElement).toBe(dialog);
+    expect(searchInput.compareDocumentPosition(studentSelect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(studentSelect.tagName).toBe('SELECT');
+    expect(studentSelect.value).toBe('');
+    expect(within(studentSelect).getByRole('option', { name: /Nguyễn An · HV001/ })).toBeTruthy();
+    expect(addSubmit.disabled).toBe(true);
 
     fireEvent.change(searchInput, { target: { value: 'Old' } });
     // Ensure Playwright-style substring getByLabel('Học viên') resolves uniquely to the <select> even while loading.
@@ -267,6 +277,14 @@ describe('K-D52-S056 admin student search via GET /admin/students?search=', () =
     const dialog = screen.getByRole('dialog');
     const searchInput = within(dialog).getByLabelText('Tìm theo tên hoặc mã') as HTMLInputElement;
     const studentSelect = within(dialog).getByLabelText(/^Học viên/) as HTMLSelectElement;
+    const addSubmit = within(dialog).getByRole('button', { name: 'Thêm vào lớp' }) as HTMLButtonElement;
+    expect(get).toHaveBeenCalledWith('/admin/students?limit=200');
+    expect(document.activeElement).toBe(dialog);
+    expect(searchInput.compareDocumentPosition(studentSelect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(studentSelect.tagName).toBe('SELECT');
+    expect(studentSelect.value).toBe('');
+    expect(within(studentSelect).getByRole('option', { name: /Nguyễn An · HV001/ })).toBeTruthy();
+    expect(addSubmit.disabled).toBe(true);
 
     // Pick initial student so we also verify active selection survives pending search while stale rows disappear.
     fireEvent.change(studentSelect, { target: { value: 'st-init' } });
