@@ -74,7 +74,6 @@ describe('/listening/analytics — native React behavior', () => {
 
   test('trusts only a known backend weakest_mode and preserves all analytics surfaces', () => {
     assert.match(BEHAVIOR, /weakestMode: isModeKey\(weakest\) \? weakest : null/);
-    assert.match(BEHAVIOR, /Loại bài cần luyện thêm/);
     assert.match(BEHAVIOR, /mini: \{ href: '\/listening\/mini-test'/);
     assert.match(BEHAVIOR, /MODE_ACTIONS\[data\.weakestMode\]\.href/);
     assert.match(BEHAVIOR, /id="mode-table-body"/);
@@ -83,7 +82,6 @@ describe('/listening/analytics — native React behavior', () => {
     assert.match(BEHAVIOR, /data-has-data=\{day\.count > 0 \? '1' : '0'\}/);
     assert.match(BEHAVIOR, /id="recent-list"/);
     assert.match(BEHAVIOR, /Hoạt động luyện theo bài/);
-    assert.match(BEHAVIOR, /Không cộng vào điểm trung bình hoặc loại bài yếu nhất/);
     assert.match(BEHAVIOR, /reportOnly\.reviewNeededCount/);
   });
 

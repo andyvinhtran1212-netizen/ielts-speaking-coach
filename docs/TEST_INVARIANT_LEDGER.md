@@ -970,3 +970,12 @@ One `.tsx` source-reading regex in `frontend/tests/admin-classes-progress.test.m
 | Removed assertion | Replacement (renders `ReadingTestBehavior`) |
 |---|---|
 | `reading-test-next-behavior.test.mjs`: `assert.match(BEHAVIOR, /\[accountKey, module\]/)` | `reading-test-retry.test.tsx` renders `ReadingTestBehavior` across load failure -> `"Thử lại"` click (preserving `module=academic` and hiding raw error details), plus module filter switch and `authState.user` account switch verifying `AbortSignal.aborted` and stale late response isolation |
+
+## Listening analytics mode-level label behavioral replacement — 2026-12-07 (K-D52-S070 / PR #3007)
+
+`frontend/tests/listening-analytics-next-behavior.test.mjs` previously matched two source-text strings (`Dạng cần luyện thêm` and `Không cộng vào điểm trung bình hoặc dạng yếu nhất`) inside `listening-analytics-behavior.tsx` by regex. Under `K-D52-S070`, those labels were aligned with the mode-level breakdown (`Loại bài cần luyện thêm`, `Theo loại bài`, `Không cộng vào điểm trung bình hoặc loại bài yếu nhất`). Per `TESTPOLICY-0057`, the two stale `.tsx` source regexes were removed and replaced by executable React rendering assertions in `frontend/tests/react/listening-w5b-behavior.test.tsx`:
+
+| Removed assertion | Replacement (renders `ListeningAnalyticsBehavior`) |
+|---|---|
+| `listening-analytics-next-behavior.test.mjs`: `assert.match(BEHAVIOR, /Dạng cần luyện thêm/)` | `listening-w5b-behavior.test.tsx` renders `ListeningAnalyticsBehavior` with `weakest_mode: 'drill'` and asserts `'Loại bài cần luyện thêm'`, weakest-mode explanation `'Đây là loại bài có điểm trung bình thấp nhất...'`, `'Theo loại bài'` table heading + `'Loại bài'` column header, and absence of `'Dạng cần luyện thêm'` / `'Theo dạng bài'` / `'đúng điểm yếu'` |
+| `listening-analytics-next-behavior.test.mjs`: `assert.match(BEHAVIOR, /Không cộng vào điểm trung bình hoặc dạng yếu nhất/)` | `listening-w5b-behavior.test.tsx` renders `ListeningAnalyticsBehavior` and asserts visible `'Không cộng vào điểm trung bình hoặc loại bài yếu nhất'` caption inside the report-only panel |

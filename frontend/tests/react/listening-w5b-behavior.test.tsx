@@ -66,6 +66,7 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
     expect(screen.getByText('83%')).toBeTruthy();
     expect(screen.getByText(/trong 3 bài đã nộp/)).toBeTruthy();
     expect(screen.getByText('Loại bài cần luyện thêm')).toBeTruthy();
+    expect(screen.getByText(/Đây là loại bài có điểm trung bình thấp nhất/)).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Theo loại bài' })).toBeTruthy();
     expect(screen.getByText('Không cộng vào điểm trung bình hoặc loại bài yếu nhất')).toBeTruthy();
     expect(within(container.querySelector('.mode-table') as HTMLElement).getByRole('columnheader', { name: 'Loại bài' })).toBeTruthy();
