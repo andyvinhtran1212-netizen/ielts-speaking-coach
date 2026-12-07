@@ -13,8 +13,12 @@ export const metadata: Metadata = {
 
 export default function FullTestResultPage() {
   return (
-    <Suspense fallback={<FullTestResultLoading />}>
-      <FullTestResultBehavior />
-    </Suspense>
+    <>
+      {/* @ts-ignore — Aver chrome là Web Component dùng chung với legacy. */}
+      <aver-chrome active="speaking" />
+      <Suspense fallback={<FullTestResultLoading />}>
+        <FullTestResultBehavior />
+      </Suspense>
+    </>
   );
 }
