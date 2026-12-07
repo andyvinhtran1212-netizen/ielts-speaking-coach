@@ -508,9 +508,11 @@ _NON_PAID_AI_FLAG_READS = {
     ("routers/vocab_units.py", "'vocab_units_read'"),
     ("routers/vocab_units.py", "'vocab_unit_recommendations'"),
     ("routers/vocab_units.py", "key"),
+    ("services/essay_service.py", "MOCK_BLIND_GRADING_FLAG"),
     ("services/grammar_diagnostic_service.py", "'master30_grammar_self_serve'"),
     ("services/grammar_lesson_service.py", "FLAG"),
     ("services/grammar_lesson_service.py", "FULL_FLAG"),
+    ("services/mock_review_workflow.py", "'mock_writing_blind_grading'"),
 }
 _FLAG_READERS = {"is_enabled", "ais_enabled", "require_flag"}
 
