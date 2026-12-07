@@ -1,0 +1,113 @@
+---
+id: REWRITE-0090
+title: Học viên sửa từng đoạn bài Writing đã trả nhận xét và AI đối chiếu bản viết lại ngay
+status: draft
+risk: high
+owner: product
+---
+
+# Spec · Sửa lỗi và viết lại từng đoạn Writing (`D-058`, `G12-B01`) `[CHỜ ANDY DUYỆT]`
+
+Nguồn quyết định & kiểm kê: `AVER-TIEN-DO` [`02-DECISIONS.md` (`D-058`)](../../AVER-TIEN-DO/02-DECISIONS.md), [`03-BACKLOG.md` (G12-B01..B06)](../../AVER-TIEN-DO/03-BACKLOG.md), và tài liệu phân tích [`71-so-loi-va-viet-lai.md` (Phần B)](../../AVER-TIEN-DO/brainstorm/huong-phat-trien-0712/71-so-loi-va-viet-lai.md). PR này (`K-G12-B01-SPEC`) chỉ chứa tài liệu spec để Andy duyệt trước khi mở PR cài đặt (`G12-B02`), không sửa mã ứng dụng hay migration.
+
+## Problem
+
+Học viên đọc xong phiếu kết quả Writing hiện có (`GET /api/writing/my-essays/{essay_id}`) mới chỉ có nhận xét dạng danh sách phẳng theo tiêu chí (`mistakeAnalysis`, `coherenceAnalysis`, `ideaDevelopmentAnalysis`, `lexicalAnalysis`, `sentenceStructureAnalysis`) và bản mẫu `improvedEssay`. Khi muốn tự sửa lỗi, học viên gặp ba vướng mắc thực tế:
+
+1. **Không gắn được lỗi về từng đoạn đang đọc:** Nhận xét nằm rải ở nhiều mục khác nhau; chỉ `IdeaDevelopmentAnalysis` có trường `paragraph`, còn `MistakeAnalysis.original`, `WordToUpgradeItem.original`/`context`, `CoherenceAnalysisItem.location` không gộp sẵn cạnh từng đoạn của `essay_text`.
+2. **Không có chỗ viết lại từng đoạn để đối chiếu tiến bộ:** Nút `"Viết lại bài này"` (`WRITINGSELF-0106`) mở lại trình soạn để viết một bài mới hoàn toàn từ đầu cho cùng đề; chưa có không gian để sửa riêng từng đoạn rồi biết ngay mình đã xử lý được nhận xét nào.
+3. **Bản nháp cũ trong gói 12 cần thu gọn cho khớp hệ thống hiện hành (`D-058`):** Thiết kế cũ dùng `first_free` / trừ lượt `credit_ledger`, `library_sample_id`, bảng thông báo `NOTIFY-0079` và hàng chờ giáo viên duyệt lại; những phần này hoặc đã lỗi thời, hoặc quá nặng chi phí/vận hành so với mục tiêu học viên tự sửa đoạn và nhận phản hồi ngay.
+
+## Scope
+
+- Tách bài Writing đã trả kết quả (`delivered`) thành từng đoạn và gắn mỗi nhận xét trong `feedback_json` về đúng đoạn nguồn bằng khớp trích dẫn; nhận xét không khớp được đoạn hoặc nhận xét cấp toàn bài gom vào mục `"nhận xét chung"`.
+- Bổ sung lối vào **"Viết lại đoạn này"** trên phiếu kết quả Writing, tách bạch hoàn toàn với nút **"Viết lại bài này"** (`WRITINGSELF-0106`).
+- Cung cấp màn hình viết lại từng đoạn (desktop 2 cột `1280px`, mobile xếp dọc `390px`), mặc định chép đoạn gốc để sửa tại chỗ, giới hạn tối đa **140 từ** mỗi đoạn viết lại và giữ nháp trên trình duyệt khi gọi AI thất bại.
+- AI trả đối chiếu **ngay lập tức** trên cả bài giao lớp và bài tự luyện với đúng 3 nhãn **`đã xử lý`** / **`còn`** / **`lỗi mới`** kèm thông báo cố định **`"Đây không phải điểm"`**.
+- Hai lớp hậu kiểm deterministic ở backend trước khi lưu/trả kết quả: (a) **kiểm câu trích** hạ **`đã xử lý`** xuống **`còn`** nếu trích dẫn không xuất hiện thật trong bản viết lại; (b) **kiểm trùng 8 từ liên tiếp** với `improvedEssay` và `sentenceRewrites` (gắn cờ **`"trùng bản sửa"`**).
+- Giới hạn **3 lần/đoạn** và **5 lần/ngày** theo giờ Việt Nam (`Asia/Saigon`) — **độc lập hoàn toàn** với hạn mức 3 bài tự luyện/ngày (`D-020`), **không trừ lượt credit**; AI lỗi hoặc timeout không tiêu lượt; dùng mô hình rẻ sẵn có (`settings.WRITING_FLASH_MODEL`, mặc định `gemini-3.8-flash`) dưới `ai_budget` + `ai_usage_logger` với ngưỡng trần cấu hình `$0.03`/lượt.
+- Lưu lịch sử viết lại vào bảng riêng (migration `482` block `G12`, khai báo vào `account_data_inventory.py`) và mở đường xem chỉ đọc cho giáo viên/staff (`resolve_staff_scope`).
+
+## Non-goals
+
+- Không sửa bất kỳ file mã nguồn Python/TypeScript, test runtime hay migration SQL nào trong PR spec này (`K-G12-B01-SPEC`).
+- Không thay đổi, gộp hay xoá nút **"Viết lại bài này"** của `WRITINGSELF-0106`.
+- Không chấm lại band điểm Writing (overall hay 4 tiêu chí), không tạo hay ghi đè bản ghi `writing_feedback`.
+- Không dùng `fn_credit_reserve` / `credit_ledger` hay cơ chế `first_free` cho luồng viết lại đoạn (`D-058`).
+- Không dựng màn **"Bài của tôi đứng đâu"** (`G12-B04`, `library_sample_id` so sánh với bài thư viện — hoãn ngoài `REWRITE-0090`).
+- Không chèn thông báo vào bảng `NOTIFY-0079`, không mở hàng chờ giáo viên chấm/duyệt lại bản viết lại đoạn.
+- Không xử lý lỗi điều hướng `G3-6a` / `K-G12-B0A` trong spec này.
+
+## Users and journeys
+
+- **Học viên đã nhận kết quả Writing (bài lớp hoặc tự luyện):** Mở phiếu kết quả, bấm **"Viết lại đoạn này"**, xem bài đã chia đoạn cùng nhận xét gắn theo đoạn và `"nhận xét chung"`; chọn một đoạn, sửa lại trong giới hạn 140 từ, bấm gửi và nhận ngay danh sách mục **`đã xử lý`** / **`còn`** / **`lỗi mới`** kèm `"Đây không phải điểm"`; sửa tiếp tối đa 3 lần cho đoạn đó trong hạn mức 5 lần/ngày; nếu chép >= 8 từ từ bài mẫu thì thấy cảnh báo `"trùng bản sửa"`.
+- **Giáo viên / admin vận hành:** Xem tổng hợp chỉ đọc trên học viên/bài mình quản lý (`resolve_staff_scope`) gồm số lượt đã viết lại, trạng thái nhận xét còn/đã xử lý và cờ `"trùng bản sửa"` mà không phải vào hàng chờ duyệt.
+- **Andy (người vận hành):** Duyệt spec này trước `G12-B02`; nghiệm thu đánh giá 10 bài thật trên staging trước khi quyết định bật cờ `WRITING_REWRITE_ENABLED` trên production (`D-013`, `D-015`).
+
+## Requirements
+
+- **FR-001:** (Cờ bật tắt riêng) Hệ thống bổ sung cờ cấu hình `WRITING_REWRITE_ENABLED: bool = False`, mặc định tắt ở mọi môi trường (local, staging, production). Khi cờ tắt, mọi lối vào giao diện viết lại đoạn đều ẩn và mọi endpoint viết lại đoạn từ chối yêu cầu (`404` hoặc `503` fail-closed).
+- **FR-002:** (Điều kiện bài hợp lệ và không trừ lượt credit) Chỉ tài khoản đang hoạt động, sở hữu bài Writing ở trạng thái `delivered` có nhận xét `feedback_json` (gồm bài giao lớp và bài tự luyện `is_self_practice = true`, loại trừ bài thi thử chưa mở hoặc bài gắn cờ không có phản hồi) mới mở được luồng viết lại đoạn. Không gọi `fn_credit_reserve` hay trừ lượt credit Writing.
+- **FR-003:** (Chia đoạn và gắn nhận xét về đoạn nguồn) Backend tách `essay_text` của bài gốc thành danh sách đoạn đánh chỉ số ổn định từ `1..N`, sau đó gắn các mục nhận xét (`ideaDevelopmentAnalysis`, `mistakeAnalysis`, `lexicalAnalysis.wordsToUpgrade`, `coherenceAnalysis`, `sentenceStructureAnalysis`) về đúng đoạn nguồn bằng chỉ số đoạn hợp lệ kết hợp khớp trích dẫn (`original` / `context` / `originalIdea` / `location` chuẩn hoá khoảng trắng và dấu câu). Mọi nhận xét không khớp được một đoạn duy nhất hoặc nhận xét tổng quan (`overallBandScoreSummary`, `keyTakeaways`, `counterargumentAnalysis`) được gom vào nhóm **`"nhận xét chung"`**.
+- **FR-004:** (Giữ nguyên "Viết lại bài này", tách riêng "Viết lại đoạn này") Khi `WRITING_REWRITE_ENABLED` bật trên bài hợp lệ, phiếu kết quả hiển thị nút **"Viết lại đoạn này"** dẫn tới `/writing/essays/{essay_id}/rewrite`. Nút **"Viết lại bài này"** của `WRITINGSELF-0106` (nếu đủ điều kiện) vẫn giữ nguyên hành vi và đích riêng (`/writing/dashboard?self_practice_prompt_id=...`).
+- **FR-005:** (Không gian viết lại đoạn và giới hạn 140 từ) Màn viết lại hiển thị 2 cột trên desktop (`1280px`) và xếp dọc trên mobile (`390px`): bên trái là đoạn gốc kèm đúng các nhận xét đã gắn với đoạn đó; bên phải là khung soạn nạp sẵn đoạn gốc để sửa tại chỗ, lưu nháp cục bộ tránh mất khi tải lại hoặc AI lỗi, đếm từ trực tiếp và chặn gửi khi rỗng hoặc vượt quá **140 từ** (`WRITING_REWRITE_MAX_WORDS = 140`, kiểm chứng lại trên máy chủ).
+- **FR-006:** (Đối chiếu tức thì theo 3 nhãn và không chấm band) Gửi bản viết lại trả kết quả ngay trên cả bài giao lớp và bài tự luyện (không tạo hàng duyệt giáo viên). AI chỉ đối chiếu bản viết lại với đoạn gốc và các nhận xét gắn đoạn (cùng bối cảnh nhận xét chung nếu liên quan), trả về JSON có cấu trúc gồm các mục thuộc đúng 3 nhãn **`đã xử lý`**, **`còn`**, **`lỗi mới`**, kèm cảnh báo cố định **`"Đây không phải điểm"`**. Tuyệt đối không trả band tổng, không trả band 4 tiêu chí, và không sửa/tạo dòng `writing_feedback`.
+- **FR-007:** (Kiểm tra câu trích — Quote verification) Mọi mục có nhãn **`đã xử lý`** bắt buộc đi kèm một `quote` trích từ bản viết lại của học viên. Lớp hậu kiểm deterministic ở backend kiểm tra `quote` (sau chuẩn hoá chữ thường, khoảng trắng, dấu câu) có thật sự xuất hiện trong `rewrite_text` vừa nộp hay không; nếu `quote` rỗng hoặc không tồn tại trong `rewrite_text`, hệ thống tự động hạ nhãn mục đó từ **`đã xử lý`** xuống **`còn`** trước khi lưu và trả cho học viên.
+- **FR-008:** (Kiểm trùng `improvedEssay` và `sentenceRewrites`) Lớp hậu kiểm deterministic ở backend tách mọi chuỗi **8 từ liên tiếp** (chuẩn hoá chữ thường, bỏ dấu câu hai đầu) từ `rewrite_text` và đối chiếu với `feedback_json.improvedEssay` cũng như toàn bộ phần gợi ý viết lại câu trong `feedback_json.sentenceRewrites` (khi bài có trường này). Nếu phát hiện ít nhất 1 cụm `>= 8` từ liên tiếp trùng nguyên văn, bản ghi được đánh dấu cờ **`"trùng bản sửa"`** (`overlap_flagged = true`) kèm cụm trùng cụ thể để cảnh báo học viên tự diễn đạt lại.
+- **FR-009:** (Trần 3 lần/đoạn và 5 lần/ngày giờ Việt Nam, thất bại AI không mất lượt) Học viên chỉ được hoàn tất tối đa **`3` lần** cho mỗi `(essay_id, paragraph_index)` (`WRITING_REWRITE_MAX_PER_PARAGRAPH = 3`) và tối đa **`5` lần/ngày** theo múi giờ **`Asia/Saigon`** (`WRITING_REWRITE_DAILY_LIMIT = 5`, đổi được qua cấu hình), tách biệt hoàn toàn với giới hạn 3 bài tự luyện/ngày của `WRITINGSELF-0106`. Giữ/trừ suất phải nguyên tử ở DB và idempotent theo `request_id`; khi chạm một trong hai trần, API từ chối trước khi gọi AI (`0` lời gọi AI) và nêu rõ giờ mở lại `00:00` giờ Việt Nam; nếu gọi AI lỗi hoặc hết thời gian chờ, suất không bị tiêu và bản nháp đang viết được giữ nguyên để học viên gửi lại.
+- **FR-010:** (Mô hình rẻ, ngân sách AI và trần chi phí $0.03/lượt) Mọi yêu cầu đối chiếu gọi mô hình flash cấu hình sẵn (`settings.WRITING_FLASH_MODEL`, mặc định `gemini-3.8-flash`) với đầu ra JSON ngắn giới hạn token, chạy qua `services.ai_budget` (tôn trọng kill-switch và ngân sách AI, kèm biến cấu hình ngưỡng trần `WRITING_REWRITE_MAX_USD_PER_TURN: float = 0.03`) và ghi đầy đủ vào `services.ai_usage_logger` dưới tên tính năng `writing_paragraph_rewrite` mà không log nội dung bài viết PII.
+- **FR-011:** (Lưu lịch sử bền vững và tương thích xoá tài khoản) Mỗi lần đối chiếu thành công được lưu vào bảng `public.writing_paragraph_rewrites` (migration `482`, RLS bật và `REVOKE ALL FROM PUBLIC, anon, authenticated`), bảo đảm tải lại trang đọc đủ lịch sử các lần viết lại của từng đoạn. Bảng mới được đăng ký đầy đủ trong `backend/services/account_data_inventory.py` để đáp ứng xuất và xoá tài khoản theo `ACCOUNTDATA-0100`.
+- **FR-012:** (Quyền truy cập học viên và đường xem chỉ đọc của giáo viên/staff) Học viên chỉ đọc và gửi viết lại cho bài do chính mình sở hữu (IDOR trả `403/404`). Giáo viên phụ trách lớp/học viên hoặc admin kiểm tra qua endpoint đọc dùng `resolve_staff_scope` chỉ thấy **số lượt đã viết lại**, các nhận xét đã xử lý / còn lại và cờ **`"trùng bản sửa"`** của các bài trong phạm vi phụ trách ở mức chỉ đọc, không biến thành điểm hay hàng chờ chấm.
+- **FR-013:** (Cổng chất lượng trước khi mở Production) Trước khi đề nghị Andy bật `WRITING_REWRITE_ENABLED` trên production (`D-013`, `D-015`), đội phải chạy đánh giá trên **10 bài viết thật có nhận xét giáo viên** ở staging: xác nhận chia đoạn/gắn nhận xét (gồm nhánh `"nhận xét chung"`), 0 mục `đã xử lý` không trích đúng chữ, bắt trúng ca chép >= 8 từ từ `improvedEssay`/`sentenceRewrites`, và chi phí thực đo trong `ai_usage_logger` dưới `$0.03`/lượt.
+
+## Acceptance scenarios
+
+### Sửa một đoạn và nhận đối chiếu tức thì (bài lớp hoặc tự luyện)
+
+- **Given** `WRITING_REWRITE_ENABLED` đang bật và học viên mở phiếu kết quả một bài Writing đã trả (`delivered`)
+- **When** học viên bấm `"Viết lại đoạn này"`, chọn đoạn 2, sửa dưới 140 từ rồi bấm gửi
+- **Then** hệ thống lưu bản viết lại kèm kết quả phân loại **`đã xử lý`** / **`còn`** / **`lỗi mới`**, hiển thị **`"Đây không phải điểm"`**, trừ 1 suất đoạn (1/3) và 1 suất ngày (1/5), và giữ nguyên hạn mức tự luyện `3 bài/ngày` của `WRITINGSELF-0106` cũng như không trừ credit
+
+### Quote verification chống AI khen nhầm
+
+- **Given** học viên gửi đoạn viết lại chưa sửa lỗi trong nhận xét, nhưng phản hồi AI thô trả nhãn `đã xử lý` kèm một câu trích không có trong văn bản học viên nộp
+- **When** lớp hậu kiểm deterministic chạy trước khi lưu
+- **Then** mục đó bị hạ xuống nhãn **`còn`** trước khi lưu DB và hiển thị cho học viên
+
+### Phát hiện chép >= 8 từ từ improvedEssay hoặc sentenceRewrites
+
+- **Given** đoạn viết lại của học viên chứa một chuỗi 8 từ liên tiếp giống hệt một câu trong `improvedEssay` hoặc `sentenceRewrites`
+- **When** lớp hậu kiểm kiểm tra n-gram 8 từ
+- **Then** lần viết lại được gắn nhãn **`"trùng bản sửa"`** (`overlap_flagged = true`) kèm cụm từ trùng rõ ràng
+
+### Đụng trần 3/đoạn hoặc 5/ngày, hoặc AI lỗi
+
+- **Given** học viên đã viết lại đoạn 1 đủ 3 lần (hoặc đã dùng đủ 5 lượt trong ngày `Asia/Saigon`)
+- **When** học viên cố gửi thêm một lượt viết lại (kể cả gửi song song hoặc gọi thẳng API)
+- **Then** API từ chối trước khi gọi AI (`0` lời gọi tới Gemini), và nếu AI lỗi trong một lượt hợp lệ còn suất thì suất không bị trừ và nháp được giữ nguyên trên màn hình
+
+### Cờ tắt và tách bạch với "Viết lại bài này"
+
+- **Given** `WRITING_REWRITE_ENABLED=false` (mặc định)
+- **When** mở phiếu kết quả hoặc gọi endpoint viết lại đoạn
+- **Then** nút `"Viết lại đoạn này"` ẩn hoàn toàn, nút `"Viết lại bài này"` (`WRITINGSELF-0106`) hoạt động bình thường, và API viết lại đoạn trả lỗi đóng cổng
+
+## Edge cases
+
+- **Nhận xét không trích nguyên văn hoặc thiếu vị trí:** Không bao giờ gán bừa vào đoạn 1; đẩy về nhóm `"nhận xét chung"` để học viên vẫn đọc đủ nhận xét.
+- **Đoạn viết lại vượt 140 từ hoặc rỗng / toàn khoảng trắng:** Chặn cả ở client và server (`422`), không giữ suất, không gọi AI.
+- **Bấm gửi đúp (double submit) hoặc gửi 2 tab cùng lúc khi còn 1 suất:** Khóa nguyên tử theo `request_id` và `user_id` chỉ cho phép 1 yêu cầu thực thi tới AI; yêu cầu trùng `request_id` trả lại kết quả cũ mà không tiêu thêm suất.
+- **Qua nửa đêm 00:00 `Asia/Saigon`:** Số lượt ngày reset theo ngày Việt Nam mới tại thời điểm máy chủ tiếp nhận, trong khi giới hạn **3 lần/đoạn** vẫn giữ trọn đời theo `(essay_id, paragraph_index)`.
+- **Bài cũ trước khi có `sentenceRewrites` hoặc thiếu `improvedEssay`:** Bộ kiểm trùng kiểm tra những trường thực tế có mặt (không lỗi `NoneType`), vẫn kiểm 8 từ đối với mọi câu gợi ý hiện có.
+- **Bài thi thử (`sitting_id` không rỗng) hoặc bài bị gắn cờ không có feedback:** Không mở nút viết lại đoạn ở bản phát hành đầu để tránh lộ/nhầm dữ liệu thi thử.
+
+## Success criteria
+
+- Spec `REWRITE-0090` được Andy phê duyệt rõ ràng trước khi mở PR cài đặt `G12-B02`.
+- Toàn bộ kiểm thử tự động (dùng AI giả lập + DB migration `482`) xác nhận `0` AI call khi chạm trần 3/đoạn hoặc 5/ngày, hạ nhãn `đã xử lý -> còn` khi trích dẫn không tồn tại, bắt trúng trùng 8 từ với cả `improvedEssay` và `sentenceRewrites`, và không tiêu suất khi AI lỗi.
+- Trên staging với 10 bài thật có nhận xét giáo viên: chi phí thực đo trong `ai_usage_logger` nằm dưới `$0.03`/lượt và nghiệm thu sống (`D-021`) đạt cả `1280px` và `390px` ở light/dark.
+
+## Open questions
+
+- Andy duyệt phạm vi spec `REWRITE-0090` (`draft -> approved`) trước khi bắt đầu `G12-B02` (mở migration `482` và dịch vụ backend).
+- Sau khi `G12-B06` hoàn tất đánh giá 10 bài trên staging, Andy chốt quyết định mở cờ `WRITING_REWRITE_ENABLED` trên staging rồi production (`D-013`, `D-015`).
