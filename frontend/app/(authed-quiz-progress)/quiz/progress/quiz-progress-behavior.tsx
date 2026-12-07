@@ -62,6 +62,7 @@ interface MistakeItem {
   code?: string | null;
   title?: string | null;
   skill_area?: string | null;
+  retry_href?: string | null;
   status?: string | null;
   questions: MistakeQuestion[];
 }
@@ -213,9 +214,48 @@ function MistakeQuestionView({ question }: { question: MistakeQuestion }) {
   );
 }
 
-function MistakesSection({ data, error, onRetry }: {
+interface RetryTarget {
+  href: string;
+  label: string;
+  isCourse: boolean;
+}
+
+function practiceDestination(skill: string, items?: MistakeItem[]) {
+  const effectiveSkill = skill
+    || (items?.length && items.every((item) => item.skill_area === 'grammar') ? 'grammar' : '');
+  if (effectiveSkill === 'grammar') {
+    return { href: '/grammar/exercises', label: 'Chọn bài luyện Grammar' };
+  }
+  return { href: '/vocabulary/practice', label: 'Chọn bài luyện' };
+}
+
+function safeQuizRetryHref(value?: string | null) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed.startsWith('/quiz?')) return null;
+  try {
+    const parsed = new URL(trimmed, 'https://quiz-retry.invalid');
+    if (parsed.origin !== 'https://quiz-retry.invalid' || parsed.pathname !== '/quiz') return null;
+    if (!parsed.searchParams.get('bank')?.trim()) return null;
+    return `${parsed.pathname}${parsed.search}`;
+  } catch {
+    return null;
+  }
+}
+
+function retryTargetForItem(item: MistakeItem): RetryTarget | null {
+  if (item.skill_area === 'course') {
+    return { href: '/course/assigned', label: 'Mở bài trong Lớp học', isCourse: true };
+  }
+  const verifiedHref = safeQuizRetryHref(item.retry_href);
+  if (!verifiedHref) return null;
+  return { href: verifiedHref, label: 'Làm bài này lại', isCourse: false };
+}
+
+function MistakesSection({ data, error, skill, onRetry }: {
   data: MistakesPayload | null;
   error: string | null;
+  skill: string;
   onRetry: () => void;
 }) {
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
@@ -229,17 +269,63 @@ function MistakesSection({ data, error, onRetry }: {
   if (!data) return <p className="pg-empty">Đang tải câu trả lời sai…</p>;
 
   const items = data.items || [];
+  const practice = practiceDestination(skill, items);
   if (!items.length) {
-    return <div className="pg-state"><div><strong>Chưa có câu nào cần ôn</strong><p>Làm một bài luyện để bắt đầu xây lịch sử học tập.</p></div></div>;
+    return (
+      <div className="pg-state">
+        <div>
+          <strong>Chưa có câu nào cần ôn</strong>
+          <p>Làm một bài luyện để bắt đầu xây lịch sử học tập.</p>
+        </div>
+        <a className="av-button av-button-secondary" href={practice.href}>{practice.label}</a>
+      </div>
+    );
   }
+
+  const openRetries: RetryTarget[] = [];
+  const seenOpen = new Set<string>();
+  let hasCourseTarget = false;
+  for (const item of items) {
+    const target = retryTargetForItem(item);
+    if (!target) continue;
+    if (target.isCourse) {
+      hasCourseTarget = true;
+      continue;
+    }
+    if (!seenOpen.has(target.href)) {
+      seenOpen.add(target.href);
+      openRetries.push(target);
+    }
+  }
+  const allCourse = hasCourseTarget && items.every((item) => item.skill_area === 'course');
 
   return (
     <>
+      <div className="pg-mk-toolbar">
+        {openRetries.length ? (
+          <>
+            <a className="av-button av-button-primary" href={openRetries[0].href}>
+              {openRetries.length > 1 ? 'Luyện lại bài gần nhất' : 'Luyện lại bài có câu sai'}{' '}
+              <span aria-hidden="true">→</span>
+            </a>
+            {openRetries.length > 1 || openRetries.length < items.length ? (
+              <a className="av-button av-button-secondary" href={practice.href}>{practice.label}</a>
+            ) : null}
+          </>
+        ) : allCourse ? (
+          <a className="av-button av-button-primary" href="/course/assigned">
+            Mở bài trong Lớp học <span aria-hidden="true">→</span>
+          </a>
+        ) : (
+          <a className="av-button av-button-secondary" href={practice.href}>{practice.label}</a>
+        )}
+      </div>
       {items.map((item, index) => {
         const isOpen = expanded.has(index);
         const fixed = item.status === 'mastered';
         const bodyId = `pg-mistake-${index}`;
         const bankDisplay = quizHistoryBankDisplay(item.code, item.title, item.skill_area);
+        const retryTarget = retryTargetForItem(item);
         return (
           <div className="av-card pg-mk" key={`${item.bank_id}:${item.item_key}`}>
             <button
@@ -268,6 +354,13 @@ function MistakesSection({ data, error, onRetry }: {
               {item.questions.map((question) => (
                 <MistakeQuestionView key={question.qid} question={question} />
               ))}
+              {retryTarget ? (
+                <div className="pg-mk__actions">
+                  <a className="av-button av-button-secondary" href={retryTarget.href}>
+                    {retryTarget.label} <span aria-hidden="true">→</span>
+                  </a>
+                </div>
+              ) : null}
             </div>
           </div>
         );
@@ -336,7 +429,17 @@ function ProgressContent({ progress, children, skill }: {
                 </div>
               </div>
             );
-          }) : <p className="pg-empty">Chưa có dữ liệu. Hãy làm một bài luyện nhanh để bắt đầu.</p>}
+          }) : (
+            <div className="pg-state">
+              <div>
+                <strong>Chưa có dữ liệu</strong>
+                <p>Hãy làm một bài luyện nhanh để bắt đầu.</p>
+              </div>
+              <a className="av-button av-button-primary" href={practiceDestination(skill).href}>
+                {practiceDestination(skill).label}
+              </a>
+            </div>
+          )}
         </div>
       </section>
 
@@ -560,6 +663,7 @@ export function QuizProgressBehavior() {
               key={`${requestKey}:${mistakesReloadVersion}`}
               data={mistakes}
               error={mistakesError}
+              skill={skill}
               onRetry={() => setMistakesReloadVersion((value) => value + 1)}
             />
           </section>
