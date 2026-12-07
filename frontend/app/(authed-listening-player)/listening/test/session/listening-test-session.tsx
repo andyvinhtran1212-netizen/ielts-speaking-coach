@@ -15,6 +15,7 @@ import {
   isPracticeListeningTest,
   listeningAudioPolicy,
   listeningSubmitOutcome,
+  listeningTemplateCoversQuestions,
   LISTENING_NOTHING_SAVED_CHECK_MS,
   listeningAnswersFromRows,
   listeningDictationHref,
@@ -391,14 +392,15 @@ function Exercise({ exercise, answers, saveStates, onAnswer }: {
   const template = payload.template || {};
   const first = Number(questions[0]?.q_num || 0);
   const last = Number(questions.at(-1)?.q_num || first);
+  const templateCoversQuestions = listeningTemplateCoversQuestions(kind, template, questions);
   let content: ReactNode;
   if (kind === 'keep_change') content = <KeepChangeTemplate questions={questions} answers={answers} onAnswer={onAnswer} />;
-  else if (kind === 'form_completion' && Array.isArray(template.rows) && template.rows.length > 0) content = <FormTemplate template={template} answers={answers} onAnswer={onAnswer} />;
-  else if (kind === 'table_completion' && Array.isArray(template.rows) && template.rows.length > 0) content = <TableTemplate template={template} answers={answers} onAnswer={onAnswer} />;
-  else if (kind === 'notes_completion' && Array.isArray(template.groups) && template.groups.some((group: any) => (Array.isArray(group?.items) && group.items.length > 0) || (Array.isArray(group?.heading_segments) && group.heading_segments.length > 0))) content = <NotesTemplate template={template} answers={answers} onAnswer={onAnswer} />;
-  else if (kind === 'summary_completion') content = <SummaryTemplate template={template} questions={questions} answers={answers} onAnswer={onAnswer} />;
-  else if (kind === 'sentence_completion') content = <SentenceTemplate template={template} questions={questions} answers={answers} onAnswer={onAnswer} />;
-  else if (kind === 'flow_chart_completion' && payload.metadata?.flow_direction === 'top_to_bottom' && Array.isArray(template.steps) && template.steps.length) content = <FlowChartTemplate payload={payload} answers={answers} onAnswer={onAnswer} />;
+  else if (kind === 'form_completion' && templateCoversQuestions) content = <FormTemplate template={template} answers={answers} onAnswer={onAnswer} />;
+  else if (kind === 'table_completion' && templateCoversQuestions) content = <TableTemplate template={template} answers={answers} onAnswer={onAnswer} />;
+  else if (kind === 'notes_completion' && templateCoversQuestions) content = <NotesTemplate template={template} answers={answers} onAnswer={onAnswer} />;
+  else if (kind === 'summary_completion' && templateCoversQuestions) content = <SummaryTemplate template={template} questions={questions} answers={answers} onAnswer={onAnswer} />;
+  else if (kind === 'sentence_completion' && templateCoversQuestions) content = <SentenceTemplate template={template} questions={questions} answers={answers} onAnswer={onAnswer} />;
+  else if (kind === 'flow_chart_completion' && payload.metadata?.flow_direction === 'top_to_bottom' && templateCoversQuestions) content = <FlowChartTemplate payload={payload} answers={answers} onAnswer={onAnswer} />;
   else if (kind === 'mcq_3option') content = <McqTemplate questions={questions} answers={answers} onAnswer={onAnswer} />;
   else if (kind === 'mcq_multi') content = <MultiSelectTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} />;
   else if (kind === 'matching') content = <MatchingMatrixTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} />;

@@ -18,6 +18,7 @@ import {
   listeningResumeOffsetSeconds,
   listeningReviewHref,
   listeningTableCellLines,
+  listeningTemplateCoversQuestions,
   listeningTestParams,
   normalizeListeningResume,
   normalizeListeningTest,
@@ -352,4 +353,15 @@ describe('native Listening test route contract', () => {
 test('text band outcomes use a scoped compact style without changing numeric bands', () => {
   const css = read('frontend/public/css/listening-test-next.css');
   assert.match(css, /\.listening-next-result \.exam-result-band strong\.listening-next-band-label\s*\{[^}]*font-size:\s*var\(--av-fs-xl\);[^}]*line-height:\s*var\(--av-lh-snug\)/);
+});
+
+test('listeningTemplateCoversQuestions rejects text-only and partial templates while accepting full coverage', () => {
+  const qs = [{ q_num: 1 }, { q_num: 2 }];
+  assert.equal(listeningTemplateCoversQuestions('notes_completion', { groups: [{ items: [{ text: 'Plain note' }] }] }, qs), false);
+  assert.equal(listeningTemplateCoversQuestions('notes_completion', { groups: [{ items: [{ q_num: 1 }] }] }, qs), false);
+  assert.equal(listeningTemplateCoversQuestions('notes_completion', { groups: [{ heading_segments: [{ q_num: 1 }], items: [{ indent: 0, q_num: 2 }] }] }, qs), true);
+  assert.equal(listeningTemplateCoversQuestions('summary_completion', { paragraph: 'Only {{Q1}}.' }, qs), false);
+  assert.equal(listeningTemplateCoversQuestions('summary_completion', { paragraph: 'Both {{Q1}} and {{Q2}}.' }, qs), true);
+  assert.equal(listeningTemplateCoversQuestions('flow_chart_completion', { steps: [{ text: 'No gap' }] }, qs), false);
+  assert.equal(listeningTemplateCoversQuestions('flow_chart_completion', { steps: [{ q_num: 1 }, { q_num: 2 }] }, qs), true);
 });
