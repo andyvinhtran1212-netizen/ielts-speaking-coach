@@ -363,7 +363,7 @@ function syncDeliveredFeedbackNotice(essays: any[], ps: PageState) {
   const notice = $('writing-delivered-notice');
   if (!notice) return;
   const unviewed = (essays || [])
-    .filter((e: any) => Boolean(e?.has_new_feedback) && (!e?.status || e.status === 'delivered'))
+    .filter((e: any) => Boolean(e?.has_new_feedback) && !e?.is_flagged && (!e?.status || e.status === 'delivered'))
     .slice()
     .sort((a: any, b: any) => String(b?.delivered_at || b?.created_at || '').localeCompare(String(a?.delivered_at || a?.created_at || '')));
   if (!unviewed.length) {
@@ -379,7 +379,7 @@ function syncDeliveredFeedbackNotice(essays: any[], ps: PageState) {
   textEl.className = 'wd-submit-notice__text';
   if (unviewed.length === 1) {
     const first = unviewed[0];
-    const hasBand = !first?.is_flagged && first?.overall_band_score != null
+    const hasBand = first?.overall_band_score != null
       && Number.isFinite(Number(first.overall_band_score));
     textEl.textContent = 'Bạn có 1 bài viết đã được chấm và trả kết quả'
       + (hasBand ? ' (Band ' + String(first.overall_band_score) + ').' : '.');

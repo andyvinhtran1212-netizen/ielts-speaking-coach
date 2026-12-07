@@ -173,4 +173,57 @@ describe('K-D52-S038: in-app delivered essay notification on /writing/dashboard'
     await screen.findByText('Account B seen');
     expect(notice.classList.contains('hidden')).toBe(true);
   });
+
+  it('excludes ungraded flagged essays from the notice in flagged-only and mixed responses', async () => {
+    setupApi({
+      'learner-s038-a': [
+        {
+          id: 'essay-flagged-only',
+          status: 'delivered',
+          is_flagged: true,
+          has_new_feedback: true,
+          task_type: 'task2',
+          created_at: '2026-12-07T12:00:00Z',
+          delivered_at: '2026-12-07T12:00:00Z',
+          prompt_preview: 'Flagged only',
+        },
+      ],
+      'learner-s038-b': [
+        {
+          id: 'essay-flagged-newer',
+          status: 'delivered',
+          is_flagged: true,
+          has_new_feedback: true,
+          task_type: 'task2',
+          created_at: '2026-12-07T13:00:00Z',
+          delivered_at: '2026-12-07T13:00:00Z',
+          prompt_preview: 'Flagged newer',
+        },
+        {
+          id: 'essay-graded-1',
+          status: 'delivered',
+          is_flagged: false,
+          has_new_feedback: true,
+          overall_band_score: 6.5,
+          task_type: 'task2',
+          created_at: '2026-12-06T10:00:00Z',
+          delivered_at: '2026-12-06T11:00:00Z',
+          prompt_preview: 'Real graded essay',
+        },
+      ],
+    });
+
+    const view = render(<><WritingShell /><WritingBehavior /></>);
+    await screen.findByText('Flagged only');
+    const notice = document.getElementById('writing-delivered-notice')!;
+    expect(notice.classList.contains('hidden')).toBe(true);
+
+    authState.user = { id: 'learner-s038-b' };
+    act(() => {
+      view.rerender(<><WritingShell /><WritingBehavior /></>);
+    });
+    await waitFor(() => expect(notice.classList.contains('hidden')).toBe(false));
+    expect(notice.textContent).toContain('Bạn có 1 bài viết đã được chấm và trả kết quả (Band 6.5).');
+    expect(within(notice).getByRole('link', { name: /Xem kết quả ngay/ }).getAttribute('href')).toBe('/writing/result?essay_id=essay-graded-1');
+  });
 });
