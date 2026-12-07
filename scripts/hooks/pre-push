@@ -94,6 +94,31 @@ is_safe_skip_path() {
     specs/*/*.md)
       return 0
       ;;
+    docs/TEST_INVARIANT_LEDGER.md)
+      return 0
+      ;;
+  esac
+  return 1
+}
+
+is_grammar_content_md_path() {
+  case "$1" in
+    backend/content/error-clinic/*.md|\
+    backend/content/foundations/*.md|\
+    backend/content/grammar-for-meaning/*.md|\
+    backend/content/grammar-for-reading/*.md|\
+    backend/content/grammar-for-writing/*.md|\
+    backend/content/ielts-grammar-lab/*.md|\
+    backend/content/modifiers/*.md|\
+    backend/content/parts-of-speech/*.md|\
+    backend/content/sentence-structures/*.md|\
+    backend/content/tenses/*.md|\
+    backend/content/verb-patterns/*.md)
+      case "$1" in
+        backend/content/*/*/*) return 1 ;;
+        *) return 0 ;;
+      esac
+      ;;
   esac
   return 1
 }
@@ -109,7 +134,7 @@ resolve_push_base() {
     return 1
   fi
   local candidate
-  for candidate in refs/remotes/origin/staging refs/remotes/swarm-sync/staging; do
+  for candidate in refs/remotes/origin/staging refs/remotes/swarm-sync/staging refs/heads/staging; do
     if git -C "$PROJ" rev-parse --verify -q "$candidate" >/dev/null 2>&1; then
       local base
       base=$(git -C "$PROJ" merge-base "$local_oid" "$candidate" 2>/dev/null || true)
@@ -129,6 +154,7 @@ SPEC_OIDS=()
 SPEC_DIFF_OIDS=()
 TOPIC_OIDS=()
 PYTEST_OIDS=()
+GRAMMAR_CONTENT_OIDS=()
 FRONTEND_LOCKDOWN_OIDS=()
 
 add_unique_oid() {
@@ -151,6 +177,7 @@ if [ ! -t 0 ]; then
 
     ref_is_topic=1
     ref_skip=1
+    ref_grammar_only=0
     ref_lockdown=0
     if [ "${PREPUSH_FORCE:-0}" = "1" ]; then
       ref_skip=0
@@ -201,7 +228,12 @@ if [ ! -t 0 ]; then
           [ -z "$changed_path" ] && continue
           saw_diff_file=1
           if ! is_safe_skip_path "$changed_path"; then
-            ref_skip=0
+            if [ "$ref_is_topic" -eq 1 ] && [ "${PREPUSH_FORCE:-0}" != "1" ] && is_grammar_content_md_path "$changed_path"; then
+              ref_grammar_only=1
+            else
+              ref_skip=0
+              ref_grammar_only=0
+            fi
           fi
           case "$changed_path" in
             frontend/*.ts|frontend/*.tsx|frontend/*.js|frontend/*.mjs)
@@ -220,15 +252,24 @@ if [ ! -t 0 ]; then
     )
     if [ "$diff_ok" -eq 0 ] || [ "$saw_diff_file" -eq 0 ]; then
       ref_skip=0
+      ref_grammar_only=0
     fi
     if [ "$ref_skip" -eq 0 ]; then
       SKIP_PYTEST=0
       if add_unique_oid "$local_oid" "${PYTEST_OIDS[@]+"${PYTEST_OIDS[@]}"}"; then
         PYTEST_OIDS+=("$local_oid")
       fi
-    elif [ "$ref_lockdown" -eq 1 ]; then
-      if add_unique_oid "$local_oid" "${FRONTEND_LOCKDOWN_OIDS[@]+"${FRONTEND_LOCKDOWN_OIDS[@]}"}"; then
-        FRONTEND_LOCKDOWN_OIDS+=("$local_oid")
+    else
+      if [ "$ref_grammar_only" -eq 1 ]; then
+        SKIP_PYTEST=0
+        if add_unique_oid "$local_oid" "${GRAMMAR_CONTENT_OIDS[@]+"${GRAMMAR_CONTENT_OIDS[@]}"}"; then
+          GRAMMAR_CONTENT_OIDS+=("$local_oid")
+        fi
+      fi
+      if [ "$ref_lockdown" -eq 1 ]; then
+        if add_unique_oid "$local_oid" "${FRONTEND_LOCKDOWN_OIDS[@]+"${FRONTEND_LOCKDOWN_OIDS[@]}"}"; then
+          FRONTEND_LOCKDOWN_OIDS+=("$local_oid")
+        fi
       fi
     fi
     if [ "$diff_ok" -eq 0 ] || [ "$need_spec" -eq 1 ]; then
@@ -422,6 +463,29 @@ if [ "${#FRONTEND_LOCKDOWN_OIDS[@]}" -gt 0 ]; then
   cleanup_temp_worktrees
 fi
 
+if [ "${#GRAMMAR_CONTENT_OIDS[@]}" -gt 0 ]; then
+  for gc_oid in "${GRAMMAR_CONTENT_OIDS[@]}"; do
+    if oid_in_list "$gc_oid" "${PYTEST_OIDS[@]+"${PYTEST_OIDS[@]}"}"; then
+      continue
+    fi
+    materialize_target_root "$gc_oid" "grammar"
+    gc_files=()
+    for f in "$TARGET_ROOT"/backend/tests/test_grammar*.py "$TARGET_ROOT"/backend/tests/test_anchor*.py; do
+      if [ -f "$f" ]; then
+        gc_files+=("${f#"$TARGET_ROOT/backend/"}")
+      fi
+    done
+    if [ "${#gc_files[@]}" -eq 0 ]; then
+      echo "pre-push: no targeted grammar/anchor tests found; falling back to full pytest on ${gc_oid:0:12}..."
+      run_pytest_in_root "$TARGET_ROOT" tests/ -q --ignore=tests/test_d1_e2e.py
+    else
+      echo "pre-push: running targeted grammar/anchor pytest (${#gc_files[@]} file(s)) on ${gc_oid:0:12} (backend/content/*/*.md only); CI still runs all backend shards."
+      run_pytest_in_root "$TARGET_ROOT" "${gc_files[@]}" -q
+    fi
+  done
+  cleanup_temp_worktrees
+fi
+
 if [ "$SKIP_PYTEST" -eq 1 ]; then
   echo "pre-push: skipping full backend pytest (frontend UI/model/test or topic spec .md only); CI still runs all backend shards."
   exit 0
@@ -433,6 +497,6 @@ if [ "${#PYTEST_OIDS[@]}" -gt 0 ]; then
     run_pytest_in_root "$TARGET_ROOT" tests/ -q --ignore=tests/test_d1_e2e.py
   done
   cleanup_temp_worktrees
-else
+elif [ "${#GRAMMAR_CONTENT_OIDS[@]}" -eq 0 ]; then
   run_pytest_in_root "$PROJ" tests/ -q --ignore=tests/test_d1_e2e.py
 fi

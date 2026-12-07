@@ -74,7 +74,11 @@ export function useReviewVocabBank(
     let disposed = false;
 
     void (async () => {
-      const ready = await whenGlobalReady(() => !!window.api?.getWith, 'window.api (review vocab bank)');
+      const ready = await whenGlobalReady(
+        () => typeof window !== 'undefined' && !!window.api?.getWith,
+        'window.api (review vocab bank)',
+        { signal: controller.signal },
+      );
       if (disposed || controller.signal.aborted || !ready) return;
 
       try {

@@ -416,4 +416,46 @@ describe('K-P9 / RL-02: Save vocabulary with context sentence on review surfaces
     expect(screen.getByRole('button', { name: 'Lưu vào sổ từ: dependent on' })).toBeDefined();
     expect(screen.queryByRole('button', { name: /Đã lưu|Đã có/ })).toBeNull();
   });
+
+  it('aborts pending whenGlobalReady polls on unmount without unhandled rejections after window teardown', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    window.history.replaceState(null, '', '/reading/review?attempt_id=rd-p9-1');
+    // Leave window.renderMarkdown and window.AverFeedback undefined so useMarkdown and feedback effects poll.
+    Object.defineProperty(window, 'AverFeedback', { configurable: true, value: undefined });
+    Object.defineProperty(window, 'renderMarkdown', { configurable: true, value: undefined });
+    getWith.mockImplementation(async (path: string) => {
+      if (path.includes('/review')) return readingFixture();
+      if (path === '/api/vocabulary/bank/stats') return { total: 0 };
+      return [];
+    });
+
+    const rejections: unknown[] = [];
+    const onRejection = (err: unknown) => rejections.push(err);
+    process.on('unhandledRejection', onRejection);
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const view = render(<ReadingReviewWorkspace />);
+    const card = await screen.findByRole('article');
+    fireEvent.click(card.querySelector('.rr-card__top')!);
+    await screen.findByRole('button', { name: 'Lưu từ kèm câu gốc: elevated' });
+
+    // Unmount and flush React's scheduler before jsdom tears down `window`.
+    await act(async () => {
+      view.unmount();
+    });
+    expect(vi.getTimerCount()).toBe(0);
+
+    const savedWindow = globalThis.window;
+    Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: undefined });
+    try {
+      await vi.advanceTimersByTimeAsync(11_000);
+    } finally {
+      Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: savedWindow });
+      process.off('unhandledRejection', onRejection);
+      vi.useRealTimers();
+    }
+
+    expect(rejections).toEqual([]);
+    expect(consoleErrorSpy).not.toHaveBeenCalled();
+  });
 });
