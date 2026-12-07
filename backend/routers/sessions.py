@@ -1730,6 +1730,7 @@ async def get_full_test_summary(
         "results_ready": results_ready,
         "results_sealed": results_sealed,
         "chain_verified": chain_verified,
+        "is_mock_sitting": bool(sitting_id),
         "full_test_attempt_id": str(attempt_id) if attempt_id else None,
         "overall_band": canonical_average("overall_band") if results_ready else None,
         "band_fc": canonical_average("band_fc") if results_ready else None,
