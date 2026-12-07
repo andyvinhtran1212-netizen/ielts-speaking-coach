@@ -22,6 +22,7 @@ vi.mock('next/navigation', () => ({ usePathname: () => nav.pathname }));
 
 import { CommerceFrame } from '@/app/(public-commerce)/commerce-frame';
 import { LibraryFrame } from '@/app/(public-library)/library-frame';
+import { PublicV2Frame } from '@/app/(public-v2)/public-frame';
 import { routeFor } from '@/lib/route-registry.mjs';
 
 const APP = join(__dirname, '..', '..', '..', 'app');
@@ -39,6 +40,11 @@ const FRAMES: Record<string, Frame> = {
   '(public-library)/library-frame.tsx': {
     pathname: '/library',
     render: () => <LibraryFrame><p>kệ sách</p></LibraryFrame>,
+    roleSwitch: 'Giáo viên',
+  },
+  '(public-v2)/public-frame.tsx': {
+    pathname: '/terms',
+    render: () => <PublicV2Frame><p>Điều khoản</p></PublicV2Frame>,
     roleSwitch: 'Giáo viên',
   },
 };
