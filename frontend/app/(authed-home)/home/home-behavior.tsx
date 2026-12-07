@@ -19,9 +19,11 @@
 //      `getSession()` thô như legacy, giống hệt pilot 3/4.
 //   2. Chờ `window.api` bằng `whenGlobalReady` (có hạn giờ, có báo lỗi) thay vì
 //      `setTimeout(bootstrap, 30)` lặp vô hạn của legacy.
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
+import { getAuthMeProfile, subscribeAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
+import { learnerV2Enabled } from '@/lib/auth-wire-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 // Phần THUẦN nằm ở module riêng để `node --test` kiểm được hành vi thật —
 // `node --test` không nạp được `.tsx`. Cùng khuôn `when-global-ready.mjs`.
@@ -301,6 +303,47 @@ function restoreStatLoading() {
   }
 }
 
+function resetHomeDom() {
+  hideError();
+  restoreStatLoading();
+  const strip = $('class-strip') as HTMLElement | null;
+  if (strip) strip.hidden = true;
+  const stripName = $('class-strip-name');
+  if (stripName) stripName.textContent = '—';
+  const stripMeta = $('class-strip-meta');
+  if (stripMeta) stripMeta.textContent = '';
+  const stripTodo = $('class-strip-todo');
+  if (stripTodo) stripTodo.textContent = '—';
+  const stripAlarm = $('class-strip-alarm');
+  if (stripAlarm) stripAlarm.textContent = '';
+  $('mock-hub-grid')?.querySelectorAll('.mock-result-tile').forEach((el) => el.remove());
+  SKILLS_ORDER.forEach((id) => {
+    const card = document.querySelector<HTMLElement>('[data-skill="' + id + '"]');
+    if (!card) return;
+    const meta = (SKILL_META as Record<string, any>)[id] || {};
+    card.removeAttribute('data-locked');
+    card.classList.remove('coming-soon', 'skeleton');
+    card.removeAttribute('role');
+    card.removeAttribute('tabindex');
+    card.removeAttribute('aria-label');
+    const sub = card.querySelector('.js-sub');
+    if (sub) sub.textContent = meta.desc || '';
+    const activity = card.querySelector('.js-activity');
+    if (activity) activity.textContent = '—';
+    const ctaEl = card.querySelector<HTMLElement>('.js-cta');
+    if (ctaEl) {
+      if (ctaEl.tagName === 'A') {
+        const span = document.createElement('span');
+        span.className = ctaEl.className;
+        span.textContent = meta.name || '';
+        ctaEl.replaceWith(span);
+      } else {
+        ctaEl.textContent = meta.name || '';
+      }
+    }
+  });
+}
+
 /**
  * Dải "Lớp của tôi" — fetch RIÊNG, cố ý không gộp vào home-summary: học viên
  * không thuộc lớp nào (phần lớn, vào bằng mã đại trà) không phải trả giá cho nó,
@@ -460,6 +503,32 @@ async function loadHome(
 export function HomeBehavior() {
   const { status, user } = useAuth();
   const [retryCount, setRetryCount] = useState(0);
+  const accountId = status === 'signed-in' ? user?.id || null : null;
+  const isLearnerV2 = useSyncExternalStore(
+    subscribeAuthMeProfile,
+    () => Boolean(accountId) && learnerV2Enabled(getAuthMeProfile(accountId)),
+    () => false,
+  );
+
+  // Synchronously wipe any previous learner's DOM state before paint on account/auth switch.
+  useLayoutEffect(() => () => {
+    resetHomeDom();
+  }, [status, user?.id]);
+
+  // Keep practice shortcut aligned with the caller's actual learner_v2 flag:
+  // v1 users (flag off or unknown) go straight to /speaking rather than
+  // bouncing through /practice's stand-in redirect.
+  useLayoutEffect(() => {
+    const link = $('home-practice-shortcut') as HTMLAnchorElement | null;
+    if (!link) return;
+    if (isLearnerV2) {
+      link.href = '/practice';
+      link.textContent = 'Trung tâm luyện tập →';
+    } else {
+      link.href = '/speaking';
+      link.textContent = 'Luyện Speaking →';
+    }
+  }, [isLearnerV2]);
 
   // Cổng fail-closed (ADR-011): đăng xuất — kể cả refresh hỏng hay bfcache khôi
   // phục sau khi đã thoát — rời trang bằng replace() để nút Back không dựng lại

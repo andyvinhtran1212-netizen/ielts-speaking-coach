@@ -978,3 +978,24 @@ def test_speaking_card_returns_last_session_id_and_url_by_state(fake_db, aggrega
     )["skills"]["speaking"]
     assert sealed_speaking["last_session_id"] is None
     assert sealed_speaking["last_session_url"] is None
+
+    # Newer sealed mock sitting + older completed self-practice: fallback filters mock BEFORE limit(1)
+    mixed_user = str(uuid4())
+    self_practice_id = str(uuid4())
+    _seed_session(
+        fake_db, mixed_user, id=self_practice_id,
+        started_at=_days_ago_iso(2), overall_band=6.5, status="completed",
+        mode="practice", sitting_id=None,
+    )
+    _seed_session(
+        fake_db, mixed_user, id=str(uuid4()),
+        started_at=_today_iso(), overall_band=7.5, status="completed",
+        mode="test_full", sitting_id=str(uuid4()),
+    )
+    mixed_speaking = aggregator.get_home_summary(
+        fake_db, mixed_user, name="M", email="m@x.com",
+    )["skills"]["speaking"]
+    assert mixed_speaking["last_band"] == 7.5
+    assert mixed_speaking["last_session_id"] == self_practice_id
+    assert mixed_speaking["last_session_status"] == "completed"
+    assert mixed_speaking["last_session_url"] == f"/result?id={self_practice_id}"

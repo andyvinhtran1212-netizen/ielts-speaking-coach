@@ -92,7 +92,7 @@ export function HomeShell() {
           </p>
           <div className="hero-actions" aria-label="Lối tắt học tập">
             <a className="aver-link hero-action-link" href="/progress">Tiến độ học tập →</a>
-            <a className="aver-link hero-action-link" href="/practice">Trung tâm luyện tập →</a>
+            <a className="aver-link hero-action-link" id="home-practice-shortcut" href="/speaking">Luyện Speaking →</a>
           </div>
         </div>
 

@@ -237,14 +237,12 @@ def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
         latest and _is_viewable_completed_speaking_session(latest)
     )
 
-    # Find the latest *completed* band/session if the most recent session hasn't
-    # finished grading yet or isn't directly viewable — otherwise the dashboard
-    # shows "Band: —" right after recording or drops any quick-result link.
-    completed_rows: List[Dict[str, Any]] = []
-    if last_band is None or (not latest_resumable and not latest_completed_viewable):
+    # Find the latest *completed* band if the most recent session hasn't been
+    # graded yet — keep band fallback behavior unchanged.
+    if last_band is None:
         completed_res = (
             sb.table("sessions")
-            .select("id, overall_band, sitting_id")
+            .select("overall_band")
             .eq("user_id", user_id)
             .eq("status", "completed")
             .not_.is_("overall_band", "null")
@@ -253,8 +251,28 @@ def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
             .execute()
         )
         completed_rows = completed_res.data or []
-        if last_band is None and completed_rows:
+        if completed_rows:
             last_band = completed_rows[0].get("overall_band")
+
+    # For the quick CTA link, filter out mock sitting rows BEFORE limit(1) so
+    # an older completed self-practice session still surfaces even when the most
+    # recent graded session belongs to a sealed 4-skill mock sitting.
+    fallback_completed_row: Optional[Dict[str, Any]] = None
+    if not latest_resumable and not latest_completed_viewable:
+        fallback_res = (
+            sb.table("sessions")
+            .select("id")
+            .eq("user_id", user_id)
+            .eq("status", "completed")
+            .is_("sitting_id", "null")
+            .not_.is_("overall_band", "null")
+            .order("started_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+        fallback_rows = fallback_res.data or []
+        if fallback_rows:
+            fallback_completed_row = fallback_rows[0]
 
     last_session_id: Optional[str] = None
     last_session_status: Optional[str] = None
@@ -267,8 +285,8 @@ def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
         last_session_id = str(latest["id"])
         last_session_status = "completed"
         last_session_url = f"/result?{urlencode({'id': last_session_id})}"
-    elif completed_rows and completed_rows[0].get("id") and not completed_rows[0].get("sitting_id"):
-        last_session_id = str(completed_rows[0]["id"])
+    elif fallback_completed_row and fallback_completed_row.get("id"):
+        last_session_id = str(fallback_completed_row["id"])
         last_session_status = "completed"
         last_session_url = f"/result?{urlencode({'id': last_session_id})}"
 
