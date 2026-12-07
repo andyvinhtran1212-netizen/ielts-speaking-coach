@@ -4,13 +4,14 @@ type TopFix = { kind: 'mistake' | 'area'; title: string; detail: string; example
 
 // R3 — "N việc cần sửa trước" (CM-TEXT 30/10). Band-free on purpose, so it
 // also renders when the instructor hides scores.
-export function WritingTopFixes({ feedbackJson, mistakesTabLabel, linkFor }: {
+export function WritingTopFixes({ feedbackJson, essayText, mistakesTabLabel, linkFor }: {
   feedbackJson: unknown;
+  essayText?: string | null;
   mistakesTabLabel: string;
   /** Learn link of a row (RESULTSHEET-0065 FR-056); omitted → no links, the legacy list. */
   linkFor?: (fix: TopFix) => { href: string; label: string } | null;
 }) {
-  const fixes = writingTopFixes(feedbackJson) as TopFix[];
+  const fixes = writingTopFixes(feedbackJson, essayText ?? '') as TopFix[];
   if (!fixes.length) return null;
   return (
     <section id="top-fixes" className="top-fixes" aria-labelledby="top-fixes-title">
