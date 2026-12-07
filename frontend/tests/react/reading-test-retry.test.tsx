@@ -1,14 +1,29 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const authState = { status: 'signed-in', user: { id: 'learner-s045' } };
+const authState: { status: string; user: { id: string } | null } = {
+  status: 'signed-in',
+  user: { id: 'learner-s045' },
+};
 
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => authState }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
 
 import { ReadingTestBehavior } from '@/app/(authed-reading)/reading/test/reading-test-behavior';
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 beforeEach(() => {
+  authState.status = 'signed-in';
+  authState.user = { id: 'learner-s045' };
   window.history.replaceState(null, '', '/reading/test');
 });
 
@@ -70,5 +85,70 @@ describe('K-D52-S045 /reading/test retry action on load failure', () => {
       '/api/reading/test?module=academic&limit=50&test_type=full',
       '/api/reading/test?module=academic&limit=50&test_type=full',
     ]);
+  });
+
+  it('aborts in-flight requests and ignores late responses across module change and account switch', async () => {
+    const firstAll = deferred<any>();
+    const academicLoad = deferred<any>();
+    const accountBLoad = deferred<any>();
+    const signals: AbortSignal[] = [];
+
+    const getWith = vi.fn((path: string, _headers?: unknown, opts?: { signal?: AbortSignal }) => {
+      if (path.startsWith('/api/student/skill-hub')) {
+        return Promise.resolve({ history: [] });
+      }
+      if (opts?.signal) signals.push(opts.signal);
+      if (signals.length === 1) return firstAll.promise;
+      if (signals.length === 2) return academicLoad.promise;
+      return accountBLoad.promise;
+    });
+
+    Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
+
+    const { rerender } = render(<ReadingTestBehavior />);
+    await act(async () => { await Promise.resolve(); });
+    expect(signals).toHaveLength(1);
+    expect(signals[0].aborted).toBe(false);
+
+    // Switching module aborts the stale request and ignores its late resolution.
+    fireEvent.change(screen.getByLabelText('Mô-đun'), { target: { value: 'academic' } });
+    await act(async () => { await Promise.resolve(); });
+    expect(signals).toHaveLength(2);
+    expect(signals[0].aborted).toBe(true);
+
+    await act(async () => {
+      academicLoad.resolve({
+        total: 1,
+        items: [{ test_id: 'AVR-READ-ACAD', title: 'Academic Only Test', module: 'academic' }],
+      });
+      await Promise.resolve();
+    });
+    expect(screen.getByText('Academic Only Test')).toBeTruthy();
+
+    await act(async () => {
+      firstAll.resolve({
+        total: 1,
+        items: [{ test_id: 'AVR-READ-STALE', title: 'Stale Module Test', module: 'academic' }],
+      });
+      await Promise.resolve();
+    });
+    expect(screen.queryByText('Stale Module Test')).toBeNull();
+    expect(screen.getByText('Academic Only Test')).toBeTruthy();
+
+    // Switching account starts a fresh keyed request and ignores prior account's late failures.
+    authState.user = { id: 'learner-s045-b' };
+    rerender(<ReadingTestBehavior />);
+    await act(async () => { await Promise.resolve(); });
+    expect(signals).toHaveLength(3);
+    expect(screen.queryByText('Academic Only Test')).toBeNull();
+
+    await act(async () => {
+      accountBLoad.resolve({
+        total: 1,
+        items: [{ test_id: 'AVR-READ-B', title: 'Learner B Test', module: 'academic' }],
+      });
+      await Promise.resolve();
+    });
+    expect(screen.getByText('Learner B Test')).toBeTruthy();
   });
 });
