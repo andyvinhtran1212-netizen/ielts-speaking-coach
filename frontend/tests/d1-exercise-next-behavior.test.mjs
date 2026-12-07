@@ -84,7 +84,7 @@ describe('/vocabulary/fill-in native ownership', () => {
   });
 
   test('keeps quota exhaustion recoverable without unlocking Next', () => {
-    assert.match(player, /caught\?\.status === 429/);
+    assert.match(player, /caught\?\.status === 429[\s\S]{0,80}break/);
     assert.match(player, /setAttemptRateLimited\(rateLimited\)/);
     // K-D52-S090 (TESTPOLICY-0057): retired .tsx href="/exercises" and >Về trang bài luyện</a> source regexes;
     // replaced by rendered RTL tests in tests/react/d1-fill-in-back-links-s090.test.tsx asserting href="/vocabulary/hub?view=review" and "Về Từ vựng".

@@ -72,6 +72,7 @@ describe('K-D52-S090 /vocabulary/fill-in return links go directly to /vocabulary
     const { container } = render(<D1ExercisePlayer />);
     const link = await screen.findByRole('link', { name: 'Về Từ vựng' });
     expect(link.getAttribute('href')).toBe('/vocabulary/hub?view=review');
+    expect(container.querySelector('a[href="/exercises"]')).toBeNull();
     expect(container.textContent).not.toContain('Về trang bài luyện');
   });
 
@@ -90,10 +91,12 @@ describe('K-D52-S090 /vocabulary/fill-in return links go directly to /vocabulary
     fireEvent.click(await screen.findByRole('button', { name: 'Bắt đầu phiên mới' }));
     const link = await screen.findByRole('link', { name: 'Về Từ vựng' });
     expect(link.getAttribute('href')).toBe('/vocabulary/hub?view=review');
+    expect(container.querySelector('a[href="/exercises"]')).toBeNull();
     expect(container.textContent).not.toContain('Về trang bài luyện');
   });
 
-  it('attemptRateLimited during active play links "Rời phiên" straight to /vocabulary/hub?view=review', async () => {
+  it('attemptRateLimited during active play links "Rời phiên" straight to /vocabulary/hub?view=review and stops retrying 429', async () => {
+    let attemptPosts = 0;
     stubRuntime(async (url) => {
       if (url.endsWith('/auth/me')) {
         return new Response(JSON.stringify({ id: 'learner-s090', d1_enabled: true }), { status: 200 });
@@ -102,16 +105,19 @@ describe('K-D52-S090 /vocabulary/fill-in return links go directly to /vocabulary
         return new Response(JSON.stringify({ session_id: SESSION_ID, exercises: [EXERCISE], total: 1 }), { status: 201 });
       }
       if (url.endsWith(`/api/exercises/d1/${EX_ID}/attempt`)) {
+        attemptPosts += 1;
         return new Response(JSON.stringify({ detail: 'Hết lượt trả lời' }), { status: 429 });
       }
       throw new Error(`unexpected ${url}`);
     });
 
-    render(<D1ExercisePlayer />);
+    const { container } = render(<D1ExercisePlayer />);
     fireEvent.click(await screen.findByRole('button', { name: 'Bắt đầu phiên mới' }));
     fireEvent.click(await screen.findByRole('button', { name: 'adapt' }));
     const leave = await screen.findByRole('link', { name: 'Rời phiên' });
     expect(leave.getAttribute('href')).toBe('/vocabulary/hub?view=review');
+    expect(container.querySelector('a[href="/exercises"]')).toBeNull();
+    expect(attemptPosts).toBe(1);
   });
 
   it('summary phase links "Về Từ vựng" straight to /vocabulary/hub?view=review', async () => {
@@ -154,6 +160,7 @@ describe('K-D52-S090 /vocabulary/fill-in return links go directly to /vocabulary
 
     const link = await screen.findByRole('link', { name: 'Về Từ vựng' });
     expect(link.getAttribute('href')).toBe('/vocabulary/hub?view=review');
+    expect(container.querySelector('a[href="/exercises"]')).toBeNull();
     expect(container.textContent).not.toContain('Về trang bài luyện');
   });
 });
