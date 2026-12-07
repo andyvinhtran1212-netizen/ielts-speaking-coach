@@ -62,6 +62,7 @@ interface MistakeItem {
   code?: string | null;
   title?: string | null;
   skill_area?: string | null;
+  retry_href?: string | null;
   status?: string | null;
   questions: MistakeQuestion[];
 }
@@ -219,20 +220,36 @@ interface RetryTarget {
   isCourse: boolean;
 }
 
-function practiceDestination(skill: string) {
-  if (skill === 'grammar') {
+function practiceDestination(skill: string, items?: MistakeItem[]) {
+  const effectiveSkill = skill
+    || (items?.length && items.every((item) => item.skill_area === 'grammar') ? 'grammar' : '');
+  if (effectiveSkill === 'grammar') {
     return { href: '/grammar/exercises', label: 'Chọn bài luyện Grammar' };
   }
   return { href: '/vocabulary/practice', label: 'Chọn bài luyện' };
 }
 
-function retryTargetForItem(bankId?: string | null, skillArea?: string | null): RetryTarget | null {
-  const id = typeof bankId === 'string' ? bankId.trim() : '';
-  if (skillArea === 'course') {
+function safeQuizRetryHref(value?: string | null) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed.startsWith('/quiz?')) return null;
+  try {
+    const parsed = new URL(trimmed, 'https://quiz-retry.invalid');
+    if (parsed.origin !== 'https://quiz-retry.invalid' || parsed.pathname !== '/quiz') return null;
+    if (!parsed.searchParams.get('bank')?.trim()) return null;
+    return `${parsed.pathname}${parsed.search}`;
+  } catch {
+    return null;
+  }
+}
+
+function retryTargetForItem(item: MistakeItem): RetryTarget | null {
+  if (item.skill_area === 'course') {
     return { href: '/course/assigned', label: 'Mở bài trong Lớp học', isCourse: true };
   }
-  if (!id) return null;
-  return { href: `/quiz?bank=${encodeURIComponent(id)}`, label: 'Làm bài này lại', isCourse: false };
+  const verifiedHref = safeQuizRetryHref(item.retry_href);
+  if (!verifiedHref) return null;
+  return { href: verifiedHref, label: 'Làm bài này lại', isCourse: false };
 }
 
 function MistakesSection({ data, error, skill, onRetry }: {
@@ -242,7 +259,6 @@ function MistakesSection({ data, error, skill, onRetry }: {
   onRetry: () => void;
 }) {
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
-  const practice = practiceDestination(skill);
 
   if (error) return (
     <div className="pg-state is-error" role="alert">
@@ -253,6 +269,7 @@ function MistakesSection({ data, error, skill, onRetry }: {
   if (!data) return <p className="pg-empty">Đang tải câu trả lời sai…</p>;
 
   const items = data.items || [];
+  const practice = practiceDestination(skill, items);
   if (!items.length) {
     return (
       <div className="pg-state">
@@ -265,40 +282,50 @@ function MistakesSection({ data, error, skill, onRetry }: {
     );
   }
 
-  const retryTargets: RetryTarget[] = [];
-  const seenTargets = new Set<string>();
+  const openRetries: RetryTarget[] = [];
+  const seenOpen = new Set<string>();
+  let hasCourseTarget = false;
   for (const item of items) {
-    const target = retryTargetForItem(item.bank_id, item.skill_area);
-    if (target && !seenTargets.has(target.href)) {
-      seenTargets.add(target.href);
-      retryTargets.push(target);
+    const target = retryTargetForItem(item);
+    if (!target) continue;
+    if (target.isCourse) {
+      hasCourseTarget = true;
+      continue;
+    }
+    if (!seenOpen.has(target.href)) {
+      seenOpen.add(target.href);
+      openRetries.push(target);
     }
   }
-  const primaryRetry = retryTargets.find((target) => !target.isCourse) || retryTargets[0] || null;
+  const allCourse = hasCourseTarget && items.every((item) => item.skill_area === 'course');
 
   return (
     <>
-      {primaryRetry ? (
-        <div className="pg-mk-toolbar">
-          <a className="av-button av-button-primary" href={primaryRetry.href}>
-            {primaryRetry.isCourse
-              ? primaryRetry.label
-              : retryTargets.length > 1
-                ? 'Luyện lại bài gần nhất'
-                : 'Luyện lại bài có câu sai'}{' '}
-            <span aria-hidden="true">→</span>
+      <div className="pg-mk-toolbar">
+        {openRetries.length ? (
+          <>
+            <a className="av-button av-button-primary" href={openRetries[0].href}>
+              {openRetries.length > 1 ? 'Luyện lại bài gần nhất' : 'Luyện lại bài có câu sai'}{' '}
+              <span aria-hidden="true">→</span>
+            </a>
+            {openRetries.length > 1 || openRetries.length < items.length ? (
+              <a className="av-button av-button-secondary" href={practice.href}>{practice.label}</a>
+            ) : null}
+          </>
+        ) : allCourse ? (
+          <a className="av-button av-button-primary" href="/course/assigned">
+            Mở bài trong Lớp học <span aria-hidden="true">→</span>
           </a>
-          {retryTargets.length > 1 ? (
-            <a className="av-button av-button-secondary" href={practice.href}>{practice.label}</a>
-          ) : null}
-        </div>
-      ) : null}
+        ) : (
+          <a className="av-button av-button-secondary" href={practice.href}>{practice.label}</a>
+        )}
+      </div>
       {items.map((item, index) => {
         const isOpen = expanded.has(index);
         const fixed = item.status === 'mastered';
         const bodyId = `pg-mistake-${index}`;
         const bankDisplay = quizHistoryBankDisplay(item.code, item.title, item.skill_area);
-        const retryTarget = retryTargetForItem(item.bank_id, item.skill_area);
+        const retryTarget = retryTargetForItem(item);
         return (
           <div className="av-card pg-mk" key={`${item.bank_id}:${item.item_key}`}>
             <button
