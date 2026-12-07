@@ -554,7 +554,7 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
       commitFiles({
         'backend/tests/test_grammar_learning_blocks.py': 'def test_ok(): pass\n',
         'backend/tests/test_anchor_drift.py': 'def test_anchor(): pass\n',
-        'backend/tests/test_listening_answer_lockdown.py': 'def test_lock(): pass\n',
+        'backend/tests/test_migration_320_client_write_lockdown.py': 'def test_lock(): pass\n',
       }, 'seed grammar and lockdown tests');
       git(main, 'push', 'origin', 'HEAD:staging');
       git(main, 'fetch', 'origin', 'staging');
