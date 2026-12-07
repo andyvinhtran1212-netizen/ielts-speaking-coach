@@ -79,12 +79,14 @@ for (const [label, impl] of IMPLS) {
     assert.equal(w.primary.value, '6.5');
     assert.equal(w.primary.unit, 'band');
     assert.match(w.sub, /3 bài đã nộp/);
-    assert.match(w.sub, /1 đang chờ/);
+    assert.match(w.sub, /href="\/writing\/dashboard\?tab=essays&amp;filter=pending"[^>]*>.*1 đang chờ<\/a>/);
     assert.doesNotMatch(w.sub, /mới/);
     const wNew = M.writing({ last_band: 7.0, essays_count: 4, essays_in_progress: 1, new_feedback_count: 2 });
     assert.match(wNew.sub, /4 bài đã nộp/);
     assert.match(wNew.sub, /2 mới/);
-    assert.match(wNew.sub, /1 đang chờ/);
+    assert.match(wNew.sub, /href="\/writing\/dashboard\?tab=essays&amp;filter=pending"[^>]*>.*1 đang chờ<\/a>/);
+    const wNoPending = M.writing({ last_band: 7.0, essays_count: 2, essays_in_progress: 0 });
+    assert.equal(wNoPending.sub, '2 bài đã nộp');
     assert.deepEqual(plain(M.writing({})), { primary: { value: '—', unit: 'band' }, sub: 'Chưa có bài nào' });
 
     const s = M.speaking({ last_band: 6.0, sessions_count: 12 });

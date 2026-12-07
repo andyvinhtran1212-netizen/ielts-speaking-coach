@@ -329,6 +329,23 @@ section { margin-bottom: var(--av-space-12); }
   box-shadow: 0 0 10px color-mix(in srgb, var(--av-accent) 40%, transparent);
   animation: skill-pulse 1.6s ease-in-out infinite;
 }
+.skill-card .sub-metric .home-pending-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  color: inherit;
+  font-weight: var(--av-fw-semibold);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  border-radius: var(--av-radius-sm, 4px);
+}
+.skill-card .sub-metric .home-pending-link:hover {
+  color: var(--skill-accent, var(--av-primary));
+}
+.skill-card .sub-metric .home-pending-link:focus-visible {
+  outline: none;
+  box-shadow: var(--av-shadow-focus);
+}
 @keyframes skill-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50%      { opacity: 0.6; transform: scale(1.3); }
@@ -354,6 +371,14 @@ section { margin-bottom: var(--av-space-12); }
   font-weight: var(--av-fw-semibold);
   color: var(--skill-accent, var(--av-primary));
   letter-spacing: var(--av-tracking-normal);
+}
+.skill-card a.cta {
+  text-decoration: none;
+}
+.skill-card a.cta:focus-visible {
+  outline: none;
+  box-shadow: var(--av-shadow-focus);
+  border-radius: var(--av-radius-sm, 4px);
 }
 
 /* Coming-soon variant — dashed border, no hover lift, locked affordance. */
