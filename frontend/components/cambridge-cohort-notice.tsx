@@ -17,8 +17,8 @@ export function isCambridgeCohortDeniedError(error: unknown): boolean {
 }
 
 const HISTORY_HREF: Record<'reading' | 'listening', string> = {
-  reading: '/reading/test',
-  listening: '/listening/analytics',
+  reading: '/reading/test#recent-attempts',
+  listening: '/listening/analytics#recent-list',
 };
 
 export function CambridgeCohortNotice({
