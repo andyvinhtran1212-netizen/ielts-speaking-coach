@@ -284,3 +284,126 @@ def test_explicit_status_filter_honored_not_negated(monkeypatch):
     _call(status="in_progress")
     assert ("status", "in_progress") in rec.get("eq", [])
     assert ("status", "in_progress") not in rec.get("neq", [])
+
+
+# ── K-D52-S016: full_test_p1_id enrichment & sealed sitting guard ────────────
+
+
+def test_list_sessions_enriches_full_test_p1_id_and_redacts_sealed_sittings(monkeypatch):
+    from services import mock_exam_service
+
+    class _MultiQueryBuilder:
+        def __init__(self, db, rows):
+            self._db = db
+            self._rows = rows
+            self._eq = []
+            self._in = []
+
+        def select(self, *_args, **_kwargs):
+            return self
+
+        def eq(self, col, val):
+            self._eq.append((col, val))
+            return self
+
+        def neq(self, *_args, **_kwargs):
+            return self
+
+        def in_(self, col, vals):
+            self._in.append((col, set(vals)))
+            return self
+
+        def order(self, *_args, **_kwargs):
+            return self
+
+        def limit(self, *_args, **_kwargs):
+            return self
+
+        def range(self, *_args, **_kwargs):
+            return self
+
+        def execute(self):
+            self._db.queries.append({"eq": list(self._eq), "in": list(self._in)})
+            data = list(self._rows)
+            if self._db.calls == 0:
+                self._db.calls += 1
+                rows = data
+                count = len(rows)
+            else:
+                self._db.calls += 1
+                rows = list(self._db.extra_p1_rows)
+                for col, val in self._eq:
+                    rows = [r for r in rows if r.get(col) == val]
+                for col, vals in self._in:
+                    rows = [r for r in rows if r.get(col) in vals]
+                count = len(rows)
+
+            class _R:
+                pass
+
+            r = _R()
+            r.data = rows
+            r.count = count
+            return r
+
+    class _MultiClient:
+        def __init__(self, page_rows, extra_p1_rows):
+            self.page_rows = page_rows
+            self.extra_p1_rows = extra_p1_rows
+            self.calls = 0
+            self.queries = []
+
+        def table(self, _name):
+            return _MultiQueryBuilder(self, self.page_rows)
+
+    page_rows = [
+        {
+            "id": "p1-same", "user_id": "user-uuid-test", "mode": "test_full", "part": 1,
+            "full_test_attempt_id": "att-same", "status": "completed", "overall_band": 6.0,
+        },
+        {
+            "id": "p3-same", "user_id": "user-uuid-test", "mode": "test_full", "part": 3,
+            "full_test_attempt_id": "att-same", "status": "completed", "overall_band": 6.5,
+        },
+        {
+            "id": "p3-other-page", "user_id": "user-uuid-test", "mode": "test_full", "part": 3,
+            "full_test_attempt_id": "att-other", "status": "completed", "overall_band": 7.5,
+        },
+        {
+            "id": "mock-sealed-p1", "user_id": "user-uuid-test", "mode": "test_full", "part": 1,
+            "full_test_attempt_id": "att-mock", "sitting_id": "sit-sealed",
+            "status": "completed", "overall_band": 7.0, "band_fc": 7.0,
+        },
+        {
+            "id": "mock-open-p1", "user_id": "user-uuid-test", "mode": "test_full", "part": 1,
+            "full_test_attempt_id": "att-mock-open", "sitting_id": "sit-open",
+            "status": "completed", "overall_band": 6.5, "band_fc": 6.5,
+        },
+    ]
+    extra_p1 = [
+        {"id": "p1-other-page", "user_id": "user-uuid-test", "mode": "test_full", "part": 1, "full_test_attempt_id": "att-other"},
+    ]
+
+    async def _fake_user(_authz):
+        return {"id": "user-uuid-test"}
+
+    client = _MultiClient(page_rows, extra_p1)
+    monkeypatch.setattr(sessions_module, "get_supabase_user", _fake_user)
+    monkeypatch.setattr(sessions_module, "supabase_admin", client)
+    monkeypatch.setattr(mock_exam_service, "is_sealed", lambda sid: sid == "sit-sealed")
+
+    out = _call(page=1)
+    by_id = {row["id"]: row for row in out["sessions"]}
+
+    assert by_id["p1-same"]["full_test_p1_id"] == "p1-same"
+    assert by_id["p3-same"]["full_test_p1_id"] == "p1-same"
+    assert by_id["p3-other-page"]["full_test_p1_id"] == "p1-other-page"
+    assert client.calls == 2
+    assert ("full_test_attempt_id", {"att-other"}) in client.queries[1]["in"]
+
+    assert by_id["mock-sealed-p1"]["results_sealed"] is True
+    assert by_id["mock-sealed-p1"]["overall_band"] is None
+    assert by_id["mock-sealed-p1"]["band_fc"] is None
+
+    assert by_id["mock-open-p1"].get("results_sealed") is None
+    assert by_id["mock-open-p1"]["overall_band"] == 6.5

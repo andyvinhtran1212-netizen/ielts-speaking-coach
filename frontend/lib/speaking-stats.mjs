@@ -59,3 +59,73 @@ export function fmtRelTime(isoStr) {
   if (days < 30) return `${days} ngày trước`;
   return `${Math.floor(days / 30)} tháng trước`;
 }
+
+/**
+ * Gom map `full_test_attempt_id -> p1_session_id` từ danh sách buổi luyện trên
+ * trang hiện tại (kết hợp với `full_test_p1_id` do backend trả sẵn nếu Part 1
+ * nằm ở trang khác hoặc bị lọc ra khỏi trang hiện tại).
+ */
+export function buildFullTestP1Map(sessions) {
+  const map = new Map();
+  if (!Array.isArray(sessions)) return map;
+  for (const s of sessions) {
+    if (!s || s.mode !== 'test_full' || !s.full_test_attempt_id) continue;
+    const att = String(s.full_test_attempt_id);
+    if (s.part === 1 && s.id) {
+      map.set(att, String(s.id));
+    } else if (s.full_test_p1_id && !map.has(att)) {
+      map.set(att, String(s.full_test_p1_id));
+    }
+  }
+  return map;
+}
+
+/**
+ * Quyết định trạng thái + đường dẫn mở kết quả cho một dòng lịch sử Speaking.
+ *
+ * - `analysis_failed` → nút "Trợ giúp" tới `/help#cham-loi-mat-luot`.
+ * - 4-skill mock còn niêm phong (`results_sealed === true`) → "Chờ công bố"
+ *   (dẫn về `/tests/mock/result?sitting=...` nếu có `sitting_id`, không rò band).
+ * - `submitted` hoặc `test_full` chưa có `overall_band` → "Chờ kết quả".
+ * - `test_full` đã hoàn thành → `/speaking/full-test/result?session_id=<p1Id>`
+ *   (fallback `/result?id=<id>` chỉ khi dữ liệu cũ thiếu cả `full_test_attempt_id`
+ *   lẫn `part === 1` để tránh gọi `/full-test-summary` bằng ID Part 2/3 gây 400).
+ * - `practice` / `test_part` → `/result?id=<id>`.
+ */
+export function resolveSpeakingHistoryAction(session, p1ByAttempt = new Map()) {
+  if (!session || !session.id) {
+    return { kind: 'empty', href: null, label: '—' };
+  }
+  if (session.status === 'analysis_failed') {
+    return { kind: 'failed', href: '/help#cham-loi-mat-luot', label: 'Trợ giúp' };
+  }
+  if (session.results_sealed === true) {
+    const href = session.sitting_id
+      ? `/tests/mock/result?sitting=${encodeURIComponent(String(session.sitting_id))}`
+      : null;
+    return { kind: 'sealed', href, label: 'Chờ công bố' };
+  }
+  const isPending = session.status === 'submitted'
+    || (session.status === 'completed' && session.overall_band == null && session.mode === 'test_full');
+  if (isPending) {
+    return { kind: 'pending', href: null, label: 'Chờ kết quả' };
+  }
+  if (session.mode === 'test_full') {
+    const attemptKey = session.full_test_attempt_id ? String(session.full_test_attempt_id) : '';
+    const p1Id = session.full_test_p1_id
+      || (session.part === 1 ? session.id : (attemptKey ? p1ByAttempt.get(attemptKey) : null))
+      || null;
+    if (p1Id) {
+      return {
+        kind: 'full_test_result',
+        href: `/speaking/full-test/result?session_id=${encodeURIComponent(String(p1Id))}`,
+        label: 'Xem lại',
+      };
+    }
+  }
+  return {
+    kind: 'session_result',
+    href: `/result?id=${encodeURIComponent(String(session.id))}`,
+    label: 'Xem lại',
+  };
+}

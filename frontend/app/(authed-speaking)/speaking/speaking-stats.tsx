@@ -18,7 +18,8 @@ import { getSessionHistory } from '@/lib/session-api';
 import { destroyCharts, observeThemeFlip, renderCharts } from './speaking-charts';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import {
-  MODE_BADGE, escHtml, fmtRelTime, historyHasActiveFilters, roundHalf,
+  MODE_BADGE, buildFullTestP1Map, escHtml, fmtRelTime,
+  historyHasActiveFilters, resolveSpeakingHistoryAction, roundHalf,
 } from '@/lib/speaking-stats.mjs';
 
 const $ = (id: string) => document.getElementById(id);
@@ -99,6 +100,7 @@ function renderHistory(sessions: any[], total: number | undefined, st: HistorySt
 
   const tbody = $('history-tbody');
   if (!tbody) return;
+  const p1ByAttempt = buildFullTestP1Map(sessions);
   tbody.innerHTML = visible
     .slice()
     .sort((a, b) => +new Date(b.started_at) - +new Date(a.started_at))
@@ -106,25 +108,32 @@ function renderHistory(sessions: any[], total: number | undefined, st: HistorySt
       const date = new Date(s.started_at)
         .toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
       const retentionChip = RW ? RW.chipHtml(s.retention) : '';
-      const isPending = s.status === 'submitted'
-        || (s.status === 'completed' && s.overall_band == null && s.mode === 'test_full');
-      const isFailed = s.status === 'analysis_failed';
-      const band = s.overall_band != null
+      const action = resolveSpeakingHistoryAction(s, p1ByAttempt);
+      const isPending = action.kind === 'pending';
+      const isFailed = action.kind === 'failed';
+      const isSealed = action.kind === 'sealed';
+      const band = !isSealed && s.overall_band != null
         ? `<span style="color:var(--av-primary);font-weight:700;">${roundHalf(s.overall_band).toFixed(1)}</span>`
-        : isPending
-          ? '<span style="font-size:10px;padding:2px 8px;border-radius:999px;background:var(--av-warning-soft);color:var(--av-warning);font-weight:600;white-space:nowrap;">Đang phân tích</span>'
-          : isFailed
-            ? '<span style="font-size:10px;padding:2px 8px;border-radius:999px;background:var(--av-error-soft);color:var(--av-error);font-weight:600;white-space:nowrap;">Lỗi phân tích</span>'
-            : '<span style="color:var(--av-text-faint);">—</span>';
+        : isSealed
+          ? '<span style="font-size:10px;padding:2px 8px;border-radius:999px;background:var(--av-surface-sunken);color:var(--av-text-muted);font-weight:600;white-space:nowrap;">Chờ công bố</span>'
+          : isPending
+            ? '<span style="font-size:10px;padding:2px 8px;border-radius:999px;background:var(--av-warning-soft);color:var(--av-warning);font-weight:600;white-space:nowrap;">Đang phân tích</span>'
+            : isFailed
+              ? '<span style="font-size:10px;padding:2px 8px;border-radius:999px;background:var(--av-error-soft);color:var(--av-error);font-weight:600;white-space:nowrap;">Lỗi phân tích</span>'
+              : '<span style="color:var(--av-text-faint);">—</span>';
       // Bản legacy gắn `onmouseover`/`onmouseout` nội tuyến ở nút "Xem lại".
       // Bỏ: hiệu ứng hover thuộc về CSS, và vỏ Next không mang handler nội tuyến.
-      const viewBtn = s.id
-        ? isFailed
+      const viewBtn = action.kind === 'empty'
+        ? '—'
+        : isFailed
           ? '<span class="inline-flex flex-wrap items-center justify-center gap-1.5"><span class="text-xs font-medium" style="color:var(--av-error);">Chấm lỗi</span><a href="/help#cham-loi-mat-luot" aria-label="Chấm lỗi — mở trợ giúp hoàn lượt" class="text-xs px-3 py-1.5 rounded-lg transition font-medium" style="color:var(--av-primary);border:1px solid var(--av-primary-border);white-space:nowrap;">Trợ giúp</a></span>'
-          : isPending
-            ? '<span class="text-xs px-3 py-1.5 rounded-lg font-medium" style="color:var(--av-text-muted);border:1px solid var(--av-border-subtle);cursor:default;">Chờ kết quả</span>'
-            : `<a href="/result?id=${encodeURIComponent(s.id)}" class="text-xs px-3 py-1.5 rounded-lg transition font-medium" style="color:var(--av-primary);border:1px solid var(--av-primary-border);">Xem lại</a>`
-        : '—';
+          : isSealed
+            ? (action.href
+              ? `<a href="${escHtml(action.href)}" class="text-xs px-3 py-1.5 rounded-lg transition font-medium" style="color:var(--av-text-muted);border:1px solid var(--av-border-subtle);white-space:nowrap;">Chờ công bố</a>`
+              : '<span class="text-xs px-3 py-1.5 rounded-lg font-medium" style="color:var(--av-text-muted);border:1px solid var(--av-border-subtle);cursor:default;white-space:nowrap;">Chờ công bố</span>')
+            : isPending
+              ? '<span class="text-xs px-3 py-1.5 rounded-lg font-medium" style="color:var(--av-text-muted);border:1px solid var(--av-border-subtle);cursor:default;">Chờ kết quả</span>'
+              : `<a href="${escHtml(action.href)}" class="text-xs px-3 py-1.5 rounded-lg transition font-medium" style="color:var(--av-primary);border:1px solid var(--av-primary-border);">${escHtml(action.label)}</a>`;
       const mode = s.mode || 'practice';
       const badge = (MODE_BADGE as any)[mode] || (MODE_BADGE as any).practice;
       const modeBadge = `<span style="font-size:11px;padding:2px 8px;border-radius:999px;background:${badge.bg};color:${badge.fg};font-weight:600;">${badge.label || mode}</span>`;
