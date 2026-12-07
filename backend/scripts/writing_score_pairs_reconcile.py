@@ -28,7 +28,6 @@ import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +35,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from database import supabase_admin  # noqa: E402
 from services.writing_score_pairs import (  # noqa: E402
+    bands_match,
+    is_ai_or_legacy_feedback,
     reconstruct_for_essay,
     strip_prompt_suffix,
 )
@@ -79,30 +80,6 @@ def parse_since(value: str | None, *, now: datetime | None = None) -> datetime |
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
-
-
-def _norm_band(value: Any) -> Decimal | None:
-    if value is None or value == "":
-        return None
-    try:
-        return Decimal(str(value)).quantize(Decimal("0.1"))
-    except (InvalidOperation, ValueError):
-        return None
-
-
-def _bands_match(snapshot: dict[str, Any], feedback: dict[str, Any]) -> bool:
-    return (
-        _norm_band(snapshot.get("overall")) == _norm_band(feedback.get("overall_band_score"))
-        and _norm_band(snapshot.get("band_main")) == _norm_band(feedback.get("band_main_criterion"))
-        and _norm_band(snapshot.get("band_cc")) == _norm_band(feedback.get("band_coherence_cohesion"))
-        and _norm_band(snapshot.get("band_lr")) == _norm_band(feedback.get("band_lexical_resource"))
-        and _norm_band(snapshot.get("band_gra")) == _norm_band(feedback.get("band_grammatical_range"))
-    )
-
-
-def _is_ai_or_legacy_feedback(row: dict[str, Any]) -> bool:
-    source = row.get("source")
-    return source is None or str(source).startswith("ai_")
 
 
 def _fetch_all(build_query) -> list[dict[str, Any]]:
@@ -153,7 +130,7 @@ def _reconcile_snapshots(
             "band_grammatical_range, prompt_version, model_used, created_at",
         )
     )
-    live_ai = [r for r in fb_rows if _is_ai_or_legacy_feedback(r)]
+    live_ai = [r for r in fb_rows if is_ai_or_legacy_feedback(r)]
     if since_dt is not None:
         live_ai = [
             r for r in live_ai
@@ -178,7 +155,7 @@ def _reconcile_snapshots(
     missing_rows: list[dict[str, Any]] = []
     for fb in live_ai:
         latest = latest_by_fb.get(str(fb["id"]))
-        if latest is None or not _bands_match(latest, fb):
+        if latest is None or not bands_match(latest, fb):
             missing_rows.append(fb)
 
     backfilled = 0

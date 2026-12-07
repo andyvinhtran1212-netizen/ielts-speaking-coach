@@ -496,6 +496,7 @@ def test_scenario3_regrade_then_edit_and_orphan_gc_version_reuse(patched_db):
     patched_db.tables["writing_ai_score_snapshots"].append({
         "id": v2_snap_id, "essay_id": eid, "writing_feedback_id": v2_fb_id,
         "feedback_version": 2, "source": "ai_pro", "overall": 7.0,
+        "band_main": 7.0, "band_cc": 7.0, "band_lr": 7.0, "band_gra": 7.0,
         "legacy": False, "captured_late": False,
     })
     v3 = {
@@ -523,11 +524,19 @@ def test_scenario4_same_job_rerun_uses_first_and_latest_snapshots(patched_db):
     seeded = _seed_class_essay(
         patched_db, status="delivered", delivered_at="2026-12-07T04:00:00+00:00",
     )
+    fb = patched_db.tables["writing_feedback"][-1]
+    fb["overall_band_score"] = 7.0
+    fb["band_main_criterion"] = 7.0
+    fb["band_coherence_cohesion"] = 7.0
+    fb["band_lexical_resource"] = 7.0
+    fb["band_grammatical_range"] = 7.0
     latest_snap = patched_db.next_id("writing_ai_score_snapshots")
     patched_db.tables["writing_ai_score_snapshots"].append({
         "id": latest_snap, "essay_id": seeded["essay_id"],
         "writing_feedback_id": seeded["fb_id"], "feedback_version": 1,
-        "source": "ai_pro", "overall": 7.0, "legacy": False, "captured_late": False,
+        "source": "ai_pro", "overall": 7.0,
+        "band_main": 7.0, "band_cc": 7.0, "band_lr": 7.0, "band_gra": 7.0,
+        "legacy": False, "captured_late": False,
     })
 
     out = writing_score_pairs.record_delivery(
@@ -686,6 +695,10 @@ def test_reconcile_dry_run_snapshot_backfill_and_report_pii_free(patched_db, cap
         patched_db, status="delivered", delivered_at="2026-12-07T03:30:00+00:00",
         fb_source=None, with_snapshot=False, delivery_method="web_view",
     )
+    ready_essay = _seed_class_essay(
+        patched_db, status="delivered", delivered_at="2026-12-07T03:40:00+00:00",
+        delivery_method="web_view",
+    )
     no_fb_essay = {
         "id": str(uuid4()), "status": "delivered", "current_version": None,
         "task_type": "task2", "delivered_at": "2026-12-07T03:45:00+00:00",
@@ -701,26 +714,25 @@ def test_reconcile_dry_run_snapshot_backfill_and_report_pii_free(patched_db, cap
     })
     patched_db.tables["class_assignments"].append({"id": ca_nofb, "cohort_id": str(uuid4())})
 
-    # Dry-run writes nothing, predicts 3 backfills + 3 pairs, skips no_feedback.
+    # Dry-run writes nothing, predicts 3 backfills, 1 ready pair, and skips stale/missing.
     dry = reconcile_script.reconcile(execute=False, db=patched_db)
     assert dry.missing_snapshots_before == 3
     assert dry.snapshots_backfilled == 0
     assert dry.pairs_recorded == 0
-    assert dry.pairs_would_record == 1  # only stale_snap_essay already has an existing snapshot during dry-run
-    assert dry.skipped_by_reason["no_ai_snapshot"] == 2
-    assert dry.skipped_by_reason["no_feedback"] == 1
+    assert dry.pairs_would_record == 1
+    assert dry.skipped_by_reason == {"no_ai_snapshot": 2, "no_feedback": 1, "stale_ai_snapshot": 1}
     assert patched_db.tables["writing_score_pairs"] == []
 
-    # Execute backfills all 3 snapshots (captured_late=True) then reconstructs all 3 pairs.
+    # Execute backfills all 3 snapshots (captured_late=True) then reconstructs all 4 pairs.
     done = reconcile_script.reconcile(execute=True, db=patched_db)
     assert done.missing_snapshots_before == 3
     assert done.snapshots_backfilled == 3
     assert done.missing_snapshots_after == 0
-    assert done.pairs_recorded == 3
-    assert done.pairs_total == 3
-    assert done.pairs_reconstructed_total == 3
-    assert done.pairs_by_month == {"2026-12": 3}
-    assert done.pairs_by_role == {"admin": 3}
+    assert done.pairs_recorded == 4
+    assert done.pairs_total == 4
+    assert done.pairs_reconstructed_total == 4
+    assert done.pairs_by_month == {"2026-12": 4}
+    assert done.pairs_by_role == {"admin": 4}
     assert done.skipped_by_reason == {"no_feedback": 1}
 
     late_snaps = [s for s in patched_db.tables["writing_ai_score_snapshots"] if s["captured_late"]]
@@ -728,22 +740,137 @@ def test_reconcile_dry_run_snapshot_backfill_and_report_pii_free(patched_db, cap
     assert any(s["essay_id"] == legacy_essay["essay_id"] and s["legacy"] is True and s["source"] == "legacy" for s in late_snaps)
     assert any(s["essay_id"] == missing_snap_essay["essay_id"] for s in late_snaps)
     assert any(s["essay_id"] == stale_snap_essay["essay_id"] and s["overall"] == 7.0 for s in late_snaps)
+    assert any(p["essay_id"] == ready_essay["essay_id"] for p in patched_db.tables["writing_score_pairs"])
 
     # Re-running execute is idempotent: 0 missing snapshots, 0 new pairs.
     again = reconcile_script.reconcile(execute=True, db=patched_db)
     assert again.missing_snapshots_before == 0
     assert again.pairs_recorded == 0
-    assert again.pairs_already_present == 3
+    assert again.pairs_already_present == 4
 
     # CLI --report prints aggregate counts only (zero email/names/essay content).
     with patch.object(reconcile_script, "supabase_admin", patched_db):
         rc = reconcile_script.main(["--report", "--since", "2026-12-01"])
     assert rc == 0
     out = capsys.readouterr().out
-    assert "2026-12=3" in out
-    assert "admin=3" in out
+    assert "2026-12=4" in out
+    assert "admin=4" in out
     assert "no_feedback=1" in out
     assert "@" not in out
+
+
+def test_missing_all_snapshots_defers_delivery_until_reconcile_backfill(patched_db):
+    """FR-009: if AI snapshot trigger failed on grading, delivery still succeeds,
+    defers pair creation rather than writing NULL snapshot pointers, and
+    reconcile backfills both snapshot and pair idempotently."""
+    _set_flag(patched_db, True)
+    admin_id = str(uuid4())
+    seeded = _seed_class_essay(patched_db, status="reviewed", with_snapshot=False)
+
+    out = admin_writing._deliver_essay(seeded["essay_id"], "web_view", actor_id=admin_id)
+    assert out["ok"] is True
+    assert seeded["essay"]["status"] == "delivered"
+    assert patched_db.tables["writing_score_pairs"] == []
+
+    done = reconcile_script.reconcile(execute=True, db=patched_db)
+    assert done.snapshots_backfilled == 1
+    assert done.pairs_recorded == 1
+    assert len(patched_db.tables["writing_score_pairs"]) == 1
+    pair = patched_db.tables["writing_score_pairs"][0]
+    snap = patched_db.tables["writing_ai_score_snapshots"][0]
+    assert snap["captured_late"] is True
+    assert pair["ai_first_snapshot_id"] == snap["id"]
+    assert pair["ai_before_edit_snapshot_id"] == snap["id"]
+
+    # Repeat reconcile writes zero duplicates.
+    again = reconcile_script.reconcile(execute=True, db=patched_db)
+    assert again.snapshots_backfilled == 0
+    assert again.pairs_recorded == 0
+    assert len(patched_db.tables["writing_score_pairs"]) == 1
+
+
+def test_missing_newest_ai_regrade_snapshot_defers_without_fallback_until_reconcile(patched_db):
+    """When v1 AI has a snapshot, v2 AI regrade lost its snapshot (FR-009), and v3 is
+    composed, delivery MUST defer instead of falling back ai_before_edit to v1."""
+    _set_flag(patched_db, True)
+    inst_id = str(uuid4())
+    rev_id = str(uuid4())
+    patched_db.tables["users"].append({"id": inst_id, "role": "admin"})
+    seeded = _seed_class_essay(patched_db, status="graded")
+    eid = seeded["essay_id"]
+
+    v2_fb_id = str(uuid4())
+    v2 = {
+        "id": v2_fb_id, "essay_id": eid, "version": 2, "parent_version": 1,
+        "source": "ai_pro", "overall_band_score": 7.0,
+        "band_main_criterion": 7.0, "band_coherence_cohesion": 7.0,
+        "band_lexical_resource": 7.0, "band_grammatical_range": 7.0,
+        "prompt_version": "writing-v3", "model_used": "gemini-2.5-pro",
+    }
+    v3 = {
+        "id": str(uuid4()), "essay_id": eid, "version": 3, "parent_version": 2,
+        "source": "composed", "overall_band_score": 7.5,
+        "band_main_criterion": 7.5, "band_coherence_cohesion": 7.5,
+        "band_lexical_resource": 7.5, "band_grammatical_range": 7.5,
+        "prompt_version": "writing-v3",
+    }
+    patched_db.tables["writing_feedback"].extend([v2, v3])
+    seeded["essay"]["current_version"] = 3
+    patched_db.tables["instructor_reviews"].append({
+        "id": rev_id, "essay_id": eid, "status": "claimed",
+        "claimed_by": inst_id, "created_at": "2026-12-07T01:00:00+00:00",
+        "updated_at": "2026-12-07T01:00:00+00:00",
+    })
+
+    delivered = instructor_workflow.deliver(
+        rev_id, inst_id, "Note", expected_essay_id=eid,
+    )
+    assert delivered.status.value == "delivered"
+    assert patched_db.tables["writing_score_pairs"] == []  # deferred, NOT v1 fallback!
+
+    done = reconcile_script.reconcile(execute=True, db=patched_db)
+    assert done.snapshots_backfilled == 1
+    assert done.pairs_recorded == 1
+    pairs = patched_db.tables["writing_score_pairs"]
+    assert len(pairs) == 1
+    late_v2_snap = next(
+        s for s in patched_db.tables["writing_ai_score_snapshots"]
+        if s["writing_feedback_id"] == v2_fb_id
+    )
+    assert late_v2_snap["captured_late"] is True
+    assert pairs[0]["ai_first_snapshot_id"] == seeded["snap_id"]
+    assert pairs[0]["ai_before_edit_snapshot_id"] == late_v2_snap["id"]
+    assert pairs[0]["teacher_overall"] == 7.5
+
+    # Both replay deliver and re-run reconcile create zero duplicates.
+    instructor_workflow.deliver(rev_id, inst_id, "Note", expected_essay_id=eid)
+    again = reconcile_script.reconcile(execute=True, db=patched_db)
+    assert again.pairs_recorded == 0
+    assert len(patched_db.tables["writing_score_pairs"]) == 1
+
+
+def test_stale_snapshot_after_missed_band_update_defers_until_reconcile(patched_db):
+    """If an existing AI row's bands updated (6.5 -> 7.0) while the snapshot trigger
+    failed, delivery defers until reconcile captures the 7.0 snapshot."""
+    _set_flag(patched_db, True)
+    admin_id = str(uuid4())
+    seeded = _seed_class_essay(patched_db, status="reviewed", overall=6.5, bands=(7.0, 6.0, 6.5, 6.5))
+    fb = patched_db.tables["writing_feedback"][-1]
+    fb["overall_band_score"] = 7.0
+    fb["band_main_criterion"] = 7.5
+
+    out = admin_writing._deliver_essay(seeded["essay_id"], "web_view", actor_id=admin_id)
+    assert out["ok"] is True
+    assert patched_db.tables["writing_score_pairs"] == []
+
+    done = reconcile_script.reconcile(execute=True, db=patched_db)
+    assert done.snapshots_backfilled == 1
+    assert done.pairs_recorded == 1
+    pair = patched_db.tables["writing_score_pairs"][0]
+    late_snap = [s for s in patched_db.tables["writing_ai_score_snapshots"] if s["captured_late"]][0]
+    assert pair["ai_first_snapshot_id"] == seeded["snap_id"]
+    assert pair["ai_before_edit_snapshot_id"] == late_snap["id"]
+    assert len(patched_db.tables["writing_score_pairs"]) == 1
 
 
 def test_parse_since_supports_days_and_iso_dates():

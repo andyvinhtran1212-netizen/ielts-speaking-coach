@@ -29,6 +29,7 @@ from __future__ import annotations
 import logging
 import re
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 
@@ -183,19 +184,58 @@ def _feedback_ancestor_chain(
     return chain
 
 
+def is_ai_or_legacy_feedback(row: dict[str, Any]) -> bool:
+    """Return True for AI-graded rows (``ai_*``) and pre-109 legacy rows (``NULL``)."""
+    source = row.get("source")
+    return source is None or str(source).startswith("ai_")
+
+
+def _norm_band(value: Any) -> Decimal | None:
+    if value is None or value == "":
+        return None
+    try:
+        return Decimal(str(value)).quantize(Decimal("0.1"))
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def bands_match(snapshot: dict[str, Any], feedback: dict[str, Any]) -> bool:
+    """NULL-safe 5-band equality between a snapshot and a ``writing_feedback`` row."""
+    return (
+        _norm_band(snapshot.get("overall")) == _norm_band(feedback.get("overall_band_score"))
+        and _norm_band(snapshot.get("band_main")) == _norm_band(feedback.get("band_main_criterion"))
+        and _norm_band(snapshot.get("band_cc")) == _norm_band(feedback.get("band_coherence_cohesion"))
+        and _norm_band(snapshot.get("band_lr")) == _norm_band(feedback.get("band_lexical_resource"))
+        and _norm_band(snapshot.get("band_gra")) == _norm_band(feedback.get("band_grammatical_range"))
+    )
+
+
 def _match_snapshots(
     essay_id: str, chain: list[dict[str, Any]], *, db: Any,
-) -> tuple[int | None, int | None]:
-    """Match ``ai_first_snapshot_id`` and ``ai_before_edit_snapshot_id`` by
-    ``writing_feedback_id`` along the live ancestor chain."""
+) -> tuple[int | None, int | None, str | None]:
+    """Identify the target ``ai_first`` and ``ai_before_edit`` feedback rows from
+    ``chain`` BEFORE looking up snapshots, and verify both target snapshots exist
+    and reflect current bands. Never falls back to an older ancestor when the
+    target AI row's snapshot is missing or stale.
+
+    Returns ``(ai_first_snapshot_id, ai_before_edit_snapshot_id, missing_reason)``.
+    """
+    ai_rows = [row for row in reversed(chain) if is_ai_or_legacy_feedback(row)]
+    if not ai_rows:
+        return None, None, "no_ai_feedback"
+
+    non_legacy_ai = [row for row in ai_rows if row.get("source") is not None]
+    target_first = non_legacy_ai[0] if non_legacy_ai else ai_rows[0]
+    target_before_edit = ai_rows[-1]
+
     snaps = (
         db.table("writing_ai_score_snapshots")
-        .select("id, writing_feedback_id, legacy")
+        .select("id, writing_feedback_id, legacy, overall, band_main, band_cc, band_lr, band_gra")
         .eq("essay_id", essay_id)
         .execute()
     ).data or []
     if not snaps:
-        return None, None
+        return None, None, "no_ai_snapshot"
 
     snaps_sorted = sorted(snaps, key=lambda s: int(s["id"]))
     by_fb: dict[str, list[dict[str, Any]]] = {}
@@ -204,29 +244,20 @@ def _match_snapshots(
         if fb_id is not None:
             by_fb.setdefault(str(fb_id), []).append(snap)
 
-    ai_first_id: int | None = None
-    first_legacy_id: int | None = None
-    for row in reversed(chain):
-        fb_snaps = by_fb.get(str(row.get("id")), [])
-        if not fb_snaps:
-            continue
-        non_legacy = [s for s in fb_snaps if not s.get("legacy")]
-        if non_legacy:
-            ai_first_id = int(non_legacy[0]["id"])
-            break
-        if first_legacy_id is None:
-            first_legacy_id = int(fb_snaps[0]["id"])
-    if ai_first_id is None:
-        ai_first_id = first_legacy_id
+    first_snaps = by_fb.get(str(target_first.get("id")), [])
+    if target_first.get("source") is not None:
+        first_snaps = [s for s in first_snaps if not s.get("legacy")]
+    if not first_snaps:
+        return None, None, "no_ai_snapshot"
 
-    ai_before_edit_id: int | None = None
-    for row in chain:
-        fb_snaps = by_fb.get(str(row.get("id")), [])
-        if fb_snaps:
-            ai_before_edit_id = int(fb_snaps[-1]["id"])
-            break
+    before_snaps = by_fb.get(str(target_before_edit.get("id")), [])
+    if not before_snaps:
+        return None, None, "no_ai_snapshot"
+    latest_before = before_snaps[-1]
+    if not bands_match(latest_before, target_before_edit):
+        return None, None, "stale_ai_snapshot"
 
-    return ai_first_id, ai_before_edit_id
+    return int(first_snaps[0]["id"]), int(latest_before["id"]), None
 
 
 def _load_essay_row(essay_id: str, *, db: Any) -> dict[str, Any] | None:
@@ -347,7 +378,12 @@ def record_delivery(
         if not chain:
             return {"status": "no_feedback", "pair_id": None}
 
-        ai_first_id, ai_before_edit_id = _match_snapshots(eid, chain, db=conn)
+        ai_first_id, ai_before_edit_id, missing_reason = _match_snapshots(eid, chain, db=conn)
+        if missing_reason is not None:
+            # FR-009: never write a pair with missing/stale snapshot pointers;
+            # defer to reconciliation once missing snapshots are backfilled.
+            logger.info("[score-pair] deferred (%s) essay=%s", missing_reason, essay_id)
+            return {"status": "no_feedback", "pair_id": None}
         role = (
             resolve_reviewer_role(reviewer_id, db=conn)
             if reviewer_role is None
@@ -426,9 +462,9 @@ def reconstruct_for_essay(
         if not chain:
             return {"status": "no_feedback", "reason": "no_feedback", "pair_id": None}
 
-        ai_first_id, ai_before_edit_id = _match_snapshots(eid, chain, db=conn)
-        if ai_first_id is None:
-            return {"status": "skipped", "reason": "no_ai_snapshot", "pair_id": None}
+        ai_first_id, ai_before_edit_id, missing_reason = _match_snapshots(eid, chain, db=conn)
+        if missing_reason is not None:
+            return {"status": "skipped", "reason": missing_reason, "pair_id": None}
 
         existing = (
             conn.table("writing_score_pairs")
