@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import Link from 'next/link';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import { ClassRepeatErrorsBlock, fetchTimedApiGet } from '@/components/admin/class-repeat-errors-block';
 import { getAdminCourses } from '@/lib/admin-courses-api';
 import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
 import {
@@ -12,6 +13,7 @@ import {
   normalizeCourseOptions,
   normalizeLessonsPayload,
   normalizeProgressPayload,
+  normalizeRepeatErrorsPayload,
   normalizeRosterPayload,
   normalizeStudentOptions,
   rosterSummary,
@@ -31,6 +33,7 @@ import type {
   Member,
   ProgressPayload,
   ProgressRow,
+  RepeatErrorsPayload,
   SkillProgress,
   StudentOption,
   RosterPayload,
@@ -108,6 +111,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
   const profile = useAdminProfile();
   const [tab, setTab] = useState<DetailTab>('roster');
   const [roster, setRoster] = useState<RosterPayload | null>(null);
+  const [repeatErrors, setRepeatErrors] = useState<RepeatErrorsPayload | null>(null);
   const [courses, setCourses] = useState<Course[]>([]);
   const [rosterLoading, setRosterLoading] = useState(true);
   const [rosterError, setRosterError] = useState<string | null>(null);
@@ -140,9 +144,30 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
   const [requestedAssignmentId, setRequestedAssignmentId] = useState<string | null>(null);
   const [requestedStudentId, setRequestedStudentId] = useState<string | null>(null);
   const overviewSequence = useRef(0);
+  const repeatErrorsSequence = useRef(0);
+  const repeatErrorsAbort = useRef<AbortController | null>(null);
   const lessonsSequence = useRef(0);
   const progressSequence = useRef(0);
   const studentWorkSequence = useRef(0);
+
+  const loadRepeatErrors = useCallback(async () => {
+    repeatErrorsAbort.current?.abort();
+    const controller = new AbortController();
+    repeatErrorsAbort.current = controller;
+    const requestId = ++repeatErrorsSequence.current;
+    try {
+      const value = await fetchTimedApiGet(
+        `/admin/cohorts/${encodeURIComponent(cohortId)}/repeat-errors`,
+        controller.signal,
+      );
+      if (requestId !== repeatErrorsSequence.current || controller.signal.aborted) return;
+      setRepeatErrors(normalizeRepeatErrorsPayload(value, cohortId) as RepeatErrorsPayload | null);
+    } catch {
+      if (requestId === repeatErrorsSequence.current && !controller.signal.aborted) {
+        setRepeatErrors(null);
+      }
+    }
+  }, [cohortId]);
 
   const loadOverview = useCallback(async (silent = false) => {
     const requestId = ++overviewSequence.current;
@@ -203,7 +228,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
   }, [cohortId]);
 
   useEffect(() => {
-    setRoster(null); setLessons(null); setProgress(null); setBanner(null); setHomeworkRefreshKey(0); setMarkingAssignment(null); setMarkingStudent(null); setStudentWorkSubject(null); setStudentWorkReturn(null);
+    setRoster(null); setRepeatErrors(null); setLessons(null); setProgress(null); setBanner(null); setHomeworkRefreshKey(0); setMarkingAssignment(null); setMarkingStudent(null); setStudentWorkSubject(null); setStudentWorkReturn(null);
     setRosterError(null); setCoursesError(null); setLessonsError(null); setProgressError(null);
     setLessonsLoading(false); setProgressLoading(false);
     setSearch(''); setAccount('all');
@@ -216,12 +241,15 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
     setRequestedStudentId(studentId);
     setTab(assignmentId ? 'homework' : requestedTab === 'progress' || requestedTab === 'lessons' || requestedTab === 'homework' ? requestedTab : 'roster');
     void loadOverview();
+    void loadRepeatErrors();
     return () => {
       overviewSequence.current += 1;
+      repeatErrorsSequence.current += 1;
+      repeatErrorsAbort.current?.abort();
       lessonsSequence.current += 1;
       progressSequence.current += 1;
     };
-  }, [profile.id, cohortId, loadOverview]);
+  }, [profile.id, cohortId, loadOverview, loadRepeatErrors]);
 
   useEffect(() => {
     if (!roster || !requestedStudentId) return;
@@ -373,6 +401,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
 
   const refreshCurrent = async () => {
     if (busy) return;
+    void loadRepeatErrors();
     if (tab === 'lessons') await loadLessons();
     else if (tab === 'progress') await loadProgress();
     else if (tab === 'homework') setHomeworkRefreshKey((value) => value + 1);
@@ -536,6 +565,14 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
       {staleRoster && <div className="acd-warning" role="alert">Không đọc được sổ mới nhất: {rosterError}. Số liệu đầu trang và sổ bên dưới có thể đã cũ.</div>}
       {rosterShapeWarning && <div className="acd-warning" role="alert">Sĩ số backend báo {roster?.member_count.toLocaleString('vi-VN')} nhưng chỉ đọc được {roster?.members.length.toLocaleString('vi-VN')} hồ sơ hợp lệ. Bảng và KPI có thể thiếu học viên.</div>}
       {coursesError && <div className="acd-warning" role="alert">Không đọc được danh mục khoá: {coursesError}. Liên kết khoá hiện tại được giữ nguyên khi sửa.</div>}
+
+      {repeatErrors && repeatErrors.items.length > 0 && (
+        <ClassRepeatErrorsBlock
+          key={repeatErrors.cohort_id}
+          payload={repeatErrors}
+          profileAction={{ kind: 'link' }}
+        />
+      )}
 
       <div className="acx-section-nav">
         <nav className="acx-tabs" role="tablist" aria-label="Nội dung lớp">

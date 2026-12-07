@@ -9,6 +9,7 @@ import {
   lessonDraft,
   normalizeLessonsPayload,
   normalizeProgressPayload,
+  normalizeRepeatErrorsPayload,
   normalizeRosterPayload,
   rosterSummary,
   selectProgressRows,
@@ -216,5 +217,40 @@ describe('admin class detail model — canonical truth', () => {
       selectProgressRows(rows, { sort: 'activity_asc' }).map((row) => row.student_id),
       ['s-miss-1', 's-ok', 's-due-tomorrow', 's-miss-3', 's-unknown'],
     );
+  });
+
+  test('normalizes class repeat errors to max 3 items and rejects cross-cohort or unsafe hrefs', () => {
+    assert.equal(normalizeRepeatErrorsPayload({ cohort_id: 'other', items: [] }, 'c1'), null);
+    const normalized = normalizeRepeatErrorsPayload({
+      cohort_id: 'c1',
+      window_days: 30,
+      items: [
+        {
+          slug: 's1', title: 'Thì hiện tại hoàn thành', category: 'tenses',
+          grammar_href: '/grammar/tenses/s1', student_count: 2,
+          students: [
+            { ref: 'u-1', student_id: 'st-1', name: 'An', count: 2, of: 4 },
+            { ref: 'u-2', student_id: 'st-2', name: 'Bình', count: 3, of: 5 },
+          ],
+        },
+        {
+          slug: 's2', title: 'Mạo từ', category: 'nouns',
+          grammar_href: 'javascript:alert(1)', student_count: 1,
+          students: [{ ref: 'u-1', student_id: 'st-1', name: 'An', count: 2, of: 4 }],
+        },
+        {
+          slug: 's3', title: 'Hoà hợp', category: 'clause',
+          grammar_href: '/grammar/clause/s3', student_count: 1,
+          students: [{ ref: 'u-1', student_id: 'st-1', name: 'An', count: 2, of: 4 }],
+        },
+        {
+          slug: 's4', title: 'Câu bị động', category: 'tenses',
+          grammar_href: '/grammar/tenses/s4', student_count: 1,
+          students: [{ ref: 'u-1', student_id: 'st-1', name: 'An', count: 2, of: 4 }],
+        },
+      ],
+    }, 'c1');
+    assert.equal(normalized.items.length, 3);
+    assert.equal(normalized.items[1].grammar_href, null);
   });
 });

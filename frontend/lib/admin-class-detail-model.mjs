@@ -278,3 +278,58 @@ export function normalizeStudentOptions(value) {
     } : null;
   }).filter(Boolean);
 }
+
+export function normalizeRepeatErrorsPayload(value, cohortId) {
+  const payload = object(value);
+  const payloadCohort = text(payload.cohort_id).trim();
+  if (!payloadCohort || (text(cohortId) && payloadCohort !== text(cohortId))) return null;
+  if (!Array.isArray(payload.items)) return null;
+  const windowDays = nullableNumber(payload.window_days);
+  const items = payload.items.slice(0, 3).map((entry) => {
+    const row = object(entry);
+    const slug = text(row.slug).trim();
+    const title = text(row.title).trim();
+    if (!slug || !title || !Array.isArray(row.students)) return null;
+    const students = row.students.map((item) => {
+      const student = object(item);
+      const ref = text(student.ref).trim();
+      const studentId = text(student.student_id).trim();
+      const name = text(student.name).trim();
+      const count = nullableNumber(student.count);
+      const of = nullableNumber(student.of);
+      if (!ref || !studentId || !name || count == null || count < 1 || of == null || of < 1) return null;
+      return { ref, student_id: studentId, name, count: Math.trunc(count), of: Math.trunc(of) };
+    }).filter(Boolean);
+    if (!students.length) return null;
+    const rawHref = text(row.grammar_href).trim();
+    const grammarHref = rawHref.startsWith('/grammar/') ? rawHref : null;
+    const reportedCount = nullableNumber(row.student_count);
+    return {
+      slug,
+      title,
+      category: text(row.category).trim(),
+      grammar_href: grammarHref,
+      student_count: reportedCount != null && reportedCount >= students.length ? Math.trunc(reportedCount) : students.length,
+      students,
+    };
+  }).filter(Boolean);
+  return {
+    cohort_id: payloadCohort,
+    window_days: windowDays != null && windowDays >= 1 ? Math.trunc(windowDays) : 30,
+    items,
+  };
+}
+
+export function normalizeScopedRepeatErrorsPayload(value) {
+  const payload = object(value);
+  if (!Array.isArray(payload.classes)) return [];
+  return payload.classes.map((entry) => {
+    const row = object(entry);
+    const cohortId = text(row.cohort_id).trim();
+    const cohortName = text(row.cohort_name).trim() || 'Lớp';
+    if (!cohortId) return null;
+    const normalized = normalizeRepeatErrorsPayload(row, cohortId);
+    if (!normalized || !normalized.items.length) return null;
+    return { ...normalized, cohort_name: cohortName };
+  }).filter(Boolean);
+}

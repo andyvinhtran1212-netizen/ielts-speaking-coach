@@ -349,6 +349,40 @@ def get_user_mastery(user_id: str, *, status: Optional[str] = None,
     return out
 
 
+def _append_grammar_practice_rows(
+    batch: list[dict],
+    sink: dict[str, list[dict]],
+    id_to_meta: Optional[dict[str, tuple[str, str]]],
+    *,
+    fallback_user_id: Optional[str] = None,
+    db=None,
+) -> Optional[dict[str, tuple[str, str]]]:
+    for r in batch:
+        kp = r.get("knowledge_points")
+        kp_type_val = kp.get("kp_type") if isinstance(kp, dict) else None
+        ref_slug = kp.get("ref_slug") if isinstance(kp, dict) else None
+        if not ref_slug and r.get("kp_id"):
+            if id_to_meta is None:
+                id_to_meta = {
+                    kp_id: (kt, slug)
+                    for (kt, slug, _anchor), kp_id in _load_kp_index(db=db).items()
+                }
+            kp_type_val, ref_slug = id_to_meta.get(r["kp_id"], (None, None))
+        if kp_type_val != "grammar" or not ref_slug:
+            continue
+        uid = str(r.get("user_id") or fallback_user_id or "")
+        if not uid:
+            continue
+        sink.setdefault(uid, []).append({
+            "ref_slug": ref_slug,
+            "source": r.get("source"),
+            "signal": r.get("signal"),
+            "weight": r.get("weight"),
+            "created_at": r.get("created_at"),
+        })
+    return id_to_meta
+
+
 def get_recent_grammar_practice_events(
     user_id: str,
     since_iso: str,
@@ -361,48 +395,58 @@ def get_recent_grammar_practice_events(
     returns [] on any DB/schema error so dashboard/admin callers never fail."""
     if not user_id:
         return []
+    return get_recent_grammar_practice_events_for_users(
+        [user_id], since_iso, page_size=page_size, db=db,
+    ).get(str(user_id), [])
+
+
+def get_recent_grammar_practice_events_for_users(
+    user_ids: list[str],
+    since_iso: str,
+    *,
+    page_size: int = 1000,
+    chunk_size: int = 100,
+    db=None,
+) -> dict[str, list[dict]]:
+    """Batched read of direct grammar practice `kp_evidence` rows across many
+    learners since `since_iso`. Best-effort: returns {} on any DB/schema error."""
+    ids = list(dict.fromkeys(str(uid) for uid in user_ids if uid))
+    if not ids:
+        return {}
     client = db if db is not None else supabase_admin
-    events: list[dict] = []
+    events_by_user: dict[str, list[dict]] = {}
     id_to_meta: Optional[dict[str, tuple[str, str]]] = None
+    sources = sorted(GRAMMAR_CLEARANCE_SOURCES)
     try:
-        offset = 0
-        while True:
-            batch = (
-                client.table("kp_evidence")
-                .select("kp_id,source,signal,weight,created_at,knowledge_points(kp_type,ref_slug)")
-                .eq("user_id", user_id)
-                .in_("source", sorted(GRAMMAR_CLEARANCE_SOURCES))
-                .gte("created_at", since_iso)
-                .order("created_at", desc=False)
-                .order("id")
-                .range(offset, offset + page_size - 1)
-                .execute()
-                .data or []
-            )
-            for r in batch:
-                kp = r.get("knowledge_points")
-                kp_type_val = kp.get("kp_type") if isinstance(kp, dict) else None
-                ref_slug = kp.get("ref_slug") if isinstance(kp, dict) else None
-                if not ref_slug and r.get("kp_id"):
-                    if id_to_meta is None:
-                        id_to_meta = {
-                            kp_id: (kt, slug)
-                            for (kt, slug, _anchor), kp_id in _load_kp_index(db=db).items()
-                        }
-                    kp_type_val, ref_slug = id_to_meta.get(r["kp_id"], (None, None))
-                if kp_type_val != "grammar" or not ref_slug:
-                    continue
-                events.append({
-                    "ref_slug": ref_slug,
-                    "source": r.get("source"),
-                    "signal": r.get("signal"),
-                    "weight": r.get("weight"),
-                    "created_at": r.get("created_at"),
-                })
-            if len(batch) < page_size:
-                break
-            offset += page_size
+        for start in range(0, len(ids), chunk_size):
+            chunk = ids[start:start + chunk_size]
+            offset = 0
+            while True:
+                q = (
+                    client.table("kp_evidence")
+                    .select("user_id,kp_id,source,signal,weight,created_at,knowledge_points(kp_type,ref_slug)")
+                )
+                q = q.eq("user_id", chunk[0]) if len(chunk) == 1 else q.in_("user_id", chunk)
+                batch = (
+                    q.in_("source", sources)
+                    .gte("created_at", since_iso)
+                    .order("created_at", desc=False)
+                    .order("id")
+                    .range(offset, offset + page_size - 1)
+                    .execute()
+                    .data or []
+                )
+                id_to_meta = _append_grammar_practice_rows(
+                    batch,
+                    events_by_user,
+                    id_to_meta,
+                    fallback_user_id=chunk[0] if len(chunk) == 1 else None,
+                    db=db,
+                )
+                if len(batch) < page_size:
+                    break
+                offset += page_size
     except Exception as e:  # noqa: BLE001
-        logger.warning("[kp] get_recent_grammar_practice_events failed user=%s: %s", user_id, e)
-        return []
-    return events
+        logger.warning("[kp] get_recent_grammar_practice_events_for_users failed: %s", e)
+        return {}
+    return events_by_user
