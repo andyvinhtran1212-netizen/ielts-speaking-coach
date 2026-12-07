@@ -174,6 +174,14 @@ export function ReadingDetail({ library, slug, embedded = false }: { library: Li
   );
 }
 
+function readingReturnDestination(library: Library, params?: URLSearchParams | null) {
+  const source = params || undefined;
+  return {
+    backHref: library === 'vocab' ? readingVocabReturnHref(source) : readingSkillReturnHref(source),
+    backLabel: library === 'vocab' ? 'Trở về thư viện Vocab Reading' : 'Trở về thư viện Skill Practice',
+  };
+}
+
 function ReadingDetailWorkspace({ accountKey, embedded, getAccountId, library, slug }: {
   accountKey: string | null;
   embedded: boolean;
@@ -181,6 +189,8 @@ function ReadingDetailWorkspace({ accountKey, embedded, getAccountId, library, s
   library: Library;
   slug: string;
 }) {
+  const params = useSearchParams();
+  const { backHref, backLabel } = readingReturnDestination(library, params);
   const [state, setState] = useState<LoadState>(() => validReadingSlug(slug)
     ? { status: 'loading' }
     : { status: 'empty' });
@@ -229,7 +239,7 @@ function ReadingDetailWorkspace({ accountKey, embedded, getAccountId, library, s
     return <ReadingDetailState embedded={embedded} kind="loading" message="Đang mở không gian đọc…" />;
   }
   if (state.status === 'empty') {
-    return <ReadingDetailState embedded={embedded} kind="empty" message={messageFor(library, 'empty')} />;
+    return <ReadingDetailState embedded={embedded} kind="empty" message={messageFor(library, 'empty')} backHref={backHref} backLabel={backLabel} />;
   }
   if (state.status === 'error') {
     if (state.cambridgeDenied) {
@@ -237,18 +247,30 @@ function ReadingDetailWorkspace({ accountKey, embedded, getAccountId, library, s
       return (
         <div className="shell">
           <ShellTag className="rv-shell rv-detail-shell">
-            <CambridgeCohortNotice skill="reading" backHref="/reading" backLabel="Trở về thư viện Reading" />
+            <CambridgeCohortNotice skill="reading" backHref={backHref} backLabel={backLabel} />
           </ShellTag>
         </div>
       );
     }
-    return <ReadingDetailState embedded={embedded} kind="error" message={state.denied ? 'Bạn không có quyền mở bài đọc này.' : messageFor(library, 'error')} />;
+    return <ReadingDetailState embedded={embedded} kind="error" message={state.denied ? 'Bạn không có quyền mở bài đọc này.' : messageFor(library, 'error')} backHref={backHref} backLabel={backLabel} />;
   }
   const version = JSON.stringify([state.detail.id, state.detail.slug, state.detail.bodyMarkdown, state.detail.translationVi, state.detail.questions.map(({ qNum, type, prompt, options }) => ({ qNum, type, prompt, options }))]);
   return <ReadingWorkspace accountKey={accountKey} embedded={embedded} getAccountId={getAccountId} detail={state.detail} key={version} library={library} version={version} />;
 }
 
-function ReadingDetailState({ embedded, kind, message }: { embedded: boolean; kind: 'loading' | 'empty' | 'error'; message: string }) {
+function ReadingDetailState({
+  embedded,
+  kind,
+  message,
+  backHref = '/reading/vocab',
+  backLabel = 'Trở về thư viện Vocab Reading',
+}: {
+  embedded: boolean;
+  kind: 'loading' | 'empty' | 'error';
+  message: string;
+  backHref?: string;
+  backLabel?: string;
+}) {
   const ShellTag = embedded ? 'div' : 'main';
   return (
     <div className="shell">
@@ -256,7 +278,7 @@ function ReadingDetailState({ embedded, kind, message }: { embedded: boolean; ki
         <div className={kind === 'error' ? 'rv-error' : 'rv-empty'} role={kind === 'error' ? 'alert' : 'status'}>
           {message}
           {kind === 'error' && <p><button className="rq-check" onClick={() => window.location.reload()} type="button">Thử lại</button></p>}
-          {kind !== 'loading' && <p><a href="/reading">Trở về thư viện Reading</a></p>}
+          {kind !== 'loading' && <p><a href={backHref}>{backLabel}</a></p>}
         </div>
       </ShellTag>
     </div>
@@ -405,7 +427,7 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
     };
   }, [accountKey, detail.glossary]);
 
-  const backHref = library === 'vocab' ? readingVocabReturnHref(params || undefined) : readingSkillReturnHref(params || undefined);
+  const { backHref } = readingReturnDestination(library, params);
   const kicker = library === 'vocab' ? 'READING LAB · VOCAB' : 'READING LAB · SKILL PRACTICE';
   const heading = library === 'vocab' ? 'Kiểm tra mức độ hiểu' : 'Luyện đúng kỹ năng';
   const description = library === 'vocab'
