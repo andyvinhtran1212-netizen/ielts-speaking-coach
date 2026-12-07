@@ -197,6 +197,7 @@ body.av-page {
 }
 .mc-empty p { margin: var(--av-space-2) 0 var(--av-space-4); }
 .mc-empty__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--av-space-3); }
+.mc-empty__actions .av-button { text-decoration: none; min-height: 44px; }
 .mc-note { color: var(--av-text-secondary); font-size: var(--av-fs-sm); }
 .mc-warn {
   padding: var(--av-space-3) var(--av-space-4);

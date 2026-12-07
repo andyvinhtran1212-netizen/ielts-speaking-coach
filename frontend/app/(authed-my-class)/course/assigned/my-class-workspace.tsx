@@ -22,6 +22,8 @@ import {
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 const ACTIVATE_HREF = liveHref({ href: '/activate', today: null });
+const PRACTICE_HREF = liveHref({ href: '/speaking', today: null });
+const LIBRARY_HREF = liveHref({ href: '/library', today: null });
 
 type Assignment = {
   itemId: string;
@@ -594,8 +596,8 @@ export function MyClassWorkspace() {
           <div className="mc-empty">
             <p>Bạn chưa được xếp vào lớp nào. Khi giáo viên thêm bạn vào lớp, bài tập và nội dung buổi học sẽ hiện ở đây.</p>
             <div className="mc-empty__actions">
-              <a className="av-button av-button-primary" href="/speaking">Luyện tập</a>
-              <a className="av-button av-button-secondary" href="/library">Thư viện</a>
+              {PRACTICE_HREF ? <a className="av-button av-button-primary" href={PRACTICE_HREF}>Luyện tập</a> : null}
+              {LIBRARY_HREF ? <a className="av-button av-button-secondary" href={LIBRARY_HREF}>Thư viện</a> : null}
               {ACTIVATE_HREF ? <a className="av-button av-button-secondary" href={ACTIVATE_HREF}>Nhập mã kích hoạt</a> : null}
             </div>
           </div>
