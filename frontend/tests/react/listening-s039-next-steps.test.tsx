@@ -144,3 +144,30 @@ it.each(['mcq', 'true_false', 'gist'] as const)(
     expect(screen.queryByRole('link', { name: 'Chọn bài khác' })).toBeNull();
   },
 );
+
+it('ListeningStandaloneWorkspace (gist) renders Vietnamese keyword-matching label when ai_used is false (K-D52-S069)', async () => {
+  const getWith = vi.fn(async (path: string) => {
+    if (path.startsWith('/api/listening/content/')) {
+      return {
+        id: CONTENT_ID,
+        title: 'Campus tour',
+        audio_signed_url: 'https://audio.test/tour.mp3',
+        audio_duration_seconds: 35,
+      };
+    }
+    if (path.startsWith('/api/listening/exercises?')) return exercisePayload('gist');
+    throw new Error(`Unexpected GET ${path}`);
+  });
+  const postWith = vi.fn(async () => ({ ...submitPayload('gist'), ai_used: false }));
+  Object.defineProperty(window, 'api', { configurable: true, value: { getWith, postWith } });
+
+  render(<ListeningStandaloneWorkspace mode="gist" />);
+  await screen.findByRole('heading', { name: /Campus tour/ });
+  fireEvent.change(screen.getByLabelText('Câu trả lời của bạn'), {
+    target: { value: 'The campus tour starts at the museum at 9.' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra' }));
+
+  expect(await screen.findByText('80 / 100 · chấm theo từ khoá')).toBeTruthy();
+  expect(document.body.textContent).not.toContain('keyword fallback');
+});

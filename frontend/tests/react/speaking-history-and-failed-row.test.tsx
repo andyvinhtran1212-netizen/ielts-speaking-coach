@@ -113,6 +113,42 @@ describe('K-P1 Speaking history #history anchor & analysis_failed row recovery',
     expect(okLink.getAttribute('href')).toBe('/result?id=s-ok');
   });
 
+  it('links completed test_full Part 1/2/3 rows to /speaking/full-test/result?session_id=<p1Id>, keeps legacy/partial Part 1 on /result?id=, and hides sealed mock bands (K-D52-S016)', async () => {
+    runtime.sessions = [
+      { id: 'ft-p3', started_at: '2026-12-03T10:02:00Z', part: 3, mode: 'test_full', full_test_attempt_id: 'att-1', topic: 'Cities', overall_band: 7.0, status: 'completed' },
+      { id: 'ft-p2', started_at: '2026-12-03T10:01:00Z', part: 2, mode: 'test_full', full_test_attempt_id: 'att-1', topic: 'A building', overall_band: 6.5, status: 'completed' },
+      { id: 'ft-p1', started_at: '2026-12-03T10:00:00Z', part: 1, mode: 'test_full', full_test_attempt_id: 'att-1', topic: 'Home', overall_band: 6.0, status: 'completed' },
+      { id: 'ft2-p3', started_at: '2026-12-02T10:00:00Z', part: 3, mode: 'test_full', full_test_attempt_id: 'att-2', full_test_p1_id: 'ft2-p1', full_test_complete: true, topic: 'Technology', overall_band: 7.5, status: 'completed' },
+      { id: 'legacy-p1', started_at: '2026-12-01T12:00:00Z', part: 1, mode: 'test_full', full_test_attempt_id: null, topic: 'Legacy P1', overall_band: 6.5, status: 'completed' },
+      { id: 'partial-p1', started_at: '2026-12-01T11:00:00Z', part: 1, mode: 'test_full', full_test_attempt_id: 'att-partial', full_test_complete: false, topic: 'Partial P1', overall_band: 6.5, status: 'completed' },
+      { id: 'mock-p1', started_at: '2026-12-01T10:00:00Z', part: 1, mode: 'test_full', sitting_id: 'sit-99', results_sealed: true, topic: 'Mock Speaking', overall_band: 8.0, status: 'completed' },
+    ];
+
+    render(<><SpeakingShell /><SpeakingStats /></>);
+
+    await waitFor(() => expect(document.querySelectorAll('#history-tbody tr')).toHaveLength(7));
+    const rows = Array.from(document.querySelectorAll('#history-tbody tr')) as HTMLElement[];
+
+    for (const row of rows.slice(0, 3)) {
+      const link = within(row).getByRole('link', { name: 'Xem lại' });
+      expect(link.getAttribute('href')).toBe('/speaking/full-test/result?session_id=ft-p1');
+    }
+    expect(within(rows[3]).getByRole('link', { name: 'Xem lại' }).getAttribute('href')).toBe(
+      '/speaking/full-test/result?session_id=ft2-p1',
+    );
+    expect(within(rows[4]).getByRole('link', { name: 'Xem lại' }).getAttribute('href')).toBe(
+      '/result?id=legacy-p1',
+    );
+    expect(within(rows[5]).getByRole('link', { name: 'Xem lại' }).getAttribute('href')).toBe(
+      '/result?id=partial-p1',
+    );
+
+    const sealedRow = rows[6];
+    expect(within(sealedRow).queryByText('8.0')).toBeNull();
+    const sealedLink = within(sealedRow).getByRole('link', { name: 'Chờ công bố' });
+    expect(sealedLink.getAttribute('href')).toBe('/tests/mock/result?sitting=sit-99');
+  });
+
   it('anchors SkillHub history section with id="history" and scrolls into view once loaded on /speaking#history (S-002)', async () => {
     const scrollMock = vi.fn();
     Element.prototype.scrollIntoView = scrollMock;

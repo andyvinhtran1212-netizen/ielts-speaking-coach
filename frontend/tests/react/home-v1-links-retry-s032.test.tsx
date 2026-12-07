@@ -133,6 +133,48 @@ describe('K-D52-S032: /home v1 quick links, Speaking last session CTA, error ret
     expect(navigatedTo).toBe('/speaking');
   });
 
+  it('surfaces /speaking/full-test/result?session_id=<p1> on Home Speaking card when backend provides full-test target (K-D52-S016 + S032)', async () => {
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        get: vi.fn(async (path: string) => {
+          if (path === '/api/student/permissions') return { writing: true };
+          if (path === '/api/student/home-summary') {
+            return {
+              student: { name: 'Linh' },
+              totals: { speaking_sessions: 3, writing_essays: 0 },
+              skills: {
+                speaking: {
+                  status: 'active',
+                  last_band: 7.0,
+                  sessions_count: 3,
+                  last_session_id: 'ft-p1-home',
+                  last_session_status: 'completed',
+                  last_session_url: '/speaking/full-test/result?session_id=ft-p1-home',
+                  primary_cta: 'Luyện tiếp',
+                  primary_cta_url: '/speaking',
+                },
+              },
+            };
+          }
+          return { has_class: false };
+        }),
+      },
+    });
+
+    const { container } = render(
+      <>
+        <HomeShell />
+        <HomeBehavior />
+      </>,
+    );
+
+    const card = container.querySelector('[data-skill="speaking"]') as HTMLElement;
+    await waitFor(() => expect(card.querySelector('.home-speaking-session-link')).toBeTruthy());
+    const sessionLink = card.querySelector('.home-speaking-session-link') as HTMLAnchorElement;
+    expect(sessionLink.getAttribute('href')).toBe('/speaking/full-test/result?session_id=ft-p1-home');
+  });
+
   it('surfaces "Làm tiếp phiên dở" when Speaking last_session_status is in_progress', async () => {
     Object.defineProperty(window, 'api', {
       configurable: true,

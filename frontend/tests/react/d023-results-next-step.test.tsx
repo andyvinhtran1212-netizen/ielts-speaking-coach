@@ -231,7 +231,7 @@ describe('D-023 item 4 & 5: Listening test results, Làm gì tiếp, retry, and 
     }],
   };
 
-  it('shows Xem lại đáp án, Làm lại đề này, Đề tiếp, Dictation practice, Về danh sách đề and restarts cleanly', async () => {
+  it('shows Xem lại đáp án, Làm lại đề này, Đề tiếp, Chép chính tả, Về danh sách đề and restarts cleanly', async () => {
     window.history.replaceState(null, '', '/listening/test/session?id=lsn-1&from=full');
     let attempts = 0;
     let submitted = false;
@@ -285,7 +285,7 @@ describe('D-023 item 4 & 5: Listening test results, Làm gì tiếp, retry, and 
     expect(screen.getByRole('link', { name: /Xem lại đáp án/ }).getAttribute('href')).toContain('/listening/review?attempt_id=l-att-1');
     const nextLink = await screen.findByRole('link', { name: /Đề tiếp: Listening Test Two/ });
     expect(nextLink.getAttribute('href')).toBe('/core-player/launch?surface=listening_test&id=lsn-2&from=full');
-    expect(screen.getByRole('link', { name: 'Dictation practice' }).getAttribute('href')).toBe('/core-player/launch?surface=listening_dictation&test_id=lsn-1');
+    expect(screen.getByRole('link', { name: 'Chép chính tả' }).getAttribute('href')).toBe('/core-player/launch?surface=listening_dictation&test_id=lsn-1');
     expect(screen.getByRole('link', { name: 'Về danh sách đề' }).getAttribute('href')).toBe('/listening/tests');
 
     fireEvent.click(screen.getByRole('button', { name: 'Làm lại đề này' }));

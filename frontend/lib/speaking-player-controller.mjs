@@ -124,6 +124,7 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
     retryLabel: 'Gửi lại và chốt bài',
     infoVisible: false,
     ctasVisible: false,
+    resultUrl: '',
   }),
   feedback: Object.freeze({
     partialVisible: false,

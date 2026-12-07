@@ -267,7 +267,7 @@ function AccountWorkspace({ accountKey, contentId, mode }: {
         {result ? <button type="button" className="lse-secondary" onClick={reset}>Thử lại</button> : null}
         {result ? <a className="lse-secondary" href="/listening/browse">Chọn bài khác</a> : null}
         {result && mode !== 'gist' ? <strong className={result.isCorrect ? 'is-perfect' : ''}>{Math.round(result.score * 100)}% · {result.correct}/{result.total}</strong> : null}
-        {result && mode === 'gist' ? <strong className={result.isCorrect ? 'is-perfect' : ''}>{result.score} / 100{result.aiUsed ? '' : ' · keyword fallback'}</strong> : null}
+        {result && mode === 'gist' ? <strong className={result.isCorrect ? 'is-perfect' : ''}>{result.score} / 100{result.aiUsed ? '' : ' · chấm theo từ khoá'}</strong> : null}
       </div>
 
       {result && mode === 'gist' ? <section className="lse-feedback" aria-label="Phản hồi chấm ý chính">

@@ -169,3 +169,38 @@ export function mockOverallReady(s) {
   const need = typeof s.overall_min_skills === 'number' ? s.overall_min_skills : 4;
   return s.banded_skill_count >= need && s.overall != null && s.overall !== '';
 }
+
+export function isSkillComingSoon(skillData) {
+  return Boolean(skillData && skillData.status === 'coming_soon');
+}
+
+export function isWritingLocked(permissions) {
+  if (!permissions || typeof permissions !== 'object') return false;
+  if (permissions.is_admin_override === true) return false;
+  return permissions.writing === false;
+}
+
+export function hasSpeakingPermission(permissions) {
+  if (!permissions || typeof permissions !== 'object') return true;
+  if (permissions.is_admin_override === true) return true;
+  return !(
+    permissions.speaking_practice_single === false
+    && permissions.speaking_practice_part === false
+    && permissions.speaking_practice_full === false
+  );
+}
+
+export function isSkillOpenOnHome(skillId, skillData, permissions) {
+  if (isSkillComingSoon(skillData)) return false;
+  if (skillId === 'writing' && isWritingLocked(permissions)) return false;
+  if (skillId === 'speaking' && !hasSpeakingPermission(permissions)) return false;
+  return true;
+}
+
+export function countOpenSkills(skillsById, permissions, order = SKILLS_ORDER) {
+  return order.filter((id) => isSkillOpenOnHome(id, skillsById?.[id], permissions)).length;
+}
+
+export function openSkillsLabel(count, permissionsAvailable = true) {
+  return permissionsAvailable ? `${count} kỹ năng đang mở` : `${count} kỹ năng`;
+}

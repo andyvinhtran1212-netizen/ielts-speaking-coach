@@ -4257,7 +4257,8 @@
     // was settling; only the controller captured by that request may clear.
     if (acceptedController) acceptedController.clear();
     else _clearFtChain();
-    if (renderUI !== false) _setFullTestCompletionPhase('accepted');
+    var resultUrl = (!sittingId && p1 && p2 && p3) ? _fullTestResultUrl([p1, p2, p3]) : '';
+    if (renderUI !== false) _setFullTestCompletionPhase('accepted', null, resultUrl);
     // 4-skill mock: report the completed speaking sessions to the sitting
     // and hand back to the orchestrator. The durable debt queue owns retries.
     if (!sittingId) return Promise.resolve();
@@ -4269,11 +4270,12 @@
       });
   }
 
-  function _setFullTestCompletionPhase(phase, error) {
+  function _setFullTestCompletionPhase(phase, error, resultUrl) {
     var nativeFullTest = _getNativeFullTest();
     var snapshot = nativeFullTest ? nativeFullTest.getSnapshot() : null;
 
     if (phase === 'accepted') {
+      var acceptedResultUrl = resultUrl || '';
       if (_updateNativeView('completion', {
         title: 'Bạn đã nộp bài nói!',
         description: 'Hệ thống đã nhận đủ bản ghi và đang tổng hợp band score cùng nhận xét chi tiết.',
@@ -4284,6 +4286,7 @@
         retryLabel: 'Gửi lại và chốt bài',
         infoVisible: true,
         ctasVisible: true,
+        resultUrl: acceptedResultUrl,
       })) return;
       var title = $('completion-title');
       var desc = $('completion-desc');
@@ -4298,7 +4301,22 @@
         status.textContent = 'Đã xác nhận toàn bộ bản ghi trên máy chủ.';
       }
       if (retry) retry.style.display = 'none';
-      if (ctas) ctas.style.display = '';
+      if (ctas) {
+        var existingResultLink = ctas.querySelector ? ctas.querySelector('[data-completion-result-link]') : null;
+        if (acceptedResultUrl) {
+          if (!existingResultLink && typeof document !== 'undefined') {
+            existingResultLink = document.createElement('a');
+            existingResultLink.setAttribute('data-completion-result-link', 'true');
+            existingResultLink.className = 'practice-completion-cta practice-completion-cta--primary';
+            existingResultLink.textContent = 'Xem kết quả tổng hợp';
+            ctas.insertBefore(existingResultLink, ctas.firstChild);
+          }
+          if (existingResultLink) existingResultLink.href = acceptedResultUrl;
+        } else if (existingResultLink && existingResultLink.parentNode) {
+          existingResultLink.parentNode.removeChild(existingResultLink);
+        }
+        ctas.style.display = '';
+      }
       if (info) info.style.display = '';
       return;
     }
@@ -4378,6 +4396,7 @@
       retryLabel: 'Gửi lại và chốt bài',
       infoVisible: false,
       ctasVisible: false,
+      resultUrl: '',
     })) return;
     var title = $('completion-title');
     var desc = $('completion-desc');

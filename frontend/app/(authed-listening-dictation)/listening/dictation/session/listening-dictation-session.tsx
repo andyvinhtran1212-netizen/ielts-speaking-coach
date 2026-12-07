@@ -14,7 +14,6 @@ import {
   dictationRendererHref,
   dictationRequestId,
   dictationPolicyAcknowledgement,
-  dictationPolicyLabel,
   dictationStartPolicy,
   dictationErrorMessage,
   LEGACY_DICTATION_POLICY,
@@ -109,6 +108,12 @@ function reportSection(selected: any, canonical: any) {
   const references = new Array(canonical.total_sentences).fill(null);
   for (const row of canonical.results) references[row.sentence_idx] = typeof row.reference === 'string' ? row.reference : null;
   return { ...selected, sentences: references };
+}
+
+function learnerDictationPolicyLabel(version: string) {
+  return version === LEXICAL_DICTATION_POLICY
+    ? 'Dấu câu hiển thị không tính điểm'
+    : 'Điểm đã lưu được giữ nguyên';
 }
 
 export function ListeningDictationSession() {
@@ -378,9 +383,9 @@ export function ListeningDictationSession() {
       );
       if (sectionRunRef.current !== run || accountRef.current !== user?.id) return;
       const affinity = String(claim?.renderer_affinity || '');
-      if (!['legacy', 'next'].includes(affinity)) throw new Error('Renderer của lượt làm bài không hợp lệ.');
+      if (!['legacy', 'next'].includes(affinity)) throw new Error('Giao diện lượt làm bài không hợp lệ.');
       if (affinity !== 'next') {
-        if (canonicalAttempt.grading_version === LEXICAL_DICTATION_POLICY) throw new Error('Phiên chấm v2 cần giao diện tương thích; chưa xác nhận renderer.');
+        if (canonicalAttempt.grading_version === LEXICAL_DICTATION_POLICY) throw new Error('Phiên chấm mới cần giao diện tương thích; hãy tải lại trang.');
         window.location.replace(dictationRendererHref(affinity, `?test_id=${encodeURIComponent(testId)}&section=${selected.section_num}${classQuery}`));
         return;
       }
@@ -644,7 +649,7 @@ export function ListeningDictationSession() {
       <a href={classItem ? "/course/assigned" : "/listening"}>{classItem ? "← Về lớp của tôi" : "← Quay lại Listening"}</a><p className="dict-next-eyebrow">LUYỆN NGHE CHỦ ĐỘNG</p>
       <h1>Chép chính tả <span>·</span> {bundle?.title || 'Bài nghe'}</h1>
       <p>Nghe và gõ lại từng câu, sau đó đối chiếu từng từ với transcript. Bạn có thể tua và nghe lại tự do.</p>
-      {phase !== 'picker' ? <p data-dictation-policy={policyVersion}>{dictationPolicyLabel(policyVersion)}</p> : null}
+      {phase !== 'picker' ? <p data-dictation-policy={policyVersion}>{learnerDictationPolicyLabel(policyVersion)}</p> : null}
       <ol aria-label="Ba bước luyện tập"><li>1 · Nghe</li><li>2 · Gõ lại</li><li>3 · Đối chiếu</li></ol>
     </header>
 
