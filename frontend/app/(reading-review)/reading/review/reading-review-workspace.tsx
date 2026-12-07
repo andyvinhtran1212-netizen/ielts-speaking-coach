@@ -121,17 +121,22 @@ function proseNodes(value: unknown): ReactNode[] {
 function useMarkdown(markdown: string) {
   const [html, setHtml] = useState('');
   useEffect(() => {
+    const controller = new AbortController();
     let disposed = false;
     setHtml('');
     void whenGlobalReady(
-      () => typeof window.renderMarkdown === 'function',
+      () => typeof window !== 'undefined' && typeof window.renderMarkdown === 'function',
       'window.renderMarkdown (Reading review)',
+      { signal: controller.signal },
     ).then((ready) => {
-      if (!disposed && ready && window.renderMarkdown) {
+      if (!disposed && !controller.signal.aborted && ready && typeof window !== 'undefined' && window.renderMarkdown) {
         setHtml(window.renderMarkdown(markdown || '', { breaks: false }));
       }
     });
-    return () => { disposed = true; };
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
   }, [markdown]);
   return html;
 }
@@ -296,12 +301,14 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
 
   useEffect(() => {
     if (preview || !attemptId || !cardRef.current || !flagRef.current) return;
+    const controller = new AbortController();
     let disposed = false;
     void whenGlobalReady(
-      () => typeof (window as any).AverFeedback?.attachCardFlag === 'function',
+      () => typeof window !== 'undefined' && typeof (window as any).AverFeedback?.attachCardFlag === 'function',
       'AverFeedback (Reading review card)',
+      { signal: controller.signal },
     ).then((ready) => {
-      if (!disposed && ready && cardRef.current && flagRef.current) {
+      if (!disposed && !controller.signal.aborted && ready && typeof window !== 'undefined' && cardRef.current && flagRef.current) {
         (window as any).AverFeedback.attachCardFlag({
           card: cardRef.current,
           top: flagRef.current,
@@ -313,7 +320,10 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
         });
       }
     });
-    return () => { disposed = true; };
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
   }, [anonId, attemptId, flagged, item.q_num, preview]);
 
   const toggleFromKeyboard = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -601,7 +611,12 @@ export function ReadingReviewWorkspace() {
 
     void (async () => {
       try {
-        const ready = await whenGlobalReady(() => Boolean(window.api?.getWith), 'window.api (Reading review)');
+        const ready = await whenGlobalReady(
+          () => typeof window !== 'undefined' && Boolean(window.api?.getWith),
+          'window.api (Reading review)',
+          { signal: controller.signal },
+        );
+        if (requestRef.current !== requestId || controller.signal.aborted) return;
         if (!ready) throw new Error('Không thể kết nối lớp dữ liệu.');
         const path = params.adminTestId
           ? `/admin/reading/content/tests/${encodeURIComponent(params.adminTestId)}/preview`
@@ -719,12 +734,14 @@ export function ReadingReviewWorkspace() {
   useEffect(() => {
     const host = surveyRef.current;
     if (!host || !data?.attemptId || data.preview) return;
+    const controller = new AbortController();
     let disposed = false;
     void whenGlobalReady(
-      () => typeof (window as any).AverFeedback?.mountSurvey === 'function',
+      () => typeof window !== 'undefined' && typeof (window as any).AverFeedback?.mountSurvey === 'function',
       'AverFeedback (Reading review survey)',
+      { signal: controller.signal },
     ).then((ready) => {
-      if (!disposed && ready && surveyRef.current) {
+      if (!disposed && !controller.signal.aborted && ready && typeof window !== 'undefined' && surveyRef.current) {
         (window as any).AverFeedback.mountSurvey(surveyRef.current, {
           skill: 'reading',
           attemptId: data.attemptId,
@@ -734,7 +751,10 @@ export function ReadingReviewWorkspace() {
         });
       }
     });
-    return () => { disposed = true; };
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
   }, [data, params?.anonId]);
 
   const selectQuestion = useCallback((item: any) => {
