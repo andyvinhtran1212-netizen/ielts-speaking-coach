@@ -191,7 +191,7 @@ test('METRIC_FORMATTERS produce expected shapes for each skill', () => {
   assert.equal(w.primary.value, '6.5');
   assert.equal(w.primary.unit, 'band');
   assert.match(w.sub, /3 bài đã nộp/);
-  assert.match(w.sub, /1 đang chờ/);
+  assert.match(w.sub, /href="\/writing\/dashboard\?tab=essays&amp;filter=pending"[^>]*>.*1 đang chờ<\/a>/);
 
   // Writing — no data: shows "Chưa có bài nào".
   const wEmpty = formatters.writing({});
@@ -258,6 +258,57 @@ test('renderSkillCard wires a click handler that navigates to primary_cta_url', 
   // Click handler should redirect.
   card.dispatchEvent({ type: 'click' });
   assert.equal(win.location.href, '/pages/writing-dashboard.html');
+});
+
+test('renderSkillCard with essays_in_progress exposes pending link and still navigates card on card click', () => {
+  const doc = makeFakeDocument();
+  const win = loadHome(doc);
+  const card = doc._skillCards.writing;
+  card.setAttribute('role', 'link');
+  card.tabIndex = 0;
+
+  // Simulate pre-existing pending anchor & .js-cta child in patch mode
+  const pendingChild = makeElement('a', { href: '/writing/dashboard?tab=essays&filter=pending' });
+  pendingChild.classList.add('home-pending-link');
+  const ctaChild = makeElement('span', {});
+  ctaChild.classList.add('js-cta');
+  const removedAttrs = [];
+  card.removeAttribute = (k) => { removedAttrs.push(k); delete card.attributes[k]; };
+  const origQS = card.querySelector.bind(card);
+  card.querySelector = (sel) => {
+    if (sel === '.home-pending-link') return pendingChild;
+    if (sel === '.js-cta') return ctaChild;
+    return origQS(sel);
+  };
+
+  win.__home.renderSkillCard('writing', {
+    status: 'active',
+    last_band: 6.5,
+    essays_count: 3,
+    essays_in_progress: 2,
+    last_activity_at: new Date().toISOString(),
+    primary_cta: 'Nộp bài viết mới',
+    primary_cta_url: '/writing/dashboard',
+  });
+
+  assert.ok(removedAttrs.includes('role'), 'removes role="link" when inner anchor exists');
+  assert.ok(removedAttrs.includes('tabindex'), 'removes tabindex when inner anchor exists');
+  assert.match(card.innerHTML, /href="\/writing\/dashboard\?tab=essays&amp;filter=pending"/);
+
+  // Clicking the pending link stops propagation & skips card-level redirect
+  let stopped = false;
+  win.location.href = '__before__';
+  card.dispatchEvent({
+    type: 'click',
+    target: { closest: (s) => (s === 'a[href]' ? pendingChild : null) },
+  });
+  assert.equal(win.location.href, '__before__');
+  pendingChild.dispatchEvent({ type: 'click', stopPropagation: () => { stopped = true; } });
+  assert.equal(stopped, true);
+
+  // Clicking non-link card area redirects to primary_cta_url
+  card.dispatchEvent({ type: 'click', target: { closest: () => null } });
+  assert.equal(win.location.href, '/writing/dashboard');
 });
 
 test('renderSkillCard renders coming_soon variant without click handler', () => {

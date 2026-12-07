@@ -74,7 +74,13 @@ export const METRIC_FORMATTERS = {
     const parts = [];
     if (s.essays_count) parts.push(s.essays_count + ' bài đã nộp');
     if (newFeedback) parts.push('<span class="home-new-badge">' + newFeedback + ' mới</span>');
-    if (inProgress) parts.push('<span class="pulse-wrap"><span class="pulse"></span>' + inProgress + ' đang chờ</span>');
+    if (inProgress) {
+      parts.push(
+        '<a class="pulse-wrap home-pending-link" href="/writing/dashboard?tab=essays&amp;filter=pending">'
+          + '<span class="pulse" aria-hidden="true"></span>'
+          + inProgress + ' đang chờ</a>',
+      );
+    }
     return {
       primary: { value: band, unit: 'band' },
       sub: parts.length ? parts.join(' · ') : 'Chưa có bài nào',

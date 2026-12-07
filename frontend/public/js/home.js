@@ -99,7 +99,13 @@
       const parts = [];
       if (s.essays_count) parts.push(s.essays_count + ' bài đã nộp');
       if (newFeedback) parts.push('<span class="home-new-badge">' + newFeedback + ' mới</span>');
-      if (inProgress) parts.push('<span class="pulse-wrap"><span class="pulse"></span>' + inProgress + ' đang chờ</span>');
+      if (inProgress) {
+        parts.push(
+          '<a class="pulse-wrap home-pending-link" href="/writing/dashboard?tab=essays&amp;filter=pending">'
+            + '<span class="pulse" aria-hidden="true"></span>'
+            + inProgress + ' đang chờ</a>'
+        );
+      }
       return {
         primary: { value: band, unit: 'band' },
         sub: parts.length ? parts.join(' · ') : 'Chưa có bài nào',
@@ -290,18 +296,62 @@
     }
 
     if (data.primary_cta_url) {
-      card.tabIndex = 0;
-      card.setAttribute('role', 'link');
-      card.setAttribute('aria-label', meta.name + ' — ' + (data.primary_cta || ''));
-      card.addEventListener('click', () => {
-        window.location.href = data.primary_cta_url;
-      });
-      card.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          window.location.href = data.primary_cta_url;
+      const pendingLink = typeof card.querySelector === 'function' ? card.querySelector('.home-pending-link') : null;
+      const ctaText = data.primary_cta || meta.name;
+      const cardLabel = meta.name + ' — ' + (data.primary_cta || '');
+
+      if (pendingLink) {
+        if (typeof card.removeAttribute === 'function') {
+          card.removeAttribute('role');
+          card.removeAttribute('tabindex');
+          card.removeAttribute('aria-label');
         }
-      });
+        const stop = (e) => { if (e && typeof e.stopPropagation === 'function') e.stopPropagation(); };
+        if (typeof pendingLink.addEventListener === 'function') {
+          pendingLink.addEventListener('click', stop);
+          pendingLink.addEventListener('keydown', stop);
+        }
+        const ctaEl = card.querySelector('.js-cta') || card.querySelector('.cta');
+        if (ctaEl && ctaEl.tagName !== 'A' && typeof document.createElement === 'function' && typeof ctaEl.replaceWith === 'function') {
+          const ctaLink = document.createElement('a');
+          ctaLink.className = ctaEl.className;
+          ctaLink.href = data.primary_cta_url;
+          ctaLink.textContent = ctaText;
+          ctaLink.setAttribute('aria-label', cardLabel);
+          ctaLink.addEventListener('click', stop);
+          ctaLink.addEventListener('keydown', stop);
+          ctaEl.replaceWith(ctaLink);
+        }
+        card.addEventListener('click', (e) => {
+          const target = e && e.target;
+          if (target && typeof target.closest === 'function' && target.closest('a[href]')) return;
+          window.location.href = data.primary_cta_url;
+        });
+      } else {
+        const ctaEl = typeof card.querySelector === 'function' ? (card.querySelector('.js-cta') || card.querySelector('.cta')) : null;
+        if (ctaEl && ctaEl.tagName === 'A' && typeof document.createElement === 'function' && typeof ctaEl.replaceWith === 'function') {
+          const span = document.createElement('span');
+          span.className = ctaEl.className;
+          span.textContent = ctaText;
+          ctaEl.replaceWith(span);
+        }
+        card.tabIndex = 0;
+        card.setAttribute('role', 'link');
+        card.setAttribute('aria-label', cardLabel);
+        card.addEventListener('click', (e) => {
+          const target = e && e.target;
+          if (target && typeof target.closest === 'function' && target.closest('a[href]')) return;
+          window.location.href = data.primary_cta_url;
+        });
+        card.addEventListener('keydown', (e) => {
+          const target = e && e.target;
+          if (target && typeof target.closest === 'function' && target.closest('a[href]')) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            window.location.href = data.primary_cta_url;
+          }
+        });
+      }
     }
   }
 

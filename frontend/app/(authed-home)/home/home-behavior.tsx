@@ -188,19 +188,79 @@ function renderSkillCard(
   }
 
   if (data?.primary_cta_url) {
-    const go = () => { window.location.href = data.primary_cta_url; };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); }
-    };
-    card.tabIndex = 0;
-    card.setAttribute('role', 'link');
-    card.setAttribute('aria-label', meta.name + ' — ' + (data.primary_cta || ''));
-    card.addEventListener('click', go);
-    card.addEventListener('keydown', onKey);
-    cleanups.push(() => {
-      card.removeEventListener('click', go);
-      card.removeEventListener('keydown', onKey);
-    });
+    const pendingLink = card.querySelector<HTMLAnchorElement>('.home-pending-link');
+    const ctaText = data.primary_cta || meta.name;
+    const cardLabel = meta.name + ' — ' + (data.primary_cta || '');
+
+    if (pendingLink) {
+      // Avoid nested-interactive `<a>` inside `role="link"` on the outer <article>:
+      // promote `.js-cta` / `.cta` into a real sibling anchor and keep the card
+      // background clickable via mouse while exposing two clean tab stops.
+      card.removeAttribute('role');
+      card.removeAttribute('tabindex');
+      card.removeAttribute('aria-label');
+
+      const stop = (e: Event) => { e.stopPropagation(); };
+      pendingLink.addEventListener('click', stop);
+      pendingLink.addEventListener('keydown', stop);
+      cleanups.push(() => {
+        pendingLink.removeEventListener('click', stop);
+        pendingLink.removeEventListener('keydown', stop);
+      });
+
+      const ctaEl = card.querySelector<HTMLElement>('.js-cta') || card.querySelector<HTMLElement>('.cta');
+      if (ctaEl && ctaEl.tagName !== 'A') {
+        const ctaLink = document.createElement('a');
+        ctaLink.className = ctaEl.className;
+        ctaLink.href = data.primary_cta_url;
+        ctaLink.textContent = ctaText;
+        ctaLink.setAttribute('aria-label', cardLabel);
+        ctaLink.addEventListener('click', stop);
+        ctaLink.addEventListener('keydown', stop);
+        ctaEl.replaceWith(ctaLink);
+        cleanups.push(() => {
+          ctaLink.removeEventListener('click', stop);
+          ctaLink.removeEventListener('keydown', stop);
+        });
+      }
+
+      const goCard = (e: MouseEvent) => {
+        const target = e.target as HTMLElement | null;
+        if (target && typeof target.closest === 'function' && target.closest('a[href]')) return;
+        window.location.href = data.primary_cta_url;
+      };
+      card.addEventListener('click', goCard);
+      cleanups.push(() => {
+        card.removeEventListener('click', goCard);
+      });
+    } else {
+      const ctaEl = card.querySelector<HTMLElement>('.js-cta') || card.querySelector<HTMLElement>('.cta');
+      if (ctaEl && ctaEl.tagName === 'A') {
+        const span = document.createElement('span');
+        span.className = ctaEl.className;
+        span.textContent = ctaText;
+        ctaEl.replaceWith(span);
+      }
+      const go = (e?: Event) => {
+        const target = e?.target as HTMLElement | null;
+        if (target && typeof target.closest === 'function' && target.closest('a[href]')) return;
+        window.location.href = data.primary_cta_url;
+      };
+      const onKey = (e: KeyboardEvent) => {
+        const target = e?.target as HTMLElement | null;
+        if (target && typeof target.closest === 'function' && target.closest('a[href]')) return;
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); }
+      };
+      card.tabIndex = 0;
+      card.setAttribute('role', 'link');
+      card.setAttribute('aria-label', cardLabel);
+      card.addEventListener('click', go);
+      card.addEventListener('keydown', onKey);
+      cleanups.push(() => {
+        card.removeEventListener('click', go);
+        card.removeEventListener('keydown', onKey);
+      });
+    }
   }
 }
 

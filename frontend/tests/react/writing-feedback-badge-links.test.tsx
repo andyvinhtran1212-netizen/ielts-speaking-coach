@@ -82,10 +82,13 @@ function setupWritingApi(essays: unknown[]) {
   });
 }
 
-it('shows new feedback badge count on the Bài đã nộp tab, splits Đang duyệt from Chờ chấm, and navigates on Chờ chấm / Đang duyệt / Bị đánh dấu cards', async () => {
+it('shows new feedback badge count on the Bài đã nộp tab, routes Chờ chấm cards to the pending filter list, and routes Đang duyệt / Bị đánh dấu / Đã chấm to /writing/result', async () => {
   setupWritingApi([
     { id: 'essay-delivered', status: 'delivered', is_flagged: false, has_new_feedback: true, task_type: 'task2', created_at: '2026-12-01T10:00:00Z', prompt_preview: 'Delivered essay', overall_band_score: 7.0 },
+    { id: 'essay-pending', status: 'pending', is_flagged: false, has_new_feedback: false, task_type: 'task2', created_at: '2026-12-02T09:00:00Z', prompt_preview: 'Pending essay' },
+    { id: 'essay-submitted', status: 'submitted', is_flagged: false, has_new_feedback: false, task_type: 'task2', created_at: '2026-12-02T09:30:00Z', prompt_preview: 'Submitted essay' },
     { id: 'essay-grading', status: 'grading', is_flagged: false, has_new_feedback: false, task_type: 'task2', created_at: '2026-12-02T10:00:00Z', prompt_preview: 'Grading essay' },
+    { id: 'essay-graded', status: 'graded', is_flagged: false, has_new_feedback: false, task_type: 'task1_academic', created_at: '2026-12-03T09:00:00Z', prompt_preview: 'Graded essay' },
     { id: 'essay-reviewed', status: 'reviewed', is_flagged: false, has_new_feedback: false, task_type: 'task1_academic', created_at: '2026-12-03T10:00:00Z', prompt_preview: 'Reviewed essay' },
     { id: 'essay-flagged', status: 'submitted', is_flagged: true, has_new_feedback: false, task_type: 'task2', created_at: '2026-12-04T10:00:00Z', prompt_preview: 'Flagged essay' },
     { id: 'essay-failed', status: 'failed', is_flagged: false, has_new_feedback: false, task_type: 'task2', created_at: '2026-12-05T10:00:00Z', prompt_preview: 'Failed essay' },
@@ -102,15 +105,25 @@ it('shows new feedback badge count on the Bài đã nộp tab, splits Đang duy�
   await waitFor(() => expect(badge.textContent).toBe('1 mới'));
   expect(badge.classList.contains('hidden')).toBe(false);
 
-  expect(screen.getByText('⏳ Chờ chấm', { selector: '.pill' })).toBeTruthy();
-  expect(screen.getByText('⏳ Đang duyệt', { selector: '.pill' })).toBeTruthy();
-  expect(screen.getByText('⚠ Bị đánh dấu', { selector: '.pill' })).toBeTruthy();
+  expect(screen.getAllByText('⏳ Chờ chấm', { selector: '.pill' })).toHaveLength(3);
+  expect(screen.getAllByText('⏳ Đang duyệt', { selector: '.pill' })).toHaveLength(2);
+  expect(screen.getByText('⚠ Bị đánh dấu')).toBeTruthy();
   expect(screen.getByText('Mới')).toBeTruthy();
 
-  const gradingCard = container.querySelector('[data-essay-id="essay-grading"]') as HTMLElement;
-  expect(gradingCard.classList.contains('clickable')).toBe(true);
-  fireEvent.click(gradingCard);
-  expect(navigatedTo).toBe('/writing/result?essay_id=essay-grading');
+  const apiPost = (window as unknown as { api: { post: ReturnType<typeof vi.fn> } }).api.post;
+  for (const id of ['essay-pending', 'essay-submitted', 'essay-grading']) {
+    navigatedTo = '';
+    const card = container.querySelector(`[data-essay-id="${id}"]`) as HTMLElement;
+    expect(card.classList.contains('clickable')).toBe(true);
+    fireEvent.click(card);
+    expect(navigatedTo).toBe('/writing/dashboard?tab=essays&filter=pending');
+  }
+  expect(apiPost).not.toHaveBeenCalled();
+
+  const gradedCard = container.querySelector('[data-essay-id="essay-graded"]') as HTMLElement;
+  expect(gradedCard.classList.contains('clickable')).toBe(true);
+  fireEvent.click(gradedCard);
+  expect(navigatedTo).toBe('/writing/result?essay_id=essay-graded');
 
   const reviewedCard = container.querySelector('[data-essay-id="essay-reviewed"]') as HTMLElement;
   expect(reviewedCard.classList.contains('clickable')).toBe(true);
@@ -121,6 +134,11 @@ it('shows new feedback badge count on the Bài đã nộp tab, splits Đang duy�
   expect(flaggedCard.classList.contains('clickable')).toBe(true);
   fireEvent.click(flaggedCard);
   expect(navigatedTo).toBe('/writing/result?essay_id=essay-flagged');
+
+  const deliveredCard = container.querySelector('[data-essay-id="essay-delivered"]') as HTMLElement;
+  expect(deliveredCard.classList.contains('clickable')).toBe(true);
+  fireEvent.click(deliveredCard);
+  expect(navigatedTo).toBe('/writing/result?essay_id=essay-delivered');
 
   const failedCard = container.querySelector('[data-essay-id="essay-failed"]') as HTMLElement;
   expect(failedCard.classList.contains('clickable')).toBe(false);
@@ -181,7 +199,71 @@ it('renders "2 mới" on the /home Writing skill card when new_feedback_count > 
   );
 
   await waitFor(() => expect(container.querySelector('[data-skill="writing"] .home-new-badge')?.textContent).toBe('2 mới'));
-  expect(container.querySelector('[data-skill="writing"] .js-sub')?.textContent).toContain('3 bài đã nộp');
+  const card = container.querySelector('[data-skill="writing"]') as HTMLElement;
+  expect(card.querySelector('.js-sub')?.textContent).toContain('3 bài đã nộp');
+
+  const pendingLink = card.querySelector('.home-pending-link') as HTMLAnchorElement;
+  expect(pendingLink).toBeTruthy();
+  expect(pendingLink.getAttribute('href')).toBe('/writing/dashboard?tab=essays&filter=pending');
+  expect(pendingLink.textContent).toBe('1 đang chờ');
+
+  // Avoid nested-interactive `<a>` inside `role="link"` while keeping two clean sibling links.
+  expect(card.getAttribute('role')).toBeNull();
+  expect(card.getAttribute('tabindex')).toBeNull();
+  const ctaLink = card.querySelector('a.js-cta') as HTMLAnchorElement;
+  expect(ctaLink).toBeTruthy();
+  expect(ctaLink.getAttribute('href')).toBe('/writing/dashboard');
+  expect(ctaLink.textContent).toBe('Xem bài viết');
+
+  // Clicking the pending link stops propagation so parent card click handler does not hijack it.
+  fireEvent.click(pendingLink);
+  expect(navigatedTo).toBe('');
+
+  // Clicking non-link space on the card still navigates to /writing/dashboard.
+  fireEvent.click(card.querySelector('h3')!);
+  expect(navigatedTo).toBe('/writing/dashboard');
+});
+
+it('keeps role="link" on /home Writing card when essays_in_progress is 0 (no pending anchor)', async () => {
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: {
+      get: vi.fn(async (path: string) => {
+        if (path === '/api/student/permissions') return { writing: true };
+        if (path === '/api/student/home-summary') {
+          return {
+            student: { name: 'An' },
+            skills: {
+              writing: {
+                last_band: 7.0,
+                essays_count: 3,
+                essays_in_progress: 0,
+                new_feedback_count: 0,
+                primary_cta: 'Xem bài viết',
+                primary_cta_url: '/writing/dashboard',
+              },
+            },
+          };
+        }
+        return { has_class: false };
+      }),
+    },
+  });
+
+  const { container } = render(
+    <>
+      <HomeShell />
+      <HomeBehavior />
+    </>,
+  );
+
+  await waitFor(() => expect(container.querySelector('[data-skill="writing"] .js-sub')?.textContent).toBe('3 bài đã nộp'));
+  const card = container.querySelector('[data-skill="writing"]') as HTMLElement;
+  expect(card.querySelector('.home-pending-link')).toBeNull();
+  expect(card.getAttribute('role')).toBe('link');
+  expect(card.getAttribute('tabindex')).toBe('0');
+  fireEvent.click(card);
+  expect(navigatedTo).toBe('/writing/dashboard');
 });
 
 it('renders classic Writing dashboard with tab=essays&filter=pending through SkillHubSwitch when learner_v2 is enabled (M1)', async () => {

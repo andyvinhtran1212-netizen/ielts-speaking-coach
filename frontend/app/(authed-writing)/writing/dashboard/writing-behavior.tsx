@@ -152,16 +152,18 @@ function createModalState(page: PageState): ModalState {
 }
 
 /** Status mapping (Sprint 19.1A): 6 backend states → 4 UI states. */
-const STATUS_CONFIG: Record<string, { text: string; pill: string; clickable: boolean }> = {
-  pending:   { text: '⏳ Chờ chấm',   pill: 'pill-wait',  clickable: true  },
-  submitted: { text: '⏳ Chờ chấm',   pill: 'pill-wait',  clickable: true  },
-  grading:   { text: '⏳ Chờ chấm',   pill: 'pill-wait',  clickable: true  },
+const STATUS_CONFIG: Record<string, { text: string; pill: string; clickable: boolean; pendingList?: boolean }> = {
+  pending:   { text: '⏳ Chờ chấm',   pill: 'pill-wait',  clickable: true, pendingList: true },
+  submitted: { text: '⏳ Chờ chấm',   pill: 'pill-wait',  clickable: true, pendingList: true },
+  grading:   { text: '⏳ Chờ chấm',   pill: 'pill-wait',  clickable: true, pendingList: true },
   graded:    { text: '⏳ Đang duyệt', pill: 'pill-wait',  clickable: true  },
   reviewed:  { text: '⏳ Đang duyệt', pill: 'pill-wait',  clickable: true  },
   delivered: { text: '✓ Đã chấm',    pill: 'pill-green', clickable: true  },
   failed:    { text: '⚠ Lỗi, liên hệ giáo viên', pill: 'pill-red', clickable: false },
   flagged:   { text: '⚠ Bị đánh dấu', pill: 'pill-amber', clickable: true  },
 };
+
+const PENDING_ESSAYS_LIST_HREF = '/writing/dashboard?tab=essays&filter=pending';
 
 const TASK_LABELS: Record<string, string> = {
   task1_academic: 'Task 1 (Academic)',
@@ -596,8 +598,11 @@ function renderEssays(essays: any[], ps: PageState) {
     const task = TASK_LABELS[e.task_type] || 'Bài viết';
     const date = formatDate(e.created_at);
     const clickable = status.clickable;
+    const cardHref = clickable
+      ? (status.pendingList ? PENDING_ESSAYS_LIST_HREF : '/writing/result?essay_id=' + encodeURIComponent(e.id))
+      : '';
     const cardClass = 'essay-card' + (clickable ? ' clickable' : '');
-    const openAttrs = clickable ? ' role="link" tabindex="0"' : '';
+    const openAttrs = clickable ? ' role="link" tabindex="0" data-card-href="' + escapeHtml(cardHref) + '"' : '';
     const arrow = clickable ? '<span class="essay-card__view">Xem →</span>' : '';
     const essayIdAttr = ' data-essay-id="' + escapeHtml(e.id) + '"';
 
@@ -651,6 +656,11 @@ function attachEssayCardClickListeners() {
   const cards = document.querySelectorAll<HTMLElement>('.essay-card.clickable');
   cards.forEach((card) => {
     const goToDetail = () => {
+      const targetHref = card.getAttribute('data-card-href');
+      if (targetHref && !targetHref.startsWith('/writing/result?')) {
+        window.location.href = targetHref;
+        return;
+      }
       const essayId = card.getAttribute('data-essay-id');
       if (!essayId) return;
       try {
@@ -661,7 +671,7 @@ function attachEssayCardClickListeners() {
           }).catch(() => {});
         }
       } catch {}
-      window.location.href = '/writing/result?essay_id=' + encodeURIComponent(essayId);
+      window.location.href = targetHref || ('/writing/result?essay_id=' + encodeURIComponent(essayId));
     };
     card.addEventListener('click', goToDetail);
     card.addEventListener('keydown', (ev: KeyboardEvent) => {
