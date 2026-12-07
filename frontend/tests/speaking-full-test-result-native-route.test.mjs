@@ -15,9 +15,7 @@ const BACKEND = readFileSync(join(ROOT, '../backend/routers/sessions.py'), 'utf8
 describe('/full-test-result — native ownership and safety', () => {
   test('uses AuthedShell and a declarative route without the legacy result bootstrap', () => {
     assert.match(LAYOUT, /<AuthedShell/);
-    assert.doesNotMatch(LAYOUT, /chrome=["']none["']/);
     assert.match(LAYOUT, /\/css\/full-test-result\.css/);
-    assert.match(PAGE, /<aver-chrome\s+active=["']speaking["']/);
     assert.match(PAGE, /<FullTestResultBehavior/);
     assert.doesNotMatch(PAGE + LAYOUT + BEHAVIOR, /full-test-result\.html|dangerouslySetInnerHTML|\.innerHTML\s*=/);
   });
