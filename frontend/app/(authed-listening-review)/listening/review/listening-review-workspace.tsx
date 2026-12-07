@@ -175,12 +175,14 @@ function FeedbackCardBridge({ cardRef, topRef, item, attemptId, preview, flagged
 }) {
   useEffect(() => {
     if (preview || !attemptId) return;
+    const controller = new AbortController();
     let disposed = false;
     void whenGlobalReady(
-      () => typeof (window as any).AverFeedback?.attachCardFlag === 'function',
+      () => typeof window !== 'undefined' && typeof (window as any).AverFeedback?.attachCardFlag === 'function',
       'AverFeedback (Listening review card)',
+      { signal: controller.signal },
     ).then((ready) => {
-      if (!disposed && ready && cardRef.current && topRef.current) {
+      if (!disposed && !controller.signal.aborted && ready && typeof window !== 'undefined' && cardRef.current && topRef.current) {
         (window as any).AverFeedback.attachCardFlag({
           card: cardRef.current,
           top: topRef.current,
@@ -192,7 +194,10 @@ function FeedbackCardBridge({ cardRef, topRef, item, attemptId, preview, flagged
         });
       }
     });
-    return () => { disposed = true; };
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
   }, [attemptId, cardRef, flagged, item.q_num, preview, topRef]);
   return null;
 }
@@ -417,7 +422,12 @@ export function ListeningReviewWorkspace() {
     setPhase('loading');
     void (async () => {
       try {
-        const ready = await whenGlobalReady(() => Boolean(window.api?.getWith), 'window.api (Listening review)');
+        const ready = await whenGlobalReady(
+          () => typeof window !== 'undefined' && Boolean(window.api?.getWith),
+          'window.api (Listening review)',
+          { signal: controller.signal },
+        );
+        if (requestRef.current !== requestId || controller.signal.aborted) return;
         if (!ready) throw new Error('Không thể kết nối lớp dữ liệu.');
         const path = params.adminTestId
           ? `/admin/listening/tests/${encodeURIComponent(params.adminTestId)}/preview`
@@ -464,19 +474,24 @@ export function ListeningReviewWorkspace() {
   useEffect(() => {
     const host = surveyRef.current;
     if (!host || !data?.attemptId || data.preview) return;
+    const controller = new AbortController();
     let disposed = false;
     void whenGlobalReady(
-      () => typeof (window as any).AverFeedback?.mountSurvey === 'function',
+      () => typeof window !== 'undefined' && typeof (window as any).AverFeedback?.mountSurvey === 'function',
       'AverFeedback (Listening review survey)',
+      { signal: controller.signal },
     ).then((ready) => {
-      if (!disposed && ready && surveyRef.current) {
+      if (!disposed && !controller.signal.aborted && ready && typeof window !== 'undefined' && surveyRef.current) {
         (window as any).AverFeedback.mountSurvey(surveyRef.current, {
           skill: 'listening', attemptId: data.attemptId, hasAudio: true,
           anonId: null, qNums: data.review.map((item: any) => item.q_num),
         });
       }
     });
-    return () => { disposed = true; };
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
   }, [data]);
 
   // FR-105: the new tree writes the filter into `?only=wrong` (replace, no history entry).
