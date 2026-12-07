@@ -2118,6 +2118,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/instructor/repeat-errors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Instructor Repeat Errors
+         * @description K-G12-A2: teacher-scoped recurring grammar weaknesses across assigned classes.
+         */
+        get: operations["instructor_repeat_errors_instructor_repeat_errors_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/courses": {
         parameters: {
             query?: never;
@@ -21680,6 +21700,17 @@ export interface components {
              */
             generated_at: string;
         };
+        /** InstructorClassRepeatErrorsOut */
+        InstructorClassRepeatErrorsOut: {
+            /** Cohort Id */
+            cohort_id: string;
+            /** Window Days */
+            window_days: number;
+            /** Items */
+            items: components["schemas"]["RepeatErrorItemOut"][];
+            /** Cohort Name */
+            cohort_name: string;
+        };
         /** InstructorDeliverBody */
         InstructorDeliverBody: {
             /**
@@ -21763,6 +21794,11 @@ export interface components {
             regrade_new: components["schemas"]["QueueOut"];
             care_due_today: components["schemas"]["QueueOut"];
             entitlements_expiring: components["schemas"]["QueueOut"];
+        };
+        /** InstructorRepeatErrorsOut */
+        InstructorRepeatErrorsOut: {
+            /** Classes */
+            classes: components["schemas"]["InstructorClassRepeatErrorsOut"][];
         };
         /**
          * InstructorReview
@@ -32732,6 +32768,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CohortRepeatErrorsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    instructor_repeat_errors_instructor_repeat_errors_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstructorRepeatErrorsOut"];
                 };
             };
             /** @description Validation Error */

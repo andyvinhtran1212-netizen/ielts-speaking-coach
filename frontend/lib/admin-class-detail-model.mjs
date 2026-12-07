@@ -319,3 +319,17 @@ export function normalizeRepeatErrorsPayload(value, cohortId) {
     items,
   };
 }
+
+export function normalizeScopedRepeatErrorsPayload(value) {
+  const payload = object(value);
+  if (!Array.isArray(payload.classes)) return [];
+  return payload.classes.map((entry) => {
+    const row = object(entry);
+    const cohortId = text(row.cohort_id).trim();
+    const cohortName = text(row.cohort_name).trim() || 'Lớp';
+    if (!cohortId) return null;
+    const normalized = normalizeRepeatErrorsPayload(row, cohortId);
+    if (!normalized || !normalized.items.length) return null;
+    return { ...normalized, cohort_name: cohortName };
+  }).filter(Boolean);
+}

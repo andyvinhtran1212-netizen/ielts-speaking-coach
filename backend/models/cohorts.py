@@ -118,3 +118,11 @@ class CohortRepeatErrorsOut(_StrictOut):
     cohort_id: str
     window_days: int = Field(ge=1)
     items: list[RepeatErrorItemOut]
+
+
+class InstructorClassRepeatErrorsOut(CohortRepeatErrorsOut):
+    cohort_name: str
+
+
+class InstructorRepeatErrorsOut(_StrictOut):
+    classes: list[InstructorClassRepeatErrorsOut]

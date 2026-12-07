@@ -17,20 +17,26 @@ import re
 import uuid
 from datetime import date, datetime, timezone
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from database import supabase_admin
-from models.cohorts import AdminCohortListOut, CohortArchivePreviewOut, CohortRepeatErrorsOut
+from models.cohorts import (
+    AdminCohortListOut,
+    CohortArchivePreviewOut,
+    CohortRepeatErrorsOut,
+    InstructorRepeatErrorsOut,
+)
 from routers.admin import (
     require_admin, _aggregate_usage_for_users, _issue_code_and_assign, _activate_with_issued_code,
 )
+from routers.instructor import _audit_impersonate
 from services import class_archive_service, student_service, test_data_visibility
-from services.class_repeat_errors import build_class_repeat_errors
+from services.class_repeat_errors import build_class_repeat_errors, build_scoped_repeat_errors
 from services.class_service import list_cohorts_basic, list_cohorts_with_rollup
 from services.cohort_progress_aggregator import cohort_progress
 from services.errors import GENERIC_MESSAGE, new_ref
-from services.staff_scope import resolve_staff_scope
+from services.staff_scope import resolve_staff_scope, scope_as_instructor
 from services.class_membership_service import (
     active_students_for_cohort,
     add_student,
@@ -41,6 +47,7 @@ from services.class_membership_service import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/admin/cohorts", tags=["admin", "cohorts"])
+instructor_router = APIRouter(tags=["cohorts", "instructor"])
 
 
 class CohortCreateRequest(BaseModel):
@@ -731,3 +738,23 @@ async def cohort_repeat_errors(
     if out is None:
         raise HTTPException(404, "Không tìm thấy lớp")
     return out
+
+
+@instructor_router.get("/instructor/repeat-errors", response_model=InstructorRepeatErrorsOut)
+async def instructor_repeat_errors(
+    request: Request,
+    authorization: str | None = Header(default=None),
+):
+    """K-G12-A2: teacher-scoped recurring grammar weaknesses across assigned classes."""
+    scope = await resolve_staff_scope(authorization)
+    as_x = request.query_params.get("as_instructor")
+    if as_x and scope.is_admin:
+        caller_id = scope.user_id
+        scope = await scope_as_instructor(scope, as_x)
+        await asyncio.to_thread(_audit_impersonate, caller_id, scope.user_id, request.url.path)
+
+    try:
+        return await asyncio.to_thread(build_scoped_repeat_errors, supabase_admin, scope.cohort_ids)
+    except Exception as exc:
+        logger.error("[cohorts] scoped repeat-errors calculation failed: %s", exc, exc_info=True)
+        raise HTTPException(500, "Lỗi khi tính lỗi lặp lại của lớp. Vui lòng thử lại.") from None

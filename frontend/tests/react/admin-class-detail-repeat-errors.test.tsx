@@ -169,3 +169,34 @@ it('hides the class repeat errors block completely when empty or when the endpoi
   expect(screen.queryByRole('heading', { name: 'Lỗi cả lớp đang lặp lại' })).toBeNull();
   expect(screen.queryByRole('alert')).toBeNull();
 });
+
+it('does not block roster load or class refresh when /repeat-errors never resolves', async () => {
+  let memberCalls = 0;
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: {
+      get: vi.fn(async (path: string) => {
+        if (path.endsWith('/members')) {
+          memberCalls += 1;
+          return ROSTER;
+        }
+        if (path.endsWith('/repeat-errors')) {
+          return await new Promise(() => {});
+        }
+        return {};
+      }),
+    },
+  });
+
+  render(<AdminClassDetail cohortId="cohort-a2" />);
+  await screen.findByRole('heading', { name: 'Lớp IELTS 6.0 tối 2-4' });
+  expect(screen.getByText('Trần Văn An')).toBeTruthy();
+  expect(screen.queryByText(/Đang mở lớp/)).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Lỗi cả lớp đang lặp lại' })).toBeNull();
+
+  const reloadBtn = screen.getByRole('button', { name: 'Tải lại' });
+  fireEvent.click(reloadBtn);
+  await vi.waitFor(() => {
+    expect(memberCalls).toBe(2);
+  });
+});

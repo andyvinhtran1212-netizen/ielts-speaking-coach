@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Optional
 from urllib.parse import quote
 
 from services import admin_learner_directory, grammar_weak_areas, kp_evidence
@@ -217,3 +217,60 @@ def build_class_repeat_errors(
         "window_days": grammar_weak_areas.WINDOW_DAYS,
         "items": items,
     }
+
+
+def build_scoped_repeat_errors(
+    db: Any,
+    cohort_ids: Optional[Iterable[str]],
+    *,
+    now: Optional[datetime] = None,
+    get_article: Optional[Callable[[Any], Optional[dict]]] = None,
+) -> dict[str, Any]:
+    """Return recurring class grammar errors for every accessible cohort in scope."""
+    if cohort_ids is not None:
+        ids = sorted({str(cid) for cid in cohort_ids if cid})
+        if not ids:
+            return {"classes": []}
+        cohorts: list[dict[str, Any]] = []
+        for start in range(0, len(ids), _CHUNK):
+            chunk = ids[start:start + _CHUNK]
+            rows = (
+                db.table("cohorts")
+                .select("id, name, archived_at")
+                .in_("id", chunk)
+                .is_("archived_at", "null")
+                .execute()
+                .data or []
+            )
+            cohorts.extend(rows)
+    else:
+        cohorts = (
+            db.table("cohorts")
+            .select("id, name, is_active, archived_at")
+            .eq("is_active", True)
+            .is_("archived_at", "null")
+            .execute()
+            .data or []
+        )
+
+    active_cohorts = [
+        row for row in cohorts
+        if row.get("id") and row.get("archived_at") is None and row.get("is_active", True) is not False
+    ]
+    active_cohorts.sort(
+        key=lambda row: (admin_learner_directory.fold(row.get("name")), str(row.get("id") or "")),
+    )
+
+    classes: list[dict[str, Any]] = []
+    for cohort in active_cohorts:
+        cid = str(cohort["id"])
+        summary = build_class_repeat_errors(db, cid, now=now, get_article=get_article)
+        if not summary.get("items"):
+            continue
+        classes.append({
+            "cohort_id": cid,
+            "cohort_name": str(cohort.get("name") or "").strip() or "Lớp",
+            "window_days": summary["window_days"],
+            "items": summary["items"],
+        })
+    return {"classes": classes}

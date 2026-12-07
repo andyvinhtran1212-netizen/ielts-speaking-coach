@@ -364,3 +364,89 @@ def test_cohort_repeat_errors_endpoint_staff_scope_404_other_teacher_and_admin_o
 
     r_missing = client.get("/admin/cohorts/cohort-missing/repeat-errors", headers={"Authorization": "Bearer ok"})
     assert r_missing.status_code == 404
+
+
+def test_instructor_repeat_errors_scopes_to_assigned_classes_and_audits_impersonation(monkeypatch):
+    t1 = "00000000-0000-0000-0000-000000000101"
+    t2 = "00000000-0000-0000-0000-000000000102"
+    a1 = "00000000-0000-0000-0000-000000000099"
+    tables = {
+        "cohorts": [
+            {"id": "cohort-1", "name": "Lớp thầy A", "instructor_id": t1, "is_active": True, "archived_at": None},
+            {"id": "cohort-2", "name": "Lớp thầy B (Bí mật)", "instructor_id": t2, "is_active": True, "archived_at": None},
+            {"id": "cohort-arch", "name": "Lớp đã lưu trữ", "instructor_id": t1, "is_active": False, "archived_at": "2026-11-01T00:00:00Z"},
+        ],
+        "users": [
+            {"id": t1, "role": "instructor", "is_active": True},
+            {"id": a1, "role": "admin", "is_active": True},
+        ],
+        "student_cohort_memberships": [
+            {"id": "m1", "student_id": "st-a", "cohort_id": "cohort-1", "is_active": True},
+            {"id": "m2", "student_id": "st-b", "cohort_id": "cohort-2", "is_active": True},
+            {"id": "m3", "student_id": "st-c", "cohort_id": "cohort-arch", "is_active": True},
+        ],
+        "students": [
+            {"id": "st-a", "student_code": "S01", "full_name": "An", "user_id": "u-a", "archived_at": None},
+            {"id": "st-b", "student_code": "S02", "full_name": "Bình", "user_id": "u-b", "archived_at": None},
+            {"id": "st-c", "student_code": "S03", "full_name": "Cẩm", "user_id": "u-c", "archived_at": None},
+        ],
+        "sessions": [
+            {"id": "s1", "user_id": "u-a", "status": "completed", "completed_at": _iso(NOW - timedelta(days=2))},
+            {"id": "s2", "user_id": "u-a", "status": "completed", "completed_at": _iso(NOW - timedelta(days=1))},
+        ],
+        "grammar_recommendations": [
+            {"id": "r1", "user_id": "u-a", "recommended_slug": "present-perfect-vs-past", "session_id": "s1", "created_at": _iso(NOW - timedelta(days=2))},
+            {"id": "r2", "user_id": "u-a", "recommended_slug": "present-perfect-vs-past", "session_id": "s2", "created_at": _iso(NOW - timedelta(days=1))},
+            {"id": "r3", "user_id": "u-b", "recommended_slug": "present-perfect-vs-past", "session_id": "sb1", "created_at": _iso(NOW - timedelta(days=2))},
+            {"id": "r4", "user_id": "u-b", "recommended_slug": "present-perfect-vs-past", "session_id": "sb2", "created_at": _iso(NOW - timedelta(days=1))},
+            {"id": "r5", "user_id": "u-c", "recommended_slug": "present-perfect-vs-past", "session_id": "sc1", "created_at": _iso(NOW - timedelta(days=2))},
+            {"id": "r6", "user_id": "u-c", "recommended_slug": "present-perfect-vs-past", "session_id": "sc2", "created_at": _iso(NOW - timedelta(days=1))},
+        ],
+        "kp_evidence": [],
+    }
+    db = _FakeDB(tables)
+    monkeypatch.setattr(cohorts_router, "supabase_admin", db)
+    monkeypatch.setattr(staff_scope, "supabase_admin", db)
+    monkeypatch.setattr(kp_evidence, "supabase_admin", db)
+    from services import grammar_content
+    monkeypatch.setattr(grammar_content.grammar_service, "get_article_by_slug", _get_article)
+
+    active_caller = {"id": t1}
+    audits: list[tuple] = []
+
+    async def _fake_require_instructor(auth):
+        if auth != "Bearer ok":
+            from fastapi import HTTPException
+            raise HTTPException(401, "Unauthorized")
+        return dict(active_caller)
+
+    async def _fake_role_row(user_id: str):
+        return SimpleNamespace(data=[r for r in db.tables["users"] if r["id"] == user_id])
+
+    monkeypatch.setattr(staff_scope, "require_instructor", _fake_require_instructor)
+    monkeypatch.setattr(staff_scope, "_staff_role_row", _fake_role_row)
+    monkeypatch.setattr(cohorts_router, "_audit_impersonate", lambda a, t, p: audits.append((a, t, p)))
+
+    client = TestClient(main.app)
+
+    # Teacher-1 gets ONLY cohort-1 (never cohort-2, never archived cohort-arch)
+    r_teacher = client.get("/instructor/repeat-errors", headers={"Authorization": "Bearer ok"})
+    assert r_teacher.status_code == 200
+    body = r_teacher.json()
+    assert [c["cohort_id"] for c in body["classes"]] == ["cohort-1"]
+    assert body["classes"][0]["cohort_name"] == "Lớp thầy A"
+    assert body["classes"][0]["items"][0]["students"][0]["name"] == "An"
+    assert "Bình" not in str(body) and "Cẩm" not in str(body)
+
+    # Teacher-1 passing ?as_instructor=t2 cannot bypass their own scope
+    r_bypass = client.get(f"/instructor/repeat-errors?as_instructor={t2}", headers={"Authorization": "Bearer ok"})
+    assert r_bypass.status_code == 200
+    assert [c["cohort_id"] for c in r_bypass.json()["classes"]] == ["cohort-1"]
+    assert audits == []
+
+    # Admin with ?as_instructor=t1 scopes cleanly to t1 and records governance audit
+    active_caller["id"] = a1
+    r_imp = client.get(f"/instructor/repeat-errors?as_instructor={t1}", headers={"Authorization": "Bearer ok"})
+    assert r_imp.status_code == 200
+    assert [c["cohort_id"] for c in r_imp.json()["classes"]] == ["cohort-1"]
+    assert audits == [(a1, t1, "/instructor/repeat-errors")]
