@@ -506,7 +506,7 @@ def test_bulk_mark_delivered_rejects_invalid_method():
 
 def test_bulk_mark_delivered_partial_success_skips_non_reviewed():
     """reviewed → delivered; graded + missing are skipped+reported (no 500)."""
-    def fake_deliver(essay_id, method):
+    def fake_deliver(essay_id, method, **_kwargs):
         if essay_id == _E1:
             return {"essay_id": _E1, "ok": True, "status": "delivered", "reason": None}
         if essay_id == _E2:
