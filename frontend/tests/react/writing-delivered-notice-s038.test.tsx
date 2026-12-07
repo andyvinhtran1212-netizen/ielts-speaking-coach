@@ -226,4 +226,115 @@ describe('K-D52-S038: in-app delivered essay notification on /writing/dashboard'
     expect(notice.textContent).toContain('Bạn có 1 bài viết đã được chấm và trả kết quả (Band 6.5).');
     expect(within(notice).getByRole('link', { name: /Xem kết quả ngay/ }).getAttribute('href')).toBe('/writing/result?essay_id=essay-graded-1');
   });
+
+  it('keeps #content hidden via wd-permissions-pending until my-essays settles so the delivered notice causes zero post-paint shift', async () => {
+    let resolvePerms!: (value: unknown) => void;
+    let resolveEssays!: (value: unknown) => void;
+    const get = vi.fn((path: string) => {
+      if (path.includes('/api/writing/my-assignments')) return Promise.resolve({ assignments: [], student: null });
+      if (path.includes('/api/student/permissions')) {
+        return new Promise((resolve) => { resolvePerms = resolve; });
+      }
+      if (path.includes('/api/writing/my-essays')) {
+        return new Promise((resolve) => { resolveEssays = resolve; });
+      }
+      if (path.includes('/api/writing/prompt-bank')) return Promise.resolve({ enabled: false, prompts: [] });
+      return Promise.resolve({});
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, post: vi.fn(async () => ({})) } });
+
+    render(<><WritingShell /><WritingBehavior /></>);
+    await waitFor(() => expect(typeof resolvePerms).toBe('function'));
+    await waitFor(() => expect(typeof resolveEssays).toBe('function'));
+
+    const content = document.getElementById('content')!;
+    const notice = document.getElementById('writing-delivered-notice')!;
+    expect(content.classList.contains('wd-permissions-pending')).toBe(true);
+
+    // Permissions resolves BEFORE my-essays: #content must remain pending so
+    // tabs/lists do not paint and jump when the delivered notice reveals.
+    await act(async () => {
+      resolvePerms({ writing: true });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(content.classList.contains('wd-permissions-pending')).toBe(true);
+    expect(notice.classList.contains('hidden')).toBe(true);
+
+    // Once my-essays resolves, the notice reveals AND wd-permissions-pending drops together.
+    await act(async () => {
+      resolveEssays({
+        essays: [{
+          id: 'essay-no-cls',
+          status: 'delivered',
+          is_flagged: false,
+          has_new_feedback: true,
+          overall_band_score: 7.0,
+          task_type: 'task2',
+          created_at: '2026-12-06T09:00:00Z',
+          delivered_at: '2026-12-06T10:00:00Z',
+          prompt_preview: 'Delivered no CLS',
+        }],
+        student: null,
+      });
+    });
+
+    await waitFor(() => expect(content.classList.contains('wd-permissions-pending')).toBe(false));
+    expect(notice.classList.contains('hidden')).toBe(false);
+    expect(notice.textContent).toContain('Bạn có 1 bài viết đã được chấm và trả kết quả (Band 7).');
+  });
+
+  it('keeps the delivered notice hidden on error and ignores stale my-essays responses after account switch', async () => {
+    let resolveStaleA!: (value: unknown) => void;
+    const get = vi.fn((path: string) => {
+      if (path.includes('/api/writing/my-assignments')) return Promise.resolve({ assignments: [], student: null });
+      if (path.includes('/api/student/permissions')) return Promise.resolve({ writing: true });
+      if (path.includes('/api/writing/prompt-bank')) return Promise.resolve({ enabled: false, prompts: [] });
+      if (path.includes('/api/writing/my-essays')) {
+        if (authState.user.id === 'learner-s038-a') {
+          return new Promise((resolve) => { resolveStaleA = resolve; });
+        }
+        if (authState.user.id === 'learner-s038-b') {
+          return Promise.reject(Object.assign(new Error('Network fail'), { status: 500 }));
+        }
+      }
+      return Promise.resolve({});
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, post: vi.fn(async () => ({})) } });
+
+    const view = render(<><WritingShell /><WritingBehavior /></>);
+    await waitFor(() => expect(typeof resolveStaleA).toBe('function'));
+
+    // Switch to account B whose /my-essays fails, then resolve stale account A response late.
+    authState.user = { id: 'learner-s038-b' };
+    act(() => {
+      view.rerender(<><WritingShell /><WritingBehavior /></>);
+    });
+    await screen.findByText('Không tải được bài viết. Vui lòng thử lại.');
+
+    const content = document.getElementById('content')!;
+    const notice = document.getElementById('writing-delivered-notice')!;
+    await waitFor(() => expect(content.classList.contains('wd-permissions-pending')).toBe(false));
+    expect(notice.classList.contains('hidden')).toBe(true);
+
+    await act(async () => {
+      resolveStaleA({
+        essays: [{
+          id: 'essay-stale-a',
+          status: 'delivered',
+          is_flagged: false,
+          has_new_feedback: true,
+          overall_band_score: 8.0,
+          task_type: 'task2',
+          created_at: '2026-12-06T09:00:00Z',
+          delivered_at: '2026-12-06T10:00:00Z',
+          prompt_preview: 'Stale essay A',
+        }],
+        student: null,
+      });
+      await Promise.resolve();
+    });
+    expect(notice.classList.contains('hidden')).toBe(true);
+    expect(notice.textContent).toBe('');
+  });
 });

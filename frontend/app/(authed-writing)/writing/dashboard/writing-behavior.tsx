@@ -2917,11 +2917,20 @@ export function WritingBehavior() {
         load: async () => {
           // ASYNC LOADS (now that listeners are attached)
           void contentNavigation?.reconcile();
-          // Resolve banner layout before the content's first paint. Button
-          // gating stays after render, when the assignment buttons exist.
+          // Resolve banner and delivered-notice layout together before first
+          // paint so `#writing-delivered-notice` never shifts `.wd-tabs-frame`
+          // after `#content` loses `wd-permissions-pending`. Button gating stays
+          // after render, when the assignment buttons exist.
           permissionsPromise = getWithTimeout(api, '/api/student/permissions');
-          void prepareWritingPreview(permissionsPromise, isCurrent);
-          const [assignmentsOk, essaysOk] = await Promise.all([loadAssignments(api, ms), loadEssays(api, ms)]);
+          const essaysPromise = loadEssays(api, ms);
+          void prepareWritingPreview(
+            Promise.allSettled([permissionsPromise, essaysPromise]).then(([perm]) => {
+              if (perm.status === 'fulfilled') return perm.value;
+              throw perm.reason;
+            }),
+            isCurrent,
+          );
+          const [assignmentsOk, essaysOk] = await Promise.all([loadAssignments(api, ms), essaysPromise]);
           return assignmentsOk && essaysOk;
         },
         view: bootstrapView,
