@@ -42,7 +42,21 @@ function formatDate(value: string | null) {
   }).format(date);
 }
 
-function FullTestHeader({ date = '' }: { date?: string }) {
+function fullTestResultHeading({
+  loading,
+  error,
+  result,
+}: {
+  loading: boolean;
+  error: string | null;
+  result: any;
+}): string {
+  if (loading || error || !result) return 'Kết quả Speaking';
+  if (result.isMockSitting || result.sealed) return 'Kết quả phần Speaking · Thi thử 4 kỹ năng';
+  return 'Kết quả Thi thử Speaking 3 Part (AI chấm)';
+}
+
+function FullTestHeader({ title = 'Kết quả Speaking', date = '' }: { title?: string; date?: string }) {
   return (
     <header className="ftr-header ftr-context-bar px-6 py-4 sticky top-0 z-20">
       <div className="av-w-page flex items-center justify-between gap-4">
@@ -50,7 +64,7 @@ function FullTestHeader({ date = '' }: { date?: string }) {
           <a href="/speaking" className="ftr-back-link">← Quay lại</a>
           <p className="eyebrow" style={{ margin: 0 }}>Speaking</p>
           <span className="ftr-header__sep">|</span>
-          <h1 className="ftr-header__title text-sm font-semibold">Kết quả IELTS Mock Test</h1>
+          <h1 className="ftr-header__title text-sm font-semibold">{title}</h1>
         </div>
         {date ? <span className="ftr-header__date text-xs">{date}</span> : null}
       </div>
@@ -396,11 +410,16 @@ export function FullTestResultBehavior() {
 
   const loading = status === 'initial-loading'
     || (status === 'signed-in' && Boolean(requestKey) && !result && !error);
+  const heading = fullTestResultHeading({ loading, error, result });
   const date = result ? formatDate(result.startedAt) : '';
+
+  useEffect(() => {
+    document.title = `${heading} · Aver Learning`;
+  }, [heading]);
 
   return (
     <>
-      <FullTestHeader date={date} />
+      <FullTestHeader title={heading} date={date} />
       {loading ? <LoadingState /> : null}
       {error ? (
         <StatePanel icon="!" title="Không thể tải kết quả"><p>{error}</p></StatePanel>

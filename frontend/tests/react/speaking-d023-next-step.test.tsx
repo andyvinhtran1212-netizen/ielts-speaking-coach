@@ -139,13 +139,21 @@ describe('D-023 Speaking result next steps & 429 handling', () => {
     expect(within(nextSection).queryByRole('link', { name: 'Bài tiếp' })).toBeNull();
   });
 
-  it('points "↻ Làm lại Full Test" to /speaking?tab=fulltest and omits duplicate /speaking exit when test_full has no next lesson (S-004, S-005)', async () => {
+  it('points "↻ Làm lại Thi thử Speaking 3 Part (AI chấm)" to /speaking?tab=fulltest and omits duplicate /speaking exit when test_full has no next lesson (S-004, S-005, S-065)', async () => {
     runtime.session = practiceSession({ mode: 'test_full' });
     render(<SessionResultBehavior />);
 
-    const retryFull = await screen.findByRole('link', { name: /Làm lại Full Test/ });
+    const retryFull = await screen.findByRole('link', { name: /Làm lại Thi thử Speaking 3 Part \(AI chấm\)/ });
     expect(retryFull.getAttribute('href')).toBe('/speaking?tab=fulltest');
     expect(screen.queryByRole('region', { name: 'Làm gì tiếp' })).toBeNull();
+  });
+
+  it('hides "Làm lại Thi thử Speaking 3 Part (AI chấm)" when test_full belongs to a 4-skill mock sitting (S-065)', async () => {
+    runtime.session = practiceSession({ mode: 'test_full', sitting_id: 'sit-4skill-1' });
+    render(<SessionResultBehavior />);
+
+    await screen.findByRole('button', { name: /Tải báo cáo PDF/ });
+    expect(screen.queryByRole('link', { name: /Làm lại Thi thử Speaking 3 Part/ })).toBeNull();
   });
 
   it('renders "Làm gì tiếp" for class-assigned Speaking with open class assignment next step and opens it directly (S-005)', async () => {
