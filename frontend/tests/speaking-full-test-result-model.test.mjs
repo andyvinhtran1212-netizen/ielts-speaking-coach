@@ -39,6 +39,8 @@ describe('native Full Test result model — canonical truth', () => {
   test('maps one ready three-Part snapshot without recalculating scores', () => {
     const view = buildFullTestResult(ready());
     assert.equal(view.ready, true);
+    assert.equal(view.isMockSitting, false);
+    assert.equal(buildFullTestResult(ready({ is_mock_sitting: true })).isMockSitting, true);
     assert.equal(view.attemptId, 'attempt-1');
     assert.equal(view.overallBand, 7);
     assert.deepEqual(view.criteria.map((item) => item.value), [6.5, 7, 7.5, 7]);
