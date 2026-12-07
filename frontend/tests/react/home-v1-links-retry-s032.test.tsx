@@ -5,7 +5,10 @@ import { HomeBehavior } from '@/app/(authed-home)/home/home-behavior';
 import { HomeTreeSwitch } from '@/app/(authed-home)/home/home-tree-switch';
 import { HomeShell } from '@/app/(authed-home)/home/page-shell';
 
-const authState = vi.hoisted(() => ({ status: 'signed-in', user: { id: 'learner-s032-a' } }));
+const authState = vi.hoisted(() => ({
+  status: 'signed-in',
+  user: { id: 'learner-s032-a' } as { id: string } | null,
+}));
 const profileState = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => authState }));
 vi.mock('@/lib/auth/auth-me-single-flight.mjs', () => ({
@@ -227,7 +230,7 @@ describe('K-D52-S032: /home v1 quick links, Speaking last session CTA, error ret
     const get = vi.fn((path: string) => {
       if (path === '/api/student/permissions') return Promise.resolve({ writing: true });
       if (path === '/api/student/home-summary') {
-        if (authState.user.id === 'learner-s032-a') {
+        if (authState.user?.id === 'learner-s032-a') {
           return Promise.resolve({
             student: { name: 'Tài khoản A' },
             totals: { speaking_sessions: 9, writing_essays: 4 },
@@ -295,5 +298,62 @@ describe('K-D52-S032: /home v1 quick links, Speaking last session CTA, error ret
     expect(document.querySelector('[data-skill="speaking"] .home-speaking-session-link')).toBeNull();
     expect(document.body.innerHTML).not.toContain('Tài khoản A');
     expect(document.body.innerHTML).not.toContain('sess-private-a');
+  });
+
+  it('keeps DOM mounted across initial auth hydration (null -> u01) and remounts synchronously on u01 -> u02 or sign-out (K-HOTFIX-HOME-REMOUNT)', () => {
+    authState.status = 'initial-loading';
+    authState.user = null;
+    profileState.current = null;
+
+    const view = render(
+      <HomeTreeSwitch>
+        <div data-testid="home-chrome-sentinel">chrome</div>
+      </HomeTreeSwitch>,
+    );
+    const initialNode = screen.getByTestId('home-chrome-sentinel');
+
+    // First hydration: initial-loading (null) -> signed-in (u01) MUST keep same DOM instance
+    authState.status = 'signed-in';
+    authState.user = { id: 'u01' };
+    profileState.current = { id: 'u01', learner_v2_enabled: false };
+    act(() => {
+      view.rerender(
+        <HomeTreeSwitch>
+          <div data-testid="home-chrome-sentinel">chrome</div>
+        </HomeTreeSwitch>,
+      );
+    });
+    const afterHydrate = screen.getByTestId('home-chrome-sentinel');
+    expect(afterHydrate).toBe(initialNode);
+    expect(initialNode.isConnected).toBe(true);
+
+    // Account switch: u01 -> u02 MUST remount synchronously
+    authState.user = { id: 'u02' };
+    profileState.current = { id: 'u02', learner_v2_enabled: false };
+    act(() => {
+      view.rerender(
+        <HomeTreeSwitch>
+          <div data-testid="home-chrome-sentinel">chrome</div>
+        </HomeTreeSwitch>,
+      );
+    });
+    const afterSwitch = screen.getByTestId('home-chrome-sentinel');
+    expect(afterSwitch).not.toBe(initialNode);
+    expect(initialNode.isConnected).toBe(false);
+
+    // Sign-out: u02 -> signed-out (null) MUST remount synchronously
+    authState.status = 'signed-out';
+    authState.user = null;
+    profileState.current = null;
+    act(() => {
+      view.rerender(
+        <HomeTreeSwitch>
+          <div data-testid="home-chrome-sentinel">chrome</div>
+        </HomeTreeSwitch>,
+      );
+    });
+    const afterSignOut = screen.getByTestId('home-chrome-sentinel');
+    expect(afterSignOut).not.toBe(afterSwitch);
+    expect(afterSwitch.isConnected).toBe(false);
   });
 });
