@@ -70,11 +70,11 @@ const pairs = TITLE_BASELINE_PATHS
   .map((legacy) => ({ legacy, next: canonicalNextRouteForLegacy(legacy) }))
   .filter(({ legacy, next }) => next && existsSync(path.join(ARCHIVE, legacy.slice(1))));
 
-// PC-J386 / UIA-1030-A4: the PR's CM-TEXT table records this intentional
-// title change (Leader authorized the baseline update; CM approval pending).
-// Keep the archived fixture and route enumeration unchanged.
+// PC-J386 / UIA-1030-A4 & K-D52-S073 (D-052): these entries record intentional
+// Next title changes without mutating archived legacy HTML fixtures.
 const TITLE_EQUALITY_EXCEPTIONS = Object.freeze({
   '/pages/admin/writing/grade.html': 'Chấm Writing · Admin',
+  '/pages/quiz.html': 'Quick Check',
 });
 
 function pathnameOf(url) {
