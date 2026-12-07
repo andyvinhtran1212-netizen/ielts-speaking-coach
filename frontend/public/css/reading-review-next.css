@@ -124,12 +124,27 @@
   outline-offset: 2px;
 }
 .rr-kp-chip {
+  align-items: center;
   background: var(--av-primary-soft);
+  border: 1px solid var(--av-primary-border);
   border-radius: 999px;
   color: var(--av-primary);
   display: inline-flex;
   font-size: var(--av-fs-xs);
-  padding: 2px 8px;
+  font-weight: var(--av-fw-semibold);
+  gap: 4px;
+  padding: 2px 10px;
+}
+.rr-kp-plain {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--av-text-muted);
+  cursor: default;
+  display: inline-block;
+  font-size: var(--av-fs-xs);
+  line-height: var(--av-lh-normal);
+  padding: 0;
 }
 .rr-microcheck {
   background: var(--av-primary-soft);
@@ -383,6 +398,7 @@
   .rr-card__tag { flex-basis: 100%; order: 3; }
   .rr-card__toggle { margin-left: auto; }
   .rr-card__answers { grid-template-columns: 1fr; }
+  .rr-kp-link .rr-kp-chip { min-height: 44px; padding: 0 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

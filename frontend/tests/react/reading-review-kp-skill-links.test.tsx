@@ -179,27 +179,38 @@ describe('Reading review knowledge and skill distribution links', () => {
 
     const scanningChip = within(card).getByRole('link', { name: /Scanning/ });
     expect(scanningChip.getAttribute('href')).toBe('/reading/skill?skill=scanning');
+    expect(scanningChip.querySelector('.rr-kp-chip')).toBeTruthy();
 
     const ynngChip = within(card).getByRole('link', { name: /Y\/N\/NG/ });
     expect(ynngChip.getAttribute('href')).toBe('/reading/skill?skill=writer_view_TFNG');
+    expect(ynngChip.querySelector('.rr-kp-chip')).toBeTruthy();
 
     const grammarChip = within(card).getByRole('link', { name: /Reduced Relative Clauses/ });
     expect(grammarChip.getAttribute('href')).toBe('/grammar/clauses/reduced-relative-clauses#reduced-relative-clauses.passive-v3');
+    expect(grammarChip.querySelector('.rr-kp-chip')).toBeTruthy();
 
     const directVocabChip = within(card).getByRole('link', { name: /Direct Unit/ });
     expect(directVocabChip.getAttribute('href')).toBe('/vocabulary/learn/prefer-x-to-y');
+    expect(directVocabChip.querySelector('.rr-kp-chip')).toBeTruthy();
 
     const resolvedVocabChip = within(card).getByRole('link', { name: /Mitigate/ });
     expect(resolvedVocabChip.getAttribute('href')).toBe('/vocabulary/learn/mitigate-vs-alleviate');
+    expect(resolvedVocabChip.querySelector('.rr-kp-chip')).toBeTruthy();
 
     const unmappedSkillText = within(card).getByText(/Unmapped Skill/);
     expect(unmappedSkillText.closest('a')).toBeNull();
+    expect(unmappedSkillText.classList.contains('rr-kp-plain')).toBe(true);
+    expect(unmappedSkillText.classList.contains('rr-kp-chip')).toBe(false);
 
-    const unmappedVocabText = within(card).getByText(/Unmapped Word/);
+    const unmappedVocabText = within(card).getByText(/Unmapped Word \(chưa có bài từ vựng\)/);
     expect(unmappedVocabText.closest('a')).toBeNull();
+    expect(unmappedVocabText.classList.contains('rr-kp-plain')).toBe(true);
+    expect(unmappedVocabText.classList.contains('rr-kp-chip')).toBe(false);
 
-    const unresolvedDistractorVocab = within(card).getByText(/Alleviate/);
+    const unresolvedDistractorVocab = within(card).getByText(/Alleviate \(chưa có bài từ vựng\)/);
     expect(unresolvedDistractorVocab.closest('a')).toBeNull();
+    expect(unresolvedDistractorVocab.classList.contains('rr-kp-plain')).toBe(true);
+    expect(unresolvedDistractorVocab.classList.contains('rr-kp-chip')).toBe(false);
   });
 
   it('fails closed to plain chips when vocab context lookup fails and skips lookup on preview reviews', async () => {
