@@ -320,6 +320,7 @@
   color: var(--av-primary);
 }
 .ls-drill-cta.secondary:hover { background: color-mix(in srgb, var(--av-primary) 10%, transparent); }
+.ls-drill-cta--review { grid-column: 1 / -1; min-height: 44px; }
 .ls-filter-empty {
   padding: var(--av-space-8);
   border: 1px dashed var(--av-border-default);

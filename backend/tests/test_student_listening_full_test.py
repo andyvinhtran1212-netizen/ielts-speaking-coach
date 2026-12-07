@@ -620,6 +620,87 @@ def test_list_tests_carries_total_and_submitted_attempt_counts(monkeypatch):
     assert item["user_best_score"] == 35
     assert item["user_attempt_count"] == 2
     assert item["user_submitted_attempt_count"] == 1
+    assert item["user_latest_attempt_id"] == "a1"
+
+
+def test_list_tests_picks_latest_submitted_attempt_id_ignoring_newer_unsubmitted(monkeypatch):
+    fake, authz = _patch(monkeypatch)
+    test = _seed_test(fake)
+    fake.tables["listening_test_attempts"].extend([
+        {"id": "sub-old", "test_id": test["id"], "user_id": "user-1",
+         "status": "submitted", "score": 38, "submitted_at": "2026-12-01T10:00:00Z"},
+        {"id": "sub-new", "test_id": test["id"], "user_id": "user-1",
+         "status": "submitted", "score": 31, "submitted_at": "2026-12-06T09:30:00Z"},
+        {"id": "draft-newer", "test_id": test["id"], "user_id": "user-1",
+         "status": "in_progress", "score": None, "created_at": "2026-12-07T12:00:00Z"},
+    ])
+    out = _run(listening_router.list_published_listening_tests(
+        limit=20, offset=0, authorization=authz,
+    ))
+    item = out["items"][0]
+    assert item["user_best_score"] == 38
+    assert item["user_submitted_attempt_count"] == 2
+    assert item["user_latest_attempt_id"] == "sub-new"
+
+
+def test_list_tests_prefers_older_self_practice_over_newer_sealed_mock(monkeypatch):
+    fake, authz = _patch(monkeypatch)
+    test = _seed_test(fake)
+    fake.tables["mock_exam_sittings"] = [{"id": "sit-sealed", "sealed": True}]
+    fake.tables["listening_test_attempts"].extend([
+        {"id": "self-old", "test_id": test["id"], "user_id": "user-1",
+         "status": "submitted", "score": 32, "submitted_at": "2026-12-01T10:00:00Z"},
+        {"id": "mock-new-sealed", "test_id": test["id"], "user_id": "user-1",
+         "status": "submitted", "score": 39, "submitted_at": "2026-12-07T08:00:00Z",
+         "sitting_id": "sit-sealed"},
+    ])
+    out = _run(listening_router.list_published_listening_tests(
+        limit=20, offset=0, authorization=authz,
+    ))
+    item = out["items"][0]
+    assert item["user_best_score"] == 39
+    assert item["user_submitted_attempt_count"] == 2
+    assert item["user_latest_attempt_id"] == "self-old"
+
+
+def test_list_tests_hides_review_cta_when_only_sealed_mock_exists(monkeypatch):
+    fake, authz = _patch(monkeypatch)
+    test = _seed_test(fake)
+    fake.tables["mock_exam_sittings"] = [{"id": "sit-sealed", "sealed": True}]
+    fake.tables["listening_test_attempts"].append(
+        {"id": "mock-only-sealed", "test_id": test["id"], "user_id": "user-1",
+         "status": "submitted", "score": 34, "submitted_at": "2026-12-07T08:00:00Z",
+         "sitting_id": "sit-sealed"},
+    )
+    out = _run(listening_router.list_published_listening_tests(
+        limit=20, offset=0, authorization=authz,
+    ))
+    item = out["items"][0]
+    assert item["user_submitted_attempt_count"] == 1
+    assert item["user_latest_attempt_id"] is None
+
+
+def test_list_tests_skips_attempt_pending_confidence_capture(monkeypatch):
+    fake, authz = _patch(monkeypatch)
+    test = _seed_test(fake, web_explanation_mode="always")
+    fake.tables["web_explanation_objects"] = [
+        {"listening_test_id": test["id"], "is_current": True},
+    ]
+    fake.tables["mock_post_test_captures"] = [
+        {"listening_attempt_id": "sub-captured"},
+    ]
+    fake.tables["listening_test_attempts"].extend([
+        {"id": "sub-captured", "test_id": test["id"], "user_id": "user-1",
+         "status": "submitted", "score": 30, "submitted_at": "2026-12-05T10:00:00Z"},
+        {"id": "sub-uncaptured", "test_id": test["id"], "user_id": "user-1",
+         "status": "submitted", "score": 37, "submitted_at": "2026-12-07T09:00:00Z"},
+    ])
+    out = _run(listening_router.list_published_listening_tests(
+        limit=20, offset=0, authorization=authz,
+    ))
+    item = out["items"][0]
+    assert item["user_submitted_attempt_count"] == 2
+    assert item["user_latest_attempt_id"] == "sub-captured"
 
 
 def test_list_tests_does_not_mark_unsubmitted_attempts_complete(monkeypatch):
@@ -639,6 +720,7 @@ def test_list_tests_does_not_mark_unsubmitted_attempts_complete(monkeypatch):
     assert item["user_attempt_count"] == 2
     assert item["user_submitted_attempt_count"] == 0
     assert item["user_best_score"] is None
+    assert item["user_latest_attempt_id"] is None
 
 
 # ── GET /api/listening/tests/{id} ──────────────────────────────────────────

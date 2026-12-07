@@ -23,6 +23,7 @@ interface RawListeningTest {
   score_mode?: unknown;
   user_attempt_count?: unknown;
   user_submitted_attempt_count?: unknown;
+  user_latest_attempt_id?: unknown;
 }
 
 interface ListeningTest {
@@ -38,6 +39,7 @@ interface ListeningTest {
   scoreMode: string;
   attemptCount: number;
   submittedAttemptCount: number;
+  latestAttemptId: string | null;
 }
 
 type LoadState =
@@ -87,6 +89,7 @@ function normalizeTests(items: unknown[]): ListeningTest[] {
       scoreMode: textValue(raw?.score_mode),
       attemptCount: nonNegativeInteger(raw?.user_attempt_count),
       submittedAttemptCount: nonNegativeInteger(raw?.user_submitted_attempt_count),
+      latestAttemptId: textValue(raw?.user_latest_attempt_id) || null,
     }];
   });
 }
@@ -269,6 +272,14 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
                     >
                       Chép chính tả
                     </a>
+                    {attempted && test.latestAttemptId ? (
+                      <a
+                        className="lt-card-cta secondary lt-card-cta--review"
+                        href={`/listening/review?attempt_id=${encodeURIComponent(test.latestAttemptId)}`}
+                      >
+                        Xem chữa bài <span aria-hidden="true">→</span>
+                      </a>
+                    ) : null}
                   </div>
                 </article>
               );
