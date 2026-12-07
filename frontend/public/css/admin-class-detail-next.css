@@ -159,7 +159,7 @@
 }
 
 .acx-repeat-errors {
-  padding: var(--av-space-4) var(--av-space-5);
+  padding: var(--av-space-4) calc(var(--av-space-4) + var(--av-space-1));
   border: 1px solid var(--av-border-default);
   border-radius: var(--av-radius-lg);
   background: var(--av-surface-card);
