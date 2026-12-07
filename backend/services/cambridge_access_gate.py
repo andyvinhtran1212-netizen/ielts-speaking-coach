@@ -301,6 +301,19 @@ def _has_explicit_approval_proof(solution: Any) -> bool:
     )
 
 
+def _strip_passage_translations(passages: list[dict] | None) -> bool:
+    stripped = False
+    for passage in passages or []:
+        if isinstance(passage, dict):
+            if str(passage.get("translation_vi") or "").strip():
+                stripped = True
+            passage["translation_vi"] = None
+            prov = passage.get("context_provenance")
+            if isinstance(prov, dict) and "translation_vi" in prov:
+                prov["translation_vi"] = "unavailable"
+    return stripped
+
+
 def apply_cambridge_review_gate(
     db,
     *,
@@ -326,12 +339,7 @@ def apply_cambridge_review_gate(
         attempt=attempt,
     )
     if status == "outside":
-        for passage in passages or []:
-            if isinstance(passage, dict):
-                passage["translation_vi"] = None
-                prov = passage.get("context_provenance")
-                if isinstance(prov, dict) and "translation_vi" in prov:
-                    prov["translation_vi"] = "unavailable"
+        _strip_passage_translations(passages)
         for item in review:
             if isinstance(item, dict):
                 _strip_item_solutions(skill, item)
@@ -347,7 +355,15 @@ def apply_cambridge_review_gate(
     # Active or ended cohort: honor paper-level release policy FIRST, then per-item approval proof.
     paper_web_approved = isinstance(web_access, dict) and web_access.get("allowed") is True
     paper_web_blocked = isinstance(web_access, dict) and web_access.get("allowed") is False
+    paper_web_unapproved = (
+        paper_web_blocked
+        and web_access.get("reason") == "content_release_gates_blocked"
+    )
+    if paper_web_unapproved:
+        _strip_passage_translations(passages)
+
     stripped_any = False
+    any_explicit_item = False
     for item in review:
         if not isinstance(item, dict):
             continue
@@ -357,7 +373,9 @@ def apply_cambridge_review_gate(
             if not _has_explicit_approval_proof(item.get("solution")):
                 _strip_fallback_solutions(skill, item)
         else:
-            if not _has_explicit_approval_proof(item.get("solution")):
+            if _has_explicit_approval_proof(item.get("solution")):
+                any_explicit_item = True
+            else:
                 if (
                     item.get("web_explanation_object")
                     or item.get("explanation")
@@ -367,6 +385,9 @@ def apply_cambridge_review_gate(
                 ):
                     stripped_any = True
                 _strip_item_solutions(skill, item)
+    if not paper_web_approved and not paper_web_blocked and not any_explicit_item:
+        if _strip_passage_translations(passages):
+            stripped_any = True
     if not paper_web_approved and not paper_web_blocked and web_access is None and stripped_any:
         return {
             "has_content": False,

@@ -11,6 +11,7 @@ import {
   summarizeStandaloneDictation,
 } from '@/lib/listening-standalone-dictation-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
 
 type Phase = 'loading' | 'missing-content' | 'empty' | 'ready' | 'complete' | 'error';
 type AudioElement = HTMLElement & { pause?: () => void; reset?: () => void };
@@ -64,6 +65,7 @@ function AccountDictation({ accountKey, contentId }: {
   const [phase, setPhase] = useState<Phase>('loading');
   const [bundle, setBundle] = useState<any>(null);
   const [loadMessage, setLoadMessage] = useState('');
+  const [cambridgeBlocked, setCambridgeBlocked] = useState(false);
   const [segmentIndex, setSegmentIndex] = useState(0);
   const [results, setResults] = useState<any[]>([]);
   const [answer, setAnswer] = useState('');
@@ -93,6 +95,7 @@ function AccountDictation({ accountKey, contentId }: {
     setPhase('loading');
     setBundle(null);
     setLoadMessage('');
+    setCambridgeBlocked(false);
     setSubmitError('');
     (async () => {
       const ready = await whenGlobalReady(
@@ -127,6 +130,11 @@ function AccountDictation({ accountKey, contentId }: {
         const status = statusOf(error);
         if (status === 401) {
           window.location.replace('/login');
+          return;
+        }
+        if (isCambridgeCohortDeniedError(error)) {
+          setCambridgeBlocked(true);
+          setPhase('error');
           return;
         }
         setLoadMessage(status === 404
@@ -243,7 +251,9 @@ function AccountDictation({ accountKey, contentId }: {
     {phase === 'loading' ? <section className="lse-state" role="status">Đang tải bài chép chính tả…</section> : null}
     {phase === 'missing-content' ? <section className="lse-state" role="status"><strong>Chưa chọn bài nghe.</strong><span>Hãy mở dạng Chép chính tả từ Kho bài nghe.</span><a href="/listening/browse">Mở Kho bài nghe</a></section> : null}
     {phase === 'empty' ? <section className="lse-state" role="status"><strong>Bài này chưa được phân câu.</strong><span>Quản trị viên cần chia transcript thành các đoạn có thời gian trước khi xuất bản.</span><a href="/listening/browse">Chọn bài khác</a></section> : null}
-    {phase === 'error' ? <section className="lse-state is-error" role="alert"><strong>{loadMessage || 'Không tải được bài chép chính tả. Vui lòng thử lại.'}</strong><a href="/listening/browse">Quay lại Kho bài nghe</a></section> : null}
+    {phase === 'error' ? (cambridgeBlocked
+      ? <CambridgeCohortNotice skill="listening" backHref="/listening/browse" backLabel="Quay lại Kho bài nghe" />
+      : <section className="lse-state is-error" role="alert"><strong>{loadMessage || 'Không tải được bài chép chính tả. Vui lòng thử lại.'}</strong><a href="/listening/browse">Quay lại Kho bài nghe</a></section>) : null}
 
     {phase === 'ready' && bundle && segment ? <>
       {metadata.length ? <div className="lse-dictation-meta" aria-label="Thông tin bài nghe">{metadata.map((item: string) => <span key={item}>{item}</span>)}</div> : null}

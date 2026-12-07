@@ -42,6 +42,7 @@ import { AttemptReviewFlagStatus } from '@/components/attempt-review-flag-status
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { useMockEmbedAnswers } from '@/lib/use-mock-embed-answers';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
 import {
   clearForeignLocalCopies, clearLocalCopy, localCopyExpiry, planLocalCopyReplay, readLocalCopy,
   removeAckedFromCopy, writeLocalCopy,
@@ -501,6 +502,7 @@ export function ListeningTestSession() {
   const [params, setParams] = useState<ReturnType<typeof listeningTestParams> | null>(null);
   const [phase, setPhase] = useState<ListeningPhase>('loading');
   const [error, setError] = useState('');
+  const [cambridgeBlocked, setCambridgeBlocked] = useState(false);
   const [testData, setTestData] = useState<ListeningTest | null>(null);
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [resumeAvailable, setResumeAvailable] = useState(false);
@@ -698,11 +700,14 @@ export function ListeningTestSession() {
   }, [claimNextRenderer, examRoom, params, resumePath, user?.id]);
 
   const bootWithRecovery = useCallback(async () => {
-    setPhase('loading'); setError('');
+    setPhase('loading'); setError(''); setCambridgeBlocked(false);
     try {
       return await boot();
     }
     catch (caught: any) {
+      if (isCambridgeCohortDeniedError(caught)) {
+        setTestData(null); setAttempt(null); setResumeAvailable(false); setAdmissionRequired(false); setCambridgeBlocked(true); setPhase('error'); return null;
+      }
       if (caught?.status === 409 && caught?.detail?.reason === 'admission_required') {
         setTestData(null); setAttempt(null); setResumeAvailable(false); setAdmissionRequired(true); setPhase('prestart'); return null;
       }
@@ -1732,6 +1737,9 @@ export function ListeningTestSession() {
 
   if (examRoom) {
     // FR-001: the single branch point, after every hook.
+    if (phase === 'error' && cambridgeBlocked) {
+      return <main className="listening-next-shell"><CambridgeCohortNotice skill="listening" backHref={backHref} /></main>;
+    }
     const questionsBySection = new Map<number, number[]>(sections.map((section: any) => [
       Number(section.section_num), questionsForSection(section).map((question: any) => Number(question.q_num)).filter(Number.isFinite),
     ]));
@@ -1853,7 +1861,11 @@ export function ListeningTestSession() {
     </header>
     <main className={`listening-next-shell${['inprogress', 'submitting'].includes(phase) ? ' is-testing' : ''}${params?.adminPreview ? ' is-preview' : ''}`}>
       {phase === 'loading' ? <div className="empty-state">Đang tải bài Listening…</div> : null}
-      {phase === 'error' ? <section className="error-banner" role="alert"><p>{error}</p><div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={() => void bootWithRecovery()}>Thử lại</button><a className="ft-control-btn ghost" href={backHref}>← Về danh sách đề</a></div></section> : null}
+      {phase === 'error' ? (cambridgeBlocked ? (
+        <CambridgeCohortNotice skill="listening" backHref={backHref} />
+      ) : (
+        <section className="error-banner" role="alert"><p>{error}</p><div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={() => void bootWithRecovery()}>Thử lại</button><a className="ft-control-btn ghost" href={backHref}>← Về danh sách đề</a></div></section>
+      )) : null}
       {phase === 'prestart' && admissionRequired ? (
         <ExamEntryGate
           enabled={isFullListeningEntry && !mockSectionPermitted}

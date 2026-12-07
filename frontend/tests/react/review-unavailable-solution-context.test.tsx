@@ -170,7 +170,7 @@ it.each([
   [{ allowed: false, reason: 'waiting_for_admin_result_release' }, 'Lời giải chi tiết sẽ mở khi kết quả bài thi được công bố.'],
   [{ allowed: false, reason: 'waiting_for_admin_explanation_release' }, 'Lời giải chi tiết sẽ mở khi giáo viên hoặc quản trị viên công bố lời giải.'],
   [{ allowed: false, reason: 'post_test_capture_required' }, 'Lời giải chi tiết sẽ mở sau khi bạn hoàn thành phần tự đánh giá sau bài làm.'],
-  [{ allowed: false, reason: 'content_release_gates_blocked' }, 'Lời giải chi tiết của đề này đang được biên tập, chưa phát hành.'],
+  [{ allowed: false, reason: 'content_release_gates_blocked' }, 'Lời giải của đề này đang được giáo viên duyệt.'],
   [{ allowed: false, reason: 'content_version_unavailable' }, 'Phiên bản lời giải dành cho bài này chưa sẵn sàng.'],
   [{ allowed: false, reason: 'cohort_membership_required' }, 'Lời giải và bản dịch đề Cambridge chỉ dành cho học viên của trung tâm.'],
   [{ allowed: false, reason: 'invalid_policy' }, 'Lời giải chi tiết chưa mở cho bài này.'],
@@ -193,4 +193,27 @@ it('Reading: outside-cohort Cambridge review explains translation gate in Bài d
   fireEvent.click(screen.getByRole('button', { name: 'Bài dịch' }));
   expect(view.container.querySelector('.rr-passage__notrans')?.textContent)
     .toBe('Bản dịch đề Cambridge chỉ dành cho học viên của trung tâm.');
+});
+
+it('Reading: unapproved Cambridge review shows teacher-review copy and hides Bài dịch tab when translation_vi is absent', async () => {
+  window.history.replaceState(null, '', '/reading/review?attempt_id=rv02-reading');
+  const data = readingFixture({ has_content: false, allowed: false, reason: 'content_release_gates_blocked', content_version: null });
+  getWith.mockResolvedValue(data);
+  const view = render(<ReadingReviewWorkspace />);
+  await screen.findByText(data.title);
+  expect(screen.queryByRole('button', { name: 'Bài dịch' })).toBeNull();
+  expect(view.container.querySelector('#reading-review-q-2 .rr-card__nosol')?.textContent)
+    .toBe('Lời giải của đề này đang được giáo viên duyệt.');
+  expect(view.container.textContent).not.toMatch(/máy soạn|\bnháp\b|chưa duyệt/i);
+});
+
+it('Listening: unapproved Cambridge review shows teacher-review copy without solution leak', async () => {
+  window.history.replaceState(null, '', '/listening/review?attempt_id=rv02-listening');
+  getWith.mockResolvedValue(listeningFixture({ has_content: false, allowed: false, reason: 'content_release_gates_blocked', content_version: null }));
+  const view = render(<ListeningReviewWorkspace />);
+  await screen.findByRole('button', { name: 'Câu 2 — sai', exact: true });
+  fireEvent.click(view.container.querySelector('#listening-review-q-2 .lr-card__top')!);
+  expect(view.container.querySelector('#listening-review-q-2 .lr-sol__empty')?.textContent)
+    .toBe('Lời giải của đề này đang được giáo viên duyệt.');
+  expect(view.container.textContent).not.toMatch(/máy soạn|\bnháp\b|chưa duyệt/i);
 });

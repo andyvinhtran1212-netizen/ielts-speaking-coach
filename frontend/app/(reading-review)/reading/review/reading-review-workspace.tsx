@@ -512,20 +512,29 @@ function PassagePane({ passage, mode, highlight, evidenceQuestion, webExplanatio
     });
   };
 
+  const accessReason = (webExplanationAccess as { reason?: string } | null)?.reason;
+  const hasTranslation = Boolean(String(passage?.translation_vi || '').trim());
+  const showTranslationTab = !(accessReason === 'content_release_gates_blocked' && !hasTranslation);
+  const effectiveMode: PassageMode = mode === 'translation' && !showTranslationTab ? 'original' : mode;
+
   return <section className={`exam-passage${evidenceQuestion !== null ? ' rr-evidence-mode' : ''}`} id="rr-passage-pane" aria-label="Đoạn văn">
     <div className="rr-passage-toggle" role="group" aria-label="Hiển thị đoạn văn">
-      <button type="button" className={`rr-passage-toggle__btn${mode === 'original' ? ' is-active' : ''}`} aria-pressed={mode === 'original'} onClick={() => onMode('original')}>Văn bản gốc</button>
-      <button type="button" className={`rr-passage-toggle__btn${mode === 'translation' ? ' is-active' : ''}`} aria-pressed={mode === 'translation'} onClick={() => onMode('translation')}>Bài dịch</button>
+      <button type="button" className={`rr-passage-toggle__btn${effectiveMode === 'original' ? ' is-active' : ''}`} aria-pressed={effectiveMode === 'original'} onClick={() => onMode('original')}>Văn bản gốc</button>
+      {showTranslationTab ? (
+        <button type="button" className={`rr-passage-toggle__btn${effectiveMode === 'translation' ? ' is-active' : ''}`} aria-pressed={effectiveMode === 'translation'} onClick={() => onMode('translation')}>Bài dịch</button>
+      ) : null}
     </div>
     {practiceReview && highlight && <div className="rr-evidence-instruction" role="status"><p>{exactLocated ? 'Đã làm sáng đúng phần trích dẫn.' : 'Trích dẫn chưa khớp chính xác với bài gốc; xem lại trích đoạn trong lời giải.'}</p><button type="button" className="rr-locate-btn" onClick={onReturn}>Trở lại câu hỏi</button></div>}
     <h2 className="rr-passage__title">{passage?.title || `Phần ${passage?.passage_order || 1}`}</h2>
     {evidenceQuestion !== null ? <div className="rr-evidence-instruction" role="status">Câu {evidenceQuestion}: bôi chọn 1–3 câu làm bằng chứng. Thả chuột để lưu lựa chọn.</div> : null}
-    {mode === 'translation' ? <div ref={bodyRef} className="rr-passage__body md-body">
-      {String(passage?.translation_vi || '').trim()
+    {effectiveMode === 'translation' ? <div ref={bodyRef} className="rr-passage__body md-body">
+      {hasTranslation
         ? String(passage.translation_vi).split(/\n\s*\n/).filter(Boolean).map((paragraph, index) => <p key={`${index}-${paragraph}`}>{paragraph.trim()}</p>)
-        : <p className="rr-passage__notrans">{(webExplanationAccess as { reason?: string } | null)?.reason === 'cohort_membership_required'
+        : <p className="rr-passage__notrans">{accessReason === 'cohort_membership_required'
           ? 'Bản dịch đề Cambridge chỉ dành cho học viên của trung tâm.'
-          : 'Chưa có bản dịch cho phần này.'}</p>}
+          : accessReason === 'content_release_gates_blocked'
+            ? 'Lời giải của đề này đang được giáo viên duyệt.'
+            : 'Chưa có bản dịch cho phần này.'}</p>}
     </div> : html
       ? practiceReview
         ? <div ref={bodyRef} className="rr-passage__body md-body" onMouseUp={captureSelection}><MiniReviewSource html={html} /></div>

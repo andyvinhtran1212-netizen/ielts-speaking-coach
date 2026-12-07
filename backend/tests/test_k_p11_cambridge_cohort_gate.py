@@ -368,10 +368,10 @@ def _web_objects(*, approved: bool) -> list[dict]:
 
 @pytest.mark.parametrize("mode,approved,expect_solution,expect_trans", [
     ("active", True, True, True),
-    ("active", False, False, True),
+    ("active", False, False, False),
     ("ended_removed", True, True, True),
     ("ended_archived", True, True, True),
-    ("ended_removed", False, False, True),
+    ("ended_removed", False, False, False),
     ("outside", True, False, False),
     ("outside", False, False, False),
 ])
@@ -743,7 +743,7 @@ def test_default_deny_legacy_unapproved_fallback_solutions_when_no_web_objects()
             res = client.get(f"/api/reading/test/attempts/{att_r}/review", headers={"Authorization": "Bearer x"})
         assert res.status_code == 200
         body = res.json()
-        assert body["passages"][0]["translation_vi"] == "Bản dịch bài đọc."
+        assert body["passages"][0]["translation_vi"] is None
         assert body["web_explanation_access"]["allowed"] is False
         assert body["web_explanation_access"]["reason"] == "content_release_gates_blocked"
         item = body["review"][0]
@@ -1434,7 +1434,7 @@ def test_reading_review_detects_cambridge_via_passage_metadata_only():
         res_act = client.get(f"/api/reading/test/attempts/{att_id}/review", headers={"Authorization": "Bearer x"})
     assert res_act.status_code == 200
     body_act = res_act.json()
-    assert body_act["passages"][0]["translation_vi"] == "Bản dịch Cambridge."
+    assert body_act["passages"][0]["translation_vi"] is None
     assert "metadata" not in body_act["passages"][0]
     assert body_act["web_explanation_access"]["reason"] == "content_release_gates_blocked"
     assert body_act["review"][0]["solution"] is None
