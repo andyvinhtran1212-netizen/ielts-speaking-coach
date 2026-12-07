@@ -50,6 +50,7 @@ interface RecentAttempt {
   scoreText: string;
   perfect: boolean;
   reportOnly: boolean;
+  reviewHref: string | null;
 }
 
 interface ReportOnlyMetric {
@@ -130,12 +131,13 @@ function normalizeAnalytics(payload: unknown): AnalyticsData {
   const rawRecent = Array.isArray(root.recent_attempts) ? root.recent_attempts : [];
   const recentAttempts = rawRecent.map((value, index) => {
     const raw = objectValue(value);
+    const attemptId = textValue(raw.id);
     const type = textValue(raw.type);
     const accuracy = finiteNumber(raw.accuracy);
     const status = textValue(raw.status);
     const reportOnly = textValue(raw.scoring_policy) === 'report_only' || type === 'programme';
     return {
-      key: `${textValue(raw.id) || textValue(raw.test_id) || 'attempt'}-${index}`,
+      key: `${attemptId || textValue(raw.test_id) || 'attempt'}-${index}`,
       title: textValue(raw.title) || (isModeKey(type) ? MODE_LABELS[type] : type),
       date: textValue(raw.created_at).slice(0, 10),
       scoreText: reportOnly
@@ -145,6 +147,9 @@ function normalizeAnalytics(payload: unknown): AnalyticsData {
         : `${Math.round(accuracy * 100)}%`,
       perfect: accuracy === 1,
       reportOnly,
+      reviewHref: !reportOnly && status === 'submitted' && attemptId
+        ? `/listening/review?attempt_id=${encodeURIComponent(attemptId)}`
+        : null,
     };
   });
 
@@ -315,7 +320,11 @@ function AnalyticsSurface({ data }: { data: AnalyticsData }) {
         <ul className="recent-list" id="recent-list">
           {data.recentAttempts.map((attempt) => (
             <li key={attempt.key}>
-              <span className="recent-mode">{attempt.title}</span>
+              {attempt.reviewHref ? (
+                <a className="recent-mode" href={attempt.reviewHref}>{attempt.title}</a>
+              ) : (
+                <span className="recent-mode">{attempt.title}</span>
+              )}
               <span className="recent-date">
                 {attempt.date}
               </span>

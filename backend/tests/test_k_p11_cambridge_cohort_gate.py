@@ -368,10 +368,10 @@ def _web_objects(*, approved: bool) -> list[dict]:
 
 @pytest.mark.parametrize("mode,approved,expect_solution,expect_trans", [
     ("active", True, True, True),
-    ("active", False, False, True),
+    ("active", False, False, False),
     ("ended_removed", True, True, True),
     ("ended_archived", True, True, True),
-    ("ended_removed", False, False, True),
+    ("ended_removed", False, False, False),
     ("outside", True, False, False),
     ("outside", False, False, False),
 ])
@@ -743,7 +743,7 @@ def test_default_deny_legacy_unapproved_fallback_solutions_when_no_web_objects()
             res = client.get(f"/api/reading/test/attempts/{att_r}/review", headers={"Authorization": "Bearer x"})
         assert res.status_code == 200
         body = res.json()
-        assert body["passages"][0]["translation_vi"] == "Bản dịch bài đọc."
+        assert body["passages"][0]["translation_vi"] is None
         assert body["web_explanation_access"]["allowed"] is False
         assert body["web_explanation_access"]["reason"] == "content_release_gates_blocked"
         item = body["review"][0]
@@ -774,7 +774,59 @@ def test_default_deny_legacy_unapproved_fallback_solutions_when_no_web_objects()
          patch.object(correction, "supabase_admin", db_approved_active):
         res_ok = client.get(f"/api/reading/test/attempts/{att_r}/review", headers={"Authorization": "Bearer x"})
     assert res_ok.status_code == 200
-    assert res_ok.json()["review"][0]["solution"]["steps"] == "Verified step"
+    body_ok = res_ok.json()
+    assert body_ok["review"][0]["solution"]["steps"] == "Verified step"
+    # D-061: single-item fallback approval never exposes passage translation without paper/passage approval.
+    assert body_ok["passages"][0]["translation_vi"] is None
+
+    # Configured content_version missing from web_explanation_objects -> content_version_unavailable strips translations.
+    r_test_missing_ver = {
+        **r_test,
+        "web_explanation_mode": "admin_release",
+        "web_explanations_released_at": "2026-11-01T00:00:00Z",
+        "web_explanation_content_version": "v99",
+    }
+    db_missing_ver = _DB({
+        **_cohort_tables("active"),
+        "reading_test_attempts": [r_attempt],
+        "reading_tests": [r_test_missing_ver],
+        "reading_passages": r_passages,
+        "reading_questions": approved_fallback_q,
+        "web_explanation_objects": [{**obj, "reading_test_id": r_test["id"]} for obj in _web_objects(approved=True)],
+        "mock_post_test_captures": [{"reading_attempt_id": att_r, "id": "cap-r"}],
+    })
+    with patch.object(reading_student, "get_supabase_user", AsyncMock(return_value={"id": "u-1", "email": "u@x"})), \
+         patch.object(reading_student, "_is_admin", AsyncMock(return_value=False)), \
+         patch.object(reading_student, "supabase_admin", db_missing_ver), \
+         patch.object(correction, "supabase_admin", db_missing_ver):
+        res_ver = client.get(f"/api/reading/test/attempts/{att_r}/review", headers={"Authorization": "Bearer x"})
+    assert res_ver.status_code == 200
+    body_ver = res_ver.json()
+    assert body_ver["web_explanation_access"]["reason"] == "content_version_unavailable"
+    assert body_ver["passages"][0]["translation_vi"] is None
+    assert body_ver["review"][0]["solution"] is None
+
+    # Explicit passage-level approval proof exposes translation_vi cleanly.
+    approved_passages = [{
+        **r_passages[0],
+        "metadata": {**r_passages[0]["metadata"], "editorial_status": "APPROVED", "rights_status": "APPROVED"},
+    }]
+    db_approved_passage = _DB({
+        **_cohort_tables("active"),
+        "reading_test_attempts": [r_attempt],
+        "reading_tests": [r_test],
+        "reading_passages": approved_passages,
+        "reading_questions": approved_fallback_q,
+        "web_explanation_objects": [],
+        "mock_post_test_captures": [{"reading_attempt_id": att_r, "id": "cap-r"}],
+    })
+    with patch.object(reading_student, "get_supabase_user", AsyncMock(return_value={"id": "u-1", "email": "u@x"})), \
+         patch.object(reading_student, "_is_admin", AsyncMock(return_value=False)), \
+         patch.object(reading_student, "supabase_admin", db_approved_passage), \
+         patch.object(correction, "supabase_admin", db_approved_passage):
+        res_pass_ok = client.get(f"/api/reading/test/attempts/{att_r}/review", headers={"Authorization": "Bearer x"})
+    assert res_pass_ok.status_code == 200
+    assert res_pass_ok.json()["passages"][0]["translation_vi"] == "Bản dịch bài đọc."
 
     # Listening: zero web_explanation_objects + untagged fallback solution & self_review
     att_l = "33333333-3333-4333-8333-333333333902"
@@ -1434,7 +1486,7 @@ def test_reading_review_detects_cambridge_via_passage_metadata_only():
         res_act = client.get(f"/api/reading/test/attempts/{att_id}/review", headers={"Authorization": "Bearer x"})
     assert res_act.status_code == 200
     body_act = res_act.json()
-    assert body_act["passages"][0]["translation_vi"] == "Bản dịch Cambridge."
+    assert body_act["passages"][0]["translation_vi"] is None
     assert "metadata" not in body_act["passages"][0]
     assert body_act["web_explanation_access"]["reason"] == "content_release_gates_blocked"
     assert body_act["review"][0]["solution"] is None

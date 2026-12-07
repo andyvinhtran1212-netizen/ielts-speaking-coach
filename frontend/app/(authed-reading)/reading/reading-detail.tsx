@@ -19,6 +19,7 @@ import {
 } from '@/lib/reading-detail-model.mjs';
 import { normalizeVocabContextLinks } from '@/lib/vocab-context-links-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
 
 type Library = 'vocab' | 'skill';
 type Option = { label: string; text: string };
@@ -54,7 +55,7 @@ type LoadState =
   | { status: 'loading' }
   | { status: 'ready'; detail: NonNullable<Detail> }
   | { status: 'empty' }
-  | { status: 'error'; denied?: boolean };
+  | { status: 'error'; denied?: boolean; cambridgeDenied?: boolean };
 
 const DIFFICULTY_LABEL: Record<string, string> = {
   foundation: 'Foundation', intermediate: 'Intermediate', advanced: 'Advanced',
@@ -213,7 +214,9 @@ function ReadingDetailWorkspace({ accountKey, embedded, getAccountId, library, s
         setState(detail ? { status: 'ready', detail } : { status: 'error' });
       } catch (caught: unknown) {
         if (disposed || (caught instanceof DOMException && caught.name === 'AbortError')) return;
-        setState(statusOf(caught) === 404 ? { status: 'empty' } : { status: 'error', denied: statusOf(caught) === 403 });
+        setState(statusOf(caught) === 404
+          ? { status: 'empty' }
+          : { status: 'error', denied: statusOf(caught) === 403, cambridgeDenied: isCambridgeCohortDeniedError(caught) });
       }
     })();
     return () => {
@@ -229,6 +232,16 @@ function ReadingDetailWorkspace({ accountKey, embedded, getAccountId, library, s
     return <ReadingDetailState embedded={embedded} kind="empty" message={messageFor(library, 'empty')} />;
   }
   if (state.status === 'error') {
+    if (state.cambridgeDenied) {
+      const ShellTag = embedded ? 'div' : 'main';
+      return (
+        <div className="shell">
+          <ShellTag className="rv-shell rv-detail-shell">
+            <CambridgeCohortNotice skill="reading" backHref="/reading" backLabel="Trở về thư viện Reading" />
+          </ShellTag>
+        </div>
+      );
+    }
     return <ReadingDetailState embedded={embedded} kind="error" message={state.denied ? 'Bạn không có quyền mở bài đọc này.' : messageFor(library, 'error')} />;
   }
   const version = JSON.stringify([state.detail.id, state.detail.slug, state.detail.bodyMarkdown, state.detail.translationVi, state.detail.questions.map(({ qNum, type, prompt, options }) => ({ qNum, type, prompt, options }))]);

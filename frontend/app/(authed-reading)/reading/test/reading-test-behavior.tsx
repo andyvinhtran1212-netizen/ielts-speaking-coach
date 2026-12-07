@@ -35,6 +35,15 @@ interface ReadingTest {
   bandTarget: string | null;
 }
 
+interface RecentReadingAttempt {
+  key: string;
+  title: string;
+  kind: string;
+  submittedAt: string;
+  scoreText: string;
+  href: string;
+}
+
 type LoadState =
   | { status: 'loading' }
   | { status: 'ready'; tests: ReadingTest[]; total: number }
@@ -86,6 +95,51 @@ function normalizeTotal(payload: unknown, shown: number): number {
     : shown;
 }
 
+function formatAttemptResult(result: unknown): string {
+  if (!result || typeof result !== 'object') return 'Đã nộp';
+  const raw = result as { band?: unknown; correct?: unknown; total?: unknown };
+  if (typeof raw.band === 'number' && Number.isFinite(raw.band)) {
+    return `Band ${raw.band.toFixed(1)}`;
+  }
+  if (
+    typeof raw.correct === 'number'
+    && Number.isFinite(raw.correct)
+    && typeof raw.total === 'number'
+    && Number.isFinite(raw.total)
+  ) {
+    return `${raw.correct}/${raw.total}`;
+  }
+  return 'Đã nộp';
+}
+
+function normalizeRecentAttempts(payload: unknown): RecentReadingAttempt[] {
+  const history = payload && typeof payload === 'object'
+    ? (payload as { history?: unknown }).history
+    : null;
+  if (!Array.isArray(history)) return [];
+
+  return history.flatMap((entry, index) => {
+    if (!entry || typeof entry !== 'object') return [];
+    const raw = entry as {
+      title?: unknown;
+      kind?: unknown;
+      submitted_at?: unknown;
+      result?: unknown;
+      href?: unknown;
+    };
+    const href = textValue(raw.href);
+    if (!href.startsWith('/reading/review?')) return [];
+    return [{
+      key: `${href}-${index}`,
+      title: textValue(raw.title) || 'Bài thi Reading',
+      kind: textValue(raw.kind) || 'Bài đã nộp',
+      submittedAt: textValue(raw.submitted_at).slice(0, 10),
+      scoreText: formatAttemptResult(raw.result),
+      href,
+    }];
+  });
+}
+
 export function ReadingTestBehavior() {
   const { status, user } = useAuth();
 
@@ -100,6 +154,7 @@ export function ReadingTestBehavior() {
 function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
   const [module, setModule] = useState('');
   const [state, setState] = useState<LoadState>({ status: 'loading' });
+  const [recentAttempts, setRecentAttempts] = useState<RecentReadingAttempt[]>([]);
 
   useEffect(() => {
     if (!accountKey) {
@@ -146,6 +201,40 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
       controller.abort();
     };
   }, [accountKey, module]);
+
+  useEffect(() => {
+    if (!accountKey) {
+      setRecentAttempts([]);
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    let disposed = false;
+
+    (async () => {
+      const ready = await whenGlobalReady(
+        () => !!window.api?.getWith,
+        'window.api (reading recent attempts)',
+      );
+      if (!ready || disposed) return;
+
+      try {
+        const payload = await window.api.getWith<unknown>(
+          '/api/student/skill-hub?skill=reading',
+          undefined,
+          { signal: controller.signal },
+        );
+        if (!disposed) setRecentAttempts(normalizeRecentAttempts(payload));
+      } catch {
+        if (!disposed) setRecentAttempts([]);
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }, [accountKey]);
 
   const shown = state.status === 'ready' ? state.tests.length : 0;
   const total = state.status === 'ready' ? state.total : null;
@@ -228,6 +317,38 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
         </div>
       ) : null}
       </section>
+
+      {recentAttempts.length ? (
+        <section className="rv-library" id="recent-attempts" aria-labelledby="rv-recent-title">
+          <header className="rv-library__toolbar">
+            <div>
+              <p className="rv-kicker">LỊCH SỬ BÀI LÀM</p>
+              <h2 id="rv-recent-title">Bài đã làm</h2>
+              <p className="rv-result-count">{recentAttempts.length} lượt đã nộp</p>
+            </div>
+          </header>
+          <div className="rv-grid rv-grid--tests" id="rv-recent-grid">
+            {recentAttempts.map((attempt) => (
+              <a
+                aria-label={`Xem lại bài ${attempt.title}`}
+                className="rv-card"
+                href={attempt.href}
+                key={attempt.key}
+              >
+                <div className="rv-card__top">
+                  <span className="rv-card__code">{attempt.submittedAt || 'ĐÃ NỘP'}</span>
+                  <span className="rv-pill is-brand">{attempt.kind}</span>
+                </div>
+                <h3>{attempt.title}</h3>
+                <div className="rv-card__footer">
+                  <span className="rv-card__code">{attempt.scoreText}</span>
+                  <span className="rv-card__cta">Xem bài đã làm <span aria-hidden="true">→</span></span>
+                </div>
+              </a>
+            ))}
+          </div>
+        </section>
+      ) : null}
     </ReadingTestShell>
   );
 }

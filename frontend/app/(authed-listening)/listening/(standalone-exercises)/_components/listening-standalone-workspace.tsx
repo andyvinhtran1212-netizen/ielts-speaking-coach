@@ -11,6 +11,7 @@ import {
   normalizeListeningStandaloneResult,
 } from '@/lib/listening-standalone-exercise-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
 
 type Mode = 'gist' | 'true_false' | 'mcq';
 type Phase = 'loading' | 'ready' | 'missing-content' | 'empty' | 'error';
@@ -89,6 +90,7 @@ function AccountWorkspace({ accountKey, contentId, mode }: {
   const [phase, setPhase] = useState<Phase>('loading');
   const [bundle, setBundle] = useState<any>(null);
   const [loadMessage, setLoadMessage] = useState('');
+  const [cambridgeBlocked, setCambridgeBlocked] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<any>(null);
@@ -115,6 +117,7 @@ function AccountWorkspace({ accountKey, contentId, mode }: {
     let disposed = false;
     setPhase('loading');
     setLoadMessage('');
+    setCambridgeBlocked(false);
     setBundle(null);
     setResult(null);
     setSubmitError('');
@@ -149,6 +152,11 @@ function AccountWorkspace({ accountKey, contentId, mode }: {
         const status = statusOf(error);
         if (status === 401) {
           window.location.replace('/login');
+          return;
+        }
+        if (isCambridgeCohortDeniedError(error)) {
+          setCambridgeBlocked(true);
+          setPhase('error');
           return;
         }
         setLoadMessage(status === 404
@@ -234,7 +242,9 @@ function AccountWorkspace({ accountKey, contentId, mode }: {
     {phase === 'loading' ? <section className="lse-state" role="status">Đang tải bài luyện…</section> : null}
     {phase === 'missing-content' ? <section className="lse-state" role="status"><strong>Chưa chọn bài nghe.</strong><span>Hãy mở dạng luyện từ Kho bài nghe.</span><a href="/listening/browse">Mở Kho bài nghe</a></section> : null}
     {phase === 'empty' ? <section className="lse-state" role="status"><strong>{copy.empty}</strong><span>Quản trị viên cần xuất bản nội dung bài tập trước.</span><a href="/listening/browse">Chọn bài khác</a></section> : null}
-    {phase === 'error' ? <section className="lse-state is-error" role="alert"><strong>{loadMessage || 'Không tải được bài nghe. Vui lòng thử lại.'}</strong><a href="/listening/browse">Quay lại Kho bài nghe</a></section> : null}
+    {phase === 'error' ? (cambridgeBlocked
+      ? <CambridgeCohortNotice skill="listening" backHref="/listening/browse" backLabel="Quay lại Kho bài nghe" />
+      : <section className="lse-state is-error" role="alert"><strong>{loadMessage || 'Không tải được bài nghe. Vui lòng thử lại.'}</strong><a href="/listening/browse">Quay lại Kho bài nghe</a></section>) : null}
 
     {phase === 'ready' && bundle ? <>
       <section className="lse-player" aria-label="Audio bài luyện">

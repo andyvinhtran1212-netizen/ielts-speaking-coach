@@ -33,6 +33,7 @@ import {
 } from '@/lib/listening-dictation-controller.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
+import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
 
 type Phase = 'loading' | 'error' | 'picker' | 'ready' | 'complete';
 type AudioPlayerElement = HTMLElement & { pause?: () => void; mediaElement?: HTMLMediaElement };
@@ -115,6 +116,7 @@ export function ListeningDictationSession() {
   const { status, user } = useAuth();
   const [phase, setPhase] = useState<Phase>('loading');
   const [error, setError] = useState('');
+  const [cambridgeBlocked, setCambridgeBlocked] = useState(false);
   const [bundle, setBundle] = useState<any>(null);
   const [section, setSection] = useState<any>(null);
   const [attempt, setAttempt] = useState<any>(null);
@@ -453,10 +455,15 @@ export function ListeningDictationSession() {
     // stored scope, including late grade/receipt ACKs in this same component.
     sectionRunRef.current += 1;
     setFlagIndex(null); setFlagCategory(''); setFlagNote(''); setFlagError(''); setFlagging(false); setFlagged(new Set());
-    bootKeyRef.current = key; setPhase('loading'); setError('');
+    bootKeyRef.current = key; setPhase('loading'); setError(''); setCambridgeBlocked(false);
     const sequence = ++bootSequenceRef.current;
     void boot(sequence, user.id).catch((caught: any) => {
       if (bootSequenceRef.current !== sequence || accountRef.current !== user.id) return;
+      if (isCambridgeCohortDeniedError(caught)) {
+        setCambridgeBlocked(true);
+        setPhase('error');
+        return;
+      }
       setError(`Không tải được bài chép chính tả. ${dictationErrorMessage(caught)}`); setPhase('error');
     });
     return () => {
@@ -612,7 +619,20 @@ export function ListeningDictationSession() {
   }, [classItem, flagCategory, flagContext, flagIndex, flagNote, flagging, user?.id]);
 
   if (phase === 'loading') return <main className="dict-next-shell"><p className="dict-next-state">Đang tải bài chép chính tả…</p></main>;
-  if (phase === 'error') return <main className="dict-next-shell"><section className="dict-next-state is-error"><h1>Không mở được bài</h1><p>{error}</p><button type="button" onClick={() => { bootKeyRef.current = ''; if (user?.id) { const sequence = ++bootSequenceRef.current; setPhase('loading'); void boot(sequence, user.id).catch((caught: any) => { if (bootSequenceRef.current === sequence) { setError(dictationErrorMessage(caught) || 'Không xác minh được dữ liệu.'); setPhase('error'); } }); } }}>Thử lại</button></section></main>;
+  if (phase === 'error') {
+    if (cambridgeBlocked) {
+      return (
+        <main className="dict-next-shell">
+          <CambridgeCohortNotice
+            skill="listening"
+            backHref={classItem ? '/course/assigned' : '/listening'}
+            backLabel={classItem ? '← Về lớp của tôi' : '← Quay lại Listening'}
+          />
+        </main>
+      );
+    }
+    return <main className="dict-next-shell"><section className="dict-next-state is-error"><h1>Không mở được bài</h1><p>{error}</p><button type="button" onClick={() => { bootKeyRef.current = ''; if (user?.id) { const sequence = ++bootSequenceRef.current; setCambridgeBlocked(false); setPhase('loading'); void boot(sequence, user.id).catch((caught: any) => { if (bootSequenceRef.current === sequence) { if (isCambridgeCohortDeniedError(caught)) { setCambridgeBlocked(true); setPhase('error'); } else { setError(dictationErrorMessage(caught) || 'Không xác minh được dữ liệu.'); setPhase('error'); } } }); } }}>Thử lại</button></section></main>;
+  }
 
   const visibleReport = report || clientReport(results, startedAtRef.current ? Math.round((Date.now() - startedAtRef.current) / 1000) : null);
   const opCounts = visibleReport.error_trends?.op_counts || {};

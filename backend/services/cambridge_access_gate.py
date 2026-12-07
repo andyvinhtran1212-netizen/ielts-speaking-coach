@@ -301,6 +301,49 @@ def _has_explicit_approval_proof(solution: Any) -> bool:
     )
 
 
+_ADMIN_WITHHELD_APPROVED_PAPER_REASONS = frozenset({
+    "disabled_by_admin",
+    "waiting_for_admin_result_release",
+    "waiting_for_admin_explanation_release",
+    "post_test_capture_required",
+})
+
+
+def _has_paper_or_passage_translation_approval(
+    web_access: dict | None,
+    paper_row: dict | None,
+    passage: dict | None,
+) -> bool:
+    """True only when translation visibility has paper-level or passage-level approval proof."""
+    if isinstance(web_access, dict):
+        if web_access.get("allowed") is True:
+            return True
+        if (
+            web_access.get("allowed") is False
+            and web_access.get("reason") in _ADMIN_WITHHELD_APPROVED_PAPER_REASONS
+        ):
+            return True
+    if _has_explicit_approval_proof(paper_row) or _has_explicit_approval_proof((paper_row or {}).get("metadata")):
+        return True
+    if isinstance(passage, dict):
+        if _has_explicit_approval_proof(passage) or _has_explicit_approval_proof(passage.get("metadata")):
+            return True
+    return False
+
+
+def _strip_passage_translations(passages: list[dict] | None) -> bool:
+    stripped = False
+    for passage in passages or []:
+        if isinstance(passage, dict):
+            if str(passage.get("translation_vi") or "").strip():
+                stripped = True
+            passage["translation_vi"] = None
+            prov = passage.get("context_provenance")
+            if isinstance(prov, dict) and "translation_vi" in prov:
+                prov["translation_vi"] = "unavailable"
+    return stripped
+
+
 def apply_cambridge_review_gate(
     db,
     *,
@@ -326,12 +369,7 @@ def apply_cambridge_review_gate(
         attempt=attempt,
     )
     if status == "outside":
-        for passage in passages or []:
-            if isinstance(passage, dict):
-                passage["translation_vi"] = None
-                prov = passage.get("context_provenance")
-                if isinstance(prov, dict) and "translation_vi" in prov:
-                    prov["translation_vi"] = "unavailable"
+        _strip_passage_translations(passages)
         for item in review:
             if isinstance(item, dict):
                 _strip_item_solutions(skill, item)
@@ -344,7 +382,15 @@ def apply_cambridge_review_gate(
             "content_version": web_access.get("content_version") if isinstance(web_access, dict) else None,
         }
 
-    # Active or ended cohort: honor paper-level release policy FIRST, then per-item approval proof.
+    # Active or ended cohort: paper/passage-level translation approval is separate from
+    # per-item fallback approval (D-061). Default-deny translations when paper/passage proof
+    # is missing, including content_version_unavailable and item-only fallback approvals.
+    for passage in passages or []:
+        if isinstance(passage, dict) and not _has_paper_or_passage_translation_approval(
+            web_access, paper_row, passage,
+        ):
+            _strip_passage_translations([passage])
+
     paper_web_approved = isinstance(web_access, dict) and web_access.get("allowed") is True
     paper_web_blocked = isinstance(web_access, dict) and web_access.get("allowed") is False
     stripped_any = False
