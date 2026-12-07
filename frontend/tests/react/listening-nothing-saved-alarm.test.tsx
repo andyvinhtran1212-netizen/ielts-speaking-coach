@@ -100,6 +100,14 @@ async function flushMicrotasks(rounds = 6) {
   }
 }
 
+async function waitForPatchCalled(maxSteps = 6) {
+  for (let i = 0; i < maxSteps; i += 1) {
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    await flushMicrotasks();
+    if (api.patchWith.mock.calls.length > 0) return;
+  }
+}
+
 describe('ListeningTestSession >= 45s nothingSaved alarm', () => {
   it('stays silent on idle page load, fires after 45s when every save fails, logs once to /api/error-logs, and clears on resend all', async () => {
     window.history.replaceState(null, '', '/listening/test/session?id=lis-alarm-1');
@@ -117,8 +125,7 @@ describe('ListeningTestSession >= 45s nothingSaved alarm', () => {
     // Enter an answer whose saves keep failing (400 + 1200 + 3000ms retries).
     // Wait for the 500ms save debounce first so triedSaveAtRef is stamped deterministically.
     fireEvent.change(input, { target: { value: 'airport' } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    await flushMicrotasks();
+    await waitForPatchCalled();
     expect(api.patchWith).toHaveBeenCalled();
 
     await act(async () => { await vi.advanceTimersByTimeAsync(34000); });
@@ -180,9 +187,9 @@ describe('ListeningTestSession >= 45s nothingSaved alarm', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
     const input2 = await screen.findByLabelText('Answer 2');
-    fireEvent.change(input2, { target: { value: 'station' } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     await flushMicrotasks();
+    fireEvent.change(input2, { target: { value: 'station' } });
+    await waitForPatchCalled();
     expect(api.patchWith).toHaveBeenCalled();
 
     await act(async () => { await vi.advanceTimersByTimeAsync(70000); });
@@ -198,9 +205,9 @@ describe('ListeningTestSession >= 45s nothingSaved alarm', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Start test' }));
     const input = await screen.findByLabelText('Answer 1');
-    fireEvent.change(input, { target: { value: 'museum' } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     await flushMicrotasks();
+    fireEvent.change(input, { target: { value: 'museum' } });
+    await waitForPatchCalled();
     expect(api.patchWith).toHaveBeenCalled();
 
     // 69s + 1s above covers 500ms save debounce + 45s threshold + 10s interval period with margin.
