@@ -15,9 +15,11 @@ Design invariants (SCOREPAIR-0102):
     ``[score-pair] failed essay=<id>`` without PII/content, and lets the
     reconciliation script backfill later.
   - Scope-strict (FR-002 / Open questions 1 & 5): only essays linked to a cohort
-    via ``writing_assignments -> class_assignment_items(artifact_kind='writing_assignment')
+    via ``writing_assignments.cohort_id`` (standard cohort fan-out) or, when
+    NULL, ``writing_assignments -> class_assignment_items(artifact_kind='writing_assignment')
     -> class_assignments.cohort_id`` are recorded. Mock exams (``sitting_id``),
-    ``ai_instant`` releases, and unlinked/self-practice essays return ``out_of_scope``.
+    ``ai_instant`` releases, individual gives (``cohort_id IS NULL``), and
+    unlinked/self-practice essays return ``out_of_scope``.
   - Snapshot pairing uses ``writing_feedback_id`` along the live ancestor chain
     (FR-002, orphan-safe after ``_gc_orphan_versions``), preferring non-legacy
     snapshots for ``ai_first_snapshot_id`` and taking the newest snapshot of the
@@ -107,6 +109,16 @@ def _normalize_role(role: str | None) -> str:
     return value if value in _ALLOWED_ROLES else "unknown"
 
 
+def _valid_uuid_str(value: Any) -> str | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        return str(UUID(raw))
+    except ValueError:
+        return None
+
+
 def _resolve_class_context(
     essay_id: str, essay_row: dict[str, Any], *, db: Any,
 ) -> tuple[str, str | None, str | None]:
@@ -118,7 +130,7 @@ def _resolve_class_context(
 
     wa_rows = (
         db.table("writing_assignments")
-        .select("id")
+        .select("id, cohort_id")
         .eq("essay_id", essay_id)
         .limit(1)
         .execute()
@@ -126,7 +138,15 @@ def _resolve_class_context(
     if not wa_rows or not wa_rows[0].get("id"):
         return "", None, "no_class_assignment"
 
-    wa_id = str(wa_rows[0]["id"])
+    wa_row = wa_rows[0]
+    direct_raw = str(wa_row.get("cohort_id") or "").strip()
+    if direct_raw:
+        valid_cohort = _valid_uuid_str(direct_raw)
+        if not valid_cohort:
+            return "", None, "missing_cohort_link"
+        return "class_assignment", valid_cohort, None
+
+    wa_id = str(wa_row["id"])
     item_rows = (
         db.table("class_assignment_items")
         .select("assignment_id")
@@ -145,10 +165,10 @@ def _resolve_class_context(
         .limit(1)
         .execute()
     ).data or []
-    cohort_id = ca_rows[0].get("cohort_id") if ca_rows else None
+    cohort_id = _valid_uuid_str(ca_rows[0].get("cohort_id") if ca_rows else None)
     if not cohort_id:
         return "", None, "missing_cohort_link"
-    return "class_assignment", str(cohort_id), None
+    return "class_assignment", cohort_id, None
 
 
 def _feedback_ancestor_chain(

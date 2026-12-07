@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from routers import admin_instructor_queue, admin_writing
 from scripts import writing_score_pairs_reconcile as reconcile_script
-from services import instructor_workflow, runtime_flags, writing_score_pairs
+from services import cohort_assignment_service, instructor_workflow, runtime_flags, writing_score_pairs
 
 
 class _FakeQuery:
@@ -26,6 +26,7 @@ class _FakeQuery:
         self._filters: list[tuple[str, str, object]] = []
         self._limit: int | None = None
         self._range: tuple[int, int] | None = None
+        self._order_by: tuple[str, bool] | None = None
         self._on_conflict: str | None = None
         self._ignore_duplicates = False
 
@@ -70,6 +71,10 @@ class _FakeQuery:
         self._range = (start, end)
         return self
 
+    def order(self, col: str, desc: bool = False):
+        self._order_by = (col, desc)
+        return self
+
     def _matches(self, row: dict) -> bool:
         for kind, col, val in self._filters:
             rv = row.get(col)
@@ -91,6 +96,9 @@ class _FakeQuery:
 
         if self._op == "select":
             matched = [deepcopy(r) for r in rows if self._matches(r)]
+            if self._order_by is not None:
+                col, desc = self._order_by
+                matched.sort(key=lambda r: str(r.get(col) or ""), reverse=desc)
             if self._range is not None:
                 start, end = self._range
                 matched = matched[start:end + 1]
@@ -154,6 +162,9 @@ class _FakeScorePairDB:
             "writing_assignments":          [],
             "class_assignment_items":       [],
             "class_assignments":            [],
+            "cohorts":                      [],
+            "students":                     [],
+            "student_cohort_memberships":   [],
             "instructor_reviews":           [],
         }
         self._seq: dict[str, int] = {}
@@ -878,3 +889,83 @@ def test_parse_since_supports_days_and_iso_dates():
     assert reconcile_script.parse_since("7d", now=ref) == datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
     assert reconcile_script.parse_since("2026-11-20") == datetime(2026, 11, 20, 0, 0, tzinfo=timezone.utc)
     assert reconcile_script.parse_since(None) is None
+
+
+def test_cohort_fanout_assignment_without_ledger_items_records_and_reconciles(patched_db):
+    """Standard class Writing gives from ``cohort_assignment_service.fan_out_assignment``
+    store ``cohort_id`` directly on ``writing_assignments`` with zero rows in
+    ``class_assignment_items``; both live delivery and reconcile must record them."""
+    _set_flag(patched_db, True)
+    cohort_id = str(uuid4())
+    prompt_id = str(uuid4())
+    admin_id = str(uuid4())
+    s1_id = str(uuid4())
+    s2_id = str(uuid4())
+
+    patched_db.tables["cohorts"].append({"id": cohort_id, "archived_at": None})
+    patched_db.tables["students"].extend([
+        {"id": s1_id, "instructor_id": None, "cohort_id": cohort_id},
+        {"id": s2_id, "instructor_id": None, "cohort_id": cohort_id},
+    ])
+    patched_db.tables["student_cohort_memberships"].extend([
+        {"id": str(uuid4()), "student_id": s1_id, "cohort_id": cohort_id, "is_active": True},
+        {"id": str(uuid4()), "student_id": s2_id, "cohort_id": cohort_id, "is_active": True},
+    ])
+
+    res = cohort_assignment_service.fan_out_assignment(
+        patched_db,
+        prompt_ids=[prompt_id],
+        cohort_id=cohort_id,
+        assigned_by=admin_id,
+    )
+    assert res["created_count"] == 2
+    assert patched_db.tables["class_assignment_items"] == []
+    assert patched_db.tables["class_assignments"] == []
+
+    # Link student 1 (live delivery) and student 2 (already delivered before flag/backfill).
+    wa1, wa2 = patched_db.tables["writing_assignments"]
+    live_essay = _seed_class_essay(patched_db, status="reviewed", with_cohort=False)
+    rec_essay = _seed_class_essay(
+        patched_db, status="delivered", delivered_at="2026-12-07T03:00:00+00:00",
+        with_cohort=False, delivery_method="web_view",
+    )
+    wa1["essay_id"] = live_essay["essay_id"]
+    wa2["essay_id"] = rec_essay["essay_id"]
+
+    # Live admin delivery records pair with cohort_id from writing_assignments.
+    out = admin_writing._deliver_essay(live_essay["essay_id"], "web_view", actor_id=admin_id)
+    assert out["ok"] is True
+    assert len(patched_db.tables["writing_score_pairs"]) == 1
+    assert patched_db.tables["writing_score_pairs"][0]["cohort_id"] == cohort_id
+    assert patched_db.tables["writing_score_pairs"][0]["context"] == "class_assignment"
+
+    # Reconcile picks up student 2 cleanly and ignores student 1 as already present.
+    done = reconcile_script.reconcile(execute=True, db=patched_db)
+    assert done.pairs_recorded == 1
+    assert done.pairs_already_present == 1
+    assert len(patched_db.tables["writing_score_pairs"]) == 2
+    assert {p["cohort_id"] for p in patched_db.tables["writing_score_pairs"]} == {cohort_id}
+
+
+@pytest.mark.parametrize("bad_cohort", [None, "", "not-a-uuid"])
+def test_individual_or_invalid_cohort_writing_assignment_stays_out_of_scope(patched_db, bad_cohort):
+    """Individual gives (writing_assignments.cohort_id NULL, no ledger row) and
+    corrupted cohort IDs remain out_of_scope on both live delivery and reconcile."""
+    _set_flag(patched_db, True)
+    seeded = _seed_class_essay(
+        patched_db, status="delivered", delivered_at="2026-12-07T04:00:00+00:00", with_cohort=False,
+    )
+    patched_db.tables["writing_assignments"].append({
+        "id": str(uuid4()), "essay_id": seeded["essay_id"], "cohort_id": bad_cohort,
+    })
+
+    out = writing_score_pairs.record_delivery(
+        seeded["essay_id"], reviewer_id=str(uuid4()), reviewer_role="admin",
+        delivery_path="admin_mark_delivered",
+    )
+    assert out == {"status": "out_of_scope", "pair_id": None}
+
+    done = reconcile_script.reconcile(execute=True, db=patched_db)
+    assert done.pairs_recorded == 0
+    assert done.skipped_by_reason == {"missing_cohort_link": 1}
+    assert patched_db.tables["writing_score_pairs"] == []
