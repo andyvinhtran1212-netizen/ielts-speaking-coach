@@ -369,6 +369,113 @@ def test_sync_writing_band_skips_when_other_task_still_graded_under_blind_mode(m
     assert db.updated == []
 
 
+def test_sync_writing_band_fails_closed_on_missing_or_errored_task_and_allows_when_both_reviewed(monkeypatch):
+    from config import settings
+    from services import mock_review_workflow as wf, runtime_flags
+
+    monkeypatch.setattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", "2099-01-01T00:00:00+00:00")
+
+    class _SyncStateDB:
+        def __init__(self, *, task_rows=None, raise_on_in=False, existing_draft=None):
+            self.task_rows = task_rows
+            self.raise_on_in = raise_on_in
+            self.existing_draft = existing_draft or {}
+            self.updated = []
+
+        def table(self, name):
+            parent = self
+
+            class _Q:
+                def __init__(self):
+                    self.used_in = False
+
+                def select(self, *a, **k): return self
+                def eq(self, *a, **k): return self
+                def is_(self, *a, **k): return self
+                def limit(self, *a, **k): return self
+
+                def in_(self, *a, **k):
+                    self.used_in = True
+                    return self
+
+                def update(self, payload):
+                    parent.updated.append((name, payload))
+                    return self
+
+                def execute(self):
+                    if name == "writing_essays":
+                        if self.used_in:
+                            if parent.raise_on_in:
+                                raise RuntimeError("status query failed")
+                            return MagicMock(data=parent.task_rows)
+                        return MagicMock(data=[{"sitting_id": "sit-1"}])
+                    if name == "mock_exam_sittings":
+                        return MagicMock(data=[{
+                            "id": "sit-1",
+                            "essay_task1_id": "e1",
+                            "essay_task2_id": "e2",
+                        }])
+                    if name == "writing_feedback_current":
+                        return MagicMock(data=[
+                            {"essay_id": "e1", "overall_band_score": 6.0},
+                            {"essay_id": "e2", "overall_band_score": 7.0},
+                        ])
+                    if name == "mock_exam_reviews":
+                        return MagicMock(data=[{
+                            "id": "rv-1",
+                            "sitting_id": "sit-1",
+                            "status": "queued",
+                            "ai_draft": deepcopy(parent.existing_draft),
+                            "final_bands": {},
+                        }])
+                    if name == "runtime_flags":
+                        return MagicMock(data=[{"enabled": True}])
+                    return MagicMock(data=[])
+
+            return _Q()
+
+    # 1. Status query fails -> must NOT write ai_draft.writing.
+    runtime_flags.clear_cache()
+    db_err = _SyncStateDB(raise_on_in=True)
+    with patch.object(wf, "supabase_admin", db_err), patch.object(runtime_flags, "supabase_admin", db_err):
+        wf.sync_writing_band_for_essay("e1")
+        rv = wf.get_review("rv-1")
+    assert db_err.updated == []
+    assert rv is not None
+
+    # 2. Missing task row (only e1 returned, e2 missing) -> must NOT write, and stale ai_draft.writing is stripped on read.
+    runtime_flags.clear_cache()
+    db_missing = _SyncStateDB(
+        task_rows=[{"id": "e1", "status": "reviewed"}],
+        existing_draft={"writing": {"band": 6.5}},
+    )
+    with patch.object(wf, "supabase_admin", db_missing), patch.object(runtime_flags, "supabase_admin", db_missing):
+        wf.sync_writing_band_for_essay("e1")
+        rv_read = wf.get_review("rv-1")
+    assert db_missing.updated == []
+    assert "writing" not in (rv_read or {}).get("ai_draft", {})
+
+    # 3. Positive control: BOTH essays confirmed reviewed/delivered -> writes ai_draft.writing and exposes it on read.
+    runtime_flags.clear_cache()
+    db_ok = _SyncStateDB(task_rows=[
+        {"id": "e1", "status": "reviewed"},
+        {"id": "e2", "status": "delivered"},
+    ])
+    with patch.object(wf, "supabase_admin", db_ok), patch.object(runtime_flags, "supabase_admin", db_ok):
+        wf.sync_writing_band_for_essay("e1")
+        rv_ok = wf.get_review("rv-1")
+    assert len(db_ok.updated) == 1
+    assert db_ok.updated[0][1]["ai_draft"]["writing"]["band"] == 6.5
+    # With both reviewed/delivered, stale draft stays readable when existing_draft has it.
+    db_ok_read = _SyncStateDB(
+        task_rows=[{"id": "e1", "status": "reviewed"}, {"id": "e2", "status": "delivered"}],
+        existing_draft={"writing": {"band": 6.5}},
+    )
+    with patch.object(wf, "supabase_admin", db_ok_read), patch.object(runtime_flags, "supabase_admin", db_ok_read):
+        assert wf.get_review("rv-1")["ai_draft"]["writing"]["band"] == 6.5
+    assert rv_ok is not None
+
+
 def test_blind_save_rejects_incomplete_scores_and_preserves_summary_and_trajectory_on_valid_save(monkeypatch):
     from config import settings
     from services import essay_service, runtime_flags
