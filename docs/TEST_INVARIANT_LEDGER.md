@@ -987,6 +987,15 @@ Under `K-D52-S065`, user-facing Speaking AI 3-Part labels on `/speaking`, `/resu
 |---|---|
 | `speaking-session-result-native-route.test.mjs`: `assert.match(STATS, /href="\/result\?id=\$\{encodeURIComponent\(s\.id\)\}"/)` | `frontend/tests/speaking-stats.test.mjs` (`buildFullTestP1Map`, `resolveSpeakingHistoryAction`), `frontend/tests/speaking-session-result-native-route.test.mjs` (direct `resolveSpeakingHistoryAction` assertions), and `frontend/tests/react/speaking-history-and-failed-row.test.tsx` (renders `<SpeakingShell /><SpeakingStats />` and verifies `#history-tbody` rendered anchor `href` values for `practice`, complete 3-part `test_full`, legacy/partial `test_full`, and sealed mock rows) |
 
+## Listening analytics mode-level label behavioral replacement — 2026-12-07 (K-D52-S070 / PR #3007)
+
+`frontend/tests/listening-analytics-next-behavior.test.mjs` previously matched two source-text strings (`Dạng cần luyện thêm` and `Không cộng vào điểm trung bình hoặc dạng yếu nhất`) inside `listening-analytics-behavior.tsx` by regex. Under `K-D52-S070`, those labels were aligned with the mode-level breakdown (`Loại bài cần luyện thêm`, `Theo loại bài`, `Không cộng vào điểm trung bình hoặc loại bài yếu nhất`). Per `TESTPOLICY-0057`, the two stale `.tsx` source regexes were removed and replaced by executable React rendering assertions in `frontend/tests/react/listening-w5b-behavior.test.tsx`:
+
+| Removed assertion | Replacement (renders `ListeningAnalyticsBehavior`) |
+|---|---|
+| `listening-analytics-next-behavior.test.mjs`: `assert.match(BEHAVIOR, /Dạng cần luyện thêm/)` | `listening-w5b-behavior.test.tsx` renders `ListeningAnalyticsBehavior` with `weakest_mode: 'drill'` and asserts `'Loại bài cần luyện thêm'`, weakest-mode explanation `'Đây là loại bài có điểm trung bình thấp nhất...'`, `'Theo loại bài'` table heading + `'Loại bài'` column header, and absence of `'Dạng cần luyện thêm'` / `'Theo dạng bài'` / `'đúng điểm yếu'` |
+| `listening-analytics-next-behavior.test.mjs`: `assert.match(BEHAVIOR, /Không cộng vào điểm trung bình hoặc dạng yếu nhất/)` | `listening-w5b-behavior.test.tsx` renders `ListeningAnalyticsBehavior` and asserts visible `'Không cộng vào điểm trung bình hoặc loại bài yếu nhất'` caption inside the report-only panel |
+
 ## Quick Check naming alignment behavioral updates — 2026-12-07 (K-D52-S073 / D-052)
 
 `K-D52-S073` aligns learner-facing Quick Check naming across `/vocabulary/hub` and `/quiz` (`Quick Check`, replacing hyphenated `Quick-Check`, English `Mastery`, and `"Luyện tập"` back-button text in `quizAreaModel` / `QuizRoom` plus `"hiện có"` internal headings on `/vocabulary/hub`). Two existing test assertions were updated to match the intentional copy change without relaxing behavioral coverage (`TESTPOLICY-0057`), and new Vitest RTL assertions in `frontend/tests/react/vocab-quick-check-labels-s073.test.tsx` verify rendered output across `VocabularyHubBehavior`, `QuizPlayer` (gate/play/summary), and `QuizRoom`:

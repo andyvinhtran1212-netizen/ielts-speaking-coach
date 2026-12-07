@@ -207,7 +207,7 @@ export function WritingSamplesBrowser({ query, data, notice = null, detailLive }
             ? 'Thử một từ ngắn hơn hoặc từ đồng nghĩa, ví dụ “job” thay cho “employment”. Bộ lọc đang bật cũng có thể làm danh sách hẹp lại.'
             : 'Bỏ bớt một bộ lọc để xem thêm đề.'
         }
-        action={hasFilters(shown) ? <Button variant="secondary" onClick={clearAll}>Bỏ mọi bộ lọc</Button> : undefined}
+        action={hasFilters(shown) ? <Button variant="secondary" onClick={clearAll}>Xóa bộ lọc</Button> : undefined}
       />
     );
   } else {
@@ -382,7 +382,7 @@ export function WritingSamplesBrowser({ query, data, notice = null, detailLive }
                   </li>
                 ))}
                 <li>
-                  <button type="button" className={styles.clearAll} onClick={clearAll}>Bỏ mọi bộ lọc</button>
+                  <button type="button" className={styles.clearAll} onClick={clearAll}>Xóa bộ lọc</button>
                 </li>
               </ul>
             ) : null}

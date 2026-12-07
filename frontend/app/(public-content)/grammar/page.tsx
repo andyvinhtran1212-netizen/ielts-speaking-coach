@@ -122,7 +122,7 @@ function HomeContent({
         }
         learning={<>
           <section className={learning.section}><p className={`section-head ${learning.sectionHead}`}>Không học lại từ đầu — học đúng chỗ cần</p><GrammarLearningDashboard /></section>
-          <section className={`gw-learning-actions ${learning.actions}`}><Link href="/grammar/roadmap"><span>01</span><strong>Lộ trình</strong><small>Xem thứ tự nền tảng → điểm yếu</small></Link><Link href="/grammar/exercises"><span>02</span><strong>Bài luyện</strong><small>Lọc theo chủ đề và trình độ</small></Link><Link href="/grammar/search?q=ielts"><span>03</span><strong>IELTS transfer</strong><small>Tìm bài dùng cho kỹ năng cụ thể</small></Link></section>
+          <section className={`gw-learning-actions ${learning.actions}`}><Link href="/grammar/roadmap"><span>01</span><strong>Lộ trình</strong><small>Xem thứ tự nền tảng → điểm yếu</small></Link><Link href="/grammar/exercises"><span>02</span><strong>Bài luyện</strong><small>Lọc theo chủ đề và trình độ</small></Link><Link href="/grammar/search?q=ielts"><span>03</span><strong>Ứng dụng vào IELTS</strong><small>Tìm bài dùng cho kỹ năng cụ thể</small></Link></section>
         </>}
       />
     </div>

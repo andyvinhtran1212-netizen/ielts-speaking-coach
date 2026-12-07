@@ -289,7 +289,7 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
     setActivateError('');
     setActivateSuccess('');
     if (!code) {
-      setActivateError('Vui lòng nhập access code.');
+      setActivateError('Vui lòng nhập mã kích hoạt.');
       return;
     }
 
@@ -346,7 +346,7 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
 
       const destination = loginDestination(profile, readLoginNext());
       if (destination === 'activate') {
-        throw mutationError || new Error('Access code chưa được máy chủ chấp nhận. Vui lòng kiểm tra lại.');
+        throw mutationError || new Error('Mã kích hoạt chưa được máy chủ chấp nhận. Vui lòng kiểm tra lại.');
       }
 
       setActivateSuccess('Tài khoản đã được kích hoạt! Đang chuyển tiếp…');
@@ -437,7 +437,7 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
 
       <div className="lx-access-hint">
         <svg className="lx-access-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
-        <span>Nhập <strong>access code</strong> từ lớp/trung tâm để mở các bài luyện được cấp quyền</span>
+        <span>Nhập <strong>mã kích hoạt</strong> từ lớp/trung tâm để mở các bài luyện được cấp quyền</span>
       </div>
 
       <p className="lx-fine-print">Quyền học phụ thuộc vào mã kích hoạt được cấp cho tài khoản.<br />Chưa có mã kích hoạt? Liên hệ lớp học hoặc trung tâm của bạn.</p>
@@ -474,7 +474,7 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
                 <p className="lx-dialog-desc" id="activate-description">Nhập mã để bắt đầu luyện tập</p>
               </div>
             </div>
-            <label className="lx-code-label" htmlFor="access-code-input">Access Code</label>
+            <label className="lx-code-label" htmlFor="access-code-input">Mã kích hoạt</label>
             <input
               autoFocus
               id="access-code-input"
@@ -499,7 +499,7 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
             </button>
             {activateError && <p className="lx-activate-error" role="alert">{activateError}</p>}
             {activateSuccess && <p className="lx-activate-success" role="status">{activateSuccess}</p>}
-            <p className="lx-dialog-hint">Chưa có mã? <span>Liên hệ giáo viên để nhận access code</span></p>
+            <p className="lx-dialog-hint">Chưa có mã? <span>Liên hệ giáo viên để nhận mã kích hoạt</span></p>
             <button
               className="lx-dialog-signout"
               type="button"

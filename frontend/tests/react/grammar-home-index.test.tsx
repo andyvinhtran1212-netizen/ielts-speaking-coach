@@ -130,12 +130,12 @@ describe('Grammar Wiki home index', () => {
     );
   });
 
-  it('no match names the query; "Xoá" brings the index back', () => {
+  it('no match names the query; "Xóa" brings the index back', () => {
     render(<GrammarIndex groups={GROUPS} />);
     fireEvent.change(screen.getByLabelText('Tìm trong Grammar Wiki'), { target: { value: 'xyz' } });
     expect(screen.getByTestId('grammar-no-results').textContent).toContain('Không có bài nào khớp “xyz”.');
     expect(screen.queryByText(/0 bài/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Xoá' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa' }));
     expect(screen.getByTestId('grammar-tree')).toBeTruthy();
   });
 
