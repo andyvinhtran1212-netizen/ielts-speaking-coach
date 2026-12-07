@@ -59,7 +59,7 @@ describe('K-D52-S023: /404 and /error session-aware home links + /help link', ()
       expect(screen.getByRole('link', { name: 'Về trang chủ' }).getAttribute('href')).toBe('/');
     });
 
-    // Same-tab explicit sign-out event also resets to `/`.
+    // Storage event back to /home, then explicit sign-out event resets to /.
     localStorage.setItem(STORE_KEY, tokenPayload);
     act(() => {
       window.dispatchEvent(new StorageEvent('storage', { key: STORE_KEY, newValue: tokenPayload, storageArea: window.localStorage }));
@@ -106,7 +106,14 @@ describe('K-D52-S023: /404 and /error session-aware home links + /help link', ()
     expect(screen.getByRole('link', { name: 'Về trang chủ' }).getAttribute('href')).toBe('/');
   });
 
-  it('RouteError exposes "Báo lỗi này" -> /help and routes "Về trang chủ" by active Supabase session', async () => {
+  it('RouteError routes "Báo lỗi này" to /contact for guests and /help when signed in', async () => {
+    const guestError = Object.assign(new Error('guest-boom'), { digest: 'err-guest' });
+    const guestView = render(<RouteError error={guestError} reset={() => {}} />);
+    await act(async () => {});
+    expect(guestView.getByRole('link', { name: 'Về trang chủ' }).getAttribute('href')).toBe('/');
+    expect(guestView.getByRole('link', { name: 'Báo lỗi này' }).getAttribute('href')).toBe('/contact');
+    guestView.unmount();
+
     const reset = vi.fn();
     let authChangeListener: ((event: string, session: unknown) => void) | null = null;
     (window as any).getSupabase = () => ({
@@ -135,9 +142,18 @@ describe('K-D52-S023: /404 and /error session-aware home links + /help link', ()
       authChangeListener?.('SIGNED_OUT', null);
     });
     expect(screen.getByRole('link', { name: 'Về trang chủ' }).getAttribute('href')).toBe('/');
+    expect(screen.getByRole('link', { name: 'Báo lỗi này' }).getAttribute('href')).toBe('/contact');
   });
 
   it('GlobalError routes signed-in learners to /home while keeping / for guests', async () => {
+    const guestFrame = document.body.appendChild(document.createElement('iframe'));
+    const guestView = render(<GlobalError error={new Error('root-guest')} reset={() => {}} />, {
+      container: guestFrame.contentDocument!,
+    });
+    await act(async () => {});
+    expect(guestView.getByRole('link', { name: 'Về trang chủ' }).getAttribute('href')).toBe('/');
+    guestView.unmount();
+
     localStorage.setItem(STORE_KEY, JSON.stringify({
       access_token: jwt({ session_id: 'sid-global' }),
       expires_at: Math.floor(Date.now() / 1000) + 3600,

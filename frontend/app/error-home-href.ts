@@ -87,6 +87,15 @@ function hasPersistedSupabaseSession(tabStore: Storage | null, store: Storage | 
   return false;
 }
 
+function safeGetSupabase(): any {
+  try {
+    const getSb = (window as { getSupabase?: () => any }).getSupabase;
+    return typeof getSb === 'function' ? getSb() : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Resolves whether the current browser has an active learner session so error
  * and 404 screens route signed-in users back to `/home` instead of `/`.
@@ -94,8 +103,7 @@ function hasPersistedSupabaseSession(tabStore: Storage | null, store: Storage | 
 export async function detectSignedInSession(): Promise<boolean> {
   if (typeof window === 'undefined') return false;
   const tabStore = safeSessionStorage();
-  const getSb = (window as { getSupabase?: () => any }).getSupabase;
-  const sb = typeof getSb === 'function' ? getSb() : null;
+  const sb = safeGetSupabase();
   if (sb?.auth?.getSession) {
     try {
       const result = await sb.auth.getSession();
@@ -138,16 +146,20 @@ export function useSessionHomeHref(): ErrorHomeHref {
     };
     window.addEventListener('storage', onStorage);
 
-    const getSb = (window as { getSupabase?: () => any }).getSupabase;
-    const sb = typeof getSb === 'function' ? getSb() : null;
-    const sub = sb?.auth?.onAuthStateChange?.((_event: string, session: any) => {
-      checkSeq += 1;
-      if (!disposed) {
-        setHomeHref(
-          isUsableSession(session ?? null, tabStore, { requireExplicitExpiry: false }) ? '/home' : '/',
-        );
-      }
-    });
+    const sb = safeGetSupabase();
+    let sub: { data?: { subscription?: { unsubscribe?: () => void } } } | undefined;
+    try {
+      sub = sb?.auth?.onAuthStateChange?.((_event: string, session: any) => {
+        checkSeq += 1;
+        if (!disposed) {
+          setHomeHref(
+            isUsableSession(session ?? null, tabStore, { requireExplicitExpiry: false }) ? '/home' : '/',
+          );
+        }
+      });
+    } catch {
+      sub = undefined;
+    }
 
     return () => {
       disposed = true;

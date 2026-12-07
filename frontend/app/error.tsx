@@ -19,6 +19,7 @@ export default function RouteError({ error, reset }: { error: Error & { digest?:
   }, [error]);
 
   const code = referenceCode(error);
+  const reportHref = homeHref === '/home' ? '/help' : '/contact';
   return <main className={styles.page}>
     <section className={styles.card} aria-labelledby="route-error-title">
       <p className={styles.eyebrow}>Aver Learning · Khôi phục an toàn</p>
@@ -28,7 +29,7 @@ export default function RouteError({ error, reset }: { error: Error & { digest?:
       <div className={styles.actions}>
         <button className={styles.primary} type="button" onClick={reset}>Thử lại</button>
         <Link className={styles.secondary} href={homeHref}>Về trang chủ</Link>
-        <Link className={styles.secondary} href="/help">Báo lỗi này</Link>
+        <Link className={styles.secondary} href={reportHref}>Báo lỗi này</Link>
       </div>
     </section>
   </main>;
