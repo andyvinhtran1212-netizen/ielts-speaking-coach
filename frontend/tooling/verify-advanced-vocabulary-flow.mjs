@@ -179,7 +179,7 @@ await page.reload();
 await page.getByText('Chế độ xem lại').waitFor();
 await page.getByText('Nội dung tham khảo — không phải nơi nộp bài').waitFor();
 if (await page.locator('textarea').count()) throw new Error('Writing reference unexpectedly renders a submission field');
-await page.getByRole('button', { name: /Speaking Lab/ }).click();
+await page.getByRole('navigation', { name: 'Các phần của bài học' }).getByRole('button', { name: /Speaking Lab/ }).click();
 await page.getByText('Luyện nói riêng — không chấm mặc định').waitFor();
 if (await page.getByRole('button', { name: /ghi âm|micro|nộp bài/i }).count()) throw new Error('Reference-only Speaking exposes a recording/submission control');
 
