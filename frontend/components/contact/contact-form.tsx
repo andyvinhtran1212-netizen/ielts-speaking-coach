@@ -6,7 +6,10 @@
 // sit under their field and an error summary at the top takes focus. The button
 // is disabled while sending. A server failure keeps everything the visitor typed.
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  createContext, useContext, useEffect, useRef, useState,
+  type Dispatch, type FormEvent, type MutableRefObject, type ReactNode, type SetStateAction,
+} from 'react';
 
 import { Button, Notice, Select, TextArea, TextField } from '@/components/ui';
 import { postBrowserJsonAtWith } from '@/lib/browser-api';
@@ -17,6 +20,45 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 type Field = 'name' | 'email' | 'topic' | 'body';
 type Errors = Partial<Record<Field, string>>;
+type ContactValues = { name: string; email: string; topic: string; body: string; website: string };
+
+type ContactFormStore = {
+  values: ContactValues;
+  setValues: Dispatch<SetStateAction<ContactValues>>;
+  errors: Errors;
+  setErrors: Dispatch<SetStateAction<Errors>>;
+  failure: string | null;
+  setFailure: Dispatch<SetStateAction<string | null>>;
+  busy: boolean;
+  setBusy: Dispatch<SetStateAction<boolean>>;
+  sent: boolean;
+  setSent: Dispatch<SetStateAction<boolean>>;
+  mounted: MutableRefObject<boolean>;
+};
+
+const EMPTY_VALUES: ContactValues = { name: '', email: '', topic: '', body: '', website: '' };
+const ContactDraftContext = createContext<ContactFormStore | null>(null);
+
+/** Keeps /contact form state alive across PublicShell <-> LearnerShell swaps. */
+export function ContactDraftProvider({ children }: { children: ReactNode }) {
+  const [values, setValues] = useState<ContactValues>(EMPTY_VALUES);
+  const [errors, setErrors] = useState<Errors>({});
+  const [failure, setFailure] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  return (
+    <ContactDraftContext.Provider
+      value={{ values, setValues, errors, setErrors, failure, setFailure, busy, setBusy, sent, setSent, mounted }}
+    >
+      {children}
+    </ContactDraftContext.Provider>
+  );
+}
 
 const FIELD_ID: Record<Field, string> = {
   name: 'contact-name', email: 'contact-email', topic: 'contact-topic', body: 'contact-body',
@@ -37,19 +79,32 @@ type ContactFormProps = {
 };
 
 export function ContactForm({ headingLevel = 2, prefillBody, prefillSignal = 0 }: ContactFormProps = {}) {
-  const [values, setValues] = useState({ name: '', email: '', topic: '', body: '', website: '' });
-  const [errors, setErrors] = useState<Errors>({});
-  const [failure, setFailure] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState(false);
+  const shared = useContext(ContactDraftContext);
+  const [localValues, setLocalValues] = useState<ContactValues>(EMPTY_VALUES);
+  const [localErrors, setLocalErrors] = useState<Errors>({});
+  const [localFailure, setLocalFailure] = useState<string | null>(null);
+  const [localBusy, setLocalBusy] = useState(false);
+  const [localSent, setLocalSent] = useState(false);
+  const localMounted = useRef(true);
+  const values = shared ? shared.values : localValues;
+  const setValues = shared ? shared.setValues : setLocalValues;
+  const errors = shared ? shared.errors : localErrors;
+  const setErrors = shared ? shared.setErrors : setLocalErrors;
+  const failure = shared ? shared.failure : localFailure;
+  const setFailure = shared ? shared.setFailure : setLocalFailure;
+  const busy = shared ? shared.busy : localBusy;
+  const setBusy = shared ? shared.setBusy : setLocalBusy;
+  const sent = shared ? shared.sent : localSent;
+  const setSent = shared ? shared.setSent : setLocalSent;
+  const mounted = shared ? shared.mounted : localMounted;
   const summary = useRef<HTMLDivElement>(null);
-  const mounted = useRef(true);
   const [focusSummary, setFocusSummary] = useState(0);
 
   useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
+    if (shared) return undefined;
+    localMounted.current = true;
+    return () => { localMounted.current = false; };
+  }, [shared]);
   useEffect(() => {
     if (focusSummary > 0) summary.current?.focus();
   }, [focusSummary]);

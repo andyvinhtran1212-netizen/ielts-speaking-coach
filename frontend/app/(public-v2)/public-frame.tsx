@@ -10,6 +10,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 
 import { learnerInitials } from '@/app/(public-library)/library-frame';
+import { ContactDraftProvider } from '@/components/contact/contact-form';
 import type { LearnerUser } from '@/components/ui/shell/account-menu';
 import { LearnerShell } from '@/components/ui/shell/learner-shell';
 import { PublicShell } from '@/components/ui/shell/public-shell';
@@ -29,12 +30,15 @@ function Frame({ children }: { children: ReactNode }) {
     // noRedirect: an expired session (401) must leave a visitor reading public
     // legal/about/contact pages in the guest shell rather than bouncing to /login.
     getCurrentUser(abort.signal, { noRedirect: true }).then(
-      (me) => setProfile({
-        accountId,
-        displayName: me.display_name,
-        isAdmin: me.role === 'admin',
-        isInstructor: me.role === 'instructor' || me.role === 'admin',
-      }),
+      (me) => {
+        if (abort.signal.aborted || me.id !== accountId) return;
+        setProfile({
+          accountId,
+          displayName: me.display_name,
+          isAdmin: me.role === 'admin',
+          isInstructor: me.role === 'instructor' || me.role === 'admin',
+        });
+      },
       (error) => {
         if (abort.signal.aborted) return;
         if ((error as { status?: number } | null)?.status === 401) {
@@ -66,8 +70,10 @@ function Frame({ children }: { children: ReactNode }) {
 
 export function PublicV2Frame({ children }: { children: ReactNode }) {
   return (
-    <AuthProvider>
-      <Frame>{children}</Frame>
-    </AuthProvider>
+    <ContactDraftProvider>
+      <AuthProvider>
+        <Frame>{children}</Frame>
+      </AuthProvider>
+    </ContactDraftProvider>
   );
 }

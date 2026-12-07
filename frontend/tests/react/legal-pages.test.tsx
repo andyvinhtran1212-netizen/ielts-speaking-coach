@@ -34,28 +34,41 @@ const me = (over: object = {}) => ({
   flashcard_enabled: false, vocab_curated_enabled: false, ...over,
 });
 
-function setupAuth(session: unknown, reply: { status: number; body?: unknown }) {
+function setupAuth(
+  session: unknown,
+  replyOrHandler: { status: number; body?: unknown } | ((path: string, opts?: any) => Promise<unknown>),
+) {
   const calls: { path: string; opts: any }[] = [];
   const reportError = vi.fn();
   let redirectedTo: string | null = null;
+  let authListener: ((event: string, nextSession: unknown) => void) | null = null;
   Object.assign(window, {
     api: {
       getWith: vi.fn(async (path: string, _hdrs?: unknown, opts?: any) => {
         calls.push({ path, opts });
-        if (reply.status === 401 && !opts?.noRedirect) { redirectedTo = '/login'; return null; }
-        if (reply.status !== 200) throw Object.assign(new Error(`HTTP ${reply.status}`), { status: reply.status });
-        return reply.body;
+        if (typeof replyOrHandler === 'function') return replyOrHandler(path, opts);
+        if (replyOrHandler.status === 401 && !opts?.noRedirect) { redirectedTo = '/login'; return null; }
+        if (replyOrHandler.status !== 200) throw Object.assign(new Error(`HTTP ${replyOrHandler.status}`), { status: replyOrHandler.status });
+        return replyOrHandler.body;
       }),
     },
     aver: { reportError },
     getSupabase: () => ({
       auth: {
         getSession: async () => ({ data: { session } }),
-        onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+        onAuthStateChange: (cb: (event: string, nextSession: unknown) => void) => {
+          authListener = cb;
+          return { data: { subscription: { unsubscribe() { authListener = null; } } } };
+        },
       },
     }),
   });
-  return { calls, reportError, wasRedirected: () => redirectedTo };
+  return {
+    calls,
+    reportError,
+    wasRedirected: () => redirectedTo,
+    emitAuth: (event: string, nextSession: unknown) => authListener?.(event, nextSession),
+  };
 }
 
 describe.each(PAGES)('/$name', ({ Page, meta, h1 }) => {
@@ -152,7 +165,7 @@ describe('PublicV2Frame auth awareness (K-D52-S063)', () => {
     expect(screen.queryByRole('link', { name: 'Đổi vai trò: sang Quản trị' })).toBeNull();
 
     cleanup();
-    setupAuth({ user: { id: 'B', email: 'ad@example.com' } }, { status: 200, body: me({ role: 'admin', display_name: 'Quản Trị' }) });
+    setupAuth({ user: { id: 'B', email: 'ad@example.com' } }, { status: 200, body: me({ id: 'B', role: 'admin', display_name: 'Quản Trị' }) });
     render(<ContactPage />);
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
     fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: Quản Trị' }));
@@ -182,5 +195,70 @@ describe('PublicV2Frame auth awareness (K-D52-S063)', () => {
       'public-v2 frame: /auth/me failed',
       expect.objectContaining({ type: 'public_v2_frame_profile_failed' }),
     );
+  });
+
+  it('ignores mismatched me.id and late stale /auth/me responses across account switch', async () => {
+    nav.pathname = '/terms';
+    let resolveA!: (value: unknown) => void;
+    let resolveB!: (value: unknown) => void;
+    let count = 0;
+    const { emitAuth } = setupAuth({ user: { id: 'A', email: 'a@example.com' } }, async () => {
+      count += 1;
+      return new Promise((resolve) => {
+        if (count === 1) resolveA = resolve;
+        else resolveB = resolve;
+      });
+    });
+    render(<TermsPage />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    await act(async () => {
+      emitAuth('SIGNED_IN', { user: { id: 'B', email: 'b@example.com' } });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    // Late stale response for A arrives after switching to B: must not apply A's name/role.
+    await act(async () => {
+      resolveA(me({ id: 'A', role: 'admin', display_name: 'Admin A' }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(screen.queryByRole('button', { name: 'Tài khoản: Admin A' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: b@example.com' }));
+    expect(screen.queryByRole('link', { name: /Đổi vai trò/ })).toBeNull();
+
+    // Even if un-aborted response returns wrong me.id for B, refuse to apply name/role.
+    await act(async () => {
+      resolveB(me({ id: 'WRONG', role: 'admin', display_name: 'Wrong Admin' }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(screen.queryByRole('button', { name: 'Tài khoản: Wrong Admin' })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Đổi vai trò/ })).toBeNull();
+  });
+
+  it('preserves typed ContactForm values across PublicShell <-> LearnerShell auth transitions', async () => {
+    nav.pathname = '/contact';
+    let resolveMe!: (value: unknown) => void;
+    const { emitAuth } = setupAuth({ user: { id: 'A', email: 'bao@example.com' } }, () => new Promise((r) => { resolveMe = r; }));
+    render(<ContactPage />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(screen.getByRole('navigation', { name: 'Mục chính' })).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Họ tên'), { target: { value: 'Minh Anh' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'minhanh@example.com' } });
+    fireEvent.change(screen.getByLabelText('Chủ đề'), { target: { value: 'enrollment' } });
+    fireEvent.change(screen.getByLabelText('Nội dung'), { target: { value: 'Em cần hỗ trợ đăng ký lớp tối.' } });
+
+    await act(async () => {
+      resolveMe(me());
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    // Sign out from another tab: LearnerShell -> PublicShell swap must preserve entered draft.
+    await act(async () => {
+      emitAuth('SIGNED_OUT', null);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(screen.getByRole('navigation', { name: 'Khu công khai' })).toBeTruthy();
+    expect((screen.getByLabelText('Họ tên') as HTMLInputElement).value).toBe('Minh Anh');
+    expect((screen.getByLabelText('Email') as HTMLInputElement).value).toBe('minhanh@example.com');
+    expect((screen.getByLabelText('Chủ đề') as HTMLSelectElement).value).toBe('enrollment');
+    expect((screen.getByLabelText('Nội dung') as HTMLTextAreaElement).value).toBe('Em cần hỗ trợ đăng ký lớp tối.');
   });
 });
