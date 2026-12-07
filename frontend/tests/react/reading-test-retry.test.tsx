@@ -85,6 +85,8 @@ describe('K-D52-S045 /reading/test retry action on load failure', () => {
       '/api/reading/test?module=academic&limit=50&test_type=full',
       '/api/reading/test?module=academic&limit=50&test_type=full',
     ]);
+    const skillHubCalls = getWith.mock.calls.filter(([path]) => String(path).startsWith('/api/student/skill-hub'));
+    expect(skillHubCalls).toHaveLength(1);
   });
 
   it('aborts in-flight requests and ignores late responses across module change and account switch', async () => {
@@ -140,6 +142,7 @@ describe('K-D52-S045 /reading/test retry action on load failure', () => {
     rerender(<ReadingTestBehavior />);
     await act(async () => { await Promise.resolve(); });
     expect(signals).toHaveLength(3);
+    expect(signals[1].aborted).toBe(true);
     expect(screen.queryByText('Academic Only Test')).toBeNull();
 
     await act(async () => {
