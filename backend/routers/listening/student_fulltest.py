@@ -1228,7 +1228,8 @@ async def list_published_listening_tests(
         except Exception as exc:                                             # pragma: no cover
             logger.warning("[listening] attempts lookup failed: %s", exc)
 
-    user_latest_attempt_ids = _select_reviewable_latest_attempt_ids(
+    user_latest_attempt_ids = await run_in_threadpool(
+        _select_reviewable_latest_attempt_ids,
         submitted_candidates_by_test,
     )
 
