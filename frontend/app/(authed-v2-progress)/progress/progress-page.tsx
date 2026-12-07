@@ -26,6 +26,7 @@ import { getBrowserJson, patchBrowserJsonAt } from '@/lib/browser-api';
 import { contentVisibleLine, formatVnDate, normalizeMyCourses } from '@/lib/account-model.mjs';
 import {
   goalFromMe,
+  grammarRow,
   isContentExpired,
   isFeatureDisabled,
   listeningRow,
@@ -41,7 +42,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from './progress.module.css';
 
-type SkillId = 'speaking' | 'writing' | 'listening' | 'reading' | 'vocab';
+type SkillId = 'speaking' | 'writing' | 'listening' | 'reading' | 'vocab' | 'grammar';
 type RowState =
   | { kind: 'loading' }
   | { kind: 'ready'; facts: SkillFacts }
@@ -64,11 +65,13 @@ const SKILLS: readonly Skill[] = [
   { id: 'listening', name: 'Listening', path: '/api/listening/overview', query: null, build: listeningRow, href: liveHref({ href: '/listening', today: null }), linkLabel: 'Xem Listening' },
   { id: 'reading', name: 'Reading', path: '/api/student/skill-hub', query: { skill: 'reading' }, build: readingRow, href: liveHref({ href: SKILL_HUB_HREFS.reading, today: '/reading/test' }), linkLabel: 'Mở Reading' },
   { id: 'vocab', name: 'Từ vựng', path: '/api/quiz/progress', query: { skill_area: 'vocab' }, build: vocabRow, href: liveHref({ href: '/vocabulary/hub', today: null }), linkLabel: 'Xem Từ vựng' },
+  { id: 'grammar', name: 'Grammar', path: '/api/quiz/progress', query: { skill_area: 'grammar' }, build: grammarRow, href: liveHref({ href: '/quiz/progress?skill_area=grammar', today: '/grammar/exercises' }), linkLabel: 'Xem Grammar' },
 ];
 
+const TARGET_BAND_HINT = 'Mức band này dùng làm chuẩn tham chiếu khi hệ thống chấm bài và gợi ý mục tiêu luyện tập.';
 const BAND_OPTIONS = [{ value: '', label: 'Chưa đặt' }, ...START_BANDS.map((b) => ({ value: b, label: b }))];
 const INITIAL_ROWS: Record<SkillId, RowState> = {
-  speaking: { kind: 'loading' }, writing: { kind: 'loading' }, listening: { kind: 'loading' }, reading: { kind: 'loading' }, vocab: { kind: 'loading' },
+  speaking: { kind: 'loading' }, writing: { kind: 'loading' }, listening: { kind: 'loading' }, reading: { kind: 'loading' }, vocab: { kind: 'loading' }, grammar: { kind: 'loading' },
 };
 
 function SkillRow({ skill, state }: { skill: Skill; state: RowState }) {
@@ -148,6 +151,7 @@ function GoalBlock({ me }: { me: unknown }) {
           <div><dt>Band muốn đạt</dt><dd>{saved.band || 'Chưa đặt'}</dd></div>
           <div><dt>Ngày thi dự kiến</dt><dd>{formatVnDate(saved.examDate ? `${saved.examDate}T00:00:00+07:00` : null) ?? 'Chưa đặt'}</dd></div>
         </dl>
+        <p className={styles.hint}>{TARGET_BAND_HINT}</p>
       </>
     );
   }
@@ -155,7 +159,7 @@ function GoalBlock({ me }: { me: unknown }) {
   return (
     <>
       <div className={styles.fields}>
-        <Select label="Band muốn đạt" options={BAND_OPTIONS} value={band} onChange={(value) => { setBand(value); setNote(null); }} />
+        <Select label="Band muốn đạt" hint={TARGET_BAND_HINT} options={BAND_OPTIONS} value={band} onChange={(value) => { setBand(value); setNote(null); }} />
         <div className={styles.dateField}>
           <label htmlFor={dateId} className={styles.label}>Ngày thi dự kiến</label>
           <input
@@ -222,11 +226,7 @@ function ProgressContent({ accountId }: { accountId: string }) {
       const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (progress)');
       if (abort.signal.aborted) return;
       if (!ok) {
-        setRows({
-          speaking: { kind: 'error', expired: false }, writing: { kind: 'error', expired: false },
-          listening: { kind: 'error', expired: false }, reading: { kind: 'error', expired: false },
-          vocab: { kind: 'error', expired: false },
-        });
+        setRows(Object.fromEntries(SKILLS.map((skill) => [skill.id, { kind: 'error', expired: false }])) as Record<SkillId, RowState>);
         return;
       }
       await Promise.all([
@@ -269,7 +269,7 @@ function ProgressContent({ accountId }: { accountId: string }) {
           {SKILLS.map((skill) => <SkillRow key={skill.id} skill={skill} state={rows[skill.id]} />)}
         </ul>
         <p className={styles.hint}>
-          Band chỉ hiện khi có bài Speaking, Writing hoặc đề Reading đầy đủ đã chấm có band. Các bài luyện và Từ vựng hiện số câu đúng của lần gần nhất.
+          Band chỉ hiện khi có bài Speaking, Writing hoặc đề Reading đầy đủ đã chấm có band. Các bài luyện Nghe, Từ vựng và Grammar hiện số câu đúng của lần gần nhất.
         </p>
       </section>
 

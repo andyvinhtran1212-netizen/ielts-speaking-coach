@@ -13,6 +13,7 @@ import {
 } from '../lib/account-model.mjs';
 import {
   goalFromMe,
+  grammarRow,
   isContentExpired,
   isFeatureDisabled,
   listeningRow,
@@ -103,6 +104,12 @@ describe('progress model (FR-077)', () => {
     assert.equal(listeningRow({ programmes: [{ completed_form_count: 1 }], recent: [] }).warning, undefined);
     assert.deepEqual(vocabRow({ totals: { sessions: 0 }, recent_sessions: [] }), { done: 'Chưa luyện lượt nào', result: null });
     assert.equal(vocabRow({}), null);
+    assert.deepEqual(grammarRow({ totals: { sessions: 3 }, recent_sessions: [{ total_questions: 10, total_correct: 8 }] }), {
+      done: '3 lượt luyện',
+      result: 'Đúng 8 trên 10 câu',
+    });
+    assert.deepEqual(grammarRow({ totals: { sessions: 0 }, recent_sessions: [] }), { done: 'Chưa luyện lượt nào', result: null });
+    assert.equal(grammarRow({}), null);
     assert.deepEqual(readingRow({
       skill: 'reading',
       catalog: [{ group: 'test', label: 'Đề đầy đủ', count: 10, done: 3, href: '/reading/test' }],
