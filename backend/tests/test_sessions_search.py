@@ -454,3 +454,117 @@ def test_list_sessions_enriches_full_test_p1_id_and_redacts_sealed_sittings(monk
 
     assert by_id["mock-open-p1"].get("results_sealed") is None
     assert by_id["mock-open-p1"]["overall_band"] == 6.5
+
+
+def test_get_session_stats_redacts_sealed_mock_and_fails_closed_on_lookup_error(monkeypatch):
+    from services import mock_exam_service, study_day
+
+    class _StatsQueryBuilder:
+        def __init__(self, db, table_name):
+            self._db = db
+            self._table = table_name
+            self._cols = ""
+            self._in = []
+            self._gte = []
+            self._count = None
+
+        def select(self, cols="*", count=None, **_kwargs):
+            self._cols = cols
+            self._count = count
+            return self
+
+        def eq(self, *_args, **_kwargs):
+            return self
+
+        def gte(self, col, val):
+            self._gte.append((col, val))
+            return self
+
+        def in_(self, col, vals):
+            self._in.append((col, set(vals)))
+            return self
+
+        def order(self, *_args, **_kwargs):
+            return self
+
+        def limit(self, *_args, **_kwargs):
+            return self
+
+        def execute(self):
+            if self._table == "mock_exam_sittings":
+                if self._db.fail_sittings:
+                    raise RuntimeError("mock_exam_sittings unavailable")
+                rows = [
+                    r for r in self._db.sitting_rows
+                    if all(r.get(col) in vals for col, vals in self._in)
+                ]
+            else:
+                rows = [dict(r) for r in self._db.session_rows]
+            class _R:
+                pass
+            r = _R()
+            r.data = rows
+            r.count = len(rows)
+            return r
+
+    class _StatsClient:
+        def __init__(self, session_rows, sitting_rows, *, fail_sittings=False):
+            self.session_rows = session_rows
+            self.sitting_rows = sitting_rows
+            self.fail_sittings = fail_sittings
+
+        def table(self, name):
+            return _StatsQueryBuilder(self, name)
+
+    session_rows = [
+        {
+            "id": "s-regular", "user_id": "user-uuid-test", "started_at": "2026-12-05T10:00:00Z",
+            "mode": "practice", "part": 1, "topic": "Hometown", "sitting_id": None,
+            "band_fc": 6.0, "band_lr": 6.0, "band_gra": 6.0, "band_p": 6.0, "overall_band": 6.0,
+            "status": "completed",
+        },
+        {
+            "id": "s-mock-sealed", "user_id": "user-uuid-test", "started_at": "2026-12-06T10:00:00Z",
+            "mode": "test_full", "part": 1, "topic": "Mock", "sitting_id": "sit-sealed",
+            "band_fc": 8.0, "band_lr": 8.0, "band_gra": 8.0, "band_p": 8.0, "overall_band": 8.0,
+            "status": "completed",
+        },
+    ]
+
+    async def _fake_user(_authz):
+        return {"id": "user-uuid-test"}
+
+    monkeypatch.setattr(sessions_module, "get_supabase_user", _fake_user)
+    monkeypatch.setattr(study_day, "current_streak_for_user", lambda *_a, **_k: 2)
+
+    # Case 1: Sealed sitting -> redacts all bands + flags results_sealed + excludes from avg_band_30d
+    client_sealed = _StatsClient(session_rows, [{"id": "sit-sealed", "sealed": True}])
+    monkeypatch.setattr(sessions_module, "supabase_admin", client_sealed)
+    monkeypatch.setattr(mock_exam_service, "supabase_admin", client_sealed)
+    out_sealed = _run(sessions_module.get_session_stats(limit=10, authorization="Bearer x"))
+    by_id = {s["id"]: s for s in out_sealed["sessions"]}
+    assert out_sealed["summary"]["avg_band_30d"] == 6.0
+    assert by_id["s-regular"]["overall_band"] == 6.0
+    assert by_id["s-mock-sealed"]["results_sealed"] is True
+    for col in ("overall_band", "band_fc", "band_lr", "band_gra", "band_p"):
+        assert by_id["s-mock-sealed"][col] is None
+
+    # Case 2: Lookup failure -> fail-closed (keeps sitting sealed, never leaks 8.0)
+    client_err = _StatsClient(session_rows, [], fail_sittings=True)
+    monkeypatch.setattr(sessions_module, "supabase_admin", client_err)
+    monkeypatch.setattr(mock_exam_service, "supabase_admin", client_err)
+    out_err = _run(sessions_module.get_session_stats(limit=10, authorization="Bearer x"))
+    by_id_err = {s["id"]: s for s in out_err["sessions"]}
+    assert out_err["summary"]["avg_band_30d"] == 6.0
+    assert by_id_err["s-mock-sealed"]["results_sealed"] is True
+    assert by_id_err["s-mock-sealed"]["overall_band"] is None
+
+    # Case 3: Released sitting (sealed=False) -> surfaces 8.0 and includes in avg_band_30d
+    client_open = _StatsClient(session_rows, [{"id": "sit-sealed", "sealed": False}])
+    monkeypatch.setattr(sessions_module, "supabase_admin", client_open)
+    monkeypatch.setattr(mock_exam_service, "supabase_admin", client_open)
+    out_open = _run(sessions_module.get_session_stats(limit=10, authorization="Bearer x"))
+    by_id_open = {s["id"]: s for s in out_open["sessions"]}
+    assert out_open["summary"]["avg_band_30d"] == 7.0
+    assert by_id_open["s-mock-sealed"].get("results_sealed") is None
+    assert by_id_open["s-mock-sealed"]["overall_band"] == 8.0

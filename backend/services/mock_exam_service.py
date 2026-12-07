@@ -431,6 +431,22 @@ def sealed_sitting_ids(sitting_ids, *, db=None) -> set[str]:
     return {sid for sid in ids if sid not in unsealed}
 
 
+_SEALED_SESSION_BAND_COLS = ("overall_band", "band_fc", "band_lr", "band_gra", "band_p")
+
+
+def redact_sealed_session_rows(rows, sealed_sittings: set[str]) -> None:
+    """In-place redaction of graded band fields for rows linked to sealed sittings."""
+    if not rows or not sealed_sittings:
+        return
+    for row in rows:
+        sid = row.get("sitting_id")
+        if sid and str(sid) in sealed_sittings:
+            row["results_sealed"] = True
+            for band_col in _SEALED_SESSION_BAND_COLS:
+                if band_col in row:
+                    row[band_col] = None
+
+
 # C3 — statuses that mean "this student is ACTIVELY SEATED right now".
 # Deliberately NOT speaking_pending: that state waits on a viva appointment and
 # can legitimately last days, so blocking on it would lock a student out of an

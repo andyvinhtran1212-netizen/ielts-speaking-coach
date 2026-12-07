@@ -1053,6 +1053,7 @@ async def list_sessions(
         from services import mock_exam_service
 
         sealed_sittings = await asyncio.to_thread(mock_exam_service.sealed_sitting_ids, sitting_ids)
+        mock_exam_service.redact_sealed_session_rows(rows, sealed_sittings)
 
     for row in rows:
         if row.get("mode") == "test_full":
@@ -1061,12 +1062,6 @@ async def list_sessions(
             row["full_test_complete"] = bool(p1_id)
             if p1_id:
                 row["full_test_p1_id"] = p1_id
-        sid = row.get("sitting_id")
-        if sid and str(sid) in sealed_sittings:
-            row["results_sealed"] = True
-            for band_col in ("overall_band", "band_fc", "band_lr", "band_gra", "band_p"):
-                if band_col in row:
-                    row[band_col] = None
 
     if not paginated:
         return rows
@@ -1154,13 +1149,7 @@ async def get_session_stats(
         from services import mock_exam_service
 
         sealed_sittings = await asyncio.to_thread(mock_exam_service.sealed_sitting_ids, sitting_ids)
-        for row in sessions:
-            sid = row.get("sitting_id")
-            if sid and str(sid) in sealed_sittings:
-                row["results_sealed"] = True
-                for band_col in ("overall_band", "band_fc", "band_lr", "band_gra", "band_p"):
-                    if band_col in row:
-                        row[band_col] = None
+        mock_exam_service.redact_sealed_session_rows(sessions, sealed_sittings)
 
     if band_lookup_ok:
         bands = [

@@ -291,13 +291,9 @@ def _build_sessions_stats_with_days(
                 sealed_sittings = set(sitting_ids)
 
     if sealed_sittings:
-        for row in sessions:
-            sid = row.get("sitting_id")
-            if sid and str(sid) in sealed_sittings:
-                row["results_sealed"] = True
-                for band_col in ("overall_band", "band_fc", "band_lr", "band_gra", "band_p"):
-                    if band_col in row:
-                        row[band_col] = None
+        from services.mock_exam_service import redact_sealed_session_rows
+
+        redact_sealed_session_rows(sessions, sealed_sittings)
 
     if band_lookup_ok:
         bands = [
