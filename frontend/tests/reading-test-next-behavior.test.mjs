@@ -56,7 +56,8 @@ describe('/reading/test — native React behavior', () => {
 
   test('keeps module availability and all four render states truthful', () => {
     assert.match(BEHAVIOR, /value="academic">Academic/);
-    assert.doesNotMatch(BEHAVIOR, /general_training" disabled/);
+    // K-D52-S072 (TESTPOLICY-0057): retired .tsx disabled General Training option regex;
+    // #filter-module options (['', 'academic'], no disabled options) tested in tests/react/reading-test-meta-s072.test.tsx.
     assert.match(BEHAVIOR, /state\.status === 'loading'/);
     assert.match(BEHAVIOR, /Chưa có bài thi nào\./);
     assert.match(BEHAVIOR, /Không tải được danh sách bài thi\./);
