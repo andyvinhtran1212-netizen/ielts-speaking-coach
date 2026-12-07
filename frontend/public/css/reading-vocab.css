@@ -122,6 +122,27 @@
   background: var(--av-error-soft); color: var(--av-error);
   border: 1px solid var(--av-error); font-size: var(--av-fs-sm); text-align: left;
 }
+#state-error.rv-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av-space-3);
+}
+#state-error.rv-error > button {
+  min-height: 44px;
+  padding: var(--av-space-2) var(--av-space-4);
+  border: 1px solid var(--av-border-default);
+  border-radius: var(--av-radius-md);
+  background: var(--av-surface-card);
+  color: var(--av-text-primary);
+  font: inherit;
+  font-size: var(--av-fs-sm);
+  font-weight: var(--av-fw-semibold);
+  cursor: pointer;
+}
+#state-error.rv-error > button:hover { border-color: var(--av-primary); color: var(--av-primary); }
+#state-error.rv-error > button:focus-visible { outline: 2px solid var(--av-primary); outline-offset: 2px; }
 [hidden] { display: none !important; }
 
 /* ── Library: filters + card grid ──────────────────────────────────── */

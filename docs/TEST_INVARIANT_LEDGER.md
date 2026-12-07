@@ -962,3 +962,11 @@ One `.tsx` source-reading regex in `frontend/tests/admin-classes-progress.test.m
 | Removed assertion | Replacement (exercises `course_answer_report`) |
 |---|---|
 | `test_course_answer_report.py`: `inspect.getsource` check `"for a in first.values()"` | `test_time_totals_come_from_the_SAME_set_as_the_median` invokes `_report(...)` with an initial 200s attempt (`q0`), a 300s retry on `q0`, a 5s attempt (`q1`), and a 50s retired-`qid` attempt (`B01-retired`), asserting `answered == 2`, `active_sec == 185` (`IDLE_CUTOFF_SEC=180 + 5`), `idle_sec == 20`, and `median_sec == 200.0` (retries & retired `qid`s excluded) |
+
+## Reading full-test dependency & retry behavioral replacement — 2026-12-07 (K-D52-S045 / PR #2989)
+
+`frontend/tests/reading-test-next-behavior.test.mjs` previously asserted the literal dependency array `[accountKey, module]` in `reading-test-behavior.tsx` by regex. Under `K-D52-S045`, adding `retryToken` for the `#state-error` `"Thử lại"` action altered that dependency array, so the source-regex check was retired (`TESTPOLICY-0057`) and replaced by executable React component tests in `frontend/tests/react/reading-test-retry.test.tsx`:
+
+| Removed assertion | Replacement (renders `ReadingTestBehavior`) |
+|---|---|
+| `reading-test-next-behavior.test.mjs`: `assert.match(BEHAVIOR, /\[accountKey, module\]/)` | `reading-test-retry.test.tsx` renders `ReadingTestBehavior` across load failure -> `"Thử lại"` click (preserving `module=academic` and hiding raw error details), plus module filter switch and `authState.user` account switch verifying `AbortSignal.aborted` and stale late response isolation |
