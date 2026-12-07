@@ -1078,8 +1078,8 @@ def sync_writing_band_for_essay(essay_id: str) -> None:
         t1_id, t2_id = srow[0].get("essay_task1_id"), srow[0].get("essay_task2_id")
         if not t1_id or not t2_id:
             return  # need both tasks to weight the Writing band
-        from services import runtime_flags
-        if runtime_flags.is_enabled("mock_writing_blind_grading", default=True):
+        from services import essay_service as _es
+        if _es.is_mock_blind_trial_active():
             try:
                 est = (
                     supabase_admin.table("writing_essays")

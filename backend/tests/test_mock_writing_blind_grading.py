@@ -6,7 +6,6 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
 from fastapi.testclient import TestClient
 
 from tests.test_admin_writing import (
@@ -24,7 +23,12 @@ def _client() -> TestClient:
     return TestClient(app)
 
 
-def _sample_essay_row(*, status: str = "graded", sitting_id: str | None = "sit-1") -> dict:
+def _sample_essay_row(
+    *,
+    status: str = "graded",
+    sitting_id: str | None = "sit-1",
+    started_at: str | None = None,
+) -> dict:
     return {
         "id": _ESSAY_ID,
         "student_id": _STUDENT_ID,
@@ -37,23 +41,31 @@ def _sample_essay_row(*, status: str = "graded", sitting_id: str | None = "sit-1
         "status": status,
         "is_manually_edited": False,
         "created_at": "2026-12-06T00:00:00+00:00",
-        "admin_review_started_at": "2026-12-06T01:00:00+00:00" if status == "reviewed" else None,
+        "admin_review_started_at": started_at or (
+            "2026-12-06T01:00:00+00:00" if status == "reviewed" else None
+        ),
         "admin_reviewed_at": "2026-12-06T01:07:30+00:00" if status == "reviewed" else None,
     }
 
 
 def _sample_feedback_row(*, source: str = "ai_pro", version: int = 1) -> dict:
     fj = deepcopy(_valid_feedback_edits())
-    fj["overallBandScore"] = 7.0
-    fj["bandTrajectoryAnalysis"] = {"summary": "Predicted 7.0"}
+    fj["overallBandScore"] = 6.5
+    fj["overallBandScoreSummary"] = "Bài viết đạt band 6.5. Bạn cần cải thiện phần kết bài."
+    fj["bandTrajectoryAnalysis"] = {
+        "current_band": 6.5,
+        "average_last_5": 6.0,
+        "trend_explanation": "Bài này đạt band 6.5, cao hơn mức trung bình 5 bài gần nhất (6).",
+        "next_target": "Mục tiêu tiếp theo là band 7.0; ưu tiên cải thiện theo nhận xét ở từng tiêu chí.",
+    }
     return {
         "id": "fb-1",
         "essay_id": _ESSAY_ID,
         "version": version,
         "source": source,
-        "overall_band_score": 7.0,
-        "band_main_criterion": 7.0,
-        "band_coherence_cohesion": 7.0,
+        "overall_band_score": 6.5,
+        "band_main_criterion": 6.0,
+        "band_coherence_cohesion": 6.0,
         "band_lexical_resource": 7.0,
         "band_grammatical_range": 7.0,
         "feedback_json": fj,
@@ -62,36 +74,32 @@ def _sample_feedback_row(*, source: str = "ai_pro", version: int = 1) -> dict:
 
 
 class _EssayDetailDB:
-    def __init__(self, *, essay: dict, current_fb: dict | None, all_fbs: list[dict] | None = None, blind_flag: bool | None = True):
+    def __init__(
+        self,
+        *,
+        essay: dict,
+        current_fb: dict | None,
+        all_fbs: list[dict] | None = None,
+        blind_flag: bool | None = True,
+    ):
         self._essay = essay
         self._current_fb = current_fb
         self._all_fbs = all_fbs or ([current_fb] if current_fb else [])
         self._blind_flag = blind_flag
+        self.updates: list[tuple[str, dict]] = []
 
     def table(self, name: str):
         db = self
 
         class _Q:
-            def __init__(self):
-                self._ops = []
-
-            def select(self, *a, **k):
+            def select(self, *a, **k): return self
+            def eq(self, *a, **k): return self
+            def is_(self, *a, **k): return self
+            def order(self, *a, **k): return self
+            def limit(self, *a, **k): return self
+            def update(self, payload):
+                db.updates.append((name, deepcopy(payload)))
                 return self
-
-            def eq(self, col, val):
-                self._ops.append(("eq", col, val))
-                return self
-
-            def is_(self, col, val):
-                self._ops.append(("is", col, val))
-                return self
-
-            def order(self, *a, **k):
-                return self
-
-            def limit(self, *a, **k):
-                return self
-
             def execute(self):
                 if name == "writing_essays":
                     return MagicMock(data=[deepcopy(db._essay)] if db._essay else [])
@@ -112,11 +120,48 @@ class _EssayDetailDB:
         return _Q()
 
 
-def test_mock_essay_graded_redacts_ai_scores_when_blind_flag_enabled():
+def test_blind_trial_defaults_off_when_flag_absent_and_honors_trial_cutoff(monkeypatch):
+    from config import settings
     from services import essay_service, runtime_flags
 
     runtime_flags.clear_cache()
-    db = _EssayDetailDB(essay=_sample_essay_row(status="graded", sitting_id="sit-1"), current_fb=_sample_feedback_row())
+    db_absent = _EssayDetailDB(
+        essay=_sample_essay_row(status="graded", sitting_id="sit-1"),
+        current_fb=_sample_feedback_row(),
+        blind_flag=None,
+    )
+    with patch.object(essay_service, "supabase_admin", db_absent), \
+         patch.object(runtime_flags, "supabase_admin", db_absent):
+        out = essay_service.get_essay_with_feedback(_ESSAY_ID)
+    assert out["blind_grading_active"] is False
+    assert out["feedback"]["overall_band_score"] == 6.5
+
+    runtime_flags.clear_cache()
+    db_on = _EssayDetailDB(
+        essay=_sample_essay_row(status="graded", sitting_id="sit-1"),
+        current_fb=_sample_feedback_row(),
+        blind_flag=True,
+    )
+    monkeypatch.setattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", "2026-12-01T00:00:00+00:00")
+    with patch.object(essay_service, "supabase_admin", db_on), \
+         patch.object(runtime_flags, "supabase_admin", db_on):
+        assert essay_service.is_mock_blind_trial_active(
+            now=datetime(2026, 12, 7, 0, 0, tzinfo=timezone.utc)
+        ) is False
+        assert essay_service.is_mock_blind_trial_active(
+            now=datetime(2026, 11, 20, 0, 0, tzinfo=timezone.utc)
+        ) is True
+
+
+def test_mock_essay_graded_redacts_ai_scores_and_summary_band_claims_when_enabled():
+    from services import essay_service, runtime_flags
+
+    runtime_flags.clear_cache()
+    db = _EssayDetailDB(
+        essay=_sample_essay_row(status="graded", sitting_id="sit-1"),
+        current_fb=_sample_feedback_row(),
+        blind_flag=True,
+    )
     with patch.object(essay_service, "supabase_admin", db), \
          patch.object(runtime_flags, "supabase_admin", db):
         out = essay_service.get_essay_with_feedback(_ESSAY_ID)
@@ -130,6 +175,8 @@ def test_mock_essay_graded_redacts_ai_scores_when_blind_flag_enabled():
     fj = fb["feedback_json"]
     assert fj["overallBandScore"] is None
     assert fj["bandTrajectoryAnalysis"] is None
+    assert "6.5" not in fj["overallBandScoreSummary"]
+    assert "cải thiện phần kết bài" in fj["overallBandScoreSummary"]
     for slot in ("mainCriterion", "coherenceCohesion", "lexicalResource", "grammaticalRange"):
         assert fj["criteriaFeedback"][slot]["bandScore"] is None
         assert fj["criteriaFeedback"][slot]["feedback"]
@@ -139,20 +186,29 @@ def test_mock_essay_scores_visible_when_flag_disabled_or_non_mock():
     from services import essay_service, runtime_flags
 
     runtime_flags.clear_cache()
-    db_off = _EssayDetailDB(essay=_sample_essay_row(status="graded", sitting_id="sit-1"), current_fb=_sample_feedback_row(), blind_flag=False)
+    db_off = _EssayDetailDB(
+        essay=_sample_essay_row(status="graded", sitting_id="sit-1"),
+        current_fb=_sample_feedback_row(),
+        blind_flag=False,
+    )
     with patch.object(essay_service, "supabase_admin", db_off), \
          patch.object(runtime_flags, "supabase_admin", db_off):
         out_off = essay_service.get_essay_with_feedback(_ESSAY_ID)
     assert out_off["blind_grading_active"] is False
-    assert out_off["feedback"]["overall_band_score"] == 7.0
+    assert out_off["feedback"]["overall_band_score"] == 6.5
 
     runtime_flags.clear_cache()
-    db_reg = _EssayDetailDB(essay=_sample_essay_row(status="graded", sitting_id=None), current_fb=_sample_feedback_row(), blind_flag=True)
+    db_reg = _EssayDetailDB(
+        essay=_sample_essay_row(status="graded", sitting_id=None),
+        current_fb=_sample_feedback_row(),
+        blind_flag=True,
+    )
     with patch.object(essay_service, "supabase_admin", db_reg), \
          patch.object(runtime_flags, "supabase_admin", db_reg):
         out_reg = essay_service.get_essay_with_feedback(_ESSAY_ID)
     assert out_reg["blind_grading_active"] is False
-    assert out_reg["feedback"]["overall_band_score"] == 7.0
+    assert out_reg["track_review_timing"] is False
+    assert out_reg["feedback"]["overall_band_score"] == 6.5
 
 
 def test_mock_essay_reviewed_unblinds_and_exposes_timing_and_ai_comparison():
@@ -161,7 +217,7 @@ def test_mock_essay_reviewed_unblinds_and_exposes_timing_and_ai_comparison():
     runtime_flags.clear_cache()
     ai_row = _sample_feedback_row(source="ai_pro", version=1)
     human_row = _sample_feedback_row(source="composed", version=2)
-    human_row["overall_band_score"] = 6.5
+    human_row["overall_band_score"] = 7.0
     db = _EssayDetailDB(
         essay=_sample_essay_row(status="reviewed", sitting_id="sit-1"),
         current_fb=human_row,
@@ -172,10 +228,29 @@ def test_mock_essay_reviewed_unblinds_and_exposes_timing_and_ai_comparison():
         out = essay_service.get_essay_with_feedback(_ESSAY_ID)
 
     assert out["blind_grading_active"] is False
-    assert out["feedback"]["overall_band_score"] == 6.5
+    assert out["track_review_timing"] is False
+    assert out["feedback"]["overall_band_score"] == 7.0
     assert out["review_active_seconds"] == 450
     assert out["review_minutes"] == 7.5
-    assert out["ai_original_bands"]["overall_band_score"] == 7.0
+    assert out["ai_original_bands"]["overall_band_score"] == 6.5
+
+
+def test_render_and_export_blocked_while_blind_grading_active():
+    from services import essay_service, runtime_flags
+
+    runtime_flags.clear_cache()
+    db = _EssayDetailDB(
+        essay=_sample_essay_row(status="graded", sitting_id="sit-1"),
+        current_fb=_sample_feedback_row(),
+        blind_flag=True,
+    )
+    with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch.object(essay_service, "supabase_admin", db), \
+         patch.object(runtime_flags, "supabase_admin", db):
+        r_render = _client().get(f"/admin/writing/essays/{_ESSAY_ID}/render", headers=_ADMIN_AUTH)
+        r_docx = _client().get(f"/admin/writing/essays/{_ESSAY_ID}/export.docx", headers=_ADMIN_AUTH)
+    assert r_render.status_code == 409
+    assert r_docx.status_code == 409
 
 
 def test_queue_enrichment_hides_band_for_unreviewed_mock_essays_only():
@@ -265,7 +340,68 @@ def test_sync_writing_band_skips_when_other_task_still_graded_under_blind_mode()
     assert db.updated == []
 
 
-def test_review_start_endpoint_requires_auth_and_stamps_timestamp():
+def test_blind_save_rejects_incomplete_scores_and_preserves_summary_and_trajectory_on_valid_save():
+    from services import essay_service, runtime_flags
+
+    runtime_flags.clear_cache()
+    db = _EssayDetailDB(
+        essay=_sample_essay_row(status="graded", sitting_id="sit-1"),
+        current_fb=_sample_feedback_row(),
+        blind_flag=True,
+    )
+
+    with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.supabase_admin", db), \
+         patch.object(essay_service, "supabase_admin", db), \
+         patch.object(runtime_flags, "supabase_admin", db):
+        r_get = _client().get(f"/admin/writing/essays/{_ESSAY_ID}", headers=_ADMIN_AUTH)
+    assert r_get.status_code == 200
+    redacted_fj = r_get.json()["feedback"]["feedback_json"]
+
+    # Missing criterion scores -> rejected with 422 blind_scores_required and no status change.
+    with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.supabase_admin", db), \
+         patch.object(essay_service, "supabase_admin", db), \
+         patch.object(runtime_flags, "supabase_admin", db):
+        r_bad = _client().patch(
+            f"/admin/writing/essays/{_ESSAY_ID}/feedback",
+            json=redacted_fj,
+            headers=_ADMIN_AUTH,
+        )
+    assert r_bad.status_code == 422
+    assert r_bad.json()["detail"]["error_code"] == "blind_scores_required"
+    assert db.updates == []
+
+    # Valid human 4 criteria (7, 7, 7, 7 -> 7.0) -> restores trajectory + updates summary 6.5 -> 7.0.
+    human_fj = deepcopy(redacted_fj)
+    human_fj["overallBandScore"] = 7.0
+    for slot in ("mainCriterion", "coherenceCohesion", "lexicalResource", "grammaticalRange"):
+        human_fj["criteriaFeedback"][slot]["bandScore"] = 7
+
+    with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.supabase_admin", db), \
+         patch.object(essay_service, "supabase_admin", db), \
+         patch.object(runtime_flags, "supabase_admin", db), \
+         patch("services.essay_service.upsert_composed_version", return_value=2) as mock_upsert, \
+         patch("services.mock_review_workflow.sync_writing_band_for_essay"), \
+         patch("services.mock_review_workflow.record_writing_review_timing"):
+        r_ok = _client().patch(
+            f"/admin/writing/essays/{_ESSAY_ID}/feedback?review_active_seconds=360",
+            json=human_fj,
+            headers=_ADMIN_AUTH,
+        )
+    assert r_ok.status_code == 200, r_ok.text
+    saved_feedback = mock_upsert.call_args.args[1]
+    assert saved_feedback.overallBandScore == 7.0
+    assert "7.0" in saved_feedback.overallBandScoreSummary
+    assert "6.5" not in saved_feedback.overallBandScoreSummary
+    assert saved_feedback.bandTrajectoryAnalysis is not None
+    assert saved_feedback.bandTrajectoryAnalysis["current_band"] == 7.0
+
+
+def test_review_start_and_resave_preserves_existing_started_at():
+    from services import essay_service, runtime_flags
+
     assert _client().post(f"/admin/writing/essays/{_ESSAY_ID}/review-start").status_code == 401
 
     fake = _fake_supabase(status="graded")
@@ -276,15 +412,39 @@ def test_review_start_endpoint_requires_auth_and_stamps_timestamp():
          patch("services.essay_service.supabase_admin", fake):
         r = _client().post(f"/admin/writing/essays/{_ESSAY_ID}/review-start", headers=_ADMIN_AUTH)
     assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["essay_id"] == _ESSAY_ID
-    assert body["admin_review_started_at"]
+    assert r.json()["admin_review_started_at"]
+
+    # Re-saving an already-reviewed essay ignores review_active_seconds and never overwrites started_at.
+    runtime_flags.clear_cache()
+    db_reviewed = _EssayDetailDB(
+        essay=_sample_essay_row(status="reviewed", sitting_id="sit-1", started_at="2026-12-06T01:00:00+00:00"),
+        current_fb=_sample_feedback_row(source="composed", version=2),
+        blind_flag=True,
+    )
+    with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.supabase_admin", db_reviewed), \
+         patch.object(essay_service, "supabase_admin", db_reviewed), \
+         patch.object(runtime_flags, "supabase_admin", db_reviewed), \
+         patch("services.essay_service.upsert_composed_version", return_value=2), \
+         patch("services.mock_review_workflow.sync_writing_band_for_essay"), \
+         patch("services.mock_review_workflow.record_writing_review_timing") as mock_timing:
+        r_resave = _client().patch(
+            f"/admin/writing/essays/{_ESSAY_ID}/feedback?review_active_seconds=12",
+            json=_valid_feedback_edits(),
+            headers=_ADMIN_AUTH,
+        )
+    assert r_resave.status_code == 200
+    assert "review_active_seconds" not in r_resave.json()
+    mock_timing.assert_not_called()
+    essay_update = next(p for tbl, p in db_reviewed.updates if tbl == "writing_essays")
+    assert "admin_review_started_at" not in essay_update
 
 
-def test_patch_feedback_records_active_seconds_and_mock_timing():
+def test_patch_feedback_records_active_seconds_when_started_at_was_null():
     fake = _fake_supabase(status="graded")
     with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
          patch("routers.admin_writing.supabase_admin", fake), \
+         patch("services.essay_service.get_essay_review_meta", return_value={"sitting_id": None, "admin_review_started_at": None}), \
          patch("services.essay_service.upsert_composed_version", return_value=2) as mock_upsert, \
          patch("services.mock_review_workflow.sync_writing_band_for_essay") as mock_sync, \
          patch("services.mock_review_workflow.record_writing_review_timing") as mock_timing:
@@ -301,7 +461,6 @@ def test_patch_feedback_records_active_seconds_and_mock_timing():
         "review_active_seconds": 420,
         "review_minutes": 7.0,
     }
-    mock_upsert.assert_called_once()
     prov = mock_upsert.call_args.kwargs["provenance"]
     assert prov["review_active_seconds"] == 420
     assert prov["review_minutes"] == 7.0

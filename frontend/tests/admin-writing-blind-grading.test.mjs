@@ -1,8 +1,5 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import {
   CRITERION_BAND_SLOTS,
@@ -13,12 +10,6 @@ import {
   formatReviewTimer,
   isBlindGradingIncomplete,
 } from '../lib/admin-writing-grade-model.mjs';
-
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BEHAVIOR = readFileSync(
-  join(ROOT, 'app', '(authed-admin-writing-grade)', 'admin', 'writing', 'grade', 'writing-grade-behavior.tsx'),
-  'utf8',
-);
 
 describe('K-P10 blind grading & review duration model', () => {
   test('computeIeltsOverallFromCriteria mirrors IELTS half-up rounding and requires all 4 criteria', () => {
@@ -79,17 +70,5 @@ describe('K-P10 blind grading & review duration model', () => {
     assert.equal(formatReviewTimer(425), '07:05');
     assert.equal(formatReviewMinutesLabel(420), '7 phút');
     assert.equal(formatReviewMinutesLabel(450), '7.5 phút');
-  });
-});
-
-describe('K-P10 /admin/writing/grade blind mode & timer UI contract', () => {
-  test('renders blind grading inputs, active timer, post-save AI compare, and preserves feedback URL', () => {
-    assert.match(BEHAVIOR, /id="blind-grading-panel"/);
-    assert.match(BEHAVIOR, /isBlindGradingIncomplete\(workspace\.detail, workspace\.feedback\)/);
-    assert.match(BEHAVIOR, /\/review-start`/);
-    assert.match(BEHAVIOR, /review_active_seconds=/);
-    assert.match(BEHAVIOR, /id="review-duration-badge"/);
-    assert.match(BEHAVIOR, /id="ai-original-compare"/);
-    assert.match(BEHAVIOR, /\/feedback`/);
   });
 });

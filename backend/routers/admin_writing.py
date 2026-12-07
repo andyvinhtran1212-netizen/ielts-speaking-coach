@@ -11,6 +11,7 @@ inline, matching the established convention in routers/admin.py.
 from __future__ import annotations
 
 import asyncio
+import copy
 import io
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Optional
@@ -565,6 +566,21 @@ async def update_feedback(
     try:
         validated = WritingFeedback(**edits)
     except ValidationError as exc:
+        if isinstance(edits, dict) and not essay_service.has_explicit_four_criterion_bands(edits):
+            try:
+                meta = await asyncio.to_thread(essay_service.get_essay_review_meta, str(essay_id))
+                if meta.get("blind_grading_active"):
+                    raise HTTPException(
+                        422,
+                        detail={
+                            "error_code": "blind_scores_required",
+                            "message": "Chế độ chấm mù: cần nhập đủ 4 điểm tiêu chí (0–9) trước khi lưu.",
+                        },
+                    )
+            except HTTPException:
+                raise
+            except Exception:  # noqa: BLE001 — fall back to generic 422 when DB stub unavailable
+                pass
         raise HTTPException(422, detail={
             "error_code": "edits_invalid", "message": _EDITS_INVALID_MESSAGE,
             "errors": validation_error_details(exc),
@@ -584,9 +600,18 @@ async def update_feedback(
             ),
         )
 
-    # WRITINGBAND-0050: normalize BEFORE no-op detection so an unchanged
-    # resave repairs stale composed totals, but a canonical retry stays a no-op.
-    validated = essay_service.normalize_reviewed_feedback(validated)
+    review_meta = await asyncio.to_thread(
+        essay_service.get_essay_review_meta, str(essay_id), status=current_status,
+    )
+    blind_mode_active = bool(review_meta.get("blind_grading_active"))
+    if blind_mode_active and not essay_service.has_explicit_four_criterion_bands(edits):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "blind_scores_required",
+                "message": "Chế độ chấm mù: cần nhập đủ 4 điểm tiêu chí (0–9) trước khi lưu.",
+            },
+        )
 
     # BL-22 — "Lưu & duyệt" without edits re-sends the current feedback. That is
     # an approval, not an edit: no composed version, no "✏ Đã sửa" badge.
@@ -597,7 +622,43 @@ async def update_feedback(
         .limit(1)
         .execute()
     ).data or [{}]
-    edited = not essay_service.feedback_unchanged(current[0].get("feedback_json"), validated)
+    current_fj = current[0].get("feedback_json")
+
+    if blind_mode_active and isinstance(current_fj, dict):
+        merged_edits = copy.deepcopy(edits)
+        if (
+            merged_edits.get("bandTrajectoryAnalysis") is None
+            and current_fj.get("bandTrajectoryAnalysis") is not None
+        ):
+            merged_edits["bandTrajectoryAnalysis"] = copy.deepcopy(
+                current_fj["bandTrajectoryAnalysis"]
+            )
+        redacted_summary = essay_service._redact_summary_text(
+            current_fj.get("overallBandScoreSummary")
+        )
+        submitted_summary = merged_edits.get("overallBandScoreSummary")
+        if (
+            isinstance(current_fj.get("overallBandScoreSummary"), str)
+            and submitted_summary in (redacted_summary, essay_service._BLIND_SUMMARY_PLACEHOLDER)
+        ):
+            merged_edits["overallBandScoreSummary"] = current_fj["overallBandScoreSummary"]
+        if current_fj.get("overallBandScore") is not None:
+            # Seed model's original band so align_overall_band_feedback() detects
+            # band changes against the human's 4 criterion bands and updates summary/trajectory.
+            merged_edits["overallBandScore"] = current_fj["overallBandScore"]
+        try:
+            validated = WritingFeedback(**merged_edits)
+        except ValidationError as exc:
+            raise HTTPException(422, detail={
+                "error_code": "edits_invalid", "message": _EDITS_INVALID_MESSAGE,
+                "errors": validation_error_details(exc),
+            })
+
+    # WRITINGBAND-0050: normalize BEFORE no-op detection so an unchanged
+    # resave repairs stale composed totals, but a canonical retry stays a no-op.
+    validated = essay_service.normalize_reviewed_feedback(validated)
+
+    edited = not essay_service.feedback_unchanged(current_fj, validated)
 
     # GV-1c: the human edit becomes a COMPOSED version (single source of truth =
     # current_version), NOT the legacy admin_edits_json overlay. First edit on an
@@ -606,7 +667,9 @@ async def update_feedback(
     # raises 409 from here.
     active_seconds = (
         review_active_seconds
-        if isinstance(review_active_seconds, int) and not isinstance(review_active_seconds, bool)
+        if current_status == "graded"
+        and isinstance(review_active_seconds, int)
+        and not isinstance(review_active_seconds, bool)
         else None
     )
     now_dt = datetime.now(timezone.utc)
@@ -627,7 +690,7 @@ async def update_feedback(
     # give a per-essay trail without joining writing_feedback. An approval
     # leaves them as they are (an earlier real edit keeps its badge).
     essay_update = {"admin_reviewed_at": now_iso, "status": "reviewed"}
-    if active_seconds is not None:
+    if active_seconds is not None and not review_meta.get("admin_review_started_at"):
         essay_update["admin_review_started_at"] = (
             now_dt - timedelta(seconds=active_seconds)
         ).isoformat()

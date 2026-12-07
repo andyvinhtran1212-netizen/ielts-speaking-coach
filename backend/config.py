@@ -356,6 +356,12 @@ class Settings(BaseSettings):
     # supports verbose_json word timestamps.
     SPEAKING_WORD_TIMESTAMPS_ENABLED: bool = False
 
+    # D-054 (K-P10): optional ISO-8601 end cutoff for the 2-week mock Writing
+    # blind-grading trial (default None = off unless runtime_flags
+    # 'mock_writing_blind_grading' is enabled; once past cutoff, blind trial
+    # stops automatically).
+    MOCK_WRITING_BLIND_TRIAL_UNTIL: Optional[str] = None
+
     # FE migration plan Phase 0 (B2) — deterministic provider fixture mode.
     # "real" (default) calls Whisper/Claude/Azure exactly as today. "fixture"
     # replaces the SPEAKING pipeline's provider calls (STT, grader,

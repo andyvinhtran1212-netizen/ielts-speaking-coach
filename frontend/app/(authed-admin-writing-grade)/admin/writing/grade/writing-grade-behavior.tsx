@@ -348,7 +348,7 @@ export function AdminWritingGradeBehavior() {
         setReviewSeconds(
           typeof detail.review_active_seconds === 'number' ? detail.review_active_seconds : 0,
         );
-        if ((detail.track_review_timing || detail.sitting_id) && detail.status === 'graded') {
+        if (detail.track_review_timing && detail.status === 'graded') {
           void window.api
             .post(`/admin/writing/essays/${encodeURIComponent(essayId)}/review-start`, {})
             .catch((caught) => console.debug('[admin-writing-grade] review-start skipped', caught));
@@ -381,7 +381,7 @@ export function AdminWritingGradeBehavior() {
 
   const trackReviewTimer = Boolean(
     workspace
-    && (workspace.detail.track_review_timing || workspace.detail.sitting_id)
+    && workspace.detail.track_review_timing
     && workspace.detail.status === 'graded',
   );
   useEffect(() => {
@@ -429,7 +429,9 @@ export function AdminWritingGradeBehavior() {
     let written = false;
     updateWorkspace((current) => ({ ...current, saveState: 'pending' }));
     try {
-      const trackTiming = Boolean(workspace.detail.track_review_timing || workspace.detail.sitting_id);
+      const trackTiming = Boolean(
+        workspace.detail.track_review_timing && workspace.detail.status === 'graded',
+      );
       const activeSecs = Math.max(0, Math.min(86400, Math.round(reviewSeconds)));
       const feedbackBaseUrl = `/admin/writing/essays/${encodeURIComponent(essayId)}/feedback`;
       const feedbackUrl = trackTiming
@@ -621,8 +623,22 @@ export function AdminWritingGradeBehavior() {
           {navigation.source !== 'direct' ? <a id="btn-back-queue" className="btn" href={returnHref}>{navigation.source === 'instructor' ? '← Hàng chờ giảng viên' : '← Quay lại queue'}</a> : null}
           <button id="btn-save" className={`btn ${dirty ? 'btn-dirty' : 'btn-primary'}`} type="button" disabled={!actions.canSave} onClick={() => void saveAll()}>💾 Lưu &amp; duyệt{dirty ? ' *' : ''}</button>
           {navigation.source === 'queue' ? <button id="btn-save-next" className="btn btn-primary" type="button" disabled={!actions.canSave} onClick={() => void saveNext()}>💾 {queue?.nextId ? 'Lưu & bài kế' : 'Lưu & về queue'}</button> : null}
-          <button id="btn-copy" className="btn" type="button" onClick={() => void copyFeedback()}>📋 Sao chép</button>
-          <button id="btn-download" className="btn" type="button" onClick={() => void downloadDocx()}>⬇ Tải .docx</button>
+          <button
+            id="btn-copy"
+            className="btn"
+            type="button"
+            disabled={blindActive}
+            title={blindActive ? 'Chế độ chấm mù: nhập đủ 4 điểm tiêu chí và lưu trước khi sao chép.' : undefined}
+            onClick={() => void copyFeedback()}
+          >📋 Sao chép</button>
+          <button
+            id="btn-download"
+            className="btn"
+            type="button"
+            disabled={blindActive}
+            title={blindActive ? 'Chế độ chấm mù: nhập đủ 4 điểm tiêu chí và lưu trước khi tải .docx.' : undefined}
+            onClick={() => void downloadDocx()}
+          >⬇ Tải .docx</button>
           <button id="btn-regrade" className="btn btn-warn" type="button" onClick={() => { if (!dirty || window.confirm('Regrade sẽ XÓA chỉnh sửa chưa lưu. Tiếp tục?')) setRegradeOpen(true); }}>🔄 Chấm lại</button>
           <label id="hide-subbands-wrap" className="hide-subbands-toggle"><input type="checkbox" checked={hideScores} onChange={(event) => setHideScores(event.target.checked)} /> Ẩn điểm</label>
           {tier !== 'instructor' ? <button id="btn-deliver" className="btn btn-success" type="button" disabled={!actions.canDeliver} onClick={() => void deliver()}>✓ Trả bài cho học viên</button> : null}

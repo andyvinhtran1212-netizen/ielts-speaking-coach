@@ -1420,7 +1420,7 @@ aver-admin-chrome[embed] .grade-tabs {
   padding: 0.4rem 0.5rem;
   border-radius: var(--av-radius-md, 6px);
   border: 1px solid var(--av-border-default);
-  background: var(--av-surface-base);
+  background: var(--av-surface-sunken);
   color: var(--av-text-primary);
   font-size: var(--av-fs-sm);
 }
