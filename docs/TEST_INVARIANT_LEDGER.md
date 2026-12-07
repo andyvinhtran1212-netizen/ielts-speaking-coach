@@ -978,3 +978,11 @@ One `.tsx` source-reading regex in `frontend/tests/admin-classes-progress.test.m
 | Removed assertion | Replacement (executes `resolveSpeakingHistoryAction` & renders `SpeakingStats`) |
 |---|---|
 | `speaking-session-result-native-route.test.mjs`: `assert.match(STATS, /href="\/result\?id=\$\{encodeURIComponent\(s\.id\)\}"/)` | `frontend/tests/speaking-stats.test.mjs` (`buildFullTestP1Map`, `resolveSpeakingHistoryAction`), `frontend/tests/speaking-session-result-native-route.test.mjs` (direct `resolveSpeakingHistoryAction` assertions), and `frontend/tests/react/speaking-history-and-failed-row.test.tsx` (renders `<SpeakingShell /><SpeakingStats />` and verifies `#history-tbody` rendered anchor `href` values for `practice`, complete 3-part `test_full`, legacy/partial `test_full`, and sealed mock rows) |
+
+## Admin Writing hub card deduplication & queue naming behavioral replacement — 2026-12-07 (K-D52-S101)
+
+`frontend/tests/admin-writing-next-behavior.test.mjs` previously asserted `10` cards in `admin/writing/page.tsx` including the duplicate `"Workspace chấm bài"` card pointing to `/admin/writing/queue`, and `frontend/tests/admin-writing-instructor-queue-next-behavior.test.mjs` matched `"Hàng đợi Instructor"` in the hub card. Under `K-D52-S101`, the duplicate `"Workspace chấm bài"` card was removed (leaving `9` unique destination cards) and `"Hàng đợi Instructor"` was renamed `"Hàng chờ giáo viên"` in both `admin/writing/page.tsx` and `aver-admin-chrome.js`. Per `TESTPOLICY-0057`, the `.tsx` count/duplicate-card regexes were retired and replaced by executable React DOM assertions in `frontend/tests/react/admin-writing-hub-s101.test.tsx`:
+
+| Retired assertion | Replacement (renders `AdminWritingPage`) |
+|---|---|
+| `admin-writing-next-behavior.test.mjs`: `10` `href:` / `status: 'Quản lý'` regex counts and `Workspace chấm bài` regex; `admin-writing-instructor-queue-next-behavior.test.mjs`: `Hàng đợi Instructor` hub regex | `frontend/tests/react/admin-writing-hub-s101.test.tsx` renders `<AdminWritingPage />` and asserts 9 unique `a.wth-card[href]` cards, a single `/admin/writing/queue` card (`"Hàng chờ chấm"`), `"Hàng chờ giáo viên"` -> `/admin/writing/instructor-queue`, and zero `"Workspace chấm bài"` / `"Hàng đợi Instructor"` |

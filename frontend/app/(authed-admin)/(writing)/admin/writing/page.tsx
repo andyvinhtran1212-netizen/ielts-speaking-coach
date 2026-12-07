@@ -28,10 +28,9 @@ const groups = [
     title: 'Kiểm soát chất lượng',
     description: 'Đưa bài qua đúng lane, xử lý yêu cầu chấm lại và chỉ phát feedback đã được kiểm tra.',
     items: [
-      { title: 'Hàng chờ chấm', detail: 'Duyệt · Chấm · Trả bài', href: '/admin/writing/queue', status: 'Quản lý', statusClass: 'is-live' },
+      { title: 'Hàng chờ chấm', detail: 'Duyệt · Chấm · Trả bài · Workspace 13 phần', href: '/admin/writing/queue', status: 'Quản lý', statusClass: 'is-live' },
       { title: 'Yêu cầu chấm lại', detail: 'Duyệt yêu cầu · Đối chiếu quyết định', href: '/admin/writing/regrade-requests', status: 'Quản lý', statusClass: 'is-live' },
-      { title: 'Hàng đợi Instructor', detail: 'Nhận bài chấm · Đối chiếu người phụ trách', href: '/admin/writing/instructor-queue', status: 'Quản lý', statusClass: 'is-live' },
-      { title: 'Workspace chấm bài', detail: 'Chọn bài từ hàng chờ · Mở workspace 13 phần', href: '/admin/writing/queue', status: 'Quản lý', statusClass: 'is-live' },
+      { title: 'Hàng chờ giáo viên', detail: 'Nhận bài chấm · Đối chiếu người phụ trách', href: '/admin/writing/instructor-queue', status: 'Quản lý', statusClass: 'is-live' },
     ],
   },
   {
