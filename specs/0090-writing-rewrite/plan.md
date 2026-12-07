@@ -24,7 +24,11 @@
   - `writing_rewrite_verifier.py` (thuần Python, deterministic):
     1. Kiểm trích dẫn (`FR-007`): chuẩn hoá văn bản (Unicode NFC, hạ chữ thường, gom khoảng trắng, bỏ dấu câu biên); nếu item nhãn `đã xử lý` không có `quote` khớp trong `rewrite_text`, ép nhãn xuống `còn`.
     2. Kiểm trùng 8 từ (`FR-008`): sinh tập 8-gram từ của `rewrite_text`, đối chiếu với `improvedEssay` và tất cả câu viết lại trong `sentenceRewrites` (nếu có); trả `overlap_flagged: bool` và `overlap_matches: list[str]` để gắn `"trùng bản sửa"`.
-  - `writing_rewrite_service.py`: kiểm điều kiện `WRITING_REWRITE_ENABLED` + quyền sở hữu `delivered` essay (gồm `is_self_practice`, loại trừ `sitting_id IS NOT NULL`), kiểm giới hạn 140 từ, giữ suất nguyên tử (3/đoạn, 5/ngày `Asia/Saigon`, idempotent `request_id`), bọc `ai_budget` + gọi `WRITING_FLASH_MODEL` với schema JSON chặt + `temperature <= 0.2`, hậu kiểm deterministic, ghi `ai_usage_logger`, commit hoặc nhả suất khi AI lỗi.
+  - `writing_rewrite_service.py`:
+    1. Kiểm điều kiện `WRITING_REWRITE_ENABLED` + quyền sở hữu `delivered` essay (gồm `is_self_practice`, loại trừ `sitting_id IS NOT NULL`) và giới hạn `140` từ.
+    2. **Cổng dự toán cận trên trước mọi lời gọi (`FR-010`):** dựng đầy đủ `input_text` (system prompt + đoạn gốc + nhận xét gắn đoạn + `rewrite_text`), ấn định `max_output_tokens`, `thinking_tokens`, và `max_attempts_per_turn = 1` (không retry/fallback ngầm sau dispatch); gọi `ai_budget.estimate_or_none(...)` rồi nhân `max_attempts_per_turn`. Nếu kết quả là `None` hoặc `> WRITING_REWRITE_MAX_USD_PER_TURN` (`0.03`), từ chối fail-closed ngay (`0` lời gọi nhà cung cấp).
+    3. **Tách hạn mức hoàn tất (3/đoạn, 5/ngày `Asia/Saigon`) khỏi đặt chỗ lượt có thể tính phí (`FR-009`):** dưới `pg_advisory_xact_lock` theo `user_id`, kiểm cả hạn mức hoàn tất lẫn trần lượt có thể tính phí (`WRITING_REWRITE_MAX_BILLABLE_PER_PARAGRAPH` / `WRITING_REWRITE_MAX_BILLABLE_PER_DAY`) và **commit bản ghi `writing_paragraph_rewrite_attempts` (`request_id`, `status = 'in_flight'`) trước khi mở HTTP/SDK tới Gemini**. Request song song cùng `(essay_id, paragraph_index)` hoặc trùng `request_id` bị chặn/trả trạng thái hiện hành (`0` lời gọi song song).
+    4. Bọc gọi AI trong `ai_budget.guard(...)` dùng `settings.WRITING_FLASH_MODEL` (`temperature <= 0.2`), cấm auto-retry khi timeout; nếu timeout/không rõ trạng thái từ xa, chốt bản ghi attempt thành `timed_out` (không tiêu suất hoàn tất `3/5` nhưng tính vào trần có thể tính phí để ngăn vòng lặp retry tốn tiền), ghi `ai_usage_logger` (`feature = "writing_paragraph_rewrite"`), và trả nháp giữ nguyên cho UI. Khi thành công: chạy `writing_rewrite_verifier.py`, ghi bản ghi `writing_paragraph_rewrites` và chốt attempt `succeeded` trong cùng bước đối soát.
 - **Backend routers:**
   - `backend/routers/writing_student.py` (hoặc router tách nhỏ `writing_rewrite.py` gắn tiền tố `/api/writing`): `GET /api/writing/my-essays/{essay_id}/rewrites` (trả danh sách đoạn đã tách, nhận xét gắn từng đoạn, `"nhận xét chung"`, lịch sử viết lại, số suất đoạn & ngày còn lại) và `POST /api/writing/my-essays/{essay_id}/rewrites` (nộp `paragraph_index`, `rewrite_text`, `request_id`).
   - Đường đọc cho giáo viên/staff (`resolve_staff_scope`): `GET /api/instructor/essays/{essay_id}/rewrites` (hoặc endpoint tương đương trong router `instructor`/`admin_writing`) trả thống kê số lượt, nhãn đã xử lý / còn / lỗi mới và cờ `"trùng bản sửa"` ở mức chỉ đọc.
@@ -37,14 +41,27 @@
 ### 1. Migration `482` (`backend/migrations/482_writing_paragraph_rewrites.sql`, block `G12`)
 
 - Đăng ký số `482` trong `backend/migrations/register.tsv` (`480` đã dùng cho `SCOREPAIR-0102`, `481` dành cho `G12-C03b`).
-- Bảng `public.writing_paragraph_rewrites`:
+- Hai bảng tách bạch (hoặc bảng hoàn tất + bảng đặt chỗ attempt trong `482_writing_paragraph_rewrites.sql`) để tách **hạn mức hoàn tất** (`3`/đoạn, `5`/ngày `Asia/Saigon`) khỏi **đặt chỗ lượt có thể tính phí** (`in_flight` / `succeeded` / `failed` / `timed_out` theo `request_id`):
+  1. `public.writing_paragraph_rewrite_attempts`:
+     - `request_id uuid PRIMARY KEY`
+     - `essay_id uuid NOT NULL REFERENCES public.writing_essays(id) ON DELETE CASCADE`
+     - `user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE`
+     - `paragraph_index integer NOT NULL CHECK (paragraph_index >= 1)`
+     - `status text NOT NULL CHECK (status IN ('in_flight','succeeded','failed','timed_out'))`
+     - `quota_date date NOT NULL`
+     - `estimated_upper_bound_usd numeric(14,6) NOT NULL`
+     - `lease_expires_at timestamptz NOT NULL`
+     - `rewrite_id uuid` (liên kết `writing_paragraph_rewrites.id` khi `succeeded`)
+     - `created_at timestamptz NOT NULL DEFAULT now()`, `updated_at timestamptz NOT NULL DEFAULT now()`
+     - Partial unique index `uq_writing_rewrite_in_flight ON public.writing_paragraph_rewrite_attempts (user_id, essay_id, paragraph_index) WHERE status = 'in_flight'` (cấm gọi AI song song trên cùng đoạn).
+  2. `public.writing_paragraph_rewrites`:
   - `id uuid PRIMARY KEY DEFAULT gen_random_uuid()`
   - `essay_id uuid NOT NULL REFERENCES public.writing_essays(id) ON DELETE CASCADE`
   - `student_id uuid NOT NULL REFERENCES public.students(id) ON DELETE CASCADE`
   - `user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE`
   - `paragraph_index integer NOT NULL CHECK (paragraph_index >= 1)`
   - `attempt_number integer NOT NULL CHECK (attempt_number >= 1)`
-  - `request_id uuid NOT NULL`
+  - `request_id uuid NOT NULL UNIQUE REFERENCES public.writing_paragraph_rewrite_attempts(request_id)`
   - `source_paragraph_text text NOT NULL`
   - `rewrite_text text NOT NULL`
   - `word_count integer NOT NULL CHECK (word_count BETWEEN 1 AND 140)`
@@ -55,12 +72,11 @@
   - `quota_date date NOT NULL` (ngày `Asia/Saigon` tại lúc gửi)
   - `created_at timestamptz NOT NULL DEFAULT now()`
 - Ràng buộc & chỉ mục:
-  - `UNIQUE (request_id)` (hoặc `UNIQUE (user_id, request_id)`) bảo đảm idempotency khi double-submit/retry.
   - `UNIQUE (essay_id, paragraph_index, attempt_number)` và index `(user_id, quota_date)` để đếm nguyên tử dưới lock hàng/advisory xact lock (`pg_advisory_xact_lock` theo `user_id`).
 - Bảo mật & xoá tài khoản:
-  - `ALTER TABLE public.writing_paragraph_rewrites ENABLE ROW LEVEL SECURITY;`
-  - `REVOKE ALL ON TABLE public.writing_paragraph_rewrites FROM PUBLIC, anon, authenticated;` (backend dùng `service_role` qua RPC/FastAPI).
-  - Cập nhật `backend/services/account_data_inventory.py` để phản ánh bảng `writing_paragraph_rewrites` trong luồng export và xoá tài khoản (`ACCOUNTDATA-0100`).
+  - `ALTER TABLE public.writing_paragraph_rewrite_attempts ENABLE ROW LEVEL SECURITY;` và `ALTER TABLE public.writing_paragraph_rewrites ENABLE ROW LEVEL SECURITY;`
+  - `REVOKE ALL ON TABLE public.writing_paragraph_rewrite_attempts, public.writing_paragraph_rewrites FROM PUBLIC, anon, authenticated;` (backend dùng `service_role` qua RPC/FastAPI).
+  - Cập nhật `backend/services/account_data_inventory.py` để phản ánh cả hai bảng mới trong luồng export và xoá tài khoản (`ACCOUNTDATA-0100`).
 
 ### 2. Hợp đồng cấu hình & API
 
@@ -70,6 +86,8 @@
   - `WRITING_REWRITE_MAX_PER_PARAGRAPH: int = 3`
   - `WRITING_REWRITE_DAILY_LIMIT: int = 5`
   - `WRITING_REWRITE_MAX_USD_PER_TURN: float = 0.03`
+  - `WRITING_REWRITE_MAX_BILLABLE_PER_PARAGRAPH: int = 5`
+  - `WRITING_REWRITE_MAX_BILLABLE_PER_DAY: int = 8`
 - Hợp đồng API sinh tự động sang `frontend/types/api.d.ts` qua OpenAPI typegen trong `G12-B03`.
 - Source of truth: kết quả đối chiếu, trạng thái `overlap_flagged`, đếm lượt đoạn/ngày đều tính và lưu tại backend/Postgres; nháp đang gõ trước khi bấm gửi giữ ở trình duyệt (`localStorage` theo `essay_id` + `paragraph_index`), không ghi đè dữ liệu đã gửi.
 
@@ -94,7 +112,10 @@
 
 ## Verification strategy
 
-- **Unit & deterministic contract tests (`G12-B02`):** kiểm chứng chia đoạn, gắn nhận xét & rơi về `"nhận xét chung"`, hạ nhãn `đã xử lý -> còn` khi câu trích không có trong `rewrite_text`, bắt trùng >= 8 từ liên tiếp với cả `improvedEssay` và `sentenceRewrites`, chặn > 140 từ, không trừ credit, `0` AI call khi hết lượt 3/đoạn hoặc 5/ngày `Asia/Saigon`, hoàn suất khi AI lỗi, và không lẫn với `WRITING_SELF_PRACTICE_DAILY_LIMIT = 3`.
+- **Unit & deterministic contract tests (`G12-B02`):**
+  - kiểm chứng chia đoạn, gắn nhận xét & rơi về `"nhận xét chung"`, hạ nhãn `đã xử lý -> còn` khi câu trích không có trong `rewrite_text`, bắt trùng >= 8 từ liên tiếp với cả `improvedEssay` và `sentenceRewrites`, chặn > 140 từ, không trừ credit;
+  - **kiểm tra cổng dự toán `$0.03/lượt` trước khi gọi AI (`FR-010`):** cả hai nhánh (a) thiếu/lỗi dự toán (`estimate_or_none -> None`) và (b) dự toán cận trên toàn bộ đầu vào + `max_output_tokens`/`thinking_tokens` nhân số lần thử vượt `0.03` USD đều bị từ chối với **`0` provider calls**;
+  - **kiểm tra timeout & chống vòng lặp tính phí (`FR-009`):** request timeout sau khi gửi đánh dấu `timed_out` mà không auto-retry và không tiêu hạn mức hoàn tất `3/5`, concurrent/duplicate `request_id` bị chặn song song, và retry lặp trên timeout/error chạm trần `billable_attempts` với `0` provider calls ngoài giới hạn; không lẫn với `WRITING_SELF_PRACTICE_DAILY_LIMIT = 3`.
 - **DB & Security tests (`G12-B02` / `G12-B03`):** kiểm tra migration `482` trên PostgreSQL thật (`register.tsv`, RLS chặn `anon`/`authenticated`, `test_account_data_inventory.py`, race song song `request_id`, IDOR `403/404`, `resolve_staff_scope`).
 - **Frontend tests (`G12-B05`):** React/contract tests kiểm tra nút `"Viết lại đoạn này"` vs `"Viết lại bài này"`, giới hạn 140 từ, giữ nháp khi AI lỗi, hiển thị `"Đây không phải điểm"` và `"trùng bản sửa"`, `1280px`/`390px` và light/dark.
 - **Staging & Golden Evaluation (`G12-B06`, `D-021`):** đánh giá 10 bài có nhận xét giáo viên thật trên staging (đo token/USD trong `ai_usage_logger` < `$0.03`/lượt) + bấm thử live trên `https://staging.averlearning.com` trước khi xin Andy mở cờ production.

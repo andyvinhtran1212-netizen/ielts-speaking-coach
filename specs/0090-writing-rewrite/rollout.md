@@ -26,4 +26,4 @@
 
 ## Observability
 
-- Ghi log sự kiện có correlation `request_id` (không log nội dung bài viết PII): lượt gọi thành công/thất bại, lý do từ chối trần `3/đoạn` hoặc `5/ngày` (`Asia/Saigon`), số mục bị hạ nhãn bởi `quote verification`, số ca gắn `"trùng bản sửa"`, và tổng token/chi phí qua `ai_usage_logger` (`feature = "writing_paragraph_rewrite"`).
+- Ghi log sự kiện có correlation `request_id` (không log nội dung bài viết PII): lượt gọi thành công/thất bại/`timed_out`, từ chối vượt dự toán cận trên `> $0.03` hoặc thiếu dự toán, lý do từ chối trần `3/đoạn` / `5/ngày` (`Asia/Saigon`) / trần lượt có thể tính phí, số mục bị hạ nhãn bởi `quote verification`, số ca gắn `"trùng bản sửa"`, và tổng token/chi phí qua `ai_usage_logger` (`feature = "writing_paragraph_rewrite"`).
