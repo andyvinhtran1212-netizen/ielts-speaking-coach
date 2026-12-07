@@ -255,3 +255,125 @@ it('invalid legacy stack links show an error instead of a permanent loading stat
   await screen.findByText('Liên kết học thiếu hoặc có stack không hợp lệ.');
   expect(screen.queryByText('Đang chuẩn bị bộ thẻ…')).toBeNull();
 });
+
+it('offers wrong-word review with idempotent retry and vocab-bank save when enabled (S-048)', async () => {
+  const cardB = { ...card, id: 'card-2', headword: 'retain', slug: 'retain', gloss_vi: 'giữ lại', example: 'We retain knowledge.' };
+  const finished = {
+    id: 'session-1',
+    set_id: 'set-1',
+    title: 'Education',
+    revision: 1,
+    mode: 'learn',
+    items: [
+      { card_id: card.id, prompt: 'tiếp thu', card },
+      { card_id: cardB.id, prompt: 'giữ lại', card: cardB },
+    ],
+    answers: [
+      { index: 0, answer: 'acuqire', expected: 'acquire', correct: false, rating: null },
+      { index: 1, answer: 'retain', expected: 'retain', correct: true, rating: null },
+    ],
+    completed: true,
+    correct: 1,
+  };
+  let startCalls = 0;
+  const transport = api(
+    async (url) => {
+      if (url === '/api/vocabulary/bank/stats') return { total: 2 };
+      if (url === '/api/vocabulary/bank/') return [];
+      return finished;
+    },
+    async (url, body) => {
+      if (url === '/api/vocabulary/bank/') return { id: 'bank-1', headword: body.headword, context_sentence: body.context_sentence, already_saved: false };
+      startCalls += 1;
+      if (startCalls === 1) throw new Error('Mất kết nối');
+      return { ...session('learn'), id: 'retry-session' };
+    },
+  );
+  render(<VocabularyStudy sessionId="session-1" />);
+  await screen.findByRole('heading', { name: 'Phiên học đã hoàn tất' });
+  expect(screen.getByText('1/2 câu đúng. Kết quả đã lưu vào tài khoản.')).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Từ cần ôn lại (1)' })).toBeTruthy();
+  expect(screen.getByText('Bạn trả lời: acuqire')).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Chọn cách học tiếp' }).getAttribute('href')).toBe('/vocabulary/sets/set-1');
+  expect(screen.getByRole('link', { name: 'Về bộ từ' }).getAttribute('href')).toBe('/vocabulary/hub?view=sets');
+
+  const saveBtn = await screen.findByRole('button', { name: /Lưu từ kèm câu gốc: acquire/ });
+  fireEvent.click(saveBtn);
+  await screen.findByRole('button', { name: /Đã lưu vào sổ từ: acquire/ });
+  expect(transport.post).toHaveBeenCalledWith('/api/vocabulary/bank/', {
+    headword: 'acquire',
+    definition_vi: 'tiếp thu',
+    context_sentence: 'We acquire skills.',
+    category: 'topic',
+  });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Ôn lại từ sai' }));
+  await screen.findByText('Mất kết nối');
+  fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+  await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/vocabulary/study/retry-session'));
+  const sessionPosts = transport.post.mock.calls.filter(([u]) => u === '/api/vocabulary-sets/set-1/sessions');
+  expect(sessionPosts).toHaveLength(2);
+  expect(sessionPosts[0][1]).toMatchObject({ mode: 'learn', review_only: false, card_ids: ['card-1'] });
+  expect(sessionPosts[1][1].client_id).toBe(sessionPosts[0][1].client_id);
+});
+
+it('hides vocab-bank save buttons when bank stats fail (flag off) while reviewing missed Test words as learn', async () => {
+  const finished = {
+    ...session('test'),
+    answers: [{ index: 0, answer: '', expected: 'acquire', correct: false, rating: null }],
+    completed: true,
+    correct: 0,
+  };
+  const transport = api(
+    async (url) => {
+      if (url === '/api/vocabulary/bank/stats') throw Object.assign(new Error('Forbidden'), { status: 403 });
+      return finished;
+    },
+    async () => ({ ...session('learn'), id: 'test-retry' }),
+  );
+  render(<VocabularyStudy sessionId="session-1" />);
+  await screen.findByRole('heading', { name: 'Phiên học đã hoàn tất' });
+  const reviewBtn = screen.getByRole('button', { name: 'Ôn lại từ sai' });
+  expect(screen.getByText('Bạn trả lời: (bỏ trống)')).toBeTruthy();
+  await act(async () => {});
+  expect(screen.queryByRole('button', { name: /Lưu/ })).toBeNull();
+  fireEvent.click(reviewBtn);
+  await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/vocabulary/study/test-retry'));
+  const sessionPosts = transport.post.mock.calls.filter(([u]) => u === '/api/vocabulary-sets/set-1/sessions');
+  expect(sessionPosts[0][1]).toMatchObject({ mode: 'learn', review_only: false, card_ids: ['card-1'] });
+});
+
+it('omits wrong-word review and skips vocab-bank lookup when all answers are correct', async () => {
+  const finished = {
+    ...session('learn'),
+    answers: [{ index: 0, answer: 'acquire', expected: 'acquire', correct: true, rating: null }],
+    completed: true,
+    correct: 1,
+  };
+  const transport = api(async () => finished);
+  render(<VocabularyStudy sessionId="session-1" />);
+  await screen.findByRole('heading', { name: 'Phiên học đã hoàn tất' });
+  expect(screen.queryByRole('button', { name: 'Ôn lại từ sai' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: /Từ cần ôn lại/ })).toBeNull();
+  expect(transport.getWith.mock.calls.some(([u]) => String(u).includes('/api/vocabulary/bank'))).toBe(false);
+});
+
+it('supports reviewing forgotten flashcards rated again (Chưa nhớ)', async () => {
+  const finished = {
+    ...session('flashcards'),
+    answers: [{ index: 0, answer: '', expected: 'acquire', correct: null, rating: 'again' }],
+    completed: true,
+    correct: null,
+  };
+  const transport = api(
+    async (url) => (url === '/api/vocabulary/bank/stats' ? { total: 0 } : url === '/api/vocabulary/bank/' ? [] : finished),
+    async () => ({ ...session('flashcards'), id: 'fc-retry' }),
+  );
+  render(<VocabularyStudy sessionId="session-1" />);
+  await screen.findByRole('heading', { name: 'Phiên học đã hoàn tất' });
+  expect(screen.getByRole('heading', { name: 'Thẻ cần ôn lại (1)' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Ôn lại từ sai' }));
+  await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/vocabulary/study/fc-retry'));
+  const sessionPosts = transport.post.mock.calls.filter(([u]) => u === '/api/vocabulary-sets/set-1/sessions');
+  expect(sessionPosts[0][1]).toMatchObject({ mode: 'flashcards', review_only: false, card_ids: ['card-1'] });
+});
