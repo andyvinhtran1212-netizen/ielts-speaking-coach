@@ -12,7 +12,7 @@
 | FR-006 | Đợi cài đặt `G12-B02`/`G12-B05` (test đối chiếu tức thì 3 nhãn `đã xử lý`/`còn`/`lỗi mới`, `"Đây không phải điểm"`, không sửa `writing_feedback`) | PENDING |
 | FR-007 | Đợi cài đặt `G12-B02` (test deterministic quote verification hạ `đã xử lý -> còn` khi trích dẫn giả) | PENDING |
 | FR-008 | Đợi cài đặt `G12-B02` (test n-gram 8 từ trùng `improvedEssay` & `sentenceRewrites` gắn `"trùng bản sửa"`) | PENDING |
-| FR-009 | Đợi cài đặt `G12-B02` (test PG16 tách hạn mức `3/đoạn` & `5/ngày` `Asia/Saigon` khỏi sổ `request_id` `billable_attempts`, chặn song song, timeout -> `timed_out` không auto-retry, retry lặp chạm trần `0` AI call) | PENDING |
+| FR-009 | Đợi cài đặt `G12-B02`/`G12-B05` (test PG16 gửi 2 đoạn song song khi còn `1/5` suất ngày, lease hết hạn/đến muộn `fencing_token` không ghi lần thứ 6 & không auto-retry, tách thông báo `3/3` đoạn vĩnh viễn vs `5/5` ngày `00:00` vs chạm cả hai, nhả suất lỗi & chạm trần `billable_attempts` `0` AI call) | PENDING |
 | FR-010 | Đợi cài đặt `G12-B02` (test nhánh thiếu dự toán `None` và nhánh dự toán cận trên `> $0.03` đều trả `0` AI calls trước `ai_budget`, dùng `WRITING_FLASH_MODEL` & `ai_usage_logger`) | PENDING |
 | FR-011 | Đợi cài đặt `G12-B02` (test migration `482` trên PG16, RLS & `test_account_data_inventory.py`, reload giữ lịch sử) | PENDING |
 | FR-012 | Đợi cài đặt `G12-B03`/`G12-B06` (test IDOR học viên + `resolve_staff_scope` xem chỉ đọc giáo viên/staff) | PENDING |
