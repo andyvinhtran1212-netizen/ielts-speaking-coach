@@ -621,19 +621,9 @@ async def update_feedback(
             "error_code": "edits_invalid", "message": _EDITS_INVALID_MESSAGE,
         })
 
-    current_status = _fetch_status_or_404(str(essay_id))
-    if current_status not in ("graded", "reviewed"):
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"Cannot save edits on essay with status {current_status!r}. "
-                f"Allowed states: graded, reviewed."
-            ),
-        )
-
     try:
         review_meta = await asyncio.to_thread(
-            essay_service.get_essay_review_meta, str(essay_id), status=current_status, db=supabase_admin,
+            essay_service.get_essay_review_meta, str(essay_id), db=supabase_admin,
         )
     except LookupError:
         raise HTTPException(404, "Essay not found")
@@ -645,6 +635,24 @@ async def update_feedback(
                 "message": "Không đọc được thông tin bài viết để kiểm tra chấm mù. Vui lòng thử lại.",
             },
         )
+    current_status = review_meta.get("status")
+    if not isinstance(current_status, str):
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "review_meta_unavailable",
+                "message": "Không đọc được thông tin bài viết để kiểm tra chấm mù. Vui lòng thử lại.",
+            },
+        )
+    if current_status not in ("graded", "reviewed"):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Cannot save edits on essay with status {current_status!r}. "
+                f"Allowed states: graded, reviewed."
+            ),
+        )
+
     blind_mode_active = bool(review_meta.get("blind_grading_active"))
     if blind_mode_active and not essay_service.has_explicit_four_criterion_bands(edits):
         raise HTTPException(

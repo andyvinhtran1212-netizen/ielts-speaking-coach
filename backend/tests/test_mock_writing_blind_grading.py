@@ -495,7 +495,7 @@ def test_patch_feedback_records_active_seconds_when_started_at_was_null():
     fake = _fake_supabase(status="graded")
     with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
          patch("routers.admin_writing.supabase_admin", fake), \
-         patch("services.essay_service.get_essay_review_meta", return_value={"sitting_id": None, "admin_review_started_at": None}), \
+         patch("services.essay_service.get_essay_review_meta", return_value={"status": "graded", "sitting_id": None, "admin_review_started_at": None}), \
          patch("services.essay_service.upsert_composed_version", return_value=2) as mock_upsert, \
          patch("services.mock_review_workflow.sync_writing_band_for_essay") as mock_sync, \
          patch("services.mock_review_workflow.record_writing_review_timing") as mock_timing:

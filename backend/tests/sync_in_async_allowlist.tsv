@@ -330,7 +330,6 @@ routers/admin_writing.py::trigger_regrade::db.execute	2	G6	Existing inline sync 
 routers/admin_writing.py::trigger_regrade::services.essay_service.live_version_count	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_writing.py::trigger_regrade::services.essay_service.schedule_grading_job	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_writing.py::update_feedback::db.execute	2	G6	Existing inline sync DB execution; offload in G6.
-routers/admin_writing.py::update_feedback::routers.admin_writing._fetch_status_or_404	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_writing.py::update_feedback::services.essay_service.upsert_composed_version	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_writing.py::update_feedback::services.mock_review_workflow.sync_writing_band_for_essay	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_writing.py::update_instructor_note::db.execute	1	G6	Existing inline sync DB execution; offload in G6.

@@ -2618,20 +2618,36 @@ def get_essay_review_meta(
     status: Optional[str] = None,
     db=None,
 ) -> dict:
-    """Fail-closed metadata lookup for update_feedback (sitting_id + start timestamp + blind flag).
+    """Fail-closed metadata lookup for update_feedback (status + sitting_id + start timestamp + blind flag).
 
-    Raises LookupError if the essay row does not exist and propagates DB errors
-    so blind grading checks can never degrade to blind_grading_active=False.
+    Raises LookupError if the essay row does not exist (or is soft-deleted /
+    uncommitted self-practice) and propagates DB errors so blind grading checks
+    can never degrade to blind_grading_active=False.
     """
+    from services.writing_self_practice import filter_committed_essays, is_missing_column_error
+
     client = db if db is not None else supabase_admin
-    rows = (
-        client.table("writing_essays")
-        .select("id, status, sitting_id, admin_review_started_at")
-        .eq("id", essay_id)
-        .is_("deleted_at", "null")
-        .limit(1)
-        .execute()
-    ).data or []
+    try:
+        rows = (
+            client.table("writing_essays")
+            .select("id, status, sitting_id, admin_review_started_at, self_practice_committed")
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        ).data or []
+    except Exception as exc:
+        if not is_missing_column_error(exc, "self_practice_committed"):
+            raise
+        rows = (
+            client.table("writing_essays")
+            .select("id, status, sitting_id, admin_review_started_at")
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        ).data or []
+    rows = filter_committed_essays(rows)
     if not rows or not isinstance(rows[0], dict):
         raise LookupError(f"Essay {essay_id} metadata not found")
     row = dict(rows[0])
