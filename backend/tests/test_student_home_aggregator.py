@@ -564,6 +564,44 @@ def test_speaking_card_falls_back_to_completed_band_when_latest_ungraded(
     assert payload["skills"]["speaking"]["last_band"] == 6.5
 
 
+def test_speaking_card_withholds_sealed_mock_band_and_surfaces_after_release(
+    fake_db, aggregator,
+):
+    """A sealed 4-skill mock sitting must not surface its band on the Home
+    Speaking card (even if overall_band is already graded); fall back to the
+    latest unsealed completed session (or None) and fail-closed if missing."""
+    user_id = str(uuid4())
+    _seed_session(
+        fake_db, user_id,
+        started_at=_days_ago_iso(3), overall_band=6.0, status="completed",
+    )
+    fake_db.tables["sessions"].append({
+        "id": str(uuid4()), "user_id": user_id,
+        "started_at": _days_ago_iso(1), "overall_band": 8.0, "status": "completed",
+        "sitting_id": "sit-sealed",
+    })
+    fake_db.tables["mock_exam_sittings"] = [{"id": "sit-sealed", "sealed": True}]
+
+    sealed_payload = aggregator.get_home_summary(
+        fake_db, user_id, name="X", email="x@x.com",
+    )
+    assert sealed_payload["skills"]["speaking"]["last_band"] == 6.0
+
+    # Fail-closed when sitting row is absent from mock_exam_sittings
+    fake_db.tables["mock_exam_sittings"] = []
+    missing_payload = aggregator.get_home_summary(
+        fake_db, user_id, name="X", email="x@x.com",
+    )
+    assert missing_payload["skills"]["speaking"]["last_band"] == 6.0
+
+    # Once sitting is released (sealed=False), the 8.0 band surfaces
+    fake_db.tables["mock_exam_sittings"] = [{"id": "sit-sealed", "sealed": False}]
+    open_payload = aggregator.get_home_summary(
+        fake_db, user_id, name="X", email="x@x.com",
+    )
+    assert open_payload["skills"]["speaking"]["last_band"] == 8.0
+
+
 def test_grammar_views_ignore_retired_slugs(fake_db, aggregator, monkeypatch):
     """Viewed count is unique live lessons, not retired slugs or raw view events."""
     user_id = str(uuid4())

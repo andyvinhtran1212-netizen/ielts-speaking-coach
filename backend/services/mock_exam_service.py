@@ -402,7 +402,7 @@ def is_sealed(sitting_id: UUID | str) -> bool:
     return bool(sitting.get("sealed"))
 
 
-def sealed_sitting_ids(sitting_ids) -> set[str]:
+def sealed_sitting_ids(sitting_ids, *, db=None) -> set[str]:
     """Batch fail-closed seal check for history/dashboard sitting IDs.
 
     Queries ``mock_exam_sittings`` once with ``IN (...)`` instead of issuing one
@@ -412,9 +412,10 @@ def sealed_sitting_ids(sitting_ids) -> set[str]:
     ids = sorted({str(s) for s in (sitting_ids or []) if s is not None and str(s).strip()})
     if not ids:
         return set()
+    client = db if db is not None else supabase_admin
     try:
         resp = (
-            supabase_admin.table("mock_exam_sittings")
+            client.table("mock_exam_sittings")
             .select("id, sealed")
             .in_("id", ids)
             .execute()

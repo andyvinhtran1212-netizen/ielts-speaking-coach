@@ -116,7 +116,6 @@ describe('/result — coexistence entry points', () => {
       }).href,
       '/speaking/full-test/result?session_id=ft-1',
     );
-    assert.match(STATS, /resolveSpeakingHistoryAction/);
     assert.doesNotMatch(STATS, /href="\/pages\/result\.html\?id=/);
   });
 

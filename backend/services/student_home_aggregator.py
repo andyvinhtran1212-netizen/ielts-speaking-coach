@@ -177,9 +177,11 @@ def _empty_skill() -> Dict[str, Any]:
 
 
 def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
+    from services.mock_exam_service import sealed_sitting_ids
+
     sessions_res = (
         sb.table("sessions")
-        .select("id, started_at, overall_band, status", count="exact")
+        .select("id, started_at, overall_band, status, sitting_id", count="exact")
         .eq("user_id", user_id)
         .order("started_at", desc=True)
         .limit(1)
@@ -190,27 +192,45 @@ def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
 
     last_band: Optional[float] = None
     last_activity: Optional[str] = None
+    latest_sitting_id = rows[0].get("sitting_id") if rows else None
     if rows:
         last_activity = rows[0].get("started_at")
         last_band = rows[0].get("overall_band")
 
-    # Find the latest *completed* band if the most recent session hasn't been
-    # graded yet — otherwise the dashboard shows "Band: —" right after the
-    # student finishes recording but before grading completes.
-    if last_band is None:
+    completed_rows: List[Dict[str, Any]] = []
+    if last_band is None or latest_sitting_id:
         completed_res = (
             sb.table("sessions")
-            .select("overall_band")
+            .select("overall_band, sitting_id")
             .eq("user_id", user_id)
             .eq("status", "completed")
             .not_.is_("overall_band", "null")
             .order("started_at", desc=True)
-            .limit(1)
+            .limit(10)
             .execute()
         )
         completed_rows = completed_res.data or []
-        if completed_rows:
-            last_band = completed_rows[0].get("overall_band")
+
+    sitting_ids = sorted({
+        str(r["sitting_id"])
+        for r in [*rows, *completed_rows]
+        if r.get("sitting_id")
+    })
+    sealed = sealed_sitting_ids(sitting_ids, db=sb) if sitting_ids else set()
+
+    if latest_sitting_id and str(latest_sitting_id) in sealed:
+        last_band = None
+
+    # Find the latest unsealed *completed* band if the most recent session
+    # hasn't been graded yet or belongs to a sealed 4-skill mock sitting.
+    if last_band is None:
+        for row in completed_rows:
+            sid = row.get("sitting_id")
+            if sid and str(sid) in sealed:
+                continue
+            if row.get("overall_band") is not None:
+                last_band = row.get("overall_band")
+                break
 
     return {
         "status": "active",
