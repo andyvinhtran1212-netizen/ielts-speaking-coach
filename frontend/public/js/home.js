@@ -113,11 +113,34 @@
     },
     speaking(s) {
       const band = s.last_band != null ? s.last_band.toFixed(1) : '—';
+      const parts = [];
+      if (s.sessions_count) parts.push(s.sessions_count + ' buổi đã luyện');
+      const rawHref = (
+        typeof s.last_session_url === 'string'
+        && s.last_session_url.startsWith('/')
+        && !s.last_session_url.startsWith('//')
+      )
+        ? s.last_session_url
+        : s.last_session_id
+          ? '/result?id=' + encodeURIComponent(String(s.last_session_id))
+          : '';
+      if (rawHref) {
+        const safeHref = rawHref
+          .replace(/&/g, '&amp;')
+          .replace(/"/g, '&quot;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+        const isInProgress = s.last_session_status === 'in_progress';
+        const label = isInProgress ? 'Làm tiếp phiên dở' : 'Xem kết quả bài vừa nói';
+        parts.push(
+          '<a class="home-pending-link home-speaking-session-link" href="' + safeHref + '">'
+            + (isInProgress ? '<span class="pulse" aria-hidden="true"></span>' : '')
+            + label + '</a>'
+        );
+      }
       return {
         primary: { value: band, unit: 'band' },
-        sub: s.sessions_count
-          ? s.sessions_count + ' buổi đã luyện'
-          : 'Chưa luyện buổi nào',
+        sub: parts.length ? parts.join(' · ') : 'Chưa luyện buổi nào',
       };
     },
     grammar(s) {
