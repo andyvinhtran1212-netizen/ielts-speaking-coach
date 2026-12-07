@@ -52,7 +52,7 @@ function fullTestResultHeading({
   result: any;
 }): string {
   if (loading || error || !result) return 'Kết quả Speaking';
-  if (result.isMockSitting || result.sealed) return 'Kết quả Thi thử 4 kỹ năng';
+  if (result.isMockSitting || result.sealed) return 'Kết quả phần Speaking · Thi thử 4 kỹ năng';
   return 'Kết quả Thi thử Speaking 3 Part (AI chấm)';
 }
 
