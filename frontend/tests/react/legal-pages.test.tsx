@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const nav = vi.hoisted(() => ({ pathname: '/terms' }));
@@ -35,8 +35,9 @@ const me = (over: object = {}) => ({
 });
 
 function setupAuth(
-  session: unknown,
+  sessionOrGetter: unknown,
   replyOrHandler: { status: number; body?: unknown } | ((path: string, opts?: any) => Promise<unknown>),
+  postHandler?: (path: string, body: unknown, opts?: any) => Promise<unknown>,
 ) {
   const calls: { path: string; opts: any }[] = [];
   const reportError = vi.fn();
@@ -51,11 +52,18 @@ function setupAuth(
         if (replyOrHandler.status !== 200) throw Object.assign(new Error(`HTTP ${replyOrHandler.status}`), { status: replyOrHandler.status });
         return replyOrHandler.body;
       }),
+      postWith: vi.fn(async (path: string, body: unknown, opts?: any) => (
+        postHandler ? postHandler(path, body, opts) : { ok: true }
+      )),
     },
     aver: { reportError },
     getSupabase: () => ({
       auth: {
-        getSession: async () => ({ data: { session } }),
+        getSession: async () => ({
+          data: {
+            session: typeof sessionOrGetter === 'function' ? await sessionOrGetter() : sessionOrGetter,
+          },
+        }),
         onAuthStateChange: (cb: (event: string, nextSession: unknown) => void) => {
           authListener = cb;
           return { data: { subscription: { unsubscribe() { authListener = null; } } } };
@@ -233,23 +241,36 @@ describe('PublicV2Frame auth awareness (K-D52-S063)', () => {
     expect(screen.queryByRole('link', { name: /Đổi vai trò/ })).toBeNull();
   });
 
-  it('preserves typed ContactForm values across PublicShell <-> LearnerShell auth transitions', async () => {
+  it('preserves typed ContactForm values across cold auth hydration and PublicShell <-> LearnerShell swaps', async () => {
     nav.pathname = '/contact';
+    let resolveSession!: (value: unknown) => void;
     let resolveMe!: (value: unknown) => void;
-    const { emitAuth } = setupAuth({ user: { id: 'A', email: 'bao@example.com' } }, () => new Promise((r) => { resolveMe = r; }));
+    const { emitAuth } = setupAuth(
+      () => new Promise((r) => { resolveSession = r; }),
+      () => new Promise((r) => { resolveMe = r; }),
+    );
     render(<ContactPage />);
-    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-    expect(screen.getByRole('navigation', { name: 'Mục chính' })).toBeTruthy();
-
+    // Visitor types during initial auth hydration while PublicShell is visible.
+    expect(screen.getByRole('navigation', { name: 'Khu công khai' })).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Họ tên'), { target: { value: 'Minh Anh' } });
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'minhanh@example.com' } });
     fireEvent.change(screen.getByLabelText('Chủ đề'), { target: { value: 'enrollment' } });
     fireEvent.change(screen.getByLabelText('Nội dung'), { target: { value: 'Em cần hỗ trợ đăng ký lớp tối.' } });
 
+    await waitFor(() => expect(typeof resolveSession).toBe('function'));
+    await act(async () => {
+      resolveSession({ user: { id: 'A', email: 'bao@example.com' } });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await waitFor(() => expect(typeof resolveMe).toBe('function'));
     await act(async () => {
       resolveMe(me());
       await new Promise((r) => setTimeout(r, 0));
     });
+    expect(screen.getByRole('navigation', { name: 'Mục chính' })).toBeTruthy();
+    expect((screen.getByLabelText('Họ tên') as HTMLInputElement).value).toBe('Minh Anh');
+    expect((screen.getByLabelText('Nội dung') as HTMLTextAreaElement).value).toBe('Em cần hỗ trợ đăng ký lớp tối.');
+
     // Sign out from another tab: LearnerShell -> PublicShell swap must preserve entered draft.
     await act(async () => {
       emitAuth('SIGNED_OUT', null);
@@ -260,5 +281,49 @@ describe('PublicV2Frame auth awareness (K-D52-S063)', () => {
     expect((screen.getByLabelText('Email') as HTMLInputElement).value).toBe('minhanh@example.com');
     expect((screen.getByLabelText('Chủ đề') as HTMLSelectElement).value).toBe('enrollment');
     expect((screen.getByLabelText('Nội dung') as HTMLTextAreaElement).value).toBe('Em cần hỗ trợ đăng ký lớp tối.');
+  });
+
+  it('isolates ContactForm draft and ignores late in-flight submit responses when switching to another account', async () => {
+    nav.pathname = '/contact';
+    let resolvePost!: (value: unknown) => void;
+    const { emitAuth } = setupAuth(
+      { user: { id: 'A', email: 'a@example.com' } },
+      async () => me({ id: 'A', display_name: 'Người A' }),
+      () => new Promise((r) => { resolvePost = r; }),
+    );
+    render(<ContactPage />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+    fireEvent.change(screen.getByLabelText('Họ tên'), { target: { value: 'Người A' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'a@example.com' } });
+    fireEvent.change(screen.getByLabelText('Chủ đề'), { target: { value: 'account' } });
+    fireEvent.change(screen.getByLabelText('Nội dung'), { target: { value: 'Tin nhắn riêng tư của A.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi' }));
+    await waitFor(() => expect(typeof resolvePost).toBe('function'));
+
+    // Switch A -> SIGNED_OUT -> B while A's submit is still in flight.
+    await act(async () => {
+      emitAuth('SIGNED_OUT', null);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await act(async () => {
+      emitAuth('SIGNED_IN', { user: { id: 'B', email: 'b@example.com' } });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    // B sees a clean empty form, never A's draft or busy/sent state.
+    expect(document.querySelector('[data-contact="sent"]')).toBeNull();
+    expect((screen.getByLabelText('Họ tên') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Email') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Nội dung') as HTMLTextAreaElement).value).toBe('');
+
+    // Late resolution of A's submit does not flip B's form to sent or touch B's typed draft.
+    fireEvent.change(screen.getByLabelText('Nội dung'), { target: { value: 'Tin nhắn của B.' } });
+    await act(async () => {
+      resolvePost({ ok: true });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(document.querySelector('[data-contact="sent"]')).toBeNull();
+    expect((screen.getByLabelText('Nội dung') as HTMLTextAreaElement).value).toBe('Tin nhắn của B.');
   });
 });

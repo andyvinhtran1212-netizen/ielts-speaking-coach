@@ -11,7 +11,6 @@ import { useEffect, useState, type ReactNode } from 'react';
 
 import { learnerInitials } from '@/app/(public-library)/library-frame';
 import { ContactDraftProvider } from '@/components/contact/contact-form';
-import type { LearnerUser } from '@/components/ui/shell/account-menu';
 import { LearnerShell } from '@/components/ui/shell/learner-shell';
 import { PublicShell } from '@/components/ui/shell/public-shell';
 import { getCurrentUser } from '@/lib/auth-api';
@@ -56,24 +55,29 @@ function Frame({ children }: { children: ReactNode }) {
   }, [accountId]);
 
   const own = accountId && profile?.accountId === accountId ? profile : null;
-  if (!accountId || !user || own?.expired) return <PublicShell>{children}</PublicShell>;
+  const shell = (!accountId || !user || own?.expired)
+    ? <PublicShell>{children}</PublicShell>
+    : (
+      <LearnerShell
+        user={{
+          name: own?.displayName?.trim() || (user.email ?? ''),
+          email: user.email ?? '',
+          initials: learnerInitials(own?.displayName ?? null, user.email ?? ''),
+        }}
+        canSwitchToAdmin={own?.isAdmin ?? false}
+        canSwitchToInstructor={own?.isInstructor ?? false}
+      >
+        {children}
+      </LearnerShell>
+    );
 
-  const email = user.email ?? '';
-  const name = own?.displayName?.trim() || email;
-  const learner: LearnerUser = { name, email, initials: learnerInitials(own?.displayName ?? null, email) };
-  return (
-    <LearnerShell user={learner} canSwitchToAdmin={own?.isAdmin ?? false} canSwitchToInstructor={own?.isInstructor ?? false}>
-      {children}
-    </LearnerShell>
-  );
+  return <ContactDraftProvider accountId={accountId}>{shell}</ContactDraftProvider>;
 }
 
 export function PublicV2Frame({ children }: { children: ReactNode }) {
   return (
-    <ContactDraftProvider>
-      <AuthProvider>
-        <Frame>{children}</Frame>
-      </AuthProvider>
-    </ContactDraftProvider>
+    <AuthProvider>
+      <Frame>{children}</Frame>
+    </AuthProvider>
   );
 }
