@@ -75,7 +75,7 @@ await page.route('**/*', async (route) => {
   if (/unpkg\.com|jsdelivr\.net|fonts\.(googleapis|gstatic)\.com/.test(url)) return route.continue();
   const parsed = new URL(url);
   const method = request.method();
-  requests.push({ method, path: parsed.pathname, body: request.postData() });
+  requests.push({ method, path: parsed.pathname, url, body: request.postData() });
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
     const signature = `${method} ${parsed.pathname}`;
     if (!allowedWrites.some((pattern) => pattern.test(signature))) unexpectedWrites.push(signature);
@@ -189,6 +189,12 @@ await page.getByRole('button', { name: 'Thêm học viên' }).click();
 const memberDialog = page.getByRole('dialog');
 await memberDialog.getByLabel('Học viên').selectOption('st-c');
 check('thêm lớp giữ nguyên lớp cũ được giải thích trước mutation', await memberDialog.getByText(/Các lớp đang học sẽ được giữ nguyên: Lớp cũ/).count() === 1);
+const memberSearchWait = page.waitForResponse((res) => new URL(res.url()).pathname === '/admin/students' && res.url().includes('search=Chi'));
+const memberSearchInput = memberDialog.getByLabel('Tìm theo tên hoặc mã');
+await memberSearchInput.fill('Chi');
+await memberSearchInput.press('Enter');
+await memberSearchWait;
+check('Enter trong ô tìm học viên lớp chỉ tìm kiếm, không thêm lớp dù đã chọn học viên', requests.some((item) => item.path === '/admin/students' && item.url.includes('search=Chi')) && !requests.some((item) => item.method === 'POST' && item.path === `/admin/cohorts/${cohortId}/students`) && await memberDialog.getByLabel('Học viên').inputValue() === 'st-c');
 await memberDialog.getByRole('button', { name: 'Thêm vào lớp' }).click();
 await page.getByText('Đã thêm học viên vào lớp; các lớp đang học khác được giữ nguyên.', { exact: true }).waitFor({ state: 'visible' });
 check('thêm học viên rồi canonical reload', await page.getByText('Chi', { exact: true }).count() === 1 && hasCanonicalReadAfter('POST', new RegExp(`/admin/cohorts/${cohortId}/students$`), `/admin/cohorts/${cohortId}/members`));

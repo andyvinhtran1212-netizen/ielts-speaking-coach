@@ -11,6 +11,11 @@ import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { quizHistoryBankDisplay } from '@/lib/quiz-history-display-model.mjs';
+import {
+  quizProgressCopy,
+  quizProgressMasteredPrefix,
+  resolveQuizProgressSkillArea,
+} from '@/lib/quiz-progress-copy.mjs';
 import { parseCourseExplanation } from '../../../../public/js/course-explanation-format.js';
 
 interface ProgressTotals {
@@ -220,13 +225,9 @@ interface RetryTarget {
   isCourse: boolean;
 }
 
-function practiceDestination(skill: string, items?: MistakeItem[]) {
-  const effectiveSkill = skill
-    || (items?.length && items.every((item) => item.skill_area === 'grammar') ? 'grammar' : '');
-  if (effectiveSkill === 'grammar') {
-    return { href: '/grammar/exercises', label: 'Chọn bài luyện Grammar' };
-  }
-  return { href: '/vocabulary/practice', label: 'Chọn bài luyện' };
+function practiceDestination(skill: string, items?: MistakeItem[], banks?: ProgressBank[]) {
+  const copy = quizProgressCopy(resolveQuizProgressSkillArea(skill, banks, items));
+  return { href: copy.practiceHref, label: copy.practiceLabel };
 }
 
 function safeQuizRetryHref(value?: string | null) {
@@ -252,10 +253,11 @@ function retryTargetForItem(item: MistakeItem): RetryTarget | null {
   return { href: verifiedHref, label: 'Làm bài này lại', isCourse: false };
 }
 
-function MistakesSection({ data, error, skill, onRetry }: {
+function MistakesSection({ data, error, skill, banks, onRetry }: {
   data: MistakesPayload | null;
   error: string | null;
   skill: string;
+  banks?: ProgressBank[];
   onRetry: () => void;
 }) {
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
@@ -269,7 +271,8 @@ function MistakesSection({ data, error, skill, onRetry }: {
   if (!data) return <p className="pg-empty">Đang tải câu trả lời sai…</p>;
 
   const items = data.items || [];
-  const practice = practiceDestination(skill, items);
+  const copy = quizProgressCopy(resolveQuizProgressSkillArea(skill, banks, items));
+  const practice = practiceDestination(skill, items, banks);
   if (!items.length) {
     return (
       <div className="pg-state">
@@ -347,7 +350,7 @@ function MistakesSection({ data, error, skill, onRetry }: {
                 <span className="pg-mk__meta" style={{ fontWeight: 400 }}>{bankDisplay.label}</span>
               </span>
               <span className="pg-mk__meta">
-                {fixed ? 'Đã thuộc · ' : ''}{item.questions.length} câu sai · {isOpen ? 'Thu gọn' : 'Mở'}
+                {fixed ? `${quizProgressMasteredPrefix(item.skill_area, copy)} · ` : ''}{item.questions.length} câu sai · {isOpen ? 'Thu gọn' : 'Mở'}
               </span>
             </button>
             <div id={bodyId} className={`pg-mk__body${isOpen ? '' : ' hidden'}`}>
@@ -372,10 +375,11 @@ function MistakesSection({ data, error, skill, onRetry }: {
   );
 }
 
-function ProgressContent({ progress, children, skill }: {
+function ProgressContent({ progress, children, skill, copy }: {
   progress: QuizProgressPayload;
   children: ReactNode;
   skill: string;
+  copy: ReturnType<typeof quizProgressCopy>;
 }) {
   const totals = progress.totals || {};
   const banks = progress.banks || [];
@@ -405,7 +409,7 @@ function ProgressContent({ progress, children, skill }: {
         <div className="pg-stats">
           <StatCard label="Tổng thời gian">{formatDuration(totals.time_sec)}</StatCard>
           <StatCard label="Số phiên">{totals.sessions || 0}</StatCard>
-          <StatCard label="Từ đã thuộc">{totals.words_mastered || 0}<small>từ</small></StatCard>
+          <StatCard label={copy.masteredLabel}>{totals.words_mastered || 0}<small>{copy.masteredUnit}</small></StatCard>
           <StatCard label="Độ chính xác TB">{formatPercent(totals.avg_accuracy)}</StatCard>
         </div>
 
@@ -422,7 +426,7 @@ function ProgressContent({ progress, children, skill }: {
                     {bankDisplay.label}{' '}
                     <span className="pg-bank__meta">{bankDisplay.subtitle}</span>
                   </span>
-                  <span className="pg-bank__meta">Đã thuộc {bank.mastered}/{total}</span>
+                  <span className="pg-bank__meta">{quizProgressMasteredPrefix(bank.skill_area, copy)} {bank.mastered}/{total}</span>
                 </div>
                 <div className="pg-track" role="progressbar" aria-label={`Tiến độ ${bankDisplay.label || bankDisplay.subtitle || 'bộ bài'}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={width}>
                   <div className="pg-bar" style={{ width: `${width}%` }} />
@@ -435,8 +439,8 @@ function ProgressContent({ progress, children, skill }: {
                 <strong>Chưa có dữ liệu</strong>
                 <p>Hãy làm một bài luyện nhanh để bắt đầu.</p>
               </div>
-              <a className="av-button av-button-primary" href={practiceDestination(skill).href}>
-                {practiceDestination(skill).label}
+              <a className="av-button av-button-primary" href={copy.practiceHref}>
+                {copy.practiceLabel}
               </a>
             </div>
           )}
@@ -453,13 +457,13 @@ function ProgressContent({ progress, children, skill }: {
         {sessions.length ? (
           <div className="pg-sess-wrap">
             <table className="pg-sess">
-              <thead><tr><th>Bộ</th><th>Chính xác</th><th>Đã thuộc</th><th>Thời gian</th><th>Kết thúc</th></tr></thead>
+              <thead><tr><th>Bộ</th><th>Chính xác</th><th>{copy.masteredColumn}</th><th>Thời gian</th><th>Kết thúc</th></tr></thead>
               <tbody>
                 {sessions.map((session, index) => (
                   <tr key={`${session.ended_at || 'session'}:${index}`}>
                     <td data-label="Bộ">{quizHistoryBankDisplay(session.code, (session.code && bankTitles.get(session.code)) || undefined, skill || undefined).label || '—'}</td>
                     <td data-label="Chính xác">{formatPercent(session.accuracy)}</td>
-                    <td data-label="Đã thuộc">{session.words_mastered || 0}</td>
+                    <td data-label={copy.masteredColumn}>{session.words_mastered || 0}</td>
                     <td data-label="Thời gian">{session.duration_sec ? formatDuration(session.duration_sec) : '—'}</td>
                     <td data-label="Kết thúc">
                       {(session.ended_at || '').slice(0, 10) || '—'}
@@ -476,21 +480,23 @@ function ProgressContent({ progress, children, skill }: {
   );
 }
 
-function PageFrame({ children, skill }: { children: ReactNode; skill: string }) {
-  const grammar = skill === 'grammar';
+function PageFrame({ children, copy }: {
+  children: ReactNode;
+  copy: ReturnType<typeof quizProgressCopy>;
+}) {
   return (
     <main className="shell pg-shell">
       <header className="subpage-header">
         <div className="subpage-header__lhs">
-          <a className="subpage-header__back" href={grammar ? '/grammar' : '/vocabulary/practice'}>
-            <span aria-hidden="true">←</span><span>{grammar ? 'Grammar' : 'Luyện tập'}</span>
+          <a className="subpage-header__back" href={copy.backHref}>
+            <span aria-hidden="true">←</span><span>{copy.backLabel}</span>
           </a>
         </div>
       </header>
       <section className="pg-hero">
         <p className="pg-eyebrow">Tiến độ cá nhân</p>
-        <h1 className="pg-title">Học đúng phần bạn còn thiếu</h1>
-        <p className="pg-sub">Theo dõi nhịp luyện, quay lại câu còn sai và nhìn rõ những gì đã thực sự ghi nhớ.</p>
+        <h1 className="pg-title">{copy.heroTitle}</h1>
+        <p className="pg-sub">{copy.heroSub}</p>
       </section>
       {children}
     </main>
@@ -498,13 +504,13 @@ function PageFrame({ children, skill }: { children: ReactNode; skill: string }) 
 }
 
 export function QuizProgressLoading() {
-  return <PageFrame skill=""><p className="pg-empty">Đang tải…</p></PageFrame>;
+  return <PageFrame copy={quizProgressCopy('mixed')}><p className="pg-empty">Đang tải…</p></PageFrame>;
 }
 
 export function QuizProgressBehavior() {
   const { status, user } = useAuth();
   const searchParams = useSearchParams();
-  const skill = searchParams?.get('skill_area') || '';
+  const skill = (searchParams?.get('skill_area') || '').trim().toLowerCase();
   const requestKey = status === 'signed-in' && user?.id ? `${user.id}:${skill}` : null;
   // A committed owner change is visible before effect cleanup; abort alone
   // cannot retract a response promise that has already fulfilled.
@@ -641,8 +647,15 @@ export function QuizProgressBehavior() {
     };
   }, [requestKey, skill, mistakesReloadVersion]);
 
+  const copy = quizProgressCopy(resolveQuizProgressSkillArea(skill, progress?.banks, mistakes?.items));
+
+  useEffect(() => {
+    const chrome = document.querySelector('aver-chrome');
+    if (chrome) chrome.setAttribute('active', copy.chromeActive);
+  }, [copy.chromeActive]);
+
   return (
-    <PageFrame skill={skill}>
+    <PageFrame copy={copy}>
       {status === 'initial-loading' || (status === 'signed-in' && !progress && !progressError) ? (
         <p className="pg-empty">Đang tải…</p>
       ) : null}
@@ -653,17 +666,18 @@ export function QuizProgressBehavior() {
         </div>
       ) : null}
       {progress ? (
-        <ProgressContent progress={progress} skill={skill}>
+        <ProgressContent progress={progress} skill={skill} copy={copy}>
           <section className="pg-section" id="can-on">
             <div className="pg-section__head">
               <div><p>Cần ôn</p><h2>Câu bạn từng trả lời sai</h2></div>
-              <span>Mở từng từ để xem đáp án</span>
+              <span>{copy.mistakesHint}</span>
             </div>
             <MistakesSection
               key={`${requestKey}:${mistakesReloadVersion}`}
               data={mistakes}
               error={mistakesError}
               skill={skill}
+              banks={progress.banks}
               onRetry={() => setMistakesReloadVersion((value) => value + 1)}
             />
           </section>
