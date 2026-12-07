@@ -375,6 +375,7 @@ def test_instructor_repeat_errors_scopes_to_assigned_classes_and_audits_imperson
             {"id": "cohort-1", "name": "Lớp thầy A", "instructor_id": t1, "is_active": True, "archived_at": None},
             {"id": "cohort-2", "name": "Lớp thầy B (Bí mật)", "instructor_id": t2, "is_active": True, "archived_at": None},
             {"id": "cohort-arch", "name": "Lớp đã lưu trữ", "instructor_id": t1, "is_active": False, "archived_at": "2026-11-01T00:00:00Z"},
+            {"id": "cohort-inactive", "name": "Lớp tạm tắt", "instructor_id": t1, "is_active": False, "archived_at": None},
         ],
         "users": [
             {"id": t1, "role": "instructor", "is_active": True},
@@ -384,11 +385,13 @@ def test_instructor_repeat_errors_scopes_to_assigned_classes_and_audits_imperson
             {"id": "m1", "student_id": "st-a", "cohort_id": "cohort-1", "is_active": True},
             {"id": "m2", "student_id": "st-b", "cohort_id": "cohort-2", "is_active": True},
             {"id": "m3", "student_id": "st-c", "cohort_id": "cohort-arch", "is_active": True},
+            {"id": "m5", "student_id": "st-inact", "cohort_id": "cohort-inactive", "is_active": True},
         ],
         "students": [
             {"id": "st-a", "student_code": "S01", "full_name": "An", "user_id": "u-a", "archived_at": None},
             {"id": "st-b", "student_code": "S02", "full_name": "Bình", "user_id": "u-b", "archived_at": None},
             {"id": "st-c", "student_code": "S03", "full_name": "Cẩm", "user_id": "u-c", "archived_at": None},
+            {"id": "st-inact", "student_code": "S05", "full_name": "Quỳnh", "user_id": "u-inact", "archived_at": None},
         ],
         "sessions": [
             {"id": "s1", "user_id": "u-a", "status": "completed", "completed_at": _iso(NOW - timedelta(days=2))},
@@ -401,6 +404,8 @@ def test_instructor_repeat_errors_scopes_to_assigned_classes_and_audits_imperson
             {"id": "r4", "user_id": "u-b", "recommended_slug": "present-perfect-vs-past", "session_id": "sb2", "created_at": _iso(NOW - timedelta(days=1))},
             {"id": "r5", "user_id": "u-c", "recommended_slug": "present-perfect-vs-past", "session_id": "sc1", "created_at": _iso(NOW - timedelta(days=2))},
             {"id": "r6", "user_id": "u-c", "recommended_slug": "present-perfect-vs-past", "session_id": "sc2", "created_at": _iso(NOW - timedelta(days=1))},
+            {"id": "r-inact-1", "user_id": "u-inact", "recommended_slug": "present-perfect-vs-past", "session_id": "si1", "created_at": _iso(NOW - timedelta(days=2))},
+            {"id": "r-inact-2", "user_id": "u-inact", "recommended_slug": "present-perfect-vs-past", "session_id": "si2", "created_at": _iso(NOW - timedelta(days=1))},
         ],
         "kp_evidence": [],
     }
@@ -436,7 +441,7 @@ def test_instructor_repeat_errors_scopes_to_assigned_classes_and_audits_imperson
     assert [c["cohort_id"] for c in body["classes"]] == ["cohort-1"]
     assert body["classes"][0]["cohort_name"] == "Lớp thầy A"
     assert body["classes"][0]["items"][0]["students"][0]["name"] == "An"
-    assert "Bình" not in str(body) and "Cẩm" not in str(body)
+    assert "Bình" not in str(body) and "Cẩm" not in str(body) and "Quỳnh" not in str(body)
 
     # Teacher-1 passing ?as_instructor=t2 cannot bypass their own scope
     r_bypass = client.get(f"/instructor/repeat-errors?as_instructor={t2}", headers={"Authorization": "Bearer ok"})
@@ -450,3 +455,35 @@ def test_instructor_repeat_errors_scopes_to_assigned_classes_and_audits_imperson
     assert r_imp.status_code == 200
     assert [c["cohort_id"] for c in r_imp.json()["classes"]] == ["cohort-1"]
     assert audits == [(a1, t1, "/instructor/repeat-errors")]
+
+    # M-1: Admin calling WITHOUT ?as_instructor= scopes ONLY to admin's own assigned
+    # classes (here 0 classes -> {"classes": []}, zero grammar/student queries, zero leak).
+    audits.clear()
+    db.queried.clear()
+    r_admin_self = client.get("/instructor/repeat-errors", headers={"Authorization": "Bearer ok"})
+    assert r_admin_self.status_code == 200
+    assert r_admin_self.json() == {"classes": []}
+    assert "grammar_recommendations" not in db.queried
+    assert "students" not in db.queried
+    assert audits == []
+
+    # When an admin IS assigned a class (cohort-adm), only their own class is returned.
+    tables["cohorts"].append(
+        {"id": "cohort-adm", "name": "Lớp Admin", "instructor_id": a1, "is_active": True, "archived_at": None}
+    )
+    tables["student_cohort_memberships"].append(
+        {"id": "m4", "student_id": "st-adm", "cohort_id": "cohort-adm", "is_active": True}
+    )
+    tables["students"].append(
+        {"id": "st-adm", "student_code": "S04", "full_name": "Dũng", "user_id": "u-adm", "archived_at": None}
+    )
+    tables["grammar_recommendations"].extend([
+        {"id": "r7", "user_id": "u-adm", "recommended_slug": "present-perfect-vs-past", "session_id": "sd1", "created_at": _iso(NOW - timedelta(days=2))},
+        {"id": "r8", "user_id": "u-adm", "recommended_slug": "present-perfect-vs-past", "session_id": "sd2", "created_at": _iso(NOW - timedelta(days=1))},
+    ])
+    r_admin_own = client.get("/instructor/repeat-errors", headers={"Authorization": "Bearer ok"})
+    assert r_admin_own.status_code == 200
+    own_body = r_admin_own.json()
+    assert [c["cohort_id"] for c in own_body["classes"]] == ["cohort-adm"]
+    assert "Lớp thầy A" not in str(own_body) and "Lớp thầy B" not in str(own_body)
+    assert audits == []

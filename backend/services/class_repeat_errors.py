@@ -236,7 +236,7 @@ def build_scoped_repeat_errors(
             chunk = ids[start:start + _CHUNK]
             rows = (
                 db.table("cohorts")
-                .select("id, name, archived_at")
+                .select("id, name, is_active, archived_at")
                 .in_("id", chunk)
                 .is_("archived_at", "null")
                 .execute()

@@ -36,7 +36,7 @@ from services.class_repeat_errors import build_class_repeat_errors, build_scoped
 from services.class_service import list_cohorts_basic, list_cohorts_with_rollup
 from services.cohort_progress_aggregator import cohort_progress
 from services.errors import GENERIC_MESSAGE, new_ref
-from services.staff_scope import resolve_staff_scope, scope_as_instructor
+from services.staff_scope import _teacher_cohorts, resolve_staff_scope, scope_as_instructor
 from services.class_membership_service import (
     active_students_for_cohort,
     add_student,
@@ -752,9 +752,17 @@ async def instructor_repeat_errors(
         caller_id = scope.user_id
         scope = await scope_as_instructor(scope, as_x)
         await asyncio.to_thread(_audit_impersonate, caller_id, scope.user_id, request.url.path)
+        cohort_ids = scope.cohort_ids
+    elif scope.is_admin:
+        # Match routers/instructor.py _me: an admin opening /instructor without
+        # ?as_instructor= sees only classes assigned to them, never every
+        # teacher's active classes across the DB.
+        cohort_ids = await _teacher_cohorts(scope.user_id)
+    else:
+        cohort_ids = scope.cohort_ids
 
     try:
-        return await asyncio.to_thread(build_scoped_repeat_errors, supabase_admin, scope.cohort_ids)
+        return await asyncio.to_thread(build_scoped_repeat_errors, supabase_admin, cohort_ids)
     except Exception as exc:
         logger.error("[cohorts] scoped repeat-errors calculation failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi tính lỗi lặp lại của lớp. Vui lòng thử lại.") from None
