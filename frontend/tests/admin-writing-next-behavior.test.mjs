@@ -52,7 +52,6 @@ describe('/admin/writing native operations hub', () => {
     ]) assert.ok(PAGE.includes(`href: '${href}'`) || PAGE.includes(`href="${href}"`), href);
     // K-D52-S101 (TESTPOLICY-0057): retired .tsx 10-card/duplicate "Workspace chấm bài" regexes;
     // replaced by rendered DOM verification in tests/react/admin-writing-hub-s101.test.tsx.
-    assert.doesNotMatch(PAGE, /Workspace chấm bài|Hàng đợi Instructor/);
     assert.match(CHROME, /slug:\s*'instructor-queue',\s*label:\s*'Hàng chờ giáo viên'/);
     assert.equal((PAGE.match(/status: 'MIGRATING'/g) || []).length, 0);
     assert.match(PAGE, /Chuẩn bị → Chấm → Giao & theo dõi/);

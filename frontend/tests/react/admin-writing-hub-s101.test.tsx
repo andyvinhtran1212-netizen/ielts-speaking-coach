@@ -3,7 +3,7 @@
 // (9 unique cards, zero "Workspace chấm bài") and naming "Hàng chờ giáo viên".
 import { cleanup, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/components/admin-access-gate', () => ({
   AdminAccessGate: ({ children }: { children: ReactNode }) => <>{children}</>,
@@ -14,8 +14,13 @@ vi.mock('@/components/admin/content/content-skill-page', () => ({
 
 import AdminWritingPage from '@/app/(authed-admin)/(writing)/admin/writing/page';
 
+beforeEach(() => {
+  vi.stubEnv('ADMIN_FRAME_V2', '');
+});
+
 afterEach(() => {
   cleanup();
+  vi.unstubAllEnvs();
 });
 
 describe('K-D52-S101 /admin/writing hub cards', () => {

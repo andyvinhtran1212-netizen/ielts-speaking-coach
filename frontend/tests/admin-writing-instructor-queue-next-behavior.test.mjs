@@ -16,7 +16,7 @@ const COMPONENT = read('app', '(authed-admin-writing-instructor-queue)', 'admin'
 const LAYOUT = read('app', '(authed-admin-writing-instructor-queue)', 'layout.tsx');
 const CSS = read('public', 'css', 'admin-writing-instructor-queue-next.css');
 const CONFIG = read('next.config.ts'); const CHROME = read('public', 'js', 'components', 'aver-admin-chrome.js');
-const HUB = read('app', '(authed-admin)/(writing)', 'admin', 'writing', 'page.tsx'); const LEDGER = read('..', 'docs', 'ROUTE_LEDGER.md');
+const LEDGER = read('..', 'docs', 'ROUTE_LEDGER.md');
 const WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
 
 const review = { id: 'r1', essay_id: 'e1', status: 'queued', claimed_by: null, claimed_at: null, delivered_at: null, instructor_note: null, created_at: '2026-08-10T00:00:00Z', updated_at: '2026-08-10T00:00:00Z' };
@@ -84,7 +84,8 @@ describe('/admin/writing/instructor-queue native ownership and safety', () => {
     assert.doesNotMatch(CONFIG, /source:\s*['"]\/admin\/writing\/instructor-queue['"]/);
     assert.ok(existsSync(join(ROOT, 'public', 'pages', 'admin', 'writing', 'instructor-queue.html')));
     assert.match(CHROME, /slug:\s*'instructor-queue',\s*label:\s*'Hàng chờ giáo viên',\s*href:\s*'\/admin\/writing\/instructor-queue'/);
-    assert.match(HUB, /Hàng chờ giáo viên[^\n]+href: '\/admin\/writing\/instructor-queue'[^\n]+status: 'Quản lý'/); assert.match(LEDGER, /`\/admin\/writing\/instructor-queue`[^\n]+authed-admin-writing-instructor-queue[^\n]+native React ownership/);
+    // K-D52-S101 (TESTPOLICY-0057): retired .tsx hub card regex; covered by rendered DOM in tests/react/admin-writing-hub-s101.test.tsx.
+    assert.match(LEDGER, /`\/admin\/writing\/instructor-queue`[^\n]+authed-admin-writing-instructor-queue[^\n]+native React ownership/);
   });
 
   test('never replays POST during reconciliation and keeps stale truth visible', () => {
