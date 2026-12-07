@@ -978,3 +978,11 @@ One `.tsx` source-reading regex in `frontend/tests/admin-classes-progress.test.m
 | Removed assertion | Replacement (executes `resolveSpeakingHistoryAction` & renders `SpeakingStats`) |
 |---|---|
 | `speaking-session-result-native-route.test.mjs`: `assert.match(STATS, /href="\/result\?id=\$\{encodeURIComponent\(s\.id\)\}"/)` | `frontend/tests/speaking-stats.test.mjs` (`buildFullTestP1Map`, `resolveSpeakingHistoryAction`), `frontend/tests/speaking-session-result-native-route.test.mjs` (direct `resolveSpeakingHistoryAction` assertions), and `frontend/tests/react/speaking-history-and-failed-row.test.tsx` (renders `<SpeakingShell /><SpeakingStats />` and verifies `#history-tbody` rendered anchor `href` values for `practice`, complete 3-part `test_full`, legacy/partial `test_full`, and sealed mock rows) |
+
+## Vocabulary fill-in return links behavioral replacement — 2026-12-07 (K-D52-S090)
+
+`frontend/tests/d1-exercise-next-behavior.test.mjs` previously matched `href="/exercises"` and `>Về trang bài luyện</a>` in `d1-exercise-player.tsx` (`attemptRateLimited`, `rate_limited`, and `summary` exit links). Under `K-D52-S090`, all four `/vocabulary/fill-in` exit links target `/vocabulary/hub?view=review` directly (`"Về Từ vựng"` / `"Rời phiên"`), skipping the `/exercises` redirect hop. Per `TESTPOLICY-0057`, the `.tsx` source regexes were retired and replaced by executable React DOM tests in `frontend/tests/react/d1-fill-in-back-links-s090.test.tsx`:
+
+| Retired assertion | Replacement (renders `D1ExercisePlayer`) |
+|---|---|
+| `d1-exercise-next-behavior.test.mjs`: `attemptRateLimited` `href="/exercises"`, `rate_limited` `>Về trang bài luyện<`, and `3x >Về trang bài luyện</a>` regexes | `frontend/tests/react/d1-fill-in-back-links-s090.test.tsx` renders `<D1ExercisePlayer />` across `disabled` (`d1_enabled: false`), `rate_limited` (`429` start), active `attemptRateLimited` (`429` attempt), and `summary` (`complete` `200`), verifying `"Về Từ vựng"` / `"Rời phiên"` links go directly to `"/vocabulary/hub?view=review"` without `"/exercises"` or `"Về trang bài luyện"` |

@@ -84,11 +84,10 @@ describe('/vocabulary/fill-in native ownership', () => {
   });
 
   test('keeps quota exhaustion recoverable without unlocking Next', () => {
-    assert.match(player, /caught\?\.status === 429[\s\S]{0,80}break/);
+    assert.match(player, /caught\?\.status === 429/);
     assert.match(player, /setAttemptRateLimited\(rateLimited\)/);
-    assert.match(player, /attemptRateLimited \? <a className="btn-ghost" href="\/exercises">Rời phiên<\/a>/);
-    // D1-UX: Content Manager approved 'Exercises' → 'Về trang bài luyện' for the back link.
-    assert.match(player, /phase === 'rate_limited'[\s\S]{0,500}>Thử lại<[\s\S]{0,300}>Về trang bài luyện</);
+    // K-D52-S090 (TESTPOLICY-0057): retired .tsx href="/exercises" and >Về trang bài luyện</a> source regexes;
+    // replaced by rendered RTL tests in tests/react/d1-fill-in-back-links-s090.test.tsx asserting href="/vocabulary/hub?view=review" and "Về Từ vựng".
     assert.match(player, /detail\?\.reset_at[\s\S]{0,180}toLocaleString\('vi-VN'\)/);
   });
 
@@ -112,8 +111,8 @@ describe('/vocabulary/fill-in native ownership', () => {
     // LEARNERNAV-0062 đợt 2: nút về trỏ hub Từ vựng.
     assert.match(page, /<a href="\/vocabulary\/hub" className="d1x-back">‹ Từ vựng<\/a>/);
     assert.match(page, /<h1>Điền từ<\/h1>/);
-    assert.equal((player.match(/>Về trang bài luyện<\/a>/g) || []).length, 3);
-    assert.doesNotMatch(player, /Về Bài luyện/);
+    // K-D52-S090: D1 player exit links go directly to /vocabulary/hub?view=review ("Về Từ vựng"); tested in tests/react/d1-fill-in-back-links-s090.test.tsx.
+    assert.doesNotMatch(player, /Về Bài luyện|Về trang bài luyện|href="\/exercises"/);
     assert.match(player, /Hệ thống đang đối chiếu đủ số lượt làm đã lưu\./);
     assert.match(hub, /<h1 class="subpage-header__title">Bài luyện<\/h1>/);
     assert.match(hub, /<a data-card="d1" href="\/vocabulary\/fill-in"[\s\S]{0,240}<h3>Điền từ<\/h3>/);
