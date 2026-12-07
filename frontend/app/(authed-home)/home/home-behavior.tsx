@@ -68,15 +68,6 @@ function renderHero(data: any) {
     greetName.removeAttribute('aria-hidden');
   }
 
-  const streakEl = $('hero-streak');
-  const streak = data.streak?.current_days || 0;
-  if (streakEl) {
-    setStat(streakEl.querySelector('.value-num'), streak);
-    const unit = streakEl.querySelector('.unit');
-    if (unit) unit.textContent = 'ngày';
-    if (streak > 0) streakEl.classList.add('alive');
-  }
-
   const sessionsEl = $('hero-sessions');
   if (sessionsEl) setStat(sessionsEl.querySelector('.value-num'), data.totals?.speaking_sessions || 0);
 

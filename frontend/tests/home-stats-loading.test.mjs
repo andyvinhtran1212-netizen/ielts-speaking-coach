@@ -16,6 +16,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import vm from 'node:vm';
+import { JSDOM } from 'jsdom';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const front = (...p) => readFileSync(join(__dirname, '..', ...p), 'utf8');
@@ -41,12 +43,103 @@ describe('home stats — loading placeholder (not a misleading 0)', () => {
     assert.match(CSS, /:has\(\.value-num\.is-loading\) \.unit[\s\S]{0,120}visibility:\s*hidden/);
   });
 
-  test('home.js stops the blink when a real value is written', () => {
-    // setStat writes the value AND removes the loading class
-    assert.match(JS, /function setStat\([\s\S]{0,160}classList\.remove\('is-loading'\)/);
-    // hero + card stats go through setStat
-    assert.match(JS, /setStat\(streakEl\.querySelector\('\.value-num'\), streak\)/);
-    assert.match(JS, /setStat\(jsVal, m\.primary\.value\)/);
+  test('home.js drops is-loading on Speaking, Writing, and skill stats after load (and falls back on zero / error)', async () => {
+    async function runHomeWithApi(apiGet) {
+      const dom = new JSDOM(`
+        <div id="error-banner" hidden></div>
+        <span id="greeting-name">bạn</span>
+        <div id="hero-sessions"><span class="value-num is-loading">…</span><span class="unit">buổi</span></div>
+        <div id="hero-essays"><span class="value-num is-loading">…</span><span class="unit">bài</span></div>
+        <article class="skill-card skeleton" data-skill="writing"><span class="js-val is-loading">…</span></article>
+        <article class="skill-card skeleton" data-skill="speaking"><span class="js-val is-loading">…</span></article>
+        <article class="skill-card skeleton" data-skill="grammar"><span class="js-val is-loading">…</span></article>
+        <article class="skill-card skeleton" data-skill="vocabulary"><span class="js-val is-loading">…</span></article>
+        <article class="skill-card skeleton" data-skill="reading"><span class="js-val is-loading">…</span></article>
+        <article class="skill-card skeleton" data-skill="listening"><span class="js-val is-loading">…</span></article>
+      `);
+      const win = dom.window;
+      win.api = { get: apiGet };
+      win.alert = () => {};
+      const sandbox = {
+        window: win,
+        document: win.document,
+        setTimeout,
+        clearTimeout,
+        console,
+        alert: win.alert,
+      };
+      vm.createContext(sandbox);
+      vm.runInContext(JS, sandbox);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      return dom;
+    }
+
+    const loaded = await runHomeWithApi(async (url) => {
+      if (url === '/api/student/home-summary') {
+        return {
+          student: { name: 'Minh Anh' },
+          streak: { current_days: 9 },
+          totals: { speaking_sessions: 4, writing_essays: 2 },
+          skills: {
+            writing: { status: 'ready', last_band: 7.0, essays_count: 2 },
+            speaking: { status: 'ready', last_band: 6.5, sessions_count: 4 },
+            grammar: { status: 'coming_soon' },
+            vocabulary: { status: 'coming_soon' },
+            reading: { status: 'coming_soon' },
+            listening: { status: 'coming_soon' },
+          },
+        };
+      }
+      if (url === '/api/student/permissions') return { writing: true };
+      return null;
+    });
+    try {
+      const doc = loaded.window.document;
+      assert.equal(doc.getElementById('hero-streak'), null);
+      const sessNum = doc.querySelector('#hero-sessions .value-num');
+      const essaysNum = doc.querySelector('#hero-essays .value-num');
+      const writingVal = doc.querySelector('[data-skill="writing"] .js-val');
+      assert.equal(sessNum.textContent, '4');
+      assert.equal(sessNum.classList.contains('is-loading'), false);
+      assert.equal(essaysNum.textContent, '2');
+      assert.equal(essaysNum.classList.contains('is-loading'), false);
+      assert.equal(writingVal.textContent, '7.0');
+      assert.equal(writingVal.classList.contains('is-loading'), false);
+      assert.equal(doc.querySelectorAll('.is-loading').length, 0);
+    } finally {
+      loaded.window.close();
+    }
+
+    const zeroed = await runHomeWithApi(async (url) => {
+      if (url === '/api/student/home-summary') {
+        return {
+          student: { name: 'Bạn mới' },
+          totals: { speaking_sessions: 0, writing_essays: 0 },
+          skills: { writing: { status: 'coming_soon' }, speaking: { status: 'coming_soon' }, grammar: { status: 'coming_soon' }, vocabulary: { status: 'coming_soon' }, reading: { status: 'coming_soon' }, listening: { status: 'coming_soon' } },
+        };
+      }
+      return { writing: false };
+    });
+    try {
+      const doc = zeroed.window.document;
+      assert.equal(doc.querySelector('#hero-sessions .value-num').textContent, '0');
+      assert.equal(doc.querySelector('#hero-essays .value-num').textContent, '0');
+      assert.equal(doc.querySelectorAll('.is-loading').length, 0);
+    } finally {
+      zeroed.window.close();
+    }
+
+    const errored = await runHomeWithApi(async () => {
+      throw new Error('network error');
+    });
+    try {
+      const doc = errored.window.document;
+      assert.equal(doc.querySelector('#hero-sessions .value-num').textContent, '—');
+      assert.equal(doc.querySelector('#hero-essays .value-num').textContent, '—');
+      assert.equal(doc.querySelectorAll('.is-loading').length, 0);
+    } finally {
+      errored.window.close();
+    }
   });
 
   test('home.js never leaves a stat blinking: success → 0, error → —', () => {
