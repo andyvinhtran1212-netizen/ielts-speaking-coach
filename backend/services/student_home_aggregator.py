@@ -41,6 +41,7 @@ import asyncio
 import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import urlencode
 
 from config import settings
 from services import study_day
@@ -176,10 +177,45 @@ def _empty_skill() -> Dict[str, Any]:
     }
 
 
+def _parse_iso_dt(value: Any) -> Optional[datetime]:
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _is_resumable_speaking_session(row: Dict[str, Any], now: datetime) -> bool:
+    if row.get("status") != "in_progress" or not row.get("id") or row.get("sitting_id"):
+        return False
+    expires_raw = row.get("resume_expires_at")
+    if expires_raw is not None:
+        expires_at = _parse_iso_dt(expires_raw)
+        return expires_at is not None and expires_at > now
+    started_at = _parse_iso_dt(row.get("started_at"))
+    return started_at is not None and started_at > now - timedelta(hours=24)
+
+
+def _is_viewable_completed_speaking_session(row: Dict[str, Any]) -> bool:
+    if row.get("status") != "completed" or not row.get("id") or row.get("sitting_id"):
+        return False
+    # `test_full` sessions without `overall_band` are still pending aggregation.
+    if row.get("mode") == "test_full" and row.get("overall_band") is None:
+        return False
+    return True
+
+
 def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
     sessions_res = (
         sb.table("sessions")
-        .select("id, started_at, overall_band, status", count="exact")
+        .select(
+            "id, started_at, overall_band, status, mode, sitting_id, resume_expires_at",
+            count="exact",
+        )
         .eq("user_id", user_id)
         .order("started_at", desc=True)
         .limit(1)
@@ -188,19 +224,27 @@ def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
     rows = sessions_res.data or []
     total = sessions_res.count if sessions_res.count is not None else len(rows)
 
+    latest = rows[0] if rows else None
     last_band: Optional[float] = None
     last_activity: Optional[str] = None
-    if rows:
-        last_activity = rows[0].get("started_at")
-        last_band = rows[0].get("overall_band")
+    if latest:
+        last_activity = latest.get("started_at")
+        last_band = latest.get("overall_band")
 
-    # Find the latest *completed* band if the most recent session hasn't been
-    # graded yet — otherwise the dashboard shows "Band: —" right after the
-    # student finishes recording but before grading completes.
-    if last_band is None:
+    now = datetime.now(timezone.utc)
+    latest_resumable = bool(latest and _is_resumable_speaking_session(latest, now))
+    latest_completed_viewable = bool(
+        latest and _is_viewable_completed_speaking_session(latest)
+    )
+
+    # Find the latest *completed* band/session if the most recent session hasn't
+    # finished grading yet or isn't directly viewable — otherwise the dashboard
+    # shows "Band: —" right after recording or drops any quick-result link.
+    completed_rows: List[Dict[str, Any]] = []
+    if last_band is None or (not latest_resumable and not latest_completed_viewable):
         completed_res = (
             sb.table("sessions")
-            .select("overall_band")
+            .select("id, overall_band, sitting_id")
             .eq("user_id", user_id)
             .eq("status", "completed")
             .not_.is_("overall_band", "null")
@@ -209,14 +253,33 @@ def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
             .execute()
         )
         completed_rows = completed_res.data or []
-        if completed_rows:
+        if last_band is None and completed_rows:
             last_band = completed_rows[0].get("overall_band")
+
+    last_session_id: Optional[str] = None
+    last_session_status: Optional[str] = None
+    last_session_url: Optional[str] = None
+    if latest and latest_resumable:
+        last_session_id = str(latest["id"])
+        last_session_status = "in_progress"
+        last_session_url = f"/practice/session?{urlencode({'session_id': last_session_id})}"
+    elif latest and latest_completed_viewable:
+        last_session_id = str(latest["id"])
+        last_session_status = "completed"
+        last_session_url = f"/result?{urlencode({'id': last_session_id})}"
+    elif completed_rows and completed_rows[0].get("id") and not completed_rows[0].get("sitting_id"):
+        last_session_id = str(completed_rows[0]["id"])
+        last_session_status = "completed"
+        last_session_url = f"/result?{urlencode({'id': last_session_id})}"
 
     return {
         "status": "active",
         "last_activity_at": last_activity,
         "last_band": float(last_band) if last_band is not None else None,
         "sessions_count": int(total),
+        "last_session_id": last_session_id,
+        "last_session_status": last_session_status,
+        "last_session_url": last_session_url,
         "primary_cta": "Luyện tiếp" if total else "Bắt đầu luyện",
         # cutover /speaking 2026-08-05 — canonical là route Next. Backend CŨNG
         # sinh điều hướng: `home.js`/`home-behavior.tsx` đưa người dùng đi bằng

@@ -90,6 +90,10 @@ export function HomeShell() {
           <p className="lede">
             Tiếp tục hành trình IELTS của bạn — luyện đều mỗi ngày để giữ đà tiến bộ.
           </p>
+          <div className="hero-actions" aria-label="Lối tắt học tập">
+            <a className="aver-link hero-action-link" href="/progress">Tiến độ học tập →</a>
+            <a className="aver-link hero-action-link" href="/practice">Trung tâm luyện tập →</a>
+          </div>
         </div>
 
         <div className="hero-stats" aria-label="Tổng quan">

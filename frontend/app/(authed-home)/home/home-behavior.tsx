@@ -19,7 +19,7 @@
 //      `getSession()` thô như legacy, giống hệt pilot 3/4.
 //   2. Chờ `window.api` bằng `whenGlobalReady` (có hạn giờ, có báo lỗi) thay vì
 //      `setTimeout(bootstrap, 30)` lặp vô hạn của legacy.
-import { useEffect, useRef } from 'react';
+import { useEffect, useState } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -255,12 +255,49 @@ function renderSkillCard(
   }
 }
 
-function renderError(msg: string) {
+function hideError() {
   const banner = $('error-banner');
   if (banner) {
-    banner.textContent = msg;
-    banner.classList.remove('hidden');
-    banner.hidden = false;
+    banner.textContent = '';
+    banner.classList.add('hidden');
+    banner.hidden = true;
+  }
+}
+
+function renderError(msg: string, onRetry?: () => void) {
+  const banner = $('error-banner');
+  if (!banner) return;
+  banner.textContent = '';
+  const textEl = document.createElement('span');
+  textEl.className = 'error-banner-msg';
+  textEl.textContent = msg;
+  banner.appendChild(textEl);
+  if (onRetry) {
+    const retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.className = 'error-banner-retry';
+    retryBtn.textContent = 'Thử lại';
+    retryBtn.addEventListener('click', () => {
+      retryBtn.disabled = true;
+      onRetry();
+    });
+    banner.appendChild(retryBtn);
+  }
+  banner.classList.remove('hidden');
+  banner.hidden = false;
+}
+
+function restoreStatLoading() {
+  document.querySelectorAll('.value-num, .js-val').forEach((el) => {
+    el.classList.add('is-loading');
+    el.textContent = '…';
+    el.setAttribute('aria-hidden', 'true');
+  });
+  const greet = $('greeting-name');
+  if (greet) {
+    greet.classList.add('is-loading');
+    greet.textContent = '…';
+    greet.setAttribute('aria-hidden', 'true');
   }
 }
 
@@ -353,6 +390,7 @@ async function renderMockTiles(api: any, cancelled: () => boolean) {
   if (cancelled()) return;
 
   const sittings = (res && res.sittings) || [];
+  hub.querySelectorAll('.mock-result-tile').forEach((el) => el.remove());
   // Mới công bố trước (endpoint đã xếp mới-nhất-trước).
   sittings.filter((s: any) => s.released).forEach((s: any) => {
     hub.insertAdjacentHTML('beforeend',
@@ -368,7 +406,12 @@ async function renderMockTiles(api: any, cancelled: () => boolean) {
   });
 }
 
-async function loadHome(api: any, cancelled: () => boolean, cleanups: Array<() => void>) {
+async function loadHome(
+  api: any,
+  cancelled: () => boolean,
+  cleanups: Array<() => void>,
+  onRetry: () => void,
+) {
   let data: any;
   let permissions: any = null;
   try {
@@ -392,12 +435,13 @@ async function loadHome(api: any, cancelled: () => boolean, cleanups: Array<() =
     else console.warn('permissions fetch failed:', results[1].reason);
   } catch (err) {
     console.error('home-summary fetch failed:', err);
-    renderError('Không tải được trang chủ. Vui lòng thử lại sau.');
+    renderError('Không tải được trang chủ. Vui lòng thử lại sau.', onRetry);
     clearStatLoading('—');   // dừng nhấp nháy; '—' = không có dữ liệu (không phải số 0 gây hiểu lầm)
     return;
   }
   if (!data) return;   // 401 → api.js đã chuyển hướng về login
 
+  hideError();
   renderHero(data);
   SKILLS_ORDER.forEach((id) => renderSkillCard(id, data.skills?.[id], permissions, cleanups));
   // Ô nào đường render không chạm tới (ví dụ kỹ năng không có formatter) thì
@@ -414,10 +458,8 @@ async function loadHome(api: any, cancelled: () => boolean, cleanups: Array<() =
 }
 
 export function HomeBehavior() {
-  const { status } = useAuth();
-  // Đã chạy cho phiên nào. Đổi tài khoản A→B giữ nguyên status 'signed-in' (chỉ
-  // `user` đổi), nên không được dùng cờ "đã init" một lần (review #742).
-  const ranRef = useRef(false);
+  const { status, user } = useAuth();
+  const [retryCount, setRetryCount] = useState(0);
 
   // Cổng fail-closed (ADR-011): đăng xuất — kể cả refresh hỏng hay bfcache khôi
   // phục sau khi đã thoát — rời trang bằng replace() để nút Back không dựng lại
@@ -428,12 +470,17 @@ export function HomeBehavior() {
   }, [status]);
 
   useEffect(() => {
-    if (status !== 'signed-in' || ranRef.current) return;
-    ranRef.current = true;
+    if (status !== 'signed-in') return;
 
     let dead = false;
     const cancelled = () => dead;
     const cleanups: Array<() => void> = [];
+    const onRetry = () => {
+      if (dead) return;
+      hideError();
+      restoreStatLoading();
+      setRetryCount((n) => n + 1);
+    };
 
     (async () => {
       // `api.js` nạp bằng defer nên effect có thể chạy trước nó. Legacy lặp
@@ -445,7 +492,7 @@ export function HomeBehavior() {
       );
       if (dead) return;
       if (!ok) {
-        renderError('Không tải được trang chủ. Vui lòng thử lại sau.');
+        renderError('Không tải được trang chủ. Vui lòng thử lại sau.', onRetry);
         clearStatLoading('—');
         return;
       }
@@ -455,14 +502,14 @@ export function HomeBehavior() {
       // một lỗi ở đó cướp mất đường duy nhất tới trang lớp của học viên.
       loadClassStrip(api, cancelled);
       renderMockTiles(api, cancelled);
-      await loadHome(api, cancelled, cleanups);
+      await loadHome(api, cancelled, cleanups, onRetry);
     })();
 
     return () => {
       dead = true;
       cleanups.forEach((fn) => fn());
     };
-  }, [status]);
+  }, [status, user?.id, retryCount]);
 
   return null;
 }
