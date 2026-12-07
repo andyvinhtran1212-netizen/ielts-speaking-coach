@@ -294,6 +294,19 @@ def test_session_start_card_ids_validation_and_scoping(monkeypatch):
     assert client.post(f"/api/vocabulary-sets/{set_id}/sessions", headers={"Authorization": "Bearer owner"},
                        json={"client_id": cid, "mode": "learn", "review_only": False, "card_ids": [CARD["id"]]}).status_code == 409
 
+    # Legacy start_payload without card_ids key replays when omitted and conflicts when card_ids added
+    legacy_cid = str(uuid4())
+    saved_sessions[legacy_cid] = {
+        "id": legacy_cid, "user_id": "owner", "set_id": set_id, "revision": 2,
+        "title": "Class set", "mode": "learn",
+        "start_payload": {"client_id": legacy_cid, "mode": "learn", "review_only": False},
+        "items": [], "answers": [], "completed": False,
+    }
+    assert client.post(f"/api/vocabulary-sets/{set_id}/sessions", headers={"Authorization": "Bearer owner"},
+                       json={"client_id": legacy_cid, "mode": "learn", "review_only": False}).status_code == 200
+    assert client.post(f"/api/vocabulary-sets/{set_id}/sessions", headers={"Authorization": "Bearer owner"},
+                       json={"client_id": legacy_cid, "mode": "learn", "review_only": False, "card_ids": [CARD["id"]]}).status_code == 409
+
     # Non-member card IDs only fail closed with 422
     assert client.post(f"/api/vocabulary-sets/{set_id}/sessions", headers={"Authorization": "Bearer owner"},
                        json={"client_id": str(uuid4()), "mode": "learn", "review_only": False, "card_ids": [foreign_id]}).status_code == 422

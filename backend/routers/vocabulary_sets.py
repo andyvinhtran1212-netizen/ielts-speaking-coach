@@ -166,7 +166,9 @@ async def start(set_id: UUID, body: SessionStart, authorization: str | None = He
         payload = body.model_dump(mode="json")
         if existing:
             saved = existing[0]
-            if saved["user_id"] != user["id"] or saved["set_id"] != str(set_id) or saved["start_payload"] != payload:
+            saved_payload = {k: v for k, v in (saved.get("start_payload") or {}).items() if v is not None}
+            req_payload = {k: v for k, v in payload.items() if v is not None}
+            if saved["user_id"] != user["id"] or saved["set_id"] != str(set_id) or saved_payload != req_payload:
                 raise HTTPException(409, "Mã yêu cầu đã được dùng với nội dung khác.")
             return svc.session_out(saved)
         block_new_work()  # FR-016: a replay of the same client_id (above) is running work; this is NEW
