@@ -123,6 +123,7 @@ type PageState = {
   tipsRequest: number;
   promptRequest: number;
   contentNavigation: ReturnType<typeof createWritingContentDialog> | null;
+  dismissedDeliveredIds: Set<string>;
 };
 
 type ListenerRegistrar = (el: Element | Document | null, ev: string, fn: any) => void;
@@ -137,7 +138,7 @@ function createPageState(): PageState {
     allEssays: [], currentFilter: 'all', allTips: [], tipsLoaded: false,
     tipFilter: 'all', tipTypeFilter: 'all', allPrompts: [], pbRendered: false,
     pbFilter: 'all', selfPractice: null, selfPracticeLoading: false, writingPermitted: true, dead: false, generation: 0,
-    tipsRequest: 0, promptRequest: 0, contentNavigation: null,
+    tipsRequest: 0, promptRequest: 0, contentNavigation: null, dismissedDeliveredIds: new Set<string>(),
   };
 }
 
@@ -366,10 +367,22 @@ function syncDeliveredFeedbackNotice(essays: any[], ps: PageState) {
     .filter((e: any) => Boolean(e?.has_new_feedback) && !e?.is_flagged && (!e?.status || e.status === 'delivered'))
     .slice()
     .sort((a: any, b: any) => String(b?.delivered_at || b?.created_at || '').localeCompare(String(a?.delivered_at || a?.created_at || '')));
-  if (!unviewed.length) {
+  const undismissed = unviewed.filter((e: any) => {
+    const id = typeof e?.id === 'string' ? e.id.trim() : '';
+    return !id || !ps.dismissedDeliveredIds.has(id);
+  });
+  if (!undismissed.length) {
     hideDeliveredNotice();
     return;
   }
+
+  const dismissCurrent = () => {
+    for (const item of undismissed) {
+      const id = typeof item?.id === 'string' ? item.id.trim() : '';
+      if (id) ps.dismissedDeliveredIds.add(id);
+    }
+    hideDeliveredNotice();
+  };
 
   notice.className = 'wd-submit-notice wd-delivered-notice is-success';
   notice.setAttribute('role', 'status');
@@ -377,31 +390,36 @@ function syncDeliveredFeedbackNotice(essays: any[], ps: PageState) {
 
   const textEl = document.createElement('p');
   textEl.className = 'wd-submit-notice__text';
-  if (unviewed.length === 1) {
-    const first = unviewed[0];
+  if (undismissed.length === 1) {
+    const first = undismissed[0];
     const hasBand = first?.overall_band_score != null
       && Number.isFinite(Number(first.overall_band_score));
     textEl.textContent = 'Bạn có 1 bài viết đã được chấm và trả kết quả'
       + (hasBand ? ' (Band ' + String(first.overall_band_score) + ').' : '.');
   } else {
-    textEl.textContent = 'Bạn có ' + unviewed.length + ' bài viết mới được chấm và trả kết quả.';
+    textEl.textContent = 'Bạn có ' + undismissed.length + ' bài viết mới được chấm và trả kết quả.';
   }
   notice.appendChild(textEl);
 
   const actions = document.createElement('div');
   actions.className = 'wd-notice-actions';
-  const latestId = typeof unviewed[0]?.id === 'string' && unviewed[0].id.trim() ? unviewed[0].id.trim() : '';
+  const latestId = typeof undismissed[0]?.id === 'string' && undismissed[0].id.trim()
+    ? undismissed[0].id.trim()
+    : '';
 
   const buildFilterButton = (label: string) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'wd-notice-action';
     btn.textContent = label;
-    btn.addEventListener('click', () => { openDeliveredEssaysFilter(ps); });
+    btn.addEventListener('click', () => {
+      dismissCurrent();
+      openDeliveredEssaysFilter(ps);
+    });
     return btn;
   };
 
-  if (unviewed.length === 1) {
+  if (undismissed.length === 1) {
     if (latestId) {
       const resultLink = document.createElement('a');
       resultLink.className = 'wd-notice-action';
@@ -411,7 +429,7 @@ function syncDeliveredFeedbackNotice(essays: any[], ps: PageState) {
     }
     actions.appendChild(buildFilterButton('Mở danh sách đã chấm'));
   } else {
-    actions.appendChild(buildFilterButton('Xem ' + unviewed.length + ' bài đã chấm →'));
+    actions.appendChild(buildFilterButton('Xem ' + undismissed.length + ' bài đã chấm →'));
     if (latestId) {
       const latestLink = document.createElement('a');
       latestLink.className = 'wd-notice-action';
@@ -426,7 +444,7 @@ function syncDeliveredFeedbackNotice(essays: any[], ps: PageState) {
   dismissBtn.className = 'wd-notice-action';
   dismissBtn.textContent = 'Đóng';
   dismissBtn.setAttribute('aria-label', 'Đóng thông báo');
-  dismissBtn.addEventListener('click', () => { hideDeliveredNotice(); });
+  dismissBtn.addEventListener('click', dismissCurrent);
   actions.appendChild(dismissBtn);
 
   notice.appendChild(actions);
@@ -2601,6 +2619,7 @@ export function WritingBehavior() {
   // Bumped by "Thử lại" after a data-stage failure: re-runs the main effect
   // (fresh generation, listeners re-wired, lists back to "Đang tải…").
   const [retryNonce, setRetryNonce] = useState(0);
+  const dismissedAccountRef = useRef<string | null>(null);
   const statusRef = useRef(status);
   const errorStageRef = useRef<string | null>(null);
   const bootstrapViewRef = useRef<WritingBootstrapView | null>(null);
@@ -2735,6 +2754,10 @@ export function WritingBehavior() {
     // Every listener and async callback in this mount shares the same
     // component-owned lifecycle object.
     const ms = lifecycle;
+    if (dismissedAccountRef.current !== user.id) {
+      ps.dismissedDeliveredIds.clear();
+      dismissedAccountRef.current = user.id;
+    }
     ms.dead = false;
     ms.accountId = user.id;
     clearForeignLocalDrafts(draftStorage(), user.id);

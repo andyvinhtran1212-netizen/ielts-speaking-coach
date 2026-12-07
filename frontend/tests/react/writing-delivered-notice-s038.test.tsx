@@ -348,4 +348,85 @@ describe('K-D52-S038: in-app delivered essay notification on /writing/dashboard'
     expect(notice.classList.contains('hidden')).toBe(true);
     expect(notice.textContent).toBe('');
   });
+
+  it('persists dismissal across subsequent loadEssays reloads while surfacing new unviewed IDs and resetting on account switch', async () => {
+    let loadPass = 0;
+    const baseEssay = {
+      id: 'essay-dismiss-1',
+      status: 'delivered',
+      is_flagged: false,
+      has_new_feedback: true,
+      overall_band_score: 7.0,
+      task_type: 'task2',
+      created_at: '2026-12-06T08:00:00Z',
+      delivered_at: '2026-12-06T09:00:00Z',
+      prompt_preview: 'Dismissed essay 1',
+    };
+    const newEssay = {
+      id: 'essay-new-2',
+      status: 'delivered',
+      is_flagged: false,
+      has_new_feedback: true,
+      overall_band_score: 7.5,
+      task_type: 'task2',
+      created_at: '2026-12-07T08:00:00Z',
+      delivered_at: '2026-12-07T09:00:00Z',
+      prompt_preview: 'New unviewed 2',
+    };
+    const get = vi.fn(async (path: string) => {
+      if (path.includes('/api/student/permissions')) return { writing: true };
+      if (path.includes('/api/writing/my-assignments')) {
+        // Passes 1 & 2 trigger data-stage error so clicking #error-retry re-runs loadEssays
+        // for the same learner without resetting PageState.dismissedDeliveredIds.
+        if (authState.user.id === 'learner-s038-a' && loadPass < 2) {
+          throw Object.assign(new Error('Assignments temporary error'), { status: 500 });
+        }
+        return { assignments: [], student: null };
+      }
+      if (path.includes('/api/writing/my-essays')) {
+        if (authState.user.id === 'learner-s038-a') {
+          loadPass += 1;
+          return { essays: loadPass >= 3 ? [baseEssay, newEssay] : [baseEssay], student: null };
+        }
+        return {
+          essays: [{ ...baseEssay, overall_band_score: 8.0, prompt_preview: 'Account B same id check' }],
+          student: null,
+        };
+      }
+      if (path.includes('/api/writing/prompt-bank')) return { enabled: false, prompts: [] };
+      return {};
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, post: vi.fn(async () => ({})) } });
+
+    const view = render(<><WritingShell /><WritingBehavior /></>);
+    const notice = document.getElementById('writing-delivered-notice')!;
+    const retryBtn = document.getElementById('error-retry')!;
+
+    // Pass 1: toast reveals for essay-dismiss-1; click "Đóng"
+    await waitFor(() => expect(notice.classList.contains('hidden')).toBe(false));
+    await waitFor(() => expect(retryBtn.classList.contains('hidden')).toBe(false));
+    fireEvent.click(within(notice).getByRole('button', { name: 'Đóng thông báo' }));
+    expect(notice.classList.contains('hidden')).toBe(true);
+
+    // Pass 2: reload loadEssays with same essay-dismiss-1 still unviewed -> toast stays hidden
+    fireEvent.click(retryBtn);
+    await waitFor(() => expect(loadPass).toBe(2));
+    await waitFor(() => expect(retryBtn.classList.contains('hidden')).toBe(false));
+    expect(notice.classList.contains('hidden')).toBe(true);
+
+    // Pass 3: reload loadEssays with newly graded essay-new-2 -> only new ID surfaces
+    fireEvent.click(retryBtn);
+    await waitFor(() => expect(loadPass).toBe(3));
+    await waitFor(() => expect(notice.classList.contains('hidden')).toBe(false));
+    expect(notice.textContent).toContain('Bạn có 1 bài viết đã được chấm và trả kết quả (Band 7.5).');
+    expect(within(notice).getByRole('link', { name: /Xem kết quả ngay/ }).getAttribute('href')).toBe('/writing/result?essay_id=essay-new-2');
+
+    // Switching account clears dismissedDeliveredIds so account B still sees essay-dismiss-1
+    authState.user = { id: 'learner-s038-b' };
+    act(() => {
+      view.rerender(<><WritingShell /><WritingBehavior /></>);
+    });
+    await waitFor(() => expect(notice.classList.contains('hidden')).toBe(false));
+    expect(notice.textContent).toContain('Bạn có 1 bài viết đã được chấm và trả kết quả (Band 8).');
+  });
 });
