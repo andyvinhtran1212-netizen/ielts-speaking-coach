@@ -127,6 +127,8 @@ class _FakeDB:
 
 
 def _seed_articles(monkeypatch) -> None:
+    from services import grammar_content
+
     kp_evidence.reset_kp_index_cache()
     articles = {
         "present-perfect-vs-past": {
@@ -140,8 +142,13 @@ def _seed_articles(monkeypatch) -> None:
             "title": "Mạo từ a, an, the",
         },
     }
-    monkeypatch.setattr(grammar_router.grammar_service, "articles_by_slug", articles)
-    monkeypatch.setattr(grammar_router.grammar_service, "get_article_by_slug", articles.get)
+    seen_ids: set[int] = set()
+    for svc in (grammar_content.grammar_service, grammar_router.grammar_service):
+        if id(svc) in seen_ids:
+            continue
+        seen_ids.add(id(svc))
+        monkeypatch.setattr(svc, "articles_by_slug", articles)
+        monkeypatch.setattr(svc, "get_article_by_slug", articles.get)
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
 
 
