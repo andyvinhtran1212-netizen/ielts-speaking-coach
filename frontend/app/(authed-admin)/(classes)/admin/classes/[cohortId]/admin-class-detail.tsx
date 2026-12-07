@@ -466,8 +466,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
     } finally { setBusy(false); }
   };
 
-  const loadStudentOptions = async (searchTerm: string) => {
-    const requestId = ++studentSearchSequence.current;
+  const loadStudentOptions = async (searchTerm: string, requestId = ++studentSearchSequence.current) => {
     const expectedScope = scopeRef.current;
     setStudentsLoading(true);
     setStudentsError('');
@@ -509,10 +508,14 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
   const handleStudentSearchChange = (value: string) => {
     setStudentSearch(value);
     setStudentsError('');
+    setStudentsMatchCount(null);
     if (studentSearchTimer.current) clearTimeout(studentSearchTimer.current);
+    const requestId = ++studentSearchSequence.current;
+    setStudentsLoading(true);
+    setStudents(selectedStudentRowRef.current ? [selectedStudentRowRef.current] : []);
     studentSearchTimer.current = setTimeout(() => {
       studentSearchTimer.current = null;
-      void loadStudentOptions(value);
+      void loadStudentOptions(value, requestId);
     }, STUDENT_SEARCH_DEBOUNCE_MS);
   };
 

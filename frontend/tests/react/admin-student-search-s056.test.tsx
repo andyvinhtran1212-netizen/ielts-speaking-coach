@@ -108,6 +108,68 @@ describe('K-D52-S056 admin student search via GET /admin/students?search=', () =
     expect(within(select).getByRole('option', { name: 'HV205 — Phạm Lan' })).toBeTruthy();
   });
 
+  it('AdminWritingNew invalidates A immediately when B is typed and blocks stale choices during B debounce', async () => {
+    const reqA = deferred<unknown>();
+    const reqB = deferred<unknown>();
+    const get = vi.fn((path: string) => {
+      if (path === '/admin/students?limit=200') {
+        return Promise.resolve([{ id: 'st-init', student_code: 'HV001', full_name: 'Nguyễn An' }]);
+      }
+      if (path === '/admin/students?limit=200&search=QueryA') return reqA.promise;
+      if (path === '/admin/students?limit=200&search=QueryB') return reqB.promise;
+      return Promise.resolve([]);
+    });
+    Object.defineProperty(window, 'api', { configurable: true, writable: true, value: { get } });
+
+    render(<AdminWritingNew />);
+    await flushMicrotasks();
+
+    const searchInput = screen.getByLabelText('Tìm theo tên hoặc mã') as HTMLInputElement;
+    const select = screen.getByLabelText('Học viên') as HTMLSelectElement;
+
+    // Pick initial student so we also assert active selection survives pending search while unchosen/stale rows disappear.
+    fireEvent.change(select, { target: { value: 'st-init' } });
+
+    // Start QueryA so reqA is in-flight.
+    fireEvent.change(searchInput, { target: { value: 'QueryA' } });
+    expect(select.disabled).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(STUDENT_SEARCH_DEBOUNCE_MS); });
+    expect(get).toHaveBeenCalledWith('/admin/students?limit=200&search=QueryA');
+
+    // Type QueryB before reqA returns, and resolve reqA BEFORE QueryB's 250ms debounce fires.
+    fireEvent.change(searchInput, { target: { value: 'QueryB' } });
+    expect(select.disabled).toBe(true);
+    expect(select.value).toBe('st-init');
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+      reqA.resolve([{ id: 'st-a', student_code: 'HVA', full_name: 'Học viên A' }]);
+    });
+    await flushMicrotasks();
+
+    expect(get).not.toHaveBeenCalledWith('/admin/students?limit=200&search=QueryB');
+    expect(select.disabled).toBe(true);
+    expect(within(select).queryByRole('option', { name: 'HVA — Học viên A' })).toBeNull();
+    expect(within(select).getByRole('option', { name: 'HV001 — Nguyễn An' })).toBeTruthy();
+
+    // Finish remaining 150ms of debounce -> QueryB runs and populates only QueryB + preserved selection.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150);
+    });
+    expect(get).toHaveBeenCalledWith('/admin/students?limit=200&search=QueryB');
+
+    await act(async () => {
+      reqB.resolve([{ id: 'st-b', student_code: 'HVB', full_name: 'Học viên B' }]);
+    });
+    await flushMicrotasks();
+
+    expect(select.disabled).toBe(false);
+    expect(within(select).queryByRole('option', { name: 'HVA — Học viên A' })).toBeNull();
+    expect(within(select).getByRole('option', { name: 'HVB — Học viên B' })).toBeTruthy();
+    fireEvent.change(select, { target: { value: 'st-b' } });
+    expect(select.value).toBe('st-b');
+  });
+
   it('AdminClassDetail member picker searches /admin/students?search= and drops stale responses', async () => {
     const staleSearch = deferred<unknown>();
     const rosterPayload = {
@@ -163,5 +225,74 @@ describe('K-D52-S056 admin student search via GET /admin/students?search=', () =
     fireEvent.click(within(dialog).getByRole('button', { name: 'Thêm vào lớp' }));
     await flushMicrotasks();
     expect(post).toHaveBeenCalledWith('/admin/cohorts/cohort-s056/students', { student_id: 'st-209' });
+  });
+
+  it('AdminClassDetail invalidates A immediately when B is typed and blocks stale choices during B debounce', async () => {
+    const reqA = deferred<unknown>();
+    const reqB = deferred<unknown>();
+    const rosterPayload = {
+      cohort: { id: 'cohort-s056', name: 'Lớp S056', code_prefix: 'S56', description: null, course_id: null, is_active: true },
+      member_count: 0,
+      members: [],
+    };
+    const get = vi.fn((path: string) => {
+      if (path.endsWith('/members')) return Promise.resolve(rosterPayload);
+      if (path.endsWith('/repeat-errors')) return Promise.resolve({ items: [], window_days: 30, threshold: 2 });
+      if (path === '/admin/students?limit=200') {
+        return Promise.resolve([{ id: 'st-init', student_code: 'HV001', full_name: 'Nguyễn An', cohorts: [] }]);
+      }
+      if (path === '/admin/students?limit=200&search=QueryA') return reqA.promise;
+      if (path === '/admin/students?limit=200&search=QueryB') return reqB.promise;
+      return Promise.resolve([]);
+    });
+    const post = vi.fn(async () => ({ ok: true }));
+    Object.defineProperty(window, 'api', { configurable: true, writable: true, value: { get, post } });
+
+    render(<AdminClassDetail cohortId="cohort-s056" />);
+    await flushMicrotasks();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm học viên' }));
+    await flushMicrotasks();
+
+    const dialog = screen.getByRole('dialog');
+    const searchInput = within(dialog).getByLabelText('Tìm theo tên hoặc mã') as HTMLInputElement;
+    const studentSelect = within(dialog).getByLabelText(/^Học viên/) as HTMLSelectElement;
+
+    // Pick initial student so we also verify active selection survives pending search while stale rows disappear.
+    fireEvent.change(studentSelect, { target: { value: 'st-init' } });
+
+    fireEvent.change(searchInput, { target: { value: 'QueryA' } });
+    expect(studentSelect.disabled).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(STUDENT_SEARCH_DEBOUNCE_MS); });
+    expect(get).toHaveBeenCalledWith('/admin/students?limit=200&search=QueryA');
+
+    // Type QueryB before reqA resolves, then resolve reqA within the 250ms debounce window before QueryB fires.
+    fireEvent.change(searchInput, { target: { value: 'QueryB' } });
+    expect(studentSelect.disabled).toBe(true);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+      reqA.resolve([{ id: 'st-a', student_code: 'HVA', full_name: 'Học viên A', cohorts: [] }]);
+    });
+    await flushMicrotasks();
+
+    expect(get).not.toHaveBeenCalledWith('/admin/students?limit=200&search=QueryB');
+    expect(studentSelect.disabled).toBe(true);
+    expect(within(studentSelect).queryByRole('option', { name: /Học viên A · HVA/ })).toBeNull();
+    expect(within(studentSelect).getByRole('option', { name: /Nguyễn An · HV001/ })).toBeTruthy();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    expect(get).toHaveBeenCalledWith('/admin/students?limit=200&search=QueryB');
+
+    await act(async () => {
+      reqB.resolve([{ id: 'st-b', student_code: 'HVB', full_name: 'Học viên B', cohorts: [] }]);
+    });
+    await flushMicrotasks();
+
+    expect(studentSelect.disabled).toBe(false);
+    expect(within(studentSelect).queryByRole('option', { name: /Học viên A · HVA/ })).toBeNull();
+    expect(within(studentSelect).getByRole('option', { name: /Học viên B · HVB/ })).toBeTruthy();
+    fireEvent.change(studentSelect, { target: { value: 'st-b' } });
+    expect(studentSelect.value).toBe('st-b');
   });
 });
