@@ -13,9 +13,13 @@ export function isCambridgeCohortDeniedError(error: unknown): boolean {
       : '';
   const messageText = typeof candidate.message === 'string' ? candidate.message : '';
   const combined = `${detailText}\n${messageText}`.toLowerCase();
-  return combined.includes('đề cambridge chỉ dành cho học viên đang thuộc lớp')
-    || combined.includes('đang thuộc lớp');
+  return combined.includes('đề cambridge chỉ dành cho học viên đang thuộc lớp');
 }
+
+const HISTORY_HREF: Record<'reading' | 'listening', string> = {
+  reading: '/reading/test',
+  listening: '/listening/analytics',
+};
 
 export function CambridgeCohortNotice({
   skill,
@@ -27,6 +31,7 @@ export function CambridgeCohortNotice({
   backLabel?: string;
 }) {
   const practiceHref = skill === 'reading' ? '/reading' : '/listening';
+  const historyHref = HISTORY_HREF[skill];
   return (
     <section
       className="av-card cambridge-cohort-notice"
@@ -56,7 +61,7 @@ export function CambridgeCohortNotice({
         <a className="av-button av-button-primary" href={practiceHref}>
           Làm đề tự soạn của Aver
         </a>
-        <a className="av-button av-button-secondary" href="/progress">
+        <a className="av-button av-button-secondary" href={historyHref}>
           Xem bài đã làm
         </a>
       </div>

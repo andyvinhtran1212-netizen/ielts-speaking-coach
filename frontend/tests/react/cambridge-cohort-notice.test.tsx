@@ -8,6 +8,7 @@ import {
 } from '@/components/cambridge-cohort-notice';
 import { ReadingExamSession } from '@/app/(authed-reading-player)/reading/exam/session/reading-exam-session';
 import { ListeningTestSession } from '@/app/(authed-listening-player)/listening/test/session/listening-test-session';
+import { ListeningPracticeRun } from '@/app/(authed-listening-practice-run)/listening/practice-run/practice-run-player';
 import { ReadingDetail } from '@/app/(authed-reading)/reading/reading-detail';
 
 vi.mock('@/lib/auth/auth-provider', () => ({
@@ -16,7 +17,7 @@ vi.mock('@/lib/auth/auth-provider', () => ({
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
 vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
 vi.mock('next/navigation', () => ({
-  useSearchParams: () => new URLSearchParams(''),
+  useSearchParams: () => new URLSearchParams(window.location.search),
 }));
 
 function cambridge403Error() {
@@ -51,6 +52,7 @@ afterEach(() => {
 it('detects only Cambridge cohort 403 errors and preserves password-lock 403s', () => {
   expect(isCambridgeCohortDeniedError(cambridge403Error())).toBe(true);
   expect(isCambridgeCohortDeniedError({ status: 403, detail: { message: CAMBRIDGE_COHORT_DENIED_MESSAGE } })).toBe(true);
+  expect(isCambridgeCohortDeniedError({ status: 403, detail: 'Bạn cần đang thuộc lớp khác mới được thao tác.' })).toBe(false);
   expect(isCambridgeCohortDeniedError(password403Error())).toBe(false);
   expect(isCambridgeCohortDeniedError({ status: 404, detail: CAMBRIDGE_COHORT_DENIED_MESSAGE })).toBe(false);
   expect(isCambridgeCohortDeniedError(null)).toBe(false);
@@ -63,7 +65,7 @@ it('renders CambridgeCohortNotice with expected Vietnamese copy and skill links'
     'Đề Cambridge chỉ dành cho học viên đang thuộc lớp. Bạn vẫn xem lại được các bài đã làm.',
   )).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Làm đề tự soạn của Aver' }).getAttribute('href')).toBe('/reading');
-  expect(screen.getByRole('link', { name: 'Xem bài đã làm' }).getAttribute('href')).toBe('/progress');
+  expect(screen.getByRole('link', { name: 'Xem bài đã làm' }).getAttribute('href')).toBe('/reading/test');
   expect(screen.getByRole('link', { name: '← Về danh sách đề' }).getAttribute('href')).toBe('/reading/test');
 });
 
@@ -85,7 +87,7 @@ it.each([true, false])('ReadingExamSession (roomOn=%s) shows Cambridge notice on
   render(<ReadingExamSession />);
   await screen.findByRole('heading', { name: 'Đề này chưa mở cho bạn' });
   expect(screen.getByRole('link', { name: 'Làm đề tự soạn của Aver' }).getAttribute('href')).toBe('/reading');
-  expect(screen.getByRole('link', { name: 'Xem bài đã làm' }).getAttribute('href')).toBe('/progress');
+  expect(screen.getByRole('link', { name: 'Xem bài đã làm' }).getAttribute('href')).toBe('/reading/test');
   expect(promptSpy).not.toHaveBeenCalled();
   expect(screen.queryByPlaceholderText(/mật khẩu/i)).toBeNull();
 });
@@ -128,7 +130,39 @@ it.each([true, false])('ListeningTestSession (examRoom=%s) shows Cambridge notic
   render(<ListeningTestSession />);
   await screen.findByRole('heading', { name: 'Đề này chưa mở cho bạn' });
   expect(screen.getByRole('link', { name: 'Làm đề tự soạn của Aver' }).getAttribute('href')).toBe('/listening');
-  expect(screen.getByRole('link', { name: 'Xem bài đã làm' }).getAttribute('href')).toBe('/progress');
+  expect(screen.getByRole('link', { name: 'Xem bài đã làm' }).getAttribute('href')).toBe('/listening/analytics');
+});
+
+it('ListeningPracticeRun shows Cambridge notice on Cambridge 403 and preserves 404 copy', async () => {
+  window.history.replaceState(null, '', '/listening/practice-run?id=cam-l-pr-1');
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: {
+      getWith: vi.fn(async () => { throw cambridge403Error(); }),
+      postWith: vi.fn(),
+    },
+  });
+
+  const view = render(<ListeningPracticeRun />);
+  await screen.findByRole('heading', { name: 'Đề này chưa mở cho bạn' });
+  expect(screen.getByRole('link', { name: 'Làm đề tự soạn của Aver' }).getAttribute('href')).toBe('/listening');
+  expect(screen.getByRole('link', { name: 'Xem bài đã làm' }).getAttribute('href')).toBe('/listening/analytics');
+  expect(screen.getByRole('link', { name: '← Quay lại Luyện nhanh' }).getAttribute('href')).toBe('/listening/practice');
+  view.unmount();
+
+  const err404 = new Error('Not found') as Error & { status?: number };
+  err404.status = 404;
+  window.history.replaceState(null, '', '/listening/practice-run?id=missing-l-pr-1');
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: {
+      getWith: vi.fn(async () => { throw err404; }),
+      postWith: vi.fn(),
+    },
+  });
+  render(<ListeningPracticeRun />);
+  await screen.findByText('Bài luyện không tồn tại hoặc chưa được xuất bản.');
+  expect(screen.queryByRole('heading', { name: 'Đề này chưa mở cho bạn' })).toBeNull();
 });
 
 it('ReadingDetail shows Cambridge notice on Cambridge 403 instead of raw permission error', async () => {
@@ -144,5 +178,5 @@ it('ReadingDetail shows Cambridge notice on Cambridge 403 instead of raw permiss
   await screen.findByRole('heading', { name: 'Đề này chưa mở cho bạn' });
   expect(screen.queryByText('Bạn không có quyền mở bài đọc này.')).toBeNull();
   expect(screen.getByRole('link', { name: 'Làm đề tự soạn của Aver' }).getAttribute('href')).toBe('/reading');
-  expect(screen.getByRole('link', { name: 'Xem bài đã làm' }).getAttribute('href')).toBe('/progress');
+  expect(screen.getByRole('link', { name: 'Xem bài đã làm' }).getAttribute('href')).toBe('/reading/test');
 });

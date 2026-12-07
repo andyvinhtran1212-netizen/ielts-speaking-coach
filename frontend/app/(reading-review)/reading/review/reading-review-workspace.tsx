@@ -532,9 +532,7 @@ function PassagePane({ passage, mode, highlight, evidenceQuestion, webExplanatio
         ? String(passage.translation_vi).split(/\n\s*\n/).filter(Boolean).map((paragraph, index) => <p key={`${index}-${paragraph}`}>{paragraph.trim()}</p>)
         : <p className="rr-passage__notrans">{accessReason === 'cohort_membership_required'
           ? 'Bản dịch đề Cambridge chỉ dành cho học viên của trung tâm.'
-          : accessReason === 'content_release_gates_blocked'
-            ? 'Lời giải của đề này đang được giáo viên duyệt.'
-            : 'Chưa có bản dịch cho phần này.'}</p>}
+          : 'Chưa có bản dịch cho phần này.'}</p>}
     </div> : html
       ? practiceReview
         ? <div ref={bodyRef} className="rr-passage__body md-body" onMouseUp={captureSelection}><MiniReviewSource html={html} /></div>
