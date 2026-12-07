@@ -169,3 +169,17 @@ export function mockOverallReady(s) {
   const need = typeof s.overall_min_skills === 'number' ? s.overall_min_skills : 4;
   return s.banded_skill_count >= need && s.overall != null && s.overall !== '';
 }
+
+export function isSkillOpenOnHome(skillId, skillData, permissions) {
+  if (permissions && typeof permissions === 'object' && permissions[skillId] === false) return false;
+  if (skillData && skillData.status === 'coming_soon') return false;
+  return true;
+}
+
+export function countOpenSkills(skillsById, permissions, order = SKILLS_ORDER) {
+  return order.filter((id) => isSkillOpenOnHome(id, skillsById?.[id], permissions)).length;
+}
+
+export function openSkillsLabel(count) {
+  return `${count} kỹ năng đang mở`;
+}

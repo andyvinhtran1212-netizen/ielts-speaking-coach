@@ -137,7 +137,7 @@ export function HomeShell() {
         <div className="section-head">
           <h2>Kỹ năng IELTS</h2>
           <span className="rule" aria-hidden="true" />
-          <span className="meta">6 kỹ năng đang mở</span>
+          <span className="meta" id="skills-open-count" aria-live="polite">Đang kiểm tra…</span>
         </div>
 
         {/* Thẻ được render sẵn để hiện ngay từ lần parse đầu; behavior chỉ vá

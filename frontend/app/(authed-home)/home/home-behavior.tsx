@@ -28,7 +28,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 // Phần THUẦN nằm ở module riêng để `node --test` kiểm được hành vi thật —
 // `node --test` không nạp được `.tsx`. Cùng khuôn `when-global-ready.mjs`.
 import {
-  METRIC_FORMATTERS, SKILLS_ORDER, SKILL_META, formatRelativeTime, mockOverallReady,
+  METRIC_FORMATTERS, SKILLS_ORDER, SKILL_META, countOpenSkills, formatRelativeTime, mockOverallReady, openSkillsLabel,
 } from '@/lib/home-metrics.mjs';
 
 function $(id: string) { return document.getElementById(id); }
@@ -301,6 +301,13 @@ function restoreStatLoading() {
     greet.textContent = '…';
     greet.setAttribute('aria-hidden', 'true');
   }
+  const openCountEl = $('skills-open-count');
+  if (openCountEl) openCountEl.textContent = 'Đang kiểm tra…';
+}
+
+function setSkillsOpenMeta(text: string) {
+  const el = $('skills-open-count');
+  if (el) el.textContent = text;
 }
 
 function resetHomeDom() {
@@ -480,6 +487,7 @@ async function loadHome(
     console.error('home-summary fetch failed:', err);
     renderError('Không tải được trang chủ. Vui lòng thử lại sau.', onRetry);
     clearStatLoading('—');   // dừng nhấp nháy; '—' = không có dữ liệu (không phải số 0 gây hiểu lầm)
+    setSkillsOpenMeta('—');
     return;
   }
   if (!data) return;   // 401 → api.js đã chuyển hướng về login
@@ -487,6 +495,7 @@ async function loadHome(
   hideError();
   renderHero(data);
   SKILLS_ORDER.forEach((id) => renderSkillCard(id, data.skills?.[id], permissions, cleanups));
+  setSkillsOpenMeta(openSkillsLabel(countOpenSkills(data.skills, permissions)));
   // Ô nào đường render không chạm tới (ví dụ kỹ năng không có formatter) thì
   // cũng không còn đang tải — hiện số 0 thật thay vì nhấp nháy mãi mãi.
   clearStatLoading('0');
@@ -563,6 +572,7 @@ export function HomeBehavior() {
       if (!ok) {
         renderError('Không tải được trang chủ. Vui lòng thử lại sau.', onRetry);
         clearStatLoading('—');
+        setSkillsOpenMeta('—');
         return;
       }
       const api = (window as any).api;

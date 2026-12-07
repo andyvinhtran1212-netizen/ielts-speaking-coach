@@ -192,3 +192,15 @@ test('mockOverallReady — Overall only once enough skills are banded', () => {
   assert.equal(f({ overall: 6.5, banded_skill_count: 4 }), true, 'threshold defaults to four');
   assert.equal(f(null), false);
 });
+
+test('K-D52-S067: countOpenSkills & openSkillsLabel follow permissions and coming_soon status', () => {
+  assert.equal(next.countOpenSkills({}, { writing: true }), 6);
+  assert.equal(next.countOpenSkills({}, { writing: false }), 5);
+  assert.equal(
+    next.countOpenSkills({ reading: { status: 'coming_soon' }, listening: { status: 'coming_soon' } }, { writing: false }),
+    3,
+  );
+  assert.equal(next.countOpenSkills({}, null), 6);
+  assert.equal(next.openSkillsLabel(5), '5 kỹ năng đang mở');
+  assert.equal(next.openSkillsLabel(6), '6 kỹ năng đang mở');
+});
