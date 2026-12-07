@@ -476,6 +476,75 @@ def test_sync_writing_band_fails_closed_on_missing_or_errored_task_and_allows_wh
     assert rv_ok is not None
 
 
+def test_get_queue_hides_unreviewed_writing_draft_and_shows_when_both_reviewed(monkeypatch):
+    from config import settings
+    from services import mock_review_workflow as wf, runtime_flags
+
+    monkeypatch.setattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", "2099-01-01T00:00:00+00:00")
+
+    class _QueueDB:
+        def __init__(self, task_rows):
+            self.task_rows = task_rows
+
+        def table(self, name):
+            parent = self
+
+            class _Q:
+                def select(self, *a, **k): return self
+                def eq(self, *a, **k): return self
+                def in_(self, *a, **k): return self
+                def is_(self, *a, **k): return self
+                def limit(self, *a, **k): return self
+                def order(self, *a, **k): return self
+                def execute(self):
+                    if name == "mock_exam_reviews":
+                        return MagicMock(data=[{
+                            "id": "rv-1",
+                            "sitting_id": "sit-1",
+                            "status": "queued",
+                            "ai_draft": {"writing": {"band": 6.5}, "listening": {"band": 7.0}},
+                            "final_bands": {},
+                        }])
+                    if name == "mock_exam_sittings":
+                        return MagicMock(data=[{
+                            "id": "sit-1",
+                            "user_id": "u-1",
+                            "essay_task1_id": "e1",
+                            "essay_task2_id": "e2",
+                        }])
+                    if name == "writing_essays":
+                        return MagicMock(data=parent.task_rows)
+                    if name == "users":
+                        return MagicMock(data=[{"id": "u-1", "display_name": "Hoc Vien", "email": "hv@example.test"}])
+                    if name == "runtime_flags":
+                        return MagicMock(data=[{"enabled": True}])
+                    return MagicMock(data=[])
+
+            return _Q()
+
+    for mock_exam_id in ("ex-1", None):
+        runtime_flags.clear_cache()
+        db_unreviewed = _QueueDB([
+            {"id": "e1", "status": "reviewed"},
+            {"id": "e2", "status": "graded"},
+        ])
+        with patch.object(wf, "supabase_admin", db_unreviewed), patch.object(runtime_flags, "supabase_admin", db_unreviewed):
+            q_hidden = wf.get_queue(mock_exam_id=mock_exam_id)
+        assert len(q_hidden) == 1
+        assert "writing" not in q_hidden[0]["ai_draft"]
+        assert q_hidden[0]["ai_draft"]["listening"]["band"] == 7.0
+
+        runtime_flags.clear_cache()
+        db_reviewed = _QueueDB([
+            {"id": "e1", "status": "reviewed"},
+            {"id": "e2", "status": "delivered"},
+        ])
+        with patch.object(wf, "supabase_admin", db_reviewed), patch.object(runtime_flags, "supabase_admin", db_reviewed):
+            q_shown = wf.get_queue(mock_exam_id=mock_exam_id)
+        assert len(q_shown) == 1
+        assert q_shown[0]["ai_draft"]["writing"]["band"] == 6.5
+
+
 def test_blind_save_rejects_incomplete_scores_and_preserves_summary_and_trajectory_on_valid_save(monkeypatch):
     from config import settings
     from services import essay_service, runtime_flags

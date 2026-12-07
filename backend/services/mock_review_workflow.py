@@ -250,8 +250,19 @@ def _strip_unreviewed_writing_drafts(
     if not targets:
         return reviews
 
-    sitting_map: dict[str, dict] = dict(sittings_by_id or {})
-    missing_sids = sorted({str(rv["sitting_id"]) for rv in targets if rv.get("sitting_id") and rv["sitting_id"] not in sitting_map})
+    sitting_map: dict[str, dict] = {str(k): v for k, v in (sittings_by_id or {}).items()}
+    missing_sids = sorted({
+        str(rv["sitting_id"])
+        for rv in targets
+        if rv.get("sitting_id")
+        and (
+            str(rv["sitting_id"]) not in sitting_map
+            or (
+                "essay_task1_id" not in sitting_map[str(rv["sitting_id"])]
+                and "essay_task2_id" not in sitting_map[str(rv["sitting_id"])]
+            )
+        )
+    })
     if missing_sids:
         try:
             srows = (
@@ -1396,7 +1407,9 @@ def get_queue(
 
     sitting_by_id: dict = {}
     if mock_exam_id:
-        sittings = supabase_admin.table("mock_exam_sittings").select("id, user_id").eq(
+        sittings = supabase_admin.table("mock_exam_sittings").select(
+            "id, user_id, essay_task1_id, essay_task2_id",
+        ).eq(
             "mock_exam_id", str(mock_exam_id),
         ).execute().data or []
         sitting_by_id = {s["id"]: s for s in sittings}
@@ -1408,7 +1421,9 @@ def get_queue(
 
     missing_ids = [r["sitting_id"] for r in reviews if r["sitting_id"] not in sitting_by_id]
     if missing_ids:
-        extra = supabase_admin.table("mock_exam_sittings").select("id, user_id").in_(
+        extra = supabase_admin.table("mock_exam_sittings").select(
+            "id, user_id, essay_task1_id, essay_task2_id",
+        ).in_(
             "id", missing_ids,
         ).execute().data or []
         sitting_by_id.update({s["id"]: s for s in extra})
