@@ -978,3 +978,12 @@ One `.tsx` source-reading regex in `frontend/tests/admin-classes-progress.test.m
 | Removed assertion | Replacement (executes `resolveSpeakingHistoryAction` & renders `SpeakingStats`) |
 |---|---|
 | `speaking-session-result-native-route.test.mjs`: `assert.match(STATS, /href="\/result\?id=\$\{encodeURIComponent\(s\.id\)\}"/)` | `frontend/tests/speaking-stats.test.mjs` (`buildFullTestP1Map`, `resolveSpeakingHistoryAction`), `frontend/tests/speaking-session-result-native-route.test.mjs` (direct `resolveSpeakingHistoryAction` assertions), and `frontend/tests/react/speaking-history-and-failed-row.test.tsx` (renders `<SpeakingShell /><SpeakingStats />` and verifies `#history-tbody` rendered anchor `href` values for `practice`, complete 3-part `test_full`, legacy/partial `test_full`, and sealed mock rows) |
+
+## Quick Check naming alignment behavioral updates — 2026-12-07 (K-D52-S073 / D-052)
+
+`K-D52-S073` aligns learner-facing Quick Check naming across `/vocabulary/hub` and `/quiz` (`Quick Check`, replacing hyphenated `Quick-Check`, English `Mastery`, and `"Luyện tập"` back-button text in `quizAreaModel` / `QuizRoom` plus `"hiện có"` internal headings on `/vocabulary/hub`). Two existing test assertions were updated to match the intentional copy change without relaxing behavioral coverage (`TESTPOLICY-0057`), and new Vitest RTL assertions in `frontend/tests/react/vocab-quick-check-labels-s073.test.tsx` verify rendered output across `VocabularyHubBehavior`, `QuizPlayer` (gate/play/summary), and `QuizRoom`:
+
+| Test file | Updated expectation | Covered behavior |
+|---|---|---|
+| `frontend/tests/metadata-title-matches-legacy.test.mjs` | Added `'/pages/quiz.html': 'Quick Check'` to `TITLE_EQUALITY_EXCEPTIONS` (`archived pages/quiz.html` stays immutable) | Ensures `frontend/app/(authed-quiz-player)/quiz/page.tsx` exports `metadata.title === 'Quick Check'` instead of silent drift |
+| `frontend/tests/react/quiz-room.test.tsx` | Updated summary area-back link assertion from `'Về Luyện tập'` to `'Về Quick Check'` | Preserves exact `href="/vocabulary/practice"` and `return_to` `"Về bài giảng"` precedence assertions for `QuizRoom` |
