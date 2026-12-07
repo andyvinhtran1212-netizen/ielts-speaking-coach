@@ -213,7 +213,7 @@ describe('SachBaiTap v2 (G08-T26 PR 2)', () => {
         </ExerciseBookApiProvider>,
       );
     });
-    expect(await screen.findByText('Đã nộp 1/6 activity')).toBeTruthy();
+    expect(await screen.findByText('Đã nộp 1/6 bài tập')).toBeTruthy();
     expect(document.querySelectorAll('main').length).toBe(1);
     expect(document.querySelectorAll('aver-chrome').length).toBe(0);
     expect(document.querySelectorAll('.av2-root').length).toBe(1);
