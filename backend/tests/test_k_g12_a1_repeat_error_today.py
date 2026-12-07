@@ -196,9 +196,10 @@ def test_repeat_error_matches_grammar_weak_areas_and_admin_profile(monkeypatch):
 
     today = asyncio.run(st.get_today_concurrent(lambda: db, "u-1", name="Minh Anh", now=NOW))
     repeat = today["repeat_error"]
+    # 3 occurrences across 2 distinct sessions (s-1, s-2) out of 4 completed 30d sessions -> 2/4, never 3/4.
     assert repeat == {
         "label": "Hiện tại hoàn thành vs Quá khứ đơn",
-        "count": 3,
+        "count": 2,
         "of": 4,
         "review_href": "/grammar/tenses%20%26%20verbs/present-perfect-vs-past",
         "total_errors": 2,
@@ -222,7 +223,30 @@ def test_repeat_error_matches_grammar_weak_areas_and_admin_profile(monkeypatch):
     )
     assert len(weak_areas) == len(admin_groups) == repeat["total_errors"] == 2
     assert weak_areas[0]["tag"] == admin_groups[0]["tag"] == "present-perfect-vs-past"
-    assert weak_areas[0]["occurrence_count"] == admin_groups[0]["occurrence_count"] == repeat["count"] == 3
+    assert weak_areas[0]["occurrence_count"] == admin_groups[0]["occurrence_count"] == 3
+
+
+def test_repeat_error_counts_distinct_sessions_when_multiple_errors_occur_in_one_session(monkeypatch):
+    _seed_articles(monkeypatch)
+    # 3 errors all in a single session (s-1) across 4 completed sessions -> count=1, of=4.
+    recs = [
+        {"id": "r1", "user_id": "u-1", "recommended_slug": "present-perfect-vs-past", "session_id": "s-1",
+         "created_at": _iso(NOW - timedelta(days=5)), "error_summary": "err 1"},
+        {"id": "r2", "user_id": "u-1", "recommended_slug": "present-perfect-vs-past", "session_id": "s-1",
+         "created_at": _iso(NOW - timedelta(days=5, minutes=-1)), "error_summary": "err 2"},
+        {"id": "r3", "user_id": "u-1", "recommended_slug": "present-perfect-vs-past", "session_id": "s-1",
+         "created_at": _iso(NOW - timedelta(days=5, minutes=-2)), "error_summary": "err 3"},
+    ]
+    db = _FakeDB(_base_tables(recs))
+    monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (True, [], False))
+    today = asyncio.run(st.get_today_concurrent(lambda: db, "u-1", name="Minh Anh", now=NOW))
+    assert today["repeat_error"] == {
+        "label": "Hiện tại hoàn thành vs Quá khứ đơn",
+        "count": 1,
+        "of": 4,
+        "review_href": "/grammar/tenses%20%26%20verbs/present-perfect-vs-past",
+        "total_errors": 1,
+    }
 
 
 def test_repeat_error_reflects_kp_evidence_decay_and_hides_when_cleared(monkeypatch):
@@ -237,7 +261,7 @@ def test_repeat_error_reflects_kp_evidence_decay_and_hides_when_cleared(monkeypa
         {"id": "r4", "user_id": "u-1", "recommended_slug": "present-perfect-vs-past", "session_id": "s-3",
          "created_at": _iso(NOW - timedelta(days=3)), "error_summary": "err 4"},
     ]
-    # 1 correct quiz (weight 2.0 -> clears 2 Speaking errors): count 4 -> 2.
+    # 1 correct quiz (weight 2.0 -> clears oldest 2 errors in s-1): remaining 2 errors in s-2, s-3 -> count=2, of=4.
     one_clear = [
         {"user_id": "u-1", "kp_id": "kp-pp", "source": "quiz", "signal": 1, "weight": 2.0,
          "created_at": _iso(NOW - timedelta(days=1))},

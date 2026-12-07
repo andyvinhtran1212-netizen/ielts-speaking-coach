@@ -432,9 +432,17 @@ def _repeat_error_for(user_id: str) -> Optional[Dict[str, Any]]:  # GOI-12 / G12
         if category and slug
         else None
     )
-    count = int(top["occurrence_count"])
+    remaining = max(0, int(top["occurrence_count"]))
+    slug_recs = sorted(
+        (r for r in rec_rows if r.get("recommended_slug") == slug and r.get("session_id")),
+        key=lambda r: str(r.get("created_at") or ""),
+    )
+    active_recs = slug_recs[-remaining:] if remaining else []
+    error_sess_ids = {r["session_id"] for r in active_recs}
+    if not error_sess_ids:
+        return None
     since = (now - timedelta(days=grammar_weak_areas.WINDOW_DAYS)).isoformat()
-    sess_ids = {r.get("session_id") for r in rec_rows if r.get("session_id")}
+    eligible_sess_ids = {r.get("session_id") for r in rec_rows if r.get("session_id")}
     try:
         sess_rows = (
             db.table("sessions")
@@ -444,14 +452,13 @@ def _repeat_error_for(user_id: str) -> Optional[Dict[str, Any]]:  # GOI-12 / G12
             .gte("completed_at", since)
             .execute()
         ).data or []
-        sess_ids.update(r.get("id") for r in sess_rows if r.get("id"))
+        eligible_sess_ids.update(r.get("id") for r in sess_rows if r.get("id"))
     except Exception:  # noqa: BLE001 — fall back to recommendation session count
         pass
-    of = max(count, len(sess_ids))
     return {
         "label": str(article.get("title") or top.get("label_vi") or slug),
-        "count": count,
-        "of": of,
+        "count": len(error_sess_ids),
+        "of": len(eligible_sess_ids),
         "review_href": review_href,
         "total_errors": len(areas),
     }

@@ -108,6 +108,28 @@ it('next_lesson null hides the lesson card (FR-021)', async () => {
   expect(screen.queryByRole('region', { name: 'Hoàn thành khoá học' })).toBeNull();
 });
 
+it('repeat_error renders distinct-session frequency, review link, and hides when null (K-G12-A1)', async () => {
+  const view = mount(payload({
+    repeat_error: {
+      label: 'Hiện tại hoàn thành vs Quá khứ đơn',
+      count: 1,
+      of: 4,
+      review_href: '/grammar/tenses/present-perfect-vs-past',
+      total_errors: 2,
+    },
+  }));
+  const block = await screen.findByRole('region', { name: 'Lỗi đang lặp lại' });
+  expect(within(block).getByText('Hiện tại hoàn thành vs Quá khứ đơn')).toBeTruthy();
+  expect(within(block).getByText('Gặp ở 1 trên 4 bài gần đây.')).toBeTruthy();
+  expect(within(block).getByRole('link', { name: 'Ôn 10 phút' }).getAttribute('href')).toBe('/grammar/tenses/present-perfect-vs-past');
+  expect(within(block).getByRole('link', { name: 'Xem cả 2 lỗi' }).getAttribute('href')).toBe('/progress');
+  view.unmount();
+
+  mount(payload({ repeat_error: null }));
+  await screen.findByRole('heading', { level: 1 });
+  expect(screen.queryByRole('region', { name: 'Lỗi đang lặp lại' })).toBeNull();
+});
+
 it('completed_course renders completion line and links when next_lesson is null', async () => {
   mount(payload({
     completed_course: { course_code: 'W1', course_name: 'Khoá Writing nền tảng', lesson_count: 12, href: '/course?course=W1' },
