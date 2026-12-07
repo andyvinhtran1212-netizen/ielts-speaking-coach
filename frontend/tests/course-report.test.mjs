@@ -447,4 +447,34 @@ describe('bản rút gọn khi chưa đạt', () => {
     assert.doesNotMatch(html, /cr-locked/);
     assert.doesNotMatch(html, /cr-axis__head[^>]*disabled/);
   });
+
+  test('D5(b): lượt làm có qid không còn trong bộ trả questions rỗng vẫn giữ kết luận và lịch sử không crash', () => {
+    const retiredOnly = {
+      stale: false,
+      locked: false,
+      questions: [],
+      totals: { answered: 0, correct: 0, median_sec: null, active_sec: 0, idle_sec: 0, bank_title: 'C1-B01' },
+      summary: {
+        completion_mode: 'mastery',
+        pass_pct: 75,
+        latest_pct: 85,
+        latest_action: 'passed',
+        baseline_quiz_pct: null,
+      },
+      history: [
+        { number: 1, phase: 'run', session_count: 1, pct: 85, next_action: 'passed', at: '2026-08-12T02:00:00Z' },
+      ],
+    };
+    const html = renderReport(retiredOnly, { learner: true });
+    assert.match(html, /cr-decision/);
+    assert.match(html, /85%/);
+    assert.match(html, /Hành trình học/);
+    assert.doesNotMatch(html, /cr-review-list/);
+    assert.doesNotMatch(html, /Chưa có câu nào được chấm/);
+
+    const lockedEmpty = renderReport({ ...retiredOnly, locked: true, threshold: 75, summary: { latest_pct: 60, latest_action: 'retake', pass_pct: 75 } }, { learner: true });
+    assert.match(lockedEmpty, /cr-decision/);
+    assert.match(lockedEmpty, /60%/);
+    assert.doesNotMatch(lockedEmpty, /cr-review-list/);
+  });
 });
