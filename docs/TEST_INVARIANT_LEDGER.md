@@ -1004,3 +1004,13 @@ Under `K-D52-S065`, user-facing Speaking AI 3-Part labels on `/speaking`, `/resu
 |---|---|---|
 | `frontend/tests/metadata-title-matches-legacy.test.mjs` | Added `'/pages/quiz.html': 'Quick Check'` to `TITLE_EQUALITY_EXCEPTIONS` (`archived pages/quiz.html` stays immutable) | Ensures `frontend/app/(authed-quiz-player)/quiz/page.tsx` exports `metadata.title === 'Quick Check'` instead of silent drift |
 | `frontend/tests/react/quiz-room.test.tsx` | Updated summary area-back link assertion from `'Về Luyện tập'` to `'Về Quick Check'` | Preserves exact `href="/vocabulary/practice"` and `return_to` `"Về bài giảng"` precedence assertions for `QuizRoom` |
+
+## Quiz progress unfiltered mixed route alignment — 2026-12-07 (K-D52-S075 / PR #3008 R2)
+
+`K-D52-S075` R2 aligns unfiltered/mixed `/quiz/progress` navigation (`COPY_BY_AREA.mixed` and `quizProgressChromeTab`) with `frontend/lib/route-registry.mjs:148` (`parent: '/grammar/exercises'`) instead of defaulting unfiltered or mixed (`grammar` + `course`) histories to `/vocabulary/practice` and `active="vocabulary"`. One existing assertion in `frontend/tests/react/quiz-progress-actions.test.tsx:165` (which tests mixed `course` + `grammar` + `vocab` mistakes with no `skill_area` param) was updated to match (`TESTPOLICY-0057`):
+
+| Test file | Updated expectation | Covered behavior |
+|---|---|---|
+| `frontend/tests/react/quiz-progress-actions.test.tsx` | Updated line 165 secondary CTA expectation from `'/vocabulary/practice'` to `'/grammar/exercises'` (`COPY_BY_AREA.mixed.practiceHref`) | Preserves primary retry button (`/quiz?bank=vocab-bank-2`), secondary `'Chọn bài luyện'` fallback, and Course/paused isolation |
+| `frontend/tests/quiz-progress-copy.test.mjs` & `quiz-progress-skill-area-s075.test.tsx` | Updated `quizProgressChromeTab('')` from `'vocabulary'` to `'grammar'` and added mixed (`grammar` + `course`), empty-payload, repeated `skill_area`, uppercase normalization, and `Suspense` fallback assertions | Verifies `mixed` routing to `/grammar/exercises`, `<aver-chrome active="grammar">`, and normalized `/api/quiz/progress?skill_area=grammar` requests |
+| `frontend/tests/vocab-practice-next-behavior.test.mjs` | Retired `.tsx` regex `/\/vocabulary\/practice/` on `quiz-progress-behavior.tsx` in favor of `quizProgressCopy('vocab')` (`backHref` / `practiceHref` = `'/vocabulary/practice'`) while retaining the `/pages/vocab-practice.html` guard | Preserves canonical `/vocabulary/practice` back/CTA navigation for `skill_area=vocab` alongside rendered DOM assertions in `quiz-progress-skill-area-s075.test.tsx` |
