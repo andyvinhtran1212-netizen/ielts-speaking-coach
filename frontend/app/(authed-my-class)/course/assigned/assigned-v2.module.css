@@ -81,6 +81,13 @@
   gap: var(--av2-space-4);
 }
 
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-3);
+}
+
 .filter {
   min-width: 200px;
 }
