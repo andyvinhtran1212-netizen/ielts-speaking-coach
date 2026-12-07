@@ -32,6 +32,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { JSDOM } from 'jsdom';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -355,26 +356,64 @@ describe('home.html / body class', () => {
 // ── U-20 hero stats below the 1280px desktop ───────────────────────
 
 
-describe('home.css / U-20 hero stats cannot widen the page', () => {
-  const block = (start) => {
-    const at = css.indexOf(start);
-    assert.ok(at > -1, `missing ${start}`);
-    return css.slice(at, css.indexOf('\n}\n', at));
-  };
+describe('home.css / U-20 hero stats two-column & responsive layout (behavioral CSSOM)', () => {
+  function stylesAtWidth(width) {
+    const parser = new JSDOM(`<style>${css}</style>`);
+    function applicable(rules) {
+      return [...rules].flatMap((rule) => {
+        if (!rule.media) return rule.cssRules ? [] : [rule.cssText];
+        const query = rule.media.mediaText;
+        if (/prefers-|print|orientation/.test(query)) return [];
+        const max = query.match(/max-width:\s*(\d+(?:\.\d+)?)px/);
+        const min = query.match(/min-width:\s*(\d+(?:\.\d+)?)px/);
+        return (!max || width <= Number(max[1])) && (!min || width >= Number(min[1]))
+          ? applicable(rule.cssRules) : [];
+      });
+    }
+    const selected = [...parser.window.document.styleSheets].flatMap((sheet) => applicable(sheet.cssRules)).join('\n');
+    parser.window.close();
+    return selected;
+  }
 
-  test('below 1280px each stat shrinks to its share and wraps instead of overflowing', () => {
-    const narrow = block('@media (max-width: 1279.98px)');
-    assert.match(narrow, /\.hero-stats \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/);
-    assert.match(narrow, /\.hero-stat \{ min-width: 0; \}/);
-    assert.match(narrow, /\.hero-stat \.value \{ flex-wrap: wrap;/);
-  });
+  for (const width of [1440, 1279, 1024, 480]) {
+    test(`computed grid layout at ${width}px uses 2 columns on desktop/tablet and 1fr on mobile`, () => {
+      const dom = new JSDOM(
+        `<style>${stylesAtWidth(width)}</style>
+         <div class="greeting">
+           <div><h1>Xin chào</h1></div>
+           <div class="hero-stats">
+             <div class="hero-stat" id="hero-sessions"><span class="label">Speaking</span><span class="value"><span class="value-num">4</span><span class="unit">buổi</span></span></div>
+             <div class="hero-stat" id="hero-essays"><span class="label">Writing</span><span class="value"><span class="value-num">2</span><span class="unit">bài</span></span></div>
+           </div>
+         </div>`,
+      );
+      try {
+        const { document, getComputedStyle } = dom.window;
+        const greeting = getComputedStyle(document.querySelector('.greeting'));
+        const heroStats = getComputedStyle(document.querySelector('.hero-stats'));
+        const stat = getComputedStyle(document.querySelector('.hero-stat'));
+        const statValue = getComputedStyle(document.querySelector('.hero-stat .value'));
 
-  test('the tablet range stacks the greeting like the chrome disclosure range', () => {
-    assert.match(block('@media (max-width: 1024.98px)'), /\.greeting \{ grid-template-columns: minmax\(0, 1fr\);/);
-  });
+        assert.equal(heroStats.display, 'grid');
+        if (width <= 720) {
+          assert.equal(heroStats.gridTemplateColumns, '1fr');
+        } else if (width <= 1279.98) {
+          assert.equal(heroStats.gridTemplateColumns, 'repeat(2, minmax(0, 1fr))');
+          assert.equal(stat.minWidth, '0');
+          assert.equal(statValue.flexWrap, 'wrap');
+        } else {
+          assert.equal(heroStats.gridTemplateColumns, 'repeat(2, 1fr)');
+        }
 
-  test('the >=1280px desktop hero strip uses 2 columns after removing streak', () => {
-    assert.match(css, /\.hero-stats \{\n  display: grid;\n  grid-template-columns: repeat\(2, 1fr\);/);
-    assert.doesNotMatch(css, /@media \(min-width: 1[2-9]\d\dpx\)/);
-  });
+        if (width <= 1024.98 && width > 720) {
+          assert.equal(greeting.gridTemplateColumns, 'minmax(0, 1fr)');
+        } else if (width <= 720) {
+          assert.equal(greeting.gridTemplateColumns, '1fr');
+        }
+        assert.equal(document.querySelectorAll('.hero-stat').length, 2);
+      } finally {
+        dom.window.close();
+      }
+    });
+  }
 });

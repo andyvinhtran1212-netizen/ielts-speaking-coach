@@ -52,10 +52,15 @@ it('renders Speaking and Writing hero stats without the old streak box on /home'
     </>,
   );
 
+  expect(container.querySelector('#hero-sessions .value-num')?.classList.contains('is-loading')).toBe(true);
+  expect(container.querySelector('#hero-essays .value-num')?.classList.contains('is-loading')).toBe(true);
+
   await waitFor(() => {
     expect(container.querySelector('#hero-sessions .value-num')?.textContent).toBe('5');
   });
+  expect(container.querySelector('#hero-sessions .value-num')?.classList.contains('is-loading')).toBe(false);
   expect(container.querySelector('#hero-essays .value-num')?.textContent).toBe('3');
+  expect(container.querySelector('#hero-essays .value-num')?.classList.contains('is-loading')).toBe(false);
   expect(container.querySelector('#hero-streak')).toBeNull();
   expect(screen.queryByText(/^Streak$/i)).toBeNull();
   expect(screen.queryByText(/chuỗi ngày/i)).toBeNull();

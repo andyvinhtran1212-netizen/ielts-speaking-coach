@@ -79,6 +79,15 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## K-REMOVE-OLD-HOME-STREAK (#2982, D-062 #2) — 2026-12-07
+
+Removes the old `"chuỗi ngày"` (`#hero-streak`) stat card from the `/home` hero (`HomeShell`, `HomeBehavior`, `frontend/public/js/home.js`, `frontend/public/css/home.css`) without touching `.home-pending-link` or `/progress` streak, and replaces the two broken source-text test checks with behavioral tests (`TESTPOLICY-0057`).
+
+| Test file | Retired / updated check | Covered by |
+|---|---|---|
+| `frontend/tests/home-stats-loading.test.mjs` | Replaced `assert.match(JS, /setStat\(streakEl.../)` source-regex check with JSDOM execution of `frontend/js/home.js` verifying `is-loading` removal, `'0'` zero-count sweep, `'—'` error fallback, and absence of `#hero-streak`. | `frontend/tests/home-stats-loading.test.mjs` + `frontend/tests/home.test.js` + `frontend/tests/react/home-hero-no-streak.test.tsx` |
+| `frontend/tests/home-redesign.test.mjs` | Replaced `home.css` `repeat(3, ...)` CSS source-regex checks in `describe('home.css / U-20 ...')` with behavioral CSSOM cascade assertions across `1440px`, `1279px`, `1024px`, and `480px` verifying 2-column desktop/tablet `.hero-stats` grid (`1fr` on mobile) and `.greeting` stacking. | `frontend/tests/home-redesign.test.mjs` (`home.css / U-20 hero stats two-column & responsive layout (behavioral CSSOM)`) |
+
 ## K-P5 (#2949) — 2026-12-06
 
 | Test file | Retired / updated check | Covered by |
