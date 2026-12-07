@@ -604,7 +604,8 @@ def test_blind_save_rejects_incomplete_scores_and_preserves_summary_and_trajecto
     assert "6.5" not in saved_feedback.overallBandScoreSummary
     assert saved_feedback.bandTrajectoryAnalysis is not None
     assert saved_feedback.bandTrajectoryAnalysis["current_band"] == 7.0
-    assert "Band 6 là phù hợp." in saved_feedback.criteriaFeedback.mainCriterion.feedback
+    assert "Giữ được mạch lập luận." in saved_feedback.criteriaFeedback.mainCriterion.feedback
+    assert "Band 6" not in saved_feedback.criteriaFeedback.mainCriterion.feedback
 
 
 def test_blind_save_fails_closed_when_review_meta_unreadable_without_writing():
@@ -751,3 +752,234 @@ def test_record_writing_review_timing_persists_per_skill_notes():
     assert t1["active_seconds"] == 540
     assert t1["minutes"] == 9.0
     assert t1["recorded_by"] == "adm-1"
+
+
+def test_blind_trial_fails_closed_when_runtime_flags_lookup_errors_within_cutoff(monkeypatch):
+    from config import settings
+    from services import essay_service, runtime_flags
+
+    class _FailingFlagDB(_EssayDetailDB):
+        def table(self, name: str):
+            if name == "runtime_flags":
+                class _FailQ:
+                    def select(self, *a, **k): return self
+                    def eq(self, *a, **k): return self
+                    def limit(self, *a, **k): return self
+                    def execute(self):
+                        raise RuntimeError("runtime_flags query failed")
+                return _FailQ()
+            return super().table(name)
+
+    runtime_flags.clear_cache()
+    db = _FailingFlagDB(
+        essay=_sample_essay_row(status="graded", sitting_id="sit-1"),
+        current_fb=_sample_feedback_row(),
+        blind_flag=True,
+    )
+    monkeypatch.setattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", "2099-01-01T00:00:00+00:00")
+    with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.supabase_admin", db), \
+         patch.object(essay_service, "supabase_admin", db), \
+         patch.object(runtime_flags, "supabase_admin", db):
+        r_get = _client().get(f"/admin/writing/essays/{_ESSAY_ID}", headers=_ADMIN_AUTH)
+        assert r_get.status_code == 200
+        body = r_get.json()
+        assert body["blind_grading_active"] is True
+        assert body["feedback"]["overall_band_score"] is None
+        r_patch = _client().patch(
+            f"/admin/writing/essays/{_ESSAY_ID}/feedback",
+            json=body["feedback"]["feedback_json"],
+            headers=_ADMIN_AUTH,
+        )
+    assert r_patch.status_code == 422
+    assert r_patch.json()["detail"]["error_code"] == "blind_scores_required"
+
+    runtime_flags.clear_cache()
+    monkeypatch.setattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", None)
+    with patch.object(runtime_flags, "supabase_admin", db):
+        assert essay_service.is_mock_blind_trial_active() is False
+
+
+def test_instructor_versions_and_compose_blocked_while_blind_grading_active(monkeypatch):
+    from config import settings
+    from services import essay_service, runtime_flags
+
+    runtime_flags.clear_cache()
+    monkeypatch.setattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", "2099-01-01T00:00:00+00:00")
+
+    class _VersionsDB(_EssayDetailDB):
+        def table(self, name: str):
+            parent = super().table(name)
+            if name == "writing_essays":
+                row = deepcopy(self._essay)
+                row["current_version"] = 2
+                class _VQ:
+                    def select(self, *a, **k): return self
+                    def eq(self, *a, **k): return self
+                    def is_(self, *a, **k): return self
+                    def limit(self, *a, **k): return self
+                    def execute(self):
+                        return MagicMock(data=[deepcopy(row)])
+                return _VQ()
+            if name == "writing_feedback":
+                class _FBQ:
+                    def select(self, *a, **k): return self
+                    def eq(self, *a, **k): return self
+                    def in_(self, *a, **k): return self
+                    def limit(self, *a, **k): return self
+                    def execute(self):
+                        fb1 = _sample_feedback_row(source="ai_pro", version=1)
+                        fb1["parent_version"] = None
+                        fb2 = _sample_feedback_row(source="ai_pro", version=2)
+                        fb2["parent_version"] = 1
+                        return MagicMock(data=[fb1, fb2])
+                return _FBQ()
+            return parent
+
+    db_graded = _VersionsDB(
+        essay=_sample_essay_row(status="graded", sitting_id="sit-1"),
+        current_fb=_sample_feedback_row(),
+        blind_flag=True,
+    )
+    with patch("routers.instructor._me", new=AsyncMock(return_value="inst-1")), \
+         patch("routers.instructor.assert_essay_owned"), \
+         patch.object(essay_service, "supabase_admin", db_graded), \
+         patch.object(runtime_flags, "supabase_admin", db_graded), \
+         patch.object(essay_service, "upsert_composed_version") as mock_upsert:
+        r_ver = _client().get(f"/instructor/essays/{_ESSAY_ID}/versions", headers=_ADMIN_AUTH)
+        r_cmp = _client().post(
+            f"/instructor/essays/{_ESSAY_ID}/compose",
+            json={
+                "base_version": 2,
+                "mainCriterion": 2,
+                "coherenceCohesion": 2,
+                "lexicalResource": 2,
+                "grammaticalRange": 1,
+            },
+            headers=_ADMIN_AUTH,
+        )
+    assert r_ver.status_code == 409
+    assert r_ver.json()["detail"]["error_code"] == "blind_grading_active"
+    assert r_cmp.status_code == 409
+    assert r_cmp.json()["detail"]["error_code"] == "blind_grading_active"
+    mock_upsert.assert_not_called()
+
+    db_reviewed = _VersionsDB(
+        essay=_sample_essay_row(status="reviewed", sitting_id="sit-1"),
+        current_fb=_sample_feedback_row(source="composed", version=2),
+        blind_flag=True,
+    )
+    with patch("routers.instructor._me", new=AsyncMock(return_value="inst-1")), \
+         patch("routers.instructor.assert_essay_owned"), \
+         patch.object(essay_service, "supabase_admin", db_reviewed), \
+         patch.object(runtime_flags, "supabase_admin", db_reviewed):
+        r_ok = _client().get(f"/instructor/essays/{_ESSAY_ID}/versions", headers=_ADMIN_AUTH)
+    assert r_ok.status_code == 200
+    assert len(r_ok.json()["versions"]) == 2
+
+
+def test_student_summary_masks_unreviewed_mock_bands_across_admin_and_instructor(monkeypatch):
+    from config import settings
+    from services import essay_service, runtime_flags
+
+    runtime_flags.clear_cache()
+    monkeypatch.setattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", "2099-01-01T00:00:00+00:00")
+
+    essay_rows = [
+        {
+            "id": "e-blind",
+            "student_id": _STUDENT_ID,
+            "status": "graded",
+            "is_flagged": False,
+            "task_type": "task2",
+            "sitting_id": "sit-1",
+            "is_self_practice": False,
+            "self_practice_committed": True,
+            "created_at": "2026-12-06T03:00:00+00:00",
+            "delivered_at": None,
+            "regrade_count": 0,
+            "last_regraded_at": None,
+            "writing_feedback": [{"overall_band_score": 8.0}],
+        },
+        {
+            "id": "e-reviewed",
+            "student_id": _STUDENT_ID,
+            "status": "reviewed",
+            "is_flagged": False,
+            "task_type": "task1_academic",
+            "sitting_id": "sit-2",
+            "is_self_practice": False,
+            "self_practice_committed": True,
+            "created_at": "2026-12-06T02:00:00+00:00",
+            "delivered_at": None,
+            "regrade_count": 0,
+            "last_regraded_at": None,
+            "writing_feedback": [{"overall_band_score": 7.0}],
+        },
+        {
+            "id": "e-reg",
+            "student_id": _STUDENT_ID,
+            "status": "delivered",
+            "is_flagged": False,
+            "task_type": "task2",
+            "sitting_id": None,
+            "is_self_practice": True,
+            "self_practice_committed": True,
+            "created_at": "2026-12-06T01:00:00+00:00",
+            "delivered_at": "2026-12-06T01:30:00+00:00",
+            "regrade_count": 0,
+            "last_regraded_at": None,
+            "writing_feedback": [{"overall_band_score": 6.0}],
+        },
+    ]
+
+    class _SummaryDB:
+        def table(self, name: str):
+            class _Q:
+                def select(self, *a, **k): return self
+                def eq(self, *a, **k): return self
+                def is_(self, *a, **k): return self
+                def order(self, *a, **k): return self
+                def limit(self, *a, **k): return self
+                def execute(self):
+                    if name == "students":
+                        return MagicMock(data=[{
+                            "id": _STUDENT_ID,
+                            "student_code": "S1",
+                            "full_name": "Hoc vien",
+                            "target_band": 7.0,
+                            "current_band_estimate": 6.0,
+                            "target_date": None,
+                            "persona_notes": None,
+                            "flag_count": 0,
+                            "is_under_review": False,
+                            "last_flagged_at": None,
+                        }])
+                    if name == "writing_essays":
+                        return MagicMock(data=deepcopy(essay_rows))
+                    if name == "writing_assignments":
+                        return MagicMock(data=[])
+                    if name == "runtime_flags":
+                        return MagicMock(data=[{"enabled": True}])
+                    return MagicMock(data=[])
+            return _Q()
+
+    db = _SummaryDB()
+    with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.instructor._me", new=AsyncMock(return_value="inst-1")), \
+         patch("routers.instructor.instructor_db", return_value=db), \
+         patch.object(essay_service, "supabase_admin", db), \
+         patch.object(runtime_flags, "supabase_admin", db):
+        r_adm = _client().get(f"/admin/writing/students/{_STUDENT_ID}/summary", headers=_ADMIN_AUTH)
+        r_ins = _client().get(f"/instructor/students/{_STUDENT_ID}/summary", headers=_ADMIN_AUTH)
+
+    for res in (r_adm, r_ins):
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["stats"]["total_essays"] == 3
+        assert body["stats"]["average_band_last5"] == 6.5
+        assert body["stats"]["valid_band_sample"] == 2
+        by_id = {row["id"]: row for row in body["recent_essays"]}
+        assert by_id["e-blind"]["writing_feedback"] == []
+        assert by_id["e-reviewed"]["writing_feedback"] == [{"overall_band_score": 7.0}]
+        assert by_id["e-reg"]["writing_feedback"] == [{"overall_band_score": 6.0}]

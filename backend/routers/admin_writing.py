@@ -559,7 +559,10 @@ def _restore_blind_redacted_prose(submitted: dict, original: dict, redacted: dic
                 if field == "bandScore":
                     continue
                 if sub_entry.get(field) == red_entry.get(field):
-                    sub_entry[field] = copy.deepcopy(orig_val)
+                    if isinstance(orig_val, str):
+                        sub_entry[field] = essay_service._strip_band_claims(orig_val, empty_fallback="")
+                    else:
+                        sub_entry[field] = essay_service._redact_prose_tree(orig_val)
 
 
 @router.patch("/essays/{essay_id}/feedback")

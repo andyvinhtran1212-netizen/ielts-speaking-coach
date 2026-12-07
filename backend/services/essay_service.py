@@ -906,6 +906,28 @@ def feedback_unchanged(current_feedback_json, feedback: WritingFeedback) -> bool
 _MIX_CRITERIA = ("mainCriterion", "coherenceCohesion", "lexicalResource", "grammaticalRange")
 
 
+def _guard_blind_version_access(essay_id: str) -> None:
+    """Block version-compare/compose while a mock essay is in active blind grading."""
+    rows = (
+        supabase_admin.table("writing_essays")
+        .select("id, status, sitting_id")
+        .eq("id", essay_id)
+        .limit(1)
+        .execute()
+    ).data or []
+    if rows and is_mock_blind_grading_active(rows[0]):
+        raise HTTPException(
+            409,
+            detail={
+                "error_code": "blind_grading_active",
+                "message": (
+                    "Chế độ chấm mù đang bật cho bài thi thử này; cần chấm và "
+                    "lưu điểm trước khi xem hoặc trộn phiên bản."
+                ),
+            },
+        )
+
+
 def get_live_versions(essay_id: str) -> list[dict]:
     """F2 compare-data: the LIVE versions (current + ancestor chain) as
     compare-shaped rows for side-by-side per-criterion display, newest first.
@@ -914,6 +936,7 @@ def get_live_versions(essay_id: str) -> list[dict]:
     exactly as they will be persisted.  The previous criteria-only response
     made that preview silently incomplete even though compose_version itself
     correctly read the full server-side feedback payload."""
+    _guard_blind_version_access(essay_id)
     live = _ancestor_versions(essay_id)
     if not live:
         return []
@@ -948,6 +971,7 @@ def compose_version(essay_id: str, *, base_version: int, picks: dict, mixed_by: 
     Reuses upsert_composed_version → AI versions stay immutable,
     budget (Option A) + advance inherited.
     """
+    _guard_blind_version_access(essay_id)
     live = _ancestor_versions(essay_id)
     needed = {base_version, *picks.values()}
     if not live or not needed.issubset(live):
@@ -2407,7 +2431,7 @@ def is_mock_blind_trial_active(now: Optional[datetime] = None) -> bool:
     """
     from services import runtime_flags
 
-    if not runtime_flags.is_enabled(MOCK_BLIND_GRADING_FLAG, default=False):
+    if not runtime_flags.is_enabled(MOCK_BLIND_GRADING_FLAG, default=False, on_error=True):
         return False
     until_raw = getattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", None)
     if not isinstance(until_raw, str) or not until_raw.strip():
@@ -3079,7 +3103,7 @@ def get_student_summary(student_id: str) -> dict:
             apply_committed_essay_filter(
                 supabase_admin.table("writing_essays")
                 .select(
-                    "id, status, is_flagged, task_type, created_at, delivered_at, "
+                    "id, status, is_flagged, task_type, sitting_id, created_at, delivered_at, "
                     f"regrade_count, last_regraded_at{extra}, "
                     "writing_feedback:writing_feedback_current(overall_band_score)"
                 )
@@ -3106,6 +3130,12 @@ def get_student_summary(student_id: str) -> dict:
         .execute()
     )
 
+    has_unreviewed_mock = any(
+        e.get("sitting_id") is not None and e.get("status") == "graded"
+        for e in essays
+    )
+    hide_unreviewed_mock_band = is_mock_blind_trial_active() if has_unreviewed_mock else False
+
     flagged_count = sum(1 for e in essays if e.get("is_flagged"))
     graded_count  = sum(
         1 for e in essays
@@ -3114,6 +3144,14 @@ def get_student_summary(student_id: str) -> dict:
 
     valid_bands: list[float] = []
     for e in essays:
+        is_blind_row = (
+            hide_unreviewed_mock_band
+            and e.get("sitting_id") is not None
+            and e.get("status") == "graded"
+        )
+        if is_blind_row:
+            e["writing_feedback"] = []
+            continue
         if e.get("is_flagged"):
             continue
         fb = e.get("writing_feedback") or []
