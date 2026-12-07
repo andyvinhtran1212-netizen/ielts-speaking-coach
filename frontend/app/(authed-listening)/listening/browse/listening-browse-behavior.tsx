@@ -178,11 +178,21 @@ function ModeLinks({ item }: { item: ListeningContent }) {
     return <a className="mode-link" href={admitCorePlayer('listening_test', { id: item.practiceTestId, from })}>{label}</a>;
   }
   if (item.availableModes === null) {
-    return <span className="mode-empty is-warning">Chưa đồng bộ được dạng luyện</span>;
+    return (
+      <>
+        <span className="mode-empty is-warning">Chưa đồng bộ được dạng luyện</span>
+        <a className="mode-link" href="/listening/skills">Chọn bài khác →</a>
+      </>
+    );
   }
   const links = MODE_LINKS.filter(([mode]) => item.availableModes?.includes(mode));
   if (!links.length) {
-    return <span className="mode-empty">Chưa có dạng luyện nào cho bài này</span>;
+    return (
+      <>
+        <span className="mode-empty">Chưa có dạng luyện nào cho bài này</span>
+        <a className="mode-link" href="/listening/skills">Chọn bài khác →</a>
+      </>
+    );
   }
   return links.map(([mode, label, page]) => (
     <a className="mode-link" href={`${page}?content_id=${encodeURIComponent(item.id)}`} key={mode}>
