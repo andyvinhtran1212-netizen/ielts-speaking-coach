@@ -31,7 +31,7 @@ describe('/reading/test — native React behavior', () => {
     assert.match(BEHAVIOR, /status === 'signed-in' && user\?\.id \? user\.id : null/);
     assert.match(BEHAVIOR, /accountKey=\{accountKey\} key=\{accountKey \|\| status\}/);
     assert.match(BEHAVIOR, /if \(!accountKey\)/);
-    assert.match(BEHAVIOR, /\[accountKey, module\]/);
+    assert.match(BEHAVIOR, /\[accountKey, module, retryToken\]/);
   });
 
   test('always requests only full tests and aborts stale work', () => {
@@ -62,6 +62,8 @@ describe('/reading/test — native React behavior', () => {
     assert.match(BEHAVIOR, /state\.status === 'loading'/);
     assert.match(BEHAVIOR, /Chưa có bài thi nào\./);
     assert.match(BEHAVIOR, /Không tải được danh sách bài thi\./);
+    assert.match(BEHAVIOR, /setRetryToken\(\(value\) => value \+ 1\)/);
+    assert.match(BEHAVIOR, /Thử lại<\/button>/);
     assert.match(BEHAVIOR, /state\.status === 'ready' && state\.tests\.length/);
   });
 

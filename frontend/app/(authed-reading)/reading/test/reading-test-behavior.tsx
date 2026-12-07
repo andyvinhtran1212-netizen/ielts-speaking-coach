@@ -153,6 +153,7 @@ export function ReadingTestBehavior() {
 
 function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
   const [module, setModule] = useState('');
+  const [retryToken, setRetryToken] = useState(0);
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [recentAttempts, setRecentAttempts] = useState<RecentReadingAttempt[]>([]);
 
@@ -200,7 +201,7 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
       disposed = true;
       controller.abort();
     };
-  }, [accountKey, module]);
+  }, [accountKey, module, retryToken]);
 
   useEffect(() => {
     if (!accountKey) {
@@ -285,7 +286,7 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
         <div className="rv-empty" id="state-empty">Chưa có bài thi nào.</div>
       ) : null}
       {state.status === 'error' ? (
-        <div className="rv-error" id="state-error">Không tải được danh sách bài thi. Vui lòng thử lại.</div>
+        <div className="rv-error" id="state-error">Không tải được danh sách bài thi. Vui lòng thử lại. <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button></div>
       ) : null}
       {state.status === 'ready' && state.tests.length ? (
         <div className="rv-grid rv-grid--tests" id="rv-grid">
