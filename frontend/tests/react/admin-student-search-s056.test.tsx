@@ -73,11 +73,13 @@ describe('K-D52-S056 admin student search via GET /admin/students?search=', () =
     expect(searchInput.disabled).toBe(false);
 
     fireEvent.change(searchInput, { target: { value: 'Minh' } });
+    expect(screen.getAllByLabelText(/Học viên/i)).toHaveLength(1);
     await act(async () => { await vi.advanceTimersByTimeAsync(STUDENT_SEARCH_DEBOUNCE_MS); });
     expect(get).toHaveBeenCalledWith('/admin/students?limit=200&search=Minh');
 
     // A newer search supersedes the earlier in-flight request.
     fireEvent.change(searchInput, { target: { value: 'Lan' } });
+    expect(screen.getAllByLabelText(/Học viên/i)).toHaveLength(1);
     await act(async () => { await vi.advanceTimersByTimeAsync(STUDENT_SEARCH_DEBOUNCE_MS); });
     expect(get).toHaveBeenCalledWith('/admin/students?limit=200&search=Lan');
 
@@ -101,6 +103,7 @@ describe('K-D52-S056 admin student search via GET /admin/students?search=', () =
 
     // Subsequent empty search result keeps the already-selected student selectable and reports 0 matches.
     fireEvent.change(searchInput, { target: { value: 'NotFound' } });
+    expect(screen.getAllByLabelText(/Học viên/i)).toHaveLength(1);
     await act(async () => { await vi.advanceTimersByTimeAsync(STUDENT_SEARCH_DEBOUNCE_MS); });
     await flushMicrotasks();
     expect(screen.getByText('Không tìm thấy học viên khớp từ khóa.')).toBeTruthy();
@@ -133,6 +136,7 @@ describe('K-D52-S056 admin student search via GET /admin/students?search=', () =
     // Start QueryA so reqA is in-flight.
     fireEvent.change(searchInput, { target: { value: 'QueryA' } });
     expect(select.disabled).toBe(true);
+    expect(screen.getAllByLabelText(/Học viên/i)).toHaveLength(1);
     await act(async () => { await vi.advanceTimersByTimeAsync(STUDENT_SEARCH_DEBOUNCE_MS); });
     expect(get).toHaveBeenCalledWith('/admin/students?limit=200&search=QueryA');
 
@@ -205,8 +209,14 @@ describe('K-D52-S056 admin student search via GET /admin/students?search=', () =
     const studentSelect = within(dialog).getByLabelText(/^Học viên/) as HTMLSelectElement;
 
     fireEvent.change(searchInput, { target: { value: 'Old' } });
+    // Ensure Playwright-style substring getByLabel('Học viên') resolves uniquely to the <select> even while loading.
+    expect(within(dialog).getAllByLabelText(/Học viên/i)).toHaveLength(1);
+    expect(within(dialog).getByLabelText(/Học viên/i)).toBe(studentSelect);
     await act(async () => { await vi.advanceTimersByTimeAsync(STUDENT_SEARCH_DEBOUNCE_MS); });
     fireEvent.change(searchInput, { target: { value: 'Bao' } });
+    // Ensure Playwright-style substring getByLabel('Học viên') resolves uniquely to the <select> even while loading.
+    expect(within(dialog).getAllByLabelText(/Học viên/i)).toHaveLength(1);
+    expect(within(dialog).getByLabelText(/Học viên/i)).toBe(studentSelect);
     await act(async () => { await vi.advanceTimersByTimeAsync(STUDENT_SEARCH_DEBOUNCE_MS); });
     await flushMicrotasks();
 
@@ -263,6 +273,9 @@ describe('K-D52-S056 admin student search via GET /admin/students?search=', () =
 
     fireEvent.change(searchInput, { target: { value: 'QueryA' } });
     expect(studentSelect.disabled).toBe(true);
+    // Ensure Playwright-style substring getByLabel('Học viên') resolves uniquely to the <select> even while loading.
+    expect(within(dialog).getAllByLabelText(/Học viên/i)).toHaveLength(1);
+    expect(within(dialog).getByLabelText(/Học viên/i)).toBe(studentSelect);
     await act(async () => { await vi.advanceTimersByTimeAsync(STUDENT_SEARCH_DEBOUNCE_MS); });
     expect(get).toHaveBeenCalledWith('/admin/students?limit=200&search=QueryA');
 
