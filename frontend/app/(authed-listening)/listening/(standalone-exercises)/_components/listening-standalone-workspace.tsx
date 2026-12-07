@@ -265,6 +265,7 @@ function AccountWorkspace({ accountKey, contentId, mode }: {
       <div className="lse-actions">
         <button type="button" className="lse-primary" disabled={busy || !!result} onClick={submit}>{busy ? 'Đang chấm…' : 'Kiểm tra'}</button>
         {result ? <button type="button" className="lse-secondary" onClick={reset}>Thử lại</button> : null}
+        {result ? <a className="lse-secondary" href="/listening/browse">Chọn bài khác</a> : null}
         {result && mode !== 'gist' ? <strong className={result.isCorrect ? 'is-perfect' : ''}>{Math.round(result.score * 100)}% · {result.correct}/{result.total}</strong> : null}
         {result && mode === 'gist' ? <strong className={result.isCorrect ? 'is-perfect' : ''}>{result.score} / 100{result.aiUsed ? '' : ' · keyword fallback'}</strong> : null}
       </div>

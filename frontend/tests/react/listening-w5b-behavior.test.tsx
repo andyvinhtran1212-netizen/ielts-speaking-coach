@@ -265,5 +265,8 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
     expect(links).not.toContain('/listening/gist?content_id=a%20b%26c');
     expect(screen.getByText('Chưa có dạng luyện nào cho bài này')).toBeTruthy();
     expect(screen.getAllByText('Chưa đồng bộ được dạng luyện')).toHaveLength(3);
+    const nextSkillLinks = screen.getAllByRole('link', { name: /Chọn bài khác/ });
+    expect(nextSkillLinks).toHaveLength(4);
+    expect(nextSkillLinks.every((link) => link.getAttribute('href') === '/listening/skills')).toBe(true);
   });
 });
