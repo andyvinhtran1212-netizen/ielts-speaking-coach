@@ -25,6 +25,7 @@ from services.dashboard_aggregator import (
     get_dashboard_payload,
     get_dashboard_payload_concurrent,
 )
+from services.mock_exam_service import sealed_sitting_ids
 from services.study_day_restricted import collect_restricted_study_days
 
 
@@ -76,4 +77,5 @@ async def get_dashboard_init(authorization: str | None = Header(default=None)):
         lambda: _user_sb(token),
         user_id,
         restricted_days_loader=lambda: collect_restricted_study_days(user_id),
+        sealed_sittings_loader=sealed_sitting_ids,
     )

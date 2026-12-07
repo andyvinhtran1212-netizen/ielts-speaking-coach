@@ -104,7 +104,16 @@ describe('/result — coexistence entry points', () => {
       '/result?id=s-1',
     );
     assert.equal(
-      resolveSpeakingHistoryAction({ id: 'ft-1', mode: 'test_full', part: 1, status: 'completed', overall_band: 7.0 }).href,
+      resolveSpeakingHistoryAction({
+        id: 'ft-1',
+        mode: 'test_full',
+        part: 1,
+        full_test_attempt_id: 'att-1',
+        full_test_p1_id: 'ft-1',
+        full_test_complete: true,
+        status: 'completed',
+        overall_band: 7.0,
+      }).href,
       '/speaking/full-test/result?session_id=ft-1',
     );
     assert.match(STATS, /resolveSpeakingHistoryAction/);

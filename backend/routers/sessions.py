@@ -1001,63 +1001,64 @@ async def list_sessions(
     for row in rows:
         row["retention"] = compute_expiry(row, now, policy)
 
-    # K-D52-S016: resolve Part 1 session id for test_full rows (even when
-    # Part 1 sits on another page or is filtered out by search/sort) so history
-    # rows always link to /speaking/full-test/result?session_id=<p1_id>.
-    p1_by_attempt: dict[str, str] = {}
+    # K-D52-S016: resolve Part 1 session id ONLY when backend confirms all 3
+    # parts (1, 2, 3) exist under the same full_test_attempt_id. Legacy rows
+    # without full_test_attempt_id or partial/backfilled attempts omit
+    # full_test_p1_id (and full_test_complete=False) so UI keeps /result?id=.
+    attempt_parts: dict[str, dict[int, str]] = {}
     for row in rows:
-        if row.get("mode") == "test_full" and row.get("part") == 1 and row.get("full_test_attempt_id") and row.get("id"):
-            p1_by_attempt.setdefault(str(row["full_test_attempt_id"]), str(row["id"]))
-    missing_attempts = sorted({
-        str(row["full_test_attempt_id"])
-        for row in rows
-        if (
-            row.get("mode") == "test_full"
-            and row.get("part") != 1
-            and row.get("full_test_attempt_id")
-            and str(row["full_test_attempt_id"]) not in p1_by_attempt
-        )
+        if row.get("mode") == "test_full" and row.get("full_test_attempt_id"):
+            att = str(row["full_test_attempt_id"])
+            parts_map = attempt_parts.setdefault(att, {})
+            part = row.get("part")
+            if part in (1, 2, 3) and row.get("id"):
+                parts_map.setdefault(int(part), str(row["id"]))
+
+    incomplete_attempts = sorted({
+        att
+        for att, parts_map in attempt_parts.items()
+        if not all(p in parts_map for p in (1, 2, 3))
     })
-    if missing_attempts:
+    if incomplete_attempts:
         try:
-            def _fetch_p1_attempts() -> list[dict]:
+            def _fetch_attempt_parts() -> list[dict]:
                 return (
                     supabase_admin.table("sessions")
-                    .select("id, full_test_attempt_id")
+                    .select("id, part, full_test_attempt_id")
                     .eq("user_id", user_id)
                     .eq("mode", "test_full")
-                    .eq("part", 1)
-                    .in_("full_test_attempt_id", missing_attempts)
+                    .in_("full_test_attempt_id", incomplete_attempts)
                     .execute()
                 ).data or []
 
-            for p1_row in await asyncio.to_thread(_fetch_p1_attempts):
-                att = p1_row.get("full_test_attempt_id")
-                if att and p1_row.get("id"):
-                    p1_by_attempt.setdefault(str(att), str(p1_row["id"]))
+            for sibling in await asyncio.to_thread(_fetch_attempt_parts):
+                att = sibling.get("full_test_attempt_id")
+                part = sibling.get("part")
+                if att and part in (1, 2, 3) and sibling.get("id"):
+                    attempt_parts.setdefault(str(att), {}).setdefault(int(part), str(sibling["id"]))
         except Exception as e:
             logger.warning("[sessions] full_test_p1_id lookup failed: %s", e)
 
-    # Respect sealed 4-skill mock sitting gates in history: do not leak bands
-    # before release and flag results_sealed=True for UI routing/gating.
+    complete_p1_by_attempt = {
+        att: parts_map[1]
+        for att, parts_map in attempt_parts.items()
+        if all(p in parts_map for p in (1, 2, 3))
+    }
+
+    # Respect sealed 4-skill mock sitting gates in history using one batched
+    # fail-closed lookup instead of N sequential is_sealed() reads.
     sitting_ids = sorted({str(row["sitting_id"]) for row in rows if row.get("sitting_id")})
     sealed_sittings: set[str] = set()
     if sitting_ids:
         from services import mock_exam_service
 
-        def _find_sealed() -> set[str]:
-            return {sid for sid in sitting_ids if mock_exam_service.is_sealed(sid)}
-
-        sealed_sittings = await asyncio.to_thread(_find_sealed)
+        sealed_sittings = await asyncio.to_thread(mock_exam_service.sealed_sitting_ids, sitting_ids)
 
     for row in rows:
         if row.get("mode") == "test_full":
             att = row.get("full_test_attempt_id")
-            p1_id = (
-                str(row["id"])
-                if row.get("part") == 1 and row.get("id")
-                else (p1_by_attempt.get(str(att)) if att else None)
-            )
+            p1_id = complete_p1_by_attempt.get(str(att)) if att else None
+            row["full_test_complete"] = bool(p1_id)
             if p1_id:
                 row["full_test_p1_id"] = p1_id
         sid = row.get("sitting_id")
@@ -1100,7 +1101,7 @@ async def get_session_stats(
     try:
         s_res = (
             supabase_admin.table("sessions")
-            .select("id, started_at, mode, part, topic, band_fc, band_lr, band_gra, band_p, overall_band, status")
+            .select("id, started_at, mode, part, topic, sitting_id, band_fc, band_lr, band_gra, band_p, overall_band, status")
             .eq("user_id", user_id)
             .eq("status", "completed")
             .order("started_at", desc=True)
@@ -1125,24 +1126,50 @@ async def get_session_stats(
         total_sessions = 0
 
     # avg_band_30d — average overall_band for completed sessions in last 30 days
+    band_rows: list[dict] = []
+    avg_band_30d = None
+    band_lookup_ok = False
     try:
         thirty_ago = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
         band_res = (
             supabase_admin.table("sessions")
-            .select("overall_band")
+            .select("overall_band, sitting_id")
             .eq("user_id", user_id)
             .eq("status", "completed")
             .gte("started_at", thirty_ago)
             .execute()
         )
+        band_rows = band_res.data or []
+        band_lookup_ok = True
+    except Exception:
+        pass
+
+    sitting_ids = sorted({
+        str(row["sitting_id"])
+        for row in [*sessions, *band_rows]
+        if row.get("sitting_id")
+    })
+    sealed_sittings: set[str] = set()
+    if sitting_ids:
+        from services import mock_exam_service
+
+        sealed_sittings = await asyncio.to_thread(mock_exam_service.sealed_sitting_ids, sitting_ids)
+        for row in sessions:
+            sid = row.get("sitting_id")
+            if sid and str(sid) in sealed_sittings:
+                row["results_sealed"] = True
+                for band_col in ("overall_band", "band_fc", "band_lr", "band_gra", "band_p"):
+                    if band_col in row:
+                        row[band_col] = None
+
+    if band_lookup_ok:
         bands = [
             r["overall_band"]
-            for r in (band_res.data or [])
+            for r in band_rows
             if r.get("overall_band") is not None
+            and not (r.get("sitting_id") and str(r["sitting_id"]) in sealed_sittings)
         ]
         avg_band_30d = round(sum(bands) / len(bands), 1) if bands else None
-    except Exception:
-        avg_band_30d = None
 
     # current_streak — canonical cross-skill Vietnam-day streak (with yesterday grace)
     from services import study_day

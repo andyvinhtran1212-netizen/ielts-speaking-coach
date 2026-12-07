@@ -4257,7 +4257,7 @@
     // was settling; only the controller captured by that request may clear.
     if (acceptedController) acceptedController.clear();
     else _clearFtChain();
-    var resultUrl = (!sittingId && p1) ? _fullTestResultUrl([p1, p2, p3]) : '';
+    var resultUrl = (!sittingId && p1 && p2 && p3) ? _fullTestResultUrl([p1, p2, p3]) : '';
     if (renderUI !== false) _setFullTestCompletionPhase('accepted', null, resultUrl);
     // 4-skill mock: report the completed speaking sessions to the sitting
     // and hand back to the orchestrator. The durable debt queue owns retries.

@@ -61,20 +61,38 @@ export function fmtRelTime(isoStr) {
 }
 
 /**
- * Gom map `full_test_attempt_id -> p1_session_id` từ danh sách buổi luyện trên
- * trang hiện tại (kết hợp với `full_test_p1_id` do backend trả sẵn nếu Part 1
- * nằm ở trang khác hoặc bị lọc ra khỏi trang hiện tại).
+ * Gom map `full_test_attempt_id -> p1_session_id` CHỈ KHI đủ cả 3 Part (1, 2, 3)
+ * cho lượt thi đó (từ `full_test_p1_id` đã được backend kiểm chứng đủ chuỗi,
+ * hoặc tự thấy đủ Part 1/2/3 trên trang hiện tại và không bị đánh dấu thiếu).
  */
 export function buildFullTestP1Map(sessions) {
+  const groups = new Map();
+  if (Array.isArray(sessions)) {
+    for (const s of sessions) {
+      if (!s || s.mode !== 'test_full' || !s.full_test_attempt_id) continue;
+      const att = String(s.full_test_attempt_id);
+      let entry = groups.get(att);
+      if (!entry) {
+        entry = { parts: new Set(), p1Id: null, verifiedP1Id: null, blocked: false };
+        groups.set(att, entry);
+      }
+      if (s.full_test_complete === false) entry.blocked = true;
+      if ((s.part === 1 || s.part === 2 || s.part === 3) && s.id) {
+        entry.parts.add(s.part);
+        if (s.part === 1) entry.p1Id = String(s.id);
+      }
+      if (s.full_test_p1_id && s.full_test_complete !== false && !entry.verifiedP1Id) {
+        entry.verifiedP1Id = String(s.full_test_p1_id);
+      }
+    }
+  }
   const map = new Map();
-  if (!Array.isArray(sessions)) return map;
-  for (const s of sessions) {
-    if (!s || s.mode !== 'test_full' || !s.full_test_attempt_id) continue;
-    const att = String(s.full_test_attempt_id);
-    if (s.part === 1 && s.id) {
-      map.set(att, String(s.id));
-    } else if (s.full_test_p1_id && !map.has(att)) {
-      map.set(att, String(s.full_test_p1_id));
+  for (const [att, entry] of groups.entries()) {
+    if (entry.blocked) continue;
+    if (entry.verifiedP1Id) {
+      map.set(att, entry.verifiedP1Id);
+    } else if (entry.parts.has(1) && entry.parts.has(2) && entry.parts.has(3) && entry.p1Id) {
+      map.set(att, entry.p1Id);
     }
   }
   return map;
@@ -87,9 +105,10 @@ export function buildFullTestP1Map(sessions) {
  * - 4-skill mock còn niêm phong (`results_sealed === true`) → "Chờ công bố"
  *   (dẫn về `/tests/mock/result?sitting=...` nếu có `sitting_id`, không rò band).
  * - `submitted` hoặc `test_full` chưa có `overall_band` → "Chờ kết quả".
- * - `test_full` đã hoàn thành → `/speaking/full-test/result?session_id=<p1Id>`
- *   (fallback `/result?id=<id>` chỉ khi dữ liệu cũ thiếu cả `full_test_attempt_id`
- *   lẫn `part === 1` để tránh gọi `/full-test-summary` bằng ID Part 2/3 gây 400).
+ * - `test_full` đã hoàn thành VÀ có đủ chuỗi 3 Part (`full_test_p1_id` từ backend
+ *   hoặc `p1ByAttempt` xác nhận đủ 1/2/3) → `/speaking/full-test/result?session_id=<p1Id>`.
+ * - `test_full` dữ liệu cũ không có `full_test_attempt_id` hoặc backfill thiếu
+ *   chuỗi 3 Part → giữ fallback `/result?id=<id>` để không bắn 400/409.
  * - `practice` / `test_part` → `/result?id=<id>`.
  */
 export function resolveSpeakingHistoryAction(session, p1ByAttempt = new Map()) {
@@ -110,11 +129,9 @@ export function resolveSpeakingHistoryAction(session, p1ByAttempt = new Map()) {
   if (isPending) {
     return { kind: 'pending', href: null, label: 'Chờ kết quả' };
   }
-  if (session.mode === 'test_full') {
-    const attemptKey = session.full_test_attempt_id ? String(session.full_test_attempt_id) : '';
-    const p1Id = session.full_test_p1_id
-      || (session.part === 1 ? session.id : (attemptKey ? p1ByAttempt.get(attemptKey) : null))
-      || null;
+  if (session.mode === 'test_full' && session.full_test_attempt_id && session.full_test_complete !== false) {
+    const attemptKey = String(session.full_test_attempt_id);
+    const p1Id = session.full_test_p1_id || p1ByAttempt.get(attemptKey) || null;
     if (p1Id) {
       return {
         kind: 'full_test_result',

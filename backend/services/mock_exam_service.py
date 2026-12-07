@@ -402,6 +402,34 @@ def is_sealed(sitting_id: UUID | str) -> bool:
     return bool(sitting.get("sealed"))
 
 
+def sealed_sitting_ids(sitting_ids) -> set[str]:
+    """Batch fail-closed seal check for history/dashboard sitting IDs.
+
+    Queries ``mock_exam_sittings`` once with ``IN (...)`` instead of issuing one
+    query per sitting. Any linked sitting whose row is missing, unreadable, or
+    does not explicitly carry ``sealed is False`` stays sealed.
+    """
+    ids = sorted({str(s) for s in (sitting_ids or []) if s is not None and str(s).strip()})
+    if not ids:
+        return set()
+    try:
+        resp = (
+            supabase_admin.table("mock_exam_sittings")
+            .select("id, sealed")
+            .in_("id", ids)
+            .execute()
+        )
+        rows = resp.data or []
+    except Exception:
+        return set(ids)
+    unsealed = {
+        str(row["id"])
+        for row in rows
+        if row.get("id") is not None and row.get("sealed") is False
+    }
+    return {sid for sid in ids if sid not in unsealed}
+
+
 # C3 — statuses that mean "this student is ACTIVELY SEATED right now".
 # Deliberately NOT speaking_pending: that state waits on a viva appointment and
 # can legitimately last days, so blocking on it would lock a student out of an
