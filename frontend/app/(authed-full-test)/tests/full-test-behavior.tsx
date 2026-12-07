@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
+import { useLearnerV2 } from '@/components/learner/skill-hub/use-learner-v2';
 import {
   useFullTestGate,
   useReportFullTestPhoneBlocked,
@@ -254,6 +255,29 @@ function ExamCard({
       <div className="ft-review-note"><span>Thời gian trả kết quả</span><strong>Khoảng {sla} ngày</strong></div>
       <ExamAction exam={exam} decision={decision} minViewportPx={minViewportPx} />
     </article>
+  );
+}
+
+function EmptyOpenExamsState({ gateBlocked }: { gateBlocked: boolean }) {
+  const { state: learnerV2State } = useLearnerV2();
+  const speakingHref = gateBlocked ? '/speaking' : '/speaking?tab=fulltest';
+  const speakingLabel = gateBlocked ? 'Luyện Speaking' : 'Full Test Speaking';
+  const practiceHref = learnerV2State === 'on' ? '/practice' : '/listening';
+  return (
+    <div className="ft-state">
+      <div>
+        <strong>Hiện chưa có kỳ thi nào được mở</strong>
+        <p>Quay lại khi giám khảo công bố lịch thi mới.</p>
+      </div>
+      <div className="ft-state__actions">
+        <a className="av-button av-button-primary" href={speakingHref}>
+          {speakingLabel} <span aria-hidden="true">→</span>
+        </a>
+        <a className="av-button av-button-secondary" href={practiceHref}>
+          Luyện tập <span aria-hidden="true">→</span>
+        </a>
+      </div>
+    </div>
   );
 }
 
@@ -520,9 +544,7 @@ export function FullTestBehavior() {
       ) : !ordered.length ? (
         <div className="ft-open-empty">
           {gate.decision === 'blocked' ? <PhoneGateBanner minViewportPx={gate.minViewportPx} /> : null}
-          <div className="ft-state">
-            <div><strong>Hiện chưa có kỳ thi nào được mở</strong><p>Quay lại khi giám khảo công bố lịch thi mới.</p></div>
-          </div>
+          <EmptyOpenExamsState gateBlocked={gate.decision === 'blocked'} />
         </div>
       ) : (
         <section className="ft-library" aria-labelledby="ft-library-title">
