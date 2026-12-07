@@ -53,11 +53,11 @@ afterEach(() => {
 });
 
 describe('K-D52-S041 /tests empty open-exams next-step exits', () => {
-  it('offers Full Test Speaking and /practice Luyện tập links on desktop when learner_v2 is on', async () => {
+  it('offers Thi thử Speaking 3 Part (AI chấm) and /practice Luyện tập links on desktop when learner_v2 is on', async () => {
     render(<FullTestBehavior />);
 
     expect(await screen.findByText('Hiện chưa có kỳ thi nào được mở')).toBeTruthy();
-    const speakingLink = screen.getByRole('link', { name: /Full Test Speaking/ });
+    const speakingLink = screen.getByRole('link', { name: /Thi thử Speaking 3 Part \(AI chấm\)/ });
     const practiceLink = screen.getByRole('link', { name: /Luyện tập/ });
     expect(speakingLink.getAttribute('href')).toBe('/speaking?tab=fulltest');
     expect(practiceLink.getAttribute('href')).toBe('/practice');
@@ -68,7 +68,7 @@ describe('K-D52-S041 /tests empty open-exams next-step exits', () => {
     render(<FullTestBehavior />);
 
     expect(await screen.findByText('Hiện chưa có kỳ thi nào được mở')).toBeTruthy();
-    expect(screen.getByRole('link', { name: /Full Test Speaking/ }).getAttribute('href')).toBe('/speaking?tab=fulltest');
+    expect(screen.getByRole('link', { name: /Thi thử Speaking 3 Part \(AI chấm\)/ }).getAttribute('href')).toBe('/speaking?tab=fulltest');
     expect(screen.getByRole('link', { name: /Luyện tập/ }).getAttribute('href')).toBe('/listening');
 
     await act(async () => {
@@ -88,7 +88,7 @@ describe('K-D52-S041 /tests empty open-exams next-step exits', () => {
     render(<FullTestBehavior />);
 
     expect(await screen.findByText('Hiện chưa có kỳ thi nào được mở')).toBeTruthy();
-    expect(screen.queryByRole('link', { name: /Full Test Speaking/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Thi thử Speaking 3 Part \(AI chấm\)/ })).toBeNull();
     expect(screen.getByRole('link', { name: /Luyện Speaking/ }).getAttribute('href')).toBe('/speaking');
     expect(screen.getByRole('link', { name: /Luyện tập/ }).getAttribute('href')).toBe('/listening');
   });

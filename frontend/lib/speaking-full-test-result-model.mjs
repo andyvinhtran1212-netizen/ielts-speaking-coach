@@ -71,6 +71,7 @@ export function buildFullTestResult(raw) {
     sealed: resultStatus === 'sealed' || source.results_sealed === true,
     failed: resultStatus === 'failed',
     chainVerified: source.chain_verified === true,
+    isMockSitting: source.is_mock_sitting === true,
     attemptId: text(source.full_test_attempt_id) || null,
     startedAt: text(source.started_at) || null,
     overallBand: ready ? band(source.overall_band) : null,
