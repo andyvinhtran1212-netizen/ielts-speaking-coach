@@ -77,6 +77,20 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
     expect(screen.getByRole('button', { name: '7 ngày' }).getAttribute('aria-pressed')).toBe('true');
   });
 
+  it('ListeningAnalyticsBehavior empty state links "Bắt đầu luyện nghe" to /listening (K-D52-S050)', async () => {
+    window.api.getWith = vi.fn(async () => ({
+      total_attempts: 0,
+      weakest_mode: null,
+      by_mode: {},
+      by_day: [],
+      recent_attempts: [],
+    }));
+
+    render(<ListeningAnalyticsBehavior />);
+    const startLink = await screen.findByRole('link', { name: 'Bắt đầu luyện nghe' });
+    expect(startLink.getAttribute('href')).toBe('/listening');
+  });
+
   it('ListeningTestsBehavior pages test_type=full, filters on submitted attempts, stamps from=full & dictation links', async () => {
     const page1 = Array.from({ length: 100 }, (_, i) => ({
       id: `full-${i + 1}`,
