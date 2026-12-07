@@ -371,7 +371,7 @@ function syncDeliveredFeedbackNotice(essays: any[], ps: PageState) {
     return;
   }
 
-  notice.className = 'wd-submit-notice is-success';
+  notice.className = 'wd-submit-notice wd-delivered-notice is-success';
   notice.setAttribute('role', 'status');
   notice.textContent = '';
 
@@ -420,6 +420,14 @@ function syncDeliveredFeedbackNotice(essays: any[], ps: PageState) {
       actions.appendChild(latestLink);
     }
   }
+
+  const dismissBtn = document.createElement('button');
+  dismissBtn.type = 'button';
+  dismissBtn.className = 'wd-notice-action';
+  dismissBtn.textContent = 'Đóng';
+  dismissBtn.setAttribute('aria-label', 'Đóng thông báo');
+  dismissBtn.addEventListener('click', () => { hideDeliveredNotice(); });
+  actions.appendChild(dismissBtn);
 
   notice.appendChild(actions);
   notice.classList.remove('hidden');
@@ -2917,20 +2925,12 @@ export function WritingBehavior() {
         load: async () => {
           // ASYNC LOADS (now that listeners are attached)
           void contentNavigation?.reconcile();
-          // Resolve banner and delivered-notice layout together before first
-          // paint so `#writing-delivered-notice` never shifts `.wd-tabs-frame`
-          // after `#content` loses `wd-permissions-pending`. Button gating stays
-          // after render, when the assignment buttons exist.
+          // Resolve banner layout before the content's first paint;
+          // delivered-feedback toast loads independently out of tab flow so a
+          // slow `my-essays` read never keeps `.wd-permissions-pending` hidden.
           permissionsPromise = getWithTimeout(api, '/api/student/permissions');
-          const essaysPromise = loadEssays(api, ms);
-          void prepareWritingPreview(
-            Promise.allSettled([permissionsPromise, essaysPromise]).then(([perm]) => {
-              if (perm.status === 'fulfilled') return perm.value;
-              throw perm.reason;
-            }),
-            isCurrent,
-          );
-          const [assignmentsOk, essaysOk] = await Promise.all([loadAssignments(api, ms), essaysPromise]);
+          void prepareWritingPreview(permissionsPromise, isCurrent);
+          const [assignmentsOk, essaysOk] = await Promise.all([loadAssignments(api, ms), loadEssays(api, ms)]);
           return assignmentsOk && essaysOk;
         },
         view: bootstrapView,
