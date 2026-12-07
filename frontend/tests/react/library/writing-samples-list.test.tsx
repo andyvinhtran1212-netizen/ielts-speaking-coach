@@ -134,7 +134,7 @@ describe('Writing sample list', () => {
     expect(screen.getByRole('heading', { name: 'Không có đề nào khớp “space tourism” trong dạng Positive or Negative Development' })).toBeTruthy();
     expect((screen.getByRole('searchbox', { name: 'Tìm trong đề' }) as HTMLInputElement).value).toBe('space tourism');
     expect(document.body.textContent).not.toMatch(/0\/0/);
-    fireEvent.click(screen.getAllByRole('button', { name: 'Bỏ mọi bộ lọc' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Xóa bộ lọc' })[0]);
     expect(router.replace).toHaveBeenCalledWith('/library/writing-samples', { scroll: false });
   });
 

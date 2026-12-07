@@ -153,7 +153,7 @@ export function GrammarIndex({ groups, initialView = 'groups', initialGroup = ''
           />
           {searching ? (
             <button type="button" className={styles.clear} onClick={() => setQuery('')}>
-              Xoá
+              Xóa
             </button>
           ) : null}
         </div>
