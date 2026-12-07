@@ -356,9 +356,9 @@ function Exercise({ exercise, answers, saveStates, onAnswer }: {
   const last = Number(questions.at(-1)?.q_num || first);
   let content: ReactNode;
   if (kind === 'keep_change') content = <KeepChangeTemplate questions={questions} answers={answers} onAnswer={onAnswer} />;
-  else if (kind === 'form_completion' && Array.isArray(template.rows)) content = <FormTemplate template={template} answers={answers} onAnswer={onAnswer} />;
-  else if (kind === 'table_completion' && Array.isArray(template.rows)) content = <TableTemplate template={template} answers={answers} onAnswer={onAnswer} />;
-  else if (kind === 'notes_completion' && Array.isArray(template.groups)) content = <NotesTemplate template={template} answers={answers} onAnswer={onAnswer} />;
+  else if (kind === 'form_completion' && Array.isArray(template.rows) && template.rows.length > 0) content = <FormTemplate template={template} answers={answers} onAnswer={onAnswer} />;
+  else if (kind === 'table_completion' && Array.isArray(template.rows) && template.rows.length > 0) content = <TableTemplate template={template} answers={answers} onAnswer={onAnswer} />;
+  else if (kind === 'notes_completion' && Array.isArray(template.groups) && template.groups.some((group: any) => (Array.isArray(group?.items) && group.items.length > 0) || (Array.isArray(group?.heading_segments) && group.heading_segments.length > 0))) content = <NotesTemplate template={template} answers={answers} onAnswer={onAnswer} />;
   else if (kind === 'summary_completion') content = <SummaryTemplate template={template} questions={questions} answers={answers} onAnswer={onAnswer} />;
   else if (kind === 'sentence_completion') content = <SentenceTemplate template={template} questions={questions} answers={answers} onAnswer={onAnswer} />;
   else if (kind === 'flow_chart_completion' && payload.metadata?.flow_direction === 'top_to_bottom' && Array.isArray(template.steps) && template.steps.length) content = <FlowChartTemplate payload={payload} answers={answers} onAnswer={onAnswer} />;
