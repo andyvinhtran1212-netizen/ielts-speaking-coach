@@ -138,6 +138,23 @@ it('filters out unverified quotes and normalizes whitespace/apostrophes while ad
   expect(within(block).queryByText('Develop examples more fully')).toBeNull();
 });
 
+it('filters out short substring false-positives (he in the) and deduplicates repeated single quotes', async () => {
+  mount(payload({
+    mistakeAnalysis: [
+      { original: 'he', mistakeType: 'Pronoun mismatch', explanation: 'Sai', suggestion: 'use they', criterion: 'GRA' },
+      { original: 'save', mistakeType: 'Subject-verb agreement', explanation: 'Sai', suggestion: 'saves', criterion: 'GRA' },
+      { original: 'save', mistakeType: 'Subject-verb agreement', explanation: 'Sai', suggestion: 'saves', criterion: 'GRA' },
+    ],
+  }, { essay_text: 'The trend save time when people work remotely.' }));
+  const block = await screen.findByRole('region', { name: '1 việc cần sửa trước' });
+  const items = within(within(block).getByRole('list')).getAllByRole('listitem');
+  expect(items.map((item) => item.querySelector('.top-fixes__title')?.textContent)).toEqual([
+    'Subject-verb agreement',
+  ]);
+  expect(within(block).queryByText('Pronoun mismatch')).toBeNull();
+  expect(within(block).queryByText(/2 chỗ/)).toBeNull();
+});
+
 it('omits the block when only areasForImprovement or unmatched quotes exist', async () => {
   mount(payload({
     mistakeAnalysis: [{ original: 'missing sentence', mistakeType: 'Article', explanation: 'Sai', suggestion: 'Fix', criterion: 'GRA' }],

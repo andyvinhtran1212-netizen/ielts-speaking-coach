@@ -81,22 +81,51 @@ function normalizeEssayQuote(value) {
   return folded.replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
+const WORD_CHAR_RE = /[\p{L}\p{N}_]/u;
+
+function isWordChar(ch) {
+  return Boolean(ch) && WORD_CHAR_RE.test(ch);
+}
+
+function findQuoteOccurrence(normalizedEssay, quote, fromIndex = 0) {
+  if (!quote) return -1;
+  const quoteChars = Array.from(quote);
+  const checkStart = isWordChar(quoteChars[0]);
+  const checkEnd = isWordChar(quoteChars[quoteChars.length - 1]);
+  let pos = normalizedEssay.indexOf(quote, fromIndex);
+  while (pos !== -1) {
+    const startOk = !checkStart || pos === 0 || !isWordChar(normalizedEssay[pos - 1]);
+    const end = pos + quote.length;
+    const endOk = !checkEnd || end === normalizedEssay.length || !isWordChar(normalizedEssay[end]);
+    if (startOk && endOk) return pos;
+    pos = normalizedEssay.indexOf(quote, pos + 1);
+  }
+  return -1;
+}
+
 // G12-B0a / G3-6a "N việc cần sửa trước": at most `limit` groups of
 // mistakeAnalysis by mistakeType whose `original` quote actually appears in
 // `essayText` (after NFC, quote/dash folding, whitespace collapse & case
-// folding); weakest criterion band first, then larger group, then first
-// appearance. Never falls back to quote-less areasForImprovement.
+// folding, with word-boundary checks at word-character ends and unique
+// occurrence consumption per group); weakest criterion band first, then larger
+// group, then first appearance. Never falls back to areasForImprovement.
 export function writingTopFixes(feedbackJson, essayText = '', limit = 3) {
   const normalizedEssay = normalizeEssayQuote(essayText);
   if (!normalizedEssay) return [];
   const fj = feedbackJson && typeof feedbackJson === 'object' ? feedbackJson : {};
   const groups = new Map();
+  const nextSearchFrom = new Map();
   (Array.isArray(fj.mistakeAnalysis) ? fj.mistakeAnalysis : []).forEach((mistake) => {
     if (!mistake || typeof mistake !== 'object') return;
     const key = normalizeFixKey(mistake.mistakeType);
     if (!key) return;
     const quote = normalizeEssayQuote(mistake.original);
-    if (!quote || !normalizedEssay.includes(quote)) return;
+    if (!quote) return;
+    const matchKey = `${key}\0${quote}`;
+    const from = nextSearchFrom.get(matchKey) ?? 0;
+    const matchPos = findQuoteOccurrence(normalizedEssay, quote, from);
+    if (matchPos === -1) return;
+    nextSearchFrom.set(matchKey, matchPos + quote.length);
     const group = groups.get(key);
     if (group) {
       group.count += 1;

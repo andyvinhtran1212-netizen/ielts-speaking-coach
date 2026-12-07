@@ -31,7 +31,15 @@ describe('writingTopFixes (G12-B0a / PC-J382 R3)', () => {
   });
 
   test('breaks a band tie by verified group size, then by first appearance', () => {
-    const essay = 'first tense orig Collocation orig Article orig Spelling';
+    const essay = [
+      'first tense',
+      'orig Collocation',
+      'orig Article',
+      'orig Article',
+      'first tense',
+      'orig Article',
+      'orig Spelling',
+    ].join(' and ');
     const fixes = writingTopFixes({
       criteriaFeedback: criteria({ grammaticalRange: 6, lexicalResource: 6 }),
       mistakeAnalysis: [
@@ -51,8 +59,39 @@ describe('writingTopFixes (G12-B0a / PC-J382 R3)', () => {
     ]);
   });
 
+  test('does not match short quotes inside longer words and matches beside punctuation', () => {
+    const essay = 'The thesis explores whether "he," alone in the city, succeeded.';
+    assert.deepEqual(writingTopFixes({
+      mistakeAnalysis: [
+        mistake('Pronoun', 'GRA', { original: 'he' }),
+        mistake('Missing word', 'GRA', { original: 'she' }),
+      ],
+    }, 'The thesis explores only this point.'), []);
+
+    const fixes = writingTopFixes({
+      mistakeAnalysis: [mistake('Pronoun', 'GRA', { original: 'he' })],
+    }, essay);
+    assert.deepEqual(fixes, [
+      { kind: 'mistake', title: 'Pronoun', detail: 'fix Pronoun', example: 'he', count: 1 },
+    ]);
+  });
+
+  test('does not inflate count when duplicate feedback entries cite a quote appearing once', () => {
+    const essay = 'Working from home save a lot of time.';
+    const fixes = writingTopFixes({
+      criteriaFeedback: criteria({ grammaticalRange: 5.5 }),
+      mistakeAnalysis: [
+        mistake('Subject-verb agreement', 'GRA', { original: 'save' }),
+        mistake('Subject-verb agreement', 'GRA', { original: 'save' }),
+      ],
+    }, essay);
+    assert.deepEqual(fixes, [
+      { kind: 'mistake', title: 'Subject-verb agreement', detail: 'fix Subject-verb agreement', example: 'save', count: 1 },
+    ]);
+  });
+
   test('places an unknown or band-less criterion after every banded group', () => {
-    const essay = 'orig Mystery orig Word choice orig Article';
+    const essay = 'orig Mystery, orig Mystery, orig Word choice, orig Article';
     const fixes = writingTopFixes({
       criteriaFeedback: criteria({ grammaticalRange: 8 }),
       mistakeAnalysis: [
