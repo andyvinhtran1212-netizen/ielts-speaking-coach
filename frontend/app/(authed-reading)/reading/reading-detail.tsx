@@ -4,12 +4,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 import { PracticeReadingText, type PracticeSupport, type PracticeEvidence, type EvidenceSelection } from './practice-reading-text';
-import { readingSkillReturnHref } from '@/lib/reading-skill-context.mjs';
+import { readingSkillReturnHref, readingSkillSearch } from '@/lib/reading-skill-context.mjs';
 
-import { readingVocabReturnHref } from '@/lib/reading-vocab-context.mjs';
+import { readingVocabReturnHref, readingVocabSearch } from '@/lib/reading-vocab-context.mjs';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { clearLearnerTabDraftAccount, createLearnerTabDrafts, type TabDraft } from '@/lib/learner-tab-drafts.mjs';
+import { fetchNextReadingPractice, type NextReadingPracticeLink } from '@/lib/next-library-item.mjs';
 import {
   answerForQuestion,
   normalizeReadingCheck,
@@ -56,6 +57,11 @@ type LoadState =
   | { status: 'ready'; detail: NonNullable<Detail> }
   | { status: 'empty' }
   | { status: 'error'; denied?: boolean; cambridgeDenied?: boolean };
+type NextPracticeState =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'ready'; item: NextReadingPracticeLink | null }
+  | { status: 'error' };
 
 const DIFFICULTY_LABEL: Record<string, string> = {
   foundation: 'Foundation', intermediate: 'Intermediate', advanced: 'Advanced',
@@ -302,6 +308,9 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
   const [contextLinks, setContextLinks] = useState<ContextLink[]>([]);
   const [draftReady, setDraftReady] = useState(library !== 'vocab');
   const [draftNotice, setDraftNotice] = useState<'restored' | 'unsaved' | 'discarded' | null>(null);
+  const [retryGeneration, setRetryGeneration] = useState(0);
+  const [nextState, setNextState] = useState<NextPracticeState>({ status: 'idle' });
+  const [nextRetryCount, setNextRetryCount] = useState(0);
   const draft = useRef<TabDraft<ReadingDraft> | null>(null);
   const unchecked = useRef<Record<string, string>>({});
   const currentAnswers = useRef<Record<number, string>>({});
@@ -310,7 +319,9 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
   const accountGetter = useRef(getAccountId);
   accountGetter.current = getAccountId;
   const isCurrent = () => active.current && accountGetter.current() === accountKey;
-  const correct = Object.values(results).filter((result) => result.correct).length;
+  const correct = detail.questions.filter((question) => results[question.qNum]?.correct).length;
+  const checkedCount = detail.questions.filter((question) => Boolean(results[question.qNum])).length;
+  const allChecked = detail.questions.length > 0 && checkedCount === detail.questions.length;
 
   useLayoutEffect(() => {
     active.current = true;
@@ -371,6 +382,28 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
     setAnswers(currentAnswers.current);
     setDraftNotice(discarded?.status === 'unavailable' ? 'unsaved' : 'discarded');
   };
+  const retryExercise = () => {
+    if (!isCurrent()) return;
+    if (library === 'vocab') {
+      const discarded = draft.current?.discard();
+      setDraftNotice(discarded?.status === 'unavailable' ? 'unsaved' : null);
+    }
+    unchecked.current = {};
+    currentAnswers.current = {};
+    currentResults.current = {};
+    setAnswers({});
+    setResults({});
+    setEvidenceSelection(null);
+    setNextState({ status: 'idle' });
+    setRetryGeneration((generation) => generation + 1);
+  };
+
+  useEffect(() => {
+    if (retryGeneration === 0 || !detail.questions.length) return;
+    const firstCard = document.getElementById(`rq-card-${detail.questions[0].qNum}`);
+    firstCard?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    firstCard?.focus();
+  }, [detail.questions, retryGeneration]);
 
   useEffect(() => {
     const update = () => {
@@ -427,7 +460,47 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
     };
   }, [accountKey, detail.glossary]);
 
-  const { backHref } = readingReturnDestination(library, params);
+  const { backHref, backLabel } = readingReturnDestination(library, params);
+  const filterKey = library === 'vocab'
+    ? readingVocabSearch(params || undefined)
+    : readingSkillSearch(params || undefined);
+
+  useEffect(() => {
+    if (!allChecked || !accountKey) {
+      setNextState({ status: 'idle' });
+      return undefined;
+    }
+    const controller = new AbortController();
+    let disposed = false;
+    setNextState({ status: 'loading' });
+    void (async () => {
+      const ready = await whenGlobalReady(
+        () => typeof window.api?.getWith === 'function',
+        `window.api (reading ${library} next)`,
+        { signal: controller.signal },
+      );
+      if (disposed || controller.signal.aborted || !isCurrent()) return;
+      if (!ready) {
+        setNextState({ status: 'error' });
+        return;
+      }
+      const outcome = await fetchNextReadingPractice({
+        fetchPage: (path, signal) => window.api.getWith<unknown>(path, undefined, { signal }),
+        currentSlug: detail.slug,
+        library,
+        rawParams: new URLSearchParams(filterKey),
+        signal: controller.signal,
+      });
+      if (disposed || controller.signal.aborted || !isCurrent()) return;
+      if (outcome.error) setNextState({ status: 'error' });
+      else setNextState({ status: 'ready', item: outcome.item });
+    })();
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }, [accountKey, allChecked, detail.slug, filterKey, library, nextRetryCount]);
+
   const kicker = library === 'vocab' ? 'READING LAB · VOCAB' : 'READING LAB · SKILL PRACTICE';
   const heading = library === 'vocab' ? 'Kiểm tra mức độ hiểu' : 'Luyện đúng kỹ năng';
   const description = library === 'vocab'
@@ -478,7 +551,7 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
                   {draftReady && detail.questions.map((question) => (
                     <QuestionCard
                       answer={answers[question.qNum] || ''}
-                      key={question.qNum}
+                      key={`${question.qNum}-${retryGeneration}`}
                       library={library}
                       lockedResult={results[question.qNum] || null}
                       number={question.qNum}
@@ -491,6 +564,42 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
                       sourceSha256={detail.sourceSha256}
                     />
                   ))}
+                  {allChecked && (
+                    <section className="rq-completion" aria-labelledby="rq-completion-title">
+                      <p className="rq-kicker">HOÀN THÀNH BÀI LUYỆN</p>
+                      <h3 className="rq-completion__title" id="rq-completion-title">Làm gì tiếp</h3>
+                      <p className="rq-completion__summary" role="status" aria-live="polite">
+                        Bạn trả lời đúng {correct}/{detail.questions.length} câu.
+                        {nextState.status === 'loading' ? ' Đang tìm bài tiếp theo…' : ''}
+                        {nextState.status === 'error' ? ' Không tải được gợi ý bài tiếp.' : ''}
+                        {nextState.status === 'ready' && !nextState.item ? ' Bạn đã hoàn thành bài cuối trong danh sách hiện tại.' : ''}
+                      </p>
+                      <div className="rq-completion__actions">
+                        {nextState.status === 'ready' && nextState.item && (
+                          <a className="rq-completion__primary" href={nextState.item.href}>
+                            Bài tiếp: {nextState.item.title} <span aria-hidden="true">→</span>
+                          </a>
+                        )}
+                        <button
+                          className={nextState.status === 'ready' && nextState.item ? 'rq-completion__secondary' : 'rq-completion__primary'}
+                          onClick={retryExercise}
+                          type="button"
+                        >
+                          Làm lại
+                        </button>
+                        {nextState.status === 'error' && (
+                          <button
+                            className="rq-completion__secondary"
+                            onClick={() => setNextRetryCount((count) => count + 1)}
+                            type="button"
+                          >
+                            Thử tải bài tiếp
+                          </button>
+                        )}
+                        <a className="rq-completion__secondary" href={backHref}>{backLabel}</a>
+                      </div>
+                    </section>
+                  )}
                 </aside>
               )}
             </div>

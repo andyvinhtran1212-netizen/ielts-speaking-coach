@@ -4,10 +4,12 @@ import assert from 'node:assert/strict';
 import {
   fetchListeningReviewNextSteps,
   fetchNextListeningTest,
+  fetchNextReadingPractice,
   fetchNextReadingTest,
   listeningReviewNextStepsFromList,
   nextListeningItemFromList,
   nextReadingItemFromList,
+  nextReadingPracticeItemFromList,
 } from '../lib/next-library-item.mjs';
 import { examResultNextStepSummaryVi } from '../lib/exam-result-outcomes.mjs';
 
@@ -219,6 +221,133 @@ describe('listeningReviewNextStepsFromList / fetchListeningReviewNextSteps', () 
         fetchPage: async () => { throw new Error('should not fetch'); },
       }),
       { retry: null, next: null, error: false },
+    );
+  });
+});
+
+describe('nextReadingPracticeItemFromList / fetchNextReadingPractice', () => {
+  test('picks next vocab or skill reading item in order and preserves active filters', () => {
+    const vocabItems = [
+      { slug: 'urban-farming', title: 'Urban Farming' },
+      { slug: 'ocean-plastic', title: 'Ocean Plastic' },
+    ];
+    assert.deepEqual(
+      nextReadingPracticeItemFromList({
+        items: vocabItems,
+        currentSlug: 'urban-farming',
+        library: 'vocab',
+        rawParams: new URLSearchParams('from=vocab&difficulty=foundation&tag=society'),
+      }),
+      {
+        slug: 'ocean-plastic',
+        title: 'Ocean Plastic',
+        href: '/reading/vocab/ocean-plastic?difficulty=foundation&tag=society&from=vocab',
+      },
+    );
+    assert.equal(
+      nextReadingPracticeItemFromList({ items: vocabItems, currentSlug: 'ocean-plastic', library: 'vocab' }),
+      null,
+    );
+
+    const skillItems = [
+      { slug: 'skimming-one', title: 'ILR-SKL-01 — Main Idea Drift' },
+      { slug: 'skimming-two', title: 'ILR-SKL-02 — Paragraph Headings' },
+    ];
+    assert.deepEqual(
+      nextReadingPracticeItemFromList({
+        items: skillItems,
+        currentSlug: 'skimming-one',
+        library: 'skill',
+        rawParams: new URLSearchParams('from=skill&difficulty=intermediate&skill=skimming'),
+      }),
+      {
+        slug: 'skimming-two',
+        title: 'Paragraph Headings',
+        href: '/reading/skill/skimming-two?difficulty=intermediate&skill=skimming&from=skill',
+      },
+    );
+  });
+
+  test('fetchNextReadingPractice stops early on hit, paginates across 100-item pages, and surfaces errors safely', async () => {
+    const page1 = Array.from({ length: 100 }, (_, index) => ({
+      slug: `vocab-${index + 1}`,
+      title: `Vocab ${index + 1}`,
+    }));
+    const page2 = [{ slug: 'vocab-101', title: 'Vocab 101' }];
+    const calls = [];
+    const hitEarly = await fetchNextReadingPractice({
+      currentSlug: 'vocab-1',
+      library: 'vocab',
+      rawParams: new URLSearchParams('from=vocab&q=city'),
+      fetchPage: async (path) => {
+        calls.push(path);
+        return { items: page1 };
+      },
+    });
+    assert.equal(calls.length, 1);
+    assert.match(calls[0], /^\/api\/reading\/vocab\?q=city&limit=100&offset=0$/);
+    assert.equal(hitEarly.error, false);
+    assert.equal(hitEarly.item?.slug, 'vocab-2');
+
+    const pagedCalls = [];
+    const hitPage2 = await fetchNextReadingPractice({
+      currentSlug: 'vocab-100',
+      library: 'skill',
+      rawParams: new URLSearchParams('from=skill&skill=inference'),
+      fetchPage: async (path) => {
+        pagedCalls.push(path);
+        return path.includes('offset=0') ? { items: page1 } : { items: page2 };
+      },
+    });
+    assert.equal(pagedCalls.length, 2);
+    assert.match(pagedCalls[0], /\/api\/reading\/skill\?skill=inference&limit=100&offset=0/);
+    assert.match(pagedCalls[1], /\/api\/reading\/skill\?skill=inference&limit=100&offset=100/);
+    assert.deepEqual(hitPage2, {
+      item: {
+        slug: 'vocab-101',
+        title: 'Vocab 101',
+        href: '/reading/skill/vocab-101?skill=inference&from=skill',
+      },
+      error: false,
+    });
+
+    assert.deepEqual(
+      await fetchNextReadingPractice({
+        currentSlug: 'vocab-101',
+        library: 'vocab',
+        fetchPage: async () => ({ items: page2 }),
+      }),
+      { item: null, error: false },
+    );
+
+    assert.deepEqual(
+      await fetchNextReadingPractice({
+        currentSlug: 'vocab-1',
+        library: 'vocab',
+        fetchPage: async () => { throw new Error('500'); },
+      }),
+      { item: null, error: true },
+    );
+
+    assert.deepEqual(
+      await fetchNextReadingPractice({
+        currentSlug: 'vocab-1',
+        library: 'vocab',
+        fetchPage: async () => ({ unexpected: true }),
+      }),
+      { item: null, error: true },
+    );
+
+    const aborted = new AbortController();
+    aborted.abort();
+    assert.deepEqual(
+      await fetchNextReadingPractice({
+        currentSlug: 'vocab-1',
+        library: 'vocab',
+        signal: aborted.signal,
+        fetchPage: async () => { throw new Error('should not fetch'); },
+      }),
+      { item: null, error: false },
     );
   });
 });
