@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
@@ -455,6 +455,7 @@ def reconstruct_for_essay(
     reconstructed: bool = True,
     essay_row: dict[str, Any] | None = None,
     known_delivery_keys: set[str] | None = None,
+    delivered_reviews: list[dict[str, Any]] | None = None,
     db: Any = None,
 ) -> dict[str, Any]:
     """Reconstruct / backfill a score pair for a delivered class essay (FR-005, FR-008).
@@ -473,25 +474,27 @@ def reconstruct_for_essay(
         if skip_reason is not None:
             return {"status": "out_of_scope", "reason": skip_reason, "pair_id": None}
 
-        reviews = (
-            conn.table("instructor_reviews")
-            .select("id, essay_id, claimed_by, delivered_at, status")
-            .eq("essay_id", eid)
-            .eq("status", "delivered")
-            .execute()
-        ).data or []
-        delivered_reviews = [r for r in reviews if r.get("delivered_at")]
-        essay_dt = parse_utc_datetime(essay.get("delivered_at"))
+        if delivered_reviews is None:
+            reviews = (
+                conn.table("instructor_reviews")
+                .select("id, essay_id, claimed_by, delivered_at, status")
+                .eq("essay_id", eid)
+                .eq("status", "delivered")
+                .execute()
+            ).data or []
+        else:
+            reviews = delivered_reviews
+        active_reviews = [r for r in reviews if r.get("delivered_at")]
 
-        use_review = None
-        if delivered_reviews:
-            latest_rev = max(delivered_reviews, key=lambda r: canonical_delivered_at(r["delivered_at"]))
-            rev_dt = parse_utc_datetime(latest_rev["delivered_at"])
-            # Defensive guard: only prefer instructor_reviews.delivered_at if it is
-            # consistent with (or newer than) essay.delivered_at; an older stale
-            # delivered review row must not shadow a newer admin delivery.
-            if essay_dt is None or (rev_dt is not None and rev_dt >= essay_dt - timedelta(seconds=5)):
-                use_review = latest_rev
+        # Resolve delivery_key from the actual active delivery source without
+        # timestamp thresholds: revoke clears instructor_reviews.status='delivered',
+        # whereas late retries on instructor_workflow.deliver preserve
+        # instructor_reviews.delivered_at while refreshing essay.delivered_at.
+        use_review = (
+            max(active_reviews, key=lambda r: canonical_delivered_at(r["delivered_at"]))
+            if active_reviews
+            else None
+        )
 
         if use_review is not None:
             delivered_ts = canonical_delivered_at(use_review["delivered_at"])

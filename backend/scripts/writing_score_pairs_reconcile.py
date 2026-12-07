@@ -43,6 +43,7 @@ from services.writing_score_pairs import (  # noqa: E402
     is_ai_or_legacy_feedback,
     parse_utc_datetime,
     reconstruct_for_essay,
+    review_delivery_key,
     strip_prompt_suffix,
 )
 
@@ -119,6 +120,7 @@ def _fetch_by_in(
     values: list[str],
     *,
     active_only: bool = False,
+    eq_filters: tuple[tuple[str, Any], ...] = (),
 ) -> list[dict[str, Any]]:
     """Chunked ``.in_()`` fetch so ``--since`` stays bounded without full-table scans."""
     if not values:
@@ -128,6 +130,8 @@ def _fetch_by_in(
         chunk = values[i:i + _IN_CHUNK_SIZE]
         def _q(c: list[str] = chunk):
             q = conn.table(table).select(cols).in_(col, c)
+            for fcol, fval in eq_filters:
+                q = q.eq(fcol, fval)
             if active_only:
                 q = q.is_("deleted_at", "null")
             return q
@@ -135,29 +139,23 @@ def _fetch_by_in(
     return out
 
 
-def _is_already_paired(
+def _expected_delivery_key(
     essay: dict[str, Any],
     *,
-    existing_keys: set[str],
-    existing_pairs: list[dict[str, Any]],
-) -> bool:
-    """Return True if ``essay``'s current delivery already exists in ``writing_score_pairs``."""
+    delivered_reviews: list[dict[str, Any]],
+) -> str | None:
+    """Resolve the canonical ``delivery_key`` from the essay's active delivery source."""
     eid = str(essay.get("id") or "")
-    essay_ts = canonical_delivered_at(essay.get("delivered_at"))
-    if not eid or not essay_ts:
-        return False
-    if admin_delivery_key(eid, essay_ts) in existing_keys:
-        return True
-    essay_dt = parse_utc_datetime(essay_ts)
-    if essay_dt is None:
-        return False
-    for pair in existing_pairs:
-        if not str(pair.get("delivery_key") or "").startswith("review:"):
-            continue
-        pair_dt = parse_utc_datetime(pair.get("delivered_at"))
-        if pair_dt is not None and abs((pair_dt - essay_dt).total_seconds()) <= 5.0:
-            return True
-    return False
+    if not eid:
+        return None
+    active_reviews = [r for r in delivered_reviews if r.get("delivered_at")]
+    if active_reviews:
+        latest_rev = max(active_reviews, key=lambda r: canonical_delivered_at(r["delivered_at"]))
+        return review_delivery_key(latest_rev["id"], latest_rev["delivered_at"])
+    delivered_ts = canonical_delivered_at(essay.get("delivered_at"))
+    if delivered_ts:
+        return admin_delivery_key(eid, delivered_ts)
+    return None
 
 
 def _reconcile_snapshots(
@@ -165,32 +163,45 @@ def _reconcile_snapshots(
     *,
     execute: bool,
     since_dt: datetime | None,
+    target_essay_ids: list[str],
     essays_by_id: dict[str, dict[str, Any]],
 ) -> tuple[int, int, int, int, int]:
     """Return ``(live_ai_count, missing_before, backfilled, failed, missing_after)``."""
     since_iso = since_dt.isoformat() if since_dt is not None else None
+    fb_cols = (
+        "id, essay_id, version, source, overall_band_score, "
+        "band_main_criterion, band_coherence_cohesion, band_lexical_resource, "
+        "band_grammatical_range, prompt_version, model_used, created_at"
+    )
     fb_rows = _fetch_all(
         lambda: (
-            db.table("writing_feedback")
-            .select(
-                "id, essay_id, version, source, overall_band_score, "
-                "band_main_criterion, band_coherence_cohesion, band_lexical_resource, "
-                "band_grammatical_range, prompt_version, model_used, created_at",
-            )
-            .gte("created_at", since_iso)
+            db.table("writing_feedback").select(fb_cols).gte("created_at", since_iso)
             if since_iso is not None
-            else db.table("writing_feedback").select(
-                "id, essay_id, version, source, overall_band_score, "
-                "band_main_criterion, band_coherence_cohesion, band_lexical_resource, "
-                "band_grammatical_range, prompt_version, model_used, created_at",
-            )
+            else db.table("writing_feedback").select(fb_cols)
         )
     )
+    if since_iso is not None and target_essay_ids:
+        # Also load AI feedback for unpaired essays delivered within --since even
+        # when their AI grading happened before the --since cutoff.
+        target_fb_rows = _fetch_by_in(
+            db, "writing_feedback", fb_cols, "essay_id", target_essay_ids,
+        )
+        seen_fb_ids = {str(r["id"]) for r in fb_rows if r.get("id") is not None}
+        for row in target_fb_rows:
+            rid = str(row["id"]) if row.get("id") is not None else None
+            if rid is None or rid not in seen_fb_ids:
+                fb_rows.append(row)
+                if rid is not None:
+                    seen_fb_ids.add(rid)
+
+    target_set = set(target_essay_ids)
     live_ai = [r for r in fb_rows if is_ai_or_legacy_feedback(r)]
     if since_dt is not None:
         live_ai = [
             r for r in live_ai
-            if (dt := parse_utc_datetime(r.get("created_at"))) is None or dt >= since_dt
+            if str(r.get("essay_id")) in target_set
+            or (dt := parse_utc_datetime(r.get("created_at"))) is None
+            or dt >= since_dt
         ]
 
     fb_essay_ids = sorted({str(r["essay_id"]) for r in live_ai if r.get("essay_id")})
@@ -315,6 +326,38 @@ def reconcile(
         ]
     summary.delivered_essays_scanned = len(delivered_essays)
 
+    pair_rows = _fetch_all(
+        lambda: conn.table("writing_score_pairs").select(
+            "id, essay_id, delivery_key, delivered_at, reviewer_role, reconstructed",
+        )
+    )
+    existing_keys = {str(r["delivery_key"]) for r in pair_rows if r.get("delivery_key")}
+
+    delivered_ids = [str(e["id"]) for e in delivered_essays if e.get("id") is not None]
+    active_review_rows = _fetch_by_in(
+        conn,
+        "instructor_reviews",
+        "id, essay_id, claimed_by, delivered_at, status",
+        "essay_id",
+        delivered_ids,
+        eq_filters=(("status", "delivered"),),
+    )
+    reviews_by_essay: dict[str, list[dict[str, Any]]] = {}
+    for rev in active_review_rows:
+        if rev.get("essay_id") is not None:
+            reviews_by_essay.setdefault(str(rev["essay_id"]), []).append(rev)
+
+    unpaired_essays: list[dict[str, Any]] = []
+    for essay in delivered_essays:
+        eid = str(essay["id"])
+        expected_key = _expected_delivery_key(
+            essay, delivered_reviews=reviews_by_essay.get(eid, []),
+        )
+        if expected_key is not None and expected_key in existing_keys:
+            summary.pairs_already_present += 1
+        else:
+            unpaired_essays.append(essay)
+
     (
         summary.live_ai_feedback_rows,
         summary.missing_snapshots_before,
@@ -322,45 +365,31 @@ def reconcile(
         summary.snapshot_backfill_failed,
         summary.missing_snapshots_after,
     ) = _reconcile_snapshots(
-        conn, execute=execute, since_dt=since_dt, essays_by_id=essays_by_id,
+        conn,
+        execute=execute,
+        since_dt=since_dt,
+        target_essay_ids=[str(e["id"]) for e in unpaired_essays],
+        essays_by_id=essays_by_id,
     )
-
-    pair_rows = _fetch_all(
-        lambda: conn.table("writing_score_pairs").select(
-            "id, essay_id, delivery_key, delivered_at, reviewer_role, reconstructed",
-        )
-    )
-    existing_keys = {str(r["delivery_key"]) for r in pair_rows if r.get("delivery_key")}
-    existing_pairs_by_essay: dict[str, list[dict[str, Any]]] = {}
-    for row in pair_rows:
-        if row.get("essay_id") is not None:
-            existing_pairs_by_essay.setdefault(str(row["essay_id"]), []).append(row)
 
     allow_pair_writes = (not execute) or force or runtime_flags.is_enabled(
         FLAG_KEY, default=False, on_error=False,
     )
     if execute and not allow_pair_writes:
         summary.pairs_skipped_flag_off = True
-        if summary.delivered_essays_scanned:
-            summary.skipped_by_reason = {"skipped_flag_off": summary.delivered_essays_scanned}
+        if unpaired_essays:
+            summary.skipped_by_reason = {"skipped_flag_off": len(unpaired_essays)}
     else:
         skip_counts: Counter[str] = Counter()
-        for essay in delivered_essays:
+        for essay in unpaired_essays:
             eid = str(essay["id"])
-            if _is_already_paired(
-                essay,
-                existing_keys=existing_keys,
-                existing_pairs=existing_pairs_by_essay.get(eid, []),
-            ):
-                summary.pairs_already_present += 1
-                continue
-
             out = reconstruct_for_essay(
                 eid,
                 dry_run=not execute,
                 reconstructed=True,
                 essay_row=essay,
                 known_delivery_keys=existing_keys,
+                delivered_reviews=reviews_by_essay.get(eid, []),
                 db=conn,
             )
             st = out["status"]

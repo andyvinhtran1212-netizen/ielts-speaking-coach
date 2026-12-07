@@ -1084,15 +1084,18 @@ def test_reconcile_prefilters_already_paired_essays_and_cron_config_uses_since(p
     assert "writing_assignments" not in queried_tables
     assert "class_assignment_items" not in queried_tables
     assert "class_assignments" not in queried_tables
-    assert "instructor_reviews" not in queried_tables
     assert "users" not in queried_tables
+    # One bulk lookup on instructor_reviews & bounded window snapshot scan, never N+1 per essay.
+    assert patched_db.query_log.count(("instructor_reviews", "select")) <= 1
+    assert patched_db.query_log.count(("writing_feedback", "select")) <= 1
+    assert patched_db.query_log.count(("writing_ai_score_snapshots", "select")) <= 1
     assert old_essay["essay_id"] not in {p["essay_id"] for p in patched_db.tables["writing_score_pairs"]}
 
 
-def test_reconcile_ignores_soft_deleted_essays_null_overall_and_stale_review(patched_db):
+def test_reconcile_ignores_soft_deleted_essays_null_overall_and_revoked_review(patched_db):
     """Low hygiene checks: soft-deleted essays are excluded, legacy NULL overall_band_score
-    AI rows do not fail nightly exit code, and an older stale delivered review does not
-    shadow a newer admin delivery timestamp during reconstruction."""
+    AI rows do not fail nightly exit code, and after sync_revoke_review clears a
+    previously delivered review, a subsequent admin delivery uses admin_delivery_key."""
     _set_flag(patched_db, True)
 
     deleted_essay = _seed_class_essay(
@@ -1106,7 +1109,7 @@ def test_reconcile_ignores_soft_deleted_essays_null_overall_and_stale_review(pat
     )
     assert null_band_essay["essay_id"]
 
-    # Older instructor review at 01:00 vs newer admin delivery at 05:00.
+    # Revoked instructor review (status='claimed', delivered_at=None) followed by admin delivery.
     re_delivered = _seed_class_essay(
         patched_db, status="delivered", delivered_at="2026-12-07T05:00:00+00:00",
         delivery_method="web_view",
@@ -1116,7 +1119,9 @@ def test_reconcile_ignores_soft_deleted_essays_null_overall_and_stale_review(pat
     patched_db.tables["instructor_reviews"].append({
         "id": str(uuid4()), "essay_id": re_delivered["essay_id"], "status": "delivered",
         "claimed_by": stale_inst, "delivered_at": "2026-12-07T01:00:00+00:00",
+        "created_at": "2026-12-07T01:00:00+00:00", "updated_at": "2026-12-07T01:00:00+00:00",
     })
+    instructor_workflow.sync_revoke_review(re_delivered["essay_id"])
 
     with patch.object(reconcile_script, "supabase_admin", patched_db):
         rc = reconcile_script.main(["--execute", "--report"])
@@ -1128,3 +1133,104 @@ def test_reconcile_ignores_soft_deleted_essays_null_overall_and_stale_review(pat
         re_delivered["essay_id"], "2026-12-07T05:00:00+00:00",
     )
     assert pair["reviewer_role"] == "admin"
+
+
+def test_late_instructor_deliver_retry_and_revoke_redeliver_use_actual_source_key(patched_db):
+    """Repo Guard: late retry of instructor_workflow.deliver (>5s after initial
+    delivery) refreshes essay.delivered_at while keeping instructor_reviews.delivered_at;
+    reconcile must recognize the review:<id>:<ts> key and keep 1 pair (no essay:
+    duplicate). Revoke + redeliver later MUST record a distinct 2nd immutable pair."""
+    _set_flag(patched_db, True)
+    inst_id = str(uuid4())
+    admin_id = str(uuid4())
+    rev_id = str(uuid4())
+    patched_db.tables["users"].extend([
+        {"id": inst_id, "role": "instructor"},
+        {"id": admin_id, "role": "admin"},
+    ])
+    seeded = _seed_class_essay(patched_db, status="graded")
+    t1_iso = "2026-12-07T04:00:00+00:00"
+    t1_retry_iso = "2026-12-07T04:01:30+00:00"  # 90s later (>5s)
+
+    patched_db.tables["instructor_reviews"].append({
+        "id": rev_id, "essay_id": seeded["essay_id"], "status": "claimed",
+        "claimed_by": inst_id, "created_at": t1_iso, "updated_at": t1_iso,
+    })
+
+    # Initial delivery at T1.
+    with patch.object(instructor_workflow, "_now_iso", return_value=t1_iso):
+        delivered = instructor_workflow.deliver(
+            rev_id, inst_id, "Final note", expected_essay_id=seeded["essay_id"],
+        )
+    assert delivered.delivered_at.isoformat() == t1_iso
+    assert len(patched_db.tables["writing_score_pairs"]) == 1
+    expected_rev_key = writing_score_pairs.review_delivery_key(rev_id, t1_iso)
+    assert patched_db.tables["writing_score_pairs"][0]["delivery_key"] == expected_rev_key
+
+    # Late retry 90s later updates essay.delivered_at to t1_retry_iso while keeping
+    # instructor_reviews.delivered_at == t1_iso.
+    with patch.object(instructor_workflow, "_now_iso", return_value=t1_retry_iso):
+        instructor_workflow.deliver(
+            rev_id, inst_id, "Final note", expected_essay_id=seeded["essay_id"],
+        )
+    assert seeded["essay"]["delivered_at"] == t1_retry_iso
+    assert len(patched_db.tables["writing_score_pairs"]) == 1
+
+    # Reconcile sees active instructor_reviews(status='delivered', delivered_at=t1_iso)
+    # -> exact review: key already exists -> 0 new pairs, 0 essay: duplicates!
+    s1 = reconcile_script.reconcile(execute=True, db=patched_db)
+    assert s1.pairs_recorded == 0
+    assert s1.pairs_already_present == 1
+    assert len(patched_db.tables["writing_score_pairs"]) == 1
+
+    # Now genuinely revoke (clears review status='delivered' & delivered_at) and redeliver.
+    seeded["essay"]["status"] = "reviewed"
+    seeded["essay"]["delivered_at"] = None
+    instructor_workflow.sync_revoke_review(seeded["essay_id"])
+    admin_writing._deliver_essay(seeded["essay_id"], "web_view", actor_id=admin_id)
+    assert len(patched_db.tables["writing_score_pairs"]) == 2
+    assert patched_db.tables["writing_score_pairs"][0]["delivery_key"] == expected_rev_key
+    assert patched_db.tables["writing_score_pairs"][1]["delivery_key"].startswith(
+        f"essay:{seeded['essay_id']}:"
+    )
+
+    s2 = reconcile_script.reconcile(execute=True, db=patched_db)
+    assert s2.pairs_recorded == 0
+    assert s2.pairs_already_present == 1
+    assert len(patched_db.tables["writing_score_pairs"]) == 2
+
+
+def test_reconcile_since_backfills_older_ai_feedback_snapshot_for_recently_delivered_essay(patched_db):
+    """Repo Guard: when AI graded >3 days ago (outside --since 3d feedback created_at)
+    with a missing snapshot and the teacher delivered today (inside --since 3d),
+    reconcile --execute --since 3d still backfills the snapshot and records 1 pair."""
+    _set_flag(patched_db, True)
+    now = datetime.now(timezone.utc)
+    old_graded_iso = (now - timedelta(days=10)).isoformat()
+    recent_delivered_iso = (now - timedelta(hours=2)).isoformat()
+
+    seeded = _seed_class_essay(
+        patched_db,
+        status="delivered",
+        delivered_at=recent_delivered_iso,
+        with_snapshot=False,
+        delivery_method="web_view",
+    )
+    patched_db.tables["writing_feedback"][-1]["created_at"] = old_graded_iso
+
+    first = reconcile_script.reconcile(execute=True, since="3d", db=patched_db)
+    assert first.snapshots_backfilled == 1
+    assert first.pairs_recorded == 1
+    assert len(patched_db.tables["writing_score_pairs"]) == 1
+    snap = patched_db.tables["writing_ai_score_snapshots"][0]
+    assert snap["captured_late"] is True
+    assert patched_db.tables["writing_score_pairs"][0]["ai_first_snapshot_id"] == snap["id"]
+    assert patched_db.tables["writing_score_pairs"][0]["ai_before_edit_snapshot_id"] == snap["id"]
+
+    # Immediate re-run is idempotent: 0 new snapshots, 0 duplicate pairs.
+    second = reconcile_script.reconcile(execute=True, since="3d", db=patched_db)
+    assert second.missing_snapshots_before == 0
+    assert second.snapshots_backfilled == 0
+    assert second.pairs_recorded == 0
+    assert second.pairs_already_present == 1
+    assert len(patched_db.tables["writing_score_pairs"]) == 1
