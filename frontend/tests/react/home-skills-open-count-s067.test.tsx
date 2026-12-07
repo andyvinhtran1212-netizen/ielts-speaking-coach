@@ -71,13 +71,24 @@ describe('K-D52-S067: /home v1 counts actual unlocked/open skills from API permi
     expect(container.querySelectorAll('.skill-grid .skill-card:not(.coming-soon)')).toHaveLength(5);
   });
 
-  it('excludes Speaking when all three speaking mode permissions are false', async () => {
+  it('excludes Speaking from open count and marks Speaking card practice-locked when all three speaking modes are false', async () => {
     Object.defineProperty(window, 'api', {
       configurable: true,
       value: {
         get: vi.fn(async (path: string) => {
           if (path === '/api/student/home-summary') {
-            return { student: { name: 'Dung' }, skills: {} };
+            return {
+              student: { name: 'Dung' },
+              skills: {
+                speaking: {
+                  status: 'active',
+                  last_band: 6.5,
+                  sessions_count: 2,
+                  primary_cta: 'Luyện tiếp',
+                  primary_cta_url: '/speaking',
+                },
+              },
+            };
           }
           if (path === '/api/student/permissions') {
             return {
@@ -96,15 +107,31 @@ describe('K-D52-S067: /home v1 counts actual unlocked/open skills from API permi
     const { container } = render(<><HomeShell /><HomeBehavior /></>);
     const meta = container.querySelector('#skills-open-count')!;
     await waitFor(() => expect(meta.textContent).toBe('5 kỹ năng đang mở'));
+    const speakingCard = container.querySelector<HTMLElement>('.skill-grid .skill-card[data-skill="speaking"]')!;
+    expect(speakingCard.dataset.practiceLocked).toBe('true');
+    expect(speakingCard.querySelector('.js-cta')?.textContent).toBe('Xem lịch sử');
+    expect(speakingCard.querySelector('.js-sub')?.textContent).toContain('chưa kích hoạt');
+    expect(speakingCard.getAttribute('role')).toBe('link');
   });
 
-  it('counts Speaking as one open skill when at least one speaking mode is granted', async () => {
+  it('counts Speaking as one open skill and keeps its practice CTA active when at least one speaking mode is granted', async () => {
     Object.defineProperty(window, 'api', {
       configurable: true,
       value: {
         get: vi.fn(async (path: string) => {
           if (path === '/api/student/home-summary') {
-            return { student: { name: 'Hoa' }, skills: {} };
+            return {
+              student: { name: 'Hoa' },
+              skills: {
+                speaking: {
+                  status: 'active',
+                  last_band: 6.5,
+                  sessions_count: 2,
+                  primary_cta: 'Luyện tiếp',
+                  primary_cta_url: '/speaking',
+                },
+              },
+            };
           }
           if (path === '/api/student/permissions') {
             return {
@@ -123,6 +150,9 @@ describe('K-D52-S067: /home v1 counts actual unlocked/open skills from API permi
     const { container } = render(<><HomeShell /><HomeBehavior /></>);
     const meta = container.querySelector('#skills-open-count')!;
     await waitFor(() => expect(meta.textContent).toBe('6 kỹ năng đang mở'));
+    const speakingCard = container.querySelector<HTMLElement>('.skill-grid .skill-card[data-skill="speaking"]')!;
+    expect(speakingCard.dataset.practiceLocked).toBeUndefined();
+    expect(speakingCard.querySelector('.js-cta')?.textContent).toBe('Luyện tiếp');
   });
 
   it('excludes coming_soon skills and renders a neutral label without "đang mở" when permissions fails', async () => {
