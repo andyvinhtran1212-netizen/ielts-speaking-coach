@@ -32,6 +32,7 @@ import {
   listeningTestParams,
   normalizeListeningResume,
   normalizeListeningTest,
+  validListeningQNum,
 } from '@/lib/listening-test-controller.mjs';
 import {
   addDivergence, classifyLeaseError, conflictIsHarmless, guardedSaveBody, leaseBody, planInitialLeaseRetry, planLeaseReplay,
@@ -153,8 +154,8 @@ function GapWithNumber({ qNum, value, onAnswer, prefix = '', suffix = '' }: {
 function Segment({ segment, answers, onAnswer }: { segment: any; answers: AnswerMap; onAnswer(q: number, v: string): void }) {
   if (segment == null) return null;
   if (typeof segment !== 'object') return <InlineText text={String(segment)} />;
-  if (segment.q_num == null) return <InlineText text={String(segment.text || '')} />;
-  const qNum = Number(segment.q_num);
+  const qNum = validListeningQNum(segment.q_num);
+  if (qNum === null) return <InlineText text={String(segment.text || '')} />;
   return <GapWithNumber qNum={qNum} value={answers.get(qNum) || ''} onAnswer={onAnswer} prefix={segment.prefix || ''} suffix={segment.suffix || ''} />;
 }
 
@@ -162,13 +163,17 @@ function FormTemplate({ template, answers, onAnswer }: { template: any; answers:
   const rows = Array.isArray(template?.rows) ? template.rows : [];
   return <div className="ielts-form-container">
     {template?.heading ? <div className="ielts-form-heading"><InlineText text={template.heading} /></div> : null}
-    <div className="ielts-form-grid">{rows.map((row: any, index: number) => <div className="ielts-form-row" key={index}>
-      {row.label ? <span className="ielts-form-label"><InlineText text={row.label} />:</span> : null}
-      {row.example != null ? <span className="ielts-form-example"><InlineText text={row.example} /> (Example)</span>
-        : Array.isArray(row.segments) ? row.segments.map((segment: any, part: number) => <Segment key={part} segment={segment} answers={answers} onAnswer={onAnswer} />)
-          : row.q_num != null ? <GapWithNumber qNum={Number(row.q_num)} value={answers.get(Number(row.q_num)) || ''} onAnswer={onAnswer} prefix={row.prefix || ''} suffix={row.suffix || ''} />
-            : <span><InlineText text={row.text || ''} /></span>}
-    </div>)}</div>
+    <div className="ielts-form-grid">{rows.map((row: any, index: number) => {
+      if (!row || typeof row !== 'object') return null;
+      const qNum = validListeningQNum(row.q_num);
+      return <div className="ielts-form-row" key={index}>
+        {row.label ? <span className="ielts-form-label"><InlineText text={row.label} />:</span> : null}
+        {row.example != null ? <span className="ielts-form-example"><InlineText text={row.example} /> (Example)</span>
+          : Array.isArray(row.segments) ? row.segments.map((segment: any, part: number) => <Segment key={part} segment={segment} answers={answers} onAnswer={onAnswer} />)
+            : qNum !== null ? <GapWithNumber qNum={qNum} value={answers.get(qNum) || ''} onAnswer={onAnswer} prefix={row.prefix || ''} suffix={row.suffix || ''} />
+              : <span><InlineText text={row.text || ''} /></span>}
+      </div>;
+    })}</div>
   </div>;
 }
 
@@ -178,7 +183,7 @@ function TableTemplate({ template, answers, onAnswer }: { template: any; answers
   return <div className="ielts-table-container">
     {template?.heading ? <div className="ielts-table-heading"><InlineText text={template.heading} /></div> : null}
     <table className="ielts-table"><thead><tr>{headers.map((header: any, index: number) => <th key={index}><InlineText text={String(header ?? '')} /></th>)}</tr></thead>
-      <tbody>{rows.map((row: any[], rowIndex: number) => <tr key={rowIndex}>{(row || []).map((cell: any, cellIndex: number) => <td key={cellIndex}>
+      <tbody>{rows.map((row: any, rowIndex: number) => <tr key={rowIndex}>{(Array.isArray(row) ? row : []).map((cell: any, cellIndex: number) => <td key={cellIndex}>
         {Array.isArray(cell) ? listeningTableCellLines(cell).map((line: any[], lineIndex: number) => <div className="ielts-table-line" key={lineIndex}>
           {line.map((segment, part) => <Fragment key={part}>{part ? ' ' : null}<Segment segment={segment} answers={answers} onAnswer={onAnswer} /></Fragment>)}
         </div>)
@@ -190,20 +195,28 @@ function TableTemplate({ template, answers, onAnswer }: { template: any; answers
 
 function NotesTemplate({ template, answers, onAnswer }: { template: any; answers: AnswerMap; onAnswer(q: number, v: string): void }) {
   const groups = Array.isArray(template?.groups) ? template.groups : [];
-  const items = (rows: any[]): ReactNode => <ul className="ielts-notes-list">{rows.map((item: any, index: number) => <li key={index}>
-    {item?.q_num != null ? <GapWithNumber qNum={Number(item.q_num)} value={answers.get(Number(item.q_num)) || ''} onAnswer={onAnswer} prefix={item.prefix || ''} suffix={item.suffix || ''} /> : <InlineText text={String(item?.text || '')} />}
-    {Array.isArray(item?.items) && item.items.length ? items(item.items) : null}
-  </li>)}</ul>;
+  const items = (rows: any[]): ReactNode => <ul className="ielts-notes-list">{rows.map((item: any, index: number) => {
+    if (!item || typeof item !== 'object') return null;
+    const qNum = validListeningQNum(item.q_num);
+    const hasNested = Array.isArray(item.items) && item.items.length > 0;
+    if (qNum === null && !String(item.text || '').trim() && !hasNested) return null;
+    return <li key={index}>
+      {qNum !== null ? <GapWithNumber qNum={qNum} value={answers.get(qNum) || ''} onAnswer={onAnswer} prefix={item.prefix || ''} suffix={item.suffix || ''} /> : <InlineText text={String(item.text || '')} />}
+      {hasNested ? items(item.items) : null}
+    </li>;
+  })}</ul>;
   return <div className="ielts-notes-container">
     {template?.heading ? <div className="ielts-notes-heading"><InlineText text={template.heading} /></div> : null}
     {groups.map((group: any, index: number) => {
+      if (!group || typeof group !== 'object') return null;
       const headingSegments = Array.isArray(group.heading_segments) && group.heading_segments.length ? group.heading_segments : null;
       return <div className="ielts-notes-group" key={index}>
-      {headingSegments || group.heading ? <div className="ielts-notes-group-heading">
-        {headingSegments ? headingSegments.map((segment: any, part: number) => <Fragment key={part}>{part ? ' ' : null}<Segment segment={segment} answers={answers} onAnswer={onAnswer} /></Fragment>) : <InlineText text={group.heading} />}
-      </div> : null}
-      {items(noteTemplateTree(group.items || []))}
-    </div>; })}
+        {headingSegments || group.heading ? <div className="ielts-notes-group-heading">
+          {headingSegments ? headingSegments.map((segment: any, part: number) => <Fragment key={part}>{part ? ' ' : null}<Segment segment={segment} answers={answers} onAnswer={onAnswer} /></Fragment>) : <InlineText text={group.heading} />}
+        </div> : null}
+        {items(noteTemplateTree(group.items || []))}
+      </div>;
+    })}
   </div>;
 }
 
@@ -227,7 +240,8 @@ function SentenceTemplate({ template, questions, answers, onAnswer }: {
   const sentences = Array.isArray(template?.sentences) ? template.sentences : [];
   if (!sentences.length) return <QuestionRows questions={questions} answers={answers} onAnswer={onAnswer} />;
   return <>{sentences.map((sentence: any) => {
-    const qNum = Number(sentence.q_num);
+    const qNum = validListeningQNum(sentence?.q_num);
+    if (qNum === null) return null;
     return <div className="ielts-sentence-row" key={qNum}><GapWithNumber qNum={qNum} value={answers.get(qNum) || ''} onAnswer={onAnswer} prefix={sentence.prefix || ''} suffix={sentence.suffix || ''} /></div>;
   })}</>;
 }
@@ -346,16 +360,21 @@ function FlowChartTemplate({ payload, questions, answers, onAnswer }: {
     ? payload.metadata.letter_options.map(String)
     : bank.map(optionValue);
   const renderedStepQNums = listeningTemplateRenderedQNums('flow_chart_completion', template);
-  const missingQuestions = (Array.isArray(questions) ? questions : []).filter(
-    (question: any) => question?.q_num != null && question.q_num !== '' && !renderedStepQNums.has(Number(question.q_num)),
+  const renderableSteps = (Array.isArray(template?.steps) ? template.steps : []).filter(
+    (step: any) => step && typeof step === 'object'
+      && (validListeningQNum(step.q_num) !== null || String(step.text || '').trim() !== ''),
   );
+  const missingQuestions = (Array.isArray(questions) ? questions : []).filter((question: any) => {
+    const qNum = validListeningQNum(question?.q_num);
+    return qNum !== null && !renderedStepQNums.has(qNum);
+  });
   return <div className="listening-next-flow-chart">
     {bank.length ? <aside className="listening-next-match-bank" aria-label="Flow chart options"><strong>Options</strong><ul>{bank.map((option: any) => <li key={optionValue(option)}><b>{optionValue(option)}</b> <InlineText text={optionText(option)} /></li>)}</ul></aside> : null}
     {template.heading ? <h3><InlineText text={template.heading} /></h3> : null}
-    <ol className="listening-next-flow-steps" aria-label="Flow chart stages">{template.steps.map((step: any, index: number) => {
-      const qNum = Number(step.q_num);
-      return <li key={step.q_num != null ? `q-${qNum}-${index}` : `text-${index}`}>
-        {step.q_num != null ? <div className="listening-next-flow-step" id={`q-${qNum}`}>
+    <ol className="listening-next-flow-steps" aria-label="Flow chart stages">{renderableSteps.map((step: any, index: number) => {
+      const qNum = validListeningQNum(step.q_num);
+      return <li key={qNum !== null ? `q-${qNum}-${index}` : `text-${index}`}>
+        {qNum !== null ? <div className="listening-next-flow-step" id={`q-${qNum}`}>
           <span className="ielts-question-num">{qNum}</span>
           <InlineText text={step.prefix || ''} />
           {letters.length ? <select className="ft-q-input ielts-gap-input" data-q-num={qNum} aria-label={`Answer ${qNum}`} value={answers.get(qNum) || ''} onChange={(event) => onAnswer(qNum, event.target.value)}>
@@ -363,7 +382,7 @@ function FlowChartTemplate({ payload, questions, answers, onAnswer }: {
           </select> : <GapInput qNum={qNum} value={answers.get(qNum) || ''} onAnswer={onAnswer} />}
           <InlineText text={step.suffix || ''} />
         </div> : <div className="listening-next-flow-step"><InlineText text={step.text || ''} /></div>}
-        {index < template.steps.length - 1 ? <span className="listening-next-flow-arrow" aria-hidden="true">↓</span> : null}
+        {index < renderableSteps.length - 1 ? <span className="listening-next-flow-arrow" aria-hidden="true">↓</span> : null}
       </li>;
     })}</ol>
     {missingQuestions.length ? (
@@ -416,7 +435,7 @@ function Exercise({ exercise, answers, saveStates, onAnswer }: {
     && Array.isArray(template.steps)
     && template.steps.some((step: any) => (
       step && typeof step === 'object'
-      && ((step.q_num != null && step.q_num !== '') || String(step.text || '').trim() !== '')
+      && (validListeningQNum(step.q_num) !== null || String(step.text || '').trim() !== '')
     ));
   const hasFlowOptionsBank = Boolean(
     (Array.isArray(payload.metadata?.match_options) && payload.metadata.match_options.length)

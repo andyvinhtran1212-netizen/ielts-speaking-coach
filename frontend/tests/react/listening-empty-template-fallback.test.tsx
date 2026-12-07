@@ -390,4 +390,93 @@ describe('ListeningTestSession empty or incomplete template fallback', () => {
     expect(sentenceView.container.querySelectorAll('.ielts-sentence-row')).toHaveLength(2);
     expect(sentenceView.container.querySelectorAll('.ielts-short-row')).toHaveLength(0);
   });
+
+  it('safely skips null elements and invalid q_num (0, empty string, null) without crashing or rendering Q0/QNaN', async () => {
+    // 1. Notes with [null, valid] group & item -> renders cleanly without crashing.
+    get.mockResolvedValueOnce(
+      makePaper('notes_completion', {
+        heading: 'Resilient Notes',
+        groups: [
+          null,
+          {
+            heading: 'Part A',
+            items: [
+              null,
+              { indent: 0, q_num: 1, prefix: 'Surname:', suffix: '' },
+              { indent: 0, q_num: 2, prefix: 'Date:', suffix: 'March' },
+            ],
+          },
+        ],
+      }),
+    );
+    const notesView = render(<ListeningTestSession />);
+    expect(await screen.findByRole('textbox', { name: 'Answer 1', exact: true })).toBeTruthy();
+    expect(await screen.findByRole('textbox', { name: 'Answer 2', exact: true })).toBeTruthy();
+    expect(notesView.container.querySelector('.ielts-notes-container')).toBeTruthy();
+    expect(notesView.container.querySelector('#q-0, #q-NaN')).toBeNull();
+    cleanup();
+
+    // 2. Sentences with [null, { q_num: '' }, valid 1, valid 2] -> no crash, no Q0/QNaN.
+    get.mockResolvedValueOnce(
+      makePaper('sentence_completion', {
+        sentences: [
+          null,
+          { q_num: '', prefix: 'Bad' },
+          { q_num: 1, prefix: 'Surname is', suffix: '' },
+          { q_num: 2, prefix: 'Date is', suffix: 'March' },
+        ],
+      }),
+    );
+    const sentView = render(<ListeningTestSession />);
+    expect(await screen.findByRole('textbox', { name: 'Answer 1', exact: true })).toBeTruthy();
+    expect(await screen.findByRole('textbox', { name: 'Answer 2', exact: true })).toBeTruthy();
+    expect(sentView.container.querySelectorAll('.ielts-sentence-row')).toHaveLength(2);
+    expect(sentView.container.querySelector('#q-0, #q-NaN')).toBeNull();
+    cleanup();
+
+    // 3. Flow chart with [null, { q_num: '' }, valid step 1] + letter_options only -> no Q0/QNaN, selects A-D work.
+    get.mockResolvedValueOnce(
+      makePaper(
+        'flow_chart_completion',
+        { heading: 'Letter-only Flow', steps: [null, { q_num: '' }, { q_num: 1, prefix: 'Step 1' }] },
+        { flow_direction: 'top_to_bottom', letter_options: ['A', 'B', 'C', 'D'] },
+      ),
+    );
+    const letterFlowView = render(<ListeningTestSession />);
+    const lSel1 = await screen.findByRole('combobox', { name: 'Answer 1', exact: true });
+    const lSel2 = await screen.findByRole('combobox', { name: 'Answer 2', exact: true });
+    expect(letterFlowView.container.querySelector('#q-0, #q-NaN')).toBeNull();
+    expect(letterFlowView.container.querySelectorAll('.listening-next-flow-arrow')).toHaveLength(0);
+    expect(within(lSel1).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)).toEqual(['', 'A', 'B', 'C', 'D']);
+    expect(within(lSel2).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)).toEqual(['', 'A', 'B', 'C', 'D']);
+    cleanup();
+
+    // 4. Non-top_to_bottom flow_direction with match_options uses SelectTemplate (keeps options & selects);
+    //    without options falls back to QuestionRows.
+    get.mockResolvedValueOnce(
+      makePaper(
+        'flow_chart_completion',
+        { heading: 'Horizontal Flow', steps: [{ q_num: 1, prefix: 'Step 1' }, { q_num: 2, prefix: 'Step 2' }] },
+        { flow_direction: 'left_to_right', match_options: [{ letter: 'A', text: 'Alpha' }, { letter: 'B', text: 'Beta' }] },
+      ),
+    );
+    const horizontalBankView = render(<ListeningTestSession />);
+    expect(await screen.findByRole('combobox', { name: 'Answer 1', exact: true })).toBeTruthy();
+    expect(await screen.findByRole('combobox', { name: 'Answer 2', exact: true })).toBeTruthy();
+    expect(horizontalBankView.container.querySelector('.listening-next-flow-chart')).toBeNull();
+    expect(horizontalBankView.container.querySelector('.ielts-match-bank')).toBeTruthy();
+    cleanup();
+
+    get.mockResolvedValueOnce(
+      makePaper(
+        'flow_chart_completion',
+        { heading: 'Horizontal Free', steps: [{ q_num: 1, prefix: 'Step 1' }, { q_num: 2, prefix: 'Step 2' }] },
+        { flow_direction: 'left_to_right' },
+      ),
+    );
+    const horizontalFreeView = render(<ListeningTestSession />);
+    expect(await screen.findByRole('textbox', { name: 'Answer 1', exact: true })).toBeTruthy();
+    expect(await screen.findByRole('textbox', { name: 'Answer 2', exact: true })).toBeTruthy();
+    expect(horizontalFreeView.container.querySelectorAll('.ielts-short-row')).toHaveLength(2);
+  });
 });

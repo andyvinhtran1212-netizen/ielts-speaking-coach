@@ -618,16 +618,16 @@ export function isListeningNothingSavedOverdue({
   return (now - triedSaveAt) >= thresholdMs;
 }
 
-function toTemplateQNum(value) {
+export function validListeningQNum(value) {
   if (value == null || value === '' || typeof value === 'boolean') return null;
   const num = Number(value);
-  return Number.isFinite(num) ? num : null;
+  return Number.isInteger(num) && num > 0 ? num : null;
 }
 
 function collectSegmentListQNums(segments, rendered) {
   for (const segment of Array.isArray(segments) ? segments : []) {
     if (segment && typeof segment === 'object') {
-      const qNum = toTemplateQNum(segment.q_num);
+      const qNum = validListeningQNum(segment.q_num);
       if (qNum !== null) rendered.add(qNum);
     }
   }
@@ -636,7 +636,7 @@ function collectSegmentListQNums(segments, rendered) {
 function collectNoteItemQNums(items, rendered) {
   for (const item of Array.isArray(items) ? items : []) {
     if (!item || typeof item !== 'object') continue;
-    const qNum = toTemplateQNum(item.q_num);
+    const qNum = validListeningQNum(item.q_num);
     if (qNum !== null) rendered.add(qNum);
     if (Array.isArray(item.items)) collectNoteItemQNums(item.items, rendered);
   }
@@ -652,7 +652,7 @@ export function listeningTemplateRenderedQNums(kind, template) {
       if (Array.isArray(row.segments)) {
         collectSegmentListQNums(row.segments, rendered);
       } else {
-        const qNum = toTemplateQNum(row.q_num);
+        const qNum = validListeningQNum(row.q_num);
         if (qNum !== null) rendered.add(qNum);
       }
     }
@@ -662,7 +662,7 @@ export function listeningTemplateRenderedQNums(kind, template) {
         if (Array.isArray(cell)) {
           collectSegmentListQNums(cell, rendered);
         } else if (cell && typeof cell === 'object') {
-          const qNum = toTemplateQNum(cell.q_num);
+          const qNum = validListeningQNum(cell.q_num);
           if (qNum !== null) rendered.add(qNum);
         }
       }
@@ -676,17 +676,17 @@ export function listeningTemplateRenderedQNums(kind, template) {
   } else if (kind === 'summary_completion') {
     const paragraph = String(tpl.paragraph || '');
     for (const match of paragraph.matchAll(/\{\{Q(\d+)\}\}/g)) {
-      const qNum = toTemplateQNum(match[1]);
+      const qNum = validListeningQNum(match[1]);
       if (qNum !== null) rendered.add(qNum);
     }
   } else if (kind === 'sentence_completion') {
     for (const sentence of Array.isArray(tpl.sentences) ? tpl.sentences : []) {
-      const qNum = toTemplateQNum(sentence?.q_num);
+      const qNum = validListeningQNum(sentence?.q_num);
       if (qNum !== null) rendered.add(qNum);
     }
   } else if (kind === 'flow_chart_completion') {
     for (const step of Array.isArray(tpl.steps) ? tpl.steps : []) {
-      const qNum = toTemplateQNum(step?.q_num);
+      const qNum = validListeningQNum(step?.q_num);
       if (qNum !== null) rendered.add(qNum);
     }
   }
@@ -709,7 +709,7 @@ export function listeningTemplateCoversQuestions(kind, template, questions) {
   if (rendered.size === 0) return false;
   const expected = [];
   for (const question of Array.isArray(questions) ? questions : []) {
-    const qNum = toTemplateQNum(question?.q_num);
+    const qNum = validListeningQNum(question?.q_num);
     if (qNum !== null) expected.push(qNum);
   }
   return expected.every((qNum) => rendered.has(qNum));

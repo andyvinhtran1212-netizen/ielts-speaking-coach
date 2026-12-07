@@ -21,6 +21,7 @@ import {
   listeningTemplateCoversQuestions,
   listeningTemplateRenderedQNums,
   listeningTestParams,
+  validListeningQNum,
   normalizeListeningResume,
   normalizeListeningTest,
   splitListeningGapPrompt,
@@ -366,4 +367,7 @@ test('listeningTemplateCoversQuestions rejects text-only and partial templates w
   assert.equal(listeningTemplateCoversQuestions('flow_chart_completion', { steps: [{ text: 'No gap' }] }, qs), false);
   assert.equal(listeningTemplateCoversQuestions('flow_chart_completion', { steps: [{ q_num: 1 }, { q_num: 2 }] }, qs), true);
   assert.deepEqual([...listeningTemplateRenderedQNums('flow_chart_completion', { steps: [{ q_num: 1 }, { text: 'gapless' }] })], [1]);
+  assert.equal(validListeningQNum(''), null);
+  assert.equal(validListeningQNum(0), null);
+  assert.equal(validListeningQNum(2), 2);
 });
