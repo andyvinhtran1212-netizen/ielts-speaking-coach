@@ -295,4 +295,54 @@ describe('K-D52-S056 admin student search via GET /admin/students?search=', () =
     fireEvent.change(studentSelect, { target: { value: 'st-b' } });
     expect(studentSelect.value).toBe('st-b');
   });
+
+  it('prevents Enter in search input from submitting forms while flushing search immediately', async () => {
+    const get = vi.fn(async (path: string) => {
+      if (path.endsWith('/members')) {
+        return { cohort: { id: 'cohort-s056', name: 'Lớp S056', code_prefix: 'S56', description: null, course_id: null, is_active: true }, member_count: 0, members: [] };
+      }
+      if (path.endsWith('/repeat-errors')) return { items: [], window_days: 30, threshold: 2 };
+      if (path === '/admin/students?limit=200') {
+        return [{ id: 'st-1', student_code: 'HV001', full_name: 'Nguyễn An', cohorts: [] }];
+      }
+      if (path === '/admin/students?limit=200&search=Lan') {
+        return [{ id: 'st-2', student_code: 'HV002', full_name: 'Phạm Lan', cohorts: [] }];
+      }
+      return [];
+    });
+    const postWith = vi.fn(async () => ({ essay_id: 'e1', job_id: 'j1', eta_seconds: 30, status: 'queued' }));
+    const post = vi.fn(async () => ({ ok: true }));
+    Object.defineProperty(window, 'api', { configurable: true, writable: true, value: { get, post, postWith } });
+
+    const writingView = render(<AdminWritingNew />);
+    await flushMicrotasks();
+    fireEvent.change(screen.getByLabelText('Học viên'), { target: { value: 'st-1' } });
+    fireEvent.change(screen.getByLabelText('Đề bài'), { target: { value: 'Valid prompt text' } });
+    fireEvent.change(screen.getByLabelText(/Bài viết/), { target: { value: 'Valid essay text' } });
+
+    const writingSearch = screen.getByLabelText('Tìm theo tên hoặc mã');
+    fireEvent.change(writingSearch, { target: { value: 'Lan' } });
+    const writingEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    act(() => { writingSearch.dispatchEvent(writingEnter); });
+    await flushMicrotasks();
+    expect(writingEnter.defaultPrevented).toBe(true);
+    expect(get).toHaveBeenCalledWith('/admin/students?limit=200&search=Lan');
+    expect(postWith).not.toHaveBeenCalled();
+    writingView.unmount();
+
+    render(<AdminClassDetail cohortId="cohort-s056" />);
+    await flushMicrotasks();
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm học viên' }));
+    await flushMicrotasks();
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(/^Học viên/), { target: { value: 'st-1' } });
+    const classSearch = within(dialog).getByLabelText('Tìm theo tên hoặc mã');
+    fireEvent.change(classSearch, { target: { value: 'Lan' } });
+    const classEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    act(() => { classSearch.dispatchEvent(classEnter); });
+    await flushMicrotasks();
+    expect(classEnter.defaultPrevented).toBe(true);
+    expect(get).toHaveBeenCalledWith('/admin/students?limit=200&search=Lan');
+    expect(post).not.toHaveBeenCalled();
+  });
 });

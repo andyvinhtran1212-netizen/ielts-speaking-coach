@@ -781,7 +781,24 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
       <Dialog open={memberPicker} title="Thêm học viên vào lớp" description="Thao tác này thêm một lớp đang học và không gỡ học viên khỏi các lớp khác. Tài khoản và mã truy cập không đổi." busy={busy} onClose={closeMemberPicker} actions={<><button className="adm-btn-secondary" type="button" onClick={closeMemberPicker} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="submit" form="acx-member-form" disabled={busy || studentsLoading || !selectedStudent}>{busy ? 'Đang thêm…' : 'Thêm vào lớp'}</button></>}>
         <form id="acx-member-form" className="acd-form" onSubmit={addMember}>
           <Field label="Tìm theo tên hoặc mã" hint={studentsLoading ? 'Đang tìm học viên…' : studentSearch.trim() && !studentsError && studentsMatchCount === 0 ? 'Không tìm thấy học viên khớp từ khóa.' : undefined}>
-            <input autoFocus type="search" placeholder="Nhập tên hoặc mã học viên…" value={studentSearch} onChange={(event) => handleStudentSearchChange(event.target.value)} disabled={busy} />
+            <input
+              autoFocus
+              type="search"
+              placeholder="Nhập tên hoặc mã học viên…"
+              value={studentSearch}
+              onChange={(event) => handleStudentSearchChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  if (studentSearchTimer.current) {
+                    clearTimeout(studentSearchTimer.current);
+                    studentSearchTimer.current = null;
+                    void loadStudentOptions(studentSearch, ++studentSearchSequence.current);
+                  }
+                }
+              }}
+              disabled={busy}
+            />
           </Field>
           <Field label="Học viên" hint={studentsMatchCount != null && studentsMatchCount >= STUDENT_SEARCH_LIMIT ? `Hiển thị tối đa ${STUDENT_SEARCH_LIMIT} kết quả; nhập thêm ký tự ở trên để thu hẹp.` : 'Nhập tên hoặc mã ở trên để tìm ngoài 200 hồ sơ đầu.'}><select value={selectedStudent} onChange={(event) => { setSelectedStudent(event.target.value); setStudentsError(''); }} disabled={studentsLoading || busy}><option value="">{studentsLoading ? 'Đang tải…' : 'Chọn học viên'}</option>{students.map((student) => { const alreadyHere = student.cohorts.some((item) => item.id === cohortId); const names = student.cohorts.map((item) => item.name).filter(Boolean).join(', '); return <option key={student.id} value={student.id} disabled={alreadyHere}>{student.full_name} · {student.student_code}{alreadyHere ? ' · đã trong lớp' : names ? ` · đang học ${names}` : ''}{student.membership_lookup_failed || student.cohort_lookup_failed ? ' · ⚠ lớp chưa đọc đủ' : ''}</option>; })}</select></Field>
           {selectedStudentRow?.membership_lookup_failed || selectedStudentRow?.cohort_lookup_failed ? <div className="acd-warning">Không đọc được đầy đủ danh sách lớp hiện tại. Thao tác thêm vẫn an toàn và không gỡ lớp khác; hãy tải lại để xác nhận.</div> : null}

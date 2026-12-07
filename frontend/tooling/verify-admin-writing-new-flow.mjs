@@ -32,7 +32,7 @@ await page.route('**/*', async (route) => {
   const method = req.method();
   let body = null;
   try { body = req.postDataJSON(); } catch {}
-  requests.push({ path, method, body });
+  requests.push({ path, url, method, body });
   const json = (value, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value) });
   if (path === '/auth/me') return json({ id: admin, email: 'admin@local', role: 'admin' });
   if (path === '/admin/students') return json([{ id: 's1', student_code: 'S01', full_name: 'An' }]);
@@ -71,6 +71,12 @@ await page.getByText('Đã upload chart.png').waitFor();
 check('ảnh chỉ mở ở Task 1 Academic và dùng ACK URL', requests.some((x) => x.path === '/admin/writing/prompts/upload-image'));
 
 await page.getByLabel('Đề bài').fill('Describe the chart.');
+const searchWait = page.waitForResponse((res) => new URL(res.url()).pathname === '/admin/students' && res.url().includes('search=An'));
+const searchInput = page.getByLabel('Tìm theo tên hoặc mã');
+await searchInput.fill('An');
+await searchInput.press('Enter');
+await searchWait;
+check('Enter trong ô tìm học viên chỉ tìm kiếm, không gửi bài dù draft hợp lệ', requests.some((x) => x.path === '/admin/students' && x.url.includes('search=An')) && requests.filter((x) => x.path === '/admin/writing/essays' && x.method === 'POST').length === 0 && await studentSelect.inputValue() === presetStudent);
 await page.getByRole('button', { name: 'Gửi vào hàng chờ chấm' }).click();
 await page.getByText('Có một lần gửi chưa xác minh được').waitFor();
 const releaseAmbiguous = await ambiguousHeld;
