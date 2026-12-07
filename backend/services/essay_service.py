@@ -2494,16 +2494,34 @@ def _strip_band_claims(text: object, *, empty_fallback: str = "") -> str:
         end = re.search(r"[.!?](?:\s|$)|[\r\n]", body[marker_end:])
         body = body[marker_end + end.end():].lstrip() if end else ""
     body = " ".join(part for part in [*leading, body] if part)
-    sentences = [s for s in re.split(r"(?<=[.!?])\s+|\r?\n+", body) if s.strip()]
-    kept: list[str] = []
-    for sentence in sentences:
-        cleaned = _without_stale_claim(sentence, -1.0)
-        if cleaned is None or not cleaned.strip():
-            continue
-        if _BLIND_BAND_MENTION_RE.search(cleaned):
-            continue
-        kept.append(cleaned.strip())
-    return " ".join(kept) if kept else empty_fallback
+
+    def _clean_line(line: str) -> str:
+        parts = [s for s in re.split(r"(?<=[.!?])[ \t]+", line) if s.strip()]
+        kept: list[str] = []
+        changed = False
+        for sentence in parts:
+            cleaned = _without_stale_claim(sentence, -1.0)
+            if cleaned is None or not cleaned.strip():
+                changed = True
+                continue
+            if _BLIND_BAND_MENTION_RE.search(cleaned):
+                changed = True
+                continue
+            if cleaned.strip() != sentence.strip():
+                changed = True
+            kept.append(cleaned.strip())
+        if not changed:
+            return line
+        return " ".join(kept)
+
+    paragraphs = re.split(r"\r?\n[ \t]*\r?\n", body)
+    cleaned_paragraphs: list[str] = []
+    for paragraph in paragraphs:
+        lines = re.split(r"\r?\n", paragraph)
+        cleaned_lines = [c for c in (_clean_line(ln) for ln in lines) if c.strip()]
+        if cleaned_lines:
+            cleaned_paragraphs.append("\n".join(cleaned_lines))
+    return "\n\n".join(cleaned_paragraphs) if cleaned_paragraphs else empty_fallback
 
 
 def _redact_summary_text(summary: object) -> str:

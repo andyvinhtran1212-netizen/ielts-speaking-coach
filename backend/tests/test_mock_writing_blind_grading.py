@@ -186,7 +186,9 @@ def test_mock_essay_graded_redacts_ai_scores_and_summary_and_criterion_claims_wh
     fb_row["feedback_json"]["nextSteps"] = [
         "Giữ mức Band 6 hiện tại. Ôn lại cấu trúc câu phức.",
     ]
-    fb_row["feedback_json"]["improvedEssay"] = "Band 6 essay note. Improved body text."
+    fb_row["feedback_json"]["improvedEssay"] = (
+        "Intro paragraph.\n\nBand 6 essay note. Improved body text.\n\nConclusion paragraph."
+    )
     db = _EssayDetailDB(
         essay=_sample_essay_row(status="graded", sitting_id="sit-1"),
         current_fb=fb_row,
@@ -281,7 +283,9 @@ def test_render_and_export_blocked_while_blind_grading_active(monkeypatch):
     fb_row["feedback_json"]["nextSteps"] = [
         "Giữ mức Band 6 hiện tại. Ôn lại cấu trúc câu phức.",
     ]
-    fb_row["feedback_json"]["improvedEssay"] = "Band 6 essay note. Improved body text."
+    fb_row["feedback_json"]["improvedEssay"] = (
+        "Intro paragraph.\n\nBand 6 essay note. Improved body text.\n\nConclusion paragraph."
+    )
     db = _EssayDetailDB(
         essay=_sample_essay_row(status="graded", sitting_id="sit-1"),
         current_fb=fb_row,
@@ -577,7 +581,9 @@ def test_blind_save_rejects_incomplete_scores_and_preserves_summary_and_trajecto
     fb_row["feedback_json"]["nextSteps"] = [
         "Giữ mức Band 6 hiện tại. Ôn lại cấu trúc câu phức.",
     ]
-    fb_row["feedback_json"]["improvedEssay"] = "Band 6 essay note. Improved body text."
+    fb_row["feedback_json"]["improvedEssay"] = (
+        "Intro paragraph.\n\nBand 6 essay note. Improved body text.\n\nConclusion paragraph."
+    )
     db = _EssayDetailDB(
         essay=_sample_essay_row(status="graded", sitting_id="sit-1"),
         current_fb=fb_row,
@@ -634,9 +640,42 @@ def test_blind_save_rejects_incomplete_scores_and_preserves_summary_and_trajecto
     assert "Giữ được mạch lập luận." in saved_feedback.criteriaFeedback.mainCriterion.feedback
     assert "Band 6" not in saved_feedback.criteriaFeedback.mainCriterion.feedback
     assert saved_feedback.keyTakeaways.strengths == ["Lập luận chắc chắn."]
-    assert saved_feedback.improvedEssay == "Improved body text."
+    assert saved_feedback.improvedEssay == (
+        "Intro paragraph.\n\nImproved body text.\n\nConclusion paragraph."
+    )
     assert "Band 6" not in str(saved_feedback.keyTakeaways.strengths)
     assert "Band 6" not in (saved_feedback.improvedEssay or "")
+
+    # Three-paragraph improvedEssay with NO band claims preserves paragraph boundaries verbatim.
+    clean_3p = "First paragraph.\n\nSecond paragraph.\n\nThird paragraph."
+    fb_clean = _sample_feedback_row()
+    fb_clean["feedback_json"]["improvedEssay"] = clean_3p
+    db_clean = _EssayDetailDB(
+        essay=_sample_essay_row(status="graded", sitting_id="sit-1"),
+        current_fb=fb_clean,
+        blind_flag=True,
+    )
+    with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.supabase_admin", db_clean), \
+         patch.object(essay_service, "supabase_admin", db_clean), \
+         patch.object(runtime_flags, "supabase_admin", db_clean):
+        r_clean_get = _client().get(f"/admin/writing/essays/{_ESSAY_ID}", headers=_ADMIN_AUTH)
+        assert r_clean_get.status_code == 200
+        clean_fj = r_clean_get.json()["feedback"]["feedback_json"]
+        assert clean_fj["improvedEssay"] == clean_3p
+        clean_fj["overallBandScore"] = 7.0
+        for slot in ("mainCriterion", "coherenceCohesion", "lexicalResource", "grammaticalRange"):
+            clean_fj["criteriaFeedback"][slot]["bandScore"] = 7
+        with patch("services.essay_service.upsert_composed_version", return_value=2) as mock_clean_upsert, \
+             patch("services.mock_review_workflow.sync_writing_band_for_essay"), \
+             patch("services.mock_review_workflow.record_writing_review_timing"):
+            r_clean_ok = _client().patch(
+                f"/admin/writing/essays/{_ESSAY_ID}/feedback",
+                json=clean_fj,
+                headers=_ADMIN_AUTH,
+            )
+    assert r_clean_ok.status_code == 200, r_clean_ok.text
+    assert mock_clean_upsert.call_args.args[1].improvedEssay == clean_3p
 
     # Direct check on _restore_blind_redacted_prose for nextSteps (when present in raw dict).
     from routers.admin_writing import _restore_blind_redacted_prose
