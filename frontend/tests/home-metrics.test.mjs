@@ -193,14 +193,61 @@ test('mockOverallReady — Overall only once enough skills are banded', () => {
   assert.equal(f(null), false);
 });
 
-test('K-D52-S067: countOpenSkills & openSkillsLabel follow permissions and coming_soon status', () => {
-  assert.equal(next.countOpenSkills({}, { writing: true }), 6);
-  assert.equal(next.countOpenSkills({}, { writing: false }), 5);
+test('K-D52-S067: countOpenSkills & openSkillsLabel map API permissions (Writing + 3 Speaking modes) and coming_soon', () => {
+  const fullPerms = {
+    writing: true,
+    speaking_practice_single: true,
+    speaking_practice_part: true,
+    speaking_practice_full: true,
+    is_admin_override: false,
+  };
+  assert.equal(next.countOpenSkills({}, fullPerms), 6);
+  assert.equal(next.countOpenSkills({}, { ...fullPerms, writing: false }), 5);
   assert.equal(
-    next.countOpenSkills({ reading: { status: 'coming_soon' }, listening: { status: 'coming_soon' } }, { writing: false }),
-    3,
+    next.countOpenSkills({}, {
+      ...fullPerms,
+      speaking_practice_single: false,
+      speaking_practice_part: false,
+      speaking_practice_full: false,
+    }),
+    5,
+    'Speaking is excluded when all three speaking modes are denied',
+  );
+  assert.equal(
+    next.countOpenSkills({}, {
+      ...fullPerms,
+      speaking_practice_single: false,
+      speaking_practice_part: true,
+      speaking_practice_full: false,
+    }),
+    6,
+    'Speaking counts as 1 skill when at least one mode is granted',
+  );
+  assert.equal(
+    next.countOpenSkills(
+      { reading: { status: 'coming_soon' }, listening: { status: 'coming_soon' } },
+      {
+        writing: false,
+        speaking_practice_single: false,
+        speaking_practice_part: false,
+        speaking_practice_full: false,
+        is_admin_override: false,
+      },
+    ),
+    2,
+  );
+  assert.equal(
+    next.countOpenSkills({}, {
+      writing: false,
+      speaking_practice_single: false,
+      speaking_practice_part: false,
+      speaking_practice_full: false,
+      is_admin_override: true,
+    }),
+    6,
   );
   assert.equal(next.countOpenSkills({}, null), 6);
-  assert.equal(next.openSkillsLabel(5), '5 kỹ năng đang mở');
-  assert.equal(next.openSkillsLabel(6), '6 kỹ năng đang mở');
+  assert.equal(next.openSkillsLabel(5, true), '5 kỹ năng đang mở');
+  assert.equal(next.openSkillsLabel(6, true), '6 kỹ năng đang mở');
+  assert.equal(next.openSkillsLabel(5, false), '5 kỹ năng');
 });

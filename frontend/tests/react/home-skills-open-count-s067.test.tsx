@@ -4,14 +4,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HomeBehavior } from '@/app/(authed-home)/home/home-behavior';
 import { HomeShell } from '@/app/(authed-home)/home/page-shell';
 
+interface StudentPermissionsPayload {
+  writing: boolean;
+  speaking_practice_single: boolean;
+  speaking_practice_part: boolean;
+  speaking_practice_full: boolean;
+  is_admin_override: boolean;
+}
+
 const auth = vi.hoisted(() => ({
   status: 'signed-in' as 'initial-loading' | 'signed-in' | 'signed-out',
   user: { id: 'home-s067-a' } as { id: string } | null,
 }));
-
-vi.mock('client-only', () => ({}));
-vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth }));
-vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
 
 const deferred = <T,>() => {
   let resolve!: (value: T) => void;
@@ -31,9 +35,13 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-describe('K-D52-S067: /home v1 counts actual unlocked/open skills instead of hardcoding 6', () => {
+vi.mock('client-only', () => ({}));
+vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth }));
+vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
+
+describe('K-D52-S067: /home v1 counts actual unlocked/open skills from API permissions', () => {
   it('shows "Đang kiểm tra…" before permissions resolve, then renders "5 kỹ năng đang mở" when Writing is locked and matches unlocked card count', async () => {
-    const permsGate = deferred<{ writing: boolean }>();
+    const permsGate = deferred<StudentPermissionsPayload>();
     Object.defineProperty(window, 'api', {
       configurable: true,
       value: {
@@ -51,13 +59,73 @@ describe('K-D52-S067: /home v1 counts actual unlocked/open skills instead of har
     const meta = container.querySelector('#skills-open-count')!;
     expect(meta.textContent).toBe('Đang kiểm tra…');
 
-    permsGate.resolve({ writing: false });
+    permsGate.resolve({
+      writing: false,
+      speaking_practice_single: true,
+      speaking_practice_part: true,
+      speaking_practice_full: true,
+      is_admin_override: false,
+    });
     await waitFor(() => expect(meta.textContent).toBe('5 kỹ năng đang mở'));
     expect(container.querySelectorAll('.skill-grid .skill-card[data-locked="true"]')).toHaveLength(1);
     expect(container.querySelectorAll('.skill-grid .skill-card:not(.coming-soon)')).toHaveLength(5);
   });
 
-  it('excludes coming_soon skills alongside locked permissions and falls back gracefully if permissions fails', async () => {
+  it('excludes Speaking when all three speaking mode permissions are false', async () => {
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        get: vi.fn(async (path: string) => {
+          if (path === '/api/student/home-summary') {
+            return { student: { name: 'Dung' }, skills: {} };
+          }
+          if (path === '/api/student/permissions') {
+            return {
+              writing: true,
+              speaking_practice_single: false,
+              speaking_practice_part: false,
+              speaking_practice_full: false,
+              is_admin_override: false,
+            };
+          }
+          return {};
+        }),
+      },
+    });
+
+    const { container } = render(<><HomeShell /><HomeBehavior /></>);
+    const meta = container.querySelector('#skills-open-count')!;
+    await waitFor(() => expect(meta.textContent).toBe('5 kỹ năng đang mở'));
+  });
+
+  it('counts Speaking as one open skill when at least one speaking mode is granted', async () => {
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        get: vi.fn(async (path: string) => {
+          if (path === '/api/student/home-summary') {
+            return { student: { name: 'Hoa' }, skills: {} };
+          }
+          if (path === '/api/student/permissions') {
+            return {
+              writing: true,
+              speaking_practice_single: false,
+              speaking_practice_part: true,
+              speaking_practice_full: false,
+              is_admin_override: false,
+            };
+          }
+          return {};
+        }),
+      },
+    });
+
+    const { container } = render(<><HomeShell /><HomeBehavior /></>);
+    const meta = container.querySelector('#skills-open-count')!;
+    await waitFor(() => expect(meta.textContent).toBe('6 kỹ năng đang mở'));
+  });
+
+  it('excludes coming_soon skills and renders a neutral label without "đang mở" when permissions fails', async () => {
     Object.defineProperty(window, 'api', {
       configurable: true,
       value: {
@@ -76,7 +144,8 @@ describe('K-D52-S067: /home v1 counts actual unlocked/open skills instead of har
 
     const { container } = render(<><HomeShell /><HomeBehavior /></>);
     const meta = container.querySelector('#skills-open-count')!;
-    await waitFor(() => expect(meta.textContent).toBe('5 kỹ năng đang mở'));
+    await waitFor(() => expect(meta.textContent).toBe('5 kỹ năng'));
+    expect(meta.textContent).not.toMatch(/đang mở/i);
   });
 
   it('shows "—" on home-summary error, resets on account switch, and updates to "6 kỹ năng đang mở" for full-access account', async () => {
@@ -90,7 +159,14 @@ describe('K-D52-S067: /home v1 counts actual unlocked/open skills instead of har
             return { student: { name: 'Chi' }, skills: {} };
           }
           if (path === '/api/student/permissions') {
-            return { writing: auth.user?.id === 'home-s067-b' };
+            const full = auth.user?.id === 'home-s067-b';
+            return {
+              writing: full,
+              speaking_practice_single: full,
+              speaking_practice_part: full,
+              speaking_practice_full: full,
+              is_admin_override: false,
+            };
           }
           return {};
         }),
@@ -103,7 +179,7 @@ describe('K-D52-S067: /home v1 counts actual unlocked/open skills instead of har
 
     failSummary = false;
     fireEvent.click(view.container.querySelector('.error-banner-retry')!);
-    await waitFor(() => expect(meta().textContent).toBe('5 kỹ năng đang mở'));
+    await waitFor(() => expect(meta().textContent).toBe('4 kỹ năng đang mở'));
 
     auth.user = { id: 'home-s067-b' };
     view.rerender(<><HomeShell /><HomeBehavior /></>);
