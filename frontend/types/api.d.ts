@@ -4503,6 +4503,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/writing/essays/{essay_id}/review-start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Essay Review Start
+         * @description Idempotently record when an admin begins reviewing a graded essay.
+         */
+        post: operations["mark_essay_review_start_admin_writing_essays__essay_id__review_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/writing/essays/{essay_id}/feedback": {
         parameters: {
             query?: never;
@@ -37193,9 +37213,44 @@ export interface operations {
             };
         };
     };
-    update_feedback_admin_writing_essays__essay_id__feedback_patch: {
+    mark_essay_review_start_admin_writing_essays__essay_id__review_start_post: {
         parameters: {
             query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                essay_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_feedback_admin_writing_essays__essay_id__feedback_patch: {
+        parameters: {
+            query?: {
+                review_active_seconds?: number | null;
+            };
             header?: {
                 authorization?: string | null;
             };

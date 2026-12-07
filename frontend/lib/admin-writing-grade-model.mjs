@@ -92,3 +92,77 @@ export function classifyInstructorReview(review, adminId) {
   if (['claimed', 'edited'].includes(review.status)) return { kind: 'locked', review };
   return { kind: 'queued', review };
 }
+
+export const CRITERION_BAND_SLOTS = Object.freeze([
+  ['mainCriterion', 'Task Response / Achievement'],
+  ['coherenceCohesion', 'Coherence & Cohesion'],
+  ['lexicalResource', 'Lexical Resource'],
+  ['grammaticalRange', 'Grammatical Range'],
+]);
+
+function parseCriterionIntBand(raw) {
+  if (raw === '' || raw == null || typeof raw === 'boolean') return null;
+  const num = Number(raw);
+  if (!Number.isInteger(num) || num < 0 || num > 9) return null;
+  return num;
+}
+
+export function extractCriterionBands(criteriaFeedback) {
+  const out = {};
+  const src = criteriaFeedback && typeof criteriaFeedback === 'object' ? criteriaFeedback : {};
+  for (const [slot] of CRITERION_BAND_SLOTS) {
+    const entry = src[slot];
+    const parsed = entry && typeof entry === 'object' ? parseCriterionIntBand(entry.bandScore) : null;
+    out[slot] = parsed == null ? '' : String(parsed);
+  }
+  return out;
+}
+
+export function computeIeltsOverallFromCriteria(criteriaFeedback) {
+  if (!criteriaFeedback || typeof criteriaFeedback !== 'object') return null;
+  let sum = 0;
+  for (const [slot] of CRITERION_BAND_SLOTS) {
+    const entry = criteriaFeedback[slot];
+    const parsed = entry && typeof entry === 'object' ? parseCriterionIntBand(entry.bandScore) : null;
+    if (parsed == null) return null;
+    sum += parsed;
+  }
+  const mean = sum / CRITERION_BAND_SLOTS.length;
+  return Math.max(0, Math.min(9, Math.floor(mean * 2 + 0.5 + 1e-9) / 2));
+}
+
+export function isBlindGradingIncomplete(detail, feedback) {
+  return Boolean(detail?.blind_grading_active)
+    && computeIeltsOverallFromCriteria(feedback?.criteriaFeedback) == null;
+}
+
+export function applyHumanCriterionBands(feedback, criterionBands) {
+  const base = feedback && typeof feedback === 'object' ? { ...feedback } : {};
+  const prevCriteria = base.criteriaFeedback && typeof base.criteriaFeedback === 'object'
+    ? { ...base.criteriaFeedback }
+    : {};
+  for (const [slot, defaultTitle] of CRITERION_BAND_SLOTS) {
+    const existing = prevCriteria[slot] && typeof prevCriteria[slot] === 'object'
+      ? prevCriteria[slot]
+      : { title: defaultTitle, explanation: '', feedback: '' };
+    const parsed = parseCriterionIntBand(criterionBands?.[slot]);
+    prevCriteria[slot] = { ...existing, bandScore: parsed };
+  }
+  base.criteriaFeedback = prevCriteria;
+  const overall = computeIeltsOverallFromCriteria(prevCriteria);
+  base.overallBandScore = overall != null ? overall : null;
+  return base;
+}
+
+export function formatReviewTimer(seconds) {
+  const safe = Math.max(0, Math.floor(Number(seconds) || 0));
+  const mins = Math.floor(safe / 60);
+  const rem = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+export function formatReviewMinutesLabel(seconds) {
+  const safe = Math.max(0, Math.floor(Number(seconds) || 0));
+  const mins = Math.round((safe / 60) * 10) / 10;
+  return Number.isInteger(mins) ? `${mins} phút` : `${mins.toFixed(1)} phút`;
+}
