@@ -60,9 +60,10 @@ const NEXT_SIDE = JSON.stringify(copy, (_k, v) => v) + '\n' + BEHAVIOR + '\n'
 
 // Q-91 (owner duyệt 2026-10-28): nhãn nút lúc đang tạo đổi "session" → "buổi
 // luyện", nên KHÔNG còn trùng legacy; bản Next được ghim riêng bên dưới.
+// K-D52-S065: CTA `'🏆 Bắt đầu Full Test'` → `'🏆 Bắt đầu Thi thử Speaking 3 Part (AI chấm)'`
+// được kiểm bằng hành vi DOM trong `tests/react/speaking-fulltest-label-s065.test.tsx` (TESTPOLICY-0057).
 const RENAMED_STRINGS = new Map([
   ['Đang tạo session...', 'Đang tạo buổi luyện...'],
-  ['🏆 Bắt đầu Full Test', '🏆 Bắt đầu Thi thử Speaking 3 Part (AI chấm)'],
 ]);
 
 // CỐ Ý KHÔNG có ở bản Next: `'Không thể tạo session: '` là thông báo `alert()`

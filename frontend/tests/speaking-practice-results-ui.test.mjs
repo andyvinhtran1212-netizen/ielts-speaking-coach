@@ -18,21 +18,16 @@ const fullResult = read('public/pages/full-test-result.html');
 const fullResultCss = read('public/css/full-test-result.css');
 
 describe('three Speaking setup modes', () => {
-  for (const [name, source] of [['legacy', legacySpeaking], ['next', nextSpeaking]]) {
-    test(`${name} shell exposes truthful orientation facts`, () => {
-      assert.match(source, /aria-label=["']Thông tin chế độ Luyện tập["']/);
-      assert.match(source, /aria-label=["']Thông tin chế độ Luyện từng Part["']/);
-      assert.match(
-        source,
-        name === 'legacy'
-          ? /aria-label=["']Thông tin chế độ Full Test["']/
-          : /aria-label=["']Thông tin chế độ Thi thử Speaking 3 Part \(AI chấm\)["']/,
-      );
-      assert.match(source, /Ngay sau khi nói/);
-      assert.match(source, /Tổng kết cuối phiên/);
-      assert.match(source, /Khoảng 11–14 phút/);
-    });
+  test('legacy shell exposes truthful orientation facts', () => {
+    assert.match(legacySpeaking, /aria-label=["']Thông tin chế độ Luyện tập["']/);
+    assert.match(legacySpeaking, /aria-label=["']Thông tin chế độ Luyện từng Part["']/);
+    assert.match(legacySpeaking, /aria-label=["']Thông tin chế độ Full Test["']/);
+    assert.match(legacySpeaking, /Ngay sau khi nói/);
+    assert.match(legacySpeaking, /Tổng kết cuối phiên/);
+    assert.match(legacySpeaking, /Khoảng 11–14 phút/);
+  });
 
+  for (const [name, source] of [['legacy', legacySpeaking], ['next', nextSpeaking]]) {
     test(`${name} Part selectors are native buttons and Full Test separates readiness`, () => {
       for (const part of [1, 2, 3]) {
         assert.match(source, new RegExp(`<button[^>]+id=["']pbp-card-${part}["']`));

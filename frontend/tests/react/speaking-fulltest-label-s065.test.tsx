@@ -1,15 +1,17 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FullTestResultBehavior } from '@/app/(authed-full-test-result)/speaking/full-test/result/full-test-result-behavior';
 import { metadata as fullTestResultMetadata } from '@/app/(authed-full-test-result)/speaking/full-test/result/page';
 import { SpeakingShell } from '@/app/(authed-speaking)/speaking/page-shell';
+import { SpeakingBehavior } from '@/app/(authed-speaking)/speaking/speaking-behavior';
 import { SpeakingStats } from '@/app/(authed-speaking)/speaking/speaking-stats';
 import { TAB_DEFS } from '@/lib/speaking-copy.mjs';
 
 const state = vi.hoisted(() => ({
   user: { id: '550e8400-e29b-41d4-a716-446655440000' },
   sessions: [] as any[],
+  post: null as any,
 }));
 
 vi.mock('next/navigation', () => ({
@@ -48,10 +50,15 @@ beforeEach(() => {
       status: 'completed',
     },
   ];
+  state.post = vi.fn(async () => { throw new Error('ECONNRESET'); });
   Object.defineProperty(window, 'api', {
     configurable: true,
     value: {
-      get: vi.fn(async () => ({})),
+      get: vi.fn(async (path: string) => {
+        if (path === '/auth/me') return { id: state.user.id, permissions: ['all'] };
+        if (path.startsWith('/topics')) return { topics: ['Travel', 'Food', 'Music'] };
+        return {};
+      }),
       getWith: vi.fn(async () => ({
         overall_band: 7.0,
         parts: [],
@@ -60,6 +67,8 @@ beforeEach(() => {
         improvements: [],
         grammar_issues: [],
       })),
+      post: state.post,
+      postWith: state.post,
     },
   });
   Object.defineProperty(window, 'getSupabase', {
@@ -76,15 +85,34 @@ afterEach(() => {
 });
 
 describe('K-D52-S065: Speaking AI 3-Part test uses distinct Vietnamese label', () => {
-  it('renders "Thi thử Speaking 3 Part (AI chấm)" on Speaking entry card, setup tab, CTA, and test_full history badge', async () => {
-    render(<><SpeakingShell /><SpeakingStats /></>);
+  it('renders "Thi thử Speaking 3 Part (AI chấm)" on entry card, setup tab, facts group, CTA (including start-error reset), and test_full history badge', async () => {
+    render(<><SpeakingShell /><SpeakingBehavior /><SpeakingStats /></>);
 
     const card = screen.getByRole('link', { name: 'Mở chế độ Thi thử Speaking 3 Part (AI chấm)' });
     expect(within(card).getByRole('heading', { name: 'Thi thử Speaking 3 Part (AI chấm)' })).toBeTruthy();
 
     expect(screen.getByRole('heading', { name: 'Thi thử Speaking 3 Part (AI chấm)', level: 1 })).toBeTruthy();
-    expect(screen.getByRole('button', { name: '🏆 Bắt đầu Thi thử Speaking 3 Part (AI chấm)' })).toBeTruthy();
+    const facts = document.querySelector('dl.speaking-mode-facts[aria-label="Thông tin chế độ Thi thử Speaking 3 Part (AI chấm)"]');
+    expect(facts).toBeTruthy();
+    expect(screen.getByLabelText('Thông tin chế độ Thi thử Speaking 3 Part (AI chấm)')).toBe(facts);
+
+    const startBtn = screen.getByRole('button', { name: '🏆 Bắt đầu Thi thử Speaking 3 Part (AI chấm)' }) as HTMLButtonElement;
     expect(TAB_DEFS.find((def) => def.tab === 'fulltest')?.label).toBe('Thi thử Speaking 3 Part (AI chấm)');
+
+    await waitFor(() => expect((window as any).api.get).toHaveBeenCalledWith('/auth/me'));
+    fireEvent.click(card);
+    expect(document.getElementById('tab-fulltest')?.classList.contains('active')).toBe(true);
+
+    fireEvent.change(document.getElementById('ft-p1-topic-1')!, { target: { value: 'Travel' } });
+    fireEvent.change(document.getElementById('ft-p1-topic-2')!, { target: { value: 'Food' } });
+    fireEvent.change(document.getElementById('ft-p1-topic-3')!, { target: { value: 'Music' } });
+    fireEvent.change(document.getElementById('ft-p2-topic')!, { target: { value: 'A trip' } });
+
+    fireEvent.click(startBtn);
+    await waitFor(() => expect(state.post).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(startBtn.disabled).toBe(false));
+    expect(startBtn.textContent?.trim()).toBe('🏆 Bắt đầu Thi thử Speaking 3 Part (AI chấm)');
+    expect(document.getElementById('ft-error')?.textContent).toContain('ECONNRESET');
 
     await waitFor(() => expect(document.querySelectorAll('#history-tbody tr')).toHaveLength(1));
     const row = document.querySelector('#history-tbody tr') as HTMLElement;

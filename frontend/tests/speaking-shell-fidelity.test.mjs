@@ -67,9 +67,12 @@ const INTENTIONAL_COPY = new Map([
   ['Lịch sử sessions', 'Lịch sử buổi luyện'],
   ['0 sessions', '0 buổi'],
   ['Bạn chưa có session nào.', 'Bạn chưa có buổi luyện nào.'],
-  // K-D52-S065: distinguish Speaking 3-Part AI test from 4-skill human-examiner mock test.
-  ['Full Test', 'Thi thử Speaking 3 Part (AI chấm)'],
-  ['🏆 Bắt đầu Full Test', '🏆 Bắt đầu Thi thử Speaking 3 Part (AI chấm)'],
+]);
+
+const RETIRED_TO_REACT_TESTS = new Set([
+  // K-D52-S065 (TESTPOLICY-0057): retired TSX source checks moved to speaking-fulltest-label-s065.test.tsx.
+  'Full Test',
+  '🏆 Bắt đầu Full Test',
 ]);
 
 describe('vỏ Speaking — trung thực với bản legacy', () => {
@@ -95,8 +98,11 @@ describe('vỏ Speaking — trung thực với bản legacy', () => {
     const l = visibleText(LEGACY);
     const s = visibleText(SHELL, { jsx: true });
     assert.ok(l.size >= 100, `legacy phải có ~108 đoạn chữ, đếm được ${l.size} — regex hỏng?`);
-    assert.deepEqual([...l].filter((x) => !s.has(x) && !INTENTIONAL_COPY.has(x)), [],
+    assert.deepEqual([...l].filter((x) => !s.has(x) && !INTENTIONAL_COPY.has(x) && !RETIRED_TO_REACT_TESTS.has(x)), [],
       'thiếu chữ trong shell Next so với baseline đã lưu');
+    for (const legacyText of RETIRED_TO_REACT_TESTS) {
+      assert.ok(l.has(legacyText), `"${legacyText}" không còn trong legacy`);
+    }
   });
 
   test('chữ đổi có chủ ý: chữ cũ có trong legacy, chữ mới có trong vỏ', () => {
