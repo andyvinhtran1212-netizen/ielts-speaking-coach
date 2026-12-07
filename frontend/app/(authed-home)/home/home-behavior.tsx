@@ -28,7 +28,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 // Phần THUẦN nằm ở module riêng để `node --test` kiểm được hành vi thật —
 // `node --test` không nạp được `.tsx`. Cùng khuôn `when-global-ready.mjs`.
 import {
-  METRIC_FORMATTERS, SKILLS_ORDER, SKILL_META, formatRelativeTime, mockOverallReady,
+  METRIC_FORMATTERS, SKILLS_ORDER, SKILL_META, countOpenSkills, formatRelativeTime, hasSpeakingPermission, isSkillComingSoon, isWritingLocked, mockOverallReady, openSkillsLabel,
 } from '@/lib/home-metrics.mjs';
 
 function $(id: string) { return document.getElementById(id); }
@@ -99,7 +99,7 @@ function renderSkillCard(
   // signature — ép kiểu ở ĐÚNG hai chỗ tra cứu thay vì làm loãng module.
   const meta = (SKILL_META as Record<string, any>)[skillId] || ({} as any);
 
-  if (skillId === 'writing' && permissions && permissions.writing === false) {
+  if (skillId === 'writing' && isWritingLocked(permissions)) {
     card.classList.remove('skeleton');
     card.classList.add('coming-soon');
     card.dataset.locked = 'true';
@@ -130,7 +130,7 @@ function renderSkillCard(
     return;
   }
 
-  if (data && data.status === 'coming_soon') {
+  if (isSkillComingSoon(data)) {
     card.classList.remove('skeleton');
     card.classList.add('coming-soon');
     card.innerHTML =
@@ -147,6 +147,12 @@ function renderSkillCard(
   if (!formatter) return;
   const m = formatter(data || {});
 
+  const speakingRestricted = skillId === 'speaking' && !hasSpeakingPermission(permissions);
+  if (speakingRestricted) card.dataset.practiceLocked = 'true';
+  else delete card.dataset.practiceLocked;
+  const subMetricHtml = speakingRestricted ? 'Chế độ luyện Speaking chưa kích hoạt' : m.sub;
+  const ctaLabel = speakingRestricted ? 'Xem lịch sử' : (data?.primary_cta || meta.name);
+
   const jsVal = card.querySelector('.js-val');
   if (jsVal) {
     // Chế độ VÁ: thẻ đã render sẵn — cập nhật các span dữ liệu tại chỗ. Bản
@@ -155,11 +161,11 @@ function renderSkillCard(
     const jsUnit = card.querySelector('.js-unit');
     if (jsUnit) jsUnit.textContent = m.primary.unit;
     const jsSub = card.querySelector('.js-sub');
-    if (jsSub) jsSub.innerHTML = m.sub;
+    if (jsSub) jsSub.innerHTML = subMetricHtml;
     const jsActivity = card.querySelector('.js-activity');
     if (jsActivity) jsActivity.textContent = formatRelativeTime(data?.last_activity_at);
     const jsCta = card.querySelector('.js-cta');
-    if (jsCta) jsCta.textContent = data?.primary_cta || meta.name;
+    if (jsCta) jsCta.textContent = ctaLabel;
   } else {
     // Chế độ legacy: thẻ skeleton do JS dựng — thay cả innerHTML. Giữ lại để
     // hai bản không rẽ nhánh khác nhau nếu vỏ đổi.
@@ -173,17 +179,17 @@ function renderSkillCard(
       + '<div class="metric-row">'
         + '<span class="metric">' + m.primary.value + '<span class="unit">' + m.primary.unit + '</span></span>'
       + '</div>'
-      + '<div class="sub-metric">' + m.sub + '</div>'
+      + '<div class="sub-metric">' + subMetricHtml + '</div>'
       + '<div class="footer">'
         + '<span class="last-activity">' + formatRelativeTime(data?.last_activity_at) + '</span>'
-        + '<span class="cta">' + (data?.primary_cta || meta.name) + '</span>'
+        + '<span class="cta">' + ctaLabel + '</span>'
       + '</div>';
   }
 
   if (data?.primary_cta_url) {
     const pendingLink = card.querySelector<HTMLAnchorElement>('.home-pending-link');
-    const ctaText = data.primary_cta || meta.name;
-    const cardLabel = meta.name + ' — ' + (data.primary_cta || '');
+    const ctaText = ctaLabel;
+    const cardLabel = meta.name + ' — ' + ctaLabel;
 
     if (pendingLink) {
       // Avoid nested-interactive `<a>` inside `role="link"` on the outer <article>:
@@ -301,6 +307,13 @@ function restoreStatLoading() {
     greet.textContent = '…';
     greet.setAttribute('aria-hidden', 'true');
   }
+  const openCountEl = $('skills-open-count');
+  if (openCountEl) openCountEl.textContent = 'Đang kiểm tra…';
+}
+
+function setSkillsOpenMeta(text: string) {
+  const el = $('skills-open-count');
+  if (el) el.textContent = text;
 }
 
 function resetHomeDom() {
@@ -322,6 +335,7 @@ function resetHomeDom() {
     if (!card) return;
     const meta = (SKILL_META as Record<string, any>)[id] || {};
     card.removeAttribute('data-locked');
+    card.removeAttribute('data-practice-locked');
     card.classList.remove('coming-soon', 'skeleton');
     card.removeAttribute('role');
     card.removeAttribute('tabindex');
@@ -480,6 +494,7 @@ async function loadHome(
     console.error('home-summary fetch failed:', err);
     renderError('Không tải được trang chủ. Vui lòng thử lại sau.', onRetry);
     clearStatLoading('—');   // dừng nhấp nháy; '—' = không có dữ liệu (không phải số 0 gây hiểu lầm)
+    setSkillsOpenMeta('—');
     return;
   }
   if (!data) return;   // 401 → api.js đã chuyển hướng về login
@@ -487,6 +502,8 @@ async function loadHome(
   hideError();
   renderHero(data);
   SKILLS_ORDER.forEach((id) => renderSkillCard(id, data.skills?.[id], permissions, cleanups));
+  const hasPermissions = Boolean(permissions && typeof permissions === 'object');
+  setSkillsOpenMeta(openSkillsLabel(countOpenSkills(data.skills, permissions), hasPermissions));
   // Ô nào đường render không chạm tới (ví dụ kỹ năng không có formatter) thì
   // cũng không còn đang tải — hiện số 0 thật thay vì nhấp nháy mãi mãi.
   clearStatLoading('0');
@@ -563,6 +580,7 @@ export function HomeBehavior() {
       if (!ok) {
         renderError('Không tải được trang chủ. Vui lòng thử lại sau.', onRetry);
         clearStatLoading('—');
+        setSkillsOpenMeta('—');
         return;
       }
       const api = (window as any).api;
