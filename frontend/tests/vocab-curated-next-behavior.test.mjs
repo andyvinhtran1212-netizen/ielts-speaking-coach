@@ -75,11 +75,10 @@ describe('/vocabulary/learn/[unitSlug] — server-graded learning loop', () => {
     assert.match(LESSON, /startsWith\('https:\/\/'\)/);
   });
 
-  test('does not present stale-version or kill-switch failures as retryable saves', () => {
+  test('does not present stale-version failures as retryable saves (403/503 kill-switch tested in learning-labels-s076 RTL)', () => {
     assert.match(LESSON, /status === 404/);
     assert.match(LESSON, /Bài học vừa được cập nhật/);
     assert.match(LESSON, /status === 403 \|\| status === 503/);
-    assert.match(LESSON, /Vocab Curated vừa tạm đóng/);
   });
 
   test('records an owned recommendation open without blocking lesson access', () => {

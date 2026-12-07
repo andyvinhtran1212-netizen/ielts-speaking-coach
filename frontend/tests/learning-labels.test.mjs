@@ -37,6 +37,7 @@ describe('K-D52-S076 learning-labels Vietnamese mappings', () => {
   test('formats MASTER30 / B-prefixed grammar lesson sources and question formats cleanly', () => {
     assert.equal(grammarLessonLabel('B3'), 'Bài 3');
     assert.equal(grammarLessonLabel('M30-B04'), 'Bài 4');
+    assert.equal(grammarLessonLabel('CUSTOM-CODE'), 'Bài học ngữ pháp');
     assert.deepEqual(formatGrammarLessonList('B3, B12, M30-B05'), ['Bài 3', 'Bài 12', 'Bài 5']);
     assert.equal(grammarLessonSourcesText('B3, B5'), 'Bài học gợi ý: Bài 3, Bài 5');
     assert.equal(grammarLessonSourcesText(''), '');

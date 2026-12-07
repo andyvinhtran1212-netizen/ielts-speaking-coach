@@ -101,7 +101,7 @@ function TaskCard({ task }: { task: Task }) {
       if (status === 404) {
         setError('Bài học vừa được cập nhật. Hãy tải lại trang trước khi làm tiếp.');
       } else if (status === 403 || status === 503) {
-        setError('Vocab Curated vừa tạm đóng. Câu trả lời chưa được lưu.');
+        setError('Học từ có chủ đích vừa tạm đóng. Câu trả lời chưa được lưu.');
       } else {
         setError('Chưa lưu được câu trả lời. Hãy thử lại.');
       }
@@ -153,7 +153,7 @@ export function VocabUnitLesson({ unitSlug }: { unitSlug: string }) {
           window.api.getWith<UnitPayload>(`/api/vocabulary/units/${encodeURIComponent(unitSlug)}`, undefined, { signal: controller.signal }),
         ]);
         if (disposed) return;
-        if (me?.vocab_curated_enabled !== true) { setError('Learning unit này chưa mở cho tài khoản của bạn.'); return; }
+        if (me?.vocab_curated_enabled !== true) { setError('Bài học từ vựng này chưa mở cho tài khoản của bạn.'); return; }
         setUnit(payload);
         if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(recommendationId)) {
           void window.api.post(
@@ -164,14 +164,14 @@ export function VocabUnitLesson({ unitSlug }: { unitSlug: string }) {
           });
         }
       } catch (caught: unknown) {
-        if (!disposed && !(caught instanceof DOMException && caught.name === 'AbortError')) setError('Không tải được learning unit này.');
+        if (!disposed && !(caught instanceof DOMException && caught.name === 'AbortError')) setError('Không tải được bài học từ vựng này.');
       }
     })();
     return () => { disposed = true; controller.abort(); };
   }, [accountKey, recommendationId, status, unitSlug]);
 
   if (error) return <section className="vc-state is-error" role="alert"><h1>Chưa thể mở bài học</h1><p>{error}</p><Link className="av-button av-button-primary" href="/vocabulary/learn">Quay lại</Link></section>;
-  if (!unit) return <section className="vc-state" aria-live="polite">Đang tải learning unit…</section>;
+  if (!unit) return <section className="vc-state" aria-live="polite">Đang tải bài học từ vựng…</section>;
   const content = unit.content || {};
   return <div className="vc-lesson">
     <header className="vc-lesson-hero"><div><p>{unit.target_level} · Bài học từ vựng</p><h1>{unit.title_vi || unit.display_headword}</h1><strong>{unit.learning_goal_vi}</strong></div><span>{unit.display_headword}</span></header>

@@ -11,6 +11,7 @@ const nav = vi.hoisted(() => ({
 const auth = vi.hoisted(() => ({
   status: 'signed-in' as 'initial-loading' | 'signed-in' | 'signed-out',
   user: { id: 'learner-s076', email: null } as { id: string; email: string | null } | null,
+  curatedEnabled: true,
 }));
 
 vi.mock('next/navigation', () => ({
@@ -21,7 +22,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
 vi.mock('@/lib/auth-api', () => ({
-  getCurrentUser: vi.fn(async () => ({ id: 'learner-s076', vocab_curated_enabled: true })),
+  getCurrentUser: vi.fn(async () => ({ id: 'learner-s076', vocab_curated_enabled: auth.curatedEnabled })),
 }));
 
 import { GrammarCheckup } from '@/app/(authed)/course/grammar-checkup/grammar-checkup';
@@ -35,6 +36,7 @@ import { VocabUnitLesson } from '@/app/(authed-vocab-curated)/vocabulary/learn/[
 beforeEach(() => {
   auth.status = 'signed-in';
   auth.user = { id: 'learner-s076', email: null };
+  auth.curatedEnabled = true;
   nav.search = new URLSearchParams('assignment_item=item-1&session=diag-1&view=report');
   nav.routeId = 'route-m03-1';
   window.history.replaceState(null, '', '/course/grammar-checkup');
@@ -90,12 +92,14 @@ describe('K-D52-S076 hides internal codes and uses Vietnamese labels across Gram
 
     const checkup = render(<GrammarCheckup />);
     expect(await screen.findByText('Sự hoà hợp chủ ngữ và động từ')).toBeTruthy();
-    expect(screen.getByText('Ưu tiên 1')).toBeTruthy();
+    expect(screen.getByText('Trọng tâm ôn tập')).toBeTruthy();
+    expect(screen.getByText('Phần viết tạo câu:')).toBeTruthy();
     expect(screen.getByText(/Bài học gợi ý: Bài 3, Bài 5/)).toBeTruthy();
     expect(screen.getByText('Mệnh đề quan hệ')).toBeTruthy();
     expect(checkup.container.textContent).not.toContain('M03');
     expect(checkup.container.textContent).not.toContain('M09');
     expect(checkup.container.textContent).not.toContain('Ôn B3');
+    expect(checkup.container.textContent).not.toContain('Phần productive:');
 
     cleanup();
     const routeView = render(<ReviewRoute />);
@@ -136,6 +140,7 @@ describe('K-D52-S076 hides internal codes and uses Vietnamese labels across Gram
               id: 'B04-E1-02',
               type: 'writing',
               format_code: 'E1',
+              supplementary: true,
               prompt: 'Rewrite this.',
               options: [],
               output_requirements: 'Write one sentence.',
@@ -148,10 +153,16 @@ describe('K-D52-S076 hides internal codes and uses Vietnamese labels across Gram
     const view = render(<AssignedGrammarLesson />);
     expect(await screen.findByText('Trắc nghiệm')).toBeTruthy();
     expect(screen.getByText('Viết câu')).toBeTruthy();
+    expect(screen.getByText('BÀI NGỮ PHÁP ĐƯỢC GIAO')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: 'Bài 4 · Articles' })).toBeTruthy();
+    expect(view.container.textContent).not.toContain('M30-B04');
+    expect(view.container.textContent).not.toContain('COURSE 5 · GRAMMAR LESSON');
+    expect(view.container.textContent).not.toContain('GRAMMAR LESSON');
     expect(view.container.textContent).not.toContain('B04-A1-01');
     expect(view.container.textContent).not.toContain('B04-E1-02');
     expect(view.container.textContent).not.toContain('A1');
     expect(view.container.textContent).not.toContain('E1');
+    expect(view.container.textContent).not.toContain('Viết câu bổ sung');
   });
 
   it('renders Vietnamese links, dimensions, and mastery states across /vocabulary/learn pages', async () => {
@@ -228,13 +239,18 @@ describe('K-D52-S076 hides internal codes and uses Vietnamese labels across Gram
 
     const homeView = render(<VocabCuratedPage />);
     expect(await screen.findByText('Ôn lại cách dùng đúng ngữ cảnh để tránh quên.')).toBeTruthy();
+    expect(screen.getByRole('link', { name: '← Kho từ vựng' }).getAttribute('href')).toBe('/vocabulary/hub');
     expect(screen.getByRole('link', { name: 'Từ điển từ vựng' }).getAttribute('href')).toBe('/vocabulary');
     expect(homeView.container.textContent).not.toContain('Reference Wiki');
+    expect(homeView.container.textContent).not.toContain('Vocab Curated');
+    expect(homeView.container.textContent).not.toContain('← Vocabulary');
     expect(homeView.container.textContent).not.toContain('usage control');
     expect(homeView.container.textContent).not.toContain('usage_control');
 
     cleanup();
     const unitView = render(<VocabUnitLesson unitSlug="mitigate" />);
+    expect(screen.getByText('Đang tải bài học từ vựng…')).toBeTruthy();
+    expect(unitView.container.textContent).not.toContain('learning unit');
     expect(await screen.findByText('Nhớ nghĩa')).toBeTruthy();
     expect(unitView.container.textContent).not.toContain('meaning recall');
     fireEvent.click(screen.getByRole('radio', { name: 'Giảm nhẹ' }));
@@ -250,5 +266,77 @@ describe('K-D52-S076 hides internal codes and uses Vietnamese labels across Gram
     expect(screen.getByRole('link', { name: '← Lộ trình từ vựng' }).getAttribute('href')).toBe('/vocabulary/learn');
     expect(document.body.textContent).not.toContain('Reference Wiki');
     expect(document.body.textContent).not.toContain('Vocab Curated');
+  });
+
+  it('localizes locked, loading, fetch-error, and 403/503 submit states on /vocabulary/learn without leaking internal copy', async () => {
+    auth.curatedEnabled = false;
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        getWith: vi.fn(async () => ({ unit_slug: 'mitigate' })),
+        post: vi.fn(),
+      },
+    });
+
+    const lockedHome = render(<VocabCuratedHome />);
+    expect(await screen.findByText(/Tính năng Học từ có chủ đích đang được thử nghiệm/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Quay lại Kho từ vựng' }).getAttribute('href')).toBe('/vocabulary/hub');
+    expect(lockedHome.container.textContent).not.toContain('Vocab Curated');
+    expect(lockedHome.container.textContent).not.toContain('Quay lại Vocabulary');
+
+    cleanup();
+    const lockedUnit = render(<VocabUnitLesson unitSlug="mitigate" />);
+    expect(await screen.findByText('Bài học từ vựng này chưa mở cho tài khoản của bạn.')).toBeTruthy();
+    expect(lockedUnit.container.textContent).not.toContain('Learning unit');
+
+    cleanup();
+    auth.curatedEnabled = true;
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        getWith: vi.fn(async () => {
+          throw new Error('network error');
+        }),
+        post: vi.fn(),
+      },
+    });
+    const erroredUnit = render(<VocabUnitLesson unitSlug="mitigate" />);
+    expect(await screen.findByText('Không tải được bài học từ vựng này.')).toBeTruthy();
+    expect(erroredUnit.container.textContent).not.toContain('learning unit');
+
+    cleanup();
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        getWith: vi.fn(async () => ({
+          unit_slug: 'mitigate',
+          display_headword: 'mitigate',
+          target_level: 'Band 7+',
+          title_vi: 'Giảm nhẹ tác động',
+          learning_goal_vi: 'Dùng đúng mitigate',
+          content: { meaning_vi: 'Làm dịu đi', construction: 'mitigate + N', usage_vi: 'Dùng trang trọng' },
+          tasks: [
+            {
+              id: 't1',
+              sequence: 1,
+              task_type: 'mcq',
+              dimension: 'meaning_recall',
+              prompt: 'Chọn nghĩa đúng',
+              options: [{ value: 'reduce', label: 'Giảm nhẹ' }],
+            },
+          ],
+          sources: [],
+        })),
+        post: vi.fn(async () => {
+          throw { status: 503 };
+        }),
+      },
+    });
+    const closedUnit = render(<VocabUnitLesson unitSlug="mitigate" />);
+    expect(await screen.findByText('Nhớ nghĩa')).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: 'Giảm nhẹ' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra' }));
+    expect(await screen.findByText('Học từ có chủ đích vừa tạm đóng. Câu trả lời chưa được lưu.')).toBeTruthy();
+    expect(closedUnit.container.textContent).not.toContain('Vocab Curated');
   });
 });

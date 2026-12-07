@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { VocabCuratedHome } from './vocab-curated-home';
 
 export const metadata: Metadata = {
-  title: 'Vocab Curated — Học từ có chủ đích',
+  title: 'Học từ có chủ đích — Lộ trình từ vựng',
   robots: { index: false, follow: false },
 };
 
@@ -15,7 +15,7 @@ export default function VocabCuratedPage() {
       <aver-chrome active="vocabulary" />
       <main className="vc-shell">
         <header className="vc-topbar">
-          <Link href="/vocabulary/hub">← Vocabulary</Link>
+          <Link href="/vocabulary/hub">← Kho từ vựng</Link>
           <Link href="/vocabulary">Từ điển từ vựng</Link>
         </header>
         <section className="vc-hero" aria-labelledby="vc-title">

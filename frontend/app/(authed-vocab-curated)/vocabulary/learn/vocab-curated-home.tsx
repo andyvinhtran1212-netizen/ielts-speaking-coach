@@ -107,8 +107,8 @@ export function VocabCuratedHome() {
   if (state.kind === 'locked') return (
     <section className="vc-state">
       <h2>Chưa mở cho tài khoản này</h2>
-      <p>Vocab Curated đang được thử nghiệm theo nhóm nhỏ để bảo đảm chất lượng nội dung và đo hiệu quả học thật.</p>
-      <Link className="av-button av-button-primary" href="/vocabulary/hub">Quay lại Vocabulary</Link>
+      <p>Tính năng Học từ có chủ đích đang được thử nghiệm theo nhóm nhỏ để bảo đảm chất lượng nội dung và đo hiệu quả học thật.</p>
+      <Link className="av-button av-button-primary" href="/vocabulary/hub">Quay lại Kho từ vựng</Link>
     </section>
   );
   if (state.kind === 'error') return <section className="vc-state is-error" role="alert">{state.message}</section>;

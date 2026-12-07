@@ -44,7 +44,7 @@ export function grammarLessonLabel(source) {
   const match = /(?:^|-)B0*(\d+)$/i.exec(raw);
   if (match) return `Bài ${Number(match[1])}`;
   if (/^\d+$/.test(raw)) return `Bài ${Number(raw)}`;
-  return raw;
+  return 'Bài học ngữ pháp';
 }
 
 export function formatGrammarLessonList(lessonSources) {
