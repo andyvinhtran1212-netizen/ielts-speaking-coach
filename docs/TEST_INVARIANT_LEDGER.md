@@ -970,3 +970,11 @@ One `.tsx` source-reading regex in `frontend/tests/admin-classes-progress.test.m
 | Removed assertion | Replacement (renders `ReadingTestBehavior`) |
 |---|---|
 | `reading-test-next-behavior.test.mjs`: `assert.match(BEHAVIOR, /\[accountKey, module\]/)` | `reading-test-retry.test.tsx` renders `ReadingTestBehavior` across load failure -> `"Thử lại"` click (preserving `module=academic` and hiding raw error details), plus module filter switch and `authState.user` account switch verifying `AbortSignal.aborted` and stale late response isolation |
+
+## Speaking history Full Test link behavioral replacement — 2026-12-07 (K-D52-S016 / PR #3001)
+
+`frontend/tests/speaking-session-result-native-route.test.mjs` previously matched `href="/result?id=${encodeURIComponent(s.id)}"` in `speaking-stats.tsx` by regex. Under `K-D52-S016`, `speaking-stats.tsx` routes history rows via `resolveSpeakingHistoryAction` (`frontend/lib/speaking-stats.mjs`) so verified 3-part `test_full` chains link to `/speaking/full-test/result?session_id=<p1Id>`, legacy/incomplete `test_full` and single-part rows link to `/result?id=<id>`, and sealed 4-skill mock rows gate behind `Chờ công bố` -> `/tests/mock/result?sitting=...`. Per `TESTPOLICY-0057`, the `.tsx` href source regex was retired (retaining only the negative `/pages/result.html` guard) and replaced by pure unit + React DOM execution tests:
+
+| Removed assertion | Replacement (executes `resolveSpeakingHistoryAction` & renders `SpeakingStats`) |
+|---|---|
+| `speaking-session-result-native-route.test.mjs`: `assert.match(STATS, /href="\/result\?id=\$\{encodeURIComponent\(s\.id\)\}"/)` | `frontend/tests/speaking-stats.test.mjs` (`buildFullTestP1Map`, `resolveSpeakingHistoryAction`), `frontend/tests/speaking-session-result-native-route.test.mjs` (direct `resolveSpeakingHistoryAction` assertions), and `frontend/tests/react/speaking-history-and-failed-row.test.tsx` (renders `<SpeakingShell /><SpeakingStats />` and verifies `#history-tbody` rendered anchor `href` values for `practice`, complete 3-part `test_full`, legacy/partial `test_full`, and sealed mock rows) |

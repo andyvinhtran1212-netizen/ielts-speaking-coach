@@ -100,6 +100,7 @@ def test_every_reader_of_the_questions_table_is_accounted_for():
         "routers/admin/sessions.py",  # màn admin: giáo viên ĐƯỢC xem đề
         "routers/tts.py",            # đọc question_text để tạo audio/mpeg, không trả chữ về client
         "services/pdf_generator.py", # lọc khi phiên chưa hoàn thành
+        "services/speaking_session_links.py",  # select("session_id") để đếm câu full-test — không lấy chữ
     }
     assert hits == known, (
         f"nơi đọc mới chưa được xét: {hits - known}; "
