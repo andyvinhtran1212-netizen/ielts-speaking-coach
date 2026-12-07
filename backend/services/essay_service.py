@@ -3142,15 +3142,18 @@ def get_student_summary(student_id: str) -> dict:
         if not e.get("is_flagged") and e.get("status") in ("graded", "reviewed", "delivered")
     )
 
+    if hide_unreviewed_mock_band:
+        for e in essays:
+            if e.get("sitting_id") is not None and e.get("status") == "graded":
+                e["writing_feedback"] = []
+
     valid_bands: list[float] = []
     for e in essays:
-        is_blind_row = (
+        if (
             hide_unreviewed_mock_band
             and e.get("sitting_id") is not None
             and e.get("status") == "graded"
-        )
-        if is_blind_row:
-            e["writing_feedback"] = []
+        ):
             continue
         if e.get("is_flagged"):
             continue

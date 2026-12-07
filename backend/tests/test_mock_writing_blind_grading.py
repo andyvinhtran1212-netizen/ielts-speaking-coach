@@ -178,9 +178,18 @@ def test_mock_essay_graded_redacts_ai_scores_and_summary_and_criterion_claims_wh
 
     runtime_flags.clear_cache()
     monkeypatch.setattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", "2099-01-01T00:00:00+00:00")
+    fb_row = _sample_feedback_row()
+    fb_row["feedback_json"]["keyTakeaways"] = {
+        "strengths": ["Band 6 cho Task Response là phù hợp. Lập luận chắc chắn."],
+        "areasForImprovement": ["Cần mở rộng ví dụ."],
+    }
+    fb_row["feedback_json"]["nextSteps"] = [
+        "Giữ mức Band 6 hiện tại. Ôn lại cấu trúc câu phức.",
+    ]
+    fb_row["feedback_json"]["improvedEssay"] = "Band 6 essay note. Improved body text."
     db = _EssayDetailDB(
         essay=_sample_essay_row(status="graded", sitting_id="sit-1"),
-        current_fb=_sample_feedback_row(),
+        current_fb=fb_row,
         blind_flag=True,
     )
     with patch.object(essay_service, "supabase_admin", db), \
@@ -264,9 +273,18 @@ def test_render_and_export_blocked_while_blind_grading_active(monkeypatch):
 
     runtime_flags.clear_cache()
     monkeypatch.setattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", "2099-01-01T00:00:00+00:00")
+    fb_row = _sample_feedback_row()
+    fb_row["feedback_json"]["keyTakeaways"] = {
+        "strengths": ["Band 6 cho Task Response là phù hợp. Lập luận chắc chắn."],
+        "areasForImprovement": ["Cần mở rộng ví dụ."],
+    }
+    fb_row["feedback_json"]["nextSteps"] = [
+        "Giữ mức Band 6 hiện tại. Ôn lại cấu trúc câu phức.",
+    ]
+    fb_row["feedback_json"]["improvedEssay"] = "Band 6 essay note. Improved body text."
     db = _EssayDetailDB(
         essay=_sample_essay_row(status="graded", sitting_id="sit-1"),
-        current_fb=_sample_feedback_row(),
+        current_fb=fb_row,
         blind_flag=True,
     )
     with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
@@ -551,9 +569,18 @@ def test_blind_save_rejects_incomplete_scores_and_preserves_summary_and_trajecto
 
     runtime_flags.clear_cache()
     monkeypatch.setattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", "2099-01-01T00:00:00+00:00")
+    fb_row = _sample_feedback_row()
+    fb_row["feedback_json"]["keyTakeaways"] = {
+        "strengths": ["Band 6 cho Task Response là phù hợp. Lập luận chắc chắn."],
+        "areasForImprovement": ["Cần mở rộng ví dụ."],
+    }
+    fb_row["feedback_json"]["nextSteps"] = [
+        "Giữ mức Band 6 hiện tại. Ôn lại cấu trúc câu phức.",
+    ]
+    fb_row["feedback_json"]["improvedEssay"] = "Band 6 essay note. Improved body text."
     db = _EssayDetailDB(
         essay=_sample_essay_row(status="graded", sitting_id="sit-1"),
-        current_fb=_sample_feedback_row(),
+        current_fb=fb_row,
         blind_flag=True,
     )
 
@@ -606,6 +633,20 @@ def test_blind_save_rejects_incomplete_scores_and_preserves_summary_and_trajecto
     assert saved_feedback.bandTrajectoryAnalysis["current_band"] == 7.0
     assert "Giữ được mạch lập luận." in saved_feedback.criteriaFeedback.mainCriterion.feedback
     assert "Band 6" not in saved_feedback.criteriaFeedback.mainCriterion.feedback
+    assert saved_feedback.keyTakeaways.strengths == ["Lập luận chắc chắn."]
+    assert saved_feedback.improvedEssay == "Improved body text."
+    assert "Band 6" not in str(saved_feedback.keyTakeaways.strengths)
+    assert "Band 6" not in (saved_feedback.improvedEssay or "")
+
+    # Direct check on _restore_blind_redacted_prose for nextSteps (when present in raw dict).
+    from routers.admin_writing import _restore_blind_redacted_prose
+    raw_sub = deepcopy(human_fj)
+    raw_orig = deepcopy(fb_row["feedback_json"])
+    raw_red = deepcopy(redacted_fj)
+    raw_sub["nextSteps"] = raw_red.get("nextSteps", ["Ôn lại cấu trúc câu phức."])
+    _restore_blind_redacted_prose(raw_sub, raw_orig, raw_red)
+    assert raw_sub["nextSteps"] == ["Ôn lại cấu trúc câu phức."]
+    assert "Band 6" not in str(raw_sub["nextSteps"])
 
 
 def test_blind_save_fails_closed_when_review_meta_unreadable_without_writing():
@@ -931,6 +972,39 @@ def test_student_summary_masks_unreviewed_mock_bands_across_admin_and_instructor
             "last_regraded_at": None,
             "writing_feedback": [{"overall_band_score": 6.0}],
         },
+        *[
+            {
+                "id": f"e-extra-{i}",
+                "student_id": _STUDENT_ID,
+                "status": "delivered",
+                "is_flagged": False,
+                "task_type": "task2",
+                "sitting_id": None,
+                "is_self_practice": True,
+                "self_practice_committed": True,
+                "created_at": f"2026-12-05T0{i}:00:00+00:00",
+                "delivered_at": f"2026-12-05T0{i}:30:00+00:00",
+                "regrade_count": 0,
+                "last_regraded_at": None,
+                "writing_feedback": [{"overall_band_score": 5.5}],
+            }
+            for i in range(1, 5)
+        ],
+        {
+            "id": "e-blind-tail",
+            "student_id": _STUDENT_ID,
+            "status": "graded",
+            "is_flagged": False,
+            "task_type": "task2",
+            "sitting_id": "sit-3",
+            "is_self_practice": False,
+            "self_practice_committed": True,
+            "created_at": "2026-12-05T00:00:00+00:00",
+            "delivered_at": None,
+            "regrade_count": 0,
+            "last_regraded_at": None,
+            "writing_feedback": [{"overall_band_score": 8.5}],
+        },
     ]
 
     class _SummaryDB:
@@ -976,10 +1050,12 @@ def test_student_summary_masks_unreviewed_mock_bands_across_admin_and_instructor
     for res in (r_adm, r_ins):
         assert res.status_code == 200, res.text
         body = res.json()
-        assert body["stats"]["total_essays"] == 3
-        assert body["stats"]["average_band_last5"] == 6.5
-        assert body["stats"]["valid_band_sample"] == 2
+        assert body["stats"]["total_essays"] == 8
+        # Last 5 valid (skipping blind mock rows): 7.0 + 6.0 + 5.5 + 5.5 + 5.5 = 29.5 -> 5.9
+        assert body["stats"]["average_band_last5"] == 5.9
+        assert body["stats"]["valid_band_sample"] == 5
         by_id = {row["id"]: row for row in body["recent_essays"]}
         assert by_id["e-blind"]["writing_feedback"] == []
+        assert by_id["e-blind-tail"]["writing_feedback"] == []
         assert by_id["e-reviewed"]["writing_feedback"] == [{"overall_band_score": 7.0}]
         assert by_id["e-reg"]["writing_feedback"] == [{"overall_band_score": 6.0}]

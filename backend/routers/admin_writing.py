@@ -543,9 +543,15 @@ def _restore_blind_redacted_prose(submitted: dict, original: dict, redacted: dic
     """Restore DB prose/trajectory fields stripped by blind redaction when unmodified on save."""
     if submitted.get("bandTrajectoryAnalysis") is None and original.get("bandTrajectoryAnalysis") is not None:
         submitted["bandTrajectoryAnalysis"] = copy.deepcopy(original["bandTrajectoryAnalysis"])
-    for key in ("overallBandScoreSummary", "keyTakeaways", "nextSteps", "improvedEssay"):
+    if (
+        "overallBandScoreSummary" in original
+        and "overallBandScoreSummary" in redacted
+        and submitted.get("overallBandScoreSummary") == redacted.get("overallBandScoreSummary")
+    ):
+        submitted["overallBandScoreSummary"] = copy.deepcopy(original["overallBandScoreSummary"])
+    for key in ("keyTakeaways", "nextSteps", "improvedEssay"):
         if key in original and key in redacted and submitted.get(key) == redacted.get(key):
-            submitted[key] = copy.deepcopy(original[key])
+            submitted[key] = essay_service._redact_prose_tree(original[key])
     orig_criteria = original.get("criteriaFeedback")
     red_criteria = redacted.get("criteriaFeedback")
     sub_criteria = submitted.get("criteriaFeedback")
