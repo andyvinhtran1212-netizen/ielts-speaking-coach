@@ -954,3 +954,11 @@ One `.tsx` source-reading regex in `frontend/tests/admin-classes-progress.test.m
 | Removed assertion | Replacement (exercises HTTP endpoint & UI behavior) |
 |---|---|
 | `test_post_flip_hardening.py`: `inspect.getsource` substring check `_require_curated_admin(authorization)` on `GET /admin/vocabulary/curated-availability` | `test_curated_availability.py` exercises real `TestClient(app)` HTTP gates: `401` unauthenticated, `403` non-admin, and `403 mfa_required` for AAL1 admin without touching schema (`test_staff_guard_inventory.py` also AST-checks guard-first ordering); `200 {"available": false}` with `0` `error_logs` inserts when migrations `234..239` are absent; `503 feature_unavailable` when `_schema_migrations` lookup raises; `curated-availability.test.tsx` verifies `{ available: false }` -> `"Chưa khả dụng"` and `503 feature_unavailable` / malformed shapes -> `"Không kiểm tra được khả dụng"` |
+
+## Course answer report active-time behavioral replacement — 2026-12-07 (K-QA-D5-QID-TESTS / D5(b))
+
+`test_time_totals_come_from_the_SAME_set_as_the_median` in `backend/tests/test_course_answer_report.py` previously asserted `"for a in first.values()" in inspect.getsource(qs.course_answer_report)`. Under `K-QA-D5-QID-TESTS`, `course_answer_report` filters `secs` to `matched_qids` (`{r["qid"] for r in rows}`) so dropped/retired `qid`s no longer inflate `active_sec`/`idle_sec`, and the source-text check was replaced (`TESTPOLICY-0057`) by an executable `_report(...)` behavioral test:
+
+| Removed assertion | Replacement (exercises `course_answer_report`) |
+|---|---|
+| `test_course_answer_report.py`: `inspect.getsource` check `"for a in first.values()"` | `test_time_totals_come_from_the_SAME_set_as_the_median` invokes `_report(...)` with an initial 200s attempt (`q0`), a 300s retry on `q0`, a 5s attempt (`q1`), and a 50s retired-`qid` attempt (`B01-retired`), asserting `answered == 2`, `active_sec == 185` (`IDLE_CUTOFF_SEC=180 + 5`), `idle_sec == 20`, and `median_sec == 200.0` (retries & retired `qid`s excluded) |

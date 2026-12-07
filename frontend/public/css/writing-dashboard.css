@@ -165,7 +165,8 @@ main { position: relative; z-index: 1; }
 .wd-submit-notice.is-success { border-color: var(--av-success); }
 .wd-submit-notice.is-warning { border-color: var(--av-warning); }
 .wd-submit-notice.is-error { border-color: var(--av-error); }
-/* R119: choices for a competing local Writing draft. */
+/* R119: choices for a competing local Writing draft; K-D52-S037 post-submit next steps. */
+.wd-submit-notice__text { margin: 0; }
 .wd-notice-actions {
   display: flex;
   flex-wrap: wrap;
@@ -173,7 +174,9 @@ main { position: relative; z-index: 1; }
 }
 
 .wd-notice-action {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   margin-top: var(--av-space-2);
   min-height: 44px;
   padding: 0 var(--av-space-4);
@@ -183,10 +186,14 @@ main { position: relative; z-index: 1; }
   color: var(--av-primary);
   font: inherit;
   font-weight: 600;
+  text-decoration: none;
   cursor: pointer;
 }
+.wd-notice-action:hover:not(:disabled) { background: var(--av-primary-soft); }
 .wd-notice-action:disabled { opacity: 0.55; cursor: default; }
 .wd-notice-action:focus-visible { outline: 2px solid var(--av-primary); outline-offset: 2px; }
+.wd-notice-action[hidden],
+.wd-notice-action.hidden { display: none; }
 
 
 /* ── Tab nav (Phase 2.3b: Bài giao / Bài đã nộp) ─────────────────── */
@@ -1114,11 +1121,21 @@ body.av-page .hover\:text-white:hover {
   justify-content: center;
   gap: var(--av-space-3);
 }
-.wd-empty__actions a {
+.wd-empty__actions a,
+.wd-empty__actions button {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-height: 44px;
   text-decoration: none;
 }
+.wd-empty__actions .btn-primary:focus-visible,
+.wd-empty__actions .btn-secondary:focus-visible {
+  outline: 2px solid var(--av-primary);
+  outline-offset: 2px;
+}
+.wd-empty__actions [hidden],
+.wd-empty__actions .hidden { display: none; }
 
 
 /* ── Deliverable 1 — reduced-motion guard for the refinement micro-
