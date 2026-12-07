@@ -387,12 +387,14 @@ async def get_dashboard_data(
         })
 
     # ── weak_areas ────────────────────────────────────────────────────────────
-    # The same rule as the admin learner profile (services/grammar_weak_areas).
-    practice_events = await asyncio.to_thread(
-        kp_evidence.get_recent_grammar_practice_events, user_id, t30,
-    )
-    weak_areas = grammar_weak_areas.weak_areas(
-        recs_30, grammar_service.get_article_by_slug, practice_events=practice_events,
+    # The same shared loader as Today (/home) and the admin learner profile.
+    weak_areas, _ = await asyncio.to_thread(
+        grammar_weak_areas.load_weak_areas_for_user,
+        supabase_admin,
+        user_id,
+        now=now,
+        fetch_rows=lambda _since: recs_30,
+        get_article=grammar_service.get_article_by_slug,
     )
 
     # ── recently_viewed ───────────────────────────────────────────────────────
