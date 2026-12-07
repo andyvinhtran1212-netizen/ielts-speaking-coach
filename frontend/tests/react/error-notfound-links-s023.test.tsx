@@ -33,34 +33,69 @@ describe('K-D52-S023: /404 and /error session-aware home links + /help link', ()
     expect(screen.getByRole('link', { name: 'Mở Grammar Wiki' }).getAttribute('href')).toBe('/grammar');
   });
 
-  it('NotFoundCard routes signed-in learners to /home from persisted Supabase token when getSupabase is absent', async () => {
-    localStorage.setItem(STORE_KEY, JSON.stringify({
+  it('NotFoundCard routes signed-in learners to /home from persisted Supabase token and reverts on cross-tab sign-out', async () => {
+    const tokenPayload = JSON.stringify({
       access_token: jwt({ session_id: 'sid-active' }),
       expires_at: Math.floor(Date.now() / 1000) + 3600,
-    }));
+    });
+    localStorage.setItem(STORE_KEY, tokenPayload);
 
     render(<NotFoundCard />);
     await waitFor(() => {
       expect(screen.getByRole('link', { name: 'Về trang chủ' }).getAttribute('href')).toBe('/home');
     });
 
+    // Cross-tab sign-out deletes the Supabase storage entry and dispatches `storage`.
+    localStorage.removeItem(STORE_KEY);
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', {
+        key: STORE_KEY,
+        oldValue: tokenPayload,
+        newValue: null,
+        storageArea: window.localStorage,
+      }));
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: 'Về trang chủ' }).getAttribute('href')).toBe('/');
+    });
+
+    // Same-tab explicit sign-out event also resets to `/`.
+    localStorage.setItem(STORE_KEY, tokenPayload);
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: STORE_KEY, newValue: tokenPayload, storageArea: window.localStorage }));
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: 'Về trang chủ' }).getAttribute('href')).toBe('/home');
+    });
     act(() => {
       document.dispatchEvent(new CustomEvent('av-chrome-signed-out'));
     });
     expect(screen.getByRole('link', { name: 'Về trang chủ' }).getAttribute('href')).toBe('/');
   });
 
-  it('NotFoundCard ignores expired tokens and signed-out tab sessions', async () => {
+  it('NotFoundCard ignores user-only payloads, tokens missing expiry, expired tokens, and signed-out tab sessions', async () => {
+    localStorage.setItem(STORE_KEY, JSON.stringify({ user: { id: 'u-without-token' } }));
+    const userOnlyView = render(<NotFoundCard />);
+    await act(async () => {});
+    expect(screen.getByRole('link', { name: 'Về trang chủ' }).getAttribute('href')).toBe('/');
+    userOnlyView.unmount();
+
+    localStorage.setItem(STORE_KEY, JSON.stringify({ access_token: jwt({ session_id: 'sid-no-exp' }) }));
+    const noExpiryView = render(<NotFoundCard />);
+    await act(async () => {});
+    expect(screen.getByRole('link', { name: 'Về trang chủ' }).getAttribute('href')).toBe('/');
+    noExpiryView.unmount();
+
     localStorage.setItem(STORE_KEY, JSON.stringify({
       access_token: jwt({ session_id: 'sid-ended' }),
       expires_at: Math.floor(Date.now() / 1000) + 3600,
     }));
     sessionStorage.setItem(SIGNED_OUT_SESSION_KEY, 'sid-ended');
 
-    const first = render(<NotFoundCard />);
+    const signedOutView = render(<NotFoundCard />);
     await act(async () => {});
     expect(screen.getByRole('link', { name: 'Về trang chủ' }).getAttribute('href')).toBe('/');
-    first.unmount();
+    signedOutView.unmount();
 
     sessionStorage.clear();
     localStorage.setItem(STORE_KEY, JSON.stringify({

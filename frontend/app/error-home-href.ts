@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 
-import { isSignedOutSession } from '@/lib/auth/sign-out-state.mjs';
+import { isSignedOutSession, SIGNED_OUT_SESSION_KEY } from '@/lib/auth/sign-out-state.mjs';
 
 export type ErrorHomeHref = '/' | '/home';
 
@@ -24,35 +24,41 @@ function safeLocalStorage(): Storage | null {
   }
 }
 
-function jwtExpired(accessToken: string, nowMs: number): boolean {
+function parseJwtExpSeconds(accessToken: string): number | null {
   try {
     const payload = accessToken.split('.')[1];
-    if (!payload) return false;
+    if (!payload) return null;
     const claims = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
-    return typeof claims.exp === 'number' && claims.exp > 0 && claims.exp * 1000 <= nowMs;
+    return typeof claims.exp === 'number' && Number.isFinite(claims.exp) && claims.exp > 0
+      ? claims.exp
+      : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
 function isUsableSession(
-  candidate: { access_token?: unknown; expires_at?: unknown; user?: unknown } | null | undefined,
+  candidate: { access_token?: unknown; expires_at?: unknown } | null | undefined,
   tabStore: Storage | null,
+  { requireExplicitExpiry }: { requireExplicitExpiry: boolean },
   nowMs = Date.now(),
 ): boolean {
   if (!candidate || typeof candidate !== 'object') return false;
   const token = typeof candidate.access_token === 'string' && candidate.access_token.trim()
     ? candidate.access_token.trim()
     : null;
-  if (token) {
-    if (isSignedOutSession(token, tabStore)) return false;
-    if (typeof candidate.expires_at === 'number' && candidate.expires_at > 0 && candidate.expires_at * 1000 <= nowMs) {
-      return false;
-    }
-    if (jwtExpired(token, nowMs)) return false;
-    return true;
-  }
-  return Boolean(candidate.user);
+  if (!token || isSignedOutSession(token, tabStore)) return false;
+
+  const expiresAt = typeof candidate.expires_at === 'number' && Number.isFinite(candidate.expires_at) && candidate.expires_at > 0
+    ? candidate.expires_at
+    : null;
+  const jwtExp = parseJwtExpSeconds(token);
+
+  if (expiresAt !== null && expiresAt * 1000 <= nowMs) return false;
+  if (jwtExp !== null && jwtExp * 1000 <= nowMs) return false;
+  if (requireExplicitExpiry && expiresAt === null && jwtExp === null) return false;
+
+  return true;
 }
 
 function hasPersistedSupabaseSession(tabStore: Storage | null, store: Storage | null): boolean {
@@ -65,11 +71,14 @@ function hasPersistedSupabaseSession(tabStore: Storage | null, store: Storage | 
       if (!raw) continue;
       try {
         const parsed = JSON.parse(raw);
-        if (isUsableSession(parsed, tabStore) || isUsableSession(parsed?.currentSession, tabStore)) {
+        if (
+          isUsableSession(parsed, tabStore, { requireExplicitExpiry: true }) ||
+          isUsableSession(parsed?.currentSession, tabStore, { requireExplicitExpiry: true })
+        ) {
           return true;
         }
       } catch {
-        // Ignore malformed storage entries.
+        // Ignore malformed storage entries and stay safe on '/'.
       }
     }
   } catch {
@@ -90,7 +99,7 @@ export async function detectSignedInSession(): Promise<boolean> {
   if (sb?.auth?.getSession) {
     try {
       const result = await sb.auth.getSession();
-      return isUsableSession(result?.data?.session ?? null, tabStore);
+      return isUsableSession(result?.data?.session ?? null, tabStore, { requireExplicitExpiry: false });
     } catch {
       return false;
     }
@@ -104,28 +113,46 @@ export function useSessionHomeHref(): ErrorHomeHref {
 
   useEffect(() => {
     let disposed = false;
+    let checkSeq = 0;
     const tabStore = safeSessionStorage();
 
-    void detectSignedInSession().then((signedIn) => {
-      if (!disposed && signedIn) setHomeHref('/home');
-    });
+    const syncSession = () => {
+      const seq = ++checkSeq;
+      void detectSignedInSession().then((signedIn) => {
+        if (!disposed && seq === checkSeq) setHomeHref(signedIn ? '/home' : '/');
+      });
+    };
+
+    syncSession();
 
     const onSignedOut = () => {
+      checkSeq += 1;
       if (!disposed) setHomeHref('/');
     };
     document.addEventListener('av-chrome-signed-out', onSignedOut);
 
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || SUPABASE_AUTH_TOKEN_KEY.test(event.key) || event.key === SIGNED_OUT_SESSION_KEY) {
+        syncSession();
+      }
+    };
+    window.addEventListener('storage', onStorage);
+
     const getSb = (window as { getSupabase?: () => any }).getSupabase;
     const sb = typeof getSb === 'function' ? getSb() : null;
     const sub = sb?.auth?.onAuthStateChange?.((_event: string, session: any) => {
+      checkSeq += 1;
       if (!disposed) {
-        setHomeHref(isUsableSession(session ?? null, tabStore) ? '/home' : '/');
+        setHomeHref(
+          isUsableSession(session ?? null, tabStore, { requireExplicitExpiry: false }) ? '/home' : '/',
+        );
       }
     });
 
     return () => {
       disposed = true;
       document.removeEventListener('av-chrome-signed-out', onSignedOut);
+      window.removeEventListener('storage', onStorage);
       sub?.data?.subscription?.unsubscribe?.();
     };
   }, []);
