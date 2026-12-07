@@ -326,17 +326,24 @@ def test_list_sessions_enriches_full_test_p1_id_and_redacts_sealed_sittings(monk
         def execute(self):
             self._db.queries.append({"table": self._table, "eq": list(self._eq), "in": list(self._in)})
             if self._table == "mock_exam_sittings":
-                rows = list(self._db.sitting_rows)
+                rows = [dict(r) for r in self._db.sitting_rows]
+                for col, vals in self._in:
+                    rows = [r for r in rows if r.get(col) in vals]
+                count = len(rows)
+            elif self._table == "questions":
+                if self._db.fail_questions:
+                    raise RuntimeError("questions unavailable")
+                rows = [dict(r) for r in self._db.question_rows]
                 for col, vals in self._in:
                     rows = [r for r in rows if r.get(col) in vals]
                 count = len(rows)
             elif self._db.calls == 0:
                 self._db.calls += 1
-                rows = list(self._rows)
+                rows = [dict(r) for r in self._rows]
                 count = len(rows)
             else:
                 self._db.calls += 1
-                rows = list(self._db.extra_rows)
+                rows = [dict(r) for r in self._db.extra_rows]
                 for col, val in self._eq:
                     rows = [r for r in rows if r.get(col) == val]
                 for col, vals in self._in:
@@ -352,40 +359,57 @@ def test_list_sessions_enriches_full_test_p1_id_and_redacts_sealed_sittings(monk
             return r
 
     class _MultiClient:
-        def __init__(self, page_rows, extra_rows, sitting_rows):
+        def __init__(self, page_rows, extra_rows, sitting_rows, question_rows, *, fail_questions=False):
             self.page_rows = page_rows
             self.extra_rows = extra_rows
             self.sitting_rows = sitting_rows
+            self.question_rows = question_rows
+            self.fail_questions = fail_questions
             self.calls = 0
             self.queries = []
 
         def table(self, name):
             return _MultiQueryBuilder(self, name, self.page_rows)
 
+    def _q_rows(p1, p2, p3, counts=(9, 1, 5)):
+        return (
+            [{"session_id": p1} for _ in range(counts[0])]
+            + [{"session_id": p2} for _ in range(counts[1])]
+            + [{"session_id": p3} for _ in range(counts[2])]
+        )
+
     page_rows = [
         {
             "id": "p1-same", "user_id": "user-uuid-test", "mode": "test_full", "part": 1,
-            "full_test_attempt_id": "att-same", "status": "completed", "overall_band": 6.0,
+            "sitting_id": None, "full_test_attempt_id": "att-same", "status": "completed", "overall_band": 6.0,
         },
         {
             "id": "p2-same", "user_id": "user-uuid-test", "mode": "test_full", "part": 2,
-            "full_test_attempt_id": "att-same", "status": "completed", "overall_band": 6.5,
+            "sitting_id": None, "full_test_attempt_id": "att-same", "status": "completed", "overall_band": 6.5,
         },
         {
             "id": "p3-same", "user_id": "user-uuid-test", "mode": "test_full", "part": 3,
-            "full_test_attempt_id": "att-same", "status": "completed", "overall_band": 6.5,
+            "sitting_id": None, "full_test_attempt_id": "att-same", "status": "completed", "overall_band": 6.5,
         },
         {
             "id": "p3-other-page", "user_id": "user-uuid-test", "mode": "test_full", "part": 3,
-            "full_test_attempt_id": "att-other", "status": "completed", "overall_band": 7.5,
+            "sitting_id": None, "full_test_attempt_id": "att-other", "status": "completed", "overall_band": 7.5,
+        },
+        {
+            "id": "p3-incomplete-q", "user_id": "user-uuid-test", "mode": "test_full", "part": 3,
+            "sitting_id": None, "full_test_attempt_id": "att-incomplete-q", "status": "completed", "overall_band": 7.0,
+        },
+        {
+            "id": "p3-mismatch-sit", "user_id": "user-uuid-test", "mode": "test_full", "part": 3,
+            "sitting_id": None, "full_test_attempt_id": "att-mismatch-sit", "status": "completed", "overall_band": 7.0,
         },
         {
             "id": "legacy-p1", "user_id": "user-uuid-test", "mode": "test_full", "part": 1,
-            "full_test_attempt_id": None, "status": "completed", "overall_band": 6.0,
+            "sitting_id": None, "full_test_attempt_id": None, "status": "completed", "overall_band": 6.0,
         },
         {
             "id": "partial-p1", "user_id": "user-uuid-test", "mode": "test_full", "part": 1,
-            "full_test_attempt_id": "att-single", "status": "completed", "overall_band": 6.5,
+            "sitting_id": None, "full_test_attempt_id": "att-single", "status": "completed", "overall_band": 6.5,
         },
         {
             "id": "mock-sealed-p1", "user_id": "user-uuid-test", "mode": "test_full", "part": 1,
@@ -404,20 +428,32 @@ def test_list_sessions_enriches_full_test_p1_id_and_redacts_sealed_sittings(monk
         },
     ]
     extra_rows = [
-        {"id": "p1-other-page", "user_id": "user-uuid-test", "mode": "test_full", "part": 1, "full_test_attempt_id": "att-other"},
-        {"id": "p2-other-page", "user_id": "user-uuid-test", "mode": "test_full", "part": 2, "full_test_attempt_id": "att-other"},
-        {"id": "p3-other-page", "user_id": "user-uuid-test", "mode": "test_full", "part": 3, "full_test_attempt_id": "att-other"},
-        {"id": "partial-p1", "user_id": "user-uuid-test", "mode": "test_full", "part": 1, "full_test_attempt_id": "att-single"},
+        {"id": "p1-other-page", "user_id": "user-uuid-test", "mode": "test_full", "part": 1, "sitting_id": None, "full_test_attempt_id": "att-other"},
+        {"id": "p2-other-page", "user_id": "user-uuid-test", "mode": "test_full", "part": 2, "sitting_id": None, "full_test_attempt_id": "att-other"},
+        {"id": "p3-other-page", "user_id": "user-uuid-test", "mode": "test_full", "part": 3, "sitting_id": None, "full_test_attempt_id": "att-other"},
+        {"id": "p1-incomplete-q", "user_id": "user-uuid-test", "mode": "test_full", "part": 1, "sitting_id": None, "full_test_attempt_id": "att-incomplete-q"},
+        {"id": "p2-incomplete-q", "user_id": "user-uuid-test", "mode": "test_full", "part": 2, "sitting_id": None, "full_test_attempt_id": "att-incomplete-q"},
+        {"id": "p3-incomplete-q", "user_id": "user-uuid-test", "mode": "test_full", "part": 3, "sitting_id": None, "full_test_attempt_id": "att-incomplete-q"},
+        {"id": "p1-mismatch-sit", "user_id": "user-uuid-test", "mode": "test_full", "part": 1, "sitting_id": "sit-diff", "full_test_attempt_id": "att-mismatch-sit"},
+        {"id": "p2-mismatch-sit", "user_id": "user-uuid-test", "mode": "test_full", "part": 2, "sitting_id": None, "full_test_attempt_id": "att-mismatch-sit"},
+        {"id": "p3-mismatch-sit", "user_id": "user-uuid-test", "mode": "test_full", "part": 3, "sitting_id": None, "full_test_attempt_id": "att-mismatch-sit"},
+        {"id": "partial-p1", "user_id": "user-uuid-test", "mode": "test_full", "part": 1, "sitting_id": None, "full_test_attempt_id": "att-single"},
     ]
     sitting_rows = [
         {"id": "sit-sealed", "sealed": True},
         {"id": "sit-open", "sealed": False},
     ]
+    question_rows = (
+        _q_rows("p1-same", "p2-same", "p3-same", (9, 1, 5))
+        + _q_rows("p1-other-page", "p2-other-page", "p3-other-page", (9, 1, 5))
+        + _q_rows("p1-incomplete-q", "p2-incomplete-q", "p3-incomplete-q", (9, 1, 4))
+        + _q_rows("p1-mismatch-sit", "p2-mismatch-sit", "p3-mismatch-sit", (9, 1, 5))
+    )
 
     async def _fake_user(_authz):
         return {"id": "user-uuid-test"}
 
-    client = _MultiClient(page_rows, extra_rows, sitting_rows)
+    client = _MultiClient(page_rows, extra_rows, sitting_rows, question_rows)
     monkeypatch.setattr(sessions_module, "get_supabase_user", _fake_user)
     monkeypatch.setattr(sessions_module, "supabase_admin", client)
     monkeypatch.setattr(mock_exam_service, "supabase_admin", client)
@@ -432,11 +468,28 @@ def test_list_sessions_enriches_full_test_p1_id_and_redacts_sealed_sittings(monk
     # Cross-page complete 3-part attempt resolves Part 1 via batch lookup
     assert by_id["p3-other-page"]["full_test_p1_id"] == "p1-other-page"
     assert by_id["p3-other-page"]["full_test_complete"] is True
+    # 3 session rows with incomplete (9/1/4) questions or mismatched sitting_id stay incomplete -> /result?id=
+    assert by_id["p3-incomplete-q"]["full_test_complete"] is False
+    assert "full_test_p1_id" not in by_id["p3-incomplete-q"]
+    assert by_id["p3-mismatch-sit"]["full_test_complete"] is False
+    assert "full_test_p1_id" not in by_id["p3-mismatch-sit"]
+    # Batched questions query: 1 query total (no N+1)
+    q_queries = [q for q in client.queries if q["table"] == "questions"]
+    assert len(q_queries) == 1
     # Legacy Part 1 (no full_test_attempt_id) and partial backfill (only Part 1) stay incomplete
     assert by_id["legacy-p1"]["full_test_complete"] is False
     assert "full_test_p1_id" not in by_id["legacy-p1"]
     assert by_id["partial-p1"]["full_test_complete"] is False
     assert "full_test_p1_id" not in by_id["partial-p1"]
+
+    # Fail-closed when questions lookup raises
+    err_client = _MultiClient(page_rows, extra_rows, sitting_rows, question_rows, fail_questions=True)
+    monkeypatch.setattr(sessions_module, "supabase_admin", err_client)
+    monkeypatch.setattr(mock_exam_service, "supabase_admin", err_client)
+    err_out = _call(page=1)
+    err_by_id = {row["id"]: row for row in err_out["sessions"]}
+    assert err_by_id["p1-same"]["full_test_complete"] is False
+    assert "full_test_p1_id" not in err_by_id["p1-same"]
 
     # Batched seal check: exactly 1 query to mock_exam_sittings for all 3 sitting IDs
     sitting_queries = [q for q in client.queries if q["table"] == "mock_exam_sittings"]

@@ -1044,22 +1044,65 @@ def test_speaking_card_returns_last_session_id_and_url_by_state(fake_db, aggrega
     assert mixed_speaking["last_session_status"] == "completed"
     assert mixed_speaking["last_session_url"] == f"/result?id={self_practice_id}"
 
-    # Complete 3-part test_full where Part 3 is latest -> routes to /speaking/full-test/result?session_id=<p1>
+    # Complete 3-part test_full (with 9/1/5 questions and matching sitting_id=None) where Part 3 is latest
+    # -> routes to /speaking/full-test/result?session_id=<p1>
     full_user = str(uuid4())
     att_full = str(uuid4())
     p1_id, p2_id, p3_id = str(uuid4()), str(uuid4()), str(uuid4())
-    for part_num, sid, mins in ((1, p1_id, 10), (2, p2_id, 5), (3, p3_id, 1)):
+    fake_db.tables.setdefault("questions", [])
+    for part_num, sid, mins, q_count in ((1, p1_id, 10, 9), (2, p2_id, 5, 1), (3, p3_id, 1, 5)):
         fake_db.tables["sessions"].append({
             "id": sid, "user_id": full_user,
             "started_at": (datetime.now(timezone.utc) - timedelta(minutes=mins)).isoformat(),
             "overall_band": 7.0, "status": "completed",
-            "mode": "test_full", "part": part_num, "full_test_attempt_id": att_full,
+            "mode": "test_full", "part": part_num, "sitting_id": None, "full_test_attempt_id": att_full,
         })
+        fake_db.tables["questions"].extend({"session_id": sid} for _ in range(q_count))
     full_speaking = aggregator.get_home_summary(
         fake_db, full_user, name="F", email="f@x.com",
     )["skills"]["speaking"]
     assert full_speaking["last_session_id"] == p1_id
     assert full_speaking["last_session_url"] == f"/speaking/full-test/result?session_id={p1_id}"
+
+    # 3-part test_full with incomplete persisted questions (9/1/4) -> falls back to /result?id=<p3_id>
+    inc_q_user = str(uuid4())
+    att_inc_q = str(uuid4())
+    iq1, iq2, iq3 = str(uuid4()), str(uuid4()), str(uuid4())
+    for part_num, sid, mins, q_count in ((1, iq1, 10, 9), (2, iq2, 5, 1), (3, iq3, 1, 4)):
+        fake_db.tables["sessions"].append({
+            "id": sid, "user_id": inc_q_user,
+            "started_at": (datetime.now(timezone.utc) - timedelta(minutes=mins)).isoformat(),
+            "overall_band": 7.0, "status": "completed",
+            "mode": "test_full", "part": part_num, "sitting_id": None, "full_test_attempt_id": att_inc_q,
+        })
+        fake_db.tables["questions"].extend({"session_id": sid} for _ in range(q_count))
+    inc_q_speaking = aggregator.get_home_summary(
+        fake_db, inc_q_user, name="IQ", email="iq@x.com",
+    )["skills"]["speaking"]
+    assert inc_q_speaking["last_session_id"] == iq3
+    assert inc_q_speaking["last_session_url"] == f"/result?id={iq3}"
+
+    # 3-part test_full with mismatched sitting_id across siblings -> falls back to /result?id=<p3_id>
+    mismatch_user = str(uuid4())
+    att_mismatch = str(uuid4())
+    m1, m2, m3 = str(uuid4()), str(uuid4()), str(uuid4())
+    for part_num, sid, mins, q_count, sit in (
+        (1, m1, 10, 9, "sit-other"),
+        (2, m2, 5, 1, None),
+        (3, m3, 1, 5, None),
+    ):
+        fake_db.tables["sessions"].append({
+            "id": sid, "user_id": mismatch_user,
+            "started_at": (datetime.now(timezone.utc) - timedelta(minutes=mins)).isoformat(),
+            "overall_band": 7.0, "status": "completed",
+            "mode": "test_full", "part": part_num, "sitting_id": sit, "full_test_attempt_id": att_mismatch,
+        })
+        fake_db.tables["questions"].extend({"session_id": sid} for _ in range(q_count))
+    mismatch_speaking = aggregator.get_home_summary(
+        fake_db, mismatch_user, name="MS", email="ms@x.com",
+    )["skills"]["speaking"]
+    assert mismatch_speaking["last_session_id"] == m3
+    assert mismatch_speaking["last_session_url"] == f"/result?id={m3}"
 
     # Legacy test_full Part 1 (no full_test_attempt_id) and partial backfill (<3 parts) -> /result?id=<id>
     legacy_user = str(uuid4())
