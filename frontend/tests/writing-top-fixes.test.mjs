@@ -175,6 +175,32 @@ describe('writingTopFixes (G12-B0a / PC-J382 R3)', () => {
     ]);
   });
 
+  test('matches quotes with backend grounding parity (edge punctuation, Unicode hyphens, zero-width/soft-hyphen, NFKC)', () => {
+    assert.deepEqual(writingTopFixes({
+      mistakeAnalysis: [mistake('Subject-verb agreement', 'GRA', { original: 'save time.' })],
+    }, 'It save time, so learners progress.'), [
+      { kind: 'mistake', title: 'Subject-verb agreement', detail: 'fix Subject-verb agreement', example: 'save time.', count: 1 },
+    ]);
+
+    assert.deepEqual(writingTopFixes({
+      mistakeAnalysis: [mistake('Compound', 'LR', { original: 'well-known' })],
+    }, 'A well\u2011known issue in cities.'), [
+      { kind: 'mistake', title: 'Compound', detail: 'fix Compound', example: 'well-known', count: 1 },
+    ]);
+
+    assert.deepEqual(writingTopFixes({
+      mistakeAnalysis: [mistake('Spelling', 'LR', { original: 'e-mail' })],
+    }, 'Sending e\u2010mail daily.'), [
+      { kind: 'mistake', title: 'Spelling', detail: 'fix Spelling', example: 'e-mail', count: 1 },
+    ]);
+
+    assert.deepEqual(writingTopFixes({
+      mistakeAnalysis: [mistake('Word choice', 'LR', { original: 'ﬁrst\u200b step' })],
+    }, 'The \ufefffirst\u00ad step matters.'), [
+      { kind: 'mistake', title: 'Word choice', detail: 'fix Word choice', example: 'ﬁrst\u200b step', count: 1 },
+    ]);
+  });
+
   test('skips empty quotes, empty titles and non-object entries', () => {
     const essay = 'orig Tense in the essay.';
     const fixes = writingTopFixes({

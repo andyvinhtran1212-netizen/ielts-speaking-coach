@@ -1,8 +1,8 @@
 import { writingTopFixes } from '@/lib/writing-result-model.mjs';
 
-type TopFix = { kind: 'mistake' | 'area'; title: string; detail: string; example?: string; count: number };
+type TopFix = { kind: 'mistake'; title: string; detail: string; example?: string; count: number };
 
-// R3 — "N việc cần sửa trước" (CM-TEXT 30/10). Band-free on purpose, so it
+// R3 / G12-B0a — "N việc cần sửa trước" (CM-TEXT 30/10). Band-free on purpose, so it
 // also renders when the instructor hides scores.
 export function WritingTopFixes({ feedbackJson, essayText, mistakesTabLabel, linkFor }: {
   feedbackJson: unknown;
@@ -22,7 +22,7 @@ export function WritingTopFixes({ feedbackJson, essayText, mistakesTabLabel, lin
           const link = linkFor ? linkFor(fix) : null;
           return (
           <li className="top-fixes__item" key={index}>
-            <p className="top-fixes__kind">{fix.kind === 'mistake' ? 'Lỗi cần sửa' : 'Cần cải thiện'}</p>
+            <p className="top-fixes__kind">Lỗi cần sửa</p>
             <p className="top-fixes__title">
               {fix.title}
               {fix.count > 1 ? <span className="top-fixes__count"> ({fix.count} chỗ)</span> : null}
