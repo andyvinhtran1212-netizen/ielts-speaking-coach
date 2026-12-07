@@ -222,3 +222,78 @@ def test_http_lost_ack_reconciles_owned_receipt_after_scope_revocation_without_n
     assert len(receipt_reads) == reads_before_foreign
     fail_receipt_reads = True
     assert client.post(url, headers={"Authorization": "Bearer owner"}, json=payload).status_code == 503
+
+
+def test_session_start_card_ids_validation_and_scoping(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from models.vocabulary_sets import SessionStart
+
+    card_b = {**CARD, "id": str(uuid4()), "headword": "retain", "gloss_vi": "giữ lại", "example": "We retain knowledge."}
+    foreign_id = str(uuid4())
+    set_id = str(uuid4())
+    with pytest.raises(ValueError):
+        SessionStart(client_id=uuid4(), mode="learn", card_ids=[])
+    with pytest.raises(ValueError):
+        dup = uuid4()
+        SessionStart(client_id=uuid4(), mode="learn", card_ids=[dup, dup])
+
+    saved_sessions = {}
+    rpc_calls = []
+    class Table:
+        def __init__(self, table): self.table = table; self.filters = {}
+        def select(self, *_): return self
+        def eq(self, key, value): self.filters[key] = value; return self
+        def limit(self, *_): return self
+        def execute(self):
+            if self.table == "vocabulary_set_sessions":
+                sid = self.filters.get("id")
+                return SimpleNamespace(data=[saved_sessions[sid]] if sid in saved_sessions else [])
+            return SimpleNamespace(data=[])
+    async def auth(header): return {"id": header.removeprefix("Bearer ")}
+    monkeypatch.setattr(routes, "db", SimpleNamespace(table=Table))
+    monkeypatch.setattr(routes, "get_supabase_user", auth)
+    monkeypatch.setattr(routes, "block_new_work", lambda: None)
+    monkeypatch.setattr(svc, "get_set", lambda db, sid, uid: {"id": sid, "published_revision": 2})
+    monkeypatch.setattr(svc, "revision", lambda db, row: {"cards": [CARD, card_b]})
+    def fake_rpc(db, name, args):
+        rpc_calls.append(deepcopy(args))
+        saved = {
+            "id": args["p_id"], "user_id": args["p_user"], "set_id": args["p_set"],
+            "revision": args["p_revision"], "title": "Class set", "mode": args["p_mode"],
+            "start_payload": args["p_payload"], "items": args["p_items"], "answers": [], "completed": False,
+        }
+        saved_sessions[args["p_id"]] = saved
+        return saved
+    monkeypatch.setattr(svc, "rpc", fake_rpc)
+    app = FastAPI(); app.include_router(routes.router)
+    client = TestClient(app)
+
+    cid = str(uuid4())
+    # Default start_payload sets card_ids to None matching SessionStart.model_dump
+    default_cid = str(uuid4())
+    default_res = client.post(f"/api/vocabulary-sets/{set_id}/sessions", headers={"Authorization": "Bearer owner"},
+                              json={"client_id": default_cid, "mode": "learn", "review_only": False})
+    assert default_res.status_code == 200
+    assert rpc_calls[0]["p_payload"]["card_ids"] is None
+
+    # Wrong-word review scopes strictly to published revision cards, ignoring foreign_id
+    res = client.post(f"/api/vocabulary-sets/{set_id}/sessions", headers={"Authorization": "Bearer owner"},
+                      json={"client_id": cid, "mode": "learn", "review_only": False, "card_ids": [card_b["id"], foreign_id]})
+    assert res.status_code == 200
+    assert [i["card_id"] for i in res.json()["items"]] == [card_b["id"]]
+    assert rpc_calls[1]["p_payload"]["card_ids"] == [card_b["id"], foreign_id]
+
+    # Idempotent replay with same client_id & payload succeeds without another RPC
+    replay = client.post(f"/api/vocabulary-sets/{set_id}/sessions", headers={"Authorization": "Bearer owner"},
+                         json={"client_id": cid, "mode": "learn", "review_only": False, "card_ids": [card_b["id"], foreign_id]})
+    assert replay.status_code == 200
+    assert len(rpc_calls) == 2
+
+    # Replay with altered card_ids conflicts
+    assert client.post(f"/api/vocabulary-sets/{set_id}/sessions", headers={"Authorization": "Bearer owner"},
+                       json={"client_id": cid, "mode": "learn", "review_only": False, "card_ids": [CARD["id"]]}).status_code == 409
+
+    # Non-member card IDs only fail closed with 422
+    assert client.post(f"/api/vocabulary-sets/{set_id}/sessions", headers={"Authorization": "Bearer owner"},
+                       json={"client_id": str(uuid4()), "mode": "learn", "review_only": False, "card_ids": [foreign_id]}).status_code == 422

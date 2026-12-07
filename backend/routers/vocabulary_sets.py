@@ -171,6 +171,11 @@ async def start(set_id: UUID, body: SessionStart, authorization: str | None = He
             return svc.session_out(saved)
         block_new_work()  # FR-016: a replay of the same client_id (above) is running work; this is NEW
         cards = svc.revision(db, row)["cards"]
+        if body.card_ids is not None:
+            wanted = {str(cid) for cid in body.card_ids}
+            cards = [c for c in cards if c["id"] in wanted]
+            if not cards:
+                raise HTTPException(422, "Các từ đã chọn không còn trong bản xuất bản hiện tại của bộ từ.")
         if body.review_only:
             now = datetime.now(timezone.utc)
             due = {p["card_id"] for p in svc.progress_rows(db, user["id"], [c["id"] for c in cards])

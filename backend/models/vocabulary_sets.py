@@ -125,6 +125,13 @@ class SessionStart(StrictModel):
     client_id: UUID
     mode: Mode
     review_only: bool = False
+    card_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def unique_card_ids(self):
+        if self.card_ids is not None and len(set(self.card_ids)) != len(self.card_ids):
+            raise ValueError("Danh sách từ ôn lại không được trùng lặp.")
+        return self
 
 
 class StudyItem(StrictModel):

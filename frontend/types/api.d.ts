@@ -26167,6 +26167,8 @@ export interface components {
              * @default false
              */
             review_only: boolean;
+            /** Card Ids */
+            card_ids?: string[] | null;
         };
         /** SessionStatsResponse */
         SessionStatsResponse: {
