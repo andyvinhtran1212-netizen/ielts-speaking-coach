@@ -514,7 +514,7 @@ function PassagePane({ passage, mode, highlight, evidenceQuestion, webExplanatio
 
   const accessReason = (webExplanationAccess as { reason?: string } | null)?.reason;
   const hasTranslation = Boolean(String(passage?.translation_vi || '').trim());
-  const showTranslationTab = !(accessReason === 'content_release_gates_blocked' && !hasTranslation);
+  const showTranslationTab = hasTranslation || accessReason === 'cohort_membership_required';
   const effectiveMode: PassageMode = mode === 'translation' && !showTranslationTab ? 'original' : mode;
 
   return <section className={`exam-passage${evidenceQuestion !== null ? ' rr-evidence-mode' : ''}`} id="rr-passage-pane" aria-label="Đoạn văn">

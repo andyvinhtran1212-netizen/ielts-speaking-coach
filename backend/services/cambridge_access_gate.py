@@ -301,6 +301,36 @@ def _has_explicit_approval_proof(solution: Any) -> bool:
     )
 
 
+_ADMIN_WITHHELD_APPROVED_PAPER_REASONS = frozenset({
+    "disabled_by_admin",
+    "waiting_for_admin_result_release",
+    "waiting_for_admin_explanation_release",
+    "post_test_capture_required",
+})
+
+
+def _has_paper_or_passage_translation_approval(
+    web_access: dict | None,
+    paper_row: dict | None,
+    passage: dict | None,
+) -> bool:
+    """True only when translation visibility has paper-level or passage-level approval proof."""
+    if isinstance(web_access, dict):
+        if web_access.get("allowed") is True:
+            return True
+        if (
+            web_access.get("allowed") is False
+            and web_access.get("reason") in _ADMIN_WITHHELD_APPROVED_PAPER_REASONS
+        ):
+            return True
+    if _has_explicit_approval_proof(paper_row) or _has_explicit_approval_proof((paper_row or {}).get("metadata")):
+        return True
+    if isinstance(passage, dict):
+        if _has_explicit_approval_proof(passage) or _has_explicit_approval_proof(passage.get("metadata")):
+            return True
+    return False
+
+
 def _strip_passage_translations(passages: list[dict] | None) -> bool:
     stripped = False
     for passage in passages or []:
@@ -352,18 +382,18 @@ def apply_cambridge_review_gate(
             "content_version": web_access.get("content_version") if isinstance(web_access, dict) else None,
         }
 
-    # Active or ended cohort: honor paper-level release policy FIRST, then per-item approval proof.
+    # Active or ended cohort: paper/passage-level translation approval is separate from
+    # per-item fallback approval (D-061). Default-deny translations when paper/passage proof
+    # is missing, including content_version_unavailable and item-only fallback approvals.
+    for passage in passages or []:
+        if isinstance(passage, dict) and not _has_paper_or_passage_translation_approval(
+            web_access, paper_row, passage,
+        ):
+            _strip_passage_translations([passage])
+
     paper_web_approved = isinstance(web_access, dict) and web_access.get("allowed") is True
     paper_web_blocked = isinstance(web_access, dict) and web_access.get("allowed") is False
-    paper_web_unapproved = (
-        paper_web_blocked
-        and web_access.get("reason") == "content_release_gates_blocked"
-    )
-    if paper_web_unapproved:
-        _strip_passage_translations(passages)
-
     stripped_any = False
-    any_explicit_item = False
     for item in review:
         if not isinstance(item, dict):
             continue
@@ -373,9 +403,7 @@ def apply_cambridge_review_gate(
             if not _has_explicit_approval_proof(item.get("solution")):
                 _strip_fallback_solutions(skill, item)
         else:
-            if _has_explicit_approval_proof(item.get("solution")):
-                any_explicit_item = True
-            else:
+            if not _has_explicit_approval_proof(item.get("solution")):
                 if (
                     item.get("web_explanation_object")
                     or item.get("explanation")
@@ -385,9 +413,6 @@ def apply_cambridge_review_gate(
                 ):
                     stripped_any = True
                 _strip_item_solutions(skill, item)
-    if not paper_web_approved and not paper_web_blocked and not any_explicit_item:
-        if _strip_passage_translations(passages):
-            stripped_any = True
     if not paper_web_approved and not paper_web_blocked and web_access is None and stripped_any:
         return {
             "has_content": False,

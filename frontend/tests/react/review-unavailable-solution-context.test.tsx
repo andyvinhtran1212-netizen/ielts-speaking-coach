@@ -217,3 +217,21 @@ it('Listening: unapproved Cambridge review shows teacher-review copy without sol
     .toBe('Lời giải của đề này đang được giáo viên duyệt.');
   expect(view.container.textContent).not.toMatch(/máy soạn|\bnháp\b|chưa duyệt/i);
 });
+
+it('Reading: hides Bài dịch tab on content_version_unavailable and fallback item-only reviews without translation_vi', async () => {
+  window.history.replaceState(null, '', '/reading/review?attempt_id=rv02-reading');
+  const dataVer = readingFixture({ has_content: true, allowed: false, reason: 'content_version_unavailable', content_version: 'v99' });
+  getWith.mockResolvedValueOnce(dataVer);
+  const viewVer = render(<ReadingReviewWorkspace />);
+  await screen.findByText(dataVer.title);
+  expect(screen.queryByRole('button', { name: 'Bài dịch' })).toBeNull();
+  expect(viewVer.container.querySelector('#reading-review-q-2 .rr-card__nosol')?.textContent)
+    .toBe('Phiên bản lời giải dành cho bài này chưa sẵn sàng.');
+  viewVer.unmount();
+
+  const dataFallback = readingFixture(null);
+  getWith.mockResolvedValueOnce(dataFallback);
+  const viewFallback = render(<ReadingReviewWorkspace />);
+  await screen.findByText(dataFallback.title);
+  expect(screen.queryByRole('button', { name: 'Bài dịch' })).toBeNull();
+});
