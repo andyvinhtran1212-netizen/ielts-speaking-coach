@@ -599,3 +599,56 @@ def test_m14_route_uses_observed_subdomain():
     }
     learner, _, _ = service._build_reports(session, responses, content)
     assert learner["priorities"][0]["route_id"] == "right"
+
+
+def test_educator_report_omits_band_and_preserves_strengths(monkeypatch):
+    session = {"test_length": "QUICK", "mode": "ENTRY", "module": "GENERAL", "release_id": "r1"}
+    responses = [
+        {
+            "item_id": "q1", "attribute_id": "M01",
+            "process_facet": "P1", "subdomain": "tense",
+            "phase": "BASELINE", "selected_option": 0,
+            "is_correct": True, "assistance_used": False,
+        },
+        {
+            "item_id": "q2", "attribute_id": "M01",
+            "process_facet": "P2", "subdomain": "tense",
+            "phase": "BASELINE", "selected_option": 0,
+            "is_correct": True, "assistance_used": False,
+        },
+        {
+            "item_id": "q3", "attribute_id": "M01",
+            "process_facet": "P3", "subdomain": "tense",
+            "phase": "BASELINE", "selected_option": 0,
+            "is_correct": True, "assistance_used": False,
+        },
+    ]
+    content = {
+        "learner_copy": {"M01": {"learner_title_vi": "Thì cơ bản"}},
+        "route_by_attribute": {},
+    }
+    _learner, educator, _ = service._build_reports(session, responses, content)
+    assert educator["calibration_note"] == "Bài này giúp giáo viên xếp lớp, không phải điểm IELTS."
+    assert "band" not in educator["calibration_note"].lower()
+    assert educator["strengths"][0]["attribute_id"] == "M01"
+    assert educator["strengths"][0]["state"] == "CONFIRMED_STRENGTH"
+
+    monkeypatch.setattr(service, "supabase_admin", _RowsDb({
+        "grammar_diagnostic_reports": [{
+            "session_id": "s-legacy",
+            "created_at": "2026-12-01T00:00:00+00:00",
+            "educator_report": {
+                **educator,
+                "calibration_note": "Không phải dự đoán band IELTS.",
+            },
+        }],
+        "grammar_diagnostic_sessions": [{
+            "id": "s-legacy",
+            "class_assignment_item_id": "item-1",
+        }],
+    }))
+    loaded = service.educator_report("s-legacy")
+    assert loaded["calibration_note"] == "Bài này giúp giáo viên xếp lớp, không phải điểm IELTS."
+    assert "band" not in loaded["calibration_note"].lower()
+    assert loaded["strengths"][0]["attribute_id"] == "M01"
+    assert loaded["assigned"] is True
