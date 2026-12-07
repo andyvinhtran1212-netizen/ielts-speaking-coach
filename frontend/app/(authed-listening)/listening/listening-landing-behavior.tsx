@@ -335,7 +335,7 @@ function ListeningLandingSurface({ state }: { state: LoadState }) {
         <h2 id="progress-heading">Tiến độ</h2>
         <div className="modes-grid">
           <ModeCard href="/listening/analytics" mode="analytics" label="Thống kê" icon={<ChartIcon />}>
-            Điểm theo thời gian, dạng câu hay sai và bẫy hay mắc.
+            Điểm theo thời gian, kết quả theo loại bài và lượt làm gần đây.
           </ModeCard>
         </div>
       </section>
