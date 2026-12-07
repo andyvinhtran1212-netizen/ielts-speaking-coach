@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
 from services import kp_evidence
@@ -120,3 +120,46 @@ def weak_areas(
         }
         for slug in ranked_slugs
     ]
+
+
+def load_weak_areas_for_user(
+    db: Any,
+    user_id: str,
+    *,
+    now: Optional[datetime] = None,
+    eligible_slugs: Optional[list[str]] = None,
+    fetch_rows: Optional[Callable[[str], list[dict]]] = None,
+    get_article: Optional[Callable[[Any], Optional[dict]]] = None,
+    practice_db: Any = None,
+) -> tuple[list[dict], list[dict]]:
+    """Shared 30-day grammar weakness loader across learner /home, /grammar, and admin profile.
+
+    Returns ``(weak_areas_list, filtered_recommendation_rows)`` using one canonical
+    rule so counts on Today, Grammar dashboard, and Admin Học tập stay identical.
+    """
+    if get_article is None:
+        from services.grammar_content import grammar_service
+        get_article = grammar_service.get_article_by_slug
+
+    ref_now = now or datetime.now(timezone.utc)
+    since = (ref_now - timedelta(days=WINDOW_DAYS)).isoformat()
+
+    if fetch_rows is not None:
+        raw_rows = fetch_rows(since) or []
+    else:
+        q = (
+            db.table("grammar_recommendations")
+            .select("recommended_slug, session_id, response_id, created_at")
+            .eq("user_id", user_id)
+            .gte("created_at", since)
+        )
+        if eligible_slugs:
+            q = q.in_("recommended_slug", eligible_slugs)
+        raw_rows = q.execute().data or []
+
+    filtered_rows = [r for r in raw_rows if get_article(r.get("recommended_slug"))]
+    if not filtered_rows:
+        return [], []
+    practice_events = kp_evidence.get_recent_grammar_practice_events(user_id, since, db=practice_db)
+    areas = weak_areas(filtered_rows, get_article, practice_events=practice_events)
+    return areas, filtered_rows

@@ -153,14 +153,15 @@ def compute_mastery(evidence_rows: list[dict], now: Optional[datetime] = None) -
 _kp_index: Optional[dict[tuple, str]] = None
 
 
-def _load_kp_index() -> dict[tuple, str]:
+def _load_kp_index(db=None) -> dict[tuple, str]:
     global _kp_index
-    if _kp_index is not None:
+    if db is None and _kp_index is not None:
         return _kp_index
+    client = db if db is not None else supabase_admin
     idx: dict[tuple, str] = {}
     start = 0
     while True:
-        rows = (supabase_admin.table("knowledge_points")
+        rows = (client.table("knowledge_points")
                 .select("id,kp_type,ref_slug,anchor")
                 .range(start, start + 999).execute().data or [])
         for r in rows:
@@ -168,7 +169,8 @@ def _load_kp_index() -> dict[tuple, str]:
         if len(rows) < 1000:
             break
         start += 1000
-    _kp_index = idx
+    if db is None:
+        _kp_index = idx
     return idx
 
 
@@ -352,19 +354,21 @@ def get_recent_grammar_practice_events(
     since_iso: str,
     *,
     page_size: int = 1000,
+    db=None,
 ) -> list[dict]:
     """Read direct grammar practice `kp_evidence` rows (`quiz`, `microcheck`,
     `exam_right`/`exam_wrong`) for `user_id` since `since_iso`. Best-effort:
     returns [] on any DB/schema error so dashboard/admin callers never fail."""
     if not user_id:
         return []
+    client = db if db is not None else supabase_admin
     events: list[dict] = []
     id_to_meta: Optional[dict[str, tuple[str, str]]] = None
     try:
         offset = 0
         while True:
             batch = (
-                supabase_admin.table("kp_evidence")
+                client.table("kp_evidence")
                 .select("kp_id,source,signal,weight,created_at,knowledge_points(kp_type,ref_slug)")
                 .eq("user_id", user_id)
                 .in_("source", sorted(GRAMMAR_CLEARANCE_SOURCES))
@@ -383,7 +387,7 @@ def get_recent_grammar_practice_events(
                     if id_to_meta is None:
                         id_to_meta = {
                             kp_id: (kt, slug)
-                            for (kt, slug, _anchor), kp_id in _load_kp_index().items()
+                            for (kt, slug, _anchor), kp_id in _load_kp_index(db=db).items()
                         }
                     kp_type_val, ref_slug = id_to_meta.get(r["kp_id"], (None, None))
                 if kp_type_val != "grammar" or not ref_slug:
