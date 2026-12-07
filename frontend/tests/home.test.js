@@ -90,7 +90,6 @@ function makeStatElement(extraClasses = []) {
 function makeFakeDocument() {
   const elems = {
     'greeting-name':  makeElement(),
-    'hero-streak':    makeStatElement(['hero-stat', 'streak']),
     'hero-sessions':  makeStatElement(['hero-stat']),
     'hero-essays':    makeStatElement(['hero-stat']),
     'error-banner':   makeElement(),
@@ -113,6 +112,7 @@ function makeFakeDocument() {
       const m = sel.match(/^\[data-skill="(\w+)"\]$/);
       return m ? skillCards[m[1]] || null : null;
     },
+    querySelectorAll() { return []; },
     _elems: elems,
     _skillCards: skillCards,
   };
@@ -120,7 +120,7 @@ function makeFakeDocument() {
 
 // ── Load js/home.js into an isolated context ────────────────────────
 
-function loadHome(doc) {
+function loadHome(doc, apiGet = async () => null) {
   const scriptPath = path.join(__dirname, '..', 'js', 'home.js');
   const code = fs.readFileSync(scriptPath, 'utf8');
   const alertCalls = [];
@@ -131,11 +131,9 @@ function loadHome(doc) {
     console,
     alert: (msg) => { alertCalls.push(msg); },
     window: {
-      // Stub the API to return null — loadHome short-circuits on falsy
-      // payloads (the production flow uses that branch for the 401
-      // redirect). These tests bypass the bootstrap and hit the
-      // rendering layer directly via window.__home.
-      api: { get: async () => null },
+      // Stub the API to return null by default — loadHome short-circuits on falsy
+      // payloads (the production flow uses that branch for the 401 redirect).
+      api: { get: apiGet },
       location: { href: '' },
       __alertCalls: alertCalls,
     },
@@ -373,4 +371,33 @@ test('renderSkillCard ignores permissions for non-Writing skills', () => {
   assert.ok(!card.classList.contains('coming-soon'));
   card.dispatchEvent({ type: 'click' });
   assert.equal(win.location.href, '/pages/speaking.html');
+});
+
+test('loadHome updates Speaking sessions and Writing essays without #hero-streak', async () => {
+  const doc = makeFakeDocument();
+  loadHome(doc, async (url) => {
+    if (url === '/api/student/home-summary') {
+      return {
+        student: { name: 'Minh Anh' },
+        streak: { current_days: 9 },
+        totals: { speaking_sessions: 4, writing_essays: 2 },
+        skills: {
+          writing: { status: 'coming_soon' },
+          speaking: { status: 'coming_soon' },
+          grammar: { status: 'coming_soon' },
+          vocabulary: { status: 'coming_soon' },
+          reading: { status: 'coming_soon' },
+          listening: { status: 'coming_soon' },
+        },
+      };
+    }
+    if (url === '/api/student/permissions') return { writing: true };
+    return null;
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(doc._elems['greeting-name'].textContent, 'Minh Anh');
+  assert.equal(doc._elems['hero-sessions'].querySelector('.value-num').textContent, '4');
+  assert.equal(doc._elems['hero-essays'].querySelector('.value-num').textContent, '2');
+  assert.equal(doc.getElementById('hero-streak'), null);
 });

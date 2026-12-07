@@ -44,8 +44,10 @@ describe('home stats — loading placeholder (not a misleading 0)', () => {
   test('home.js stops the blink when a real value is written', () => {
     // setStat writes the value AND removes the loading class
     assert.match(JS, /function setStat\([\s\S]{0,160}classList\.remove\('is-loading'\)/);
-    // hero + card stats go through setStat
-    assert.match(JS, /setStat\(streakEl\.querySelector\('\.value-num'\), streak\)/);
+    // hero + card stats go through setStat (hero-streak removed per D-062 #2)
+    assert.match(JS, /setStat\(sessionsEl\.querySelector\('\.value-num'\), sessions\)/);
+    assert.match(JS, /setStat\(essaysEl\.querySelector\('\.value-num'\), essays\)/);
+    assert.doesNotMatch(JS, /hero-streak/);
     assert.match(JS, /setStat\(jsVal, m\.primary\.value\)/);
   });
 

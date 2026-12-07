@@ -187,14 +187,6 @@
       if (greetName.removeAttribute) greetName.removeAttribute('aria-hidden');
     }
 
-    const streakEl = $('hero-streak');
-    const streak = data.streak.current_days || 0;
-    setStat(streakEl.querySelector('.value-num'), streak);
-    streakEl.querySelector('.unit').textContent = streak === 1 ? 'ngày' : 'ngày';
-    if (streak > 0) {
-      streakEl.classList.add('alive');
-    }
-
     const sessions = data.totals.speaking_sessions || 0;
     const sessionsEl = $('hero-sessions');
     setStat(sessionsEl.querySelector('.value-num'), sessions);
