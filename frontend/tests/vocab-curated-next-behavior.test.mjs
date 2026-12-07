@@ -24,11 +24,11 @@ describe('/vocabulary/learn — curated home', () => {
     assert.doesNotMatch(HOME, /localStorage|sessionStorage/);
   });
 
-  test('uses canonical today/pathways APIs and separates Reference Wiki', () => {
+  test('uses canonical today/pathways APIs and links to the Vocabulary Wiki cleanly', () => {
     assert.match(HOME, /'\/api\/me\/vocabulary\/today'/);
     assert.match(HOME, /'\/api\/vocabulary\/pathways'/);
     assert.match(HOME_PAGE, /href="\/vocabulary"/);
-    assert.match(HOME_PAGE, /Reference Wiki/);
+    // Learner-facing Vietnamese link label rendered in react/learning-labels-s076.test.tsx (TESTPOLICY-0057).
     assert.match(HOME, /Lộ trình theo vấn đề/);
   });
 

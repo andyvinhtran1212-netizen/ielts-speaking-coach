@@ -8,6 +8,7 @@ import type { ApiGetJson, ApiPostJson } from '@/lib/openapi-contract';
 import type { components } from '@/types/api';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { GrammarLessonFeedback, GrammarText, type GrammarLessonQuestion } from '@/components/grammar-lesson-feedback';
+import { grammarQuestionFormatLabel } from '@/lib/learning-labels.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
 type Lesson = ApiGetJson<'/api/grammar/lessons/items/{item_id}'>;
@@ -139,7 +140,7 @@ export function AssignedGrammarLesson() {
         const answered = writing ? question.answer_text != null : question.selected_index != null;
         return <article className="agl-question" key={question.id}>
           <h3>Câu {index + 1}{question.supplementary ? ' · Viết bổ sung' : ''}</h3>
-          {lesson.content_version === 'v3' && <p className="agl-source-id">{question.id} · {question.format_code}</p>}
+          {lesson.content_version === 'v3' && <p className="agl-source-id">{grammarQuestionFormatLabel(question)}</p>}
           <GrammarText value={question.prompt} />
           {writing ? <>
             {question.output_requirements && <div id={`requirements-${question.id}`}><strong>Yêu cầu bài viết</strong><GrammarText value={question.output_requirements} /></div>}

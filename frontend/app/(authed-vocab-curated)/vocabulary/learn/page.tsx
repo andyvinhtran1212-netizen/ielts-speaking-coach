@@ -16,12 +16,12 @@ export default function VocabCuratedPage() {
       <main className="vc-shell">
         <header className="vc-topbar">
           <Link href="/vocabulary/hub">← Vocabulary</Link>
-          <Link href="/vocabulary">Reference Wiki</Link>
+          <Link href="/vocabulary">Từ điển từ vựng</Link>
         </header>
         <section className="vc-hero" aria-labelledby="vc-title">
-          <p className="vc-eyebrow">Vocab Curated</p>
+          <p className="vc-eyebrow">Học từ có chủ đích</p>
           <h1 id="vc-title">Học ít hơn. <span>Dùng được nhiều hơn.</span></h1>
-          <p>Mỗi learning unit giải quyết một nghĩa, một cấu trúc và một tình huống nói cụ thể — đặc biệt nhắm vào lỗi hay gặp của học viên Việt Nam.</p>
+          <p>Mỗi bài học giải quyết một nghĩa, một cấu trúc và một tình huống nói cụ thể — đặc biệt nhắm vào lỗi hay gặp của học viên Việt Nam.</p>
         </section>
         <VocabCuratedHome />
       </main>

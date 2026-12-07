@@ -978,3 +978,11 @@ One `.tsx` source-reading regex in `frontend/tests/admin-classes-progress.test.m
 | Removed assertion | Replacement (executes `resolveSpeakingHistoryAction` & renders `SpeakingStats`) |
 |---|---|
 | `speaking-session-result-native-route.test.mjs`: `assert.match(STATS, /href="\/result\?id=\$\{encodeURIComponent\(s\.id\)\}"/)` | `frontend/tests/speaking-stats.test.mjs` (`buildFullTestP1Map`, `resolveSpeakingHistoryAction`), `frontend/tests/speaking-session-result-native-route.test.mjs` (direct `resolveSpeakingHistoryAction` assertions), and `frontend/tests/react/speaking-history-and-failed-row.test.tsx` (renders `<SpeakingShell /><SpeakingStats />` and verifies `#history-tbody` rendered anchor `href` values for `practice`, complete 3-part `test_full`, legacy/partial `test_full`, and sealed mock rows) |
+
+## Learner Vietnamese label cleanup (`Grammar Check-up`, `Assigned Grammar Lesson`, `Vocab Curated`) — 2026-12-07 (K-D52-S076)
+
+Under `K-D52-S076`, internal identifiers and snake_case/English labels (`priority.attribute_id`, `routeId`, `MASTER30 · {lesson}`, `{question.id} · {question.format_code}`, `"Reference Wiki"`, `task.dimension`, and `result.mastery.state`) were replaced by shared Vietnamese labels in `frontend/lib/learning-labels.mjs`. Per `TESTPOLICY-0057`, the `"Reference Wiki"` source check in `vocab-curated-next-behavior.test.mjs` was retired and replaced by pure helper assertions (`frontend/tests/learning-labels.test.mjs`) and rendered React component tests (`frontend/tests/react/learning-labels-s076.test.tsx`).
+
+| Retired source check | Replacement (executes `learning-labels.mjs` & renders Grammar/Vocab routes) |
+|---|---|
+| `vocab-curated-next-behavior.test.mjs`: `assert.match(HOME_PAGE, /Reference Wiki/)` | `frontend/tests/learning-labels.test.mjs` (`vocabDimensionLabel`, `vocabDimensionReviewReason`, `vocabMasteryStateLabel`, `grammarLessonLabel`, `grammarLessonSourcesText`, `grammarQuestionFormatLabel`) + `frontend/tests/react/learning-labels-s076.test.tsx` asserting Vietnamese `"Từ điển từ vựng"` link to `/vocabulary`, absence of `M03`/`M09`/`route-m03-1`/`MASTER30 ·`/`B04-A1-01`/`usage_control`/`transfer_ready`, and rendered Vietnamese labels across `GrammarCheckup`, `ReviewRoute`, `AssignedGrammarLesson`, `VocabCuratedPage`, and `VocabUnitLesson` |

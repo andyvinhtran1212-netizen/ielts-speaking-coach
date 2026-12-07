@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation';
 
 import { getCurrentUser } from '@/lib/auth-api';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { vocabDimensionLabel, vocabMasteryStateLabel } from '@/lib/learning-labels.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 interface Task {
@@ -110,7 +111,7 @@ function TaskCard({ task }: { task: Task }) {
   }
 
   return <article className="vc-task">
-    <div className="vc-task-label"><span>Bước {task.sequence}</span><span>{task.dimension.replaceAll('_', ' ')}</span></div>
+    <div className="vc-task-label"><span>Bước {task.sequence}</span><span>{vocabDimensionLabel(task.dimension)}</span></div>
     <h3 id={promptId}>{task.prompt}</h3>
     <form onSubmit={submit}>
       {options.length ? <div className="vc-options" role="group" aria-labelledby={promptId}>{options.map((option) => <label key={option.value}><input type="radio" name={`task-${task.id}`} value={option.value} checked={answer === option.value} disabled={pending} onChange={() => changeAnswer(option.value)} /> <span>{option.label}</span></label>)}</div>
@@ -123,7 +124,7 @@ function TaskCard({ task }: { task: Task }) {
       <strong>{result.correct ? 'Đã dùng đúng' : 'Chưa ổn — sửa ngay lúc này'}</strong>
       <p>{result.feedback_vi || result.explanation_vi}</p>
       {!result.correct && result.model_answer ? <p><b>Mẫu tham khảo:</b> {result.model_answer}</p> : null}
-      {result.mastery?.state ? <small>Trạng thái: {result.mastery.state.replaceAll('_', ' ')}</small> : null}
+      {result.mastery?.state ? <small>Trạng thái: {vocabMasteryStateLabel(result.mastery.state)}</small> : null}
     </div> : null}
   </article>;
 }
@@ -173,12 +174,12 @@ export function VocabUnitLesson({ unitSlug }: { unitSlug: string }) {
   if (!unit) return <section className="vc-state" aria-live="polite">Đang tải learning unit…</section>;
   const content = unit.content || {};
   return <div className="vc-lesson">
-    <header className="vc-lesson-hero"><div><p>{unit.target_level} · Learning unit</p><h1>{unit.title_vi || unit.display_headword}</h1><strong>{unit.learning_goal_vi}</strong></div><span>{unit.display_headword}</span></header>
+    <header className="vc-lesson-hero"><div><p>{unit.target_level} · Bài học từ vựng</p><h1>{unit.title_vi || unit.display_headword}</h1><strong>{unit.learning_goal_vi}</strong></div><span>{unit.display_headword}</span></header>
     <section className="vc-concept-grid">
-      <article><span>Meaning</span><h2>{text(content, 'meaning_vi')}</h2><p>{text(content, 'sense')}</p></article>
-      <article><span>Construction</span><h2>{text(content, 'construction')}</h2><p>{text(content, 'usage_vi')}</p></article>
+      <article><span>Nghĩa</span><h2>{text(content, 'meaning_vi')}</h2><p>{text(content, 'sense')}</p></article>
+      <article><span>Cấu trúc</span><h2>{text(content, 'construction')}</h2><p>{text(content, 'usage_vi')}</p></article>
       <article className="is-problem"><span>Lỗi người Việt hay mắc</span><h2>Vì sao dễ dùng sai?</h2><p>{text(content, 'why_vietnamese_learners_struggle')}</p></article>
-      <article><span>Contrast</span><h2>Đừng chỉ nhớ nghĩa tiếng Việt</h2><p>{text(content, 'contrast_vi')}</p></article>
+      <article><span>Phân biệt</span><h2>Đừng chỉ nhớ nghĩa tiếng Việt</h2><p>{text(content, 'contrast_vi')}</p></article>
     </section>
     <section className="vc-lesson-section"><p className="vc-eyebrow">Đa dạng ngữ cảnh</p><h2>Nhìn cấu trúc hoạt động trong nhiều ngữ cảnh</h2><Examples value={content.examples} /></section>
     <section className="vc-lesson-section"><p className="vc-eyebrow">Luyện tập chủ động</p><h2>Gọi lại → kiểm soát → tự tạo câu</h2><div className="vc-task-list">{unit.tasks.map((task) => <TaskCard task={task} key={task.id} />)}</div></section>

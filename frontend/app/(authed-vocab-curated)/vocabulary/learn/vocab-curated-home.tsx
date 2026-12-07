@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 
 import { getCurrentUser } from '@/lib/auth-api';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { vocabDimensionReviewReason } from '@/lib/learning-labels.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 interface UnitSummary {
@@ -119,29 +120,29 @@ export function VocabCuratedHome() {
     <div className="vc-home-sections">
       {recommendations.length ? (
         <section className="vc-section" aria-labelledby="vc-for-you">
-          <div className="vc-section-head"><div><p>For You</p><h2 id="vc-for-you">Từ lỗi thật trong bài nói của bạn</h2></div><span>{recommendations.length} đề xuất</span></div>
+          <div className="vc-section-head"><div><p>Dành cho bạn</p><h2 id="vc-for-you">Từ lỗi thật trong bài nói của bạn</h2></div><span>{recommendations.length} đề xuất</span></div>
           <div className="vc-grid">{recommendations.map((item) => <UnitCard key={item.id} unit={item.unit} reason={item.reason_vi} badge="Được đề xuất" recommendationId={item.id} />)}</div>
         </section>
       ) : null}
 
       {due.length ? (
         <section className="vc-section" aria-labelledby="vc-review">
-          <div className="vc-section-head"><div><p>Review</p><h2 id="vc-review">Đến lúc gọi lại và dùng lại</h2></div><span>{due.length} mục</span></div>
-          <div className="vc-grid">{due.map((item, index) => <UnitCard key={`${item.unit.id}:${item.dimension}:${index}`} unit={item.unit} badge="Cần ôn" reason={`Ôn lại ${item.dimension.replaceAll('_', ' ')} để tránh quên.`} />)}</div>
+          <div className="vc-section-head"><div><p>Đến lượt ôn</p><h2 id="vc-review">Đến lúc gọi lại và dùng lại</h2></div><span>{due.length} mục</span></div>
+          <div className="vc-grid">{due.map((item, index) => <UnitCard key={`${item.unit.id}:${item.dimension}:${index}`} unit={item.unit} badge="Cần ôn" reason={vocabDimensionReviewReason(item.dimension)} />)}</div>
         </section>
       ) : null}
 
       <section className="vc-section" aria-labelledby="vc-discover">
-        <div className="vc-section-head"><div><p>Bắt đầu từ việc nhỏ</p><h2 id="vc-discover">Một learning unit đáng học hôm nay</h2></div></div>
+        <div className="vc-section-head"><div><p>Bắt đầu từ việc nhỏ</p><h2 id="vc-discover">Một bài học đáng học hôm nay</h2></div></div>
         {discover.length ? <div className="vc-grid">{discover.map((unit) => <UnitCard key={unit.id} unit={unit} />)}</div> : <p className="vc-empty">Bạn đã xử lý hết nội dung đang mở. Hãy quay lại đúng lịch ôn tiếp theo.</p>}
       </section>
 
       {state.pathways.length ? (
         <section className="vc-section" aria-labelledby="vc-paths">
-          <div className="vc-section-head"><div><p>Paths</p><h2 id="vc-paths">Lộ trình theo vấn đề, không phải danh sách từ ngẫu nhiên</h2></div></div>
+          <div className="vc-section-head"><div><p>Lộ trình học</p><h2 id="vc-paths">Lộ trình theo vấn đề, không phải danh sách từ ngẫu nhiên</h2></div></div>
           <div className="vc-paths">{state.pathways.map((path) => (
             <article className="vc-path" key={path.id}>
-              <span>{path.target_level} · {path.units.length} units</span>
+              <span>{path.target_level} · {path.units.length} bài</span>
               <h3>{path.title_vi}</h3><p>{path.description_vi}</p>
               <ol>{path.units.slice(0, 4).map((item) => <li key={item.unit.id}><Link href={`/vocabulary/learn/${encodeURIComponent(item.unit.unit_slug)}`}>{item.unit.display_headword}</Link></li>)}</ol>
             </article>
