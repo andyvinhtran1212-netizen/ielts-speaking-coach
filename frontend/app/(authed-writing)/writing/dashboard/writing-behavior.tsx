@@ -341,6 +341,90 @@ function hideSubmissionNotice() {
   notice.textContent = '';
 }
 
+function hideDeliveredNotice() {
+  const notice = $('writing-delivered-notice');
+  if (!notice) return;
+  notice.classList.add('hidden');
+  notice.textContent = '';
+}
+
+function openDeliveredEssaysFilter(ps: PageState) {
+  $('tab-essays')?.click();
+  const deliveredBtn = document.querySelector<HTMLElement>('.essay-filter-btn[data-filter="delivered"]');
+  if (deliveredBtn) {
+    deliveredBtn.click();
+    return;
+  }
+  ps.currentFilter = 'delivered';
+  renderEssays(ps.allEssays, ps);
+}
+
+function syncDeliveredFeedbackNotice(essays: any[], ps: PageState) {
+  const notice = $('writing-delivered-notice');
+  if (!notice) return;
+  const unviewed = (essays || [])
+    .filter((e: any) => Boolean(e?.has_new_feedback) && (!e?.status || e.status === 'delivered'))
+    .slice()
+    .sort((a: any, b: any) => String(b?.delivered_at || b?.created_at || '').localeCompare(String(a?.delivered_at || a?.created_at || '')));
+  if (!unviewed.length) {
+    hideDeliveredNotice();
+    return;
+  }
+
+  notice.className = 'wd-submit-notice is-success';
+  notice.setAttribute('role', 'status');
+  notice.textContent = '';
+
+  const textEl = document.createElement('p');
+  textEl.className = 'wd-submit-notice__text';
+  if (unviewed.length === 1) {
+    const first = unviewed[0];
+    const hasBand = !first?.is_flagged && first?.overall_band_score != null
+      && Number.isFinite(Number(first.overall_band_score));
+    textEl.textContent = 'Bạn có 1 bài viết đã được chấm và trả kết quả'
+      + (hasBand ? ' (Band ' + String(first.overall_band_score) + ').' : '.');
+  } else {
+    textEl.textContent = 'Bạn có ' + unviewed.length + ' bài viết mới được chấm và trả kết quả.';
+  }
+  notice.appendChild(textEl);
+
+  const actions = document.createElement('div');
+  actions.className = 'wd-notice-actions';
+  const latestId = typeof unviewed[0]?.id === 'string' && unviewed[0].id.trim() ? unviewed[0].id.trim() : '';
+
+  const buildFilterButton = (label: string) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'wd-notice-action';
+    btn.textContent = label;
+    btn.addEventListener('click', () => { openDeliveredEssaysFilter(ps); });
+    return btn;
+  };
+
+  if (unviewed.length === 1) {
+    if (latestId) {
+      const resultLink = document.createElement('a');
+      resultLink.className = 'wd-notice-action';
+      resultLink.href = '/writing/result?essay_id=' + encodeURIComponent(latestId);
+      resultLink.textContent = 'Xem kết quả ngay →';
+      actions.appendChild(resultLink);
+    }
+    actions.appendChild(buildFilterButton('Mở danh sách đã chấm'));
+  } else {
+    actions.appendChild(buildFilterButton('Xem ' + unviewed.length + ' bài đã chấm →'));
+    if (latestId) {
+      const latestLink = document.createElement('a');
+      latestLink.className = 'wd-notice-action';
+      latestLink.href = '/writing/result?essay_id=' + encodeURIComponent(latestId);
+      latestLink.textContent = 'Mở bài mới nhất';
+      actions.appendChild(latestLink);
+    }
+  }
+
+  notice.appendChild(actions);
+  notice.classList.remove('hidden');
+}
+
 // The submit modal is full-screen, so the page-level notice above sits behind
 // it. A blocked paste is reported in the in-modal notice above the textarea
 // (where the learner just pasted); it is cleared on every open/close.
@@ -2381,6 +2465,7 @@ async function loadEssays(api: any, ms: ModalState): Promise<boolean> {
       newBadgeEl.textContent = newCount ? newCount + ' mới' : '';
       newBadgeEl.classList.toggle('hidden', newCount === 0);
     }
+    syncDeliveredFeedbackNotice(essays, ps);
     return true;
   } catch (err: any) {
     if (ps.dead || ps.generation !== generation) return true;
@@ -2389,6 +2474,7 @@ async function loadEssays(api: any, ms: ModalState): Promise<boolean> {
       newBadgeEl.textContent = '';
       newBadgeEl.classList.add('hidden');
     }
+    hideDeliveredNotice();
     const list = $('essays-list');
     if (list) {
       list.innerHTML = isWritingUnassignedProfileError(err)
@@ -2566,6 +2652,7 @@ export function WritingBehavior() {
     lifecycle.page.dead = true;
     lifecycle.page.contentNavigation?.dispose();
     lifecycle.page.contentNavigation = null;
+    hideDeliveredNotice();
     document.getElementById(RETAINED_DRAFTS_ID)?.remove();
   }, [status, user?.id, lifecycle]);
 
@@ -2615,6 +2702,7 @@ export function WritingBehavior() {
       if (el) el.textContent = '';
     });
     $('essays-new-badge')?.classList.add('hidden');
+    hideDeliveredNotice();
     document.getElementById(RETAINED_DRAFTS_ID)?.remove();
     const assignmentsList = $('assignments-list');
     const essaysList = $('essays-list');

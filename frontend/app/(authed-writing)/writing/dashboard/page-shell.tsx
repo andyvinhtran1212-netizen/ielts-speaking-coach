@@ -79,6 +79,7 @@ export function WritingShell() {
 
         {/* Main content */}
         <div id="content" className="wd-permissions-pending">
+          <div id="writing-delivered-notice" className="wd-submit-notice is-success hidden" role="status"></div>
           <div id="writing-submit-notice" className="wd-submit-notice hidden" role="status"></div>
           {/* Decide the preview banner before the content's first paint;
                button gating still runs after the canonical lists render. */}

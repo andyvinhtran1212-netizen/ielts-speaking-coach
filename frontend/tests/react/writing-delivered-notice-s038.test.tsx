@@ -1,0 +1,176 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('client-only', () => ({}));
+
+import { WritingShell } from '@/app/(authed-writing)/writing/dashboard/page-shell';
+import { WritingBehavior } from '@/app/(authed-writing)/writing/dashboard/writing-behavior';
+
+const authState = vi.hoisted(() => ({ status: 'signed-in', user: { id: 'learner-s038-a' } }));
+vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => authState }));
+
+beforeEach(() => {
+  authState.status = 'signed-in';
+  authState.user = { id: 'learner-s038-a' };
+  window.history.replaceState(null, '', '/writing/dashboard');
+  Object.defineProperty(window, 'ResizeObserver', {
+    configurable: true,
+    value: class { observe() {} disconnect() {} },
+  });
+  Object.defineProperty(window, 'scrollTo', { configurable: true, value: vi.fn() });
+  Object.defineProperty(window, 'WritingSubmitReceipt', {
+    configurable: true,
+    value: {
+      begin: vi.fn(),
+      list: vi.fn(() => []),
+      read: vi.fn(() => null),
+      write: vi.fn(),
+      remove: vi.fn(),
+      normalizeAck: vi.fn(),
+    },
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  window.history.replaceState(null, '', '/');
+});
+
+function setupApi(essaysByAccount: Record<string, unknown[] | 'fail'>) {
+  const get = vi.fn(async (path: string) => {
+    if (path.includes('/api/writing/my-assignments')) return { assignments: [], student: null };
+    if (path.includes('/api/writing/my-essays')) {
+      const value = essaysByAccount[authState.user.id];
+      if (value === 'fail') throw Object.assign(new Error('Network fail'), { status: 500 });
+      return { essays: value || [], student: null };
+    }
+    if (path.includes('/api/student/permissions')) return { writing: true };
+    if (path.includes('/api/writing/prompt-bank')) return { enabled: false, prompts: [] };
+    return {};
+  });
+  Object.defineProperty(window, 'api', { configurable: true, value: { get, post: vi.fn(async () => ({})) } });
+}
+
+describe('K-D52-S038: in-app delivered essay notification on /writing/dashboard', () => {
+  it('shows direct result link and filtered tab CTA immediately when 1 unviewed delivered essay exists', async () => {
+    setupApi({
+      'learner-s038-a': [
+        {
+          id: 'essay-del-1',
+          status: 'delivered',
+          is_flagged: false,
+          has_new_feedback: true,
+          overall_band_score: 7.5,
+          task_type: 'task2',
+          created_at: '2026-12-05T10:00:00Z',
+          delivered_at: '2026-12-06T09:00:00Z',
+          prompt_preview: 'Delivered essay one',
+        },
+        {
+          id: 'essay-pending-1',
+          status: 'pending',
+          is_flagged: false,
+          has_new_feedback: false,
+          task_type: 'task1_academic',
+          created_at: '2026-12-06T11:00:00Z',
+          prompt_preview: 'Pending essay one',
+        },
+      ],
+    });
+
+    render(<><WritingShell /><WritingBehavior /></>);
+
+    const notice = document.getElementById('writing-delivered-notice')!;
+    await waitFor(() => expect(notice.classList.contains('hidden')).toBe(false));
+    expect(notice.textContent).toContain('Bạn có 1 bài viết đã được chấm và trả kết quả (Band 7.5).');
+
+    const resultLink = within(notice).getByRole('link', { name: /Xem kết quả ngay/ });
+    expect(resultLink.getAttribute('href')).toBe('/writing/result?essay_id=essay-del-1');
+
+    fireEvent.click(within(notice).getByRole('button', { name: 'Mở danh sách đã chấm' }));
+    expect(document.getElementById('tab-essays')!.classList.contains('active')).toBe(true);
+    expect(document.getElementById('content-essays')!.classList.contains('hidden')).toBe(false);
+    expect(document.querySelector('[data-essay-id="essay-del-1"]')).toBeTruthy();
+    expect(document.querySelector('[data-essay-id="essay-pending-1"]')).toBeNull();
+  });
+
+  it('shows plural notice, filtered tab button, and newest delivered result link for multiple new essays', async () => {
+    setupApi({
+      'learner-s038-a': [
+        {
+          id: 'essay-older',
+          status: 'delivered',
+          is_flagged: false,
+          has_new_feedback: true,
+          task_type: 'task2',
+          created_at: '2026-12-04T08:00:00Z',
+          delivered_at: '2026-12-05T08:00:00Z',
+          prompt_preview: 'Older delivered',
+        },
+        {
+          id: 'essay-newest',
+          status: 'delivered',
+          is_flagged: false,
+          has_new_feedback: true,
+          task_type: 'task2',
+          created_at: '2026-12-03T08:00:00Z',
+          delivered_at: '2026-12-07T08:00:00Z',
+          prompt_preview: 'Newest delivered',
+        },
+      ],
+    });
+
+    render(<><WritingShell /><WritingBehavior /></>);
+
+    const notice = document.getElementById('writing-delivered-notice')!;
+    await waitFor(() => expect(notice.classList.contains('hidden')).toBe(false));
+    expect(notice.textContent).toContain('Bạn có 2 bài viết mới được chấm và trả kết quả.');
+    expect(within(notice).getByRole('link', { name: 'Mở bài mới nhất' }).getAttribute('href')).toBe('/writing/result?essay_id=essay-newest');
+
+    fireEvent.click(within(notice).getByRole('button', { name: /Xem 2 bài đã chấm/ }));
+    expect(document.getElementById('tab-essays')!.classList.contains('active')).toBe(true);
+    expect(document.querySelector('.essay-filter-btn[data-filter="delivered"]')!.classList.contains('is-active')).toBe(true);
+  });
+
+  it('stays hidden when no unviewed delivered feedback exists and clears synchronously on account switch', async () => {
+    setupApi({
+      'learner-s038-a': [
+        {
+          id: 'essay-new-a',
+          status: 'delivered',
+          is_flagged: false,
+          has_new_feedback: true,
+          task_type: 'task2',
+          created_at: '2026-12-06T08:00:00Z',
+          prompt_preview: 'Account A delivered',
+        },
+      ],
+      'learner-s038-b': [
+        {
+          id: 'essay-seen-b',
+          status: 'delivered',
+          is_flagged: false,
+          has_new_feedback: false,
+          task_type: 'task2',
+          created_at: '2026-12-06T09:00:00Z',
+          prompt_preview: 'Account B seen',
+        },
+      ],
+    });
+
+    const view = render(<><WritingShell /><WritingBehavior /></>);
+    const notice = document.getElementById('writing-delivered-notice')!;
+    await waitFor(() => expect(notice.classList.contains('hidden')).toBe(false));
+
+    authState.user = { id: 'learner-s038-b' };
+    act(() => {
+      view.rerender(<><WritingShell /><WritingBehavior /></>);
+    });
+    expect(notice.classList.contains('hidden')).toBe(true);
+    expect(notice.textContent).toBe('');
+
+    await screen.findByText('Account B seen');
+    expect(notice.classList.contains('hidden')).toBe(true);
+  });
+});
