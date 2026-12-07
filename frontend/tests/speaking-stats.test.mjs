@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { MODE_BADGE, escHtml, historyHasActiveFilters, roundHalf } from '../lib/speaking-stats.mjs';
+import { MOCK_MODE_BADGE, MODE_BADGE, escHtml, historyHasActiveFilters, modeBadgeForSession, roundHalf } from '../lib/speaking-stats.mjs';
 
 const FRONTEND = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LEGACY = readFileSync(path.join(FRONTEND, 'public/pages/speaking.html'), 'utf8');
@@ -40,6 +40,8 @@ describe('thống kê Speaking — phần thuần khớp legacy', () => {
       assert.ok(LEGACY.includes(b.fg), `màu chữ của ${mode} không còn trong legacy`);
     }
     assert.equal(MODE_BADGE.test_full.label, 'Thi thử Speaking 3 Part (AI chấm)');
+    assert.deepEqual(modeBadgeForSession({ mode: 'test_full' }), MODE_BADGE.test_full);
+    assert.deepEqual(modeBadgeForSession({ mode: 'test_full', sitting_id: 'sit-1' }), MOCK_MODE_BADGE);
     assert.deepEqual(Object.keys(MODE_BADGE), ['practice', 'test_part', 'test_full']);
   });
 

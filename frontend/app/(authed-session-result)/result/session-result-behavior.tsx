@@ -1332,7 +1332,7 @@ function ResultContent({
           ↓ {pdfBusy ? 'Đang tạo PDF…' : 'Tải báo cáo PDF'}
         </button>
         <Link href={view.returnHref} className="btn-secondary result-icon-btn">▦ {view.returnLabel}</Link>
-        {view.mode === 'test_full' ? (
+        {view.mode === 'test_full' && !view.isMockSitting ? (
           <Link href="/speaking?tab=fulltest" className="btn-secondary result-icon-btn">↻ Làm lại Thi thử Speaking 3 Part (AI chấm)</Link>
         ) : null}
       </div>

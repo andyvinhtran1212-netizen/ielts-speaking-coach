@@ -49,6 +49,16 @@ beforeEach(() => {
       overall_band: 7.0,
       status: 'completed',
     },
+    {
+      id: 's-mock-1',
+      started_at: '2026-12-05T10:00:00Z',
+      part: 1,
+      mode: 'test_full',
+      sitting_id: 'sit-4skill-1',
+      topic: 'Mock Speaking',
+      overall_band: 6.5,
+      status: 'completed',
+    },
   ];
   state.post = vi.fn(async () => { throw new Error('ECONNRESET'); });
   Object.defineProperty(window, 'api', {
@@ -114,9 +124,12 @@ describe('K-D52-S065: Speaking AI 3-Part test uses distinct Vietnamese label', (
     expect(startBtn.textContent?.trim()).toBe('🏆 Bắt đầu Thi thử Speaking 3 Part (AI chấm)');
     expect(document.getElementById('ft-error')?.textContent).toContain('ECONNRESET');
 
-    await waitFor(() => expect(document.querySelectorAll('#history-tbody tr')).toHaveLength(1));
-    const row = document.querySelector('#history-tbody tr') as HTMLElement;
-    expect(within(row).getByText('Thi thử Speaking 3 Part (AI chấm)')).toBeTruthy();
+    await waitFor(() => expect(document.querySelectorAll('#history-tbody tr')).toHaveLength(2));
+    const rows = Array.from(document.querySelectorAll('#history-tbody tr')) as HTMLElement[];
+    expect(within(rows[0]).getByText('Thi thử Speaking 3 Part (AI chấm)')).toBeTruthy();
+    expect(within(rows[0]).queryByText('Thi thử 4 kỹ năng')).toBeNull();
+    expect(within(rows[1]).getByText('Thi thử 4 kỹ năng')).toBeTruthy();
+    expect(within(rows[1]).queryByText('Thi thử Speaking 3 Part (AI chấm)')).toBeNull();
   });
 
   it('replaces "Kết quả IELTS Mock Test" on /speaking/full-test/result with "Kết quả Thi thử Speaking 3 Part (AI chấm)"', () => {

@@ -148,6 +148,14 @@ describe('D-023 Speaking result next steps & 429 handling', () => {
     expect(screen.queryByRole('region', { name: 'Làm gì tiếp' })).toBeNull();
   });
 
+  it('hides "Làm lại Thi thử Speaking 3 Part (AI chấm)" when test_full belongs to a 4-skill mock sitting (S-065)', async () => {
+    runtime.session = practiceSession({ mode: 'test_full', sitting_id: 'sit-4skill-1' });
+    render(<SessionResultBehavior />);
+
+    await screen.findByRole('button', { name: /Tải báo cáo PDF/ });
+    expect(screen.queryByRole('link', { name: /Làm lại Thi thử Speaking 3 Part/ })).toBeNull();
+  });
+
   it('renders "Làm gì tiếp" for class-assigned Speaking with open class assignment next step and opens it directly (S-005)', async () => {
     const assign = vi.fn();
     Object.defineProperty(window, 'location', { configurable: true, value: { ...REAL_LOCATION, assign } });

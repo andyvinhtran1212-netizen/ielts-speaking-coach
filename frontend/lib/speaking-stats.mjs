@@ -27,6 +27,18 @@ export const MODE_BADGE = {
   test_full: { label: 'Thi thử Speaking 3 Part (AI chấm)', bg: 'var(--av-warning-soft)', fg: 'var(--av-warning)' },
 };
 
+export const MOCK_MODE_BADGE = {
+  label: 'Thi thử 4 kỹ năng',
+  bg: 'var(--av-info-soft)',
+  fg: 'var(--av-info)',
+};
+
+export function modeBadgeForSession(session) {
+  if (session?.sitting_id) return MOCK_MODE_BADGE;
+  const mode = session?.mode || 'practice';
+  return MODE_BADGE[mode] || MODE_BADGE.practice;
+}
+
 /**
  * Có bộ lọc nào đang bật không.
  *
