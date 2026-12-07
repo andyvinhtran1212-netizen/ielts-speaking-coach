@@ -26,7 +26,7 @@ from database import supabase_admin
 from models.admin_writing_queue import AdminWritingQueuePageOut, AdminWritingQueueRowOut
 from models.writing_feedback import WritingFeedback
 from routers.admin import require_admin
-from services import essay_service, instructor_workflow, writing_assignment_status_sync
+from services import essay_service, instructor_workflow, writing_assignment_status_sync, writing_score_pairs
 from services.core_attempt_outcomes import observe_writing_batch
 from services.core_writing_observation import note_writing_mutation, observe_writing_partial_failure
 from services.errors import clip_user_value, validation_error_details
@@ -161,7 +161,13 @@ def _fetch_status_or_404(essay_id: str) -> str:
     return rows[0]["status"]
 
 
-def _deliver_essay(essay_id: str, method: str, hide_subbands: bool = False) -> dict:
+def _deliver_essay(
+    essay_id: str,
+    method: str,
+    hide_subbands: bool = False,
+    *,
+    actor_id: str | None = None,
+) -> dict:
     """Core reviewed→delivered transition for ONE essay — the single source of the
     deliver guard, shared by the per-essay endpoint and the bulk endpoint.
 
@@ -191,6 +197,16 @@ def _deliver_essay(essay_id: str, method: str, hide_subbands: bool = False) -> d
         # W-ASSIGN-STATUS — linked assignment → 'delivered'. Shared by
         # mark_delivered and bulk_mark_delivered; best-effort, never raises.
         writing_assignment_status_sync.mark_assignment_delivered(essay_id)
+        # SCOREPAIR-0102 — best-effort score pair record; never fails deliver.
+        try:
+            writing_score_pairs.record_delivery(
+                essay_id,
+                reviewer_id=actor_id,
+                reviewer_role="admin",
+                delivery_path=writing_score_pairs.DELIVERY_PATH_ADMIN_MARK_DELIVERED,
+            )
+        except Exception as exc:  # noqa: BLE001 — FR-004: never break delivery
+            _logger.warning("[score-pair] failed essay=%s: %s", essay_id, exc)
         return {"essay_id": essay_id, "ok": True, "status": "delivered", "reason": None}
     reason = result.get("reason")
     return {
@@ -657,7 +673,7 @@ async def mark_delivered(
     delivered essays cannot be re-delivered (immutable until Phase 1.5
     reopen).
     """
-    await require_admin(authorization)
+    admin = await require_admin(authorization)
 
     if body.method not in _ALLOWED_DELIVERY_METHODS:
         raise HTTPException(
@@ -668,7 +684,10 @@ async def mark_delivered(
 
     # Reuse the shared transition guard; map its outcome back to the existing
     # HTTP contract (404 missing / 409 not-reviewed / 200 delivered).
-    outcome = _deliver_essay(str(essay_id), body.method, body.hide_subbands)
+    actor_id = str(admin["id"]) if isinstance(admin, dict) and admin.get("id") else None
+    outcome = _deliver_essay(
+        str(essay_id), body.method, body.hide_subbands, actor_id=actor_id,
+    )
     if outcome["reason"] == "not_found":
         raise HTTPException(404, "Essay not found")
     if outcome["reason"] == "not_reviewed":
@@ -734,7 +753,8 @@ async def bulk_mark_delivered(
     manual review/save first). Order/atomicity isn't required — each essay's
     transition is independent and idempotent under the guard.
     """
-    await require_admin(authorization)
+    admin = await require_admin(authorization)
+    actor_id = str(admin["id"]) if isinstance(admin, dict) and admin.get("id") else None
 
     if body.method not in _ALLOWED_DELIVERY_METHODS:
         raise HTTPException(
@@ -752,7 +772,7 @@ async def bulk_mark_delivered(
             if sid in seen:          # de-dupe a repeated id defensively
                 continue
             seen.add(sid)
-            outcome = _deliver_essay(sid, body.method)
+            outcome = _deliver_essay(sid, body.method, actor_id=actor_id)
             if outcome["ok"]:
                 delivered.append(sid)
             else:
