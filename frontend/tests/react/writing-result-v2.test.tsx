@@ -67,23 +67,28 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-it('flag off: the legacy sheet, with no frame, no fix link, no anchor and no extra request', async () => {
+it('flag off: the legacy sheet keeps mapped fix learn links, with no frame, no anchor and no extra request', async () => {
   mount(delivered({ review_mode: 'ai_instant' }), <WritingResultBehavior />);
   await screen.findByRole('region', { name: /việc cần sửa trước/ });
   expect(screen.queryByText('Nguồn chấm')).toBeNull();
   expect(screen.queryByRole('region', { name: 'Làm gì tiếp' })).toBeNull();
-  expect(document.querySelector('.top-fixes__learn')).toBeNull();
+  const rows = document.querySelectorAll('.top-fixes__item');
+  expect(within(rows[0] as HTMLElement).getByRole('link', { name: 'Học bài Hoà hợp chủ ngữ – động từ' }).getAttribute('href')).toBe('/grammar/error-clinic/subject-verb-agreement');
+  expect(within(rows[1] as HTMLElement).queryByRole('link')).toBeNull();
   expect(document.getElementById('annotations')).toBeNull();
   expect(document.querySelector('.av2-root')).toBeNull();
   expect(calls.some((path) => path.includes('/api/class/my-assignments'))).toBe(false);
   expect(calls.some((path) => path.includes('/api/student/today'))).toBe(false);
 });
 
-it('flag pending: still the legacy sheet', async () => {
+it('flag pending: still the legacy sheet while preserving mapped fix learn links', async () => {
   learnerV2.state = 'pending';
   mount(delivered(), <WritingResultBehavior />);
   await screen.findByRole('region', { name: /việc cần sửa trước/ });
   expect(screen.queryByText('Nguồn chấm')).toBeNull();
+  const rows = document.querySelectorAll('.top-fixes__item');
+  expect(within(rows[0] as HTMLElement).getByRole('link', { name: 'Học bài Hoà hợp chủ ngữ – động từ' }).getAttribute('href')).toBe('/grammar/error-clinic/subject-verb-agreement');
+  expect(within(rows[1] as HTMLElement).queryByRole('link')).toBeNull();
 });
 
 it('flag on, delivered: source line, learn link on a mapped fix only, next steps with the review exit', async () => {
