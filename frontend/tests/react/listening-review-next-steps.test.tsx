@@ -230,3 +230,109 @@ it('falls back across Listening catalogs when ?from= is omitted in the review UR
     '/core-player/launch?surface=listening_test&id=44444444-4444-4444-8444-444444444444&from=mini',
   );
 });
+
+it('links per-question "Bẫy" section to /listening/practice#trap only when a matching trap drill exists (P-3b)', async () => {
+  window.history.replaceState(null, '', '/listening/review?attempt_id=attempt-k-p3b&from=full');
+  getWith.mockImplementation(async (path: string) => {
+    if (path.includes('/review')) {
+      return {
+        attempt_id: 'attempt-k-p3b',
+        test_id: 'ILR-LST-F01',
+        title: 'Listening P-3b Trap Links',
+        status: 'submitted',
+        preview: false,
+        score: 1,
+        max_score: 4,
+        band_estimate: null,
+        audio_url: '',
+        audio_duration: 0,
+        sections: [{ section_num: 1, title: 'Part 1', transcript: 'Speaker: Tuesday, wait Thursday.' }],
+        review: [
+          {
+            q_num: 1,
+            correct: false,
+            user_answer: 'Tuesday',
+            expected: 'Thursday',
+            section: '1',
+            solution: {
+              why_correct: 'Self-correction.',
+              skills: 'K4',
+              trap: 'Người nói nhắc Tuesday trước rồi sửa lại.',
+            },
+          },
+          {
+            q_num: 2,
+            correct: false,
+            user_answer: 'stumbling',
+            expected: 'crime',
+            section: '1',
+            solution: {
+              why_correct: 'Polarity flip.',
+              skills: 'K3, K2',
+              trap: '**Polarity flip**: "wasn\'t just stumbling — it was crime". Đánh vào **K3**.',
+            },
+          },
+          {
+            q_num: 3,
+            correct: false,
+            user_answer: 'variety',
+            expected: 'busy roads',
+            section: '1',
+            solution: {
+              why_correct: 'Paraphrase.',
+              skills: 'K2, K5',
+              trap: 'Dùng lại từ quen thuộc. Đánh vào **K2/K5**.',
+              trap_mechanisms: '- `paraphrase_t2`\n- `mcq_distractor_drop`',
+            },
+          },
+          {
+            q_num: 4,
+            correct: true,
+            user_answer: 'BN1 6QR',
+            expected: 'BN1 6QR',
+            section: '1',
+            solution: {},
+            web_explanation_object: {
+              object_id: 'q4-web-trap',
+              item: { answer: { canonical: 'BN1 6QR', accepted_forms: ['BN1 6QR'], comparison_mode: 'single_value' } },
+              explanation: {
+                answer_summary: 'Đáp án chuẩn: BN1 6QR.',
+                source_evidence: [{ location: 'S1', quote: 'BN1 6QP, sorry BN1 6QR.', relation: 'Self-correction' }],
+                trap: 'Người nói đọc nhầm chữ cái rồi tự sửa.',
+                trap_mechanisms: ['self_correction'],
+              },
+            },
+          },
+        ],
+      };
+    }
+    return { items: [] };
+  });
+
+  const view = render(<ListeningReviewWorkspace />);
+  await screen.findByText('Listening P-3b Trap Links');
+
+  const q1 = view.container.querySelector('#listening-review-q-1') as HTMLElement;
+  fireEvent.click(q1.querySelector('.lr-card__top') as HTMLElement);
+  const q1Trap = q1.querySelector('.lr-sol__sec--trap') as HTMLElement;
+  const q1Link = within(q1Trap).getByRole('link', { name: 'Luyện bẫy nói rồi sửa →' });
+  expect(q1Link.getAttribute('href')).toBe('/listening/practice#trap');
+
+  const q2 = view.container.querySelector('#listening-review-q-2') as HTMLElement;
+  fireEvent.click(q2.querySelector('.lr-card__top') as HTMLElement);
+  const q2Trap = q2.querySelector('.lr-sol__sec--trap') as HTMLElement;
+  const q2Link = within(q2Trap).getByRole('link', { name: 'Luyện bẫy chuyển ý & đảo cực →' });
+  expect(q2Link.getAttribute('href')).toBe('/listening/practice#trap');
+
+  const q3 = view.container.querySelector('#listening-review-q-3') as HTMLElement;
+  fireEvent.click(q3.querySelector('.lr-card__top') as HTMLElement);
+  const q3Trap = q3.querySelector('.lr-sol__sec--trap') as HTMLElement;
+  expect(within(q3Trap).queryByRole('link')).toBeNull();
+  expect(q3Trap.textContent).toContain('Dùng lại từ quen thuộc.');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Tất cả' }));
+  const q4 = view.container.querySelector('#listening-review-q-4') as HTMLElement;
+  fireEvent.click(q4.querySelector('.lr-card__top') as HTMLElement);
+  const q4Link = within(q4).getByRole('link', { name: 'Luyện bẫy nói rồi sửa →' });
+  expect(q4Link.getAttribute('href')).toBe('/listening/practice#trap');
+});

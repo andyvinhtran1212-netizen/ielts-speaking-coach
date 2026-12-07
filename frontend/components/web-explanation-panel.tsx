@@ -191,6 +191,7 @@ export function WebExplanationPanel({
   vocabBank = null,
   sourceExcerpt = null,
   script = null,
+  trapPracticeLink = null,
 }: {
   object: any;
   skill: Skill;
@@ -207,6 +208,7 @@ export function WebExplanationPanel({
   vocabBank?: ReviewVocabBankController | null;
   sourceExcerpt?: unknown;
   script?: unknown;
+  trapPracticeLink?: { href: string; label: string } | null;
 }) {
   const explanation = object?.explanation || {};
   const answer = object?.item?.answer;
@@ -398,7 +400,7 @@ export function WebExplanationPanel({
       {explanation.why_correct || explanation.decision_path ? <details open><summary>Vì sao đúng</summary><Prose value={explanation.why_correct || explanation.decision_path} /></details> : null}
       {explanation.why_other_answers_fail ? <details><summary>Vì sao phương án khác sai</summary><Prose value={explanation.why_other_answers_fail} /></details> : null}
       {explanation.paraphrase ? <details><summary>Paraphrase</summary><Prose value={explanation.paraphrase} /></details> : null}
-      {explanation.trap ? <details><summary>Bẫy cần tránh</summary><Prose value={explanation.trap} /></details> : null}
+      {explanation.trap ? <details><summary>Bẫy cần tránh</summary><Prose value={explanation.trap} />{trapPracticeLink ? <p className="wex-trap-link"><a className="lr-trap-link" href={trapPracticeLink.href}>{trapPracticeLink.label}</a></p> : null}</details> : null}
       {vocabRows.length || explanation.marking_note ? <details><summary>Từ vựng và lưu ý chấm</summary>
         {vocabRows.length === 1 && !vocabBank
           ? <p>{inlineNodes(vocabRows[0])}</p>

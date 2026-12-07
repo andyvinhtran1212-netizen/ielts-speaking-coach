@@ -147,11 +147,15 @@ function KnowledgeChips({ refs, vocabUnits }: { refs: any[] | undefined; vocabUn
     const label = ref.title
       ? String(ref.title)
       : String(ref.slug || '').replace(/-/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
-    const chip = <span className="rr-kp-chip">{KP_ICONS[ref.type] || '•'} {label}</span>;
+    const icon = KP_ICONS[ref.type] || '•';
     const href = readingKnowledgeHref(ref, { vocabUnits });
     return href
-      ? <a href={href} className="rr-kp-link" key={`${ref.type}-${ref.slug || label}-${index}`}>{chip}</a>
-      : <span key={`${ref.type}-${ref.slug || label}-${index}`}>{chip}</span>;
+      ? <a href={href} className="rr-kp-link" key={`${ref.type}-${ref.slug || label}-${index}`}>
+          <span className="rr-kp-chip">{icon} {label} <span aria-hidden="true">→</span></span>
+        </a>
+      : <span className="rr-kp-plain" key={`${ref.type}-${ref.slug || label}-${index}`}>
+          {icon} {label}{ref.type === 'vocab' ? ' (chưa có bài từ vựng)' : ''}
+        </span>;
   })}</div>;
 }
 

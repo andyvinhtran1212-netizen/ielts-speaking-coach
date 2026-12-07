@@ -28,6 +28,7 @@ import {
   listeningSkillsToPractise,
   listeningTranscriptDisplayText,
   listeningTranscriptParagraphs,
+  listeningTrapPracticeLink,
   normalizeListeningReview,
 } from '@/lib/listening-review-model.mjs';
 import {
@@ -226,6 +227,7 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, webExplana
   const answerState = item.self_check ? 'self_check' : preview ? (item.correct ? 'correct' : 'incorrect') : listeningReviewAnswerState(item);
   const neutral = answerState === 'self_check';
   const webExplanation = item.self_check ? null : item.web_explanation_object;
+  const trapPracticeLink = item.self_check ? null : listeningTrapPracticeLink(item);
   const vocab = splitReviewVocabRows(solution.vocab_focus || solution.vocab);
   const hasSolutionDetail = Boolean(solution.translation_vi || vocab.length || solution.paraphrase
     || solution.why_correct || solution.script || solution.trap || webExplanation);
@@ -300,6 +302,7 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, webExplana
             correctionRequired={item.correct === false}
             vocabBank={vocabBank}
             script={solution.script}
+            trapPracticeLink={trapPracticeLink}
           />
         : hasSolutionDetail ? <>
         <SolutionSection label="Dịch đoạn chứa đáp án">{solution.translation_vi ? <p>{inlineNodes(solution.translation_vi)}</p> : null}</SolutionSection>
@@ -319,7 +322,7 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, webExplana
         <SolutionSection label="Paraphrase">{solution.paraphrase ? <p>{inlineNodes(solution.paraphrase)}</p> : null}</SolutionSection>
         <SolutionSection label="Vì sao đúng">{solution.why_correct ? <WhyCorrect value={solution.why_correct} /> : null}</SolutionSection>
         <SolutionSection label="Script" className="lr-sol__sec--script">{solution.script ? <p><ScriptBlock value={solution.script} /></p> : null}</SolutionSection>
-        <SolutionSection label="Bẫy" className="lr-sol__sec--trap">{solution.trap ? <p>{inlineNodes(solution.trap)}</p> : null}</SolutionSection>
+        <SolutionSection label="Bẫy" className="lr-sol__sec--trap">{solution.trap ? <p>{inlineNodes(solution.trap)}{trapPracticeLink ? <> <a className="lr-trap-link" href={trapPracticeLink.href}>{trapPracticeLink.label}</a></> : null}</p> : null}</SolutionSection>
       </> : <p className="lr-sol__empty">{reviewExplanationUnavailableReason(webExplanationAccess)}</p>}
       {note}
     </div>

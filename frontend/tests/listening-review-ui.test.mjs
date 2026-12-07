@@ -20,6 +20,7 @@ import {
   listeningReviewRequestedOrigin,
   listeningSkillPracticeHref,
   listeningSkillsPrimaryHref,
+  listeningTrapPracticeLink,
 } from '../lib/listening-review-model.mjs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -129,5 +130,33 @@ describe('Phase B — retired HTML result CTA + Next review back-target allowlis
     assert.equal(listeningReviewRequestedOrigin('?attempt_id=a'), null);
     assert.equal(listeningReviewRequestedOrigin('?attempt_id=a&from=https://evil.test'), null);
     assert.equal(listeningReviewRequestedOrigin('?attempt_id=a&from=mini'), 'mini');
+  });
+
+  test('listeningTrapPracticeLink maps K3/K4/self-correction/polarity_flip traps to /listening/practice#trap and leaves unmatched traps plain', () => {
+    assert.deepEqual(
+      listeningTrapPracticeLink({ solution: { skills: 'K4', trap: 'Nhắc Tuesday rồi sửa sang Thursday.' } }),
+      { href: '/listening/practice#trap', label: 'Luyện bẫy nói rồi sửa →' },
+    );
+    assert.deepEqual(
+      listeningTrapPracticeLink({ solution: { trap: '**Polarity flip**: "wasn\'t just stumbling". Đánh vào **K3**.' } }),
+      { href: '/listening/practice#trap', label: 'Luyện bẫy chuyển ý & đảo cực →' },
+    );
+    assert.deepEqual(
+      listeningTrapPracticeLink({ solution: { trap: 'Số nhầm lẫn', trap_mechanisms: ['number_correction'] } }),
+      { href: '/listening/practice#trap', label: 'Luyện bẫy nói rồi sửa →' },
+    );
+    assert.equal(
+      listeningTrapPracticeLink({ solution: { skills: 'K3, K2', trap: 'Dùng lại từ quen thuộc. Đánh vào **K2/K5**.' } }),
+      null,
+    );
+    assert.equal(
+      listeningTrapPracticeLink({ solution: { skills: 'K8', trap: 'Bẫy định vị (đánh vào **K8**).' } }),
+      null,
+    );
+    assert.equal(
+      listeningTrapPracticeLink({ solution: { skills: 'K3', trap: 'Không có bẫy mạnh; nghe đúng từ.' } }),
+      null,
+    );
+    assert.equal(listeningTrapPracticeLink({ solution: { skills: 'K4', trap: '' } }), null);
   });
 });

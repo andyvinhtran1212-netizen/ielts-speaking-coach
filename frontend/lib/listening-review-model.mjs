@@ -374,3 +374,60 @@ export function listeningSkillsPrimaryHref(skills) {
   }
   return '/listening/skills';
 }
+
+const TRAP_SKILL_COPY = {
+  K4: 'Luyện bẫy nói rồi sửa →',
+  K3: 'Luyện bẫy chuyển ý & đảo cực →',
+};
+
+const K4_TRAP_MECHANISM_RE = /\b(?:missed[_\s-]?)?(?:self|number)[_\s-]?correction\b/i;
+const K3_TRAP_MECHANISM_RE = /\bpolarity[_\s-]?flip\b/i;
+
+/**
+ * Match a Listening review question's "Bẫy" section to `/listening/practice#trap`
+ * when a matching trap drill exists (K4 self-correction / number-correction,
+ * K3 signpost / polarity flip), or null when the trap must remain plain text.
+ * @param {any} item
+ * @returns {{ href: string; label: string } | null}
+ */
+export function listeningTrapPracticeLink(item) {
+  if (!item || typeof item !== 'object') return null;
+  const solution = item.solution && typeof item.solution === 'object' ? item.solution : {};
+  const webObj = item.web_explanation_object && typeof item.web_explanation_object === 'object'
+    ? item.web_explanation_object
+    : {};
+  const explanation = webObj.explanation && typeof webObj.explanation === 'object' ? webObj.explanation : {};
+  const trapText = text(solution.trap) || text(explanation.trap);
+  if (!trapText || /^không có bẫy\b/i.test(trapText)) return null;
+
+  const mechSources = [
+    solution.trap_mechanisms,
+    item.trap_mechanisms,
+    webObj.error_subtypes,
+    webObj.trap_mechanisms,
+    explanation.trap_mechanisms,
+  ]
+    .flatMap((value) => (Array.isArray(value) ? value : [value]))
+    .map((value) => String(value ?? ''))
+    .join('\n');
+
+  if (K4_TRAP_MECHANISM_RE.test(mechSources) || K4_TRAP_MECHANISM_RE.test(trapText)) {
+    return { href: LISTENING_SKILL_PRACTICE_HREFS.K4, label: TRAP_SKILL_COPY.K4 };
+  }
+  if (K3_TRAP_MECHANISM_RE.test(mechSources) || K3_TRAP_MECHANISM_RE.test(trapText)) {
+    return { href: LISTENING_SKILL_PRACTICE_HREFS.K3, label: TRAP_SKILL_COPY.K3 };
+  }
+
+  const explicitTrapCodes = trapText.match(/K[1-8]/gi) || [];
+  const candidateCodes = explicitTrapCodes.length
+    ? explicitTrapCodes.map((c) => c.toUpperCase())
+    : (String(solution.skills || '').match(/K[1-8]/gi) || []).map((c) => c.toUpperCase());
+
+  if (candidateCodes.includes('K4')) {
+    return { href: LISTENING_SKILL_PRACTICE_HREFS.K4, label: TRAP_SKILL_COPY.K4 };
+  }
+  if (candidateCodes.includes('K3')) {
+    return { href: LISTENING_SKILL_PRACTICE_HREFS.K3, label: TRAP_SKILL_COPY.K3 };
+  }
+  return null;
+}
