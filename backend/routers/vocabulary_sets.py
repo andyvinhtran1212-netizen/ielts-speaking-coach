@@ -163,12 +163,11 @@ async def start(set_id: UUID, body: SessionStart, authorization: str | None = He
     def start_session():
         row = svc.get_set(db, str(set_id), user["id"])
         existing = db.table("vocabulary_set_sessions").select("*").eq("id", str(body.client_id)).limit(1).execute().data or []
-        payload = body.model_dump(mode="json")
+        payload = body.model_dump(mode="json", exclude_none=True)
         if existing:
             saved = existing[0]
             saved_payload = {k: v for k, v in (saved.get("start_payload") or {}).items() if v is not None}
-            req_payload = {k: v for k, v in payload.items() if v is not None}
-            if saved["user_id"] != user["id"] or saved["set_id"] != str(set_id) or saved_payload != req_payload:
+            if saved["user_id"] != user["id"] or saved["set_id"] != str(set_id) or saved_payload != payload:
                 raise HTTPException(409, "Mã yêu cầu đã được dùng với nội dung khác.")
             return svc.session_out(saved)
         block_new_work()  # FR-016: a replay of the same client_id (above) is running work; this is NEW

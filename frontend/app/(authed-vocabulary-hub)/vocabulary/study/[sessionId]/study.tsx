@@ -109,9 +109,10 @@ function Study({ sessionId, account }: { sessionId: string; account: string }) {
     if (!session || busy || wrongCardIds.length === 0) return;
     setBusy(true); setError('');
     try {
+      const reviewMode = session.mode === 'test' ? 'learn' : session.mode;
       const request = (pendingWrongReview.current ||= {
         client_id: crypto.randomUUID(),
-        mode: session.mode,
+        mode: reviewMode,
         review_only: false,
         card_ids: wrongCardIds,
       });

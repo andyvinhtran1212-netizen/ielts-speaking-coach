@@ -237,6 +237,8 @@ def test_session_start_card_ids_validation_and_scoping(monkeypatch):
     with pytest.raises(ValueError):
         dup = uuid4()
         SessionStart(client_id=uuid4(), mode="learn", card_ids=[dup, dup])
+    with pytest.raises(ValueError):
+        SessionStart(client_id=uuid4(), mode="test", card_ids=[uuid4()])
 
     saved_sessions = {}
     rpc_calls = []
@@ -270,12 +272,12 @@ def test_session_start_card_ids_validation_and_scoping(monkeypatch):
     client = TestClient(app)
 
     cid = str(uuid4())
-    # Default start_payload sets card_ids to None matching SessionStart.model_dump
+    # Default start_payload omits null optional fields matching legacy RPC JSONB shape
     default_cid = str(uuid4())
     default_res = client.post(f"/api/vocabulary-sets/{set_id}/sessions", headers={"Authorization": "Bearer owner"},
                               json={"client_id": default_cid, "mode": "learn", "review_only": False})
     assert default_res.status_code == 200
-    assert rpc_calls[0]["p_payload"]["card_ids"] is None
+    assert rpc_calls[0]["p_payload"] == {"client_id": default_cid, "mode": "learn", "review_only": False}
 
     # Wrong-word review scopes strictly to published revision cards, ignoring foreign_id
     res = client.post(f"/api/vocabulary-sets/{set_id}/sessions", headers={"Authorization": "Bearer owner"},
@@ -284,11 +286,32 @@ def test_session_start_card_ids_validation_and_scoping(monkeypatch):
     assert [i["card_id"] for i in res.json()["items"]] == [card_b["id"]]
     assert rpc_calls[1]["p_payload"]["card_ids"] == [card_b["id"], foreign_id]
 
+    # Mode 'test' + card_ids is rejected (422) so subset review never pollutes Test outcomes
+    assert client.post(f"/api/vocabulary-sets/{set_id}/sessions", headers={"Authorization": "Bearer owner"},
+                       json={"client_id": str(uuid4()), "mode": "test", "review_only": False, "card_ids": [CARD["id"]]}).status_code == 422
+
+    # Full Test followed by missed-word Learn review yields only one Test outcome in admin/learner brief
+    full_test_cid = str(uuid4())
+    full_test = client.post(f"/api/vocabulary-sets/{set_id}/sessions", headers={"Authorization": "Bearer owner"},
+                            json={"client_id": full_test_cid, "mode": "test", "review_only": False})
+    assert full_test.status_code == 200 and len(full_test.json()["items"]) == 2
+    saved_sessions[full_test_cid]["answers"] = [
+        {"index": 0, "answer": "wrong", "expected": "acquire", "correct": False, "rating": None},
+        {"index": 1, "answer": "retain", "expected": "retain", "correct": True, "rating": None},
+    ]
+    saved_sessions[full_test_cid]["completed"] = True
+    review_cid = str(uuid4())
+    review_res = client.post(f"/api/vocabulary-sets/{set_id}/sessions", headers={"Authorization": "Bearer owner"},
+                             json={"client_id": review_cid, "mode": "learn", "review_only": False, "card_ids": [CARD["id"]]})
+    assert review_res.status_code == 200 and len(review_res.json()["items"]) == 1
+    briefs = [svc.brief({**s, "created_at": "2026-12-07T00:00:00Z"}) for s in (saved_sessions[full_test_cid], saved_sessions[review_cid])]
+    assert [(b.mode, b.total) for b in briefs] == [("test", 2), ("learn", 1)]
+
     # Idempotent replay with same client_id & payload succeeds without another RPC
     replay = client.post(f"/api/vocabulary-sets/{set_id}/sessions", headers={"Authorization": "Bearer owner"},
                          json={"client_id": cid, "mode": "learn", "review_only": False, "card_ids": [card_b["id"], foreign_id]})
     assert replay.status_code == 200
-    assert len(rpc_calls) == 2
+    assert len(rpc_calls) == 4
 
     # Replay with altered card_ids conflicts
     assert client.post(f"/api/vocabulary-sets/{set_id}/sessions", headers={"Authorization": "Bearer owner"},

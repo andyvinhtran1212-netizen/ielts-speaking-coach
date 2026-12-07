@@ -317,23 +317,30 @@ it('offers wrong-word review with idempotent retry and vocab-bank save when enab
   expect(sessionPosts[1][1].client_id).toBe(sessionPosts[0][1].client_id);
 });
 
-it('hides vocab-bank save buttons when bank stats fail (flag off) while keeping wrong-word review', async () => {
+it('hides vocab-bank save buttons when bank stats fail (flag off) while reviewing missed Test words as learn', async () => {
   const finished = {
     ...session('test'),
     answers: [{ index: 0, answer: '', expected: 'acquire', correct: false, rating: null }],
     completed: true,
     correct: 0,
   };
-  api(async (url) => {
-    if (url === '/api/vocabulary/bank/stats') throw Object.assign(new Error('Forbidden'), { status: 403 });
-    return finished;
-  });
+  const transport = api(
+    async (url) => {
+      if (url === '/api/vocabulary/bank/stats') throw Object.assign(new Error('Forbidden'), { status: 403 });
+      return finished;
+    },
+    async () => ({ ...session('learn'), id: 'test-retry' }),
+  );
   render(<VocabularyStudy sessionId="session-1" />);
   await screen.findByRole('heading', { name: 'Phiên học đã hoàn tất' });
-  expect(screen.getByRole('button', { name: 'Ôn lại từ sai' })).toBeTruthy();
+  const reviewBtn = screen.getByRole('button', { name: 'Ôn lại từ sai' });
   expect(screen.getByText('Bạn trả lời: (bỏ trống)')).toBeTruthy();
   await act(async () => {});
   expect(screen.queryByRole('button', { name: /Lưu/ })).toBeNull();
+  fireEvent.click(reviewBtn);
+  await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/vocabulary/study/test-retry'));
+  const sessionPosts = transport.post.mock.calls.filter(([u]) => u === '/api/vocabulary-sets/set-1/sessions');
+  expect(sessionPosts[0][1]).toMatchObject({ mode: 'learn', review_only: false, card_ids: ['card-1'] });
 });
 
 it('omits wrong-word review and skips vocab-bank lookup when all answers are correct', async () => {
