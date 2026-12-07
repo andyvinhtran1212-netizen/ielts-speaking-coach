@@ -4,6 +4,17 @@ export type NextReadingTestLink = {
   href: string;
 };
 
+export type NextReadingPracticeLink = {
+  slug: string;
+  title: string;
+  href: string;
+};
+
+export type NextReadingPracticeResult = {
+  item: NextReadingPracticeLink | null;
+  error: boolean;
+};
+
 export type NextListeningTestLink = {
   id: string;
   title: string;
@@ -11,6 +22,21 @@ export type NextListeningTestLink = {
 };
 
 export type LibraryPageFetcher = (path: string, signal?: AbortSignal) => Promise<unknown>;
+
+export function nextReadingPracticeItemFromList(input: {
+  items: unknown[];
+  currentSlug: string;
+  library: 'vocab' | 'skill';
+  rawParams?: unknown;
+}): NextReadingPracticeLink | null;
+
+export function fetchNextReadingPractice(input: {
+  fetchPage: LibraryPageFetcher;
+  currentSlug: string | null | undefined;
+  library: 'vocab' | 'skill';
+  rawParams?: unknown;
+  signal?: AbortSignal;
+}): Promise<NextReadingPracticeResult>;
 
 export function nextReadingItemFromList(input: {
   items: unknown[];
