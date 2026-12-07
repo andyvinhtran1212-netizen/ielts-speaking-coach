@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 import { ExerciseBookLearnerEntry } from '@/components/exercise-book/exercise-book-entry';
+import { liveHref } from '@/components/ui/shell/learner-sections';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { openClassAssignment, opensWithoutRequest } from '@/lib/class-assignment-open';
 import {
@@ -19,6 +20,8 @@ import {
   writingReviewCopy,
 } from '@/lib/my-class-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+
+const ACTIVATE_HREF = liveHref({ href: '/activate', today: null });
 
 type Assignment = {
   itemId: string;
@@ -588,7 +591,14 @@ export function MyClassWorkspace() {
             <p className="mc-eyebrow">LỚP HỌC</p><h1>Không gian lớp học của bạn</h1>
             <p className="mc-lead">Bài tập, deadline và nội dung từng buổi sẽ được gom về một nơi.</p>
           </header>
-          <div className="mc-empty">Bạn chưa được xếp vào lớp nào. Khi giáo viên thêm bạn vào lớp, bài tập và nội dung buổi học sẽ hiện ở đây.</div>
+          <div className="mc-empty">
+            <p>Bạn chưa được xếp vào lớp nào. Khi giáo viên thêm bạn vào lớp, bài tập và nội dung buổi học sẽ hiện ở đây.</p>
+            <div className="mc-empty__actions">
+              <a className="av-button av-button-primary" href="/speaking">Luyện tập</a>
+              <a className="av-button av-button-secondary" href="/library">Thư viện</a>
+              {ACTIVATE_HREF ? <a className="av-button av-button-secondary" href={ACTIVATE_HREF}>Nhập mã kích hoạt</a> : null}
+            </div>
+          </div>
         </section>
       </main>
     );
