@@ -132,13 +132,80 @@ describe('K-D52-S065: Speaking AI 3-Part test uses distinct Vietnamese label', (
     expect(within(rows[1]).queryByText('Thi thử Speaking 3 Part (AI chấm)')).toBeNull();
   });
 
-  it('replaces "Kết quả IELTS Mock Test" on /speaking/full-test/result with "Kết quả Thi thử Speaking 3 Part (AI chấm)"', () => {
-    expect(fullTestResultMetadata.title).toBe('Kết quả Thi thử Speaking 3 Part (AI chấm) · Aver Learning');
+  it('replaces "Kết quả IELTS Mock Test" on /speaking/full-test/result with "Kết quả Thi thử Speaking 3 Part (AI chấm)"', async () => {
+    const readyPayload = () => ({
+      result_status: 'ready',
+      results_ready: true,
+      results_sealed: false,
+      is_mock_sitting: false,
+      chain_verified: true,
+      overall_band: 7.0,
+      band_fc: 7.0,
+      band_lr: 7.0,
+      band_gra: 7.0,
+      band_p: 7.0,
+      parts: [1, 2, 3].map((part) => ({
+        part,
+        session_id: `s-p${part}`,
+        topic: `Topic ${part}`,
+        status: 'completed',
+        questions_count: part === 2 ? 1 : 5,
+        band_avg: 7.0,
+        key_feedback: null,
+      })),
+      top_strengths: [],
+      top_improvements: [],
+      top_grammar_issues: [],
+      pronunciation: null,
+    });
+    expect(fullTestResultMetadata.title).toBe('Kết quả Speaking · Aver Learning');
+
+    const getWith = (window as any).api.getWith as ReturnType<typeof vi.fn>;
+    getWith.mockResolvedValueOnce(readyPayload());
     render(<FullTestResultBehavior />);
 
     expect(
-      screen.getByRole('heading', { name: 'Kết quả Thi thử Speaking 3 Part (AI chấm)', level: 1 }),
+      screen.getByRole('heading', { name: 'Kết quả Speaking', level: 1 }),
     ).toBeTruthy();
+
+    await waitFor(() => expect(
+      screen.getByRole('heading', { name: 'Kết quả Thi thử Speaking 3 Part (AI chấm)', level: 1 }),
+    ).toBeTruthy());
+    expect(document.title).toBe('Kết quả Thi thử Speaking 3 Part (AI chấm) · Aver Learning');
     expect(screen.queryByText(/IELTS Mock Test/)).toBeNull();
+
+    cleanup();
+    getWith.mockResolvedValueOnce({ ...readyPayload(), is_mock_sitting: true });
+    render(<FullTestResultBehavior />);
+    await waitFor(() => expect(
+      screen.getByRole('heading', { name: 'Kết quả Thi thử 4 kỹ năng', level: 1 }),
+    ).toBeTruthy());
+    expect(document.title).toBe('Kết quả Thi thử 4 kỹ năng · Aver Learning');
+    expect(screen.queryByText(/AI chấm/)).toBeNull();
+
+    cleanup();
+    getWith.mockResolvedValueOnce({
+      ...readyPayload(),
+      result_status: 'sealed',
+      results_ready: false,
+      results_sealed: true,
+      is_mock_sitting: true,
+    });
+    render(<FullTestResultBehavior />);
+    await waitFor(() => expect(
+      screen.getByRole('heading', { name: 'Kết quả Thi thử 4 kỹ năng', level: 1 }),
+    ).toBeTruthy());
+    expect(document.title).toBe('Kết quả Thi thử 4 kỹ năng · Aver Learning');
+    expect(screen.queryByText(/AI chấm/)).toBeNull();
+  });
+
+  it('preserves SpeakingShell orientation facts across all three practice tabs (L-1)', () => {
+    render(<SpeakingShell />);
+    expect(document.querySelector('dl[aria-label="Thông tin chế độ Luyện tập"]')).toBeTruthy();
+    expect(document.querySelector('dl[aria-label="Thông tin chế độ Luyện từng Part"]')).toBeTruthy();
+    expect(document.querySelector('dl[aria-label="Thông tin chế độ Thi thử Speaking 3 Part (AI chấm)"]')).toBeTruthy();
+    expect(screen.getAllByText(/Ngay sau khi nói/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/Tổng kết cuối phiên/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/Khoảng 11–14 phút/).length).toBeGreaterThanOrEqual(1);
   });
 });

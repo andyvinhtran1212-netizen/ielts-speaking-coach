@@ -4275,7 +4275,7 @@
 
     if (phase === 'accepted') {
       if (_updateNativeView('completion', {
-        title: 'Bạn đã nộp Full Test!',
+        title: 'Bạn đã nộp bài nói!',
         description: 'Hệ thống đã nhận đủ bản ghi và đang tổng hợp band score cùng nhận xét chi tiết.',
         statusTone: 'success',
         statusText: 'Đã xác nhận toàn bộ bản ghi trên máy chủ.',
@@ -4291,7 +4291,7 @@
       var retry = $('completion-retry-btn');
       var ctas = $('completion-ctas');
       var info = $('completion-info');
-      if (title) title.textContent = 'Bạn đã nộp Full Test!';
+      if (title) title.textContent = 'Bạn đã nộp bài nói!';
       if (desc) desc.textContent = 'Hệ thống đã nhận đủ bản ghi và đang tổng hợp band score cùng nhận xét chi tiết.';
       if (status) {
         status.className = 'practice-completion-submit-status is-success';
@@ -4313,7 +4313,7 @@
       var failedLegacy = _ftSubmitFailures.length;
       if (title) title.textContent = 'Có bản ghi chưa gửi được';
       if (desc) {
-        desc.textContent = 'Full Test chưa được chốt. Hãy quay lại Speaking và làm lại bài; các phần đã lưu vẫn có trong lịch sử.';
+        desc.textContent = 'Bài thi chưa được chốt. Hãy quay lại Speaking và làm lại bài; các phần đã lưu vẫn có trong lịch sử.';
       }
       if (status) {
         status.className = 'practice-completion-submit-status is-error';
@@ -4327,7 +4327,7 @@
 
     if (phase === 'error') {
       var retryCount = snapshot ? snapshot.retryCount : 0;
-      var errorTitle = retryCount ? 'Còn bản ghi chưa gửi được' : 'Chưa chốt được Full Test';
+      var errorTitle = retryCount ? 'Còn bản ghi chưa gửi được' : 'Chưa chốt được bài thi';
       var errorDescription = retryCount
         ? 'Bản ghi vẫn còn trên thiết bị này. Đừng đóng trang; hãy gửi lại để bài thi đủ câu.'
         : 'Các bản ghi đã gửi, nhưng máy chủ chưa xác nhận chốt bài. Hãy thử lại.';
@@ -4369,7 +4369,7 @@
     }
 
     if (_updateNativeView('completion', {
-      title: 'Đang gửi nốt Full Test…',
+      title: 'Đang gửi nốt bài thi…',
       description: 'Hãy giữ trang này mở cho tới khi máy chủ xác nhận đủ tất cả bản ghi.',
       statusTone: 'pending',
       statusText: 'Đang kiểm tra và gửi nốt các câu trả lời…',
@@ -4385,7 +4385,7 @@
     var retry = $('completion-retry-btn');
     var ctas = $('completion-ctas');
     var info = $('completion-info');
-    if (title) title.textContent = 'Đang gửi nốt Full Test…';
+    if (title) title.textContent = 'Đang gửi nốt bài thi…';
     if (desc) desc.textContent = 'Hãy giữ trang này mở cho tới khi máy chủ xác nhận đủ tất cả bản ghi.';
     if (status) {
       status.className = 'practice-completion-submit-status is-pending';
@@ -6170,7 +6170,7 @@
         || sessionData.mode !== 'test_full'
         || sessionData.response_lookup_failed !== true) return;
     var lookupError = /** @type {any} */ (
-      new Error('Không thể đọc tiến độ Full Test. Hãy tải lại trang trước khi ghi âm tiếp.')
+      new Error('Không thể đọc tiến độ bài thi. Hãy tải lại trang trước khi ghi âm tiếp.')
     );
     lookupError.code = 'response_lookup_failed';
     throw lookupError;

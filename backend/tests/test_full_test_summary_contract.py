@@ -133,6 +133,7 @@ def test_new_attempt_resolves_all_parts_and_uses_only_canonical_persisted_scores
 
     assert output["result_status"] == "ready"
     assert output["chain_verified"] is True
+    assert output["is_mock_sitting"] is False
     assert output["full_test_attempt_id"] == "00000000-0000-4000-8000-000000000001"
     assert [part["session_id"] for part in output["parts"]] == ["p1", "p2", "p3"]
     assert output["overall_band"] == 7.0
@@ -167,6 +168,7 @@ def test_historical_attempts_use_explicit_owned_parts_without_claiming_verified_
     ))
     assert output["result_status"] == "ready"
     assert output["chain_verified"] is False
+    assert output["is_mock_sitting"] is False
     assert [part["session_id"] for part in output["parts"]] == ["p1", "p2", "p3"]
 
 
@@ -181,6 +183,7 @@ def test_historical_mock_sitting_does_not_invent_attempt_affinity(monkeypatch):
     ))
     assert output["result_status"] == "ready"
     assert output["chain_verified"] is False
+    assert output["is_mock_sitting"] is True
 
 
 def test_active_attempt_cannot_fall_back_to_mismatched_explicit_parts(monkeypatch):

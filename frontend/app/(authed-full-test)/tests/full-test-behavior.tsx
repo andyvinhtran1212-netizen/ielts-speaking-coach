@@ -272,7 +272,7 @@ function EmptyOpenExamsState({
   showPracticeLink: boolean;
 }) {
   const speakingHref = gateBlocked ? '/speaking' : '/speaking?tab=fulltest';
-  const speakingLabel = gateBlocked ? 'Luyện Speaking' : 'Full Test Speaking';
+  const speakingLabel = gateBlocked ? 'Luyện Speaking' : 'Thi thử Speaking 3 Part (AI chấm)';
   const practiceHref = showPracticeLink ? '/practice' : '/listening';
   return (
     <div className="ft-state">

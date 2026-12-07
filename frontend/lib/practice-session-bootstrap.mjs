@@ -133,7 +133,7 @@ export async function loadPracticeBootstrap({ api, sessionId, userId, onPhase })
   if (sessionData.mode === 'test_full' && sessionData.response_lookup_failed === true) {
     throw new PracticeBootstrapError(
       'response_lookup_failed',
-      'Không thể đọc tiến độ Full Test. Hãy tải lại trang trước khi ghi âm tiếp.',
+      'Không thể đọc tiến độ bài thi. Hãy tải lại trang trước khi ghi âm tiếp.',
     );
   }
 

@@ -129,7 +129,7 @@ describe('Full Test completion native view-model', () => {
       retryCount: 0,
       error: new Error('Máy chủ chưa trả xác nhận'),
     });
-    assert.equal(model.title, 'Chưa chốt được Full Test');
+    assert.equal(model.title, 'Chưa chốt được bài thi');
     assert.equal(model.retryLabel, 'Thử chốt bài lại');
     assert.equal(model.statusText, 'Máy chủ chưa trả xác nhận');
   });
@@ -146,7 +146,7 @@ describe('Full Test completion retry behavior', () => {
     assert.equal(second, undefined);
     assert.equal(harness.controller.retryCalls, 1);
     assert.deepEqual(harness.getModel(), {
-      title: 'Đang gửi nốt Full Test…',
+      title: 'Đang gửi nốt bài thi…',
       description: 'Hãy giữ trang này mở cho tới khi máy chủ xác nhận đủ tất cả bản ghi.',
       statusTone: 'pending',
       statusText: 'Đang kiểm tra và gửi nốt các câu trả lời…',
@@ -184,7 +184,7 @@ describe('Full Test completion retry behavior', () => {
       finalizeFullTest: () => Promise.reject(new Error('chưa xác nhận chốt bài')),
     });
     await harness.retry();
-    assert.equal(harness.getModel().title, 'Chưa chốt được Full Test');
+    assert.equal(harness.getModel().title, 'Chưa chốt được bài thi');
     assert.equal(harness.getModel().retryLabel, 'Thử chốt bài lại');
     assert.equal(harness.getModel().statusText, 'chưa xác nhận chốt bài');
   });
