@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -355,5 +356,97 @@ describe('K-D52-S032: /home v1 quick links, Speaking last session CTA, error ret
     const afterSignOut = screen.getByTestId('home-chrome-sentinel');
     expect(afterSignOut).not.toBe(afterSwitch);
     expect(afterSwitch.isConnected).toBe(false);
+
+    // Sign-in after signed-out -> u01, then re-entering initial-loading (bfcache/probe) MUST remount synchronously
+    authState.status = 'signed-in';
+    authState.user = { id: 'u01' };
+    act(() => {
+      view.rerender(
+        <HomeTreeSwitch>
+          <div data-testid="home-chrome-sentinel">chrome</div>
+        </HomeTreeSwitch>,
+      );
+    });
+    const signedInAgain = screen.getByTestId('home-chrome-sentinel');
+
+    authState.status = 'initial-loading';
+    authState.user = null;
+    act(() => {
+      view.rerender(
+        <HomeTreeSwitch>
+          <div data-testid="home-chrome-sentinel">chrome</div>
+        </HomeTreeSwitch>,
+      );
+    });
+    const afterReenterLoading = screen.getByTestId('home-chrome-sentinel');
+    expect(afterReenterLoading).not.toBe(signedInAgain);
+    expect(signedInAgain.isConnected).toBe(false);
+
+    authState.status = 'signed-in';
+    authState.user = { id: 'u02' };
+    act(() => {
+      view.rerender(
+        <HomeTreeSwitch>
+          <div data-testid="home-chrome-sentinel">chrome</div>
+        </HomeTreeSwitch>,
+      );
+    });
+    const afterAdoptU02 = screen.getByTestId('home-chrome-sentinel');
+    expect(afterAdoptU02).toBe(afterReenterLoading);
+  });
+
+  it('keeps initial hydration mount under StrictMode and clears across initial-loading -> signed-out -> u03 (L-2)', () => {
+    authState.status = 'initial-loading';
+    authState.user = null;
+    profileState.current = null;
+
+    const view = render(
+      <StrictMode>
+        <HomeTreeSwitch>
+          <div data-testid="strict-sentinel">chrome</div>
+        </HomeTreeSwitch>
+      </StrictMode>,
+    );
+    const first = screen.getByTestId('strict-sentinel');
+
+    // initial-loading -> signed-out -> u03 stays clean without stale data
+    authState.status = 'signed-out';
+    act(() => {
+      view.rerender(
+        <StrictMode>
+          <HomeTreeSwitch>
+            <div data-testid="strict-sentinel">chrome</div>
+          </HomeTreeSwitch>
+        </StrictMode>,
+      );
+    });
+    authState.status = 'signed-in';
+    authState.user = { id: 'u03' };
+    act(() => {
+      view.rerender(
+        <StrictMode>
+          <HomeTreeSwitch>
+            <div data-testid="strict-sentinel">chrome</div>
+          </HomeTreeSwitch>
+        </StrictMode>,
+      );
+    });
+    const hydrated = screen.getByTestId('strict-sentinel');
+    expect(hydrated).toBe(first);
+    expect(first.isConnected).toBe(true);
+
+    // u03 -> u04 under StrictMode remounts synchronously
+    authState.user = { id: 'u04' };
+    act(() => {
+      view.rerender(
+        <StrictMode>
+          <HomeTreeSwitch>
+            <div data-testid="strict-sentinel">chrome</div>
+          </HomeTreeSwitch>
+        </StrictMode>,
+      );
+    });
+    expect(screen.getByTestId('strict-sentinel')).not.toBe(hydrated);
+    expect(hydrated.isConnected).toBe(false);
   });
 });

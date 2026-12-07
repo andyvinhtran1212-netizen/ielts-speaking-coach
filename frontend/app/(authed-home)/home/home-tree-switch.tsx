@@ -19,33 +19,30 @@ const TodayV2 = dynamic(() => import('./today-v2'), { ssr: false });
 
 export function HomeTreeSwitch({ children }: { children: ReactNode }) {
   const { status, user } = useAuth();
-  const loading = status === 'initial-loading';
   const accountId = status === 'signed-in' ? user?.id || null : null;
   const [slot, setSlot] = useState<{ owner: string | null; epoch: number }>({
     owner: accountId,
     epoch: 0,
   });
 
-  if (!loading && accountId !== slot.owner) {
-    // Adopt the first signed-in owner on the same epoch so initial auth
-    // hydration never remounts <aver-chrome> mid-interaction (mobile nav);
-    // only switching accounts (A -> B) or signing out (A -> null) bumps epoch.
-    const nextEpoch = slot.owner !== null ? slot.epoch + 1 : slot.epoch;
-    setSlot({ owner: accountId, epoch: nextEpoch });
+  if (accountId !== slot.owner) {
+    // Adopt the first signed-in owner on the same epoch so cold hydration
+    // (`initial-loading` -> `firstAccountId`) never remounts <aver-chrome>
+    // mid-interaction. Leaving a signed-in owner (`u01 -> initial-loading`,
+    // `u01 -> u02`, or `u01 -> signed-out`) increments `epoch` synchronously.
+    setSlot({
+      owner: accountId,
+      epoch: slot.owner !== null ? slot.epoch + 1 : slot.epoch,
+    });
   }
-
-  const effectiveEpoch =
-    !loading && accountId !== slot.owner && slot.owner !== null
-      ? slot.epoch + 1
-      : slot.epoch;
 
   const enabled = useSyncExternalStore(
     subscribeAuthMeProfile,
     () => Boolean(accountId) && learnerV2Enabled(getAuthMeProfile(accountId)),
     () => false,
   );
-  // Keyed by account for v2 and by transition epoch for v1: a switch or
-  // sign-out remounts synchronously so nothing from the previous account survives.
+  // Keyed by account for v2 and by transition epoch for v1: leaving an active
+  // account remounts synchronously so nothing from the prior session survives.
   if (enabled && accountId) return <TodayV2 key={accountId} accountId={accountId} />;
-  return <Fragment key={`v1:${effectiveEpoch}`}>{children}</Fragment>;
+  return <Fragment key={`v1:${slot.epoch}`}>{children}</Fragment>;
 }
