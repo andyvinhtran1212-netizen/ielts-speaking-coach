@@ -103,7 +103,17 @@ is_safe_skip_path() {
 
 is_grammar_content_md_path() {
   case "$1" in
-    backend/content/*/*.md)
+    backend/content/error-clinic/*.md|\
+    backend/content/foundations/*.md|\
+    backend/content/grammar-for-meaning/*.md|\
+    backend/content/grammar-for-reading/*.md|\
+    backend/content/grammar-for-writing/*.md|\
+    backend/content/ielts-grammar-lab/*.md|\
+    backend/content/modifiers/*.md|\
+    backend/content/parts-of-speech/*.md|\
+    backend/content/sentence-structures/*.md|\
+    backend/content/tenses/*.md|\
+    backend/content/verb-patterns/*.md)
       case "$1" in
         backend/content/*/*/*) return 1 ;;
         *) return 0 ;;
@@ -249,14 +259,17 @@ if [ ! -t 0 ]; then
       if add_unique_oid "$local_oid" "${PYTEST_OIDS[@]+"${PYTEST_OIDS[@]}"}"; then
         PYTEST_OIDS+=("$local_oid")
       fi
-    elif [ "$ref_grammar_only" -eq 1 ]; then
-      SKIP_PYTEST=0
-      if add_unique_oid "$local_oid" "${GRAMMAR_CONTENT_OIDS[@]+"${GRAMMAR_CONTENT_OIDS[@]}"}"; then
-        GRAMMAR_CONTENT_OIDS+=("$local_oid")
+    else
+      if [ "$ref_grammar_only" -eq 1 ]; then
+        SKIP_PYTEST=0
+        if add_unique_oid "$local_oid" "${GRAMMAR_CONTENT_OIDS[@]+"${GRAMMAR_CONTENT_OIDS[@]}"}"; then
+          GRAMMAR_CONTENT_OIDS+=("$local_oid")
+        fi
       fi
-    elif [ "$ref_lockdown" -eq 1 ]; then
-      if add_unique_oid "$local_oid" "${FRONTEND_LOCKDOWN_OIDS[@]+"${FRONTEND_LOCKDOWN_OIDS[@]}"}"; then
-        FRONTEND_LOCKDOWN_OIDS+=("$local_oid")
+      if [ "$ref_lockdown" -eq 1 ]; then
+        if add_unique_oid "$local_oid" "${FRONTEND_LOCKDOWN_OIDS[@]+"${FRONTEND_LOCKDOWN_OIDS[@]}"}"; then
+          FRONTEND_LOCKDOWN_OIDS+=("$local_oid")
+        fi
       fi
     fi
     if [ "$diff_ok" -eq 0 ] || [ "$need_spec" -eq 1 ]; then
