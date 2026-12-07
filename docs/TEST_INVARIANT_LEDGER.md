@@ -970,3 +970,11 @@ One `.tsx` source-reading regex in `frontend/tests/admin-classes-progress.test.m
 | Removed assertion | Replacement (renders `ReadingTestBehavior`) |
 |---|---|
 | `reading-test-next-behavior.test.mjs`: `assert.match(BEHAVIOR, /\[accountKey, module\]/)` | `reading-test-retry.test.tsx` renders `ReadingTestBehavior` across load failure -> `"Thử lại"` click (preserving `module=academic` and hiding raw error details), plus module filter switch and `authState.user` account switch verifying `AbortSignal.aborted` and stale late response isolation |
+
+## Speaking AI 3-Part test label parity update — 2026-12-07 (K-D52-S065)
+
+Under `K-D52-S065`, user-facing Speaking AI Full Test labels on `/speaking`, `/result`, and `/speaking/full-test/result` changed from `"Full Test"` / `"IELTS Mock Test"` to `"Thi thử Speaking 3 Part (AI chấm)"` so learners can distinguish AI Speaking 3-part runs from the 4-skill human-examiner mock exam (`"Thi thử Full Test 4 kỹ năng"`). Archived retired HTML fixtures (`public/pages/speaking.html`, `full-test-result.html`) remain untouched, parity rename maps were updated in `speaking-shell-fidelity.test.mjs`, `speaking-copy.test.mjs`, `speaking-stats.test.mjs`, and `speaking-practice-results-ui.test.mjs`, and rendered Next.js DOM labels are covered by React component tests in `frontend/tests/react/speaking-fulltest-label-s065.test.tsx` and `frontend/tests/react/speaking-d023-next-step.test.tsx`.
+
+| Updated parity / source check | Replacement (renders the Next.js screen) |
+|---|---|
+| `speaking-shell-fidelity.test.mjs`, `speaking-copy.test.mjs`, `speaking-stats.test.mjs`, `speaking-practice-results-ui.test.mjs` (`Full Test` -> `Thi thử Speaking 3 Part (AI chấm)`) | `speaking-fulltest-label-s065.test.tsx` renders `SpeakingShell`, `SpeakingStats` (`test_full` row), and `FullTestResultBehavior` verifying `"Thi thử Speaking 3 Part (AI chấm)"`, `"🏆 Bắt đầu Thi thử Speaking 3 Part (AI chấm)"`, `"Kết quả Thi thử Speaking 3 Part (AI chấm)"`, and absence of `"IELTS Mock Test"`; `speaking-d023-next-step.test.tsx` verifies `"↻ Làm lại Thi thử Speaking 3 Part (AI chấm)"` on `/result` |

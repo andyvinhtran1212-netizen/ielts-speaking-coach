@@ -67,6 +67,9 @@ const INTENTIONAL_COPY = new Map([
   ['Lịch sử sessions', 'Lịch sử buổi luyện'],
   ['0 sessions', '0 buổi'],
   ['Bạn chưa có session nào.', 'Bạn chưa có buổi luyện nào.'],
+  // K-D52-S065: distinguish Speaking 3-Part AI test from 4-skill human-examiner mock test.
+  ['Full Test', 'Thi thử Speaking 3 Part (AI chấm)'],
+  ['🏆 Bắt đầu Full Test', '🏆 Bắt đầu Thi thử Speaking 3 Part (AI chấm)'],
 ]);
 
 describe('vỏ Speaking — trung thực với bản legacy', () => {

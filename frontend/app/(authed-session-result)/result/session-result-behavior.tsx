@@ -1333,7 +1333,7 @@ function ResultContent({
         </button>
         <Link href={view.returnHref} className="btn-secondary result-icon-btn">▦ {view.returnLabel}</Link>
         {view.mode === 'test_full' ? (
-          <Link href="/speaking?tab=fulltest" className="btn-secondary result-icon-btn">↻ Làm lại Full Test</Link>
+          <Link href="/speaking?tab=fulltest" className="btn-secondary result-icon-btn">↻ Làm lại Thi thử Speaking 3 Part (AI chấm)</Link>
         ) : null}
       </div>
 

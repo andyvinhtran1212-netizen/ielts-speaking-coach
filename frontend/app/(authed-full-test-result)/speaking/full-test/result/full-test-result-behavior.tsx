@@ -50,7 +50,7 @@ function FullTestHeader({ date = '' }: { date?: string }) {
           <a href="/speaking" className="ftr-back-link">← Quay lại</a>
           <p className="eyebrow" style={{ margin: 0 }}>Speaking</p>
           <span className="ftr-header__sep">|</span>
-          <h1 className="ftr-header__title text-sm font-semibold">Kết quả IELTS Mock Test</h1>
+          <h1 className="ftr-header__title text-sm font-semibold">Kết quả Thi thử Speaking 3 Part (AI chấm)</h1>
         </div>
         {date ? <span className="ftr-header__date text-xs">{date}</span> : null}
       </div>

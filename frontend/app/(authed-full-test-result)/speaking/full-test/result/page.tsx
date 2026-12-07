@@ -7,7 +7,7 @@ import {
 } from './full-test-result-behavior';
 
 export const metadata: Metadata = {
-  title: 'Kết quả Full Test · Aver Learning',
+  title: 'Kết quả Thi thử Speaking 3 Part (AI chấm) · Aver Learning',
   robots: { index: false, follow: false },
 };
 

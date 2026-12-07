@@ -139,11 +139,11 @@ describe('D-023 Speaking result next steps & 429 handling', () => {
     expect(within(nextSection).queryByRole('link', { name: 'Bài tiếp' })).toBeNull();
   });
 
-  it('points "↻ Làm lại Full Test" to /speaking?tab=fulltest and omits duplicate /speaking exit when test_full has no next lesson (S-004, S-005)', async () => {
+  it('points "↻ Làm lại Thi thử Speaking 3 Part (AI chấm)" to /speaking?tab=fulltest and omits duplicate /speaking exit when test_full has no next lesson (S-004, S-005, S-065)', async () => {
     runtime.session = practiceSession({ mode: 'test_full' });
     render(<SessionResultBehavior />);
 
-    const retryFull = await screen.findByRole('link', { name: /Làm lại Full Test/ });
+    const retryFull = await screen.findByRole('link', { name: /Làm lại Thi thử Speaking 3 Part \(AI chấm\)/ });
     expect(retryFull.getAttribute('href')).toBe('/speaking?tab=fulltest');
     expect(screen.queryByRole('region', { name: 'Làm gì tiếp' })).toBeNull();
   });

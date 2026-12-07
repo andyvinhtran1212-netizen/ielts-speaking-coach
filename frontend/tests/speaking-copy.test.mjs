@@ -38,7 +38,6 @@ const SHARED_STRINGS = [
   'Đang chuẩn bị...',
   '✍️ Bắt đầu luyện tập',
   '🚀 Bắt đầu tạo câu hỏi',
-  '🏆 Bắt đầu Full Test',
   '— Đang tải danh sách... —',
   '— Không có chủ đề nào —',
   '— Chọn một chủ đề —',
@@ -63,6 +62,7 @@ const NEXT_SIDE = JSON.stringify(copy, (_k, v) => v) + '\n' + BEHAVIOR + '\n'
 // luyện", nên KHÔNG còn trùng legacy; bản Next được ghim riêng bên dưới.
 const RENAMED_STRINGS = new Map([
   ['Đang tạo session...', 'Đang tạo buổi luyện...'],
+  ['🏆 Bắt đầu Full Test', '🏆 Bắt đầu Thi thử Speaking 3 Part (AI chấm)'],
 ]);
 
 // CỐ Ý KHÔNG có ở bản Next: `'Không thể tạo session: '` là thông báo `alert()`

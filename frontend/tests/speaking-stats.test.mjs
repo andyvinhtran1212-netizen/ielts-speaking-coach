@@ -31,12 +31,15 @@ describe('thống kê Speaking — phần thuần khớp legacy', () => {
     assert.match(LEGACY, /replace\(\/&\/g,'&amp;'\)/);
   });
 
-  test('nhãn + màu badge trùng legacy', () => {
+  test('nhãn + màu badge trùng legacy (riêng test_full đổi nhãn theo K-D52-S065)', () => {
+    const LEGACY_BADGE_LABELS = new Map([['test_full', 'Full Test']]);
     for (const [mode, b] of Object.entries(MODE_BADGE)) {
-      assert.ok(LEGACY.includes(`'${b.label}'`), `nhãn «${b.label}» không còn trong legacy`);
+      const legacyLabel = LEGACY_BADGE_LABELS.get(mode) || b.label;
+      assert.ok(LEGACY.includes(`'${legacyLabel}'`), `nhãn «${legacyLabel}» không còn trong legacy`);
       assert.ok(LEGACY.includes(b.bg), `màu nền của ${mode} không còn trong legacy`);
       assert.ok(LEGACY.includes(b.fg), `màu chữ của ${mode} không còn trong legacy`);
     }
+    assert.equal(MODE_BADGE.test_full.label, 'Thi thử Speaking 3 Part (AI chấm)');
     assert.deepEqual(Object.keys(MODE_BADGE), ['practice', 'test_part', 'test_full']);
   });
 

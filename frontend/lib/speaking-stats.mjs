@@ -24,7 +24,7 @@ export function escHtml(str) {
 export const MODE_BADGE = {
   practice: { label: 'Luyện tập', bg: 'var(--av-primary-soft)', fg: 'var(--av-primary)' },
   test_part: { label: 'Part Test', bg: 'var(--av-info-soft)', fg: 'var(--av-info)' },
-  test_full: { label: 'Full Test', bg: 'var(--av-warning-soft)', fg: 'var(--av-warning)' },
+  test_full: { label: 'Thi thử Speaking 3 Part (AI chấm)', bg: 'var(--av-warning-soft)', fg: 'var(--av-warning)' },
 };
 
 /**
