@@ -32,7 +32,7 @@ const FEEDBACK_JSON = {
 
 function delivered(essay: Record<string, unknown> = {}, feedback: Record<string, unknown> = {}) {
   return {
-    essay: { id: 'essay-1', status: 'delivered', task_type: 'task2', prompt_text: 'Prompt', essay_text: 'Essay body.', created_at: '2026-10-30T00:00:00Z', ...essay },
+    essay: { id: 'essay-1', status: 'delivered', task_type: 'task2', prompt_text: 'Prompt', essay_text: 'He go to school and make a research daily.', created_at: '2026-10-30T00:00:00Z', ...essay },
     feedback: { overall_band_score: 6.5, band_source: 'ai', feedback_json: FEEDBACK_JSON, ...feedback },
     instructor_note: null,
   };

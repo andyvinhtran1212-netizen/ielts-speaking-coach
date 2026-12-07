@@ -65,17 +65,88 @@ function fixCriterionBand(criterion, criteriaFeedback) {
   return typeof band === 'number' && Number.isFinite(band) ? band : null;
 }
 
-// R3 "N việc cần sửa trước": at most `limit` groups of mistakeAnalysis by
-// mistakeType, weakest criterion band first, then larger group, then first
-// appearance; topped up from keyTakeaways.areasForImprovement. AI text is
-// passed through untouched.
-export function writingTopFixes(feedbackJson, limit = 3) {
+const ESSAY_QUOTE_PUNCT = {
+  '\u2019': "'", '\u2018': "'", '\u02BC': "'", '\u2032': "'",
+  '\u201C': '"', '\u201D': '"', '\u201E': '"',
+  '\u00AB': '"', '\u00BB': '"',
+  '\u2013': '-', '\u2014': '-', '\u2015': '-', '\u2212': '-',
+  '\u2010': '-', '\u2011': '-', '\u2012': '-',
+  '\u200B': '', '\u200C': '', '\u200D': '', '\uFEFF': '', '\u00AD': '',
+};
+
+function normalizeEssayQuote(value) {
+  if (typeof value !== 'string') return '';
+  let folded = '';
+  for (const ch of value.normalize('NFKC')) {
+    folded += ESSAY_QUOTE_PUNCT[ch] ?? ch;
+  }
+  return folded.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function stripEdgePunctuation(quote) {
+  const stripped = quote.replace(/^[ ,.;:!?]+|[ ,.;:!?]+$/g, '');
+  return stripped || quote;
+}
+
+const WORD_CHAR_RE = /[\p{L}\p{N}_]/u;
+
+function isWordChar(ch) {
+  return Boolean(ch) && WORD_CHAR_RE.test(ch);
+}
+
+function prevCodePoint(text, index) {
+  if (index <= 0) return '';
+  const slice = text.slice(Math.max(0, index - 2), index);
+  const chars = Array.from(slice);
+  return chars[chars.length - 1] || '';
+}
+
+function nextCodePoint(text, index) {
+  if (index >= text.length) return '';
+  return Array.from(text.slice(index, index + 2))[0] || '';
+}
+
+function findQuoteOccurrence(normalizedEssay, quote, fromIndex = 0) {
+  if (!quote) return -1;
+  const quoteChars = Array.from(quote);
+  const checkStart = isWordChar(quoteChars[0]);
+  const checkEnd = isWordChar(quoteChars[quoteChars.length - 1]);
+  let pos = normalizedEssay.indexOf(quote, fromIndex);
+  while (pos !== -1) {
+    const startOk = !checkStart || !isWordChar(prevCodePoint(normalizedEssay, pos));
+    const end = pos + quote.length;
+    const endOk = !checkEnd || !isWordChar(nextCodePoint(normalizedEssay, end));
+    if (startOk && endOk) return pos;
+    pos = normalizedEssay.indexOf(quote, pos + 1);
+  }
+  return -1;
+}
+
+// G12-B0a / G3-6a "N việc cần sửa trước": at most `limit` groups of
+// mistakeAnalysis by mistakeType whose `original` quote actually appears in
+// `essayText` (matching backend grounding: NFKC, quote/hyphen/zero-width
+// folding, whitespace collapse, case folding, edge [,.;:!?] stripping,
+// word-boundary checks at word-character ends, and unique occurrence
+// consumption per group); weakest criterion band first, then larger group, then
+// first appearance. Never falls back to areasForImprovement.
+export function writingTopFixes(feedbackJson, essayText = '', limit = 3) {
+  const normalizedEssay = normalizeEssayQuote(essayText);
+  if (!normalizedEssay) return [];
   const fj = feedbackJson && typeof feedbackJson === 'object' ? feedbackJson : {};
   const groups = new Map();
+  const nextSearchFrom = new Map();
   (Array.isArray(fj.mistakeAnalysis) ? fj.mistakeAnalysis : []).forEach((mistake) => {
     if (!mistake || typeof mistake !== 'object') return;
     const key = normalizeFixKey(mistake.mistakeType);
     if (!key) return;
+    const rawQuote = normalizeEssayQuote(mistake.original);
+    if (!rawQuote) return;
+    const quote = stripEdgePunctuation(rawQuote);
+    const matchKey = `${key}\0${quote}`;
+    const from = nextSearchFrom.get(matchKey) ?? 0;
+    const matchPos = findQuoteOccurrence(normalizedEssay, quote, from);
+    if (matchPos === -1) return;
+    nextSearchFrom.set(matchKey, matchPos + quote.length);
     const group = groups.get(key);
     if (group) {
       group.count += 1;
@@ -89,7 +160,7 @@ export function writingTopFixes(feedbackJson, limit = 3) {
     });
   });
 
-  const fixes = [...groups.values()]
+  return [...groups.values()]
     .sort((a, b) => {
       if (a.band !== b.band) {
         if (a.band == null) return 1;
@@ -102,27 +173,15 @@ export function writingTopFixes(feedbackJson, limit = 3) {
     .map(({ first, count }) => {
       const suggestion = typeof first.suggestion === 'string' ? first.suggestion.trim() : '';
       const explanation = typeof first.explanation === 'string' ? first.explanation.trim() : '';
-      const example = typeof first.original === 'string' ? first.original.trim() : '';
+      const example = first.original.trim();
       return {
         kind: 'mistake',
         title: first.mistakeType.trim(),
         detail: suggestion || explanation,
-        ...(example ? { example } : {}),
+        example,
         count,
       };
     });
-
-  const seen = new Set(fixes.map((fix) => normalizeFixKey(fix.title)));
-  const areas = Array.isArray(fj.keyTakeaways?.areasForImprovement)
-    ? fj.keyTakeaways.areasForImprovement : [];
-  for (const area of areas) {
-    if (fixes.length >= limit) break;
-    const key = normalizeFixKey(area);
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    fixes.push({ kind: 'area', title: area.trim(), detail: '', count: 1 });
-  }
-  return fixes;
 }
 
 export function essayTaskToTipTask(taskType) {

@@ -384,7 +384,7 @@ function WritingResultReady({ view, essayId, v2 }: { view: Extract<ResultView, {
             <p>Đọc phần ưu tiên trước, đối chiếu trực tiếp với bài viết có đánh dấu lỗi, rồi mới đi sâu vào từng tiêu chí.</p>
           </section>
           {v2 ? <SourceV2 feedback={feedback} essay={essay} /> : null}
-          <WritingTopFixes feedbackJson={fj} mistakesTabLabel={TABS.find((item) => item.key === 'loi')!.label} linkFor={v2 ? v2FixLink : undefined} />
+          <WritingTopFixes feedbackJson={fj} essayText={essay.essay_text} mistakesTabLabel={TABS.find((item) => item.key === 'loi')!.label} linkFor={v2 ? v2FixLink : undefined} />
           <div className="review-workspace">
             <div className="feedback-column">
               <div className="feedback-column__heading"><div><span>Phản hồi học tập</span><h2>Nhận xét dành cho bạn</h2></div><p>Bắt đầu ở “Ưu tiên”, sau đó chuyển tới lỗi cần sửa.</p></div>
