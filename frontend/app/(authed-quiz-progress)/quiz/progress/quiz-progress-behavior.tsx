@@ -213,12 +213,36 @@ function MistakeQuestionView({ question }: { question: MistakeQuestion }) {
   );
 }
 
-function MistakesSection({ data, error, onRetry }: {
+interface RetryTarget {
+  href: string;
+  label: string;
+  isCourse: boolean;
+}
+
+function practiceDestination(skill: string) {
+  if (skill === 'grammar') {
+    return { href: '/grammar/exercises', label: 'Chọn bài luyện Grammar' };
+  }
+  return { href: '/vocabulary/practice', label: 'Chọn bài luyện' };
+}
+
+function retryTargetForItem(bankId?: string | null, skillArea?: string | null): RetryTarget | null {
+  const id = typeof bankId === 'string' ? bankId.trim() : '';
+  if (skillArea === 'course') {
+    return { href: '/course/assigned', label: 'Mở bài trong Lớp học', isCourse: true };
+  }
+  if (!id) return null;
+  return { href: `/quiz?bank=${encodeURIComponent(id)}`, label: 'Làm bài này lại', isCourse: false };
+}
+
+function MistakesSection({ data, error, skill, onRetry }: {
   data: MistakesPayload | null;
   error: string | null;
+  skill: string;
   onRetry: () => void;
 }) {
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
+  const practice = practiceDestination(skill);
 
   if (error) return (
     <div className="pg-state is-error" role="alert">
@@ -230,16 +254,51 @@ function MistakesSection({ data, error, onRetry }: {
 
   const items = data.items || [];
   if (!items.length) {
-    return <div className="pg-state"><div><strong>Chưa có câu nào cần ôn</strong><p>Làm một bài luyện để bắt đầu xây lịch sử học tập.</p></div></div>;
+    return (
+      <div className="pg-state">
+        <div>
+          <strong>Chưa có câu nào cần ôn</strong>
+          <p>Làm một bài luyện để bắt đầu xây lịch sử học tập.</p>
+        </div>
+        <a className="av-button av-button-secondary" href={practice.href}>{practice.label}</a>
+      </div>
+    );
   }
+
+  const retryTargets: RetryTarget[] = [];
+  const seenTargets = new Set<string>();
+  for (const item of items) {
+    const target = retryTargetForItem(item.bank_id, item.skill_area);
+    if (target && !seenTargets.has(target.href)) {
+      seenTargets.add(target.href);
+      retryTargets.push(target);
+    }
+  }
+  const primaryRetry = retryTargets.find((target) => !target.isCourse) || retryTargets[0] || null;
 
   return (
     <>
+      {primaryRetry ? (
+        <div className="pg-mk-toolbar">
+          <a className="av-button av-button-primary" href={primaryRetry.href}>
+            {primaryRetry.isCourse
+              ? primaryRetry.label
+              : retryTargets.length > 1
+                ? 'Luyện lại bài gần nhất'
+                : 'Luyện lại bài có câu sai'}{' '}
+            <span aria-hidden="true">→</span>
+          </a>
+          {retryTargets.length > 1 ? (
+            <a className="av-button av-button-secondary" href={practice.href}>{practice.label}</a>
+          ) : null}
+        </div>
+      ) : null}
       {items.map((item, index) => {
         const isOpen = expanded.has(index);
         const fixed = item.status === 'mastered';
         const bodyId = `pg-mistake-${index}`;
         const bankDisplay = quizHistoryBankDisplay(item.code, item.title, item.skill_area);
+        const retryTarget = retryTargetForItem(item.bank_id, item.skill_area);
         return (
           <div className="av-card pg-mk" key={`${item.bank_id}:${item.item_key}`}>
             <button
@@ -268,6 +327,13 @@ function MistakesSection({ data, error, onRetry }: {
               {item.questions.map((question) => (
                 <MistakeQuestionView key={question.qid} question={question} />
               ))}
+              {retryTarget ? (
+                <div className="pg-mk__actions">
+                  <a className="av-button av-button-secondary" href={retryTarget.href}>
+                    {retryTarget.label} <span aria-hidden="true">→</span>
+                  </a>
+                </div>
+              ) : null}
             </div>
           </div>
         );
@@ -336,7 +402,17 @@ function ProgressContent({ progress, children, skill }: {
                 </div>
               </div>
             );
-          }) : <p className="pg-empty">Chưa có dữ liệu. Hãy làm một bài luyện nhanh để bắt đầu.</p>}
+          }) : (
+            <div className="pg-state">
+              <div>
+                <strong>Chưa có dữ liệu</strong>
+                <p>Hãy làm một bài luyện nhanh để bắt đầu.</p>
+              </div>
+              <a className="av-button av-button-primary" href={practiceDestination(skill).href}>
+                {practiceDestination(skill).label}
+              </a>
+            </div>
+          )}
         </div>
       </section>
 
@@ -560,6 +636,7 @@ export function QuizProgressBehavior() {
               key={`${requestKey}:${mistakesReloadVersion}`}
               data={mistakes}
               error={mistakesError}
+              skill={skill}
               onRetry={() => setMistakesReloadVersion((value) => value + 1)}
             />
           </section>
