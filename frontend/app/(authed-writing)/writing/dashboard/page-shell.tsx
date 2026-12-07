@@ -249,6 +249,7 @@ export function WritingShell() {
             </nav>
             <div id="pb-list" className="space-y-3"></div>
           </section>
+          <div id="writing-delivered-notice" className="wd-submit-notice wd-delivered-notice is-success hidden" role="status"></div>
         </div>
       </main>
 
