@@ -4,7 +4,7 @@ import { LoginBehavior } from './login-behavior';
 
 export const metadata: Metadata = {
   title: 'Đăng nhập — Aver Learning',
-  description: 'Đăng nhập Aver Learning bằng Google và kích hoạt tài khoản bằng mã kích hoạt.',
+  description: 'Đăng nhập Aver Learning bằng Google và nhập mã kích hoạt tài khoản.',
   robots: { index: false, follow: false },
 };
 
@@ -62,7 +62,7 @@ export default function LoginPage() {
         <main className="lx-form-main">
           <div className="lx-form-card">
             <h1 className="lx-form-heading">Bắt đầu luyện tập</h1>
-            <p className="lx-form-subheading">Đăng ký miễn phí — <strong>kích hoạt bằng mã kích hoạt</strong> để bắt đầu.</p>
+            <p className="lx-form-subheading">Đăng ký miễn phí — nhập <strong>mã kích hoạt</strong> để bắt đầu.</p>
             <LoginBehavior googleIcon={<GoogleIcon />} />
           </div>
         </main>

@@ -346,7 +346,7 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
 
       const destination = loginDestination(profile, readLoginNext());
       if (destination === 'activate') {
-        throw mutationError || new Error('Access code chưa được máy chủ chấp nhận. Vui lòng kiểm tra lại.');
+        throw mutationError || new Error('Mã kích hoạt chưa được máy chủ chấp nhận. Vui lòng kiểm tra lại.');
       }
 
       setActivateSuccess('Tài khoản đã được kích hoạt! Đang chuyển tiếp…');

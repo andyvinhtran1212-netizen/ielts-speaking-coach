@@ -1,7 +1,7 @@
 // K-D52-S077 (58-danh-sach-sua-trang-va-nut.md:99): behavioral React DOM checks
 // verifying unified Vietnamese terminology across /login, /grammar, /library/*,
 // and /profile (legacy ProfileShell).
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const nav = vi.hoisted(() => ({
@@ -52,6 +52,7 @@ describe('K-D52-S077 unified Vietnamese terminology', () => {
   it('/login shows Vietnamese skill tags and "Mã kích hoạt" / "mã kích hoạt" without "Access Code"', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (url.endsWith('/api/public-stats')) return new Response(JSON.stringify({ total_sessions: 12 }), { status: 200 });
+      if (url.endsWith('/auth/activate')) return new Response(JSON.stringify({ ok: true }), { status: 200 });
       if (url.endsWith('/auth/me')) {
         return new Response(JSON.stringify({ id: 'u-1', is_active: false, onboarding_completed: false }), { status: 200 });
       }
@@ -74,14 +75,19 @@ describe('K-D52-S077 unified Vietnamese terminology', () => {
     expect(screen.getByText('Thẻ từ theo chủ đề')).toBeTruthy();
 
     const dialog = await screen.findByRole('dialog', { name: 'Kích hoạt tài khoản' });
-    expect(within(dialog).getByLabelText('Mã kích hoạt')).toBeTruthy();
+    const input = within(dialog).getByLabelText('Mã kích hoạt');
+    expect(input).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Kích hoạt' }));
     expect(await within(dialog).findByRole('alert')).toBeTruthy();
     expect(within(dialog).getByRole('alert').textContent).toBe('Vui lòng nhập mã kích hoạt.');
 
+    fireEvent.change(input, { target: { value: 'IELTS-TRY' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Kích hoạt' }));
+    await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toBe('Mã kích hoạt chưa được máy chủ chấp nhận. Vui lòng kiểm tra lại.'));
+
     const text = container.textContent ?? '';
     expect(text).toContain('mã kích hoạt');
-    for (const banned of ['Access Code', 'access code', 'Essay feedback', 'Comprehension', 'Audio drills', 'Wiki & exercises', 'Topic flashcards']) {
+    for (const banned of ['Access Code', 'Access code', 'access code', 'Essay feedback', 'Comprehension', 'Audio drills', 'Wiki & exercises', 'Topic flashcards']) {
       expect(text).not.toContain(banned);
     }
   });
