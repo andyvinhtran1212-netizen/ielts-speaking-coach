@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
@@ -72,6 +72,23 @@ def canonical_delivered_at(value: Any) -> str:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc).isoformat()
+
+
+def parse_utc_datetime(value: Any) -> datetime | None:
+    """Parse an ISO timestamp or ``datetime`` into UTC ``datetime``."""
+    if isinstance(value, datetime):
+        dt = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 def review_delivery_key(review_id: UUID | str, delivered_at: Any) -> str:
@@ -437,6 +454,7 @@ def reconstruct_for_essay(
     dry_run: bool = False,
     reconstructed: bool = True,
     essay_row: dict[str, Any] | None = None,
+    known_delivery_keys: set[str] | None = None,
     db: Any = None,
 ) -> dict[str, Any]:
     """Reconstruct / backfill a score pair for a delivered class essay (FR-005, FR-008).
@@ -463,28 +481,31 @@ def reconstruct_for_essay(
             .execute()
         ).data or []
         delivered_reviews = [r for r in reviews if r.get("delivered_at")]
+        essay_dt = parse_utc_datetime(essay.get("delivered_at"))
 
+        use_review = None
         if delivered_reviews:
             latest_rev = max(delivered_reviews, key=lambda r: canonical_delivered_at(r["delivered_at"]))
-            delivered_ts = canonical_delivered_at(latest_rev["delivered_at"])
-            key = review_delivery_key(latest_rev["id"], delivered_ts)
-            reviewer_id = latest_rev.get("claimed_by")
-            reviewer_role = resolve_reviewer_role(reviewer_id, db=conn)
+            rev_dt = parse_utc_datetime(latest_rev["delivered_at"])
+            # Defensive guard: only prefer instructor_reviews.delivered_at if it is
+            # consistent with (or newer than) essay.delivered_at; an older stale
+            # delivered review row must not shadow a newer admin delivery.
+            if essay_dt is None or (rev_dt is not None and rev_dt >= essay_dt - timedelta(seconds=5)):
+                use_review = latest_rev
+
+        if use_review is not None:
+            delivered_ts = canonical_delivered_at(use_review["delivered_at"])
+            key = review_delivery_key(use_review["id"], delivered_ts)
+            reviewer_id = use_review.get("claimed_by")
         elif essay.get("delivered_at"):
             delivered_ts = canonical_delivered_at(essay["delivered_at"])
             key = admin_delivery_key(eid, delivered_ts)
             reviewer_id = None
-            reviewer_role = "admin" if essay.get("delivery_method") else "unknown"
         else:
             return {"status": "skipped", "reason": "missing_delivery_timestamp", "pair_id": None}
 
-        chain = _feedback_ancestor_chain(eid, essay.get("current_version"), db=conn)
-        if not chain:
-            return {"status": "no_feedback", "reason": "no_feedback", "pair_id": None}
-
-        ai_first_id, ai_before_edit_id, missing_reason = _match_snapshots(eid, chain, db=conn)
-        if missing_reason is not None:
-            return {"status": "skipped", "reason": missing_reason, "pair_id": None}
+        if known_delivery_keys is not None and key in known_delivery_keys:
+            return {"status": "duplicate", "reason": "already_recorded", "pair_id": None}
 
         existing = (
             conn.table("writing_score_pairs")
@@ -495,6 +516,19 @@ def reconstruct_for_essay(
         ).data or []
         if existing:
             return {"status": "duplicate", "reason": "already_recorded", "pair_id": existing[0].get("id")}
+
+        chain = _feedback_ancestor_chain(eid, essay.get("current_version"), db=conn)
+        if not chain:
+            return {"status": "no_feedback", "reason": "no_feedback", "pair_id": None}
+
+        ai_first_id, ai_before_edit_id, missing_reason = _match_snapshots(eid, chain, db=conn)
+        if missing_reason is not None:
+            return {"status": "skipped", "reason": missing_reason, "pair_id": None}
+
+        if use_review is not None:
+            reviewer_role = resolve_reviewer_role(reviewer_id, db=conn)
+        else:
+            reviewer_role = "admin" if essay.get("delivery_method") else "unknown"
 
         if dry_run:
             return {"status": "would_record", "reason": None, "pair_id": None}

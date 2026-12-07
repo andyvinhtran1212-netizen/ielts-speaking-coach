@@ -34,14 +34,20 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from database import supabase_admin  # noqa: E402
+from services import runtime_flags  # noqa: E402
 from services.writing_score_pairs import (  # noqa: E402
+    FLAG_KEY,
+    admin_delivery_key,
     bands_match,
+    canonical_delivered_at,
     is_ai_or_legacy_feedback,
+    parse_utc_datetime,
     reconstruct_for_essay,
     strip_prompt_suffix,
 )
 
 _PAGE_SIZE = 1000
+_IN_CHUNK_SIZE = 200
 _DAYS_RE = re.compile(r"^(\d+)d$", re.IGNORECASE)
 
 
@@ -58,6 +64,7 @@ class ReconcileSummary:
     pairs_recorded: int = 0
     pairs_would_record: int = 0
     pairs_already_present: int = 0
+    pairs_skipped_flag_off: bool = False
     skipped_by_reason: dict[str, int] = field(default_factory=dict)
     pairs_total: int = 0
     pairs_reconstructed_total: int = 0
@@ -83,16 +90,18 @@ def parse_since(value: str | None, *, now: datetime | None = None) -> datetime |
 
 
 def _fetch_all(build_query) -> list[dict[str, Any]]:
-    """Fetch all rows, paginating via ``.range()`` when supported."""
+    """Fetch all rows stably ordered by ``id``, paginating via ``.range()``."""
     rows: list[dict[str, Any]] = []
     start = 0
     while True:
         q = build_query()
+        if hasattr(q, "order"):
+            q = q.order("id")
         if hasattr(q, "range"):
             try:
                 page = q.range(start, start + _PAGE_SIZE - 1).execute().data or []
             except (AttributeError, TypeError):
-                return (build_query().execute().data) or []
+                return (q.execute().data) or []
             rows.extend(page)
             if len(page) < _PAGE_SIZE:
                 break
@@ -102,17 +111,53 @@ def _fetch_all(build_query) -> list[dict[str, Any]]:
     return rows
 
 
-def _parse_iso_utc(value: Any) -> datetime | None:
-    raw = str(value or "").strip()
-    if not raw:
-        return None
-    try:
-        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+def _fetch_by_in(
+    conn: Any,
+    table: str,
+    cols: str,
+    col: str,
+    values: list[str],
+    *,
+    active_only: bool = False,
+) -> list[dict[str, Any]]:
+    """Chunked ``.in_()`` fetch so ``--since`` stays bounded without full-table scans."""
+    if not values:
+        return []
+    out: list[dict[str, Any]] = []
+    for i in range(0, len(values), _IN_CHUNK_SIZE):
+        chunk = values[i:i + _IN_CHUNK_SIZE]
+        def _q(c: list[str] = chunk):
+            q = conn.table(table).select(cols).in_(col, c)
+            if active_only:
+                q = q.is_("deleted_at", "null")
+            return q
+        out.extend(_fetch_all(_q))
+    return out
+
+
+def _is_already_paired(
+    essay: dict[str, Any],
+    *,
+    existing_keys: set[str],
+    existing_pairs: list[dict[str, Any]],
+) -> bool:
+    """Return True if ``essay``'s current delivery already exists in ``writing_score_pairs``."""
+    eid = str(essay.get("id") or "")
+    essay_ts = canonical_delivered_at(essay.get("delivered_at"))
+    if not eid or not essay_ts:
+        return False
+    if admin_delivery_key(eid, essay_ts) in existing_keys:
+        return True
+    essay_dt = parse_utc_datetime(essay_ts)
+    if essay_dt is None:
+        return False
+    for pair in existing_pairs:
+        if not str(pair.get("delivery_key") or "").startswith("review:"):
+            continue
+        pair_dt = parse_utc_datetime(pair.get("delivered_at"))
+        if pair_dt is not None and abs((pair_dt - essay_dt).total_seconds()) <= 5.0:
+            return True
+    return False
 
 
 def _reconcile_snapshots(
@@ -123,25 +168,63 @@ def _reconcile_snapshots(
     essays_by_id: dict[str, dict[str, Any]],
 ) -> tuple[int, int, int, int, int]:
     """Return ``(live_ai_count, missing_before, backfilled, failed, missing_after)``."""
+    since_iso = since_dt.isoformat() if since_dt is not None else None
     fb_rows = _fetch_all(
-        lambda: db.table("writing_feedback").select(
-            "id, essay_id, version, source, overall_band_score, "
-            "band_main_criterion, band_coherence_cohesion, band_lexical_resource, "
-            "band_grammatical_range, prompt_version, model_used, created_at",
+        lambda: (
+            db.table("writing_feedback")
+            .select(
+                "id, essay_id, version, source, overall_band_score, "
+                "band_main_criterion, band_coherence_cohesion, band_lexical_resource, "
+                "band_grammatical_range, prompt_version, model_used, created_at",
+            )
+            .gte("created_at", since_iso)
+            if since_iso is not None
+            else db.table("writing_feedback").select(
+                "id, essay_id, version, source, overall_band_score, "
+                "band_main_criterion, band_coherence_cohesion, band_lexical_resource, "
+                "band_grammatical_range, prompt_version, model_used, created_at",
+            )
         )
     )
     live_ai = [r for r in fb_rows if is_ai_or_legacy_feedback(r)]
     if since_dt is not None:
         live_ai = [
             r for r in live_ai
-            if (dt := _parse_iso_utc(r.get("created_at"))) is None or dt >= since_dt
+            if (dt := parse_utc_datetime(r.get("created_at"))) is None or dt >= since_dt
         ]
 
-    snap_rows = _fetch_all(
-        lambda: db.table("writing_ai_score_snapshots").select(
-            "id, writing_feedback_id, overall, band_main, band_cc, band_lr, band_gra",
+    fb_essay_ids = sorted({str(r["essay_id"]) for r in live_ai if r.get("essay_id")})
+    missing_essay_ids = [eid for eid in fb_essay_ids if eid not in essays_by_id]
+    if missing_essay_ids:
+        extra_essays = _fetch_by_in(
+            db, "writing_essays", "id, task_type, deleted_at", "id",
+            missing_essay_ids, active_only=True,
         )
-    )
+        for row in extra_essays:
+            if row.get("id") is not None:
+                essays_by_id[str(row["id"])] = row
+
+    # Exclude soft-deleted essays and legacy NULL-overall rows that cannot satisfy
+    # writing_ai_score_snapshots.overall NOT NULL (so cron never exits 1 perpetually).
+    live_ai = [
+        r for r in live_ai
+        if str(r.get("essay_id")) in essays_by_id and r.get("overall_band_score") is not None
+    ]
+
+    if since_dt is not None:
+        snap_rows = _fetch_by_in(
+            db,
+            "writing_ai_score_snapshots",
+            "id, writing_feedback_id, overall, band_main, band_cc, band_lr, band_gra",
+            "essay_id",
+            fb_essay_ids,
+        )
+    else:
+        snap_rows = _fetch_all(
+            lambda: db.table("writing_ai_score_snapshots").select(
+                "id, writing_feedback_id, overall, band_main, band_cc, band_lr, band_gra",
+            )
+        )
     latest_by_fb: dict[str, dict[str, Any]] = {}
     for snap in snap_rows:
         fb_id = snap.get("writing_feedback_id")
@@ -164,7 +247,6 @@ def _reconcile_snapshots(
         for fb in missing_rows:
             essay = essays_by_id.get(str(fb["essay_id"]))
             if not essay or fb.get("overall_band_score") is None:
-                failed += 1
                 continue
             row = {
                 "essay_id":            str(fb["essay_id"]),
@@ -196,6 +278,7 @@ def reconcile(
     *,
     execute: bool = False,
     since: str | None = None,
+    force: bool = False,
     db: Any = None,
 ) -> ReconcileSummary:
     """Run snapshot backfill + delivered-essay score-pair reconciliation."""
@@ -206,13 +289,31 @@ def reconcile(
         since=since_dt.isoformat() if since_dt else None,
     )
 
-    essay_rows = _fetch_all(
-        lambda: conn.table("writing_essays").select(
-            "id, status, current_version, task_type, delivered_at, sitting_id, "
-            "review_mode, delivery_method",
+    since_iso = since_dt.isoformat() if since_dt is not None else None
+    if since_iso is not None:
+        delivered_essays = _fetch_all(
+            lambda: conn.table("writing_essays").select(
+                "id, status, current_version, task_type, delivered_at, sitting_id, "
+                "review_mode, delivery_method, deleted_at",
+            ).eq("status", "delivered").is_("deleted_at", "null").gte("delivered_at", since_iso)
         )
-    )
-    essays_by_id = {str(e["id"]): e for e in essay_rows if e.get("id") is not None}
+        essays_by_id = {str(e["id"]): e for e in delivered_essays if e.get("id") is not None}
+    else:
+        essay_rows = _fetch_all(
+            lambda: conn.table("writing_essays").select(
+                "id, status, current_version, task_type, delivered_at, sitting_id, "
+                "review_mode, delivery_method, deleted_at",
+            ).is_("deleted_at", "null")
+        )
+        essays_by_id = {str(e["id"]): e for e in essay_rows if e.get("id") is not None}
+        delivered_essays = [e for e in essay_rows if e.get("status") == "delivered"]
+
+    if since_dt is not None:
+        delivered_essays = [
+            e for e in delivered_essays
+            if (dt := parse_utc_datetime(e.get("delivered_at"))) is not None and dt >= since_dt
+        ]
+    summary.delivered_essays_scanned = len(delivered_essays)
 
     (
         summary.live_ai_feedback_rows,
@@ -224,44 +325,66 @@ def reconcile(
         conn, execute=execute, since_dt=since_dt, essays_by_id=essays_by_id,
     )
 
-    delivered_essays = [e for e in essay_rows if e.get("status") == "delivered"]
-    if since_dt is not None:
-        delivered_essays = [
-            e for e in delivered_essays
-            if (dt := _parse_iso_utc(e.get("delivered_at"))) is not None and dt >= since_dt
-        ]
-    summary.delivered_essays_scanned = len(delivered_essays)
-
-    skip_counts: Counter[str] = Counter()
-    for essay in delivered_essays:
-        out = reconstruct_for_essay(
-            essay["id"],
-            dry_run=not execute,
-            reconstructed=True,
-            essay_row=essay,
-            db=conn,
-        )
-        st = out["status"]
-        if st == "recorded":
-            summary.pairs_recorded += 1
-        elif st == "would_record":
-            summary.pairs_would_record += 1
-        elif st == "duplicate":
-            summary.pairs_already_present += 1
-        else:
-            skip_counts[out.get("reason") or st] += 1
-    summary.skipped_by_reason = dict(sorted(skip_counts.items()))
-
     pair_rows = _fetch_all(
         lambda: conn.table("writing_score_pairs").select(
-            "delivered_at, reviewer_role, reconstructed",
+            "id, essay_id, delivery_key, delivered_at, reviewer_role, reconstructed",
         )
     )
+    existing_keys = {str(r["delivery_key"]) for r in pair_rows if r.get("delivery_key")}
+    existing_pairs_by_essay: dict[str, list[dict[str, Any]]] = {}
+    for row in pair_rows:
+        if row.get("essay_id") is not None:
+            existing_pairs_by_essay.setdefault(str(row["essay_id"]), []).append(row)
+
+    allow_pair_writes = (not execute) or force or runtime_flags.is_enabled(
+        FLAG_KEY, default=False, on_error=False,
+    )
+    if execute and not allow_pair_writes:
+        summary.pairs_skipped_flag_off = True
+        if summary.delivered_essays_scanned:
+            summary.skipped_by_reason = {"skipped_flag_off": summary.delivered_essays_scanned}
+    else:
+        skip_counts: Counter[str] = Counter()
+        for essay in delivered_essays:
+            eid = str(essay["id"])
+            if _is_already_paired(
+                essay,
+                existing_keys=existing_keys,
+                existing_pairs=existing_pairs_by_essay.get(eid, []),
+            ):
+                summary.pairs_already_present += 1
+                continue
+
+            out = reconstruct_for_essay(
+                eid,
+                dry_run=not execute,
+                reconstructed=True,
+                essay_row=essay,
+                known_delivery_keys=existing_keys,
+                db=conn,
+            )
+            st = out["status"]
+            if st == "recorded":
+                summary.pairs_recorded += 1
+            elif st == "would_record":
+                summary.pairs_would_record += 1
+            elif st == "duplicate":
+                summary.pairs_already_present += 1
+            else:
+                skip_counts[out.get("reason") or st] += 1
+        summary.skipped_by_reason = dict(sorted(skip_counts.items()))
+
+    if summary.pairs_recorded > 0:
+        pair_rows = _fetch_all(
+            lambda: conn.table("writing_score_pairs").select(
+                "id, essay_id, delivery_key, delivered_at, reviewer_role, reconstructed",
+            )
+        )
     by_month: Counter[str] = Counter()
     by_role: Counter[str] = Counter()
     reconstructed_count = 0
     for row in pair_rows:
-        dt = _parse_iso_utc(row.get("delivered_at"))
+        dt = parse_utc_datetime(row.get("delivered_at"))
         month_key = dt.strftime("%Y-%m") if dt else "unknown"
         by_month[month_key] += 1
         by_role[str(row.get("reviewer_role") or "unknown")] += 1
@@ -288,7 +411,8 @@ def format_report(summary: ReconcileSummary) -> str:
         f"Delivered essays scanned={summary.delivered_essays_scanned} "
         f"recorded={summary.pairs_recorded} "
         f"would_record={summary.pairs_would_record} "
-        f"already_present={summary.pairs_already_present}",
+        f"already_present={summary.pairs_already_present}"
+        + (" [pair_writes=SKIPPED_FLAG_OFF]" if summary.pairs_skipped_flag_off else ""),
         f"Pairs total={summary.pairs_total} (reconstructed={summary.pairs_reconstructed_total})",
         "Pairs by month: "
         + (", ".join(f"{k}={v}" for k, v in summary.pairs_by_month.items()) or "none"),
@@ -319,9 +443,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Print aggregate counts by month, reviewer_role, and skip reason.",
     )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Record score pairs on --execute even when runtime_flags.writing_score_pairs_record is OFF.",
+    )
     args = parser.parse_args(argv)
 
-    summary = reconcile(execute=args.execute, since=args.since)
+    summary = reconcile(execute=args.execute, since=args.since, force=args.force)
     if args.report or not args.execute:
         print(format_report(summary))
     return 1 if summary.snapshot_backfill_failed > 0 else 0

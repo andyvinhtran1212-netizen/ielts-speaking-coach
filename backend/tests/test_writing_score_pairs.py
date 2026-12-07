@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
@@ -63,6 +65,10 @@ class _FakeQuery:
         self._filters.append(("is", col, val))
         return self
 
+    def gte(self, col: str, val: object):
+        self._filters.append(("gte", col, val))
+        return self
+
     def limit(self, n: int):
         self._limit = n
         return self
@@ -87,9 +93,20 @@ class _FakeQuery:
             elif kind == "is":
                 if val in (None, "null") and rv is not None:
                     return False
+            elif kind == "gte":
+                if rv is None:
+                    return False
+                rv_dt = writing_score_pairs.parse_utc_datetime(rv)
+                val_dt = writing_score_pairs.parse_utc_datetime(val)
+                if rv_dt is not None and val_dt is not None:
+                    if rv_dt < val_dt:
+                        return False
+                elif str(rv) < str(val):
+                    return False
         return True
 
     def execute(self):
+        self._db.query_log.append((self._table, self._op))
         if self._db.fail_on.get((self._table, self._op)):
             raise RuntimeError(f"injected failure on {self._table}.{self._op}")
         rows = self._db.tables.setdefault(self._table, [])
@@ -98,7 +115,14 @@ class _FakeQuery:
             matched = [deepcopy(r) for r in rows if self._matches(r)]
             if self._order_by is not None:
                 col, desc = self._order_by
-                matched.sort(key=lambda r: str(r.get(col) or ""), reverse=desc)
+                matched.sort(
+                    key=lambda r: (
+                        (0, float(r.get(col)))
+                        if isinstance(r.get(col), (int, float))
+                        else (1, str(r.get(col) or ""))
+                    ),
+                    reverse=desc,
+                )
             if self._range is not None:
                 start, end = self._range
                 matched = matched[start:end + 1]
@@ -169,6 +193,7 @@ class _FakeScorePairDB:
         }
         self._seq: dict[str, int] = {}
         self.fail_on: dict[tuple[str, str], bool] = {}
+        self.query_log: list[tuple[str, str]] = []
 
     def next_id(self, table: str) -> int:
         self._seq[table] = self._seq.get(table, 0) + 1
@@ -734,7 +759,9 @@ def test_reconcile_dry_run_snapshot_backfill_and_report_pii_free(patched_db, cap
     assert dry.skipped_by_reason == {"no_ai_snapshot": 2, "no_feedback": 1, "stale_ai_snapshot": 1}
     assert patched_db.tables["writing_score_pairs"] == []
 
-    # Execute backfills all 3 snapshots (captured_late=True) then reconstructs all 4 pairs.
+    # Execute backfills all 3 snapshots (captured_late=True) then reconstructs all 4 pairs
+    # once writing_score_pairs_record flag is enabled.
+    _set_flag(patched_db, True)
     done = reconcile_script.reconcile(execute=True, db=patched_db)
     assert done.missing_snapshots_before == 3
     assert done.snapshots_backfilled == 3
@@ -969,3 +996,135 @@ def test_individual_or_invalid_cohort_writing_assignment_stays_out_of_scope(patc
     assert done.pairs_recorded == 0
     assert done.skipped_by_reason == {"missing_cohort_link": 1}
     assert patched_db.tables["writing_score_pairs"] == []
+
+
+def test_reconcile_execute_respects_dark_flag_and_force_override(patched_db, capsys):
+    """M1: reconcile --execute must NOT write pairs when writing_score_pairs_record
+    is OFF unless explicit --force is supplied, while snapshot backfill stays active."""
+    _set_flag(patched_db, False)
+    seeded = _seed_class_essay(
+        patched_db,
+        status="delivered",
+        delivered_at="2026-12-07T04:00:00+00:00",
+        with_snapshot=False,
+        delivery_method="web_view",
+    )
+
+    off_res = reconcile_script.reconcile(execute=True, db=patched_db)
+    assert off_res.snapshots_backfilled == 1
+    assert off_res.pairs_skipped_flag_off is True
+    assert off_res.pairs_recorded == 0
+    assert off_res.skipped_by_reason == {"skipped_flag_off": 1}
+    assert patched_db.tables["writing_score_pairs"] == []
+
+    report = reconcile_script.format_report(off_res)
+    assert "SKIPPED_FLAG_OFF" in report
+
+    # CLI --execute --force overrides flag-off guard for controlled historical backfill.
+    with patch.object(reconcile_script, "supabase_admin", patched_db):
+        rc = reconcile_script.main(["--execute", "--force", "--report"])
+    assert rc == 0
+    assert len(patched_db.tables["writing_score_pairs"]) == 1
+    assert patched_db.tables["writing_score_pairs"][0]["essay_id"] == seeded["essay_id"]
+    out = capsys.readouterr().out
+    assert "recorded=1" in out
+
+
+def test_reconcile_prefilters_already_paired_essays_and_cron_config_uses_since(patched_db):
+    """M2: Railway cron passes bounded --since window, and reconcile pre-filters
+    already-paired essays before issuing per-essay context/snapshot queries."""
+    cron_cfg = json.loads(
+        (Path(__file__).resolve().parent.parent / "railway.score-pairs-reconcile.json").read_text()
+    )
+    start_cmd = cron_cfg["deploy"]["startCommand"]
+    assert "--execute" in start_cmd
+    assert "--since " in start_cmd
+    assert cron_cfg["deploy"]["cronSchedule"]
+
+    _set_flag(patched_db, True)
+    now = datetime.now(timezone.utc)
+    recent_iso = (now - timedelta(hours=2)).isoformat()
+    old_iso = (now - timedelta(days=10)).isoformat()
+
+    admin_id = str(uuid4())
+    inst_id = str(uuid4())
+    rev_id = str(uuid4())
+    patched_db.tables["users"].append({"id": inst_id, "role": "instructor"})
+
+    # Essay 1: admin-delivered recently and already paired (live).
+    e1 = _seed_class_essay(patched_db, status="reviewed")
+    admin_writing._deliver_essay(e1["essay_id"], "web_view", actor_id=admin_id)
+    e1["essay"]["delivered_at"] = recent_iso
+    patched_db.tables["writing_score_pairs"][0]["delivered_at"] = recent_iso
+    patched_db.tables["writing_score_pairs"][0]["delivery_key"] = writing_score_pairs.admin_delivery_key(
+        e1["essay_id"], recent_iso,
+    )
+
+    # Essay 2: instructor-delivered recently and already paired (live).
+    e2 = _seed_class_essay(patched_db, status="graded")
+    patched_db.tables["instructor_reviews"].append({
+        "id": rev_id, "essay_id": e2["essay_id"], "status": "claimed",
+        "claimed_by": inst_id, "created_at": recent_iso, "updated_at": recent_iso,
+    })
+    instructor_workflow.deliver(rev_id, inst_id, "Note", expected_essay_id=e2["essay_id"])
+
+    # Historical old essay outside --since 3d window.
+    old_essay = _seed_class_essay(
+        patched_db, status="delivered", delivered_at=old_iso, delivery_method="web_view",
+    )
+    patched_db.tables["writing_feedback"][-1]["created_at"] = old_iso
+
+    patched_db.query_log.clear()
+    summary = reconcile_script.reconcile(execute=True, since="3d", db=patched_db)
+    assert summary.delivered_essays_scanned == 2
+    assert summary.pairs_already_present == 2
+    assert summary.pairs_recorded == 0
+
+    queried_tables = {tbl for tbl, _op in patched_db.query_log}
+    assert "writing_assignments" not in queried_tables
+    assert "class_assignment_items" not in queried_tables
+    assert "class_assignments" not in queried_tables
+    assert "instructor_reviews" not in queried_tables
+    assert "users" not in queried_tables
+    assert old_essay["essay_id"] not in {p["essay_id"] for p in patched_db.tables["writing_score_pairs"]}
+
+
+def test_reconcile_ignores_soft_deleted_essays_null_overall_and_stale_review(patched_db):
+    """Low hygiene checks: soft-deleted essays are excluded, legacy NULL overall_band_score
+    AI rows do not fail nightly exit code, and an older stale delivered review does not
+    shadow a newer admin delivery timestamp during reconstruction."""
+    _set_flag(patched_db, True)
+
+    deleted_essay = _seed_class_essay(
+        patched_db, status="delivered", delivered_at="2026-12-07T02:00:00+00:00",
+        with_snapshot=False, delivery_method="web_view",
+    )
+    deleted_essay["essay"]["deleted_at"] = "2026-12-07T02:30:00+00:00"
+
+    null_band_essay = _seed_class_essay(
+        patched_db, status="reviewed", with_snapshot=False, overall=None,
+    )
+    assert null_band_essay["essay_id"]
+
+    # Older instructor review at 01:00 vs newer admin delivery at 05:00.
+    re_delivered = _seed_class_essay(
+        patched_db, status="delivered", delivered_at="2026-12-07T05:00:00+00:00",
+        delivery_method="web_view",
+    )
+    stale_inst = str(uuid4())
+    patched_db.tables["users"].append({"id": stale_inst, "role": "instructor"})
+    patched_db.tables["instructor_reviews"].append({
+        "id": str(uuid4()), "essay_id": re_delivered["essay_id"], "status": "delivered",
+        "claimed_by": stale_inst, "delivered_at": "2026-12-07T01:00:00+00:00",
+    })
+
+    with patch.object(reconcile_script, "supabase_admin", patched_db):
+        rc = reconcile_script.main(["--execute", "--report"])
+    assert rc == 0
+    assert len(patched_db.tables["writing_score_pairs"]) == 1
+    pair = patched_db.tables["writing_score_pairs"][0]
+    assert pair["essay_id"] == re_delivered["essay_id"]
+    assert pair["delivery_key"] == writing_score_pairs.admin_delivery_key(
+        re_delivered["essay_id"], "2026-12-07T05:00:00+00:00",
+    )
+    assert pair["reviewer_role"] == "admin"

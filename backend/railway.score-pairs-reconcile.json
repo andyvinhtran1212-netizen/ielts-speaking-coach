@@ -4,7 +4,7 @@
     "builder": "RAILPACK"
   },
   "deploy": {
-    "startCommand": "python -m scripts.writing_score_pairs_reconcile --execute --report",
+    "startCommand": "python -m scripts.writing_score_pairs_reconcile --execute --since 3d --report",
     "cronSchedule": "30 19 * * *",
     "restartPolicyType": "NEVER"
   }
