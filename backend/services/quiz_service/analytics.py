@@ -353,7 +353,12 @@ def course_answer_report(*, user_id: str, bank_id: str,
     # Từ LƯỢT ĐẦU của mỗi câu — cùng tập với `rows` và với bảng lớp. Đếm mọi
     # lượt thì một chặng làm lại được tính hai lần, và `active_sec`/`idle_sec`
     # lệch khỏi chính trung vị ngay bên cạnh nó (codex PR 952).
-    secs = [(a.get("response_time_ms") or 0) / 1000 for a in first.values()]
+    matched_qids = {r["qid"] for r in rows}
+    secs = [
+        (a.get("response_time_ms") or 0) / 1000
+        for qid, a in first.items()
+        if qid in matched_qids
+    ]
     if locked:
         # Giữ ĐÚNG những gì cần để gom trục, bỏ hết phần lộ đáp án. Danh sách
         # trường được viết THẲNG ra, không phải xoá bớt khoá: thêm một trường
