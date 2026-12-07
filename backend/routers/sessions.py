@@ -1005,45 +1005,16 @@ async def list_sessions(
     # parts (1, 2, 3) exist under the same full_test_attempt_id. Legacy rows
     # without full_test_attempt_id or partial/backfilled attempts omit
     # full_test_p1_id (and full_test_complete=False) so UI keeps /result?id=.
-    attempt_parts: dict[str, dict[int, str]] = {}
-    for row in rows:
-        if row.get("mode") == "test_full" and row.get("full_test_attempt_id"):
-            att = str(row["full_test_attempt_id"])
-            parts_map = attempt_parts.setdefault(att, {})
-            part = row.get("part")
-            if part in (1, 2, 3) and row.get("id"):
-                parts_map.setdefault(int(part), str(row["id"]))
+    complete_p1_by_attempt: dict[str, str] = {}
+    if any(row.get("mode") == "test_full" and row.get("full_test_attempt_id") for row in rows):
+        from services.speaking_session_links import resolve_complete_full_test_p1_map
 
-    incomplete_attempts = sorted({
-        att
-        for att, parts_map in attempt_parts.items()
-        if not all(p in parts_map for p in (1, 2, 3))
-    })
-    if incomplete_attempts:
         try:
-            def _fetch_attempt_parts() -> list[dict]:
-                return (
-                    supabase_admin.table("sessions")
-                    .select("id, part, full_test_attempt_id")
-                    .eq("user_id", user_id)
-                    .eq("mode", "test_full")
-                    .in_("full_test_attempt_id", incomplete_attempts)
-                    .execute()
-                ).data or []
-
-            for sibling in await asyncio.to_thread(_fetch_attempt_parts):
-                att = sibling.get("full_test_attempt_id")
-                part = sibling.get("part")
-                if att and part in (1, 2, 3) and sibling.get("id"):
-                    attempt_parts.setdefault(str(att), {}).setdefault(int(part), str(sibling["id"]))
+            complete_p1_by_attempt = await asyncio.to_thread(
+                resolve_complete_full_test_p1_map, supabase_admin, user_id, rows,
+            )
         except Exception as e:
             logger.warning("[sessions] full_test_p1_id lookup failed: %s", e)
-
-    complete_p1_by_attempt = {
-        att: parts_map[1]
-        for att, parts_map in attempt_parts.items()
-        if all(p in parts_map for p in (1, 2, 3))
-    }
 
     # Respect sealed 4-skill mock sitting gates in history using one batched
     # fail-closed lookup instead of N sequential is_sealed() reads.

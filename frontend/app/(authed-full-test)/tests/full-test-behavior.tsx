@@ -264,6 +264,34 @@ function ExamCard({
   );
 }
 
+function EmptyOpenExamsState({
+  gateBlocked,
+  showPracticeLink,
+}: {
+  gateBlocked: boolean;
+  showPracticeLink: boolean;
+}) {
+  const speakingHref = gateBlocked ? '/speaking' : '/speaking?tab=fulltest';
+  const speakingLabel = gateBlocked ? 'Luyện Speaking' : 'Full Test Speaking';
+  const practiceHref = showPracticeLink ? '/practice' : '/listening';
+  return (
+    <div className="ft-state">
+      <div>
+        <strong>Hiện chưa có kỳ thi nào được mở</strong>
+        <p>Quay lại khi giám khảo công bố lịch thi mới.</p>
+      </div>
+      <div className="ft-state__actions">
+        <a className="av-button av-button-primary" href={speakingHref}>
+          {speakingLabel} <span aria-hidden="true">→</span>
+        </a>
+        <a className="av-button av-button-secondary" href={practiceHref}>
+          Luyện tập <span aria-hidden="true">→</span>
+        </a>
+      </div>
+    </div>
+  );
+}
+
 function PhoneGateBanner({
   minViewportPx,
   showPracticeLink,
@@ -537,9 +565,7 @@ export function FullTestBehavior() {
       ) : !ordered.length ? (
         <div className="ft-open-empty">
           {gate.decision === 'blocked' ? <PhoneGateBanner minViewportPx={gate.minViewportPx} showPracticeLink={showPracticeLink} /> : null}
-          <div className="ft-state">
-            <div><strong>Hiện chưa có kỳ thi nào được mở</strong><p>Quay lại khi giám khảo công bố lịch thi mới.</p></div>
-          </div>
+          <EmptyOpenExamsState gateBlocked={gate.decision === 'blocked'} showPracticeLink={showPracticeLink} />
         </div>
       ) : (
         <section className="ft-library" aria-labelledby="ft-library-title">

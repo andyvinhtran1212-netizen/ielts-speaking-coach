@@ -36,6 +36,7 @@ interface RawDrill {
   user_best_score?: unknown;
   user_attempt_count?: unknown;
   user_submitted_attempt_count?: unknown;
+  user_latest_attempt_id?: unknown;
 }
 
 interface Drill {
@@ -49,6 +50,7 @@ interface Drill {
   bestScore: string | null;
   attemptCount: number;
   submittedAttemptCount: number;
+  latestAttemptId: string | null;
 }
 
 type LoadState =
@@ -88,6 +90,7 @@ function normalizeDrills(items: unknown[]): Drill[] {
       bestScore: raw.user_best_score == null ? null : displayValue(raw.user_best_score),
       attemptCount: nonNegativeInteger(raw.user_attempt_count),
       submittedAttemptCount: nonNegativeInteger(raw.user_submitted_attempt_count),
+      latestAttemptId: textValue(raw.user_latest_attempt_id) || null,
     }];
   });
 }
@@ -391,6 +394,14 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
                           >
                             Chép chính tả
                           </a>
+                          {attempted && drill.latestAttemptId ? (
+                            <a
+                              className="ls-drill-cta secondary ls-drill-cta--review"
+                              href={`/listening/review?attempt_id=${encodeURIComponent(drill.latestAttemptId)}`}
+                            >
+                              Xem chữa bài <span aria-hidden="true">→</span>
+                            </a>
+                          ) : null}
                         </div>
                       </article>
                     );

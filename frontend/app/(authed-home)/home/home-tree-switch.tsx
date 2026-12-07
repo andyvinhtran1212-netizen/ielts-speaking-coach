@@ -9,7 +9,7 @@
 // this page; until it arrives the legacy tree shows, so a missing or slow
 // profile never blanks the page.
 import dynamic from 'next/dynamic';
-import { useSyncExternalStore, type ReactNode } from 'react';
+import { Fragment, useSyncExternalStore, type ReactNode } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { getAuthMeProfile, subscribeAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
@@ -25,8 +25,8 @@ export function HomeTreeSwitch({ children }: { children: ReactNode }) {
     () => Boolean(accountId) && learnerV2Enabled(getAuthMeProfile(accountId)),
     () => false,
   );
-  // Keyed by account: a switch between two opted-in accounts mounts a fresh
-  // tree, so nothing loaded for the previous account survives (HOLD 10:28Z).
+  // Keyed by account for BOTH v2 and v1: a switch or sign-out remounts the
+  // subtree synchronously so nothing loaded for the previous account survives.
   if (enabled && accountId) return <TodayV2 key={accountId} accountId={accountId} />;
-  return <>{children}</>;
+  return <Fragment key={accountId || 'anon'}>{children}</Fragment>;
 }
