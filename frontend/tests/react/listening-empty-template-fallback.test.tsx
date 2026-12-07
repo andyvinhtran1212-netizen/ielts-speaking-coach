@@ -172,7 +172,7 @@ describe('ListeningTestSession empty or incomplete template fallback', () => {
     ['summary_completion', { paragraph: 'A summary without any gap tokens.' }, undefined, '.ielts-summary-paragraph'],
     ['summary_completion', { paragraph: 'Surname {{Q1}} without question two.' }, undefined, '.ielts-summary-paragraph'],
     ['sentence_completion', { sentences: [{ q_num: 1, prefix: 'Only one', suffix: '' }] }, undefined, '.ielts-sentence-row'],
-    ['flow_chart_completion', { steps: [{ text: 'Step without gap' }] }, { flow_direction: 'top_to_bottom' }, '.listening-next-flow-chart'],
+    ['flow_chart_completion', { steps: [] }, { flow_direction: 'top_to_bottom' }, '.listening-next-flow-chart'],
   ] as const)(
     'falls back to QuestionRows when %s template lacks required gaps (%j)',
     async (kind, tpl, metadata, selector) => {
@@ -188,7 +188,7 @@ describe('ListeningTestSession empty or incomplete template fallback', () => {
     },
   );
 
-  it('preserves options bank and select controls when flow_chart_completion with match_options lacks gaps or omits a question, and saves exact q_num', async () => {
+  it('preserves flow-chart heading, text steps, options bank, and select/text controls when gaps are omitted, and saves exact q_num', async () => {
     const matchOptions = [
       { letter: 'A', text: 'Initial survey' },
       { letter: 'B', text: 'Literature review' },
@@ -196,7 +196,25 @@ describe('ListeningTestSession empty or incomplete template fallback', () => {
       { letter: 'D', text: 'Final report' },
     ];
 
-    // 1. Text-only steps (0 rendered gaps) with match_options -> keeps options bank & select controls via SelectTemplate.
+    // 1. Empty steps with match_options -> keeps options bank & select controls via SelectTemplate.
+    get.mockResolvedValueOnce(
+      makePaper(
+        'flow_chart_completion',
+        { heading: 'Research steps', steps: [] },
+        { flow_direction: 'top_to_bottom', match_options: matchOptions },
+      ),
+    );
+    const emptyStepsView = render(<ListeningTestSession />);
+    const emptySel1 = await screen.findByRole('combobox', { name: 'Answer 1', exact: true });
+    const emptySel2 = await screen.findByRole('combobox', { name: 'Answer 2', exact: true });
+    expect(emptyStepsView.container.querySelector('.listening-next-flow-chart')).toBeNull();
+    expect(emptyStepsView.container.querySelector('.ielts-match-bank')).toBeTruthy();
+    expect(within(emptySel1).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)).toEqual(['', 'A', 'B', 'C', 'D']);
+    expect(within(emptySel2).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)).toEqual(['', 'A', 'B', 'C', 'D']);
+    expect(emptyStepsView.container.querySelectorAll('.ielts-short-row')).toHaveLength(0);
+    cleanup();
+
+    // 2. Text-only steps (0 rendered gaps) with match_options -> keeps flow-chart heading, text step, options bank, and select controls.
     get.mockResolvedValueOnce(
       makePaper(
         'flow_chart_completion',
@@ -204,17 +222,35 @@ describe('ListeningTestSession empty or incomplete template fallback', () => {
         { flow_direction: 'top_to_bottom', match_options: matchOptions },
       ),
     );
-    const noGapView = render(<ListeningTestSession />);
-    const noGapSel1 = await screen.findByRole('combobox', { name: 'Answer 1', exact: true });
-    const noGapSel2 = await screen.findByRole('combobox', { name: 'Answer 2', exact: true });
-    expect(noGapView.container.querySelector('.listening-next-flow-chart')).toBeNull();
-    expect(noGapView.container.querySelector('.ielts-match-bank')).toBeTruthy();
-    expect(within(noGapSel1).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)).toEqual(['', 'A', 'B', 'C', 'D']);
-    expect(within(noGapSel2).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)).toEqual(['', 'A', 'B', 'C', 'D']);
-    expect(noGapView.container.querySelectorAll('.ielts-short-row')).toHaveLength(0);
+    const textOnlyBankView = render(<ListeningTestSession />);
+    const textSel1 = await screen.findByRole('combobox', { name: 'Answer 1', exact: true });
+    const textSel2 = await screen.findByRole('combobox', { name: 'Answer 2', exact: true });
+    expect(textOnlyBankView.container.querySelector('.listening-next-flow-chart')).toBeTruthy();
+    expect(textOnlyBankView.container.querySelector('h3')?.textContent).toBe('Research steps');
+    expect(textOnlyBankView.container.querySelector('.listening-next-flow-steps')?.textContent).toContain('Step without gap');
+    expect(within(screen.getByRole('complementary', { name: 'Flow chart options' })).getAllByRole('listitem')).toHaveLength(4);
+    expect(within(textSel1).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)).toEqual(['', 'A', 'B', 'C', 'D']);
+    expect(within(textSel2).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)).toEqual(['', 'A', 'B', 'C', 'D']);
     cleanup();
 
-    // 2. Partial flow chart (Q1 in steps, Q2 missing) with match_options in live learner mode ->
+    // 3. Text-only steps without match_options -> keeps flow-chart heading, text step, and adds QuestionRows inputs.
+    get.mockResolvedValueOnce(
+      makePaper(
+        'flow_chart_completion',
+        { heading: 'Free-text flow', steps: [{ text: 'Context stage one' }] },
+        { flow_direction: 'top_to_bottom' },
+      ),
+    );
+    const textOnlyFreeView = render(<ListeningTestSession />);
+    expect(await screen.findByRole('textbox', { name: 'Answer 1', exact: true })).toBeTruthy();
+    expect(await screen.findByRole('textbox', { name: 'Answer 2', exact: true })).toBeTruthy();
+    expect(textOnlyFreeView.container.querySelector('.listening-next-flow-chart')).toBeTruthy();
+    expect(textOnlyFreeView.container.querySelector('h3')?.textContent).toBe('Free-text flow');
+    expect(textOnlyFreeView.container.querySelector('.listening-next-flow-steps')?.textContent).toContain('Context stage one');
+    expect(textOnlyFreeView.container.querySelectorAll('.ielts-short-row')).toHaveLength(2);
+    cleanup();
+
+    // 4. Partial flow chart (Q1 in steps, Q2 missing) with match_options in live learner mode ->
     //    preserves flow chart + options bank, renders select controls for both Q1 & Q2, and saves exact q_num.
     vi.useFakeTimers({ shouldAdvanceTime: true });
     window.history.replaceState(null, '', '/listening/test/session?id=mini-empty-tpl-fixture');

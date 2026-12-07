@@ -411,9 +411,13 @@ function Exercise({ exercise, answers, saveStates, onAnswer }: {
   const first = Number(questions[0]?.q_num || 0);
   const last = Number(questions.at(-1)?.q_num || first);
   const templateCoversQuestions = listeningTemplateCoversQuestions(kind, template, questions);
-  const flowHasRenderedGap = kind === 'flow_chart_completion'
+  const flowHasRenderableSteps = kind === 'flow_chart_completion'
     && payload.metadata?.flow_direction === 'top_to_bottom'
-    && listeningTemplateRenderedQNums('flow_chart_completion', template).size > 0;
+    && Array.isArray(template.steps)
+    && template.steps.some((step: any) => (
+      step && typeof step === 'object'
+      && ((step.q_num != null && step.q_num !== '') || String(step.text || '').trim() !== '')
+    ));
   const hasFlowOptionsBank = Boolean(
     (Array.isArray(payload.metadata?.match_options) && payload.metadata.match_options.length)
     || (Array.isArray(payload.metadata?.letter_options) && payload.metadata.letter_options.length),
@@ -425,7 +429,7 @@ function Exercise({ exercise, answers, saveStates, onAnswer }: {
   else if (kind === 'notes_completion' && templateCoversQuestions) content = <NotesTemplate template={template} answers={answers} onAnswer={onAnswer} />;
   else if (kind === 'summary_completion' && templateCoversQuestions) content = <SummaryTemplate template={template} questions={questions} answers={answers} onAnswer={onAnswer} />;
   else if (kind === 'sentence_completion' && templateCoversQuestions) content = <SentenceTemplate template={template} questions={questions} answers={answers} onAnswer={onAnswer} />;
-  else if (kind === 'flow_chart_completion' && flowHasRenderedGap) content = <FlowChartTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} />;
+  else if (kind === 'flow_chart_completion' && flowHasRenderableSteps) content = <FlowChartTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} />;
   else if (kind === 'flow_chart_completion' && hasFlowOptionsBank) content = <SelectTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} />;
   else if (kind === 'mcq_3option') content = <McqTemplate questions={questions} answers={answers} onAnswer={onAnswer} />;
   else if (kind === 'mcq_multi') content = <MultiSelectTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} />;
