@@ -16,6 +16,7 @@ import {
   listeningAudioPolicy,
   listeningSubmitOutcome,
   listeningTemplateCoversQuestions,
+  listeningTemplateRenderedQNums,
   LISTENING_NOTHING_SAVED_CHECK_MS,
   listeningAnswersFromRows,
   listeningDictationHref,
@@ -336,22 +337,28 @@ function MatchingMatrixTemplate({ payload, questions, answers, onAnswer }: {
   </div>;
 }
 
-function FlowChartTemplate({ payload, answers, onAnswer }: {
-  payload: any; answers: AnswerMap; onAnswer(q: number, v: string): void;
+function FlowChartTemplate({ payload, questions, answers, onAnswer }: {
+  payload: any; questions: any[]; answers: AnswerMap; onAnswer(q: number, v: string): void;
 }) {
   const template = payload.template;
   const bank = Array.isArray(payload?.metadata?.match_options) ? payload.metadata.match_options : [];
-  const letters = bank.map(optionValue);
+  const letters = Array.isArray(payload?.metadata?.letter_options) && payload.metadata.letter_options.length
+    ? payload.metadata.letter_options.map(String)
+    : bank.map(optionValue);
+  const renderedStepQNums = listeningTemplateRenderedQNums('flow_chart_completion', template);
+  const missingQuestions = (Array.isArray(questions) ? questions : []).filter(
+    (question: any) => question?.q_num != null && question.q_num !== '' && !renderedStepQNums.has(Number(question.q_num)),
+  );
   return <div className="listening-next-flow-chart">
     {bank.length ? <aside className="listening-next-match-bank" aria-label="Flow chart options"><strong>Options</strong><ul>{bank.map((option: any) => <li key={optionValue(option)}><b>{optionValue(option)}</b> <InlineText text={optionText(option)} /></li>)}</ul></aside> : null}
     {template.heading ? <h3><InlineText text={template.heading} /></h3> : null}
     <ol className="listening-next-flow-steps" aria-label="Flow chart stages">{template.steps.map((step: any, index: number) => {
       const qNum = Number(step.q_num);
-      return <li key={qNum || index}>
+      return <li key={step.q_num != null ? `q-${qNum}-${index}` : `text-${index}`}>
         {step.q_num != null ? <div className="listening-next-flow-step" id={`q-${qNum}`}>
           <span className="ielts-question-num">{qNum}</span>
           <InlineText text={step.prefix || ''} />
-          {bank.length ? <select className="ft-q-input ielts-gap-input" data-q-num={qNum} aria-label={`Answer ${qNum}`} value={answers.get(qNum) || ''} onChange={(event) => onAnswer(qNum, event.target.value)}>
+          {letters.length ? <select className="ft-q-input ielts-gap-input" data-q-num={qNum} aria-label={`Answer ${qNum}`} value={answers.get(qNum) || ''} onChange={(event) => onAnswer(qNum, event.target.value)}>
             <option value="">—</option>{letters.map((letter: string) => <option key={letter} value={letter}>{letter}</option>)}
           </select> : <GapInput qNum={qNum} value={answers.get(qNum) || ''} onAnswer={onAnswer} />}
           <InlineText text={step.suffix || ''} />
@@ -359,6 +366,17 @@ function FlowChartTemplate({ payload, answers, onAnswer }: {
         {index < template.steps.length - 1 ? <span className="listening-next-flow-arrow" aria-hidden="true">↓</span> : null}
       </li>;
     })}</ol>
+    {missingQuestions.length ? (
+      letters.length ? <div className="ielts-match-rows">{missingQuestions.map((question: any) => {
+        const qNum = Number(question.q_num);
+        return <div className="ielts-match-row" id={`q-${qNum}`} key={qNum}>
+          <span className="ielts-question-num">{qNum}</span><span><InlineText text={question.prompt || ''} /></span>
+          <select className="ft-q-input ielts-gap-input" data-q-num={qNum} aria-label={`Answer ${qNum}`} value={answers.get(qNum) || ''} onChange={(event) => onAnswer(qNum, event.target.value)}>
+            <option value="">—</option>{letters.map((letter: string) => <option key={letter} value={letter}>{letter}</option>)}
+          </select>
+        </div>;
+      })}</div> : <QuestionRows questions={missingQuestions} answers={answers} onAnswer={onAnswer} />
+    ) : null}
   </div>;
 }
 
@@ -393,6 +411,13 @@ function Exercise({ exercise, answers, saveStates, onAnswer }: {
   const first = Number(questions[0]?.q_num || 0);
   const last = Number(questions.at(-1)?.q_num || first);
   const templateCoversQuestions = listeningTemplateCoversQuestions(kind, template, questions);
+  const flowHasRenderedGap = kind === 'flow_chart_completion'
+    && payload.metadata?.flow_direction === 'top_to_bottom'
+    && listeningTemplateRenderedQNums('flow_chart_completion', template).size > 0;
+  const hasFlowOptionsBank = Boolean(
+    (Array.isArray(payload.metadata?.match_options) && payload.metadata.match_options.length)
+    || (Array.isArray(payload.metadata?.letter_options) && payload.metadata.letter_options.length),
+  );
   let content: ReactNode;
   if (kind === 'keep_change') content = <KeepChangeTemplate questions={questions} answers={answers} onAnswer={onAnswer} />;
   else if (kind === 'form_completion' && templateCoversQuestions) content = <FormTemplate template={template} answers={answers} onAnswer={onAnswer} />;
@@ -400,7 +425,8 @@ function Exercise({ exercise, answers, saveStates, onAnswer }: {
   else if (kind === 'notes_completion' && templateCoversQuestions) content = <NotesTemplate template={template} answers={answers} onAnswer={onAnswer} />;
   else if (kind === 'summary_completion' && templateCoversQuestions) content = <SummaryTemplate template={template} questions={questions} answers={answers} onAnswer={onAnswer} />;
   else if (kind === 'sentence_completion' && templateCoversQuestions) content = <SentenceTemplate template={template} questions={questions} answers={answers} onAnswer={onAnswer} />;
-  else if (kind === 'flow_chart_completion' && payload.metadata?.flow_direction === 'top_to_bottom' && templateCoversQuestions) content = <FlowChartTemplate payload={payload} answers={answers} onAnswer={onAnswer} />;
+  else if (kind === 'flow_chart_completion' && flowHasRenderedGap) content = <FlowChartTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} />;
+  else if (kind === 'flow_chart_completion' && hasFlowOptionsBank) content = <SelectTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} />;
   else if (kind === 'mcq_3option') content = <McqTemplate questions={questions} answers={answers} onAnswer={onAnswer} />;
   else if (kind === 'mcq_multi') content = <MultiSelectTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} />;
   else if (kind === 'matching') content = <MatchingMatrixTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} />;

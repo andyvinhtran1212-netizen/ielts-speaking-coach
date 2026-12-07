@@ -642,18 +642,7 @@ function collectNoteItemQNums(items, rendered) {
   }
 }
 
-/**
- * Verify a structured listening template actually renders at least one input
- * gap AND covers every question in the exercise. Non-empty templates without
- * gaps (e.g. text-only notes, prose summaries, partial coverage) fall back to
- * `QuestionRows` so no question is ever silently hidden.
- *
- * @param {string} kind
- * @param {any} template
- * @param {any[]} questions
- * @returns {boolean}
- */
-export function listeningTemplateCoversQuestions(kind, template, questions) {
+export function listeningTemplateRenderedQNums(kind, template) {
   const rendered = new Set();
   const tpl = template && typeof template === 'object' ? template : {};
 
@@ -700,10 +689,23 @@ export function listeningTemplateCoversQuestions(kind, template, questions) {
       const qNum = toTemplateQNum(step?.q_num);
       if (qNum !== null) rendered.add(qNum);
     }
-  } else {
-    return false;
   }
+  return rendered;
+}
 
+/**
+ * Verify a structured listening template actually renders at least one input
+ * gap AND covers every question in the exercise. Non-empty templates without
+ * gaps (e.g. text-only notes, prose summaries, partial coverage) fall back to
+ * `QuestionRows` so no question is ever silently hidden.
+ *
+ * @param {string} kind
+ * @param {any} template
+ * @param {any[]} questions
+ * @returns {boolean}
+ */
+export function listeningTemplateCoversQuestions(kind, template, questions) {
+  const rendered = listeningTemplateRenderedQNums(kind, template);
   if (rendered.size === 0) return false;
   const expected = [];
   for (const question of Array.isArray(questions) ? questions : []) {

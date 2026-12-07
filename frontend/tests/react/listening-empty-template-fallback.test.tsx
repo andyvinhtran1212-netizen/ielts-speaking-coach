@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ListeningTestSession } from '@/app/(authed-listening-player)/listening/test/session/listening-test-session';
@@ -6,10 +6,14 @@ import { ListeningTestSession } from '@/app/(authed-listening-player)/listening/
 vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: 'signed-in', user: { id: 'admin-fixture', email: 'fixture@example.test' } }),
 }));
+vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
 
 let get: ReturnType<typeof vi.fn>;
+let getWith: ReturnType<typeof vi.fn>;
 let post: ReturnType<typeof vi.fn>;
+let postWith: ReturnType<typeof vi.fn>;
 let patch: ReturnType<typeof vi.fn>;
+let patchWith: ReturnType<typeof vi.fn>;
 
 function makePaper(
   templateKind: string,
@@ -49,9 +53,16 @@ function makePaper(
 beforeEach(() => {
   window.history.replaceState(null, '', '/listening/test/session?id=mini-empty-tpl-fixture&admin_preview=1');
   get = vi.fn();
+  getWith = vi.fn();
   post = vi.fn();
+  postWith = vi.fn(async () => ({ renderer_affinity: 'next' }));
   patch = vi.fn();
-  Object.defineProperty(window, 'api', { configurable: true, value: { get, post, patch } });
+  patchWith = vi.fn(async () => ({ attempt_id: 'att-flow-1' }));
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: { get, getWith, post, postWith, patch, patchWith },
+  });
+  Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
@@ -59,6 +70,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   window.history.replaceState(null, '', '/');
 });
@@ -161,7 +173,6 @@ describe('ListeningTestSession empty or incomplete template fallback', () => {
     ['summary_completion', { paragraph: 'Surname {{Q1}} without question two.' }, undefined, '.ielts-summary-paragraph'],
     ['sentence_completion', { sentences: [{ q_num: 1, prefix: 'Only one', suffix: '' }] }, undefined, '.ielts-sentence-row'],
     ['flow_chart_completion', { steps: [{ text: 'Step without gap' }] }, { flow_direction: 'top_to_bottom' }, '.listening-next-flow-chart'],
-    ['flow_chart_completion', { steps: [{ q_num: 1, prefix: 'Step 1' }] }, { flow_direction: 'top_to_bottom' }, '.listening-next-flow-chart'],
   ] as const)(
     'falls back to QuestionRows when %s template lacks required gaps (%j)',
     async (kind, tpl, metadata, selector) => {
@@ -176,6 +187,85 @@ describe('ListeningTestSession empty or incomplete template fallback', () => {
       expect(input2.closest('.ielts-short-row')).toBeTruthy();
     },
   );
+
+  it('preserves options bank and select controls when flow_chart_completion with match_options lacks gaps or omits a question, and saves exact q_num', async () => {
+    const matchOptions = [
+      { letter: 'A', text: 'Initial survey' },
+      { letter: 'B', text: 'Literature review' },
+      { letter: 'C', text: 'Lab trial' },
+      { letter: 'D', text: 'Final report' },
+    ];
+
+    // 1. Text-only steps (0 rendered gaps) with match_options -> keeps options bank & select controls via SelectTemplate.
+    get.mockResolvedValueOnce(
+      makePaper(
+        'flow_chart_completion',
+        { heading: 'Research steps', steps: [{ text: 'Step without gap' }] },
+        { flow_direction: 'top_to_bottom', match_options: matchOptions },
+      ),
+    );
+    const noGapView = render(<ListeningTestSession />);
+    const noGapSel1 = await screen.findByRole('combobox', { name: 'Answer 1', exact: true });
+    const noGapSel2 = await screen.findByRole('combobox', { name: 'Answer 2', exact: true });
+    expect(noGapView.container.querySelector('.listening-next-flow-chart')).toBeNull();
+    expect(noGapView.container.querySelector('.ielts-match-bank')).toBeTruthy();
+    expect(within(noGapSel1).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)).toEqual(['', 'A', 'B', 'C', 'D']);
+    expect(within(noGapSel2).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)).toEqual(['', 'A', 'B', 'C', 'D']);
+    expect(noGapView.container.querySelectorAll('.ielts-short-row')).toHaveLength(0);
+    cleanup();
+
+    // 2. Partial flow chart (Q1 in steps, Q2 missing) with match_options in live learner mode ->
+    //    preserves flow chart + options bank, renders select controls for both Q1 & Q2, and saves exact q_num.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    window.history.replaceState(null, '', '/listening/test/session?id=mini-empty-tpl-fixture');
+    const partialFlowPaper = makePaper(
+      'flow_chart_completion',
+      { heading: 'Research steps', steps: [{ q_num: 1, prefix: 'Stage 1:', suffix: '' }, { text: 'Transition prose' }] },
+      { flow_direction: 'top_to_bottom', match_options: matchOptions },
+    );
+    const inProgressReply = {
+      attempt: {
+        attempt_id: 'att-flow-1',
+        started_at: new Date().toISOString(),
+        answers: [],
+        renderer_affinity: 'next',
+        attempt_purpose: 'practice',
+      },
+    };
+    get.mockImplementation(async (path: string) => (
+      path.includes('/in-progress') ? inProgressReply : partialFlowPaper
+    ));
+    post.mockResolvedValue({ renderer_affinity: 'next' });
+    getWith.mockImplementation(async (path: string) => (
+      path.endsWith('/review-flags')
+        ? { attempt_id: 'att-flow-1', protocol: 'question-cas-v1', review_flags: [] }
+        : path.includes('/in-progress')
+          ? inProgressReply
+          : partialFlowPaper
+    ));
+
+    const partialView = render(<ListeningTestSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+
+    const sel1 = await screen.findByRole('combobox', { name: 'Answer 1', exact: true });
+    const sel2 = await screen.findByRole('combobox', { name: 'Answer 2', exact: true });
+    expect(partialView.container.querySelector('.listening-next-flow-chart')).toBeTruthy();
+    expect(partialView.container.querySelector('h3')?.textContent).toBe('Research steps');
+    expect(within(screen.getByRole('complementary', { name: 'Flow chart options' })).getAllByRole('listitem')).toHaveLength(4);
+    expect(sel1.closest('#q-1')).toBeTruthy();
+    expect(sel2.closest('#q-2')).toBeTruthy();
+    expect(within(sel2).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)).toEqual(['', 'A', 'B', 'C', 'D']);
+
+    fireEvent.change(sel1, { target: { value: 'B' } });
+    fireEvent.change(sel2, { target: { value: 'D' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await waitFor(() => expect(patchWith).toHaveBeenCalledTimes(2));
+    const savedBodies = patchWith.mock.calls.map((call) => call[1]);
+    expect(savedBodies).toEqual([
+      { q_num: 1, user_answer: 'B' },
+      { q_num: 2, user_answer: 'D' },
+    ]);
+  });
 
   it('keeps rendering FormTemplate when form_completion covers all questions', async () => {
     get.mockResolvedValue(
