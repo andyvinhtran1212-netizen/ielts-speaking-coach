@@ -18,6 +18,7 @@ with require_admin. Uses service-role `supabase_admin`.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import uuid
@@ -2248,12 +2249,28 @@ def _enrich_essay_queue_rows(rows: list[dict], *, scope_snapshot: bool = False) 
         from services.writing_self_practice import fetch_self_practice_flags_by_essay_ids
         sp_map = fetch_self_practice_flags_by_essay_ids([str(eid) for eid in essay_ids])
 
+    has_unreviewed_mock = any(
+        e.get("sitting_id") is not None and e.get("status") == "graded"
+        for e in rows
+    )
+    hide_unreviewed_mock_band = False
+    if has_unreviewed_mock:
+        from services import runtime_flags
+        hide_unreviewed_mock_band = runtime_flags.is_enabled(
+            MOCK_BLIND_GRADING_FLAG, default=True,
+        )
+
     for e in rows:
         stu = students_map.get(e["student_id"]) or {}
         if not scope_snapshot:
             e["student_full_name"] = stu.get("full_name")
             e["student_code"]      = stu.get("student_code")
-        e["band"]              = band_map.get(e["id"])
+        is_blind_row = (
+            hide_unreviewed_mock_band
+            and e.get("sitting_id") is not None
+            and e.get("status") == "graded"
+        )
+        e["band"]              = None if is_blind_row else band_map.get(e["id"])
         if not scope_snapshot:
             e["deadline"] = deadline_map.get(e["id"])
         # True only for a task1_academic essay whose current grade carries the
@@ -2374,6 +2391,148 @@ def resolve_prompt_facts_for_grading(essay_id: str, essay: dict) -> Optional[dic
     return reviewed_prompt_facts_for_essay(essay_id)
 
 
+MOCK_BLIND_GRADING_FLAG = "mock_writing_blind_grading"
+_CRITERIA_SLOTS = (
+    "mainCriterion",
+    "coherenceCohesion",
+    "lexicalResource",
+    "grammaticalRange",
+)
+
+
+def is_mock_blind_grading_active(essay: dict) -> bool:
+    """True when a mock Writing essay is in blind-grading mode (D-054 2-week trial).
+
+    AI scores remain hidden until the human reviewer enters and saves their own
+    scores (transitioning status from 'graded' to 'reviewed'/'delivered').
+    """
+    if essay.get("sitting_id") is None or essay.get("status") != "graded":
+        return False
+    from services import runtime_flags
+    return runtime_flags.is_enabled(MOCK_BLIND_GRADING_FLAG, default=True)
+
+
+def _redact_feedback_scores(feedback: dict) -> dict:
+    """Return a copy of the current feedback with AI numeric band scores hidden."""
+    redacted = copy.deepcopy(dict(feedback))
+    for col in (
+        "overall_band_score",
+        "band_main_criterion",
+        "band_coherence_cohesion",
+        "band_lexical_resource",
+        "band_grammatical_range",
+    ):
+        redacted[col] = None
+    fj = redacted.get("feedback_json")
+    if isinstance(fj, dict):
+        fj["overallBandScore"] = None
+        fj["bandTrajectoryAnalysis"] = None
+        criteria = fj.get("criteriaFeedback")
+        if isinstance(criteria, dict):
+            for slot in _CRITERIA_SLOTS:
+                entry = criteria.get(slot)
+                if isinstance(entry, dict):
+                    entry["bandScore"] = None
+    return redacted
+
+
+def _compute_review_timing(
+    essay: dict,
+    feedback: Optional[dict],
+) -> tuple[Optional[int], Optional[float]]:
+    """Return (active_seconds, minutes) from provenance or essay timestamps."""
+    prov = feedback.get("provenance") if isinstance(feedback, dict) else None
+    if isinstance(prov, dict):
+        raw_sec = prov.get("review_active_seconds")
+        if isinstance(raw_sec, (int, float)) and not isinstance(raw_sec, bool):
+            sec = max(0, min(86400, int(raw_sec)))
+            return sec, round(sec / 60.0, 2)
+    started = essay.get("admin_review_started_at")
+    reviewed = essay.get("admin_reviewed_at")
+    if isinstance(started, str) and isinstance(reviewed, str):
+        try:
+            start_dt = datetime.fromisoformat(started.replace("Z", "+00:00"))
+            rev_dt = datetime.fromisoformat(reviewed.replace("Z", "+00:00"))
+            sec = max(0, min(86400, int((rev_dt - start_dt).total_seconds())))
+            return sec, round(sec / 60.0, 2)
+        except (ValueError, TypeError):
+            pass
+    return None, None
+
+
+def _ai_original_bands_for_essay(essay_id: str) -> Optional[dict]:
+    """Best-effort read of the original AI bands for post-review comparison."""
+    try:
+        rows = (
+            # version-management: inspect earliest AI version alongside composed version.
+            supabase_admin.table("writing_feedback")
+            .select(
+                "overall_band_score, band_main_criterion, "
+                "band_coherence_cohesion, band_lexical_resource, "
+                "band_grammatical_range, source, version"
+            )
+            .eq("essay_id", essay_id)
+            .order("version")
+            .limit(5)
+            .execute()
+        ).data or []
+    except Exception:  # noqa: BLE001 — optional comparison telemetry
+        return None
+    if not rows:
+        return None
+    picked = next(
+        (r for r in rows if isinstance(r, dict) and str(r.get("source") or "").startswith("ai_")),
+        rows[0] if isinstance(rows[0], dict) else None,
+    )
+    if not isinstance(picked, dict) or picked.get("overall_band_score") is None:
+        return None
+    return {
+        "overall_band_score": picked.get("overall_band_score"),
+        "band_main_criterion": picked.get("band_main_criterion"),
+        "band_coherence_cohesion": picked.get("band_coherence_cohesion"),
+        "band_lexical_resource": picked.get("band_lexical_resource"),
+        "band_grammatical_range": picked.get("band_grammatical_range"),
+    }
+
+
+def mark_admin_review_started(essay_id: str) -> dict:
+    """Stamp admin_review_started_at once when an admin opens a graded essay."""
+    from services.writing_self_practice import filter_committed_essays, is_missing_column_error
+
+    try:
+        r = (
+            supabase_admin.table("writing_essays")
+            .select("id, status, admin_review_started_at, self_practice_committed")
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        if not is_missing_column_error(exc, "self_practice_committed"):
+            raise
+        r = (
+            supabase_admin.table("writing_essays")
+            .select("id, status, admin_review_started_at")
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
+    rows = filter_committed_essays(r.data or [])
+    if not rows:
+        raise HTTPException(404, "Essay not found")
+    row = rows[0]
+    started_at = row.get("admin_review_started_at")
+    if row.get("status") == "graded" and not started_at:
+        now_iso = _now()
+        supabase_admin.table("writing_essays").update(
+            {"admin_review_started_at": now_iso},
+        ).eq("id", essay_id).is_("admin_review_started_at", "null").execute()
+        started_at = now_iso
+    return {"essay_id": essay_id, "admin_review_started_at": started_at}
+
+
 def get_essay_with_feedback(essay_id: str) -> dict:
     """Return one essay row + feedback (when graded) + student summary."""
     er = (
@@ -2424,6 +2583,21 @@ def get_essay_with_feedback(essay_id: str) -> dict:
     # rating preloaded (the prior run's stars don't leak onto the new grade).
     cur_version = (essay.get("feedback") or {}).get("version")
     essay["grade_rating"] = get_grade_rating(essay_id, cur_version)
+
+    blind_active = is_mock_blind_grading_active(essay)
+    essay["blind_grading_active"] = blind_active
+    essay["track_review_timing"] = True
+    review_seconds, review_minutes = _compute_review_timing(essay, essay.get("feedback"))
+    if review_seconds is not None:
+        essay["review_active_seconds"] = review_seconds
+        essay["review_minutes"] = review_minutes
+
+    if blind_active and isinstance(essay.get("feedback"), dict):
+        essay["feedback"] = _redact_feedback_scores(essay["feedback"])
+    elif essay.get("sitting_id") is not None and essay.get("status") in ("reviewed", "delivered"):
+        orig_bands = _ai_original_bands_for_essay(essay_id)
+        if orig_bands:
+            essay["ai_original_bands"] = orig_bands
 
     return essay
 

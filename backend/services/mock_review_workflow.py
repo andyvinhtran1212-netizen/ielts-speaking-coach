@@ -1078,6 +1078,22 @@ def sync_writing_band_for_essay(essay_id: str) -> None:
         t1_id, t2_id = srow[0].get("essay_task1_id"), srow[0].get("essay_task2_id")
         if not t1_id or not t2_id:
             return  # need both tasks to weight the Writing band
+        from services import runtime_flags
+        if runtime_flags.is_enabled("mock_writing_blind_grading", default=True):
+            try:
+                est = (
+                    supabase_admin.table("writing_essays")
+                    .select("id, status")
+                    .in_("id", [str(t1_id), str(t2_id)])
+                    .execute()
+                ).data or []
+                if any(
+                    r.get("status") in ("pending", "grading", "graded", "failed")
+                    for r in est
+                ):
+                    return  # hide AI-only score until human reviews both tasks
+            except Exception:  # noqa: BLE001 — fail open for partial test mocks
+                pass
         bands = _essay_bands([t1_id, t2_id])
         b1, b2 = bands.get(str(t1_id)), bands.get(str(t2_id))
         if b1 is None or b2 is None:
@@ -1092,6 +1108,54 @@ def sync_writing_band_for_essay(essay_id: str) -> None:
         )
     except Exception:  # noqa: BLE001 — suggestion only, never fatal
         logger.exception("[mock-review] sync writing band failed essay=%s", essay_id)
+
+
+def record_writing_review_timing(
+    essay_id: str,
+    *,
+    active_seconds: int,
+    admin_id: Optional[str] = None,
+) -> None:
+    """Best-effort record of active grading seconds/minutes for a mock Writing essay
+    inside mock_exam_reviews.per_skill_notes['writing_timing']."""
+    try:
+        sec = max(0, min(86400, int(active_seconds)))
+        er = supabase_admin.table("writing_essays").select("sitting_id").eq(
+            "id", str(essay_id),
+        ).limit(1).execute().data
+        if not er or not er[0].get("sitting_id"):
+            return
+        sitting_id = er[0]["sitting_id"]
+        srow = supabase_admin.table("mock_exam_sittings").select(
+            "essay_task1_id, essay_task2_id",
+        ).eq("id", str(sitting_id)).limit(1).execute().data
+        slot = "essay"
+        if srow:
+            if str(srow[0].get("essay_task1_id") or "") == str(essay_id):
+                slot = "task1"
+            elif str(srow[0].get("essay_task2_id") or "") == str(essay_id):
+                slot = "task2"
+        rv_rows = supabase_admin.table("mock_exam_reviews").select(
+            "id, per_skill_notes",
+        ).eq("sitting_id", str(sitting_id)).limit(1).execute().data
+        if not rv_rows:
+            return
+        rv = rv_rows[0]
+        notes = dict(rv.get("per_skill_notes") or {})
+        timing = dict(notes.get("writing_timing") or {})
+        timing[slot] = {
+            "essay_id": str(essay_id),
+            "active_seconds": sec,
+            "minutes": round(sec / 60.0, 2),
+            "recorded_by": str(admin_id) if admin_id else None,
+            "recorded_at": _now_iso(),
+        }
+        notes["writing_timing"] = timing
+        supabase_admin.table("mock_exam_reviews").update(
+            {"per_skill_notes": notes},
+        ).eq("id", rv["id"]).execute()
+    except Exception:  # noqa: BLE001 — telemetry only, never fail save
+        logger.warning("[mock-review] record writing timing skipped essay=%s", essay_id, exc_info=True)
 
 
 def blankable_skills_for_sitting(sitting_id: UUID | str) -> set:

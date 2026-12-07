@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import io
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Annotated, Optional
 from uuid import UUID
 
 import logging
@@ -528,11 +528,22 @@ async def grade_ratings_summary(authorization: str | None = Header(None)):
 _EDITS_INVALID_MESSAGE = "Edits không đúng schema"
 
 
+@router.post("/essays/{essay_id}/review-start")
+async def mark_essay_review_start(
+    essay_id: UUID,
+    authorization: str | None = Header(None),
+):
+    """Idempotently record when an admin begins reviewing a graded essay."""
+    await require_admin(authorization)
+    return await asyncio.to_thread(essay_service.mark_admin_review_started, str(essay_id))
+
+
 @router.patch("/essays/{essay_id}/feedback")
 @observe_writing_partial_failure
 async def update_feedback(
     essay_id: UUID,
     edits: dict,
+    review_active_seconds: Annotated[Optional[int], Query(ge=0, le=86400)] = None,
     authorization: str | None = Header(None),
 ):
     """Persist admin edits over the AI feedback.
@@ -593,15 +604,33 @@ async def update_feedback(
     # AI-current → new composed version (AI version stays immutable); editing an
     # already-composed current → in-place update (no new slot). A full budget
     # raises 409 from here.
+    active_seconds = (
+        review_active_seconds
+        if isinstance(review_active_seconds, int) and not isinstance(review_active_seconds, bool)
+        else None
+    )
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
     if edited:
-        essay_service.upsert_composed_version(str(essay_id), validated, edited_by=admin["id"])
+        upsert_kwargs: dict = {"edited_by": admin["id"]}
+        if active_seconds is not None:
+            upsert_kwargs["provenance"] = {
+                "edited_by": admin["id"],
+                "edited_at": now_iso,
+                "review_active_seconds": active_seconds,
+                "review_minutes": round(active_seconds / 60.0, 2),
+            }
+        essay_service.upsert_composed_version(str(essay_id), validated, **upsert_kwargs)
 
     # Audit/badge fields stay on writing_essays (orthogonal to the version):
     # is_manually_edited drives the "✏ Đã sửa thủ công" badge; last_edited_*
     # give a per-essay trail without joining writing_feedback. An approval
     # leaves them as they are (an earlier real edit keeps its badge).
-    now_iso = _now_iso()
     essay_update = {"admin_reviewed_at": now_iso, "status": "reviewed"}
+    if active_seconds is not None:
+        essay_update["admin_review_started_at"] = (
+            now_dt - timedelta(seconds=active_seconds)
+        ).isoformat()
     if edited:
         essay_update.update({
             "is_manually_edited": True,
@@ -628,6 +657,13 @@ async def update_feedback(
     try:
         from services import mock_review_workflow
         mock_review_workflow.sync_writing_band_for_essay(str(essay_id))
+        if active_seconds is not None:
+            await asyncio.to_thread(
+                mock_review_workflow.record_writing_review_timing,
+                str(essay_id),
+                active_seconds=active_seconds,
+                admin_id=admin["id"],
+            )
     except Exception:  # noqa: BLE001
         _logger.warning("[admin-writing] mock writing-band sync skipped essay=%s",
                         essay_id, exc_info=True)
@@ -636,11 +672,15 @@ async def update_feedback(
     await observe_writing_batch([str(essay_id)])
     # The badge state the essay row now holds, so the grade page shows it
     # without guessing from its own dirty flag.
-    return {
+    resp = {
         "essay_id":           str(essay_id),
         "status":             "reviewed",
         "is_manually_edited": edited or bool(r.data[0].get("is_manually_edited")),
     }
+    if active_seconds is not None:
+        resp["review_active_seconds"] = active_seconds
+        resp["review_minutes"] = round(active_seconds / 60.0, 2)
+    return resp
 
 
 @router.post("/essays/{essay_id}/mark-delivered")

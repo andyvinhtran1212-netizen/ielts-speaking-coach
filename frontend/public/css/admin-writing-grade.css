@@ -1380,3 +1380,72 @@ aver-admin-chrome[embed] .grade-tabs {
   from { opacity: 0; transform: translateY(6px); }
   to   { opacity: 1; transform: translateY(0); }
 }
+
+/* K-P10 (D-054): blind mock grading panel + active timer badge */
+.blind-grading-panel {
+  margin: 0.75rem 1.5rem 0;
+  padding: 0.875rem 1rem;
+  border-radius: var(--av-radius-lg, 10px);
+  border: 1px solid color-mix(in srgb, var(--av-warning) 45%, var(--av-border-subtle));
+  background: color-mix(in srgb, var(--av-warning) 8%, var(--av-surface-elevated));
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.blind-grading-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.blind-grading-panel__head p {
+  margin: 0;
+  font-size: var(--av-fs-sm);
+  color: var(--av-text-primary);
+}
+.blind-grading-panel__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 0.625rem;
+}
+.blind-criterion-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: var(--av-fs-xs);
+  color: var(--av-text-secondary);
+}
+.blind-criterion-field select {
+  padding: 0.4rem 0.5rem;
+  border-radius: var(--av-radius-md, 6px);
+  border: 1px solid var(--av-border-default);
+  background: var(--av-surface-base);
+  color: var(--av-text-primary);
+  font-size: var(--av-fs-sm);
+}
+.review-timer-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 2px 8px;
+  border-radius: var(--av-radius-pill);
+  background: color-mix(in srgb, var(--av-info) 14%, transparent);
+  color: var(--av-text-primary);
+  font-family: var(--av-font-mono);
+  font-size: var(--av-fs-xs);
+}
+.ai-compare-details {
+  margin: 0.75rem 1.5rem 0;
+  padding: 0.625rem 0.875rem;
+  border-radius: var(--av-radius-md, 6px);
+  border: 1px solid var(--av-border-subtle);
+  background: var(--av-surface-elevated);
+  font-size: var(--av-fs-xs);
+  color: var(--av-text-secondary);
+}
+.ai-compare-details summary {
+  cursor: pointer;
+  font-weight: var(--av-fw-semibold);
+  color: var(--av-text-primary);
+}
