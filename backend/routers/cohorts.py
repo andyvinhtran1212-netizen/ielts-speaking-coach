@@ -21,14 +21,16 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from database import supabase_admin
-from models.cohorts import AdminCohortListOut, CohortArchivePreviewOut
+from models.cohorts import AdminCohortListOut, CohortArchivePreviewOut, CohortRepeatErrorsOut
 from routers.admin import (
     require_admin, _aggregate_usage_for_users, _issue_code_and_assign, _activate_with_issued_code,
 )
 from services import class_archive_service, student_service, test_data_visibility
+from services.class_repeat_errors import build_class_repeat_errors
 from services.class_service import list_cohorts_basic, list_cohorts_with_rollup
 from services.cohort_progress_aggregator import cohort_progress
 from services.errors import GENERIC_MESSAGE, new_ref
+from services.staff_scope import resolve_staff_scope
 from services.class_membership_service import (
     active_students_for_cohort,
     add_student,
@@ -696,3 +698,36 @@ async def cohort_progress_matrix(
     except Exception as exc:
         logger.error("[cohorts] progress calculation failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi tính tiến độ lớp. Vui lòng thử lại.") from None
+
+
+def _load_class_repeat_errors_sync(cohort_id: str):
+    rows = (
+        supabase_admin.table("cohorts").select("id").eq("id", cohort_id)
+        .limit(1).execute().data
+    ) or []
+    if not rows:
+        return None
+    return build_class_repeat_errors(supabase_admin, cohort_id)
+
+
+@router.get("/{cohort_id}/repeat-errors", response_model=CohortRepeatErrorsOut)
+async def cohort_repeat_errors(
+    cohort_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """K-G12-A2: Lỗi cả lớp đang lặp lại — top 3 recurring 30-day grammar errors.
+
+    Staff-scoped via ``resolve_staff_scope``: admins see every class; an
+    instructor only sees classes they teach (other classes return 404).
+    """
+    scope = await resolve_staff_scope(authorization)
+    scope.assert_cohort(cohort_id)
+
+    try:
+        out = await asyncio.to_thread(_load_class_repeat_errors_sync, cohort_id)
+    except Exception as exc:
+        logger.error("[cohorts] repeat-errors calculation failed: %s", exc, exc_info=True)
+        raise HTTPException(500, "Lỗi khi tính lỗi lặp lại của lớp. Vui lòng thử lại.") from None
+    if out is None:
+        raise HTTPException(404, "Không tìm thấy lớp")
+    return out

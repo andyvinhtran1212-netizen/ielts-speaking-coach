@@ -163,3 +163,23 @@ def load_weak_areas_for_user(
     practice_events = kp_evidence.get_recent_grammar_practice_events(user_id, since, db=practice_db)
     areas = weak_areas(filtered_rows, get_article, practice_events=practice_events)
     return areas, filtered_rows
+
+
+def recent_session_ratio(
+    rec_rows: list[dict],
+    slug: str,
+    occurrence_count: int,
+    completed_session_ids: set[str] | list[str] | tuple[str, ...],
+) -> tuple[int, int]:
+    """Compute `(error_sessions, total_recent_sessions)` for a weak grammar slug
+    over the 30-day window, matching Today (`repeat_error`) and Class repeat errors."""
+    remaining = max(0, int(occurrence_count))
+    slug_recs = sorted(
+        (r for r in rec_rows if r.get("recommended_slug") == slug and r.get("session_id")),
+        key=lambda r: str(r.get("created_at") or ""),
+    )
+    active_recs = slug_recs[-remaining:] if remaining else []
+    error_sess_ids = {r["session_id"] for r in active_recs}
+    eligible_sess_ids = {r.get("session_id") for r in rec_rows if r.get("session_id")}
+    eligible_sess_ids.update(sid for sid in completed_session_ids if sid)
+    return len(error_sess_ids), len(eligible_sess_ids)

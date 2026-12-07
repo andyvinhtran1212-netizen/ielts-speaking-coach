@@ -95,3 +95,26 @@ class CohortArchiveCountsOut(_StrictOut):
 class CohortArchivePreviewOut(_StrictOut):
     cohort_id: str
     counts: CohortArchiveCountsOut
+
+
+class RepeatErrorStudentOut(_StrictOut):
+    ref: str
+    student_id: str
+    name: str
+    count: int = Field(ge=1)
+    of: int = Field(ge=1)
+
+
+class RepeatErrorItemOut(_StrictOut):
+    slug: str
+    title: str
+    category: str
+    grammar_href: str | None = None
+    student_count: int = Field(ge=1)
+    students: list[RepeatErrorStudentOut]
+
+
+class CohortRepeatErrorsOut(_StrictOut):
+    cohort_id: str
+    window_days: int = Field(ge=1)
+    items: list[RepeatErrorItemOut]

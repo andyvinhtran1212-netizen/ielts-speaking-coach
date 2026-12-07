@@ -12,6 +12,7 @@ import {
   normalizeCourseOptions,
   normalizeLessonsPayload,
   normalizeProgressPayload,
+  normalizeRepeatErrorsPayload,
   normalizeRosterPayload,
   normalizeStudentOptions,
   rosterSummary,
@@ -31,6 +32,7 @@ import type {
   Member,
   ProgressPayload,
   ProgressRow,
+  RepeatErrorsPayload,
   SkillProgress,
   StudentOption,
   RosterPayload,
@@ -108,6 +110,8 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
   const profile = useAdminProfile();
   const [tab, setTab] = useState<DetailTab>('roster');
   const [roster, setRoster] = useState<RosterPayload | null>(null);
+  const [repeatErrors, setRepeatErrors] = useState<RepeatErrorsPayload | null>(null);
+  const [expandedRepeatSlugs, setExpandedRepeatSlugs] = useState<Record<string, boolean>>({});
   const [courses, setCourses] = useState<Course[]>([]);
   const [rosterLoading, setRosterLoading] = useState(true);
   const [rosterError, setRosterError] = useState<string | null>(null);
@@ -149,9 +153,10 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
     if (!silent) setRosterLoading(true);
     setRosterError(null);
     setCoursesError(null);
-    const [rosterResult, courseResult] = await Promise.allSettled([
+    const [rosterResult, courseResult, repeatErrorsResult] = await Promise.allSettled([
       window.api.get<unknown>(`/admin/cohorts/${encodeURIComponent(cohortId)}/members`),
       getAdminCourses(),
+      window.api.get<unknown>(`/admin/cohorts/${encodeURIComponent(cohortId)}/repeat-errors`),
     ]);
     if (requestId !== overviewSequence.current) return false;
     let canonical = true;
@@ -162,6 +167,11 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
     } else { canonical = false; setRosterError(messageOf(rosterResult.reason)); }
     if (courseResult.status === 'fulfilled') setCourses(normalizeCourseOptions(courseResult.value) as Course[]);
     else { canonical = false; setCoursesError(messageOf(courseResult.reason)); }
+    if (repeatErrorsResult.status === 'fulfilled') {
+      setRepeatErrors(normalizeRepeatErrorsPayload(repeatErrorsResult.value, cohortId) as RepeatErrorsPayload | null);
+    } else {
+      setRepeatErrors(null);
+    }
     setRosterLoading(false);
     return canonical;
   }, [cohortId]);
@@ -203,7 +213,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
   }, [cohortId]);
 
   useEffect(() => {
-    setRoster(null); setLessons(null); setProgress(null); setBanner(null); setHomeworkRefreshKey(0); setMarkingAssignment(null); setMarkingStudent(null); setStudentWorkSubject(null); setStudentWorkReturn(null);
+    setRoster(null); setRepeatErrors(null); setExpandedRepeatSlugs({}); setLessons(null); setProgress(null); setBanner(null); setHomeworkRefreshKey(0); setMarkingAssignment(null); setMarkingStudent(null); setStudentWorkSubject(null); setStudentWorkReturn(null);
     setRosterError(null); setCoursesError(null); setLessonsError(null); setProgressError(null);
     setLessonsLoading(false); setProgressLoading(false);
     setSearch(''); setAccount('all');
@@ -536,6 +546,56 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
       {staleRoster && <div className="acd-warning" role="alert">Không đọc được sổ mới nhất: {rosterError}. Số liệu đầu trang và sổ bên dưới có thể đã cũ.</div>}
       {rosterShapeWarning && <div className="acd-warning" role="alert">Sĩ số backend báo {roster?.member_count.toLocaleString('vi-VN')} nhưng chỉ đọc được {roster?.members.length.toLocaleString('vi-VN')} hồ sơ hợp lệ. Bảng và KPI có thể thiếu học viên.</div>}
       {coursesError && <div className="acd-warning" role="alert">Không đọc được danh mục khoá: {coursesError}. Liên kết khoá hiện tại được giữ nguyên khi sửa.</div>}
+
+      {repeatErrors && repeatErrors.items.length > 0 && (
+        <section className="acx-repeat-errors" aria-labelledby="acx-repeat-errors-title">
+          <div className="acx-repeat-errors__head">
+            <h2 id="acx-repeat-errors-title">Lỗi cả lớp đang lặp lại</h2>
+            <span>Từ gợi ý ngữ pháp sau bài nói, {repeatErrors.window_days} ngày gần đây</span>
+          </div>
+          <div className="acx-repeat-errors__list">
+            {repeatErrors.items.map((item) => {
+              const expanded = Boolean(expandedRepeatSlugs[item.slug]);
+              const panelId = `acx-repeat-panel-${item.slug}`;
+              return (
+                <div className="acx-repeat-error-item" key={item.slug}>
+                  <button
+                    type="button"
+                    className="acx-repeat-error-row"
+                    aria-expanded={expanded}
+                    aria-controls={panelId}
+                    onClick={() => setExpandedRepeatSlugs((prev) => ({ ...prev, [item.slug]: !prev[item.slug] }))}
+                  >
+                    <svg className="acx-repeat-error-chevron" aria-hidden="true" viewBox="0 0 24 24">
+                      <path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                    <span className="acx-repeat-error-title">{item.title}</span>
+                    <span className="acx-repeat-error-count">{item.student_count.toLocaleString('vi-VN')} học viên đang có lỗi này</span>
+                  </button>
+                  {expanded && (
+                    <div id={panelId} className="acx-repeat-error-panel">
+                      <ul className="acx-repeat-error-students">
+                        {item.students.map((student) => (
+                          <li key={student.ref}>
+                            <span className="acx-repeat-student-name">{student.name}</span>
+                            <span className="acx-repeat-student-ratio">Gặp ở {student.count} trên {student.of} bài gần đây</span>
+                            <Link href={`/admin/learners/${encodeURIComponent(student.ref)}`}>Mở hồ sơ</Link>
+                          </li>
+                        ))}
+                      </ul>
+                      {item.grammar_href && (
+                        <p className="acx-repeat-error-wiki">
+                          <a href={item.grammar_href}>Mở bài &ldquo;{item.title}&rdquo; ở Grammar Wiki</a>
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <div className="acx-section-nav">
         <nav className="acx-tabs" role="tablist" aria-label="Nội dung lớp">

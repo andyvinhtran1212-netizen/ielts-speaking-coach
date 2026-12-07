@@ -2095,6 +2095,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/cohorts/{cohort_id}/repeat-errors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Cohort Repeat Errors
+         * @description K-G12-A2: Lỗi cả lớp đang lặp lại — top 3 recurring 30-day grammar errors.
+         *
+         *     Staff-scoped via ``resolve_staff_scope``: admins see every class; an
+         *     instructor only sees classes they teach (other classes return 404).
+         */
+        get: operations["cohort_repeat_errors_admin_cohorts__cohort_id__repeat_errors_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/courses": {
         parameters: {
             query?: never;
@@ -18385,6 +18408,15 @@ export interface components {
             /** Name */
             name?: string | null;
         };
+        /** CohortRepeatErrorsOut */
+        CohortRepeatErrorsOut: {
+            /** Cohort Id */
+            cohort_id: string;
+            /** Window Days */
+            window_days: number;
+            /** Items */
+            items: components["schemas"]["RepeatErrorItemOut"][];
+        };
         /** CohortScheduleSlotOut */
         CohortScheduleSlotOut: {
             /** Dow */
@@ -25274,6 +25306,34 @@ export interface components {
              * @default in_app
              */
             channel: string;
+        };
+        /** RepeatErrorItemOut */
+        RepeatErrorItemOut: {
+            /** Slug */
+            slug: string;
+            /** Title */
+            title: string;
+            /** Category */
+            category: string;
+            /** Grammar Href */
+            grammar_href?: string | null;
+            /** Student Count */
+            student_count: number;
+            /** Students */
+            students: components["schemas"]["RepeatErrorStudentOut"][];
+        };
+        /** RepeatErrorStudentOut */
+        RepeatErrorStudentOut: {
+            /** Ref */
+            ref: string;
+            /** Student Id */
+            student_id: string;
+            /** Name */
+            name: string;
+            /** Count */
+            count: number;
+            /** Of */
+            of: number;
         };
         /** RepeatedWritingError */
         RepeatedWritingError: {
@@ -32639,6 +32699,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cohort_repeat_errors_admin_cohorts__cohort_id__repeat_errors_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                cohort_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CohortRepeatErrorsOut"];
                 };
             };
             /** @description Validation Error */
