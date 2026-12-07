@@ -23374,6 +23374,8 @@ export interface components {
              * @default 0
              */
             user_submitted_attempt_count: number;
+            /** User Latest Attempt Id */
+            user_latest_attempt_id?: string | null;
         } & {
             [key: string]: unknown;
         };

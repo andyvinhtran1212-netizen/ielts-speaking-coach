@@ -997,39 +997,50 @@ async def list_published_listening_tests(
     user_score_fields: dict[str, dict] = {}
     user_count:           dict[str, int] = {}
     user_submitted_count: dict[str, int] = {}
+    user_latest_submitted: dict[str, tuple[tuple[float, float, int], str]] = {}
     if test_ids:
         try:
             attempt_query = (
                 supabase_admin.table("listening_test_attempts")
-                .select("test_id,score,status,grading_details")
+                .select("id,test_id,score,status,grading_details,submitted_at,created_at")
                 .eq("user_id", user["id"])
                 .in_("test_id", test_ids)
             )
             if selected_type == "drill":
                 attempt_query = attempt_query.is_("class_assignment_item_id", "null").is_("sitting_id", "null")
             att_res = attempt_query.execute()
-            for att in att_res.data or []:
+            for idx, att in enumerate(att_res.data or []):
                 tid = att.get("test_id")
                 if not tid:
                     continue
                 user_count[tid] = user_count.get(tid, 0) + 1
                 if att.get("status") == "submitted":
                     user_submitted_count[tid] = user_submitted_count.get(tid, 0) + 1
-                if att.get("status") == "submitted":
+                    aid = att.get("id")
+                    if isinstance(aid, str) and aid.strip():
+                        rank = (
+                            _programme_attempt_time(att, "submitted_at"),
+                            _programme_attempt_time(att, "created_at"),
+                            idx,
+                        )
+                        prev_entry = user_latest_submitted.get(tid)
+                        if prev_entry is None or rank > prev_entry[0]:
+                            user_latest_submitted[tid] = (rank, aid.strip())
                     fields = listening_score_fields(att.get("score"), att.get("grading_details") or [])
                     if tid not in user_score_fields:
                         user_score_fields[tid] = fields
-                if att.get("status") == "submitted" and fields["score"] is not None:
-                    prev = user_best.get(tid)
-                    if prev is None or att["score"] > prev:
-                        user_best[tid] = att["score"]
-                        user_score_fields[tid] = fields
+                    if fields["score"] is not None:
+                        prev = user_best.get(tid)
+                        if prev is None or att["score"] > prev:
+                            user_best[tid] = att["score"]
+                            user_score_fields[tid] = fields
         except Exception as exc:                                             # pragma: no cover
             logger.warning("[listening] attempts lookup failed: %s", exc)
 
     out_items: list[dict] = []
     for r in rows:
         md = r.get("metadata") or {}
+        latest_entry = user_latest_submitted.get(r["id"])
         out_items.append({
             "id":                   r["id"],
             "test_id":              r.get("test_id"),
@@ -1058,6 +1069,7 @@ async def list_published_listening_tests(
             **{k: v for k, v in user_score_fields.get(r["id"], {}).items() if k != "score"},
             "user_attempt_count":           user_count.get(r["id"], 0),
             "user_submitted_attempt_count": user_submitted_count.get(r["id"], 0),
+            "user_latest_attempt_id":       latest_entry[1] if latest_entry else None,
         })
 
     total = res.count if res.count is not None else len(out_items)
