@@ -978,3 +978,12 @@ One `.tsx` source-reading regex in `frontend/tests/admin-classes-progress.test.m
 | Removed assertion | Replacement (executes `resolveSpeakingHistoryAction` & renders `SpeakingStats`) |
 |---|---|
 | `speaking-session-result-native-route.test.mjs`: `assert.match(STATS, /href="\/result\?id=\$\{encodeURIComponent\(s\.id\)\}"/)` | `frontend/tests/speaking-stats.test.mjs` (`buildFullTestP1Map`, `resolveSpeakingHistoryAction`), `frontend/tests/speaking-session-result-native-route.test.mjs` (direct `resolveSpeakingHistoryAction` assertions), and `frontend/tests/react/speaking-history-and-failed-row.test.tsx` (renders `<SpeakingShell /><SpeakingStats />` and verifies `#history-tbody` rendered anchor `href` values for `practice`, complete 3-part `test_full`, legacy/partial `test_full`, and sealed mock rows) |
+
+## Quiz progress unfiltered mixed route alignment — 2026-12-07 (K-D52-S075 / PR #3008 R2)
+
+`K-D52-S075` R2 aligns unfiltered/mixed `/quiz/progress` navigation (`COPY_BY_AREA.mixed` and `quizProgressChromeTab`) with `frontend/lib/route-registry.mjs:148` (`parent: '/grammar/exercises'`) instead of defaulting unfiltered or mixed (`grammar` + `course`) histories to `/vocabulary/practice` and `active="vocabulary"`. One existing assertion in `frontend/tests/react/quiz-progress-actions.test.tsx:165` (which tests mixed `course` + `grammar` + `vocab` mistakes with no `skill_area` param) was updated to match (`TESTPOLICY-0057`):
+
+| Test file | Updated expectation | Covered behavior |
+|---|---|---|
+| `frontend/tests/react/quiz-progress-actions.test.tsx` | Updated line 165 secondary CTA expectation from `'/vocabulary/practice'` to `'/grammar/exercises'` (`COPY_BY_AREA.mixed.practiceHref`) | Preserves primary retry button (`/quiz?bank=vocab-bank-2`), secondary `'Chọn bài luyện'` fallback, and Course/paused isolation |
+| `frontend/tests/quiz-progress-copy.test.mjs` & `quiz-progress-skill-area-s075.test.tsx` | Updated `quizProgressChromeTab('')` from `'vocabulary'` to `'grammar'` and added mixed (`grammar` + `course`), empty-payload, repeated `skill_area`, uppercase normalization, and `Suspense` fallback assertions | Verifies `mixed` routing to `/grammar/exercises`, `<aver-chrome active="grammar">`, and normalized `/api/quiz/progress?skill_area=grammar` requests |

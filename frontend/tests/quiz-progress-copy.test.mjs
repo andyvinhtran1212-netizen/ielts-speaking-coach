@@ -26,7 +26,7 @@ describe('quiz-progress skill_area display mapping (K-D52-S075)', () => {
     assert.equal(quizProgressChromeTab('grammar'), 'grammar');
     assert.equal(quizProgressChromeTab('course'), 'class');
     assert.equal(quizProgressChromeTab('vocab'), 'vocabulary');
-    assert.equal(quizProgressChromeTab(''), 'vocabulary');
+    assert.equal(quizProgressChromeTab(''), 'grammar');
   });
 
   test('provides distinct learner-facing labels for grammar, vocab, course, and mixed', () => {
@@ -47,6 +47,9 @@ describe('quiz-progress skill_area display mapping (K-D52-S075)', () => {
     assert.equal(vocab.mistakesHint, 'Mở từng từ để xem đáp án');
 
     const mixed = quizProgressCopy('mixed');
+    assert.equal(mixed.chromeActive, 'grammar');
+    assert.equal(mixed.backHref, '/grammar/exercises');
+    assert.equal(mixed.practiceHref, '/grammar/exercises');
     assert.equal(mixed.masteredLabel, 'Mục đã nắm');
     assert.equal(mixed.masteredUnit, 'mục');
     assert.equal(mixed.mistakesHint, 'Mở từng mục để xem đáp án');

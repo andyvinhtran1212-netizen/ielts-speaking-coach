@@ -21,7 +21,9 @@ async function QuizProgressBody({ searchParams }: {
   searchParams?: Promise<{ skill_area?: string | string[] }>;
 }) {
   const query = searchParams ? await searchParams : {};
-  const rawSkill = typeof query.skill_area === 'string' ? query.skill_area : '';
+  const rawSkill = Array.isArray(query.skill_area)
+    ? (query.skill_area[0] ?? '')
+    : (query.skill_area ?? '');
   return (
     <>
       {/* @ts-ignore — Aver chrome là Web Component dùng chung với legacy. */}
@@ -35,7 +37,7 @@ export default function QuizProgressPage({ searchParams }: {
   searchParams?: Promise<{ skill_area?: string | string[] }>;
 }) {
   return (
-    <Suspense fallback={<><aver-chrome active="vocabulary" /><QuizProgressLoading /></>}>
+    <Suspense fallback={<><aver-chrome /><QuizProgressLoading /></>}>
       <QuizProgressBody searchParams={searchParams} />
     </Suspense>
   );

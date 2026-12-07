@@ -31,9 +31,9 @@ export function resolveQuizProgressSkillArea(skill, banks = null, items = null) 
 /** @param {string | null | undefined} skill */
 export function quizProgressChromeTab(skill) {
   const normalized = typeof skill === 'string' ? skill.trim().toLowerCase() : '';
-  if (normalized === 'grammar') return 'grammar';
+  if (normalized === 'vocab') return 'vocabulary';
   if (normalized === 'course') return 'class';
-  return 'vocabulary';
+  return 'grammar';
 }
 
 const COPY_BY_AREA = Object.freeze({
@@ -84,8 +84,8 @@ const COPY_BY_AREA = Object.freeze({
   }),
   mixed: Object.freeze({
     area: 'mixed',
-    chromeActive: 'vocabulary',
-    backHref: '/vocabulary/practice',
+    chromeActive: 'grammar',
+    backHref: '/grammar/exercises',
     backLabel: 'Luyện tập',
     heroTitle: 'Học đúng phần bạn còn thiếu',
     heroSub: 'Theo dõi nhịp luyện, quay lại câu còn sai và nhìn rõ những gì đã thực sự ghi nhớ.',
@@ -94,7 +94,7 @@ const COPY_BY_AREA = Object.freeze({
     masteredPrefix: 'Đã nắm',
     masteredColumn: 'Đã nắm',
     mistakesHint: 'Mở từng mục để xem đáp án',
-    practiceHref: '/vocabulary/practice',
+    practiceHref: '/grammar/exercises',
     practiceLabel: 'Chọn bài luyện',
   }),
 });

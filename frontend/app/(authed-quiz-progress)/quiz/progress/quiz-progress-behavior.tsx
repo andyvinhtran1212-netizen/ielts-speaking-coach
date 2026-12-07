@@ -510,7 +510,7 @@ export function QuizProgressLoading() {
 export function QuizProgressBehavior() {
   const { status, user } = useAuth();
   const searchParams = useSearchParams();
-  const skill = searchParams?.get('skill_area') || '';
+  const skill = (searchParams?.get('skill_area') || '').trim().toLowerCase();
   const requestKey = status === 'signed-in' && user?.id ? `${user.id}:${skill}` : null;
   // A committed owner change is visible before effect cleanup; abort alone
   // cannot retract a response promise that has already fulfilled.

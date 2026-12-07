@@ -162,7 +162,7 @@ describe('K-D52-S051: /quiz/progress empty-state and backend-verified mistake re
 
     const primary = await screen.findByRole('link', { name: /Luyện lại bài có câu sai/ });
     expect(primary.getAttribute('href')).toBe('/quiz?bank=vocab-bank-2');
-    expect(screen.getByRole('link', { name: 'Chọn bài luyện' }).getAttribute('href')).toBe('/vocabulary/practice');
+    expect(screen.getByRole('link', { name: 'Chọn bài luyện' }).getAttribute('href')).toBe('/grammar/exercises');
 
     const cards = Array.from(document.querySelectorAll('.pg-mk')) as HTMLElement[];
     fireEvent.click(within(cards[0]).getByRole('button'));

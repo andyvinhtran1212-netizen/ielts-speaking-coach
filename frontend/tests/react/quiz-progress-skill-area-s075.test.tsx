@@ -138,4 +138,109 @@ describe('K-D52-S075: /quiz/progress labels and <aver-chrome> active tab follow 
     expect(document.querySelector('aver-chrome')?.getAttribute('active')).toBe('grammar');
     expect(await screen.findByText('Câu đã nắm')).toBeTruthy();
   });
+
+  it('routes mixed (grammar + course) and empty unfiltered payloads to /grammar/exercises and grammar chrome', async () => {
+    state.params = new URLSearchParams();
+    Object.assign(window, {
+      api: {
+        getWith: vi.fn(async (url: string) => {
+          if (url.includes('/mistakes')) {
+            return {
+              items: [
+                {
+                  bank_id: 'b-grammar',
+                  item_key: 'tenses',
+                  title: 'Quick Check — Tenses',
+                  skill_area: 'grammar',
+                  status: 'in_progress',
+                  questions: [{ qid: 'qg1', prompt: 'Q1', your_answer: 'a', correct_answer: 'b' }],
+                },
+                {
+                  bank_id: 'b-course',
+                  item_key: 'clause-1',
+                  title: 'Course Bank',
+                  skill_area: 'course',
+                  status: 'in_progress',
+                  questions: [{ qid: 'qc1', prompt: 'Q2', your_answer: 'c', correct_answer: 'd' }],
+                },
+              ],
+            };
+          }
+          return {
+            totals: { sessions: 2, time_sec: 120, words_mastered: 3, avg_accuracy: 0.7 },
+            banks: [
+              { bank_id: 'b-grammar', code: 'G1', title: 'Quick Check — Tenses', skill_area: 'grammar', words_count: 5, mastered: 2, in_progress: 1 },
+              { bank_id: 'b-course', code: 'C1', title: 'Course Bank', skill_area: 'course', words_count: 4, mastered: 1, in_progress: 1 },
+            ],
+            recent_sessions: [],
+          };
+        }),
+      },
+    });
+
+    const mixedView = render(
+      <>
+        {/* @ts-ignore */}
+        <aver-chrome active="vocabulary" />
+        <QuizProgressBehavior />
+      </>,
+    );
+
+    expect(await screen.findByText('Mục đã nắm')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Luyện tập', exact: true }).getAttribute('href')).toBe('/grammar/exercises');
+    expect(screen.getByRole('link', { name: 'Chọn bài luyện', exact: true }).getAttribute('href')).toBe('/grammar/exercises');
+    expect(document.querySelector('aver-chrome')?.getAttribute('active')).toBe('grammar');
+    mixedView.unmount();
+
+    Object.assign(window, {
+      api: {
+        getWith: vi.fn(async (url: string) => (
+          url.includes('/mistakes')
+            ? { items: [] }
+            : { totals: { sessions: 0, time_sec: 0, words_mastered: 0, avg_accuracy: null }, banks: [], recent_sessions: [] }
+        )),
+      },
+    });
+    render(
+      <>
+        {/* @ts-ignore */}
+        <aver-chrome active="vocabulary" />
+        <QuizProgressBehavior />
+      </>,
+    );
+
+    expect(await screen.findByText('Mục đã nắm')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Luyện tập', exact: true }).getAttribute('href')).toBe('/grammar/exercises');
+    const ctaLinks = screen.getAllByRole('link', { name: 'Chọn bài luyện' });
+    expect(ctaLinks.every((link) => link.getAttribute('href') === '/grammar/exercises')).toBe(true);
+    expect(document.querySelector('aver-chrome')?.getAttribute('active')).toBe('grammar');
+  });
+
+  it('normalizes repeated/uppercase skill_area and drops hardcoded vocabulary active on Suspense fallback', async () => {
+    setupApi('grammar');
+    const pageElement = QuizProgressPage({ searchParams: Promise.resolve({ skill_area: ['grammar', 'vocab'] }) });
+    const fallbackEl = (pageElement.props as any).fallback;
+    const fallbackView = render(fallbackEl);
+    expect(document.querySelector('aver-chrome')?.getAttribute('active')).toBeNull();
+    fallbackView.unmount();
+
+    const inner = (pageElement.props as any).children;
+    const resolved = await (inner.type as (props: any) => Promise<any>)(inner.props);
+    const bodyView = render(resolved);
+    expect(document.querySelector('aver-chrome')?.getAttribute('active')).toBe('grammar');
+    bodyView.unmount();
+
+    state.params = new URLSearchParams('skill_area=GRAMMAR');
+    const getWith = vi.fn(async (url: string) => (
+      url.includes('/mistakes')
+        ? { items: [] }
+        : { totals: { sessions: 0, time_sec: 0, words_mastered: 0, avg_accuracy: null }, banks: [], recent_sessions: [] }
+    ));
+    Object.assign(window, { api: { getWith } });
+    render(<QuizProgressBehavior />);
+    await screen.findByText('Câu đã nắm');
+    await screen.findByText('Chưa có câu nào cần ôn');
+    expect(getWith.mock.calls.some(([url]) => url === '/api/quiz/progress?skill_area=grammar')).toBe(true);
+    expect(getWith.mock.calls.some(([url]) => url === '/api/quiz/mistakes?skill_area=grammar')).toBe(true);
+  });
 });
