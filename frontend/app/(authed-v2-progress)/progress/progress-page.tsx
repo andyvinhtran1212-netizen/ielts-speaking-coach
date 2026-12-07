@@ -68,7 +68,7 @@ const SKILLS: readonly Skill[] = [
   { id: 'grammar', name: 'Grammar', path: '/api/quiz/progress', query: { skill_area: 'grammar' }, build: grammarRow, href: liveHref({ href: '/quiz/progress?skill_area=grammar', today: '/grammar/exercises' }), linkLabel: 'Xem Grammar' },
 ];
 
-const TARGET_BAND_HINT = 'Mức band này dùng làm chuẩn tham chiếu khi hệ thống chấm bài và gợi ý mục tiêu luyện tập.';
+const TARGET_BAND_HINT = 'Band mục tiêu giúp cá nhân hoá nhận xét bài Speaking và gợi ý luyện tập hằng ngày; thang chấm điểm IELTS không thay đổi theo mục này.';
 const BAND_OPTIONS = [{ value: '', label: 'Chưa đặt' }, ...START_BANDS.map((b) => ({ value: b, label: b }))];
 const INITIAL_ROWS: Record<SkillId, RowState> = {
   speaking: { kind: 'loading' }, writing: { kind: 'loading' }, listening: { kind: 'loading' }, reading: { kind: 'loading' }, vocab: { kind: 'loading' }, grammar: { kind: 'loading' },
@@ -102,6 +102,7 @@ type GoalMode = 'edit' | 'locked';
 
 function GoalBlock({ me }: { me: unknown }) {
   const dateId = useId();
+  const lockedHintId = useId();
   const [saved, setSaved] = useState(() => goalFromMe(me));
   const [band, setBand] = useState(saved.band);
   const [examDate, setExamDate] = useState(saved.examDate);
@@ -148,10 +149,10 @@ function GoalBlock({ me }: { me: unknown }) {
           Tạm khoá sửa mục tiêu để bảo trì. Bạn vẫn xem được mục tiêu đã lưu.
         </Notice>
         <dl className={styles.goalView}>
-          <div><dt>Band muốn đạt</dt><dd>{saved.band || 'Chưa đặt'}</dd></div>
+          <div><dt>Band muốn đạt</dt><dd aria-describedby={lockedHintId}>{saved.band || 'Chưa đặt'}</dd></div>
           <div><dt>Ngày thi dự kiến</dt><dd>{formatVnDate(saved.examDate ? `${saved.examDate}T00:00:00+07:00` : null) ?? 'Chưa đặt'}</dd></div>
         </dl>
-        <p className={styles.hint}>{TARGET_BAND_HINT}</p>
+        <p id={lockedHintId} className={styles.hint}>{TARGET_BAND_HINT}</p>
       </>
     );
   }

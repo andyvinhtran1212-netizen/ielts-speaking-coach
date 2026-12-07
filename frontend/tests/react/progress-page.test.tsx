@@ -115,8 +115,32 @@ describe('/progress', () => {
     expect(urls).toContain('/api/student/skill-hub?skill=reading');
     expect(urls).toContain('/api/quiz/progress?skill_area=vocab');
     expect(urls).toContain('/api/quiz/progress?skill_area=grammar');
-    expect(screen.getByText('Mức band này dùng làm chuẩn tham chiếu khi hệ thống chấm bài và gợi ý mục tiêu luyện tập.')).toBeTruthy();
+    const bandSelect = screen.getByLabelText('Band muốn đạt') as HTMLSelectElement;
+    const hintId = bandSelect.getAttribute('aria-describedby');
+    expect(hintId).toBeTruthy();
+    expect(document.getElementById(hintId!)?.textContent).toBe(
+      'Band mục tiêu giúp cá nhân hoá nhận xét bài Speaking và gợi ý luyện tập hằng ngày; thang chấm điểm IELTS không thay đổi theo mục này.',
+    );
     expect(document.body.textContent).not.toMatch(/0\/0|—/);
+  });
+
+  it('Grammar empty progress and 410 content_expired stay isolated on ProgressPage', async () => {
+    const saved = DATA['/api/quiz/progress?skill_area=grammar'];
+    DATA['/api/quiz/progress?skill_area=grammar'] = { banks: [], recent_sessions: [], totals: { sessions: 0 } };
+    try {
+      await mount();
+      expect(screen.getByText('Chưa luyện lượt nào')).toBeTruthy();
+      expect(screen.getByText('9 lượt luyện')).toBeTruthy();
+    } finally {
+      DATA['/api/quiz/progress?skill_area=grammar'] = saved;
+    }
+
+    cleanup();
+    state.expired = new Set(['/api/quiz/progress?skill_area=grammar']);
+    await mount();
+    expect(screen.getByText('Bài này đã hết thời hạn xem.')).toBeTruthy();
+    expect(screen.getByText('9 lượt luyện')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('content_expired');
   });
 
   it('one failing source marks only its own row', async () => {
@@ -242,7 +266,10 @@ describe('/progress', () => {
     expect(screen.queryByRole('button', { name: 'Lưu mục tiêu' })).toBeNull();
     expect(screen.getByText('6.5')).toBeTruthy();
     expect(screen.getByText('20/03/2027')).toBeTruthy();
-    expect(screen.getByText('Mức band này dùng làm chuẩn tham chiếu khi hệ thống chấm bài và gợi ý mục tiêu luyện tập.')).toBeTruthy();
+    const hint = screen.getByText(
+      'Band mục tiêu giúp cá nhân hoá nhận xét bài Speaking và gợi ý luyện tập hằng ngày; thang chấm điểm IELTS không thay đổi theo mục này.',
+    );
+    expect(screen.getByText('6.5').getAttribute('aria-describedby')).toBe(hint.id);
   });
 
   it('another save failure keeps the form with a retry message', async () => {
