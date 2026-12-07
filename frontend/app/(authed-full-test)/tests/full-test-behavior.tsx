@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
+import { useLearnerV2 } from '@/components/learner/skill-hub/use-learner-v2';
 import {
   useFullTestGate,
   useReportFullTestPhoneBlocked,
@@ -159,10 +160,12 @@ function ExamAction({
   exam,
   decision,
   minViewportPx,
+  showPracticeLink,
 }: {
   exam: MockExamSummary;
   decision: FullTestGateDecision;
   minViewportPx: number;
+  showPracticeLink: boolean;
 }) {
   if (exam.blocked_by_sitting_id) {
     return (
@@ -202,9 +205,11 @@ function ExamAction({
           <strong>Cảnh báo: Không thể làm full test trên điện thoại</strong>
           <span>Cần màn hình rộng từ {minViewportPx}px (máy tính hoặc máy tính bảng xoay ngang). Mini test và luyện từng phần vẫn làm được trên điện thoại.</span>
         </p>
-        <a className="av-button av-button-secondary" href="/practice">
-          Luyện từng phần <span aria-hidden="true">→</span>
-        </a>
+        {showPracticeLink ? (
+          <a className="av-button av-button-secondary" href="/practice">
+            Luyện từng phần <span aria-hidden="true">→</span>
+          </a>
+        ) : null}
       </div>
     );
   }
@@ -222,10 +227,12 @@ function ExamCard({
   exam,
   decision,
   minViewportPx,
+  showPracticeLink,
 }: {
   exam: MockExamSummary;
   decision: FullTestGateDecision;
   minViewportPx: number;
+  showPracticeLink: boolean;
 }) {
   const retake = exam.exam_mode === 'retake';
   // Preserve the legacy `review_sla_days || 3` display contract. A falsy zero
@@ -252,27 +259,37 @@ function ExamCard({
         </ol>
       ) : null}
       <div className="ft-review-note"><span>Thời gian trả kết quả</span><strong>Khoảng {sla} ngày</strong></div>
-      <ExamAction exam={exam} decision={decision} minViewportPx={minViewportPx} />
+      <ExamAction exam={exam} decision={decision} minViewportPx={minViewportPx} showPracticeLink={showPracticeLink} />
     </article>
   );
 }
 
-function PhoneGateBanner({ minViewportPx }: { minViewportPx: number }) {
+function PhoneGateBanner({
+  minViewportPx,
+  showPracticeLink,
+}: {
+  minViewportPx: number;
+  showPracticeLink: boolean;
+}) {
   return (
     <div className="ft-phone-notice" role="alert">
       <div>
         <strong>Cảnh báo: Không thể làm full test trên điện thoại</strong>
         <p>Cần màn hình rộng từ {minViewportPx}px (máy tính hoặc máy tính bảng xoay ngang). Mini test và luyện từng phần vẫn làm được trên điện thoại.</p>
       </div>
-      <a className="av-button av-button-secondary" href="/practice">
-        Luyện từng phần <span aria-hidden="true">→</span>
-      </a>
+      {showPracticeLink ? (
+        <a className="av-button av-button-secondary" href="/practice">
+          Luyện từng phần <span aria-hidden="true">→</span>
+        </a>
+      ) : null}
     </div>
   );
 }
 
 export function FullTestBehavior() {
   const { status, user } = useAuth();
+  const { state: learnerV2State } = useLearnerV2();
+  const showPracticeLink = learnerV2State === 'on';
   const gate = useFullTestGate();
   useReportFullTestPhoneBlocked(gate.decision === 'blocked', '/tests', gate.width);
   const requestKey = status === 'signed-in' && user?.id ? user.id : null;
@@ -519,18 +536,18 @@ export function FullTestBehavior() {
         <div className="ft-state" role="status"><div><strong>Đang chuẩn bị danh sách kỳ thi</strong><p>Đang kiểm tra lượt thi và quyền truy cập của bạn…</p></div></div>
       ) : !ordered.length ? (
         <div className="ft-open-empty">
-          {gate.decision === 'blocked' ? <PhoneGateBanner minViewportPx={gate.minViewportPx} /> : null}
+          {gate.decision === 'blocked' ? <PhoneGateBanner minViewportPx={gate.minViewportPx} showPracticeLink={showPracticeLink} /> : null}
           <div className="ft-state">
             <div><strong>Hiện chưa có kỳ thi nào được mở</strong><p>Quay lại khi giám khảo công bố lịch thi mới.</p></div>
           </div>
         </div>
       ) : (
         <section className="ft-library" aria-labelledby="ft-library-title">
-          {gate.decision === 'blocked' ? <PhoneGateBanner minViewportPx={gate.minViewportPx} /> : null}
+          {gate.decision === 'blocked' ? <PhoneGateBanner minViewportPx={gate.minViewportPx} showPracticeLink={showPracticeLink} /> : null}
           <div className="ft-library__head"><div><p className="ft-eyebrow">Kỳ thi của bạn</p><h2 id="ft-library-title">Chọn kỳ thi để tiếp tục</h2></div><span>{ordered.length} kỳ thi</span></div>
           <div className="ft-list">
             {ordered.map((exam) => (
-              <ExamCard exam={exam} decision={gate.decision} minViewportPx={gate.minViewportPx} key={exam.id} />
+              <ExamCard exam={exam} decision={gate.decision} minViewportPx={gate.minViewportPx} showPracticeLink={showPracticeLink} key={exam.id} />
             ))}
           </div>
         </section>

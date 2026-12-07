@@ -3,7 +3,25 @@ import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const authState = vi.hoisted(() => ({ status: 'signed-in', user: { id: 'learner-1' } }));
+const authMeState = vi.hoisted(() => ({
+  profile: { id: 'learner-1', learner_v2_enabled: true } as { id: string; learner_v2_enabled?: boolean } | null,
+  listeners: new Set<() => void>(),
+}));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => authState }));
+vi.mock('@/lib/auth/auth-me-single-flight.mjs', () => ({
+  getAuthMeProfile: (id: string | null) => (
+    id && authMeState.profile?.id === id ? authMeState.profile : null
+  ),
+  subscribeAuthMeProfile: (listener: () => void) => {
+    authMeState.listeners.add(listener);
+    return () => { authMeState.listeners.delete(listener); };
+  },
+}));
+
+function setMockAuthProfile(profile: { id: string; learner_v2_enabled?: boolean } | null) {
+  authMeState.profile = profile;
+  authMeState.listeners.forEach((listener) => listener());
+}
 
 import { FullTestBehavior } from '@/app/(authed-full-test)/tests/full-test-behavior';
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
@@ -29,12 +47,14 @@ function Probe({ attemptActive = false }: { attemptActive?: boolean }) {
 
 beforeEach(() => {
   setViewportWidth(1024);
+  authMeState.profile = { id: 'learner-1', learner_v2_enabled: true };
   delete (window as any).__AVER_RUNTIME_CONFIG__;
   delete (window as any).api;
 });
 
 afterEach(() => {
   cleanup();
+  authMeState.listeners.clear();
   vi.restoreAllMocks();
   delete (window as any).__AVER_RUNTIME_CONFIG__;
   delete (window as any).api;
@@ -196,4 +216,55 @@ it('/tests also warns on a phone when no mock exams are open yet', async () => {
   const alert = await screen.findByRole('alert');
   expect(alert.textContent).toContain('Cảnh báo: Không thể làm full test trên điện thoại');
   expect(screen.getByText('Hiện chưa có kỳ thi nào được mở')).toBeTruthy();
+  expect(screen.getByRole('link', { name: /Luyện từng phần/ }).getAttribute('href')).toBe('/practice');
+});
+
+it('/tests hides "Luyện từng phần" /practice links when learner_v2 is off or pending and reveals them when enabled (K-D52-S009)', async () => {
+  setViewportWidth(390);
+  authMeState.profile = { id: 'learner-1', learner_v2_enabled: false };
+  (window as any).api = {
+    post: vi.fn(async () => ({})),
+    getWith: vi.fn(async () => ({
+      exams: [
+        { id: 'ex-1', code: 'MOCK-01', title: 'Mock Test 1', review_sla_days: 3 },
+        { id: 'ex-2', code: 'MOCK-02', title: 'Mock Test 2 (in progress)', my_sitting_id: 'sit-2' },
+      ],
+    })),
+  };
+
+  render(<FullTestBehavior />);
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toContain('Cảnh báo: Không thể làm full test trên điện thoại');
+  expect(screen.queryAllByRole('link', { name: /Luyện từng phần/ })).toHaveLength(0);
+  expect(screen.getByRole('link', { name: /Tiếp tục bài đang làm/ }).getAttribute('href')).toBe('/mock-exam?sitting=sit-2');
+
+  cleanup();
+  authMeState.profile = { id: 'learner-1', learner_v2_enabled: false };
+  (window as any).api = {
+    post: vi.fn(async () => ({})),
+    getWith: vi.fn(async () => ({ exams: [] })),
+  };
+  render(<FullTestBehavior />);
+  await screen.findByRole('alert');
+  expect(screen.getByText('Hiện chưa có kỳ thi nào được mở')).toBeTruthy();
+  expect(screen.queryAllByRole('link', { name: /Luyện từng phần/ })).toHaveLength(0);
+
+  cleanup();
+  authMeState.profile = null;
+  (window as any).api = {
+    post: vi.fn(async () => ({})),
+    getWith: vi.fn(async () => ({
+      exams: [{ id: 'ex-1', code: 'MOCK-01', title: 'Mock Test 1', review_sla_days: 3 }],
+    })),
+  };
+  render(<FullTestBehavior />);
+  await screen.findByRole('alert');
+  expect(screen.queryAllByRole('link', { name: /Luyện từng phần/ })).toHaveLength(0);
+
+  await act(async () => {
+    setMockAuthProfile({ id: 'learner-1', learner_v2_enabled: true });
+  });
+  const revealedLinks = screen.getAllByRole('link', { name: /Luyện từng phần/ });
+  expect(revealedLinks).toHaveLength(2);
+  expect(revealedLinks.every((link) => link.getAttribute('href') === '/practice')).toBe(true);
 });
