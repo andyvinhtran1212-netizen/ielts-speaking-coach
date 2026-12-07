@@ -23,7 +23,7 @@ export const DEFAULT_PERMISSIONS = ['practice_single', 'practice_part', 'practic
 export const TAB_DEFS = [
   { tab: 'practice', scope: 'practice_single', label: 'Luyện tập' },
   { tab: 'partbpart', scope: 'practice_part', label: 'Luyện từng Part' },
-  { tab: 'fulltest', scope: 'practice_full', label: 'Full Test' },
+  { tab: 'fulltest', scope: 'practice_full', label: 'Thi thử Speaking 3 Part (AI chấm)' },
 ];
 
 /**

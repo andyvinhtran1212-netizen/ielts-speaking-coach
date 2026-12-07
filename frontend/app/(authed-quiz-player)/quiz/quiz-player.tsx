@@ -755,7 +755,7 @@ export function QuizPlayer() {
 
         {phase === 'gate' ? (
           <section className="qz-gate" aria-labelledby="qz-gate-title">
-            <p className="qz-eyebrow">Quick-Check · Mastery</p>
+            <p className="qz-eyebrow">Quick Check · Tiến độ</p>
             {bank?.managed?.isCurrent ? <p className="qz-muted">Bản đã sửa</p> : null}
             <h1 id="qz-gate-title">{bank?.managed && !bank.managed.isCurrent ? 'Bài Grammar trước khi sửa' : progress.remaining > 0 ? 'Bài đang tạm dừng lượt mới' : area.grammar ? '🎉 Bạn đã nắm trọn vẹn các điểm ngữ pháp của bài này!' : '🎉 Bạn đã thuộc trọn vẹn bộ từ này!'}</h1>
             <p>{bank?.managed && !bank.managed.isCurrent ? 'Phần đã làm và tiến độ của bản này được giữ nguyên. Bạn có thể tiếp tục phần còn lại hoặc mở bản đã sửa như một lượt học riêng.' : progress.remaining > 0 ? 'Tiến độ đã có vẫn được giữ. Bạn có thể mở lại bài để kiểm tra khi lượt mới hoạt động trở lại.' : area.grammar ? 'Ôn tập lại để củng cố, hoặc làm lại từ đầu nếu muốn kiểm tra nghiêm ngặt lại toàn bộ bài.' : 'Ôn tập lại để củng cố trí nhớ, hoặc làm lại từ đầu nếu muốn kiểm tra nghiêm ngặt lại toàn bộ danh sách.'}</p>
@@ -772,7 +772,7 @@ export function QuizPlayer() {
 
         {phase === 'play' && question ? (
           <section aria-labelledby="qz-title">
-            <div className="qz-head"><h1 id="qz-title">{bank?.bank?.title || 'Quick-Check'}</h1><span className="qz-count">{area.progressPrefix}{progress.mastered}/{progress.total}</span></div>
+            <div className="qz-head"><h1 id="qz-title">{bank?.bank?.title || 'Quick Check'}</h1><span className="qz-count">{area.progressPrefix}{progress.mastered}/{progress.total}</span></div>
             {bank?.managed?.isCurrent ? <p className="qz-muted">Bản đã sửa</p> : null}
             {admissionRef.current?.review && bank?.managed ? <p role="status" className="qz-muted">Ôn tập: các câu trả lời trong lượt này không thay đổi tiến độ đã lưu.</p> : null}
             {bank?.managed && !bank.managed.isCurrent ? <p className="qz-muted">Bạn đang tiếp tục bản trước. Tiến độ được giữ riêng với <a href={quizCorrectedBankHref(bank.managed.currentBankId, area.lessonBackHref)}>bản đã sửa</a>.</p> : null}
@@ -829,7 +829,7 @@ export function QuizPlayer() {
 
         {phase === 'summary' && result ? (
           <section aria-labelledby="qz-summary-title">
-            <p className="qz-eyebrow">Quick-Check · Kết quả phiên</p>
+            <p className="qz-eyebrow">Quick Check · Kết quả phiên</p>
             <h1 ref={summaryHeadingRef} tabIndex={-1} id="qz-summary-title">🎉 Hoàn tất phiên!</h1>
             <div className="qz-result-tiles"><div><span>⏱ Thời gian</span><strong>{formatDuration(result.durationSeconds)}</strong></div><div><span>Số câu đã làm</span><strong>{result.totalQuestions}</strong></div><div><span>{area.masteredNoun}</span><strong>{result.mastered}<small>/{result.total}</small></strong></div></div>
             <article className="av-card qz-card"><h2>{cumulative ? 'Lượt này' : 'Hiệu suất'}</h2><div className="qz-result-row"><span>Độ chính xác</span><strong>{result.accuracy}%</strong></div><div className="qz-track"><div className="qz-bar" style={{ width: `${result.accuracy}%` }} /></div><div className="qz-result-row"><span>Đúng / Sai</span><span><b className="is-success">{result.totalCorrect}</b> · <b className="is-error">{result.totalWrong}</b></span></div>{cumulative ? <p className="qz-muted">Tính cả các lần trước trong bài này: đúng {cumulative.correct}, sai {cumulative.wrong}</p> : null}{result.hardest?.key && result.hardest.attempts > 1 ? <div className="qz-result-row"><span>{area.hardestNoun}</span><b>{displayItemKey(result.hardest.key, area.grammar)} · {result.hardest.attempts} lần</b></div> : null}</article>

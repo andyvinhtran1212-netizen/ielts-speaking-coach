@@ -232,14 +232,14 @@ describe('D-022 return_to course lesson link on summary', () => {
     await screen.findByRole('heading', { name: /Xong phiên|Hoàn tất phiên/ });
   }
 
-  it('shows "Về bài giảng" before "Về Luyện tập" for safe internal return_to and binds valid course_lesson_id on start (not end)', async () => {
+  it('shows "Về bài giảng" before "Về Quick Check" for safe internal return_to and binds valid course_lesson_id on start (not end)', async () => {
     const lessonUuid = '22222222-0000-0000-0000-000000000002';
     scope.params = new URLSearchParams(`bank=${BANK_ID}&course_lesson_id=${lessonUuid}&return_to=/course/learn/C1/B02`);
     render(<QuizPlayer />);
     await finishRound();
     const lessonLink = screen.getByRole('link', { name: 'Về bài giảng' }) as HTMLAnchorElement;
     expect(lessonLink.getAttribute('href')).toBe('/course/learn/C1/B02');
-    const areaLink = screen.getByRole('link', { name: 'Về Luyện tập' }) as HTMLAnchorElement;
+    const areaLink = screen.getByRole('link', { name: 'Về Quick Check' }) as HTMLAnchorElement;
     expect(areaLink.getAttribute('href')).toBe('/vocabulary/practice');
     const postCalls = (window as any).api.postWith.mock.calls;
     const startCall = postCalls.find((call: any[]) => call[0] === '/api/quiz/sessions');
@@ -274,7 +274,7 @@ describe('D-022 return_to course lesson link on summary', () => {
     render(<QuizPlayer />);
     await finishRound();
     expect(screen.queryByRole('link', { name: 'Về bài giảng' })).toBeNull();
-    expect(screen.getByRole('link', { name: 'Về Luyện tập' }).getAttribute('href')).toBe('/vocabulary/practice');
+    expect(screen.getByRole('link', { name: 'Về Quick Check' }).getAttribute('href')).toBe('/vocabulary/practice');
   });
 
   it('omits course_lesson_id and zero-scores end payload when reviewing a mastered unmanaged bank', async () => {

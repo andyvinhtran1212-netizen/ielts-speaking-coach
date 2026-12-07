@@ -573,6 +573,7 @@ export function buildSessionResult(session, categoriesPayload = null, audioItems
     isCompleted,
     isPractice,
     isSealed,
+    isMockSitting: Boolean(session?.sitting_id),
     isClassTask,
     classTaskItemId,
     returnHref: isClassTask ? '/course/assigned' : '/speaking',

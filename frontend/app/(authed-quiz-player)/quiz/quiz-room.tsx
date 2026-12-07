@@ -295,7 +295,7 @@ export function QuizRoom(props: QuizRoomProps) {
         ) : null}
         <div className={styles.actions}>
           {area.lessonBackHref ? <Button href={area.lessonBackHref}>{area.lessonBackLabel}</Button> : null}
-          <Button variant={area.lessonBackHref ? 'secondary' : 'primary'} href={area.backHref}>{area.grammar ? 'Về Grammar' : 'Về Luyện tập'}</Button>
+          <Button variant={area.lessonBackHref ? 'secondary' : 'primary'} href={area.backHref}>{area.grammar ? 'Về Grammar' : 'Về Quick Check'}</Button>
           <Button variant="secondary" href={area.statsHref}>Thống kê của tôi</Button>
         </div>
       </section>
