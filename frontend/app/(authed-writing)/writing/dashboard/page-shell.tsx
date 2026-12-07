@@ -138,6 +138,12 @@ export function WritingShell() {
               <div className="wd-empty__icon" aria-hidden="true">📋</div>
               <p className="wd-empty__title">Bạn chưa có bài giao nào</p>
               <p className="wd-empty__hint">Khi giáo viên giao đề, bạn sẽ thấy ở đây.</p>
+              <div className="wd-empty__actions">
+                <button id="assignments-empty-prompt-bank" type="button" className="btn-primary hidden" hidden>
+                  Chọn từ Kho đề
+                </button>
+                <a className="btn-secondary" href="/grammar">Ôn Grammar Wiki</a>
+              </div>
             </div>
           </section>
 
