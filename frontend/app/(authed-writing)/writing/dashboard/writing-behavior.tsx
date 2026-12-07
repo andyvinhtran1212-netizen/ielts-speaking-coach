@@ -270,18 +270,75 @@ function showTimerToast(message: string) {
   setTimeout(() => { toast.remove(); }, 5000);
 }
 
+function isPromptBankAvailable(): boolean {
+  const tabBtn = $('tab-prompt-bank') as HTMLButtonElement | null;
+  return Boolean(tabBtn && !tabBtn.hidden);
+}
+
+function syncPromptBankEntrypoints(available: boolean) {
+  const tabBtn = $('tab-prompt-bank') as HTMLButtonElement | null;
+  if (tabBtn) tabBtn.hidden = !available;
+  const emptyBtn = $('assignments-empty-prompt-bank') as HTMLButtonElement | null;
+  if (emptyBtn) {
+    emptyBtn.hidden = !available;
+    emptyBtn.classList.toggle('hidden', !available);
+  }
+  const noticePbBtn = $('writing-submit-notice')?.querySelector?.<HTMLButtonElement>(
+    '[data-notice-action="prompt-bank"]',
+  );
+  if (noticePbBtn) {
+    noticePbBtn.hidden = !available;
+    noticePbBtn.classList.toggle('hidden', !available);
+  }
+}
+
 function showSubmissionNotice(kind: 'success' | 'warning' | 'error', message: string) {
   const notice = $('writing-submit-notice');
   if (!notice) return;
   notice.className = 'wd-submit-notice is-' + kind;
   notice.setAttribute('role', kind === 'error' ? 'alert' : 'status');
-  notice.textContent = message;
+  notice.textContent = '';
+
+  const textEl = document.createElement('p');
+  textEl.className = 'wd-submit-notice__text';
+  textEl.textContent = message;
+  notice.appendChild(textEl);
+
+  if (kind === 'success') {
+    const actions = document.createElement('div');
+    actions.className = 'wd-notice-actions';
+
+    const grammarLink = document.createElement('a');
+    grammarLink.className = 'wd-notice-action';
+    grammarLink.href = '/grammar';
+    grammarLink.textContent = 'Ôn Grammar Wiki';
+    actions.appendChild(grammarLink);
+
+    const pbBtn = document.createElement('button');
+    pbBtn.type = 'button';
+    pbBtn.className = 'wd-notice-action';
+    pbBtn.dataset.noticeAction = 'prompt-bank';
+    pbBtn.textContent = 'Chọn từ Kho đề';
+    const pbAvailable = isPromptBankAvailable();
+    pbBtn.hidden = !pbAvailable;
+    pbBtn.classList.toggle('hidden', !pbAvailable);
+    pbBtn.addEventListener('click', () => {
+      if (!isPromptBankAvailable()) return;
+      $('tab-prompt-bank')?.click();
+    });
+    actions.appendChild(pbBtn);
+
+    notice.appendChild(actions);
+  }
+
   notice.classList.remove('hidden');
 }
 
 function hideSubmissionNotice() {
   const notice = $('writing-submit-notice');
-  if (notice) notice.classList.add('hidden');
+  if (!notice) return;
+  notice.classList.add('hidden');
+  notice.textContent = '';
 }
 
 // The submit modal is full-screen, so the page-level notice above sits behind
@@ -920,8 +977,7 @@ async function loadPromptBank(api: any, ps: PageState, ms?: ModalState) {
     if (ps.dead || ps.generation !== generation || request !== ps.promptRequest) return { items: [], enabled: false };
     ps.allPrompts = normalizeWritingContentList('prompt', data);
     const enabled = Boolean(data && typeof data === 'object' && 'enabled' in data && data.enabled === true);
-    const btn = $('tab-prompt-bank');
-    if (btn) btn.hidden = !enabled || ps.allPrompts.length === 0;
+    syncPromptBankEntrypoints(enabled && ps.allPrompts.length > 0);
     renderPromptBank(ps, ms);
     if (enabled && ps.allPrompts.length > 0 && !ps.selfPractice && !ps.selfPracticeLoading) {
       void fetchSelfPracticeEligibility($, ps).then((elig) => {
@@ -936,6 +992,7 @@ async function loadPromptBank(api: any, ps: PageState, ms?: ModalState) {
   } catch (err) {
     if (ps.dead || ps.generation !== generation || request !== ps.promptRequest) return { items: [], enabled: false };
     ps.allPrompts = []; ps.pbRendered = false;
+    syncPromptBankEntrypoints(false);
     const list = $('pb-list');
     if (list) list.textContent = 'Không tải được kho đề. Vui lòng thử lại.';
     throw err;
@@ -2577,6 +2634,7 @@ export function WritingBehavior() {
     if (essaysList) essaysList.innerHTML = '<p class="text-sm py-8 text-center" style="color:var(--av-text-muted)">Đang tải…</p>';
     hide('assignments-empty');
     hide('essays-empty');
+    syncPromptBankEntrypoints(false);
 
     // Every listener and async callback in this mount shares the same
     // component-owned lifecycle object.
@@ -2673,6 +2731,9 @@ export function WritingBehavior() {
       on(tabEssays, 'click', () => nav.tab('essays'));
       on(tabTips, 'click', () => nav.tab('tips'));
       on(tabPromptBank, 'click', () => nav.tab('prompt-bank'));
+      on($('assignments-empty-prompt-bank'), 'click', () => {
+        if (isPromptBankAvailable()) nav.tab('prompt-bank');
+      });
       on($('tips-retry'), 'click', () => { void loadTips(api, ps).catch(() => {}); });
 
       wireEssayFilterTabs(ps, on);
