@@ -89,7 +89,7 @@ describe('K-D52-S076: AdminVocabEditorial localizes UI chrome while keeping cano
     expect(statusOptions.map((o) => [o.value, o.textContent])).toEqual([
       ['', 'Tất cả'],
       ['draft', 'Nháp'],
-      ['published', 'Đã đăng'],
+      ['published', 'Đã xuất bản'],
       ['archived', 'Đã lưu trữ'],
     ]);
 
@@ -100,10 +100,14 @@ describe('K-D52-S076: AdminVocabEditorial localizes UI chrome while keeping cano
     fireEvent.click(screen.getByRole('button', { name: 'Reviews' }));
     expect(screen.getByText('Gửi đánh giá')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Duyệt' })).toBeTruthy();
+    expect(screen.queryByText('Submit review')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'History' }));
-    expect(screen.getByRole('heading', { level: 3, name: 'Lịch sử xuất bản' })).toBeTruthy();
-    expect(screen.getByText('Xuất bản')).toBeTruthy();
+    const historySection = container.querySelector('.avv-editorial-history') as HTMLElement;
+    expect(historySection).toBeTruthy();
+    expect(within(historySection).getByRole('heading', { level: 3, name: 'Lịch sử xuất bản' })).toBeTruthy();
+    expect(within(historySection).getByText('Xuất bản')).toBeTruthy();
 
     const text = container.textContent || '';
     for (const forbidden of [
@@ -116,9 +120,76 @@ describe('K-D52-S076: AdminVocabEditorial localizes UI chrome while keeping cano
       'Publication events',
       'Validate content gate',
       'Publish version',
+      'Đã đăng',
     ]) {
       expect(text).not.toContain(forbidden);
     }
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+  });
+
+  it('localizes validate/publish notices and rollback confirmation flow without English jargon', async () => {
+    const readyGate = {
+      states: { language: 'approved', pedagogy: 'approved', assessment: 'approved' },
+      pending_review_types: [],
+      has_distinct_reviewers: true,
+      reviews_ready: true,
+    };
+    const v1Published = {
+      id: 'version-1',
+      version_number: 1,
+      status: 'published',
+      content: { title_vi: 'Cũ', usage_vi: 'Ví dụ' },
+      sources: [],
+      tasks: [baseTask],
+      reviews: [],
+      review_gate: readyGate,
+    };
+    const v2Ready = {
+      ...v2,
+      status: 'in_review',
+      review_gate: readyGate,
+    };
+    const multiUnit = {
+      ...unit,
+      status: 'published',
+      current_published_version_id: 'version-3',
+      versions: [
+        { id: 'version-2', unit_id: 'unit-1', version_number: 2, status: 'in_review', task_count: 1, dimensions: ['meaning_recall'], review_count: 3, review_gate: readyGate },
+        { id: 'version-1', unit_id: 'unit-1', version_number: 1, status: 'published', task_count: 1, dimensions: ['meaning_recall'], review_count: 3, review_gate: readyGate },
+      ],
+    };
+    const get = vi.fn(async (url: string) => {
+      if (url.startsWith('/admin/vocabulary/editorial/units?')) {
+        return { items: [multiUnit], total: 1, offset: 0, limit: 100 };
+      }
+      if (url === '/admin/vocabulary/editorial/units/unit-1') {
+        return { unit: multiUnit, versions: [v2Ready, v1Published], events: [], events_total: 0, events_has_more: false };
+      }
+      return {};
+    });
+    const post = vi.fn(async (url: string) => {
+      if (url.endsWith('/validate')) return { version_id: 'version-2', valid: true, errors: [] };
+      return { ok: true };
+    });
+    Object.defineProperty(window, 'api', { configurable: true, writable: true, value: { get, post } });
+
+    const { container } = render(<AdminVocabEditorial />);
+    expect(await screen.findByText('Biên tập học liệu từ vựng')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra điều kiện xuất bản' }));
+    expect(await screen.findByText('Điều kiện xuất bản hợp lệ; vẫn cần đủ ba reviewer độc lập.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xuất bản phiên bản' }));
+    expect(await screen.findByText('Đã xuất bản phiên bản 2 và xác nhận lại từ máy chủ.')).toBeTruthy();
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Version' }), { target: { value: 'version-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Khôi phục về v1' }));
+    expect(screen.getAllByText('Xác nhận khôi phục')).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Xác nhận khôi phục' })).toBeTruthy();
+    expect(container.textContent).not.toContain('Xác nhận rollback');
+    expect(container.textContent).not.toContain('Content gate');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận khôi phục' }));
+    expect(await screen.findByText('Đã khôi phục về phiên bản 1 và xác nhận lại phiên bản hiện hành.')).toBeTruthy();
   });
 });
