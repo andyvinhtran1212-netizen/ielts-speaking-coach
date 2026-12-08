@@ -38,7 +38,9 @@ from database import supabase_admin
 from routers.auth import get_supabase_user
 from routers.sessions import require_speaking_entitlement
 from services import activation_gate, ai_usage_logger, runtime_flags, tts_audio
+from services.ai_budget import AIBudgetRefused
 from services.rate_limit import (
+    PaidAIQuotaRefused,
     counted_rows,
     enforce_ai_kill_switch,
     refuse_paid_ai,
@@ -451,6 +453,8 @@ async def text_to_speech(
             ))
         logger.error("[tts] OpenAI TTS failed: %s", e, exc_info=True)
         raise HTTPException(502, "Dịch vụ đọc mẫu đang lỗi. Vui lòng thử lại.") from None
+    except AIBudgetRefused as e:
+        raise PaidAIQuotaRefused(e, feature=_FEATURE) from None
     except HTTPException:
         raise
     except Exception as e:

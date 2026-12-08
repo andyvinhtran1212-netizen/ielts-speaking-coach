@@ -10,6 +10,8 @@ from starlette.concurrency import run_in_threadpool
 from database import supabase_admin
 from services.errors import clip_user_value, clip_user_values, new_ref, safe_error
 from services import speaking_question_audio as speaking_audio
+from services.ai_budget import AIBudgetRefused
+from services.rate_limit import PaidAIQuotaRefused
 from services.tts_audio import TTSDisabledError
 
 from routers.admin import (  # noqa: E402 — defined above this block in the package
@@ -490,6 +492,10 @@ async def render_topic_question_audio(
                 "message": "Dịch vụ tạo audio TTS đang tạm tắt.",
             },
         ) from None
+    except HTTPException:
+        raise
+    except AIBudgetRefused as exc:
+        raise PaidAIQuotaRefused(exc, feature="speaking_question_tts") from None
     except Exception as exc:
         logger.error("[admin] render question audio failed: %s", exc, exc_info=True)
         raise HTTPException(502, "Không tạo được audio. Vui lòng thử lại.") from None

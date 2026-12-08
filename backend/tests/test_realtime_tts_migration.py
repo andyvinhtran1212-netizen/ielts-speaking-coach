@@ -1171,3 +1171,135 @@ def test_successful_tts1_primary_and_fallback_log_catalog_estimate_cost(monkeypa
     assert logged_rows[1]["model"] == "tts-1"
     assert logged_rows[1]["cost_source"] == "catalog_estimate"
     assert logged_rows[1]["cost_usd_est"] > 0
+
+
+def test_missing_pricing_and_capped_budget_block_both_tts_and_admin_before_connect_while_cache_stays_readable(monkeypatch):
+    connect_async = MagicMock(side_effect=AssertionError("async realtime.connect must not run"))
+    connect_sync = MagicMock(side_effect=AssertionError("sync realtime.connect must not run"))
+    speech_async = AsyncMock(side_effect=AssertionError("tts-1 async must not run"))
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(
+        AsyncOpenAI=lambda **_kw: SimpleNamespace(
+            realtime=SimpleNamespace(connect=connect_async),
+            audio=SimpleNamespace(speech=SimpleNamespace(create=speech_async)),
+        ),
+        OpenAI=lambda **_kw: SimpleNamespace(
+            realtime=SimpleNamespace(connect=connect_sync),
+        ),
+    ))
+
+    monkeypatch.setattr(tts_router.settings, "OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(tts_audio.settings, "OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(tts_router.settings, "QUESTION_TTS_ENGINE", "gpt-realtime-2.1-mini")
+    monkeypatch.setattr(tts_router.settings, "QUESTION_TTS_VOICE", "marin")
+    monkeypatch.setattr(tts_router, "get_supabase_user", AsyncMock(return_value={"id": "u1"}))
+    monkeypatch.setattr(tts_router.activation_gate, "ensure_account_active", lambda _u: None)
+    monkeypatch.setattr(tts_router, "require_speaking_entitlement", lambda *_a: None)
+    monkeypatch.setattr(tts_router, "_count_tts_today", lambda _u: 0)
+    monkeypatch.setattr(tts_router, "_resolve_db_question_text", lambda *_a: "Where do you live?")
+    monkeypatch.setattr(tts_router, "synthesize_mp3", tts_audio.synthesize_mp3)
+
+    logged_async = MagicMock()
+    logged_sync = MagicMock()
+    monkeypatch.setattr(tts_router.ai_usage_logger, "log_tts_async", logged_async)
+    monkeypatch.setattr(ai_usage_logger, "_insert", logged_sync)
+
+    reserve_spy = MagicMock(side_effect=AssertionError("T004 reserve must remain un-restored"))
+    monkeypatch.setattr(ai_budget, "reserve", reserve_spy)
+
+    # Admin topic + question DB stub
+    def _admin_db(name):
+        builder = MagicMock()
+        builder.select.return_value = builder
+        builder.eq.return_value = builder
+        builder.limit.return_value = builder
+        rows = (
+            [{"id": "t1", "title": "Home"}]
+            if name == "topics"
+            else [{"id": "q1", "topic_id": "t1", "part": 1, "question_text": "Where do you live?", "is_active": True}]
+        )
+        builder.execute.return_value = SimpleNamespace(data=rows)
+        return builder
+
+    from routers.admin import topics as admin_topics
+    monkeypatch.setattr(admin_router, "require_admin", AsyncMock(return_value={"id": "a1"}))
+    monkeypatch.setattr(admin_router, "supabase_admin", SimpleNamespace(table=_admin_db))
+    monkeypatch.setattr(admin_topics, "require_admin", AsyncMock(return_value={"id": "a1"}))
+    monkeypatch.setattr(admin_topics, "supabase_admin", SimpleNamespace(table=_admin_db))
+
+    # 1) Missing pricing table -> 503 ai_budget_exhausted (config_invalid), 0 connects on BOTH /tts and admin render-audio
+    orig_token_rates = ai_pricing.TOKEN_RATES
+    orig_unit_rates = ai_pricing.UNIT_RATES
+    monkeypatch.setattr(ai_pricing, "TOKEN_RATES", ())
+    monkeypatch.setattr(ai_pricing, "UNIT_RATES", ())
+
+    with pytest.raises(tts_router.HTTPException) as exc_tts:
+        asyncio.run(tts_router.text_to_speech(
+            tts_router.TTSRequest(
+                question_id="55555555-5555-4555-8555-555555555555",
+                text="Where do you live?",
+                voice="nova",
+            ),
+            authorization="Bearer x",
+        ))
+    assert exc_tts.value.status_code == 503
+    assert exc_tts.value.detail["error_code"] == "ai_budget_exhausted"
+    assert exc_tts.value.refusal.reason == "config_invalid"
+
+    monkeypatch.setattr(sqa.tts_audio, "audio_exists", lambda _p: False)
+    upload = MagicMock(side_effect=AssertionError("upload_mp3 must not run"))
+    monkeypatch.setattr(sqa.tts_audio, "upload_mp3", upload)
+    with pytest.raises(tts_router.HTTPException) as exc_admin:
+        asyncio.run(admin_router.render_topic_question_audio("t1", "q1", authorization="Bearer admin"))
+    assert exc_admin.value.status_code == 503
+    assert exc_admin.value.detail["error_code"] == "ai_budget_exhausted"
+    assert exc_admin.value.refusal.reason == "config_invalid"
+
+    # Legacy tts-1 path also refuses before audio.speech.create when unit pricing is missing
+    monkeypatch.setattr(tts_audio.settings, "QUESTION_TTS_ENGINE", "openai_tts1")
+    with pytest.raises(tts_router.HTTPException) as exc_tts1_unpriced:
+        asyncio.run(tts_audio.synthesize_mp3_with_usage("Where do you live?", "nova"))
+    assert exc_tts1_unpriced.value.status_code == 503
+    assert exc_tts1_unpriced.value.refusal.reason == "config_invalid"
+    monkeypatch.setattr(tts_audio.settings, "QUESTION_TTS_ENGINE", "gpt-realtime-2.1-mini")
+
+    # 2) Cached audio remains readable cleanly with missing pricing and 0 provider calls
+    monkeypatch.setattr(sqa.tts_audio, "audio_exists", lambda _p: True)
+    monkeypatch.setattr(sqa.tts_audio, "public_url", lambda p: f"https://cdn/{p}")
+    cached_admin = sqa.render_question_audio(
+        {"id": "q1", "part": 1, "question_text": "Where do you live?"},
+        "Home",
+        engine=tts_audio.REALTIME_ENGINE,
+        voice="marin",
+    )
+    assert cached_admin["synthesized"] is False
+    assert cached_admin["audio_url"].startswith("https://cdn/")
+    cached_url, did_synth = asyncio.run(tts_audio.get_or_create_audio("Where do you live?", "marin"))
+    assert did_synth is False
+    assert cached_url.startswith("https://cdn/")
+    cached_sync_url, did_sync = tts_audio.get_or_create_audio_sync(
+        "Where do you live?", engine=tts_audio.REALTIME_ENGINE, voice="marin",
+    )
+    assert did_sync is False
+    assert cached_sync_url.startswith("https://cdn/")
+
+    # 3) Restore pricing, test invalid / exceeded hard OpenAI cap before connect
+    monkeypatch.setattr(ai_pricing, "TOKEN_RATES", orig_token_rates)
+    monkeypatch.setattr(ai_pricing, "UNIT_RATES", orig_unit_rates)
+    monkeypatch.setattr(tts_audio.settings, "AI_BUDGET_MONTHLY_USD_OPENAI", "0", raising=False)
+    with pytest.raises(tts_router.HTTPException) as exc_zero_cap:
+        asyncio.run(tts_audio.synthesize_mp3_with_usage("Hello", "marin"))
+    assert exc_zero_cap.value.status_code == 503
+    assert exc_zero_cap.value.refusal.reason == "config_invalid"
+
+    monkeypatch.setattr(tts_audio.settings, "AI_BUDGET_MONTHLY_USD_OPENAI", "0.01", raising=False)
+    with pytest.raises(tts_router.HTTPException) as exc_over_cap:
+        tts_audio.synth_sync("Hello", engine=tts_audio.REALTIME_ENGINE, voice="marin")
+    assert exc_over_cap.value.status_code == 503
+    assert exc_over_cap.value.refusal.reason == "daily_cap"
+
+    connect_async.assert_not_called()
+    connect_sync.assert_not_called()
+    speech_async.assert_not_called()
+    logged_async.assert_not_called()
+    logged_sync.assert_not_called()
+    reserve_spy.assert_not_called()

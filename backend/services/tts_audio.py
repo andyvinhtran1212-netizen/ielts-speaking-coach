@@ -322,8 +322,10 @@ async def _synth_tts1_async(
     voice: str,
     *,
     max_retries: int | None = None,
+    feature: str = "question_tts",
 ) -> bytes:
     guard_model(_MODEL)
+    _guard_tts_estimate_and_cap("openai", _MODEL, text, feature=feature)
     import openai
     client_kwargs: dict[str, object] = {
         "api_key": settings.OPENAI_API_KEY,
@@ -341,9 +343,77 @@ async def _synth_tts1_async(
     return response.content
 
 
+def _guard_tts_estimate_and_cap(
+    provider: str,
+    model: str,
+    text: str,
+    *,
+    feature: str,
+) -> float:
+    """Fail closed before any provider connection when pricing or cap is missing/invalid/exceeded.
+
+    Does not open a DB budget reservation (T004 remains reverted per AUDIODEPR-0051).
+    """
+    from services import ai_budget, ai_budget_config
+    from services.rate_limit import PaidAIQuotaRefused
+
+    est = ai_budget.estimate_or_none(provider, model, text_chars=text)
+    if est is None:
+        logger.warning(
+            "[ai_budget] decision=refuse feature=%s reason=config_invalid scope=%s model=%s detail=no_estimate",
+            feature, provider, model,
+        )
+        raise PaidAIQuotaRefused(
+            ai_budget.AIBudgetRefused("config_invalid", scope=provider, detail=f"no_estimate:{model}"),
+            feature=feature,
+        )
+
+    configs = ai_budget_config.load_scope_configs()
+    cfg = configs.get(provider)
+    if cfg is None or (cfg.mode == "hard" and cfg.config_invalid):
+        detail = getattr(cfg, "env_var", None) or ai_budget_config.env_var_for(provider)
+        logger.warning(
+            "[ai_budget] decision=refuse feature=%s reason=config_invalid scope=%s model=%s detail=%s",
+            feature, provider, model, detail,
+        )
+        raise PaidAIQuotaRefused(
+            ai_budget.AIBudgetRefused("config_invalid", scope=provider, detail=detail),
+            feature=feature,
+        )
+
+    if cfg.mode == "hard":
+        if cfg.daily_usd is not None and est > cfg.daily_usd:
+            logger.warning(
+                "[ai_budget] decision=refuse feature=%s reason=daily_cap scope=%s model=%s est=%.6f cap=%.6f",
+                feature, provider, model, est, cfg.daily_usd,
+            )
+            raise PaidAIQuotaRefused(
+                ai_budget.AIBudgetRefused(
+                    "daily_cap", scope=provider, period_kind="day", detail=f"estimate_exceeds_daily_cap:{model}",
+                ),
+                feature=feature,
+            )
+        if cfg.monthly_usd is not None and est > cfg.monthly_usd:
+            logger.warning(
+                "[ai_budget] decision=refuse feature=%s reason=monthly_cap scope=%s model=%s est=%.6f cap=%.6f",
+                feature, provider, model, est, cfg.monthly_usd,
+            )
+            raise PaidAIQuotaRefused(
+                ai_budget.AIBudgetRefused(
+                    "monthly_cap", scope=provider, period_kind="month", detail=f"estimate_exceeds_monthly_cap:{model}",
+                ),
+                feature=feature,
+            )
+
+    return est
+
+
 def _is_transient_realtime_error(exc: BaseException) -> bool:
     """True only for network/timeout/WebSocket/5xx provider outages."""
-    if isinstance(exc, (TTSDisabledError, ModelRetiredError, ValueError)):
+    from services.ai_budget import AIBudgetRefused
+    from services.rate_limit import PaidAIQuotaRefused
+
+    if isinstance(exc, (TTSDisabledError, ModelRetiredError, ValueError, PaidAIQuotaRefused, AIBudgetRefused)):
         return False
     if isinstance(exc, RealtimeTTSError):
         return exc.transient
@@ -430,8 +500,14 @@ def _iter_sync_realtime_events(conn: object, deadline: float):
     raise RuntimeError("OpenAI Realtime sync connection lacks bounded recv timeout")
 
 
-async def _synth_realtime_with_usage(text: str, voice: str) -> TTSResult:
+async def _synth_realtime_with_usage(
+    text: str,
+    voice: str,
+    *,
+    feature: str = "question_tts",
+) -> TTSResult:
     guard_model(REALTIME_MODEL)
+    _guard_tts_estimate_and_cap("openai", REALTIME_MODEL, text, feature=feature)
     import openai
     client = openai.AsyncOpenAI(
         api_key=settings.OPENAI_API_KEY, timeout=_REALTIME_TIMEOUT_SECONDS,
@@ -478,8 +554,14 @@ async def _synth_realtime_with_usage(text: str, voice: str) -> TTSResult:
     return acc.partial_result(audio_bytes=mp3_bytes)
 
 
-def _synth_realtime_sync_with_usage(text: str, voice: str) -> TTSResult:
+def _synth_realtime_sync_with_usage(
+    text: str,
+    voice: str,
+    *,
+    feature: str = "speaking_question_tts",
+) -> TTSResult:
     guard_model(REALTIME_MODEL)
+    _guard_tts_estimate_and_cap("openai", REALTIME_MODEL, text, feature=feature)
     import openai
     client = openai.OpenAI(
         api_key=settings.OPENAI_API_KEY, timeout=_REALTIME_TIMEOUT_SECONDS,
@@ -596,6 +678,10 @@ async def synthesize_mp3_with_usage(
             logger.warning("[tts] fallback_skipped_retired model=%s", _MODEL)
             raise exc from None
         except Exception as fb_exc:
+            from services.ai_budget import AIBudgetRefused
+            from services.rate_limit import PaidAIQuotaRefused
+            if isinstance(fb_exc, (PaidAIQuotaRefused, AIBudgetRefused)):
+                raise
             fb_failure = TTSResult(
                 audio_bytes=b"",
                 model=_MODEL,
@@ -750,12 +836,13 @@ ELEVENLABS_MODEL_DEFAULT = "eleven_multilingual_v2"
 VALID_ENGINES = ("openai", REALTIME_ENGINE, "elevenlabs")
 
 
-def _synth_openai_sync(text: str, voice: str = DEFAULT_VOICE) -> bytes:
+def _synth_openai_sync(text: str, voice: str = DEFAULT_VOICE, *, feature: str = "vocab_tts") -> bytes:
     from services.rate_limit import enforce_ai_kill_switch
     enforce_ai_kill_switch("question_tts")
     if not settings.OPENAI_API_KEY:
         raise RuntimeError("OPENAI_API_KEY not configured")
     guard_model(_MODEL)
+    _guard_tts_estimate_and_cap("openai", _MODEL, text, feature=feature)
     import openai
     client = openai.OpenAI(api_key=settings.OPENAI_API_KEY, timeout=30.0)  # Mục 12 (B4): bound a hung TTS call
     resp = client.audio.speech.create(
@@ -767,13 +854,15 @@ def _synth_openai_sync(text: str, voice: str = DEFAULT_VOICE) -> bytes:
     return resp.content
 
 
-def _synth_elevenlabs_sync(text: str) -> bytes:
+def _synth_elevenlabs_sync(text: str, *, feature: str = "vocab_tts") -> bytes:
     """ElevenLabs TTS (en-GB voice from config). Mirrors listening_renderer's REST
     call: POST /v1/text-to-speech/{voice_id} with xi-api-key → mp3 bytes."""
     from services.rate_limit import enforce_ai_kill_switch
     enforce_ai_kill_switch("question_tts")
     if not settings.ELEVENLABS_API_KEY:
         raise RuntimeError("ELEVENLABS_API_KEY not configured")
+    el_model = settings.VOCAB_TTS_ELEVENLABS_MODEL or ELEVENLABS_MODEL_DEFAULT
+    _guard_tts_estimate_and_cap("elevenlabs", el_model, text, feature=feature)
     import requests
     voice_id = settings.VOCAB_TTS_ELEVENLABS_VOICE_ID
     url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
@@ -868,7 +957,7 @@ def synth_sync(
 ) -> bytes:
     """Engine-dispatch (sync). engine='openai' | 'openai_realtime' | 'elevenlabs' | 'kokoro'."""
     if engine == "elevenlabs":
-        data = _synth_elevenlabs_sync(text)
+        data = _synth_elevenlabs_sync(text, feature=feature)
         ai_usage_logger.log_tts(
             user_id=None,
             session_id=None,
@@ -891,7 +980,7 @@ def synth_sync(
             voice, engine=REALTIME_ENGINE, allow_override=True,
         )
         try:
-            res = _synth_realtime_sync_with_usage(text, resolved_voice)
+            res = _synth_realtime_sync_with_usage(text, resolved_voice, feature=feature)
         except RealtimeTTSError as exc:
             if exc.result is not None:
                 ai_usage_logger.log_tts(
@@ -934,7 +1023,7 @@ def synth_sync(
             metadata={"voice": res.voice},
         )
         return res.audio_bytes
-    data = _synth_openai_sync(text, voice)
+    data = _synth_openai_sync(text, voice, feature=feature)
     ai_usage_logger.log_tts(
         user_id=None,
         session_id=None,
