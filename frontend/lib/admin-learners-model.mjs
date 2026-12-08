@@ -2,6 +2,8 @@
 // FR-035; plan 5.4; G09-T10). Plain ES module: URL state, filters the API can
 // answer today, column text, CSV and the hand-off to "Gửi thông báo".
 
+import { routeFor } from './route-registry.mjs';
+
 export const PAGE_SIZE = 25;
 export const ROLE_OPTIONS = Object.freeze([
   { value: 'user,student', label: 'Học viên' },
@@ -168,9 +170,15 @@ export function directoryCsv(rows) {
 /**
  * FR-035 "Gửi nhắc đăng ký lại": the notifications page gets refs only (never
  * emails) in the URL; names travel in sessionStorage for its recipient line.
+ * Hidden (returns null) until `/admin/notifications` is `live` in route-registry.
+ *
+ * @param {readonly { ref: string }[]} rows
+ * @param {{ live?: boolean }} [options]
+ * @returns {string | null}
  */
 export const NOTIFY_HANDOFF_KEY = 'av-notify-from-learners';
-export function notifyHref(rows) {
+export function notifyHref(rows, { live = routeFor('/admin/notifications')?.status === 'live' } = {}) {
+  if (!live || !Array.isArray(rows) || !rows.length) return null;
   const params = new URLSearchParams({ from: 'learners', template: 'renewal', ids: rows.map((r) => r.ref).join(',') });
   return `/admin/notifications?${params}`;
 }
