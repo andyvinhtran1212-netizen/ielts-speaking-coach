@@ -188,4 +188,27 @@ describe('K-D52-S028: /admin/classes ?metering=legacy filter', () => {
     expect(screen.getByText('2 chưa chuyển đo lượt')).toBeTruthy();
     expect(screen.queryByText('99 chưa chuyển đo lượt')).toBeNull();
   });
+
+  it('shows loading bar copy while pending fetch is in flight and skips pending fetch if filter switches back to all mid-load', async () => {
+    window.history.replaceState(null, '', '/admin/classes?metering=legacy');
+    const cohortsReq = deferred<{ cohorts: typeof COHORTS; rollup_failed: boolean; course_lookup_failed: boolean }>();
+    const pendingReq = deferred<{ items: Array<{ cohort_id: string; pending_members: number }> }>();
+    const getWith = vi.fn(async (path: string) => {
+      if (path === '/admin/cohorts?with_rollup=true') return cohortsReq.promise;
+      if (path === '/admin/courses') return { courses: COURSES };
+      if (path === '/admin/credits/convert-class/pending') return pendingReq.promise;
+      throw new Error(`unexpected GET ${path}`);
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get: getWith, getWith } });
+
+    render(<AdminClassesDirectory />);
+    expect(screen.getByText('Đang tải số lớp chưa chuyển đo lượt…')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Đo lượt'), { target: { value: 'all' } });
+    cohortsReq.resolve({ cohorts: COHORTS, rollup_failed: false, course_lookup_failed: false });
+
+    expect(await screen.findByText('Lớp Đã Đo Lượt')).toBeTruthy();
+    expect(screen.getByText('2 lớp')).toBeTruthy();
+    expect(getWith.mock.calls.some(([p]) => String(p).includes('convert-class/pending'))).toBe(false);
+  });
 });

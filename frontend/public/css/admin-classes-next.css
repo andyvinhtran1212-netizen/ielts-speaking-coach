@@ -148,7 +148,7 @@ aver-admin-chrome[data-collapsed="1"] > .acd-shell {
 }
 .acd-toolbar {
   display: grid;
-  grid-template-columns: minmax(145px, .6fr) minmax(185px, .8fr) minmax(185px, .85fr) minmax(220px, 1.2fr) auto auto;
+  grid-template-columns: minmax(135px, .6fr) minmax(175px, .8fr) minmax(175px, .85fr) minmax(200px, 1.2fr) auto auto;
   align-items: end;
   gap: var(--av-space-3);
 }
@@ -353,7 +353,7 @@ aver-admin-chrome[data-collapsed="1"] > .acd-shell {
 
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
-@media (max-width: 1120px) {
+@media (max-width: 1360px) {
   .acd-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .acd-toolbar > button { width: 100%; }
 }

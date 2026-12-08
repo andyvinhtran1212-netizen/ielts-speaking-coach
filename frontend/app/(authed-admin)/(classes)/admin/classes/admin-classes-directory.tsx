@@ -145,7 +145,7 @@ export function AdminClassesDirectory() {
       setCoursesError(messageOf(courseResult.reason));
     }
     setLoading(false);
-    if (shouldLoadLegacy) {
+    if (shouldLoadLegacy && meteringRef.current === 'legacy') {
       const legacyOk = await loadLegacyPending();
       if (!legacyOk) canonical = false;
     }
@@ -163,10 +163,8 @@ export function AdminClassesDirectory() {
     const initialMetering = parseClassesMeteringFilter(window.location.search) as MeteringFilter;
     meteringRef.current = initialMetering;
     setMetering(initialMetering);
-    if (initialMetering !== 'legacy') {
-      legacySequence.current += 1;
-      setLegacyState({ status: 'idle', ids: null, pendingByCohortId: {}, error: null });
-    }
+    legacySequence.current += 1;
+    setLegacyState({ status: 'idle', ids: null, pendingByCohortId: {}, error: null });
     void loadDirectory();
     return () => {
       sequence.current += 1;
@@ -331,7 +329,7 @@ export function AdminClassesDirectory() {
           </div>
         )}
 
-        <div className="acd-result-bar"><strong>{loadError ? (showingStaleCohorts ? `${rows.length.toLocaleString('vi-VN')} lớp · dữ liệu lần tải trước` : 'Chưa đọc được danh sách') : (metering === 'legacy' && legacyState.status !== 'ready') ? 'Chưa đọc được số lớp chưa chuyển đo lượt' : `${rows.length.toLocaleString('vi-VN')} lớp`}</strong><span>Số liệu tổng quan chỉ tính lớp đang hoạt động.</span></div>
+        <div className="acd-result-bar"><strong>{loadError ? (showingStaleCohorts ? `${rows.length.toLocaleString('vi-VN')} lớp · dữ liệu lần tải trước` : 'Chưa đọc được danh sách') : (metering === 'legacy' && (legacyState.status === 'idle' || legacyState.status === 'loading')) ? 'Đang tải số lớp chưa chuyển đo lượt…' : (metering === 'legacy' && legacyState.status !== 'ready') ? 'Chưa đọc được số lớp chưa chuyển đo lượt' : `${rows.length.toLocaleString('vi-VN')} lớp`}</strong><span>Số liệu tổng quan chỉ tính lớp đang hoạt động.</span></div>
         {loadError && <div className={showingStaleCohorts ? 'acd-warning' : 'acd-state is-error'} role="alert"><strong>Không tải được danh sách lớp mới nhất</strong><span>{loadError}{showingStaleCohorts ? ' Dữ liệu bên dưới có thể đã cũ.' : ''}</span><button className="adm-btn-secondary" type="button" onClick={() => void loadDirectory()}>Thử lại</button></div>}
         {metering === 'legacy' && legacyState.status === 'error' && <div className="acd-state is-error" role="alert"><strong>Không tải được danh sách lớp chưa chuyển sang đo lượt</strong><span>{legacyState.error}</span><button className="adm-btn-secondary" type="button" onClick={() => void loadLegacyPending()}>Thử lại</button></div>}
         {!loadError && (loading || (metering === 'legacy' && legacyState.status === 'loading')) && rows.length === 0 ? <div className="acd-state" role="status"><span className="acd-spinner" aria-hidden="true" />Đang tải dữ liệu lớp…</div> : null}
