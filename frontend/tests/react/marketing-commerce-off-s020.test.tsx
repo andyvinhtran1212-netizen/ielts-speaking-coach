@@ -10,6 +10,7 @@ vi.mock('@/lib/site-info', () => ({ getSiteInfo: vi.fn(async () => ({ enroll: { 
 vi.mock('@/app/(marketing)/home-sample', () => ({ getHomeSample: vi.fn(async () => null) }));
 vi.mock('@/app/(marketing)/home-frame', () => ({
   HomeFrame: ({ children }: { children: ReactNode }) => <div data-testid="home-frame">{children}</div>,
+  useHomeSignedIn: () => false,
 }));
 vi.mock('@/app/(marketing)/home-faq', () => ({
   HomeFaq: ({ items }: { items: Array<{ q: string }> }) => (
