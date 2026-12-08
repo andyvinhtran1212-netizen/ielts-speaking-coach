@@ -73,8 +73,8 @@ it('links ReviewRoute tags and primary Wiki CTA to the mapped Grammar Wiki artic
   const primaryWiki = await screen.findByRole('link', { name: 'Ôn bài: Articles — Mạo từ a, an, the' });
   expect(primaryWiki.getAttribute('href')).toBe('/grammar/foundations/articles');
   expect(screen.getByRole('link', { name: 'Luyện quiz ngữ pháp' }).getAttribute('href')).toBe('/grammar/exercises');
-  expect(screen.getByRole('link', { name: /MASTER30 · B4/ }).getAttribute('href')).toBe('/grammar/foundations/articles');
-  expect(screen.getByRole('link', { name: /MASTER30 · B17/ }).getAttribute('href')).toBe('/grammar/sentence-structures/passive-voice');
+  expect(screen.getByRole('link', { name: /Bài 4 · Articles/ }).getAttribute('href')).toBe('/grammar/foundations/articles');
+  expect(screen.getByRole('link', { name: /Bài 17 · Passive Voice/ }).getAttribute('href')).toBe('/grammar/sentence-structures/passive-voice');
   expect(screen.getByRole('link', { name: '← Quay lại báo cáo' }).getAttribute('href')).toBe('/course/grammar-checkup?session=sess-s025&view=report');
   expect(screen.queryByRole('link', { name: 'Mở Grammar Wiki để ôn' })).toBeNull();
 });
@@ -109,7 +109,7 @@ it('falls back to Grammar Wiki search (not bare /grammar) when a route only list
 
   const searchLink = await screen.findByRole('link', { name: 'Tìm bài trong Grammar Wiki' });
   expect(searchLink.getAttribute('href')).toBe('/grammar/search?q=M%E1%BB%87nh%20%C4%91%E1%BB%81%20quan%20h%E1%BB%87');
-  expect(screen.getByText('MASTER30 · B07').tagName).toBe('SPAN');
+  expect(screen.getByText('Bài 7').tagName).toBe('SPAN');
   expect(screen.getByRole('link', { name: 'Luyện quiz ngữ pháp' }).getAttribute('href')).toBe('/grammar/exercises');
 });
 

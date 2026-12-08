@@ -32,7 +32,7 @@ export function LegalPage({ title, lead, meta, aside, children }: {
           {aside}
         </div>
         <p className={styles.draft} role="note">
-          <strong>Bản tạm</strong>, đang chờ duyệt pháp lý. Nội dung ghi XXX là phần chưa có.
+          <strong>Bản tạm</strong>, đang chờ duyệt pháp lý.
         </p>
         {children}
       </div>
