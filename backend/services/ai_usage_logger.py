@@ -282,9 +282,12 @@ def _tts_row(
             **context,
         )
 
-    cost, pricing_version = estimate_unit_cost(
-        provider, model, "text_character", text_chars,
-    )
+    if has_usage is False:
+        cost, pricing_version = None, None
+    else:
+        cost, pricing_version = estimate_unit_cost(
+            provider, model, "text_character", text_chars,
+        )
     return _row(
         user_id=user_id,
         session_id=session_id,

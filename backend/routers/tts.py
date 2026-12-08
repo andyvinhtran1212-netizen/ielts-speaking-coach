@@ -127,6 +127,7 @@ def _count_tts_today(user_id: str) -> int:
             .eq("user_id", user_id)
             .eq("feature", "question_tts")
             .gte("created_at", vn_today_start().isoformat())
+            .or_("status.is.null,status.neq.error")
             .execute()
         )
     except Exception as e:
@@ -350,6 +351,8 @@ async def text_to_speech(
                     has_usage=pf.result.has_usage,
                     feature="question_tts",
                     operation="synthesize",
+                    status="error",
+                    error_code=pf.error,
                     metadata={"voice": pf.result.voice, "failed": True, "error": pf.error},
                 ))
             audio_bytes = tts_res.audio_bytes
@@ -403,7 +406,27 @@ async def text_to_speech(
         logger.warning("[tts] OpenAI TTS model retired — returning 503 for client speechSynthesis fallback")
         raise HTTPException(503, "Dịch vụ đọc mẫu đang tạm ngừng. Trình duyệt sẽ dùng giọng đọc dự phòng.") from None
     except RealtimeTTSError as e:
+        for pf in e.prior_failures:
+            ai_usage_logger.schedule_usage_log(ai_usage_logger.log_tts_async(
+                user_id=user_id,
+                session_id=None,
+                model=pf.result.model,
+                text_chars=len(canonical_text),
+                input_tokens=pf.result.input_tokens,
+                output_tokens=pf.result.output_tokens,
+                cache_read_tokens=pf.result.cache_read_tokens,
+                audio_input_tokens=pf.result.audio_input_tokens,
+                audio_output_tokens=pf.result.audio_output_tokens,
+                text_output_tokens=pf.result.text_output_tokens,
+                has_usage=pf.result.has_usage,
+                feature="question_tts",
+                operation="synthesize",
+                status="error",
+                error_code=pf.error,
+                metadata={"voice": pf.result.voice, "failed": True, "error": pf.error},
+            ))
         if e.result is not None:
+            err_name = type(e.__cause__ or e).__name__
             ai_usage_logger.schedule_usage_log(ai_usage_logger.log_tts_async(
                 user_id=user_id,
                 session_id=None,
@@ -418,10 +441,12 @@ async def text_to_speech(
                 has_usage=e.result.has_usage,
                 feature="question_tts",
                 operation="synthesize",
+                status="error",
+                error_code=err_name,
                 metadata={
                     "voice": e.result.voice,
                     "failed": True,
-                    "error": type(e.__cause__ or e).__name__,
+                    "error": err_name,
                 },
             ))
         logger.error("[tts] OpenAI TTS failed: %s", e, exc_info=True)

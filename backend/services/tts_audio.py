@@ -110,10 +110,12 @@ class RealtimeTTSError(RuntimeError):
         result: TTSResult | None = None,
         transient: bool = False,
         cause: BaseException | None = None,
+        prior_failures: tuple[FailedTTSAttempt, ...] = (),
     ) -> None:
         super().__init__(message)
         self.result = result
         self.transient = transient
+        self.prior_failures = prior_failures
         if cause is not None:
             self.__cause__ = cause
 
@@ -315,10 +317,21 @@ def _pcm16_to_mp3(pcm_bytes: bytes) -> bytes:
     return mp3
 
 
-async def _synth_tts1_async(text: str, voice: str) -> bytes:
+async def _synth_tts1_async(
+    text: str,
+    voice: str,
+    *,
+    max_retries: int | None = None,
+) -> bytes:
     guard_model(_MODEL)
     import openai
-    client = openai.AsyncOpenAI(api_key=settings.OPENAI_API_KEY, timeout=30.0)  # Mục 12 (B4): bound a hung TTS call
+    client_kwargs: dict[str, object] = {
+        "api_key": settings.OPENAI_API_KEY,
+        "timeout": 30.0,  # Mục 12 (B4): bound a hung TTS call
+    }
+    if max_retries is not None:
+        client_kwargs["max_retries"] = max_retries
+    client = openai.AsyncOpenAI(**client_kwargs)  # type: ignore[arg-type]
     response = await client.audio.speech.create(
         model=_MODEL,
         voice=voice,        # type: ignore[arg-type]
@@ -337,7 +350,12 @@ def _is_transient_realtime_error(exc: BaseException) -> bool:
     if isinstance(exc, (TimeoutError, asyncio.TimeoutError, ConnectionError, OSError)):
         return True
     try:
-        from websockets.exceptions import WebSocketException
+        from websockets.exceptions import InvalidStatus, InvalidURI, WebSocketException
+        if isinstance(exc, InvalidURI):
+            return False
+        if isinstance(exc, InvalidStatus):
+            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            return status_code in (429, 500, 502, 503, 504)
         if isinstance(exc, WebSocketException):
             return True
     except ImportError:
@@ -360,8 +378,19 @@ def _is_transient_realtime_error(exc: BaseException) -> bool:
     return getattr(exc, "status_code", None) in (429, 500, 502, 503, 504)
 
 
+def _apply_sync_socket_timeout(conn: object, deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("OpenAI Realtime TTS timed out")
+    raw_ws = getattr(conn, "_connection", None)
+    sock = getattr(raw_ws, "socket", None) or getattr(conn, "socket", None)
+    if sock is not None and callable(getattr(sock, "settimeout", None)):
+        sock.settimeout(remaining)
+    return remaining
+
+
 def _iter_sync_realtime_events(conn: object, deadline: float):
-    """Yield sync Realtime events with per-receive deadline enforcement."""
+    """Yield sync Realtime events with per-receive deadline enforcement (fail closed)."""
     try:
         from websockets.exceptions import ConnectionClosedOK
     except ImportError:
@@ -371,9 +400,7 @@ def _iter_sync_realtime_events(conn: object, deadline: float):
     parse_event = getattr(conn, "parse_event", None)
     if raw_ws is not None and callable(parse_event) and callable(getattr(raw_ws, "recv", None)):
         while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("OpenAI Realtime TTS timed out")
+            remaining = _apply_sync_socket_timeout(conn, deadline)
             try:
                 raw_msg = raw_ws.recv(timeout=remaining, decode=False)
             except ConnectionClosedOK:
@@ -386,9 +413,7 @@ def _iter_sync_realtime_events(conn: object, deadline: float):
     recv_fn = getattr(conn, "recv", None)
     if callable(recv_fn):
         while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("OpenAI Realtime TTS timed out")
+            remaining = _apply_sync_socket_timeout(conn, deadline)
             try:
                 event = recv_fn(timeout=remaining)
             except (StopIteration, EOFError):
@@ -402,12 +427,7 @@ def _iter_sync_realtime_events(conn: object, deadline: float):
             yield event
         return
 
-    for event in conn:  # type: ignore[attr-defined]
-        if time.monotonic() > deadline:
-            raise TimeoutError("OpenAI Realtime TTS timed out")
-        yield event
-        if time.monotonic() > deadline:
-            raise TimeoutError("OpenAI Realtime TTS timed out")
+    raise RuntimeError("OpenAI Realtime sync connection lacks bounded recv timeout")
 
 
 async def _synth_realtime_with_usage(text: str, voice: str) -> TTSResult:
@@ -471,6 +491,7 @@ def _synth_realtime_sync_with_usage(text: str, voice: str) -> TTSResult:
         with client.realtime.connect(
             model=REALTIME_MODEL, **_REALTIME_CONNECT_OPTIONS,
         ) as conn:
+            _apply_sync_socket_timeout(conn, deadline)
             conn.response.create(response=payload)
             for event in _iter_sync_realtime_events(conn, deadline):
                 if acc.consume(event):
@@ -545,7 +566,7 @@ async def synthesize_mp3_with_usage(
         )
         try:
             legacy_voice = resolve_tts_voice(voice, engine="openai_tts1")
-            audio = await _synth_tts1_async(text, legacy_voice)
+            audio = await _synth_tts1_async(text, legacy_voice, max_retries=0)
             logger.warning(
                 "[tts] realtime_fallback_tts1 err=%s", primary_failure.error,
             )
@@ -559,12 +580,30 @@ async def synthesize_mp3_with_usage(
         except ModelRetiredError:
             logger.warning("[tts] fallback_skipped_retired model=%s", _MODEL)
             raise exc from None
+        except Exception as fb_exc:
+            fb_failure = TTSResult(
+                audio_bytes=b"",
+                model=_MODEL,
+                service="tts",
+                voice=legacy_voice,
+                has_usage=False,
+            )
+            raise RealtimeTTSError(
+                f"OpenAI Realtime TTS failed and tts-1 fallback failed ({type(fb_exc).__name__})",
+                result=fb_failure,
+                transient=False,
+                cause=fb_exc,
+                prior_failures=(primary_failure,),
+            ) from fb_exc
 
 
 async def synthesize_mp3(text: str, voice: str = DEFAULT_VOICE) -> bytes:
     """Text → mp3 bytes via OpenAI TTS. Raises RuntimeError if no key configured.
     This is the SINGLE synth path — /tts awaits it too."""
     return (await synthesize_mp3_with_usage(text, voice)).audio_bytes
+
+
+_DEFAULT_SYNTHESIZE_MP3 = synthesize_mp3
 
 
 def _engine_tag(engine: str) -> str:
@@ -671,7 +710,18 @@ async def get_or_create_audio(text: str, voice: str = DEFAULT_VOICE) -> tuple[st
     path = audio_path(text, resolved_voice, path_engine)
     if audio_exists(path):
         return public_url(path), False
-    data = await synthesize_mp3(text, resolved_voice)
+    if synthesize_mp3 is _DEFAULT_SYNTHESIZE_MP3:
+        res = await synthesize_mp3_with_usage(
+            text, resolved_voice, allow_voice_override=True,
+        )
+        actual_engine = "openai" if res.model == _MODEL else REALTIME_ENGINE
+        actual_path = audio_path(text, res.voice, actual_engine)
+        if actual_path != path and await asyncio.to_thread(audio_exists, actual_path):
+            return public_url(actual_path), False
+        path = actual_path
+        data = res.audio_bytes
+    else:
+        data = await synthesize_mp3(text, resolved_voice)
     data = pad_silence_mp3(data)
     upload_mp3(path, data)
     return public_url(path), True
@@ -843,6 +893,8 @@ def synth_sync(
                     has_usage=exc.result.has_usage,
                     feature=feature,
                     operation="synthesize",
+                    status="error",
+                    error_code=type(exc.__cause__ or exc).__name__,
                     metadata={
                         "voice": exc.result.voice,
                         "failed": True,

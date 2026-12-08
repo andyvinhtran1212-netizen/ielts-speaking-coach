@@ -72,6 +72,10 @@ class _CountQuery:
         self._log.append(("gte", column, value))
         return self
 
+    def or_(self, expr):
+        self._log.append(("or", expr))
+        return self
+
     def execute(self):
         if self._raises:
             raise self._raises
