@@ -532,3 +532,72 @@ def test_course_verdict_empty_session_ids_handles_writing_only_and_rejects_quiz(
         with pytest.raises(HTTPException) as err:
             qs.course_verdict(user_id="u-1", bank_id="b-2", session_ids=[])
     assert err.value.status_code == 422
+
+
+def test_writing_attempt_no_guard_and_broken_evidence_and_closed_review():
+    import pytest
+    from fastapi import HTTPException
+
+    item_att2 = {"id": "it-1", "assignment_id": "asg-1", "mastery": {"active_section_attempt_no": 2}}
+    with patch.object(qs, "_bank_meta_or_404", return_value={"id": "b-1"}), \
+         patch.object(qs, "_assignment_item_for", return_value=item_att2):
+        with pytest.raises(HTTPException) as err:
+            qs.save_course_writing_draft(
+                user_id="u-1", bank_id="b-1", answers={"q1": "old"}, expected_attempt_no=1,
+            )
+    assert err.value.status_code == 409
+
+    # M2: broken writing row (ok=None) must not count as completed evidence
+    broken_state = {
+        "course_writing_submissions": [{
+            "id": "w-broken", "class_assignment_item_id": "it-1", "attempt_no": 1,
+            "total": 12, "clean": 0, "duration_sec": 100, "graded_at": "2026-12-07T00:00:00Z",
+            "items": [{"qid": "q1", "ok": None}],
+        }],
+        "course_section_submissions": [],
+        "course_pronunciation_submissions": [],
+    }
+    with patch.object(qs, "supabase_admin", _db(broken_state)):
+        _, results, _ = qs._course_completion_evidence(
+            bank_id="b-1", item_id="it-1", user_id="u-1", attempt=None,
+            assignment={"content_config": {
+                "weight_policy": "hybrid_question_count_v1", "section_counts": {"writing": 12},
+            }},
+            attempt_no=1,
+        )
+    assert "writing" not in results
+
+    # M3 + Claude M1: failed writing-only item without submitted_at stays reviewable after due_at
+    closed_asg = {
+        "id": "asg-1", "status": "published", "due_at": "2020-01-01T00:00:00Z",
+        "content_config": {
+            "completion_mode": "mastery", "pass_pct": 80,
+            "weight_policy": "hybrid_question_count_v1", "section_counts": {"writing": 12},
+        },
+    }
+    failed_item = {
+        "id": "it-1", "assignment_id": "asg-1", "passed_at": None, "submitted_at": None,
+        "mastery": {"attempts": [{
+            "phase": "run", "pct": 75.0, "completed": True, "next_action": "retry_full",
+            "sections": {"writing": {"completed": True, "pct": 75.0, "weight": 100.0}},
+        }]},
+    }
+    assert qs.course_assignment_action(failed_item, closed_asg) == "review"
+    with patch.object(qs, "supabase_admin", _db({"class_assignments": [closed_asg]})), \
+         patch.object(qs, "_assignment_item_for", return_value=None), \
+         patch.object(qs, "_assignment_item_for_review", return_value=failed_item):
+        out = qs.course_verdict(user_id="u-1", bank_id="b-1", session_ids=[])
+    assert out["next_action"] == "review" and out["retry_closed"] is True
+
+    # Claude M1: timed writing-only item with expired timer blocks full-retry
+    expired_timed = {
+        **failed_item,
+        "opened_at": "2020-01-01T00:00:00Z",
+        "timed_limit_minutes": 10,
+        "timed_expires_at": "2020-01-01T00:10:00Z",
+        "content_config": {"completion_mode": "mastery", "pass_pct": 80, "time_limit_minutes": 10},
+    }
+    with patch.object(qs, "_assignment_item_for", return_value=expired_timed):
+        with pytest.raises(HTTPException) as timed_err:
+            qs.begin_course_full_retry(user_id="u-1", bank_id="b-1")
+    assert timed_err.value.status_code == 409

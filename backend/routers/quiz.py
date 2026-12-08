@@ -218,6 +218,7 @@ class CourseWritingBody(BaseModel):
     # {qid: câu học viên viết}
     answers: dict[str, str] = Field(default_factory=dict, max_length=2000)
     duration_sec: int = Field(default=0, ge=0, le=12 * 60 * 60)
+    attempt_no: int | None = Field(default=None, ge=1)
 
 
 class CourseReadingBody(BaseModel):
@@ -262,6 +263,7 @@ async def submit_course_writing(body: CourseWritingBody,
     return await quiz_service.submit_course_writing(
         user_id=user["id"], bank_id=body.bank_id, answers=body.answers,
         duration_sec=body.duration_sec, assignment_item_id=body.class_item,
+        expected_attempt_no=body.attempt_no,
     )
 
 
@@ -276,6 +278,7 @@ async def revise_course_writing(body: CourseWritingBody,
     return await quiz_service.revise_course_writing(
         user_id=user["id"], bank_id=body.bank_id, answers=body.answers,
         assignment_item_id=body.class_item,
+        expected_attempt_no=body.attempt_no,
     )
 
 
@@ -293,6 +296,7 @@ async def save_course_writing_draft(
         quiz_service.save_course_writing_draft,
         user_id=user["id"], bank_id=body.bank_id, answers=body.answers,
         assignment_item_id=body.class_item,
+        expected_attempt_no=body.attempt_no,
     )
 
 

@@ -219,3 +219,27 @@ test('load resets revision and armed state when starting a new full attempt', as
   assert.equal(w.revisionCount, 0);
   assert.equal(w.armed, false);
 });
+
+test('draft, submit, and revise payloads include attempt_no', async () => {
+  const sub = { total: 1, clean: 0, items: [{ qid: 'S01-Q01', answer: 'a', ok: false, score: 6,
+    feedback: FB('S01-Q01') }] };
+  const a = api([
+    { item_id: 'it-1', attempt_no: 2, questions: [ITEM('S01-Q01')], submitted: false, sentence_lab: LAB() },
+    { item_id: 'it-1', attempt_no: 2, questions: [ITEM('S01-Q01')], submitted: true, submission: sub, sentence_lab: LAB() },
+  ]);
+  a.post = async (path, body) => { a.calls.post.push({ path, body }); return { items: [], total: 1, clean: 0 }; };
+  const w = createWriting({ api: a, storage: null, userId: 'u' });
+  await w.load('b1', 'it-1');
+  w.write('S01-Q01', 'ans');
+  await w.flushDraft();
+  w.arm();
+  await w.submit();
+  w.writeRevision('S01-Q01', 'rev');
+  await w.submitRevision();
+  const draftCall = a.calls.post.find((c) => c.path === '/api/quiz/course/writing/draft');
+  const submitCall = a.calls.post.find((c) => c.path === '/api/quiz/course/writing');
+  const reviseCall = a.calls.post.find((c) => c.path === '/api/quiz/course/writing/revise');
+  assert.equal(draftCall.body.attempt_no, 2);
+  assert.equal(submitCall.body.attempt_no, 2);
+  assert.equal(reviseCall.body.attempt_no, 2);
+});
