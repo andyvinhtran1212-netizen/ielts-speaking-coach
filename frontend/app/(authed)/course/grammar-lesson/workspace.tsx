@@ -111,6 +111,14 @@ export function AssignedGrammarLesson() {
 
   const article = lesson.article;
   const articleHref = article ? `/grammar/${encodeURIComponent(article.category)}/${encodeURIComponent(article.slug)}` : null;
+  const wikiSearchQuery = (lesson.title || lesson.focus || '').trim();
+  const wikiReviewHref = articleHref || (wikiSearchQuery ? `/grammar/search?q=${encodeURIComponent(wikiSearchQuery)}` : '/grammar');
+  const wikiReviewLabel = articleHref
+    ? `Ôn lại bài ${article?.title || 'Grammar Wiki'}`
+    : wikiSearchQuery
+      ? 'Tìm bài trong Grammar Wiki'
+      : 'Mở Grammar Wiki';
+  const quizPracticeHref = '/grammar/exercises';
   const remaining = lesson.question_count - lesson.answered_count;
   const hasTeaching = Boolean(lesson.lesson_notes || articleHref);
   const objectiveCount = lesson.objective_count ?? lesson.question_count;
@@ -149,9 +157,19 @@ export function AssignedGrammarLesson() {
             {question.options.map((option, optionIndex) => <label className="agl-option" key={optionIndex}><input type="radio" name={question.id} checked={(answered ? question.selected_index : choices[question.id]) === optionIndex} onChange={() => setChoices((prev) => ({ ...prev, [question.id]: optionIndex }))} /><span>{String.fromCharCode(65 + optionIndex)}. {option}</span></label>)}
           </fieldset>}
           {!answered && lesson.can_submit && <button className="av-button av-button-primary" type="button" disabled={busy || (writing ? !drafts[question.id]?.trim() : choices[question.id] == null)} onClick={() => void answer(question)}>{busy ? 'Đang lưu…' : writing ? 'Lưu và đối chiếu' : 'Kiểm tra câu này'}</button>}
-          {answered && <div id={`feedback-${question.id}`} tabIndex={-1}><GrammarLessonFeedback question={question} /></div>}
+          {answered && <div id={`feedback-${question.id}`} tabIndex={-1}><GrammarLessonFeedback question={question} wikiHref={wikiReviewHref} wikiLabel={wikiReviewLabel} quizHref={quizPracticeHref} /></div>}
         </article>;
       })}</div>
+      {lesson.status === 'completed' && (
+        <div className="agl-next" aria-label="Bước tiếp theo">
+          <h3>Làm gì tiếp?</h3>
+          <div className="agl-next__actions">
+            <a className="av-button av-button-primary" href={wikiReviewHref}>{wikiReviewLabel}</a>
+            <a className="av-button av-button-secondary" href={quizPracticeHref}>Luyện quiz ngữ pháp</a>
+            <a className="av-button av-button-secondary" href="/course/assigned">← Lớp của tôi</a>
+          </div>
+        </div>
+      )}
     </section>
   </main>;
 }
