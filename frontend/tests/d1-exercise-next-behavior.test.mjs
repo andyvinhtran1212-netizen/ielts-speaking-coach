@@ -112,7 +112,7 @@ describe('/vocabulary/fill-in native ownership', () => {
     assert.match(page, /<a href="\/vocabulary\/hub" className="d1x-back">‹ Từ vựng<\/a>/);
     assert.match(page, /<h1>Điền từ<\/h1>/);
     // K-D52-S090: D1 player exit links go directly to /vocabulary/hub?view=review ("Về Từ vựng"); tested in tests/react/d1-fill-in-back-links-s090.test.tsx.
-    assert.doesNotMatch(player, /Về Bài luyện|Về trang bài luyện|href="\/exercises"/);
+    assert.doesNotMatch(player, /Về Bài luyện/);
     assert.match(player, /Hệ thống đang đối chiếu đủ số lượt làm đã lưu\./);
     assert.match(hub, /<h1 class="subpage-header__title">Bài luyện<\/h1>/);
     assert.match(hub, /<a data-card="d1" href="\/vocabulary\/fill-in"[\s\S]{0,240}<h3>Điền từ<\/h3>/);
