@@ -164,22 +164,24 @@ it('renders safe Grammar Wiki and quiz study links on weak axes in learner cours
   expect(hrefs).toContain(`/grammar/search?q=${encodeURIComponent('chia động từ')}`);
   expect(hrefs).toContain('/grammar/exercises');
 
-  // Unsafe external resolver values fall back to safe internal Wiki search.
-  const safeHost = document.createElement('div');
-  safeHost.innerHTML = renderReport(
-    {
-      totals: { answered: 2, correct: 0 },
-      questions: [
-        { item_key: 'tense', is_correct: false, prompt: 'p1', picked: 0, picked_text: 'A', answer: 1, answer_text: 'B' },
-        { item_key: 'tense', is_correct: false, prompt: 'p2', picked: 0, picked_text: 'A', answer: 1, answer_text: 'B' },
-      ],
-    },
-    {
-      learner: true,
-      resolveAxisLink: () => ({ href: 'https://evil.example/phish', label: 'Bad' }),
-    },
-  );
-  const safeLinks = Array.from(safeHost.querySelectorAll<HTMLAnchorElement>('.cr-axis-link')).map((a) => a.getAttribute('href'));
-  expect(safeLinks).not.toContain('https://evil.example/phish');
-  expect(safeLinks).toContain('/grammar/search?q=tense');
+  // Unsafe external or backslash-prefixed resolver values fall back to safe internal Wiki search.
+  for (const unsafeHref of ['https://evil.example/phish', '/\\evil.example']) {
+    const safeHost = document.createElement('div');
+    safeHost.innerHTML = renderReport(
+      {
+        totals: { answered: 2, correct: 0 },
+        questions: [
+          { item_key: 'tense', is_correct: false, prompt: 'p1', picked: 0, picked_text: 'A', answer: 1, answer_text: 'B' },
+          { item_key: 'tense', is_correct: false, prompt: 'p2', picked: 0, picked_text: 'A', answer: 1, answer_text: 'B' },
+        ],
+      },
+      {
+        learner: true,
+        resolveAxisLink: () => ({ href: unsafeHref, label: 'Bad' }),
+      },
+    );
+    const safeLinks = Array.from(safeHost.querySelectorAll<HTMLAnchorElement>('.cr-axis-link')).map((a) => a.getAttribute('href'));
+    expect(safeLinks).not.toContain(unsafeHref);
+    expect(safeLinks).toContain('/grammar/search?q=tense');
+  }
 });

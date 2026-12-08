@@ -35,7 +35,7 @@
 .agl-writing textarea{display:block;width:100%;box-sizing:border-box;margin-top:8px;padding:12px;border:1px solid var(--av-border-default);border-radius:10px;background:var(--av-surface-card);color:var(--av-text-primary);font:inherit;font-weight:400;resize:vertical}
 .agl-feedback h4{margin:18px 0 8px}
 .agl-feedback__links{display:flex;flex-wrap:wrap;gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid var(--av-border-default)}
-.agl-feedback__links a{color:var(--av-accent);font-weight:600;text-underline-offset:3px}
+.agl-feedback__links a{color:var(--av-primary);font-weight:600;text-decoration:underline;text-underline-offset:3px}
 .agl-next{border-top:1px solid var(--av-border-default);padding-top:20px;margin-top:8px}
 .agl-next h3{margin:0 0 12px;font-size:1.1rem}
 .agl-next__actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}

@@ -212,7 +212,7 @@ function weakAxisLinksHtml(axis, opts, extraClass = '') {
   const resolved = typeof opts.resolveAxisLink === 'function' && rawAxis
     ? opts.resolveAxisLink(rawAxis)
     : null;
-  const safeHref = typeof resolved?.href === 'string' && /^\/(?!\/)/.test(resolved.href)
+  const safeHref = typeof resolved?.href === 'string' && /^\/(?![/\\])/.test(resolved.href)
     ? resolved.href : null;
   const wikiHref = safeHref
     || (rawAxis && rawAxis !== 'Khác' ? `/grammar/search?q=${encodeURIComponent(rawAxis)}` : '/grammar');
