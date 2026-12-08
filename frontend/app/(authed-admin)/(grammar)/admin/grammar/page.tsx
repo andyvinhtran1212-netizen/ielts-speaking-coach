@@ -58,7 +58,7 @@ const destinations = [
     eyebrow: 'Chẩn đoán ngữ pháp',
     title: 'Diagnostic reports',
     description: 'Mở báo cáo từ bài nộp trong từng lớp để xem bằng chứng theo 14 năng lực và tuyến ôn ưu tiên.',
-    detail: 'Objective evidence · No band conversion',
+    detail: 'Bằng chứng khách quan · Không quy đổi điểm IELTS',
     href: '/admin/classes',
     status: 'BETA',
     statusClass: 'is-new',
