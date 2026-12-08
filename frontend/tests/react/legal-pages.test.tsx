@@ -15,6 +15,7 @@ import TermsPage, { metadata as termsMeta } from '@/app/(public-v2)/terms/page';
 // PublicShell for guests, LearnerShell when signed in (K-D52-S063), plain <a> links.
 afterEach(() => {
   cleanup();
+  vi.unstubAllEnvs();
   delete (window as any).getSupabase;
   delete (window as any).aver;
   delete (window as any).api;
@@ -109,6 +110,32 @@ it('omits unpopulated team and authoring-step placeholder lists on /about', () =
   expect(container.querySelector('dl')).toBeNull();
   expect(container.textContent).not.toContain('Bước 1:');
   expect(container.textContent).not.toContain('Khi cần ý kiến của giáo viên:');
+});
+
+describe('K-D52-S020: /about gates unbuilt course copy and CTA on AVER_PUBLIC_COMMERCE', () => {
+  it.each(['', '0'])('hides "Xem các khoá" and unbuilt six-course web copy when AVER_PUBLIC_COMMERCE=%j', (flag) => {
+    vi.stubEnv('AVER_PUBLIC_COMMERCE', flag);
+    render(<AboutPage />);
+    const main = within(screen.getByRole('main'));
+    expect(main.queryByRole('link', { name: 'Xem các khoá' })).toBeNull();
+    expect(main.queryByRole('link', { name: /khoá/i })).toBeNull();
+    expect(main.getByRole('link', { name: 'Xem Thư viện miễn phí' }).getAttribute('href')).toBe('/library');
+
+    const text = screen.getByRole('main').textContent ?? '';
+    expect(text).not.toContain('dự kiến sáu khoá');
+    expect(text).not.toContain('Khoá online đăng ký trên web');
+    expect(text).not.toContain('mỗi khoá có học phí');
+    expect(text).toContain('Học viên lớp offline vào khoá của lớp (Course 1–5) bằng mã kích hoạt do admin cấp.');
+  });
+
+  it('shows "Xem các khoá" -> /courses and full six-course copy when AVER_PUBLIC_COMMERCE=1', () => {
+    vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+    render(<AboutPage />);
+    const main = within(screen.getByRole('main'));
+    expect(main.getByRole('link', { name: 'Xem các khoá' }).getAttribute('href')).toBe('/courses');
+    expect(main.getByRole('link', { name: 'Xem Thư viện miễn phí' }).getAttribute('href')).toBe('/library');
+    expect(screen.getByRole('main').textContent).toContain('dự kiến sáu khoá');
+  });
 });
 
 it('omits unpopulated channel placeholders while keeping the transfer hint on /contact', () => {
