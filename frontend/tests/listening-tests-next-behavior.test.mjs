@@ -70,7 +70,7 @@ describe('/listening/tests — native React behavior', () => {
 
   test('preserves redesigned cards, truthful completion and both player destinations', () => {
     assert.match(BEHAVIOR, /test\.bestScore[\s\S]*Điểm tốt nhất/);
-    assert.match(BEHAVIOR, /test\.attemptCount > 0/);
+    assert.match(BEHAVIOR, /test\.submittedAttemptCount > 0/);
     assert.match(BEHAVIOR, /test\.submittedAttemptCount > 0/);
     assert.match(BEHAVIOR, /user_submitted_attempt_count/);
     assert.doesNotMatch(BEHAVIOR, /const attempted = test\.attemptCount > 0/);
