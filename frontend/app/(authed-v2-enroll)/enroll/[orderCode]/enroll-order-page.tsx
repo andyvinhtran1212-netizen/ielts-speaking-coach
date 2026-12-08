@@ -209,6 +209,7 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
   }, [path, read, show]);
 
   const cancelOpen = confirmCancel && screen === 'transfer';
+  const helpHref = resolve('/help');
 
   if (load.kind === 'loading') {
     return <div className={styles.page}><PageState kind="loading" title="Đang tải đơn đăng ký…" /></div>;
@@ -253,6 +254,13 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
       {screen === 'unlocked' ? <UnlockedScreen order={order} email={email} carry={carry} /> : null}
       {screen === 'closed' ? (
         <ClosedScreen order={order} busy={busy} onReport={() => void act('report-transfer', {})} />
+      ) : null}
+      {helpHref ? (
+        <section className={styles.block} aria-label="Hỗ trợ đơn đăng ký">
+          <div className={styles.actions}>
+            <Button variant="secondary" href={helpHref}>Hỏi về đơn này</Button>
+          </div>
+        </section>
       ) : null}
 
       <ConfirmDialog
