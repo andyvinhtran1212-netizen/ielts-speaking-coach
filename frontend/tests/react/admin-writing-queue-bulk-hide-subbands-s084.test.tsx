@@ -147,3 +147,32 @@ it('K-D52-S084 sends hide_subbands=false by default, resets on cancel, and sends
   });
   await screen.findByText('Đã trả 1 bài (đã ẩn điểm) và đồng bộ lại từ máy chủ.');
 });
+
+it('K-D52-S084 does not claim scores are hidden when the backend does not echo hide_subbands=true', async () => {
+  const row1 = makeRow('e1', 'Học viên Một');
+  let currentRows = [row1];
+  mockState.getQueuePage.mockImplementation(() => Promise.resolve(makePage(currentRows)));
+
+  // An older backend ignores the unknown field and never echoes it back.
+  const post = vi.fn(() => {
+    currentRows = [];
+    return Promise.resolve({ delivered: ['e1'], skipped: [], delivered_count: 1, skipped_count: 0 });
+  });
+  Object.defineProperty(window, 'api', { configurable: true, value: { post } });
+
+  render(<AdminWritingQueue />);
+
+  await screen.findByText('Học viên Một');
+  fireEvent.click(screen.getByLabelText('Chọn bài của Học viên Một'));
+  fireEvent.click(screen.getByRole('button', { name: 'Trả bài đã chọn' }));
+
+  const dialog = await screen.findByRole('dialog', { name: 'Trả 1 bài cho học viên?' });
+  fireEvent.click(within(dialog).getByRole('checkbox', { name: /Ẩn điểm/ }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Trả bài đã chọn' }));
+
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  expect(post).toHaveBeenCalledWith('/admin/writing/essays/bulk-mark-delivered', { essay_ids: ['e1'], hide_subbands: true });
+  const alert = await screen.findByText(/máy chủ chưa xác nhận đã ẩn điểm/);
+  expect(alert.textContent).toContain('Đã trả 1 bài');
+  expect(screen.queryByText(/đã ẩn điểm\) và đồng bộ lại/)).toBeNull();
+});

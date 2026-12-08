@@ -283,7 +283,7 @@ export function AdminWritingQueue() {
         const result = normalizeBulkDelivery(
           await window.api.post<unknown>('/admin/writing/essays/bulk-mark-delivered', { essay_ids: action.ids, hide_subbands: action.hideSubbands }),
           action.ids,
-        ) as { delivered: string[]; skipped: { id: string }[] } | null;
+        ) as { delivered: string[]; skipped: { id: string }[]; hideSubbands: boolean | null } | null;
         if (!result) throw new Error('Máy chủ không xác nhận đầy đủ kết quả trả bài.');
         const canonical = await loadQueue(filters, true);
         if (!canonical) throw new Error('Yêu cầu đã được tiếp nhận nhưng chưa đọc lại được trạng thái canonical. Hãy tải lại trước khi thao tác tiếp.');
@@ -291,7 +291,10 @@ export function AdminWritingQueue() {
         if (stillReviewed.length) throw new Error(`${stillReviewed.length} bài vẫn còn ở lane Chờ trả sau khi đọc lại. Chưa thể xác nhận hoàn tất.`);
         if (currentViewKey.current === view) {
           setSelected(new Set());
-          setBanner({ kind: result.skipped.length ? 'error' : 'success', text: result.skipped.length
+          const hideUnconfirmed = action.hideSubbands && result.delivered.length > 0 && result.hideSubbands !== true;
+          setBanner({ kind: result.skipped.length || hideUnconfirmed ? 'error' : 'success', text: hideUnconfirmed
+            ? `Đã trả ${result.delivered.length} bài nhưng máy chủ chưa xác nhận đã ẩn điểm (phiên bản backend chưa hỗ trợ). Học viên có thể vẫn thấy điểm — hãy kiểm tra lại từng bài trước khi thông báo.`
+            : result.skipped.length
             ? `Đã trả ${result.delivered.length} bài; ${result.skipped.length} bài bị backend bỏ qua vì không còn ở trạng thái đã duyệt.`
             : action.hideSubbands
               ? `Đã trả ${result.delivered.length} bài (đã ẩn điểm) và đồng bộ lại từ máy chủ.`

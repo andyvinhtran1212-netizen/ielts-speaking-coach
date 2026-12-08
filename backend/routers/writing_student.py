@@ -375,7 +375,7 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
             .select(
                 "id, task_type, prompt_text, status, "
                 "created_at, delivered_at, student_first_viewed_at, "
-                "is_flagged, flag_reasons, self_practice_committed"
+                "hide_subbands, is_flagged, flag_reasons, self_practice_committed"
             )
             .eq("student_id", student["id"])
             .is_("deleted_at", "null")          # hide soft-deleted essays
@@ -391,7 +391,7 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
                         .select(
                             "id, task_type, prompt_text, status, "
                             "created_at, delivered_at, student_first_viewed_at, "
-                            "is_flagged, flag_reasons"
+                            "hide_subbands, is_flagged, flag_reasons"
                         )
                         .eq("student_id", student["id"])
                         .is_("deleted_at", "null")          # hide soft-deleted essays
@@ -421,7 +421,13 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
     # exists yet, or the row is admin-internal).  Failure here is
     # non-fatal: cards just render without a band pill.
     band_by_essay: dict[str, float] = {}
-    delivered_ids = [r["id"] for r in rows if r.get("status") == "delivered"]
+    # K-D52-S084: an essay delivered with "Ẩn điểm" (hide_subbands) must not
+    # leak its overall band through this list either — skip the join for it so
+    # the card renders without a band pill, same as the detail/export surfaces.
+    delivered_ids = [
+        r["id"] for r in rows
+        if r.get("status") == "delivered" and not r.get("hide_subbands")
+    ]
     if delivered_ids:
         try:
             fb_result = (
@@ -466,7 +472,9 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
             "delivered_at":       e.get("delivered_at"),
             "is_flagged":         bool(e.get("is_flagged")),
             "flag_reasons":       e.get("flag_reasons") or [],
-            "overall_band_score": band_by_essay.get(e["id"]),
+            "overall_band_score": (
+                None if e.get("hide_subbands") else band_by_essay.get(e["id"])
+            ),
             # R2b — "Mới" badge: delivered + the student hasn't opened/exported it yet.
             "has_new_feedback":   e["status"] == "delivered" and e.get("student_first_viewed_at") is None,
             "is_self_practice":   bool(sp_flags.get(str(e["id"]), False)),
@@ -493,6 +501,29 @@ _BAND_COLS = ("overall_band_score", *_CRITERION_BAND_COLS.values())
 # Internal lineage columns read for the derivation; never sent to the student
 # (provenance carries edited_by / mixed_by user ids).
 _FEEDBACK_INTERNAL_COLS = ("version", "source", "parent_version", "provenance")
+# K-D52-S084: feedback_json keys that carry scores the "Ẩn điểm" flag hides
+# (the criteria section is already hidden by the result page; the overall key
+# is not rendered by it).
+_HIDDEN_SCORE_JSON_KEYS = ("criteriaFeedback", "overallBandScore")
+
+
+def _redact_hidden_scores(row: dict) -> None:
+    """Strip every score from a feedback row for an essay delivered with hide_subbands.
+
+    The flag used to be honoured only by the browser (and the .docx export), so
+    the API still handed the overall band and the 4 criterion bands to a student
+    who opened devtools. Redacting server-side makes the hide real on the
+    detail surface; `band_source` is derived before this runs and is unaffected.
+    """
+    for col in _BAND_COLS:
+        if col in row:
+            row[col] = None
+    feedback_json = row.get("feedback_json")
+    if isinstance(feedback_json, dict):
+        row["feedback_json"] = {
+            key: value for key, value in feedback_json.items()
+            if key not in _HIDDEN_SCORE_JSON_KEYS
+        }
 
 
 class MyEssayFeedbackOut(BaseModel):
@@ -727,6 +758,8 @@ async def get_my_essay(
                 for col in _FEEDBACK_INTERNAL_COLS:
                     row.pop(col, None)
                 row["band_source"] = band_source
+                if essay.get("hide_subbands"):
+                    _redact_hidden_scores(row)
             feedback = row
         except Exception as e:
             # Feedback fetch failure shouldn't 500 the whole essay

@@ -120,7 +120,10 @@ describe('queue.html — bulk-deliver (reviewed-only, partial-success, refetch)'
   });
   test('surfaces delivered/skipped counts from the partial-success payload', () => {
     assert.deepEqual(Q.normalizeBulkDelivery({ delivered: ['a'], skipped: [{ id: 'b' }], delivered_count: 1, skipped_count: 1 }, ['a', 'b']),
-      { delivered: ['a'], skipped: [{ id: 'b', status: null, reason: null }] });
+      { delivered: ['a'], skipped: [{ id: 'b', status: null, reason: null }], hideSubbands: null });
+    // K-D52-S084: only an explicit boolean echo counts as backend confirmation of "Ẩn điểm".
+    assert.equal(Q.normalizeBulkDelivery({ delivered: ['a'], skipped: [], delivered_count: 1, skipped_count: 0, hide_subbands: true }, ['a']).hideSubbands, true);
+    assert.equal(Q.normalizeBulkDelivery({ delivered: ['a'], skipped: [], delivered_count: 1, skipped_count: 0, hide_subbands: 'true' }, ['a']).hideSubbands, null);
     assert.equal(Q.normalizeBulkDelivery({ delivered: ['a'], skipped: [], delivered_count: 2, skipped_count: 0 }, ['a']), null);
     assert.match(JS, /Đã trả \$\{result\.delivered\.length\} bài; \$\{result\.skipped\.length\} bài bị backend bỏ qua/);
   });
