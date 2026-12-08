@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { Button } from '@/components/ui';
 import { PUBLIC_HREF } from '@/components/ui/shell/public-links';
 
-import { LEGAL_ROBOTS, PLACEHOLDER } from '../legal-content';
+import { LEGAL_ROBOTS } from '../legal-content';
 import { LegalPage } from '../legal-page';
 import styles from '../legal.module.css';
 
@@ -62,11 +62,6 @@ export default function AboutPage() {
 
       <Section id="bien-soan" title="Cách biên soạn bài giảng">
         <p>Mỗi bài giảng được biên soạn kỹ trước khi đưa vào lộ trình. Quy trình cụ thể do đội nội dung cung cấp.</p>
-        <ol className={styles.steps}>
-          {[1, 2, 3].map((n) => (
-            <li key={n}><span className={styles.stepN}>{n}</span><span><strong>Bước {n}:</strong> {PLACEHOLDER}</span></li>
-          ))}
-        </ol>
       </Section>
 
       <Section id="ai-cham" title="AI chấm bài thế nào">
@@ -77,7 +72,7 @@ export default function AboutPage() {
         <p>
           <strong>AI không thay giáo viên.</strong> Điểm AI chỉ là ước lượng để bạn luyện tập, có thể chưa chính xác, và không
           phải điểm thi thật. Khoá online: AI chấm và trả kết quả ngay. Học viên lớp offline: bài Writing do AI chấm, giáo viên
-          duyệt rồi mới trả; bài Speaking AI chấm và trả ngay. Khi cần ý kiến của giáo viên: <strong>{PLACEHOLDER}</strong>.
+          duyệt rồi mới trả; bài Speaking AI chấm và trả ngay.
         </p>
         <figure className={styles.example}>
           <figcaption className={styles.exampleLabel}>Ví dụ minh hoạ cách AI nêu dẫn chứng</figcaption>
@@ -93,11 +88,6 @@ export default function AboutPage() {
 
       <Section id="doi-ngu" title="Người làm ra Aver Learning">
         <p>Thông tin về đội ngũ sẽ do chủ dự án cung cấp.</p>
-        <dl className={styles.team}>
-          {[1, 2, 3].map((n) => (
-            <div key={n}><dt>{PLACEHOLDER}</dt><dd>Vai trò: {PLACEHOLDER}</dd></div>
-          ))}
-        </dl>
       </Section>
 
       <p className={styles.actions}>
