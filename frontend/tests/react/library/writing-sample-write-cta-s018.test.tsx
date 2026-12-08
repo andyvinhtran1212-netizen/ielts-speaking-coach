@@ -40,7 +40,7 @@ function baseMe(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function activeCourses(totalCredits: number, overrides: Record<string, unknown> = {}) {
+function activeCourses(totalCredits: number | null, overrides: Record<string, unknown> = {}) {
   return {
     items: [
       {
@@ -52,10 +52,10 @@ function activeCourses(totalCredits: number, overrides: Record<string, unknown> 
         days_left: 30,
         can_renew: false,
         renew_order_code: null,
-        credits: { balance: totalCredits, carry_balance: 0, carry_expires_at: null },
+        credits: { balance: totalCredits ?? 0, carry_balance: 0, carry_expires_at: null },
       },
     ],
-    credits: { total: totalCredits, by_kind: { online: totalCredits, class: 0 } },
+    credits: { total: totalCredits, by_kind: { online: totalCredits ?? 0, class: 0 } },
     content_visible_until: null,
     ...overrides,
   };
@@ -79,15 +79,13 @@ afterEach(() => {
 });
 
 describe('writingSampleWriteOffer', () => {
-  it('distinguishes guest, write, buy, no-course, and unknown offers cleanly', () => {
+  it('distinguishes guest, write, no-course, and unknown offers cleanly', () => {
     expect(writingSampleWriteOffer(null)).toBe('guest');
-    expect(writingSampleWriteOffer({ signedIn: false, hasWritingPermission: true, hasActiveCourse: true, creditsLeft: 3 })).toBe('guest');
-    expect(writingSampleWriteOffer({ signedIn: true, hasWritingPermission: true, hasActiveCourse: true, creditsLeft: 2 })).toBe('write');
-    expect(writingSampleWriteOffer({ signedIn: true, hasWritingPermission: true, hasActiveCourse: true, creditsLeft: 0 })).toBe('buy');
-    expect(writingSampleWriteOffer({ signedIn: true, hasWritingPermission: false, hasActiveCourse: true, creditsLeft: 5 })).toBe('no-course');
-    expect(writingSampleWriteOffer({ signedIn: true, hasWritingPermission: true, hasActiveCourse: false, creditsLeft: 5 })).toBe('no-course');
-    expect(writingSampleWriteOffer({ signedIn: true, hasWritingPermission: true, hasActiveCourse: true, creditsLeft: null })).toBe('unknown');
-    expect(writingSampleWriteOffer({ signedIn: true, hasWritingPermission: true, hasActiveCourse: true, creditsLeft: 3, readFailed: true })).toBe('unknown');
+    expect(writingSampleWriteOffer({ signedIn: false, hasWritingPermission: true })).toBe('guest');
+    expect(writingSampleWriteOffer({ signedIn: true, hasWritingPermission: true })).toBe('write');
+    expect(writingSampleWriteOffer({ signedIn: true, hasWritingPermission: true, readFailed: true })).toBe('write');
+    expect(writingSampleWriteOffer({ signedIn: true, hasWritingPermission: false })).toBe('no-course');
+    expect(writingSampleWriteOffer({ signedIn: true, hasWritingPermission: false, readFailed: true })).toBe('unknown');
   });
 });
 
@@ -103,12 +101,12 @@ describe('WritingSampleWriteCta', () => {
     expect(screen.getByRole('link', { name: 'Đã có khoá? Đăng nhập' }).getAttribute('href')).toBe('/login');
   });
 
-  it('shows "Viết đề này ›" (/writing/dashboard) with noRedirect:true for signed-in learner with writing permission, active course, and credits', async () => {
+  it('shows "Viết đề này ›" (/writing/dashboard) with noRedirect:true for legacy writing code holder even with items:[] and 0 credits', async () => {
     authState.status = 'signed-in';
-    authState.user = { id: 'learner-1', email: 'a@example.com' };
+    authState.user = { id: 'learner-code', email: 'code@example.com' };
     const getWith = vi.fn(async (path: string) => {
-      if (path === '/auth/me') return baseMe({ permissions: ['writing'] });
-      if (path === '/api/me/courses') return activeCourses(4);
+      if (path === '/auth/me') return baseMe({ id: 'learner-code', permissions: ['writing'] });
+      if (path === '/api/me/courses') return { items: [], credits: { total: 0, by_kind: { online: 0, class: 0 } } };
       throw new Error(`Unexpected path: ${path}`);
     });
     Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
@@ -121,21 +119,12 @@ describe('WritingSampleWriteCta', () => {
     expect(screen.queryByRole('link', { name: 'Đã có khoá? Đăng nhập' })).toBeNull();
   });
 
-  it('supports wildcard "all" permission and active class courses', async () => {
+  it('supports wildcard "all" permission even when /api/me/courses returns 500', async () => {
     authState.status = 'signed-in';
-    authState.user = { id: 'learner-cls', email: 'cls@example.com' };
+    authState.user = { id: 'learner-all', email: 'all@example.com' };
     const getWith = vi.fn(async (path: string) => {
-      if (path === '/auth/me') return baseMe({ id: 'learner-cls', permissions: ['all'] });
-      if (path === '/api/me/courses') {
-        return {
-          items: [
-            { course_code: 'CLS-70', title: 'Lớp Writing 7.0', kind: 'class', state: 'active', expires_at: null, days_left: 20, can_renew: false, renew_order_code: null, credits: { balance: 2, carry_balance: 0, carry_expires_at: null } },
-          ],
-          credits: { total: 2, by_kind: { online: 0, class: 2 } },
-          content_visible_until: null,
-        };
-      }
-      throw new Error(`Unexpected path: ${path}`);
+      if (path === '/auth/me') return baseMe({ id: 'learner-all', permissions: ['all'] });
+      throw Object.assign(new Error('Courses down'), { status: 500 });
     });
     Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
 
@@ -144,49 +133,13 @@ describe('WritingSampleWriteCta', () => {
     expect(writeLink.getAttribute('href')).toBe('/writing/dashboard');
   });
 
-  it('shows "Đăng ký thêm lượt chấm" (coursesHref) + /account without href="/" when credits reach 0', async () => {
+  it('shows no-course state with coursesHref() + /account for course-only user without writing permission (including total: null)', async () => {
     authState.status = 'signed-in';
-    authState.user = { id: 'learner-0', email: 'zero@example.com' };
+    authState.user = { id: 'learner-course-only', email: 'course@example.com' };
     process.env.AVER_PUBLIC_COMMERCE = '1';
     const getWith = vi.fn(async (path: string) => {
-      if (path === '/auth/me') return baseMe({ id: 'learner-0', permissions: ['writing'] });
-      if (path === '/api/me/courses') return activeCourses(0);
-      throw new Error(`Unexpected path: ${path}`);
-    });
-    Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
-
-    render(<WritingSampleWriteCta />);
-    await screen.findByText(/hiện đã hết lượt chấm AI/);
-    expect(screen.getByRole('link', { name: 'Đăng ký thêm lượt chấm' }).getAttribute('href')).toBe('/courses');
-    expect(screen.getByRole('link', { name: 'Xem tài khoản' }).getAttribute('href')).toBe('/account');
-    expect(screen.queryByRole('link', { name: 'Viết đề này ›' })).toBeNull();
-    expect(document.querySelector('a[href="/"]')).toBeNull();
-  });
-
-  it('drops "Đăng ký thêm lượt chấm" (no href="/" fallback) when AVER_PUBLIC_COMMERCE is off and credits reach 0', async () => {
-    authState.status = 'signed-in';
-    authState.user = { id: 'learner-0', email: 'zero@example.com' };
-    const getWith = vi.fn(async (path: string) => {
-      if (path === '/auth/me') return baseMe({ id: 'learner-0', permissions: ['writing'] });
-      if (path === '/api/me/courses') return activeCourses(0);
-      throw new Error(`Unexpected path: ${path}`);
-    });
-    Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
-
-    render(<WritingSampleWriteCta />);
-    await screen.findByText(/hiện đã hết lượt chấm AI/);
-    expect(screen.queryByRole('link', { name: 'Đăng ký thêm lượt chấm' })).toBeNull();
-    expect(screen.getByRole('link', { name: 'Xem tài khoản' }).getAttribute('href')).toBe('/account');
-    expect(document.querySelector('a[href="/"]')).toBeNull();
-  });
-
-  it('shows no-course state with coursesHref() + /account when active course lacks writing permission or all courses expired', async () => {
-    authState.status = 'signed-in';
-    authState.user = { id: 'learner-speaking', email: 'spk@example.com' };
-    process.env.AVER_PUBLIC_COMMERCE = '1';
-    const getWith = vi.fn(async (path: string) => {
-      if (path === '/auth/me') return baseMe({ id: 'learner-speaking', permissions: [] });
-      if (path === '/api/me/courses') return activeCourses(4);
+      if (path === '/auth/me') return baseMe({ id: 'learner-course-only', permissions: [] });
+      if (path === '/api/me/courses') return activeCourses(null);
       throw new Error(`Unexpected path: ${path}`);
     });
     Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
@@ -197,52 +150,57 @@ describe('WritingSampleWriteCta', () => {
     expect(screen.getByRole('link', { name: 'Xem tài khoản' }).getAttribute('href')).toBe('/account');
     expect(screen.queryByRole('link', { name: 'Viết đề này ›' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Đã có khoá? Đăng nhập' })).toBeNull();
+    expect(document.querySelector('a[href="/"]')).toBeNull();
   });
 
-  it('treats expired-only courses as no-course even when writing permission and carry credits remain', async () => {
-    authState.status = 'signed-in';
-    authState.user = { id: 'learner-exp-course', email: 'expc@example.com' };
-    const getWith = vi.fn(async (path: string) => {
-      if (path === '/auth/me') return baseMe({ id: 'learner-exp-course', permissions: ['writing'] });
-      if (path === '/api/me/courses') {
-        return {
-          items: [
-            { course_code: 'IELTS-WRITING-65', title: 'IELTS Writing 6.5+', kind: 'online', state: 'expired', expires_at: '2026-10-01T00:00:00Z', days_left: 0, can_renew: true, renew_order_code: null, credits: { balance: 2, carry_balance: 0, carry_expires_at: null } },
-          ],
-          credits: { total: 2, by_kind: { online: 2, class: 0 } },
-          content_visible_until: null,
-        };
-      }
-      throw new Error(`Unexpected path: ${path}`);
-    });
-    Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
+  it('denies write CTA when account is inactive or suspended even with writing permission', async () => {
+    for (const override of [{ is_active: false }, { suspended: true }]) {
+      authState.status = 'signed-in';
+      authState.user = { id: 'learner-blocked', email: 'blocked@example.com' };
+      const getWith = vi.fn(async (path: string) => {
+        if (path === '/auth/me') return baseMe({ id: 'learner-blocked', permissions: ['writing'], ...override });
+        if (path === '/api/me/courses') return activeCourses(4);
+        throw new Error(`Unexpected path: ${path}`);
+      });
+      Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
 
-    render(<WritingSampleWriteCta />);
-    await screen.findByText(/Việc nộp bài cần một khoá học có lượt chấm AI/);
-    expect(screen.getByRole('link', { name: 'Xem tài khoản' }).getAttribute('href')).toBe('/account');
-    expect(screen.queryByRole('link', { name: 'Viết đề này ›' })).toBeNull();
+      render(<WritingSampleWriteCta />);
+      await screen.findByText(/Việc nộp bài cần một khoá học có lượt chấm AI/);
+      expect(screen.getByRole('link', { name: 'Xem tài khoản' }).getAttribute('href')).toBe('/account');
+      expect(screen.queryByRole('link', { name: 'Viết đề này ›' })).toBeNull();
+      cleanup();
+    }
   });
 
-  it('falls back to guest view without redirecting when session returns 401', async () => {
+  it('transitions back to guest view without redirecting when session returns 401 after resolution', async () => {
     authState.status = 'signed-in';
-    authState.user = { id: 'learner-expired', email: 'exp@example.com' };
+    authState.user = { id: 'learner-ok', email: 'ok@example.com' };
     process.env.AVER_PUBLIC_COMMERCE = '1';
-    const getWith = vi.fn(async () => {
+    const getWith = vi.fn(async (path: string) => {
+      if (authState.user?.id === 'learner-ok') {
+        if (path === '/auth/me') return baseMe({ id: 'learner-ok', permissions: ['writing'] });
+        if (path === '/api/me/courses') return { items: [], credits: { total: 0, by_kind: { online: 0, class: 0 } } };
+      }
       throw Object.assign(new Error('Unauthorized'), { status: 401 });
     });
     Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
 
-    render(<WritingSampleWriteCta />);
-    await waitFor(() => expect(getWith).toHaveBeenCalled());
+    const view = render(<WritingSampleWriteCta />);
+    expect(await screen.findByRole('link', { name: 'Viết đề này ›' })).toBeTruthy();
+
+    authState.user = { id: 'learner-expired', email: 'exp@example.com' };
+    view.rerender(<WritingSampleWriteCta />);
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Đã có khoá? Đăng nhập' })).toBeTruthy());
     expect(screen.getByRole('link', { name: 'Xem các khoá học' }).getAttribute('href')).toBe('/courses');
-    expect(screen.getByRole('link', { name: 'Đã có khoá? Đăng nhập' }).getAttribute('href')).toBe('/login');
+    expect(screen.queryByRole('link', { name: 'Viết đề này ›' })).toBeNull();
   });
 
-  it('shows neutral /account fallback without false "hết lượt" or "cần khoá" on 500 error', async () => {
+  it('shows neutral /account fallback on 500 error or mismatched me.id !== accountId', async () => {
     authState.status = 'signed-in';
     authState.user = { id: 'learner-err', email: 'err@example.com' };
     const getWith = vi.fn(async (path: string) => {
-      if (path === '/auth/me') return baseMe({ id: 'learner-err', permissions: ['writing'] });
+      if (path === '/auth/me') return baseMe({ id: 'other-learner', permissions: ['writing'] });
+      if (path === '/api/me/courses') return activeCourses(3);
       throw Object.assign(new Error('Server error'), { status: 500 });
     });
     Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
@@ -250,7 +208,6 @@ describe('WritingSampleWriteCta', () => {
     render(<WritingSampleWriteCta />);
     const account = await screen.findByRole('link', { name: 'Xem tài khoản' });
     expect(account.getAttribute('href')).toBe('/account');
-    expect(screen.queryByText(/hiện đã hết lượt chấm AI/)).toBeNull();
     expect(screen.queryByText(/Việc nộp bài cần một khoá học/)).toBeNull();
     expect(screen.queryByRole('link', { name: 'Viết đề này ›' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Đã có khoá? Đăng nhập' })).toBeNull();

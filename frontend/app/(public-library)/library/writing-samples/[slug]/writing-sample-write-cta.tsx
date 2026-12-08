@@ -18,22 +18,19 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from './sample-page.module.css';
 
-export type WritingOffer = 'guest' | 'write' | 'buy' | 'no-course' | 'unknown';
+export type WritingOffer = 'guest' | 'write' | 'no-course' | 'unknown';
 
 export type WritingAccessInput = {
   signedIn?: boolean;
   hasWritingPermission?: boolean;
-  hasActiveCourse?: boolean;
-  creditsLeft?: number | null;
   readFailed?: boolean;
 } | null | undefined;
 
 export function writingSampleWriteOffer(access: WritingAccessInput): WritingOffer {
   if (!access?.signedIn) return 'guest';
+  if (access.hasWritingPermission) return 'write';
   if (access.readFailed) return 'unknown';
-  if (!access.hasWritingPermission || !access.hasActiveCourse) return 'no-course';
-  if (typeof access.creditsLeft !== 'number') return 'unknown';
-  return access.creditsLeft > 0 ? 'write' : 'buy';
+  return 'no-course';
 }
 
 type ResolvedState = {
@@ -89,13 +86,6 @@ export function WritingSampleWriteCta() {
       const courses = coursesResult.status === 'fulfilled'
         ? normalizeMyCourses(coursesResult.value)
         : null;
-      const hasActiveCourse = Boolean(
-        courses
-        && (
-          courses.online.some((course) => course.state === 'active')
-          || courses.classes.some((course) => course.state === 'active')
-        ),
-      );
       const readFailed = !ownMe || courses === null;
 
       setResolved({
@@ -103,8 +93,6 @@ export function WritingSampleWriteCta() {
         offer: writingSampleWriteOffer({
           signedIn: true,
           hasWritingPermission,
-          hasActiveCourse,
-          creditsLeft: courses?.total ?? null,
           readFailed,
         }),
       });
@@ -122,28 +110,6 @@ export function WritingSampleWriteCta() {
       <p className={styles.writeLine} data-testid="write-block">
         Thử viết bài của bạn rồi so với bài 7.0 · <a href="/writing/dashboard">Viết đề này ›</a>
       </p>
-    );
-  }
-
-  if (offer === 'buy') {
-    return (
-      <section aria-labelledby="tu-viet" className={styles.writeBlock} data-testid="write-block">
-        <h2 id="tu-viet" className={styles.writeTitle}>Tự viết đề này và để AI chấm</h2>
-        <p>
-          Viết bài của bạn cho đúng đề này; AI chấm theo bốn tiêu chí và chú thích từng câu như phần so sánh ở trên. Tài
-          khoản của bạn hiện đã hết lượt chấm AI. Bài mẫu vẫn đọc miễn phí.
-        </p>
-        <p className={styles.writeActions}>
-          {coursesTarget ? (
-            <>
-              <a href={coursesTarget} className={styles.secondary}>Đăng ký thêm lượt chấm</a>
-              <a href="/account">Xem tài khoản</a>
-            </>
-          ) : (
-            <a href="/account" className={styles.secondary}>Xem tài khoản</a>
-          )}
-        </p>
-      </section>
     );
   }
 
