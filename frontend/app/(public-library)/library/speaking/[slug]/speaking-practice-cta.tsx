@@ -1,0 +1,181 @@
+'use client';
+
+// Course- and commerce-aware section 7 CTA on `/library/speaking/[slug]`
+// (K-D52-S018-SPEAKING). Keeps the public page free of server-side cookie
+// reads; once hydrated with a signed-in session, reads `/auth/me` (single-
+// flighted with LibraryFrame) and `/api/me/courses` (active entitlements +
+// usable `credits.total`) with `noRedirect: true` so expired sessions stay on
+// the public Library page as guests (LIBRARY-0061 FR-001).
+import { useEffect, useState } from 'react';
+
+import { normalizeMyCourses } from '@/lib/account-model.mjs';
+import { getCurrentUser } from '@/lib/auth-api';
+import { useAuth } from '@/lib/auth/auth-provider';
+import { getBrowserJson } from '@/lib/browser-api';
+import { coursesHref } from '@/lib/public-commerce.mjs';
+import { DEFAULT_PERMISSIONS, hasPermission } from '@/lib/speaking-copy.mjs';
+import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+
+import styles from '../speaking.module.css';
+
+export type SpeakingOffer = 'guest' | 'practice' | 'buy' | 'no-course';
+
+export type SpeakingAccessInput = {
+  signedIn?: boolean;
+  hasLegacySpeakingPermission?: boolean;
+  hasCourse?: boolean;
+  creditsLeft?: number | null;
+} | null | undefined;
+
+export function speakingPracticeOffer(access: SpeakingAccessInput): SpeakingOffer {
+  if (!access?.signedIn) return 'guest';
+  if (access.hasLegacySpeakingPermission) return 'practice';
+  if (!access.hasCourse) return 'no-course';
+  return typeof access.creditsLeft === 'number' && access.creditsLeft > 0 ? 'practice' : 'buy';
+}
+
+type ResolvedState = {
+  accountId: string;
+  offer: SpeakingOffer;
+};
+
+function isUnauthorized(error: unknown): boolean {
+  return (error as { status?: number } | null)?.status === 401;
+}
+
+export function SpeakingPracticeCta({ nextPath }: { nextPath: string }) {
+  const { status, user } = useAuth();
+  const accountId = status === 'signed-in' ? user?.id ?? null : null;
+  const [resolved, setResolved] = useState<ResolvedState | null>(null);
+
+  useEffect(() => {
+    if (!accountId) return undefined;
+    const abort = new AbortController();
+
+    void (async () => {
+      const ready = await whenGlobalReady(
+        () => Boolean(window.api?.getWith),
+        'window.api',
+        { signal: abort.signal },
+      );
+      if (!ready || abort.signal.aborted) return;
+
+      const [meResult, coursesResult] = await Promise.allSettled([
+        getCurrentUser(abort.signal, { noRedirect: true }),
+        getBrowserJson('/api/me/courses', undefined, abort.signal, { noRedirect: true }),
+      ]);
+      if (abort.signal.aborted) return;
+
+      if (
+        (meResult.status === 'rejected' && isUnauthorized(meResult.reason))
+        || (coursesResult.status === 'rejected' && isUnauthorized(coursesResult.reason))
+      ) {
+        setResolved({ accountId, offer: 'guest' });
+        return;
+      }
+
+      const me = meResult.status === 'fulfilled' ? meResult.value : null;
+      const ownMe = me && me.id === accountId ? me : null;
+      const hasLegacySpeakingPermission = Boolean(
+        ownMe
+        && ownMe.is_active === true
+        && Array.isArray(ownMe.permissions)
+        && DEFAULT_PERMISSIONS.some((scope) => hasPermission(ownMe.permissions, scope)),
+      );
+
+      const courses = coursesResult.status === 'fulfilled'
+        ? normalizeMyCourses(coursesResult.value)
+        : null;
+      const hasCourse = Boolean(
+        courses
+        && (courses.online.some((c) => c.state === 'active') || courses.classes.some((c) => c.state === 'active')),
+      );
+
+      setResolved({
+        accountId,
+        offer: speakingPracticeOffer({
+          signedIn: true,
+          hasLegacySpeakingPermission,
+          hasCourse,
+          creditsLeft: courses?.total ?? null,
+        }),
+      });
+    })();
+
+    return () => abort.abort();
+  }, [accountId]);
+
+  const own = accountId && resolved?.accountId === accountId ? resolved : null;
+  const offer: SpeakingOffer = own ? own.offer : 'guest';
+  const coursesUrl = coursesHref(undefined);
+  const loginHref = `/login?next=${encodeURIComponent(nextPath)}`;
+
+  if (offer === 'practice') {
+    return (
+      <>
+        <p>
+          Bạn ghi âm câu trả lời của mình theo nhịp thi và AI chấm theo bốn tiêu chí Speaking, trích đúng câu bạn nói để
+          chỉ chỗ cần sửa.
+        </p>
+        <p className={styles.practiceActions}>
+          <a href="/speaking" className={styles.primaryLink}>Luyện đề này</a>
+        </p>
+      </>
+    );
+  }
+
+  if (offer === 'buy') {
+    return (
+      <>
+        <p>
+          Bạn ghi âm câu trả lời của mình theo nhịp thi và AI chấm theo bốn tiêu chí Speaking, trích đúng câu bạn nói để
+          chỉ chỗ cần sửa. Tài khoản của bạn hiện đã hết lượt chấm AI.
+        </p>
+        <p className={styles.practiceActions}>
+          {coursesUrl ? (
+            <>
+              <a href={coursesUrl} className={styles.primaryLink}>Đăng ký thêm lượt chấm</a>
+              <a href="/account">Xem tài khoản</a>
+            </>
+          ) : (
+            <a href="/account" className={styles.primaryLink}>Xem tài khoản</a>
+          )}
+        </p>
+      </>
+    );
+  }
+
+  if (offer === 'no-course') {
+    return (
+      <>
+        <p>
+          Bạn ghi âm câu trả lời của mình theo nhịp thi và AI chấm theo bốn tiêu chí Speaking, trích đúng câu bạn nói để
+          chỉ chỗ cần sửa. Việc này cần một khoá học. Video, lời thoại và ghi chú trên trang này luôn mở miễn phí.
+        </p>
+        <p className={styles.practiceActions}>
+          {coursesUrl ? (
+            <>
+              <a href={coursesUrl} className={styles.primaryLink}>Xem các khoá</a>
+              <a href="/account">Xem tài khoản</a>
+            </>
+          ) : (
+            <a href="/account" className={styles.primaryLink}>Xem tài khoản</a>
+          )}
+        </p>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <p>
+        Bạn ghi âm câu trả lời của mình theo nhịp thi và AI chấm theo bốn tiêu chí Speaking, trích đúng câu bạn nói để chỉ
+        chỗ cần sửa. Việc này cần một khoá học. Video, lời thoại và ghi chú trên trang này luôn mở miễn phí.
+      </p>
+      <p className={styles.practiceActions}>
+        {coursesUrl ? <a href={coursesUrl} className={styles.primaryLink}>Xem các khoá</a> : null}
+        <a href={loginHref}>Đã có khoá? Đăng nhập</a>
+      </p>
+    </>
+  );
+}

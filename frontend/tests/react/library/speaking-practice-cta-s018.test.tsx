@@ -1,0 +1,208 @@
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const authState = vi.hoisted(() => ({
+  status: 'signed-out' as 'initial-loading' | 'signed-in' | 'signed-out',
+  user: null as { id: string; email: string | null } | null,
+}));
+
+vi.mock('@/lib/auth/auth-provider', () => ({
+  useAuth: () => ({ status: authState.status, user: authState.user, signOut: vi.fn() }),
+}));
+
+import {
+  SpeakingPracticeCta,
+  speakingPracticeOffer,
+} from '@/app/(public-library)/library/speaking/[slug]/speaking-practice-cta';
+
+const NEXT_PATH = '/library/speaking/describe-a-city-part-2';
+
+function baseMe(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'learner-1',
+    email: 'a@example.com',
+    display_name: 'An',
+    avatar_url: null,
+    role: 'student',
+    is_active: true,
+    onboarding_completed: true,
+    target_band: 7,
+    exam_date: null,
+    self_level: null,
+    preferred_topics: [],
+    permissions: [],
+    vocab_bank_enabled: false,
+    d1_enabled: false,
+    d3_enabled: false,
+    flashcard_enabled: false,
+    vocab_curated_enabled: false,
+    speaking_course_access: false,
+    ...overrides,
+  };
+}
+
+function activeCourses(totalCredits: number) {
+  return {
+    items: [
+      {
+        course_code: 'IELTS-SPEAKING-65',
+        title: 'IELTS Speaking 6.5+',
+        kind: 'online',
+        state: 'active',
+        expires_at: null,
+        days_left: 30,
+        can_renew: false,
+        renew_order_code: null,
+        credits: { balance: totalCredits, carry_balance: 0, carry_expires_at: null },
+      },
+    ],
+    credits: { total: totalCredits, by_kind: { online: totalCredits, class: 0 } },
+    content_visible_until: null,
+  };
+}
+
+const savedCommerce = process.env.AVER_PUBLIC_COMMERCE;
+
+beforeEach(() => {
+  authState.status = 'signed-out';
+  authState.user = null;
+  delete process.env.AVER_PUBLIC_COMMERCE;
+  delete (window as { api?: unknown }).api;
+});
+
+afterEach(() => {
+  cleanup();
+  if (savedCommerce === undefined) delete process.env.AVER_PUBLIC_COMMERCE;
+  else process.env.AVER_PUBLIC_COMMERCE = savedCommerce;
+  delete (window as { api?: unknown }).api;
+  vi.clearAllMocks();
+});
+
+describe('speakingPracticeOffer', () => {
+  it('distinguishes guest, practice, buy, and no-course offers cleanly', () => {
+    expect(speakingPracticeOffer(null)).toBe('guest');
+    expect(speakingPracticeOffer({ signedIn: false, hasCourse: true, creditsLeft: 3 })).toBe('guest');
+    expect(speakingPracticeOffer({ signedIn: true, hasLegacySpeakingPermission: true, hasCourse: false, creditsLeft: 0 })).toBe('practice');
+    expect(speakingPracticeOffer({ signedIn: true, hasCourse: true, creditsLeft: 2 })).toBe('practice');
+    expect(speakingPracticeOffer({ signedIn: true, hasCourse: true, creditsLeft: 0 })).toBe('buy');
+    expect(speakingPracticeOffer({ signedIn: true, hasCourse: false, creditsLeft: 5 })).toBe('no-course');
+  });
+});
+
+describe('SpeakingPracticeCta', () => {
+  it('hides "Xem các khoá" for guests when AVER_PUBLIC_COMMERCE is off and keeps login link', () => {
+    render(<SpeakingPracticeCta nextPath={NEXT_PATH} />);
+    expect(screen.queryByRole('link', { name: 'Xem các khoá' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Luyện đề này' })).toBeNull();
+    const login = screen.getByRole('link', { name: 'Đã có khoá? Đăng nhập' });
+    expect(login.getAttribute('href')).toBe(`/login?next=${encodeURIComponent(NEXT_PATH)}`);
+  });
+
+  it('points "Xem các khoá" to /courses for guests when AVER_PUBLIC_COMMERCE=1 (never /)', () => {
+    process.env.AVER_PUBLIC_COMMERCE = '1';
+    render(<SpeakingPracticeCta nextPath={NEXT_PATH} />);
+    const courses = screen.getByRole('link', { name: 'Xem các khoá' });
+    expect(courses.getAttribute('href')).toBe('/courses');
+    expect(screen.getByRole('link', { name: 'Đã có khoá? Đăng nhập' })).toBeTruthy();
+  });
+
+  it('shows primary "Luyện đề này" (/speaking) for signed-in learners with active course and credits', async () => {
+    authState.status = 'signed-in';
+    authState.user = { id: 'learner-1', email: 'a@example.com' };
+    const getWith = vi.fn(async (path: string) => {
+      if (path === '/auth/me') return baseMe({ speaking_course_access: true });
+      if (path === '/api/me/courses') return activeCourses(4);
+      throw new Error(`Unexpected path: ${path}`);
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
+
+    render(<SpeakingPracticeCta nextPath={NEXT_PATH} />);
+    const cta = await screen.findByRole('link', { name: 'Luyện đề này' });
+    expect(cta.getAttribute('href')).toBe('/speaking');
+    expect(screen.queryByRole('link', { name: 'Đã có khoá? Đăng nhập' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Xem các khoá' })).toBeNull();
+    expect(getWith).toHaveBeenCalledWith('/api/me/courses', undefined, expect.objectContaining({ noRedirect: true }));
+  });
+
+  it('shows primary "Luyện đề này" (/speaking) for signed-in learners with legacy Speaking permission', async () => {
+    authState.status = 'signed-in';
+    authState.user = { id: 'learner-legacy', email: 'b@example.com' };
+    const getWith = vi.fn(async (path: string) => {
+      if (path === '/auth/me') return baseMe({ id: 'learner-legacy', permissions: ['practice_single'] });
+      if (path === '/api/me/courses') return { items: [], credits: { total: 0, by_kind: { online: 0, class: 0 } } };
+      throw new Error(`Unexpected path: ${path}`);
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
+
+    render(<SpeakingPracticeCta nextPath={NEXT_PATH} />);
+    const cta = await screen.findByRole('link', { name: 'Luyện đề này' });
+    expect(cta.getAttribute('href')).toBe('/speaking');
+    expect(screen.queryByRole('link', { name: 'Đã có khoá? Đăng nhập' })).toBeNull();
+  });
+
+  it('shows "Đăng ký thêm lượt chấm" (/courses) when commerce is on and credits are 0, and falls back to /account when off', async () => {
+    authState.status = 'signed-in';
+    authState.user = { id: 'learner-0', email: 'c@example.com' };
+    const getWith = vi.fn(async (path: string) => {
+      if (path === '/auth/me') return baseMe({ id: 'learner-0', speaking_course_access: true });
+      if (path === '/api/me/courses') return activeCourses(0);
+      throw new Error(`Unexpected path: ${path}`);
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
+
+    process.env.AVER_PUBLIC_COMMERCE = '1';
+    const first = render(<SpeakingPracticeCta nextPath={NEXT_PATH} />);
+    const buy = await screen.findByRole('link', { name: 'Đăng ký thêm lượt chấm' });
+    expect(buy.getAttribute('href')).toBe('/courses');
+    expect(screen.queryByRole('link', { name: 'Đã có khoá? Đăng nhập' })).toBeNull();
+    first.unmount();
+
+    delete process.env.AVER_PUBLIC_COMMERCE;
+    render(<SpeakingPracticeCta nextPath={NEXT_PATH} />);
+    await screen.findByText(/hiện đã hết lượt chấm AI/);
+    expect(screen.queryByRole('link', { name: 'Đăng ký thêm lượt chấm' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Xem tài khoản' }).getAttribute('href')).toBe('/account');
+  });
+
+  it('falls back to guest view without redirecting when session returns 401', async () => {
+    authState.status = 'signed-in';
+    authState.user = { id: 'learner-expired', email: 'd@example.com' };
+    process.env.AVER_PUBLIC_COMMERCE = '1';
+    const getWith = vi.fn(async () => {
+      throw Object.assign(new Error('Unauthorized'), { status: 401 });
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
+
+    render(<SpeakingPracticeCta nextPath={NEXT_PATH} />);
+    await waitFor(() => expect(getWith).toHaveBeenCalled());
+    expect(screen.getByRole('link', { name: 'Xem các khoá' }).getAttribute('href')).toBe('/courses');
+    expect(screen.getByRole('link', { name: 'Đã có khoá? Đăng nhập' })).toBeTruthy();
+  });
+
+  it('drops prior account access immediately when account changes', async () => {
+    authState.status = 'signed-in';
+    authState.user = { id: 'learner-a', email: 'a@example.com' };
+    let finishB: ((value: unknown) => void) | null = null;
+    const getWith = vi.fn((path: string) => {
+      if (authState.user?.id === 'learner-a') {
+        if (path === '/auth/me') return Promise.resolve(baseMe({ id: 'learner-a', permissions: ['practice_single'] }));
+        if (path === '/api/me/courses') return Promise.resolve(activeCourses(3));
+      }
+      if (path === '/auth/me') return Promise.resolve(baseMe({ id: 'learner-b' }));
+      return new Promise((resolve) => { finishB = resolve; });
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
+
+    const view = render(<SpeakingPracticeCta nextPath={NEXT_PATH} />);
+    expect(await screen.findByRole('link', { name: 'Luyện đề này' })).toBeTruthy();
+
+    authState.user = { id: 'learner-b', email: 'b@example.com' };
+    view.rerender(<SpeakingPracticeCta nextPath={NEXT_PATH} />);
+    expect(screen.queryByRole('link', { name: 'Luyện đề này' })).toBeNull();
+    await waitFor(() => expect(finishB).not.toBeNull());
+    finishB!({ items: [], credits: { total: 0, by_kind: { online: 0, class: 0 } } });
+    expect(await screen.findByRole('link', { name: 'Xem tài khoản' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Luyện đề này' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Đã có khoá? Đăng nhập' })).toBeNull();
+  });
+});
