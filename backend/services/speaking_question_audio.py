@@ -29,11 +29,31 @@ AUDIO_PARTS = (1, 3)
 
 ENGINE = "kokoro"
 VOICE = tts_audio.KOKORO_DEFAULT_VOICE
+# Legacy tts-1 fingerprint preserved for existing stored OpenAI clips.
+LEGACY_OPENAI_ENGINE = "openai"
+LEGACY_OPENAI_VOICE = tts_audio.DEFAULT_VOICE
 # The admin HTTP renderer runs on Railway, where Kokoro's local model is not
-# installed. Use the existing production TTS service for new admin renders;
-# previously generated Kokoro clips retain their original fingerprints.
-ADMIN_ENGINE = "openai"
-ADMIN_VOICE = tts_audio.DEFAULT_VOICE
+# installed. Use OpenAI Realtime (gpt-realtime-2.1-mini) for new admin renders;
+# previously generated Kokoro and legacy tts-1 clips retain their original
+# fingerprints.
+ADMIN_ENGINE = tts_audio.REALTIME_ENGINE
+ADMIN_VOICE = tts_audio.REALTIME_DEFAULT_VOICE
+
+
+def admin_engine_and_voice() -> tuple[str, str]:
+    """Return active (engine, voice) for admin question audio rendering."""
+    if ADMIN_ENGINE != tts_audio.REALTIME_ENGINE:
+        return ADMIN_ENGINE, ADMIN_VOICE
+    if tts_audio.active_tts_engine() == "openai_tts1":
+        return LEGACY_OPENAI_ENGINE, LEGACY_OPENAI_VOICE
+    voice = (
+        ADMIN_VOICE
+        if ADMIN_VOICE != tts_audio.REALTIME_DEFAULT_VOICE
+        else tts_audio.active_realtime_voice()
+    )
+    return tts_audio.REALTIME_ENGINE, tts_audio.resolve_tts_voice(
+        voice, engine=tts_audio.REALTIME_ENGINE,
+    )
 
 
 def _spoken_topic(title: str) -> str:
@@ -144,7 +164,11 @@ def audio_provider(question: Dict[str, Any], topic_title: Optional[str]) -> Opti
             question_text=question.get("question_text") or ""))
         if stored == tts_audio.audio_path(script, VOICE, ENGINE):
             return "kokoro"
-        if stored == tts_audio.audio_path(script, ADMIN_VOICE, ADMIN_ENGINE):
+        realtime_voices = {ADMIN_VOICE, tts_audio.active_realtime_voice()}
+        for rt_voice in realtime_voices:
+            if stored == tts_audio.audio_path(script, rt_voice, tts_audio.REALTIME_ENGINE):
+                return tts_audio.REALTIME_ENGINE
+        if stored == tts_audio.audio_path(script, LEGACY_OPENAI_VOICE, LEGACY_OPENAI_ENGINE):
             return "openai"
     except Exception as exc:
         logger.warning("Audio path check failed for question %s: %s", question.get("id"), exc)

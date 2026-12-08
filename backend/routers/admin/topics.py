@@ -473,9 +473,10 @@ async def render_topic_question_audio(
         raise HTTPException(400, "Chỉ tạo audio cho câu Part 1/3 đang bật")
     topic_title = topic_rows[0]["title"]
     try:
+        admin_engine, admin_voice = speaking_audio.admin_engine_and_voice()
         audio = await run_in_threadpool(
             speaking_audio.render_question_audio, question, topic_title,
-            engine=speaking_audio.ADMIN_ENGINE, voice=speaking_audio.ADMIN_VOICE,
+            engine=admin_engine, voice=admin_voice,
         )
         current_topic_rows = (supabase_admin.table("topics").select("id, title")
                               .eq("id", topic_id).limit(1).execute().data or [])

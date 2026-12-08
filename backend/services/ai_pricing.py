@@ -69,6 +69,8 @@ class TokenRate:
     cache_read_per_million: float | None = None
     cache_write_per_million: float | None = None
     image_rule: ImageTokenRule | None = None
+    audio_input_per_million: float | None = None
+    audio_output_per_million: float | None = None
 
     @property
     def version(self) -> str:
@@ -151,6 +153,15 @@ TOKEN_RATES: tuple[TokenRate, ...] = (
     # Batch/Flex ($0.50 / $2.50) are not used by the synchronous lab.
     TokenRate("openai", "gpt-6.1-terra", date(2026, 11, 22), None, 1.00, 5.00,
               cache_read_per_million=0.05),
+    # https://developers.openai.com/api/docs/pricing (D-064 A4, checked
+    # 2026-12-06): gpt-realtime-2.1-mini bills text in $0.60/1M, cached text in
+    # $0.06/1M, text out $2.40/1M, audio in $10.00/1M, audio out $20.00/1M.
+    TokenRate(
+        "openai", "gpt-realtime-2.1-mini", date(2026, 1, 1), None,
+        input_per_million=0.60, output_per_million=2.40,
+        cache_read_per_million=0.06,
+        audio_input_per_million=10.00, audio_output_per_million=20.00,
+    ),
     TokenRate("google", "gemini-3.1-pro-preview", date(2026, 2, 19), None, 2.00, 12.00,
               image_rule=_GEMINI_3_DEFAULT_IMAGES),
 )
@@ -305,6 +316,42 @@ def estimate_unit_cost(
     return round(max(0.0, quantity) * rate.usd_per_unit, 8), rate.version
 
 
+def estimate_realtime_token_cost(
+    provider: str,
+    model: str,
+    *,
+    text_input_tokens: int = 0,
+    audio_input_tokens: int = 0,
+    cached_input_tokens: int = 0,
+    text_output_tokens: int = 0,
+    audio_output_tokens: int = 0,
+    at: datetime | date | None = None,
+) -> tuple[float | None, str | None]:
+    """Price a Realtime session turn splitting text and audio modality tokens."""
+    rate = token_rate(provider, model, at=at)
+    if rate is None:
+        return None, None
+    audio_in_rate = (
+        rate.audio_input_per_million
+        if rate.audio_input_per_million is not None
+        else rate.input_per_million
+    )
+    audio_out_rate = (
+        rate.audio_output_per_million
+        if rate.audio_output_per_million is not None
+        else rate.output_per_million
+    )
+    cost = max(0, text_input_tokens) * rate.input_per_million / 1_000_000
+    cost += max(0, audio_input_tokens) * audio_in_rate / 1_000_000
+    cost += max(0, text_output_tokens) * rate.output_per_million / 1_000_000
+    cost += max(0, audio_output_tokens) * audio_out_rate / 1_000_000
+    if cached_input_tokens:
+        if rate.cache_read_per_million is None:
+            return None, rate.version
+        cost += max(0, cached_input_tokens) * rate.cache_read_per_million / 1_000_000
+    return round(cost, 8), rate.version
+
+
 def effective_logged_cost(row: dict) -> tuple[float | None, str | None]:
     """Return a trustworthy stored cost, or re-price one legacy log row.
 
@@ -357,10 +404,34 @@ def effective_logged_cost(row: dict) -> tuple[float | None, str | None]:
         )
     elif service in {"tts", "elevenlabs"}:
         provider = "elevenlabs" if service == "elevenlabs" else "openai"
-        result = estimate_unit_cost(
-            provider, model, "text_character", row.get("text_chars") or 0,
-            at=at,
-        )
+        if provider == "openai" and token_rate(provider, model, at=at) is not None:
+            meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+            total_in = max(0, row.get("input_tokens") or 0)
+            total_out = max(0, row.get("output_tokens") or 0)
+            audio_in = max(0, meta.get("audio_input_tokens") or 0)
+            cached_in = max(0, row.get("cache_read_tokens") or meta.get("cached_input_tokens") or 0)
+            text_in = max(0, total_in - audio_in - cached_in)
+            audio_out = meta.get("audio_output_tokens")
+            text_out = meta.get("text_output_tokens")
+            if audio_out is None and text_out is None:
+                audio_out, text_out = total_out, 0
+            else:
+                audio_out = max(0, audio_out or 0)
+                text_out = max(0, text_out if text_out is not None else max(0, total_out - audio_out))
+            result = estimate_realtime_token_cost(
+                provider, model,
+                text_input_tokens=text_in,
+                audio_input_tokens=audio_in,
+                cached_input_tokens=cached_in,
+                text_output_tokens=text_out,
+                audio_output_tokens=audio_out,
+                at=at,
+            )
+        else:
+            result = estimate_unit_cost(
+                provider, model, "text_character", row.get("text_chars") or 0,
+                at=at,
+            )
     else:
         result = (None, None)
 

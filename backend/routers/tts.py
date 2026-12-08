@@ -37,7 +37,7 @@ from config import settings
 from database import supabase_admin
 from routers.auth import get_supabase_user
 from routers.sessions import require_speaking_entitlement
-from services import activation_gate, ai_usage_logger
+from services import activation_gate, ai_usage_logger, tts_audio
 from services.rate_limit import (
     counted_rows,
     enforce_ai_kill_switch,
@@ -47,7 +47,7 @@ from services.rate_limit import (
     vn_tomorrow_start,
 )
 from services.request_safety import request_client_ip
-from services.tts_audio import synthesize_mp3
+from services.tts_audio import TTSDisabledError, synthesize_mp3
 
 logger = logging.getLogger(__name__)
 
@@ -294,27 +294,64 @@ async def text_to_speech(
                 detail={"error_code": "tts_text_mismatch", "message": "Chỉ hỗ trợ đọc đúng nội dung câu hỏi trong đề."},
             )
 
+    try:
+        engine = tts_audio.active_tts_engine()
+    except ValueError as e:
+        logger.error("[tts] invalid QUESTION_TTS_ENGINE: %s", e)
+        raise HTTPException(502, "Dịch vụ đọc mẫu đang lỗi. Vui lòng thử lại.") from None
+
+    if engine == "off":
+        logger.info("[tts] QUESTION_TTS_ENGINE=off — returning 503 for client speechSynthesis fallback")
+        raise HTTPException(
+            503,
+            detail={
+                "error_code": "tts_disabled",
+                "message": "Dịch vụ đọc mẫu đang tạm tắt. Trình duyệt sẽ dùng giọng đọc dự phòng.",
+            },
+        )
+
     if not settings.OPENAI_API_KEY:
         raise HTTPException(503, "OpenAI API key not configured — TTS unavailable")
 
-    # Validate voice
-    _ALLOWED_VOICES = {"alloy", "echo", "fable", "onyx", "nova", "shimmer"}
-    voice = body.voice if body.voice in _ALLOWED_VOICES else "nova"
+    voice = tts_audio.resolve_tts_voice(body.voice, engine=engine)
 
     _enforce_daily_quota(user_id)
 
     try:
-        # Single synth path, shared with the vocab audio pregen (Slice-2).
-        audio_bytes = await synthesize_mp3(canonical_text, voice)
-        logger.info("[tts] generated %d bytes for %d chars (voice=%s)", len(audio_bytes), len(canonical_text), voice)
+        # Single synth path; preserve monkeypatch compatibility when tests patch
+        # routers.tts.synthesize_mp3 directly.
+        if synthesize_mp3 is tts_audio.synthesize_mp3:
+            tts_res = await tts_audio.synthesize_mp3_with_usage(canonical_text, voice)
+            audio_bytes = tts_res.audio_bytes
+            log_kwargs = {
+                "model": tts_res.model,
+                "input_tokens": tts_res.input_tokens,
+                "output_tokens": tts_res.output_tokens,
+                "cache_read_tokens": tts_res.cache_read_tokens,
+                "audio_input_tokens": tts_res.audio_input_tokens,
+                "audio_output_tokens": tts_res.audio_output_tokens,
+                "text_output_tokens": tts_res.text_output_tokens,
+                "has_usage": tts_res.has_usage,
+                "metadata": {"voice": tts_res.voice},
+            }
+        else:
+            audio_bytes = await synthesize_mp3(canonical_text, voice)
+            log_kwargs = {
+                "model": tts_audio.active_tts_model() or "tts-1",
+                "metadata": {"voice": voice},
+            }
+        logger.info(
+            "[tts] generated %d bytes for %d chars (model=%s voice=%s)",
+            len(audio_bytes), len(canonical_text), log_kwargs["model"], voice,
+        )
 
         ai_usage_logger.schedule_usage_log(ai_usage_logger.log_tts_async(
             user_id=user_id,
             session_id=None,
-            model="tts-1",
             text_chars=len(canonical_text),
             feature="question_tts",
             operation="synthesize",
+            **log_kwargs,
         ))
 
         return Response(
@@ -323,6 +360,15 @@ async def text_to_speech(
             headers={"Cache-Control": "no-store"},
         )
 
+    except TTSDisabledError:
+        logger.info("[tts] OpenAI TTS disabled — returning 503 for client speechSynthesis fallback")
+        raise HTTPException(
+            503,
+            detail={
+                "error_code": "tts_disabled",
+                "message": "Dịch vụ đọc mẫu đang tạm tắt. Trình duyệt sẽ dùng giọng đọc dự phòng.",
+            },
+        ) from None
     except ModelRetiredError:
         logger.warning("[tts] OpenAI TTS model retired — returning 503 for client speechSynthesis fallback")
         raise HTTPException(503, "Dịch vụ đọc mẫu đang tạm ngừng. Trình duyệt sẽ dùng giọng đọc dự phòng.") from None

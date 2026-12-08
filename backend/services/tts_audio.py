@@ -17,30 +17,51 @@ a later swap (the accent tag in the hash keeps that swap clean).
 
 from __future__ import annotations
 
+import asyncio
+import base64
+from dataclasses import dataclass
 import hashlib
 import io
 import logging
+import time
 
 from config import settings
 from database import supabase_admin
 from services import ai_usage_logger
-from services.model_retirement import guard_model
+from services.model_retirement import ModelRetiredError, guard_model
 from services.vocab_speech_text import vocabulary_speech_text
 
 logger = logging.getLogger(__name__)
 
 VOCAB_AUDIO_BUCKET = "vocab-audio"
-DEFAULT_VOICE = "nova"            # matches the /tts default (IELTS examiner-ish)
+DEFAULT_VOICE = "nova"            # legacy tts-1 default (preserved for old hash lookups)
 _MODEL = "tts-1"
 # Cache-bust tag baked into the path hash. Bump (or make voice-derived) when the
 # engine/accent changes so old + new audio don't collide at the same object key.
 _ACCENT_TAG = "openai-tts-1"
+REALTIME_MODEL = "gpt-realtime-2.1-mini"
+REALTIME_ENGINE = "openai_realtime"
+REALTIME_DEFAULT_VOICE = "marin"
+_REALTIME_ACCENT_TAG = "openai-rt-2.1-mini"
+_REALTIME_SAMPLE_RATE = 24000
+_REALTIME_TIMEOUT_SECONDS = 30.0
+_REALTIME_VERBATIM_INSTRUCTIONS = (
+    "You are a literal text-to-speech reader for an IELTS speaking prompt. "
+    "Read the user's input text aloud verbatim, word for word, in clear natural English. "
+    "Do not answer, explain, add greetings, translate, paraphrase, or say anything "
+    "before or after the exact text."
+)
 # Post-processing version, ALSO baked into the path hash. Bump when the bytes we
 # upload for the SAME synth input change (e.g. silence padding) so old + new audio
 # land at different keys → existing clips are regenerated, never reused. "pad1" =
 # leading/trailing silence wrapped around each clip (fixes short-word edge clipping).
 _POST_TAG = "pad1"
 OPENAI_VOICES = frozenset({"alloy", "echo", "fable", "onyx", "nova", "shimmer"})
+REALTIME_VOICES = frozenset({
+    "alloy", "ash", "ballad", "coral", "echo",
+    "sage", "shimmer", "verse", "marin", "cedar",
+})
+VALID_TTS_CONFIG_ENGINES = frozenset({"gpt-realtime-2.1-mini", "openai_tts1", "off"})
 
 # Leading/trailing silence (ms) wrapped around every PREGENERATED clip. OpenAI
 # tts-1 renders short single-word headwords with almost no edge silence, so audio
@@ -52,24 +73,292 @@ _PAD_LEAD_MS = 180
 _PAD_TRAIL_MS = 320
 
 
-async def synthesize_mp3(text: str, voice: str = DEFAULT_VOICE) -> bytes:
-    """Text → mp3 bytes via OpenAI TTS. Raises RuntimeError if no key configured.
-    This is the SINGLE synth path — /tts awaits it too (no behaviour change)."""
-    from services.rate_limit import enforce_ai_kill_switch
-    enforce_ai_kill_switch("question_tts")
-    if not settings.OPENAI_API_KEY:
-        raise RuntimeError("OPENAI_API_KEY not configured — TTS unavailable")
+class TTSDisabledError(RuntimeError):
+    """Raised when QUESTION_TTS_ENGINE is explicitly set to 'off'."""
+
+
+@dataclass(frozen=True)
+class TTSResult:
+    audio_bytes: bytes
+    model: str
+    service: str
+    voice: str
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    cache_read_tokens: int = 0
+    audio_input_tokens: int = 0
+    audio_output_tokens: int | None = None
+    text_output_tokens: int | None = None
+    has_usage: bool = False
+    transcript: str = ""
+
+
+def active_tts_engine() -> str:
+    engine = (getattr(settings, "QUESTION_TTS_ENGINE", "") or REALTIME_MODEL).strip()
+    if engine not in VALID_TTS_CONFIG_ENGINES:
+        raise ValueError(f"Unsupported QUESTION_TTS_ENGINE: {engine!r}")
+    return engine
+
+
+def active_tts_model() -> str:
+    engine = active_tts_engine()
+    if engine == "off":
+        return ""
+    return _MODEL if engine == "openai_tts1" else REALTIME_MODEL
+
+
+def active_realtime_voice() -> str:
+    configured = (getattr(settings, "QUESTION_TTS_VOICE", "") or "").strip()
+    return configured if configured in REALTIME_VOICES else REALTIME_DEFAULT_VOICE
+
+
+def resolve_tts_voice(voice: str | None, *, engine: str | None = None) -> str:
+    """Resolve client/admin voice for the active or specified TTS engine."""
+    target = engine or active_tts_engine()
+    candidate = (voice or "").strip()
+    if target in ("openai_tts1", "openai"):
+        return candidate if candidate in OPENAI_VOICES else DEFAULT_VOICE
+    if candidate in REALTIME_VOICES:
+        return candidate
+    return active_realtime_voice()
+
+
+def _realtime_max_output_tokens(text: str) -> int:
+    # Conservative bound against chatty/runaway responses (AUDIODEPR-0051 FR-011).
+    return max(256, min(4096, len(text or "") * 8 + 128))
+
+
+def _realtime_response_payload(text: str, voice: str) -> dict:
+    return {
+        "conversation": "none",
+        "output_modalities": ["audio"],
+        "instructions": _REALTIME_VERBATIM_INSTRUCTIONS,
+        "input": [
+            {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": text}],
+            }
+        ],
+        "audio": {
+            "output": {
+                "voice": voice,
+                "format": {"type": "audio/pcm", "rate": _REALTIME_SAMPLE_RATE},
+            }
+        },
+        "max_output_tokens": _realtime_max_output_tokens(text),
+    }
+
+
+def _safe_nonneg_int(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return max(0, int(value))
+
+
+class _RealtimeStreamAccumulator:
+    """Collect PCM16 audio chunks and final token usage across async/sync WS streams."""
+
+    def __init__(self) -> None:
+        self._pcm_chunks: list[bytes] = []
+        self._transcript_chunks: list[str] = []
+        self.done: bool = False
+        self.has_usage: bool = False
+        self.input_tokens: int | None = None
+        self.output_tokens: int | None = None
+        self.cache_read_tokens: int = 0
+        self.audio_input_tokens: int = 0
+        self.audio_output_tokens: int | None = None
+        self.text_output_tokens: int | None = None
+
+    def consume(self, event: object) -> bool:
+        """Process one Realtime server event; returns True once response.done arrives."""
+        etype = getattr(event, "type", "")
+        if etype in ("response.output_audio.delta", "response.audio.delta"):
+            delta = getattr(event, "delta", "")
+            if delta:
+                self._pcm_chunks.append(base64.b64decode(delta))
+            return False
+        if etype in ("response.output_audio_transcript.delta", "response.audio_transcript.delta"):
+            delta = getattr(event, "delta", "")
+            if delta:
+                self._transcript_chunks.append(delta)
+            return False
+        if etype == "error":
+            err = getattr(event, "error", None)
+            code = getattr(err, "code", None) or "realtime_error"
+            msg = getattr(err, "message", None) or str(err or "Realtime error")
+            raise RuntimeError(f"OpenAI Realtime TTS error ({code}): {msg}")
+        if etype == "response.done":
+            resp = getattr(event, "response", None)
+            self._capture_usage(getattr(resp, "usage", None))
+            status = getattr(resp, "status", None)
+            if status not in (None, "completed"):
+                details = getattr(resp, "status_details", None)
+                reason = getattr(details, "reason", None) or status
+                raise RuntimeError(f"OpenAI Realtime TTS incomplete ({reason})")
+            self.done = True
+            return True
+        return False
+
+    def _capture_usage(self, usage: object | None) -> None:
+        if usage is None:
+            return
+        in_tok = _safe_nonneg_int(getattr(usage, "input_tokens", None))
+        out_tok = _safe_nonneg_int(getattr(usage, "output_tokens", None))
+        if in_tok is None and out_tok is None:
+            return
+        self.has_usage = True
+        self.input_tokens = in_tok or 0
+        self.output_tokens = out_tok or 0
+        in_det = getattr(usage, "input_token_details", None)
+        out_det = getattr(usage, "output_token_details", None)
+        self.cache_read_tokens = _safe_nonneg_int(getattr(in_det, "cached_tokens", None)) or 0
+        self.audio_input_tokens = _safe_nonneg_int(getattr(in_det, "audio_tokens", None)) or 0
+        self.audio_output_tokens = _safe_nonneg_int(getattr(out_det, "audio_tokens", None))
+        self.text_output_tokens = _safe_nonneg_int(getattr(out_det, "text_tokens", None))
+
+    def pcm_bytes(self) -> bytes:
+        return b"".join(self._pcm_chunks)
+
+    def transcript(self) -> str:
+        return "".join(self._transcript_chunks).strip()
+
+
+def _pcm16_to_mp3(pcm_bytes: bytes) -> bytes:
+    if not pcm_bytes:
+        raise RuntimeError("OpenAI Realtime TTS returned empty audio")
+    from pydub import AudioSegment
+    seg = AudioSegment(
+        data=pcm_bytes,
+        sample_width=2,
+        frame_rate=_REALTIME_SAMPLE_RATE,
+        channels=1,
+    )
+    buf = io.BytesIO()
+    seg.export(buf, format="mp3")
+    mp3 = buf.getvalue()
+    if not mp3:
+        raise RuntimeError("OpenAI Realtime MP3 encode returned empty bytes")
+    return mp3
+
+
+async def _synth_tts1_async(text: str, voice: str) -> bytes:
     guard_model(_MODEL)
-    safe_voice = voice if voice in OPENAI_VOICES else DEFAULT_VOICE
     import openai
     client = openai.AsyncOpenAI(api_key=settings.OPENAI_API_KEY, timeout=30.0)  # Mục 12 (B4): bound a hung TTS call
     response = await client.audio.speech.create(
         model=_MODEL,
-        voice=safe_voice,        # type: ignore[arg-type]
+        voice=voice,        # type: ignore[arg-type]
         input=text,
         response_format="mp3",
     )
     return response.content
+
+
+async def _synth_realtime_with_usage(text: str, voice: str) -> TTSResult:
+    guard_model(REALTIME_MODEL)
+    import openai
+    client = openai.AsyncOpenAI(
+        api_key=settings.OPENAI_API_KEY, timeout=_REALTIME_TIMEOUT_SECONDS,
+    )
+    acc = _RealtimeStreamAccumulator()
+    payload = _realtime_response_payload(text, voice)
+
+    async def _run_ws() -> None:
+        async with client.realtime.connect(model=REALTIME_MODEL) as conn:
+            await conn.response.create(response=payload)
+            async for event in conn:
+                if acc.consume(event):
+                    break
+
+    await asyncio.wait_for(_run_ws(), timeout=_REALTIME_TIMEOUT_SECONDS)
+    mp3_bytes = await asyncio.to_thread(_pcm16_to_mp3, acc.pcm_bytes())
+    return TTSResult(
+        audio_bytes=mp3_bytes,
+        model=REALTIME_MODEL,
+        service="tts",
+        voice=voice,
+        input_tokens=acc.input_tokens,
+        output_tokens=acc.output_tokens,
+        cache_read_tokens=acc.cache_read_tokens,
+        audio_input_tokens=acc.audio_input_tokens,
+        audio_output_tokens=acc.audio_output_tokens,
+        text_output_tokens=acc.text_output_tokens,
+        has_usage=acc.has_usage,
+        transcript=acc.transcript(),
+    )
+
+
+def _synth_realtime_sync_with_usage(text: str, voice: str) -> TTSResult:
+    guard_model(REALTIME_MODEL)
+    import openai
+    client = openai.OpenAI(
+        api_key=settings.OPENAI_API_KEY, timeout=_REALTIME_TIMEOUT_SECONDS,
+    )
+    acc = _RealtimeStreamAccumulator()
+    payload = _realtime_response_payload(text, voice)
+    deadline = time.monotonic() + _REALTIME_TIMEOUT_SECONDS
+    with client.realtime.connect(model=REALTIME_MODEL) as conn:
+        conn.response.create(response=payload)
+        for event in conn:
+            if time.monotonic() > deadline:
+                raise TimeoutError("OpenAI Realtime TTS timed out")
+            if acc.consume(event):
+                break
+    mp3_bytes = _pcm16_to_mp3(acc.pcm_bytes())
+    return TTSResult(
+        audio_bytes=mp3_bytes,
+        model=REALTIME_MODEL,
+        service="tts",
+        voice=voice,
+        input_tokens=acc.input_tokens,
+        output_tokens=acc.output_tokens,
+        cache_read_tokens=acc.cache_read_tokens,
+        audio_input_tokens=acc.audio_input_tokens,
+        audio_output_tokens=acc.audio_output_tokens,
+        text_output_tokens=acc.text_output_tokens,
+        has_usage=acc.has_usage,
+        transcript=acc.transcript(),
+    )
+
+
+async def synthesize_mp3_with_usage(text: str, voice: str | None = None) -> TTSResult:
+    """Text → MP3 + usage metadata via the configured OpenAI TTS engine."""
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("question_tts")
+    engine = active_tts_engine()
+    if engine == "off":
+        raise TTSDisabledError("QUESTION_TTS_ENGINE is set to 'off'")
+    if not settings.OPENAI_API_KEY:
+        raise RuntimeError("OPENAI_API_KEY not configured — TTS unavailable")
+
+    resolved_voice = resolve_tts_voice(voice, engine=engine)
+    if engine == "openai_tts1":
+        audio = await _synth_tts1_async(text, resolved_voice)
+        return TTSResult(audio_bytes=audio, model=_MODEL, service="tts", voice=resolved_voice)
+
+    try:
+        return await _synth_realtime_with_usage(text, resolved_voice)
+    except Exception as exc:
+        if not getattr(settings, "QUESTION_TTS_FALLBACK_TTS1", False):
+            raise
+        try:
+            legacy_voice = resolve_tts_voice(voice, engine="openai_tts1")
+            audio = await _synth_tts1_async(text, legacy_voice)
+            logger.warning(
+                "[tts] realtime_fallback_tts1 err=%s", type(exc).__name__,
+            )
+            return TTSResult(audio_bytes=audio, model=_MODEL, service="tts", voice=legacy_voice)
+        except ModelRetiredError:
+            logger.warning("[tts] fallback_skipped_retired model=%s", _MODEL)
+            raise exc from None
+
+
+async def synthesize_mp3(text: str, voice: str = DEFAULT_VOICE) -> bytes:
+    """Text → mp3 bytes via OpenAI TTS. Raises RuntimeError if no key configured.
+    This is the SINGLE synth path — /tts awaits it too."""
+    return (await synthesize_mp3_with_usage(text, voice)).audio_bytes
 
 
 def _engine_tag(engine: str) -> str:
@@ -83,6 +372,8 @@ def _engine_tag(engine: str) -> str:
         # belong here. Bump KOKORO_MODEL_TAG on a model upgrade so old clips are
         # re-rendered at fresh paths instead of silently mixing two voices.
         return f"kokoro-{KOKORO_MODEL_TAG}-{_POST_TAG}"
+    if engine in (REALTIME_ENGINE, REALTIME_MODEL):
+        return f"{_REALTIME_ACCENT_TAG}-{_POST_TAG}"
     return f"{_ACCENT_TAG}-{_POST_TAG}"   # pad version in the key → padded audio at new paths
 
 
@@ -180,7 +471,7 @@ async def get_or_create_audio(text: str, voice: str = DEFAULT_VOICE) -> tuple[st
 # pool), so both engines use blocking calls here — no event-loop blocking.
 
 ELEVENLABS_MODEL_DEFAULT = "eleven_multilingual_v2"
-VALID_ENGINES = ("openai", "elevenlabs")
+VALID_ENGINES = ("openai", REALTIME_ENGINE, "elevenlabs")
 
 
 def _synth_openai_sync(text: str, voice: str = DEFAULT_VOICE) -> bytes:
@@ -299,7 +590,7 @@ def synth_sync(
     *,
     feature: str = "vocab_tts",
 ) -> bytes:
-    """Engine-dispatch (sync). engine='openai' (default) | 'elevenlabs' | 'kokoro'."""
+    """Engine-dispatch (sync). engine='openai' | 'openai_realtime' | 'elevenlabs' | 'kokoro'."""
     if engine == "elevenlabs":
         data = _synth_elevenlabs_sync(text)
         ai_usage_logger.log_tts(
@@ -315,6 +606,30 @@ def synth_sync(
         return data
     if engine == "kokoro":
         return _synth_kokoro_sync(text, voice)
+    if engine in (REALTIME_ENGINE, REALTIME_MODEL):
+        from services.rate_limit import enforce_ai_kill_switch
+        enforce_ai_kill_switch("question_tts")
+        if not settings.OPENAI_API_KEY:
+            raise RuntimeError("OPENAI_API_KEY not configured")
+        resolved_voice = resolve_tts_voice(voice, engine=REALTIME_ENGINE)
+        res = _synth_realtime_sync_with_usage(text, resolved_voice)
+        ai_usage_logger.log_tts(
+            user_id=None,
+            session_id=None,
+            model=res.model,
+            text_chars=len(text),
+            input_tokens=res.input_tokens,
+            output_tokens=res.output_tokens,
+            cache_read_tokens=res.cache_read_tokens,
+            audio_input_tokens=res.audio_input_tokens,
+            audio_output_tokens=res.audio_output_tokens,
+            text_output_tokens=res.text_output_tokens,
+            has_usage=res.has_usage,
+            feature=feature,
+            operation="synthesize",
+            metadata={"voice": res.voice},
+        )
+        return res.audio_bytes
     data = _synth_openai_sync(text, voice)
     ai_usage_logger.log_tts(
         user_id=None,

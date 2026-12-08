@@ -498,7 +498,9 @@ def _single_voice_questions(qs: list[dict], topic_title: str,
     """
     if want <= 1:
         return None, [q for q in qs if _audio_matches(q, topic_title)]
-    groups: dict[str, list[dict]] = {"kokoro": [], "openai": [], "legacy": []}
+    groups: dict[str, list[dict]] = {
+        "kokoro": [], "openai_realtime": [], "openai": [], "legacy": [],
+    }
     for q in qs:
         provider = sqa.audio_provider(q, topic_title)
         if provider:
