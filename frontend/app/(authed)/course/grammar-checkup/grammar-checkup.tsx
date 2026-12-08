@@ -171,7 +171,7 @@ export function GrammarCheckup() {
           <button type="button" role="radio" className={length === 'FULL' ? 'is-selected' : ''} aria-checked={length === 'FULL'} onClick={() => setLength('FULL')}><strong>Chẩn đoán đầy đủ</strong><span>54 câu · có thể tạm dừng</span><small>34 câu diện rộng + 20 câu xác nhận</small></button>
         </div>
         <div className="gd-fields">
-          <label>Điểm xuất phát<select value={mode} onChange={(event) => setMode(event.target.value as 'ENTRY' | 'REVIEW')}><option value="ENTRY">Kiểm tra nền tảng phổ thông</option><option value="REVIEW">Ôn theo chương trình MASTER30</option></select></label>
+          <label>Điểm xuất phát<select value={mode} onChange={(event) => setMode(event.target.value as 'ENTRY' | 'REVIEW')}><option value="ENTRY">Kiểm tra nền tảng phổ thông</option><option value="REVIEW">Ôn theo chương trình ngữ pháp</option></select></label>
           <label>Hướng học<select value={module} onChange={(event) => setModule(event.target.value as 'GENERAL' | 'ACADEMIC')}><option value="GENERAL">Tiếng Anh tổng quát / IELTS chung</option><option value="ACADEMIC">IELTS Academic</option></select></label>
         </div>
         <div className="gd-note"><strong>Tự chấm phần trắc nghiệm.</strong> Bài tạo câu không tự chấm và chỉ xuất hiện khi giáo viên giao riêng.</div>
