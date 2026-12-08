@@ -22,6 +22,14 @@ type ImportResult = { dryRun: boolean; parsed: Record<string, unknown> | null; v
 type Action = null | { kind: 'delete' | 'exam' | 'lock'; row: Row };
 type Banner = null | { kind: 'success' | 'error' | 'info'; text: string };
 const PAGE_SIZE = 25;
+const READING_STATUS_LABEL: Record<string, string> = {
+  draft: 'Nháp',
+  published: 'Đã đăng',
+  archived: 'Đã lưu trữ',
+};
+const statusLabel = (status: string) => (
+  Object.hasOwn(READING_STATUS_LABEL, status) ? READING_STATUS_LABEL[status] : 'Không rõ trạng thái'
+);
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error || 'Lỗi không xác định');
 const previewRows = readingPreviewRows as (parsed: unknown, bundleSummary?: unknown) => Array<{ label: string; value: string }>;
 
@@ -92,9 +100,9 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
   const findCanonical = useCallback(async (targetLibrary: Exclude<Library, ''>, slug: string) => {
     const query = new URLSearchParams({ library: targetLibrary, identity: slug, limit: '1', offset: '0' });
     const data = normalizeReadingContentList(await window.api.get<unknown>(`/admin/reading/content?${query}`), { limit: 1, offset: 0 }) as { rows: Row[]; malformedCount: number; limit: number; offset: number; total: number } | null;
-    if (!data || data.malformedCount) throw new Error('Canonical readback không đúng contract.');
+    if (!data || data.malformedCount) throw new Error('Dữ liệu đọc lại từ máy chủ không đúng định dạng.');
     if (data.total === 0 && data.rows.length === 0) return null;
-    if (data.total !== 1 || data.rows.length !== 1 || data.rows[0].slug !== slug) throw new Error('Canonical readback trả identity không nhất quán.');
+    if (data.total !== 1 || data.rows.length !== 1 || data.rows[0].slug !== slug) throw new Error('Dữ liệu đọc lại từ máy chủ trả mã nội dung không nhất quán.');
     return data.rows[0];
   }, []);
 
@@ -149,7 +157,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
       const targetSlug = String(parsed.test_id || parsed.slug || '');
       if (!['l1_vocab', 'l2_skill', 'l3_test'].includes(targetLibrary) || !targetSlug) throw new Error('Không xác định được identity để đối chiếu sau lưu.');
       const canonical = await findCanonical(targetLibrary, targetSlug);
-      if (!canonical || canonical.id !== ack.committedId) throw new Error('Đã nhận ACK nhưng canonical readback chưa khớp; hãy tải lại trước khi thao tác tiếp.');
+      if (!canonical || canonical.id !== ack.committedId) throw new Error('Đã nhận xác nhận nhưng dữ liệu đọc lại chưa khớp; hãy tải lại trước khi thao tác tiếp.');
       resetImport();
       await load(library, offset, false);
       setBanner({ kind: 'success', text: `Đã ${ack.action === 'created' ? 'tạo' : 'cập nhật'} “${canonical.title}” và xác minh lại từ thư viện.` });
@@ -165,7 +173,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
         const next = !row.isPublic;
         if (!normalizeReadingVisibilityAck(await window.api.patch<unknown>(`/admin/reading/content/tests/${encodeURIComponent(row.slug)}/visibility`, { is_public: next }), row.slug, next)) throw new Error('ACK visibility không khớp.');
         const canonical = await findCanonical('l3_test', row.slug);
-        if (!canonical || canonical.isPublic !== next) throw new Error('Canonical readback chưa phản ánh visibility.');
+        if (!canonical || canonical.isPublic !== next) throw new Error('Dữ liệu đọc lại chưa phản ánh trạng thái hiển thị.');
         setBanner({ kind: 'success', text: next ? 'Đã mở đề công khai trên web.' : 'Đã ẩn đề khỏi kho tự luyện.' });
       } else if (action.kind === 'lock') {
         const next = !row.locked;
@@ -175,7 +183,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
         if (next) { setAction(null); setBanner({ kind: 'info', text: credential }); }
         try {
           const canonical = await findCanonical('l3_test', row.slug);
-          if (!canonical || canonical.locked !== next) throw new Error('Canonical readback chưa phản ánh trạng thái khóa.');
+          if (!canonical || canonical.locked !== next) throw new Error('Dữ liệu đọc lại chưa phản ánh trạng thái khóa.');
         } catch (error) {
           if (!next) throw error;
           setBanner({ kind: 'info', text: `${credential} Đã nhận ACK nhưng chưa đọc lại được trạng thái canonical (${messageOf(error)}). Hãy lưu mật khẩu rồi làm mới thư viện.` });
@@ -186,8 +194,8 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
         const ack = normalizeDeleteAck(await window.api.delete<unknown>(row.library === 'l3_test' ? `/admin/reading/content/tests/${encodeURIComponent(row.slug)}` : `/admin/reading/content/passages/${encodeURIComponent(row.slug)}`), row);
         if (!ack) throw new Error('ACK xóa nội dung không khớp identity.');
         const canonical = await findCanonical(row.library as Exclude<Library, ''>, row.slug);
-        if (ack.action === 'archived' ? canonical?.status !== 'archived' : canonical !== null) throw new Error('Canonical readback chưa xác nhận kết quả xóa/archive.');
-        setBanner({ kind: 'success', text: ack.action === 'archived' ? `Đã archive; giữ nguyên ${ack.attemptsPreserved} lượt làm bài.` : 'Đã xóa nội dung khỏi thư viện.' });
+        if (ack.action === 'archived' ? canonical?.status !== 'archived' : canonical !== null) throw new Error('Dữ liệu đọc lại chưa xác nhận kết quả xóa/lưu trữ.');
+        setBanner({ kind: 'success', text: ack.action === 'archived' ? `Đã lưu trữ; giữ nguyên ${ack.attemptsPreserved} lượt làm bài.` : 'Đã xóa nội dung khỏi thư viện.' });
       }
       setAction(null); await load(library, offset, false);
     } catch (error) { setBanner({ kind: 'error', text: messageOf(error) }); }
@@ -205,7 +213,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
       let canonical: Row | null;
       try {
         canonical = await findCanonical('l3_test', shareRow.slug);
-        if (!canonical?.shareActive || canonical.shareExpiresAt !== ack.expiresAt) throw new Error('Canonical readback chưa xác nhận liên kết mới.');
+        if (!canonical?.shareActive || canonical.shareExpiresAt !== ack.expiresAt) throw new Error('Dữ liệu đọc lại chưa xác nhận liên kết mới.');
       } catch (error) {
         const warning = `Đã nhận ACK và tạo link mới, nhưng chưa đọc lại được trạng thái canonical (${messageOf(error)}). Hãy sao chép link rồi làm mới thư viện.`;
         setShareReadbackWarning(warning);
@@ -224,7 +232,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
     try {
       if (!normalizeShareAck(await window.api.post<unknown>(`/admin/reading/content/tests/${encodeURIComponent(shareRow.slug)}/share`, { revoke: true }), shareRow.slug, true)) throw new Error('ACK hủy liên kết không khớp.');
       const canonical = await findCanonical('l3_test', shareRow.slug);
-      if (!canonical || canonical.shareActive) throw new Error('Canonical readback chưa xác nhận hủy liên kết.');
+      if (!canonical || canonical.shareActive) throw new Error('Dữ liệu đọc lại chưa xác nhận hủy liên kết.');
       setShareUrl(''); setShareReadbackWarning(null); setShareRow(null); await load(library, offset, false);
       setBanner({ kind: 'success', text: 'Đã hủy liên kết; token cũ không còn quyền truy cập.' });
     } catch (error) { setBanner({ kind: 'error', text: messageOf(error) }); }
@@ -266,13 +274,13 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
     </section>
     )}
 
-    <section className="arc-library" aria-labelledby="arc-library-title"><div className="arc-section-head"><div><p>02 · Canonical library</p><h2 id="arc-library-title">Nội dung đã lưu</h2></div><button className="btn-secondary" type="button" disabled={loading || busy} onClick={() => void load(library, offset)}>{loading ? 'Đang tải…' : 'Làm mới'}</button></div>
+    <section className="arc-library" aria-labelledby="arc-library-title"><div className="arc-section-head"><div><p>02 · Thư viện nội dung</p><h2 id="arc-library-title">Nội dung đã lưu</h2></div><button className="btn-secondary" type="button" disabled={loading || busy} onClick={() => void load(library, offset)}>{loading ? 'Đang tải…' : 'Làm mới'}</button></div>
       <div className="arc-filters" role="tablist" aria-label="Lọc theo thư viện">{([['', 'Tất cả'], ['l1_vocab', 'L1 Vocab'], ['l2_skill', 'L2 Skill'], ['l3_test', 'L3 Test']] as [Library, string][]).map(([value, label]) => <button type="button" role="tab" aria-selected={library === value} key={value || 'all'} onClick={() => chooseLibrary(value)}>{label}</button>)}</div>
       {loadError && <div className="arc-read-error" role="alert"><strong>Không tải được thư viện.</strong><span>{loadError}</span></div>}
       {!!current?.malformed && <div className="arc-read-error is-warning" role="status">Đã loại {current.malformed} dòng sai contract; tổng từ server vẫn giữ nguyên.</div>}
       {loading && !current && <div className="arc-empty" role="status">Đang đọc thư viện…</div>}
       {current && !current.rows.length && <div className="arc-empty"><strong>Chưa có nội dung trong nhóm này</strong><span>{hideBulkImport ? 'Chạy script nhập trên máy chủ hoặc chuyển nhóm thư viện khác.' : 'Import file ở phía trên để bắt đầu.'}</span></div>}
-      {!!current?.rows.length && <div className="arc-table-wrap" role="region" aria-label="Bảng nội dung Reading" tabIndex={0}><table className="arc-table"><thead><tr><th>Nội dung</th><th>Thư viện</th><th>Trạng thái</th><th>Cập nhật</th><th>Thao tác</th></tr></thead><tbody>{current.rows.map((row) => <tr key={row.id}><td data-label="Nội dung"><strong>{row.title}</strong><code>{row.slug}</code><small>{[row.skillFocus, row.difficultyLevel].filter(Boolean).join(' · ') || 'Chưa có mô tả kỹ năng'}</small></td><td data-label="Thư viện"><span className="arc-library-pill">{READING_LIBRARY_LABEL[row.library]}</span>{row.library === 'l3_test' && <small>{row.isPublic ? 'Công khai trên web' : 'Đang ẩn'}</small>}</td><td data-label="Trạng thái"><span className={`adm-status-pill is-${row.status === 'published' ? 'live' : row.status === 'archived' ? 'failed' : 'new'}`}>{row.status}</span>{row.contentAuditStatus && <small title={row.contentAuditedAt ? `Audit ${formatReadingContentDate(row.contentAuditedAt)}` : undefined}>{['passed', 'passed_after_fix'].includes(row.contentAuditStatus) ? '✓ Nội dung đã audit' : '⚠ Audit cần xử lý'}</small>}{row.locked && <small>🔒 Có mật khẩu</small>}{row.shareActive && <small>🔗 Đang chia sẻ</small>}</td><td data-label="Cập nhật"><time dateTime={row.updatedAt || undefined}>{formatReadingContentDate(row.updatedAt)}</time></td><td data-label="Thao tác"><div className="arc-actions">{row.library === 'l3_test' ? <><a href={readingPreviewHref(row.slug, null, context)} target="_blank" rel="noreferrer">Xem trước</a><button type="button" disabled={busy} onClick={() => setAction({ kind: 'exam', row })}>{row.isPublic ? 'Ẩn khỏi web' : 'Mở công khai'}</button><button type="button" disabled={busy} onClick={() => setAction({ kind: 'lock', row })}>{row.locked ? 'Mở khóa' : 'Khóa'}</button><button type="button" disabled={busy} onClick={() => { setShareRow(row); setShareUrl(''); setShareReadbackWarning(null); }}>Chia sẻ</button></> : <a href={row.library === 'l1_vocab' ? `/reading/vocab/${encodeURIComponent(row.slug)}` : `/reading/skill/${encodeURIComponent(row.slug)}`} target="_blank" rel="noreferrer">Xem bài</a>}<button type="button" onClick={() => { if (!hideBulkImport) document.querySelector('.arc-import')?.scrollIntoView({ behavior: 'smooth' }); setBanner({ kind: 'info', text: hideBulkImport ? `Để cập nhật “${row.title}”, chạy lại script import theo ${row.library === 'l3_test' ? 'test_id' : 'slug'} (${row.slug}) trên máy chủ.` : `Để sửa “${row.title}”, import lại file cùng ${row.library === 'l3_test' ? 'test_id' : 'slug'}; backend sẽ cập nhật idempotent.` }); }}>Sửa</button><button className="is-danger" type="button" disabled={busy} onClick={() => setAction({ kind: 'delete', row })}>Xóa</button></div></td></tr>)}</tbody></table></div>}
+      {!!current?.rows.length && <div className="arc-table-wrap" role="region" aria-label="Bảng nội dung Reading" tabIndex={0}><table className="arc-table"><thead><tr><th>Nội dung</th><th>Thư viện</th><th>Trạng thái</th><th>Cập nhật</th><th>Thao tác</th></tr></thead><tbody>{current.rows.map((row) => <tr key={row.id}><td data-label="Nội dung"><strong>{row.title}</strong><code>{row.slug}</code><small>{[row.skillFocus, row.difficultyLevel].filter(Boolean).join(' · ') || 'Chưa có mô tả kỹ năng'}</small></td><td data-label="Thư viện"><span className="arc-library-pill">{READING_LIBRARY_LABEL[row.library]}</span>{row.library === 'l3_test' && <small>{row.isPublic ? 'Công khai trên web' : 'Đang ẩn'}</small>}</td><td data-label="Trạng thái"><span className={`adm-status-pill is-${row.status === 'published' ? 'live' : row.status === 'archived' ? 'failed' : 'new'}`}>{statusLabel(row.status)}</span>{row.contentAuditStatus && <small title={row.contentAuditedAt ? `Audit ${formatReadingContentDate(row.contentAuditedAt)}` : undefined}>{['passed', 'passed_after_fix'].includes(row.contentAuditStatus) ? '✓ Nội dung đã audit' : '⚠ Audit cần xử lý'}</small>}{row.locked && <small>🔒 Có mật khẩu</small>}{row.shareActive && <small>🔗 Đang chia sẻ</small>}</td><td data-label="Cập nhật"><time dateTime={row.updatedAt || undefined}>{formatReadingContentDate(row.updatedAt)}</time></td><td data-label="Thao tác"><div className="arc-actions">{row.library === 'l3_test' ? <><a href={readingPreviewHref(row.slug, null, context)} target="_blank" rel="noreferrer">Xem trước</a><button type="button" disabled={busy} onClick={() => setAction({ kind: 'exam', row })}>{row.isPublic ? 'Ẩn khỏi web' : 'Mở công khai'}</button><button type="button" disabled={busy} onClick={() => setAction({ kind: 'lock', row })}>{row.locked ? 'Mở khóa' : 'Khóa'}</button><button type="button" disabled={busy} onClick={() => { setShareRow(row); setShareUrl(''); setShareReadbackWarning(null); }}>Chia sẻ</button></> : <a href={row.library === 'l1_vocab' ? `/reading/vocab/${encodeURIComponent(row.slug)}` : `/reading/skill/${encodeURIComponent(row.slug)}`} target="_blank" rel="noreferrer">Xem bài</a>}<button type="button" onClick={() => { if (!hideBulkImport) document.querySelector('.arc-import')?.scrollIntoView({ behavior: 'smooth' }); setBanner({ kind: 'info', text: hideBulkImport ? `Để cập nhật “${row.title}”, chạy lại script import theo ${row.library === 'l3_test' ? 'test_id' : 'slug'} (${row.slug}) trên máy chủ.` : `Để sửa “${row.title}”, import lại file cùng ${row.library === 'l3_test' ? 'test_id' : 'slug'}; backend sẽ cập nhật idempotent.` }); }}>Sửa</button><button className="is-danger" type="button" disabled={busy} onClick={() => setAction({ kind: 'delete', row })}>Xóa</button></div></td></tr>)}</tbody></table></div>}
       {current && current.total > PAGE_SIZE && <nav className="arc-pagination" aria-label="Phân trang thư viện"><button type="button" disabled={loading || offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>← Trước</button><span>Trang {page}/{maxPage} · {current.total} nội dung</span><button type="button" disabled={loading || offset + PAGE_SIZE >= current.total} onClick={() => setOffset(offset + PAGE_SIZE)}>Sau →</button></nav>}
     </section>
 
