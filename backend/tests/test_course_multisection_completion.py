@@ -635,3 +635,24 @@ def test_writing_attempt_no_guard_and_broken_evidence_and_closed_review():
          patch.object(qs, "_archived_cohort_rows", return_value={}):
         found = qs._assignment_item_for_review("b-1", "u-1", "it-1")
     assert found is not None and found["id"] == "it-1"
+
+    # Codex R3: opened Attempt 2 unsubmitted at deadline still shows Attempt 1 graded result
+    att2_closed_item = {
+        **failed_item,
+        "mastery": {**failed_item["mastery"], "active_section_attempt_no": 2, "section_attempt_pending": True},
+    }
+    state_att2 = {
+        "quiz_questions": [{"qid": "q1", "prompt": "p", "explain": "e", "points": 1, "item_key": "k", "subtype": "s", "order": 1}],
+        "course_writing_submissions": [{
+            "id": "w-1", "class_assignment_item_id": "it-1", "attempt_no": 1,
+            "total": 12, "clean": 9, "graded_at": "2026-12-07T09:50:44Z",
+            "items": [{"qid": "q1", "ok": True, "answer": "a"}],
+        }],
+        "course_writing_drafts": [],
+    }
+    with patch.object(qs, "supabase_admin", _db(state_att2)), \
+         patch.object(qs, "_assignment_item_for_review", return_value=att2_closed_item), \
+         patch.object(qs, "_bank_meta_for_review_or_404", return_value={"id": "b-1", "meta": {}}), \
+         patch.object(qs, "_lab_assignment_open", return_value=False):
+        w_state = qs.course_writing_state(user_id="u-1", bank_id="b-1", assignment_item_id="it-1")
+    assert w_state["submitted"] is True and w_state["attempt_no"] == 1

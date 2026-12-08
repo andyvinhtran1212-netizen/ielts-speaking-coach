@@ -4078,6 +4078,17 @@ def course_writing_state(
         raise HTTPException(500, "Lỗi đọc phần tự luận. Vui lòng thử lại.") from None
 
     sub = rows[0] if rows else None
+    if item and not sub and attempt_no > 1:
+        completed_rows = [r for r in all_rows if not _writing_row_is_broken(r)]
+        if completed_rows:
+            timer = assignment_timer_state(item, {
+                "content_config": item.get("content_config") or {},
+                "due_at": item.get("due_at"),
+            })
+            if not _lab_assignment_open(bank_id, user_id, item) or (
+                    timer.get("is_timed") and timer.get("is_expired")):
+                sub = max(completed_rows, key=lambda r: int(r.get("attempt_no") or 1))
+                attempt_no = int(sub.get("attempt_no") or 1)
     complete_sub = bool(sub) and not _writing_row_is_broken(sub)
     # Bản nháp đọc khi chưa có bản chấm HOÀN TẤT. Dòng partial từng làm client
     # xoá localStorage sau POST; không đọc bản dự phòng server ở đây thì mở lại
