@@ -16,6 +16,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
 import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
 import { registerNavigationGuard } from '@/lib/navigation-guard';
+import { wordCardSavePayload } from '@/lib/review-vocab-save.mjs';
 import { useReviewVocabBank } from '@/lib/use-review-vocab-bank';
 import { VocabularyAudioButton } from '@/components/vocabulary-audio-button';
 import {
@@ -131,14 +132,7 @@ export function QuizRoom(props: QuizRoomProps) {
   const selectedCard = cardKey ? bank?.word_cards?.[cardKey] : null;
   const hasWordCards = Boolean(!area.grammar && bank?.word_cards && Object.keys(bank.word_cards).length > 0);
   const vocabBank = useReviewVocabBank(hasWordCards, props.ownerKey);
-  const selectedHeadword = typeof selectedCard?.headword === 'string' && selectedCard.headword.trim()
-    ? selectedCard.headword.trim()
-    : (cardKey?.trim() || '');
-  const selectedDefinitionVi = [selectedCard?.definition_vi, selectedCard?.gloss_vi, selectedCard?.definition_en]
-    .find((v): v is string => typeof v === 'string' && v.trim().length > 0)?.trim() || null;
-  const selectedContext = typeof selectedCard?.example === 'string' && selectedCard.example.trim()
-    ? selectedCard.example.trim()
-    : null;
+  const selectedCardSave = wordCardSavePayload(selectedCard, cardKey);
   const visibleReviews = wrongOnly ? props.reviewRows.filter((row) => row.wrongCount > 0) : props.reviewRows;
   const legacy = Boolean(bank?.managed && !bank.managed.isCurrent);
 
@@ -362,8 +356,8 @@ export function QuizRoom(props: QuizRoomProps) {
               <VocabularyAudioButton url={safeQuizLink(selectedCard.audio_headword)} say={selectedCard.headword || cardKey} label="Nghe phát âm" className="av-button av-button-secondary av-button-sm">Nghe phát âm</VocabularyAudioButton>
               <ReviewVocabSaveButton
                 bank={vocabBank}
-                entry={{ raw: selectedHeadword, headword: selectedHeadword, definitionVi: selectedDefinitionVi }}
-                contextSentence={selectedContext}
+                entry={selectedCardSave.entry}
+                contextSentence={selectedCardSave.contextSentence}
               />
             </div>
             {selectedCard.example ? <div><h3 className={styles.subheading}>Ví dụ</h3><p lang="en">{T(selectedCard.example)}</p></div> : null}

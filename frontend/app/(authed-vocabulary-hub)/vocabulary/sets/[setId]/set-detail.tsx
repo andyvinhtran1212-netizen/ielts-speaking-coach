@@ -5,6 +5,7 @@ import { useRef, useState } from 'react';
 import { postBrowserJsonAt } from '@/lib/browser-api';
 import { useReviewVocabBank } from '@/lib/use-review-vocab-bank';
 import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
+import { wordCardSavePayload } from '@/lib/review-vocab-save.mjs';
 import { VocabularyAccount, VocabularyNav, useVocabularyResource, useAlive, VocabError, modeLabels, messageOf, type StudyMode } from '@/components/vocabulary-workspace';
 import type { components } from '@/types/api';
 
@@ -52,7 +53,7 @@ function Detail({ setId, account }: { setId: string; account: string }) {
       })}</div></section>
       <section className="vs-stats" aria-label="Tiến độ của bộ"><div><strong>{set.progress?.filter(p => p.familiar).length || 0}</strong>Tự đánh giá nhớ</div><div><strong>{set.progress?.filter(p => p.recall_correct > 0).length || 0}</strong>Từ đã trả lời đúng</div><div><strong>{due}</strong>Từ đến hạn ôn</div></section>
       {due > 0 && <button disabled={busy || !!error} onClick={() => void start('flashcards', true)}>Ôn {due} từ đến hạn</button>}
-      <section className="vs-section"><h2>Các từ trong bộ</h2><ul className="vs-card-list">{cards.map(c => <li key={c.id}><div className="vs-word"><strong>{c.headword}</strong> <span className="vs-meta">{c.pronunciation} · {c.part_of_speech}{c.level ? ` · CEFR ${c.level}` : ''}</span><p>{c.gloss_vi || c.definition_en}</p>{c.example && <p className="vs-meta">{c.example}</p>}</div><ReviewVocabSaveButton bank={vocabBank} entry={{ raw: c.headword ?? '', headword: c.headword?.trim() || '', definitionVi: c.gloss_vi?.trim() || c.definition_en?.trim() || null }} contextSentence={c.example?.trim() || null} /><Link href={`/vocabulary?cat=${encodeURIComponent(c.category)}&slug=${encodeURIComponent(c.slug)}`}>Tra cứu</Link></li>)}</ul></section>
+      <section className="vs-section"><h2>Các từ trong bộ</h2><ul className="vs-card-list">{cards.map(c => { const save = wordCardSavePayload(c); return <li key={c.id}><div className="vs-word"><strong>{c.headword}</strong> <span className="vs-meta">{c.pronunciation} · {c.part_of_speech}{c.level ? ` · CEFR ${c.level}` : ''}</span><p>{c.gloss_vi || c.definition_en}</p>{c.example && <p className="vs-meta">{c.example}</p>}</div><ReviewVocabSaveButton bank={vocabBank} entry={save.entry} contextSentence={save.contextSentence} /><Link href={`/vocabulary?cat=${encodeURIComponent(c.category)}&slug=${encodeURIComponent(c.slug)}`}>Tra cứu</Link></li>; })}</ul></section>
     </>}
   </main>;
 }

@@ -408,12 +408,16 @@ it('saves words from set detail card list to the vocab bank and hides button whe
   });
 
   view.unmount();
-  api(async (url) => {
+  const denyTransport = api(async (url) => {
     if (url === '/api/vocabulary/bank/stats') throw Object.assign(new Error('Forbidden'), { status: 403 });
     return twoCardSet;
   });
   render(<VocabularySetDetail setId="set-1" />);
   await screen.findByText('Các từ trong bộ');
-  await act(async () => {});
+  await waitFor(() => expect(denyTransport.getWith).toHaveBeenCalledWith(
+    '/api/vocabulary/bank/stats',
+    undefined,
+    expect.objectContaining({ noRedirect: true }),
+  ));
   expect(screen.queryByRole('button', { name: /Lưu từ|sổ từ/ })).toBeNull();
 });
