@@ -135,7 +135,7 @@ function resetPreparation(st: State) {
 // ── Quyền ────────────────────────────────────────────────────────────────────
 
 /**
- * Khoá tab + thẻ mode theo quyền, và CHÈN biểu ngữ khoá vào panel.
+ * Khoá panel + thẻ mode theo quyền, và CHÈN biểu ngữ khoá vào panel.
  *
  * Biểu ngữ là phòng-thủ-nhiều-lớp: chặn bằng giao diện (mờ + không bấm được)
  * có thể đi vòng, nên panel vẫn phải tự nói rõ khi người dùng lọt vào.
