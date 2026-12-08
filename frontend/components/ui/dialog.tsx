@@ -3,7 +3,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 
 import { useDialogFocus } from '@/lib/use-dialog-focus';
-import '@/styles/av2/tokens.css';
 
 import styles from './dialog.module.css';
 import { cx } from './cx';
