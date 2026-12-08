@@ -160,7 +160,7 @@ const STATUS_CONFIG: Record<string, { text: string; pill: string; clickable: boo
   graded:    { text: '⏳ Đang duyệt', pill: 'pill-wait',  clickable: true  },
   reviewed:  { text: '⏳ Đang duyệt', pill: 'pill-wait',  clickable: true  },
   delivered: { text: '✓ Đã chấm',    pill: 'pill-green', clickable: true  },
-  failed:    { text: '⚠ Lỗi, liên hệ giáo viên', pill: 'pill-red', clickable: false },
+  failed:    { text: 'Chưa chấm được', pill: 'pill-amber', clickable: false },
   flagged:   { text: '⚠ Bị đánh dấu', pill: 'pill-amber', clickable: true  },
 };
 
@@ -791,6 +791,21 @@ function renderEssays(essays: any[], ps: PageState) {
       ? '<span class="essay-sp-badge" title="Bài tự luyện từ Kho đề">Tự luyện</span>'
       : '';
 
+    const isFailed = !e.is_flagged && e.status === 'failed';
+    const showFailedPromptBankAction = isFailed && Boolean(e.is_self_practice) && isPromptBankAvailable();
+    const failedNote = isFailed
+      ? '<p class="essay-card__failed-note">' +
+          (e.is_self_practice
+            ? 'Lần chấm này bị lỗi, không phải do bài của bạn. Nếu lượt chấm đã bị tính, hệ thống sẽ hoàn lại. Bạn có thể chọn đề khác trong Kho đề.'
+            : 'Lần chấm này bị lỗi, không phải do bài của bạn. Hãy nhắn giáo viên của bạn để được chấm lại.') +
+        '</p>' +
+        (showFailedPromptBankAction
+          ? '<div class="essay-card__failed-actions">' +
+              '<button type="button" class="essay-card__failed-action" data-failed-action="prompt-bank">Chọn từ Kho đề</button>' +
+            '</div>'
+          : '')
+      : '';
+
     const footerLeft = bandPill;
     const hasFooter = footerLeft || dlBtn || arrow;
 
@@ -805,6 +820,7 @@ function renderEssays(essays: any[], ps: PageState) {
           '</div>' +
         '</div>' +
         '<p class="text-sm text-gray-200 mb-2 line-clamp-2">' + escapeHtml(e.prompt_preview || '') + '</p>' +
+        failedNote +
         (hasFooter
           ? '<div class="flex items-center justify-between gap-2 mt-1">' +
               footerLeft +
@@ -817,6 +833,17 @@ function renderEssays(essays: any[], ps: PageState) {
 
   attachEssayCardClickListeners();
   attachEssayDownloadListeners();
+  attachEssayFailedPromptBankListeners();
+}
+
+function attachEssayFailedPromptBankListeners() {
+  const buttons = document.querySelectorAll<HTMLButtonElement>('#essays-list .essay-card__failed-action[data-failed-action="prompt-bank"]');
+  buttons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!isPromptBankAvailable()) return;
+      $('tab-prompt-bank')?.click();
+    });
+  });
 }
 
 function attachEssayCardClickListeners() {
@@ -1088,6 +1115,9 @@ async function loadPromptBank(api: any, ps: PageState, ms?: ModalState) {
     ps.allPrompts = normalizeWritingContentList('prompt', data);
     const enabled = Boolean(data && typeof data === 'object' && 'enabled' in data && data.enabled === true);
     syncPromptBankEntrypoints(enabled && ps.allPrompts.length > 0);
+    if (ps.allEssays.some((essay: any) => !essay?.is_flagged && essay?.status === 'failed' && essay?.is_self_practice)) {
+      renderEssays(ps.allEssays, ps);
+    }
     renderPromptBank(ps, ms);
     if (enabled && ps.allPrompts.length > 0 && !ps.selfPractice && !ps.selfPracticeLoading) {
       void fetchSelfPracticeEligibility($, ps).then((elig) => {
@@ -1103,6 +1133,9 @@ async function loadPromptBank(api: any, ps: PageState, ms?: ModalState) {
     if (ps.dead || ps.generation !== generation || request !== ps.promptRequest) return { items: [], enabled: false };
     ps.allPrompts = []; ps.pbRendered = false;
     syncPromptBankEntrypoints(false);
+    if (ps.allEssays.some((essay: any) => !essay?.is_flagged && essay?.status === 'failed' && essay?.is_self_practice)) {
+      renderEssays(ps.allEssays, ps);
+    }
     const list = $('pb-list');
     if (list) list.textContent = 'Không tải được kho đề. Vui lòng thử lại.';
     throw err;
