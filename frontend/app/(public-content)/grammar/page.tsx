@@ -213,7 +213,7 @@ export default function GrammarHomePage({
           <Suspense fallback={<BodySkeleton />}>
             <GrammarBody searchParams={searchParams} />
           </Suspense>
-          <CourseLinkLine href={coursesHref(undefined, { fallback: '/' }) ?? '/'} linkLabel="Xem các khoá học">
+          <CourseLinkLine href={coursesHref()} linkLabel="Xem các khoá học">
             Muốn học theo thứ tự? Wiki để tra cứu; khoá học sắp các điểm ngữ pháp theo thứ tự học, có bài tập sau mỗi bài.
           </CourseLinkLine>
         </main>

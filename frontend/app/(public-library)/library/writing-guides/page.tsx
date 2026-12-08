@@ -62,7 +62,7 @@ export default function WritingGuidesPage() {
       >
         <GuidesBody />
       </Suspense>
-      <CourseLinkLine href={coursesHref(undefined, { fallback: '/' }) ?? '/'} linkLabel="Xem các khoá học">
+      <CourseLinkLine href={coursesHref()} linkLabel="Xem các khoá học">
         Đọc ở đây là miễn phí. Muốn nộp bài để được chấm theo bốn tiêu chí, cần một khoá học.
       </CourseLinkLine>
     </div>

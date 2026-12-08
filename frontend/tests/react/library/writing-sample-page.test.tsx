@@ -243,11 +243,13 @@ describe('sections, links and offers (FR-016, FR-017, FR-018)', () => {
     ]);
   });
 
-  it('every reader sees "Tự viết đề này" with a secondary course link (no course/credit read API yet)', async () => {
+  it('hides "Xem các khoá học" while AVER_PUBLIC_COMMERCE is off and keeps /login (no fallback to /)', async () => {
+    delete process.env.AVER_PUBLIC_COMMERCE;
     await renderPage();
     const block = screen.getByTestId('write-block');
     expect(within(block).getByRole('heading', { name: 'Tự viết đề này và để AI chấm' })).toBeTruthy();
-    expect(within(block).getByRole('link', { name: 'Xem các khoá học' }).getAttribute('href')).toBe('/');
+    expect(within(block).queryByRole('link', { name: 'Xem các khoá học' })).toBeNull();
+    expect(within(block).getByRole('link', { name: 'Đã có khoá? Đăng nhập' }).getAttribute('href')).toBe('/login');
   });
 
   it('points "Xem các khoá học" to /courses when AVER_PUBLIC_COMMERCE=1 (K-D52-S022)', async () => {

@@ -266,7 +266,7 @@ export function ArticleShell({ article, source = '' }: { article: GrammarArticle
               ) : null}
 
               <ReadingBlock>
-                <CourseLinkLine href={coursesHref(undefined, { fallback: '/' }) ?? '/'} linkLabel="Xem các khoá học">
+                <CourseLinkLine href={coursesHref()} linkLabel="Xem các khoá học">
                   Đọc Grammar Wiki luôn miễn phí. Muốn có bài tập theo thứ tự và bài viết được chấm, cần một khoá học:
                 </CourseLinkLine>
               </ReadingBlock>

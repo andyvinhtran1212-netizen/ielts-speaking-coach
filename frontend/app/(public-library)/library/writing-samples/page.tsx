@@ -90,7 +90,7 @@ export default function WritingSamplesPage({ searchParams }: { searchParams: Sea
       <Suspense fallback={<WritingSamplesSkeleton />}>
         <ListBody searchParams={searchParams} />
       </Suspense>
-      <CourseLinkLine href={coursesHref(undefined, { fallback: '/' }) ?? '/'} linkLabel="Xem các khoá học">
+      <CourseLinkLine href={coursesHref()} linkLabel="Xem các khoá học">
         Muốn tự viết một đề và được chấm theo bốn tiêu chí? Việc này cần một khoá học.
       </CourseLinkLine>
     </div>
