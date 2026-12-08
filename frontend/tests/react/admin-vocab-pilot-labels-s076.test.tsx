@@ -92,6 +92,16 @@ describe('K-D52-S076 AdminVocabPilotMetrics Vietnamese labels', () => {
     }
     expect(within(table).getByText('80% độ chính xác')).toBeTruthy();
     expect(within(table).getByText('Chưa đủ dữ liệu độ chính xác')).toBeTruthy();
+    expect(screen.getByText('Hoàn tất bài học')).toBeTruthy();
+    expect(screen.getByText('Đã thử đủ bài tập của đúng phiên bản')).toBeTruthy();
+    expect(screen.getByText('Tỷ lệ hoàn tất')).toBeTruthy();
+    expect(screen.getByText('20 lượt làm trong cửa sổ')).toBeTruthy();
+    expect(screen.getAllByText('Có kiểm tra lại')).toHaveLength(2);
+    expect(screen.getAllByText('Tỷ lệ kiểm tra lại')).toHaveLength(2);
+    expect(screen.getAllByText('Độ chính xác')).toHaveLength(3);
+    expect(screen.getAllByText('Tỷ lệ tự tạo câu đúng')).toHaveLength(2);
+    expect(screen.getAllByText('0 lượt tự tạo câu')).toHaveLength(2);
+    expect(screen.getByText('Đã hoàn tất bài học')).toBeTruthy();
     expect(screen.getAllByText('Chỉ cohort đã đi hết toàn bộ cửa sổ')).toHaveLength(2);
     expect(screen.getByText(/Giữ nguyên trạng thái chưa có số liệu/)).toBeTruthy();
     expect(screen.getByText(/Cập nhật số liệu lúc/)).toBeTruthy();
@@ -104,6 +114,16 @@ describe('K-D52-S076 AdminVocabPilotMetrics Vietnamese labels', () => {
 
     // Replaced English headers/hints do not leak
     for (const replaced of [
+      'Có delayed check',
+      'Hoàn tất unit',
+      'Đã thử đủ task của version',
+      'Follow-up rate',
+      'Completion rate',
+      'Accuracy',
+      '20 attempts trong cửa sổ',
+      'Productive transfer',
+      '0 attempts tự tạo câu',
+      'Đã hoàn tất unit',
       'Delayed check khoảng ngày 7',
       'Retention check khoảng ngày 28',
       'Recommendation lifecycle',
