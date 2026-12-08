@@ -62,6 +62,8 @@ import styles from './assigned-v2.module.css';
 
 const CLASS_HREF = liveHref({ href: '/course/class', today: null });
 const ACTIVATE_HREF = liveHref({ href: '/activate', today: null });
+const PRACTICE_HREF = liveHref({ href: '/practice', today: '/speaking' }) ?? '/speaking';
+const LIBRARY_HREF = liveHref({ href: '/library', today: null });
 
 const OVERDUE_NOTE = 'Giáo viên vẫn nhận bài nộp trễ đến ngày ghi ở từng bài. Bài nộp sau hạn được ghi "Nộp trễ" kèm số ngày.';
 const REPRACTICE_NOTE = 'Bài trong khoá luyện lại không phải bài được giao: không có hạn nộp, không vào danh sách bài được giao. '
@@ -307,7 +309,11 @@ export function AssignedV2({ accountId }: { accountId: string }) {
         <p className={styles.empty}>
           Bạn chưa vào lớp nào. Bài được giao chỉ có ở lớp offline: giáo viên hoặc admin cấp mã để bạn vào khoá của lớp.
         </p>
-        {ACTIVATE_HREF ? <Button href={ACTIVATE_HREF} variant="secondary" size="sm">Nhập mã kích hoạt của lớp</Button> : null}
+        <div className={styles.actions}>
+          <Button href={PRACTICE_HREF} variant="primary" size="sm">Luyện tập</Button>
+          {LIBRARY_HREF ? <Button href={LIBRARY_HREF} variant="secondary" size="sm">Thư viện</Button> : null}
+          {ACTIVATE_HREF ? <Button href={ACTIVATE_HREF} variant="secondary" size="sm">Nhập mã kích hoạt của lớp</Button> : null}
+        </div>
       </section>
     );
   } else {

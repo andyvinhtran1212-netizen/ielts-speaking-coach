@@ -65,6 +65,12 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
     // Weighted completion across mini (1*2) + drill (0.5*1) = 2.5/3 = 83% (full skipped: null)
     expect(screen.getByText('83%')).toBeTruthy();
     expect(screen.getByText(/trong 3 bài đã nộp/)).toBeTruthy();
+    expect(screen.getByText('Loại bài cần luyện thêm')).toBeTruthy();
+    expect(screen.getByText(/Đây là loại bài có điểm trung bình thấp nhất/)).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Theo loại bài' })).toBeTruthy();
+    expect(screen.getByText('Không cộng vào điểm trung bình hoặc loại bài yếu nhất')).toBeTruthy();
+    expect(within(container.querySelector('.mode-table') as HTMLElement).getByRole('columnheader', { name: 'Loại bài' })).toBeTruthy();
+    expect(container.textContent).not.toMatch(/Dạng cần luyện thêm|Theo dạng bài|đúng điểm yếu/);
     expect(screen.getByText('bỏ dở')).toBeTruthy();
     expect(screen.getByText('đang làm')).toBeTruthy();
     expect(screen.getByText('<b>Perfect Mini</b>')).toBeTruthy();
@@ -259,6 +265,9 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
     const browseLink = await screen.findByRole('link', { name: /Kho bài nghe/ });
     expect(browseLink.textContent).toContain('Chép chính tả · Trắc nghiệm');
     expect(browseLink.textContent).not.toContain('mini_test');
+    const analyticsLink = screen.getByRole('link', { name: /Thống kê/ });
+    expect(analyticsLink.textContent).toContain('Điểm theo thời gian, kết quả theo loại bài và lượt làm gần đây.');
+    expect(analyticsLink.textContent).not.toMatch(/dạng câu hay sai|bẫy hay mắc/);
 
     cleanup();
     window.api.getWith = vi.fn(async () => ({

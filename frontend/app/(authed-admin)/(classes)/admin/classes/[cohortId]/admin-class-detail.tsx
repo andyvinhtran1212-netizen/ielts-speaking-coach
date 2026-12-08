@@ -8,6 +8,12 @@ import { ClassRepeatErrorsBlock, fetchTimedApiGet } from '@/components/admin/cla
 import { getAdminCourses } from '@/lib/admin-courses-api';
 import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
 import {
+  STUDENT_SEARCH_DEBOUNCE_MS,
+  STUDENT_SEARCH_LIMIT,
+  adminStudentsSearchPath,
+  mergeSelectedStudentOption,
+} from '@/lib/admin-student-search.mjs';
+import {
   latestSkillActivity,
   lessonDraft,
   normalizeCourseOptions,
@@ -123,6 +129,8 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
   const [cohortDraft, setCohortDraft] = useState<CohortDraft | null>(null);
   const [memberPicker, setMemberPicker] = useState(false);
   const [students, setStudents] = useState<StudentOption[]>([]);
+  const [studentSearch, setStudentSearch] = useState('');
+  const [studentsMatchCount, setStudentsMatchCount] = useState<number | null>(null);
   const [studentsLoading, setStudentsLoading] = useState(false);
   const [studentsError, setStudentsError] = useState('');
   const [selectedStudent, setSelectedStudent] = useState('');
@@ -149,6 +157,11 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
   const lessonsSequence = useRef(0);
   const progressSequence = useRef(0);
   const studentWorkSequence = useRef(0);
+  const studentSearchSequence = useRef(0);
+  const studentSearchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const selectedStudentRowRef = useRef<StudentOption | null>(null);
+  const scopeRef = useRef('');
+  scopeRef.current = `${profile.id}:${cohortId}`;
 
   const loadRepeatErrors = useCallback(async () => {
     repeatErrorsAbort.current?.abort();
@@ -248,6 +261,8 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
       repeatErrorsAbort.current?.abort();
       lessonsSequence.current += 1;
       progressSequence.current += 1;
+      studentSearchSequence.current += 1;
+      if (studentSearchTimer.current) { clearTimeout(studentSearchTimer.current); studentSearchTimer.current = null; }
     };
   }, [profile.id, cohortId, loadOverview, loadRepeatErrors]);
 
@@ -297,6 +312,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
   const summary = useMemo(() => rosterSummary(members), [members]);
   const course = courses.find((item) => item.id === roster?.cohort.course_id) || null;
   const selectedStudentRow = students.find((student) => student.id === selectedStudent) || null;
+  selectedStudentRowRef.current = selectedStudent ? (selectedStudentRow || selectedStudentRowRef.current) : null;
   const staleRoster = Boolean(rosterError && roster);
   const rosterShapeWarning = Boolean(roster && (roster.discarded_member_count > 0 || roster.member_count !== roster.members.length));
 
@@ -450,16 +466,57 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
     } finally { setBusy(false); }
   };
 
-  const openMemberPicker = async () => {
-    if (busy) return;
-    setMemberPicker(true); setStudentsLoading(true); setStudentsError(''); setSelectedStudent('');
+  const loadStudentOptions = async (searchTerm: string, requestId = ++studentSearchSequence.current) => {
+    const expectedScope = scopeRef.current;
+    setStudentsLoading(true);
+    setStudentsError('');
     try {
-      const value = await window.api.get<unknown>('/admin/students?limit=200');
+      const value = await window.api.get<unknown>(adminStudentsSearchPath(searchTerm));
+      if (requestId !== studentSearchSequence.current || scopeRef.current !== expectedScope) return;
       const normalized = normalizeStudentOptions(value) as StudentOption[] | null;
       if (!normalized) throw new Error('Dữ liệu danh sách học viên không đúng định dạng.');
-      setStudents(normalized);
-    } catch (caught) { setStudents([]); setStudentsError(messageOf(caught)); }
-    finally { setStudentsLoading(false); }
+      setStudentsMatchCount(normalized.length);
+      setStudents(mergeSelectedStudentOption(normalized, selectedStudentRowRef.current));
+    } catch (caught) {
+      if (requestId !== studentSearchSequence.current || scopeRef.current !== expectedScope) return;
+      setStudents(selectedStudentRowRef.current ? [selectedStudentRowRef.current] : []);
+      setStudentsMatchCount(null);
+      setStudentsError(messageOf(caught));
+    } finally {
+      if (requestId === studentSearchSequence.current && scopeRef.current === expectedScope) setStudentsLoading(false);
+    }
+  };
+
+  const closeMemberPicker = () => {
+    studentSearchSequence.current += 1;
+    if (studentSearchTimer.current) { clearTimeout(studentSearchTimer.current); studentSearchTimer.current = null; }
+    setMemberPicker(false);
+    setStudentsLoading(false);
+  };
+
+  const openMemberPicker = () => {
+    if (busy) return;
+    if (studentSearchTimer.current) { clearTimeout(studentSearchTimer.current); studentSearchTimer.current = null; }
+    setMemberPicker(true);
+    setStudentSearch('');
+    setSelectedStudent('');
+    selectedStudentRowRef.current = null;
+    setStudentsMatchCount(null);
+    void loadStudentOptions('');
+  };
+
+  const handleStudentSearchChange = (value: string) => {
+    setStudentSearch(value);
+    setStudentsError('');
+    setStudentsMatchCount(null);
+    if (studentSearchTimer.current) clearTimeout(studentSearchTimer.current);
+    const requestId = ++studentSearchSequence.current;
+    setStudentsLoading(true);
+    setStudents(selectedStudentRowRef.current ? [selectedStudentRowRef.current] : []);
+    studentSearchTimer.current = setTimeout(() => {
+      studentSearchTimer.current = null;
+      void loadStudentOptions(value, requestId);
+    }, STUDENT_SEARCH_DEBOUNCE_MS);
   };
 
   const addMember = async (event: FormEvent) => {
@@ -469,6 +526,9 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
     try {
       await window.api.post(`/admin/cohorts/${encodeURIComponent(cohortId)}/students`, { student_id: selectedStudent });
       const canonical = await loadOverview(true);
+      studentSearchSequence.current += 1;
+      if (studentSearchTimer.current) { clearTimeout(studentSearchTimer.current); studentSearchTimer.current = null; }
+      selectedStudentRowRef.current = null;
       setMemberPicker(false); setSelectedStudent(''); invalidateProgress();
       setBanner(canonical
         ? { kind: 'success', text: 'Đã thêm học viên vào lớp; các lớp đang học khác được giữ nguyên.' }
@@ -718,9 +778,30 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
         </form>
       </Dialog>
 
-      <Dialog open={memberPicker} title="Thêm học viên vào lớp" description="Thao tác này thêm một lớp đang học và không gỡ học viên khỏi các lớp khác. Tài khoản và mã truy cập không đổi." busy={busy} onClose={() => setMemberPicker(false)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setMemberPicker(false)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="submit" form="acx-member-form" disabled={busy || studentsLoading || !selectedStudent}>{busy ? 'Đang thêm…' : 'Thêm vào lớp'}</button></>}>
+      <Dialog open={memberPicker} title="Thêm học viên vào lớp" description="Thao tác này thêm một lớp đang học và không gỡ học viên khỏi các lớp khác. Tài khoản và mã truy cập không đổi." busy={busy} onClose={closeMemberPicker} actions={<><button className="adm-btn-secondary" type="button" onClick={closeMemberPicker} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="submit" form="acx-member-form" disabled={busy || studentsLoading || !selectedStudent}>{busy ? 'Đang thêm…' : 'Thêm vào lớp'}</button></>}>
         <form id="acx-member-form" className="acd-form" onSubmit={addMember}>
-          <Field label="Học viên" hint="Danh sách tối đa 200 hồ sơ; dùng Danh bạ học viên nếu cần tìm ngoài phạm vi này."><select autoFocus value={selectedStudent} onChange={(event) => { setSelectedStudent(event.target.value); setStudentsError(''); }} disabled={studentsLoading || busy}><option value="">{studentsLoading ? 'Đang tải…' : 'Chọn học viên'}</option>{students.map((student) => { const alreadyHere = student.cohorts.some((item) => item.id === cohortId); const names = student.cohorts.map((item) => item.name).filter(Boolean).join(', '); return <option key={student.id} value={student.id} disabled={alreadyHere}>{student.full_name} · {student.student_code}{alreadyHere ? ' · đã trong lớp' : names ? ` · đang học ${names}` : ''}{student.membership_lookup_failed || student.cohort_lookup_failed ? ' · ⚠ lớp chưa đọc đủ' : ''}</option>; })}</select></Field>
+          <Field label="Tìm theo tên hoặc mã">
+            <input
+              autoFocus
+              type="search"
+              placeholder="Nhập tên hoặc mã học viên…"
+              value={studentSearch}
+              onChange={(event) => handleStudentSearchChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  if (studentSearchTimer.current) {
+                    clearTimeout(studentSearchTimer.current);
+                    studentSearchTimer.current = null;
+                    void loadStudentOptions(studentSearch, ++studentSearchSequence.current);
+                  }
+                }
+              }}
+              disabled={busy}
+            />
+          </Field>
+          {studentsLoading ? <div className="acd-note" role="status">Đang tìm học viên…</div> : studentSearch.trim() && !studentsError && studentsMatchCount === 0 ? <div className="acd-note" role="status">Không tìm thấy học viên khớp từ khóa.</div> : null}
+          <Field label="Học viên" hint={studentsMatchCount != null && studentsMatchCount >= STUDENT_SEARCH_LIMIT ? `Hiển thị tối đa ${STUDENT_SEARCH_LIMIT} kết quả; nhập thêm ký tự ở trên để thu hẹp.` : 'Nhập tên hoặc mã ở trên để tìm ngoài 200 hồ sơ đầu.'}><select value={selectedStudent} onChange={(event) => { setSelectedStudent(event.target.value); setStudentsError(''); }} disabled={studentsLoading || busy}><option value="">{studentsLoading ? 'Đang tải…' : 'Chọn học viên'}</option>{students.map((student) => { const alreadyHere = student.cohorts.some((item) => item.id === cohortId); const names = student.cohorts.map((item) => item.name).filter(Boolean).join(', '); return <option key={student.id} value={student.id} disabled={alreadyHere}>{student.full_name} · {student.student_code}{alreadyHere ? ' · đã trong lớp' : names ? ` · đang học ${names}` : ''}{student.membership_lookup_failed || student.cohort_lookup_failed ? ' · ⚠ lớp chưa đọc đủ' : ''}</option>; })}</select></Field>
           {selectedStudentRow?.membership_lookup_failed || selectedStudentRow?.cohort_lookup_failed ? <div className="acd-warning">Không đọc được đầy đủ danh sách lớp hiện tại. Thao tác thêm vẫn an toàn và không gỡ lớp khác; hãy tải lại để xác nhận.</div> : null}
           {selectedStudentRow?.cohorts.length ? <div className="acd-note">Các lớp đang học sẽ được giữ nguyên: {selectedStudentRow.cohorts.map((item) => item.name || 'Lớp không đọc được tên').join(', ')}.</div> : null}
           {studentsError && <div className="acd-inline-error" role="alert">{studentsError}</div>}

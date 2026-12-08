@@ -971,6 +971,14 @@ One `.tsx` source-reading regex in `frontend/tests/admin-classes-progress.test.m
 |---|---|
 | `reading-test-next-behavior.test.mjs`: `assert.match(BEHAVIOR, /\[accountKey, module\]/)` | `reading-test-retry.test.tsx` renders `ReadingTestBehavior` across load failure -> `"Thử lại"` click (preserving `module=academic` and hiding raw error details), plus module filter switch and `authState.user` account switch verifying `AbortSignal.aborted` and stale late response isolation |
 
+## Speaking AI 3-Part test label replacement — 2026-12-07 (K-D52-S065)
+
+Under `K-D52-S065`, user-facing Speaking AI 3-Part labels on `/speaking`, `/result`, and `/speaking/full-test/result` changed from `"Full Test"` / `"IELTS Mock Test"` to `"Thi thử Speaking 3 Part (AI chấm)"` so learners can distinguish AI Speaking 3-part runs from the 4-skill human-examiner mock exam (`"Thi thử Full Test 4 kỹ năng"`). Archived retired HTML fixtures (`public/pages/speaking.html`, `full-test-result.html`) stay untouched; broken TSX source assertions over `page-shell.tsx` and `speaking-behavior.tsx` were retired (`TESTPOLICY-0057`) rather than replaced by new TSX regexes, and rendered DOM / start-error CTA recovery behavior is verified by React tests in `frontend/tests/react/speaking-fulltest-label-s065.test.tsx` and `frontend/tests/react/speaking-d023-next-step.test.tsx`.
+
+| Retired / updated source check | Replacement (renders the Next.js screen) |
+|---|---|
+| `speaking-shell-fidelity.test.mjs` (`Full Test`, `🏆 Bắt đầu Full Test` in `SHELL`), `speaking-copy.test.mjs` (`🏆 Bắt đầu Full Test` in `NEXT_SIDE`), `speaking-practice-results-ui.test.mjs` (`aria-label="Thông tin chế độ Full Test"` in `nextSpeaking`, plus moving shared orientation facts to `legacySpeaking`), `speaking-stats.test.mjs` (`MODE_BADGE.test_full.label`) | `speaking-fulltest-label-s065.test.tsx` renders `SpeakingShell`, `SpeakingBehavior`, `SpeakingStats`, and `FullTestResultBehavior`, asserting the 6 `SpeakingShell` orientation facts (`Luyện tập`, `Luyện từng Part`, `Ngay sau khi nói`, `Tổng kết cuối phiên`, `Khoảng 11–14 phút`, and `Thông tin chế độ Thi thử Speaking 3 Part (AI chấm)`), `#ft-start` initial and post-error recovery label, `test_full` vs 4-skill mock history badge, `TAB_DEFS`, and `FullTestResultBehavior` heading/`document.title` discrimination (`Kết quả Speaking` loading, `Kết quả Thi thử Speaking 3 Part (AI chấm)` for standalone AI, `Kết quả phần Speaking · Thi thử 4 kỹ năng` without `(AI chấm)` for sealed/released 4-skill mock); `speaking-d023-next-step.test.tsx` verifies `"↻ Làm lại Thi thử Speaking 3 Part (AI chấm)"` on `/result`; `tests-empty-open-exams.test.tsx` verifies `/tests` empty CTA |
+
 ## Speaking history Full Test link behavioral replacement — 2026-12-07 (K-D52-S016 / PR #3001)
 
 `frontend/tests/speaking-session-result-native-route.test.mjs` previously matched `href="/result?id=${encodeURIComponent(s.id)}"` in `speaking-stats.tsx` by regex. Under `K-D52-S016`, `speaking-stats.tsx` routes history rows via `resolveSpeakingHistoryAction` (`frontend/lib/speaking-stats.mjs`) so verified 3-part `test_full` chains link to `/speaking/full-test/result?session_id=<p1Id>`, legacy/incomplete `test_full` and single-part rows link to `/result?id=<id>`, and sealed 4-skill mock rows gate behind `Chờ công bố` -> `/tests/mock/result?sitting=...`. Per `TESTPOLICY-0057`, the `.tsx` href source regex was retired (retaining only the negative `/pages/result.html` guard) and replaced by pure unit + React DOM execution tests:
@@ -978,6 +986,58 @@ One `.tsx` source-reading regex in `frontend/tests/admin-classes-progress.test.m
 | Removed assertion | Replacement (executes `resolveSpeakingHistoryAction` & renders `SpeakingStats`) |
 |---|---|
 | `speaking-session-result-native-route.test.mjs`: `assert.match(STATS, /href="\/result\?id=\$\{encodeURIComponent\(s\.id\)\}"/)` | `frontend/tests/speaking-stats.test.mjs` (`buildFullTestP1Map`, `resolveSpeakingHistoryAction`), `frontend/tests/speaking-session-result-native-route.test.mjs` (direct `resolveSpeakingHistoryAction` assertions), and `frontend/tests/react/speaking-history-and-failed-row.test.tsx` (renders `<SpeakingShell /><SpeakingStats />` and verifies `#history-tbody` rendered anchor `href` values for `practice`, complete 3-part `test_full`, legacy/partial `test_full`, and sealed mock rows) |
+
+## Listening analytics mode-level label behavioral replacement — 2026-12-07 (K-D52-S070 / PR #3007)
+
+`frontend/tests/listening-analytics-next-behavior.test.mjs` previously matched two source-text strings (`Dạng cần luyện thêm` and `Không cộng vào điểm trung bình hoặc dạng yếu nhất`) inside `listening-analytics-behavior.tsx` by regex. Under `K-D52-S070`, those labels were aligned with the mode-level breakdown (`Loại bài cần luyện thêm`, `Theo loại bài`, `Không cộng vào điểm trung bình hoặc loại bài yếu nhất`). Per `TESTPOLICY-0057`, the two stale `.tsx` source regexes were removed and replaced by executable React rendering assertions in `frontend/tests/react/listening-w5b-behavior.test.tsx`:
+
+| Removed assertion | Replacement (renders `ListeningAnalyticsBehavior`) |
+|---|---|
+| `listening-analytics-next-behavior.test.mjs`: `assert.match(BEHAVIOR, /Dạng cần luyện thêm/)` | `listening-w5b-behavior.test.tsx` renders `ListeningAnalyticsBehavior` with `weakest_mode: 'drill'` and asserts `'Loại bài cần luyện thêm'`, weakest-mode explanation `'Đây là loại bài có điểm trung bình thấp nhất...'`, `'Theo loại bài'` table heading + `'Loại bài'` column header, and absence of `'Dạng cần luyện thêm'` / `'Theo dạng bài'` / `'đúng điểm yếu'` |
+| `listening-analytics-next-behavior.test.mjs`: `assert.match(BEHAVIOR, /Không cộng vào điểm trung bình hoặc dạng yếu nhất/)` | `listening-w5b-behavior.test.tsx` renders `ListeningAnalyticsBehavior` and asserts visible `'Không cộng vào điểm trung bình hoặc loại bài yếu nhất'` caption inside the report-only panel |
+
+## Quick Check naming alignment behavioral updates — 2026-12-07 (K-D52-S073 / D-052)
+
+`K-D52-S073` aligns learner-facing Quick Check naming across `/vocabulary/hub` and `/quiz` (`Quick Check`, replacing hyphenated `Quick-Check`, English `Mastery`, and `"Luyện tập"` back-button text in `quizAreaModel` / `QuizRoom` plus `"hiện có"` internal headings on `/vocabulary/hub`). Two existing test assertions were updated to match the intentional copy change without relaxing behavioral coverage (`TESTPOLICY-0057`), and new Vitest RTL assertions in `frontend/tests/react/vocab-quick-check-labels-s073.test.tsx` verify rendered output across `VocabularyHubBehavior`, `QuizPlayer` (gate/play/summary), and `QuizRoom`:
+
+| Test file | Updated expectation | Covered behavior |
+|---|---|---|
+| `frontend/tests/metadata-title-matches-legacy.test.mjs` | Added `'/pages/quiz.html': 'Quick Check'` to `TITLE_EQUALITY_EXCEPTIONS` (`archived pages/quiz.html` stays immutable) | Ensures `frontend/app/(authed-quiz-player)/quiz/page.tsx` exports `metadata.title === 'Quick Check'` instead of silent drift |
+| `frontend/tests/react/quiz-room.test.tsx` | Updated summary area-back link assertion from `'Về Luyện tập'` to `'Về Quick Check'` | Preserves exact `href="/vocabulary/practice"` and `return_to` `"Về bài giảng"` precedence assertions for `QuizRoom` |
+
+## Quiz progress unfiltered mixed route alignment — 2026-12-07 (K-D52-S075 / PR #3008 R2)
+
+`K-D52-S075` R2 aligns unfiltered/mixed `/quiz/progress` navigation (`COPY_BY_AREA.mixed` and `quizProgressChromeTab`) with `frontend/lib/route-registry.mjs:148` (`parent: '/grammar/exercises'`) instead of defaulting unfiltered or mixed (`grammar` + `course`) histories to `/vocabulary/practice` and `active="vocabulary"`. One existing assertion in `frontend/tests/react/quiz-progress-actions.test.tsx:165` (which tests mixed `course` + `grammar` + `vocab` mistakes with no `skill_area` param) was updated to match (`TESTPOLICY-0057`):
+
+| Test file | Updated expectation | Covered behavior |
+|---|---|---|
+| `frontend/tests/react/quiz-progress-actions.test.tsx` | Updated line 165 secondary CTA expectation from `'/vocabulary/practice'` to `'/grammar/exercises'` (`COPY_BY_AREA.mixed.practiceHref`) | Preserves primary retry button (`/quiz?bank=vocab-bank-2`), secondary `'Chọn bài luyện'` fallback, and Course/paused isolation |
+| `frontend/tests/quiz-progress-copy.test.mjs` & `quiz-progress-skill-area-s075.test.tsx` | Updated `quizProgressChromeTab('')` from `'vocabulary'` to `'grammar'` and added mixed (`grammar` + `course`), empty-payload, repeated `skill_area`, uppercase normalization, and `Suspense` fallback assertions | Verifies `mixed` routing to `/grammar/exercises`, `<aver-chrome active="grammar">`, and normalized `/api/quiz/progress?skill_area=grammar` requests |
+| `frontend/tests/vocab-practice-next-behavior.test.mjs` | Retired `.tsx` regex `/\/vocabulary\/practice/` on `quiz-progress-behavior.tsx` in favor of `quizProgressCopy('vocab')` (`backHref` / `practiceHref` = `'/vocabulary/practice'`) while retaining the `/pages/vocab-practice.html` guard | Preserves canonical `/vocabulary/practice` back/CTA navigation for `skill_area=vocab` alongside rendered DOM assertions in `quiz-progress-skill-area-s075.test.tsx` |
+
+## Admin student search picker behavioral replacement — 2026-12-08 (K-D52-S056 / PR #3013)
+
+`frontend/tests/sprint-18-1-ia.test.mjs` previously matched two `.tsx` source regexes in `admin-class-detail.tsx`: `<Field label="Học viên"[^>]*><select autoFocus value=\{selectedStudent\}/` and `window.api.get<unknown>('/admin/students?limit=200')`. Under `K-D52-S056`, the `"Thêm học viên vào lớp"` dialog adds a debounced `"Tìm theo tên hoặc mã"` search `<input autoFocus>` above `<Field label="Học viên">` and routes both initial and filtered lookups through `adminStudentsSearchPath(searchTerm)` (`frontend/lib/admin-student-search.mjs`). Per `TESTPOLICY-0057`, those two stale `.tsx` source regexes were retired (keeping `normalizeStudentOptions(value)` and `<Field label="Học viên"` coverage in `sprint-17-5-reassignment.test.mjs`) and replaced by executable pure + React DOM tests:
+
+| Removed assertion | Replacement (executes `adminStudentsSearchPath` & renders `AdminClassDetail` / `AdminWritingNew`) |
+|---|---|
+| `sprint-18-1-ia.test.mjs`: `assert.match(COHORTS_JS, /<Field label="Học viên"[^>]*><select autoFocus value=\{selectedStudent\}/)` and `assert.match(COHORTS_JS, /window\.api\.get<unknown>\('\/admin\/students\?limit=200'\)/)` | `frontend/tests/admin-student-search.test.mjs` (`adminStudentsSearchPath`, `mergeSelectedStudentOption`) and `frontend/tests/react/admin-student-search-s056.test.tsx` (renders `<AdminClassDetail />` & `<AdminWritingNew />`, asserts initial `GET /admin/students?limit=200`, dialog focus + search input preceding `<select>` `"Học viên"` bound to `selectedStudent`, disabled submit until selected, 250ms debounce + stale/A-before-B cancellation, `Enter` submit prevention, and strict-mode `getAllByLabelText(/Học viên/i)` uniqueness) |
+
+## Reading test/mini-test dynamic metadata & filter cleanup — 2026-12-07 (K-D52-S072)
+
+Under `K-D52-S072`, `/reading/test` and `/reading/mini-test` stopped hardcoding `"3 đoạn / 40 câu / 60 phút"` in `ReadingTestShell` / `ReadingTestBehavior` defaults (`positiveInteger(..., 3/40/60)`, `"Chọn đề và bắt đầu 60 phút"`) and removed the hardcoded disabled `<option value="general_training" disabled>General Training (sắp ra mắt)</option>` from `#filter-module` on both pages. Per `TESTPOLICY-0057`, the broken `.tsx` source regex assertions in `reading-test-next-behavior.test.mjs` and `reading-mini-test-next-behavior.test.mjs` were retired and replaced by unit tests in `frontend/tests/reading-test-meta.test.mjs` and rendered React DOM tests in `frontend/tests/react/reading-test-meta-s072.test.tsx`.
+
+| Retired source check | Replacement (executes `reading-test-meta.mjs` & renders `/reading/test` + `/reading/mini-test`) |
+|---|---|
+| `reading-test-next-behavior.test.mjs` (`positiveInteger(raw?.passage_count, 3)`, `total_questions, 40`, `time_limit_minutes, 60`, `value="general_training" disabled`), `reading-mini-test-next-behavior.test.mjs` (`positiveInteger` / `durationCounts = new Map` / `value="general_training" disabled`) | `frontend/tests/reading-test-meta.test.mjs` (`positiveReadingInt`, `summarizeReadingMeta`) + `frontend/tests/react/reading-test-meta-s072.test.tsx` asserting dynamic `#rv-structure-count` & `#rv-duration-count` across loading (`—`), mixed test metadata (`2–3 đoạn · 26–40 câu`, `40–60 phút`, missing `—` fallback), uniform 60-minute sets, mini-test duration ranges (`15–25 phút`), and `#filter-module` options (`['', 'academic']`, no disabled General Training option) |
+
+## Learner Vietnamese label cleanup (`Grammar Check-up`, `Assigned Grammar Lesson`, `Vocab Curated`) — 2026-12-07 (K-D52-S076)
+
+Under `K-D52-S076`, internal identifiers and snake_case/English labels (`priority.attribute_id`, `routeId`, `lesson.lesson_id`, `MASTER30 · {lesson}`, `{question.id} · {question.format_code}`, `"Reference Wiki"`, `"Vocab Curated"`, `"learning unit"`, `task.dimension`, and `result.mastery.state`) were replaced by shared Vietnamese labels in `frontend/lib/learning-labels.mjs`. Per `TESTPOLICY-0057`, the `"Reference Wiki"` and `"Vocab Curated vừa tạm đóng"` source checks in `vocab-curated-next-behavior.test.mjs` were retired and replaced by pure helper assertions (`frontend/tests/learning-labels.test.mjs`) and rendered React component tests (`frontend/tests/react/learning-labels-s076.test.tsx`).
+
+| Retired source check | Replacement (executes `learning-labels.mjs` & renders Grammar/Vocab routes) |
+|---|---|
+| `vocab-curated-next-behavior.test.mjs`: `assert.match(HOME_PAGE, /Reference Wiki/)` & `assert.match(LESSON, /Vocab Curated vừa tạm đóng/)` | `frontend/tests/learning-labels.test.mjs` (`vocabDimensionLabel`, `vocabDimensionReviewReason`, `vocabMasteryStateLabel`, `grammarLessonLabel`, `grammarLessonSourcesText`, `grammarQuestionFormatLabel`) + `frontend/tests/react/learning-labels-s076.test.tsx` asserting Vietnamese `"Từ điển từ vựng"` / `"← Kho từ vựng"` links, `"Bài 4 · Articles"`, absence of `M03`/`M09`/`route-m03-1`/`MASTER30 ·`/`M30-B04`/`B04-A1-01`/`usage_control`/`transfer_ready`/`Vocab Curated`/`learning unit`, and rendered Vietnamese labels + locked/error/503 states across `GrammarCheckup`, `ReviewRoute`, `AssignedGrammarLesson`, `VocabCuratedPage`, `VocabCuratedHome`, and `VocabUnitLesson` |
 
 ## Vocabulary fill-in return links behavioral replacement — 2026-12-07 (K-D52-S090)
 

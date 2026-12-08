@@ -1179,7 +1179,7 @@ export function SpeakingBehavior() {
         } catch (err: any) {
           if (st.dead) return;
           showStartError(errEl, err, st, 'full');
-          btn.disabled = false; btn.textContent = '🏆 Bắt đầu Full Test';
+          btn.disabled = false; btn.textContent = '🏆 Bắt đầu Thi thử Speaking 3 Part (AI chấm)';
         }
       });
 

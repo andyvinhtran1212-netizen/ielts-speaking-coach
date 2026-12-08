@@ -159,7 +159,7 @@ function ListBody({ list, filters }: { list: SpeakingList | null; filters: Filte
                 </ul>
               </>
             ) : null}
-            <a href={SPEAKING_PATH}>Xoá mọi bộ lọc</a>
+            <a href={SPEAKING_PATH}>Xóa bộ lọc</a>
           </div>
         )}
       />
@@ -178,7 +178,7 @@ function ListBody({ list, filters }: { list: SpeakingList | null; filters: Filte
         {list && list.total > 0 ? (
           <p className={styles.result} role="status">
             {list.total} đề{filtered ? ` · ${describeFilters(filters, topicLabel)}` : ''}
-            {filtered ? <> · <a href={SPEAKING_PATH}>Xoá bộ lọc</a></> : null}
+            {filtered ? <> · <a href={SPEAKING_PATH}>Xóa bộ lọc</a></> : null}
           </p>
         ) : null}
         {body}
