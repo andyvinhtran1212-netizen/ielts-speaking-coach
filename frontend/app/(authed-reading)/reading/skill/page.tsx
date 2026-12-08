@@ -1,4 +1,4 @@
-// Trang Skill Practice trên Next — `/reading/skill`.
+// Trang Luyện theo dạng trên Next — `/reading/skill`.
 import { Suspense } from 'react';
 import type { Metadata } from 'next';
 

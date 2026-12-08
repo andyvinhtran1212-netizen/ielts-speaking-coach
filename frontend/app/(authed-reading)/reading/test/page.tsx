@@ -1,4 +1,4 @@
-// Trang Full Tests trên Next — `/reading/test`.
+// Trang Đề đầy đủ trên Next — `/reading/test`.
 import type { Metadata } from 'next';
 
 import { ReadingTestBehavior } from './reading-test-behavior';
