@@ -79,13 +79,14 @@ afterEach(() => {
 });
 
 describe('speakingPracticeOffer', () => {
-  it('distinguishes guest, practice, buy, and no-course offers cleanly', () => {
+  it('distinguishes guest, practice, buy, no-course, and unknown offers cleanly', () => {
     expect(speakingPracticeOffer(null)).toBe('guest');
-    expect(speakingPracticeOffer({ signedIn: false, hasCourse: true, creditsLeft: 3 })).toBe('guest');
-    expect(speakingPracticeOffer({ signedIn: true, hasLegacySpeakingPermission: true, hasCourse: false, creditsLeft: 0 })).toBe('practice');
-    expect(speakingPracticeOffer({ signedIn: true, hasCourse: true, creditsLeft: 2 })).toBe('practice');
-    expect(speakingPracticeOffer({ signedIn: true, hasCourse: true, creditsLeft: 0 })).toBe('buy');
-    expect(speakingPracticeOffer({ signedIn: true, hasCourse: false, creditsLeft: 5 })).toBe('no-course');
+    expect(speakingPracticeOffer({ signedIn: false, speakingCourseAccess: true, creditsLeft: 3 })).toBe('guest');
+    expect(speakingPracticeOffer({ signedIn: true, hasLegacySpeakingPermission: true, speakingCourseAccess: false, creditsLeft: 0 })).toBe('practice');
+    expect(speakingPracticeOffer({ signedIn: true, speakingCourseAccess: true, creditsLeft: 2 })).toBe('practice');
+    expect(speakingPracticeOffer({ signedIn: true, speakingCourseAccess: true, creditsLeft: 0 })).toBe('buy');
+    expect(speakingPracticeOffer({ signedIn: true, speakingCourseAccess: false, creditsLeft: 5 })).toBe('no-course');
+    expect(speakingPracticeOffer({ signedIn: true, speakingCourseAccess: true, creditsLeft: 3, readFailed: true })).toBe('unknown');
   });
 });
 
@@ -202,6 +203,43 @@ describe('SpeakingPracticeCta', () => {
     await waitFor(() => expect(finishB).not.toBeNull());
     finishB!({ items: [], credits: { total: 0, by_kind: { online: 0, class: 0 } } });
     expect(await screen.findByRole('link', { name: 'Xem tài khoản' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Luyện đề này' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Đã có khoá? Đăng nhập' })).toBeNull();
+  });
+
+  it('does not show "Luyện đề này" for an active non-Speaking course even when credits > 0', async () => {
+    authState.status = 'signed-in';
+    authState.user = { id: 'learner-writing', email: 'w@example.com' };
+    process.env.AVER_PUBLIC_COMMERCE = '1';
+    const getWith = vi.fn(async (path: string) => {
+      if (path === '/auth/me') return baseMe({ id: 'learner-writing', speaking_course_access: false });
+      if (path === '/api/me/courses') return activeCourses(4);
+      throw new Error(`Unexpected path: ${path}`);
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
+
+    render(<SpeakingPracticeCta nextPath={NEXT_PATH} />);
+    await screen.findByText(/Việc này cần một khoá học/);
+    expect(screen.queryByRole('link', { name: 'Luyện đề này' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Xem các khoá' }).getAttribute('href')).toBe('/courses');
+    expect(screen.getByRole('link', { name: 'Xem tài khoản' }).getAttribute('href')).toBe('/account');
+    expect(screen.queryByRole('link', { name: 'Đã có khoá? Đăng nhập' })).toBeNull();
+  });
+
+  it('shows neutral /account fallback without false "hết lượt" or "cần khoá" on 500 error', async () => {
+    authState.status = 'signed-in';
+    authState.user = { id: 'learner-err', email: 'e@example.com' };
+    const getWith = vi.fn(async (path: string) => {
+      if (path === '/auth/me') return baseMe({ id: 'learner-err', speaking_course_access: true });
+      throw Object.assign(new Error('Server error'), { status: 500 });
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
+
+    render(<SpeakingPracticeCta nextPath={NEXT_PATH} />);
+    const account = await screen.findByRole('link', { name: 'Xem tài khoản' });
+    expect(account.getAttribute('href')).toBe('/account');
+    expect(screen.queryByText(/hết lượt chấm AI/)).toBeNull();
+    expect(screen.queryByText(/Việc này cần một khoá học/)).toBeNull();
     expect(screen.queryByRole('link', { name: 'Luyện đề này' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Đã có khoá? Đăng nhập' })).toBeNull();
   });

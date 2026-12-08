@@ -2,10 +2,10 @@
 
 // Course- and commerce-aware section 7 CTA on `/library/speaking/[slug]`
 // (K-D52-S018-SPEAKING). Keeps the public page free of server-side cookie
-// reads; once hydrated with a signed-in session, reads `/auth/me` (single-
-// flighted with LibraryFrame) and `/api/me/courses` (active entitlements +
-// usable `credits.total`) with `noRedirect: true` so expired sessions stay on
-// the public Library page as guests (LIBRARY-0061 FR-001).
+// reads; once hydrated with a signed-in session, reads `/auth/me`
+// (`speaking_course_access` + legacy permissions) and `/api/me/courses` (usable
+// `credits.total`) via `noRedirect: true` so expired sessions stay on the
+// public Library page as guests (LIBRARY-0061 FR-001).
 import { useEffect, useState } from 'react';
 
 import { normalizeMyCourses } from '@/lib/account-model.mjs';
@@ -18,20 +18,23 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from '../speaking.module.css';
 
-export type SpeakingOffer = 'guest' | 'practice' | 'buy' | 'no-course';
+export type SpeakingOffer = 'guest' | 'practice' | 'buy' | 'no-course' | 'unknown';
 
 export type SpeakingAccessInput = {
   signedIn?: boolean;
   hasLegacySpeakingPermission?: boolean;
-  hasCourse?: boolean;
+  speakingCourseAccess?: boolean;
   creditsLeft?: number | null;
+  readFailed?: boolean;
 } | null | undefined;
 
 export function speakingPracticeOffer(access: SpeakingAccessInput): SpeakingOffer {
   if (!access?.signedIn) return 'guest';
   if (access.hasLegacySpeakingPermission) return 'practice';
-  if (!access.hasCourse) return 'no-course';
-  return typeof access.creditsLeft === 'number' && access.creditsLeft > 0 ? 'practice' : 'buy';
+  if (access.readFailed) return 'unknown';
+  if (!access.speakingCourseAccess) return 'no-course';
+  if (typeof access.creditsLeft !== 'number') return 'unknown';
+  return access.creditsLeft > 0 ? 'practice' : 'buy';
 }
 
 type ResolvedState = {
@@ -86,18 +89,17 @@ export function SpeakingPracticeCta({ nextPath }: { nextPath: string }) {
       const courses = coursesResult.status === 'fulfilled'
         ? normalizeMyCourses(coursesResult.value)
         : null;
-      const hasCourse = Boolean(
-        courses
-        && (courses.online.some((c) => c.state === 'active') || courses.classes.some((c) => c.state === 'active')),
-      );
+      const speakingCourseAccess = ownMe?.is_active === true && ownMe?.speaking_course_access === true;
+      const readFailed = !ownMe || courses === null;
 
       setResolved({
         accountId,
         offer: speakingPracticeOffer({
           signedIn: true,
           hasLegacySpeakingPermission,
-          hasCourse,
+          speakingCourseAccess,
           creditsLeft: courses?.total ?? null,
+          readFailed,
         }),
       });
     })();
@@ -161,6 +163,20 @@ export function SpeakingPracticeCta({ nextPath }: { nextPath: string }) {
           ) : (
             <a href="/account" className={styles.primaryLink}>Xem tài khoản</a>
           )}
+        </p>
+      </>
+    );
+  }
+
+  if (offer === 'unknown') {
+    return (
+      <>
+        <p>
+          Bạn ghi âm câu trả lời của mình theo nhịp thi và AI chấm theo bốn tiêu chí Speaking, trích đúng câu bạn nói để
+          chỉ chỗ cần sửa. Video, lời thoại và ghi chú trên trang này luôn mở miễn phí.
+        </p>
+        <p className={styles.practiceActions}>
+          <a href="/account" className={styles.primaryLink}>Xem tài khoản</a>
         </p>
       </>
     );
