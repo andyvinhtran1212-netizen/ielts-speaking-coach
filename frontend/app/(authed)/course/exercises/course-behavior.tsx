@@ -16,6 +16,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
+import { fixLink } from '@/lib/fix-link-model.mjs';
 
 import { COURSE_TITLE, COURSE_TITLE_META, SAVE_NOTE_IDLE } from './course-copy';
 
@@ -104,7 +105,7 @@ export function CourseBehavior() {
     let pauseSectionTimers: () => void = () => {};
 
     (async () => {
-      const [{ createRunner, splitStem, md, esc, formatCourseExplanation, KEYS, DANG }, CW, RD, LD, PD, CR, apiReady] = await Promise.all([
+      const [{ createRunner, splitStem, md, esc, formatCourseExplanation, KEYS, DANG }, CW, RD, LD, PD, rawCR, apiReady] = await Promise.all([
         import(/* webpackIgnore: true */ '/js/course-runner.js' as any),
         import(/* webpackIgnore: true */ '/js/course-writing.js' as any),
         import(/* webpackIgnore: true */ '/js/course-reading.js' as any),
@@ -118,6 +119,13 @@ export function CourseBehavior() {
         ),
       ]);
       if (disposed) return;
+      const CR = {
+        ...rawCR,
+        renderReport: (data: any, opts: Record<string, any> = {}) => rawCR.renderReport(data, {
+          resolveAxisLink: (axis: string) => fixLink({ title: axis, code: axis }),
+          ...opts,
+        }),
+      };
       const api = apiReady ? window.api : null;
 
       const $ = (id: string) => document.getElementById(id);

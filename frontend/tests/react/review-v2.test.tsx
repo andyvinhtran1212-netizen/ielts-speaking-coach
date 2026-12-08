@@ -95,12 +95,18 @@ it('"Chỉ câu sai" keeps incorrect and blank, writes ?only=wrong, and the four
   serve({ review: readingReview() });
   const view = render(<V2><ReadingReviewWorkspace /></V2>);
   await screen.findByText('Reading T31');
-  // New tree without ?only=wrong opens on "Tất cả".
+  // New tree without ?only=wrong opens on "Tất cả" with 4 unique filter buttons (no duplicate wrong button, K-D52-S093).
   expect(card(view.container, 3)).not.toBeNull();
+  const filterGroup = within(screen.getByRole('group', { name: 'Lọc kết quả câu hỏi' }));
+  expect(filterGroup.getAllByRole('button').map((button) => button.textContent)).toEqual([
+    'Chỉ câu sai', 'Bỏ trống', 'Tất cả', 'Đúng',
+  ]);
+  expect(screen.queryByRole('button', { name: 'Cần xem lại' })).toBeNull();
   const toggle = screen.getByRole('button', { name: 'Chỉ câu sai' });
   expect(toggle.getAttribute('aria-pressed')).toBe('false');
   fireEvent.click(toggle);
   expect(toggle.getAttribute('aria-pressed')).toBe('true');
+  expect(filterGroup.getAllByRole('button').filter((button) => button.getAttribute('aria-pressed') === 'true')).toHaveLength(1);
   expect(card(view.container, 1)).not.toBeNull();
   expect(card(view.container, 2)).not.toBeNull();
   expect(card(view.container, 3)).toBeNull();

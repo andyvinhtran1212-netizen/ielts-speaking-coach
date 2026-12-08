@@ -6,9 +6,10 @@
 //   Listening GET /api/listening/overview
 //   Reading   GET /api/student/skill-hub?skill=reading
 //   Từ vựng   GET /api/quiz/progress?skill_area=vocab
+//   Grammar   GET /api/quiz/progress?skill_area=grammar
 // A band is printed only under the FR-077 rule (a graded Speaking session, a
-// delivered Writing essay, or a full Reading test that carries one). Listening
-// and Vocabulary attempts show "Đúng a trên b câu" (b > 0). Nothing
+// delivered Writing essay, or a full Reading test that carries one). Listening,
+// Vocabulary and Grammar attempts show "Đúng a trên b câu" (b > 0). Nothing
 // is guessed: no "0/0", no lone dash, no internal codes.
 import { normalizeSkillHub, resultCopy } from './skill-hub-model.mjs';
 
@@ -88,8 +89,8 @@ export function readingRow(raw) {
     : facts;
 }
 
-/** `GET /api/quiz/progress?skill_area=vocab` → row facts. */
-export function vocabRow(raw) {
+/** `GET /api/quiz/progress?skill_area=vocab|grammar` → row facts. */
+function quizProgressRow(raw) {
   if (!raw || typeof raw !== 'object' || !raw.totals || typeof raw.totals !== 'object') return null;
   const done = count(raw.totals.sessions);
   const sessions = Array.isArray(raw.recent_sessions) ? raw.recent_sessions : [];
@@ -99,6 +100,12 @@ export function vocabRow(raw) {
     result: latest ? `Đúng ${count(latest.total_correct)} trên ${count(latest.total_questions)} câu` : null,
   };
 }
+
+/** `GET /api/quiz/progress?skill_area=vocab` → row facts. */
+export const vocabRow = quizProgressRow;
+
+/** `GET /api/quiz/progress?skill_area=grammar` → row facts. */
+export const grammarRow = quizProgressRow;
 
 /** Saved goal from `/auth/me`, as the form's string values. */
 export function goalFromMe(me) {

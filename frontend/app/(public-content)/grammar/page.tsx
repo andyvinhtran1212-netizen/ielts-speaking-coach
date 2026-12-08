@@ -30,6 +30,7 @@ import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
 import { av2FontClass } from '@/styles/av2/fonts';
 import { CourseLinkLine } from '@/components/library/course-link-line';
+import { coursesHref } from '@/lib/public-commerce.mjs';
 import { splitTitle } from '@/lib/grammar-index-model.mjs';
 import { grammarArticleHref } from '@/lib/grammar-navigation-context.mjs';
 import { articleUrl } from './grammar-cards';
@@ -122,7 +123,7 @@ function HomeContent({
         }
         learning={<>
           <section className={learning.section}><p className={`section-head ${learning.sectionHead}`}>Không học lại từ đầu — học đúng chỗ cần</p><GrammarLearningDashboard /></section>
-          <section className={`gw-learning-actions ${learning.actions}`}><Link href="/grammar/roadmap"><span>01</span><strong>Lộ trình</strong><small>Xem thứ tự nền tảng → điểm yếu</small></Link><Link href="/grammar/exercises"><span>02</span><strong>Bài luyện</strong><small>Lọc theo chủ đề và trình độ</small></Link><Link href="/grammar/search?q=ielts"><span>03</span><strong>IELTS transfer</strong><small>Tìm bài dùng cho kỹ năng cụ thể</small></Link></section>
+          <section className={`gw-learning-actions ${learning.actions}`}><Link href="/grammar/roadmap"><span>01</span><strong>Lộ trình</strong><small>Xem thứ tự nền tảng → điểm yếu</small></Link><Link href="/grammar/exercises"><span>02</span><strong>Bài luyện</strong><small>Lọc theo chủ đề và trình độ</small></Link><Link href="/grammar/search?q=ielts"><span>03</span><strong>Ứng dụng vào IELTS</strong><small>Tìm bài dùng cho kỹ năng cụ thể</small></Link></section>
         </>}
       />
     </div>
@@ -212,7 +213,7 @@ export default function GrammarHomePage({
           <Suspense fallback={<BodySkeleton />}>
             <GrammarBody searchParams={searchParams} />
           </Suspense>
-          <CourseLinkLine href="/" linkLabel="Xem các khoá học">
+          <CourseLinkLine href={coursesHref()} linkLabel="Xem các khoá học">
             Muốn học theo thứ tự? Wiki để tra cứu; khoá học sắp các điểm ngữ pháp theo thứ tự học, có bài tập sau mỗi bài.
           </CourseLinkLine>
         </main>

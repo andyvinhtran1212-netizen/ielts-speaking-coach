@@ -43,7 +43,7 @@
   color: var(--av2-ink);
   font: inherit;
 }
-.searchInput::-webkit-search-cancel-button { display: none; } /* "Xoá" is the clear control */
+.searchInput::-webkit-search-cancel-button { display: none; } /* "Xóa" is the clear control */
 .clear {
   min-height: var(--av2-control-md);
   padding: 0 var(--av2-space-4);

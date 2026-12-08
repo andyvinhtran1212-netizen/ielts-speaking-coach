@@ -18,8 +18,8 @@ import { getSessionHistory } from '@/lib/session-api';
 import { destroyCharts, observeThemeFlip, renderCharts } from './speaking-charts';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import {
-  MODE_BADGE, buildFullTestP1Map, escHtml, fmtRelTime,
-  historyHasActiveFilters, resolveSpeakingHistoryAction, roundHalf,
+  buildFullTestP1Map, escHtml, fmtRelTime,
+  historyHasActiveFilters, modeBadgeForSession, resolveSpeakingHistoryAction, roundHalf,
 } from '@/lib/speaking-stats.mjs';
 
 const $ = (id: string) => document.getElementById(id);
@@ -135,7 +135,7 @@ function renderHistory(sessions: any[], total: number | undefined, st: HistorySt
               ? '<span class="text-xs px-3 py-1.5 rounded-lg font-medium" style="color:var(--av-text-muted);border:1px solid var(--av-border-subtle);cursor:default;">Chờ kết quả</span>'
               : `<a href="${escHtml(action.href)}" class="text-xs px-3 py-1.5 rounded-lg transition font-medium" style="color:var(--av-primary);border:1px solid var(--av-primary-border);">${escHtml(action.label)}</a>`;
       const mode = s.mode || 'practice';
-      const badge = (MODE_BADGE as any)[mode] || (MODE_BADGE as any).practice;
+      const badge = modeBadgeForSession(s);
       const modeBadge = `<span style="font-size:11px;padding:2px 8px;border-radius:999px;background:${badge.bg};color:${badge.fg};font-weight:600;">${badge.label || mode}</span>`;
       return `
             <tr class="session-row" style="border-bottom:1px solid var(--av-border-subtle);">

@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { OpenAlertToggle } from '@/components/courses/open-alert-toggle';
 import { Button, ChoiceGroup, Notice } from '@/components/ui';
+import { liveHref } from '@/components/ui/shell/learner-sections';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { fetchCatalogForViewer } from '@/lib/commerce-client';
 import { catalogCounts, courseRowLabel, courseRowState, formatViDate, formatVnd } from '@/lib/commerce-model.mjs';
@@ -24,8 +25,8 @@ import { coursesHref } from '@/lib/public-commerce.mjs';
 
 import styles from './courses.module.css';
 
-/** Where "Vào học" goes until G07's course hub `/course` is live. */
-const LEARN_HREF = '/home';
+/** Where "Vào học" goes once `/course` is live, with `/home` fallback. */
+const LEARN_HREF = liveHref({ href: '/course', today: '/home' }) ?? '/home';
 const ACTIVATE_PATH = '/activate';
 
 type ViewerRead =

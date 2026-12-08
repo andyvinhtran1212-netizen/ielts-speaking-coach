@@ -14,6 +14,10 @@ import {
   adminRouteFor,
   isHiddenImportRoute,
 } from '../lib/admin-nav-registry.mjs';
+import {
+  resolveInstructorTab,
+  syncInstructorTabSearch,
+} from '../lib/instructor-dashboard-model.mjs';
 
 const APP = fileURLToPath(new URL('../app/', import.meta.url));
 
@@ -136,6 +140,12 @@ describe('admin navigation registry', () => {
       ['Giao bài', '/instructor?tab=assign'],
       ['Chấm và duyệt bài', '/instructor?tab=grading'],
     ]);
+    assert.deepEqual(
+      INSTRUCTOR_NAV_ITEMS.map((i) => resolveInstructorTab(new URL(i.href, 'https://aver.invalid').search)),
+      ['roster', 'classes', 'roster', 'assign', 'grade'],
+    );
+    assert.equal(resolveInstructorTab('?tab=unknown'), 'roster');
+    assert.equal(syncInstructorTabSearch('?as_instructor=gv-1', 'classes'), '?as_instructor=gv-1&tab=classes');
   });
 
   it('never says "giảng viên", "thầy", "Đơn hàng", "bán" or "giá" (FR-014)', () => {

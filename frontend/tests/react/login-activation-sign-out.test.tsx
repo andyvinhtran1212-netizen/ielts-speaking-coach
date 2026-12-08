@@ -101,7 +101,7 @@ it('keeps sign-out unavailable while an activation is in flight', async () => {
     throw new Error(`unexpected ${url}`);
   });
   await openDialog();
-  fireEvent.change(screen.getByLabelText('Access Code'), { target: { value: 'IELTS-1' } });
+  fireEvent.change(screen.getByLabelText('Mã kích hoạt'), { target: { value: 'IELTS-1' } });
   fireEvent.click(screen.getByRole('button', { name: 'Kích hoạt' }));
   const signOutButton = await screen.findByRole('button', { name: 'Đăng xuất' });
   await waitFor(() => expect((signOutButton as HTMLButtonElement).disabled).toBe(true));

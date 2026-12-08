@@ -5,6 +5,9 @@ import { useSearchParams } from 'next/navigation';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { VocabularyAudioButton } from '@/components/vocabulary-audio-button';
+import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
+import { wordCardSavePayload } from '@/lib/review-vocab-save.mjs';
+import { useReviewVocabBank } from '@/lib/use-review-vocab-bank';
 import { useAuth } from '@/lib/auth/auth-provider';
 import {
   correctAnswerText,
@@ -677,6 +680,9 @@ export function QuizPlayer() {
   const progressPercent = progress.total ? Math.round((progress.mastered / progress.total) * 100) : 0;
   const visibleReviews = wrongOnly ? reviewRows.filter((row) => row.wrongCount > 0) : reviewRows;
   const selectedCard = cardKey ? bank?.word_cards?.[cardKey] : null;
+  const hasWordCards = Boolean(!area.grammar && bank?.word_cards && Object.keys(bank.word_cards).length > 0);
+  const legacyVocabBank = useReviewVocabBank(drill === false && hasWordCards, scopeRef.current?.accountId || user?.id || '');
+  const selectedCardSave = wordCardSavePayload(selectedCard, cardKey);
 
   if (!requestKey || !fresh || status === 'initial-loading' || drill === null) return <QuizPlayerLoading />;
 
@@ -755,7 +761,7 @@ export function QuizPlayer() {
 
         {phase === 'gate' ? (
           <section className="qz-gate" aria-labelledby="qz-gate-title">
-            <p className="qz-eyebrow">Quick-Check · Mastery</p>
+            <p className="qz-eyebrow">Quick Check · Tiến độ</p>
             {bank?.managed?.isCurrent ? <p className="qz-muted">Bản đã sửa</p> : null}
             <h1 id="qz-gate-title">{bank?.managed && !bank.managed.isCurrent ? 'Bài Grammar trước khi sửa' : progress.remaining > 0 ? 'Bài đang tạm dừng lượt mới' : area.grammar ? '🎉 Bạn đã nắm trọn vẹn các điểm ngữ pháp của bài này!' : '🎉 Bạn đã thuộc trọn vẹn bộ từ này!'}</h1>
             <p>{bank?.managed && !bank.managed.isCurrent ? 'Phần đã làm và tiến độ của bản này được giữ nguyên. Bạn có thể tiếp tục phần còn lại hoặc mở bản đã sửa như một lượt học riêng.' : progress.remaining > 0 ? 'Tiến độ đã có vẫn được giữ. Bạn có thể mở lại bài để kiểm tra khi lượt mới hoạt động trở lại.' : area.grammar ? 'Ôn tập lại để củng cố, hoặc làm lại từ đầu nếu muốn kiểm tra nghiêm ngặt lại toàn bộ bài.' : 'Ôn tập lại để củng cố trí nhớ, hoặc làm lại từ đầu nếu muốn kiểm tra nghiêm ngặt lại toàn bộ danh sách.'}</p>
@@ -772,7 +778,7 @@ export function QuizPlayer() {
 
         {phase === 'play' && question ? (
           <section aria-labelledby="qz-title">
-            <div className="qz-head"><h1 id="qz-title">{bank?.bank?.title || 'Quick-Check'}</h1><span className="qz-count">{area.progressPrefix}{progress.mastered}/{progress.total}</span></div>
+            <div className="qz-head"><h1 id="qz-title">{bank?.bank?.title || 'Quick Check'}</h1><span className="qz-count">{area.progressPrefix}{progress.mastered}/{progress.total}</span></div>
             {bank?.managed?.isCurrent ? <p className="qz-muted">Bản đã sửa</p> : null}
             {admissionRef.current?.review && bank?.managed ? <p role="status" className="qz-muted">Ôn tập: các câu trả lời trong lượt này không thay đổi tiến độ đã lưu.</p> : null}
             {bank?.managed && !bank.managed.isCurrent ? <p className="qz-muted">Bạn đang tiếp tục bản trước. Tiến độ được giữ riêng với <a href={quizCorrectedBankHref(bank.managed.currentBankId, area.lessonBackHref)}>bản đã sửa</a>.</p> : null}
@@ -829,7 +835,7 @@ export function QuizPlayer() {
 
         {phase === 'summary' && result ? (
           <section aria-labelledby="qz-summary-title">
-            <p className="qz-eyebrow">Quick-Check · Kết quả phiên</p>
+            <p className="qz-eyebrow">Quick Check · Kết quả phiên</p>
             <h1 ref={summaryHeadingRef} tabIndex={-1} id="qz-summary-title">🎉 Hoàn tất phiên!</h1>
             <div className="qz-result-tiles"><div><span>⏱ Thời gian</span><strong>{formatDuration(result.durationSeconds)}</strong></div><div><span>Số câu đã làm</span><strong>{result.totalQuestions}</strong></div><div><span>{area.masteredNoun}</span><strong>{result.mastered}<small>/{result.total}</small></strong></div></div>
             <article className="av-card qz-card"><h2>{cumulative ? 'Lượt này' : 'Hiệu suất'}</h2><div className="qz-result-row"><span>Độ chính xác</span><strong>{result.accuracy}%</strong></div><div className="qz-track"><div className="qz-bar" style={{ width: `${result.accuracy}%` }} /></div><div className="qz-result-row"><span>Đúng / Sai</span><span><b className="is-success">{result.totalCorrect}</b> · <b className="is-error">{result.totalWrong}</b></span></div>{cumulative ? <p className="qz-muted">Tính cả các lần trước trong bài này: đúng {cumulative.correct}, sai {cumulative.wrong}</p> : null}{result.hardest?.key && result.hardest.attempts > 1 ? <div className="qz-result-row"><span>{area.hardestNoun}</span><b>{displayItemKey(result.hardest.key, area.grammar)} · {result.hardest.attempts} lần</b></div> : null}</article>
@@ -861,7 +867,7 @@ export function QuizPlayer() {
         <div className="av-modal-backdrop qz-dialog" role="dialog" aria-modal="true" aria-labelledby="qz-card-title" onMouseDown={(event) => { if (event.target === event.currentTarget) setCardKey(null); }}>
           <div className="av-modal">
             <div className="av-modal-header"><div><p className="qz-eyebrow">Xem nhanh thẻ từ</p><h2 id="qz-card-title" className="av-modal-title">{selectedCard.headword || cardKey}</h2>{selectedCard.pronunciation || selectedCard.syllables ? <code className="qz-ipa">{selectedCard.pronunciation || selectedCard.syllables}</code> : null}</div><button ref={cardCloseRef} type="button" className="qz-dialog-close" aria-label="Đóng" onClick={() => setCardKey(null)}>×</button></div>
-            <div className="av-modal-body"><p className="qz-card-meta">{[selectedCard.part_of_speech, selectedCard.level, selectedCard.register].filter(Boolean).join(' · ')}</p>{selectedCard.definition_vi || selectedCard.gloss_vi ? <p className="qz-card-definition"><FormattedText value={selectedCard.definition_vi || selectedCard.gloss_vi} /></p> : null}{selectedCard.definition_en ? <p className="qz-card-definition-en"><FormattedText value={selectedCard.definition_en} /></p> : null}<VocabularyAudioButton url={safeQuizLink(selectedCard.audio_headword)} say={selectedCard.headword || cardKey} label="🔊 Nghe phát âm" className="av-button av-button-secondary av-button-sm">🔊 Nghe phát âm</VocabularyAudioButton>{selectedCard.example ? <div className="qz-example"><div><b>Ví dụ</b> <VocabularyAudioButton url={safeQuizLink(selectedCard.audio_example)} say={selectedCard.example} label="Nghe câu ví dụ" className="qz-inline-audio">🔊 Nghe</VocabularyAudioButton></div><p><FormattedText value={selectedCard.example} /></p></div> : null}{[['Cụm từ thường gặp', selectedCard.collocations], ['Đồng nghĩa', selectedCard.synonyms], ['Trái nghĩa', selectedCard.antonyms], ['Họ từ', selectedCard.word_family], ['Từ liên quan', selectedCard.related_words]].map(([label, value]) => { const rows = stringList(value); return rows.length ? <div className="qz-card-section" key={String(label)}><h3>{label}</h3><div className="qz-chips">{rows.map((row) => <span className="qz-chip" key={row}>{row}</span>)}</div></div> : null; })}{selectedCard.common_error ? <div className="qz-note is-warning"><b>⚠️ Lỗi thường gặp</b><p><FormattedText value={selectedCard.common_error} /></p></div> : null}{selectedCard.memory_hook ? <div className="qz-note is-tip"><b>💡 Mẹo ghi nhớ</b><p><FormattedText value={selectedCard.memory_hook} /></p></div> : null}</div>
+            <div className="av-modal-body"><p className="qz-card-meta">{[selectedCard.part_of_speech, selectedCard.level, selectedCard.register].filter(Boolean).join(' · ')}</p>{selectedCard.definition_vi || selectedCard.gloss_vi ? <p className="qz-card-definition"><FormattedText value={selectedCard.definition_vi || selectedCard.gloss_vi} /></p> : null}{selectedCard.definition_en ? <p className="qz-card-definition-en"><FormattedText value={selectedCard.definition_en} /></p> : null}<div className="qz-actions"><VocabularyAudioButton url={safeQuizLink(selectedCard.audio_headword)} say={selectedCard.headword || cardKey} label="🔊 Nghe phát âm" className="av-button av-button-secondary av-button-sm">🔊 Nghe phát âm</VocabularyAudioButton><ReviewVocabSaveButton bank={legacyVocabBank} entry={selectedCardSave.entry} contextSentence={selectedCardSave.contextSentence} /></div>{selectedCard.example ? <div className="qz-example"><div><b>Ví dụ</b> <VocabularyAudioButton url={safeQuizLink(selectedCard.audio_example)} say={selectedCard.example} label="Nghe câu ví dụ" className="qz-inline-audio">🔊 Nghe</VocabularyAudioButton></div><p><FormattedText value={selectedCard.example} /></p></div> : null}{[['Cụm từ thường gặp', selectedCard.collocations], ['Đồng nghĩa', selectedCard.synonyms], ['Trái nghĩa', selectedCard.antonyms], ['Họ từ', selectedCard.word_family], ['Từ liên quan', selectedCard.related_words]].map(([label, value]) => { const rows = stringList(value); return rows.length ? <div className="qz-card-section" key={String(label)}><h3>{label}</h3><div className="qz-chips">{rows.map((row) => <span className="qz-chip" key={row}>{row}</span>)}</div></div> : null; })}{selectedCard.common_error ? <div className="qz-note is-warning"><b>⚠️ Lỗi thường gặp</b><p><FormattedText value={selectedCard.common_error} /></p></div> : null}{selectedCard.memory_hook ? <div className="qz-note is-tip"><b>💡 Mẹo ghi nhớ</b><p><FormattedText value={selectedCard.memory_hook} /></p></div> : null}</div>
             <div className="av-modal-footer"><button type="button" className="av-button av-button-secondary" onClick={() => setCardKey(null)}>Đóng</button></div>
           </div>
         </div>

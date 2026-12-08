@@ -101,6 +101,7 @@ it('signed in: own states from the session read, one primary "Vào học", "Đă
   expect(list().getByText('Bạn đang học · còn 30 ngày')).toBeTruthy();
   const learn = screen.getAllByRole('link', { name: 'Vào học' });
   expect(learn).toHaveLength(2);
+  for (const link of learn) expect(link.getAttribute('href')).toBe('/course');
   expect(learn.filter((a) => /primary/.test(a.className))).toHaveLength(1);
   const [rowA, rowB, rowC] = rows();
   expect(/primary/.test(within(rowB).getByRole('link', { name: 'Vào học' }).className)).toBe(true);

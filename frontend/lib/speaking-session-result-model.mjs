@@ -44,6 +44,48 @@ const GRAMMAR_KEYWORDS = Object.freeze([
   ['complex-sentence', 'câu phức', ['complex sentence', 'subordinate', 'subordinating conjunction', 'relative clause', 'because', 'although', 'even though']],
 ]);
 
+// Strictly unambiguous grammar concepts/error labels for single-item matching
+// (no common English articles/auxiliaries/conjunctions like "the", "just", "try to").
+const GRAMMAR_LINK_CONCEPTS = Object.freeze([
+  ['articles', ['definite article', 'indefinite article', 'zero article', 'articles', 'article', 'mạo từ']],
+  ['present-perfect', ['present perfect', 'hiện tại hoàn thành']],
+  ['present-continuous', ['present continuous', 'present progressive', 'hiện tại tiếp diễn']],
+  ['present-simple', ['present simple', 'simple present', 'third person singular', 'hiện tại đơn']],
+  ['past-simple', ['past simple', 'simple past', 'past tense', 'quá khứ đơn']],
+  ['future-forms', ['future forms', 'future tense', 'future simple', 'thì tương lai']],
+  ['gerund-vs-infinitive', ['gerund or infinitive', 'gerund vs infinitive', 'gerund và infinitive', 'danh động từ và động từ nguyên mẫu']],
+  ['gerund', ['gerunds', 'gerund', 'danh động từ']],
+  ['bare-infinitive', ['bare infinitive', 'nguyên mẫu không to']],
+  ['infinitive', ['to-infinitive', 'to infinitive', 'infinitive', 'động từ nguyên mẫu']],
+  ['adjective-vs-adverb', ['adjective or adverb', 'adjective vs adverb', 'adjective instead of adverb', 'tính từ và trạng từ', 'tính từ hay trạng từ']],
+  ['adjectives', ['adjectives', 'adjective', 'tính từ']],
+  ['adverbs', ['adverbs', 'adverb', 'trạng từ']],
+  ['sentence-elements', ['subject-verb agreement', 'verb agreement', 'sentence elements', 'sentence element', 'hòa hợp chủ', 'hoà hợp chủ', 'chia động từ']],
+  ['countable-vs-uncountable', ['uncountable', 'countable', 'count noun', 'mass noun', 'danh từ đếm được', 'không đếm được']],
+  ['singular-vs-plural', ['singular verb', 'plural verb', 'singular', 'plural', 'số ít', 'số nhiều']],
+  ['compound-sentence', ['compound sentence', 'coordinating conjunction', 'run-on sentence', 'câu ghép']],
+  ['complex-sentence', ['complex sentence', 'subordinate clause', 'subordinating conjunction', 'relative clause', 'câu phức', 'mệnh đề quan hệ']],
+  ['preposition-errors', ['prepositions', 'preposition', 'giới từ']],
+]);
+
+const WORD_CHAR_RE = /[a-z0-9À-ỹđĐ]/;
+
+function hasWholePhrase(hay, phrase) {
+  const target = phrase.toLowerCase();
+  let from = 0;
+  while (from <= hay.length - target.length) {
+    const idx = hay.indexOf(target, from);
+    if (idx < 0) return false;
+    const before = idx > 0 ? hay[idx - 1] : '';
+    const after = idx + target.length < hay.length ? hay[idx + target.length] : '';
+    if ((!before || !WORD_CHAR_RE.test(before)) && (!after || !WORD_CHAR_RE.test(after))) {
+      return true;
+    }
+    from = idx + 1;
+  }
+  return false;
+}
+
 const GRAMMAR_META_FALLBACK = Object.freeze({
   articles: ['foundations', 'Articles (a / an / the)', 'Dùng đúng mạo từ trong mọi ngữ cảnh'],
   'present-perfect': ['tenses', 'Present Perfect', 'Hiện tại hoàn thành — cấu trúc, cách dùng và phân biệt với past simple'],
@@ -63,6 +105,7 @@ const GRAMMAR_META_FALLBACK = Object.freeze({
   'singular-vs-plural': ['foundations', 'Singular & Plural', 'Số ít và số nhiều — cách chia động từ cho đúng'],
   'compound-sentence': ['sentence-structures', 'Compound Sentence', 'Câu ghép — nối hai mệnh đề độc lập bằng coordinating conjunctions'],
   'complex-sentence': ['sentence-structures', 'Complex Sentence', 'Câu phức — mệnh đề chính và mệnh đề phụ thuộc'],
+  'preposition-errors': ['error-clinic', 'Lỗi dùng giới từ — Preposition Errors', 'Cách chọn giới từ đúng trong ngữ cảnh nói và viết'],
 });
 
 export function parseFeedback(raw) {
@@ -412,7 +455,12 @@ function responseCards(questions, responses, audioUrlMap) {
 
 function articleIndex(categoriesPayload) {
   const out = new Map();
-  for (const category of Array.isArray(categoriesPayload?.categories) ? categoriesPayload.categories : []) {
+  const categories = Array.isArray(categoriesPayload)
+    ? categoriesPayload
+    : Array.isArray(categoriesPayload?.categories)
+      ? categoriesPayload.categories
+      : [];
+  for (const category of categories) {
     for (const article of Array.isArray(category?.articles) ? category.articles : []) {
       if (!article?.slug) continue;
       out.set(String(article.slug), {
@@ -523,6 +571,64 @@ export function grammarResources(responses, categoriesPayload) {
   return scored.sort((a, b) => b.score - a.score).slice(0, 3);
 }
 
+/**
+ * Resolve one Grammar Wiki link for a plain-text grammar issue or teacher
+ * advice item without inventing unverified slugs (K-D52-S088).
+ * @param {string | Record<string, unknown>} input
+ * @param {unknown} [categoriesPayload]
+ */
+export function matchGrammarWikiLink(input, categoriesPayload = null) {
+  const index = articleIndex(categoriesPayload);
+  const spec = input && typeof input === 'object' ? input : { text: input };
+  const explicitSlug = String(spec.slug || spec.grammar_slug || '').trim();
+  const explicitCategory = String(spec.category || spec.grammar_category || '').trim();
+  const anchor = String(spec.anchor || '').trim();
+  if (explicitSlug || explicitCategory) {
+    if (!/^[a-z0-9-]+$/.test(explicitSlug) || !/^[a-z0-9-]+$/.test(explicitCategory)) return null;
+    const meta = index.get(explicitSlug) || fallbackMeta(explicitSlug);
+    if (!meta || meta.category !== explicitCategory) return null;
+    return {
+      slug: explicitSlug,
+      category: meta.category,
+      title: meta.title,
+      href: `/grammar/${encodeURIComponent(meta.category)}/${encodeURIComponent(explicitSlug)}`
+        + (anchor ? `#${encodeURIComponent(anchor)}` : ''),
+    };
+  }
+
+  const raw = String(spec.text || '').trim().toLowerCase();
+  if (!raw) return null;
+  let bestScore = 0;
+  let bestMatches = [];
+  for (const [slug, phrases] of GRAMMAR_LINK_CONCEPTS) {
+    let maxLen = 0;
+    let hits = 0;
+    for (const phrase of phrases) {
+      if (!hasWholePhrase(raw, phrase)) continue;
+      hits += 1;
+      if (phrase.length > maxLen) maxLen = phrase.length;
+    }
+    if (!hits) continue;
+    const meta = index.get(slug) || fallbackMeta(slug);
+    if (!meta) continue;
+    const score = maxLen * 100 + hits;
+    if (score > bestScore) {
+      bestScore = score;
+      bestMatches = [{ slug, meta }];
+    } else if (score === bestScore) {
+      bestMatches.push({ slug, meta });
+    }
+  }
+  if (bestMatches.length !== 1) return null;
+  const winner = bestMatches[0];
+  return {
+    slug: winner.slug,
+    category: winner.meta.category,
+    title: winner.meta.title,
+    href: `/grammar/${encodeURIComponent(winner.meta.category)}/${encodeURIComponent(winner.slug)}`,
+  };
+}
+
 export function buildSessionResult(session, categoriesPayload = null, audioItems = []) {
   const responses = Array.isArray(session?.responses) ? session.responses : [];
   const questions = Array.isArray(session?.questions) ? session.questions : [];
@@ -573,6 +679,7 @@ export function buildSessionResult(session, categoriesPayload = null, audioItems
     isCompleted,
     isPractice,
     isSealed,
+    isMockSitting: Boolean(session?.sitting_id),
     isClassTask,
     classTaskItemId,
     returnHref: isClassTask ? '/course/assigned' : '/speaking',
