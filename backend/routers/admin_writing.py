@@ -816,29 +816,38 @@ async def update_feedback(
     return resp
 
 
-def _read_confirmed_hide_subbands(essay_ids: list[str], *, requested: bool) -> bool:
-    """Read back persisted hide_subbands from writing_essays; fall back to requested."""
+def _read_confirmed_hide_subbands(essay_ids: list[str], *, requested: bool) -> bool | None:
+    """Read back persisted hide_subbands from writing_essays; return None if unverified."""
     if not essay_ids:
         return bool(requested)
     try:
         rows = (
             supabase_admin.table("writing_essays")
-            .select("hide_subbands")
+            .select("id, hide_subbands")
             .in_("id", essay_ids)
             .execute()
             .data
         )
-    except Exception:  # noqa: BLE001 — readback confirmation must never break a committed delivery
-        return bool(requested)
+    except Exception as exc:  # noqa: BLE001 — readback failure surfaces as unconfirmed (None)
+        _logger.warning("[writing-delivery] hide_subbands readback failed count=%d: %s", len(essay_ids), exc)
+        return None
     if not isinstance(rows, list):
-        return bool(requested)
-    flags = [
-        row["hide_subbands"]
+        _logger.warning("[writing-delivery] hide_subbands readback returned non-list count=%d", len(essay_ids))
+        return None
+    by_id = {
+        str(row["id"]): row["hide_subbands"]
         for row in rows
-        if isinstance(row, dict) and isinstance(row.get("hide_subbands"), bool)
-    ]
-    if not flags:
-        return bool(requested)
+        if isinstance(row, dict)
+        and row.get("id") is not None
+        and isinstance(row.get("hide_subbands"), bool)
+    }
+    if not all(eid in by_id for eid in essay_ids):
+        _logger.warning(
+            "[writing-delivery] hide_subbands readback incomplete expected=%d got=%d",
+            len(essay_ids), len(by_id),
+        )
+        return None
+    flags = [by_id[eid] for eid in essay_ids]
     return all(flags) if requested else any(flags)
 
 

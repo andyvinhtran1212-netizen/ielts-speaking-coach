@@ -2512,11 +2512,20 @@ _ALLOWED_QUALITATIVE_SCALAR_KEYS = frozenset({
 
 def _is_hidden_score_key(key: str) -> bool:
     import re
-    return bool(re.search(
-        r"(?i)(?:^|_)(?:band|score|grade|mark|percentile)(?:$|_|s$)|"
-        r"bandscore|band_score|overallband|pass2|trajectory|criteriafeedback",
-        str(key),
-    ))
+    raw = str(key)
+    snake = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", raw)
+    snake = re.sub(r"[^a-zA-Z0-9]+", "_", snake).strip("_").lower()
+    if any(
+        tok in {"band", "bands", "score", "scores", "grade", "grades", "mark", "marks", "percentile", "percentiles"}
+        for tok in snake.split("_")
+        if tok
+    ):
+        return True
+    compact = snake.replace("_", "")
+    return any(
+        sub in compact
+        for sub in ("bandscore", "overallband", "pass2", "trajectory", "criteriafeedback")
+    )
 
 
 def _strip_band_claims(text: object, *, empty_fallback: str = "") -> str:
@@ -2529,7 +2538,19 @@ def _strip_band_claims(text: object, *, empty_fallback: str = "") -> str:
     from services.writing_band_consistency import _SENTENCE_START, _WARNING, _as_sentence, _without_stale_claim
 
     _num = r"[0-9](?:[.,][05])?(?![.,]?\d|%)"
-    _sep = r"\s*(?:(?i:is|are|was|were|at|là|đạt|ở(?:\s*mức)?|khoảng|tầm)|[:=\-–—])?\s*"
+    _units = (
+        r"phút|câu|từ|đoạn|lần|ý|ngày|tháng|năm|giờ|giây|bài|chữ|dòng|mục|tiêu\s*chí|"
+        r"triệu|nghìn|ngàn|tỷ|tỉ|đồng|lỗi|ví\s*dụ|người|học\s*sinh|học\s*viên|thí\s*sinh|"
+        r"phần|tuần|thang|cặp|nhóm|mẫu|bước|cách|"
+        r"diem|điểm\s*(?:khác\s*biệt|chính|nổi\s*bật|yếu|mạnh|quan\s*trọng|cần|này|đó|nào|mới|cũ)|"
+        r"million|billion|thousand|percent|errors?|mistakes?|people|students?|cases?|"
+        r"points?|items?|minutes?|words?|sentences?|paragraphs?|ideas?|reasons?|examples?|times?|days?|months?|years?"
+    )
+    _sep = (
+        r"(?:[ \t]*[:=\-–—][ \t]*|"
+        r"[ \t]+(?i:is|are|was|were|at|là|đạt|ở(?:\s+mức)?|khoảng|tầm)\b(?:[ \t]*[:=\-–—][ \t]*|[ \t]+)|"
+        r"[ \t]+)"
+    )
     _criterion_labels = (
         r"(?:"
         r"(?i:\b(?:task\s*(?:response|achievement)|coherence(?:\s*(?:&|and)\s*cohesion)?|"
@@ -2537,54 +2558,51 @@ def _strip_band_claims(text: object, *, empty_fallback: str = "") -> str:
         r"grammar|vocabulary))|"
         r"(?i:(?<!\w)(?:ngữ\s*pháp|từ\s*vựng|mạch\s*lạc(?:\s*(?:&|và)\s*liên\s*kết)?|"
         r"liên\s*kết|(?:phản\s*hồi|đáp\s*ứng)\s*(?:yêu\s*cầu\s*)?đề\s*bài|"
-        r"hoàn\s*thành\s*nhiệm\s*vụ|điểm\s*tổng(?:\s*thể)?|tổng\s*điểm)(?!\w))|"
+        r"hoàn\s*thành\s*(?:nhiệm\s*vụ|yêu\s*cầu(?:\s*(?:của\s*)?đề\s*bài)?)|"
+        r"điểm\s*tổng(?:\s*thể)?|tổng\s*điểm)(?!\w))|"
         r"\b(?:TR|TA|CC|LR|GRA)\b"
         r")"
     )
     if _CRITERION_NL_COLLAPSE_RE is None:
         _CRITERION_NL_COLLAPSE_RE = re.compile(
-            r"(" + _criterion_labels + r"\s*(?:[:=\-–—]|(?i:is|are|was|were|là|đạt))?)"
-            r"[ \t]*\r?\n[ \t]*(?=\(?" + _num + r"\b)"
+            r"(" + _criterion_labels + r"(?:[ \t]*[:=\-–—]|[ \t]+(?i:is|are|was|were|là|đạt))?)"
+            r"(?:[ \t]*\r?\n){1,2}[ \t]*(?=\(?" + _num + r"(?!\)?[ \t]*(?:" + _units + r")\b)\b)"
         )
 
+    _quant_subjects_re = re.compile(
+        r"(?i:\b(?:doanh\s*thu|số\s*liệu|t[ỉỷ]\s*lệ|lượng|mức\s*tăng|sản\s*lượng|giá|chi\s*phí|"
+        r"nhiệt\s*độ|tuổi|thu\s*nhập|dân\s*số|revenue|figure|rate|sales|income|population)\b)"
+    )
     if _BLIND_BAND_MENTION_RE is None:
-        _units = (
-            r"phút|câu|từ|đoạn|lần|ý|ngày|tháng|năm|giờ|giây|bài|chữ|dòng|mục|tiêu\s*chí|"
-            r"triệu|nghìn|ngàn|tỷ|tỉ|đồng|lỗi|ví\s*dụ|người|học\s*sinh|học\s*viên|thí\s*sinh|"
-            r"phần|tuần|thang|cặp|nhóm|mẫu|bước|cách|"
-            r"diem|điểm\s*(?:khác\s*biệt|chính|nổi\s*bật|yếu|mạnh|quan\s*trọng|cần|này|đó|nào|mới|cũ)|"
-            r"million|billion|thousand|percent|errors?|mistakes?|people|students?|cases?|"
-            r"points?|items?|minutes?|words?|sentences?|paragraphs?|ideas?|reasons?|examples?|times?|days?|months?|years?"
+        _score_phrase = (
+            r"(?:"
+            r"(?i:\b(?:(?:ielts|overall|essay|writing|final)\s+)+(?:band(?:\s+score)?|score(?:s)?)|"
+            r"(?:ielts\s+)?overall\s+band(?:\s+score)?|"
+            r"\bband(?:\s+score)?|"
+            r"(?:you|your\s+essay|essay|this\s+essay)\s+scored|"
+            r"(?:^|(?<=[:;.\n]))[ \t]*(?:overall\s+)?score(?=[ \t]*[:=\-–—])|"
+            r"(?<!\w)(?:điểm(?:\s+(?:số|ielts|writing|tổng(?:\s+thể)?))?(?:\s+của\s+(?:bạn|em|học\s*viên|thí\s*sinh|bài\s*viết))?|"
+            r"tổng\s+điểm(?:\s+của\s+(?:bạn|em|học\s*viên|thí\s*sinh|bài\s*viết))?))"
+            r")"
         )
-        _quant_subjects_re = re.compile(
-            r"(?i:\b(?:doanh\s*thu|số\s*liệu|t[ỉỷ]\s*lệ|lượng|mức\s*tăng|sản\s*lượng|giá|chi\s*phí|"
-            r"nhiệt\s*độ|tuổi|thu\s*nhập|dân\s*số|revenue|figure|rate|sales|income|population)\b)"
+        _conn = (
+            r"(?:[ \t]*[:=\-–—][ \t]*|"
+            r"[ \t]+(?:(?i:score|is|are|was|were|around|at|of|là|đạt|ở(?:\s+mức)?|khoảng|tầm)\b(?:[ \t]*[:=\-–—][ \t]*|[ \t]+)){1,3}|"
+            r"[ \t]+)"
         )
         _BLIND_BAND_MENTION_RE = re.compile(
             r"(?:"
-            r"(?i:\b(?:(?:ielts|overall|essay|writing|final)\s*)+(?:band(?:\s*score)?|score(?:s)?)|"
-            r"(?:ielts\s*)?overall\s*band(?:\s*score)?|"
-            r"\bband(?:\s*score)?|"
-            r"(?:you|your\s+essay|essay|this\s+essay)\s+scored|"
-            r"(?:^|(?<=[:;.\n]))\s*(?:overall\s+)?score(?=\s*[:=\-–—])|"
-            r"(?<!\w)(?:điểm\s*(?:số|ielts|writing|tổng(?:\s*thể)?)|tổng\s*điểm))"
-            r"\s*(?:score\s*)?(?:is|are|was|were|around|at|of|là|đạt|ở(?:\s*mức)?|khoảng|tầm|=|:|[-–—]|\s){0,3}\s*\(?"
-            + _num + r"\)?"
+            + _score_phrase + _conn + r"\(?" + _num + r"(?!\)?[ \t]*(?:" + _units + r")\b)\)?"
             r"|"
-            r"(?i:(?<!\w)" + _num + r"\s*(?:/\s*9(?:[.,]0)?|(?:out\s+of|trên)\s*9(?:[.,]0)?|band(?:\s*score)?|"
+            r"(?i:(?<!\w)" + _num + r"[ \t]*(?:/[ \t]*9(?:[.,]0)?|(?:out\s+of|trên)[ \t]+9(?:[.,]0)?|band(?:\s+score)?|"
             r"điểm(?!\s*(?:khác\s*biệt|chính|nổi\s*bật|yếu|mạnh|quan\s*trọng|cần|này|đó|nào|mới|cũ|bổ\s*sung|đầu|cuối|lỗi|sai)\b))(?!\w))"
             r"|"
-            + _criterion_labels + _sep + r"\(?" + _num + r"\)?"
+            + _criterion_labels + _sep + r"\(?" + _num + r"(?!\)?[ \t]*(?:" + _units + r")\b)\)?"
             r"|"
-            r"(?P<quant_ambig>(?i:\b(?:(?:hiện\s+)?đạt(?:\s+mức)?|được|ở\s*mức|khoảng|tầm)\s*(?:là|:)?\s*"
+            r"(?P<quant_ambig>(?i:\b(?:(?:hiện\s+)?đạt(?:\s+mức)?|được|ở\s*mức|khoảng|tầm)(?:[ \t]*:[ \t]*|[ \t]+(?:là[ \t]+)?)"
             + _num + r"(?!\s*(?:" + _units + r")\b)"
-            r"(?=\s*(?:band\b|điểm(?:\s*số)?\b|overall\b|/9|nhé|ạ|nhỉ|em|bạn|đó\s*em|đấy|[.,;!?\n)]|$))))"
+            r"(?=[ \t]*(?:band\b|điểm(?:\s*số)?\b|overall\b|/9|nhé|ạ|nhỉ|em|bạn|đó\s*em|đấy|[.,;!?\n)]|$))))"
             r")"
-        )
-    else:
-        _quant_subjects_re = re.compile(
-            r"(?i:\b(?:doanh\s*thu|số\s*liệu|t[ỉỷ]\s*lệ|lượng|mức\s*tăng|sản\s*lượng|giá|chi\s*phí|"
-            r"nhiệt\s*độ|tuổi|thu\s*nhập|dân\s*số|revenue|figure|rate|sales|income|population)\b)"
         )
 
     body = text.strip()
@@ -2647,11 +2665,11 @@ def _strip_band_claims(text: object, *, empty_fallback: str = "") -> str:
             return line
         return " ".join(kept)
 
-    paragraphs = re.split(r"\r?\n[ \t]*\r?\n", body)
+    normalized_body = _CRITERION_NL_COLLAPSE_RE.sub(r"\1 ", body)
+    paragraphs = re.split(r"\r?\n[ \t]*\r?\n", normalized_body)
     cleaned_paragraphs: list[str] = []
     for paragraph in paragraphs:
-        normalized_para = _CRITERION_NL_COLLAPSE_RE.sub(r"\1 ", paragraph)
-        lines = re.split(r"\r?\n", normalized_para)
+        lines = re.split(r"\r?\n", paragraph)
         cleaned_lines = [c for c in (_clean_line(ln) for ln in lines) if c.strip()]
         if cleaned_lines:
             cleaned_paragraphs.append("\n".join(cleaned_lines))
@@ -2670,10 +2688,17 @@ def _redact_prose_tree(
     strip_score_keys: bool = True,
 ) -> object:
     """Recursively strip AI band claims, nested score keys, and unexpected numbers."""
+    import re
     if value is None:
         return None
     if isinstance(value, str):
-        return _strip_band_claims(value, empty_fallback="")
+        cleaned = _strip_band_claims(value, empty_fallback="")
+        if strip_score_keys and re.match(
+            r"^\(?\s*[0-9](?:[.,][05])?(?:\s*/\s*9(?:[.,]0)?)?\s*\)?\.?$",
+            cleaned.strip(),
+        ):
+            return ""
+        return cleaned
     if isinstance(value, (bool, int, float)):
         if _parent_key in _ALLOWED_QUALITATIVE_SCALAR_KEYS:
             return value
@@ -2708,12 +2733,14 @@ def _redact_prose_tree(
             )
             if redacted_val is None and isinstance(val, (bool, int, float)):
                 continue
+            if strip_score_keys and isinstance(redacted_val, str) and not redacted_val.strip():
+                continue
             out_dict[key] = redacted_val
         return out_dict
     return value
 
 
-def redact_mistake_analysis(items: object) -> list:
+def redact_mistake_analysis(items: object, *, keep_required_fields: bool = False) -> list:
     """Project mistakeAnalysis items to allowed text fields; keep string `original` quotes."""
     if not isinstance(items, list):
         return []
@@ -2730,10 +2757,20 @@ def redact_mistake_analysis(items: object) -> list:
                 if field == "original":
                     if isinstance(val, str):
                         redacted_item[field] = val
+                    elif keep_required_fields:
+                        redacted_item[field] = ""
                 else:
                     cleaned = _redact_prose_tree(val, _parent_key=field)
-                    if cleaned is not None:
-                        redacted_item[field] = cleaned
+                    if cleaned is None:
+                        continue
+                    if isinstance(cleaned, str) and not cleaned.strip():
+                        if keep_required_fields:
+                            redacted_item[field] = ""
+                        continue
+                    redacted_item[field] = cleaned
+            if keep_required_fields:
+                for req_field in _MISTAKE_ALLOWED_FIELDS:
+                    redacted_item.setdefault(req_field, "")
             if redacted_item:
                 out.append(redacted_item)
         else:
@@ -3200,6 +3237,19 @@ def get_essay_render_context(essay_id: str) -> dict:
     # 'composed' version, so the current version already carries it. (The
     # admin_edits_json column is DEAD: no reader remains after GV-1c.)
     feedback_json = fr.data[0]["feedback_json"]
+    if isinstance(feedback_json, dict) and isinstance(feedback_json.get("mistakeAnalysis"), list):
+        normalized_mistakes = []
+        for item in feedback_json["mistakeAnalysis"]:
+            if not isinstance(item, dict):
+                continue
+            cleaned_item = dict(item)
+            if not isinstance(cleaned_item.get("original"), str):
+                cleaned_item["original"] = ""
+            for req_field in ("mistakeType", "explanation", "suggestion", "criterion"):
+                if cleaned_item.get(req_field) is None or not isinstance(cleaned_item.get(req_field), str):
+                    cleaned_item[req_field] = ""
+            normalized_mistakes.append(cleaned_item)
+        feedback_json = {**feedback_json, "mistakeAnalysis": normalized_mistakes}
     try:
         feedback = WritingFeedback(**feedback_json)
     except Exception as exc:

@@ -111,7 +111,9 @@ def _redact_feedback_for_export(feedback: WritingFeedback) -> WritingFeedback:
     )
     data["bandTrajectoryAnalysis"] = None
     if isinstance(data.get("mistakeAnalysis"), list):
-        data["mistakeAnalysis"] = essay_service.redact_mistake_analysis(data["mistakeAnalysis"])
+        data["mistakeAnalysis"] = essay_service.redact_mistake_analysis(
+            data["mistakeAnalysis"], keep_required_fields=True
+        )
     for key in (*_EXPORT_PROSE_KEYS, "nextSteps", "sentenceRewrites"):
         if key in data and data.get(key) is not None:
             data[key] = essay_service._redact_prose_tree(data[key], _parent_key=key)

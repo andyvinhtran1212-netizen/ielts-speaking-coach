@@ -728,3 +728,199 @@ def test_r4_l35_bulk_mark_delivered_false_preserves_already_delivered_hide_subba
         assert det.status_code == 200
         assert det.json()["essay"]["hide_subbands"] is True
         assert det.json()["feedback"]["overall_band_score"] is None
+
+
+def test_r5_m41_regex_perf_vn_phrasings_blank_lines_and_unit_false_positives():
+    import time
+    from services import essay_service
+
+    t0 = time.monotonic()
+    perf_out = essay_service._strip_band_claims("Grammar " + (" " * 40000) + "ok.")
+    assert time.monotonic() - t0 < 0.5
+    assert "ok." in perf_out
+
+    for raw in (
+        "Hoàn thành yêu cầu 7.0",
+        "Hoàn thành yêu cầu của đề bài: 7.0",
+        "Điểm số của bạn: 7.5",
+        "Điểm của em là 6.5.",
+        "Grammar:\n\n6.5",
+        "Ngữ pháp\n\n7.0",
+    ):
+        cleaned = essay_service._strip_band_claims(raw)
+        assert not any(tok in cleaned for tok in ("7.0", "7.5", "6.5")), (raw, cleaned)
+
+    for keep in (
+        "Grammar 3 errors remain.",
+        "Vocabulary\n3 examples follow.",
+    ):
+        assert essay_service._strip_band_claims(keep) == keep
+
+
+def test_r5_m42_camelcase_score_keys_scalar_score_strings_and_empty_omission():
+    from models.writing_feedback import WritingFeedback
+    from routers.writing_student import _redact_hidden_scores
+    from services.writing_word_exporter import _redact_feedback_for_export, render_essay_to_docx
+
+    payload = _feedback_payload(
+        7.0, 7, 7, 7, 7,
+        "Điểm số của bạn: 7.0. Cần đa dạng từ vựng.",
+        mistakes=[
+            {
+                "criterion": "Grammar",
+                "mistakeType": "Tone",
+                "original": "I think band 7/9 is high",
+                "explanation": "Cohesion: 6.5.",
+                "suggestion": "Use formal hedging.",
+                "estimatedScore": 6.5,
+                "lexicalScore": 7.0,
+            }
+        ],
+    )
+    payload["recurringPatterns"] = [
+        "6.5",
+        {"pattern": "Lập luận rõ.", "estimatedScore": 7.5, "taskAchievementBand": 7.0, "cohesionScore": "6.5"},
+    ]
+
+    redacted_row = _redact_hidden_scores({"overall_band_score": 7.0, "feedback_json": payload})
+    fj = redacted_row["feedback_json"]
+    assert fj["overallBandScoreSummary"] == "Cần đa dạng từ vựng."
+    assert fj["mistakeAnalysis"] == [{
+        "criterion": "Grammar",
+        "mistakeType": "Tone",
+        "original": "I think band 7/9 is high",
+        "suggestion": "Use formal hedging.",
+    }]
+    assert fj["recurringPatterns"] == [{"pattern": "Lập luận rõ."}]
+
+    # .docx redaction keeps required MistakeAnalysis string fields valid and strips standalone scores.
+    docx_payload = {
+        **payload,
+        "recurringPatterns": {
+            "summary": "6.5",
+            "improvements": ["6.5", "Lập luận rõ."],
+            "estimatedScore": 7.5,
+            "lexicalScore": "7.0",
+        },
+    }
+    fb_model = WritingFeedback.model_validate(docx_payload)
+    redacted_model = _redact_feedback_for_export(fb_model)
+    assert redacted_model.mistakeAnalysis[0].explanation == ""
+    assert redacted_model.mistakeAnalysis[0].suggestion == "Use formal hedging."
+    assert redacted_model.recurringPatterns == {"improvements": ["Lập luận rõ."]}
+    docx_bytes, _ = render_essay_to_docx(
+        feedback=fb_model,
+        essay_text="I think band 7/9 is high.",
+        prompt_text="Task 2",
+        task_type="task2",
+        student_name="Test",
+        student_code="STU01",
+        hide_scores=True,
+    )
+    docx_text = _docx_all_text(docx_bytes)
+    assert "I think band 7/9 is high" in docx_text
+    assert "Use formal hedging." in docx_text
+    for leaked in ("7.0", "6.5", "7.5", "Cohesion: 6.5", "Điểm số của bạn"):
+        assert leaked not in docx_text, leaked
+
+
+def test_r5_m43_legacy_malformed_mistake_analysis_docx_export_returns_200():
+    from main import app
+
+    db = _seed_state()
+    for row in db.tables["writing_essays"]:
+        if row["id"] == _E_HIDDEN:
+            row["status"] = "delivered"
+            row["hide_subbands"] = True
+            row["delivered_at"] = "2026-06-01T12:00:00Z"
+    for fb in db.tables["writing_feedback"]:
+        if fb["essay_id"] == _E_HIDDEN:
+            fb["feedback_json"]["mistakeAnalysis"] = [
+                None,
+                {
+                    "criterion": "Vocabulary",
+                    "mistakeType": "Leak",
+                    "original": 123,
+                    "explanation": "6.5",
+                    "suggestion": "Dùng từ đa dạng hơn.",
+                },
+                {
+                    "criterion": "Grammar",
+                    "mistakeType": "Tone",
+                    "original": "valid quote",
+                    "explanation": "Lập luận rõ.",
+                    "suggestion": "Giữ cấu trúc này.",
+                },
+            ]
+    client = TestClient(app)
+
+    with patch("routers.writing_student.get_supabase_user", new=AsyncMock(return_value=_STUDENT_USER)), \
+         patch("routers.writing_student.supabase_admin", db), \
+         patch("services.essay_service.supabase_admin", db), \
+         patch("services.essay_service.is_mock_blind_grading_active", return_value=False):
+
+        resp = client.get(f"/api/writing/my-essays/{_E_HIDDEN}/export.docx", headers=_STUDENT_AUTH)
+        assert resp.status_code == 200
+        text = _docx_all_text(resp.content)
+        assert "valid quote" in text
+        assert "Dùng từ đa dạng hơn." in text
+        assert "123" not in text
+        assert "6.5" not in text
+
+
+def test_r5_m44_read_confirmed_hide_subbands_edge_cases():
+    from unittest.mock import MagicMock
+    from main import app
+    from routers import admin_writing
+
+    # 1. Empty essay_ids (all skipped) -> returns requested flag without DB call.
+    assert admin_writing._read_confirmed_hide_subbands([], requested=True) is True
+    assert admin_writing._read_confirmed_hide_subbands([], requested=False) is False
+
+    # 2. DB readback exception -> returns None (unconfirmed) instead of requested flag.
+    exploding_db = MagicMock()
+    exploding_db.table.return_value.select.return_value.in_.return_value.execute.side_effect = RuntimeError("db down")
+    with patch("routers.admin_writing.supabase_admin", exploding_db):
+        assert admin_writing._read_confirmed_hide_subbands([_E_HIDDEN], requested=True) is None
+
+    # 3. Partial missing IDs -> returns None (unconfirmed).
+    partial_db = MagicMock()
+    partial_db.table.return_value.select.return_value.in_.return_value.execute.return_value = MagicMock(
+        data=[{"id": _E_HIDDEN, "hide_subbands": True}]
+    )
+    with patch("routers.admin_writing.supabase_admin", partial_db):
+        assert admin_writing._read_confirmed_hide_subbands([_E_HIDDEN, _E_VISIBLE], requested=True) is None
+
+    # 4. Mixed DB flags -> False when requested=True (not all hidden), True when requested=False (unexpected hide).
+    mixed_db = MagicMock()
+    mixed_db.table.return_value.select.return_value.in_.return_value.execute.return_value = MagicMock(
+        data=[
+            {"id": _E_HIDDEN, "hide_subbands": True},
+            {"id": _E_VISIBLE, "hide_subbands": False},
+        ]
+    )
+    with patch("routers.admin_writing.supabase_admin", mixed_db):
+        assert admin_writing._read_confirmed_hide_subbands([_E_HIDDEN, _E_VISIBLE], requested=True) is False
+        assert admin_writing._read_confirmed_hide_subbands([_E_HIDDEN, _E_VISIBLE], requested=False) is True
+
+    # 5. Endpoint-level DB readback failure -> returns hide_subbands: None on mark-delivered & bulk-mark-delivered.
+    client = TestClient(app)
+    with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing._deliver_essay", side_effect=lambda eid, *_a, **_kw: {"essay_id": eid, "ok": True, "status": "delivered", "reason": None}), \
+         patch("routers.admin_writing.observe_writing_batch", new=AsyncMock()), \
+         patch("routers.admin_writing.supabase_admin", exploding_db):
+        r_single = client.post(
+            f"/admin/writing/essays/{_E_HIDDEN}/mark-delivered",
+            json={"hide_subbands": True},
+            headers=_ADMIN_AUTH,
+        )
+        assert r_single.status_code == 200
+        assert r_single.json()["hide_subbands"] is None
+
+        r_bulk = client.post(
+            "/admin/writing/essays/bulk-mark-delivered",
+            json={"essay_ids": [_E_HIDDEN], "hide_subbands": True},
+            headers=_ADMIN_AUTH,
+        )
+        assert r_bulk.status_code == 200
+        assert r_bulk.json()["hide_subbands"] is None

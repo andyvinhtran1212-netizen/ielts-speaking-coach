@@ -756,11 +756,30 @@ def _fake_supabase(*, status: str | None, update_data: list | None = None) -> Ma
     table.update.return_value.eq.return_value.execute.return_value = (
         MagicMock(data=update_data)
     )
-    fake.rpc.return_value.execute.return_value = MagicMock(data={
-        "ok": status == "reviewed",
-        "status": "delivered" if status == "reviewed" else status,
-        "reason": None if status == "reviewed" else ("not_found" if status is None else "not_reviewed"),
-    })
+    def _fake_rpc(_name, params):
+        rpc_call = MagicMock()
+        rpc_call.execute.return_value = MagicMock(data={
+            "ok": status == "reviewed",
+            "status": "delivered" if status == "reviewed" else status,
+            "reason": None if status == "reviewed" else ("not_found" if status is None else "not_reviewed"),
+        })
+        if status == "reviewed" and isinstance(params, dict) and "p_essay_id" in params:
+            persisted_flags[str(params["p_essay_id"])] = bool(params.get("p_hide_subbands", False))
+        return rpc_call
+
+    persisted_flags: dict[str, bool] = {}
+    fake.rpc.side_effect = _fake_rpc
+
+    def _fake_in(_col, vals):
+        q = MagicMock()
+        q.execute.return_value = MagicMock(data=[
+            {"id": str(eid), "hide_subbands": persisted_flags[str(eid)]}
+            for eid in vals
+            if str(eid) in persisted_flags
+        ])
+        return q
+
+    table.select.return_value.in_.side_effect = _fake_in
     return fake
 
 
