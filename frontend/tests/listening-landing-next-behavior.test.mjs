@@ -57,21 +57,23 @@ describe('/listening — native React behavior', () => {
     assert.doesNotMatch(BEHAVIOR, /\['mini_test'/);
   });
 
-  test('keeps the hub programme-first and moves exam shelves under IELTS', () => {
+  test('keeps the hub programme-first while exposing free-practice library shortcuts', () => {
     for (const href of [
       '/listening/tests',
       '/listening/mini-test',
       '/listening/skills',
-      '/listening/practice',
     ]) {
       assert.doesNotMatch(BEHAVIOR, new RegExp(`href=["']${href.replaceAll('/', '\\/')}["']`));
       assert.match(PROGRAMME_LIBRARY, new RegExp(`href: ["']${href.replaceAll('/', '\\/')}["']`));
     }
+    assert.match(PROGRAMME_LIBRARY, /href: ["']\/listening\/practice["']/);
     for (const href of [
       '/listening/browse',
+      '/listening/practice',
+      '/listening/browse?mode=dictation',
       '/listening/analytics',
     ]) {
-      assert.match(BEHAVIOR, new RegExp(`href=["']${href.replaceAll('/', '\\/')}["']`));
+      assert.match(BEHAVIOR, new RegExp(`href=["']${href.replace(/[/?=]/g, '\\$&')}["']`));
     }
     assert.match(BEHAVIOR, /typeof count === 'number'/);
     assert.match(BEHAVIOR, /\{count\} bài/);
