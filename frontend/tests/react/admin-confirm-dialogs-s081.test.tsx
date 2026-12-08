@@ -5,7 +5,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AdminVocabularySetEditor } from '@/app/(authed-admin)/(vocab)/admin/vocab/sets/sets-console';
+import { AdminVocabPilotMetrics } from '@/app/(authed-admin)/(vocab)/admin/vocab/pilot-metrics/admin-vocab-pilot-metrics';
+import { AdminVocabStats } from '@/app/(authed-admin)/(vocab)/admin/vocab/stats/admin-vocab-stats';
 import { AdminWritingGradeBehavior } from '@/app/(authed-admin-writing-grade)/admin/writing/grade/writing-grade-behavior';
+import { InstructorGrade } from '@/app/(authed-instructor-grade)/instructor/grade/instructor-grade';
 
 const nav = vi.hoisted(() => ({
   params: new URLSearchParams({ essay_id: 'essay-s081' }),
@@ -20,6 +23,9 @@ vi.mock('next/navigation', () => ({
 }));
 vi.mock('@/components/admin-access-gate', () => ({
   useAdminProfile: () => ({ id: 'admin-s081', email: 'admin@example.test' }),
+}));
+vi.mock('@/lib/auth-api', () => ({
+  getAuthorizationIdentity: async () => ({ id: 'admin-s081', role: 'instructor', email: 'teacher@example.test' }),
 }));
 vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: 'signed-in', user: { id: 'admin-s081' } }),
@@ -225,5 +231,171 @@ describe('K-D52-S081 ConfirmDialog guards on AdminVocabularySetEditor and AdminW
     fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Release claim' }));
     await waitFor(() => expect(post).toHaveBeenCalledWith('/admin/instructor/reviews/rev-1/release', {}));
     expect(window.confirm).not.toHaveBeenCalled();
+  });
+
+  it('requires ConfirmDialog approval before mutating vocab_enabled flag in AdminVocabStats', async () => {
+    const targetUser = '11111111-1111-4111-8111-111111111111';
+    let enabledUsers = 4;
+    const post = vi.fn(async (_url: string, body: { enabled: boolean }) => {
+      enabledUsers = body.enabled ? 5 : 3;
+      return { ok: true, message: body.enabled ? 'Đã bật Vocab.' : 'Đã tắt Vocab.' };
+    });
+    const get = vi.fn(async (url: string) => {
+      if (url === '/admin/vocab/stats') {
+        return { vocab_bank_total: 100, fp_reports_total: 2, fp_rate_percent: 2, users_with_vocab_enabled: enabledUsers };
+      }
+      return {
+        period_days: 30,
+        computed_at: '2026-12-08T00:00:00Z',
+        activity: { total_manual_stacks: 1, total_cards_in_manual_stacks: 10, total_active_users: 5, total_reviews_all_time: 50 },
+        srs_health: { rating_total_count: 10, avg_ease_factor: 2.5, cards_mastered_30plus_days: 3, cards_with_lapses: 1, rating_distribution_percent: {} },
+        engagement: { avg_reviews_per_user_last_7_days: 4, avg_dau_last_30_days: 2, top_reviewed_words: [] },
+      };
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, post } });
+
+    render(<AdminVocabStats />);
+    const input = await screen.findByLabelText('User ID');
+    await screen.findByText('Users enabled');
+
+    fireEvent.change(input, { target: { value: targetUser } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tắt Vocab' }));
+
+    const dialog = screen.getByRole('alertdialog');
+    expect(within(dialog).getByText(targetUser)).toBeTruthy();
+    expect(within(dialog).getByText(/Tắt feature flag vocab_enabled/)).toBeTruthy();
+    expect(post).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Huỷ' }));
+    expect(post).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Bật Vocab' }));
+    const confirmDialog = screen.getByRole('alertdialog');
+    expect(within(confirmDialog).getByText(targetUser)).toBeTruthy();
+    expect(within(confirmDialog).getByText(/Bật feature flag vocab_enabled/)).toBeTruthy();
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Bật Vocab' }));
+
+    await waitFor(() => expect(post).toHaveBeenCalledWith(
+      `/admin/users/${targetUser}/vocab-flag`,
+      { enabled: true },
+    ));
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('Đã bật Vocab.')).toBeTruthy();
+  });
+
+  it('requires ConfirmDialog approval before mutating pilot cohort in AdminVocabPilotMetrics', async () => {
+    const targetUser = '22222222-2222-4222-8222-222222222222';
+    const post = vi.fn(async (_url: string, body: { enabled: boolean }) => ({ vocab_curated_enabled: body.enabled }));
+    const emptyDelayed = {
+      eligible_unit_starts: 0, assessed_unit_starts: 0, attempts: 0, transfer_attempts: 0,
+      followup_rate_percent: null, accuracy_percent: null, transfer_success_percent: null,
+    };
+    const get = vi.fn(async () => ({
+      period_days: 90,
+      computed_at: '2026-12-08T00:00:00Z',
+      cohort: { enabled_users: 12, learners_started: 6, unit_starts: 18 },
+      runtime_flags: {
+        vocab_units_read: true,
+        vocab_unit_attempts_write: true,
+        vocab_unit_recommendations: true,
+        vocab_ai_scoring: true,
+      },
+      immediate: { eligible_unit_starts: 10, completed_unit_starts: 8, attempts: 20, completion_rate_percent: 80, accuracy_percent: 75 },
+      day7: emptyDelayed,
+      day28: emptyDelayed,
+      recommendations: { created: 4, opened: 2, completed: 1, dismissed: 0, open_rate_percent: 50, completion_rate_percent: 25 },
+      units: [],
+    }));
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, post } });
+
+    render(<AdminVocabPilotMetrics />);
+    const addBtn = await screen.findByRole<HTMLButtonElement>('button', { name: 'Thêm vào pilot' });
+    await waitFor(() => expect(addBtn.disabled).toBe(false));
+
+    fireEvent.change(screen.getByLabelText('User ID'), { target: { value: targetUser } });
+    fireEvent.click(addBtn);
+
+    const dialog = screen.getByRole('alertdialog');
+    expect(within(dialog).getByText(targetUser)).toBeTruthy();
+    expect(within(dialog).getByText(/Thêm vào cohort Vocab Curated/)).toBeTruthy();
+    expect(post).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Huỷ' }));
+    expect(post).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rút khỏi pilot' }));
+    const removeDialog = screen.getByRole('alertdialog');
+    expect(within(removeDialog).getByText(targetUser)).toBeTruthy();
+    expect(within(removeDialog).getByText(/Rút khỏi cohort Vocab Curated/)).toBeTruthy();
+    fireEvent.click(within(removeDialog).getByRole('button', { name: 'Rút khỏi pilot' }));
+
+    await waitFor(() => expect(post).toHaveBeenCalledWith(
+      `/admin/vocabulary/pilot-cohort/${targetUser}`,
+      { enabled: false },
+    ));
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('Đã rút học viên khỏi cohort Vocab Curated.')).toBeTruthy();
+  });
+
+  it('requires ConfirmDialog approval before delivering an essay in InstructorGrade', async () => {
+    nav.params = new URLSearchParams({ essay_id: 'essay-inst-1', review_id: 'rev-inst-1' });
+    let delivered = false;
+    const patch = vi.fn(async () => ({ essay_id: 'essay-inst-1', instructor_note: 'Nhận xét hay', status: 'reviewed' }));
+    const post = vi.fn(async () => {
+      delivered = true;
+      return { id: 'rev-inst-1', essay_id: 'essay-inst-1', status: 'delivered' };
+    });
+    const get = vi.fn(async (url: string) => {
+      if (url.startsWith('/instructor/essays/essay-inst-1/versions')) {
+        return {
+          versions: [{ version: 1, source: 'ai_pro', overall_band_score: 7.0, created_at: '2026-12-08T00:00:00Z', feedback_json: {} }],
+          budget: { live_count: 1, max: 3, can_compose: true },
+        };
+      }
+      if (url.startsWith('/instructor/reviews/queue')) {
+        return [{
+          essay_id: 'essay-inst-1',
+          task_type: 'task2',
+          student_email: 'student@local',
+          review: { id: 'rev-inst-1', status: delivered ? 'delivered' : 'claimed' },
+        }];
+      }
+      return {
+        id: 'essay-inst-1',
+        status: delivered ? 'delivered' : 'reviewed',
+        task_type: 'task2',
+        essay_text: 'Student essay body.',
+        instructor_note: 'Nhận xét hay',
+        student: { id: 'stu-99', full_name: 'Phạm Minh Châu', student_code: 'HV-99', target_band: 7.5 },
+        feedback: { overall_band_score: 7.0, feedback_json: {} },
+      };
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, patch, post } });
+
+    render(<InstructorGrade />);
+    const deliverBtn = await screen.findByRole('button', { name: 'Trả bài cho học viên' });
+    fireEvent.click(deliverBtn);
+
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Trả bài cho học viên?')).toBeTruthy();
+    expect(within(dialog).getByText(/Phạm Minh Châu/)).toBeTruthy();
+    expect(patch).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hủy' }));
+    expect(patch).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+
+    fireEvent.click(deliverBtn);
+    const confirmDialog = screen.getByRole('dialog');
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Trả bài cho học viên' }));
+
+    await waitFor(() => expect(post).toHaveBeenCalledWith(
+      '/instructor/reviews/rev-inst-1/deliver',
+      { essay_id: 'essay-inst-1', instructor_note: 'Nhận xét hay' },
+    ));
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/Đã trả bài và xác nhận trạng thái/)).toBeTruthy();
   });
 });

@@ -51,7 +51,7 @@ export default {
     ...(process.env.WF_LEGACY ? [] : [{ expectText: ['#band-score', 'Band 7'] }]),
     { expectText: ['#section-overview .section-content', UPDATED] },
     { click: '#btn-deliver' },
-    { clickIfPresent: '[role="alertdialog"] button:has-text("Trả bài")' },
+    ...(process.env.WF_LEGACY ? [] : [{ click: '[role="alertdialog"] button:has-text("Trả bài")' }]),
     { waitForWrites: [`/admin/writing/essays/${ESSAY}/mark-delivered`, 1] },
     { expectText: ['#status-pill[data-status="delivered"]', 'delivered'] },
     { expectVisible: '#btn-revoke' },

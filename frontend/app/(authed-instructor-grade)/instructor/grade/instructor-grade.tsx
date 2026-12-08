@@ -31,7 +31,7 @@ import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
 type Phase = 'loading' | 'ready' | 'denied' | 'error';
 type Banner = { tone: 'success' | 'danger' | 'warning'; message: string } | null;
-type Confirmation = 'regrade' | 'revoke' | null;
+type Confirmation = 'deliver' | 'regrade' | 'revoke' | null;
 type Snapshot = {
   essay: any;
   versions: any | null;
@@ -118,8 +118,9 @@ function EssayText({ text, mistakes }: { text: string; mistakes: unknown[] }) {
   return <div id="ig-essay" className="ig-essay" ref={hostRef} />;
 }
 
-function ConfirmDialog({ action, pending, onCancel, onConfirm }: {
+function ConfirmDialog({ action, studentName, pending, onCancel, onConfirm }: {
   action: Exclude<Confirmation, null>;
+  studentName?: string;
   pending: boolean;
   onCancel: () => void;
   onConfirm: () => void;
@@ -131,21 +132,32 @@ function ConfirmDialog({ action, pending, onCancel, onConfirm }: {
     document.addEventListener('keydown', close);
     return () => document.removeEventListener('keydown', close);
   }, [onCancel, pending]);
-  const regrade = action === 'regrade';
+  const title = action === 'deliver'
+    ? 'Trả bài cho học viên?'
+    : action === 'regrade'
+      ? 'Tạo thêm một phiên bản chấm AI?'
+      : 'Thu hồi bài đã trả?';
+  const copy = action === 'deliver'
+    ? `Học viên ${studentName || 'này'} sẽ thấy nhận xét giảng viên và kết quả chấm bài ngay sau khi trả bài.`
+    : action === 'regrade'
+      ? 'AI sẽ tạo phiên bản mới. Các phiên bản cũ và nhận xét giảng viên vẫn được giữ để đối chiếu.'
+      : 'Học viên sẽ tạm thời không còn thấy kết quả; nhận xét và phản hồi AI vẫn được giữ nguyên.';
+  const confirmText = action === 'deliver'
+    ? 'Trả bài cho học viên'
+    : action === 'regrade'
+      ? 'Chấm lại bằng AI'
+      : 'Thu hồi bài';
+  const confirmClass = action === 'revoke' ? 'av-button-destructive' : 'av-button-primary';
   return (
     <div className="ig-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !pending) onCancel(); }}>
       <section className="ig-dialog" role="dialog" aria-modal="true" aria-labelledby="ig-dialog-title" aria-describedby="ig-dialog-copy">
         <p className="ig-eyebrow">Xác nhận thao tác</p>
-        <h2 id="ig-dialog-title">{regrade ? 'Tạo thêm một phiên bản chấm AI?' : 'Thu hồi bài đã trả?'}</h2>
-        <p id="ig-dialog-copy">
-          {regrade
-            ? 'AI sẽ tạo phiên bản mới. Các phiên bản cũ và nhận xét giảng viên vẫn được giữ để đối chiếu.'
-            : 'Học viên sẽ tạm thời không còn thấy kết quả; nhận xét và phản hồi AI vẫn được giữ nguyên.'}
-        </p>
+        <h2 id="ig-dialog-title">{title}</h2>
+        <p id="ig-dialog-copy">{copy}</p>
         <div className="ig-dialog-actions">
           <button type="button" className="av-button av-button-secondary ig-action" onClick={onCancel} disabled={pending}>Hủy</button>
-          <button ref={confirmRef} type="button" className={`av-button ${regrade ? 'av-button-primary' : 'av-button-destructive'} ig-action`} onClick={onConfirm} disabled={pending}>
-            {pending ? 'Đang xử lý…' : regrade ? 'Chấm lại bằng AI' : 'Thu hồi bài'}
+          <button ref={confirmRef} type="button" className={`av-button ${confirmClass} ig-action`} onClick={onConfirm} disabled={pending}>
+            {pending ? 'Đang xử lý…' : confirmText}
           </button>
         </div>
       </section>
@@ -335,6 +347,7 @@ export function InstructorGrade() {
     const submitted = note;
     const reviewId = snapshot.review.reviewId;
     setPending('deliver');
+    setConfirmation(null);
     setBanner(null);
     let noteConfirmed = false;
     try {
@@ -551,7 +564,7 @@ export function InstructorGrade() {
                 <div className="ig-note-meta"><span>{note.length}/5000</span><span>AI feedback không bị chỉnh sửa</span></div>
                 <div className="ig-actions">
                   <button id="ig-save" type="button" className="av-button av-button-secondary ig-action" onClick={() => void saveNote()} disabled={!dirty || !!pending || needsReconcile}>{pending === 'save' ? 'Đang lưu…' : 'Lưu nhận xét'}</button>
-                  <button id="ig-deliver" type="button" className="av-button av-button-primary ig-action" onClick={() => void deliver()} disabled={!reviewDeliverable || !!pending || needsReconcile}>{pending === 'deliver' ? 'Đang trả bài…' : 'Trả bài cho học viên'}</button>
+                  <button id="ig-deliver" type="button" className="av-button av-button-primary ig-action" onClick={() => setConfirmation('deliver')} disabled={!reviewDeliverable || !!pending || needsReconcile}>{pending === 'deliver' ? 'Đang trả bài…' : 'Trả bài cho học viên'}</button>
                 </div>
                 {!snapshot.review && essay.status !== 'delivered' ? <p className="ig-inline-warning" role="alert">{snapshot.reviewMismatch ? 'review_id không khớp bài đang mở.' : snapshot.queueError ? 'Chưa xác nhận được review từ hàng chờ.' : 'Không có review đang hoạt động để trả bài.'}</p> : null}
 
@@ -581,7 +594,15 @@ export function InstructorGrade() {
         ) : null}
       </main>
 
-      {confirmation ? <ConfirmDialog action={confirmation} pending={Boolean(pending)} onCancel={() => setConfirmation(null)} onConfirm={() => void (confirmation === 'regrade' ? regrade() : revoke())} /> : null}
+      {confirmation ? (
+        <ConfirmDialog
+          action={confirmation}
+          studentName={snapshot?.essay?.student?.fullName}
+          pending={Boolean(pending)}
+          onCancel={() => setConfirmation(null)}
+          onConfirm={() => void (confirmation === 'deliver' ? deliver() : confirmation === 'regrade' ? regrade() : revoke())}
+        />
+      ) : null}
     </div>
   );
 }
