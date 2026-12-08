@@ -8,6 +8,7 @@ import type { ApiGetJson, ApiPostJson } from '@/lib/openapi-contract';
 import type { components } from '@/types/api';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { GrammarLessonFeedback, GrammarText, type GrammarLessonQuestion } from '@/components/grammar-lesson-feedback';
+import { grammarLessonLabel, grammarQuestionFormatLabel } from '@/lib/learning-labels.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
 type Lesson = ApiGetJson<'/api/grammar/lessons/items/{item_id}'>;
@@ -115,7 +116,7 @@ export function AssignedGrammarLesson() {
   const objectiveCount = lesson.objective_count ?? lesson.question_count;
   return <main className="agl-shell">
     <a className="agl-back" href="/course/assigned">← Lớp của tôi</a>
-    <header className="agl-hero"><p>COURSE 5 · GRAMMAR LESSON</p><h1>{lesson.lesson_id} · {lesson.title}</h1><p>{lesson.focus}</p>
+    <header className="agl-hero"><p>BÀI NGỮ PHÁP ĐƯỢC GIAO</p><h1>{grammarLessonLabel(lesson.lesson_id)} · {lesson.title}</h1><p>{lesson.focus}</p>
       <div className="agl-meta"><span>{lesson.answered_count}/{lesson.question_count} câu đã làm</span>{lesson.due_at && <span>Hạn: {new Intl.DateTimeFormat('vi-VN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date(lesson.due_at))}</span>}</div>
       {Boolean(lesson.writing_count) && <p>{objectiveCount} câu trắc nghiệm · {lesson.writing_count} câu viết{Boolean(lesson.supplementary_count) && ` (gồm ${lesson.supplementary_count} câu viết bổ sung)`}.</p>}
     </header>
@@ -139,7 +140,7 @@ export function AssignedGrammarLesson() {
         const answered = writing ? question.answer_text != null : question.selected_index != null;
         return <article className="agl-question" key={question.id}>
           <h3>Câu {index + 1}{question.supplementary ? ' · Viết bổ sung' : ''}</h3>
-          {lesson.content_version === 'v3' && <p className="agl-source-id">{question.id} · {question.format_code}</p>}
+          {lesson.content_version === 'v3' && <p className="agl-source-id">{grammarQuestionFormatLabel(question.supplementary ? { ...question, supplementary: false } : question)}</p>}
           <GrammarText value={question.prompt} />
           {writing ? <>
             {question.output_requirements && <div id={`requirements-${question.id}`}><strong>Yêu cầu bài viết</strong><GrammarText value={question.output_requirements} /></div>}
