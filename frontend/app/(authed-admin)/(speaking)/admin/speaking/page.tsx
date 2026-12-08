@@ -13,10 +13,10 @@ export const metadata: Metadata = {
 const workspaces = [
   {
     number: '01',
-    eyebrow: 'Quality assurance',
-    title: 'Sessions & grading',
+    eyebrow: 'Kiểm định chất lượng',
+    title: 'Phiên luyện & chấm điểm',
     description: 'Tìm buổi luyện theo học viên, mode, trạng thái hoặc lỗi; nghe lại từng câu và kiểm tra feedback đã phát.',
-    detail: 'Audio · Transcript · Regrade · Summary',
+    detail: 'Audio · Gỡ băng · Chấm lại · Tổng hợp',
     href: '/admin/speaking/sessions',
     status: 'KIỂM BÀI',
     statusClass: 'is-live',
@@ -24,10 +24,10 @@ const workspaces = [
   },
   {
     number: '02',
-    eyebrow: 'Content library',
-    title: 'Topics & questions',
+    eyebrow: 'Thư viện nội dung',
+    title: 'Chủ đề & câu hỏi',
     description: 'Quản lý topic Part 1–3, câu hỏi, cue card và luồng sinh câu hỏi trước khi nội dung đến người học.',
-    detail: 'Part 1–3 · Questions · Cue cards',
+    detail: 'Part 1–3 · Câu hỏi · Thẻ gợi ý',
     href: '/admin/speaking/topics',
     status: 'BIÊN TẬP',
     statusClass: 'is-live',
@@ -35,10 +35,10 @@ const workspaces = [
   },
   {
     number: '03',
-    eyebrow: 'Operational health',
-    title: 'AI usage & alerts',
+    eyebrow: 'Sức khỏe vận hành',
+    title: 'Mức dùng AI & cảnh báo',
     description: 'Theo dõi chi phí AI và mở hàng cảnh báo grading để điều tra sự cố xuyên suốt pipeline Speaking.',
-    detail: 'Tokens · Cost · Grading failures',
+    detail: 'Token · Chi phí · Lỗi chấm',
     href: '/admin/system',
     status: 'THEO DÕI',
     statusClass: 'is-live',
@@ -64,7 +64,7 @@ export default function AdminSpeakingPage() {
         <main className="sph-shell">
           <header className="sph-hero">
             <div className="sph-hero__copy">
-              <p className="sph-eyebrow">Speaking · Operations</p>
+              <p className="sph-eyebrow">Speaking · Điều phối vận hành</p>
               <h1>Speaking workspace</h1>
               <p className="sph-subtitle">
                 Một điểm vào để kiểm định bài nói, quản lý nguồn câu hỏi và theo dõi
@@ -78,7 +78,7 @@ export default function AdminSpeakingPage() {
 
           <section className="sph-flow" aria-labelledby="speaking-flow-title">
             <div className="sph-flow__intro">
-              <span className="adm-status-pill is-live">OPERATIONS</span>
+              <span className="adm-status-pill is-live">LUỒNG VẬN HÀNH</span>
               <div>
                 <h2 id="speaking-flow-title">Từ tín hiệu đến hành động</h2>
                 <p>Đi theo đúng luồng để phân biệt lỗi bài làm, lỗi nội dung và lỗi hệ thống.</p>
