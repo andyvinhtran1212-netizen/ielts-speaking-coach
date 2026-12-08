@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import Link from 'next/link';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { getAdminCohorts } from '@/lib/admin-cohorts-api';
+import { getAdminCohorts, getPendingLegacyClassConversions } from '@/lib/admin-cohorts-api';
 import { getAdminCourses } from '@/lib/admin-courses-api';
 import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
 import {
@@ -13,6 +13,8 @@ import {
   courseOptionLabel,
   normalizeCohortsPayload,
   normalizeCoursesPayload,
+  normalizePendingLegacyPayload,
+  parseClassesMeteringFilter,
   selectCohorts,
   validateCohortDraft,
 } from '@/lib/admin-classes-model.mjs';
@@ -20,6 +22,13 @@ import {
 import type { Banner, Cohort, CohortDraft, CohortPayload, Course } from './admin-class-types';
 
 type ConfirmState = null | { cohort: Cohort; nextActive: boolean };
+type MeteringFilter = 'all' | 'legacy';
+type LegacyState = {
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  ids: Set<string> | null;
+  pendingByCohortId: Record<string, number>;
+  error: string | null;
+};
 
 function Count({ value }: { value: number | null }) {
   return value == null ? <span className="acd-unknown">Chưa đọc được</span> : <>{value.toLocaleString('vi-VN')}</>;
@@ -61,16 +70,61 @@ export function AdminClassesDirectory() {
   const [status, setStatus] = useState('active');
   const [courseId, setCourseId] = useState('');
   const [search, setSearch] = useState('');
+  const [metering, setMetering] = useState<MeteringFilter>('all');
+  const [legacyState, setLegacyState] = useState<LegacyState>({
+    status: 'idle', ids: null, pendingByCohortId: {}, error: null,
+  });
   const [draft, setDraft] = useState<CohortDraft | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState>(null);
   const [mutationBusy, setMutationBusy] = useState(false);
   const sequence = useRef(0);
+  const legacySequence = useRef(0);
+  const meteringRef = useRef<MeteringFilter>('all');
+
+  const loadLegacyPending = useCallback(async () => {
+    const requestId = ++legacySequence.current;
+    setLegacyState((prev) => ({
+      ...prev,
+      status: 'loading',
+      error: null,
+    }));
+    try {
+      const normalized = normalizePendingLegacyPayload(await getPendingLegacyClassConversions());
+      if (requestId !== legacySequence.current) return false;
+      if (!normalized) {
+        setLegacyState({
+          status: 'error',
+          ids: null,
+          pendingByCohortId: {},
+          error: 'Dữ liệu danh sách lớp chưa chuyển đo lượt không hợp lệ.',
+        });
+        return false;
+      }
+      setLegacyState({
+        status: 'ready',
+        ids: normalized.ids,
+        pendingByCohortId: normalized.pendingByCohortId,
+        error: null,
+      });
+      return true;
+    } catch (caught) {
+      if (requestId !== legacySequence.current) return false;
+      setLegacyState({
+        status: 'error',
+        ids: null,
+        pendingByCohortId: {},
+        error: messageOf(caught),
+      });
+      return false;
+    }
+  }, []);
 
   const loadDirectory = useCallback(async (silent = false) => {
     const requestId = ++sequence.current;
     if (!silent) setLoading(true);
     setLoadError(null);
     setCoursesError(null);
+    const shouldLoadLegacy = meteringRef.current === 'legacy';
     const [cohortResult, courseResult] = await Promise.allSettled([
       getAdminCohorts({ withRollup: true }),
       getAdminCourses(),
@@ -91,8 +145,12 @@ export function AdminClassesDirectory() {
       setCoursesError(messageOf(courseResult.reason));
     }
     setLoading(false);
+    if (shouldLoadLegacy) {
+      const legacyOk = await loadLegacyPending();
+      if (!legacyOk) canonical = false;
+    }
     return canonical;
-  }, []);
+  }, [loadLegacyPending]);
 
   useEffect(() => {
     setPayload({ cohorts: [], rollup_failed: false, course_lookup_failed: false });
@@ -102,13 +160,29 @@ export function AdminClassesDirectory() {
     setStatus('active');
     setCourseId('');
     setSearch('');
+    const initialMetering = parseClassesMeteringFilter(window.location.search) as MeteringFilter;
+    meteringRef.current = initialMetering;
+    setMetering(initialMetering);
+    if (initialMetering !== 'legacy') {
+      legacySequence.current += 1;
+      setLegacyState({ status: 'idle', ids: null, pendingByCohortId: {}, error: null });
+    }
     void loadDirectory();
-    return () => { sequence.current += 1; };
+    return () => {
+      sequence.current += 1;
+      legacySequence.current += 1;
+    };
   }, [profile.id, loadDirectory]);
 
   const rows = useMemo(
-    () => selectCohorts(payload.cohorts, { status, courseId, search }) as Cohort[],
-    [payload.cohorts, status, courseId, search],
+    () => selectCohorts(payload.cohorts, {
+      status,
+      courseId,
+      search,
+      metering,
+      legacyCohortIds: legacyState.ids,
+    }) as Cohort[],
+    [payload.cohorts, status, courseId, search, metering, legacyState.ids],
   );
   const summary = useMemo(
     () => cohortSummary(payload.cohorts, payload.rollup_failed),
@@ -169,7 +243,29 @@ export function AdminClassesDirectory() {
     );
   };
 
-  const clearFilters = () => { setStatus('active'); setCourseId(''); setSearch(''); };
+  const changeMetering = (next: MeteringFilter) => {
+    meteringRef.current = next;
+    setMetering(next);
+    const url = new URL(window.location.href);
+    if (next === 'legacy') url.searchParams.set('metering', 'legacy');
+    else url.searchParams.delete('metering');
+    const nextHref = `${url.pathname}${url.search}${url.hash}`;
+    const currentHref = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextHref !== currentHref) window.history.replaceState(null, '', nextHref);
+    if (next === 'legacy') {
+      void loadLegacyPending();
+    } else {
+      legacySequence.current += 1;
+      setLegacyState({ status: 'idle', ids: null, pendingByCohortId: {}, error: null });
+    }
+  };
+
+  const clearFilters = () => {
+    setStatus('active');
+    setCourseId('');
+    setSearch('');
+    if (metering !== 'all') changeMetering('all');
+  };
 
   return (
     <main className="acd-shell">
@@ -213,33 +309,52 @@ export function AdminClassesDirectory() {
               {courses.map((course) => <option key={course.id} value={course.id}>{courseOptionLabel(course)}</option>)}
             </select>
           </Field>
+          <Field label="Đo lượt">
+            <select value={metering} onChange={(event) => changeMetering(event.target.value as MeteringFilter)}>
+              <option value="all">Tất cả</option>
+              <option value="legacy">Chưa chuyển đo lượt</option>
+            </select>
+          </Field>
           <Field label="Tìm lớp">
             <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tên lớp hoặc tiền tố mã…" />
           </Field>
-          <button className="adm-btn-secondary" type="button" onClick={clearFilters} disabled={status === 'active' && !courseId && !search}>Xóa lọc</button>
+          <button className="adm-btn-secondary" type="button" onClick={clearFilters} disabled={status === 'active' && !courseId && !search && metering === 'all'}>Xóa lọc</button>
           <button className="adm-btn-secondary" type="button" onClick={() => void loadDirectory()} disabled={loading || mutationBusy}>{loading ? 'Đang tải…' : 'Tải lại'}</button>
         </div>
 
-        <div className="acd-result-bar"><strong>{loadError ? (showingStaleCohorts ? `${rows.length.toLocaleString('vi-VN')} lớp · dữ liệu lần tải trước` : 'Chưa đọc được danh sách') : `${rows.length.toLocaleString('vi-VN')} lớp`}</strong><span>Số liệu tổng quan chỉ tính lớp đang hoạt động.</span></div>
+        {metering === 'legacy' && (
+          <div className="acd-filter-chips" role="region" aria-label="Bộ lọc đang áp dụng">
+            <span className="acd-filter-chip">
+              <span>Đang lọc: Lớp chưa chuyển sang đo lượt</span>
+              <button type="button" onClick={() => changeMetering('all')}>Bỏ lọc đo lượt</button>
+            </span>
+          </div>
+        )}
+
+        <div className="acd-result-bar"><strong>{loadError ? (showingStaleCohorts ? `${rows.length.toLocaleString('vi-VN')} lớp · dữ liệu lần tải trước` : 'Chưa đọc được danh sách') : (metering === 'legacy' && legacyState.status !== 'ready') ? 'Chưa đọc được số lớp chưa chuyển đo lượt' : `${rows.length.toLocaleString('vi-VN')} lớp`}</strong><span>Số liệu tổng quan chỉ tính lớp đang hoạt động.</span></div>
         {loadError && <div className={showingStaleCohorts ? 'acd-warning' : 'acd-state is-error'} role="alert"><strong>Không tải được danh sách lớp mới nhất</strong><span>{loadError}{showingStaleCohorts ? ' Dữ liệu bên dưới có thể đã cũ.' : ''}</span><button className="adm-btn-secondary" type="button" onClick={() => void loadDirectory()}>Thử lại</button></div>}
-        {!loadError && loading && !payload.cohorts.length ? <div className="acd-state" role="status"><span className="acd-spinner" aria-hidden="true" />Đang tải dữ liệu lớp…</div> : null}
-        {!loadError && !loading && rows.length === 0 ? <div className="acd-state"><strong>{payload.cohorts.length ? 'Không có lớp khớp bộ lọc' : 'Chưa có lớp nào'}</strong><span>{payload.cohorts.length ? 'Thử đổi từ khóa, khóa học hoặc trạng thái.' : 'Tạo lớp đầu tiên để bắt đầu.'}</span></div> : null}
-        {(!loadError || payload.cohorts.length > 0) && rows.length > 0 ? (
+        {metering === 'legacy' && legacyState.status === 'error' && <div className="acd-state is-error" role="alert"><strong>Không tải được danh sách lớp chưa chuyển sang đo lượt</strong><span>{legacyState.error}</span><button className="adm-btn-secondary" type="button" onClick={() => void loadLegacyPending()}>Thử lại</button></div>}
+        {!loadError && (loading || (metering === 'legacy' && legacyState.status === 'loading')) && rows.length === 0 ? <div className="acd-state" role="status"><span className="acd-spinner" aria-hidden="true" />Đang tải dữ liệu lớp…</div> : null}
+        {!loadError && !loading && !(metering === 'legacy' && legacyState.status !== 'ready') && rows.length === 0 ? <div className="acd-state"><strong>{metering === 'legacy' ? 'Không có lớp nào chưa chuyển sang đo lượt' : payload.cohorts.length ? 'Không có lớp khớp bộ lọc' : 'Chưa có lớp nào'}</strong><span>{metering === 'legacy' ? 'Thử bỏ lọc đo lượt hoặc điều chỉnh trạng thái, khóa học, từ khóa.' : payload.cohorts.length ? 'Thử đổi từ khóa, khóa học hoặc trạng thái.' : 'Tạo lớp đầu tiên để bắt đầu.'}</span></div> : null}
+        {(!loadError || payload.cohorts.length > 0) && !(metering === 'legacy' && legacyState.status === 'error') && rows.length > 0 ? (
           <div className="acd-table-scroll" data-testid="classes-table-scroll">
             <table className="acd-table">
               <thead><tr><th>Lớp học</th><th>Khóa học</th><th>Sĩ số</th><th>Tiền tố mã</th><th>Trạng thái</th><th><span className="sr-only">Thao tác</span></th></tr></thead>
-              <tbody>{rows.map((cohort) => <tr key={cohort.id}>
+              <tbody>{rows.map((cohort) => {
+                const pendingLegacyCount = metering === 'legacy' ? legacyState.pendingByCohortId[cohort.id] : undefined;
+                return <tr key={cohort.id}>
                 <td><div className="acd-class-cell"><Link href={`/admin/classes/${encodeURIComponent(cohort.id)}`}>{cohort.name}</Link>{cohort.description && <span>{cohort.description}</span>}</div></td>
                 <td><CourseCell cohort={cohort} lookupFailed={payload.course_lookup_failed} /></td>
                 <td><RosterCell cohort={cohort} /></td>
                 <td><code>{cohort.code_prefix || '—'}</code></td>
-                <td><span className={`adm-status-pill ${cohort.is_active ? 'is-active' : 'is-archived'}`}>{cohort.is_active ? 'Đang hoạt động' : 'Đã lưu trữ'}</span></td>
+                <td><div className="acd-status-cell"><span className={`adm-status-pill ${cohort.is_active ? 'is-active' : 'is-archived'}`}>{cohort.is_active ? 'Đang hoạt động' : 'Đã lưu trữ'}</span>{pendingLegacyCount != null && <span className="adm-chip">{pendingLegacyCount.toLocaleString('vi-VN')} chưa chuyển đo lượt</span>}</div></td>
                 <td><div className="acd-actions">
                   <Link className="adm-btn-secondary adm-btn-sm" href={`/admin/classes/${encodeURIComponent(cohort.id)}`}>Mở lớp</Link>
                   <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setDraft(cohortDraft(cohort) as CohortDraft)} disabled={mutationBusy}>Sửa</button>
                   <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setConfirm({ cohort, nextActive: !cohort.is_active })} disabled={mutationBusy}>{cohort.is_active ? 'Lưu trữ' : 'Khôi phục'}</button>
                 </div></td>
-              </tr>)}</tbody>
+              </tr>;
+              })}</tbody>
             </table>
           </div>
         ) : null}
