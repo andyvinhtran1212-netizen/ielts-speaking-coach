@@ -508,66 +508,22 @@ _FEEDBACK_INTERNAL_COLS = ("version", "source", "parent_version", "provenance")
 # hide_subbands=True. Grading/score keys (overallBandScore, overallBandScoreModel,
 # criteriaFeedback, bandTrajectoryAnalysis, pass2_refinements, or any unknown
 # future key) are omitted; non-dict feedback_json is coerced to {}.
-_HIDDEN_ALLOWED_JSON_KEYS = (
-    "overallBandScoreSummary",
-    "keyTakeaways",
-    "nextSteps",
-    "mistakeAnalysis",
-    "recurringPatterns",
-    "sentenceStructureAnalysis",
-    "coherenceAnalysis",
-    "lexicalAnalysis",
-    "ideaDevelopmentAnalysis",
-    "counterargumentAnalysis",
-    "improvedEssay",
-    "aiContentAnalysis",
-    "sentenceRewrites",
-)
-_EXTRA_PROSE_REDACT_KEYS = (
-    "keyTakeaways",
-    "nextSteps",
-    "recurringPatterns",
-    "ideaDevelopmentAnalysis",
-    "coherenceAnalysis",
-    "counterargumentAnalysis",
-    "lexicalAnalysis",
-    "sentenceStructureAnalysis",
-    "improvedEssay",
-    "aiContentAnalysis",
-    "sentenceRewrites",
-)
+_HIDDEN_ALLOWED_JSON_KEYS = essay_service._HIDDEN_ALLOWED_JSON_KEYS
+_EXTRA_PROSE_REDACT_KEYS = essay_service._EXTRA_PROSE_REDACT_KEYS
 
 
 def _redact_mistakes_preserving_quotes(items: object) -> list:
-    if not isinstance(items, list):
-        return []
-    out = []
-    for item in items:
-        if isinstance(item, dict):
-            redacted_item = {}
-            for field, val in item.items():
-                # Preserve exact student essay quote so highlight spans stay aligned.
-                if field == "original":
-                    redacted_item[field] = val
-                else:
-                    redacted_item[field] = essay_service._redact_prose_tree(val)
-            out.append(redacted_item)
-        else:
-            redacted = essay_service._redact_prose_tree(item)
-            if isinstance(redacted, str) and not redacted.strip():
-                continue
-            out.append(redacted)
-    return out
+    return essay_service.redact_mistake_analysis(items)
 
 
 def _redact_hidden_scores(row: dict) -> dict:
     """Strip every score, grading metadata key, and band claim for hide_subbands.
 
-    Constructs feedback_json from _HIDDEN_ALLOWED_JSON_KEYS (dropping
-    overallBandScore, overallBandScoreModel, criteriaFeedback,
-    bandTrajectoryAnalysis, pass2_refinements, and unknown keys), coerces
-    non-dict payloads to {}, and strips numeric band claims from qualitative
-    prose while keeping `band_source` intact.
+    Constructs feedback_json from essay_service.redact_hidden_feedback_json
+    (dropping overallBandScore, overallBandScoreModel, criteriaFeedback,
+    bandTrajectoryAnalysis, pass2_refinements, arbitrary score keys, and unknown
+    keys), coerces non-dict payloads to {}, and strips numeric band claims from
+    qualitative prose while keeping `band_source` intact.
     """
     redacted = dict(row)
     for col in _BAND_COLS:
@@ -578,29 +534,7 @@ def _redact_hidden_scores(row: dict) -> dict:
         redacted["feedback_json"] = {}
         return redacted
 
-    fj = essay_service._redact_feedback_scores({"feedback_json": orig_fj}).get("feedback_json")
-    if not isinstance(fj, dict):
-        redacted["feedback_json"] = {}
-        return redacted
-
-    clean_fj: dict = {}
-    for key in _HIDDEN_ALLOWED_JSON_KEYS:
-        if key not in orig_fj:
-            continue
-        if key == "overallBandScoreSummary":
-            cleaned_summary = essay_service._strip_band_claims(
-                orig_fj.get("overallBandScoreSummary"),
-                empty_fallback="",
-            )
-            if cleaned_summary:
-                clean_fj[key] = cleaned_summary
-        elif key == "mistakeAnalysis":
-            clean_fj[key] = _redact_mistakes_preserving_quotes(orig_fj.get(key))
-        elif key in _EXTRA_PROSE_REDACT_KEYS and fj.get(key) is not None:
-            clean_fj[key] = essay_service._redact_prose_tree(fj[key])
-        elif orig_fj.get(key) is not None:
-            clean_fj[key] = essay_service._redact_prose_tree(orig_fj[key])
-    redacted["feedback_json"] = clean_fj
+    redacted["feedback_json"] = essay_service.redact_hidden_feedback_json(orig_fj)
     return redacted
 
 

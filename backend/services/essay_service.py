@@ -2461,38 +2461,130 @@ def is_mock_blind_grading_active(essay: dict, *, now: Optional[datetime] = None)
 
 
 _BLIND_BAND_MENTION_RE = None
+_CRITERION_NL_COLLAPSE_RE = None
+
+_HIDDEN_ALLOWED_JSON_KEYS = (
+    "overallBandScoreSummary",
+    "keyTakeaways",
+    "nextSteps",
+    "mistakeAnalysis",
+    "recurringPatterns",
+    "sentenceStructureAnalysis",
+    "coherenceAnalysis",
+    "lexicalAnalysis",
+    "ideaDevelopmentAnalysis",
+    "counterargumentAnalysis",
+    "improvedEssay",
+    "aiContentAnalysis",
+    "sentenceRewrites",
+)
+_EXTRA_PROSE_REDACT_KEYS = (
+    "keyTakeaways",
+    "nextSteps",
+    "recurringPatterns",
+    "ideaDevelopmentAnalysis",
+    "coherenceAnalysis",
+    "counterargumentAnalysis",
+    "lexicalAnalysis",
+    "sentenceStructureAnalysis",
+    "improvedEssay",
+    "aiContentAnalysis",
+    "sentenceRewrites",
+)
+_MISTAKE_ALLOWED_FIELDS = (
+    "original",
+    "mistakeType",
+    "explanation",
+    "suggestion",
+    "criterion",
+    "type",
+    "correction",
+    "corrected",
+)
+_ALLOWED_QUALITATIVE_SCALAR_KEYS = frozenset({
+    "paragraph",
+    "count",
+    "likelihood",
+    "isPresent",
+    "mistakes_addressed",
+})
+
+
+def _is_hidden_score_key(key: str) -> bool:
+    import re
+    return bool(re.search(
+        r"(?i)(?:^|_)(?:band|score|grade|mark|percentile)(?:$|_|s$)|"
+        r"bandscore|band_score|overallband|pass2|trajectory|criteriafeedback",
+        str(key),
+    ))
 
 
 def _strip_band_claims(text: object, *, empty_fallback: str = "") -> str:
     """Remove sentences/clauses containing numeric band scores while keeping qualitative notes."""
-    global _BLIND_BAND_MENTION_RE
+    global _BLIND_BAND_MENTION_RE, _CRITERION_NL_COLLAPSE_RE
     if not isinstance(text, str) or not text.strip():
         return empty_fallback
     import re
     from services.gemini_writing_grader import MISSING_IMAGE_CAVEAT_MARKER, summary_flags_missing_image
     from services.writing_band_consistency import _SENTENCE_START, _WARNING, _as_sentence, _without_stale_claim
 
+    _num = r"[0-9](?:[.,][05])?(?![.,]?\d|%)"
+    _sep = r"\s*(?:(?i:is|are|was|were|at|là|đạt|ở(?:\s*mức)?|khoảng|tầm)|[:=\-–—])?\s*"
+    _criterion_labels = (
+        r"(?:"
+        r"(?i:\b(?:task\s*(?:response|achievement)|coherence(?:\s*(?:&|and)\s*cohesion)?|"
+        r"cohesion|lexical(?:\s*resource)?|grammatical(?:\s*range(?:\s*(?:&|and)\s*accuracy)?)?|"
+        r"grammar|vocabulary))|"
+        r"(?i:(?<!\w)(?:ngữ\s*pháp|từ\s*vựng|mạch\s*lạc(?:\s*(?:&|và)\s*liên\s*kết)?|"
+        r"liên\s*kết|(?:phản\s*hồi|đáp\s*ứng)\s*(?:yêu\s*cầu\s*)?đề\s*bài|"
+        r"hoàn\s*thành\s*nhiệm\s*vụ|điểm\s*tổng(?:\s*thể)?|tổng\s*điểm)(?!\w))|"
+        r"\b(?:TR|TA|CC|LR|GRA)\b"
+        r")"
+    )
+    if _CRITERION_NL_COLLAPSE_RE is None:
+        _CRITERION_NL_COLLAPSE_RE = re.compile(
+            r"(" + _criterion_labels + r"\s*(?:[:=\-–—]|(?i:is|are|was|were|là|đạt))?)"
+            r"[ \t]*\r?\n[ \t]*(?=\(?" + _num + r"\b)"
+        )
+
     if _BLIND_BAND_MENTION_RE is None:
         _units = (
             r"phút|câu|từ|đoạn|lần|ý|ngày|tháng|năm|giờ|giây|bài|chữ|dòng|mục|tiêu\s*chí|"
-            r"minutes?|words?|sentences?|paragraphs?|ideas?|reasons?|examples?|times?|days?|months?|years?"
+            r"triệu|nghìn|ngàn|tỷ|tỉ|đồng|lỗi|ví\s*dụ|người|học\s*sinh|học\s*viên|thí\s*sinh|"
+            r"phần|tuần|thang|cặp|nhóm|mẫu|bước|cách|"
+            r"diem|điểm\s*(?:khác\s*biệt|chính|nổi\s*bật|yếu|mạnh|quan\s*trọng|cần|này|đó|nào|mới|cũ)|"
+            r"million|billion|thousand|percent|errors?|mistakes?|people|students?|cases?|"
+            r"points?|items?|minutes?|words?|sentences?|paragraphs?|ideas?|reasons?|examples?|times?|days?|months?|years?"
         )
-        _num = r"[0-9](?:[.,][05])?(?![.,]?\d|%)"
+        _quant_subjects_re = re.compile(
+            r"(?i:\b(?:doanh\s*thu|số\s*liệu|t[ỉỷ]\s*lệ|lượng|mức\s*tăng|sản\s*lượng|giá|chi\s*phí|"
+            r"nhiệt\s*độ|tuổi|thu\s*nhập|dân\s*số|revenue|figure|rate|sales|income|population)\b)"
+        )
         _BLIND_BAND_MENTION_RE = re.compile(
             r"(?:"
-            r"(?i:\b(?:ielts\s*)?(?:overall\s*)?(?:band(?:\s*score)?|score(?:d|s)?|điểm(?:\s*số)?)\s*"
-            r"(?:score\s*)?(?:is|are|was|were|around|at|of|là|đạt|ở(?:\s*mức)?|khoảng|tầm|=|:|\s){0,3}\s*"
-            + _num + r")"
+            r"(?i:\b(?:(?:ielts|overall|essay|writing|final)\s*)+(?:band(?:\s*score)?|score(?:s)?)|"
+            r"(?:ielts\s*)?overall\s*band(?:\s*score)?|"
+            r"\bband(?:\s*score)?|"
+            r"(?:you|your\s+essay|essay|this\s+essay)\s+scored|"
+            r"(?:^|(?<=[:;.\n]))\s*(?:overall\s+)?score(?=\s*[:=\-–—])|"
+            r"(?<!\w)(?:điểm\s*(?:số|ielts|writing|tổng(?:\s*thể)?)|tổng\s*điểm))"
+            r"\s*(?:score\s*)?(?:is|are|was|were|around|at|of|là|đạt|ở(?:\s*mức)?|khoảng|tầm|=|:|[-–—]|\s){0,3}\s*\(?"
+            + _num + r"\)?"
             r"|"
-            r"(?i:\b" + _num + r"\s*(?:/\s*9(?:[.,]0)?|(?:out\s+of|trên)\s*9(?:[.,]0)?|(?:band(?:\s*score)?|điểm))\b)"
+            r"(?i:(?<!\w)" + _num + r"\s*(?:/\s*9(?:[.,]0)?|(?:out\s+of|trên)\s*9(?:[.,]0)?|band(?:\s*score)?|"
+            r"điểm(?!\s*(?:khác\s*biệt|chính|nổi\s*bật|yếu|mạnh|quan\s*trọng|cần|này|đó|nào|mới|cũ|bổ\s*sung|đầu|cuối|lỗi|sai)\b))(?!\w))"
             r"|"
-            r"(?:(?i:\b(?:task\s*(?:response|achievement)|coherence(?:\s*(?:&|and)\s*cohesion)?|"
-            r"lexical\s*resource|grammatical\s*range(?:\s*(?:&|and)\s*accuracy)?))|\b(?:TR|TA|CC|LR|GRA)\b)"
-            r"\s*(?:(?i:is|are|was|at|là|đạt|khoảng|tầm)|[:=\-])?\s*" + _num +
+            + _criterion_labels + _sep + r"\(?" + _num + r"\)?"
             r"|"
-            r"(?i:\b(?:(?:hiện\s+)?đạt(?:\s+mức)?|được|ở\s*mức|khoảng|tầm)\s*(?:là|:)?\s*"
-            + _num + r"(?!\s*(?:" + _units + r")\b))"
+            r"(?P<quant_ambig>(?i:\b(?:(?:hiện\s+)?đạt(?:\s+mức)?|được|ở\s*mức|khoảng|tầm)\s*(?:là|:)?\s*"
+            + _num + r"(?!\s*(?:" + _units + r")\b)"
+            r"(?=\s*(?:band\b|điểm(?:\s*số)?\b|overall\b|/9|nhé|ạ|nhỉ|em|bạn|đó\s*em|đấy|[.,;!?\n)]|$))))"
             r")"
+        )
+    else:
+        _quant_subjects_re = re.compile(
+            r"(?i:\b(?:doanh\s*thu|số\s*liệu|t[ỉỷ]\s*lệ|lượng|mức\s*tăng|sản\s*lượng|giá|chi\s*phí|"
+            r"nhiệt\s*độ|tuổi|thu\s*nhập|dân\s*số|revenue|figure|rate|sales|income|population)\b)"
         )
 
     body = text.strip()
@@ -2514,7 +2606,9 @@ def _strip_band_claims(text: object, *, empty_fallback: str = "") -> str:
         cleaned = _without_stale_claim(clause, -1.0)
         if cleaned is None or not cleaned.strip():
             return None
-        if _BLIND_BAND_MENTION_RE.search(cleaned):
+        for match in _BLIND_BAND_MENTION_RE.finditer(cleaned):
+            if match.group("quant_ambig") is not None and _quant_subjects_re.search(cleaned[:match.start()]):
+                continue
             return None
         return cleaned.strip()
 
@@ -2556,7 +2650,8 @@ def _strip_band_claims(text: object, *, empty_fallback: str = "") -> str:
     paragraphs = re.split(r"\r?\n[ \t]*\r?\n", body)
     cleaned_paragraphs: list[str] = []
     for paragraph in paragraphs:
-        lines = re.split(r"\r?\n", paragraph)
+        normalized_para = _CRITERION_NL_COLLAPSE_RE.sub(r"\1 ", paragraph)
+        lines = re.split(r"\r?\n", normalized_para)
         cleaned_lines = [c for c in (_clean_line(ln) for ln in lines) if c.strip()]
         if cleaned_lines:
             cleaned_paragraphs.append("\n".join(cleaned_lines))
@@ -2568,24 +2663,111 @@ def _redact_summary_text(summary: object) -> str:
     return _strip_band_claims(summary, empty_fallback=_BLIND_SUMMARY_PLACEHOLDER)
 
 
-def _redact_prose_tree(value: object) -> object:
-    """Recursively strip AI band claims from nested criterion/summary strings."""
+def _redact_prose_tree(
+    value: object,
+    *,
+    _parent_key: str | None = None,
+    strip_score_keys: bool = True,
+) -> object:
+    """Recursively strip AI band claims, nested score keys, and unexpected numbers."""
+    if value is None:
+        return None
     if isinstance(value, str):
         return _strip_band_claims(value, empty_fallback="")
+    if isinstance(value, (bool, int, float)):
+        if _parent_key in _ALLOWED_QUALITATIVE_SCALAR_KEYS:
+            return value
+        return None
     if isinstance(value, list):
         out = []
         for item in value:
-            redacted = _redact_prose_tree(item)
+            if item is None:
+                continue
+            if isinstance(item, (bool, int, float)) and _parent_key != "mistakes_addressed":
+                continue
+            redacted = _redact_prose_tree(
+                item, _parent_key=_parent_key, strip_score_keys=strip_score_keys
+            )
+            if redacted is None:
+                continue
             if isinstance(redacted, str) and not redacted.strip():
                 continue
             out.append(redacted)
         return out
     if isinstance(value, dict):
-        return {
-            key: (None if key == "bandScore" else _redact_prose_tree(val))
-            for key, val in value.items()
-        }
+        out_dict = {}
+        for key, val in value.items():
+            if _is_hidden_score_key(key):
+                if not strip_score_keys and key == "bandScore":
+                    out_dict[key] = None
+                continue
+            if isinstance(val, (bool, int, float)) and key not in _ALLOWED_QUALITATIVE_SCALAR_KEYS:
+                continue
+            redacted_val = _redact_prose_tree(
+                val, _parent_key=key, strip_score_keys=strip_score_keys
+            )
+            if redacted_val is None and isinstance(val, (bool, int, float)):
+                continue
+            out_dict[key] = redacted_val
+        return out_dict
     return value
+
+
+def redact_mistake_analysis(items: object) -> list:
+    """Project mistakeAnalysis items to allowed text fields; keep string `original` quotes."""
+    if not isinstance(items, list):
+        return []
+    out = []
+    for item in items:
+        if item is None:
+            continue
+        if isinstance(item, dict):
+            redacted_item = {}
+            for field in _MISTAKE_ALLOWED_FIELDS:
+                if field not in item:
+                    continue
+                val = item[field]
+                if field == "original":
+                    if isinstance(val, str):
+                        redacted_item[field] = val
+                else:
+                    cleaned = _redact_prose_tree(val, _parent_key=field)
+                    if cleaned is not None:
+                        redacted_item[field] = cleaned
+            if redacted_item:
+                out.append(redacted_item)
+        else:
+            if isinstance(item, (bool, int, float)):
+                continue
+            redacted = _redact_prose_tree(item)
+            if redacted is None:
+                continue
+            if isinstance(redacted, str) and not redacted.strip():
+                continue
+            out.append(redacted)
+    return out
+
+
+def redact_hidden_feedback_json(feedback_json: object) -> dict:
+    """Construct redacted learner feedback_json strictly from qualitative allowlist."""
+    if not isinstance(feedback_json, dict):
+        return {}
+    clean_json: dict = {}
+    for key in _HIDDEN_ALLOWED_JSON_KEYS:
+        if key not in feedback_json:
+            continue
+        if key == "overallBandScoreSummary":
+            cleaned_summary = _strip_band_claims(
+                feedback_json.get(key),
+                empty_fallback="",
+            )
+            if cleaned_summary:
+                clean_json[key] = cleaned_summary
+        elif key == "mistakeAnalysis":
+            clean_json[key] = redact_mistake_analysis(feedback_json.get(key))
+        elif key in _EXTRA_PROSE_REDACT_KEYS and feedback_json.get(key) is not None:
+            clean_json[key] = _redact_prose_tree(feedback_json.get(key), _parent_key=key)
+    return clean_json
 
 
 def _redact_feedback_scores(feedback: dict) -> dict:
@@ -2613,7 +2795,7 @@ def _redact_feedback_scores(feedback: dict) -> dict:
             for slot in _CRITERIA_SLOTS:
                 entry = criteria.get(slot)
                 if isinstance(entry, dict):
-                    criteria[slot] = _redact_prose_tree(entry)
+                    criteria[slot] = _redact_prose_tree(entry, strip_score_keys=False)
     return redacted
 
 

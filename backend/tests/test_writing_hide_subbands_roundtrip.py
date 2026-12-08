@@ -492,3 +492,239 @@ def test_redact_hidden_scores_drops_unknown_keys_and_coerces_malformed_feedback_
     }
     redacted_extra = _redact_hidden_scores(extra_row)
     assert redacted_extra["feedback_json"] == {"overallBandScoreSummary": "giữ nhịp lập luận rõ."}
+
+
+def test_r4_m31_strip_band_claims_vn_en_labels_and_quantitative_prose():
+    from services import essay_service
+
+    score_leaks = [
+        ("Ngữ pháp: 6.5 — cần đa dạng câu.", "6.5"),
+        ("Từ vựng 7.0 là điểm mạnh.", "7.0"),
+        ("Mạch lạc: 6.", "6"),
+        ("Phản hồi đề bài 7.5.", "7.5"),
+        ("Grammar 6.5; Vocabulary: 7.", "6.5"),
+        ("Vocabulary: 7 and Lexical 7.", "7"),
+        ("Cohesion: 6.5.", "6.5"),
+        ("Điểm tổng: 7.5.", "7.5"),
+        ("CC (6.5)", "6.5"),
+        ("Lexical Resource — 7.5", "7.5"),
+        ("Grammar:\n6.5", "6.5"),
+    ]
+    for raw, leaked_token in score_leaks:
+        cleaned = essay_service._strip_band_claims(raw)
+        assert leaked_token not in cleaned, (raw, cleaned)
+
+    quantitative_keep = [
+        "Doanh thu đạt 7,5 triệu đồng vào năm 2020.",
+        "Số liệu tăng khoảng 5 triệu người.",
+        "Nêu rõ 3 điểm khác biệt.",
+        "Câu này được 2 lỗi.",
+        "The average test score was 7.5 in 2010.",
+        "Có 3 ví dụ tốt trong đoạn 2.",
+        "Từ vựng sử dụng 5 lần chưa tự nhiên.",
+    ]
+    for raw in quantitative_keep:
+        assert essay_service._strip_band_claims(raw) == raw
+
+
+def test_r4_m32_redaction_strips_mistake_bandscore_and_nested_scores_in_json_and_docx():
+    from models.writing_feedback import WritingFeedback
+    from routers.writing_student import _redact_hidden_scores
+    from services.writing_word_exporter import _redact_feedback_for_export, render_essay_to_docx
+
+    feedback_payload = _feedback_payload(
+        7.0, 7, 7, 7, 7,
+        "Vocabulary: 7. Giữ lập luận mạch lạc.",
+        mistakes=[
+            None,
+            {
+                "criterion": "Grammar",
+                "mistakeType": "Tone",
+                "original": "I think band 7/9 is high",
+                "explanation": "Grammar 6.5. Use formal hedging.",
+                "suggestion": "Use formal hedging.",
+                "bandScore": 6.5,
+                "estimated_band": 6.5,
+            },
+            {
+                "criterion": "Vocabulary",
+                "mistakeType": "Leak",
+                "original": 7.5,
+                "explanation": "Cohesion: 6.5.",
+                "suggestion": "Nêu rõ 3 điểm khác biệt.",
+            },
+        ],
+    )
+    feedback_payload["recurringPatterns"] = [
+        6.5,
+        {"pattern": "Cải thiện liên kết.", "estimated_band": 7.5, "count": 2},
+    ]
+    feedback_payload["ideaDevelopmentAnalysis"] = {
+        "isPresent": True,
+        "score": 6.5,
+        "paragraph": 1,
+        "common_issues": [7.0, "Cần thêm ví dụ cụ thể."],
+    }
+    feedback_payload["nextSteps"] = ["Ngữ pháp: 6.5", "Đọc lại mở bài."]
+    feedback_payload["sentenceRewrites"] = [
+        {
+            "original": "Old sentence",
+            "improved": "Better sentence",
+            "explanation": "Lexical Resource — 7.5. Diễn đạt tự nhiên hơn.",
+            "bandScore": 7.5,
+        }
+    ]
+
+    redacted_row = _redact_hidden_scores({"overall_band_score": 7.0, "feedback_json": feedback_payload})
+    fj = redacted_row["feedback_json"]
+    assert fj["overallBandScoreSummary"] == "Giữ lập luận mạch lạc."
+    assert len(fj["mistakeAnalysis"]) == 2
+    assert fj["mistakeAnalysis"][0]["original"] == "I think band 7/9 is high"
+    assert fj["mistakeAnalysis"][0]["explanation"] == "Use formal hedging."
+    assert "bandScore" not in fj["mistakeAnalysis"][0]
+    assert "estimated_band" not in fj["mistakeAnalysis"][0]
+    assert "original" not in fj["mistakeAnalysis"][1]
+    assert fj["mistakeAnalysis"][1]["suggestion"] == "Nêu rõ 3 điểm khác biệt."
+    assert fj["recurringPatterns"] == [{"pattern": "Cải thiện liên kết.", "count": 2}]
+    assert fj["ideaDevelopmentAnalysis"] == {
+        "isPresent": True,
+        "paragraph": 1,
+        "common_issues": ["Cần thêm ví dụ cụ thể."],
+    }
+    assert fj["nextSteps"] == ["Đọc lại mở bài."]
+    assert "bandScore" not in fj["sentenceRewrites"][0]
+
+    # Word export receives a validated WritingFeedback instance.
+    valid_model_payload = _feedback_payload(
+        7.0, 7, 7, 7, 7,
+        "Vocabulary: 7. Giữ lập luận mạch lạc.",
+        mistakes=[
+            {
+                "criterion": "Grammar",
+                "mistakeType": "Tone",
+                "original": "I think band 7/9 is high",
+                "explanation": "Grammar 6.5. Use formal hedging.",
+                "suggestion": "Nêu rõ 3 điểm khác biệt.",
+            },
+        ],
+    )
+    valid_model_payload["keyTakeaways"]["areasForImprovement"] = [
+        "Ngữ pháp: 6.5",
+        "Đọc lại mở bài.",
+    ]
+    valid_model_payload["improvedEssay"] = (
+        "Vocabulary: 7.\n\nGiữ mạch lạc giữa các đoạn."
+    )
+    fb_model = WritingFeedback.model_validate(valid_model_payload)
+    redacted_model = _redact_feedback_for_export(fb_model)
+    assert redacted_model.overallBandScoreSummary == "Giữ lập luận mạch lạc."
+    assert redacted_model.mistakeAnalysis[0].original == "I think band 7/9 is high"
+    assert redacted_model.mistakeAnalysis[0].explanation == "Use formal hedging."
+    assert redacted_model.mistakeAnalysis[0].suggestion == "Nêu rõ 3 điểm khác biệt."
+    assert redacted_model.keyTakeaways.areasForImprovement == ["Đọc lại mở bài."]
+    assert redacted_model.improvedEssay == "Giữ mạch lạc giữa các đoạn."
+
+    docx_bytes, _ = render_essay_to_docx(
+        feedback=fb_model,
+        essay_text="I think band 7/9 is high.",
+        prompt_text="Task 2 prompt",
+        task_type="task2",
+        student_name="Test",
+        student_code="STU01",
+        hide_scores=True,
+    )
+    docx_text = _docx_all_text(docx_bytes)
+    assert "I think band 7/9 is high" in docx_text
+    assert "Use formal hedging." in docx_text
+    assert "Nêu rõ 3 điểm khác biệt." in docx_text
+    assert "Đọc lại mở bài." in docx_text
+    for leaked in ("7.0", "6.5", "7.5", "Vocabulary: 7", "Grammar 6.5", "Lexical Resource — 7.5", "Ngữ pháp: 6.5"):
+        assert leaked not in docx_text, leaked
+
+
+def test_r4_m34_deliver_endpoints_return_confirmed_hide_subbands_from_db():
+    from main import app
+
+    db = _seed_state()
+    orig_rpc = db.rpc
+
+    class _RpcForceHideSubbands:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def execute(self):
+            res = self._inner.execute()
+            # Simulate DB persisting hide_subbands=True on the row even if request asked False.
+            for row in db.tables["writing_essays"]:
+                if row["id"] == self._inner._params.get("p_essay_id"):
+                    row["hide_subbands"] = True
+            return res
+
+    db.rpc = lambda name, params: _RpcForceHideSubbands(orig_rpc(name, params))
+    client = TestClient(app)
+
+    with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.supabase_admin", db), \
+         patch("routers.admin_writing.writing_assignment_status_sync.mark_assignment_delivered"), \
+         patch("routers.admin_writing.writing_score_pairs.record_delivery"):
+
+        r_single = client.post(
+            f"/admin/writing/essays/{_E_VISIBLE}/mark-delivered",
+            json={"hide_subbands": False},
+            headers=_ADMIN_AUTH,
+        )
+        assert r_single.status_code == 200
+        assert r_single.json()["hide_subbands"] is True
+
+        r_bulk = client.post(
+            "/admin/writing/essays/bulk-mark-delivered",
+            json={"essay_ids": [_E_HIDDEN], "hide_subbands": False},
+            headers=_ADMIN_AUTH,
+        )
+        assert r_bulk.status_code == 200
+        assert r_bulk.json()["hide_subbands"] is True
+
+
+def test_r4_l35_bulk_mark_delivered_false_preserves_already_delivered_hide_subbands_true():
+    from main import app
+
+    db = _seed_state()
+    for row in db.tables["writing_essays"]:
+        if row["id"] == _E_HIDDEN:
+            row["status"] = "delivered"
+            row["hide_subbands"] = True
+            row["delivered_at"] = "2026-06-01T12:00:00Z"
+    client = TestClient(app)
+
+    with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.supabase_admin", db), \
+         patch("routers.admin_writing.writing_assignment_status_sync.mark_assignment_delivered"), \
+         patch("routers.admin_writing.writing_score_pairs.record_delivery"), \
+         patch("routers.writing_student.get_supabase_user", new=AsyncMock(return_value=_STUDENT_USER)), \
+         patch("routers.writing_student.supabase_admin", db), \
+         patch("services.essay_service.supabase_admin", db), \
+         patch("services.essay_service.is_mock_blind_grading_active", return_value=False):
+
+        resp = client.post(
+            "/admin/writing/essays/bulk-mark-delivered",
+            json={"essay_ids": [_E_HIDDEN, _E_VISIBLE], "hide_subbands": False},
+            headers=_ADMIN_AUTH,
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["delivered"] == [_E_VISIBLE]
+        assert body["hide_subbands"] is False
+        assert body["skipped"] == [
+            {"id": _E_HIDDEN, "status": "delivered", "reason": "not_reviewed"}
+        ]
+
+        hidden_row = next(r for r in db.tables["writing_essays"] if r["id"] == _E_HIDDEN)
+        visible_row = next(r for r in db.tables["writing_essays"] if r["id"] == _E_VISIBLE)
+        assert hidden_row["hide_subbands"] is True
+        assert visible_row["hide_subbands"] is False
+
+        # Student detail still redacts _E_HIDDEN.
+        det = client.get(f"/api/writing/my-essays/{_E_HIDDEN}", headers=_STUDENT_AUTH)
+        assert det.status_code == 200
+        assert det.json()["essay"]["hide_subbands"] is True
+        assert det.json()["feedback"]["overall_band_score"] is None

@@ -209,7 +209,12 @@ def _deliver_essay(
             )
         except Exception as exc:  # noqa: BLE001 — FR-004: never break delivery
             _logger.warning("[score-pair] failed essay=%s: %s", essay_id, exc)
-        return {"essay_id": essay_id, "ok": True, "status": "delivered", "reason": None}
+        return {
+            "essay_id": essay_id,
+            "ok": True,
+            "status": "delivered",
+            "reason": None,
+        }
     reason = result.get("reason")
     return {
         "essay_id": essay_id,
@@ -811,6 +816,32 @@ async def update_feedback(
     return resp
 
 
+def _read_confirmed_hide_subbands(essay_ids: list[str], *, requested: bool) -> bool:
+    """Read back persisted hide_subbands from writing_essays; fall back to requested."""
+    if not essay_ids:
+        return bool(requested)
+    try:
+        rows = (
+            supabase_admin.table("writing_essays")
+            .select("hide_subbands")
+            .in_("id", essay_ids)
+            .execute()
+            .data
+        )
+    except Exception:  # noqa: BLE001 — readback confirmation must never break a committed delivery
+        return bool(requested)
+    if not isinstance(rows, list):
+        return bool(requested)
+    flags = [
+        row["hide_subbands"]
+        for row in rows
+        if isinstance(row, dict) and isinstance(row.get("hide_subbands"), bool)
+    ]
+    if not flags:
+        return bool(requested)
+    return all(flags) if requested else any(flags)
+
+
 @router.post("/essays/{essay_id}/mark-delivered")
 async def mark_delivered(
     essay_id: UUID,
@@ -852,11 +883,16 @@ async def mark_delivered(
         )
     # TODO(19.4 email deferred): notify the student their essay is graded.
     await observe_writing_batch([str(essay_id)])
+    confirmed_hide_subbands = await asyncio.to_thread(
+        _read_confirmed_hide_subbands,
+        [str(essay_id)],
+        requested=body.hide_subbands,
+    )
     return {
         "essay_id":      str(essay_id),
         "status":        "delivered",
         "method":        body.method,
-        "hide_subbands": body.hide_subbands,
+        "hide_subbands": confirmed_hide_subbands,
     }
 
 
@@ -935,13 +971,19 @@ async def bulk_mark_delivered(
         if delivered:
             await observe_writing_batch(delivered)
 
+    confirmed_hide_subbands = await asyncio.to_thread(
+        _read_confirmed_hide_subbands,
+        delivered,
+        requested=body.hide_subbands,
+    )
+
     return {
         "delivered":       delivered,
         "skipped":         skipped,
         "delivered_count": len(delivered),
         "skipped_count":   len(skipped),
         "method":          body.method,
-        "hide_subbands":   body.hide_subbands,
+        "hide_subbands":   confirmed_hide_subbands,
     }
 
 
