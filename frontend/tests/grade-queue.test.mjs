@@ -111,7 +111,7 @@ describe('queue.html — bulk-deliver (reviewed-only, partial-success, refetch)'
     assert.equal(Q.writingQueueApiPath(F({ status: 'reviewed' })), '/admin/writing/essay-queue?limit=25&offset=0&mock=false&status=reviewed');
   });
   test('bulk POSTs to bulk-mark-delivered then refetches canonical', () => {
-    assert.match(JS, /'\/admin\/writing\/essays\/bulk-mark-delivered', \{ essay_ids: action\.ids \}/);
+    assert.match(JS, /'\/admin\/writing\/essays\/bulk-mark-delivered', \{ essay_ids: action\.ids, hide_subbands: action\.hideSubbands \}/);
     assert.match(JS, /const canonical = await loadQueue\(filters, true\)/);
   });
   test('bulk UI enabled ONLY on the reviewed lane', () => {

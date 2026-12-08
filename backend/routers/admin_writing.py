@@ -105,6 +105,7 @@ class BulkMarkDeliveredRequest(BaseModel):
     # Cap mirrors the list endpoint page size — a bulk-deliver acts on a queue page.
     essay_ids: list[UUID] = Field(..., min_length=1, max_length=200)
     method: str = Field(default="google_docs_paste", max_length=32)
+    hide_subbands: bool = Field(default=False)
 
 
 class RegradeRequest(BaseModel):
@@ -923,7 +924,7 @@ async def bulk_mark_delivered(
             if sid in seen:          # de-dupe a repeated id defensively
                 continue
             seen.add(sid)
-            outcome = _deliver_essay(sid, body.method, actor_id=actor_id)
+            outcome = _deliver_essay(sid, body.method, hide_subbands=body.hide_subbands, actor_id=actor_id)
             if outcome["ok"]:
                 delivered.append(sid)
             else:
@@ -940,6 +941,7 @@ async def bulk_mark_delivered(
         "delivered_count": len(delivered),
         "skipped_count":   len(skipped),
         "method":          body.method,
+        "hide_subbands":   body.hide_subbands,
     }
 
 
