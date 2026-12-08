@@ -14,7 +14,9 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Dialog } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
+import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
 import { registerNavigationGuard } from '@/lib/navigation-guard';
+import { useReviewVocabBank } from '@/lib/use-review-vocab-bank';
 import { VocabularyAudioButton } from '@/components/vocabulary-audio-button';
 import {
   displayItemKey,
@@ -127,6 +129,16 @@ export function QuizRoom(props: QuizRoomProps) {
   const label = (key: string) => (area.grammar ? displayPointLabel(bank, key) : displayItemKey(key, false));
   const openCard = (key: string, target: HTMLElement) => { cardReturn.current = target; setCardKey(key); };
   const selectedCard = cardKey ? bank?.word_cards?.[cardKey] : null;
+  const hasWordCards = Boolean(!area.grammar && bank?.word_cards && Object.keys(bank.word_cards).length > 0);
+  const vocabBank = useReviewVocabBank(hasWordCards, props.ownerKey);
+  const selectedHeadword = typeof selectedCard?.headword === 'string' && selectedCard.headword.trim()
+    ? selectedCard.headword.trim()
+    : (cardKey?.trim() || '');
+  const selectedDefinitionVi = [selectedCard?.definition_vi, selectedCard?.gloss_vi, selectedCard?.definition_en]
+    .find((v): v is string => typeof v === 'string' && v.trim().length > 0)?.trim() || null;
+  const selectedContext = typeof selectedCard?.example === 'string' && selectedCard.example.trim()
+    ? selectedCard.example.trim()
+    : null;
   const visibleReviews = wrongOnly ? props.reviewRows.filter((row) => row.wrongCount > 0) : props.reviewRows;
   const legacy = Boolean(bank?.managed && !bank.managed.isCurrent);
 
@@ -346,7 +358,14 @@ export function QuizRoom(props: QuizRoomProps) {
             <p className={styles.muted}>{[selectedCard.part_of_speech, selectedCard.level, selectedCard.register].filter(Boolean).join(' · ')}</p>
             {selectedCard.definition_vi || selectedCard.gloss_vi ? <p>{T(selectedCard.definition_vi || selectedCard.gloss_vi)}</p> : null}
             {selectedCard.definition_en ? <p lang="en">{T(selectedCard.definition_en)}</p> : null}
-            <VocabularyAudioButton url={safeQuizLink(selectedCard.audio_headword)} say={selectedCard.headword || cardKey} label="Nghe phát âm" className="av-button av-button-secondary av-button-sm">Nghe phát âm</VocabularyAudioButton>
+            <div className={styles.actions}>
+              <VocabularyAudioButton url={safeQuizLink(selectedCard.audio_headword)} say={selectedCard.headword || cardKey} label="Nghe phát âm" className="av-button av-button-secondary av-button-sm">Nghe phát âm</VocabularyAudioButton>
+              <ReviewVocabSaveButton
+                bank={vocabBank}
+                entry={{ raw: selectedHeadword, headword: selectedHeadword, definitionVi: selectedDefinitionVi }}
+                contextSentence={selectedContext}
+              />
+            </div>
             {selectedCard.example ? <div><h3 className={styles.subheading}>Ví dụ</h3><p lang="en">{T(selectedCard.example)}</p></div> : null}
             {([['Cụm từ thường gặp', selectedCard.collocations], ['Đồng nghĩa', selectedCard.synonyms], ['Trái nghĩa', selectedCard.antonyms], ['Họ từ', selectedCard.word_family], ['Từ liên quan', selectedCard.related_words]] as const).map(([heading, value]) => {
               const rows = props.stringList(value);
