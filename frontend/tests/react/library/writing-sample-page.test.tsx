@@ -97,6 +97,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  delete process.env.AVER_PUBLIC_COMMERCE;
   vi.unstubAllGlobals();
 });
 
@@ -247,6 +248,13 @@ describe('sections, links and offers (FR-016, FR-017, FR-018)', () => {
     const block = screen.getByTestId('write-block');
     expect(within(block).getByRole('heading', { name: 'Tự viết đề này và để AI chấm' })).toBeTruthy();
     expect(within(block).getByRole('link', { name: 'Xem các khoá học' }).getAttribute('href')).toBe('/');
+  });
+
+  it('points "Xem các khoá học" to /courses when AVER_PUBLIC_COMMERCE=1 (K-D52-S022)', async () => {
+    process.env.AVER_PUBLIC_COMMERCE = '1';
+    await renderPage();
+    const block = screen.getByTestId('write-block');
+    expect(within(block).getByRole('link', { name: 'Xem các khoá học' }).getAttribute('href')).toBe('/courses');
   });
 });
 

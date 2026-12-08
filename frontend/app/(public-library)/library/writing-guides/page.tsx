@@ -14,6 +14,7 @@ import { Suspense } from 'react';
 
 import { CourseLinkLine } from '@/components/library/course-link-line';
 import { Breadcrumb } from '@/components/ui';
+import { coursesHref } from '@/lib/public-commerce.mjs';
 
 import { loadGuideList } from './guides-data';
 import { GuideGroups, GuidesError, GuidesSkeleton, Intro } from './guides-list';
@@ -61,7 +62,7 @@ export default function WritingGuidesPage() {
       >
         <GuidesBody />
       </Suspense>
-      <CourseLinkLine href="/" linkLabel="Xem các khoá học">
+      <CourseLinkLine href={coursesHref(undefined, { fallback: '/' }) ?? '/'} linkLabel="Xem các khoá học">
         Đọc ở đây là miễn phí. Muốn nộp bài để được chấm theo bốn tiêu chí, cần một khoá học.
       </CourseLinkLine>
     </div>

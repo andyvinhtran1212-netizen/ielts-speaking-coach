@@ -13,9 +13,9 @@ import type { Metadata } from 'next';
 import { connection } from 'next/server';
 import { Suspense } from 'react';
 
-import { CourseLinkLine } from '@/components/library/course-link-line';
 import { av2FontClass } from '@/styles/av2/fonts';
 import { getAllVocabularyWords, getVocabularyArticle, getVocabularyCategories, getVocabularyDirectory } from '@/lib/vocabulary-api';
+import { VocabularyCourseLine } from './vocabulary-course-line';
 import { normalizeVocabularyArticle, normalizeVocabularyCategories, normalizeVocabularyDirectory, resolveVocabularySelection } from '@/lib/vocabulary-model.mjs';
 import { entryHref, matchWords, nearWords } from '@/lib/vocabulary-suggest.mjs';
 import type { VocabularyArticle, VocabularyCategory, VocabularyDirectory, VocabularyWord } from '@/lib/vocabulary-types';
@@ -87,11 +87,7 @@ function Breadcrumb({ trail }: { trail: Array<{ label: string; href?: string }> 
 }
 
 function CourseLine() {
-  return (
-    <CourseLinkLine href="/" linkLabel="Xem các khoá học">
-      Đọc và nghe ở đây luôn miễn phí. Muốn tự viết câu với từ mới và được AI chấm, cần một khoá học:
-    </CourseLinkLine>
-  );
+  return <VocabularyCourseLine />;
 }
 
 function TopicLinks({ categories, active, total }: { categories: VocabularyCategory[]; active: string; total: number }) {

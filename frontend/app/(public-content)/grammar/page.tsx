@@ -30,6 +30,7 @@ import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
 import { av2FontClass } from '@/styles/av2/fonts';
 import { CourseLinkLine } from '@/components/library/course-link-line';
+import { coursesHref } from '@/lib/public-commerce.mjs';
 import { splitTitle } from '@/lib/grammar-index-model.mjs';
 import { grammarArticleHref } from '@/lib/grammar-navigation-context.mjs';
 import { articleUrl } from './grammar-cards';
@@ -212,7 +213,7 @@ export default function GrammarHomePage({
           <Suspense fallback={<BodySkeleton />}>
             <GrammarBody searchParams={searchParams} />
           </Suspense>
-          <CourseLinkLine href="/" linkLabel="Xem các khoá học">
+          <CourseLinkLine href={coursesHref(undefined, { fallback: '/' }) ?? '/'} linkLabel="Xem các khoá học">
             Muốn học theo thứ tự? Wiki để tra cứu; khoá học sắp các điểm ngữ pháp theo thứ tự học, có bài tập sau mỗi bài.
           </CourseLinkLine>
         </main>

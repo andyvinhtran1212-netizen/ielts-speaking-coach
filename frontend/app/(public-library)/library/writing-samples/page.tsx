@@ -19,6 +19,7 @@ import { Suspense } from 'react';
 
 import { CourseLinkLine } from '@/components/library/course-link-line';
 import { Breadcrumb } from '@/components/ui';
+import { coursesHref } from '@/lib/public-commerce.mjs';
 import { API_BASE, ABORT_MS } from '@/lib/backend';
 import { routeFor } from '@/lib/route-registry.mjs';
 import { loadListState, parseListQuery } from '@/lib/writing-samples-list-model.mjs';
@@ -89,7 +90,7 @@ export default function WritingSamplesPage({ searchParams }: { searchParams: Sea
       <Suspense fallback={<WritingSamplesSkeleton />}>
         <ListBody searchParams={searchParams} />
       </Suspense>
-      <CourseLinkLine href="/" linkLabel="Xem các khoá học">
+      <CourseLinkLine href={coursesHref(undefined, { fallback: '/' }) ?? '/'} linkLabel="Xem các khoá học">
         Muốn tự viết một đề và được chấm theo bốn tiêu chí? Việc này cần một khoá học.
       </CourseLinkLine>
     </div>
