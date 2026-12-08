@@ -179,7 +179,7 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
       if (body === lastPushed) return null;             // không có gì mới
       lastPushed = body;
       const path = '/api/quiz/course/writing/draft';
-      const payload = { bank_id: bankId, class_item: itemId, answers: { ...draft } };
+      const payload = { bank_id: bankId, class_item: itemId, answers: { ...draft }, attempt_no: attemptNo };
       // `keepalive` THẬT của fetch: rời trang thì request thường bị huỷ giữa
       // chừng. Không cứu được thì cũng chỉ mất BẢN DỰ PHÒNG — bài vẫn nằm trong
       // máy này.
@@ -448,6 +448,8 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
 
     async load(id, assignmentItemId = null) {
       bankId = id;
+      armed = false;
+      revision = {};
       const r = await api.get('/api/quiz/course/writing?bank_id=' + encodeURIComponent(id)
         + (assignmentItemId ? '&class_item=' + encodeURIComponent(assignmentItemId) : ''));
       itemId = (r && r.item_id) || null;
@@ -540,6 +542,7 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
         class_item: itemId,
         answers,
         duration_sec: activeTimer.seconds(),
+        attempt_no: attemptNo,
       });
       submitted = true;
       submission = r;
@@ -579,7 +582,7 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
         });
       }
       const r = await api.post('/api/quiz/course/writing/revise', {
-        bank_id: bankId, class_item: itemId, answers,
+        bank_id: bankId, class_item: itemId, answers, attempt_no: attemptNo,
       });
       // POST thành công = lượt viết lại ĐÃ CHỐT ở máy chủ. Dựng trạng thái từ
       // chính phản hồi ấy trước; lượt đọc lại sau chỉ để lấy đáp án tham khảo
