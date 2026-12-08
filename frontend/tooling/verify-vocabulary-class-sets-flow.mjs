@@ -98,7 +98,7 @@ try {
   await page.goto(base+'/vocabulary/hub');
   await page.getByRole('heading',{name:'Học từ vựng',exact:true}).waitFor();
   await page.getByRole('link',{name:'Bộ từ',exact:true}).click();
-  await page.getByRole('link',{name:'Mở bộ từ',exact:false}).click();
+  await page.getByRole('link',{name:set.title,exact:true}).click();
   await page.getByRole('heading',{name:'Chọn cách học'}).waitFor();
   for (const [mode,label] of [['flashcards','thẻ ghi nhớ'],['learn','luyện nhớ'],['cloze','điền từ theo ngữ cảnh'],['test','kiểm tra']]) {
     await page.getByRole('button',{name:`Bắt đầu ${label}`,exact:true}).click();
