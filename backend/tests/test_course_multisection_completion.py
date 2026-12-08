@@ -24,15 +24,29 @@ class _Table:
     def limit(self, *_args): return self
     def order(self, *_args, **_kwargs): return self
     def eq(self, field, value):
-        self.filters.append((field, value))
+        self.filters.append(("eq", field, value))
+        return self
+    def in_(self, field, values):
+        self.filters.append(("in", field, set(str(x) for x in values)))
+        return self
+    def is_(self, field, value):
+        self.filters.append(("is", field, value))
         return self
     def update(self, value):
         self.patch = value
         return self
     def execute(self):
         rows = self.state.get(self.name, [])
-        selected = [row for row in rows if all(str(row.get(k)) == str(v)
-                                                for k, v in self.filters)]
+        def _match(row):
+            for op, k, v in self.filters:
+                if op == "eq" and str(row.get(k)) != str(v):
+                    return False
+                if op == "in" and str(row.get(k)) not in v:
+                    return False
+                if op == "is" and v == "null" and row.get(k) is not None:
+                    return False
+            return True
+        selected = [row for row in rows if _match(row)]
         if self.patch is not None:
             for row in selected:
                 row.update(self.patch)
@@ -601,3 +615,18 @@ def test_writing_attempt_no_guard_and_broken_evidence_and_closed_review():
         with pytest.raises(HTTPException) as timed_err:
             qs.begin_course_full_retry(user_id="u-1", bank_id="b-1")
     assert timed_err.value.status_code == 409
+
+    # Real _assignment_item_for_review on past-due untimed item with submitted_at=None
+    review_state = {
+        "students": [{"id": "stu-1", "user_id": "u-1"}],
+        "class_assignments": [{
+            **closed_asg, "skill": "course", "content_id": "b-1",
+            "cohort_id": "coh-1", "publish_at": None, "created_at": "2020-01-01T00:00:00Z",
+        }],
+        "class_assignment_items": [{**failed_item, "student_id": "stu-1"}],
+    }
+    with patch.object(qs, "supabase_admin", _db(review_state)), \
+         patch.object(qs, "active_cohort_ids_for_student", return_value={"coh-1"}), \
+         patch.object(qs, "_archived_cohort_rows", return_value={}):
+        found = qs._assignment_item_for_review("b-1", "u-1", "it-1")
+    assert found is not None and found["id"] == "it-1"

@@ -1102,11 +1102,18 @@ def _assignment_item_for(
         if not rows:
             return None
         owned_by_id = {a["id"]: a for a in owned}
+        def _has_saved_mastery_attempt(row: dict) -> bool:
+            attempts = ((row.get("mastery") or {}).get("attempts")) or []
+            return any(
+                isinstance(a, dict) and (a.get("completed") or a.get("pct") is not None)
+                for a in attempts
+            )
+
         def eligible_for_access(row: dict) -> bool:
             assignment = owned_by_id.get(row.get("assignment_id")) or {}
             if is_accepting_submissions(assignment):
                 return True
-            if allow_submitted_review and row.get("submitted_at"):
+            if allow_submitted_review and (row.get("submitted_at") or _has_saved_mastery_attempt(row)):
                 return True
             # Narrow timed lane: only an explicitly named item whose canonical
             # window was actually opened may cross a passed class deadline.
