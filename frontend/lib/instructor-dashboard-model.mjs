@@ -370,6 +370,57 @@ export function assignmentTone(assignment, now = Date.now()) {
   return Object.freeze({ label: 'Chưa nộp', tone: 'neutral' });
 }
 
+const INSTRUCTOR_TAB_BY_PARAM = Object.freeze({
+  roster: 'roster',
+  students: 'roster',
+  today: 'roster',
+  classes: 'classes',
+  assign: 'assign',
+  grade: 'grade',
+  grading: 'grade',
+});
+
+const INSTRUCTOR_TAB_PARAM_BY_TAB = Object.freeze({
+  roster: 'students',
+  classes: 'classes',
+  assign: 'assign',
+  grade: 'grading',
+});
+
+/**
+ * Resolve `?tab=` (supporting both `INSTRUCTOR_NAV_ITEMS` query values
+ * `today|classes|students|assign|grading` and internal tab keys `roster|grade`)
+ * into a canonical `/instructor` tab key.
+ *
+ * @param {string | URLSearchParams | null | undefined} search
+ * @returns {'roster' | 'classes' | 'assign' | 'grade'}
+ */
+export function resolveInstructorTab(search) {
+  const params = search instanceof URLSearchParams
+    ? search
+    : new URLSearchParams(String(search || '').replace(/^\?/, ''));
+  const raw = text(params.get('tab')).toLowerCase();
+  return INSTRUCTOR_TAB_BY_PARAM[raw] || 'roster';
+}
+
+/**
+ * Build the updated query string (preserving `as_instructor` and unrelated
+ * params) when an instructor switches tabs in `/instructor`.
+ *
+ * @param {string | URLSearchParams | null | undefined} search
+ * @param {'roster' | 'classes' | 'assign' | 'grade'} nextTab
+ * @returns {string}
+ */
+export function syncInstructorTabSearch(search, nextTab) {
+  const params = search instanceof URLSearchParams
+    ? new URLSearchParams(search.toString())
+    : new URLSearchParams(String(search || '').replace(/^\?/, ''));
+  const paramValue = INSTRUCTOR_TAB_PARAM_BY_TAB[nextTab] || 'students';
+  params.set('tab', paramValue);
+  const query = params.toString();
+  return query ? `?${query}` : '';
+}
+
 export function buildInstructorMatrix(students, prompts, assignments) {
   const promptById = new Map(prompts.map((prompt) => [prompt.id, prompt]));
   const columnIds = [];
