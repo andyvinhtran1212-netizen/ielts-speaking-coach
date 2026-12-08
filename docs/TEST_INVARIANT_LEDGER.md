@@ -1022,3 +1022,13 @@ Under `K-D52-S065`, user-facing Speaking AI 3-Part labels on `/speaking`, `/resu
 | Removed assertion | Replacement (executes `adminStudentsSearchPath` & renders `AdminClassDetail` / `AdminWritingNew`) |
 |---|---|
 | `sprint-18-1-ia.test.mjs`: `assert.match(COHORTS_JS, /<Field label="Học viên"[^>]*><select autoFocus value=\{selectedStudent\}/)` and `assert.match(COHORTS_JS, /window\.api\.get<unknown>\('\/admin\/students\?limit=200'\)/)` | `frontend/tests/admin-student-search.test.mjs` (`adminStudentsSearchPath`, `mergeSelectedStudentOption`) and `frontend/tests/react/admin-student-search-s056.test.tsx` (renders `<AdminClassDetail />` & `<AdminWritingNew />`, asserts initial `GET /admin/students?limit=200`, dialog focus + search input preceding `<select>` `"Học viên"` bound to `selectedStudent`, disabled submit until selected, 250ms debounce + stale/A-before-B cancellation, `Enter` submit prevention, and strict-mode `getAllByLabelText(/Học viên/i)` uniqueness) |
+
+## Primary chrome "Thi thử" (`mock`) active-tab update — 2026-12-08 (K-D52-S008)
+
+Under `K-D52-S008`, `frontend/public/js/components/aver-chrome.js` adds `'mock'` to `VALID_ACTIVE` and `<a href="/tests" data-tab="mock">Thi thử</a>` (with `white-space: nowrap` on `.nav-links a, .nav-links span`) so `/tests` (`<aver-chrome active="mock" />`) lights the `"Thi thử"` tab on both desktop and mobile menus. Existing link-count and `VALID_ACTIVE` assertions were updated from `8` links to `9` (`TESTPOLICY-0057`), paired with rendered `<FullTestPage />` + Shadow DOM active-tab assertions in `frontend/tests/react/chrome-active-tab.test.tsx`:
+
+| Test / verifier file | Updated expectation | Covered behavior |
+|---|---|---|
+| `frontend/tests/chrome-unification-canonical.test.mjs` & `docs/TEST_INVARIANT_LEDGER.md` | Updated `VALID_ACTIVE` expected sorted roster to include `'mock'`, `data-tab` check to 9 primary links, and added `href="/tests" data-tab="mock">Thi thử</a>` check | Pins canonical `<aver-chrome>` destination roster including `'mock'` / `/tests` |
+| `frontend/tests/react/chrome-early-render.test.tsx`, `frontend/tests/staging-e2e/mobile-navigation.spec.js`, `frontend/tooling/verify-chrome-early-render-flow.mjs`, `verify-chrome-nav-width-flow.mjs` | Updated primary link count expectations from `8` to `9` | Preserves immediate pre-runtime rendering, single-row layout at `1025–1280px`, and `>=44px` mobile disclosure targets across all 9 links |
+| `frontend/tests/react/chrome-active-tab.test.tsx` | Added `'mock'` active-tab test and rendered `<FullTestPage />` (`/tests`) verification | Renders `<aver-chrome active="mock">`, asserts `a[data-tab="mock"]` (`"Thi thử"`, `href="/tests"`) has `.active` and `aria-current="page"` while no other tab is active |

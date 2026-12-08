@@ -568,20 +568,20 @@ describe('Sprint 7.11 — <aver-chrome> Web Component contract', () => {
     const m = component.match(/VALID_ACTIVE\s*=\s*\[([^\]]+)\]/);
     assert.ok(m);
     const skills = m[1].split(',').map((s) => s.trim().replace(/['"]/g, '')).filter(Boolean);
-    // `class` is a primary learner destination even though it is not a skill.
-    // Keeping it in this canonical contract lets My Class render a real active
-    // state instead of silently falling back to Home.
-    assert.deepEqual(skills.sort(), ['class', 'grammar', 'home', 'listening', 'reading', 'speaking', 'vocabulary', 'writing']);
+    // `class` and `mock` are primary learner destinations even though neither
+    // is a skill. Keeping both in this canonical contract lets My Class and
+    // /tests render a real active state instead of silently falling back or clearing.
+    assert.deepEqual(skills.sort(), ['class', 'grammar', 'home', 'listening', 'mock', 'reading', 'speaking', 'vocabulary', 'writing']);
   });
 
   test('shadow tree contains canonical brand wordmark with span.dot', () => {
     assert.match(component, /Aver<span class="dot">\.<\/span>Learning/);
   });
 
-  test('shadow tree contains all 7 skill links with data-tab attrs', () => {
-    // Sprint 11.1 — 'listening' joined the canonical 5; Sprint 20.2 — 'reading'
-    // promoted from locked tab to active link (cluster 20.x L1 Vocab Reading).
-    for (const tab of ['home', 'writing', 'speaking', 'listening', 'grammar', 'vocabulary', 'reading']) {
+  test('shadow tree contains all 9 primary nav links with data-tab attrs', () => {
+    // Sprint 11.1 — 'listening' joined; Sprint 20.2 — 'reading' promoted from locked
+    // tab; K-D52-S008 — 'mock' ("Thi thử" -> /tests) joined the primary bar.
+    for (const tab of ['home', 'writing', 'class', 'speaking', 'listening', 'grammar', 'vocabulary', 'reading', 'mock']) {
       const re = new RegExp(`data-tab="${tab}"`);
       assert.match(component, re, `nav-links must include data-tab="${tab}"`);
     }
@@ -676,6 +676,7 @@ describe('Sprint 7.11 — <aver-chrome> Web Component contract', () => {
     assert.match(component, /loggedIn\s*\?\s*['"]\/vocabulary\/hub['"]\s*:\s*['"]\/vocabulary['"]/);
     assert.match(component, /meta\[name="aver-auth-gated"\]\[content="1"\]/);
     assert.match(component, /href="\/reading\/vocab"\s+data-tab="reading"/);
+    assert.match(component, /href="\/tests"\s+data-tab="mock">Thi thử<\/a>/);
   });
 });
 

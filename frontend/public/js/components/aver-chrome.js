@@ -66,7 +66,7 @@ import { sharedAuthMe } from '/js/auth-me-single-flight.js';
 // and Grammar (DEBT-LISTENING-MODULE foundation 1/5). Page shell lives
 // at /pages/listening.html; user-facing routes (dictation, gist, T/F,
 // MCQ, mini test) land in Sprint 11.2-11.4.
-const VALID_ACTIVE = ['home', 'writing', 'class', 'speaking', 'listening', 'grammar', 'vocabulary', 'reading'];
+const VALID_ACTIVE = ['home', 'writing', 'class', 'speaking', 'listening', 'grammar', 'vocabulary', 'reading', 'mock'];
 
 // Supabase polling — ~3s ceiling matches Sprint 7.8-hotfix bootstrap
 // pattern. 50ms tick × 60 tries.
@@ -198,6 +198,7 @@ const STYLE = /* css */ `
   font-weight: var(--av-fw-medium);
   color: var(--av-text-muted);
   text-decoration: none;
+  white-space: nowrap;
   transition:
     color var(--av-duration-fast) var(--av-easing-default),
     background var(--av-duration-fast) var(--av-easing-default);
@@ -448,6 +449,7 @@ const TEMPLATE = /* html */ `
       <a href="/grammar" data-tab="grammar">Grammar</a>
       <a href="/vocabulary" data-tab="vocabulary">Vocabulary</a>
       <a href="/reading/vocab" data-tab="reading">Reading</a>
+      <a href="/tests" data-tab="mock">Thi thử</a>
     </div>
 
     <div class="topnav-right">
@@ -812,7 +814,7 @@ export class AverChrome extends HTMLElement {
     const target = VALID_ACTIVE.includes(value) ? value : null;
     links.forEach((a) => {
       const isActive = target && a.dataset.tab === target;
-      // Preserve the desktop highlight roster; mark all eight current
+      // Preserve the desktop highlight roster; mark all nine current
       // destinations semantically and visually in the mobile panel.
       a.classList.toggle('active', Boolean(isActive));
       if (a.dataset.tab === value) a.setAttribute('aria-current', 'page');

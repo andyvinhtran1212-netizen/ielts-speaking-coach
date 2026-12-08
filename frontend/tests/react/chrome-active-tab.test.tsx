@@ -1,8 +1,15 @@
+import { render } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
-// G02-T09 (FR-02-008): every learner destination that a page names through
-// `active` must light its own tab. Reading pages pass `active="reading"`, and
-// `/advanced-vocabulary` belongs to the Lớp học tab (`class`).
+vi.mock('@/app/(authed-full-test)/tests/full-test-behavior', () => ({
+  FullTestBehavior: () => <div data-testid="full-test-behavior-stub" />,
+}));
+
+import FullTestPage from '@/app/(authed-full-test)/tests/page';
+
+// G02-T09 (FR-02-008) & K-D52-S008: every learner destination that a page names
+// through `active` must light its own tab. Reading pages pass `active="reading"`,
+// `/advanced-vocabulary` belongs to Lớp học (`class`), and `/tests` passes `active="mock"`.
 beforeAll(async () => {
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
@@ -28,15 +35,30 @@ function mount(active: string) {
   document.body.appendChild(chrome);
   const links = [...chrome.shadowRoot!.querySelectorAll<HTMLAnchorElement>('.nav-links a[data-tab]')];
   return {
+    chrome,
+    links,
     highlighted: links.filter((a) => a.classList.contains('active')).map((a) => a.dataset.tab),
     current: links.filter((a) => a.getAttribute('aria-current') === 'page').map((a) => a.dataset.tab),
   };
 }
 
-it.each(['reading', 'class', 'listening'])('active="%s" highlights only that tab', (tab) => {
+it.each(['reading', 'class', 'listening', 'mock'])('active="%s" highlights only that tab', (tab) => {
   const { highlighted, current } = mount(tab);
   expect(highlighted).toEqual([tab]);
   expect(current).toEqual([tab]);
+});
+
+it('/tests renders <aver-chrome active="mock"> with active "Thi thử" link to /tests', () => {
+  const { container } = render(<FullTestPage />);
+  const chrome = container.querySelector('aver-chrome');
+  expect(chrome?.getAttribute('active')).toBe('mock');
+  const links = [...chrome!.shadowRoot!.querySelectorAll<HTMLAnchorElement>('.nav-links a[data-tab]')];
+  const mockLink = links.find((a) => a.dataset.tab === 'mock');
+  expect(mockLink?.textContent).toBe('Thi thử');
+  expect(mockLink?.getAttribute('href')).toBe('/tests');
+  expect(mockLink?.classList.contains('active')).toBe(true);
+  expect(mockLink?.getAttribute('aria-current')).toBe('page');
+  expect(links.filter((a) => a.classList.contains('active')).map((a) => a.dataset.tab)).toEqual(['mock']);
 });
 
 it('an unknown active value highlights no tab', () => {
