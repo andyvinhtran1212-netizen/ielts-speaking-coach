@@ -209,7 +209,7 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
   }, [path, read, show]);
 
   const cancelOpen = confirmCancel && screen === 'transfer';
-  const helpHref = resolve('/help');
+  const contactHref = resolve('/contact');
 
   if (load.kind === 'loading') {
     return <div className={styles.page}><PageState kind="loading" title="Đang tải đơn đăng ký…" /></div>;
@@ -255,11 +255,10 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
       {screen === 'closed' ? (
         <ClosedScreen order={order} busy={busy} onReport={() => void act('report-transfer', {})} />
       ) : null}
-      {helpHref ? (
+      {contactHref ? (
         <section className={styles.block} aria-label="Hỗ trợ đơn đăng ký">
-          <div className={styles.actions}>
-            <Button variant="secondary" href={helpHref}>Hỏi về đơn này</Button>
-          </div>
+          <p className={styles.note}>Cần trao đổi về đơn {order.code}? Ghi kèm mã đơn khi gửi câu hỏi.</p>
+          <Button variant="secondary" href={contactHref}>Hỏi về đơn này</Button>
         </section>
       ) : null}
 

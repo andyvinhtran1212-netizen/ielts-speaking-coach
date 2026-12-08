@@ -356,7 +356,7 @@ describe('/enroll/[orderCode] screen 5 (expired, cancelled)', () => {
   });
 });
 
-describe('/enroll/[orderCode] help CTA (S-057)', () => {
+describe('/enroll/[orderCode] support CTA (S-057)', () => {
   it.each([
     'awaiting_transfer',
     'transfer_reported',
@@ -364,20 +364,20 @@ describe('/enroll/[orderCode] help CTA (S-057)', () => {
     'confirmed',
     'expired',
     'cancelled',
-  ] as const)('renders "Hỏi về đơn này" pointing to /help in status %s', async (status) => {
+  ] as const)('renders "Hỏi về đơn này" pointing to /contact in status %s', async (status) => {
     current = order({ status, transfer: status === 'confirmed' ? null : order().transfer });
     await mount();
-    expect(screen.getByRole('link', { name: 'Hỏi về đơn này' }).getAttribute('href')).toBe('/help');
+    expect(screen.getByRole('link', { name: 'Hỏi về đơn này' }).getAttribute('href')).toBe('/contact');
   });
 
-  it('hides "Hỏi về đơn này" when liveHref("/help") returns null', async () => {
+  it('hides "Hỏi về đơn này" when liveHref("/contact") returns null', async () => {
     const originalLiveHref = learnerSections.liveHref;
     const spy = vi.spyOn(learnerSections, 'liveHref').mockImplementation((link) => (
-      link.href === '/help' ? null : originalLiveHref(link)
+      link.href === '/contact' ? null : originalLiveHref(link)
     ));
     try {
       await mount();
-      expect(spy).toHaveBeenCalledWith({ href: '/help', today: null });
+      expect(spy).toHaveBeenCalledWith({ href: '/contact', today: null });
       expect(screen.queryByRole('link', { name: 'Hỏi về đơn này' })).toBeNull();
     } finally {
       spy.mockRestore();
