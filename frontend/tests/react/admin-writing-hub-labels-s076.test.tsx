@@ -39,10 +39,12 @@ describe('AdminWritingPage S-076 localized labels', () => {
 
     expect(screen.getByRole('heading', { name: 'Writing workspace', level: 1 })).toBeTruthy();
     expect(screen.getByText('Writing · Vận hành')).toBeTruthy();
+    expect(screen.getByText(/theo đúng thứ tự nhận xét đi từ hệ thống đến học viên/)).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Chuẩn bị → Chấm → Giao & theo dõi', level: 2 })).toBeTruthy();
     expect(screen.getByText('Chọn khu vực theo công việc cần làm; kiểm tra kết quả đã lưu trước khi chuyển sang bước tiếp theo.')).toBeTruthy();
+    expect(screen.getByText(/Đưa bài qua đúng luồng, xử lý yêu cầu chấm lại và chỉ trả nhận xét đã được kiểm tra/)).toBeTruthy();
     expect(screen.getByText('Chọn bài từ hàng chờ · Mở không gian chấm 13 phần')).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Thư viện đề viết', level: 3 })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Thư viện prompt', level: 3 })).toBeTruthy();
     expect(screen.getByText('Markdown · Phát hành · Đối chiếu sau khi nhập')).toBeTruthy();
 
     const previewLink = screen.getByRole('link', { name: /Xem phía học viên/ });
@@ -57,7 +59,9 @@ describe('AdminWritingPage S-076 localized labels', () => {
     expect(screen.queryByText('Writing · Operations')).toBeNull();
     expect(screen.queryByText(/Mở workspace 13 phần/)).toBeNull();
     expect(screen.queryByText(/Chọn workspace theo công việc cần làm/)).toBeNull();
-    expect(screen.queryByText('Thư viện prompt')).toBeNull();
+    expect(screen.queryByText(/theo đúng thứ tự feedback/)).toBeNull();
+    expect(screen.queryByText(/qua đúng lane/)).toBeNull();
+    expect(screen.queryByText(/chỉ phát feedback/)).toBeNull();
     expect(screen.queryByText(/sau import/)).toBeNull();
   });
 });

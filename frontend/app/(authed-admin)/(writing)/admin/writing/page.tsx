@@ -18,7 +18,7 @@ const groups = [
     description: 'Tạo bài viết, quản lý prompt và biên tập mẹo trước khi nội dung đến học viên.',
     items: [
       { title: 'Gửi bài chấm', detail: 'Nhập bài thay học viên · Đối chiếu kết quả gửi', href: '/admin/writing/new', status: 'Quản lý', statusClass: 'is-live' },
-      { title: 'Thư viện đề viết', detail: 'Đề bài · Hình Task 1 · Đáp án', href: '/admin/writing/prompts', status: 'Quản lý', statusClass: 'is-live' },
+      { title: 'Thư viện prompt', detail: 'Đề bài · Hình Task 1 · Đáp án', href: '/admin/writing/prompts', status: 'Quản lý', statusClass: 'is-live' },
       { title: 'Mẹo viết', detail: 'Markdown · Phát hành · Đối chiếu sau khi nhập', href: '/admin/writing/tips', status: 'Quản lý', statusClass: 'is-live' },
     ],
   },
