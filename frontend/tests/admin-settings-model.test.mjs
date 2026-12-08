@@ -5,7 +5,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
-  SETTINGS_TABS, changeLine, draftsOf, logRow, parseSettingsTab, parseThresholdInput, patchBody,
+  OPEN_SETTINGS_TABS, SETTINGS_TABS, changeLine, draftsOf, logRow, parseSettingsTab, parseThresholdInput, patchBody,
   retentionWarning, sectionLabel, settingsTabHref, thresholdChanges, thresholdGroups, thresholdMap,
   thresholdSaveError, valueText,
 } from '../lib/admin-settings-model.mjs';
@@ -17,6 +17,7 @@ const row = (key, extra = {}) => ({ key, group: 'Quá hạn xử lý', label: ke
 describe('settings tabs (FR-080)', () => {
   it('seven tabs in the sheet order on ?tab=, thresholds the only open one and the fallback', () => {
     assert.deepEqual(SETTINGS_TABS.map((t) => t.id), ['payment', 'email', 'legal', 'features', 'trial', 'notices', 'thresholds']);
+    assert.deepEqual(OPEN_SETTINGS_TABS.map((t) => t.id), ['thresholds']);
     assert.deepEqual(SETTINGS_TABS.filter((t) => !t.pending).map((t) => t.id), ['thresholds']);
     for (const t of SETTINGS_TABS.filter((x) => x.pending)) assert.match(t.pending, /^Chưa mở: /);
     assert.equal(parseSettingsTab(''), 'thresholds');
