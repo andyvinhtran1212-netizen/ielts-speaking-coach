@@ -695,3 +695,34 @@ def test_writing_attempt_no_guard_and_broken_evidence_and_closed_review():
     assert len(lab_state["questions"]) == 1
     assert "explain" not in lab_state["questions"][0]
     assert "explain" not in lab_state["submission"]["items"][0]
+
+    # Partial Attempt 2 row (ok=None) triggers fallback to valid Attempt 1, and finalized
+    # Attempt 1 under read_only_fallback=True still hides explain
+    partial_att2_lab_state = {
+        **lab_state_att2,
+        "quiz_questions": [{
+            "qid": "q1", "bank_id": "b-1", "type": "writing", "prompt": "p",
+            "explain": "secret", "points": 1, "item_key": "k", "subtype": "s", "order": 1,
+        }],
+        "course_writing_submissions": [
+            {
+                "id": "w-1", "class_assignment_item_id": "it-1", "attempt_no": 1,
+                "total": 12, "clean": 9, "graded_at": "2026-12-07T09:50:44Z",
+                "items": [{"qid": "q1", "ok": True, "answer": "a", "revision": None, "explain": "secret"}],
+            },
+            {
+                "id": "w-2-partial", "class_assignment_item_id": "it-1", "attempt_no": 2,
+                "total": 12, "clean": 0, "graded_at": None,
+                "items": [{"qid": "q1", "ok": None, "answer": "b"}],
+            },
+        ],
+    }
+    with patch.object(qs, "supabase_admin", _db(partial_att2_lab_state)), \
+         patch.object(qs, "_assignment_item_for_review", return_value=att2_closed_item), \
+         patch.object(qs, "_bank_meta_for_review_or_404", return_value=lab_bank), \
+         patch.object(qs, "_lab_assignment_open", return_value=False):
+        partial_fb = qs.course_writing_state(user_id="u-1", bank_id="b-1", assignment_item_id="it-1")
+    assert partial_fb["submitted"] is True and partial_fb["attempt_no"] == 1
+    assert partial_fb["sentence_lab"]["read_only_fallback"] is True
+    assert "explain" not in partial_fb["questions"][0]
+    assert "explain" not in partial_fb["submission"]["items"][0]

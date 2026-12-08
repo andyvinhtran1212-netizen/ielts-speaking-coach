@@ -403,7 +403,7 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
              <textarea class="cw-write cw-revise" id="cw-rev-${esc(g.qid)}" data-qid="${esc(g.qid)}" rows="2"
                placeholder="Viết lại theo gợi ý…">${esc(revision[g.qid] || '')}</textarea>`
           : '');
-      const modelText = done ? (g.explain || q.explain || '') : '';
+      const modelText = (done && !lab.read_only_fallback) ? (g.explain || q.explain || '') : '';
       return `<article class="cw-item" data-ok="${String(g.ok)}">
           <span class="cw-item__no">Câu ${i + 1}${q.subtype ? ' · ' + esc(q.subtype) : ''}</span>
           ${labAsk(g.item ? { sentence_lab_item: g.item } : null, g.prompt)}
