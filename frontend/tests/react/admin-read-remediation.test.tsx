@@ -172,7 +172,7 @@ describe('Curated and pilot unavailable/error/empty states', () => {
     await screen.findByRole('heading', { name: 'Mới', exact: true });
     expect(screen.getByText('1 unit toàn catalog')).toBeTruthy();
     expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Version' }).value).toBe('version-2');
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Publish version', exact: true }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Xuất bản phiên bản', exact: true }).disabled).toBe(true);
     expect(screen.getAllByText('Đánh giá · Cần sửa')).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'Diff (3)', exact: true }));
     expect(screen.getByRole('heading', { name: 'v1 → v2' })).toBeTruthy();
