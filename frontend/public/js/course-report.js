@@ -201,6 +201,32 @@ export function renderAttemptHistory(history) {
 }
 
 /**
+ * Liên kết học bổ trợ theo trục yếu (chỉ cho mặt đọc của học viên).
+ * Ưu tiên bài Wiki ánh xạ thẳng nếu `opts.resolveAxisLink` khớp; không khớp
+ * thì rơi về tìm kiếm Grammar Wiki (`/grammar/search?q=`) và kho quiz
+ * (`/grammar/exercises`). Chỉ nhận đường dẫn nội bộ `/...`.
+ */
+function weakAxisLinksHtml(axis, opts, extraClass = '') {
+  if (!opts?.learner) return '';
+  const rawAxis = typeof axis === 'string' ? axis.trim() : '';
+  const resolved = typeof opts.resolveAxisLink === 'function' && rawAxis
+    ? opts.resolveAxisLink(rawAxis)
+    : null;
+  const safeHref = typeof resolved?.href === 'string' && /^\/(?!\/)/.test(resolved.href)
+    ? resolved.href : null;
+  const wikiHref = safeHref
+    || (rawAxis && rawAxis !== 'Khác' ? `/grammar/search?q=${encodeURIComponent(rawAxis)}` : '/grammar');
+  const wikiLabel = safeHref && typeof resolved?.label === 'string' && resolved.label.trim()
+    ? resolved.label.trim()
+    : 'Ôn trong Grammar Wiki';
+  const cls = extraClass ? `cr-axis__actions ${extraClass}` : 'cr-axis__actions';
+  return `<div class="${cls}">`
+    + `<a class="cr-axis-link" href="${esc(wikiHref)}">${esc(wikiLabel)}</a>`
+    + `<a class="cr-axis-link" href="/grammar/exercises">Luyện quiz ngữ pháp</a>`
+    + `</div>`;
+}
+
+/**
  * Vẽ trọn báo cáo.
  *
  * `opts.title` — dòng tên ở đầu (giáo viên xem bài một em thì là tên em ấy).
@@ -309,6 +335,13 @@ export function renderReport(data, opts = {}) {
         <ol class="cr-review-list">${qs.map(learnerQuestionCard).join('')}</ol>
         <p class="cr-review-filter-empty" hidden>Không có câu nào trong nhóm này.</p>
       </section>
+      ${wrong > 0 ? `<div class="cr-review-next" aria-label="Bước ôn tập tiếp theo">
+        <span>Muốn củng cố thêm các phần còn nhầm?</span>
+        <div class="cr-axis__actions">
+          <a class="cr-axis-link" href="/grammar">Ôn Grammar Wiki</a>
+          <a class="cr-axis-link" href="/grammar/exercises">Luyện quiz ngữ pháp</a>
+        </div>
+      </div>` : ''}
       ${history}
     </div>`;
   }
@@ -318,7 +351,8 @@ export function renderReport(data, opts = {}) {
   const hero = worst
     ? `<p class="cr-hero__label">Yếu nhất</p>
        <p class="cr-hero__axis">${esc(worst.axis)}</p>
-       <p class="cr-hero__sub">sai <b>${worst.wrong}</b>/${worst.total} câu</p>`
+       <p class="cr-hero__sub">sai <b>${worst.wrong}</b>/${worst.total} câu</p>
+       ${weakAxisLinksHtml(worst.axis, opts, 'cr-hero__actions')}`
     : `<p class="cr-hero__label">Không có trục nào cần ôn</p>
        <p class="cr-hero__axis">Cả bài đều vững</p>`;
 
@@ -360,6 +394,7 @@ export function renderReport(data, opts = {}) {
           <span class="cr-axis__n">${g.wrong}/${g.total}</span>
           ${cellStrip(g.items)}
         </button>
+        ${needsWork(g) ? weakAxisLinksHtml(g.axis, opts) : ''}
         ${locked ? '' : `<ul class="cr-qs" hidden>${g.items.map(questionCard).join('')}</ul>`}
       </li>`).join('')}
     </ol>
