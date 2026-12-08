@@ -8,6 +8,34 @@ type Report = ApiGetJson<'/admin/grammar-diagnostic/sessions/{session_id}/report
 
 const EDUCATOR_CALIBRATION_NOTE = 'Bài này giúp giáo viên xếp lớp, không phải điểm IELTS.';
 
+const TEST_LENGTH_LABELS: Record<string, string> = {
+  QUICK: 'Kiểm tra nhanh',
+  FULL: 'Chẩn đoán đầy đủ',
+};
+
+const MODE_LABELS: Record<string, string> = {
+  ENTRY: 'Nền tảng phổ thông',
+  REVIEW: 'Ôn tập ngữ pháp',
+};
+
+const MODULE_LABELS: Record<string, string> = {
+  GENERAL: 'Tiếng Anh tổng quát',
+  ACADEMIC: 'IELTS Academic',
+};
+
+const PRIORITY_STATE_LABELS: Record<string, string> = {
+  CONFIRMED_REVIEW_NEED: 'Đã xác nhận',
+  UNSTABLE: 'Có khả năng',
+};
+
+const EVIDENCE_STATE_LABELS: Record<string, string> = {
+  CONFIRMED_REVIEW_NEED: 'Cần ôn (đã xác nhận)',
+  UNSTABLE: 'Chưa ổn định',
+  CONFIRMED_STRENGTH: 'Điểm mạnh (đã xác nhận)',
+  PROVISIONAL_STRENGTH: 'Tạm thời',
+  INSUFFICIENT_EVIDENCE: 'Chưa đủ bằng chứng',
+};
+
 export function GrammarDiagnosticReport() {
   const session = useSearchParams()?.get('session') || '';
   const [report, setReport] = useState<Report | null>(null);
@@ -32,9 +60,15 @@ export function GrammarDiagnosticReport() {
       <a className="agdr-back" href="/admin/grammar">← Grammar workspace</a>
       <header className="agdr-hero">
         <div>
-          <p>MASTER30 · EDUCATOR VIEW</p>
-          <h1>Grammar Readiness Profile</h1>
-          <span>{report.test_length} · {report.mode} · {report.module}</span>
+          <p>CHẨN ĐOÁN NGỮ PHÁP · BÁO CÁO GIÁO VIÊN</p>
+          <h1>Hồ sơ sẵn sàng ngữ pháp</h1>
+          <span>
+            {TEST_LENGTH_LABELS[report.test_length] ?? 'Kiểm tra ngữ pháp'}
+            {' · '}
+            {MODE_LABELS[report.mode] ?? 'Theo lộ trình'}
+            {' · '}
+            {MODULE_LABELS[report.module] ?? 'Tổng quát'}
+          </span>
         </div>
         <div className="agdr-count">
           <strong>{report.objective_items}</strong>
@@ -48,7 +82,7 @@ export function GrammarDiagnosticReport() {
           <div className="agdr-cards">
             {report.priorities.map((row) => (
               <article key={row.attribute_id}>
-                <span>{row.attribute_id} · {row.state}</span>
+                <span>{row.attribute_id} · {PRIORITY_STATE_LABELS[row.state] ?? 'Đang theo dõi'}</span>
                 <h3>{row.title}</h3>
                 <p>{row.observed_pattern}</p>
                 <p><strong>Can thiệp:</strong> {row.next_action}</p>
@@ -96,7 +130,7 @@ export function GrammarDiagnosticReport() {
               {Object.entries(report.attribute_evidence).map(([attribute, value]) => (
                 <tr key={attribute}>
                   <td><strong>{attribute}</strong></td>
-                  <td>{value.state}</td>
+                  <td>{EVIDENCE_STATE_LABELS[value.state] ?? 'Chưa xác định'}</td>
                   <td>{value.independent_items}</td>
                   <td>{value.correct}</td>
                   <td>{value.incorrect}</td>
