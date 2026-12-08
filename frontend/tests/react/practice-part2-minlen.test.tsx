@@ -1,5 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { PracticePageShell } from '@/app/(authed-practice)/practice/session/practice-page-shell';
 import { SpeakingPlayerController } from '@/lib/speaking-player-controller.mjs';
@@ -10,10 +12,23 @@ vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: any) => <a href={href} {...rest}>{children}</a>,
 }));
 
+let origShowModal: HTMLDialogElement['showModal'] | undefined;
+let origClose: HTMLDialogElement['close'] | undefined;
+
 beforeAll(() => {
   const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal?: () => void; close?: () => void };
+  origShowModal = proto.showModal;
+  origClose = proto.close;
   proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
   proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
+
+afterAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal?: () => void; close?: () => void };
+  if (origShowModal === undefined) delete proto.showModal;
+  else proto.showModal = origShowModal;
+  if (origClose === undefined) delete proto.close;
+  else proto.close = origClose;
 });
 
 afterEach(() => {
@@ -123,5 +138,23 @@ describe('SPK-P2-MINLEN-1 — Part 2 UI rendering outside exam room', () => {
       [true],
       [false],
     ]);
+  });
+
+  it('uses existing Aver surface, border, and overlay tokens on .practice-p2-dialog styles across light and dark themes', () => {
+    const cssRoot = path.resolve(process.cwd(), 'public/css');
+    const practiceCss = fs.readFileSync(path.join(cssRoot, 'practice.css'), 'utf8');
+    const tokensCss = fs.readFileSync(path.join(cssRoot, 'aver-design/tokens.css'), 'utf8');
+
+    const dialogStart = practiceCss.indexOf('.practice-p2-dialog');
+    expect(dialogStart).toBeGreaterThan(-1);
+    const dialogBlock = practiceCss.slice(dialogStart);
+    expect(dialogBlock).toContain('var(--av-surface-overlay)');
+    expect(dialogBlock).toContain('var(--av-surface-card)');
+    expect(dialogBlock).toContain('var(--av-border-default)');
+
+    for (const token of ['--av-surface-overlay:', '--av-surface-card:', '--av-border-default:']) {
+      const occurrences = tokensCss.split(token).length - 1;
+      expect(occurrences).toBeGreaterThanOrEqual(2);
+    }
   });
 });

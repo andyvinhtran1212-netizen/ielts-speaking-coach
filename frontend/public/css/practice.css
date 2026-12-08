@@ -1107,11 +1107,11 @@ body.av-page .ds-callout {
   color: var(--av-text-primary);
 }
 .practice-p2-dialog::backdrop {
-  background: rgba(15, 23, 42, 0.58);
+  background: var(--av-surface-overlay);
 }
 .practice-p2-dialog__panel {
-  background: var(--av-surface);
-  border: 1px solid var(--av-border);
+  background: var(--av-surface-card);
+  border: 1px solid var(--av-border-default);
   border-radius: var(--av-radius-lg);
   padding: var(--av-space-6);
   color: var(--av-text-primary);

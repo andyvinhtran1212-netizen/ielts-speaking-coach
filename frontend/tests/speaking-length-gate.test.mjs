@@ -628,6 +628,10 @@ describe('SPK-P2-MINLEN-1 — Part 2 minimum hint, early-stop dialog, timeout, a
       h.api.tick(52);
       const closed = h.views.filter(([s, p]) => s === 'part2' && p.earlyStopDialogVisible === false);
       assert.ok(closed.length >= 1, 'dialog closes immediately on 2-min timeout');
+      // L3: stale confirmEarlyStop(true) after timeout closed the dialog must be a no-op.
+      const viewsBeforeStale = h.views.length;
+      h.api.confirmEarlyStop(true);
+      assert.equal(h.views.length, viewsBeforeStale);
       h.api.flushDoneDelay();
       assert.equal(h.submissions.length, 1);
       assert.equal(h.alerts.length, 0);

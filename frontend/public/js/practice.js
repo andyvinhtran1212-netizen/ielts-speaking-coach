@@ -4035,20 +4035,21 @@
     var minSec = MIN_RECORD_SEC[2];
     var spoken = Math.max(0, P2_SPEAK_SEC - _p2SpeakSecsLeft);
     var remaining = minSec - spoken;
-    function _formatHintSecs(totalSeconds) {
-      var secs = Math.max(0, Math.floor(Number(totalSeconds) || 0));
-      var mins = Math.floor(secs / 60);
-      var rem = secs % 60;
-      if (mins > 0 && rem > 0) return mins + ' phút ' + (rem < 10 ? '0' + rem : rem) + ' giây';
-      if (mins > 0) return mins + ' phút';
-      return rem + ' giây';
-    }
     var hint = remaining > 0
-      ? 'Nói ít nhất ' + _formatHintSecs(minSec) + ' để được chấm. Còn ' + remaining + ' giây nữa là đủ.'
-      : 'Đã đủ thời gian tối thiểu. Bạn có thể dừng hoặc nói tiếp tới ' + _formatHintSecs(P2_SPEAK_SEC) + '.';
+      ? 'Nói ít nhất ' + _formatP2Seconds(minSec) + ' để được chấm. Còn ' + remaining + ' giây nữa là đủ.'
+      : 'Đã đủ thời gian tối thiểu. Bạn có thể dừng hoặc nói tiếp tới ' + _formatP2Seconds(P2_SPEAK_SEC) + '.';
     if (typeof _updateNativeView === 'function') {
       _updateNativeView('part2', { speakMinHint: hint });
     }
+  }
+
+  function _formatP2Seconds(totalSeconds) {
+    var secs = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+    var mins = Math.floor(secs / 60);
+    var rem = secs % 60;
+    if (mins > 0 && rem > 0) return mins + ' phút ' + (rem < 10 ? '0' + rem : rem) + ' giây';
+    if (mins > 0) return mins + ' phút';
+    return rem + ' giây';
   }
 
   function _closeP2SpeakOverlays() {
@@ -4070,8 +4071,8 @@
       if (spoken < minSec && typeof _updateNativeView === 'function') {
         if (_updateNativeView('part2', {
           earlyStopDialogVisible: true,
-          earlyStopSpokenText: _formatP2DialogSecs(spoken),
-          earlyStopMinText: _formatP2DialogSecs(minSec),
+          earlyStopSpokenText: _formatP2Seconds(spoken),
+          earlyStopMinText: _formatP2Seconds(minSec),
         })) {
           _p2EarlyStopDialogOpen = true;
           return;
@@ -4079,15 +4080,6 @@
       }
     }
     _stopP2SpeakingNow();
-  }
-
-  function _formatP2DialogSecs(totalSeconds) {
-    var secs = Math.max(0, Math.floor(Number(totalSeconds) || 0));
-    var mins = Math.floor(secs / 60);
-    var rem = secs % 60;
-    if (mins > 0 && rem > 0) return mins + ' phút ' + (rem < 10 ? '0' + rem : rem) + ' giây';
-    if (mins > 0) return mins + ' phút';
-    return rem + ' giây';
   }
 
   function _getP2SpokenSeconds() {
@@ -4120,6 +4112,16 @@
   }
 
   function confirmP2EarlyStop(stopNow) {
+    if (!_p2EarlyStopDialogOpen) {
+      if (stopNow !== true && typeof _updateNativeView === 'function') {
+        _updateNativeView('part2', {
+          earlyStopDialogVisible: false,
+          earlyStopSpokenText: '',
+          earlyStopMinText: '',
+        });
+      }
+      return;
+    }
     _p2EarlyStopDialogOpen = false;
     if (stopNow !== true) {
       if (typeof _updateNativeView === 'function') {
