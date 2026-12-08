@@ -491,6 +491,14 @@ def _synth_realtime_sync_with_usage(text: str, voice: str) -> TTSResult:
         with client.realtime.connect(
             model=REALTIME_MODEL, **_REALTIME_CONNECT_OPTIONS,
         ) as conn:
+            raw_ws = getattr(conn, "_connection", None)
+            parse_event = getattr(conn, "parse_event", None)
+            has_bounded_recv = (
+                (raw_ws is not None and callable(parse_event) and callable(getattr(raw_ws, "recv", None)))
+                or callable(getattr(conn, "recv", None))
+            )
+            if not has_bounded_recv:
+                raise RuntimeError("OpenAI Realtime sync connection lacks bounded recv timeout")
             _apply_sync_socket_timeout(conn, deadline)
             conn.response.create(response=payload)
             for event in _iter_sync_realtime_events(conn, deadline):
@@ -551,7 +559,13 @@ async def synthesize_mp3_with_usage(
     )
     if engine == "openai_tts1":
         audio = await _synth_tts1_async(text, resolved_voice)
-        return TTSResult(audio_bytes=audio, model=_MODEL, service="tts", voice=resolved_voice)
+        return TTSResult(
+            audio_bytes=audio,
+            model=_MODEL,
+            service="tts",
+            voice=resolved_voice,
+            has_usage=True,
+        )
 
     try:
         return await _synth_realtime_with_usage(text, resolved_voice)
@@ -575,6 +589,7 @@ async def synthesize_mp3_with_usage(
                 model=_MODEL,
                 service="tts",
                 voice=legacy_voice,
+                has_usage=True,
                 prior_failures=(primary_failure,),
             )
         except ModelRetiredError:
