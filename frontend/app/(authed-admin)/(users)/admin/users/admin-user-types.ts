@@ -61,13 +61,8 @@ export type AccessCode = {
 export type Banner = { kind: 'success' | 'error'; text: string } | null;
 export type SortState = { field: string; order: 'asc' | 'desc' };
 
+import { ACCESS_CODE_PERMISSIONS } from '@/lib/admin-users-model.mjs';
+
 export const ROLES = ['admin', 'instructor', 'student'] as const;
 export const CODE_TYPES = ['mass', 'direct', 'staff'] as const;
-export const PERMISSIONS = [
-  ['all', 'Tất cả'],
-  ['writing', 'Writing'],
-  ['practice_single', 'Luyện tập đơn'],
-  ['practice_part', 'Luyện theo Part'],
-  ['practice_full', 'Full Test'],
-  ['admin', 'Admin'],
-] as const;
+export const PERMISSIONS = ACCESS_CODE_PERMISSIONS;

@@ -29,6 +29,7 @@ import {
   validateLessonDraft,
 } from '@/lib/admin-class-detail-model.mjs';
 import { normalizeStudentWork } from '@/lib/admin-class-student-work-model.mjs';
+import { CLASS_CODE_PERMISSIONS, validateCodeDraft } from '@/lib/admin-users-model.mjs';
 
 import type {
   Banner,
@@ -57,6 +58,17 @@ type CohortDraft = {
   description: string;
   courseId: string;
   error: string;
+};
+
+type CodeIssuerDraft = {
+  count: string;
+  permissions: string[];
+  sessionLimit: string;
+  expiresAt: string;
+  notes: string;
+  error: string;
+  issuedCodes: string[] | null;
+  copied: boolean;
 };
 
 type ConfirmState =
@@ -127,6 +139,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
   const [banner, setBanner] = useState<Banner>(null);
   const [busy, setBusy] = useState(false);
   const [cohortDraft, setCohortDraft] = useState<CohortDraft | null>(null);
+  const [codeIssuer, setCodeIssuer] = useState<CodeIssuerDraft | null>(null);
   const [memberPicker, setMemberPicker] = useState(false);
   const [students, setStudents] = useState<StudentOption[]>([]);
   const [studentSearch, setStudentSearch] = useState('');
@@ -242,6 +255,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
 
   useEffect(() => {
     setRoster(null); setRepeatErrors(null); setLessons(null); setProgress(null); setBanner(null); setHomeworkRefreshKey(0); setMarkingAssignment(null); setMarkingStudent(null); setStudentWorkSubject(null); setStudentWorkReturn(null);
+    setCodeIssuer(null);
     setRosterError(null); setCoursesError(null); setLessonsError(null); setProgressError(null);
     setLessonsLoading(false); setProgressLoading(false);
     setSearch(''); setAccount('all');
@@ -443,6 +457,99 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
     });
   };
 
+  const openCodeIssuer = () => {
+    if (!roster || !roster.cohort.is_active || busy) return;
+    setCodeIssuer({
+      count: '1',
+      permissions: ['all'],
+      sessionLimit: '',
+      expiresAt: '',
+      notes: '',
+      error: '',
+      issuedCodes: null,
+      copied: false,
+    });
+  };
+
+  const toggleCodePermission = (permission: string, checked: boolean) => {
+    setCodeIssuer((current) => {
+      if (!current) return null;
+      const permissions = checked
+        ? [...new Set([...current.permissions, permission])]
+        : current.permissions.filter((item) => item !== permission);
+      return { ...current, permissions, error: '' };
+    });
+  };
+
+  const submitIssueCodes = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!codeIssuer || busy || !roster?.cohort.is_active) return;
+    const validation = validateCodeDraft({
+      codeType: 'direct',
+      cohortId,
+      permissions: codeIssuer.permissions,
+      sessionLimitRaw: codeIssuer.sessionLimit.trim(),
+      countRaw: codeIssuer.count.trim(),
+    }) as { ok: boolean; error?: string; sessionLimit?: number | null; count?: number };
+    if (!validation.ok || validation.count == null) {
+      setCodeIssuer({ ...codeIssuer, error: validation.error || 'Dữ liệu mã không hợp lệ.' });
+      return;
+    }
+    let expiresAtIso: string | null = null;
+    const expiresRaw = codeIssuer.expiresAt.trim();
+    if (expiresRaw) {
+      const parsedDate = new Date(expiresRaw);
+      if (Number.isNaN(parsedDate.getTime())) {
+        setCodeIssuer({ ...codeIssuer, error: 'Ngày hết hạn không hợp lệ.' });
+        return;
+      }
+      expiresAtIso = parsedDate.toISOString();
+    }
+    const expectedScope = scopeRef.current;
+    setBusy(true);
+    try {
+      const response = await window.api.post<{ created?: number; codes?: unknown }>('/admin/access-codes/generate', {
+        count: validation.count,
+        permissions: codeIssuer.permissions,
+        code_type: 'direct',
+        cohort_id: cohortId,
+        session_limit: validation.sessionLimit ?? null,
+        expires_at: expiresAtIso,
+        notes: codeIssuer.notes.trim() || null,
+      });
+      if (scopeRef.current !== expectedScope) return;
+      const codes = Array.isArray(response?.codes)
+        ? response.codes.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        : [];
+      if (!codes.length) {
+        throw new Error('Máy chủ không trả về danh sách mã vừa tạo; hãy kiểm tra sổ tra cứu mã.');
+      }
+      setCodeIssuer((current) => (current ? { ...current, error: '', issuedCodes: codes, copied: false } : null));
+      setBanner({
+        kind: 'success',
+        text: `Đã cấp ${codes.length.toLocaleString('vi-VN')} mã kích hoạt cho lớp ${roster.cohort.name}.`,
+      });
+    } catch (caught) {
+      if (scopeRef.current !== expectedScope) return;
+      setCodeIssuer((current) => (current ? { ...current, error: messageOf(caught) } : null));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copyIssuedCodes = async () => {
+    if (!codeIssuer?.issuedCodes?.length) return;
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+      await navigator.clipboard.writeText(codeIssuer.issuedCodes.join('\n'));
+      setCodeIssuer((current) => (current ? { ...current, copied: true, error: '' } : null));
+    } catch {
+      setCodeIssuer((current) => (current
+        ? { ...current, error: 'Trình duyệt không hỗ trợ sao chép tự động; hãy bôi đen danh sách mã bên trên để chép.' }
+        : null));
+    }
+  };
+
   const saveCohort = async (event: FormEvent) => {
     event.preventDefault();
     if (!cohortDraft || busy) return;
@@ -612,6 +719,15 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
         <div className="acx-hero-actions">
           <button className="adm-btn-secondary" type="button" onClick={() => void refreshCurrent()} disabled={busy || rosterLoading || lessonsLoading || progressLoading}>Tải lại</button>
           <button className="adm-btn-secondary" type="button" onClick={openCohortEditor} disabled={busy}>Sửa thông tin lớp</button>
+          <button
+            className="adm-btn-primary"
+            type="button"
+            onClick={openCodeIssuer}
+            disabled={busy || !roster?.cohort.is_active}
+            title={roster && !roster.cohort.is_active ? 'Lớp đã lưu trữ, không thể cấp mã mới.' : undefined}
+          >
+            Cấp mã kích hoạt cho lớp
+          </button>
         </div>
       </header>
 
@@ -820,6 +936,98 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
       </Dialog>
 
       <Dialog open={Boolean(confirm)} title={confirm?.kind === 'remove-member' ? 'Gỡ học viên khỏi lớp?' : 'Xóa buổi học?'} description={confirm?.kind === 'remove-member' ? <>Gỡ <strong>{confirm.member.name}</strong> khỏi sổ điểm danh. Tài khoản và lịch sử không bị xóa.</> : confirm?.kind === 'delete-lesson' ? <>Xóa <strong>{confirm.lesson.title}</strong>. Bài tập đã gắn vẫn tồn tại nhưng không còn liên kết buổi.</> : undefined} busy={busy} onClose={() => setConfirm(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setConfirm(null)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="button" onClick={() => { if (confirm?.kind === 'remove-member') void removeMember(confirm.member); if (confirm?.kind === 'delete-lesson') void deleteLesson(confirm.lesson); }} disabled={busy}>{confirm?.kind === 'remove-member' ? 'Gỡ khỏi lớp' : 'Xóa buổi học'}</button></>} />
+
+      <Dialog
+        open={Boolean(codeIssuer)}
+        title="Cấp mã kích hoạt cho lớp"
+        description={roster ? <>Tạo mã trực tiếp gắn với lớp <strong>{roster.cohort.name}</strong> để học viên tự kích hoạt vào lớp.</> : undefined}
+        busy={busy}
+        onClose={() => setCodeIssuer(null)}
+        actions={codeIssuer?.issuedCodes ? <>
+          <Link className="adm-btn-secondary" href="/admin/activation-codes">Mở sổ tra cứu mã</Link>
+          <button className="adm-btn-secondary" type="button" onClick={openCodeIssuer}>Tạo đợt khác</button>
+          <button className="adm-btn-primary" type="button" onClick={() => setCodeIssuer(null)}>Đóng</button>
+        </> : <>
+          <button className="adm-btn-secondary" type="button" onClick={() => setCodeIssuer(null)} disabled={busy}>Hủy</button>
+          <button className="adm-btn-primary" type="submit" form="acx-issue-codes-form" disabled={busy}>{busy ? 'Đang tạo…' : 'Tạo mã kích hoạt'}</button>
+        </>}
+      >
+        {codeIssuer?.issuedCodes ? (
+          <div className="acx-issued-codes">
+            <div className="acx-issued-codes__head">
+              <strong>Đã tạo {codeIssuer.issuedCodes.length.toLocaleString('vi-VN')} mã kích hoạt</strong>
+              <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void copyIssuedCodes()}>
+                {codeIssuer.copied ? 'Đã sao chép' : 'Sao chép tất cả'}
+              </button>
+            </div>
+            <ul className="acx-issued-list" aria-label="Danh sách mã kích hoạt vừa tạo">
+              {codeIssuer.issuedCodes.map((code) => <li key={code}><code>{code}</code></li>)}
+            </ul>
+            {codeIssuer.error && <div className="acd-inline-error" role="alert">{codeIssuer.error}</div>}
+          </div>
+        ) : codeIssuer ? (
+          <form id="acx-issue-codes-form" className="acd-form" noValidate onSubmit={submitIssueCodes}>
+            <Field label="Số lượng mã" hint="Từ 1 đến 100 mã chưa dùng cho mỗi lần cấp.">
+              <input
+                autoFocus
+                type="number"
+                min={1}
+                max={100}
+                step={1}
+                value={codeIssuer.count}
+                onChange={(event) => setCodeIssuer({ ...codeIssuer, count: event.target.value, error: '' })}
+                disabled={busy}
+              />
+            </Field>
+            <fieldset className="acx-permissions" disabled={busy}>
+              <legend>Quyền truy cập</legend>
+              <div className="acx-check-grid">
+                {CLASS_CODE_PERMISSIONS.map(([permission, label]) => (
+                  <label key={permission}>
+                    <input
+                      type="checkbox"
+                      checked={codeIssuer.permissions.includes(permission)}
+                      onChange={(event) => toggleCodePermission(permission, event.target.checked)}
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <div className="acx-form-row">
+              <Field label="Giới hạn lượt" hint="Tổng lượt mỗi mã; để trống nếu không giới hạn.">
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={codeIssuer.sessionLimit}
+                  onChange={(event) => setCodeIssuer({ ...codeIssuer, sessionLimit: event.target.value, error: '' })}
+                  disabled={busy}
+                />
+              </Field>
+              <Field label="Ngày hết hạn" hint="Để trống nếu mã không có hạn nhập.">
+                <input
+                  type="date"
+                  value={codeIssuer.expiresAt}
+                  onChange={(event) => setCodeIssuer({ ...codeIssuer, expiresAt: event.target.value, error: '' })}
+                  disabled={busy}
+                />
+              </Field>
+            </div>
+            <Field label="Ghi chú" hint="Tuỳ chọn; hiện trong sổ tra cứu mã.">
+              <input
+                type="text"
+                maxLength={500}
+                placeholder="Ví dụ: Đợt khai giảng tháng 12…"
+                value={codeIssuer.notes}
+                onChange={(event) => setCodeIssuer({ ...codeIssuer, notes: event.target.value, error: '' })}
+                disabled={busy}
+              />
+            </Field>
+            {codeIssuer.error && <div className="acd-inline-error" role="alert">{codeIssuer.error}</div>}
+          </form>
+        ) : null}
+      </Dialog>
     </main>
   );
 }

@@ -167,8 +167,7 @@ export function AdminAccessCodesPanel({ profileId, cohorts, cohortsError, expiri
       setClassPicker({ ...classPicker, error: 'Chọn một lớp trước.' });
       return;
     }
-    // Spec 0074 T029 adds the class page's "Cấp mã kích hoạt cho lớp" dialog;
-    // until then the class page itself is the destination.
+    // Opens the class page, which hosts the "Cấp mã kích hoạt cho lớp" dialog.
     window.location.assign(`/admin/classes/${encodeURIComponent(classPicker.cohortId)}`);
   };
 

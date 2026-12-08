@@ -1,6 +1,21 @@
 const ROLES = new Set(['admin', 'instructor', 'student']);
 const CODE_TYPES = new Set(['mass', 'direct', 'staff']);
 
+/** @type {readonly (readonly [string, string])[]} */
+export const ACCESS_CODE_PERMISSIONS = Object.freeze([
+  ['all', 'Tất cả'],
+  ['writing', 'Writing'],
+  ['practice_single', 'Luyện tập đơn'],
+  ['practice_part', 'Luyện theo Part'],
+  ['practice_full', 'Full Test'],
+  ['admin', 'Admin'],
+]);
+
+/** @type {readonly (readonly [string, string])[]} */
+export const CLASS_CODE_PERMISSIONS = Object.freeze(
+  ACCESS_CODE_PERMISSIONS.filter(([permission]) => permission !== 'admin'),
+);
+
 function object(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
