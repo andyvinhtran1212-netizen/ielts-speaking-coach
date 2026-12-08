@@ -80,8 +80,8 @@ export default function AboutPage() {
         </p>
         <p>
           <strong>AI không thay giáo viên.</strong> Điểm AI chỉ là ước lượng để bạn luyện tập, có thể chưa chính xác, và không
-          phải điểm thi thật. Khoá online: AI chấm và trả kết quả ngay. Học viên lớp offline: bài Writing do AI chấm, giáo viên
-          duyệt rồi mới trả; bài Speaking AI chấm và trả ngay.
+          phải điểm thi thật.{courses ? ' Khoá online: AI chấm và trả kết quả ngay.' : ''} Học viên lớp offline: bài Writing do AI
+          chấm, giáo viên duyệt rồi mới trả; bài Speaking AI chấm và trả ngay.
         </p>
         <figure className={styles.example}>
           <figcaption className={styles.exampleLabel}>Ví dụ minh hoạ cách AI nêu dẫn chứng</figcaption>

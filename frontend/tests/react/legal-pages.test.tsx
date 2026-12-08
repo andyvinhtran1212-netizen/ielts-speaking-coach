@@ -119,12 +119,14 @@ describe('K-D52-S020: /about gates unbuilt course copy and CTA on AVER_PUBLIC_CO
     const main = within(screen.getByRole('main'));
     expect(main.queryByRole('link', { name: 'Xem các khoá' })).toBeNull();
     expect(main.queryByRole('link', { name: /khoá/i })).toBeNull();
-    expect(main.getByRole('link', { name: 'Xem Thư viện miễn phí' }).getAttribute('href')).toBe('/library');
+    const libraryLink = main.getByRole('link', { name: 'Xem Thư viện miễn phí' });
+    expect(libraryLink.getAttribute('href')).toBe('/library');
+    expect(libraryLink.className).toMatch(/primary/);
 
     const text = screen.getByRole('main').textContent ?? '';
     expect(text).not.toContain('dự kiến sáu khoá');
-    expect(text).not.toContain('Khoá online đăng ký trên web');
-    expect(text).not.toContain('mỗi khoá có học phí');
+    expect(text).not.toContain('Khoá online');
+    expect(text).not.toContain('học phí');
     expect(text).toContain('Học viên lớp offline vào khoá của lớp (Course 1–5) bằng mã kích hoạt do admin cấp.');
   });
 
@@ -132,9 +134,15 @@ describe('K-D52-S020: /about gates unbuilt course copy and CTA on AVER_PUBLIC_CO
     vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
     render(<AboutPage />);
     const main = within(screen.getByRole('main'));
-    expect(main.getByRole('link', { name: 'Xem các khoá' }).getAttribute('href')).toBe('/courses');
-    expect(main.getByRole('link', { name: 'Xem Thư viện miễn phí' }).getAttribute('href')).toBe('/library');
-    expect(screen.getByRole('main').textContent).toContain('dự kiến sáu khoá');
+    const coursesLink = main.getByRole('link', { name: 'Xem các khoá' });
+    const libraryLink = main.getByRole('link', { name: 'Xem Thư viện miễn phí' });
+    expect(coursesLink.getAttribute('href')).toBe('/courses');
+    expect(coursesLink.className).toMatch(/primary/);
+    expect(libraryLink.getAttribute('href')).toBe('/library');
+    expect(libraryLink.className).toMatch(/secondary/);
+    const text = screen.getByRole('main').textContent ?? '';
+    expect(text).toContain('dự kiến sáu khoá');
+    expect(text).toContain('Khoá online: AI chấm và trả kết quả ngay.');
   });
 });
 
