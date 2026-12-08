@@ -248,14 +248,17 @@ export function ListeningBrowseBehavior() {
 
 function ListeningBrowseLibrary({ accountKey }: { accountKey: string | null }) {
   const [filters, setFilters] = useState<Filters>({ accent: '', cefr: '', section: '' });
-  const [modeFilter, setModeFilter] = useState<ModeFilter>(() => (
-    typeof window === 'undefined' ? '' : normalizeModeFilter(new URLSearchParams(window.location.search).get('mode'))
-  ));
+  const [modeFilter, setModeFilter] = useState<ModeFilter>('');
   const [offset, setOffset] = useState(0);
   const [retryKey, setRetryKey] = useState(0);
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState(false);
+
+  useEffect(() => {
+    const initialMode = normalizeModeFilter(new URLSearchParams(window.location.search).get('mode'));
+    if (initialMode) setModeFilter(initialMode);
+  }, []);
 
   useEffect(() => {
     if (!accountKey) {
@@ -330,7 +333,7 @@ function ListeningBrowseLibrary({ accountKey }: { accountKey: string | null }) {
     <>
       <FiltersBar filters={filters} modeFilter={modeFilter} onChange={changeFilter} onModeChange={setModeFilter} />
       {state.status === 'loading' && <div className="empty-state" id="state-loading" role="status">Đang tải…</div>}
-      {state.status === 'ready' && visibleItems.length === 0 && (
+      {state.status === 'ready' && visibleItems.length === 0 && !hasMore && (
         <div className="empty-state" id="state-empty" role="status">Chưa có bài nghe nào khớp bộ lọc.</div>
       )}
       {state.status === 'error' && (
@@ -341,16 +344,23 @@ function ListeningBrowseLibrary({ accountKey }: { accountKey: string | null }) {
       )}
       {state.status === 'ready' && (visibleItems.length > 0 || hasMore) && (
         <>
-          {visibleItems.length > 0 && (
+          {visibleItems.length > 0 ? (
             <>
               <div className="browse-results-head">
-                <div><p className="browse-eyebrow">Kết quả</p><h2>{state.total} bài nghe phù hợp</h2></div>
-                <span>Đang hiển thị {visibleItems.length}{modeFilter ? ' (đã lọc theo dạng luyện)' : ''}</span>
+                <div>
+                  <p className="browse-eyebrow">Kết quả</p>
+                  <h2>{modeFilter ? `${visibleItems.length} bài nghe khớp dạng luyện` : `${state.total} bài nghe phù hợp`}</h2>
+                </div>
+                <span>{modeFilter ? `Đã tải ${shown}/${state.total} bài từ kho` : `Đang hiển thị ${visibleItems.length}`}</span>
               </div>
               <div className="content-grid" id="content-grid">
                 {visibleItems.map((item) => <ContentCard item={item} key={item.key} />)}
               </div>
             </>
+          ) : (
+            <div className="empty-state" role="status">
+              Chưa có bài nghe khớp dạng luyện trong {shown} bài đã tải. Bấm Xem thêm bên dưới để tải tiếp.
+            </div>
           )}
           {hasMore ? (
             <div className="browse-pagination">

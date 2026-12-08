@@ -23,6 +23,7 @@ interface Overview {
   };
   content: number;
   playableContent: number;
+  dictationCount: number;
   modeLabels: string[];
   programmes: Programme[];
   resume: ResumeCard | null;
@@ -103,6 +104,7 @@ function normalizeOverview(payload: unknown): Overview {
     },
     content: strictPositiveCount(root.content),
     playableContent: strictPositiveCount(root.playable_content),
+    dictationCount: coerciblePositiveCount(modes.dictation),
     modeLabels: MODE_LABELS
       .filter(([key]) => coerciblePositiveCount(modes[key]) > 0)
       .map(([, label]) => label),
@@ -338,9 +340,11 @@ function ListeningLandingSurface({ state }: { state: LoadState }) {
             <ModeCard href="/listening/practice" mode="practice" label="Luyện nhanh" icon={<BoltIcon />} count={ready.tests.practice > 0 ? ready.tests.practice : null}>
               Bài ngắn 10 câu theo bẫy thường gặp hoặc mô phỏng từng section IELTS, vào làm ngay.
             </ModeCard>
-            <ModeCard href="/listening/browse?mode=dictation" mode="dictation" label="Chép chính tả" icon={<PenLineIcon />}>
-              Lọc ngay các bài nghe có chế độ chép chính tả từng câu để luyện nghe chi tiết.
-            </ModeCard>
+            {ready.dictationCount > 0 ? (
+              <ModeCard href="/listening/browse?mode=dictation" mode="dictation" label="Chép chính tả" icon={<PenLineIcon />} count={ready.dictationCount}>
+                Lọc ngay các bài nghe có chế độ chép chính tả từng câu để luyện nghe chi tiết.
+              </ModeCard>
+            ) : null}
           </div>
         </section>
       )}

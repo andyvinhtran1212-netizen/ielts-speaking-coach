@@ -1,4 +1,6 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { hydrateRoot } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { ListeningBrowseBehavior } from '@/app/(authed-listening)/listening/browse/listening-browse-behavior';
@@ -47,9 +49,45 @@ it('renders Kho bài nghe, Luyện nhanh, and Chép chính tả (/listening/brow
 
   const dictation = within(library).getByRole('link', { name: 'Chép chính tả' });
   expect(dictation.getAttribute('href')).toBe('/listening/browse?mode=dictation');
+  expect(dictation.textContent).toContain('2 bài');
 });
 
-it('pre-filters ListeningBrowseBehavior when opened with ?mode=dictation and allows switching back to all modes', async () => {
+it('hides #section-library when playable_content is 0 and hides Chép chính tả when exercise_modes.dictation is 0', async () => {
+  window.api.getWith = vi.fn(async () => ({
+    content: 2,
+    playable_content: 0,
+    exercise_modes: { dictation: 2 },
+    tests: { full: 0, mini: 0, drill: 0, practice: 2 },
+    programmes: [],
+  }));
+
+  const { unmount } = render(<ListeningLandingBehavior />);
+  await screen.findByRole('link', { name: /IELTS Listening/ });
+  expect(document.getElementById('section-library')).toBeNull();
+  unmount();
+
+  window.api.getWith = vi.fn(async () => ({
+    content: 4,
+    playable_content: 4,
+    exercise_modes: { dictation: 0, mcq: 4 },
+    tests: { full: 0, mini: 0, drill: 0, practice: 2 },
+    programmes: [],
+  }));
+
+  render(<ListeningLandingBehavior />);
+  const library = (await screen.findByRole('link', { name: 'Kho bài nghe' })).closest('#section-library') as HTMLElement;
+  expect(library).toBeTruthy();
+  expect(within(library).getByRole('link', { name: 'Luyện nhanh' })).toBeTruthy();
+  expect(within(library).queryByRole('link', { name: 'Chép chính tả' })).toBeNull();
+});
+
+it('hydrates /listening/browse?mode=dictation cleanly without SSR mismatch and pre-filters after mount', async () => {
+  window.history.replaceState(null, '', '/listening/browse?mode=dictation');
+  const ssrQueryHtml = renderToString(<ListeningBrowseBehavior />);
+  window.history.replaceState(null, '', '/listening/browse');
+  const ssrPlainHtml = renderToString(<ListeningBrowseBehavior />);
+  expect(ssrQueryHtml).toBe(ssrPlainHtml);
+
   window.history.replaceState(null, '', '/listening/browse?mode=dictation');
   window.api.getWith = vi.fn(async () => ({
     items: [
@@ -59,16 +97,46 @@ it('pre-filters ListeningBrowseBehavior when opened with ?mode=dictation and all
     total: 2,
   }));
 
+  const container = document.createElement('div');
+  container.innerHTML = ssrQueryHtml;
+  document.body.appendChild(container);
+  const recoverableErrors: unknown[] = [];
+  const root = hydrateRoot(container, <ListeningBrowseBehavior />, {
+    onRecoverableError: (error) => recoverableErrors.push(error),
+  });
+
+  try {
+    await screen.findByText('Dictation Item');
+    expect(recoverableErrors).toEqual([]);
+    expect(screen.queryByText('MCQ Only Item')).toBeNull();
+    expect(screen.getByText('1 bài nghe khớp dạng luyện')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Chép chính tả' }).getAttribute('href')).toBe('/listening/dictation?content_id=c-dict');
+
+    const modeSelect = document.getElementById('filter-mode') as HTMLSelectElement;
+    expect(modeSelect.value).toBe('dictation');
+    fireEvent.change(modeSelect, { target: { value: '' } });
+
+    expect(await screen.findByText('MCQ Only Item')).toBeTruthy();
+    expect(screen.getByText('Dictation Item')).toBeTruthy();
+    expect(screen.getByText('2 bài nghe phù hợp')).toBeTruthy();
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  }
+});
+
+it('does not render #state-empty alongside pagination when filtered page 1 has 0 matching items but more pages exist', async () => {
+  window.history.replaceState(null, '', '/listening/browse?mode=dictation');
+  window.api.getWith = vi.fn(async () => ({
+    items: [{ id: 'c-mcq', title: 'MCQ Only Item', available_modes: ['mcq'] }],
+    total: 3,
+  }));
+
   render(<ListeningBrowseBehavior />);
 
-  await screen.findByText('Dictation Item');
-  expect(screen.queryByText('MCQ Only Item')).toBeNull();
-  expect(screen.getByRole('link', { name: 'Chép chính tả' }).getAttribute('href')).toBe('/listening/dictation?content_id=c-dict');
-
-  const modeSelect = document.getElementById('filter-mode') as HTMLSelectElement;
-  expect(modeSelect.value).toBe('dictation');
-  fireEvent.change(modeSelect, { target: { value: '' } });
-
-  expect(await screen.findByText('MCQ Only Item')).toBeTruthy();
-  expect(screen.getByText('Dictation Item')).toBeTruthy();
+  await screen.findByRole('button', { name: 'Xem thêm (1/3)' });
+  expect(document.getElementById('state-empty')).toBeNull();
+  expect(screen.getByText(/Bấm Xem thêm bên dưới để tải tiếp/)).toBeTruthy();
 });
