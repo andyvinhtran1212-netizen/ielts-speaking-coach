@@ -39,6 +39,7 @@ export default {
     { wait: 5000 },
     { expectVisible: '#btn-revoke' },
     { click: '#btn-revoke' },
+    { clickIfPresent: '[role="alertdialog"] button:has-text("Thu hồi bài")' },
     { waitForWrites: [`/admin/writing/essays/${ESSAY}/revoke-delivery`, 1] },
     { expectVisible: '.av-toast' },
     { expectText: ['.av-toast', 'Đã thu hồi bài'] },

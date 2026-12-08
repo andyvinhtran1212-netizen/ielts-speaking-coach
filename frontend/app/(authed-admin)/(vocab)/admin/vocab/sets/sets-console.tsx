@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { postBrowserJsonAt } from '@/lib/browser-api';
 import { VocabularyAccount, useVocabularyResource, useAlive, VocabError, messageOf, modeLabels, type VocabSet } from '@/components/vocabulary-workspace';
 import type { components } from '@/types/api';
@@ -45,6 +46,7 @@ function Editor({ initial }: { initial: VocabSet | null }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [preview, setPreview] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<'publish' | 'archive' | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [word, setWord] = useState({ headword: '', category: '', gloss_vi: '', example: '', level: '' });
   const alive = useAlive();
@@ -81,11 +83,37 @@ function Editor({ initial }: { initial: VocabSet | null }) {
     } catch (e) { if (alive.current) setError(messageOf(e)); }
     finally { if (alive.current) setBusy(false); }
   }
+  const selectedAudience = library
+    ? 'Thư viện chung cho mọi học viên'
+    : [
+      ...(audience.data?.courses.filter(c => courses.includes(c.id)).map(c => c.name) || []),
+      ...(audience.data?.cohorts.filter(c => cohorts.includes(c.id)).map(c => c.name) || []),
+    ].join(', ') || `${courses.length + cohorts.length} khóa/lớp`;
+  const setLabel = title.trim() || canonical?.title || 'Chưa đặt tên';
+  async function confirmPublication() {
+    const action = confirmAction;
+    if (!action || busy) return;
+    await save(action);
+    if (alive.current) setConfirmAction(null);
+  }
   function move(index: number, offset: number) { setCards(old => { const next = [...old]; [next[index], next[index + offset]] = [next[index + offset], next[index]]; return next; }); }
   return <main className="vs-workspace"><Link href="/admin/vocab/sets">← Tất cả bộ từ</Link><header className="vs-section"><p className="vs-eyebrow">Biên tập bộ từ</p><h1>{initial ? initial.title : 'Bộ từ mới'}</h1><p className="vs-meta">{canonical ? `${canonical.status === 'published' ? 'Đã xuất bản' : canonical.status === 'archived' ? 'Đã lưu trữ' : 'Bản nháp'} · phiên bản lưu ${canonical.version} · bản xuất bản ${canonical.published_revision}` : 'Chưa lưu'}{dirty ? ' · có thay đổi chưa lưu' : ''}</p></header>
     {notice && <p className="vs-notice" role="status">{notice}</p>}{error && <div className="vs-notice vs-error" role="alert"><p>{error}</p><p>Giữ nguyên nội dung đang soạn. Nếu có người vừa sửa bộ, tải lại để lấy phiên bản mới.</p><button onClick={() => window.location.reload()}>Tải lại bản đã lưu</button></div>}
     {canonical?.published && <section className="vs-notice"><h2>Bản xuất bản đang lưu</h2><p><strong>{canonical.published.title}</strong> · bản {canonical.published_revision}</p><p>{canonical.published.library ? 'Thư viện chung' : [...(audience.data?.courses.filter(c => canonical.published!.course_ids.includes(c.id)) || []), ...(audience.data?.cohorts.filter(c => canonical.published!.cohort_ids.includes(c.id)) || [])].map(c => c.name).join(' · ') || 'Đang tải tên khóa/lớp'}</p><p className="vs-meta">{canonical.status === 'archived' ? 'Đã lưu trữ: không mở phiên mới, lịch sử được giữ.' : 'Học viên thấy bản xuất bản này. Thay đổi bản nháp chỉ áp dụng sau khi xuất bản lại.'}</p></section>}
-    <div className="vs-actions"><button className="av-button-primary" disabled={busy || !dirty || !title.trim() || !id} onClick={() => void save()}>Lưu bản nháp</button><button disabled={busy || !cards.length || (!library && !courses.length && !cohorts.length)} onClick={() => void save('publish')}>Lưu và xuất bản</button><button disabled={busy || !cards.length} onClick={() => setPreview(v => !v)}>{preview ? 'Đóng xem trước' : 'Xem trước bản nháp'}</button>{canonical && canonical.status !== 'archived' && <button disabled={busy || dirty} onClick={() => void save('archive')}>Lưu trữ bộ</button>}</div>
+    <div className="vs-actions"><button className="av-button-primary" disabled={busy || !dirty || !title.trim() || !id} onClick={() => void save()}>Lưu bản nháp</button><button disabled={busy || !cards.length || (!library && !courses.length && !cohorts.length)} onClick={() => setConfirmAction('publish')}>Lưu và xuất bản</button><button disabled={busy || !cards.length} onClick={() => setPreview(v => !v)}>{preview ? 'Đóng xem trước' : 'Xem trước bản nháp'}</button>{canonical && canonical.status !== 'archived' && <button disabled={busy || dirty} onClick={() => setConfirmAction('archive')}>Lưu trữ bộ</button>}</div>
+    <ConfirmDialog
+      open={confirmAction !== null}
+      tone={confirmAction === 'archive' ? 'warning' : 'default'}
+      title={confirmAction === 'archive' ? `Lưu trữ bộ "${setLabel}"?` : `Xuất bản bộ "${setLabel}"?`}
+      body={confirmAction === 'archive'
+        ? 'Bộ từ sẽ ngừng mở phiên học mới; lịch sử các phiên học cũ vẫn được giữ lại.'
+        : `Sẽ lưu và xuất bản ${cards.length} từ cho ${selectedAudience}. Học viên trong phạm vi được phân sẽ thấy bản này ngay.`}
+      confirmLabel={confirmAction === 'archive' ? 'Lưu trữ bộ' : 'Xuất bản'}
+      busyLabel={confirmAction === 'archive' ? 'Đang lưu trữ…' : 'Đang xuất bản…'}
+      busy={busy}
+      onConfirm={() => void confirmPublication()}
+      onCancel={() => { if (!busy) setConfirmAction(null); }}
+    />
     {preview && <section className="vs-hero"><h2>{title || 'Bộ từ chưa đặt tên'} · xem trước</h2><p>{description}</p><p>{cards.length} từ · {cards.filter(c => !!c.example).length} từ có ví dụ. Chế độ điền từ chỉ dùng ví dụ có chứa đúng từ đích.</p><ul className="vs-card-list">{cards.map(c => <li key={c.id}><div><strong>{c.headword}</strong><p>{c.gloss_vi || c.definition_en}</p><p className="vs-meta">{c.example || 'Chưa có ví dụ'}</p></div></li>)}</ul></section>}
     <div className="vs-editor"><section className="vs-panel"><h2>Nội dung bộ từ</h2><label>Tên bộ<input value={title} onChange={e => setTitle(e.target.value)} maxLength={160} disabled={busy} /></label><label>Mô tả<textarea value={description} onChange={e => setDescription(e.target.value)} maxLength={2000} disabled={busy} /></label>
       <h3>Các từ đã chọn ({cards.length}/200)</h3>{!cards.length && <p className="vs-empty">Tìm từ trong thư viện bên cạnh hoặc thêm từ mới.</p>}<ol className="vs-card-list">{cards.map((c, i) => <li key={c.id}><div className="vs-word"><strong>{i + 1}. {c.headword}</strong><p className="vs-meta">{c.gloss_vi || c.definition_en}</p></div><div className="vs-actions"><button aria-label={`Đưa ${c.headword} lên`} disabled={busy || !i} onClick={() => move(i, -1)}>↑</button><button aria-label={`Đưa ${c.headword} xuống`} disabled={busy || i === cards.length - 1} onClick={() => move(i, 1)}>↓</button><button disabled={busy} onClick={() => setCards(old => old.filter(w => w.id !== c.id))} aria-label={`Bỏ ${c.headword} khỏi bộ`}>Bỏ</button></div></li>)}</ol>
