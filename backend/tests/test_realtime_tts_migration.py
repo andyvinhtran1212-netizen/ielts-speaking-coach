@@ -4,9 +4,10 @@ Covers (zero live network / zero paid OpenAI calls):
 - Async (`synthesize_mp3_with_usage`) and sync (`synth_sync(..., engine="openai_realtime")`)
   Realtime WebSocket protocol (`conversation="none"`, verbatim instructions,
   24kHz PCM16 streaming deltas, real MP3 encoding via pydub/ffmpeg).
-- Voice mapping: client "nova"/unknown -> "marin" (config.QUESTION_TTS_VOICE),
-  valid Realtime voices ("coral", "cedar", ...) preserved, legacy rollback
-  ("openai_tts1") keeps "nova".
+- Voice mapping (`FR-010`): learner requests (`nova`, `coral`, unknown) ALWAYS
+  map server-side to `config.QUESTION_TTS_VOICE`; explicit internal overrides
+  (`allow_override=True`) allow approved `REALTIME_VOICES`; legacy rollback
+  (`openai_tts1`) keeps `"nova"`.
 - Pricing & usage ledger: $0.60/1M text input, $0.06/1M cached text input,
   $2.40/1M text output, $10/1M audio input, $20/1M audio output; `ai_budget`
   upper bound (`estimate_or_none`); `ai_usage_logger` token & cost recording;
@@ -36,9 +37,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from routers import admin as admin_router  # noqa: E402
 from routers import admin_class_assignments as assignments_router  # noqa: E402
 from routers import tts as tts_router  # noqa: E402
-from services import ai_budget, ai_pricing, ai_usage_logger  # noqa: E402
+from services import ai_budget, ai_pricing, ai_usage_logger, runtime_flags  # noqa: E402
 from services import model_retirement as mr  # noqa: E402
 from services import speaking_question_audio as sqa  # noqa: E402
 from services import tts_audio  # noqa: E402
@@ -127,8 +129,8 @@ def test_async_realtime_tts_synthesizes_valid_mp3_and_tracks_usage(monkeypatch):
     conn = _FakeAsyncConn(_realtime_events(pcm, transcript="Where do you live?"))
     connect_calls = []
 
-    def _connect(*, model):
-        connect_calls.append(model)
+    def _connect(*, model, **kwargs):
+        connect_calls.append((model, kwargs))
         return conn
 
     fake_openai = SimpleNamespace(
@@ -140,7 +142,13 @@ def test_async_realtime_tts_synthesizes_valid_mp3_and_tracks_usage(monkeypatch):
     monkeypatch.setitem(sys.modules, "openai", fake_openai)
 
     res = asyncio.run(tts_audio.synthesize_mp3_with_usage("Where do you live?", "nova"))
-    assert connect_calls == ["gpt-realtime-2.1-mini"]
+    assert len(connect_calls) == 1
+    assert connect_calls[0][0] == "gpt-realtime-2.1-mini"
+    assert connect_calls[0][1]["max_retries"] == 0
+    assert connect_calls[0][1]["websocket_connection_options"] == {
+        "open_timeout": 30.0,
+        "close_timeout": 5,
+    }
     payload = conn.created_payloads[0]
     assert payload["conversation"] == "none"
     assert payload["output_modalities"] == ["audio"]
@@ -309,13 +317,13 @@ def test_realtime_continues_after_tts1_retirement_and_skips_retired_fallback(mon
     # retired tts-1 fallback must be skipped cleanly without calling audio.speech.
     failing_openai = SimpleNamespace(
         AsyncOpenAI=lambda **_kw: SimpleNamespace(
-            realtime=SimpleNamespace(connect=MagicMock(side_effect=RuntimeError("ws down"))),
+            realtime=SimpleNamespace(connect=MagicMock(side_effect=ConnectionError("ws down"))),
             audio=SimpleNamespace(speech=SimpleNamespace(create=speech_create)),
         ),
     )
     monkeypatch.setitem(sys.modules, "openai", failing_openai)
     monkeypatch.setattr(tts_audio.settings, "QUESTION_TTS_FALLBACK_TTS1", True)
-    with pytest.raises(RuntimeError, match="ws down"):
+    with pytest.raises(tts_audio.RealtimeTTSError, match="ws down"):
         asyncio.run(tts_audio.synthesize_mp3_with_usage("After Jan 6", "nova"))
     speech_create.assert_not_called()
     assert "fallback_skipped_retired" in caplog.text
@@ -363,11 +371,409 @@ def test_realtime_voice_group_isolated_from_legacy_openai_and_kokoro():
     q_rt_1 = _q("r1", p_rt)
     q_rt_2 = _q("r2", p_rt)
     q_old_1 = _q("o1", p_legacy)
-    assert sqa.audio_provider(q_rt_1, "Hometown") == "openai_realtime"
+    assert sqa.audio_provider(q_rt_1, "Hometown") == "openai_realtime:marin"
     assert sqa.audio_provider(q_old_1, "Hometown") == "openai"
 
     provider, picked = assignments_router._single_voice_questions(
         [q_old_1, q_rt_1, q_rt_2], "Hometown", want=2,
     )
-    assert provider == "openai_realtime"
+    assert provider == "openai_realtime:marin"
     assert [q["id"] for q in picked] == ["r1", "r2"]
+
+
+def test_premature_eof_and_missing_done_status_never_encode_or_upload(monkeypatch):
+    pcm = _pcm16_sine()
+    partial_events = _realtime_events(pcm)[:-1]  # drops response.done (premature EOF)
+    monkeypatch.setattr(tts_audio.settings, "OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(tts_audio.settings, "QUESTION_TTS_ENGINE", "gpt-realtime-2.1-mini")
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(
+        AsyncOpenAI=lambda **_kw: SimpleNamespace(
+            realtime=SimpleNamespace(connect=lambda **_k: _FakeAsyncConn(partial_events)),
+        ),
+        OpenAI=lambda **_kw: SimpleNamespace(
+            realtime=SimpleNamespace(connect=lambda **_k: _FakeSyncConn(partial_events)),
+        ),
+    ))
+
+    with pytest.raises(tts_audio.RealtimeTTSError, match="before response.done"):
+        asyncio.run(tts_audio.synthesize_mp3_with_usage("Truncated", "marin"))
+    with pytest.raises(tts_audio.RealtimeTTSError, match="before response.done"):
+        tts_audio._synth_realtime_sync_with_usage("Truncated", "marin")
+
+    none_status_events = _realtime_events(pcm, status=None)  # type: ignore[arg-type]
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(
+        AsyncOpenAI=lambda **_kw: SimpleNamespace(
+            realtime=SimpleNamespace(connect=lambda **_k: _FakeAsyncConn(none_status_events)),
+        ),
+    ))
+    with pytest.raises(tts_audio.RealtimeTTSError, match="missing_status"):
+        asyncio.run(tts_audio.synthesize_mp3_with_usage("Missing status", "marin"))
+
+    # End-to-end through admin render_question_audio: zero storage uploads on premature EOF
+    monkeypatch.setattr(sqa.tts_audio, "audio_exists", lambda _p: False)
+    upload = MagicMock()
+    monkeypatch.setattr(sqa.tts_audio, "upload_mp3", upload)
+    monkeypatch.setattr(ai_usage_logger, "_insert", lambda _row: None)
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(
+        OpenAI=lambda **_kw: SimpleNamespace(
+            realtime=SimpleNamespace(connect=lambda **_k: _FakeSyncConn(partial_events)),
+        ),
+    ))
+    with pytest.raises(tts_audio.RealtimeTTSError, match="before response.done"):
+        sqa.render_question_audio(
+            {"id": "q1", "part": 1, "question_text": "Where do you live?"},
+            "Home",
+            engine="openai_realtime",
+            voice="marin",
+        )
+    upload.assert_not_called()
+
+
+def test_sync_realtime_passes_max_retries_zero_and_bounds_stalled_recv(monkeypatch):
+    connect_kwargs_seen = []
+
+    class _StalledRecvConn:
+        def __init__(self):
+            self.response = SimpleNamespace(create=lambda **_kw: None)
+            self.recv_timeouts = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def recv(self, timeout=None):
+            self.recv_timeouts.append(timeout)
+            raise TimeoutError("socket silent")
+
+    stalled = _StalledRecvConn()
+
+    def _connect(*, model, **kwargs):
+        connect_kwargs_seen.append((model, kwargs))
+        return stalled
+
+    monkeypatch.setattr(tts_audio.settings, "OPENAI_API_KEY", "sk-test")
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(
+        OpenAI=lambda **_kw: SimpleNamespace(realtime=SimpleNamespace(connect=_connect)),
+    ))
+    with pytest.raises(tts_audio.RealtimeTTSError) as exc_info:
+        tts_audio._synth_realtime_sync_with_usage("Hello", "marin")
+    assert exc_info.value.transient is True
+    assert isinstance(exc_info.value.__cause__, TimeoutError)
+    assert connect_kwargs_seen[0][1]["max_retries"] == 0
+    assert connect_kwargs_seen[0][1]["websocket_connection_options"] == {
+        "open_timeout": 30.0,
+        "close_timeout": 5,
+    }
+    assert len(stalled.recv_timeouts) == 1
+    assert 0 < stalled.recv_timeouts[0] <= 30.0
+
+
+def test_incomplete_and_encode_errors_log_usage_without_tts1_fallback_and_transient_logs_both(monkeypatch):
+    pcm = _pcm16_sine()
+    monkeypatch.setattr(tts_router.settings, "OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(tts_audio.settings, "OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(tts_router.settings, "QUESTION_TTS_ENGINE", "gpt-realtime-2.1-mini")
+    monkeypatch.setattr(tts_router.settings, "QUESTION_TTS_VOICE", "marin")
+    monkeypatch.setattr(tts_audio.settings, "QUESTION_TTS_FALLBACK_TTS1", True)
+    monkeypatch.setattr(tts_router, "get_supabase_user", AsyncMock(return_value={"id": "u1"}))
+    monkeypatch.setattr(tts_router.activation_gate, "ensure_account_active", lambda _u: None)
+    monkeypatch.setattr(tts_router, "require_speaking_entitlement", lambda *_a: None)
+    monkeypatch.setattr(tts_router, "_count_tts_today", lambda _u: 0)
+    monkeypatch.setattr(tts_router, "_resolve_db_question_text", lambda *_a: "Describe your hometown.")
+    monkeypatch.setattr(tts_router, "synthesize_mp3", tts_audio.synthesize_mp3)
+
+    logged_rows = []
+    async def _log_async(**kwargs):
+        logged_rows.append(ai_usage_logger._tts_row(**kwargs))
+    monkeypatch.setattr(tts_router.ai_usage_logger, "log_tts_async", _log_async)
+
+    speech_create = AsyncMock(return_value=SimpleNamespace(content=b"ID3FALLBACK"))
+
+    async def _call_tts():
+        loop = asyncio.get_running_loop()
+        try:
+            return await tts_router.text_to_speech(
+                tts_router.TTSRequest(
+                    question_id="55555555-5555-4555-8555-555555555555",
+                    text="Describe your hometown.",
+                    voice="nova",
+                ),
+                authorization="Bearer x",
+            )
+        finally:
+            own_tasks = [t for t in list(ai_usage_logger._PENDING_USAGE_TASKS) if t.get_loop() is loop]
+            if own_tasks:
+                await asyncio.gather(*own_tasks)
+
+    # 1) status="incomplete" (max_output_tokens): logs billable usage, skips tts-1 fallback, returns 502.
+    incomplete = _realtime_events(pcm, status="incomplete")
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(
+        AsyncOpenAI=lambda **_kw: SimpleNamespace(
+            realtime=SimpleNamespace(connect=lambda **_k: _FakeAsyncConn(incomplete)),
+            audio=SimpleNamespace(speech=SimpleNamespace(create=speech_create)),
+        ),
+    ))
+    with pytest.raises(tts_router.HTTPException) as exc1:
+        asyncio.run(_call_tts())
+    assert exc1.value.status_code == 502
+    speech_create.assert_not_called()
+    assert len(logged_rows) == 1
+    assert logged_rows[0]["model"] == "gpt-realtime-2.1-mini"
+    assert logged_rows[0]["input_tokens"] == 50
+    assert logged_rows[0]["output_tokens"] == 120
+    assert logged_rows[0]["metadata"]["failed"] is True
+
+    # 2) Post-response.done local MP3 encode error: logs billable usage, NEVER falls back to tts-1.
+    logged_rows.clear()
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(
+        AsyncOpenAI=lambda **_kw: SimpleNamespace(
+            realtime=SimpleNamespace(connect=lambda **_k: _FakeAsyncConn(_realtime_events(pcm))),
+            audio=SimpleNamespace(speech=SimpleNamespace(create=speech_create)),
+        ),
+    ))
+    monkeypatch.setattr(tts_audio, "_pcm16_to_mp3", MagicMock(side_effect=OSError("ffmpeg missing")))
+    with pytest.raises(tts_router.HTTPException) as exc2:
+        asyncio.run(_call_tts())
+    assert exc2.value.status_code == 502
+    speech_create.assert_not_called()
+    assert len(logged_rows) == 1
+    assert logged_rows[0]["cost_usd_est"] > 0
+    assert logged_rows[0]["metadata"]["error"] == "OSError"
+
+    # 3) Transient WebSocket outage with rollback enabled: logs BOTH failed primary + tts-1 fallback.
+    logged_rows.clear()
+    monkeypatch.setattr(tts_audio.settings, "QUESTION_TTS_FALLBACK_TTS1", True)
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(
+        AsyncOpenAI=lambda **_kw: SimpleNamespace(
+            realtime=SimpleNamespace(connect=MagicMock(side_effect=ConnectionError("ws unreachable"))),
+            audio=SimpleNamespace(speech=SimpleNamespace(create=speech_create)),
+        ),
+    ))
+    class _Frozen2026(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            target = datetime(2026, 12, 8, 0, 0, tzinfo=timezone.utc)
+            return target.replace(tzinfo=None) if tz is None else target.astimezone(tz)
+    monkeypatch.setattr(mr, "datetime", _Frozen2026)
+
+    resp = asyncio.run(_call_tts())
+    assert resp.status_code == 200
+    assert resp.body == b"ID3FALLBACK"
+    assert len(logged_rows) == 2
+    assert logged_rows[0]["model"] == "gpt-realtime-2.1-mini"
+    assert logged_rows[0]["cost_source"] == "unpriced"
+    assert logged_rows[0]["metadata"]["failed"] is True
+    assert logged_rows[1]["model"] == "tts-1"
+    assert logged_rows[1]["metadata"]["voice"] == "nova"
+
+    # 4) Sync synth_sync incomplete response also logs failed Realtime usage before raising.
+    sync_logged = []
+    monkeypatch.setattr(ai_usage_logger, "_insert", lambda row: sync_logged.append(row))
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(
+        OpenAI=lambda **_kw: SimpleNamespace(
+            realtime=SimpleNamespace(connect=lambda **_k: _FakeSyncConn(incomplete)),
+        ),
+    ))
+    with pytest.raises(tts_audio.RealtimeTTSError, match="incomplete"):
+        tts_audio.synth_sync("Sync incomplete", engine="openai_realtime", voice="marin")
+    assert len(sync_logged) == 1
+    assert sync_logged[0]["model"] == "gpt-realtime-2.1-mini"
+    assert sync_logged[0]["input_tokens"] == 50
+    assert sync_logged[0]["output_tokens"] == 120
+    assert sync_logged[0]["metadata"]["failed"] is True
+
+
+def test_get_or_create_audio_keys_realtime_separately_from_legacy(monkeypatch):
+    seen_paths = []
+    monkeypatch.setattr(tts_audio.settings, "QUESTION_TTS_ENGINE", "gpt-realtime-2.1-mini")
+    monkeypatch.setattr(tts_audio.settings, "QUESTION_TTS_VOICE", "marin")
+    monkeypatch.setattr(tts_audio, "audio_exists", lambda p: seen_paths.append(p) or True)
+    monkeypatch.setattr(tts_audio, "public_url", lambda p: f"https://cdn/{p}")
+    url, did = asyncio.run(tts_audio.get_or_create_audio("Holistic", "nova"))
+    assert did is False
+    assert seen_paths == [tts_audio.audio_path("Holistic", "marin", tts_audio.REALTIME_ENGINE)]
+    assert url.endswith(seen_paths[0])
+
+
+def test_question_tts_ai_flag_fail_closed_and_admin_off_guard(monkeypatch):
+    pcm = _pcm16_sine()
+    connect_mock = MagicMock(side_effect=lambda **_k: _FakeAsyncConn(_realtime_events(pcm)))
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(
+        AsyncOpenAI=lambda **_kw: SimpleNamespace(realtime=SimpleNamespace(connect=connect_mock)),
+    ))
+    monkeypatch.setattr(tts_router.settings, "OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(tts_audio.settings, "OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(tts_router.settings, "QUESTION_TTS_ENGINE", "gpt-realtime-2.1-mini")
+    monkeypatch.setattr(tts_router.settings, "QUESTION_TTS_VOICE", "marin")
+    monkeypatch.setattr(tts_router, "get_supabase_user", AsyncMock(return_value={"id": "u1"}))
+    monkeypatch.setattr(tts_router.activation_gate, "ensure_account_active", lambda _u: None)
+    monkeypatch.setattr(tts_router, "require_speaking_entitlement", lambda *_a: None)
+    monkeypatch.setattr(tts_router, "_count_tts_today", lambda _u: 0)
+    monkeypatch.setattr(tts_router, "_resolve_db_question_text", lambda *_a: "Where do you live?")
+    monkeypatch.setattr(tts_router, "synthesize_mp3", tts_audio.synthesize_mp3)
+    monkeypatch.setattr(tts_router.ai_usage_logger, "log_tts_async", AsyncMock())
+
+    def _flag_db(rows=None, error=None):
+        def _table(_name):
+            builder = MagicMock()
+            builder.select.return_value = builder
+            builder.eq.return_value = builder
+            builder.limit.return_value = builder
+            if error is not None:
+                builder.execute.side_effect = error
+            else:
+                builder.execute.return_value = SimpleNamespace(data=rows or [])
+            return builder
+        return SimpleNamespace(table=_table)
+
+    async def _call():
+        return await tts_router.text_to_speech(
+            tts_router.TTSRequest(
+                question_id="55555555-5555-4555-8555-555555555555",
+                text="Where do you live?",
+                voice="nova",
+            ),
+            authorization="Bearer x",
+        )
+
+    # Missing flag row -> enabled
+    runtime_flags.clear_cache()
+    monkeypatch.setattr(runtime_flags, "supabase_admin", _flag_db(rows=[]))
+    assert asyncio.run(_call()).status_code == 200
+    assert connect_mock.call_count == 1
+
+    # Flag disabled -> 503 tts_disabled, 0 OpenAI calls
+    runtime_flags.clear_cache()
+    connect_mock.reset_mock()
+    monkeypatch.setattr(runtime_flags, "supabase_admin", _flag_db(rows=[{"enabled": False}]))
+    with pytest.raises(tts_router.HTTPException) as exc_off:
+        asyncio.run(_call())
+    assert exc_off.value.status_code == 503
+    assert exc_off.value.detail["error_code"] == "tts_disabled"
+    connect_mock.assert_not_called()
+
+    # Flag lookup failure -> fail closed 503 tts_disabled, 0 OpenAI calls
+    runtime_flags.clear_cache()
+    monkeypatch.setattr(runtime_flags, "supabase_admin", _flag_db(error=RuntimeError("db down")))
+    with pytest.raises(tts_router.HTTPException) as exc_err:
+        asyncio.run(_call())
+    assert exc_err.value.status_code == 503
+    assert exc_err.value.detail["error_code"] == "tts_disabled"
+    connect_mock.assert_not_called()
+
+    # Admin render cache miss with QUESTION_TTS_ENGINE=off -> 503 tts_disabled, 0 OpenAI calls
+    synth_sync_mock = MagicMock(side_effect=AssertionError("must not call OpenAI when off"))
+    monkeypatch.setattr(sqa.tts_audio, "synth_sync", synth_sync_mock)
+    monkeypatch.setattr(sqa.tts_audio, "audio_exists", lambda _p: False)
+    monkeypatch.setattr(tts_audio.settings, "QUESTION_TTS_ENGINE", "off")
+    with pytest.raises(tts_audio.TTSDisabledError):
+        sqa.render_question_audio(
+            {"id": "q1", "part": 1, "question_text": "Where do you live?"},
+            "Home",
+            engine="openai_realtime",
+            voice="marin",
+        )
+    synth_sync_mock.assert_not_called()
+
+    # Admin HTTP route returns 503 tts_disabled (not 502) when TTS disabled
+    def _admin_db(name):
+        builder = MagicMock()
+        builder.select.return_value = builder
+        builder.eq.return_value = builder
+        builder.limit.return_value = builder
+        rows = (
+            [{"id": "t1", "title": "Home"}]
+            if name == "topics"
+            else [{"id": "q1", "topic_id": "t1", "part": 1, "question_text": "Where do you live?", "is_active": True}]
+        )
+        builder.execute.return_value = SimpleNamespace(data=rows)
+        return builder
+
+    monkeypatch.setattr(admin_router, "require_admin", AsyncMock(return_value={"id": "a1"}))
+    monkeypatch.setattr(admin_router, "supabase_admin", SimpleNamespace(table=_admin_db))
+    from routers.admin import topics as admin_topics
+    monkeypatch.setattr(admin_topics, "require_admin", AsyncMock(return_value={"id": "a1"}))
+    monkeypatch.setattr(admin_topics, "supabase_admin", SimpleNamespace(table=_admin_db))
+    with pytest.raises(tts_router.HTTPException) as exc_admin:
+        asyncio.run(admin_router.render_topic_question_audio("t1", "q1", authorization="Bearer admin"))
+    assert exc_admin.value.status_code == 503
+    assert exc_admin.value.detail["error_code"] == "tts_disabled"
+    synth_sync_mock.assert_not_called()
+
+
+def test_fr010_client_voice_mapping_and_multi_rotation_assignment_isolation(monkeypatch):
+    # FR-010: learner POST /tts client voice always maps to QUESTION_TTS_VOICE
+    monkeypatch.setattr(tts_audio.settings, "QUESTION_TTS_ENGINE", "gpt-realtime-2.1-mini")
+    monkeypatch.setattr(tts_audio.settings, "QUESTION_TTS_VOICE", "marin")
+    assert tts_audio.resolve_tts_voice("nova") == "marin"
+    assert tts_audio.resolve_tts_voice("coral") == "marin"
+    assert tts_audio.resolve_tts_voice("unknown") == "marin"
+    assert tts_audio.resolve_tts_voice("cedar", allow_override=True) == "cedar"
+
+    script = sqa.script_fingerprint(sqa.build_script(
+        part=1, topic_title="Hometown", question_text="Where do you live?",
+    ))
+    q_marin = {
+        "id": "m1", "part": 1, "question_text": "Where do you live?",
+        "audio_url": "https://cdn/m1.mp3",
+        "audio_path": tts_audio.audio_path(script, "marin", tts_audio.REALTIME_ENGINE),
+    }
+    q_cedar = {
+        "id": "c1", "part": 1, "question_text": "Where do you live?",
+        "audio_url": "https://cdn/c1.mp3",
+        "audio_path": tts_audio.audio_path(script, "cedar", tts_audio.REALTIME_ENGINE),
+    }
+    q_cedar2 = {
+        "id": "c2", "part": 1, "question_text": "Where do you live?",
+        "audio_url": "https://cdn/c2.mp3",
+        "audio_path": tts_audio.audio_path(script, "cedar", tts_audio.REALTIME_ENGINE),
+    }
+
+    # Rotate QUESTION_TTS_VOICE marin -> cedar -> sage: both clips stay recognized & isolated
+    monkeypatch.setattr(tts_audio.settings, "QUESTION_TTS_VOICE", "sage")
+    assert tts_audio.resolve_tts_voice("nova") == "sage"
+    assert sqa.audio_provider(q_marin, "Hometown") == "openai_realtime:marin"
+    assert sqa.audio_provider(q_cedar, "Hometown") == "openai_realtime:cedar"
+    provider, picked = assignments_router._single_voice_questions(
+        [q_marin, q_cedar, q_cedar2], "Hometown", want=2,
+    )
+    assert provider == "openai_realtime:cedar"
+    assert [q["id"] for q in picked] == ["c1", "c2"]
+
+
+def test_realtime_omitted_single_output_modality_and_cached_audio_pricing():
+    row = ai_usage_logger._tts_row(
+        user_id="u1",
+        session_id=None,
+        model="gpt-realtime-2.1-mini",
+        text_chars=25,
+        input_tokens=50,
+        output_tokens=120,
+        cache_read_tokens=10,
+        audio_output_tokens=100,
+        text_output_tokens=None,
+        has_usage=True,
+    )
+    assert row["metadata"]["audio_output_tokens"] == 100
+    assert row["metadata"]["text_output_tokens"] == 20
+    expected = round((40 * 0.60 + 10 * 0.06 + 20 * 2.40 + 100 * 20.00) / 1_000_000, 8)
+    assert row["cost_usd_est"] == expected
+
+    repriced, _ = ai_pricing.effective_logged_cost({
+        "service": "tts",
+        "model": "gpt-realtime-2.1-mini",
+        "input_tokens": 50,
+        "output_tokens": 120,
+        "cache_read_tokens": 10,
+        "metadata": {"audio_output_tokens": 100},
+        "created_at": "2026-12-08T00:00:00Z",
+    })
+    assert repriced == expected
+
+    cost_unpriced_cached_audio, version = ai_pricing.estimate_realtime_token_cost(
+        "openai", "gpt-realtime-2.1-mini", cached_audio_input_tokens=10,
+    )
+    assert cost_unpriced_cached_audio is None
+    assert version == "openai:gpt-realtime-2.1-mini:2026-01-01:open"

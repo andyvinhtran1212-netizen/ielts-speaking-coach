@@ -240,6 +240,12 @@ def _tts_row(
             text_in_tok = max(0, in_tok - aud_in_tok - cached_tok)
             if audio_output_tokens is None and text_output_tokens is None:
                 aud_out_tok, txt_out_tok = out_tok, 0
+            elif audio_output_tokens is None:
+                txt_out_tok = _token_count(text_output_tokens)
+                aud_out_tok = max(0, out_tok - txt_out_tok)
+            elif text_output_tokens is None:
+                aud_out_tok = _token_count(audio_output_tokens)
+                txt_out_tok = max(0, out_tok - aud_out_tok)
             else:
                 aud_out_tok = _token_count(audio_output_tokens)
                 txt_out_tok = _token_count(text_output_tokens)

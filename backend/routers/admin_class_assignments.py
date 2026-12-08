@@ -499,13 +499,20 @@ def _single_voice_questions(qs: list[dict], topic_title: str,
     if want <= 1:
         return None, [q for q in qs if _audio_matches(q, topic_title)]
     groups: dict[str, list[dict]] = {
-        "kokoro": [], "openai_realtime": [], "openai": [], "legacy": [],
+        "kokoro": [], "openai": [], "legacy": [],
     }
     for q in qs:
         provider = sqa.audio_provider(q, topic_title)
         if provider:
-            groups[provider].append(q)
-    preferred = max(groups, key=lambda provider: len(groups[provider]))
+            groups.setdefault(provider, []).append(q)
+    rt_prefix = f"{sqa.tts_audio.REALTIME_ENGINE}:"
+    preferred = max(
+        groups,
+        key=lambda provider: (
+            len(groups[provider]),
+            3 if provider == "kokoro" else 2 if provider.startswith(rt_prefix) else 1 if provider == "openai" else 0,
+        ),
+    )
     return preferred, groups[preferred]
 
 

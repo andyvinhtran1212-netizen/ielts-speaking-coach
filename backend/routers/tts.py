@@ -37,7 +37,7 @@ from config import settings
 from database import supabase_admin
 from routers.auth import get_supabase_user
 from routers.sessions import require_speaking_entitlement
-from services import activation_gate, ai_usage_logger, tts_audio
+from services import activation_gate, ai_usage_logger, runtime_flags, tts_audio
 from services.rate_limit import (
     counted_rows,
     enforce_ai_kill_switch,
@@ -47,7 +47,7 @@ from services.rate_limit import (
     vn_tomorrow_start,
 )
 from services.request_safety import request_client_ip
-from services.tts_audio import TTSDisabledError, synthesize_mp3
+from services.tts_audio import RealtimeTTSError, TTSDisabledError, synthesize_mp3
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +117,7 @@ def _throttle_ip(request: Request | None) -> None:
 # lookup error (FR-006): the call is refused with `budget_unavailable` instead
 # of counting 0. Practice keeps its browser speech fallback (ui-states.md).
 # The ledger write is scheduled in the background, so concurrent requests can
-# overshoot by the number in flight; the budget reservation bounds the cost.
+# overshoot by the number in flight; daily row count limits total requests per user.
 
 def _count_tts_today(user_id: str) -> int:
     try:
@@ -310,6 +310,19 @@ async def text_to_speech(
             },
         )
 
+    flag_enabled = await asyncio.to_thread(
+        runtime_flags.is_enabled, "question_tts_ai", True, on_error=False,
+    )
+    if not flag_enabled:
+        logger.info("[tts] question_tts_ai disabled/unavailable — returning 503 for client speechSynthesis fallback")
+        raise HTTPException(
+            503,
+            detail={
+                "error_code": "tts_disabled",
+                "message": "Dịch vụ đọc mẫu đang tạm tắt. Trình duyệt sẽ dùng giọng đọc dự phòng.",
+            },
+        )
+
     if not settings.OPENAI_API_KEY:
         raise HTTPException(503, "OpenAI API key not configured — TTS unavailable")
 
@@ -322,6 +335,23 @@ async def text_to_speech(
         # routers.tts.synthesize_mp3 directly.
         if synthesize_mp3 is tts_audio.synthesize_mp3:
             tts_res = await tts_audio.synthesize_mp3_with_usage(canonical_text, voice)
+            for pf in tts_res.prior_failures:
+                ai_usage_logger.schedule_usage_log(ai_usage_logger.log_tts_async(
+                    user_id=user_id,
+                    session_id=None,
+                    model=pf.result.model,
+                    text_chars=len(canonical_text),
+                    input_tokens=pf.result.input_tokens,
+                    output_tokens=pf.result.output_tokens,
+                    cache_read_tokens=pf.result.cache_read_tokens,
+                    audio_input_tokens=pf.result.audio_input_tokens,
+                    audio_output_tokens=pf.result.audio_output_tokens,
+                    text_output_tokens=pf.result.text_output_tokens,
+                    has_usage=pf.result.has_usage,
+                    feature="question_tts",
+                    operation="synthesize",
+                    metadata={"voice": pf.result.voice, "failed": True, "error": pf.error},
+                ))
             audio_bytes = tts_res.audio_bytes
             log_kwargs = {
                 "model": tts_res.model,
@@ -372,6 +402,30 @@ async def text_to_speech(
     except ModelRetiredError:
         logger.warning("[tts] OpenAI TTS model retired — returning 503 for client speechSynthesis fallback")
         raise HTTPException(503, "Dịch vụ đọc mẫu đang tạm ngừng. Trình duyệt sẽ dùng giọng đọc dự phòng.") from None
+    except RealtimeTTSError as e:
+        if e.result is not None:
+            ai_usage_logger.schedule_usage_log(ai_usage_logger.log_tts_async(
+                user_id=user_id,
+                session_id=None,
+                model=e.result.model,
+                text_chars=len(canonical_text),
+                input_tokens=e.result.input_tokens,
+                output_tokens=e.result.output_tokens,
+                cache_read_tokens=e.result.cache_read_tokens,
+                audio_input_tokens=e.result.audio_input_tokens,
+                audio_output_tokens=e.result.audio_output_tokens,
+                text_output_tokens=e.result.text_output_tokens,
+                has_usage=e.result.has_usage,
+                feature="question_tts",
+                operation="synthesize",
+                metadata={
+                    "voice": e.result.voice,
+                    "failed": True,
+                    "error": type(e.__cause__ or e).__name__,
+                },
+            ))
+        logger.error("[tts] OpenAI TTS failed: %s", e, exc_info=True)
+        raise HTTPException(502, "Dịch vụ đọc mẫu đang lỗi. Vui lòng thử lại.") from None
     except HTTPException:
         raise
     except Exception as e:

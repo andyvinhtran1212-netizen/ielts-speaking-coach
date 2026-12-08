@@ -323,6 +323,7 @@ def estimate_realtime_token_cost(
     text_input_tokens: int = 0,
     audio_input_tokens: int = 0,
     cached_input_tokens: int = 0,
+    cached_audio_input_tokens: int = 0,
     text_output_tokens: int = 0,
     audio_output_tokens: int = 0,
     at: datetime | date | None = None,
@@ -331,6 +332,10 @@ def estimate_realtime_token_cost(
     rate = token_rate(provider, model, at=at)
     if rate is None:
         return None, None
+    if cached_audio_input_tokens:
+        # Avoid silently pricing cached audio tokens at the 0.1x text cache rate
+        # unless a dedicated cached audio rate is added to TokenRate.
+        return None, rate.version
     audio_in_rate = (
         rate.audio_input_per_million
         if rate.audio_input_per_million is not None
@@ -415,9 +420,15 @@ def effective_logged_cost(row: dict) -> tuple[float | None, str | None]:
             text_out = meta.get("text_output_tokens")
             if audio_out is None and text_out is None:
                 audio_out, text_out = total_out, 0
+            elif audio_out is None:
+                text_out = max(0, text_out)
+                audio_out = max(0, total_out - text_out)
+            elif text_out is None:
+                audio_out = max(0, audio_out)
+                text_out = max(0, total_out - audio_out)
             else:
-                audio_out = max(0, audio_out or 0)
-                text_out = max(0, text_out if text_out is not None else max(0, total_out - audio_out))
+                audio_out = max(0, audio_out)
+                text_out = max(0, text_out)
             result = estimate_realtime_token_cost(
                 provider, model,
                 text_input_tokens=text_in,

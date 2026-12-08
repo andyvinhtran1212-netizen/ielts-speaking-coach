@@ -166,7 +166,7 @@ def test_admin_render_uses_available_tts_without_invalidating_kokoro_audio(monke
     assert calls[0][1]["engine"] == "openai_realtime"
     assert calls[0][1]["voice"] == "marin"
     assert mod.audio_matches_question({**question, **rendered}, "Home") is True
-    assert mod.audio_provider({**question, **rendered}, "Home") == "openai_realtime"
+    assert mod.audio_provider({**question, **rendered}, "Home") == "openai_realtime:marin"
 
     script = mod.script_fingerprint(mod.build_script(
         part=1, topic_title="Home", question_text=question["question_text"]))
