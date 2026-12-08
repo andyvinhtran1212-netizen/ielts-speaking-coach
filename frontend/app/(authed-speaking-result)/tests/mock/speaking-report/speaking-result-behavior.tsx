@@ -181,7 +181,7 @@ function SpeakingResultContent({ speaking, sittingId, categories = null, v2 = fa
                       className="spr-plan__wiki"
                       href={wiki.href}
                       rel="noopener"
-                      style={{ display: 'inline-block', marginTop: 6, color: 'var(--av-info)', fontSize: 13, textDecoration: 'underline' }}
+                      style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, paddingBlock: 8, color: 'var(--av-info)', fontSize: 13, textDecoration: 'underline' }}
                       target="_blank"
                     >
                       → Xem ngữ pháp: {wiki.title}

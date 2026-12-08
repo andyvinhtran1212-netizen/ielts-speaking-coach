@@ -73,9 +73,11 @@ describe('K-D52-S088: Grammar Wiki links on Speaking full-test result and mock s
           top_strengths: ['Ý rõ ràng'],
           top_improvements: ['Mở rộng ví dụ'],
           top_grammar_issues: [
-            'Thiếu mạo từ trước danh từ số ít',
-            'Lỗi dùng giới từ in/on/at trong cụm chỉ thời gian',
-            'Cần giữ nhịp nói ổn định hơn',
+            'Use the present perfect for experiences',
+            'Wrong preposition after the verb',
+            'Speak for the full two minutes',
+            'Adjust your pace',
+            'Try to speak more fluently',
           ],
           pronunciation: null,
         })),
@@ -88,15 +90,17 @@ describe('K-D52-S088: Grammar Wiki links on Speaking full-test result and mock s
       expect(screen.getByText('Lỗi ngữ pháp tái diễn')).toBeTruthy();
     });
 
-    const articlesLink = screen.getByRole('link', { name: /Mạo từ \(a \/ an \/ the\)/ });
-    expect(articlesLink.getAttribute('href')).toBe('/grammar/foundations/articles');
-    expect(articlesLink.getAttribute('target')).toBe('_blank');
+    const perfectLink = screen.getByRole('link', { name: /Present Perfect/ });
+    expect(perfectLink.getAttribute('href')).toBe('/grammar/tenses/present-perfect');
+    expect(perfectLink.getAttribute('target')).toBe('_blank');
 
     const prepLink = screen.getByRole('link', { name: /Lỗi dùng giới từ/ });
     expect(prepLink.getAttribute('href')).toBe('/grammar/error-clinic/preposition-errors');
 
     expect(container.querySelectorAll('.grammar-item__wiki')).toHaveLength(2);
-    expect(screen.getByText('Cần giữ nhịp nói ổn định hơn')).toBeTruthy();
+    expect(screen.getByText('Speak for the full two minutes')).toBeTruthy();
+    expect(screen.getByText('Adjust your pace')).toBeTruthy();
+    expect(screen.getByText('Try to speak more fluently')).toBeTruthy();
   });
 
   it('renders Grammar Wiki links for matching teacher practice steps on /tests/mock/speaking-report fail-soft without categories API', async () => {
@@ -113,8 +117,8 @@ describe('K-D52-S088: Grammar Wiki links on Speaking full-test result and mock s
               bands: { fc: 6.5, lr: 6.5, gra: 6.0, p: 6.5 },
               sections: [
                 {
-                  title: 'Ôn lại thì quá khứ đơn',
-                  advice: 'Khi kể trải nghiệm đã qua cần chia động từ ở thì quá khứ đơn ổn định.',
+                  title: 'Nhầm tính từ và trạng từ',
+                  advice: 'Khi mô tả động từ cần phân biệt rõ tính từ và trạng từ.',
                 },
                 {
                   title: 'Mở rộng ý',
@@ -123,8 +127,10 @@ describe('K-D52-S088: Grammar Wiki links on Speaking full-test result and mock s
                   grammar_category: 'sentence-structures',
                 },
                 {
-                  title: 'Luyện phát âm mỗi sáng',
-                  advice: 'Ghi âm 10 phút và tự nghe lại độ trôi chảy.',
+                  title: 'Gợi ý chưa khớp slug',
+                  advice: 'Speak for the full two minutes.',
+                  grammar_slug: 'made-up',
+                  grammar_category: 'nope',
                 },
               ],
             },
@@ -139,14 +145,14 @@ describe('K-D52-S088: Grammar Wiki links on Speaking full-test result and mock s
       expect(screen.getByText('Ưu tiên luyện tiếp')).toBeTruthy();
     });
 
-    const pastLink = screen.getByRole('link', { name: /Past Simple/ });
-    expect(pastLink.getAttribute('href')).toBe('/grammar/tenses/past-simple');
-    expect(pastLink.getAttribute('target')).toBe('_blank');
+    const adjAdvLink = screen.getByRole('link', { name: /Adjective vs\. Adverb/ });
+    expect(adjAdvLink.getAttribute('href')).toBe('/grammar/modifiers/adjective-vs-adverb');
+    expect(adjAdvLink.getAttribute('target')).toBe('_blank');
 
     const complexLink = screen.getByRole('link', { name: /Complex Sentence/ });
     expect(complexLink.getAttribute('href')).toBe('/grammar/sentence-structures/complex-sentence');
 
     expect(container.querySelectorAll('.spr-plan__wiki')).toHaveLength(2);
-    expect(screen.getByText('Ghi âm 10 phút và tự nghe lại độ trôi chảy.')).toBeTruthy();
+    expect(screen.getByText('Speak for the full two minutes.')).toBeTruthy();
   });
 });

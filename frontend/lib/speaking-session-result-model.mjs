@@ -25,25 +25,66 @@ const GRAMMAR_CATEGORY_LABELS = Object.freeze({
 
 const GRAMMAR_KEYWORDS = Object.freeze([
   ['articles', 'mạo từ', ['article', ' a ', ' an ', ' the ', 'definite', 'indefinite', 'mạo từ']],
-  ['present-perfect', 'thì hiện tại hoàn thành', ['present perfect', 'have been', 'has been', 'have + past participle', 'for and since', 'already', 'just', 'yet', 'hiện tại hoàn thành']],
-  ['present-continuous', 'thì hiện tại tiếp diễn', ['present continuous', 'present progressive', 'is + v-ing', 'are + v-ing', 'am + v-ing', 'hiện tại tiếp diễn']],
-  ['present-simple', 'thì hiện tại đơn', ['present simple', 'simple present', 'third person', 's-form', 'frequency adverb', 'hiện tại đơn']],
-  ['past-simple', 'thì quá khứ đơn', ['past simple', 'simple past', 'past tense', 'irregular verb', 'regular verb', 'v2', 'quá khứ đơn']],
-  ['future-forms', 'thì tương lai', ['future', 'going to', "won't", 'will be', 'thì tương lai']],
-  ['gerund', 'danh động từ', ['gerund', 'v-ing form', '-ing form', 'enjoy', 'avoid', 'finish', 'after preposition', 'danh động từ']],
+  ['present-perfect', 'thì hiện tại hoàn thành', ['present perfect', 'have been', 'has been', 'have + past participle', 'for and since', 'already', 'just', 'yet']],
+  ['present-continuous', 'thì hiện tại tiếp diễn', ['present continuous', 'present progressive', 'is + v-ing', 'are + v-ing', 'am + v-ing']],
+  ['present-simple', 'thì hiện tại đơn', ['present simple', 'simple present', 'third person', 's-form', 'frequency adverb']],
+  ['past-simple', 'thì quá khứ đơn', ['past simple', 'simple past', 'past tense', 'irregular verb', 'regular verb', 'v2']],
+  ['future-forms', 'thì tương lai', ['future', 'going to', "won't", 'will be']],
+  ['gerund', 'danh động từ', ['gerund', 'v-ing form', '-ing form', 'enjoy', 'avoid', 'finish', 'after preposition']],
   ['infinitive', 'to-infinitive', ['to-infinitive', 'to infinitive', 'want to', 'hope to', 'plan to', 'decide to', 'need to']],
   ['bare-infinitive', 'bare infinitive', ['bare infinitive', 'modal verb', 'after modal', 'can swim', 'should study', 'must use']],
   ['gerund-vs-infinitive', 'gerund và infinitive', ['gerund or infinitive', 'gerund vs infinitive', 'stop doing', 'stop to', 'remember doing', 'remember to', 'try doing', 'try to']],
-  ['adjectives', 'tính từ', ['adjective', 'describing noun', 'attributive', 'predicative', 'tính từ']],
-  ['adverbs', 'trạng từ', ['adverb', 'adverbs', 'manner adverb', 'frequency adverb', 'adverbial', 'trạng từ']],
-  ['adjective-vs-adverb', 'tính từ và trạng từ', ['adjective or adverb', 'adjective vs adverb', 'adjective instead of adverb', 'good or well', 'linking verb', 'look good', 'feel bad', 'sounds great', 'tính từ và trạng từ']],
-  ['sentence-elements', 'thành phần câu', ['subject', 'subject-verb agreement', 'verb agreement', 'sentence element', 'subject and verb', 'hòa hợp chủ', 'hoà hợp chủ', 'chia động từ']],
-  ['countable-vs-uncountable', 'danh từ đếm được', ['countable', 'uncountable', 'count noun', 'mass noun', 'much or many', 'little or few', 'đếm được']],
-  ['singular-vs-plural', 'số ít / số nhiều', ['singular', 'plural', 'singular verb', 'plural verb', 'verb agreement', 'số ít', 'số nhiều']],
-  ['compound-sentence', 'câu ghép', ['compound sentence', 'coordinating conjunction', 'fanboys', 'run-on sentence', 'câu ghép']],
-  ['complex-sentence', 'câu phức', ['complex sentence', 'subordinate', 'subordinating conjunction', 'relative clause', 'because', 'although', 'even though', 'câu phức', 'mệnh đề quan hệ']],
-  ['preposition-errors', 'giới từ', ['preposition', 'prepositions', 'giới từ']],
+  ['adjectives', 'tính từ', ['adjective', 'describing noun', 'attributive', 'predicative']],
+  ['adverbs', 'trạng từ', ['adverb', 'adverbs', 'manner adverb', 'frequency adverb', 'adverbial']],
+  ['adjective-vs-adverb', 'tính từ và trạng từ', ['adjective or adverb', 'adjective vs adverb', 'adjective instead of adverb', 'good or well', 'linking verb', 'look good', 'feel bad', 'sounds great']],
+  ['sentence-elements', 'thành phần câu', ['subject', 'subject-verb agreement', 'verb agreement', 'sentence element', 'subject and verb']],
+  ['countable-vs-uncountable', 'danh từ đếm được', ['countable', 'uncountable', 'count noun', 'mass noun', 'much or many', 'little or few']],
+  ['singular-vs-plural', 'số ít / số nhiều', ['singular', 'plural', 'singular verb', 'plural verb', 'verb agreement']],
+  ['compound-sentence', 'câu ghép', ['compound sentence', 'coordinating conjunction', 'fanboys', 'run-on sentence']],
+  ['complex-sentence', 'câu phức', ['complex sentence', 'subordinate', 'subordinating conjunction', 'relative clause', 'because', 'although', 'even though']],
 ]);
+
+// Strictly unambiguous grammar concepts/error labels for single-item matching
+// (no common English articles/auxiliaries/conjunctions like "the", "just", "try to").
+const GRAMMAR_LINK_CONCEPTS = Object.freeze([
+  ['articles', ['definite article', 'indefinite article', 'zero article', 'articles', 'article', 'mạo từ']],
+  ['present-perfect', ['present perfect', 'hiện tại hoàn thành']],
+  ['present-continuous', ['present continuous', 'present progressive', 'hiện tại tiếp diễn']],
+  ['present-simple', ['present simple', 'simple present', 'third person singular', 'hiện tại đơn']],
+  ['past-simple', ['past simple', 'simple past', 'past tense', 'quá khứ đơn']],
+  ['future-forms', ['future forms', 'future tense', 'future simple', 'thì tương lai']],
+  ['gerund-vs-infinitive', ['gerund or infinitive', 'gerund vs infinitive', 'gerund và infinitive', 'danh động từ và động từ nguyên mẫu']],
+  ['gerund', ['gerunds', 'gerund', 'danh động từ']],
+  ['bare-infinitive', ['bare infinitive', 'nguyên mẫu không to']],
+  ['infinitive', ['to-infinitive', 'to infinitive', 'infinitive', 'động từ nguyên mẫu']],
+  ['adjective-vs-adverb', ['adjective or adverb', 'adjective vs adverb', 'adjective instead of adverb', 'tính từ và trạng từ', 'tính từ hay trạng từ']],
+  ['adjectives', ['adjectives', 'adjective', 'tính từ']],
+  ['adverbs', ['adverbs', 'adverb', 'trạng từ']],
+  ['sentence-elements', ['subject-verb agreement', 'verb agreement', 'sentence elements', 'sentence element', 'hòa hợp chủ', 'hoà hợp chủ', 'chia động từ']],
+  ['countable-vs-uncountable', ['uncountable', 'countable', 'count noun', 'mass noun', 'danh từ đếm được', 'không đếm được']],
+  ['singular-vs-plural', ['singular verb', 'plural verb', 'singular', 'plural', 'số ít', 'số nhiều']],
+  ['compound-sentence', ['compound sentence', 'coordinating conjunction', 'run-on sentence', 'câu ghép']],
+  ['complex-sentence', ['complex sentence', 'subordinate clause', 'subordinating conjunction', 'relative clause', 'câu phức', 'mệnh đề quan hệ']],
+  ['preposition-errors', ['prepositions', 'preposition', 'giới từ']],
+]);
+
+const WORD_CHAR_RE = /[a-z0-9À-ỹđĐ]/;
+
+function hasWholePhrase(hay, phrase) {
+  const target = phrase.toLowerCase();
+  let from = 0;
+  while (from <= hay.length - target.length) {
+    const idx = hay.indexOf(target, from);
+    if (idx < 0) return false;
+    const before = idx > 0 ? hay[idx - 1] : '';
+    const after = idx + target.length < hay.length ? hay[idx + target.length] : '';
+    if ((!before || !WORD_CHAR_RE.test(before)) && (!after || !WORD_CHAR_RE.test(after))) {
+      return true;
+    }
+    from = idx + 1;
+  }
+  return false;
+}
 
 const GRAMMAR_META_FALLBACK = Object.freeze({
   articles: ['foundations', 'Articles (a / an / the)', 'Dùng đúng mạo từ trong mọi ngữ cảnh'],
@@ -537,42 +578,49 @@ export function matchGrammarWikiLink(input, categoriesPayload = null) {
   const explicitSlug = String(spec.slug || spec.grammar_slug || '').trim();
   const explicitCategory = String(spec.category || spec.grammar_category || '').trim();
   const anchor = String(spec.anchor || '').trim();
-  if (/^[a-z0-9-]+$/.test(explicitSlug) && /^[a-z0-9-]+$/.test(explicitCategory)) {
-    const meta = index.get(explicitSlug) || fallbackMeta(explicitSlug) || {
-      category: explicitCategory,
-      title: String(spec.title || explicitSlug),
-      summary: '',
-    };
-    const category = meta.category || explicitCategory;
+  if (explicitSlug || explicitCategory) {
+    if (!/^[a-z0-9-]+$/.test(explicitSlug) || !/^[a-z0-9-]+$/.test(explicitCategory)) return null;
+    const meta = index.get(explicitSlug) || fallbackMeta(explicitSlug);
+    if (!meta || meta.category !== explicitCategory) return null;
     return {
       slug: explicitSlug,
-      category,
+      category: meta.category,
       title: meta.title,
-      href: `/grammar/${encodeURIComponent(category)}/${encodeURIComponent(explicitSlug)}`
+      href: `/grammar/${encodeURIComponent(meta.category)}/${encodeURIComponent(explicitSlug)}`
         + (anchor ? `#${encodeURIComponent(anchor)}` : ''),
     };
   }
 
   const raw = String(spec.text || '').trim().toLowerCase();
   if (!raw) return null;
-  const padded = ` ${raw} `;
-  let best = null;
-  for (const [slug, _topic, keywords] of GRAMMAR_KEYWORDS) {
+  let bestScore = 0;
+  let bestMatches = [];
+  for (const [slug, phrases] of GRAMMAR_LINK_CONCEPTS) {
+    let maxLen = 0;
     let hits = 0;
-    for (const keyword of keywords) {
-      if (padded.includes(keyword.toLowerCase())) hits += 1;
+    for (const phrase of phrases) {
+      if (!hasWholePhrase(raw, phrase)) continue;
+      hits += 1;
+      if (phrase.length > maxLen) maxLen = phrase.length;
     }
     if (!hits) continue;
     const meta = index.get(slug) || fallbackMeta(slug);
     if (!meta) continue;
-    if (!best || hits > best.hits) best = { slug, meta, hits };
+    const score = maxLen * 100 + hits;
+    if (score > bestScore) {
+      bestScore = score;
+      bestMatches = [{ slug, meta }];
+    } else if (score === bestScore) {
+      bestMatches.push({ slug, meta });
+    }
   }
-  if (!best) return null;
+  if (bestMatches.length !== 1) return null;
+  const winner = bestMatches[0];
   return {
-    slug: best.slug,
-    category: best.meta.category,
-    title: best.meta.title,
-    href: `/grammar/${encodeURIComponent(best.meta.category)}/${encodeURIComponent(best.slug)}`,
+    slug: winner.slug,
+    category: winner.meta.category,
+    title: winner.meta.title,
+    href: `/grammar/${encodeURIComponent(winner.meta.category)}/${encodeURIComponent(winner.slug)}`,
   };
 }
 

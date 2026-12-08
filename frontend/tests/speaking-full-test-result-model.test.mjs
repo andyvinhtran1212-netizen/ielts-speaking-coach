@@ -6,6 +6,7 @@ import {
   buildFullTestResult,
   fullTestSummaryPath,
 } from '../lib/speaking-full-test-result-model.mjs';
+import { matchGrammarWikiLink } from '../lib/speaking-session-result-model.mjs';
 
 function ready(overrides = {}) {
   return {
@@ -96,16 +97,39 @@ describe('native Full Test result model — canonical truth', () => {
 
   test('attaches Grammar Wiki links only when top_grammar_issues match verified articles (K-D52-S088)', () => {
     const view = buildFullTestResult(ready({
-      top_grammar_issues: ['Thiếu mạo từ trước danh từ đếm được', 'Nói chậm lại ở Part 3'],
+      top_grammar_issues: [
+        'Use the present perfect for experiences',
+        'Wrong preposition after the verb',
+        'Speak for the full two minutes',
+        'Adjust your pace',
+        'Try to speak more fluently',
+      ],
     }), {
       categories: [{
-        slug: 'foundations',
-        articles: [{ slug: 'articles', category: 'foundations', title: 'Mạo từ (a / an / the)' }],
+        slug: 'error-clinic',
+        articles: [{ slug: 'preposition-errors', category: 'error-clinic', title: 'Lỗi dùng giới từ' }],
       }],
     });
-    assert.equal(view.grammarIssues.length, 2);
-    assert.equal(view.grammarLinks[0]?.href, '/grammar/foundations/articles');
-    assert.equal(view.grammarLinks[0]?.title, 'Mạo từ (a / an / the)');
-    assert.equal(view.grammarLinks[1], null);
+    assert.equal(view.grammarIssues.length, 5);
+    assert.equal(view.grammarLinks[0]?.href, '/grammar/tenses/present-perfect');
+    assert.equal(view.grammarLinks[1]?.href, '/grammar/error-clinic/preposition-errors');
+    assert.equal(view.grammarLinks[1]?.title, 'Lỗi dùng giới từ');
+    assert.equal(view.grammarLinks[2], null);
+    assert.equal(view.grammarLinks[3], null);
+    assert.equal(view.grammarLinks[4], null);
+  });
+
+  test('matchGrammarWikiLink prefers longer specific phrases, drops ties, and rejects unverified explicit slugs', () => {
+    assert.equal(
+      matchGrammarWikiLink('Nhầm tính từ và trạng từ')?.href,
+      '/grammar/modifiers/adjective-vs-adverb',
+    );
+    assert.equal(matchGrammarWikiLink('Lỗi tính từ và giới từ'), null);
+    assert.equal(matchGrammarWikiLink({ slug: 'made-up', category: 'nope' }), null);
+    assert.equal(matchGrammarWikiLink({ slug: 'articles', category: 'wrong-category' }), null);
+    assert.equal(
+      matchGrammarWikiLink({ slug: 'articles', category: 'foundations' })?.href,
+      '/grammar/foundations/articles',
+    );
   });
 });
