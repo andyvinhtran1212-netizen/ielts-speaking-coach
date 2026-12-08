@@ -85,7 +85,6 @@ def _band_color(score) -> RGBColor:
 
 _EXPORT_PROSE_KEYS = (
     "keyTakeaways",
-    "mistakeAnalysis",
     "improvedEssay",
     "ideaDevelopmentAnalysis",
     "coherenceAnalysis",
@@ -98,7 +97,11 @@ _EXPORT_PROSE_KEYS = (
 
 
 def _redact_feedback_for_export(feedback: WritingFeedback) -> WritingFeedback:
-    """Strip bandTrajectoryAnalysis and band claims from prose when hide_scores=True."""
+    """Strip bandTrajectoryAnalysis and band claims from prose when hide_scores=True.
+
+    Preserves student-authored `original` quotes in `mistakeAnalysis` so
+    essay highlight span matching stays intact.
+    """
     from services import essay_service
 
     data = feedback.model_dump()
@@ -107,6 +110,15 @@ def _redact_feedback_for_export(feedback: WritingFeedback) -> WritingFeedback:
         empty_fallback="",
     )
     data["bandTrajectoryAnalysis"] = None
+    if isinstance(data.get("mistakeAnalysis"), list):
+        data["mistakeAnalysis"] = [
+            {
+                k: (v if k == "original" else essay_service._redact_prose_tree(v))
+                for k, v in item.items()
+            }
+            if isinstance(item, dict) else item
+            for item in data["mistakeAnalysis"]
+        ]
     for key in _EXPORT_PROSE_KEYS:
         if data.get(key) is not None:
             data[key] = essay_service._redact_prose_tree(data[key])

@@ -209,3 +209,39 @@ it('K-D52-S084 surfaces skipped count alongside explicit hide_subbands=false mis
   expect(alert.textContent).toContain('Đã trả 1 bài');
   expect(alert.textContent).toContain('1 bài bị backend bỏ qua');
 });
+
+it('K-D52-S084 surfaces unexpected hide_subbands=true reverse mismatch alongside skipped count', async () => {
+  const row1 = makeRow('e1', 'Học viên Một');
+  const row2 = makeRow('e2', 'Học viên Hai');
+  let currentRows = [row1, row2];
+  mockState.getQueuePage.mockImplementation(() => Promise.resolve(makePage(currentRows)));
+
+  const post = vi.fn(() => {
+    currentRows = [row2];
+    return Promise.resolve({
+      delivered: ['e1'],
+      skipped: [{ id: 'e2', status: 'graded', reason: 'not_reviewed' }],
+      delivered_count: 1,
+      skipped_count: 1,
+      hide_subbands: true,
+    });
+  });
+  Object.defineProperty(window, 'api', { configurable: true, value: { post } });
+
+  render(<AdminWritingQueue />);
+
+  await screen.findByText('Học viên Một');
+  fireEvent.click(screen.getByLabelText('Chọn tất cả bài đang hiển thị'));
+  fireEvent.click(screen.getByRole('button', { name: 'Trả bài đã chọn' }));
+
+  const dialog = await screen.findByRole('dialog', { name: 'Trả 2 bài cho học viên?' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Trả bài đã chọn' }));
+
+  expect(post).toHaveBeenCalledWith('/admin/writing/essays/bulk-mark-delivered', {
+    essay_ids: ['e1', 'e2'],
+    hide_subbands: false,
+  });
+  const alert = await screen.findByText(/máy chủ phản hồi đã bật ẩn điểm ngoài dự kiến/);
+  expect(alert.textContent).toContain('Đã trả 1 bài');
+  expect(alert.textContent).toContain('1 bài bị backend bỏ qua');
+});

@@ -201,6 +201,9 @@ def _feedback_payload(
     *,
     strengths: list[str] | None = None,
     trajectory: dict | None = None,
+    overall_model: float | None = None,
+    pass2_refinements: dict | None = None,
+    mistakes: list[dict] | None = None,
 ) -> dict:
     payload = {
         "overallBandScore": overall,
@@ -215,12 +218,16 @@ def _feedback_payload(
             "lexicalResource":   {"title": "Lexical Resource",     "explanation": "lr", "feedback": "good lr", "bandScore": lr},
             "grammaticalRange":  {"title": "Grammatical Range",    "explanation": "ga", "feedback": "good ga", "bandScore": ga},
         },
-        "mistakeAnalysis": [],
+        "mistakeAnalysis": mistakes if mistakes is not None else [],
         "aiContentAnalysis": {"likelihood": 5, "explanation": "Natural essay."},
         "improvedEssay": "Improved text.",
     }
     if trajectory is not None:
         payload["bandTrajectoryAnalysis"] = trajectory
+    if overall_model is not None:
+        payload["overallBandScoreModel"] = overall_model
+    if pass2_refinements is not None:
+        payload["pass2_refinements"] = pass2_refinements
     return payload
 
 
@@ -229,12 +236,12 @@ def _seed_state() -> _StatefulDb:
         {
             "id": _E_HIDDEN, "student_id": _STUDENT_ID, "sitting_id": None,
             "task_type": "task2", "prompt_text": "Essay one prompt",
-            "prompt_image_url": None, "essay_text": "Essay one body.",
+            "prompt_image_url": None, "essay_text": "I think band 7/9 is high in Essay one body.",
             "status": "reviewed", "created_at": "2026-12-08T01:00:00Z",
             "delivered_at": None, "student_first_viewed_at": None,
             "hide_subbands": False, "is_flagged": False, "flag_reasons": [],
             "flagged_at": None, "error_message": None,
-            "instructor_note": "Em lập luận rõ ý. Bài viết đạt band 7.5.",
+            "instructor_note": "Tổng kết: 7,5 điểm. Em lập luận rõ ý. Bài này khoảng 6.5 đó em.",
             "deleted_at": None, "is_self_practice": False,
             "self_practice_committed": True,
         },
@@ -272,13 +279,30 @@ def _seed_state() -> _StatefulDb:
             "band_grammatical_range": 7.0,
             "feedback_json": _feedback_payload(
                 7.5, 7, 7, 9, 7,
-                "Lập luận rõ ý, cần đa dạng từ vựng. Bài viết đạt band 7.5.",
-                strengths=["Lập luận sắc nét. Bài đạt mức band 7.5."],
+                "Bài viết đạt band 7.5; cần thêm ví dụ cụ thể. Task Response: 7.5. Lập luận rõ ý, cần đa dạng từ vựng.",
+                strengths=[
+                    "Lập luận sắc nét. Task Response: 7, Coherence: 6.",
+                    "TR 7 / CC 6 / LR 6 / GRA 7. You scored 6.5 overall. Em được 7.0 nhé. Phát triển ý tốt.",
+                ],
                 trajectory={
                     "current_band": 7.5,
                     "average_last_5": 6.5,
                     "explanation": "Bài này đạt band 7.5, cao hơn 1.0.",
                 },
+                overall_model=7.5,
+                pass2_refinements={
+                    "band_score_adjustments": {"mainCriterion": 1},
+                    "added_mistakes": [],
+                    "removed_mistake_indexes": [],
+                    "rationale": "Internal pass2 adjustment.",
+                },
+                mistakes=[{
+                    "original": "I think band 7/9 is high",
+                    "mistakeType": "Tone",
+                    "explanation": "You scored 7.5 here. Use formal hedging.",
+                    "suggestion": "It may be argued that this threshold is high",
+                    "criterion": "Lexical Resource",
+                }],
             ),
         },
         {
@@ -363,7 +387,7 @@ def test_bulk_mark_delivered_hide_subbands_round_trip_across_all_student_surface
         assert by_id[_E_GRADED]["status"] == "graded"
         assert by_id[_E_GRADED]["overall_band_score"] is None
 
-        # 3b. Student detail redacts all scores, trajectory, band-claim prose, and instructor_note for _E_HIDDEN.
+        # 3b. Student detail redacts all scores, model/pass2 metadata, trajectory, band prose, and instructor_note.
         r_det_hidden = client.get(f"/api/writing/my-essays/{_E_HIDDEN}", headers=_STUDENT_AUTH)
         assert r_det_hidden.status_code == 200
         det_hidden = r_det_hidden.json()
@@ -372,13 +396,32 @@ def test_bulk_mark_delivered_hide_subbands_round_trip_across_all_student_surface
                     "band_lexical_resource", "band_grammatical_range"):
             assert det_hidden["feedback"][col] is None, col
         fj_hidden = det_hidden["feedback"]["feedback_json"]
-        assert "overallBandScore" not in fj_hidden
-        assert "criteriaFeedback" not in fj_hidden
-        assert "bandTrajectoryAnalysis" not in fj_hidden
-        assert fj_hidden["overallBandScoreSummary"] == "Lập luận rõ ý, cần đa dạng từ vựng."
-        assert fj_hidden["keyTakeaways"]["strengths"] == ["Lập luận sắc nét."]
+        for forbidden_key in (
+            "overallBandScore",
+            "overallBandScoreModel",
+            "criteriaFeedback",
+            "bandTrajectoryAnalysis",
+            "pass2_refinements",
+        ):
+            assert forbidden_key not in fj_hidden, forbidden_key
+        assert fj_hidden["overallBandScoreSummary"] == "cần thêm ví dụ cụ thể. Lập luận rõ ý, cần đa dạng từ vựng."
+        assert fj_hidden["keyTakeaways"]["strengths"] == ["Lập luận sắc nét.", "Phát triển ý tốt."]
+        assert fj_hidden["mistakeAnalysis"][0]["original"] == "I think band 7/9 is high"
+        assert fj_hidden["mistakeAnalysis"][0]["explanation"] == "Use formal hedging."
         assert det_hidden["instructor_note"] == "Em lập luận rõ ý."
-        assert "7.5" not in json.dumps(det_hidden, ensure_ascii=False)
+        # Verify no AI score claims survived anywhere outside the verbatim student quote.
+        det_without_quote = json.dumps({
+            **det_hidden,
+            "essay": {**det_hidden["essay"], "essay_text": ""},
+            "feedback": {
+                **det_hidden["feedback"],
+                "feedback_json": {**fj_hidden, "mistakeAnalysis": [
+                    {**m, "original": ""} for m in fj_hidden["mistakeAnalysis"]
+                ]},
+            },
+        }, ensure_ascii=False)
+        for leaked in ("7.5", "7,5", "7.0", "6.5", "Task Response:", "Coherence:", "TR 7", "CC 6", "GRA 7", "band_score_adjustments"):
+            assert leaked not in det_without_quote, leaked
 
         # Control: _E_VISIBLE keeps scores, trajectory, and instructor_note.
         r_det_visible = client.get(f"/api/writing/my-essays/{_E_VISIBLE}", headers=_STUDENT_AUTH)
@@ -400,12 +443,13 @@ def test_bulk_mark_delivered_hide_subbands_round_trip_across_all_student_surface
         r_docx_hidden = client.get(f"/api/writing/my-essays/{_E_HIDDEN}/export.docx", headers=_STUDENT_AUTH)
         assert r_docx_hidden.status_code == 200
         hidden_text = _docx_all_text(r_docx_hidden.content)
-        assert "Lập luận rõ ý, cần đa dạng từ vựng." in hidden_text
+        assert "cần thêm ví dụ cụ thể. Lập luận rõ ý, cần đa dạng từ vựng." in hidden_text
         assert "Lập luận sắc nét." in hidden_text
-        assert "7.5" not in hidden_text
-        assert "9" not in hidden_text
-        assert "Criteria Breakdown" not in hidden_text
-        assert "good lr" not in hidden_text
+        assert "Phát triển ý tốt." in hidden_text
+        assert "Use formal hedging." in hidden_text
+        assert "I think band 7/9 is high" in hidden_text
+        for leaked in ("7.5", "7,5", "7.0", "6.5", "9\n", "Criteria Breakdown", "good lr", "Task Response:", "Coherence:", "TR 7"):
+            assert leaked not in hidden_text, leaked
 
         r_docx_visible = client.get(f"/api/writing/my-essays/{_E_VISIBLE}/export.docx", headers=_STUDENT_AUTH)
         assert r_docx_visible.status_code == 200
@@ -416,3 +460,35 @@ def test_bulk_mark_delivered_hide_subbands_round_trip_across_all_student_surface
 
         r_docx_graded = client.get(f"/api/writing/my-essays/{_E_GRADED}/export.docx", headers=_STUDENT_AUTH)
         assert r_docx_graded.status_code == 403
+
+
+def test_redact_hidden_scores_drops_unknown_keys_and_coerces_malformed_feedback_json():
+    from routers.writing_student import _redact_hidden_scores
+
+    malformed_row = {
+        "overall_band_score": 7.5,
+        "band_main_criterion": 7.0,
+        "band_coherence_cohesion": 7.0,
+        "band_lexical_resource": 8.0,
+        "band_grammatical_range": 7.0,
+        "band_source": "ai",
+        "feedback_json": ["unexpected", "list", 7.5],
+    }
+    redacted_malformed = _redact_hidden_scores(malformed_row)
+    assert redacted_malformed["overall_band_score"] is None
+    assert redacted_malformed["band_source"] == "ai"
+    assert redacted_malformed["feedback_json"] == {}
+
+    extra_row = {
+        "overall_band_score": 7.5,
+        "band_source": "ai",
+        "feedback_json": {
+            "overallBandScore": 7.5,
+            "overallBandScoreModel": 8.0,
+            "pass2_refinements": {"band_score_adjustments": {"lexicalResource": 1}},
+            "unexpectedScorePayload": {"hidden": 7.5},
+            "overallBandScoreSummary": "Bài viết đạt band 7.5; giữ nhịp lập luận rõ.",
+        },
+    }
+    redacted_extra = _redact_hidden_scores(extra_row)
+    assert redacted_extra["feedback_json"] == {"overallBandScoreSummary": "giữ nhịp lập luận rõ."}

@@ -504,47 +504,103 @@ _FEEDBACK_INTERNAL_COLS = ("version", "source", "parent_version", "provenance")
 # K-D52-S084: feedback_json keys that carry scores the "Ẩn điểm" flag hides
 # (the criteria section is already hidden by the result page; the overall key
 # is not rendered by it).
-_HIDDEN_SCORE_JSON_KEYS = ("criteriaFeedback", "overallBandScore", "bandTrajectoryAnalysis")
-_EXTRA_PROSE_REDACT_KEYS = (
+# K-D52-S084: explicit qualitative allowlist for student feedback_json when
+# hide_subbands=True. Grading/score keys (overallBandScore, overallBandScoreModel,
+# criteriaFeedback, bandTrajectoryAnalysis, pass2_refinements, or any unknown
+# future key) are omitted; non-dict feedback_json is coerced to {}.
+_HIDDEN_ALLOWED_JSON_KEYS = (
+    "overallBandScoreSummary",
+    "keyTakeaways",
+    "nextSteps",
     "mistakeAnalysis",
+    "recurringPatterns",
+    "sentenceStructureAnalysis",
+    "coherenceAnalysis",
+    "lexicalAnalysis",
+    "ideaDevelopmentAnalysis",
+    "counterargumentAnalysis",
+    "improvedEssay",
+    "aiContentAnalysis",
+    "sentenceRewrites",
+)
+_EXTRA_PROSE_REDACT_KEYS = (
+    "keyTakeaways",
+    "nextSteps",
     "recurringPatterns",
     "ideaDevelopmentAnalysis",
     "coherenceAnalysis",
     "counterargumentAnalysis",
     "lexicalAnalysis",
     "sentenceStructureAnalysis",
+    "improvedEssay",
     "aiContentAnalysis",
+    "sentenceRewrites",
 )
 
 
-def _redact_hidden_scores(row: dict) -> dict:
-    """Strip every score and band claim from a feedback row for hide_subbands.
+def _redact_mistakes_preserving_quotes(items: object) -> list:
+    if not isinstance(items, list):
+        return []
+    out = []
+    for item in items:
+        if isinstance(item, dict):
+            redacted_item = {}
+            for field, val in item.items():
+                # Preserve exact student essay quote so highlight spans stay aligned.
+                if field == "original":
+                    redacted_item[field] = val
+                else:
+                    redacted_item[field] = essay_service._redact_prose_tree(val)
+            out.append(redacted_item)
+        else:
+            redacted = essay_service._redact_prose_tree(item)
+            if isinstance(redacted, str) and not redacted.strip():
+                continue
+            out.append(redacted)
+    return out
 
-    Reuses essay_service._redact_feedback_scores + _strip_band_claims +
-    _redact_prose_tree so numeric columns, overallBandScore, criteriaFeedback,
-    bandTrajectoryAnalysis, and score-bearing prose (e.g. 'Bài viết đạt band 7.5')
-    cannot leak through the student detail API while qualitative advice stays intact.
+
+def _redact_hidden_scores(row: dict) -> dict:
+    """Strip every score, grading metadata key, and band claim for hide_subbands.
+
+    Constructs feedback_json from _HIDDEN_ALLOWED_JSON_KEYS (dropping
+    overallBandScore, overallBandScoreModel, criteriaFeedback,
+    bandTrajectoryAnalysis, pass2_refinements, and unknown keys), coerces
+    non-dict payloads to {}, and strips numeric band claims from qualitative
+    prose while keeping `band_source` intact.
     """
-    redacted = essay_service._redact_feedback_scores(row)
+    redacted = dict(row)
     for col in _BAND_COLS:
         if col in redacted:
             redacted[col] = None
-    fj = redacted.get("feedback_json")
-    orig_fj = row.get("feedback_json") if isinstance(row.get("feedback_json"), dict) else {}
-    if isinstance(fj, dict):
-        for key in _HIDDEN_SCORE_JSON_KEYS:
-            fj.pop(key, None)
-        cleaned_summary = essay_service._strip_band_claims(
-            orig_fj.get("overallBandScoreSummary"),
-            empty_fallback="",
-        )
-        if cleaned_summary:
-            fj["overallBandScoreSummary"] = cleaned_summary
-        else:
-            fj.pop("overallBandScoreSummary", None)
-        for prose_key in _EXTRA_PROSE_REDACT_KEYS:
-            if fj.get(prose_key) is not None:
-                fj[prose_key] = essay_service._redact_prose_tree(fj[prose_key])
+    orig_fj = row.get("feedback_json")
+    if not isinstance(orig_fj, dict):
+        redacted["feedback_json"] = {}
+        return redacted
+
+    fj = essay_service._redact_feedback_scores({"feedback_json": orig_fj}).get("feedback_json")
+    if not isinstance(fj, dict):
+        redacted["feedback_json"] = {}
+        return redacted
+
+    clean_fj: dict = {}
+    for key in _HIDDEN_ALLOWED_JSON_KEYS:
+        if key not in orig_fj:
+            continue
+        if key == "overallBandScoreSummary":
+            cleaned_summary = essay_service._strip_band_claims(
+                orig_fj.get("overallBandScoreSummary"),
+                empty_fallback="",
+            )
+            if cleaned_summary:
+                clean_fj[key] = cleaned_summary
+        elif key == "mistakeAnalysis":
+            clean_fj[key] = _redact_mistakes_preserving_quotes(orig_fj.get(key))
+        elif key in _EXTRA_PROSE_REDACT_KEYS and fj.get(key) is not None:
+            clean_fj[key] = essay_service._redact_prose_tree(fj[key])
+        elif orig_fj.get(key) is not None:
+            clean_fj[key] = essay_service._redact_prose_tree(orig_fj[key])
+    redacted["feedback_json"] = clean_fj
     return redacted
 
 

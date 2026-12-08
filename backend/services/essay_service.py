@@ -2464,7 +2464,7 @@ _BLIND_BAND_MENTION_RE = None
 
 
 def _strip_band_claims(text: object, *, empty_fallback: str = "") -> str:
-    """Remove sentences/lines containing numeric AI band scores while keeping qualitative notes."""
+    """Remove sentences/clauses containing numeric band scores while keeping qualitative notes."""
     global _BLIND_BAND_MENTION_RE
     if not isinstance(text, str) or not text.strip():
         return empty_fallback
@@ -2473,11 +2473,26 @@ def _strip_band_claims(text: object, *, empty_fallback: str = "") -> str:
     from services.writing_band_consistency import _SENTENCE_START, _WARNING, _as_sentence, _without_stale_claim
 
     if _BLIND_BAND_MENTION_RE is None:
+        _units = (
+            r"phút|câu|từ|đoạn|lần|ý|ngày|tháng|năm|giờ|giây|bài|chữ|dòng|mục|tiêu\s*chí|"
+            r"minutes?|words?|sentences?|paragraphs?|ideas?|reasons?|examples?|times?|days?|months?|years?"
+        )
+        _num = r"[0-9](?:[.,][05])?(?![.,]?\d|%)"
         _BLIND_BAND_MENTION_RE = re.compile(
-            r"(?:\b(?:ielts\s*)?(?:overall\s*)?(?:band|score|điểm(?:\s*số)?)\s*(?:score\s*)?"
-            r"(?:is|are|was|were|around|at|of|là|đạt|khoảng|tầm|=|:|\s){0,3}\s*[0-9](?:\.[05])?\b"
-            r"|\b[0-9](?:\.[05])?\s*/\s*9(?:\.0)?\b)",
-            re.IGNORECASE,
+            r"(?:"
+            r"(?i:\b(?:ielts\s*)?(?:overall\s*)?(?:band(?:\s*score)?|score(?:d|s)?|điểm(?:\s*số)?)\s*"
+            r"(?:score\s*)?(?:is|are|was|were|around|at|of|là|đạt|ở(?:\s*mức)?|khoảng|tầm|=|:|\s){0,3}\s*"
+            + _num + r")"
+            r"|"
+            r"(?i:\b" + _num + r"\s*(?:/\s*9(?:[.,]0)?|(?:out\s+of|trên)\s*9(?:[.,]0)?|(?:band(?:\s*score)?|điểm))\b)"
+            r"|"
+            r"(?:(?i:\b(?:task\s*(?:response|achievement)|coherence(?:\s*(?:&|and)\s*cohesion)?|"
+            r"lexical\s*resource|grammatical\s*range(?:\s*(?:&|and)\s*accuracy)?))|\b(?:TR|TA|CC|LR|GRA)\b)"
+            r"\s*(?:(?i:is|are|was|at|là|đạt|khoảng|tầm)|[:=\-])?\s*" + _num +
+            r"|"
+            r"(?i:\b(?:(?:hiện\s+)?đạt(?:\s+mức)?|được|ở\s*mức|khoảng|tầm)\s*(?:là|:)?\s*"
+            + _num + r"(?!\s*(?:" + _units + r")\b))"
+            r")"
         )
 
     body = text.strip()
@@ -2495,21 +2510,45 @@ def _strip_band_claims(text: object, *, empty_fallback: str = "") -> str:
         body = body[marker_end + end.end():].lstrip() if end else ""
     body = " ".join(part for part in [*leading, body] if part)
 
+    def _clean_clause(clause: str) -> str | None:
+        cleaned = _without_stale_claim(clause, -1.0)
+        if cleaned is None or not cleaned.strip():
+            return None
+        if _BLIND_BAND_MENTION_RE.search(cleaned):
+            return None
+        return cleaned.strip()
+
     def _clean_line(line: str) -> str:
         parts = [s for s in re.split(r"(?<=[.!?])[ \t]+", line) if s.strip()]
         kept: list[str] = []
         changed = False
         for sentence in parts:
-            cleaned = _without_stale_claim(sentence, -1.0)
-            if cleaned is None or not cleaned.strip():
+            if ";" in sentence:
+                clauses = [c.strip() for c in sentence.split(";") if c.strip()]
+                kept_clauses: list[str] = []
+                clause_changed = False
+                for clause in clauses:
+                    cleaned_clause = _clean_clause(clause)
+                    if cleaned_clause is None:
+                        clause_changed = True
+                    else:
+                        if cleaned_clause != clause:
+                            clause_changed = True
+                        kept_clauses.append(cleaned_clause)
+                if clause_changed:
+                    changed = True
+                    if kept_clauses:
+                        kept.append("; ".join(kept_clauses))
+                else:
+                    kept.append(sentence)
+                continue
+            cleaned = _clean_clause(sentence)
+            if cleaned is None:
                 changed = True
                 continue
-            if _BLIND_BAND_MENTION_RE.search(cleaned):
+            if cleaned != sentence.strip():
                 changed = True
-                continue
-            if cleaned.strip() != sentence.strip():
-                changed = True
-            kept.append(cleaned.strip())
+            kept.append(cleaned)
         if not changed:
             return line
         return " ".join(kept)
