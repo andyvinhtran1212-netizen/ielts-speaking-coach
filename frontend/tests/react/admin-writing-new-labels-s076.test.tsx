@@ -48,7 +48,24 @@ it('localizes the .awn-review summary panel in Vietnamese while preserving canon
     expect(review.textContent).not.toContain(forbidden);
   }
 
-  // Changing Task select and Tier radio preserves canonical form values while updating Vietnamese review labels.
+  // Tier cards (section 02) & Analysis level select (section 01) use matching Vietnamese labels.
+  expect(screen.getByText('Chuẩn')).toBeTruthy();
+  expect(screen.getByText('Chuyên sâu')).toBeTruthy();
+  expect(screen.getByText('Giảng viên duyệt')).toBeTruthy();
+  for (const legacyTier of ['Standard', 'Deep', 'Instructor', 'multi-pass']) {
+    expect(container.textContent).not.toContain(legacyTier);
+  }
+
+  const levelSelect = screen.getByLabelText('Mức phân tích') as HTMLSelectElement;
+  expect(within(levelSelect).getAllByRole('option').map((o) => [(o as HTMLOptionElement).value, o.textContent])).toEqual([
+    ['1', 'Mức 1'],
+    ['2', 'Mức 2'],
+    ['3', 'Mức 3'],
+    ['4', 'Mức 4'],
+    ['5', 'Mức 5'],
+  ]);
+
+  // Changing Task select, Tier radio, and Mức phân tích preserves canonical form values while updating Vietnamese review labels.
   const taskSelect = screen.getByLabelText('Task') as HTMLSelectElement;
   fireEvent.change(taskSelect, { target: { value: 'task1_academic' } });
   expect(taskSelect.value).toBe('task1_academic');
@@ -63,6 +80,10 @@ it('localizes the .awn-review summary panel in Vietnamese while preserving canon
   expect(r.getByText('Chuyên sâu · Mức 3')).toBeTruthy();
   fireEvent.click(deepRadio[2]);
   expect(r.getByText('Giảng viên duyệt · Mức 3')).toBeTruthy();
+
+  fireEvent.change(levelSelect, { target: { value: '5' } });
+  expect(levelSelect.value).toBe('5');
+  expect(r.getByText('Giảng viên duyệt · Mức 5')).toBeTruthy();
 
   fireEvent.change(taskSelect, { target: { value: 'task1_general' } });
   expect(taskSelect.value).toBe('task1_general');
