@@ -521,6 +521,7 @@ await expect.poll(() => heldVocabStarted, { timeout: 15_000 }).toBe(true);
 check('refresh cũ đang được giữ để kiểm freshness', heldVocabStarted);
 hold('flag');
 await page.getByRole('button', { name: 'Bật Vocab' }).click();
+await page.getByRole('alertdialog').getByRole('button', { name: 'Bật Vocab', exact: true }).click();
 await waitPending(() => flagPending, page.getByRole('button', { name: 'Bật Vocab' }), page.getByRole('button', { name: 'Tắt Vocab' }));
 check('mutation bị khoá trong lúc chờ ACK', flagPending && await page.getByRole('button', { name: 'Bật Vocab' }).isDisabled() && await page.getByRole('button', { name: 'Tắt Vocab' }).isDisabled());
 release('flag');

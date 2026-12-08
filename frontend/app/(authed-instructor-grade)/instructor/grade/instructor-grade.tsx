@@ -137,8 +137,9 @@ function ConfirmDialog({ action, studentName, pending, onCancel, onConfirm }: {
     : action === 'regrade'
       ? 'Tạo thêm một phiên bản chấm AI?'
       : 'Thu hồi bài đã trả?';
+  const targetStudent = studentName && studentName !== 'Học viên' ? `Học viên ${studentName}` : 'Học viên';
   const copy = action === 'deliver'
-    ? `Học viên ${studentName || 'này'} sẽ thấy nhận xét giảng viên và kết quả chấm bài ngay sau khi trả bài.`
+    ? `${targetStudent} sẽ thấy nhận xét giảng viên và kết quả chấm bài ngay sau khi trả bài.`
     : action === 'regrade'
       ? 'AI sẽ tạo phiên bản mới. Các phiên bản cũ và nhận xét giảng viên vẫn được giữ để đối chiếu.'
       : 'Học viên sẽ tạm thời không còn thấy kết quả; nhận xét và phản hồi AI vẫn được giữ nguyên.';

@@ -120,6 +120,7 @@ try {
   await page.goto(base+`/admin/vocab/sets/${set.id}`);
   await page.getByRole('textbox',{name:'Tên bộ',exact:true}).fill('Education · C2 revised');
   await page.getByRole('button',{name:'Lưu và xuất bản',exact:true}).click();
+  await page.getByRole('alertdialog').getByRole('button',{name:'Xuất bản',exact:true}).click();
   await page.getByText('Đã xuất bản.',{exact:false}).waitFor();
   await page.reload(); assert.equal(await page.getByRole('textbox',{name:'Tên bộ',exact:true}).inputValue(),'Education · C2 revised');
   guard.passed('admin publication survives reload');

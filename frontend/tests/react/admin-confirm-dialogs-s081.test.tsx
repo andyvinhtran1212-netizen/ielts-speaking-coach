@@ -258,10 +258,16 @@ describe('K-D52-S081 ConfirmDialog guards on AdminVocabularySetEditor and AdminW
     const input = await screen.findByLabelText('User ID');
     await screen.findByText('Users enabled');
 
+    fireEvent.change(input, { target: { value: 'invalid-uuid' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tắt Vocab' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(await screen.findByText('User ID phải là UUID hợp lệ.')).toBeTruthy();
+
     fireEvent.change(input, { target: { value: targetUser } });
     fireEvent.click(screen.getByRole('button', { name: 'Tắt Vocab' }));
 
     const dialog = screen.getByRole('alertdialog');
+    expect(within(dialog).getByText('Cảnh báo')).toBeTruthy();
     expect(within(dialog).getByText(targetUser)).toBeTruthy();
     expect(within(dialog).getByText(/Tắt feature flag vocab_enabled/)).toBeTruthy();
     expect(post).not.toHaveBeenCalled();
@@ -325,6 +331,7 @@ describe('K-D52-S081 ConfirmDialog guards on AdminVocabularySetEditor and AdminW
 
     fireEvent.click(screen.getByRole('button', { name: 'Rút khỏi pilot' }));
     const removeDialog = screen.getByRole('alertdialog');
+    expect(within(removeDialog).getByText('Cảnh báo')).toBeTruthy();
     expect(within(removeDialog).getByText(targetUser)).toBeTruthy();
     expect(within(removeDialog).getByText(/Rút khỏi cohort Vocab Curated/)).toBeTruthy();
     fireEvent.click(within(removeDialog).getByRole('button', { name: 'Rút khỏi pilot' }));
