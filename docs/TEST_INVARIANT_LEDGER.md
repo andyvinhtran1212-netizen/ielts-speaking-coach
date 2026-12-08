@@ -1038,3 +1038,11 @@ Under `K-D52-S076`, internal identifiers and snake_case/English labels (`priorit
 | Retired source check | Replacement (executes `learning-labels.mjs` & renders Grammar/Vocab routes) |
 |---|---|
 | `vocab-curated-next-behavior.test.mjs`: `assert.match(HOME_PAGE, /Reference Wiki/)` & `assert.match(LESSON, /Vocab Curated vừa tạm đóng/)` | `frontend/tests/learning-labels.test.mjs` (`vocabDimensionLabel`, `vocabDimensionReviewReason`, `vocabMasteryStateLabel`, `grammarLessonLabel`, `grammarLessonSourcesText`, `grammarQuestionFormatLabel`) + `frontend/tests/react/learning-labels-s076.test.tsx` asserting Vietnamese `"Từ điển từ vựng"` / `"← Kho từ vựng"` links, `"Bài 4 · Articles"`, absence of `M03`/`M09`/`route-m03-1`/`MASTER30 ·`/`M30-B04`/`B04-A1-01`/`usage_control`/`transfer_ready`/`Vocab Curated`/`learning unit`, and rendered Vietnamese labels + locked/error/503 states across `GrammarCheckup`, `ReviewRoute`, `AssignedGrammarLesson`, `VocabCuratedPage`, `VocabCuratedHome`, and `VocabUnitLesson` |
+
+## Vocabulary fill-in return links behavioral replacement — 2026-12-07 (K-D52-S090)
+
+`frontend/tests/d1-exercise-next-behavior.test.mjs` previously matched `href="/exercises"` and `>Về trang bài luyện</a>` in `d1-exercise-player.tsx` (`attemptRateLimited`, `rate_limited`, and `summary` exit links). Under `K-D52-S090`, all four `/vocabulary/fill-in` exit links target `/vocabulary/hub?view=review` directly (`"Về Từ vựng"` / `"Rời phiên"`), skipping the `/exercises` redirect hop. Per `TESTPOLICY-0057`, the `.tsx` source regexes were retired and replaced by executable React DOM tests in `frontend/tests/react/d1-fill-in-back-links-s090.test.tsx`:
+
+| Retired assertion | Replacement (renders `D1ExercisePlayer`) |
+|---|---|
+| `d1-exercise-next-behavior.test.mjs`: `attemptRateLimited` `href="/exercises"`, `rate_limited` `>Về trang bài luyện<`, and `3x >Về trang bài luyện</a>` regexes | `frontend/tests/react/d1-fill-in-back-links-s090.test.tsx` renders `<D1ExercisePlayer />` across `disabled` (`d1_enabled: false`), `rate_limited` (`429` start), active `attemptRateLimited` (`429` attempt), and `summary` (`complete` `200`), verifying `"Về Từ vựng"` / `"Rời phiên"` links go directly to `"/vocabulary/hub?view=review"` without `"/exercises"` or `"Về trang bài luyện"` |
