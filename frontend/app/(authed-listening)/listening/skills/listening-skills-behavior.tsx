@@ -293,7 +293,7 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
         <section className="ls-library" id="ls-library" aria-labelledby="ls-library-title">
           <div className="ls-toolbar">
             <div>
-              <p className="eyebrow">LỘ TRÌNH KĨ NĂNG</p>
+              <p className="eyebrow">LỘ TRÌNH KỸ NĂNG</p>
               <h2 id="ls-library-title">Chọn dạng bài cần luyện</h2>
               <p>Mỗi lần chỉ tập trung vào một dạng để danh sách ngắn và dễ theo dõi.</p>
             </div>

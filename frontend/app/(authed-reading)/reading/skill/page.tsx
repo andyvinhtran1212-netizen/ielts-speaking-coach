@@ -6,8 +6,7 @@ import { SkillProgramSwitch } from '@/components/learner/skill-program/skill-pro
 import { ReadingSkillBehavior } from './reading-skill-behavior';
 
 export const metadata: Metadata = {
-  // Byte-faithful với <title> của bản legacy
-  title: 'Skill Practice — Aver Learning',
+  title: 'Luyện theo dạng — Aver Learning',
   robots: { index: false, follow: false },
 };
 
