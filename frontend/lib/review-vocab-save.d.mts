@@ -20,3 +20,14 @@ export function extractReviewContextSentence(
     scriptExtract?: unknown;
   },
 ): string | null;
+
+export function wordCardSavePayload(
+  card: {
+    headword?: unknown;
+    definition_vi?: unknown;
+    gloss_vi?: unknown;
+    definition_en?: unknown;
+    example?: unknown;
+  } | null | undefined,
+  fallbackHeadword?: string | null,
+): { entry: ParsedReviewVocabEntry; contextSentence: string | null };
