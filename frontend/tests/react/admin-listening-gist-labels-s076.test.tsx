@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AdminListeningGist } from '@/app/(authed-admin-listening)/admin/listening/gist/admin-listening-gist';
@@ -8,6 +8,7 @@ vi.mock('@/components/admin-access-gate', () => ({ useAdminProfile: () => ({ id:
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
+  delete (window as { api?: unknown }).api;
   vi.restoreAllMocks();
 });
 
@@ -144,5 +145,31 @@ describe('K-D52-S076 AdminListeningGist Vietnamese labels', () => {
     expect(screen.getByText('expected_absent')).toBeTruthy();
     expect(screen.queryByText('Content chưa có transcript.')).toBeNull();
     expect(screen.queryByText('Chưa có từ khóa fallback')).toBeNull();
+  });
+
+  it('renders localized 409 conflict eyebrow without Version conflict', async () => {
+    const postError = Object.assign(new Error('version conflict'), { status: 409 });
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        getWith: vi.fn(async (url: string) => {
+          if (url.startsWith('/admin/listening/content/')) return contentPayload();
+          return { exercises: [blockRow] };
+        }),
+        postWith: vi.fn(async () => {
+          throw postError;
+        }),
+      },
+    });
+
+    render(<AdminListeningGist contentId="content-gist" requestedExerciseId={null} />);
+
+    const promptInput = await screen.findByLabelText(/Câu hỏi cho học viên/);
+    fireEvent.change(promptInput, { target: { value: 'Updated main idea?' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu bản nháp' }));
+
+    expect(await screen.findByText('Xung đột phiên bản')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Block đã đổi ở nơi khác' })).toBeTruthy();
+    expect(screen.queryByText('Version conflict')).toBeNull();
   });
 });
