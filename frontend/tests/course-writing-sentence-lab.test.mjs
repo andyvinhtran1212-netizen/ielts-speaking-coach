@@ -266,3 +266,20 @@ test('read_only_fallback hides revise bar and textareas and blocks submitRevisio
   assert.deepEqual(res, { already: true });
   assert.equal(a.calls.post.filter((c) => c.path === '/api/quiz/course/writing/revise').length, 0);
 });
+
+test('read_only_fallback keeps model explain hidden even if revision_done is true', async () => {
+  const sub = { total: 1, clean: 1, items: [{ qid: 'S01-Q01', answer: 'a', ok: true, score: 10,
+    explain: 'secret', feedback: FB('S01-Q01') }] };
+  const a = api([{
+    item_id: 'it-1',
+    attempt_no: 1,
+    questions: [{ ...ITEM('S01-Q01'), explain: 'secret' }],
+    submitted: true,
+    submission: sub,
+    sentence_lab: LAB({ revision_done: true, revision_open: false, read_only_fallback: true }),
+  }]);
+  const w = createWriting({ api: a, storage: null, userId: 'u' });
+  await w.load('b1', 'it-1');
+  const html = w.renderResult();
+  assert.ok(!html.includes('secret'));
+});
