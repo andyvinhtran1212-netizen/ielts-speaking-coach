@@ -455,7 +455,12 @@ function responseCards(questions, responses, audioUrlMap) {
 
 function articleIndex(categoriesPayload) {
   const out = new Map();
-  for (const category of Array.isArray(categoriesPayload?.categories) ? categoriesPayload.categories : []) {
+  const categories = Array.isArray(categoriesPayload)
+    ? categoriesPayload
+    : Array.isArray(categoriesPayload?.categories)
+      ? categoriesPayload.categories
+      : [];
+  for (const category of categories) {
     for (const article of Array.isArray(category?.articles) ? category.articles : []) {
       if (!article?.slug) continue;
       out.set(String(article.slug), {
@@ -622,22 +627,6 @@ export function matchGrammarWikiLink(input, categoriesPayload = null) {
     title: winner.meta.title,
     href: `/grammar/${encodeURIComponent(winner.meta.category)}/${encodeURIComponent(winner.slug)}`,
   };
-}
-
-/**
- * Fail-soft client read for Grammar Wiki article titles/categories (propagates AbortError).
- * @param {string} [apiBase]
- * @param {AbortSignal} [signal]
- */
-export async function fetchGrammarCategories(apiBase = '', signal) {
-  if (typeof fetch !== 'function') return null;
-  try {
-    const response = await fetch(`${apiBase || ''}/api/grammar/categories`, { signal });
-    return response.ok ? await response.json() : null;
-  } catch (caught) {
-    if (caught && typeof caught === 'object' && caught.name === 'AbortError') throw caught;
-    return null;
-  }
 }
 
 export function buildSessionResult(session, categoriesPayload = null, audioItems = []) {

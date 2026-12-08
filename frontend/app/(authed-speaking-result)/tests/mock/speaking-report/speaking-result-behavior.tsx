@@ -11,7 +11,8 @@ import { useSearchParams } from 'next/navigation';
 
 import { useLearnerV2 } from '@/components/learner/skill-hub/use-learner-v2';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { fetchGrammarCategories, matchGrammarWikiLink } from '@/lib/speaking-session-result-model.mjs';
+import { fetchGrammarCategories } from '@/lib/grammar-categories-client';
+import { matchGrammarWikiLink } from '@/lib/speaking-session-result-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
@@ -280,14 +281,20 @@ export function SpeakingResultBehavior() {
       }
 
       try {
-        const [payload, loadedCategories] = await Promise.all([
-          window.api.getWith<ResultPayload>(
-            `/api/mock-exams/sittings/${encodeURIComponent(sittingId)}/result`,
-            undefined,
-            { signal: controller.signal },
-          ),
-          fetchGrammarCategories((window as any).api?.base, controller.signal),
-        ]);
+        // Start primary result before categories so sequential getWith mocks receive
+        // the primary endpoint first while both still run concurrently.
+        const primaryPromise = window.api.getWith<ResultPayload>(
+          `/api/mock-exams/sittings/${encodeURIComponent(sittingId)}/result`,
+          undefined,
+          { signal: controller.signal },
+        );
+        void fetchGrammarCategories(controller.signal)
+          .then((loadedCategories) => {
+            if (!disposed) setCategoriesState({ key: requestKey, value: loadedCategories });
+          })
+          .catch(() => {});
+
+        const payload = await primaryPromise;
         if (disposed) return;
 
         const speaking = payload?.per_skill_notes?.speaking;
@@ -299,7 +306,6 @@ export function SpeakingResultBehavior() {
           });
           return;
         }
-        setCategoriesState({ key: requestKey, value: loadedCategories });
         setResultState({ key: requestKey, value: speaking as SpeakingNote });
       } catch (caught: unknown) {
         if (!(caught instanceof DOMException && caught.name === 'AbortError') && !disposed) {

@@ -132,4 +132,33 @@ describe('native Full Test result model — canonical truth', () => {
       '/grammar/foundations/articles',
     );
   });
+
+  test('matchGrammarWikiLink indexes real top-level /api/grammar/categories arrays including articles outside GRAMMAR_META_FALLBACK', () => {
+    // parts-of-speech/prepositions is NOT in GRAMMAR_META_FALLBACK; it only resolves from categoriesPayload.
+    const topLevelCategories = [
+      {
+        slug: 'parts-of-speech',
+        articles: [{
+          slug: 'prepositions',
+          category: 'parts-of-speech',
+          title: 'Giới từ (Prepositions)',
+          summary: 'In/on/at và giới từ phổ biến',
+        }],
+      },
+      {
+        slug: 'error-clinic',
+        articles: [{ slug: 'preposition-errors', category: 'error-clinic', title: 'Lỗi dùng giới từ' }],
+      },
+    ];
+    assert.equal(
+      matchGrammarWikiLink({ slug: 'prepositions', category: 'parts-of-speech' }, null),
+      null,
+    );
+    const matched = matchGrammarWikiLink(
+      { slug: 'prepositions', category: 'parts-of-speech' },
+      topLevelCategories,
+    );
+    assert.equal(matched?.href, '/grammar/parts-of-speech/prepositions');
+    assert.equal(matched?.title, 'Giới từ (Prepositions)');
+  });
 });

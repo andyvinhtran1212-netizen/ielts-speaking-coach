@@ -58,6 +58,10 @@ function normalizePronunciation(raw) {
     .some((value) => value != null) ? result : null;
 }
 
+/**
+ * @param {unknown} raw
+ * @param {unknown} [categoriesPayload]
+ */
 export function buildFullTestResult(raw, categoriesPayload = null) {
   const source = raw && typeof raw === 'object' ? raw : {};
   const resultStatus = VALID_STATUSES.has(source.result_status) ? source.result_status : 'pending';
