@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { VocabularyHubBehavior } from '@/app/(authed-vocabulary-hub)/vocabulary/hub/vocabulary-hub-behavior';
 import { VocabularyStudy } from '@/app/(authed-vocabulary-hub)/vocabulary/study/[sessionId]/study';
 import { AdminVocabularySetEditor } from '@/app/(authed-admin)/(vocab)/admin/vocab/sets/sets-console';
@@ -31,6 +31,12 @@ it('offers word and example playback in a class flashcard without writing study 
   expect(screen.getByRole('button', { name: 'Nghe câu ví dụ' })).toBeTruthy();
   expect(transport.post).not.toHaveBeenCalled();
 });
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
+
 afterEach(() => { cleanup(); sessionStorage.clear(); localStorage.clear(); history.replaceState(null, '', '/'); mocks.auth.status = 'signed-in'; mocks.auth.user = { id: 'learner-a' }; mocks.view = 'today'; vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 it('keeps navigation and the learning action before truthful metrics', async () => {
@@ -189,13 +195,19 @@ it('a progress conflict without an accepted answer retains the original request 
   expect(transport.post.mock.calls[1][1]).toEqual(transport.post.mock.calls[0][1]);
 });
 
-it('saves draft order and audience before publishing and uses the acknowledged revision', async () => {
+it('confirms before publishing and saves draft order and audience before using the acknowledged revision', async () => {
   const posts: any[] = [];
   api(async url => url.endsWith('/outcomes') ? { learners: [] } : url.includes('/cards') ? { cards: [card] } : url.endsWith('/set-1') ? { ...set, status: 'draft', version: 1 } : catalog,
     async (url, body) => { posts.push({ url, body }); return { ...set, title: body.title || 'Renamed', version: posts.length + 1 }; });
   render(<AdminVocabularySetEditor setId="set-1" />);
   fireEvent.change(await screen.findByRole('textbox', { name: 'Tên bộ' }), { target: { value: 'Renamed' } });
   fireEvent.click(screen.getByRole('button', { name: 'Lưu và xuất bản' }));
+  expect(posts).toHaveLength(0);
+  expect(screen.getByRole('alertdialog')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Huỷ' }));
+  expect(posts).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button', { name: 'Lưu và xuất bản' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Xuất bản' }));
   await screen.findByText('Đã xuất bản. Học viên trong phạm vi được phân có thể mở bộ từ.');
   expect(posts).toHaveLength(2);
   expect(posts[0].body).toMatchObject({ expected_version: 1, title: 'Renamed', card_ids: ['card-1'], course_ids: ['course-2'] });
