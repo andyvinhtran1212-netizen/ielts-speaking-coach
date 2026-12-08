@@ -96,6 +96,27 @@ describe.each(PAGES)('/$name', ({ Page, meta, h1 }) => {
     expect(meta.robots).toMatchObject({ index: false });
     expect(String(meta.title)).toMatch(/ — Aver Learning$/);
   });
+
+  it('hides unresolved XXX placeholder markers while keeping real content', () => {
+    const { container } = render(<Page />);
+    expect(container.textContent).not.toContain('XXX');
+    expect(screen.getByRole('note').textContent).not.toContain('XXX');
+  });
+});
+
+it('omits unpopulated team and authoring-step placeholder lists on /about', () => {
+  const { container } = render(<AboutPage />);
+  expect(container.querySelector('dl')).toBeNull();
+  expect(container.textContent).not.toContain('Bước 1:');
+  expect(container.textContent).not.toContain('Khi cần ý kiến của giáo viên:');
+});
+
+it('omits unpopulated channel placeholders while keeping the transfer hint on /contact', () => {
+  const { container } = render(<ContactPage />);
+  expect(container.querySelector('dl')).toBeNull();
+  expect(screen.getByText(/Hỏi về thanh toán chuyển khoản/)).toBeTruthy();
+  const main = within(screen.getByRole('main'));
+  expect(main.getByRole('link', { name: 'Quyền riêng tư' }).getAttribute('href')).toBe('/privacy');
 });
 
 it.each([
