@@ -559,7 +559,12 @@ def test_writing_attempt_no_guard_and_broken_evidence_and_closed_review():
             qs.save_course_writing_draft(
                 user_id="u-1", bank_id="b-1", answers={"q1": "old"}, expected_attempt_no=1,
             )
-    assert err.value.status_code == 409
+        assert err.value.status_code == 409
+        with pytest.raises(HTTPException) as err_omitted:
+            qs.save_course_writing_draft(
+                user_id="u-1", bank_id="b-1", answers={"q1": "old"},
+            )
+        assert err_omitted.value.status_code == 409
 
     # M2: broken writing row (ok=None) must not count as completed evidence
     broken_state = {

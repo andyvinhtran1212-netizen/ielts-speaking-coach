@@ -1585,8 +1585,6 @@ def _save_course_section_result(
     if not item:
         raise HTTPException(404, "Không tìm thấy bài giao còn hiệu lực")
     attempt_no = course_section_attempt_no(item)
-    if expected_attempt_no is not None and expected_attempt_no != attempt_no:
-        raise HTTPException(409, "Bài đã chuyển sang lượt làm mới. Hãy tải lại trang.")
     expected = [str(row.get("id") or "") for row in answer_rows if row.get("id")]
     total = len(answer_rows)
     submitted = {}
@@ -4250,7 +4248,8 @@ def _lab_revise_prepare(*, user_id: str, bank_id: str, answers: dict,
     if not item:
         raise HTTPException(404, "Không tìm thấy bài đã nộp")
     attempt_no = course_section_attempt_no(item)
-    if expected_attempt_no is not None and expected_attempt_no != attempt_no:
+    if ((expected_attempt_no is not None and expected_attempt_no != attempt_no)
+            or (expected_attempt_no is None and attempt_no > 1)):
         raise HTTPException(409, "Bài đã chuyển sang lượt làm mới. Hãy tải lại trang.")
     try:
         rows = _course_rows_for_attempt((supabase_admin.table("course_writing_submissions")
@@ -4407,7 +4406,8 @@ def save_course_writing_draft(*, user_id: str, bank_id: str,
         # thay vì ghi vào hư không.
         raise HTTPException(403, "Bài này không còn nhận bài nữa.")
     attempt_no = course_section_attempt_no(item)
-    if expected_attempt_no is not None and expected_attempt_no != attempt_no:
+    if ((expected_attempt_no is not None and expected_attempt_no != attempt_no)
+            or (expected_attempt_no is None and attempt_no > 1)):
         raise HTTPException(409, "Bài đã chuyển sang lượt làm mới. Hãy tải lại trang.")
     try:
         all_done = (supabase_admin.table("course_writing_submissions")
@@ -4531,7 +4531,8 @@ async def submit_course_writing(*, user_id: str, bank_id: str,
     if not item:
         raise HTTPException(404, "Không tìm thấy bài giao còn hiệu lực")
     attempt_no = course_section_attempt_no(item)
-    if expected_attempt_no is not None and expected_attempt_no != attempt_no:
+    if ((expected_attempt_no is not None and expected_attempt_no != attempt_no)
+            or (expected_attempt_no is None and attempt_no > 1)):
         raise HTTPException(409, "Bài đã chuyển sang lượt làm mới. Hãy tải lại trang.")
 
     # Kiểm SỚM, trước khi tốn một lượt gọi model.
