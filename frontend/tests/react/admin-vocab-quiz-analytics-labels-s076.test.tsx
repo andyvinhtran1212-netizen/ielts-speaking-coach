@@ -103,7 +103,7 @@ describe('AdminVocabQuizAnalytics localization (K-D52-S076)', () => {
 
     // Hard tab: initial empty bank prompt
     fireEvent.click(screen.getByRole('tab', { name: /Từ khó/ }));
-    expect(await screen.findByText('Chọn một bộ từ để xem phần hay sai.', { exact: true })).toBeTruthy();
+    expect(await screen.findByText('Chọn một bộ để xem mục/kỹ năng dễ sai.', { exact: true })).toBeTruthy();
     expect(screen.getByLabelText(/Chọn bộ để xem mục\/kỹ năng dễ sai/)).toBeTruthy();
     expect(screen.queryByText('Chọn một bank để xem tín hiệu khó.', { exact: true })).toBeNull();
     expect(screen.queryByLabelText(/Chọn bộ để xem mục\/skill dễ sai/)).toBeNull();
@@ -126,5 +126,39 @@ describe('AdminVocabQuizAnalytics localization (K-D52-S076)', () => {
       expect(el.textContent).toBe('Tỉ lệ sai');
     }
     expect(screen.queryByText('Error rate', { exact: true })).toBeNull();
+  });
+
+  it('localizes malformed rollup and banks payload errors without Backend/rollup/bank jargon', async () => {
+    get.mockImplementation(async (path: string) => {
+      if (path.startsWith('/admin/quiz/students?')) return {};
+      if (path.startsWith('/admin/quiz/banks?')) return {};
+      throw new Error(`unexpected GET ${path}`);
+    });
+
+    render(<AdminVocabQuizAnalytics />);
+    const rollupAlert = await screen.findByText(/Máy chủ trả kết quả học viên không đúng định dạng/);
+    expect(rollupAlert.getAttribute('role')).toBe('alert');
+    expect(rollupAlert.textContent).not.toMatch(/Backend|rollup/i);
+
+    fireEvent.click(screen.getByRole('tab', { name: /Từ khó/ }));
+    const banksAlert = await screen.findByText(/Máy chủ trả danh sách bộ không đúng định dạng/);
+    expect(banksAlert.getAttribute('role')).toBe('alert');
+    expect(banksAlert.textContent).not.toMatch(/bộ từ|bank/i);
+  });
+
+  it('localizes banks fetch failure banner cleanly without bộ từ or bank wording', async () => {
+    get.mockImplementation(async (path: string) => {
+      if (path.startsWith('/admin/quiz/students?')) return {};
+      if (path.startsWith('/admin/quiz/banks?')) throw new Error('503');
+      throw new Error(`unexpected GET ${path}`);
+    });
+
+    render(<AdminVocabQuizAnalytics />);
+    await screen.findByText(/Máy chủ trả kết quả học viên không đúng định dạng/);
+
+    fireEvent.click(screen.getByRole('tab', { name: /Từ khó/ }));
+    const failAlert = await screen.findByText(/Không tải được danh sách bộ: 503/);
+    expect(failAlert.getAttribute('role')).toBe('alert');
+    expect(failAlert.textContent).not.toMatch(/bộ từ|bank/i);
   });
 });
