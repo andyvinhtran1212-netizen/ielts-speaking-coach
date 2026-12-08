@@ -260,6 +260,33 @@ def _resolve_db_question_text(
     return canonical
 
 
+def _schedule_failed_tts_log(
+    user_id: str,
+    text_chars: int,
+    result: tts_audio.TTSResult,
+    error_code: str,
+) -> None:
+    """Record billable usage for a failed/prior TTS attempt without blocking the response."""
+    ai_usage_logger.schedule_usage_log(ai_usage_logger.log_tts_async(
+        user_id=user_id,
+        session_id=None,
+        model=result.model,
+        text_chars=text_chars,
+        input_tokens=result.input_tokens,
+        output_tokens=result.output_tokens,
+        cache_read_tokens=result.cache_read_tokens,
+        audio_input_tokens=result.audio_input_tokens,
+        audio_output_tokens=result.audio_output_tokens,
+        text_output_tokens=result.text_output_tokens,
+        has_usage=result.has_usage,
+        feature=_FEATURE,
+        operation="synthesize",
+        status="error",
+        error_code=error_code,
+        metadata={"voice": result.voice, "failed": True, "error": error_code},
+    ))
+
+
 @router.post("/tts")
 async def text_to_speech(
     body: TTSRequest,
@@ -339,24 +366,7 @@ async def text_to_speech(
         if synthesize_mp3 is tts_audio.synthesize_mp3:
             tts_res = await tts_audio.synthesize_mp3_with_usage(canonical_text, voice)
             for pf in tts_res.prior_failures:
-                ai_usage_logger.schedule_usage_log(ai_usage_logger.log_tts_async(
-                    user_id=user_id,
-                    session_id=None,
-                    model=pf.result.model,
-                    text_chars=len(canonical_text),
-                    input_tokens=pf.result.input_tokens,
-                    output_tokens=pf.result.output_tokens,
-                    cache_read_tokens=pf.result.cache_read_tokens,
-                    audio_input_tokens=pf.result.audio_input_tokens,
-                    audio_output_tokens=pf.result.audio_output_tokens,
-                    text_output_tokens=pf.result.text_output_tokens,
-                    has_usage=pf.result.has_usage,
-                    feature="question_tts",
-                    operation="synthesize",
-                    status="error",
-                    error_code=pf.error,
-                    metadata={"voice": pf.result.voice, "failed": True, "error": pf.error},
-                ))
+                _schedule_failed_tts_log(user_id, len(canonical_text), pf.result, pf.error)
             audio_bytes = tts_res.audio_bytes
             log_kwargs = {
                 "model": tts_res.model,
@@ -409,51 +419,18 @@ async def text_to_speech(
         raise HTTPException(503, "Dịch vụ đọc mẫu đang tạm ngừng. Trình duyệt sẽ dùng giọng đọc dự phòng.") from None
     except RealtimeTTSError as e:
         for pf in e.prior_failures:
-            ai_usage_logger.schedule_usage_log(ai_usage_logger.log_tts_async(
-                user_id=user_id,
-                session_id=None,
-                model=pf.result.model,
-                text_chars=len(canonical_text),
-                input_tokens=pf.result.input_tokens,
-                output_tokens=pf.result.output_tokens,
-                cache_read_tokens=pf.result.cache_read_tokens,
-                audio_input_tokens=pf.result.audio_input_tokens,
-                audio_output_tokens=pf.result.audio_output_tokens,
-                text_output_tokens=pf.result.text_output_tokens,
-                has_usage=pf.result.has_usage,
-                feature="question_tts",
-                operation="synthesize",
-                status="error",
-                error_code=pf.error,
-                metadata={"voice": pf.result.voice, "failed": True, "error": pf.error},
-            ))
+            _schedule_failed_tts_log(user_id, len(canonical_text), pf.result, pf.error)
         if e.result is not None:
-            err_name = type(e.__cause__ or e).__name__
-            ai_usage_logger.schedule_usage_log(ai_usage_logger.log_tts_async(
-                user_id=user_id,
-                session_id=None,
-                model=e.result.model,
-                text_chars=len(canonical_text),
-                input_tokens=e.result.input_tokens,
-                output_tokens=e.result.output_tokens,
-                cache_read_tokens=e.result.cache_read_tokens,
-                audio_input_tokens=e.result.audio_input_tokens,
-                audio_output_tokens=e.result.audio_output_tokens,
-                text_output_tokens=e.result.text_output_tokens,
-                has_usage=e.result.has_usage,
-                feature="question_tts",
-                operation="synthesize",
-                status="error",
-                error_code=err_name,
-                metadata={
-                    "voice": e.result.voice,
-                    "failed": True,
-                    "error": err_name,
-                },
-            ))
+            _schedule_failed_tts_log(
+                user_id, len(canonical_text), e.result, type(e.__cause__ or e).__name__,
+            )
         logger.error("[tts] OpenAI TTS failed: %s", e, exc_info=True)
         raise HTTPException(502, "Dịch vụ đọc mẫu đang lỗi. Vui lòng thử lại.") from None
-    except AIBudgetRefused as e:
+    except (PaidAIQuotaRefused, AIBudgetRefused) as e:
+        for pf in getattr(e, "prior_failures", ()) or ():
+            _schedule_failed_tts_log(user_id, len(canonical_text), pf.result, pf.error)
+        if isinstance(e, PaidAIQuotaRefused):
+            raise
         raise PaidAIQuotaRefused(e, feature=_FEATURE) from None
     except HTTPException:
         raise

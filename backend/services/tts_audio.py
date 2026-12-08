@@ -352,7 +352,9 @@ def _guard_tts_estimate_and_cap(
 ) -> float:
     """Fail closed before any provider connection when pricing or cap is missing/invalid/exceeded.
 
-    Does not open a DB budget reservation (T004 remains reverted per AUDIODEPR-0051).
+    Strictly fail-closed in all modes (including ``AI_BUDGET_MODE=shadow``) per
+    AUDIODEPR-0051 FR-006 / AIBUDGET-0033 FR-004, and does not open a DB budget
+    reservation (T004 remains reverted).
     """
     from services import ai_budget, ai_budget_config
     from services.rate_limit import PaidAIQuotaRefused
@@ -382,17 +384,7 @@ def _guard_tts_estimate_and_cap(
         )
 
     if cfg.mode == "hard":
-        if cfg.daily_usd is not None and est > cfg.daily_usd:
-            logger.warning(
-                "[ai_budget] decision=refuse feature=%s reason=daily_cap scope=%s model=%s est=%.6f cap=%.6f",
-                feature, provider, model, est, cfg.daily_usd,
-            )
-            raise PaidAIQuotaRefused(
-                ai_budget.AIBudgetRefused(
-                    "daily_cap", scope=provider, period_kind="day", detail=f"estimate_exceeds_daily_cap:{model}",
-                ),
-                feature=feature,
-            )
+        # Check monthly cap first because daily_usd = monthly_usd / 30 * 2 < monthly_usd.
         if cfg.monthly_usd is not None and est > cfg.monthly_usd:
             logger.warning(
                 "[ai_budget] decision=refuse feature=%s reason=monthly_cap scope=%s model=%s est=%.6f cap=%.6f",
@@ -401,6 +393,17 @@ def _guard_tts_estimate_and_cap(
             raise PaidAIQuotaRefused(
                 ai_budget.AIBudgetRefused(
                     "monthly_cap", scope=provider, period_kind="month", detail=f"estimate_exceeds_monthly_cap:{model}",
+                ),
+                feature=feature,
+            )
+        if cfg.daily_usd is not None and est > cfg.daily_usd:
+            logger.warning(
+                "[ai_budget] decision=refuse feature=%s reason=daily_cap scope=%s model=%s est=%.6f cap=%.6f",
+                feature, provider, model, est, cfg.daily_usd,
+            )
+            raise PaidAIQuotaRefused(
+                ai_budget.AIBudgetRefused(
+                    "daily_cap", scope=provider, period_kind="day", detail=f"estimate_exceeds_daily_cap:{model}",
                 ),
                 feature=feature,
             )
@@ -681,6 +684,10 @@ async def synthesize_mp3_with_usage(
             from services.ai_budget import AIBudgetRefused
             from services.rate_limit import PaidAIQuotaRefused
             if isinstance(fb_exc, (PaidAIQuotaRefused, AIBudgetRefused)):
+                fb_exc.prior_failures = (  # type: ignore[attr-defined]
+                    primary_failure,
+                    *tuple(getattr(fb_exc, "prior_failures", ()) or ()),
+                )
                 raise
             fb_failure = TTSResult(
                 audio_bytes=b"",
