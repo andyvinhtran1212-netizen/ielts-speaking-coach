@@ -24,11 +24,18 @@ function api(get: (url: string) => unknown, post: (url: string, body: any) => un
   Object.defineProperty(window, 'api', { configurable: true, value: transport }); return transport;
 }
 
-it('offers word and example playback in a class flashcard without writing study progress', async () => {
+it('offers word and example playback and unified 4-level SRS rating labels in class flashcards', async () => {
   const transport = api(async () => session('flashcards'));
   render(<VocabularyStudy sessionId="session-1" />);
   expect(await screen.findByRole('button', { name: 'Nghe phát âm từ' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Nghe câu ví dụ' })).toBeTruthy();
+  for (const label of ['Chưa nhớ', 'Khó nhớ', 'Nhớ', 'Rất dễ']) {
+    expect((screen.getByRole('button', { name: label }) as HTMLButtonElement).disabled).toBe(true);
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Lật thẻ xem nghĩa' }));
+  for (const label of ['Chưa nhớ', 'Khó nhớ', 'Nhớ', 'Rất dễ']) {
+    expect((screen.getByRole('button', { name: label }) as HTMLButtonElement).disabled).toBe(false);
+  }
   expect(transport.post).not.toHaveBeenCalled();
 });
 afterEach(() => { cleanup(); sessionStorage.clear(); localStorage.clear(); history.replaceState(null, '', '/'); mocks.auth.status = 'signed-in'; mocks.auth.user = { id: 'learner-a' }; mocks.view = 'today'; vi.unstubAllGlobals(); vi.clearAllMocks(); });
@@ -371,6 +378,7 @@ it('supports reviewing forgotten flashcards rated again (Chưa nhớ)', async ()
   );
   render(<VocabularyStudy sessionId="session-1" />);
   await screen.findByRole('heading', { name: 'Phiên học đã hoàn tất' });
+  expect(screen.getByText('Tự đánh giá: Chưa nhớ')).toBeTruthy();
   expect(screen.getByRole('heading', { name: 'Thẻ cần ôn lại (1)' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Ôn lại từ sai' }));
   await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/vocabulary/study/fc-retry'));

@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { VocabularyAudioButton as AudioButton } from '@/components/vocabulary-audio-button';
 import { nextIntervalLabel } from '@/lib/flashcard-study-model.mjs';
+import { SRS_RATINGS, SRS_RATING_LABELS } from '@/lib/learning-labels.mjs';
 
 import styles from './flashcard-study-room.module.css';
 
@@ -23,8 +24,8 @@ type Rating = 'again' | 'hard' | 'good' | 'easy';
 type PublicMark = 'review' | 'known';
 type Phase = 'loading' | 'active' | 'summary' | 'empty' | 'disabled' | 'error';
 
-export const DRILL_RATINGS: Rating[] = ['again', 'hard', 'good', 'easy'];
-export const DRILL_RATING_LABEL: Record<Rating, string> = { again: 'Quên', hard: 'Khó', good: 'Tốt', easy: 'Dễ' };
+export const DRILL_RATINGS: Rating[] = SRS_RATINGS;
+export const DRILL_RATING_LABEL: Record<Rating, string> = SRS_RATING_LABELS;
 export const DRILL_SOURCE_LABEL: Record<string, string> = {
   used_well: 'Dùng tốt',
   needs_review: 'Cần ôn',
