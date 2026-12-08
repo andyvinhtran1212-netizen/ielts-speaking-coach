@@ -7,6 +7,7 @@ import { useSearchParams } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth-api';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { vocabDimensionLabel, vocabMasteryStateLabel } from '@/lib/learning-labels.mjs';
+import { pickNextCuratedUnit, type NextCuratedUnit } from '@/lib/vocab-unit-next.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 interface Task {
@@ -135,12 +136,14 @@ export function VocabUnitLesson({ unitSlug }: { unitSlug: string }) {
   const searchParams = useSearchParams();
   const recommendationId = searchParams?.get('recommendation') || '';
   const [unit, setUnit] = useState<UnitPayload | null>(null);
+  const [nextUnit, setNextUnit] = useState<NextCuratedUnit | null>(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
     setUnit(null);
     setError('');
     if (status === 'signed-out') { window.location.replace('/login'); return; }
+    setNextUnit(null);
     if (!accountKey) return;
     const controller = new AbortController();
     let disposed = false;
@@ -155,6 +158,19 @@ export function VocabUnitLesson({ unitSlug }: { unitSlug: string }) {
         if (disposed) return;
         if (me?.vocab_curated_enabled !== true) { setError('Bài học từ vựng này chưa mở cho tài khoản của bạn.'); return; }
         setUnit(payload);
+        void Promise.allSettled([
+          window.api.getWith<{ pathways?: unknown[] }>('/api/vocabulary/pathways', undefined, { signal: controller.signal }),
+          window.api.getWith<Record<string, unknown>>('/api/me/vocabulary/today', undefined, { signal: controller.signal }),
+        ]).then(([pathwaysRes, todayRes]) => {
+          if (disposed) return;
+          const pathways = pathwaysRes.status === 'fulfilled' && Array.isArray(pathwaysRes.value?.pathways)
+            ? pathwaysRes.value.pathways
+            : [];
+          const today = todayRes.status === 'fulfilled' && todayRes.value && typeof todayRes.value === 'object'
+            ? todayRes.value
+            : {};
+          setNextUnit(pickNextCuratedUnit(unitSlug, { pathways, today }));
+        });
         if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(recommendationId)) {
           void window.api.post(
             `/api/me/vocabulary/recommendations/${encodeURIComponent(recommendationId)}/open`,
@@ -184,6 +200,25 @@ export function VocabUnitLesson({ unitSlug }: { unitSlug: string }) {
     <section className="vc-lesson-section"><p className="vc-eyebrow">Đa dạng ngữ cảnh</p><h2>Nhìn cấu trúc hoạt động trong nhiều ngữ cảnh</h2><Examples value={content.examples} /></section>
     <section className="vc-lesson-section"><p className="vc-eyebrow">Luyện tập chủ động</p><h2>Gọi lại → kiểm soát → tự tạo câu</h2><div className="vc-task-list">{unit.tasks.map((task) => <TaskCard task={task} key={task.id} />)}</div></section>
     <aside className="vc-memory"><span>Mẹo ghi nhớ</span><p>{text(content, 'memory_hook_vi')}</p></aside>
+    <section className="vc-next" aria-labelledby="vc-next-heading">
+      <div>
+        <p className="vc-eyebrow">Bước tiếp theo</p>
+        <h2 id="vc-next-heading">{nextUnit ? 'Tiếp tục lộ trình học từ' : 'Hoàn thành bài học này'}</h2>
+      </div>
+      <div className="vc-next-actions">
+        <Link className="av-button av-button-secondary" href="/vocabulary/learn">Về danh sách</Link>
+        {nextUnit ? (
+          <>
+            <Link className="av-button av-button-secondary" href="/vocabulary/hub">Kho từ vựng</Link>
+            <Link className="av-button av-button-primary" href={`/vocabulary/learn/${encodeURIComponent(nextUnit.unit_slug)}`}>
+              Bài kế: {nextUnit.label} →
+            </Link>
+          </>
+        ) : (
+          <Link className="av-button av-button-primary" href="/vocabulary/hub">Luyện tiếp ở Kho từ vựng →</Link>
+        )}
+      </div>
+    </section>
     {unit.sources?.length ? <footer className="vc-sources"><strong>Nguồn biên tập</strong>{unit.sources.map((source, index) => source.url?.startsWith('https://') ? <a href={source.url} target="_blank" rel="noreferrer" key={`${source.url}:${index}`}>{source.title || source.url}</a> : null)}</footer> : null}
   </div>;
 }
