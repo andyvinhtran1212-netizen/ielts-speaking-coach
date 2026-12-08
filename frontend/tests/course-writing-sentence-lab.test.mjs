@@ -243,3 +243,26 @@ test('draft, submit, and revise payloads include attempt_no', async () => {
   assert.equal(submitCall.body.attempt_no, 2);
   assert.equal(reviseCall.body.attempt_no, 2);
 });
+
+test('read_only_fallback hides revise bar and textareas and blocks submitRevision', async () => {
+  const sub = { total: 1, clean: 0, items: [{ qid: 'S01-Q01', answer: 'a', ok: false, score: 6,
+    feedback: FB('S01-Q01') }] };
+  const a = api([{
+    item_id: 'it-1',
+    attempt_no: 1,
+    questions: [ITEM('S01-Q01')],
+    submitted: true,
+    submission: sub,
+    sentence_lab: LAB({ revision_done: false, revision_open: false, read_only_fallback: true }),
+  }]);
+  const w = createWriting({ api: a, storage: null, userId: 'u' });
+  await w.load('b1', 'it-1');
+  const html = w.renderResult();
+  assert.ok(!html.includes('cw-revise-bar'));
+  assert.ok(!html.includes('cw-revise'));
+  w.writeRevision('S01-Q01', 'rev');
+  assert.equal(w.revisionCount, 0);
+  const res = await w.submitRevision();
+  assert.deepEqual(res, { already: true });
+  assert.equal(a.calls.post.filter((c) => c.path === '/api/quiz/course/writing/revise').length, 0);
+});

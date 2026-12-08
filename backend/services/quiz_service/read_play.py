@@ -154,8 +154,9 @@ def course_assignment_action(
         # opened read-only. Work that was never submitted has no result to show
         # — "review" made the class page offer "Xem kết quả" and then reject
         # the open.
-        has_saved_attempt = bool(
-            latest and (latest.get("completed") or latest.get("pct") is not None)
+        has_saved_attempt = any(
+            isinstance(a, dict) and (a.get("completed") or a.get("pct") is not None)
+            for a in attempts
         )
         if item.get("submitted_at") or item.get("passed_at") or has_saved_attempt:
             return "review"

@@ -652,3 +652,46 @@ def test_writing_attempt_no_guard_and_broken_evidence_and_closed_review():
          patch.object(qs, "_lab_assignment_open", return_value=False):
         w_state = qs.course_writing_state(user_id="u-1", bank_id="b-1", assignment_item_id="it-1")
     assert w_state["submitted"] is True and w_state["attempt_no"] == 1
+
+    # R5 M1 (staging audit): unfinished Attempt 2 ledger entry does not hide Attempt 1 after due_at
+    att2_incomplete_item = {
+        **failed_item,
+        "mastery": {
+            "active_section_attempt_no": 2,
+            "section_attempt_pending": True,
+            "attempts": [
+                failed_item["mastery"]["attempts"][0],
+                {"attempt_no": 2, "completed": False, "pct": None, "sections": {}},
+            ],
+        },
+    }
+    assert qs.course_assignment_action(att2_incomplete_item, closed_asg, writing_expected=True) == "review"
+    with patch.object(qs, "supabase_admin", _db({"class_assignments": [closed_asg]})), \
+         patch.object(qs, "_assignment_item_for", return_value=None), \
+         patch.object(qs, "_assignment_item_for_review", return_value=att2_incomplete_item):
+        r5_verdict = qs.course_verdict(user_id="u-1", bank_id="b-1", session_ids=[])
+    assert r5_verdict["pct"] == 75.0
+    assert r5_verdict["next_action"] == "review" and r5_verdict["retry_closed"] is True
+
+    # R5 M2 (dual audit): Sentence Lab closed Attempt 1 fallback sets read_only_fallback=True,
+    # keeps revision_open=False, revision_done=False, and hides explain
+    lab_bank = {"id": "b-1", "meta": {"sentence_lab": {"kind": "sentence_lab_v1", "session_id": "S06"}}}
+    lab_state_att2 = {
+        **state_att2,
+        "quiz_questions": [{
+            "qid": "q1", "bank_id": "b-1", "type": "writing", "prompt": "p",
+            "explain": "e", "points": 1, "item_key": "k", "subtype": "s", "order": 1,
+        }],
+    }
+    with patch.object(qs, "supabase_admin", _db(lab_state_att2)), \
+         patch.object(qs, "_assignment_item_for_review", return_value=att2_closed_item), \
+         patch.object(qs, "_bank_meta_for_review_or_404", return_value=lab_bank), \
+         patch.object(qs, "_lab_assignment_open", return_value=False):
+        lab_state = qs.course_writing_state(user_id="u-1", bank_id="b-1", assignment_item_id="it-1")
+    assert lab_state["submitted"] is True and lab_state["attempt_no"] == 1
+    assert lab_state["sentence_lab"]["read_only_fallback"] is True
+    assert lab_state["sentence_lab"]["revision_open"] is False
+    assert lab_state["sentence_lab"]["revision_done"] is False
+    assert len(lab_state["questions"]) == 1
+    assert "explain" not in lab_state["questions"][0]
+    assert "explain" not in lab_state["submission"]["items"][0]

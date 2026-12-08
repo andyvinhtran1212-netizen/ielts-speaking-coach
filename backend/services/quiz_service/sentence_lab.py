@@ -775,8 +775,12 @@ def course_verdict(
         if read_only_review:
             mastery = item.get("mastery") or {}
             attempts = [a for a in (mastery.get("attempts") or []) if isinstance(a, dict)]
-            latest = attempts[-1] if attempts else None
-            if not latest or not latest.get("completed") or latest.get("pct") is None:
+            completed_attempts = [
+                a for a in attempts
+                if a.get("completed") or a.get("pct") is not None
+            ]
+            latest = completed_attempts[-1] if completed_attempts else None
+            if not latest or latest.get("pct") is None:
                 raise HTTPException(422, "session_ids phải có 1–40 phiên")
             snap = latest.get("sections") or {}
             weights = {k: float((v or {}).get("weight") or 0) for k, v in snap.items()}
