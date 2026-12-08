@@ -448,6 +448,8 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
 
     async load(id, assignmentItemId = null) {
       bankId = id;
+      armed = false;
+      revision = {};
       const r = await api.get('/api/quiz/course/writing?bank_id=' + encodeURIComponent(id)
         + (assignmentItemId ? '&class_item=' + encodeURIComponent(assignmentItemId) : ''));
       itemId = (r && r.item_id) || null;

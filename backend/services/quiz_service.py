@@ -460,6 +460,8 @@ def course_mastery_next_action(
     action = mastery_next_action(pct, pass_pct)
     if action != "retake":
         return action
+    if isinstance(sections, dict) and sections and "quiz" not in sections:
+        return "retry_full"
     maximum = _course_max_pct_after_quiz_retake(sections)
     if maximum is not None and maximum < float(pass_pct):
         return "retry_full"
@@ -491,6 +493,10 @@ def _recorded_next_action(attempt: dict | None, pass_pct: int) -> str | None:
         return None
     action = attempt.get("next_action")
     if action in {"passed", "retake", "retry_full", "timed_out", "completed"}:
+        sections = attempt.get("sections")
+        if (action == "retake" and isinstance(sections, dict) and sections
+                and "quiz" not in sections):
+            return "retry_full"
         return action
     return course_mastery_next_action(
         float(attempt.get("pct") or 0), pass_pct, attempt.get("sections"),
@@ -565,6 +571,8 @@ def course_assignment_action(
     if not latest:
         return "continue" if pending_legacy_writing else "start"
     if not latest.get("completed", latest.get("pct") is not None):
+        return "continue"
+    if mastery.get("section_attempt_pending") is True and not single_attempt:
         return "continue"
 
     action = latest_action
@@ -5358,8 +5366,31 @@ def course_verdict(
     cho phép trả lời "em ấy đạt trên bản đề nào" khi cần kiểm toán. Đổi đề ở
     mức thay ruột thì tạo bank mới, đừng ghi đè bank cũ.
     """
-    if not session_ids or len(session_ids) > 40:
+    if len(session_ids) > 40:
         raise HTTPException(422, "session_ids phải có 1–40 phiên")
+    if not session_ids:
+        item = (_assignment_item_for(
+            bank_id, user_id, assignment_item_id=assignment_item_id,
+            allow_expired_timed_finalize=True,
+            allow_reaper_finalize=_allow_reaper_finalize,
+        ) if assignment_item_id else _assignment_item_for(bank_id, user_id))
+        if not item:
+            raise HTTPException(422, "session_ids phải có 1–40 phiên")
+        try:
+            asg = (supabase_admin.table("class_assignments")
+                   .select("id, content_config")
+                   .eq("id", item["assignment_id"]).limit(1).execute().data) or []
+            assignment = asg[0] if asg else {}
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[quiz] read course verdict assignment failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi đọc dữ liệu xét đạt. Vui lòng thử lại.") from None
+        required = course_required_sections(assignment, bank_id)
+        if not required or "quiz" in required:
+            raise HTTPException(422, "session_ids phải có 1–40 phiên")
+        return refresh_course_completion(
+            user_id=user_id, bank_id=bank_id, item_id=item["id"],
+            assignment_id=item.get("assignment_id"),
+        )
 
     item = (_assignment_item_for(
         bank_id, user_id, assignment_item_id=assignment_item_id,

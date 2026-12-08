@@ -200,3 +200,22 @@ test('result shows the task as submitted, not the re-imported one', async () => 
   assert.match(html, /Old source\./);
   assert.ok(!html.includes('Bổ sung động từ be.'));
 });
+
+test('load resets revision and armed state when starting a new full attempt', async () => {
+  const sub = { total: 1, clean: 0, items: [{ qid: 'S01-Q01', answer: 'a', ok: false, score: 6,
+    feedback: FB('S01-Q01') }] };
+  const a = api([
+    { item_id: 'it-1', attempt_no: 1, questions: [ITEM('S01-Q01')], submitted: true,
+      submission: sub, sentence_lab: LAB() },
+    { item_id: 'it-1', attempt_no: 2, questions: [ITEM('S01-Q01')], submitted: false,
+      submission: null, sentence_lab: LAB() },
+  ]);
+  const w = createWriting({ api: a, storage: null, userId: 'u' });
+  await w.load('b1', 'it-1');
+  w.writeRevision('S01-Q01', 'draft revision');
+  assert.equal(w.revisionCount, 1);
+  await w.load('b1', 'it-1');
+  assert.equal(w.submitted, false);
+  assert.equal(w.revisionCount, 0);
+  assert.equal(w.armed, false);
+});
