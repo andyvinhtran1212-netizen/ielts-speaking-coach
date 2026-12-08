@@ -60,7 +60,7 @@
 .titleBlock { flex: 1; min-width: 0; }
 .title {
   margin: 0 0 var(--av2-space-2);
-  font: var(--av2-fw-strong) var(--av2-fs-20) / var(--av2-lh-tight) var(--av2-font-serif);
+  font: var(--av2-fw-strong) var(--av2-fs-20) / var(--av2-lh-tight) var(--av2-font-serif, Georgia, serif);
 }
 .close { margin: calc(-1 * var(--av2-space-4)) calc(-1 * var(--av2-space-5)) 0 0; }
 .body { margin: 0 0 var(--av2-space-7); }

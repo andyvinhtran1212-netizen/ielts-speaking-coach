@@ -1,4 +1,6 @@
 // UIBASE-0056 G03-T06 (FR-005): Dialog and ConfirmDialog behaviour.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -175,5 +177,20 @@ describe('ConfirmDialog', () => {
     expect(screen.getByText('Warning')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy();
+  });
+});
+
+describe('K-D52-S081 Dialog tokens outside .av2-root', () => {
+  it('imports @/styles/av2/tokens.css in dialog.tsx and provides safe font fallbacks', () => {
+    const dialogSrc = readFileSync(resolve(process.cwd(), 'components/ui/dialog.tsx'), 'utf8');
+    const tokensImportIdx = dialogSrc.indexOf("import '@/styles/av2/tokens.css';");
+    const moduleImportIdx = dialogSrc.indexOf("import styles from './dialog.module.css';");
+    expect(tokensImportIdx).toBeGreaterThan(-1);
+    expect(moduleImportIdx).toBeGreaterThan(tokensImportIdx);
+
+    const dialogCss = readFileSync(resolve(process.cwd(), 'components/ui/dialog.module.css'), 'utf8');
+    const buttonCss = readFileSync(resolve(process.cwd(), 'components/ui/button.module.css'), 'utf8');
+    expect(dialogCss).toContain('var(--av2-font-serif, Georgia, serif)');
+    expect(buttonCss).toContain('var(--av2-font-sans, system-ui, sans-serif)');
   });
 });
