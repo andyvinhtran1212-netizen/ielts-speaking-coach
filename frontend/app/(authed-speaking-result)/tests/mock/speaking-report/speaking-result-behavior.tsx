@@ -11,6 +11,7 @@ import { useSearchParams } from 'next/navigation';
 
 import { useLearnerV2 } from '@/components/learner/skill-hub/use-learner-v2';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { fetchGrammarCategories, matchGrammarWikiLink } from '@/lib/speaking-session-result-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
@@ -38,6 +39,8 @@ interface SpeakingSection {
   title?: string | null;
   body?: string | null;
   advice?: string | null;
+  grammar_slug?: string | null;
+  grammar_category?: string | null;
 }
 
 interface SpeakingNote {
@@ -83,9 +86,10 @@ function PageFrame({ children }: { children: ReactNode }) {
   return <main className="shell spr-wrap">{children}</main>;
 }
 
-function SpeakingResultContent({ speaking, sittingId, v2 = false }: {
+function SpeakingResultContent({ speaking, sittingId, categories = null, v2 = false }: {
   speaking: SpeakingNote;
   sittingId: string;
+  categories?: unknown;
   v2?: boolean;
 }) {
   const meta = speaking.meta || {};
@@ -160,7 +164,33 @@ function SpeakingResultContent({ speaking, sittingId, v2 = false }: {
       {practiceSteps.length ? (
         <section className="spr-plan">
           <div className="spr-section-head"><div><p>Hành động tiếp theo</p><h2>Ưu tiên luyện tiếp</h2></div><span>{practiceSteps.length} việc nên làm</span></div>
-          <ol>{practiceSteps.map((section, index) => <li key={`${section.title || 'practice'}:${index}`}><span>{index + 1}</span><div><strong>{section.title || 'Bước luyện tập'}</strong><p>{section.advice}</p></div></li>)}</ol>
+          <ol>{practiceSteps.map((section, index) => {
+            const wiki = matchGrammarWikiLink({
+              text: `${section.title || ''} ${section.advice || ''}`,
+              slug: section.grammar_slug,
+              category: section.grammar_category,
+            }, categories);
+            return (
+              <li key={`${section.title || 'practice'}:${index}`}>
+                <span>{index + 1}</span>
+                <div>
+                  <strong>{section.title || 'Bước luyện tập'}</strong>
+                  <p>{section.advice}</p>
+                  {wiki ? (
+                    <a
+                      className="spr-plan__wiki"
+                      href={wiki.href}
+                      rel="noopener"
+                      style={{ display: 'inline-block', marginTop: 6, color: 'var(--av-info)', fontSize: 13, textDecoration: 'underline' }}
+                      target="_blank"
+                    >
+                      → Xem ngữ pháp: {wiki.title}
+                    </a>
+                  ) : null}
+                </div>
+              </li>
+            );
+          })}</ol>
         </section>
       ) : null}
 
@@ -197,6 +227,9 @@ export function SpeakingResultBehavior() {
   const [resultState, setResultState] = useState<{
     key: string; value: SpeakingNote;
   } | null>(null);
+  const [categoriesState, setCategoriesState] = useState<{
+    key: string; value: unknown;
+  } | null>(null);
   const [errorState, setErrorState] = useState<{
     key: string; value: string; retryable: boolean;
   } | null>(null);
@@ -205,11 +238,13 @@ export function SpeakingResultBehavior() {
   // State cũ không được render trong frame giữa lúc account/search param đã
   // đổi nhưng effect mới chưa kịp chạy.
   const result = resultState?.key === requestKey ? resultState.value : null;
+  const categories = categoriesState?.key === requestKey ? categoriesState.value : null;
   const error = errorState?.key === requestKey ? errorState : null;
 
   useEffect(() => {
     if (status === 'signed-out') {
       setResultState(null);
+      setCategoriesState(null);
       setErrorState(null);
       window.location.replace('/login');
     }
@@ -221,6 +256,7 @@ export function SpeakingResultBehavior() {
     const controller = new AbortController();
     let disposed = false;
     setResultState(null);
+    setCategoriesState(null);
     setErrorState(null);
 
     if (!sittingId) {
@@ -244,11 +280,14 @@ export function SpeakingResultBehavior() {
       }
 
       try {
-        const payload = await window.api.getWith<ResultPayload>(
-          `/api/mock-exams/sittings/${encodeURIComponent(sittingId)}/result`,
-          undefined,
-          { signal: controller.signal },
-        );
+        const [payload, loadedCategories] = await Promise.all([
+          window.api.getWith<ResultPayload>(
+            `/api/mock-exams/sittings/${encodeURIComponent(sittingId)}/result`,
+            undefined,
+            { signal: controller.signal },
+          ),
+          fetchGrammarCategories((window as any).api?.base, controller.signal),
+        ]);
         if (disposed) return;
 
         const speaking = payload?.per_skill_notes?.speaking;
@@ -260,6 +299,7 @@ export function SpeakingResultBehavior() {
           });
           return;
         }
+        setCategoriesState({ key: requestKey, value: loadedCategories });
         setResultState({ key: requestKey, value: speaking as SpeakingNote });
       } catch (caught: unknown) {
         if (!(caught instanceof DOMException && caught.name === 'AbortError') && !disposed) {
@@ -294,7 +334,7 @@ export function SpeakingResultBehavior() {
           </div>
         </div>
       ) : null}
-      {result ? <SpeakingResultContent speaking={result} sittingId={sittingId} v2={v2} /> : null}
+      {result ? <SpeakingResultContent speaking={result} sittingId={sittingId} categories={categories} v2={v2} /> : null}
     </PageFrame>
   );
 }

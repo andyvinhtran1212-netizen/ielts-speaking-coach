@@ -9,6 +9,7 @@ import {
   buildFullTestResult,
   fullTestSummaryPath,
 } from '@/lib/speaking-full-test-result-model.mjs';
+import { fetchGrammarCategories } from '@/lib/speaking-session-result-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
@@ -311,12 +312,28 @@ function ResultContent({ view, requestKey }: { view: any; requestKey: string }) 
       {view.grammarIssues.length ? (
         <section className="card p-6 fade-up fade-up-4">
           <p className="ftr-eyebrow text-xs font-semibold uppercase tracking-wider mb-4">Lỗi ngữ pháp tái diễn</p>
-          {view.grammarIssues.map((issue: string, index: number) => (
-            <div className="grammar-item" key={issue}>
-              <span className="grammar-item__index text-xs font-bold mt-0.5 shrink-0">{index + 1}.</span>
-              <p className="grammar-item__text text-sm">{issue}</p>
-            </div>
-          ))}
+          {view.grammarIssues.map((issue: string, index: number) => {
+            const wiki = view.grammarLinks?.[index] ?? null;
+            return (
+              <div className="grammar-item" key={issue}>
+                <span className="grammar-item__index text-xs font-bold mt-0.5 shrink-0">{index + 1}.</span>
+                <p className="grammar-item__text text-sm">
+                  {issue}
+                  {wiki ? (
+                    <>{' '}<a
+                      className="grammar-item__wiki"
+                      href={wiki.href}
+                      rel="noopener"
+                      style={{ color: 'var(--av-info)', fontSize: 12, textDecoration: 'underline' }}
+                      target="_blank"
+                    >
+                      → {wiki.title}
+                    </a></>
+                  ) : null}
+                </p>
+              </div>
+            );
+          })}
         </section>
       ) : null}
 
@@ -380,7 +397,10 @@ export function FullTestResultBehavior() {
         return;
       }
       try {
-        const raw = await window.api.getWith<any>(path, {}, { signal: controller.signal });
+        const [raw, categories] = await Promise.all([
+          window.api.getWith<any>(path, {}, { signal: controller.signal }),
+          fetchGrammarCategories((window as any).api?.base, controller.signal),
+        ]);
         if (disposed) return;
         const sb = (window as any).getSupabase();
         const { data } = await sb.auth.getSession();
@@ -389,7 +409,7 @@ export function FullTestResultBehavior() {
           setErrorState({ key: requestKey, value: 'Phiên đăng nhập đã thay đổi. Hãy tải lại trang.' });
           return;
         }
-        setResultState({ key: requestKey, value: buildFullTestResult(raw) });
+        setResultState({ key: requestKey, value: buildFullTestResult(raw, categories) });
       } catch (caught) {
         if (isAbort(caught) || disposed) return;
         const code = statusOf(caught);

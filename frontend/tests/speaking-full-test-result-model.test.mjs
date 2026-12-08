@@ -93,4 +93,19 @@ describe('native Full Test result model — canonical truth', () => {
     assert.equal(bandTone(4.5), 'band-low');
     assert.equal(bandTone(null), 'band-none');
   });
+
+  test('attaches Grammar Wiki links only when top_grammar_issues match verified articles (K-D52-S088)', () => {
+    const view = buildFullTestResult(ready({
+      top_grammar_issues: ['Thiếu mạo từ trước danh từ đếm được', 'Nói chậm lại ở Part 3'],
+    }), {
+      categories: [{
+        slug: 'foundations',
+        articles: [{ slug: 'articles', category: 'foundations', title: 'Mạo từ (a / an / the)' }],
+      }],
+    });
+    assert.equal(view.grammarIssues.length, 2);
+    assert.equal(view.grammarLinks[0]?.href, '/grammar/foundations/articles');
+    assert.equal(view.grammarLinks[0]?.title, 'Mạo từ (a / an / the)');
+    assert.equal(view.grammarLinks[1], null);
+  });
 });

@@ -25,23 +25,24 @@ const GRAMMAR_CATEGORY_LABELS = Object.freeze({
 
 const GRAMMAR_KEYWORDS = Object.freeze([
   ['articles', 'mạo từ', ['article', ' a ', ' an ', ' the ', 'definite', 'indefinite', 'mạo từ']],
-  ['present-perfect', 'thì hiện tại hoàn thành', ['present perfect', 'have been', 'has been', 'have + past participle', 'for and since', 'already', 'just', 'yet']],
-  ['present-continuous', 'thì hiện tại tiếp diễn', ['present continuous', 'present progressive', 'is + v-ing', 'are + v-ing', 'am + v-ing']],
-  ['present-simple', 'thì hiện tại đơn', ['present simple', 'simple present', 'third person', 's-form', 'frequency adverb']],
-  ['past-simple', 'thì quá khứ đơn', ['past simple', 'simple past', 'past tense', 'irregular verb', 'regular verb', 'v2']],
-  ['future-forms', 'thì tương lai', ['future', 'going to', "won't", 'will be']],
-  ['gerund', 'danh động từ', ['gerund', 'v-ing form', '-ing form', 'enjoy', 'avoid', 'finish', 'after preposition']],
+  ['present-perfect', 'thì hiện tại hoàn thành', ['present perfect', 'have been', 'has been', 'have + past participle', 'for and since', 'already', 'just', 'yet', 'hiện tại hoàn thành']],
+  ['present-continuous', 'thì hiện tại tiếp diễn', ['present continuous', 'present progressive', 'is + v-ing', 'are + v-ing', 'am + v-ing', 'hiện tại tiếp diễn']],
+  ['present-simple', 'thì hiện tại đơn', ['present simple', 'simple present', 'third person', 's-form', 'frequency adverb', 'hiện tại đơn']],
+  ['past-simple', 'thì quá khứ đơn', ['past simple', 'simple past', 'past tense', 'irregular verb', 'regular verb', 'v2', 'quá khứ đơn']],
+  ['future-forms', 'thì tương lai', ['future', 'going to', "won't", 'will be', 'thì tương lai']],
+  ['gerund', 'danh động từ', ['gerund', 'v-ing form', '-ing form', 'enjoy', 'avoid', 'finish', 'after preposition', 'danh động từ']],
   ['infinitive', 'to-infinitive', ['to-infinitive', 'to infinitive', 'want to', 'hope to', 'plan to', 'decide to', 'need to']],
   ['bare-infinitive', 'bare infinitive', ['bare infinitive', 'modal verb', 'after modal', 'can swim', 'should study', 'must use']],
   ['gerund-vs-infinitive', 'gerund và infinitive', ['gerund or infinitive', 'gerund vs infinitive', 'stop doing', 'stop to', 'remember doing', 'remember to', 'try doing', 'try to']],
-  ['adjectives', 'tính từ', ['adjective', 'describing noun', 'attributive', 'predicative']],
-  ['adverbs', 'trạng từ', ['adverb', 'adverbs', 'manner adverb', 'frequency adverb', 'adverbial']],
-  ['adjective-vs-adverb', 'tính từ và trạng từ', ['adjective or adverb', 'adjective vs adverb', 'adjective instead of adverb', 'good or well', 'linking verb', 'look good', 'feel bad', 'sounds great']],
-  ['sentence-elements', 'thành phần câu', ['subject', 'subject-verb agreement', 'verb agreement', 'sentence element', 'subject and verb']],
-  ['countable-vs-uncountable', 'danh từ đếm được', ['countable', 'uncountable', 'count noun', 'mass noun', 'much or many', 'little or few']],
-  ['singular-vs-plural', 'số ít / số nhiều', ['singular', 'plural', 'singular verb', 'plural verb', 'verb agreement']],
-  ['compound-sentence', 'câu ghép', ['compound sentence', 'coordinating conjunction', 'fanboys', 'run-on sentence']],
-  ['complex-sentence', 'câu phức', ['complex sentence', 'subordinate', 'subordinating conjunction', 'relative clause', 'because', 'although', 'even though']],
+  ['adjectives', 'tính từ', ['adjective', 'describing noun', 'attributive', 'predicative', 'tính từ']],
+  ['adverbs', 'trạng từ', ['adverb', 'adverbs', 'manner adverb', 'frequency adverb', 'adverbial', 'trạng từ']],
+  ['adjective-vs-adverb', 'tính từ và trạng từ', ['adjective or adverb', 'adjective vs adverb', 'adjective instead of adverb', 'good or well', 'linking verb', 'look good', 'feel bad', 'sounds great', 'tính từ và trạng từ']],
+  ['sentence-elements', 'thành phần câu', ['subject', 'subject-verb agreement', 'verb agreement', 'sentence element', 'subject and verb', 'hòa hợp chủ', 'hoà hợp chủ', 'chia động từ']],
+  ['countable-vs-uncountable', 'danh từ đếm được', ['countable', 'uncountable', 'count noun', 'mass noun', 'much or many', 'little or few', 'đếm được']],
+  ['singular-vs-plural', 'số ít / số nhiều', ['singular', 'plural', 'singular verb', 'plural verb', 'verb agreement', 'số ít', 'số nhiều']],
+  ['compound-sentence', 'câu ghép', ['compound sentence', 'coordinating conjunction', 'fanboys', 'run-on sentence', 'câu ghép']],
+  ['complex-sentence', 'câu phức', ['complex sentence', 'subordinate', 'subordinating conjunction', 'relative clause', 'because', 'although', 'even though', 'câu phức', 'mệnh đề quan hệ']],
+  ['preposition-errors', 'giới từ', ['preposition', 'prepositions', 'giới từ']],
 ]);
 
 const GRAMMAR_META_FALLBACK = Object.freeze({
@@ -63,6 +64,7 @@ const GRAMMAR_META_FALLBACK = Object.freeze({
   'singular-vs-plural': ['foundations', 'Singular & Plural', 'Số ít và số nhiều — cách chia động từ cho đúng'],
   'compound-sentence': ['sentence-structures', 'Compound Sentence', 'Câu ghép — nối hai mệnh đề độc lập bằng coordinating conjunctions'],
   'complex-sentence': ['sentence-structures', 'Complex Sentence', 'Câu phức — mệnh đề chính và mệnh đề phụ thuộc'],
+  'preposition-errors': ['error-clinic', 'Lỗi dùng giới từ — Preposition Errors', 'Cách chọn giới từ đúng trong ngữ cảnh nói và viết'],
 });
 
 export function parseFeedback(raw) {
@@ -521,6 +523,73 @@ export function grammarResources(responses, categoriesPayload) {
     });
   }
   return scored.sort((a, b) => b.score - a.score).slice(0, 3);
+}
+
+/**
+ * Resolve one Grammar Wiki link for a plain-text grammar issue or teacher
+ * advice item without inventing unverified slugs (K-D52-S088).
+ * @param {string | Record<string, unknown>} input
+ * @param {unknown} [categoriesPayload]
+ */
+export function matchGrammarWikiLink(input, categoriesPayload = null) {
+  const index = articleIndex(categoriesPayload);
+  const spec = input && typeof input === 'object' ? input : { text: input };
+  const explicitSlug = String(spec.slug || spec.grammar_slug || '').trim();
+  const explicitCategory = String(spec.category || spec.grammar_category || '').trim();
+  const anchor = String(spec.anchor || '').trim();
+  if (/^[a-z0-9-]+$/.test(explicitSlug) && /^[a-z0-9-]+$/.test(explicitCategory)) {
+    const meta = index.get(explicitSlug) || fallbackMeta(explicitSlug) || {
+      category: explicitCategory,
+      title: String(spec.title || explicitSlug),
+      summary: '',
+    };
+    const category = meta.category || explicitCategory;
+    return {
+      slug: explicitSlug,
+      category,
+      title: meta.title,
+      href: `/grammar/${encodeURIComponent(category)}/${encodeURIComponent(explicitSlug)}`
+        + (anchor ? `#${encodeURIComponent(anchor)}` : ''),
+    };
+  }
+
+  const raw = String(spec.text || '').trim().toLowerCase();
+  if (!raw) return null;
+  const padded = ` ${raw} `;
+  let best = null;
+  for (const [slug, _topic, keywords] of GRAMMAR_KEYWORDS) {
+    let hits = 0;
+    for (const keyword of keywords) {
+      if (padded.includes(keyword.toLowerCase())) hits += 1;
+    }
+    if (!hits) continue;
+    const meta = index.get(slug) || fallbackMeta(slug);
+    if (!meta) continue;
+    if (!best || hits > best.hits) best = { slug, meta, hits };
+  }
+  if (!best) return null;
+  return {
+    slug: best.slug,
+    category: best.meta.category,
+    title: best.meta.title,
+    href: `/grammar/${encodeURIComponent(best.meta.category)}/${encodeURIComponent(best.slug)}`,
+  };
+}
+
+/**
+ * Fail-soft client read for Grammar Wiki article titles/categories (propagates AbortError).
+ * @param {string} [apiBase]
+ * @param {AbortSignal} [signal]
+ */
+export async function fetchGrammarCategories(apiBase = '', signal) {
+  if (typeof fetch !== 'function') return null;
+  try {
+    const response = await fetch(`${apiBase || ''}/api/grammar/categories`, { signal });
+    return response.ok ? await response.json() : null;
+  } catch (caught) {
+    if (caught && typeof caught === 'object' && caught.name === 'AbortError') throw caught;
+    return null;
+  }
 }
 
 export function buildSessionResult(session, categoriesPayload = null, audioItems = []) {
