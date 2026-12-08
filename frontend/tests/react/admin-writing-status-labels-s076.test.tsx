@@ -110,4 +110,22 @@ describe('AdminWritingStatus S-076 localized labels', () => {
     expect(screen.getByRole('link', { name: 'Mở Queue' }).getAttribute('href')).toBe('/admin/writing/queue?status=grading');
     expect(screen.queryByText('Action required')).toBeNull();
   });
+
+  it('localizes missing essay_id error state without leaving MISSING ESSAY ID behind', () => {
+    navState.search = '';
+    render(<AdminWritingStatus />);
+
+    expect(screen.getByRole('heading', { name: 'Không biết cần theo dõi bài nào' })).toBeTruthy();
+    expect(screen.getByText('THIẾU MÃ BÀI VIẾT')).toBeTruthy();
+    expect(screen.queryByText('MISSING ESSAY ID')).toBeNull();
+  });
+
+  it('localizes load-failure state without leaving STATUS UNAVAILABLE behind', async () => {
+    getMock.mockRejectedValueOnce(new Error('403'));
+    render(<AdminWritingStatus />);
+
+    expect(await screen.findByText('KHÔNG CÓ DỮ LIỆU TRẠNG THÁI')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Chưa có snapshot để hiển thị' })).toBeTruthy();
+    expect(screen.queryByText('STATUS UNAVAILABLE')).toBeNull();
+  });
 });
