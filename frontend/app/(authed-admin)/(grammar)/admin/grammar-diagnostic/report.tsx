@@ -29,16 +29,16 @@ export function GrammarDiagnosticReport() {
   const strengths = report.strengths || [];
   return (
     <main className="agdr-shell">
-      <a className="agdr-back" href="/admin/grammar">← Grammar workspace</a>
+      <a className="agdr-back" href="/admin/grammar">← Khu vực Grammar</a>
       <header className="agdr-hero">
         <div>
-          <p>MASTER30 · EDUCATOR VIEW</p>
-          <h1>Grammar Readiness Profile</h1>
+          <p>Chẩn đoán ngữ pháp · Góc nhìn giáo viên</p>
+          <h1>Hồ sơ sẵn sàng ngữ pháp</h1>
           <span>{report.test_length} · {report.mode} · {report.module}</span>
         </div>
         <div className="agdr-count">
           <strong>{report.objective_items}</strong>
-          <span>câu objective</span>
+          <span>câu trắc nghiệm</span>
         </div>
       </header>
       <div className="agdr-warning">{calibrationNote}</div>
