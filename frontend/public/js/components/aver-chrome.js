@@ -363,7 +363,7 @@ const STYLE = /* css */ `
 
 .mobile-nav-toggle { display: none; }
 
-/* U-20: the full eight-link row needs ~1045px beside the brand and the named
+/* U-20: the full nine-link row needs >1100px beside the brand and the named
    user pill, so it wrapped to 2-3 rows anywhere from 721px to ~1180px. Below
    1025px the links move behind the disclosure; 1025-1279.98px keeps the row
    but compacts it; >=1280px is the untouched desktop layout. The .98 upper

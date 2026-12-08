@@ -120,7 +120,7 @@ describe('Sprint 6.17 foundation — canonical chrome rules (Sprint 7.14: now in
       '.topnav-wrap should be scoped inside the same mobile @media block');
   });
 
-  // U-20: the eight-link row wrapped to 2-3 rows from 721px to ~1180px. The
+  // U-20: the nine-link row wrapped to 2-3 rows from 721px to ~1180px. The
   // disclosure now owns everything below 1025px and the row is compacted up
   // to 1279.98px, so no width falls between the two and wraps.
   test('U-20 disclosure breakpoint, its matchMedia twin and the compact row leave no wrapping width', () => {
@@ -145,7 +145,7 @@ describe('Sprint 6.17 foundation — canonical chrome rules (Sprint 7.14: now in
     for (const q of queries) assert.doesNotMatch(q, /min-width: (1[2-9]\d\d|[2-9]\d\d\d)px/, q);
   });
 
-  test('mobile disclosure controls the canonical eight links inside the shadow root', () => {
+  test('mobile disclosure controls the canonical nine links inside the shadow root', () => {
     assert.match(chromeJs, /id="mobile-nav-toggle"[\s\S]*?aria-expanded="false" aria-controls="mobile-nav-menu"/);
     assert.match(chromeJs, /class="nav-links" id="mobile-nav-menu"/);
     assert.match(chromeJs, /\.mobile-nav-toggle\s*\{\s*display: none/);
@@ -676,7 +676,6 @@ describe('Sprint 7.11 — <aver-chrome> Web Component contract', () => {
     assert.match(component, /loggedIn\s*\?\s*['"]\/vocabulary\/hub['"]\s*:\s*['"]\/vocabulary['"]/);
     assert.match(component, /meta\[name="aver-auth-gated"\]\[content="1"\]/);
     assert.match(component, /href="\/reading\/vocab"\s+data-tab="reading"/);
-    assert.match(component, /href="\/tests"\s+data-tab="mock">Thi thử<\/a>/);
   });
 });
 

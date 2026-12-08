@@ -1029,6 +1029,6 @@ Under `K-D52-S008`, `frontend/public/js/components/aver-chrome.js` adds `'mock'`
 
 | Test / verifier file | Updated expectation | Covered behavior |
 |---|---|---|
-| `frontend/tests/chrome-unification-canonical.test.mjs` & `docs/TEST_INVARIANT_LEDGER.md` | Updated `VALID_ACTIVE` expected sorted roster to include `'mock'`, `data-tab` check to 9 primary links, and added `href="/tests" data-tab="mock">Thi thử</a>` check | Pins canonical `<aver-chrome>` destination roster including `'mock'` / `/tests` |
+| `frontend/tests/chrome-unification-canonical.test.mjs` | Updated `VALID_ACTIVE` expected sorted roster to include `'mock'` and `data-tab` check to 9 primary links (`href="/tests" data-tab="mock">Thi thử</a>` coverage lives in DOM tests rather than a new source regex) | Pins canonical `<aver-chrome>` destination roster including `'mock'` |
 | `frontend/tests/react/chrome-early-render.test.tsx`, `frontend/tests/staging-e2e/mobile-navigation.spec.js`, `frontend/tooling/verify-chrome-early-render-flow.mjs`, `verify-chrome-nav-width-flow.mjs` | Updated primary link count expectations from `8` to `9` | Preserves immediate pre-runtime rendering, single-row layout at `1025–1280px`, and `>=44px` mobile disclosure targets across all 9 links |
 | `frontend/tests/react/chrome-active-tab.test.tsx` | Added `'mock'` active-tab test and rendered `<FullTestPage />` (`/tests`) verification | Renders `<aver-chrome active="mock">`, asserts `a[data-tab="mock"]` (`"Thi thử"`, `href="/tests"`) has `.active` and `aria-current="page"` while no other tab is active |

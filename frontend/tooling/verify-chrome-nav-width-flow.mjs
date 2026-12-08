@@ -1,6 +1,6 @@
 // U-20 browser regression: the signed-in <aver-chrome> nav must never wrap to
 // several rows and /home must never scroll sideways between the phone and
-// desktop layouts. At 721px the eight-link row used to wrap to three rows and
+// desktop layouts. At 721px the nine-link row used to wrap to three rows and
 // the hero stats widened the page by ~13px. Auth and every API read are
 // fixture-backed; no request leaves the browser and nothing is written.
 import { existsSync } from 'node:fs';
