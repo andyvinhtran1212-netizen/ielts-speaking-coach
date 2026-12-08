@@ -49,6 +49,7 @@ const EVENT_NAME_LABEL: Record<string, string> = {
 const RIGHTS_STATUS_LABEL: Record<string, string> = {
   APPROVED: 'Bản quyền đã duyệt',
   RIGHTS_APPROVED: 'Bản quyền đã duyệt',
+  BLOCKED_PENDING_RIGHTS_REVIEW: 'Chờ duyệt bản quyền',
   PENDING: 'Chờ duyệt bản quyền',
   BLOCKED: 'Khoá bản quyền',
   REJECTED: 'Từ chối bản quyền',
@@ -57,16 +58,40 @@ const RIGHTS_STATUS_LABEL: Record<string, string> = {
 const EDITORIAL_STATUS_LABEL: Record<string, string> = {
   APPROVED: 'Nội dung đã duyệt',
   EDITORIAL_APPROVED: 'Nội dung đã duyệt',
+  GENERATED_REQUIRES_EDITORIAL_REVIEW: 'Chờ duyệt biên tập',
   DRAFT: 'Bản nháp biên tập',
   PENDING: 'Chờ duyệt biên tập',
   BLOCKED: 'Khoá biên tập',
   REJECTED: 'Từ chối biên tập',
 };
 
+const SELF_ATTRIBUTION_LABEL: Record<string, string> = {
+  SA_GUESSED: 'Đoán',
+  SA_DID_NOT_KNOW_WORD: 'Không biết từ vựng',
+  SA_COULD_NOT_LOCATE: 'Không tìm thấy vị trí thông tin',
+  SA_DID_NOT_PARSE_SENTENCE: 'Không hiểu cấu trúc câu',
+  SA_MISSED_PARAPHRASE: 'Bỏ sót cách diễn đạt tương đương',
+  SA_CHOSE_MENTIONED_DISTRACTOR: 'Chọn nhầm bẫy được nhắc trong bài',
+  SA_LOST_AUDIO_POSITION: 'Bị lạc mạch khi nghe',
+  SA_COULD_NOT_HEAR_CHUNK: 'Không nghe rõ cụm từ',
+  SA_FORGOT_BEFORE_ANSWERING: 'Quên trước khi điền đáp án',
+  SA_ANSWER_FORM_OR_SPELLING: 'Sai dạng từ hoặc chính tả',
+  SA_RAN_OUT_OF_TIME: 'Thiếu thời gian',
+  SA_CHANGED_FROM_RIGHT_TO_WRONG: 'Đổi từ đáp án đúng sang sai',
+  SA_TECHNICAL_PROBLEM: 'Lỗi kỹ thuật',
+  SA_OTHER: 'Chưa rõ lý do',
+};
+
 const SKILL_LABEL: Record<string, string> = {
   reading: 'Reading',
   listening: 'Listening',
 };
+
+function unknownRawTitle(map: Record<string, string>, value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed && !Object.hasOwn(map, trimmed) ? trimmed : undefined;
+}
 
 function mapLabel(map: Record<string, string>, value: unknown, emptyFallback: string, unknownFallback = 'Đang cập nhật'): string {
   if (typeof value !== 'string' || !value.trim()) return emptyFallback;
@@ -162,12 +187,12 @@ export function AdminMockCorrections() {
         {(performance?.items || []).slice(0, 500).map((item: any) => <tr key={item.id} className={selectedId === item.id ? 'is-selected' : ''}>
           <td><button className="mcd-item-link" type="button" onClick={() => void openTimeline(item.id)}><strong>{mapLabel(SKILL_LABEL, item.skill, 'Kỹ năng', 'Kỹ năng')} · Câu {item.question_number}</strong><small>{item.object_id || 'Chưa gắn mã nội dung'}</small></button></td>
           <td>{item.is_correct == null ? '—' : item.is_correct ? 'Đúng' : 'Sai'}</td><td>{item.post_test_confidence ?? '—'}</td><td>{item.revision_count || 0}</td>
-          <td>{(item.pre_reveal_self_attribution || []).join(', ') || '—'}</td><td>{mapLabel(STATE_LABEL, item.correction_state, 'Chưa mở sửa lỗi')}</td>
+          <td>{(item.pre_reveal_self_attribution || []).map((code: unknown) => mapLabel(SELF_ATTRIBUTION_LABEL, code, 'Khác', 'Lý do khác')).join(', ') || '—'}</td><td title={unknownRawTitle(STATE_LABEL, item.correction_state)}>{mapLabel(STATE_LABEL, item.correction_state, 'Chưa mở sửa lỗi')}</td>
         </tr>)}
       </tbody></table>{(performance?.items || []).length > 500 ? <p className="mcd-empty">Đang hiển thị 500 câu mới nhất; tổng hợp vẫn tính toàn bộ dữ liệu.</p> : null}{!loading && !(performance?.items || []).length ? <p className="mcd-empty">Chưa có lượt làm câu nào trong phạm vi này.</p> : null}</div>
 
       <aside className="mcd-timeline"><h2>Diễn biến từng câu</h2>{selectedId && !timeline ? <p>Đang tải diễn biến…</p> : !timeline ? <p>Chọn một câu để xem thứ tự thao tác và chi tiết kiểm tra.</p> : <>
-        <div className="mcd-timeline__state"><strong>{mapLabel(STATE_LABEL, (timeline.correction as any)?.state, 'Chưa có phiên sửa')}</strong><span>{mapLabel(RIGHTS_STATUS_LABEL, (timeline.content as any)?.rights_status, 'Chưa có nội dung', 'Chưa rõ bản quyền')} · {mapLabel(EDITORIAL_STATUS_LABEL, (timeline.content as any)?.editorial_status, 'Chưa có trạng thái biên tập', 'Chưa rõ biên tập')}</span></div>
+        <div className="mcd-timeline__state"><strong title={unknownRawTitle(STATE_LABEL, (timeline.correction as any)?.state)}>{mapLabel(STATE_LABEL, (timeline.correction as any)?.state, 'Chưa có phiên sửa')}</strong><span>{mapLabel(RIGHTS_STATUS_LABEL, (timeline.content as any)?.rights_status, 'Chưa có nội dung', 'Chưa duyệt bản quyền')} · {mapLabel(EDITORIAL_STATUS_LABEL, (timeline.content as any)?.editorial_status, 'Chưa có trạng thái biên tập', 'Chưa duyệt biên tập')}</span></div>
         <ol>{timeline.events.map((event: any) => <li key={event.event_id}><div><strong>{event.sequence_no ?? '—'}. {mapLabel(EVENT_NAME_LABEL, event.event_name, 'Thao tác khác', 'Thao tác khác')}</strong><time>{event.server_received_at ? new Date(event.server_received_at).toLocaleString('vi-VN') : '—'}</time></div><pre>{JSON.stringify(event.payload || {}, null, 2)}</pre></li>)}</ol>
         {timeline.events_truncated ? <p className="mex-alert is-warning">Nhật ký đã giới hạn ở 500 sự kiện.</p> : null}
       </>}</aside>

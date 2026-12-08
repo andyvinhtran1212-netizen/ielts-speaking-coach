@@ -35,7 +35,7 @@ const PERFORMANCE_PAYLOAD = {
       is_correct: false,
       post_test_confidence: 5,
       revision_count: 1,
-      pre_reveal_self_attribution: [],
+      pre_reveal_self_attribution: ['SA_GUESSED', 'SA_COULD_NOT_LOCATE'],
       correction_state: 'MASTERED',
     },
     {
@@ -128,6 +128,7 @@ it('renders Vietnamese QA labels without leaking internal English jargon across 
   expect(screen.getByText('Đã vững')).toBeTruthy();
   expect(screen.getAllByText('Đã nộp bài sửa').length).toBeGreaterThanOrEqual(1);
   expect(screen.getByText('Đã hẹn làm lại')).toBeTruthy();
+  expect(screen.getByText('Đoán, Không tìm thấy vị trí thông tin')).toBeTruthy();
 
   fireEvent.click(screen.getByRole('button', { name: /Reading · Câu 7/ }));
   expect(await screen.findByText('Chưa có nội dung · Chưa có trạng thái biên tập')).toBeTruthy();
@@ -153,7 +154,80 @@ it('renders Vietnamese QA labels without leaking internal English jargon across 
     'CORRECTION_OUTPUT_SUBMITTED',
     'RETEST_SCHEDULED',
     'correction_output_submitted',
+    'SA_',
   ]) {
     expect(text).not.toContain(forbidden);
+  }
+});
+
+it('localizes pending review content statuses and falls back safely on unknown enum values', async () => {
+  const getMock = (window as any).api.get as ReturnType<typeof vi.fn>;
+  getMock.mockImplementation(async (url: string) => {
+    if (url.includes('/performance')) {
+      return {
+        ...PERFORMANCE_PAYLOAD,
+        summary: {
+          ...PERFORMANCE_PAYLOAD.summary,
+          correction_funnel: { unknown_step_key: 2 },
+        },
+        items: [
+          {
+            id: 'item-unk',
+            skill: 'reading',
+            question_number: 9,
+            object_id: 'obj-9',
+            is_correct: false,
+            post_test_confidence: 2,
+            revision_count: 0,
+            pre_reveal_self_attribution: ['SA_FUTURE_CODE'],
+            correction_state: 'UNKNOWN_FUTURE_STATE',
+          },
+        ],
+      };
+    }
+    if (url.includes('/content-health')) return HEALTH_PAYLOAD;
+    if (url.includes('/timeline')) {
+      return {
+        item: { id: 'item-unk' },
+        correction: { state: 'UNKNOWN_TIMELINE_STATE' },
+        content: {
+          rights_status: 'BLOCKED_PENDING_RIGHTS_REVIEW',
+          editorial_status: 'GENERATED_REQUIRES_EDITORIAL_REVIEW',
+        },
+        events: [
+          {
+            event_id: 'ev-2',
+            sequence_no: 1,
+            event_name: 'unknown_future_event',
+            server_received_at: '2026-12-08T04:05:00Z',
+            payload: {},
+          },
+        ],
+        events_truncated: false,
+      };
+    }
+    return null;
+  });
+
+  const { container } = render(<AdminMockCorrections />);
+  expect(await screen.findByText('Lý do khác')).toBeTruthy();
+  expect(screen.getByText('Bước khác')).toBeTruthy();
+  expect(screen.getByText('Đang cập nhật').getAttribute('title')).toBe('UNKNOWN_FUTURE_STATE');
+
+  fireEvent.click(screen.getByRole('button', { name: /Reading · Câu 9/ }));
+  expect(await screen.findByText('Chờ duyệt bản quyền · Chờ duyệt biên tập')).toBeTruthy();
+  expect(screen.getByText('1. Thao tác khác')).toBeTruthy();
+
+  const text = container.textContent || '';
+  for (const raw of [
+    'SA_FUTURE_CODE',
+    'UNKNOWN_FUTURE_STATE',
+    'UNKNOWN_TIMELINE_STATE',
+    'unknown_step_key',
+    'unknown_future_event',
+    'BLOCKED_PENDING_RIGHTS_REVIEW',
+    'GENERATED_REQUIRES_EDITORIAL_REVIEW',
+  ]) {
+    expect(text).not.toContain(raw);
   }
 });
