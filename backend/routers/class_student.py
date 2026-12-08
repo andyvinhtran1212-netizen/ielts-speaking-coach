@@ -433,14 +433,17 @@ def _writing_review_evidence(rows: list[Dict[str, Any]]) -> tuple[dict, dict]:
         erows = filter_committed_essays(
             run_committed_essay_query(
                 lambda extra, ch=chunk: (
-                    supabase_admin.table("writing_essays").select(f"id, status{extra}")
+                    supabase_admin.table("writing_essays").select(f"id, status, hide_subbands{extra}")
                     .in_("id", ch).is_("deleted_at", "null").execute()
                 )
             ).data or []
         )
         for e in erows:
             essays[e["id"]] = e
-    delivered = [eid for eid, e in essays.items() if e.get("status") == "delivered"]
+    delivered = [
+        eid for eid, e in essays.items()
+        if e.get("status") == "delivered" and not e.get("hide_subbands")
+    ]
     bands: dict = {}
     for chunk in (delivered[i:i + _ID_CHUNK] for i in range(0, len(delivered), _ID_CHUNK)):
         for fb in (supabase_admin.table("writing_feedback_current")

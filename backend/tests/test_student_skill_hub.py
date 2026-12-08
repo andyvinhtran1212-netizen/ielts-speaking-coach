@@ -560,6 +560,29 @@ def test_writing_history_class_essay_is_teacher_review(wire):
     assert out["history"][1]["href"] == "/writing/result?essay_id=e1"
 
 
+def test_writing_history_hides_band_for_hide_subbands_essays(wire):
+    """K-D52-S084 M1: delivered hide_subbands=True essays keep their delivered
+    status and detail href in Skill Hub history, but never surface their band."""
+    t = _base_tables()
+    t["writing_essays"] = [
+        {"id": "e-hidden", "student_id": "s1", "task_type": "task2", "status": "delivered",
+         "hide_subbands": True, "review_mode": "teacher_review", "created_at": _ts()},
+        {"id": "e-visible", "student_id": "s1", "task_type": "task1", "status": "delivered",
+         "hide_subbands": False, "review_mode": "teacher_review", "created_at": _ts(days=1)},
+    ]
+    t["writing_feedback_current"] = [
+        {"essay_id": "e-hidden", "overall_band_score": 8.0},
+        {"essay_id": "e-visible", "overall_band_score": 6.5},
+    ]
+    out = _run(_DB(t), "writing")
+    assert len(out["history"]) == 2
+    newest, older = out["history"][0], out["history"][1]
+    assert newest["href"] == "/writing/result?essay_id=e-hidden"
+    assert newest["result"] == {"band": None, "correct": None, "total": None, "pending": False}
+    assert older["href"] == "/writing/result?essay_id=e-visible"
+    assert older["result"] == {"band": 6.5, "correct": None, "total": None, "pending": False}
+
+
 # ── access, 422, degraded (FR-117, FR-118) ────────────────────────────────────
 
 

@@ -292,8 +292,14 @@ export function AdminWritingQueue() {
         if (currentViewKey.current === view) {
           setSelected(new Set());
           const hideUnconfirmed = action.hideSubbands && result.delivered.length > 0 && result.hideSubbands !== true;
-          setBanner({ kind: result.skipped.length || hideUnconfirmed ? 'error' : 'success', text: hideUnconfirmed
-            ? `Đã trả ${result.delivered.length} bài nhưng máy chủ chưa xác nhận đã ẩn điểm (phiên bản backend chưa hỗ trợ). Học viên có thể vẫn thấy điểm — hãy kiểm tra lại từng bài trước khi thông báo.`
+          const unexpectedHide = !action.hideSubbands && result.delivered.length > 0 && result.hideSubbands === true;
+          const skippedSuffix = result.skipped.length
+            ? ` Ngoài ra ${result.skipped.length} bài bị backend bỏ qua vì không còn ở trạng thái đã duyệt.`
+            : '';
+          setBanner({ kind: result.skipped.length || hideUnconfirmed || unexpectedHide ? 'error' : 'success', text: hideUnconfirmed
+            ? `Đã trả ${result.delivered.length} bài nhưng máy chủ chưa xác nhận đã ẩn điểm (${result.hideSubbands === false ? 'máy chủ trả về tắt ẩn điểm' : 'phiên bản backend chưa hỗ trợ'}). Học viên có thể vẫn thấy điểm — hãy kiểm tra lại từng bài trước khi thông báo.${skippedSuffix}`
+            : unexpectedHide
+            ? `Đã trả ${result.delivered.length} bài nhưng máy chủ phản hồi đã bật ẩn điểm ngoài dự kiến. Hãy kiểm tra lại từng bài.${skippedSuffix}`
             : result.skipped.length
             ? `Đã trả ${result.delivered.length} bài; ${result.skipped.length} bài bị backend bỏ qua vì không còn ở trạng thái đã duyệt.`
             : action.hideSubbands
@@ -419,7 +425,7 @@ export function AdminWritingQueue() {
         }} />
         <span>
           <strong>Ẩn điểm</strong>
-          <small>Ẩn điểm tổng và 4 điểm tiêu chí đối với toàn bộ bài được trả trong lượt này; nhận xét chi tiết vẫn hiển thị cho học viên.</small>
+          <small>Ẩn điểm tổng và 4 điểm tiêu chí (bao gồm thẻ đánh giá theo tiêu chí) đối với toàn bộ bài được trả trong lượt này; nhận xét tổng quan, phân tích lỗi và bài chữa định tính vẫn hiển thị cho học viên.</small>
         </span>
       </label>}
     </Dialog>

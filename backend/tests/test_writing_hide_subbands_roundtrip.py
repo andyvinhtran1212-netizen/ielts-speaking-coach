@@ -2,16 +2,17 @@
 
 Admin bulk-delivers reviewed essays with hide_subbands=True and with default
 hide_subbands=False (while an unreviewed 'graded' essay is rejected by the
-reviewed-only guard), then the student reads all three learner surfaces backed
-by the SAME in-memory database state:
+reviewed-only guard), then the student reads all learner surfaces backed by the
+SAME in-memory database state (with strict column projection enforced in _Query):
   1. GET /api/writing/my-essays (dashboard list)
-  2. GET /api/writing/my-essays/{id} (detail view)
-  3. GET /api/writing/my-essays/{id}/export.docx (Word export via real exporter)
+  2. GET /api/writing/my-essays/{id} (detail view incl. bandTrajectoryAnalysis + prose + instructor_note)
+  3. GET /api/writing/my-essays/{id}/export.docx (via real essay_service.get_essay_render_context + exporter)
 """
 
 from __future__ import annotations
 
 import io
+import json
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -20,8 +21,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from docx import Document
 from fastapi.testclient import TestClient
-
-from models.writing_feedback import WritingFeedback
 
 
 _ADMIN_AUTH = {"Authorization": "Bearer fake.admin.jwt"}
@@ -36,8 +35,18 @@ _E_GRADED = "00000000-0000-0000-0000-0000000000e3"
 
 
 class _Result:
-    def __init__(self, data):
+    def __init__(self, data, count=None):
         self.data = data
+        self.count = count
+
+
+class _NotProxy:
+    def __init__(self, query: "_Query"):
+        self._query = query
+
+    def is_(self, col: str, val: object):
+        self._query._filters.append(("not_is", col, val))
+        return self._query
 
 
 class _Query:
@@ -45,12 +54,18 @@ class _Query:
         self._db = db
         self._table = table
         self._action = "select"
+        self._select_cols: str | None = None
+        self._count_mode: str | None = None
         self._filters: list[tuple[str, str, object]] = []
         self._update_payload: dict | None = None
+        self._order_col: str | None = None
+        self._order_desc: bool = False
         self._limit: int | None = None
 
-    def select(self, *_args, **_kwargs):
+    def select(self, columns: str = "*", count: str | None = None, **_kwargs):
         self._action = "select"
+        self._select_cols = columns
+        self._count_mode = count
         return self
 
     def update(self, payload: dict):
@@ -70,7 +85,18 @@ class _Query:
         self._filters.append(("is", col, val))
         return self
 
-    def order(self, *_args, **_kwargs):
+    def or_(self, expr: str):
+        if "self_practice_committed.is.true" in expr:
+            self._filters.append(("committed_or_not_sp", "self_practice_committed", True))
+        return self
+
+    @property
+    def not_(self) -> _NotProxy:
+        return _NotProxy(self)
+
+    def order(self, col: str, desc: bool = False, **_kwargs):
+        self._order_col = col
+        self._order_desc = desc
         return self
 
     def limit(self, count: int):
@@ -85,7 +111,24 @@ class _Query:
                 return False
             if op == "is" and val == "null" and row.get(col) is not None:
                 return False
+            if op == "not_is" and val == "null" and row.get(col) is None:
+                return False
+            if op == "committed_or_not_sp":
+                if row.get("is_self_practice") and row.get("self_practice_committed") is False:
+                    return False
         return True
+
+    def _project(self, row: dict) -> dict:
+        if not self._select_cols or self._select_cols.strip() == "*":
+            return dict(row)
+        cols = [
+            part.strip().split(":")[-1].strip()
+            for part in self._select_cols.split(",")
+            if part.strip()
+        ]
+        if "*" in cols:
+            return dict(row)
+        return {col: row[col] for col in cols if col in row}
 
     def execute(self):
         rows = self._db.tables.get(self._table, [])
@@ -94,9 +137,12 @@ class _Query:
             for row in matched:
                 row.update(self._update_payload)
             return _Result([dict(row) for row in matched])
+        full_count = len(matched) if self._count_mode == "exact" else None
+        if self._order_col:
+            matched.sort(key=lambda r: r.get(self._order_col) or "", reverse=self._order_desc)
         if self._limit is not None:
             matched = matched[:self._limit]
-        return _Result([dict(row) for row in matched])
+        return _Result([self._project(row) for row in matched], count=full_count)
 
 
 class _RpcCall:
@@ -145,12 +191,22 @@ class _StatefulDb:
         return _RpcCall(self, name, params)
 
 
-def _feedback_payload(overall: float, ta: int, cc: int, lr: int, ga: int, summary: str) -> dict:
-    return {
+def _feedback_payload(
+    overall: float,
+    ta: int,
+    cc: int,
+    lr: int,
+    ga: int,
+    summary: str,
+    *,
+    strengths: list[str] | None = None,
+    trajectory: dict | None = None,
+) -> dict:
+    payload = {
         "overallBandScore": overall,
         "overallBandScoreSummary": summary,
         "keyTakeaways": {
-            "strengths": [f"Strength for {summary}"],
+            "strengths": strengths or [f"Strength for {summary}"],
             "areasForImprovement": ["Vary sentence structures."],
         },
         "criteriaFeedback": {
@@ -163,38 +219,46 @@ def _feedback_payload(overall: float, ta: int, cc: int, lr: int, ga: int, summar
         "aiContentAnalysis": {"likelihood": 5, "explanation": "Natural essay."},
         "improvedEssay": "Improved text.",
     }
+    if trajectory is not None:
+        payload["bandTrajectoryAnalysis"] = trajectory
+    return payload
 
 
 def _seed_state() -> _StatefulDb:
     essays = [
         {
-            "id": _E_HIDDEN, "student_id": _STUDENT_ID, "task_type": "task2",
-            "prompt_text": "Essay one prompt", "prompt_image_url": None,
-            "essay_text": "Essay one body.", "status": "reviewed",
-            "created_at": "2026-12-08T01:00:00Z", "delivered_at": None,
-            "student_first_viewed_at": None, "hide_subbands": False,
-            "is_flagged": False, "flag_reasons": [], "flagged_at": None,
-            "error_message": None, "instructor_note": None, "deleted_at": None,
+            "id": _E_HIDDEN, "student_id": _STUDENT_ID, "sitting_id": None,
+            "task_type": "task2", "prompt_text": "Essay one prompt",
+            "prompt_image_url": None, "essay_text": "Essay one body.",
+            "status": "reviewed", "created_at": "2026-12-08T01:00:00Z",
+            "delivered_at": None, "student_first_viewed_at": None,
+            "hide_subbands": False, "is_flagged": False, "flag_reasons": [],
+            "flagged_at": None, "error_message": None,
+            "instructor_note": "Em lập luận rõ ý. Bài viết đạt band 7.5.",
+            "deleted_at": None, "is_self_practice": False,
             "self_practice_committed": True,
         },
         {
-            "id": _E_VISIBLE, "student_id": _STUDENT_ID, "task_type": "task2",
-            "prompt_text": "Essay two prompt", "prompt_image_url": None,
-            "essay_text": "Essay two body.", "status": "reviewed",
-            "created_at": "2026-12-08T02:00:00Z", "delivered_at": None,
-            "student_first_viewed_at": None, "hide_subbands": False,
-            "is_flagged": False, "flag_reasons": [], "flagged_at": None,
-            "error_message": None, "instructor_note": None, "deleted_at": None,
+            "id": _E_VISIBLE, "student_id": _STUDENT_ID, "sitting_id": None,
+            "task_type": "task2", "prompt_text": "Essay two prompt",
+            "prompt_image_url": None, "essay_text": "Essay two body.",
+            "status": "reviewed", "created_at": "2026-12-08T02:00:00Z",
+            "delivered_at": None, "student_first_viewed_at": None,
+            "hide_subbands": False, "is_flagged": False, "flag_reasons": [],
+            "flagged_at": None, "error_message": None,
+            "instructor_note": "Em viết tốt. Bài đạt band 6.5.",
+            "deleted_at": None, "is_self_practice": False,
             "self_practice_committed": True,
         },
         {
-            "id": _E_GRADED, "student_id": _STUDENT_ID, "task_type": "task2",
-            "prompt_text": "Essay three unreviewed prompt", "prompt_image_url": None,
-            "essay_text": "Essay three body.", "status": "graded",
-            "created_at": "2026-12-08T03:00:00Z", "delivered_at": None,
-            "student_first_viewed_at": None, "hide_subbands": False,
-            "is_flagged": False, "flag_reasons": [], "flagged_at": None,
-            "error_message": None, "instructor_note": None, "deleted_at": None,
+            "id": _E_GRADED, "student_id": _STUDENT_ID, "sitting_id": None,
+            "task_type": "task2", "prompt_text": "Essay three unreviewed prompt",
+            "prompt_image_url": None, "essay_text": "Essay three body.",
+            "status": "graded", "created_at": "2026-12-08T03:00:00Z",
+            "delivered_at": None, "student_first_viewed_at": None,
+            "hide_subbands": False, "is_flagged": False, "flag_reasons": [],
+            "flagged_at": None, "error_message": None, "instructor_note": None,
+            "deleted_at": None, "is_self_practice": False,
             "self_practice_committed": True,
         },
     ]
@@ -206,7 +270,16 @@ def _seed_state() -> _StatefulDb:
             "overall_band_score": 7.5, "band_main_criterion": 7.0,
             "band_coherence_cohesion": 7.0, "band_lexical_resource": 9.0,
             "band_grammatical_range": 7.0,
-            "feedback_json": _feedback_payload(7.5, 7, 7, 9, 7, "Qualitative summary hidden scores"),
+            "feedback_json": _feedback_payload(
+                7.5, 7, 7, 9, 7,
+                "Lập luận rõ ý, cần đa dạng từ vựng. Bài viết đạt band 7.5.",
+                strengths=["Lập luận sắc nét. Bài đạt mức band 7.5."],
+                trajectory={
+                    "current_band": 7.5,
+                    "average_last_5": 6.5,
+                    "explanation": "Bài này đạt band 7.5, cao hơn 1.0.",
+                },
+            ),
         },
         {
             "id": "fb-2", "essay_id": _E_VISIBLE, "version": 1, "source": "ai",
@@ -215,7 +288,11 @@ def _seed_state() -> _StatefulDb:
             "overall_band_score": 6.5, "band_main_criterion": 6.0,
             "band_coherence_cohesion": 7.0, "band_lexical_resource": 6.0,
             "band_grammatical_range": 7.0,
-            "feedback_json": _feedback_payload(6.5, 6, 7, 6, 7, "Qualitative summary visible scores"),
+            "feedback_json": _feedback_payload(
+                6.5, 6, 7, 6, 7,
+                "Qualitative summary visible scores",
+                trajectory={"current_band": 6.5, "average_last_5": 6.0, "explanation": "Bài này đạt band 6.5."},
+            ),
         },
         {
             "id": "fb-3", "essay_id": _E_GRADED, "version": 1, "source": "ai",
@@ -243,19 +320,6 @@ def test_bulk_mark_delivered_hide_subbands_round_trip_across_all_student_surface
     from main import app
 
     db = _seed_state()
-
-    def _render_ctx(eid: str) -> dict:
-        essay = next(e for e in db.tables["writing_essays"] if e["id"] == eid)
-        fb = next(f for f in db.tables["writing_feedback"] if f["essay_id"] == eid)
-        return {
-            "feedback": WritingFeedback(**fb["feedback_json"]),
-            "essay_text": essay["essay_text"],
-            "prompt_text": essay["prompt_text"],
-            "task_type": essay["task_type"],
-            "student_name": "Student S084",
-            "student_code": "S840",
-        }
-
     client = TestClient(app)
     with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
          patch("routers.admin_writing.supabase_admin", db), \
@@ -263,7 +327,8 @@ def test_bulk_mark_delivered_hide_subbands_round_trip_across_all_student_surface
          patch("routers.admin_writing.writing_score_pairs.record_delivery"), \
          patch("routers.writing_student.get_supabase_user", new=AsyncMock(return_value=_STUDENT_USER)), \
          patch("routers.writing_student.supabase_admin", db), \
-         patch("routers.writing_student.essay_service.get_essay_render_context", side_effect=_render_ctx):
+         patch("services.essay_service.supabase_admin", db), \
+         patch("services.essay_service.is_mock_blind_grading_active", return_value=False):
 
         # 1. Admin bulk-delivers reviewed _E_HIDDEN + unreviewed _E_GRADED with hide_subbands=True.
         r_hidden = client.post(
@@ -298,7 +363,7 @@ def test_bulk_mark_delivered_hide_subbands_round_trip_across_all_student_surface
         assert by_id[_E_GRADED]["status"] == "graded"
         assert by_id[_E_GRADED]["overall_band_score"] is None
 
-        # 3b. Student detail redacts all scores for _E_HIDDEN while keeping narrative; keeps scores for _E_VISIBLE.
+        # 3b. Student detail redacts all scores, trajectory, band-claim prose, and instructor_note for _E_HIDDEN.
         r_det_hidden = client.get(f"/api/writing/my-essays/{_E_HIDDEN}", headers=_STUDENT_AUTH)
         assert r_det_hidden.status_code == 200
         det_hidden = r_det_hidden.json()
@@ -309,8 +374,13 @@ def test_bulk_mark_delivered_hide_subbands_round_trip_across_all_student_surface
         fj_hidden = det_hidden["feedback"]["feedback_json"]
         assert "overallBandScore" not in fj_hidden
         assert "criteriaFeedback" not in fj_hidden
-        assert fj_hidden["overallBandScoreSummary"] == "Qualitative summary hidden scores"
+        assert "bandTrajectoryAnalysis" not in fj_hidden
+        assert fj_hidden["overallBandScoreSummary"] == "Lập luận rõ ý, cần đa dạng từ vựng."
+        assert fj_hidden["keyTakeaways"]["strengths"] == ["Lập luận sắc nét."]
+        assert det_hidden["instructor_note"] == "Em lập luận rõ ý."
+        assert "7.5" not in json.dumps(det_hidden, ensure_ascii=False)
 
+        # Control: _E_VISIBLE keeps scores, trajectory, and instructor_note.
         r_det_visible = client.get(f"/api/writing/my-essays/{_E_VISIBLE}", headers=_STUDENT_AUTH)
         assert r_det_visible.status_code == 200
         det_visible = r_det_visible.json()
@@ -318,18 +388,20 @@ def test_bulk_mark_delivered_hide_subbands_round_trip_across_all_student_surface
         assert det_visible["feedback"]["overall_band_score"] == 6.5
         assert det_visible["feedback"]["band_lexical_resource"] == 6.0
         assert "criteriaFeedback" in det_visible["feedback"]["feedback_json"]
+        assert det_visible["feedback"]["feedback_json"]["bandTrajectoryAnalysis"]["current_band"] == 6.5
+        assert det_visible["instructor_note"] == "Em viết tốt. Bài đạt band 6.5."
 
         # Unreviewed essay stays gated (403 on export, feedback=None on detail).
         r_det_graded = client.get(f"/api/writing/my-essays/{_E_GRADED}", headers=_STUDENT_AUTH)
         assert r_det_graded.status_code == 200
         assert r_det_graded.json()["feedback"] is None
 
-        # 3c. Student Word exports honour hide_subbands; unreviewed essay returns 403.
+        # 3c. Student Word exports via real get_essay_render_context strip scores & band claims when hide_subbands=True.
         r_docx_hidden = client.get(f"/api/writing/my-essays/{_E_HIDDEN}/export.docx", headers=_STUDENT_AUTH)
         assert r_docx_hidden.status_code == 200
         hidden_text = _docx_all_text(r_docx_hidden.content)
-        assert "Qualitative summary hidden scores" in hidden_text
-        assert "Strength for Qualitative summary hidden scores" in hidden_text
+        assert "Lập luận rõ ý, cần đa dạng từ vựng." in hidden_text
+        assert "Lập luận sắc nét." in hidden_text
         assert "7.5" not in hidden_text
         assert "9" not in hidden_text
         assert "Criteria Breakdown" not in hidden_text

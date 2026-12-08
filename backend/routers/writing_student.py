@@ -504,26 +504,48 @@ _FEEDBACK_INTERNAL_COLS = ("version", "source", "parent_version", "provenance")
 # K-D52-S084: feedback_json keys that carry scores the "Ẩn điểm" flag hides
 # (the criteria section is already hidden by the result page; the overall key
 # is not rendered by it).
-_HIDDEN_SCORE_JSON_KEYS = ("criteriaFeedback", "overallBandScore")
+_HIDDEN_SCORE_JSON_KEYS = ("criteriaFeedback", "overallBandScore", "bandTrajectoryAnalysis")
+_EXTRA_PROSE_REDACT_KEYS = (
+    "mistakeAnalysis",
+    "recurringPatterns",
+    "ideaDevelopmentAnalysis",
+    "coherenceAnalysis",
+    "counterargumentAnalysis",
+    "lexicalAnalysis",
+    "sentenceStructureAnalysis",
+    "aiContentAnalysis",
+)
 
 
-def _redact_hidden_scores(row: dict) -> None:
-    """Strip every score from a feedback row for an essay delivered with hide_subbands.
+def _redact_hidden_scores(row: dict) -> dict:
+    """Strip every score and band claim from a feedback row for hide_subbands.
 
-    The flag used to be honoured only by the browser (and the .docx export), so
-    the API still handed the overall band and the 4 criterion bands to a student
-    who opened devtools. Redacting server-side makes the hide real on the
-    detail surface; `band_source` is derived before this runs and is unaffected.
+    Reuses essay_service._redact_feedback_scores + _strip_band_claims +
+    _redact_prose_tree so numeric columns, overallBandScore, criteriaFeedback,
+    bandTrajectoryAnalysis, and score-bearing prose (e.g. 'Bài viết đạt band 7.5')
+    cannot leak through the student detail API while qualitative advice stays intact.
     """
+    redacted = essay_service._redact_feedback_scores(row)
     for col in _BAND_COLS:
-        if col in row:
-            row[col] = None
-    feedback_json = row.get("feedback_json")
-    if isinstance(feedback_json, dict):
-        row["feedback_json"] = {
-            key: value for key, value in feedback_json.items()
-            if key not in _HIDDEN_SCORE_JSON_KEYS
-        }
+        if col in redacted:
+            redacted[col] = None
+    fj = redacted.get("feedback_json")
+    orig_fj = row.get("feedback_json") if isinstance(row.get("feedback_json"), dict) else {}
+    if isinstance(fj, dict):
+        for key in _HIDDEN_SCORE_JSON_KEYS:
+            fj.pop(key, None)
+        cleaned_summary = essay_service._strip_band_claims(
+            orig_fj.get("overallBandScoreSummary"),
+            empty_fallback="",
+        )
+        if cleaned_summary:
+            fj["overallBandScoreSummary"] = cleaned_summary
+        else:
+            fj.pop("overallBandScoreSummary", None)
+        for prose_key in _EXTRA_PROSE_REDACT_KEYS:
+            if fj.get(prose_key) is not None:
+                fj[prose_key] = essay_service._redact_prose_tree(fj[prose_key])
+    return redacted
 
 
 class MyEssayFeedbackOut(BaseModel):
@@ -759,7 +781,7 @@ async def get_my_essay(
                     row.pop(col, None)
                 row["band_source"] = band_source
                 if essay.get("hide_subbands"):
-                    _redact_hidden_scores(row)
+                    row = _redact_hidden_scores(row)
             feedback = row
         except Exception as e:
             # Feedback fetch failure shouldn't 500 the whole essay
@@ -787,9 +809,10 @@ async def get_my_essay(
                 .execute()
             )
             if note_result.data:
-                instructor_note = (
-                    note_result.data[0].get("instructor_note") or None
-                )
+                raw_note = note_result.data[0].get("instructor_note") or None
+                if raw_note and essay.get("hide_subbands"):
+                    raw_note = essay_service._strip_band_claims(raw_note, empty_fallback="") or None
+                instructor_note = raw_note
         except Exception as e:
             logger.warning(
                 "[writing-student] note fetch failed essay=%s: %s",
