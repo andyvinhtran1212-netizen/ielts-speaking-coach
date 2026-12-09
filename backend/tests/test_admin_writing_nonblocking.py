@@ -226,14 +226,18 @@ class _AssignmentStore:
 
         class Query:
             def __init__(self):
-                self.filters = {}
+                self.filters = []
                 self.patch = None
 
             def select(self, columns): return self
             def limit(self, count): return self
 
             def eq(self, column, value):
-                self.filters[column] = value
+                self.filters.append((column, {value}))
+                return self
+
+            def in_(self, column, values):
+                self.filters.append((column, set(values)))
                 return self
 
             def update(self, patch):
@@ -243,7 +247,7 @@ class _AssignmentStore:
             def execute(self):
                 with store.lock:
                     matches = store.row is not None and all(
-                        store.row.get(key) == value for key, value in self.filters.items()
+                        store.row.get(key) in allowed for key, allowed in self.filters
                     )
                     if self.patch is not None and matches:
                         store.row.update(self.patch)
