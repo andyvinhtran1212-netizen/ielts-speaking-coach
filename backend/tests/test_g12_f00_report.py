@@ -450,3 +450,38 @@ def test_cli_help_succeeds_without_supabase_url():
     )
     assert proc.returncode == 0, proc.stderr
     assert "G12-F00" in proc.stdout
+
+
+def test_build_report_loads_env_before_importing_database(monkeypatch):
+    import builtins
+    import types
+
+    events: list[str] = []
+    fake_db = _FakeConn({})
+
+    monkeypatch.setattr(rg, "supabase_admin", None)
+    for mod_name in ("database", "services.essay_service", "services.writing_score_pairs"):
+        monkeypatch.delitem(sys.modules, mod_name, raising=False)
+
+    monkeypatch.setattr(rg._script_env, "load_env", lambda: events.append("load_env"))
+
+    real_import = builtins.__import__
+
+    def tracking_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "database" and "database" not in sys.modules:
+            events.append("database_import")
+            mod = types.ModuleType("database")
+            mod.supabase_admin = fake_db
+            sys.modules["database"] = mod
+            return mod
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", tracking_import)
+
+    summary = rg.build_report(cohort_ids=["c-empty"], now=datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc))
+    assert summary.cohorts_matched == 1
+    assert summary.total.submitted_count == 0
+    assert events.index("load_env") < events.index("database_import")
+    assert "Asia/Ho_Chi_Minh next-day 00:00" in summary.notes
+    assert "pre-window open essays" in summary.notes
+    assert "Note:" in rg.format_report(summary)

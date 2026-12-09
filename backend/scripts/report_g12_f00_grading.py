@@ -69,6 +69,12 @@ class WeekStats:
     mean_grading_minutes: float | None = None
 
 
+_REPORT_NOTES = (
+    "Date-only --until uses exclusive Asia/Ho_Chi_Minh next-day 00:00 (UTC-converted); "
+    "ALL pending/open-wait stats include pre-window open essays."
+)
+
+
 @dataclass
 class GradingReportSummary:
     cohort_filter: str
@@ -79,6 +85,7 @@ class GradingReportSummary:
     generated_at: str
     total: WeekStats
     weeks: list[WeekStats] = field(default_factory=list)
+    notes: str = _REPORT_NOTES
 
 
 def _default_conn() -> Any:
@@ -350,10 +357,9 @@ def build_report(
     now: datetime | None = None,
 ) -> GradingReportSummary:
     """Compute a read-only, zero-PII weekly grading report."""
+    db = conn if conn is not None else _default_conn()
     from services.essay_service import _compute_review_timing
     from services.writing_score_pairs import parse_utc_datetime
-
-    db = conn if conn is not None else _default_conn()
     now_dt = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     since_dt = parse_since(since, now=now_dt)
     until_dt, until_exclusive = parse_until(until, now=now_dt)
@@ -518,6 +524,7 @@ def format_report(summary: GradingReportSummary) -> str:
         f"G12-F00 Weekly Grading Report (filter={summary.cohort_filter}, "
         f"cohorts={summary.cohorts_matched}, since={summary.since or 'ALL'}, "
         f"until={summary.until or 'NOW'}, sla<={summary.sla_hours:g}h)",
+        f"Note: {summary.notes}",
         "Week     | Deliv/Subm/Wait | Median(h) | Longest Deliv      | "
         "Longest Open       | SLA OnTime | Grading Min (med/total)",
         "-" * 112,
@@ -563,12 +570,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--since",
         default="28d",
-        help="Window start (e.g. 7d, 28d, 2026-12-01, or 'all'). Default: 28d.",
+        help=(
+            "Window start (e.g. 7d, 28d, 2026-12-01, or 'all'). "
+            "ALL.pending_count and longest_open_wait_* also include pre-window open essays. Default: 28d."
+        ),
     )
     parser.add_argument(
         "--until",
         default=None,
-        help="Optional window end (ISO date/datetime).",
+        help=(
+            "Optional window end (ISO datetime inclusive, or YYYY-MM-DD treated as "
+            "exclusive Asia/Ho_Chi_Minh next-day 00:00)."
+        ),
     )
     parser.add_argument(
         "--sla-hours",
