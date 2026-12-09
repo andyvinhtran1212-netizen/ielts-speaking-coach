@@ -155,7 +155,15 @@ describe('home stats — loading placeholder (not a misleading 0)', () => {
     );
     try {
       const win = dom.window;
-      win.api = { get: async () => ({ has_class: false }) };
+      win.api = {
+        get: async (url) => {
+          if (url === '/api/student/home-summary') {
+            return { student: { name: 'Lan' }, totals: { speaking_sessions: 0, writing_essays: 0 }, skills: {} };
+          }
+          if (url === '/api/student/permissions') return { writing: true };
+          return { has_class: false };
+        },
+      };
       const sandbox = { window: win, document: win.document, setTimeout, clearTimeout, console };
       vm.createContext(sandbox);
       vm.runInContext(JS, sandbox);
