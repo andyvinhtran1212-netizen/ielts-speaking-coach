@@ -50,6 +50,7 @@ function PublicRedirectNoticeLine() {
   return (
     <div style={{ marginBottom: 'var(--av2-space-5)' }}>
       <Notice
+        className="av-redirect-notice"
         kind="info"
         action={<Button type="button" variant="text" size="sm" onClick={close}>Đóng</Button>}
       >

@@ -242,6 +242,10 @@ describe('K-D52-S062: (public-content) uses LibraryFrame instead of <aver-chrome
     expect(screen.getAllByRole('main')).toHaveLength(1);
     expect(view.container.querySelector('aver-chrome')).toBeNull();
     expect(screen.getByRole('navigation', { name: 'Mục chính' })).toBeTruthy();
+    const noticeBanner = view.container.querySelector('.av-redirect-notice[role="status"]');
+    expect(noticeBanner?.textContent).toContain(
+      'Liên kết bạn vừa mở chưa đủ thông tin nên bạn được đưa về Grammar Wiki.',
+    );
     const notices = screen.getAllByText(
       /Liên kết bạn vừa mở chưa đủ thông tin nên bạn được đưa về Grammar Wiki\./,
     );
