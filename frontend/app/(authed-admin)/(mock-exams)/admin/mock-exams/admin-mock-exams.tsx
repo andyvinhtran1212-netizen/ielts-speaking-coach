@@ -64,12 +64,12 @@ export function AdminMockExams() {
     try {
       const normalized = normalizeExamList(await window.api.get<unknown>('/admin/mock-exams'));
       if (request !== requestRef.current || accountRef.current !== account) return false;
-      if (!normalized) throw new Error('Danh sách đề thi sai contract.');
+      if (!normalized) throw new Error('Danh sách đề thi không đúng định dạng.');
       const nextExams = normalized.rows as Exam[];
       const published = nextExams.filter((row) => row.status === 'published');
       const progressResults = await Promise.allSettled(published.map(async (row) => {
         const value = normalizeProgress(await window.api.get<unknown>(`/admin/mock-exams/${encodeURIComponent(row.id)}/section-progress`));
-        if (!value) throw new Error(`progress ${row.code || row.id} sai contract`);
+        if (!value) throw new Error(`tiến độ ${row.code || row.id} không đúng định dạng`);
         return [row.id, value] as const;
       }));
       if (request !== requestRef.current || accountRef.current !== account) return false;
@@ -82,12 +82,12 @@ export function AdminMockExams() {
       setExams(nextExams);
       examsRef.current = nextExams;
       setProgress(progressMap);
-      setProgressWarning(failedProgress ? `${failedProgress} đề published không tải được tiến độ; không chuyển phần từ snapshot thiếu.` : null);
-      setExamContractWarning(normalized.malformedCount ? `${normalized.malformedCount} đề sai contract/duplicate đã bị loại khỏi màn hình.` : null);
+      setProgressWarning(failedProgress ? `${failedProgress} đề đã phát hành không tải được tiến độ; không chuyển phần khi thiếu dữ liệu.` : null);
+      setExamContractWarning(normalized.malformedCount ? `${normalized.malformedCount} đề sai định dạng hoặc trùng mã đã bị loại khỏi màn hình.` : null);
       return true;
     } catch (caught) {
       if (request === requestRef.current && accountRef.current === account) {
-        setNotice({ kind: 'error', message: `${examsRef.current.length ? 'Không làm mới được; đang giữ snapshot cũ. ' : ''}${messageOf(caught)}` });
+        setNotice({ kind: 'error', message: `${examsRef.current.length ? 'Không làm mới được; đang giữ dữ liệu cũ. ' : ''}${messageOf(caught)}` });
       }
       return false;
     } finally {
@@ -105,7 +105,7 @@ export function AdminMockExams() {
       try {
         const data = await getAdminCohorts({ isActive: true });
         const source = (data as { cohorts?: unknown }).cohorts;
-        if (!Array.isArray(source) || !source.every((row) => row && typeof row.id === 'string')) throw new Error('Danh sách lớp sai contract');
+        if (!Array.isArray(source) || !source.every((row) => row && typeof row.id === 'string')) throw new Error('Danh sách lớp không đúng định dạng');
         rows = source as Picker[];
       } catch (caught) {
         if (!dead && accountRef.current === account) setCohortWarning(`Không tải được lớp: ${messageOf(caught)}. Không tạo đề cho tới khi tải lại đủ.`);
@@ -153,10 +153,10 @@ export function AdminMockExams() {
         return false;
       }
       if (postcondition()) {
-        setNotice({ kind: 'success', message: operationError ? `${success} Phản hồi ban đầu bị gián đoạn nhưng trạng thái backend đã xác nhận.` : success });
+        setNotice({ kind: 'success', message: operationError ? `${success} Phản hồi ban đầu bị gián đoạn nhưng trạng thái máy chủ đã xác nhận.` : success });
         return true;
       }
-      setNotice({ kind: 'error', message: operationError ? messageOf(operationError) : 'Backend không xác nhận thay đổi vừa yêu cầu.' });
+      setNotice({ kind: 'error', message: operationError ? messageOf(operationError) : 'Máy chủ không xác nhận thay đổi vừa yêu cầu.' });
       return false;
     } finally { setBusyKey(''); }
   };
@@ -171,17 +171,17 @@ export function AdminMockExams() {
     try {
       try {
         const ack = normalizeExam(await window.api.post<unknown>('/admin/mock-exams', payload));
-        if (!ack || ack.code !== code) throw new Error('ACK tạo đề không khớp mã đề yêu cầu.');
+        if (!ack || ack.code !== code) throw new Error('Xác nhận tạo đề không khớp mã đề yêu cầu.');
         ackId = ack.id;
       } catch (caught) { operationError = caught; }
       const reconciled = await loadExams(false, true);
       if (!reconciled) {
-        setNotice({ kind: 'error', message: 'Lệnh tạo có thể đã được ghi nhưng chưa xác nhận được backend. Không bấm tạo lại; tải lại trang và tìm theo mã đề.' });
+        setNotice({ kind: 'error', message: 'Lệnh tạo có thể đã được ghi nhưng chưa xác nhận được từ máy chủ. Không bấm tạo lại; tải lại trang và tìm theo mã đề.' });
         return false;
       }
       const created = examsRef.current.find((row) => (ackId && row.id === ackId) || (!before.has(row.id) && row.code === code));
       if (!created) {
-        setNotice({ kind: 'error', message: operationError ? messageOf(operationError) : 'Backend không trả lại đề vừa tạo trong danh sách canonical.' });
+        setNotice({ kind: 'error', message: operationError ? messageOf(operationError) : 'Máy chủ không trả lại đề vừa tạo trong danh sách chuẩn.' });
         return false;
       }
       setNotice({ kind: 'success', message: operationError ? `Đã xác nhận ${created.code} được tạo dù phản hồi ban đầu bị gián đoạn.` : 'Đã tạo đề nháp từ dữ liệu backend.' });
@@ -233,9 +233,9 @@ export function AdminMockExams() {
   return (
     <main className={`mex-shell${embedded ? ' is-embedded' : ''}`}>
       {!embedded && <>
-        <header className="mex-hero"><div><p className="mex-kicker">Mock Test · Soạn & giao đề</p><h1>Quản lý đề thi</h1><p>Tạo bản nháp, gắn nội dung, giao đúng lớp và chuyển đề sang phòng thi live.</p></div><div className="mex-card-actions"><a className="adm-btn-secondary" href="/admin/mock-exams/corrections">Correction performance</a><a className="adm-btn-secondary" href="/admin/mock-tests">Trung tâm vận hành</a></div></header>
+        <header className="mex-hero"><div><p className="mex-kicker">Mock Test · Soạn & giao đề</p><h1>Quản lý đề thi</h1><p>Tạo bản nháp, gắn nội dung, giao đúng lớp và chuyển đề sang phòng thi trực tiếp.</p></div><div className="mex-card-actions"><a className="adm-btn-secondary" href="/admin/mock-exams/corrections">Hiệu quả chữa bài</a><a className="adm-btn-secondary" href="/admin/mock-tests">Trung tâm vận hành</a></div></header>
         <section className="mex-overview" aria-label="Tổng quan quản lý đề"><div><span>Tổng đề</span><strong>{exams.length}</strong></div><div><span>Đang soạn</span><strong>{examCounts.drafts}</strong></div><div><span>Đã publish</span><strong>{examCounts.published}</strong></div><div className={examCounts.open ? 'is-live' : ''}><span>Phòng đang mở</span><strong>{examCounts.open}</strong></div><div><span>Đề test lại</span><strong>{examCounts.retakes}</strong></div></section>
-        <nav className="aop-workflow" aria-label="Quy trình vận hành đề thi"><div className="aop-workflow__step is-current"><b>01</b><span><strong>Soạn đề</strong><small>Nội dung & thời lượng</small></span></div><div className="aop-workflow__step is-current"><b>02</b><span><strong>Giao đề</strong><small>Publish & gán lớp</small></span></div><div className="aop-workflow__step"><b>03</b><span><strong>Phòng live</strong><small>Mở phần & theo dõi</small></span></div><div className="aop-workflow__step"><b>04</b><span><strong>Thu bài</strong><small>Sweep & đối chiếu</small></span></div><div className="aop-workflow__step"><b>05</b><span><strong>Chấm nháp</strong><small>Nhận hồ sơ & chốt band</small></span></div><div className="aop-workflow__step"><b>06</b><span><strong>Trả kết quả</strong><small>Công bố canonical</small></span></div></nav>
+        <nav className="aop-workflow" aria-label="Quy trình vận hành đề thi"><div className="aop-workflow__step is-current"><b>01</b><span><strong>Soạn đề</strong><small>Nội dung & thời lượng</small></span></div><div className="aop-workflow__step is-current"><b>02</b><span><strong>Giao đề</strong><small>Publish & gán lớp</small></span></div><div className="aop-workflow__step"><b>03</b><span><strong>Phòng trực tiếp</strong><small>Mở phần & theo dõi</small></span></div><div className="aop-workflow__step"><b>04</b><span><strong>Thu bài</strong><small>Thu bài & đối chiếu</small></span></div><div className="aop-workflow__step"><b>05</b><span><strong>Chấm nháp</strong><small>Nhận hồ sơ & chốt band</small></span></div><div className="aop-workflow__step"><b>06</b><span><strong>Trả kết quả</strong><small>Công bố kết quả chuẩn</small></span></div></nav>
       </>}
       {notice && <div className={`mex-alert is-${notice.kind}`} role={notice.kind === 'success' ? 'status' : 'alert'}>{notice.message}</div>}
       {examContractWarning && <div className="mex-alert is-warning" role="alert">{examContractWarning}</div>}
@@ -255,7 +255,7 @@ export function AdminMockExams() {
           <div className="mex-workspace-toolbar"><button className="adm-btn-secondary" type="button" onClick={() => setCreating(false)}>← Về danh sách đề</button></div>
           <ExamCreateForm key={profile.id} cohorts={cohorts} disabled={busyKey === 'create' || !cohortsReady || Boolean(cohortWarning)} onCreate={async (payload) => { const created = await create(payload); if (created) setCreating(false); return created; }} onError={(message) => setNotice({ kind: 'error', message })} />
         </> : <section className="mex-list-section">
-        <div className="mex-section-head"><div><p className="mex-kicker">Đề đã tạo</p><h2>Đề Mock Test</h2><p className="mex-section-copy">Publish, giao lớp và chuyển đề sang phòng thi từ danh sách canonical.</p></div><div className="mex-card-actions"><button className="adm-btn-secondary" type="button" onClick={() => void loadExams()} disabled={loading}>Tải lại</button><button className="adm-btn-primary" type="button" onClick={() => setCreating(true)}>Tạo đề mới</button></div></div>
+        <div className="mex-section-head"><div><p className="mex-kicker">Đề đã tạo</p><h2>Đề Mock Test</h2><p className="mex-section-copy">Publish, giao lớp và chuyển đề sang phòng thi từ danh sách chuẩn.</p></div><div className="mex-card-actions"><button className="adm-btn-secondary" type="button" onClick={() => void loadExams()} disabled={loading}>Tải lại</button><button className="adm-btn-primary" type="button" onClick={() => setCreating(true)}>Tạo đề mới</button></div></div>
         {loading && !exams.length ? <div className="mex-empty" role="status">Đang tải danh sách đề…</div> : !exams.length ? <div className="mex-empty">Chưa có đề nào.</div> : <div className="mex-exam-grid">{exams.map((exam) => {
           const snapshot = progress[exam.id];
           const active = snapshot?.activeSection || exam.activeSection;
