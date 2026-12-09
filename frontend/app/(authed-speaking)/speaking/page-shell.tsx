@@ -98,7 +98,7 @@ export function SpeakingShell() {
             <div className="ds-empty-icon">🎙️</div>
             <p className="ds-empty-title">Bắt đầu buổi học đầu tiên</p>
             <p className="ds-empty-sub">Hoàn thành ít nhất một buổi luyện để xem thống kê và biểu đồ tiến độ.</p>
-            <button id="dash-empty-start" className="btn-start text-white text-sm font-semibold px-5 py-2.5 rounded-xl">Luyện tập ngay →</button>
+            <button id="dash-empty-start" type="button" className="btn-start text-white text-sm font-semibold px-5 py-2.5 rounded-xl">Mở chế độ Luyện tập →</button>
           </div>
 
           {/* ── PART 1.5: Charts ──────────────────────────────────── */}
@@ -293,8 +293,8 @@ export function SpeakingShell() {
                 <div className="ds-empty-icon">📭</div>
                 <p className="ds-empty-title">Bạn chưa có buổi luyện nào.</p>
                 <p className="ds-empty-sub">Hoàn thành buổi luyện đầu tiên để theo dõi tiến độ.</p>
-                <button id="grammar-cta-start" className="btn-start text-white text-sm font-semibold px-6 py-2.5 rounded-xl">
-                  Bắt đầu ngay →
+                <button id="history-empty-start" type="button" className="btn-start text-white text-sm font-semibold px-6 py-2.5 rounded-xl">
+                  Chọn chủ đề Part 1 →
                 </button>
               </div>
 
