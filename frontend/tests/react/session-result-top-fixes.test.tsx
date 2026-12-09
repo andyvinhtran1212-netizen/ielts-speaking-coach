@@ -273,13 +273,14 @@ it('renders purged 1/3 session banner and retained card band cleanly without fal
   }
 });
 
-it('renders retained Band on scored "{}" feedback card and reserves "Chưa có câu trả lời" for missing rows', async () => {
+it('renders retained Band on scored "{}" feedback card and neutral empty-feedback copy without test-mode mislabeling', async () => {
   api.session = session(
     [
       { id: 'r-q1', question_id: 'q1', grading_status: 'completed', overall_band: 6, final_band_p: null, feedback: '{}' },
       { id: 'r-q2', question_id: 'q2', grading_status: 'completed', overall_band: null, final_band_p: null, feedback: '{}' },
     ],
     {
+      mode: 'practice',
       status: 'completed',
       overall_band: 6,
       questions: ['q1', 'q2', 'q3'].map((id, idx) => ({
@@ -296,10 +297,20 @@ it('renders retained Band on scored "{}" feedback card and reserves "Chưa có c
   expect(within(q1Card).getByText(/Band:\s*6\.0/)).toBeTruthy();
   expect(within(q1Card).queryByText('Chưa có câu trả lời')).toBeNull();
   expect(within(q1Card).queryByText('Chấm điểm không thành công')).toBeNull();
+  const q1Button = within(q1Card).getByRole('button');
+  fireEvent.click(q1Button);
+  expect(q1Button.getAttribute('aria-expanded')).toBe('true');
+  expect(within(q1Card).getByText('Chưa có nhận xét chi tiết cho câu trả lời này.')).toBeTruthy();
+  expect(within(q1Card).queryByText(/Chế độ thi thử/)).toBeNull();
 
   const q2Card = screen.getByText('Q2').closest('.card') as HTMLElement;
   expect(within(q2Card).getByText('Đã ghi nhận câu trả lời')).toBeTruthy();
   expect(within(q2Card).queryByText('Chưa có câu trả lời')).toBeNull();
+  const q2Button = within(q2Card).getByRole('button');
+  fireEvent.click(q2Button);
+  expect(q2Button.getAttribute('aria-expanded')).toBe('true');
+  expect(within(q2Card).getByText('Chưa có nhận xét chi tiết cho câu trả lời này.')).toBeTruthy();
+  expect(within(q2Card).queryByText(/Chế độ thi thử/)).toBeNull();
 
   const q3Card = screen.getByText('Q3').closest('.card') as HTMLElement;
   expect(within(q3Card).getByText('Chưa có câu trả lời')).toBeTruthy();

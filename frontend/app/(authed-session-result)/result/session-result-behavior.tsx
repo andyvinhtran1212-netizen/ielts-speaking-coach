@@ -819,6 +819,27 @@ function Pronunciation({ response }: { response: any }) {
   );
 }
 
+const hasTextValue = (val: unknown) => (typeof val === 'string' ? val.trim().length > 0 : Boolean(val));
+const hasArrayItems = (val: unknown) => Array.isArray(val) && val.length > 0;
+
+function hasDetailedFeedback(feedback: any): boolean {
+  if (!feedback || typeof feedback !== 'object') return false;
+  return Boolean(
+    hasTextValue(feedback.fc_feedback)
+    || hasTextValue(feedback.lr_feedback)
+    || hasTextValue(feedback.gra_feedback)
+    || hasTextValue(feedback.p_feedback)
+    || hasArrayItems(feedback.strengths)
+    || hasArrayItems(feedback.improvements)
+    || hasTextValue(feedback.improved_response)
+    || hasArrayItems(feedback.grammar_issues)
+    || hasArrayItems(feedback.vocabulary_issues)
+    || hasArrayItems(feedback.pronunciation_issues)
+    || hasArrayItems(feedback.corrections)
+    || hasTextValue(feedback.sample_answer),
+  );
+}
+
 function QuestionFeedback({ card }: { card: any }) {
   const feedback = card.feedback;
   return (
@@ -859,7 +880,7 @@ function QuestionFeedback({ card }: { card: any }) {
             </div>
           ) : null}
         </>
-      ) : feedback ? (
+      ) : hasDetailedFeedback(feedback) ? (
         <>
           <p className="text-xs italic mb-2" style={{ color: 'var(--av-text-secondary)' }}>
             Chế độ thi thử — chấm theo 4 tiêu chí IELTS (Fluency &amp; Coherence, Lexical, Grammar, Phát âm).
@@ -886,6 +907,10 @@ function QuestionFeedback({ card }: { card: any }) {
             </div>
           ) : null}
         </>
+      ) : feedback ? (
+        <p className="text-sm italic" style={{ color: 'var(--av-text-secondary)' }}>
+          Chưa có nhận xét chi tiết cho câu trả lời này.
+        </p>
       ) : null}
       <Pronunciation response={card.response} />
     </>
