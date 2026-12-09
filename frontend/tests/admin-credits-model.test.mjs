@@ -4,7 +4,6 @@ import test from 'node:test';
 
 import {
   FIND_LEARNER_HREF,
-  ISSUE_CODES_HREF,
   LOW_CREDITS_HREF,
   OTHER_LABEL,
   adjustDraft,
@@ -96,9 +95,8 @@ test('adjust validation: course in force, positive integer, reason of 10+ charac
   assert.match(sub.confirmText, /^Trừ 5 lượt khỏi khoá/);
 });
 
-test('credit destination constants point to learner search and activation codes, never /admin/classes', () => {
+test('credit destination constants point to learner search and low-credits directory, never /admin/classes', () => {
   assert.equal(FIND_LEARNER_HREF, '#cr-search');
-  assert.equal(ISSUE_CODES_HREF, '/admin/users');
   assert.equal(LOW_CREDITS_HREF, '/admin/learners?attention=low_credits');
 });
 

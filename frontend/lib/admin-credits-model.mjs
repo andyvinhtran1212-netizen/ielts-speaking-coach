@@ -9,9 +9,8 @@ export const REASON_MAX = 500;
 export const DELTA_MAX = 100000;
 export const OTHER_LABEL = 'Điều chỉnh khác';
 export const LOW_CREDITS_HREF = '/admin/learners?attention=low_credits';
-/** K-D52-S029: `/admin/classes` has no credit-grant workflow; link to the in-page search and `/admin/users` activation codes. */
+/** K-D52-S029: `/admin/classes` has no credit-grant workflow; point to the in-page learner search. */
 export const FIND_LEARNER_HREF = '#cr-search';
-export const ISSUE_CODES_HREF = '/admin/users';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

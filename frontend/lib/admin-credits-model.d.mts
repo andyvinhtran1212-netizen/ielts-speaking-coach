@@ -7,7 +7,6 @@ export declare const DELTA_MAX: number;
 export declare const OTHER_LABEL: string;
 export declare const LOW_CREDITS_HREF: string;
 export declare const FIND_LEARNER_HREF: string;
-export declare const ISSUE_CODES_HREF: string;
 
 export type BalanceCard = {
   key: string;

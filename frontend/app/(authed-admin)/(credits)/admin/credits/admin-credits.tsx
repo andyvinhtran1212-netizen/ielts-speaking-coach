@@ -22,7 +22,6 @@ import {
 import {
   FIND_LEARNER_HREF,
   HISTORY_PAGE_SIZE,
-  ISSUE_CODES_HREF,
   LOW_CREDITS_HREF,
   REASON_MAX,
   REASON_MIN,
@@ -189,11 +188,10 @@ export function AdminCredits() {
       <header className="cr-header">
         <div>
           <h1>Lượt AI</h1>
-          <p className="subtitle">Sổ lượt chấm AI theo từng khoá: một kho chung cho Writing và Speaking. Sổ chỉ ghi thêm; muốn sửa thì tìm học viên bên dưới để ghi dòng điều chỉnh, hoặc tạo mã kích hoạt có lượt.</p>
+          <p className="subtitle">Sổ lượt chấm AI theo từng khoá: một kho chung cho Writing và Speaking. Sổ chỉ ghi thêm; tìm học viên bên dưới để xem số dư và ghi dòng điều chỉnh.</p>
         </div>
         <div className="cr-header__actions">
           <a className="adm-btn-secondary" href={FIND_LEARNER_HREF}>Tìm học viên để điều chỉnh lượt</a>
-          <a className="adm-btn-secondary" href={ISSUE_CODES_HREF}>Tạo mã kích hoạt có lượt AI</a>
         </div>
       </header>
 
