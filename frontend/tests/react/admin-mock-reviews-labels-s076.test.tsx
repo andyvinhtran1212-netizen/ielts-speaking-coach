@@ -56,6 +56,7 @@ describe('K-D52-S076-MOCK-REVIEWS-LABELS — localized AdminMockReviews batch/re
     expect(screen.getByText(/Xác nhận bước đầu thành công nhưng dữ liệu đọc lại chưa xác nhận\./)).toBeTruthy();
     expect(screen.getByText(/Máy chủ không trả kết quả cho lượt thi này\./)).toBeTruthy();
 
+    fireEvent.click(screen.getByLabelText('Chọn Học viên 1'));
     fireEvent.click(screen.getByRole('button', { name: 'Đưa vào hàng chấm' }));
     expect(await screen.findByText('Đã xếp 1 bài viết vào hàng chấm · bỏ qua 0 đã xử lý · 0 bài quá ngắn · 0 lượt test lại.')).toBeTruthy();
 
@@ -92,6 +93,8 @@ describe('K-D52-S076-MOCK-REVIEWS-LABELS — localized AdminMockReviews batch/re
     expect(await screen.findByText('Máy chủ có thể đã ghi đợt xử lý nhưng chưa đọc lại được trạng thái chuẩn. Không bấm lại; tải lại để đối chiếu.')).toBeTruthy();
 
     failRoster = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại bảng lớp' }));
+    fireEvent.click(await screen.findByLabelText('Chọn Học viên 1'));
     fireEvent.click(screen.getByRole('button', { name: 'Nhận bài (1)' }));
     expect(await screen.findByText('Batch failed. Đã đọc lại bảng lớp chuẩn; không tự gửi lại hàng loạt.')).toBeTruthy();
     expect(screen.queryByText(/ghi batch|bảng canonical|gửi lại batch/)).toBeNull();
