@@ -1816,14 +1816,14 @@
   // path fires when the user beats the client-side hint (e.g. timer
   // skew, Chrome < 115 MediaRecorder clock issues).
   function _handleAudioTooShort(detail) {
-    var msg =
-      'Bản ghi quá ngắn cho Part ' + detail.part + ' (' +
-      Number(detail.duration_seconds).toFixed(1) + 's < ' +
-      detail.min_seconds + 's tối thiểu). Hãy ghi lại với câu trả lời dài hơn.';
-    // Part 2 has a different state machine (p2a → p2b → p2c) with no
-    // "recorded" intermediate sub-state, so the only safe re-entry
-    // point is the cue-card screen. The blob is discarded; the user
-    // restarts the full P2 cycle.
+    function _formatShortDuration(totalSeconds) {
+      var secs = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+      var mins = Math.floor(secs / 60);
+      var rem = secs % 60;
+      if (mins > 0 && rem > 0) return mins + ' phút ' + (rem < 10 ? '0' + rem : rem) + ' giây';
+      if (mins > 0) return mins + ' phút';
+      return rem + ' giây';
+    }
     var part = _sessionData ? _sessionData.part : null;
     if (part === 2) {
       _clearP2SubmissionRetry();
@@ -1831,12 +1831,24 @@
       showState('p2a');
       // Exam room (EXAMSPEAK-0072 FR-005): the reason stays on the page.
       if (_roomTooShort('part2', 2, detail.duration_seconds, detail.min_seconds)) return;
-      // p2a has no inline error region — surface via alert as a stopgap.
-      // (A proper inline banner is a Phase B follow-up; the hard floor
-      // is rare enough on a full 2-min P2 attempt that this is fine.)
-      try { window.alert(msg); } catch (_) {}
+      var minP2Sec = Math.max(0, Math.ceil(Number(detail.min_seconds)
+        || (typeof MIN_RECORD_SEC !== 'undefined' && MIN_RECORD_SEC[2]) || 0));
+      var p2Msg = 'Lần trước bạn nói ' + _formatShortDuration(detail.duration_seconds)
+        + ', chưa đủ ' + _formatShortDuration(minP2Sec)
+        + ' nên chưa chấm. Thử lại: bạn có thể ghi ý chính trong 1 phút chuẩn bị.';
+      if (!(typeof _updateNativeView === 'function' && _updateNativeView('part2', { tooShortMessage: p2Msg }))) {
+        var shortEl = typeof document !== 'undefined' ? document.querySelector('[data-p2a-too-short-msg]') : null;
+        if (shortEl) {
+          shortEl.textContent = p2Msg;
+          shortEl.style.display = '';
+        }
+      }
       return;
     }
+    var msg =
+      'Bản ghi quá ngắn cho Part ' + detail.part + ' (' +
+      Number(detail.duration_seconds).toFixed(1) + 's < ' +
+      detail.min_seconds + 's tối thiểu). Hãy ghi lại với câu trả lời dài hơn.';
     // Practice mode P1/P3: snap back to the recorder screen ('prep') with
     // the recorded sub-state still showing the original blob + playback.
     // Submit stays disabled because _renderRecordedLengthHint will
@@ -3673,6 +3685,9 @@
   var _p2RetryPlaybackUrl = null;
   var _p2RetryQuestionId = null;
   var _p2NotesRevision = 0;
+  var _p2SpeakingStartedAt = null;
+  var _p2EarlyStopDialogOpen = false;
+  var _p2DiscardRequested = false;
 
   function _clearP2SubmissionRetry() {
     var audio = $('p2a-submit-retry-audio');
@@ -3689,11 +3704,14 @@
       retryVisible: false,
       retryMessage: '',
       retryPlaybackUrl: '',
+      tooShortMessage: '',
       startVisible: true,
     })) return;
     var wrap = $('p2a-submit-retry');
+    var shortEl = typeof document !== 'undefined' ? document.querySelector('[data-p2a-too-short-msg]') : null;
     var start = $('p2a-start-btn');
     if (wrap) wrap.style.display = 'none';
+    if (shortEl) { shortEl.textContent = ''; shortEl.style.display = 'none'; }
     if (start) start.style.display = '';
   }
 
@@ -3752,11 +3770,14 @@
     if (!_updateNativeView('part2', {
       prepQuestion: question,
       notesRevision: _p2NotesRevision,
+      tooShortMessage: '',
     })) {
       var qEl = $('p2b-question');
       if (qEl) qEl.textContent = question;
       var notes = $('p2b-notes');
       if (notes) notes.value = '';
+      var shortEl = typeof document !== 'undefined' ? document.querySelector('[data-p2a-too-short-msg]') : null;
+      if (shortEl) { shortEl.textContent = ''; shortEl.style.display = 'none'; }
     }
 
     _p2PrepSecsLeft = P2_PREP_SEC;
@@ -3815,8 +3836,23 @@
   }
 
   function _handleP2RecordedBlob(blob, elapsed) {
+    if (typeof _p2DiscardRequested !== 'undefined' && _p2DiscardRequested) {
+      _p2DiscardRequested = false;
+      return;
+    }
     _recordedBlob = blob;
     if (typeof elapsed === 'number') _elapsedSecs = elapsed;
+    _p2SpeakingStartedAt = null;
+    _p2EarlyStopDialogOpen = false;
+    _p2DiscardRequested = false;
+    if (typeof _updateNativeView === 'function') {
+      _updateNativeView('part2', {
+        speakMinHint: '',
+        earlyStopDialogVisible: false,
+        earlyStopSpokenText: '',
+        earlyStopMinText: '',
+      });
+    }
     _stopWaveform();
     var questionId = _currentQ && (_currentQ.id || _currentQ.question_id);
 
@@ -3844,6 +3880,9 @@
     _recordedBlob = null;
     _recordingDirty = false;
     _elapsedSecs = 0;
+    _p2SpeakingStartedAt = null;
+    _p2EarlyStopDialogOpen = false;
+    _p2DiscardRequested = false;
     var nativeRecorder = _getNativeRecorder();
     if (nativeRecorder) {
       var micBefore = _roomMicBeforeStart();
@@ -3869,6 +3908,7 @@
           }
           return;
         }
+        _p2SpeakingStartedAt = Date.now();
         _analyser = nativeRecorder.getAnalyser();
       } catch (err) {
         if (!_playerActive || generation !== _playerGeneration) return;
@@ -3930,6 +3970,7 @@
     };
 
     var p2RecordingStartedAt = Date.now();
+    _p2SpeakingStartedAt = p2RecordingStartedAt;
     _recorder.onstop = function () {
       var type = (_recorder.mimeType && _recorder.mimeType !== '') ? _recorder.mimeType : 'audio/webm';
       _handleP2RecordedBlob(new Blob(_audioChunks, { type: type }),
@@ -3941,6 +3982,7 @@
 
     _p2SpeakSecsLeft = P2_SPEAK_SEC;
     _renderP2SpeakTimer();
+    if (typeof _renderP2SpeakMinHint === 'function') _renderP2SpeakMinHint();
     showState('p2c');
     _startP2Waveform();
 
@@ -3950,6 +3992,8 @@
     var nativePlayer = _getNativePlayer();
     var onSpeakingDone = function () {
       _p2SpeakTimerId = null;
+      _p2EarlyStopDialogOpen = false;
+      if (typeof _closeP2SpeakOverlays === 'function') _closeP2SpeakOverlays();
       _tts('Thank you.');
       _startManagedTimeout('p2-thank-you-delay', _stopP2SpeakingInternal, 1500);
     };
@@ -3959,6 +4003,7 @@
         onTick: function (remaining) {
           _p2SpeakSecsLeft = remaining;
           _renderP2SpeakTimer();
+          if (typeof _renderP2SpeakMinHint === 'function') _renderP2SpeakMinHint();
         },
         onDone: onSpeakingDone,
       });
@@ -3966,6 +4011,7 @@
       _p2SpeakTimerId = _startManagedInterval('p2-speak-countdown', function () {
         _p2SpeakSecsLeft--;
         _renderP2SpeakTimer();
+        if (typeof _renderP2SpeakMinHint === 'function') _renderP2SpeakMinHint();
         if (_p2SpeakSecsLeft <= 0) {
           _clearManagedEffect('p2-speak-countdown', _p2SpeakTimerId, 'interval');
           onSpeakingDone();
@@ -3988,13 +4034,129 @@
     el.style.color = _p2SpeakSecsLeft < 30 ? '#ef4444' : '#fff';
   }
 
+  function _renderP2SpeakMinHint() {
+    if (_testMode || (typeof _examRoomMode !== 'undefined' && _examRoomMode)) {
+      if (typeof _updateNativeView === 'function') _updateNativeView('part2', { speakMinHint: '' });
+      return;
+    }
+    var minSec = MIN_RECORD_SEC[2];
+    var spoken = Math.max(0, P2_SPEAK_SEC - _p2SpeakSecsLeft);
+    var remaining = minSec - spoken;
+    var hint = remaining > 0
+      ? 'Nói ít nhất ' + _formatP2Seconds(minSec) + ' để được chấm. Còn ' + remaining + ' giây nữa là đủ.'
+      : 'Đã đủ thời gian tối thiểu. Bạn có thể dừng hoặc nói tiếp tới ' + _formatP2Seconds(P2_SPEAK_SEC) + '.';
+    if (typeof _updateNativeView === 'function') {
+      _updateNativeView('part2', { speakMinHint: hint });
+    }
+  }
+
+  function _formatP2Seconds(totalSeconds) {
+    var secs = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+    var mins = Math.floor(secs / 60);
+    var rem = secs % 60;
+    if (mins > 0 && rem > 0) return mins + ' phút ' + (rem < 10 ? '0' + rem : rem) + ' giây';
+    if (mins > 0) return mins + ' phút';
+    return rem + ' giây';
+  }
+
+  function _closeP2SpeakOverlays() {
+    _p2EarlyStopDialogOpen = false;
+    if (typeof _updateNativeView === 'function') {
+      _updateNativeView('part2', {
+        speakMinHint: '',
+        earlyStopDialogVisible: false,
+        earlyStopSpokenText: '',
+        earlyStopMinText: '',
+      });
+    }
+  }
+
   function stopP2SpeakingEarly() {
+    if (!_testMode && !(typeof _examRoomMode !== 'undefined' && _examRoomMode)) {
+      var minSec = MIN_RECORD_SEC[2];
+      var spoken = _getP2SpokenSeconds();
+      if (spoken < minSec && typeof _updateNativeView === 'function') {
+        if (_updateNativeView('part2', {
+          earlyStopDialogVisible: true,
+          earlyStopSpokenText: _formatP2Seconds(spoken),
+          earlyStopMinText: _formatP2Seconds(minSec),
+        })) {
+          _p2EarlyStopDialogOpen = true;
+          return;
+        }
+      }
+    }
+    _stopP2SpeakingNow();
+  }
+
+  function _getP2SpokenSeconds() {
+    var nativeRecorder = typeof _getNativeRecorder === 'function' ? _getNativeRecorder() : null;
+    if (nativeRecorder && typeof nativeRecorder.getElapsed === 'function') {
+      return Math.max(0, Number(nativeRecorder.getElapsed()) || 0);
+    }
+    if (typeof _p2SpeakingStartedAt !== 'undefined' && _p2SpeakingStartedAt !== null) {
+      return Math.max(0, Math.floor((Date.now() - _p2SpeakingStartedAt) / 1000));
+    }
+    return Math.max(0, P2_SPEAK_SEC - _p2SpeakSecsLeft);
+  }
+
+  function _stopP2SpeakingNow() {
     if (_p2SpeakTimerId) {
       _clearManagedEffect('p2-speak-countdown', _p2SpeakTimerId, 'interval');
       _p2SpeakTimerId = null;
     }
     _clearManagedEffect('p2-thank-you-delay', null, 'timeout');
+    _p2EarlyStopDialogOpen = false;
+    if (typeof _updateNativeView === 'function') {
+      _updateNativeView('part2', {
+        speakMinHint: '',
+        earlyStopDialogVisible: false,
+        earlyStopSpokenText: '',
+        earlyStopMinText: '',
+      });
+    }
     _stopP2SpeakingInternal();
+  }
+
+  function _discardP2SpeakingEarly() {
+    if (_p2SpeakTimerId) {
+      _clearManagedEffect('p2-speak-countdown', _p2SpeakTimerId, 'interval');
+      _p2SpeakTimerId = null;
+    }
+    _clearManagedEffect('p2-thank-you-delay', null, 'timeout');
+    _p2SpeakingStartedAt = null;
+    _p2EarlyStopDialogOpen = false;
+    _p2DiscardRequested = true;
+    _closeP2SpeakOverlays();
+    _resetRecorder();
+    _clearP2SubmissionRetry();
+    _showP2Cue();
+    showState('p2a');
+  }
+
+  function confirmP2EarlyStop(stopNow) {
+    if (!_p2EarlyStopDialogOpen) {
+      if (stopNow !== true && typeof _updateNativeView === 'function') {
+        _updateNativeView('part2', {
+          earlyStopDialogVisible: false,
+          earlyStopSpokenText: '',
+          earlyStopMinText: '',
+        });
+      }
+      return;
+    }
+    _p2EarlyStopDialogOpen = false;
+    if (stopNow !== true) {
+      if (typeof _updateNativeView === 'function') {
+        _updateNativeView('part2', {
+          earlyStopDialogVisible: false,
+          earlyStopSpokenText: '',
+          earlyStopMinText: '',
+        });
+      }
+      return;
+    }
+    _discardP2SpeakingEarly();
   }
 
   function _stopP2SpeakingInternal() {
@@ -6598,6 +6760,7 @@
     startP2Prep:          startP2Prep,
     startP2SpeakingEarly: startP2SpeakingEarly,
     stopP2SpeakingEarly:  stopP2SpeakingEarly,
+    confirmP2EarlyStop:   confirmP2EarlyStop,
     retryP2Submission:    retryP2Submission,
     discardP2SubmissionRetry: discardP2SubmissionRetry,
     retryFullTestSubmissions: retryFullTestSubmissions,
