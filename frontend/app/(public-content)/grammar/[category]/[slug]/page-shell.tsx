@@ -20,6 +20,7 @@ import type { GrammarArticleWire } from '@/lib/grammar-api';
 import { grammarArticleHref, grammarReturnHref } from '@/lib/grammar-navigation-context.mjs';
 import { CourseLinkLine } from '@/components/library/course-link-line';
 import { ReadingBlock, ReadingLayout, type ReadingTocItem } from '@/components/library/reading-layout';
+import { coursesHref } from '@/lib/public-commerce.mjs';
 import { BackLink, Breadcrumb, Notice } from '@/components/ui';
 import { av2FontClass } from '@/styles/av2/fonts';
 
@@ -265,7 +266,7 @@ export function ArticleShell({ article, source = '' }: { article: GrammarArticle
               ) : null}
 
               <ReadingBlock>
-                <CourseLinkLine href="/" linkLabel="Xem các khoá học">
+                <CourseLinkLine href={coursesHref()} linkLabel="Xem các khoá học">
                   Đọc Grammar Wiki luôn miễn phí. Muốn có bài tập theo thứ tự và bài viết được chấm, cần một khoá học:
                 </CourseLinkLine>
               </ReadingBlock>

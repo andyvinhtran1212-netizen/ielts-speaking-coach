@@ -6,9 +6,16 @@ import type { ReactNode } from 'react';
 interface ReadingTestShellProps {
   children: ReactNode;
   totalCount?: number | string;
+  structureCount?: string;
+  durationCount?: string;
 }
 
-export function ReadingTestShell({ children, totalCount = '—' }: ReadingTestShellProps) {
+export function ReadingTestShell({
+  children,
+  totalCount = '—',
+  structureCount = '—',
+  durationCount = '—',
+}: ReadingTestShellProps) {
   return (
     <div className="shell">
       <main className="rv-shell">
@@ -21,8 +28,8 @@ export function ReadingTestShell({ children, totalCount = '—' }: ReadingTestSh
           </div>
           <dl className="rv-header__stats" aria-label="Cấu trúc Full Test">
             <div><dt id="rv-total-count">{totalCount}</dt><dd>đề thi</dd></div>
-            <div><dt>3 đoạn</dt><dd>40 câu hỏi</dd></div>
-            <div><dt>60 phút</dt><dd>Đúng chuẩn thi</dd></div>
+            <div><dt id="rv-structure-count">{structureCount}</dt><dd>cấu trúc theo đề</dd></div>
+            <div><dt id="rv-duration-count">{durationCount}</dt><dd>thời lượng theo đề</dd></div>
           </dl>
         </header>
 
