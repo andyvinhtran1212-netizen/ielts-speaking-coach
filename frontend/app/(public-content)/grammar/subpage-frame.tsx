@@ -48,22 +48,17 @@ const ROOT: BreadcrumbItem[] = [
   { label: 'Grammar Wiki', href: '/grammar' },
 ];
 
-/** Legacy top bar + av2 page with the Grammar breadcrumb; `crumbs` follow "Grammar Wiki". */
+/** av2 page frame with the Grammar breadcrumb; `crumbs` follow "Grammar Wiki". */
 export function SubpageFrame({ crumbs, children }: { crumbs: BreadcrumbItem[]; children: ReactNode }) {
   return (
-    <>
-      {/* The legacy layout's top bar stays until grammar-wiki.css leaves the layout. */}
-      {/* @ts-ignore custom element registered by the public-content layout */}
-      <aver-chrome active="grammar" />
-      <div className={`av2-root ${av2FontClass} ${styles.page}`}>
-        <div className={styles.inner}>
-          <div id="breadcrumb">
-            <Breadcrumb items={[...ROOT, ...crumbs]} />
-          </div>
-          {children}
+    <div className={`av2-root ${av2FontClass} ${styles.page}`}>
+      <div className={styles.inner}>
+        <div id="breadcrumb">
+          <Breadcrumb items={[...ROOT, ...crumbs]} />
         </div>
+        {children}
       </div>
-    </>
+    </div>
   );
 }
 
