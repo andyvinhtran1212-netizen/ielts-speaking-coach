@@ -83,6 +83,14 @@ export function HomeShell() {
       {/* Băng lỗi — `renderError` bỏ `hidden` khi có sự cố. */}
       <div id="error-banner" className="error-banner hidden" role="alert" hidden />
 
+      {/* Gợi ý chủ đề từ /onboarding (?first_topic=) — ẩn trừ khi URL mang chủ đề hợp lệ. */}
+      <section
+        id="onboarding-topic-banner"
+        className="onboarding-topic-banner hidden"
+        aria-label="Gợi ý chủ đề Speaking"
+        hidden
+      />
+
       <header className="greeting">
         <div>
           <p className="eyebrow">Trang chủ</p>

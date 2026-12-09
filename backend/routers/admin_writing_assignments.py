@@ -695,6 +695,9 @@ def _update_assignment_sync(assignment_id: UUID, body: AssignmentUpdate):
             raise HTTPException(404, "Assignment not found")
         current_status = current_resp.data[0]["status"]
 
+        if "deadline" in fields and current_status not in ("pending", "in_progress"):
+            raise HTTPException(409, "Bài đã nộp, không đổi hạn")
+
         new_status = fields["status"]
         _validate_status_transition(current_status, new_status)
 
@@ -714,6 +717,9 @@ def _update_assignment_sync(assignment_id: UUID, body: AssignmentUpdate):
         .update(patch)
         .eq("id", str(assignment_id))
     )
+    if "deadline" in fields:
+        # D-074: deadline changes only apply while the learner has not submitted.
+        update_query = update_query.in_("status", ["pending", "in_progress"])
     if "status" in patch:
         # Validate and write against the same status, including same-status
         # saves, so another worker cannot advance the row between them.
@@ -722,13 +728,15 @@ def _update_assignment_sync(assignment_id: UUID, body: AssignmentUpdate):
     if not r.data:
         existing = (
             supabase_admin.table("writing_assignments")
-            .select("id")
+            .select("id, status")
             .eq("id", str(assignment_id))
             .limit(1)
             .execute()
         )
         if not existing.data:
             raise HTTPException(404, "Assignment not found")
+        if "deadline" in fields and existing.data[0].get("status") not in ("pending", "in_progress"):
+            raise HTTPException(409, "Bài đã nộp, không đổi hạn")
         raise HTTPException(409, "Assignment changed; reload")
     return r.data[0]
 
