@@ -270,7 +270,7 @@ describe('submission entry points enforce the existing duration floor', () => {
               _sessionData: { part }, _elapsedSecs: seconds, _recordedBlob: {},
               _currentQ: { id: 'q' }, _testMode: mode, _sessionId: 's',
               _playerActive: true, _playerGeneration: 1, _processingRun: 1,
-              _processingTimer: null, _recordingDirty: true,
+              _processingTimer: null, _recordingDirty: true, _p2DiscardRequested: false,
               _handleAudioTooShort: (detail) => { rejected = detail; },
               _showRecError: () => assert.fail('unexpected recording error'),
               _startProcessing: () => { submitted++; },
@@ -348,8 +348,9 @@ describe('Part 2 recorder-to-submission duration gate', () => {
             _audioChunks: [], _recordedBlob: null, _recordingDirty: false,
             _elapsedSecs: 999, _analyser: null, _stream: null, _audioCtx: null,
             _recorder: null, _p2SpeakTimerId: null, _p2SpeakSecsLeft: 0,
-            _p2SpeakingStartedAt: null, _p2EarlyStopDialogOpen: false,
+            _p2SpeakingStartedAt: null, _p2EarlyStopDialogOpen: false, _p2DiscardRequested: false,
             P2_SPEAK_SEC: 120,
+            _resetRecorder: () => { if (native) controller.reset(); }, _clearP2SubmissionRetry: () => {}, _showP2Cue: () => {},
             _getNativeRecorder: () => native ? controller : null,
             _getNativePlayer: () => native ? {} : null,
             _updateNativeView: (section, patch) => { views.push([section, patch]); return true; },
@@ -391,13 +392,16 @@ describe('Part 2 recorder-to-submission duration gate', () => {
               assert.equal(rejections.length, 0, 'practice mode <80s opens confirm dialog first');
               assert.equal(views.at(-1)?.[1]?.earlyStopDialogVisible, true);
               player.confirmEarlyStop(true);
+              assert.equal(player.elapsed(), 0);
+              assert.equal(submissions.length, 0);
+              assert.deepEqual(rejections, []);
             } else {
               assert.ok(!views.some(([, p]) => p.earlyStopDialogVisible === true));
+              assert.equal(player.elapsed(), seconds);
+              assert.equal(submissions.length, seconds >= 80 ? 1 : 0);
+              assert.deepEqual(rejections, seconds < 80
+                ? [{ part: 2, duration_seconds: seconds, min_seconds: 80 }] : []);
             }
-            assert.equal(player.elapsed(), seconds);
-            assert.equal(submissions.length, seconds >= 80 ? 1 : 0);
-            assert.deepEqual(rejections, seconds < 80
-              ? [{ part: 2, duration_seconds: seconds, min_seconds: 80 }] : []);
             assert.equal(advanced, seconds >= 80 && mode === 'test_full' ? 1 : 0);
             if (submissions.length) {
               assert.equal(submissions[0].questionId, 'q2');
@@ -458,8 +462,9 @@ describe('SPK-P2-MINLEN-1 — Part 2 minimum hint, early-stop dialog, timeout, a
       _recorder: null, _p2SpeakTimerId: null, _p2SpeakSecsLeft: 0,
       _p2PrepTimerId: null, _p2PrepSecsLeft: 0,
       _p2RetryPlaybackUrl: null, _p2RetryQuestionId: null, _p2NotesRevision: 0,
-      _p2SpeakingStartedAt: null, _p2EarlyStopDialogOpen: false,
+      _p2SpeakingStartedAt: null, _p2EarlyStopDialogOpen: false, _p2DiscardRequested: false,
       P2_PREP_SEC: 60, P2_SPEAK_SEC: 120,
+      _showP2Cue: () => { views.push(['cue', true]); },
       _getNativeRecorder: () => native ? controller : null,
       _getNativePlayer: () => native ? {} : null,
       _getNativeSubmission: () => null,
@@ -507,7 +512,19 @@ describe('SPK-P2-MINLEN-1 — Part 2 minimum hint, early-stop dialog, timeout, a
       ${PRACTICE_ROOM_OFF.replace('var _examRoomMode = false;', `var _examRoomMode = ${examRoom};`)}
       var _recordedBlob = null;
       var activeCountdown = null, activeInterval = null;
-      function _resetRecorder() { _recordedBlob = null; }
+      function _resetRecorder() {
+        var nr = _getNativeRecorder();
+        if (nr) nr.reset();
+        else if (_recorder && _recorder.state !== 'inactive') {
+          _recorder.onstop = null;
+          try { _recorder.stop(); } catch (_) {}
+        }
+        _recorder = null;
+        _audioChunks = [];
+        _recordedBlob = null;
+        _recordingDirty = false;
+        _elapsedSecs = 0;
+      }
       function _startProcessing(blob, qid) { recordSubmission({ blob, qid }); }
       function _startManagedCountdown(_key, opts) { activeCountdown = opts; return 'cd-1'; }
       function _startManagedInterval(key, fn) {
@@ -608,8 +625,10 @@ describe('SPK-P2-MINLEN-1 — Part 2 minimum hint, early-stop dialog, timeout, a
       h.api.stopEarly();
       h.api.confirmEarlyStop(true);
       assert.equal(h.alerts.length, 0);
-      assert.equal(h.views.filter(([s, p]) => s === 'part2' && p.tooShortMessage).at(-1)[1].tooShortMessage,
-        'Lần trước bạn nói 1 phút 08 giây, chưa đủ 1 phút 20 giây nên chưa chấm. Thử lại: bạn có thể ghi ý chính trong 1 phút chuẩn bị.');
+      assert.equal(h.submissions.length, 0);
+      assert.equal(h.api.isRecording(), false);
+      assert.equal(h.api.timerRunning(), false);
+      assert.equal(h.views.filter(([s]) => s === 'state').at(-1)[1], 'p2a');
 
       h.api.startPrep();
       assert.equal(h.views.filter(([s, p]) => s === 'part2' && 'tooShortMessage' in p).at(-1)[1].tooShortMessage, '');
@@ -674,6 +693,31 @@ describe('SPK-P2-MINLEN-1 — Part 2 minimum hint, early-stop dialog, timeout, a
           assert.equal(h.views.filter(([s, p]) => s === 'part2' && p.tooShortMessage).at(-1)[1].tooShortMessage,
             'Lần trước bạn nói 40 giây, chưa đủ 1 phút 20 giây nên chưa chấm. Thử lại: bạn có thể ghi ý chính trong 1 phút chuẩn bị.');
         }
+      } finally {
+        h.controller.destroy();
+      }
+    });
+  }
+
+  for (const native of [true, false]) {
+    test(`early-stop dialog opened at 79s and confirmed at 81s discards recording without upload (native=${native})`, async () => {
+      const h = createHarness({ native, mode: null });
+      let resetCalls = 0;
+      if (native) {
+        const origReset = h.controller.reset.bind(h.controller);
+        h.controller.reset = () => { resetCalls++; return origReset(); };
+      }
+      try {
+        await h.api.startSpeaking();
+        h.api.tick(79);
+        h.api.stopEarly();
+        assert.equal(h.views.filter(([s, p]) => s === 'part2' && p.earlyStopDialogVisible).at(-1)[1].earlyStopDialogVisible, true);
+        h.api.tick(2); // elapsed is now 81s (>= 80s floor) while dialog is open
+        h.api.confirmEarlyStop(true);
+        assert.equal(h.submissions.length, 0, 'discarded recording must not upload/grade');
+        assert.equal(h.alerts.length, 0);
+        assert.equal(h.views.filter(([s]) => s === 'state').at(-1)[1], 'p2a', 'returns to cue card');
+        if (native) assert.equal(resetCalls, 1, 'nativeRecorder.reset() called');
       } finally {
         h.controller.destroy();
       }

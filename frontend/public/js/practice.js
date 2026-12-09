@@ -3687,6 +3687,7 @@
   var _p2NotesRevision = 0;
   var _p2SpeakingStartedAt = null;
   var _p2EarlyStopDialogOpen = false;
+  var _p2DiscardRequested = false;
 
   function _clearP2SubmissionRetry() {
     var audio = $('p2a-submit-retry-audio');
@@ -3835,10 +3836,15 @@
   }
 
   function _handleP2RecordedBlob(blob, elapsed) {
+    if (_p2DiscardRequested) {
+      _p2DiscardRequested = false;
+      return;
+    }
     _recordedBlob = blob;
     if (typeof elapsed === 'number') _elapsedSecs = elapsed;
     _p2SpeakingStartedAt = null;
     _p2EarlyStopDialogOpen = false;
+    _p2DiscardRequested = false;
     if (typeof _updateNativeView === 'function') {
       _updateNativeView('part2', {
         speakMinHint: '',
@@ -3876,6 +3882,7 @@
     _elapsedSecs = 0;
     _p2SpeakingStartedAt = null;
     _p2EarlyStopDialogOpen = false;
+    _p2DiscardRequested = false;
     var nativeRecorder = _getNativeRecorder();
     if (nativeRecorder) {
       var micBefore = _roomMicBeforeStart();
@@ -4111,6 +4118,22 @@
     _stopP2SpeakingInternal();
   }
 
+  function _discardP2SpeakingEarly() {
+    if (_p2SpeakTimerId) {
+      _clearManagedEffect('p2-speak-countdown', _p2SpeakTimerId, 'interval');
+      _p2SpeakTimerId = null;
+    }
+    _clearManagedEffect('p2-thank-you-delay', null, 'timeout');
+    _p2SpeakingStartedAt = null;
+    _p2EarlyStopDialogOpen = false;
+    _p2DiscardRequested = true;
+    _closeP2SpeakOverlays();
+    _resetRecorder();
+    _clearP2SubmissionRetry();
+    _showP2Cue();
+    showState('p2a');
+  }
+
   function confirmP2EarlyStop(stopNow) {
     if (!_p2EarlyStopDialogOpen) {
       if (stopNow !== true && typeof _updateNativeView === 'function') {
@@ -4133,7 +4156,7 @@
       }
       return;
     }
-    _stopP2SpeakingNow();
+    _discardP2SpeakingEarly();
   }
 
   function _stopP2SpeakingInternal() {
