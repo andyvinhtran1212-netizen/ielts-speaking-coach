@@ -136,13 +136,17 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
     for kind, table, extra in today._RESUME_SOURCES:
         if kind not in kinds:
             continue
-        rows = (
+        q = (
             sb.table(table)
             .select(f"id, status, started_at, resume_expires_at, {extra}")
             .eq("user_id", user_id)
             .eq("status", "in_progress")
             .gt("resume_expires_at", today._iso(now))
-            .order("started_at", desc=True)
+        )
+        if table in today._RESUME_HAS_SITTING_ID:
+            q = q.is_("sitting_id", "null")
+        rows = (
+            q.order("started_at", desc=True)
             .limit(RESUME_LIMIT)
             .execute()
         ).data or []
