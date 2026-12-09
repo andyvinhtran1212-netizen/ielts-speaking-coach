@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { pickNextCuratedUnit } from '../lib/vocab-unit-next.mjs';
+import { nextCuratedUnitHref, pickNextCuratedUnit } from '../lib/vocab-unit-next.mjs';
 
 describe('K-D52-S053 pickNextCuratedUnit', () => {
   test('picks the next unit in pathway sequence and falls back to title_vi or display_headword', () => {
@@ -41,6 +41,28 @@ describe('K-D52-S053 pickNextCuratedUnit', () => {
     });
 
     assert.deepEqual(next, { unit_slug: 'curtail', label: 'curtail' });
+    assert.equal(nextCuratedUnitHref(next), '/vocabulary/learn/curtail');
+  });
+
+  test('preserves recommendation_id from today.recommendations and builds ?recommendation= href', () => {
+    const next = pickNextCuratedUnit('mitigate', {
+      pathways: [],
+      today: {
+        recommendations: [
+          { id: '11111111-1111-4111-8111-111111111111', unit: { unit_slug: 'curtail', title_vi: 'Cắt giảm' } },
+        ],
+      },
+    });
+
+    assert.deepEqual(next, {
+      unit_slug: 'curtail',
+      label: 'Cắt giảm',
+      recommendation_id: '11111111-1111-4111-8111-111111111111',
+    });
+    assert.equal(
+      nextCuratedUnitHref(next),
+      '/vocabulary/learn/curtail?recommendation=11111111-1111-4111-8111-111111111111',
+    );
   });
 
   test('returns null cleanly when payloads are empty or only contain currentSlug', () => {

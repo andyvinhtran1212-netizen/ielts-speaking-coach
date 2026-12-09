@@ -101,4 +101,35 @@ describe('K-D52-S053 /vocabulary/learn/[unitSlug] end-of-lesson navigation', () 
     expect(screen.getByRole('link', { name: 'Về danh sách' }).getAttribute('href')).toBe('/vocabulary/learn');
     expect(screen.getByRole('link', { name: /Luyện tiếp ở Kho từ vựng/ }).getAttribute('href')).toBe('/vocabulary/hub');
   });
+
+  it('preserves ?recommendation= query id on the next-unit link when queued from today.recommendations', async () => {
+    const recId = '11111111-1111-4111-8111-111111111111';
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        getWith: vi.fn(async (path: string) => {
+          if (path === '/api/vocabulary/units/mitigate') return unitFixture('mitigate');
+          if (path === '/api/vocabulary/pathways') return { pathways: [] };
+          if (path === '/api/me/vocabulary/today') {
+            return {
+              recommendations: [
+                {
+                  id: recId,
+                  unit: { unit_slug: 'alleviate-risk', title_vi: 'Xoa dịu rủi ro' },
+                },
+              ],
+              due: [],
+              discover: [],
+            };
+          }
+          throw new Error(`Unexpected path ${path}`);
+        }),
+      },
+    });
+
+    render(<VocabUnitLesson unitSlug="mitigate" />);
+
+    const nextLink = await screen.findByRole('link', { name: /Bài kế: Xoa dịu rủi ro/ });
+    expect(nextLink.getAttribute('href')).toBe(`/vocabulary/learn/alleviate-risk?recommendation=${recId}`);
+  });
 });

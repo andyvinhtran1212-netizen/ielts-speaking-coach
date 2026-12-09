@@ -7,7 +7,7 @@ import { useSearchParams } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth-api';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { vocabDimensionLabel, vocabMasteryStateLabel } from '@/lib/learning-labels.mjs';
-import { pickNextCuratedUnit, type NextCuratedUnit } from '@/lib/vocab-unit-next.mjs';
+import { nextCuratedUnitHref, pickNextCuratedUnit, type NextCuratedUnit } from '@/lib/vocab-unit-next.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 interface Task {
@@ -210,7 +210,7 @@ export function VocabUnitLesson({ unitSlug }: { unitSlug: string }) {
         {nextUnit ? (
           <>
             <Link className="av-button av-button-secondary" href="/vocabulary/hub">Kho từ vựng</Link>
-            <Link className="av-button av-button-primary" href={`/vocabulary/learn/${encodeURIComponent(nextUnit.unit_slug)}`}>
+            <Link className="av-button av-button-primary" href={nextCuratedUnitHref(nextUnit)}>
               Bài kế: {nextUnit.label} →
             </Link>
           </>
