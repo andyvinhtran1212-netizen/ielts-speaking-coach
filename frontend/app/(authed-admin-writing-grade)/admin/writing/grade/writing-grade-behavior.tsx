@@ -11,6 +11,7 @@ import {
 import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { registerNavigationGuard } from '@/lib/navigation-guard';
 import {
   ADMIN_GRADE_SECTIONS,
@@ -51,6 +52,13 @@ type GradeView =
   | { phase: 'ready'; workspace: GradeWorkspace };
 type KeyedGradeView = { key: string; value: GradeView };
 type Notice = { tone: 'success' | 'warn' | 'error'; message: string } | null;
+type ConfirmAction =
+  | { kind: 'save-before'; operation: 'copy' | 'download' }
+  | { kind: 'deliver' }
+  | { kind: 'revoke' }
+  | { kind: 'instructor-deliver'; note: string }
+  | { kind: 'instructor-release' }
+  | { kind: 'regrade-dirty' };
 
 const QUEUE_KEY = 'gradeQueue';
 
@@ -287,6 +295,8 @@ export function AdminWritingGradeBehavior() {
   const [lastSaved, setLastSaved] = useState('');
   const [hideScores, setHideScores] = useState(false);
   const [regradeOpen, setRegradeOpen] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
   const [promptImage, setPromptImage] = useState('');
   const [reviewSeconds, setReviewSeconds] = useState(0);
   const mutationRef = useRef(new Set<string>());
@@ -309,7 +319,7 @@ export function AdminWritingGradeBehavior() {
     }
     let dead = false;
     setGradeState({ key: requestKey, value: { phase: 'loading' } });
-    setEditing(null); setNotice(null); setLastSaved('');
+    setEditing(null); setNotice(null); setLastSaved(''); setConfirmAction(null); setConfirmBusy(false); setRegradeOpen(false);
     (async () => {
       const globalsReady = await whenGlobalReady(
         () => typeof window.api?.get === 'function' && Boolean(window.WritingRenderers),
@@ -499,14 +509,7 @@ export function AdminWritingGradeBehavior() {
       setMessage('error', message);
     }
   };
-  const ensureSaved = async (label: string) => {
-    if (saveBlocked) return false;
-    if (!dirty) return true;
-    if (!window.confirm(`Bạn có thay đổi chưa lưu. Lưu trước khi ${label}?`)) return false;
-    return saveAll();
-  };
-  const copyFeedback = async () => {
-    if (!await ensureSaved('sao chép')) return;
+  const executeCopyFeedback = async () => {
     try {
       const data = await runMutation('copy', () => window.api.get<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}/render`));
       if (navigator.clipboard && typeof ClipboardItem !== 'undefined') {
@@ -515,8 +518,12 @@ export function AdminWritingGradeBehavior() {
       setMessage('success', '✓ Đã sao chép feedback.');
     } catch (caught) { setMessage('error', `Copy failed: ${messageOf(caught)}`); }
   };
-  const downloadDocx = async () => {
-    if (!await ensureSaved('tải file')) return;
+  const copyFeedback = async () => {
+    if (saveBlocked) return;
+    if (dirty) { setConfirmAction({ kind: 'save-before', operation: 'copy' }); return; }
+    await executeCopyFeedback();
+  };
+  const executeDownloadDocx = async () => {
     try {
       await runMutation('download', async () => {
         const sb: any = window.getSupabase();
@@ -531,20 +538,31 @@ export function AdminWritingGradeBehavior() {
       });
     } catch (caught) { setMessage('error', `Download failed: ${messageOf(caught)}`); }
   };
-  const deliver = async () => {
-    if (dirty) { setMessage('error', 'Có chỉnh sửa chưa lưu. Bấm Lưu & duyệt trước khi trả bài.'); return; }
-    if (!actions.canDeliver || !window.confirm('Trả bài này cho học viên?')) return;
+  const downloadDocx = async () => {
+    if (saveBlocked) return;
+    if (dirty) { setConfirmAction({ kind: 'save-before', operation: 'download' }); return; }
+    await executeDownloadDocx();
+  };
+  const executeDeliver = async () => {
     try {
       const result = await runMutation('deliver', () => window.api.post<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}/mark-delivered`, { method: 'google_docs_paste', hide_subbands: hideScores }));
       updateWorkspace((current) => ({ ...current, detail: { ...current.detail, status: result.status, hide_subbands: hideScores } })); setMessage('success', 'Đã trả bài cho học viên.');
     } catch (caught) { setMessage('error', `Trả bài thất bại: ${messageOf(caught)}`); }
   };
-  const revoke = async () => {
-    if (!actions.canRevoke || !window.confirm('Thu hồi bài này khỏi học viên? Feedback được giữ nguyên.')) return;
+  const deliver = () => {
+    if (dirty) { setMessage('error', 'Có chỉnh sửa chưa lưu. Bấm Lưu & duyệt trước khi trả bài.'); return; }
+    if (!actions.canDeliver) return;
+    setConfirmAction({ kind: 'deliver' });
+  };
+  const executeRevoke = async () => {
     try {
       const result = await runMutation('revoke', () => window.api.post<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}/revoke-delivery`, {}));
       updateWorkspace((current) => ({ ...current, detail: { ...current.detail, status: result.status } })); setMessage('success', 'Đã thu hồi bài.');
     } catch (caught) { setMessage('error', `Thu hồi thất bại: ${messageOf(caught)}`); }
+  };
+  const revoke = () => {
+    if (!actions.canRevoke) return;
+    setConfirmAction({ kind: 'revoke' });
   };
   const regrade = async (level: number): Promise<string | null> => {
     try {
@@ -555,9 +573,9 @@ export function AdminWritingGradeBehavior() {
       return null;
     } catch (caught) { return messageOf(caught); }
   };
-  const instructorDeliver = async (note: string) => {
+  const executeInstructorDeliver = async (note: string) => {
     const review = (instructor as any).review;
-    if (!review || dirty || saveBlocked || !window.confirm('Deliver bài này cho học viên?')) return;
+    if (!review || dirty || saveBlocked) return;
     try {
       await runMutation('instructor-deliver', () => window.api.post(`/admin/instructor/reviews/${encodeURIComponent(review.id)}/deliver`, { instructor_note: note || null }));
       setMessage('success', 'Đã deliver. Học viên có thể xem bài.');
@@ -566,14 +584,56 @@ export function AdminWritingGradeBehavior() {
       setMessage('error', `Lỗi deliver: ${messageOf(caught)}`);
     }
   };
-  const instructorRelease = async () => {
+  const instructorDeliver = async (note: string) => {
     const review = (instructor as any).review;
-    if (!review || !window.confirm('Release claim? Edits chưa lưu sẽ mất.')) return;
+    if (!review || dirty || saveBlocked) return;
+    setConfirmAction({ kind: 'instructor-deliver', note });
+  };
+  const executeInstructorRelease = async () => {
+    const review = (instructor as any).review;
+    if (!review) return;
     try {
       await runMutation('instructor-release', () => window.api.post(`/admin/instructor/reviews/${encodeURIComponent(review.id)}/release`, {}));
       window.location.href = writingNavigationHref('queue', { ...navigation, from: 'instructor' });
     } catch (caught) {
       setMessage('error', `Lỗi release: ${messageOf(caught)}`);
+    }
+  };
+  const instructorRelease = async () => {
+    const review = (instructor as any).review;
+    if (!review) return;
+    setConfirmAction({ kind: 'instructor-release' });
+  };
+  const handleConfirmAction = async () => {
+    const action = confirmAction;
+    if (!action || confirmBusy) return;
+    if (action.kind === 'regrade-dirty') {
+      setConfirmAction(null);
+      setRegradeOpen(true);
+      return;
+    }
+    const confirmIdentity = saveIdentity;
+    setConfirmBusy(true);
+    try {
+      if (action.kind === 'save-before') {
+        const saved = await saveAll();
+        if (activeIdentity.current !== confirmIdentity) return;
+        setConfirmAction(null);
+        setConfirmBusy(false);
+        if (!saved) return;
+        if (action.operation === 'copy') await executeCopyFeedback();
+        else await executeDownloadDocx();
+        return;
+      }
+      if (action.kind === 'deliver') await executeDeliver();
+      else if (action.kind === 'revoke') await executeRevoke();
+      else if (action.kind === 'instructor-deliver') await executeInstructorDeliver(action.note);
+      else if (action.kind === 'instructor-release') await executeInstructorRelease();
+    } finally {
+      if (activeIdentity.current === confirmIdentity) {
+        setConfirmBusy(false);
+        setConfirmAction(null);
+      }
     }
   };
   const saveNext = async () => {
@@ -616,7 +676,7 @@ export function AdminWritingGradeBehavior() {
     <div id="state-ready">
       {notice ? <div id="alert-area" className={`aw-alert aw-alert--${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}>{notice.message}</div> : null}
       {view.workspace.saveState === 'refresh-failed' ? <button className="btn" type="button" onClick={() => setReloadToken((value) => value + 1)}>Tải lại kết quả</button> : null}
-      <fieldset disabled={saveBlocked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} aria-busy={view.workspace.saveState === 'pending'}>
+      <fieldset disabled={saveBlocked} className="grade-fieldset" style={{ border: 0, padding: 0, margin: 0, minWidth: 0, width: '100%', maxWidth: '100%' }} aria-busy={view.workspace.saveState === 'pending'}>
       <header className="grade-header">
         <div className="header-left"><a href="/admin/writing" className="back-link" target={navigation.embed ? '_top' : undefined}>← Writing Coach</a><div className="essay-meta min-w-0"><h1 id="header-student">{student.student_code ? `${student.student_code} — ` : ''}{student.full_name || ''}</h1><p className="meta-line"><span>{adminGradeTaskLabel(detail.task_type)} · {formatDate(detail.created_at)}</span><span className="separator">·</span><span id="status-pill" className="pill" data-status={detail.status}>{detail.status || '—'}</span><span className="separator">·</span><span id="band-score" className="band-score">{bandLabel}</span>{detail.is_manually_edited ? <><span className="separator">·</span><span className="badge-manual">✏ Đã sửa</span></> : null}{detail.regrade_count ? <><span className="separator">·</span><span className="badge-regraded">🔄 Đã chấm lại{detail.regrade_count > 1 ? ` (×${detail.regrade_count})` : ''}</span></> : null}{tier !== 'standard' ? <><span className="separator">·</span><span className={`tier-badge tier-${tier}`}>{tier[0].toUpperCase() + tier.slice(1)}</span></> : null}{detail.analysis_level ? <><span className="separator">·</span><span className="tier-badge">L{detail.analysis_level}</span></> : null}{trackReviewTimer || detail.review_minutes != null ? <><span className="separator">·</span><span id="review-duration-badge" className="review-timer-pill" title="Thời gian chấm bài">⏱ {trackReviewTimer ? formatReviewTimer(reviewSeconds) : formatReviewMinutesLabel(detail.review_active_seconds ?? Math.round(detail.review_minutes * 60))}</span></> : null}</p></div></div>
         <div className="header-actions">
@@ -639,10 +699,10 @@ export function AdminWritingGradeBehavior() {
             title={blindActive ? 'Chế độ chấm mù: nhập đủ 4 điểm tiêu chí và lưu trước khi tải .docx.' : undefined}
             onClick={() => void downloadDocx()}
           >⬇ Tải .docx</button>
-          <button id="btn-regrade" className="btn btn-warn" type="button" onClick={() => { if (!dirty || window.confirm('Regrade sẽ XÓA chỉnh sửa chưa lưu. Tiếp tục?')) setRegradeOpen(true); }}>🔄 Chấm lại</button>
+          <button id="btn-regrade" className="btn btn-warn" type="button" onClick={() => { if (dirty) setConfirmAction({ kind: 'regrade-dirty' }); else setRegradeOpen(true); }}>🔄 Chấm lại</button>
           <label id="hide-subbands-wrap" className="hide-subbands-toggle"><input type="checkbox" checked={hideScores} onChange={(event) => setHideScores(event.target.checked)} /> Ẩn điểm</label>
-          {tier !== 'instructor' ? <button id="btn-deliver" className="btn btn-success" type="button" disabled={!actions.canDeliver} onClick={() => void deliver()}>✓ Trả bài cho học viên</button> : null}
-          {actions.canRevoke ? <button id="btn-revoke" className="btn btn-warn" type="button" onClick={() => void revoke()}>↩ Thu hồi bài</button> : null}
+          {tier !== 'instructor' ? <button id="btn-deliver" className="btn btn-success" type="button" disabled={!actions.canDeliver} onClick={deliver}>✓ Trả bài cho học viên</button> : null}
+          {actions.canRevoke ? <button id="btn-revoke" className="btn btn-warn" type="button" onClick={revoke}>↩ Thu hồi bài</button> : null}
           <span id="last-saved">{lastSaved}</span><span id="header-email" className="aw-header__email text-xs">{admin.email || ''}</span><ThemeButton />
         </div>
       </header>
@@ -709,6 +769,52 @@ export function AdminWritingGradeBehavior() {
       </div>
       {regradeOpen ? <RegradeModal currentLevel={level} onCancel={() => setRegradeOpen(false)} onConfirm={regrade} /> : null}
       </fieldset>
+      <ConfirmDialog
+        open={confirmAction !== null}
+        tone={confirmAction && (confirmAction.kind === 'revoke' || confirmAction.kind === 'instructor-release' || confirmAction.kind === 'regrade-dirty') ? 'warning' : 'default'}
+        title={
+          confirmAction?.kind === 'save-before'
+            ? `Lưu thay đổi trước khi ${confirmAction.operation === 'copy' ? 'sao chép' : 'tải file'}?`
+            : confirmAction?.kind === 'deliver'
+              ? `Trả bài cho ${student.full_name || student.student_code || 'học viên'}?`
+              : confirmAction?.kind === 'revoke'
+                ? 'Thu hồi bài này khỏi học viên?'
+                : confirmAction?.kind === 'instructor-deliver'
+                  ? `Deliver bài cho ${student.full_name || student.student_code || 'học viên'}?`
+                  : confirmAction?.kind === 'instructor-release'
+                    ? 'Release claim bài này?'
+                    : 'Tiếp tục chấm lại khi còn chỉnh sửa chưa lưu?'
+        }
+        body={
+          confirmAction?.kind === 'save-before'
+            ? 'Bạn có thay đổi chưa lưu. Hệ thống sẽ lưu & duyệt trước khi tiếp tục.'
+            : confirmAction?.kind === 'deliver'
+              ? `Học viên sẽ xem được kết quả bài viết này${hideScores ? ' (đang bật Ẩn điểm thành phần)' : ''}.`
+              : confirmAction?.kind === 'revoke'
+                ? 'Học viên sẽ không còn thấy bài đã giao; feedback hiện tại được giữ nguyên.'
+                : confirmAction?.kind === 'instructor-deliver'
+                  ? (confirmAction.note ? `Ghi chú gửi học viên: "${confirmAction.note}"` : 'Học viên sẽ xem được bài chấm này ngay sau khi deliver.')
+                  : confirmAction?.kind === 'instructor-release'
+                    ? 'Chỉnh sửa chưa lưu sẽ mất và bài quay lại hàng chờ.'
+                    : 'Regrade sẽ XÓA chỉnh sửa chưa lưu.'
+        }
+        confirmLabel={
+          confirmAction?.kind === 'save-before'
+            ? (confirmAction.operation === 'copy' ? 'Lưu & sao chép' : 'Lưu & tải file')
+            : confirmAction?.kind === 'deliver'
+              ? 'Trả bài'
+              : confirmAction?.kind === 'revoke'
+                ? 'Thu hồi bài'
+                : confirmAction?.kind === 'instructor-deliver'
+                  ? 'Deliver bài'
+                  : confirmAction?.kind === 'instructor-release'
+                    ? 'Release claim'
+                    : 'Tiếp tục chấm lại'
+        }
+        busy={confirmBusy}
+        onConfirm={() => void handleConfirmAction()}
+        onCancel={() => { if (!confirmBusy) setConfirmAction(null); }}
+      />
     </div>
   );
 }

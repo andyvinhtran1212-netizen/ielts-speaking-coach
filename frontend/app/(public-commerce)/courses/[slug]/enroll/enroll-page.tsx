@@ -25,6 +25,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { Button, Notice, PageState, Stepper, type Step } from '@/components/ui';
+import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getCurrentUser } from '@/lib/auth-api';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { createEnrollmentOrder, fetchCourseForViewer } from '@/lib/commerce-client';
@@ -36,7 +37,7 @@ import { coursesHref } from '@/lib/public-commerce.mjs';
 
 import styles from './enroll.module.css';
 
-const LEARN_HREF = '/home';
+const LEARN_HREF = liveHref({ href: '/course', today: '/home' }) ?? '/home';
 const TERMS_HREF = '/terms';
 // PUBLICSITE-0059 câu 6: the refund policy is one section of /terms.
 const REFUND_HREF = '/terms#hoan-tien';

@@ -65,6 +65,7 @@ const COURSES = liveHref({ href: '/courses', today: null });
 const COURSE = liveHref({ href: '/course', today: null });
 const TESTS = liveHref({ href: '/tests', today: null });
 const ACTIVATE = liveHref({ href: '/activate', today: null });
+const PRACTICE = liveHref({ href: '/practice', today: '/speaking' });
 const PROGRESS = liveHref({ href: '/progress', today: null });
 const ASSIGNED = liveHref({ href: '/course/assigned', today: '/my-class' });
 
@@ -301,6 +302,7 @@ function NoCourse({ today }: { today: Today }) {
       <div className={styles.actions}>
         {COURSES ? <Button href={COURSES} variant="primary">Xem các khoá</Button> : null}
         {ACTIVATE ? <Button href={ACTIVATE} variant="secondary">Nhập mã kích hoạt của lớp</Button> : null}
+        {PRACTICE ? <Button href={PRACTICE} variant={COURSES ? 'secondary' : 'primary'}>Luyện tập</Button> : null}
         {LIBRARY ? <a className={styles.link} href={LIBRARY}>Đọc thư viện miễn phí</a> : null}
       </div>
     </Section>

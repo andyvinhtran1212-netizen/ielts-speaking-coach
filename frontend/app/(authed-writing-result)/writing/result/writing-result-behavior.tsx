@@ -102,13 +102,18 @@ export function WritingResultLoading() {
   );
 }
 
-function ErrorState({ message }: { message: string }) {
+function ErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
     <div id="state-error" className="state-block" role="alert">
       <div className="icon icon-error" aria-hidden="true">⚠</div>
       <h2>Không tải được bài viết</h2>
       <p id="error-message">{message || 'Có lỗi xảy ra. Vui lòng thử lại sau.'}</p>
-      <BackLink />
+      <div className="state-actions">
+        <button type="button" className="btn-link" onClick={onRetry}>Thử lại</button>
+        <a href="/writing/dashboard?tab=prompt-bank" className="btn-link">Xem Kho đề</a>
+        <a href="/library/writing-samples" className="btn-link">Xem bài mẫu</a>
+        <BackLink />
+      </div>
     </div>
   );
 }
@@ -123,7 +128,11 @@ function PendingState({ essay }: { essay: any }) {
         ? 'Bài của bạn đang được giáo viên review trực tiếp. Thời gian thường ~24–48 giờ. Bạn sẽ thấy feedback đầy đủ và tin nhắn từ giáo viên ngay tại đây khi xong.'
         : 'Giáo viên đang xem lại feedback. Bạn sẽ thấy kết quả khi bài được duyệt xong.'}</p>
       {instructor ? <p id="not-delivered-meta" className="not-delivered-meta">Đã nộp: {formatWritingDate(essay?.created_at)}</p> : null}
-      <BackLink />
+      <div className="state-actions">
+        <BackLink />
+        <a href="/writing/dashboard?tab=prompt-bank" className="btn-link">Xem Kho đề</a>
+        <a href="/library/writing-samples" className="btn-link">Xem bài mẫu</a>
+      </div>
     </div>
   );
 }
@@ -134,7 +143,11 @@ function FlaggedState({ essay }: { essay: any }) {
       <div className="icon icon-flagged" aria-hidden="true">⚑</div>
       <h2>Bài viết bị đánh dấu cần xem xét</h2>
       <p id="flagged-message">{essay?.error_message || 'Bài viết bị đánh dấu cần giáo viên xem xét.'}</p>
-      <BackLink />
+      <div className="state-actions">
+        <BackLink />
+        <a href="/writing/dashboard?tab=prompt-bank" className="btn-link">Xem Kho đề</a>
+        <a href="/library/writing-samples" className="btn-link">Xem bài mẫu</a>
+      </div>
     </div>
   );
 }
@@ -446,6 +459,7 @@ export function WritingResultBehavior() {
   const [resultState, setResultState] = useState<KeyedResultView>({
     key: '', value: { kind: 'loading' },
   });
+  const [retryNonce, setRetryNonce] = useState(0);
 
   const accountKey = status === 'signed-in' && user?.id ? user.id : '';
   const requestKey = accountKey ? `${accountKey}:${essayId}` : '';
@@ -494,7 +508,7 @@ export function WritingResultBehavior() {
       }
     })();
     return () => { dead = true; };
-  }, [accountKey, essayId, requestKey]);
+  }, [accountKey, essayId, requestKey, retryNonce]);
 
   // A direct signed-in A → signed-in B transition can happen through a
   // cross-tab Supabase auth event without an intermediate signed-out render.
@@ -505,7 +519,7 @@ export function WritingResultBehavior() {
   // or after sign-out. The redirect effect handles navigation; this guard
   // closes the render-time privacy gap before that effect runs.
   if (!accountKey || view.kind === 'loading') return <WritingResultLoading />;
-  if (view.kind === 'error') return <ErrorState message={view.message} />;
+  if (view.kind === 'error') return <ErrorState message={view.message} onRetry={() => setRetryNonce((current) => current + 1)} />;
   if (view.kind === 'flagged') return <FlaggedState essay={view.essay} />;
   if (view.kind === 'not-delivered') // The progress panel only for a status it can draw (pending, grading, graded,
   // reviewed). Anything else (a delivered essay whose feedback read failed, a

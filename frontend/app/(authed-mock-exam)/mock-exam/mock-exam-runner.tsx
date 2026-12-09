@@ -305,7 +305,7 @@ function SubmittedCard({ state, onSpeaking, openingSpeaking }: {
         <div className="me-status-icon me-status-icon--success" aria-hidden="true">✓</div>
         <h1 className="me-h1">Test collected</h1>
         <p className="me-muted">
-          Your answers have been received. Results are expected in <strong>{state.exam.reviewSlaDays ?? 3} days</strong>. Your scores will appear on the home page when available.
+          Your answers have been received. Results are expected in <strong>{state.exam.reviewSlaDays ?? 3} days</strong>. Your scores will appear on the <a href="/tests">Mock Tests page</a> when available.
         </p>
         {speakingPending ? (
           <div className="me-submitted-extra">
@@ -315,7 +315,7 @@ function SubmittedCard({ state, onSpeaking, openingSpeaking }: {
             </button>
           </div>
         ) : <p className="me-muted me-submitted-extra">Your results are awaiting examiner review.</p>}
-        <a className="av-button av-button-secondary" href="/home">Back to home</a>
+        <a className="av-button av-button-secondary" href="/tests">Back to Mock Tests</a>
       </section>
     </main>
   );
