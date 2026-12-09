@@ -104,10 +104,10 @@ function Hub() {
       // Settle profile, home-summary, and /api/me/kp-mastery independently so a
       // slow endpoint never blocks stats, chrome role, or flag-gated shortcuts.
       void Promise.allSettled([
+        profileRead.then((me) => { if (!dead) shareRoleWithChrome(me.role ?? null, isCurrent); }),
         profileRead.then(
           (me) => {
             if (dead) return;
-            shareRoleWithChrome(me.role ?? null, isCurrent);
             setFlags({
               flashcards: me.flashcard_enabled === true,
               d1: me.d1_enabled === true,
