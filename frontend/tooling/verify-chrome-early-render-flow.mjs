@@ -4,9 +4,11 @@
 // /full-test (now /tests, LEARNERNAV-0062 batch 7a) showed no header and a dead hamburger. Here api.js is held back
 // on purpose: the header and hamburger must work within 1s of
 // DOMContentLoaded while the runtime is still pending, and the account pill
-// fills once api.js is released. A guest on the public Grammar Wiki must not
-// see the "·" / "…" account placeholder. Auth and every API read are
-// fixture-backed; no request leaves the browser and nothing is written.
+// fills once api.js is released. A guest on the public Grammar Wiki
+// (LibraryFrame -> PublicShell) must render the public header within the
+// budget and never show an account trigger or placeholder before or after the
+// session check. Auth and every API read are fixture-backed; no request
+// leaves the browser and nothing is written.
 import { existsSync } from 'node:fs';
 import { chromium } from 'playwright';
 
@@ -104,6 +106,19 @@ const headerState = (page) => page.evaluate((prod) => {
   };
 }, PRODUCTION_ORIGINS);
 
+const publicHeaderState = (page) => page.evaluate(() => {
+  const nav = document.querySelector('header nav[aria-label="Khu công khai"]');
+  const header = nav?.closest('header') ?? null;
+  const login = header?.querySelector('a[href="/login"]') ?? null;
+  const accountTrigger = header?.querySelector('[data-account-trigger], a[href="/home"]') ?? null;
+  const legacyPill = document.querySelector('aver-chrome')?.shadowRoot?.getElementById('user-pill') ?? null;
+  return {
+    visible: Boolean(header && header.getBoundingClientRect().height > 0),
+    loginVisible: Boolean(login && login.getBoundingClientRect().height > 0),
+    hasAccount: Boolean(accountTrigger || (legacyPill && !legacyPill.hidden)),
+  };
+});
+
 const browser = await launch();
 try {
   for (const width of WIDTHS) {
@@ -125,7 +140,7 @@ try {
         const toggle = page.locator('aver-chrome #mobile-nav-toggle');
         const clicked = await toggle.click({ timeout: 2_000 }).then(() => true, () => false);
         const opened = clicked && await toggle.getAttribute('aria-expanded') === 'true'
-          && await page.locator('aver-chrome .nav-links').getByRole('link').count() === 8
+          && await page.locator('aver-chrome .nav-links').getByRole('link').count() === 9
           && await page.locator('aver-chrome .nav-links').isVisible();
         const pending = (await headerState(page)).runtimePending;
         check(`${width}px ${path}: hamburger opens before the runtime is ready`, opened && pending);
@@ -143,18 +158,19 @@ try {
     }
 
     const guest = await openHeld(browser, '/grammar', width, false);
-    await guest.page.waitForFunction(() => document.querySelector('aver-chrome')?.shadowRoot?.querySelector('.topnav'),
+    await guest.page.waitForFunction(() => Boolean(document.querySelector('header nav[aria-label="Khu công khai"]')),
       null, { timeout: HEADER_BUDGET_MS }).catch(() => {});
-    const early = await headerState(guest.page);
+    const early = await publicHeaderState(guest.page);
     guest.release();
     await guest.page.waitForFunction(() => typeof window.getSupabase === 'function' && window.getSupabase(),
       null, { timeout: 10_000 }).catch(() => {});
     await guest.page.waitForTimeout(300);
-    const late = await headerState(guest.page);
-    const pillShown = await guest.page.locator('aver-chrome #user-pill').isVisible().catch(() => false);
+    const late = await publicHeaderState(guest.page);
+    const pillShown = await guest.page.locator('aver-chrome #user-pill, [data-account-trigger]').isVisible().catch(() => false);
     check(`${width}px /grammar guest: no account placeholder before or after the session check`,
-      early.visible && early.menuHidden && late.menuHidden && !pillShown,
-      `before hidden ${early.menuHidden}, after hidden ${late.menuHidden}`);
+      early.visible && early.loginVisible && !early.hasAccount
+      && late.visible && late.loginVisible && !late.hasAccount && !pillShown,
+      `before hasAccount=${early.hasAccount} login=${early.loginVisible}, after hasAccount=${late.hasAccount} login=${late.loginVisible}`);
     await guest.context.close();
   }
 } finally {

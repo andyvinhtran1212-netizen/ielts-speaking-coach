@@ -17,6 +17,9 @@ export function LegalDocument({ doc }: { doc: LegalDoc }) {
         <div className={styles.body}>
           {doc.articles.map((article, i) => (
             <section key={article.title} id={`dieu-${i + 1}`} className={styles.article} aria-labelledby={`dieu-${i + 1}-title`}>
+              {article.anchor && article.anchor !== `dieu-${i + 1}` ? (
+                <span id={article.anchor} className={styles.anchor} aria-hidden="true" />
+              ) : null}
               <h2 id={`dieu-${i + 1}-title`}>{i + 1}. {article.title}</h2>
               <p className={styles.about}>{article.about}</p>
               <ol className={styles.clauses}>
