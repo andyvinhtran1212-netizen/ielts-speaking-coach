@@ -147,4 +147,39 @@ describe('home stats — loading placeholder (not a misleading 0)', () => {
     assert.match(JS, /clearStatLoading\('0'\)/);    // success sweep (genuine zero)
     assert.match(JS, /clearStatLoading\('—'\)/);    // error path (unavailable)
   });
+
+  test('home.js safely renders and dismisses the ?first_topic= Speaking banner (K-D52-S017)', async () => {
+    const dom = new JSDOM(
+      '<div class="shell"><div id="error-banner" hidden></div><header class="greeting"><span id="greeting-name">…</span><div id="hero-sessions"><span class="value-num is-loading">…</span></div><div id="hero-essays"><span class="value-num is-loading">…</span></div></header></div>',
+      { url: 'https://staging.averlearning.com/home?keep=1&first_topic=education' },
+    );
+    try {
+      const win = dom.window;
+      win.api = {
+        get: async (url) => {
+          if (url === '/api/student/home-summary') {
+            return { student: { name: 'Lan' }, totals: { speaking_sessions: 0, writing_essays: 0 }, skills: {} };
+          }
+          if (url === '/api/student/permissions') return { writing: true };
+          return { has_class: false };
+        },
+      };
+      const sandbox = { window: win, document: win.document, setTimeout, clearTimeout, console };
+      vm.createContext(sandbox);
+      vm.runInContext(JS, sandbox);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+
+      const banner = win.document.getElementById('onboarding-topic-banner');
+      assert.ok(banner, 'banner created before .greeting');
+      assert.equal(banner.hidden, false);
+      assert.equal(banner.querySelector('.onboarding-topic-banner__title')?.textContent, 'Giáo dục & Học tập');
+      assert.equal(banner.querySelector('.onboarding-topic-banner__cta')?.getAttribute('href'), '/speaking');
+
+      banner.querySelector('.onboarding-topic-banner__close').click();
+      assert.equal(banner.hidden, true);
+      assert.equal(win.location.search, '?keep=1');
+    } finally {
+      dom.window.close();
+    }
+  });
 });
