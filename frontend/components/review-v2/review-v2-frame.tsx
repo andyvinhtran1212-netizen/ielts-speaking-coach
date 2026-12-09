@@ -16,15 +16,16 @@ import type { LearnerUser } from '@/components/ui/shell/account-menu';
 
 import { REVIEW_V2_ON, ReviewV2Context } from './review-v2-context';
 
-export default function ReviewV2Frame({ learner, isAdmin, children }: {
+export default function ReviewV2Frame({ learner, isAdmin, isInstructor = false, children }: {
   learner: LearnerUser;
   isAdmin: boolean;
+  isInstructor?: boolean;
   children: ReactNode;
 }) {
   return (
     <ReviewV2Context.Provider value={REVIEW_V2_ON}>
       <div className="av2-root rv2-root">
-        <LearnerShell user={learner} canSwitchToAdmin={isAdmin}>
+        <LearnerShell user={learner} canSwitchToAdmin={isAdmin} canSwitchToInstructor={isInstructor}>
           {children}
         </LearnerShell>
       </div>
