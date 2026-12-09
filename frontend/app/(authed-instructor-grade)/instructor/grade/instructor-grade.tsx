@@ -382,7 +382,7 @@ export function InstructorGrade() {
         }
       }
       if (!noteConfirmed) {
-        setBanner({ tone: 'danger', message: 'Nhận xét chưa được lưu canonical nên chưa trả bài. Hệ thống không tự gửi lại mutation.' });
+        setBanner({ tone: 'danger', message: 'Nhận xét chưa được lưu chính thức nên chưa trả bài. Hệ thống không tự gửi lại thao tác ghi.' });
         return;
       }
 
@@ -406,7 +406,7 @@ export function InstructorGrade() {
         } else {
           setBanner({
             tone: deliverError ? 'danger' : 'warning',
-            message: `${deliverError ? `${messageOf(deliverError)} ` : ''}${deliverAck ? 'Server đã ACK nhưng ' : ''}bài chưa ở trạng thái “đã trả”. Không mutation nào được gửi lại.`,
+            message: `${deliverError ? `${messageOf(deliverError)} ` : ''}${deliverAck ? 'Máy chủ đã xác nhận nhưng bài' : deliverError ? 'bài' : 'Bài'} chưa ở trạng thái “đã trả”. Không thao tác ghi nào được gửi lại.`,
           });
         }
       } catch {
@@ -484,7 +484,7 @@ export function InstructorGrade() {
       if (!next) return;
       setBanner({ tone: 'success', message: 'Đã đọc lại và xác nhận trạng thái canonical; có thể thao tác tiếp.' });
     } catch (caught) {
-      if (scopeIsCurrent(scope)) setBanner({ tone: 'warning', message: `${messageOf(caught)} Vẫn chưa xác nhận được trạng thái; không mutation nào được gửi.` });
+      if (scopeIsCurrent(scope)) setBanner({ tone: 'warning', message: `${messageOf(caught)} Vẫn chưa xác nhận được trạng thái; không thao tác ghi nào được gửi.` });
     } finally {
       if (scopeIsCurrent(scope)) setPending(null);
     }

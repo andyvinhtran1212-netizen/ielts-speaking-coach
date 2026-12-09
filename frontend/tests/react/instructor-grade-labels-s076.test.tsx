@@ -87,6 +87,55 @@ describe('InstructorGrade localization (K-D52-S076)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Lưu nhận xét' }));
     expect(await screen.findByText('Đang khóa thao tác ghi', { exact: true })).toBeTruthy();
     expect(screen.queryByText('Đang khóa mutation', { exact: true })).toBeNull();
+
+    // Trigger reconcile readback failure (localized banner at line 487)
+    fireEvent.click(screen.getByRole('button', { name: 'Đọc lại trạng thái' }));
+    const reconcileBanner = await screen.findByText(/Vẫn chưa xác nhận được trạng thái; không thao tác ghi nào được gửi\./);
+    expect(reconcileBanner.textContent).not.toContain('mutation');
+  });
+
+  it('localizes unpinned deliver note-failure and ACK-but-not-delivered banners', async () => {
+    nav.params = new URLSearchParams('essay_id=essay-1&review_id=rev-1');
+    let noteSaved = false;
+    const patch = vi.fn(async () => {
+      if (!noteSaved) throw new Error('patch failed');
+      return { ok: true, essay_id: 'essay-1', instructor_note: 'Nhận xét đã sửa' };
+    });
+    const post = vi.fn(async () => ({ ok: true, essay_id: 'essay-1', review_id: 'rev-1' }));
+    const get = vi.fn(async (url: string) => {
+      if (url.startsWith('/instructor/essays/essay-1/versions')) return { versions: [], budget: { live_count: 0, max: 3, can_compose: true } };
+      if (url.startsWith('/instructor/reviews/queue')) {
+        return [{ essay_id: 'essay-1', task_type: 'task2', student_email: 's@local', review: { id: 'rev-1', status: 'claimed' } }];
+      }
+      return {
+        id: 'essay-1',
+        status: 'graded',
+        task_type: 'task2',
+        essay_text: 'Essay body.',
+        instructor_note: '',
+        student: { id: 'stu-1', full_name: 'Lê Minh', student_code: 'HV-03', target_band: 7 },
+        feedback: null,
+      };
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, patch, post } });
+
+    render(<InstructorGrade />);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Lê Minh' })).toBeTruthy();
+
+    // Case 1: deliver fails before post because note patch + readback fail to confirm note
+    fireEvent.change(screen.getByLabelText('Nhận xét cho học viên'), { target: { value: 'Nhận xét đã sửa' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Trả bài cho học viên' }));
+    const confirmBtn1 = await screen.findAllByRole('button', { name: 'Trả bài cho học viên' });
+    fireEvent.click(confirmBtn1[1]);
+    expect(await screen.findByText('Nhận xét chưa được lưu chính thức nên chưa trả bài. Hệ thống không tự gửi lại thao tác ghi.', { exact: true })).toBeTruthy();
+    expect(post).not.toHaveBeenCalled();
+
+    // Case 2: note patch ACKs, deliver POST ACKs, readback status still not 'delivered'
+    noteSaved = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Trả bài cho học viên' }));
+    const confirmBtn2 = await screen.findAllByRole('button', { name: 'Trả bài cho học viên' });
+    fireEvent.click(confirmBtn2[1]);
+    expect(await screen.findByText('Máy chủ đã xác nhận nhưng bài chưa ở trạng thái “đã trả”. Không thao tác ghi nào được gửi lại.', { exact: true })).toBeTruthy();
   });
 
   it('localizes empty queue warning, keeps pinned queue-error message, and localizes error back link', async () => {
