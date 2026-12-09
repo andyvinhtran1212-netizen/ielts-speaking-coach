@@ -18959,6 +18959,8 @@ export interface components {
              * @default 0
              */
             duration_sec: number;
+            /** Attempt No */
+            attempt_no?: number | null;
         };
         /** CreateEssayRequest */
         CreateEssayRequest: {
@@ -23442,6 +23444,11 @@ export interface components {
              * @default 0
              */
             user_submitted_attempt_count: number;
+            /**
+             * User Has Resumable Attempt
+             * @default false
+             */
+            user_has_resumable_attempt: boolean;
             /** User Latest Attempt Id */
             user_latest_attempt_id?: string | null;
         } & {

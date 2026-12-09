@@ -46,7 +46,7 @@ const claimFx = await fixturePage({
   onPost: ({ path, json }) => { if (path.endsWith('/r1/claim')) { claimState = 'claimed'; return json(review('r1', 'e1', 'claimed', adminId)); } return json({ detail: 'unexpected mutation' }, 500); },
 });
 await claimFx.page.goto(`${BASE}/admin/writing/instructor-queue?embed=1&mocklane=1`, { waitUntil: 'domcontentloaded' });
-await claimFx.page.getByRole('heading', { name: 'Hàng đợi Instructor', exact: true }).waitFor(); await claimFx.page.getByText('Đã sửa · chờ trả', { exact: true }).waitFor();
+await claimFx.page.getByRole('heading', { name: 'Hàng chờ giáo viên', exact: true }).waitFor(); await claimFx.page.getByText('Đã sửa · chờ trả', { exact: true }).waitFor();
 check('admin gate và active query gồm edited', claimFx.requests.some((r) => r.path === '/auth/me') && claimFx.requests.some((r) => r.path === '/admin/instructor/queue' && r.query.includes('status=edited')));
 check('edited review vẫn hiện ở active queue', await claimFx.page.getByText('r2@local', { exact: true }).count() === 1);
 check('hostile email hiển thị như text', await claimFx.page.evaluate(() => window.__instructorXss !== 1));
