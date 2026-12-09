@@ -1837,7 +1837,7 @@
         + ', chưa đủ ' + _formatShortDuration(minP2Sec)
         + ' nên chưa chấm. Thử lại: bạn có thể ghi ý chính trong 1 phút chuẩn bị.';
       if (!(typeof _updateNativeView === 'function' && _updateNativeView('part2', { tooShortMessage: p2Msg }))) {
-        var shortEl = typeof $ === 'function' ? $('p2a-too-short-msg') : null;
+        var shortEl = typeof document !== 'undefined' ? document.querySelector('[data-p2a-too-short-msg]') : null;
         if (shortEl) {
           shortEl.textContent = p2Msg;
           shortEl.style.display = '';
@@ -3707,7 +3707,7 @@
       startVisible: true,
     })) return;
     var wrap = $('p2a-submit-retry');
-    var shortEl = $('p2a-too-short-msg');
+    var shortEl = typeof document !== 'undefined' ? document.querySelector('[data-p2a-too-short-msg]') : null;
     var start = $('p2a-start-btn');
     if (wrap) wrap.style.display = 'none';
     if (shortEl) { shortEl.textContent = ''; shortEl.style.display = 'none'; }
@@ -3775,7 +3775,7 @@
       if (qEl) qEl.textContent = question;
       var notes = $('p2b-notes');
       if (notes) notes.value = '';
-      var shortEl = $('p2a-too-short-msg');
+      var shortEl = typeof document !== 'undefined' ? document.querySelector('[data-p2a-too-short-msg]') : null;
       if (shortEl) { shortEl.textContent = ''; shortEl.style.display = 'none'; }
     }
 

@@ -35,7 +35,6 @@ type PlayerStateStore = {
 type PracticeMethod =
   | 'backToSheet'
   | 'chooseModeAndStart'
-  | 'confirmP2EarlyStop'
   | 'discardP2SubmissionRetry'
   | 'downloadAudio'
   | 'downloadPDFs'
@@ -359,6 +358,10 @@ function FullPronunciationPanel({ model }: { model: any }) {
   return <><div style={{ border: '1px solid rgba(20,184,166,0.25)', borderRadius: 14, overflow: 'hidden' }}><div style={{ background: 'rgba(20,184,166,0.08)', padding: '14px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}><div><p style={{ fontSize: 11, fontWeight: 700, color: '#14b8a6', textTransform: 'uppercase', letterSpacing: '.08em', margin: '0 0 2px' }}>Phân tích phát âm chuyên sâu</p><p style={{ fontSize: 10, color: 'var(--ds-muted)', margin: 0 }}>{model.subtitle}</p></div><div style={{ textAlign: 'center' }}><div style={{ fontSize: 32, fontWeight: 900, color, lineHeight: 1 }}>{overall ?? '—'}</div><div style={{ fontSize: 9, color: 'var(--ds-faint)', textTransform: 'uppercase', letterSpacing: '.05em' }}>/100</div></div></div><div style={{ padding: '14px 16px' }}>{model.parts.map((part: any) => part.available ? <div style={{ background: 'var(--ds-surface)', border: '1px solid var(--ds-border)', borderRadius: 10, padding: '12px 14px', marginBottom: 10 }} key={part.key}><div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}><div style={{ flex: 1, minWidth: 0 }}><p style={{ fontSize: 11, fontWeight: 700, color: '#14b8a6', margin: '0 0 2px' }}>{part.label}</p><p style={{ fontSize: 10, color: 'var(--ds-muted)', margin: 0, lineHeight: 1.4 }}>{part.selectionReason}</p>{part.segment ? <p style={{ fontSize: 10, color: 'var(--ds-faint)', margin: '2px 0 0' }}>{part.segment}</p> : null}</div><div style={{ textAlign: 'center', flexShrink: 0 }}><div style={{ fontSize: 24, fontWeight: 800, color, lineHeight: 1 }}>{part.pronunciationScore == null ? '—' : Math.round(part.pronunciationScore)}</div><div style={{ fontSize: 8, color: 'var(--ds-faint)', textTransform: 'uppercase' }}>/ 100</div></div></div><div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>{part.scores.map((score: any) => <PronScoreChip score={score} key={score.label} />)}</div>{part.lowConfidence ? <p style={{ fontSize: 10, background: 'rgba(251,191,36,0.08)', border: '1px solid rgba(251,191,36,0.25)', borderRadius: 6, padding: '4px 8px', color: '#fbbf24', margin: '6px 0 0' }}>⚠ Phần trả lời khá ngắn — nhận xét mang tính tham khảo, bạn nên luyện nói dài hơn để được đánh giá chính xác hơn</p> : null}{part.weakWords?.length ? <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 8 }}>{part.weakWords.map((word: string) => <span style={{ background: 'rgba(251,146,60,0.1)', border: '1px solid rgba(251,146,60,0.25)', borderRadius: 5, padding: '1px 7px', fontSize: 10, color: '#fb923c' }} key={word}>{word}</span>)}</div> : null}</div> : <div style={{ background: 'var(--ds-surface)', border: '1px solid var(--ds-border)', borderRadius: 10, padding: '12px 14px', marginBottom: 10 }} key={part.key}><p style={{ fontSize: 11, fontWeight: 700, color: 'var(--ds-muted)', margin: '0 0 4px' }}>{part.label}</p><p style={{ fontSize: 11, color: 'var(--ds-faint)', margin: 0, fontStyle: 'italic' }}>Không có dữ liệu</p></div>)}</div></div><ReliabilityNote note={model.reliability} /></>;
 }
 
+function confirmEarlyStop(stopNow: boolean) {
+  (window as Window & { PracticeApp?: { confirmP2EarlyStop?: (stopNow: boolean) => void } }).PracticeApp?.confirmP2EarlyStop?.(stopNow);
+}
+
 function Part2EarlyStopDialog({
   open,
   spokenText,
@@ -372,7 +375,7 @@ function Part2EarlyStopDialog({
   const continueRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const bodyId = useId();
-  const onContinue = useCallback(() => { callPractice('confirmP2EarlyStop', false); }, []);
+  const onContinue = useCallback(() => { confirmEarlyStop(false); }, []);
 
   useDialogFocus({ open, onClose: onContinue, dialogRef, initialFocusRef: continueRef });
 
@@ -429,7 +432,7 @@ function Part2EarlyStopDialog({
           <button
             type="button"
             className="btn-ghost py-3 px-4 text-sm font-semibold practice-p2-dialog__btn"
-            onClick={() => callPractice('confirmP2EarlyStop', true)}
+            onClick={() => confirmEarlyStop(true)}
           >
             Dừng và làm lại
           </button>
@@ -655,7 +658,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
           <div className="card practice-card--cue p-5 mb-5"><p className="practice-cue-card__label text-xs font-bold uppercase tracking-wider mb-3">Cue Card</p><p id="p2a-question" className="practice-p2a-question text-base font-semibold mb-4">{view.part2.question}</p><ul id="p2a-bullets" className="space-y-2 mb-3" style={{ listStyle: 'none', padding: 0, margin: 0 }}>{view.part2.bullets.map((bullet: string, index: number) => <li className="ds-cue-bullet" key={`${index}:${bullet}`}>{bullet}</li>)}</ul><p id="p2a-reflection" className="practice-p2a-reflection text-sm">{view.part2.reflection}</p></div>
           <p className="practice-prep-instruction text-xs text-center mb-5">Đọc cue card kỹ, sau đó nhấn nút để bắt đầu 1 phút chuẩn bị.</p>
           <div id="p2a-submit-retry" className="ds-callout practice-error-callout mb-4" style={{ display: view.part2.retryVisible ? '' : 'none' }}><p id="p2a-submit-retry-msg" className="text-sm mb-3">{view.part2.retryMessage}</p><audio ref={p2RetryAudioRef} id="p2a-submit-retry-audio" src={view.part2.retryPlaybackUrl || undefined} controls preload="metadata" style={{ width: '100%', marginBottom: 12 }} /><div className="flex gap-3"><button type="button" className="btn-ghost py-3 text-sm font-semibold" style={{ flex: 1 }} onClick={() => callPractice('discardP2SubmissionRetry')}>Ghi lại</button><button type="button" className="btn-primary py-3 text-sm font-bold" style={{ flex: 2 }} onClick={() => callPractice('retryP2Submission')}>Gửi lại bản ghi</button></div></div>
-          <div id="p2a-too-short-msg" className="ds-callout practice-warning-callout text-sm mb-4" role={view.part2.tooShortMessage ? 'alert' : undefined} style={{ display: view.part2.tooShortMessage ? '' : 'none' }}><Icon name="alert-triangle" /><span>{view.part2.tooShortMessage}</span></div>
+          <div data-p2a-too-short-msg="" className="ds-callout practice-warning-callout text-sm mb-4" role={view.part2.tooShortMessage ? 'alert' : undefined} style={{ display: view.part2.tooShortMessage ? '' : 'none' }}><span aria-hidden="true">⚠</span><span>{view.part2.tooShortMessage}</span></div>
           {room?.part2Cue}
           <button id="p2a-start-btn" type="button" className="btn-primary practice-icon-btn w-full py-4 text-sm font-bold" style={{ display: view.part2.startVisible ? '' : 'none' }} onClick={() => callPractice('startP2Prep')}><Icon name="play" />Bắt đầu 1 phút chuẩn bị</button>
         </div>
@@ -670,7 +673,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
 
         <div id="state-p2c" className={stateClass('p2c', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')}>
           {room?.part2Speaking}
-          <div className="text-center mb-6"><div className="flex items-center justify-center gap-3 mb-2"><span className="practice-rec-dot" /><span id="p2c-timer" className="practice-rec-timer text-5xl font-extrabold tabular-nums" style={{ color: view.part2.speakUrgent ? '#ef4444' : '#fff' }}>{view.part2.speakTimer}</span></div><p className="practice-rec-hint text-xs">Đang ghi âm — nói về chủ đề trên cue card</p><p id="p2c-min-hint" className="practice-p2c-min-hint text-xs mt-2" role={view.part2.speakMinHint ? 'status' : undefined} aria-live="polite" style={{ display: view.part2.speakMinHint ? '' : 'none' }}>{view.part2.speakMinHint}</p></div>
+          <div className="text-center mb-6"><div className="flex items-center justify-center gap-3 mb-2"><span className="practice-rec-dot" /><span id="p2c-timer" className="practice-rec-timer text-5xl font-extrabold tabular-nums" style={{ color: view.part2.speakUrgent ? '#ef4444' : '#fff' }}>{view.part2.speakTimer}</span></div><p className="practice-rec-hint text-xs">Đang ghi âm — nói về chủ đề trên cue card</p><p data-p2c-min-hint="" className="practice-p2c-min-hint text-xs mt-2" role={view.part2.speakMinHint ? 'status' : undefined} aria-live="polite" style={{ display: view.part2.speakMinHint ? '' : 'none' }}>{view.part2.speakMinHint}</p></div>
           <canvas id="p2c-canvas" width="600" height="56" className="practice-rec-canvas practice-rec-canvas--p2c" />
           <button type="button" className="btn-danger practice-icon-btn w-full py-4 text-sm font-bold" onClick={() => callPractice('stopP2SpeakingEarly')}><Icon name="square" />Dừng sớm</button>
         </div>

@@ -58,7 +58,7 @@ describe('SPK-P2-MINLEN-1 — Part 2 UI rendering outside exam room', () => {
     });
 
     const p2a = container.querySelector('#state-p2a.active') as HTMLElement;
-    const callout = p2a.querySelector('#p2a-too-short-msg') as HTMLElement;
+    const callout = p2a.querySelector('[data-p2a-too-short-msg]') as HTMLElement;
     expect(callout.getAttribute('role')).toBe('alert');
     expect(callout.style.display).not.toBe('none');
     expect(callout.textContent).toContain(msg);
@@ -78,7 +78,7 @@ describe('SPK-P2-MINLEN-1 — Part 2 UI rendering outside exam room', () => {
 
   it('shows speakMinHint below #p2c-timer during practice speaking and hides it when empty', () => {
     const { controller, container } = renderShell('p2c');
-    const hintEl = container.querySelector('#state-p2c #p2c-min-hint') as HTMLElement;
+    const hintEl = container.querySelector('#state-p2c [data-p2c-min-hint]') as HTMLElement;
     expect(hintEl.style.display).toBe('none');
 
     act(() => {
