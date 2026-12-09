@@ -559,8 +559,12 @@ def test_writing_history_reads_without_review_mode_column(wire):
 
 def test_speaking_catalog_has_three_parts_and_full_test(wire):
     out = _run(_DB(_base_tables()), "speaking")
-    assert [(g["group"], g["count"]) for g in out["catalog"]] == [
-        ("part1", 3), ("part2", 3), ("part3", 3), ("full_test", None)]
+    assert [(g["group"], g["label"], g["count"], g["href"]) for g in out["catalog"]] == [
+        ("part1", "Part 1", 3, "/speaking?view=all"),
+        ("part2", "Part 2", 3, "/speaking?view=all"),
+        ("part3", "Part 3", 3, "/speaking?view=all"),
+        ("full_test", "Thi thử Speaking 3 Part (AI chấm)", None, "/full-test"),
+    ]
 
 
 # ── history (FR-115, FR-077) ──────────────────────────────────────────────────
