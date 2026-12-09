@@ -24,15 +24,29 @@ class _Table:
     def limit(self, *_args): return self
     def order(self, *_args, **_kwargs): return self
     def eq(self, field, value):
-        self.filters.append((field, value))
+        self.filters.append(("eq", field, value))
+        return self
+    def in_(self, field, values):
+        self.filters.append(("in", field, set(str(x) for x in values)))
+        return self
+    def is_(self, field, value):
+        self.filters.append(("is", field, value))
         return self
     def update(self, value):
         self.patch = value
         return self
     def execute(self):
         rows = self.state.get(self.name, [])
-        selected = [row for row in rows if all(str(row.get(k)) == str(v)
-                                                for k, v in self.filters)]
+        def _match(row):
+            for op, k, v in self.filters:
+                if op == "eq" and str(row.get(k)) != str(v):
+                    return False
+                if op == "in" and str(row.get(k)) not in v:
+                    return False
+                if op == "is" and v == "null" and row.get(k) is not None:
+                    return False
+            return True
+        selected = [row for row in rows if _match(row)]
         if self.patch is not None:
             for row in selected:
                 row.update(self.patch)
@@ -480,3 +494,235 @@ def test_migration_is_additive_rls_protected_and_keeps_answer_snapshot():
     assert "course_section_submissions c" in sql
     assert "course_pronunciation_submissions p" in sql
     assert "DROP TABLE" not in sql and "DROP COLUMN" not in sql
+
+
+def test_writing_only_mastery_maps_retake_to_retry_full_and_recovers_stale_rows():
+    sections = {"writing": {"completed": True, "pct": 75.0, "correct": 9, "total": 12, "weight": 100.0}}
+    assert qs.course_mastery_next_action(75.0, 80, sections) == "retry_full"
+    assert qs._recorded_next_action({
+        "phase": "run", "pct": 75.0, "completed": True, "next_action": "retake",
+        "sections": sections,
+    }, 80) == "retry_full"
+
+    stuck_item = {
+        "id": "item-sl-s06", "assignment_id": "asg-1", "passed_at": None,
+        "submitted_at": "2026-12-07T09:50:44Z",
+        "mastery": {"threshold": 80, "section_attempt_pending": False, "attempts": [{
+            "phase": "run", "pct": 75.0, "completed": True, "attempt_no": 1,
+            "next_action": "retake", "sections": sections,
+        }]},
+    }
+    asg = {"status": "published", "content_config": {"completion_mode": "mastery", "pass_pct": 80}}
+    assert qs.course_assignment_action(stuck_item, asg) == "retry_full"
+
+    pending_item = {
+        **stuck_item,
+        "mastery": {**stuck_item["mastery"], "active_section_attempt_no": 2, "section_attempt_pending": True},
+    }
+    assert qs.course_assignment_action(pending_item, asg) == "continue"
+
+
+def test_course_verdict_empty_session_ids_handles_writing_only_and_rejects_quiz():
+    import pytest
+    from fastapi import HTTPException
+
+    state = {"class_assignments": [{"id": "asg-1", "content_config": {
+        "weight_policy": "hybrid_question_count_v1",
+        "section_counts": {"writing": 12}, "section_weights": {"writing": 100},
+    }}]}
+    with patch.object(qs, "supabase_admin", _db(state)), \
+         patch.object(qs, "_assignment_item_for", return_value={"id": "it-1", "assignment_id": "asg-1"}), \
+         patch.object(qs, "refresh_course_completion", return_value={"completed": True, "next_action": "retry_full"}) as ref:
+        out = qs.course_verdict(user_id="u-1", bank_id="b-1", session_ids=[])
+    assert out == {"completed": True, "next_action": "retry_full"}
+    ref.assert_called_once()
+
+    quiz_state = {"class_assignments": [{"id": "asg-2", "content_config": {
+        "weight_policy": "hybrid_question_count_v1",
+        "section_counts": {"quiz": 10, "writing": 2},
+    }}]}
+    with patch.object(qs, "supabase_admin", _db(quiz_state)), \
+         patch.object(qs, "_assignment_item_for", return_value={"id": "it-2", "assignment_id": "asg-2"}):
+        with pytest.raises(HTTPException) as err:
+            qs.course_verdict(user_id="u-1", bank_id="b-2", session_ids=[])
+    assert err.value.status_code == 422
+
+
+def test_writing_attempt_no_guard_and_broken_evidence_and_closed_review():
+    import pytest
+    from fastapi import HTTPException
+
+    item_att2 = {"id": "it-1", "assignment_id": "asg-1", "mastery": {"active_section_attempt_no": 2}}
+    with patch.object(qs, "_bank_meta_or_404", return_value={"id": "b-1"}), \
+         patch.object(qs, "_assignment_item_for", return_value=item_att2):
+        with pytest.raises(HTTPException) as err:
+            qs.save_course_writing_draft(
+                user_id="u-1", bank_id="b-1", answers={"q1": "old"}, expected_attempt_no=1,
+            )
+        assert err.value.status_code == 409
+        with pytest.raises(HTTPException) as err_omitted:
+            qs.save_course_writing_draft(
+                user_id="u-1", bank_id="b-1", answers={"q1": "old"},
+            )
+        assert err_omitted.value.status_code == 409
+
+    broken_state = {
+        "course_writing_submissions": [{
+            "id": "w-broken", "class_assignment_item_id": "it-1", "attempt_no": 1,
+            "total": 12, "clean": 0, "duration_sec": 100, "graded_at": "2026-12-07T00:00:00Z",
+            "items": [{"qid": "q1", "ok": None}],
+        }],
+        "course_section_submissions": [],
+        "course_pronunciation_submissions": [],
+    }
+    with patch.object(qs, "supabase_admin", _db(broken_state)):
+        _, results, _ = qs._course_completion_evidence(
+            bank_id="b-1", item_id="it-1", user_id="u-1", attempt=None,
+            assignment={"content_config": {
+                "weight_policy": "hybrid_question_count_v1", "section_counts": {"writing": 12},
+            }},
+            attempt_no=1,
+        )
+    assert "writing" not in results
+
+    closed_asg = {
+        "id": "asg-1", "status": "published", "due_at": "2020-01-01T00:00:00Z",
+        "content_config": {
+            "completion_mode": "mastery", "pass_pct": 80,
+            "weight_policy": "hybrid_question_count_v1", "section_counts": {"writing": 12},
+        },
+    }
+    failed_item = {
+        "id": "it-1", "assignment_id": "asg-1", "passed_at": None, "submitted_at": None,
+        "mastery": {"attempts": [{
+            "phase": "run", "pct": 75.0, "completed": True, "next_action": "retry_full",
+            "sections": {"writing": {"completed": True, "pct": 75.0, "weight": 100.0}},
+        }]},
+    }
+    assert qs.course_assignment_action(failed_item, closed_asg) == "review"
+    with patch.object(qs, "supabase_admin", _db({"class_assignments": [closed_asg]})), \
+         patch.object(qs, "_assignment_item_for", return_value=None), \
+         patch.object(qs, "_assignment_item_for_review", return_value=failed_item):
+        out = qs.course_verdict(user_id="u-1", bank_id="b-1", session_ids=[])
+    assert out["next_action"] == "review" and out["retry_closed"] is True
+
+    expired_timed = {
+        **failed_item,
+        "opened_at": "2020-01-01T00:00:00Z",
+        "timed_limit_minutes": 10,
+        "timed_expires_at": "2020-01-01T00:10:00Z",
+        "content_config": {"completion_mode": "mastery", "pass_pct": 80, "time_limit_minutes": 10},
+    }
+    with patch.object(qs, "_assignment_item_for", return_value=expired_timed):
+        with pytest.raises(HTTPException) as timed_err:
+            qs.begin_course_full_retry(user_id="u-1", bank_id="b-1")
+    assert timed_err.value.status_code == 409
+
+    review_state = {
+        "students": [{"id": "stu-1", "user_id": "u-1"}],
+        "class_assignments": [{
+            **closed_asg, "skill": "course", "content_id": "b-1",
+            "cohort_id": "coh-1", "publish_at": None, "created_at": "2020-01-01T00:00:00Z",
+        }],
+        "class_assignment_items": [{**failed_item, "student_id": "stu-1"}],
+    }
+    with patch.object(qs, "supabase_admin", _db(review_state)), \
+         patch.object(qs, "active_cohort_ids_for_student", return_value={"coh-1"}), \
+         patch.object(qs, "_archived_cohort_rows", return_value={}):
+        found = qs._assignment_item_for_review("b-1", "u-1", "it-1")
+    assert found is not None and found["id"] == "it-1"
+
+    # Codex R3: opened Attempt 2 unsubmitted at deadline still shows Attempt 1 graded result
+    att2_closed_item = {
+        **failed_item,
+        "mastery": {**failed_item["mastery"], "active_section_attempt_no": 2, "section_attempt_pending": True},
+    }
+    state_att2 = {
+        "quiz_questions": [{"qid": "q1", "prompt": "p", "explain": "e", "points": 1, "item_key": "k", "subtype": "s", "order": 1}],
+        "course_writing_submissions": [{
+            "id": "w-1", "class_assignment_item_id": "it-1", "attempt_no": 1,
+            "total": 12, "clean": 9, "graded_at": "2026-12-07T09:50:44Z",
+            "items": [{"qid": "q1", "ok": True, "answer": "a"}],
+        }],
+        "course_writing_drafts": [],
+    }
+    with patch.object(qs, "supabase_admin", _db(state_att2)), \
+         patch.object(qs, "_assignment_item_for_review", return_value=att2_closed_item), \
+         patch.object(qs, "_bank_meta_for_review_or_404", return_value={"id": "b-1", "meta": {}}), \
+         patch.object(qs, "_lab_assignment_open", return_value=False):
+        w_state = qs.course_writing_state(user_id="u-1", bank_id="b-1", assignment_item_id="it-1")
+    assert w_state["submitted"] is True and w_state["attempt_no"] == 1
+
+    # R5 M1 (staging audit): unfinished Attempt 2 ledger entry does not hide Attempt 1 after due_at
+    att2_incomplete_item = {
+        **failed_item,
+        "mastery": {
+            "active_section_attempt_no": 2,
+            "section_attempt_pending": True,
+            "attempts": [
+                failed_item["mastery"]["attempts"][0],
+                {"attempt_no": 2, "completed": False, "pct": None, "sections": {}},
+            ],
+        },
+    }
+    assert qs.course_assignment_action(att2_incomplete_item, closed_asg, writing_expected=True) == "review"
+    with patch.object(qs, "supabase_admin", _db({"class_assignments": [closed_asg]})), \
+         patch.object(qs, "_assignment_item_for", return_value=None), \
+         patch.object(qs, "_assignment_item_for_review", return_value=att2_incomplete_item):
+        r5_verdict = qs.course_verdict(user_id="u-1", bank_id="b-1", session_ids=[])
+    assert r5_verdict["pct"] == 75.0
+    assert r5_verdict["next_action"] == "review" and r5_verdict["retry_closed"] is True
+
+    # R5 M2 (dual audit): Sentence Lab closed Attempt 1 fallback sets read_only_fallback=True,
+    # keeps revision_open=False, revision_done=False, and hides explain
+    lab_bank = {"id": "b-1", "meta": {"sentence_lab": {"kind": "sentence_lab_v1", "session_id": "S06"}}}
+    lab_state_att2 = {
+        **state_att2,
+        "quiz_questions": [{
+            "qid": "q1", "bank_id": "b-1", "type": "writing", "prompt": "p",
+            "explain": "e", "points": 1, "item_key": "k", "subtype": "s", "order": 1,
+        }],
+    }
+    with patch.object(qs, "supabase_admin", _db(lab_state_att2)), \
+         patch.object(qs, "_assignment_item_for_review", return_value=att2_closed_item), \
+         patch.object(qs, "_bank_meta_for_review_or_404", return_value=lab_bank), \
+         patch.object(qs, "_lab_assignment_open", return_value=False):
+        lab_state = qs.course_writing_state(user_id="u-1", bank_id="b-1", assignment_item_id="it-1")
+    assert lab_state["submitted"] is True and lab_state["attempt_no"] == 1
+    assert lab_state["sentence_lab"]["read_only_fallback"] is True
+    assert lab_state["sentence_lab"]["revision_open"] is False
+    assert lab_state["sentence_lab"]["revision_done"] is False
+    assert len(lab_state["questions"]) == 1
+    assert "explain" not in lab_state["questions"][0]
+    assert "explain" not in lab_state["submission"]["items"][0]
+
+    # Partial Attempt 2 row (ok=None) triggers fallback to valid Attempt 1, and finalized
+    # Attempt 1 under read_only_fallback=True still hides explain
+    partial_att2_lab_state = {
+        **lab_state_att2,
+        "quiz_questions": [{
+            "qid": "q1", "bank_id": "b-1", "type": "writing", "prompt": "p",
+            "explain": "secret", "points": 1, "item_key": "k", "subtype": "s", "order": 1,
+        }],
+        "course_writing_submissions": [
+            {
+                "id": "w-1", "class_assignment_item_id": "it-1", "attempt_no": 1,
+                "total": 12, "clean": 9, "graded_at": "2026-12-07T09:50:44Z",
+                "items": [{"qid": "q1", "ok": True, "answer": "a", "revision": None, "explain": "secret"}],
+            },
+            {
+                "id": "w-2-partial", "class_assignment_item_id": "it-1", "attempt_no": 2,
+                "total": 12, "clean": 0, "graded_at": None,
+                "items": [{"qid": "q1", "ok": None, "answer": "b"}],
+            },
+        ],
+    }
+    with patch.object(qs, "supabase_admin", _db(partial_att2_lab_state)), \
+         patch.object(qs, "_assignment_item_for_review", return_value=att2_closed_item), \
+         patch.object(qs, "_bank_meta_for_review_or_404", return_value=lab_bank), \
+         patch.object(qs, "_lab_assignment_open", return_value=False):
+        partial_fb = qs.course_writing_state(user_id="u-1", bank_id="b-1", assignment_item_id="it-1")
+    assert partial_fb["submitted"] is True and partial_fb["attempt_no"] == 1
+    assert partial_fb["sentence_lab"]["read_only_fallback"] is True
+    assert "explain" not in partial_fb["questions"][0]
+    assert "explain" not in partial_fb["submission"]["items"][0]

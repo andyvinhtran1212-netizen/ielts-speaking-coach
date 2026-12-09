@@ -154,18 +154,18 @@ it('shows unsaved preparation before account confirmation without assigning it t
   expect(window.sessionStorage.getItem(LEARNER_DRAFT_KEY)).toBeNull();expect(post).not.toHaveBeenCalled();
 });
 it('does not expose a saved modal until fresh permissions authorize that mode',async()=>{
-  let view=mount();await ready();click('grammar-cta-start');click('tab-myq');edit('myq-input','private modal');view.unmount();
+  let view=mount();await ready();click('history-empty-start');click('tab-myq');edit('myq-input','private modal');view.unmount();
   let resolveProfile!:(profile:any)=>void;
   get.mockImplementation(async(path:string)=>path==='/auth/me'?new Promise(resolve=>{resolveProfile=resolve}):[]);
-  view=mount();await waitFor(()=>expect(get.mock.calls.filter(([path])=>path==='/auth/me')).toHaveLength(2));click('grammar-cta-start');
+  view=mount();await waitFor(()=>expect(get.mock.calls.filter(([path])=>path==='/auth/me')).toHaveLength(2));click('history-empty-start');
   expect(input('myq-input').value).toBe('');await act(async()=>resolveProfile({id:'A',permissions:[]}));
   expect(input('myq-input').value).toBe('');expect(post).not.toHaveBeenCalled();
 });
 it('merges a fresh modal edit and subtab with saved fields after its permission read',async()=>{
-  let view=mount();await ready();click('grammar-cta-start');click('tab-myq');edit('myq-input','old modal');click('tab-custom');edit('topic-custom-input','old custom');view.unmount();
+  let view=mount();await ready();click('history-empty-start');click('tab-myq');edit('myq-input','old modal');click('tab-custom');edit('topic-custom-input','old custom');view.unmount();
   let resolveProfile!:(profile:any)=>void;
   get.mockImplementation(async(path:string)=>path==='/auth/me'?new Promise(resolve=>{resolveProfile=resolve}):[]);
-  view=mount();await waitFor(()=>expect(get.mock.calls.filter(([path])=>path==='/auth/me')).toHaveLength(2));click('grammar-cta-start');click('tab-myq');edit('myq-input','new modal');
+  view=mount();await waitFor(()=>expect(get.mock.calls.filter(([path])=>path==='/auth/me')).toHaveLength(2));click('history-empty-start');click('tab-myq');edit('myq-input','new modal');
   await act(async()=>resolveProfile({id:'A',permissions:['all']}));
   expect(input('myq-input').value).toBe('new modal');expect(input('topic-custom-input').value).toBe('old custom');expect(el('tab-myq').classList.contains('active')).toBe(true);expect(post).not.toHaveBeenCalled();
 });
@@ -176,14 +176,14 @@ it('preserves full-test and Part-by-Part drafts independently and discards only 
   mode('fulltest');expect(input('ft-p2-topic').value).toBe('  topic3  ');view.unmount();view=mount();await waitFor(()=>expect(input('ft-p1-topic-2').value).toBe('  topic1  '));mode('practice');expect(input('prac-custom-q').value).toBe('practice');expect(post).not.toHaveBeenCalled();
 });
 it('restores modal subtab and custom questions and never adopts a removed public topic',async()=>{
-  let view=mount();await ready();click('grammar-cta-start');click('tab-myq');edit('myq-input','  My question?\nNext?  ');
+  let view=mount();await ready();click('history-empty-start');click('tab-myq');edit('myq-input','  My question?\nNext?  ');
   view.unmount();view=mount();await waitFor(()=>expect(input('myq-input').value).toBe('  My question?\nNext?  '));expect(el('tab-myq').classList.contains('active')).toBe(true);click('modal-close');mode('practice');
   await waitFor(()=>expect(input('prac-topic-select').disabled).toBe(false));fireEvent.change(input('prac-topic-select'),{target:{value:'Approved topic'}});
   view.unmount();topics=false;view=mount();await waitFor(()=>expect(el('speaking-draft-notice').textContent).toContain('không có trong danh sách'));expect(input('prac-topic-select').value).toBe('');expect(post).not.toHaveBeenCalled();
 });
 it('offers modal-local discard and status, preserves Practice, and disables dashboard discard after close',async()=>{
   let view=mount();await ready();mode('practice');edit('prac-custom-q','keep Practice');
-  click('grammar-cta-start');click('tab-myq');edit('myq-input','discard modal');click('tab-custom');edit('topic-custom-input','discard topic');
+  click('history-empty-start');click('tab-myq');edit('myq-input','discard modal');click('tab-custom');edit('topic-custom-input','discard topic');
   const dialog=document.querySelector('[role="dialog"]')!;
   expect(dialog.querySelector('#speaking-modal-draft-discard')).not.toBeNull();
   expect(el('speaking-draft-controls').hidden).toBe(true);
@@ -196,15 +196,15 @@ it('offers modal-local discard and status, preserves Practice, and disables dash
   expect(input('prac-custom-q').value).toBe('keep Practice');
   click('modal-close');expect(el('speaking-draft-controls').hidden).toBe(false);
   fireEvent.click(document.querySelector('#tab-practice [data-action="back-to-dashboard"]')!);
-  click('grammar-cta-start');click('modal-close');
+  click('history-empty-start');click('modal-close');
   expect(input('speaking-draft-discard').disabled).toBe(true);
   view.unmount();view=mount();await ready();mode('practice');
   await waitFor(()=>expect(input('prac-custom-q').value).toBe('keep Practice'));
-  click('grammar-cta-start');expect(input('myq-input').value).toBe('');expect(input('topic-custom-input').value).toBe('');
+  click('history-empty-start');expect(input('myq-input').value).toBe('');expect(input('topic-custom-input').value).toBe('');
   expect(post).not.toHaveBeenCalled();
 });
 it('shows unsaved preparation inside the modal before account confirmation and conceals it on sign-out',async()=>{
-  auth.status='initial-loading';auth.user=null;const view=mount();await act(async()=>{});click('grammar-cta-start');click('tab-myq');edit('myq-input','fresh modal');
+  auth.status='initial-loading';auth.user=null;const view=mount();await act(async()=>{});click('history-empty-start');click('tab-myq');edit('myq-input','fresh modal');
   expect(el('speaking-draft-controls').hidden).toBe(true);
   expect(el('speaking-modal-draft-controls').hidden).toBe(false);
   expect(el('speaking-modal-draft-notice').textContent).toContain('chưa được lưu');
@@ -219,7 +219,7 @@ it('keeps the dialog within a shortened visual viewport without changing prepara
   Object.defineProperty(window,'visualViewport',{configurable:true,value:viewport});
   let view:ReturnType<typeof mount>|undefined;
   try {
-    view=mount();await ready();mode('practice');edit('prac-custom-q','keep Practice');click('grammar-cta-start');click('tab-myq');edit('myq-input','keep modal');
+    view=mount();await ready();mode('practice');edit('prac-custom-q','keep Practice');click('history-empty-start');click('tab-myq');edit('myq-input','keep modal');
     viewport.height=320;viewport.offsetTop=70;
     act(()=>viewport.dispatchEvent(new window.Event('resize')));
     expect(el('topic-modal').style.height).toBe('320px');expect(el('topic-modal').style.top).toBe('70px');
