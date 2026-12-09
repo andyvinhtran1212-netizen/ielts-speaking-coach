@@ -727,6 +727,42 @@ describe('partial grading notice (tính trên x/y câu)', () => {
       'Phiên này mới chấm 1/3 câu — điểm đang tính trên 1/3 câu.',
     );
 
+    // R9 regression guard: failed q2 with feedback '{}' and final_band_p != null keeps
+    // contributors == [q1] == countedRows, so ONLY `emptyJsonString && final_band_p != null`
+    // triggers the short fallback notice.
+    const emptyJsonStrFailedFinalP = buildSessionResult({
+      id: 's-r9-empty-json-str-failed-final-p',
+      status: 'completed',
+      overall_band: 5,
+      questions: [question('q1'), question('q2'), question('q3')],
+      responses: [
+        response('q1', { band_fc: 5 }, { grading_status: 'completed', overall_band: 5 }),
+        response('q2', '{}', { grading_status: 'failed', overall_band: null, final_band_p: 9 }),
+      ],
+    });
+    assert.equal(emptyJsonStrFailedFinalP.partialGrading?.graded, 1);
+    assert.equal(emptyJsonStrFailedFinalP.partialGrading?.total, 3);
+    assert.equal(emptyJsonStrFailedFinalP.partialGrading?.notice, 'Phiên này mới chấm 1/3 câu.');
+
+    // R9 M1: scored completed response with empty feedback '{}' and no band_* falls back
+    // to retained overall_band instead of returning empty bandPills.
+    const emptyJsonCompletedCard = buildSessionResult({
+      id: 's-r9-empty-json-completed-card',
+      status: 'completed',
+      overall_band: 6,
+      questions: [question('q1'), question('q2')],
+      responses: [
+        response('q1', '{}', { grading_status: 'completed', overall_band: 6, final_band_p: null }),
+      ],
+    });
+    assert.equal(emptyJsonCompletedCard.cards[0].gradingFailed, false);
+    assert.deepEqual(
+      emptyJsonCompletedCard.cards[0].bandPills,
+      [{ key: 'overall', label: 'Band', value: 6 }],
+    );
+    assert.equal(emptyJsonCompletedCard.cards[1].response, null);
+    assert.deepEqual(emptyJsonCompletedCard.cards[1].bandPills, []);
+
     // R7 / R8 M2: 60-day content retention nulls feedback + stamps content_purged_at while
     // retaining overall_band; banner AND responseCards both treat completed scored rows as graded.
     const purgedView = buildSessionResult({

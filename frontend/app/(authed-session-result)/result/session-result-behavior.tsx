@@ -929,13 +929,15 @@ function QuestionAccordion({
                 </span>
               )) : card.gradingFailed ? (
                 <span className="text-xs result-acc-failed">Chấm điểm không thành công</span>
-              ) : (
+              ) : !card.response ? (
                 <span className="text-xs av-text-faint">Chưa có câu trả lời</span>
+              ) : (
+                <span className="text-xs av-text-faint">Đã ghi nhận câu trả lời</span>
               )}
               {card.isPractice && card.bandPills.length ? (
                 <span className="text-xs" style={{ color: 'var(--av-text-muted)' }}>Chế độ luyện tập</span>
               ) : card.contentPurged && !card.feedback ? (
-                <span className="text-xs" style={{ color: 'var(--av-text-muted)' }}>Đã xoá nhận xét (sau 60 ngày)</span>
+                <span className="text-xs" style={{ color: 'var(--av-text-muted)' }}>Đã xoá nhận xét (hết hạn lưu trữ)</span>
               ) : null}
             </span>
           </span>

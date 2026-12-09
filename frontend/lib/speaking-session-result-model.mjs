@@ -393,24 +393,34 @@ function warnings(feedback) {
   return out;
 }
 
-function responseBandPills(response, feedback, isPractice, isContentPurged = false) {
-  if (!feedback) {
-    if (!isContentPurged || response?.grading_status !== 'completed' || feedback?._failed === true) return [];
+function responseBandPills(response, feedback, isPractice, isContentPurged = false, gradingFailed = false) {
+  let pills = [];
+  if (feedback) {
+    if (isPractice) {
+      const band = numeric(response?.final_overall_band) ?? numeric(feedback.overall_band);
+      if (band != null) pills = [{ key: 'overall', label: 'Band', value: roundHalf(band) }];
+    } else {
+      pills = BAND_KEYS.flatMap((key) => {
+        const value = key === 'p'
+          ? numeric(response?.final_band_p) ?? numeric(feedback.band_p)
+          : numeric(feedback[`band_${key}`]);
+        return value == null ? [] : [{ key, label: key.toUpperCase(), value: roundHalf(value) }];
+      });
+    }
+  }
+  if (
+    pills.length === 0
+    && !gradingFailed
+    && (Boolean(feedback) || isContentPurged)
+    && response?.grading_status === 'completed'
+    && feedback?._failed !== true
+  ) {
     const retainedOverall = numeric(response?.final_overall_band) ?? numeric(response?.overall_band);
-    return retainedOverall == null
-      ? []
-      : [{ key: 'overall', label: 'Band', value: roundHalf(retainedOverall) }];
+    if (retainedOverall != null) {
+      return [{ key: 'overall', label: 'Band', value: roundHalf(retainedOverall) }];
+    }
   }
-  if (isPractice) {
-    const band = numeric(response?.final_overall_band) ?? numeric(feedback.overall_band);
-    return band == null ? [] : [{ key: 'overall', label: 'Band', value: roundHalf(band) }];
-  }
-  return BAND_KEYS.flatMap((key) => {
-    const value = key === 'p'
-      ? numeric(response?.final_band_p) ?? numeric(feedback.band_p)
-      : numeric(feedback[`band_${key}`]);
-    return value == null ? [] : [{ key, label: key.toUpperCase(), value: roundHalf(value) }];
-  });
+  return pills;
 }
 
 function responseCards(questions, responses, audioUrlMap, isContentPurged = false) {
@@ -431,7 +441,7 @@ function responseCards(questions, responses, audioUrlMap, isContentPurged = fals
           ? 'Không nhận dạng được giọng nói (STT thất bại).'
           : 'Chấm điểm chưa hoàn thành. Vui lòng thử lại sau.';
     } else if (purgedScored) {
-      statusMessage = 'Nội dung câu trả lời và nhận xét chi tiết đã được xoá theo chính sách lưu trữ 60 ngày; điểm số vẫn được giữ lại.';
+      statusMessage = 'Nội dung câu trả lời và nhận xét chi tiết đã được xoá theo chính sách lưu trữ; điểm số vẫn được giữ lại.';
     }
     const grammar = grammarGroups(feedback?.grammar_check);
     return {
@@ -447,7 +457,7 @@ function responseCards(questions, responses, audioUrlMap, isContentPurged = fals
       contentPurged: purgedScored,
       statusMessage,
       isPractice,
-      bandPills: responseBandPills(response, feedback, isPractice, isContentPurged),
+      bandPills: responseBandPills(response, feedback, isPractice, isContentPurged, gradingFailed),
       warnings: warnings(feedback),
       transcript: response?.transcript
         ? transcriptSegments(response.transcript, feedback?.grammar_check)
