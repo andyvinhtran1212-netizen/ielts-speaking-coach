@@ -25,9 +25,9 @@ vi.mock('next/server', () => ({ connection: async () => undefined }));
 import PublicContentLayout from '@/app/(public-content)/layout';
 import GrammarHomePage from '@/app/(public-content)/grammar/page';
 import { ArticleShell, type GrammarArticle } from '@/app/(public-content)/grammar/[category]/[slug]/page-shell';
+import GrammarNotFound from '@/app/(public-content)/grammar/not-found';
 import { SubpageFrame } from '@/app/(public-content)/grammar/subpage-frame';
 import VocabularyPage from '@/app/(public-content)/vocabulary/page';
-import { LibraryFrame } from '@/app/(public-library)/library-frame';
 
 let session: any = null;
 const getWith = vi.fn();
@@ -130,9 +130,9 @@ describe('K-D52-S062: (public-content) uses LibraryFrame instead of <aver-chrome
     pathState.value = '/vocabulary';
     session = { user: { id: 'u1', email: 'hocvien@example.test' } };
     const view = render(
-      <LibraryFrame>
+      <PublicContentLayout>
         <ArticleShell article={SAMPLE_ARTICLE} />
-      </LibraryFrame>,
+      </PublicContentLayout>,
     );
     await act(async () => {
       await new Promise((r) => setTimeout(r, 0));
@@ -165,5 +165,19 @@ describe('K-D52-S062: (public-content) uses LibraryFrame instead of <aver-chrome
     const vocabDoc = new DOMParser().parseFromString(vocabHtml, 'text/html');
     expect(vocabDoc.querySelector('aver-chrome')).toBeNull();
     expect(vocabDoc.querySelectorAll('main')).toHaveLength(1);
+  });
+
+  it('GrammarNotFound embedded inside PublicContentLayout keeps a single <main> landmark', async () => {
+    render(
+      <PublicContentLayout>
+        <GrammarNotFound />
+      </PublicContentLayout>,
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(screen.getAllByRole('main')).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 1, name: 'Trang này không còn ở đây' }).id).toBe('not-found-title');
   });
 });
