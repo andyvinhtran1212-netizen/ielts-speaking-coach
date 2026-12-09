@@ -61,6 +61,16 @@ it('class with no tasks yet says "giáo viên" will assign them', async () => {
   expect(document.body.textContent).not.toMatch(/giảng viên/i);
 });
 
+it('empty class workspace offers Practice and Library links instead of a dead end (K-D52-S034)', async () => {
+  const get = vi.fn(async () => ({ has_class: false }));
+  Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith: get } });
+  render(<MyClassWorkspace />);
+  expect(await screen.findByText(/Bạn chưa được xếp vào lớp nào\./)).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Luyện tập' }).getAttribute('href')).toBe('/speaking');
+  expect(screen.getByRole('link', { name: 'Thư viện' }).getAttribute('href')).toBe('/library');
+  expect(screen.queryByRole('link', { name: /Nhập mã/ })).toBeNull();
+});
+
 it('Writing assignments inbox empty hint says "giáo viên"', () => {
   render(<WritingShell />);
   expect(screen.getByText('Khi giáo viên giao đề, bạn sẽ thấy ở đây.')).toBeTruthy();
@@ -100,7 +110,8 @@ it('Writing dashboard failed essay pill and submit notices say "giáo viên", ne
 
   render(<div><WritingShell /><WritingBehavior /></div>);
 
-  expect(await screen.findByText('⚠ Lỗi, liên hệ giáo viên')).toBeTruthy();
+  expect(await screen.findByText('Chưa chấm được')).toBeTruthy();
+  expect(screen.getByText('Lần chấm này bị lỗi, không phải do bài của bạn. Hãy nhắn giáo viên của bạn để được chấm lại.')).toBeTruthy();
   expect(document.body.textContent).not.toMatch(/giảng viên/i);
 
   cleanup();

@@ -14,7 +14,6 @@ import {
   dictationRendererHref,
   dictationRequestId,
   dictationPolicyAcknowledgement,
-  dictationPolicyLabel,
   dictationStartPolicy,
   dictationErrorMessage,
   LEGACY_DICTATION_POLICY,
@@ -33,6 +32,7 @@ import {
 } from '@/lib/listening-dictation-controller.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
+import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
 
 type Phase = 'loading' | 'error' | 'picker' | 'ready' | 'complete';
 type AudioPlayerElement = HTMLElement & { pause?: () => void; mediaElement?: HTMLMediaElement };
@@ -110,11 +110,18 @@ function reportSection(selected: any, canonical: any) {
   return { ...selected, sentences: references };
 }
 
+function learnerDictationPolicyLabel(version: string) {
+  return version === LEXICAL_DICTATION_POLICY
+    ? 'Dấu câu hiển thị không tính điểm'
+    : 'Điểm đã lưu được giữ nguyên';
+}
+
 export function ListeningDictationSession() {
   const searchParams = useSearchParams();
   const { status, user } = useAuth();
   const [phase, setPhase] = useState<Phase>('loading');
   const [error, setError] = useState('');
+  const [cambridgeBlocked, setCambridgeBlocked] = useState(false);
   const [bundle, setBundle] = useState<any>(null);
   const [section, setSection] = useState<any>(null);
   const [attempt, setAttempt] = useState<any>(null);
@@ -299,7 +306,7 @@ export function ListeningDictationSession() {
       }
     } catch (caught: any) {
       if (accountRef.current !== receipt.accountId || sectionRunRef.current !== run) return;
-      setSaveState('pending'); setError(`Kết quả chưa được máy chủ xác nhận. ${dictationErrorMessage(caught)}`);
+      setSaveState('pending'); setError('Kết quả chưa được máy chủ xác nhận, có thể do mạng hoặc máy chủ tạm gián đoạn. Kết quả vẫn được giữ trên máy này; bạn có thể gửi lại, hệ thống sẽ không tính hai lần.');
     }
   }, [confirmAttemptReport, confirmReceipt, recoverReceiptFromCanonicalAttempt]);
 
@@ -376,9 +383,9 @@ export function ListeningDictationSession() {
       );
       if (sectionRunRef.current !== run || accountRef.current !== user?.id) return;
       const affinity = String(claim?.renderer_affinity || '');
-      if (!['legacy', 'next'].includes(affinity)) throw new Error('Renderer của lượt làm bài không hợp lệ.');
+      if (!['legacy', 'next'].includes(affinity)) throw new Error('Giao diện lượt làm bài không hợp lệ.');
       if (affinity !== 'next') {
-        if (canonicalAttempt.grading_version === LEXICAL_DICTATION_POLICY) throw new Error('Phiên chấm v2 cần giao diện tương thích; chưa xác nhận renderer.');
+        if (canonicalAttempt.grading_version === LEXICAL_DICTATION_POLICY) throw new Error('Phiên chấm mới cần giao diện tương thích; hãy tải lại trang.');
         window.location.replace(dictationRendererHref(affinity, `?test_id=${encodeURIComponent(testId)}&section=${selected.section_num}${classQuery}`));
         return;
       }
@@ -453,10 +460,15 @@ export function ListeningDictationSession() {
     // stored scope, including late grade/receipt ACKs in this same component.
     sectionRunRef.current += 1;
     setFlagIndex(null); setFlagCategory(''); setFlagNote(''); setFlagError(''); setFlagging(false); setFlagged(new Set());
-    bootKeyRef.current = key; setPhase('loading'); setError('');
+    bootKeyRef.current = key; setPhase('loading'); setError(''); setCambridgeBlocked(false);
     const sequence = ++bootSequenceRef.current;
     void boot(sequence, user.id).catch((caught: any) => {
       if (bootSequenceRef.current !== sequence || accountRef.current !== user.id) return;
+      if (isCambridgeCohortDeniedError(caught)) {
+        setCambridgeBlocked(true);
+        setPhase('error');
+        return;
+      }
       setError(`Không tải được bài chép chính tả. ${dictationErrorMessage(caught)}`); setPhase('error');
     });
     return () => {
@@ -561,7 +573,7 @@ export function ListeningDictationSession() {
       persistReceipt(receipt, section);
     } catch {
       setSaveState('pending');
-      setError('Không thể tạo receipt bền vững (có thể một tab khác đang chờ lưu). Kết quả chưa được gửi; hãy đóng tab trùng hoặc kiểm tra bộ nhớ trình duyệt rồi bấm lại.');
+      setError('Chưa giữ được kết quả trên máy này nên chưa gửi đi. Có thể bạn đang mở bài này ở tab khác chưa gửi xong; hãy đóng tab đó rồi bấm hoàn tất lại.');
       return;
     }
     await reconcile(receipt, section);
@@ -612,7 +624,20 @@ export function ListeningDictationSession() {
   }, [classItem, flagCategory, flagContext, flagIndex, flagNote, flagging, user?.id]);
 
   if (phase === 'loading') return <main className="dict-next-shell"><p className="dict-next-state">Đang tải bài chép chính tả…</p></main>;
-  if (phase === 'error') return <main className="dict-next-shell"><section className="dict-next-state is-error"><h1>Không mở được bài</h1><p>{error}</p><button type="button" onClick={() => { bootKeyRef.current = ''; if (user?.id) { const sequence = ++bootSequenceRef.current; setPhase('loading'); void boot(sequence, user.id).catch((caught: any) => { if (bootSequenceRef.current === sequence) { setError(dictationErrorMessage(caught) || 'Không xác minh được dữ liệu.'); setPhase('error'); } }); } }}>Thử lại</button></section></main>;
+  if (phase === 'error') {
+    if (cambridgeBlocked) {
+      return (
+        <main className="dict-next-shell">
+          <CambridgeCohortNotice
+            skill="listening"
+            backHref={classItem ? '/course/assigned' : '/listening'}
+            backLabel={classItem ? '← Về lớp của tôi' : '← Quay lại Listening'}
+          />
+        </main>
+      );
+    }
+    return <main className="dict-next-shell"><section className="dict-next-state is-error"><h1>Không mở được bài</h1><p>{error}</p><button type="button" onClick={() => { bootKeyRef.current = ''; if (user?.id) { const sequence = ++bootSequenceRef.current; setCambridgeBlocked(false); setPhase('loading'); void boot(sequence, user.id).catch((caught: any) => { if (bootSequenceRef.current === sequence) { if (isCambridgeCohortDeniedError(caught)) { setCambridgeBlocked(true); setPhase('error'); } else { setError(dictationErrorMessage(caught) || 'Không xác minh được dữ liệu.'); setPhase('error'); } } }); } }}>Thử lại</button></section></main>;
+  }
 
   const visibleReport = report || clientReport(results, startedAtRef.current ? Math.round((Date.now() - startedAtRef.current) / 1000) : null);
   const opCounts = visibleReport.error_trends?.op_counts || {};
@@ -624,7 +649,7 @@ export function ListeningDictationSession() {
       <a href={classItem ? "/course/assigned" : "/listening"}>{classItem ? "← Về lớp của tôi" : "← Quay lại Listening"}</a><p className="dict-next-eyebrow">LUYỆN NGHE CHỦ ĐỘNG</p>
       <h1>Chép chính tả <span>·</span> {bundle?.title || 'Bài nghe'}</h1>
       <p>Nghe và gõ lại từng câu, sau đó đối chiếu từng từ với transcript. Bạn có thể tua và nghe lại tự do.</p>
-      {phase !== 'picker' ? <p data-dictation-policy={policyVersion}>{dictationPolicyLabel(policyVersion)}</p> : null}
+      {phase !== 'picker' ? <p data-dictation-policy={policyVersion}>{learnerDictationPolicyLabel(policyVersion)}</p> : null}
       <ol aria-label="Ba bước luyện tập"><li>1 · Nghe</li><li>2 · Gõ lại</li><li>3 · Đối chiếu</li></ol>
     </header>
 
@@ -643,7 +668,7 @@ export function ListeningDictationSession() {
       <div className="dict-next-stage"><div className="dict-next-stage-head"><b>2</b><div><h2>Gõ lại</h2><p>Viết đúng những gì bạn nghe được.</p></div></div>
         <textarea aria-label={`Câu trả lời câu ${sentenceIndex + 1}`} value={answer} disabled={!!currentResult || grading} onChange={(event) => { setAnswer(event.target.value); setInlineError(''); }} onKeyDown={onAnswerKey} placeholder="Gõ câu bạn nghe được…" />
         {inlineError ? <p className="dict-next-inline-error" role="alert">{inlineError}</p> : null}
-        {currentResult ? <div className="dict-next-result"><strong>{percentage(currentResult.score)} · {currentResult.correct_words ?? '—'}/{currentResult.total_words ?? '—'} {policyVersion === LEXICAL_DICTATION_POLICY ? 'từ được chấm' : 'token theo cách chấm cũ'}</strong><p>Đối chiếu với transcript</p><DictationComparison grade={currentResult} /></div> : null}
+        {currentResult ? <div className="dict-next-result"><strong>{percentage(currentResult.score)} · {currentResult.correct_words ?? '—'}/{currentResult.total_words ?? '—'} {policyVersion === LEXICAL_DICTATION_POLICY ? 'từ được chấm' : 'từ đúng (cách chấm cũ)'}</strong><p>Đối chiếu với transcript</p><DictationComparison grade={currentResult} /></div> : null}
         <div className="dict-next-actions">{!currentResult ? <button className="is-primary" type="button" disabled={grading} onClick={() => void grade()}>{grading ? 'Đang chấm…' : 'Kiểm tra câu'}</button> : <><button type="button" onClick={resetCurrent}>Thử lại</button><button className="is-primary" type="button" onClick={advance}>{sentenceIndex + 1 < section.sentences.length ? 'Câu tiếp theo →' : 'Xem tổng kết'}</button></>}</div>
       </div>
       {bundle.sections.length > 1 ? <button className="dict-next-section-link" type="button" onClick={() => { audioRef.current?.pause?.(); setPhase('picker'); }}>Chọn section khác</button> : null}
@@ -651,8 +676,8 @@ export function ListeningDictationSession() {
 
     {phase === 'complete' && section ? <section className="dict-next-complete" aria-live="polite">
       <div className="dict-next-complete-head"><div><p className="dict-next-eyebrow">TỔNG KẾT PHIÊN</p><h2>{section.title}</h2></div><span className={`dict-next-save is-${saveState}`}>{saveState === 'saved' ? '✓ Đã lưu & xác nhận' : saveState === 'saving' ? 'Đang xác nhận…' : '⚠ Chưa xác nhận lưu'}</span></div>
-      {saveState === 'pending' ? <div className="dict-next-recovery" role="alert"><strong>Kết quả chưa được xác nhận.</strong><p>{error || 'Receipt bền vững vẫn được giữ và có thể gửi lại an toàn, không tạo phiên trùng.'}</p><button type="button" onClick={() => { if (!pendingReceipt) return; try { persistReceipt(pendingReceipt, section); setError(''); void reconcile(pendingReceipt, section); } catch { setError('Vẫn chưa tạo được receipt bền vững; chưa gửi POST. Hãy đóng tab trùng hoặc giải phóng bộ nhớ trình duyệt.'); } }}>Gửi lại và xác nhận</button></div> : null}
-      <div className="dict-next-stats"><article><span>Độ chính xác</span><strong>{percentage(visibleReport.accuracy)}</strong></article><article><span>Câu đúng hoàn toàn</span><strong>{visibleReport.correct_count ?? '—'}/{visibleReport.total_sentences ?? '—'}</strong></article><article><span>{policyVersion === LEXICAL_DICTATION_POLICY ? 'Từ đúng' : 'Token đúng theo cách chấm cũ'}</span><strong>{visibleReport.correct_words ?? '—'}/{visibleReport.total_words ?? '—'}</strong></article><article><span>Thời gian</span><strong>{formatDictationTime(visibleReport.total_time_seconds)}</strong></article></div>
+      {saveState === 'pending' ? <div className="dict-next-recovery" role="alert"><strong>Kết quả chưa được xác nhận.</strong><p>{error || 'Kết quả vẫn được giữ trên máy này và có thể gửi lại an toàn, hệ thống sẽ không tính hai lần.'}</p><button type="button" onClick={() => { if (!pendingReceipt) return; try { persistReceipt(pendingReceipt, section); setError(''); void reconcile(pendingReceipt, section); } catch { setError('Vẫn chưa giữ được kết quả trên máy này nên chưa gửi đi. Hãy đóng tab khác đang mở bài này hoặc giải phóng bộ nhớ trình duyệt rồi thử lại.'); } }}>Gửi lại và xác nhận</button></div> : null}
+      <div className="dict-next-stats"><article><span>Độ chính xác</span><strong>{percentage(visibleReport.accuracy)}</strong></article><article><span>Câu đúng hoàn toàn</span><strong>{visibleReport.correct_count ?? '—'}/{visibleReport.total_sentences ?? '—'}</strong></article><article><span>{policyVersion === LEXICAL_DICTATION_POLICY ? 'Từ đúng' : 'Từ đúng (cách chấm cũ)'}</span><strong>{visibleReport.correct_words ?? '—'}/{visibleReport.total_words ?? '—'}</strong></article><article><span>Thời gian</span><strong>{formatDictationTime(visibleReport.total_time_seconds)}</strong></article></div>
       <div className="dict-next-trends"><h3>Mẫu lỗi</h3><div><span>Thiếu <b>{opCounts.miss ?? '—'}</b></span><span>Sai <b>{opCounts.wrong ?? '—'}</b></span><span>Thừa <b>{opCounts.extra ?? '—'}</b></span></div>{topDictationWords(visibleReport.error_trends?.missed).length ? <p>Từ hay thiếu: {topDictationWords(visibleReport.error_trends.missed).map((item: any) => `${item.word} (${item.count})`).join(', ')}</p> : null}</div>
       <div className="dict-next-review"><h3>Đối chiếu từng câu</h3>{section.sentences.map((sentence: string, index: number) => { const result = results[index] as any; return <article key={index}><header><strong>Câu {index + 1}</strong><span>{result ? `${percentage(result.score)} · ${result.correct_words ?? '—'}/${result.total_words ?? '—'}` : params?.sessionId ? 'Không có bằng chứng câu trong bản lưu' : 'Đang khôi phục từ máy chủ'}</span><button type="button" disabled={!flagContext(index) || flagged.has(index)} title={!flagContext(index) ? "Bản lưu thiếu thông tin nguồn để gửi báo lỗi cho câu này." : undefined} onClick={() => { setFlagIndex(index); setFlagCategory(''); setFlagNote(''); setFlagError(''); }}>{flagged.has(index) ? '✓ Đã báo lỗi' : '⚑ Báo lỗi'}</button></header>{result?.grading_version === LEXICAL_DICTATION_POLICY ? result.reference_segments ? <DictationComparison grade={result} /> : <p>Đang xác nhận nguyên văn và đối chiếu đã lưu từ máy chủ.</p> : <><p className="dict-next-reference"><span>Transcript</span>{sentence ?? 'Nguyên văn transcript không có trong bản lưu.'}</p>{result ? <><p className="dict-next-user-answer"><span>Bạn đã gõ</span>{result.user_text || '—'}</p><DictationComparison grade={result} /></> : null}</>}</article>; })}</div>
       {assignedDictationPath && saveState === 'saved' ? <div className="dict-next-actions">

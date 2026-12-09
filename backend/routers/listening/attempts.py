@@ -46,6 +46,7 @@ from services.class_assignment_service import (
     TaskMismatchError,
     validate_class_item_for_test,
 )
+from services import cambridge_access_gate
 from services.class_archive_service import require_class_attempt_accepts_work
 from services.pg_search import ilike_or_filter
 from models.admin_listening_attempts import (
@@ -433,7 +434,7 @@ async def start_listening_test_attempt(
     # Verify the test is published + has audio.
     test_res = (
         supabase_admin.table("listening_tests")
-        .select("id,status,exam_only,is_public,public_practice_enabled,full_audio_storage_path,"
+        .select("id,test_id,status,exam_only,is_public,public_practice_enabled,full_audio_storage_path,"
                 "assembled_audio_storage_path,scoring_policy,content_package_id,test_type,programme_id,metadata")
         .eq("id", test_id)
         .limit(1)
@@ -458,6 +459,12 @@ async def start_listening_test_attempt(
     decision = _assert_listening_exam_content_allowed(test_row, user.get("id"), class_item,
         purpose=body.purpose if body and body.purpose else "delivery",
         sitting_id=body.mock_sitting_id if body else None, allow_admission=True)
+    await run_in_threadpool(
+        cambridge_access_gate.require_active_cohort_for_cambridge,
+        supabase_admin,
+        test_row,
+        user.get("id"),
+    )
     if not (test_row.get("full_audio_storage_path")
             or test_row.get("assembled_audio_storage_path")):
         raise HTTPException(422, "Test chưa có audio sẵn sàng.")
@@ -2122,7 +2129,12 @@ async def get_listening_test_attempt_review(
                 409, "Hãy hoàn tất confidence trước khi xem đáp án và chữa bài."
             )
 
-    review = _assemble_listening_review(attempt, attempt_id)
+    review = _assemble_listening_review(
+        attempt,
+        attempt_id,
+        viewer_user_id=user["id"],
+        enforce_cambridge_gate=not is_admin,
+    )
     # LEARNERCORE-0063 FR-109: the questions the caller already flagged here.
     from services.review_notes import my_flagged_q_nums
     review["my_flagged_q_nums"] = await asyncio.to_thread(

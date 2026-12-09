@@ -489,7 +489,7 @@ export interface paths {
         put?: never;
         /**
          * Text To Speech
-         * @description Convert text to speech via OpenAI TTS. Returns audio/mpeg bytes.
+         * @description Convert a DB-backed Speaking question to speech via OpenAI TTS. Returns audio/mpeg bytes.
          *     Used by the practice page to read questions aloud with a natural voice.
          */
         post: operations["text_to_speech_tts_post"];
@@ -2087,6 +2087,49 @@ export interface paths {
          *     has not earned, and unlike a slow page a wrong zero is invisible.
          */
         get: operations["cohort_progress_matrix_admin_cohorts__cohort_id__progress_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/cohorts/{cohort_id}/repeat-errors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Cohort Repeat Errors
+         * @description K-G12-A2: Lỗi cả lớp đang lặp lại — top 3 recurring 30-day grammar errors.
+         *
+         *     Staff-scoped via ``resolve_staff_scope``: admins see every class; an
+         *     instructor only sees classes they teach (other classes return 404).
+         */
+        get: operations["cohort_repeat_errors_admin_cohorts__cohort_id__repeat_errors_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/instructor/repeat-errors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Instructor Repeat Errors
+         * @description K-G12-A2: teacher-scoped recurring grammar weaknesses across assigned classes.
+         */
+        get: operations["instructor_repeat_errors_instructor_repeat_errors_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4497,6 +4540,26 @@ export interface paths {
         get: operations["grade_ratings_summary_admin_writing_grade_ratings_summary_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/writing/essays/{essay_id}/review-start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Essay Review Start
+         * @description Idempotently record when an admin begins reviewing a graded essay.
+         */
+        post: operations["mark_essay_review_start_admin_writing_essays__essay_id__review_start_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -18385,6 +18448,15 @@ export interface components {
             /** Name */
             name?: string | null;
         };
+        /** CohortRepeatErrorsOut */
+        CohortRepeatErrorsOut: {
+            /** Cohort Id */
+            cohort_id: string;
+            /** Window Days */
+            window_days: number;
+            /** Items */
+            items: components["schemas"]["RepeatErrorItemOut"][];
+        };
         /** CohortScheduleSlotOut */
         CohortScheduleSlotOut: {
             /** Dow */
@@ -18887,6 +18959,8 @@ export interface components {
              * @default 0
              */
             duration_sec: number;
+            /** Attempt No */
+            attempt_no?: number | null;
         };
         /** CreateEssayRequest */
         CreateEssayRequest: {
@@ -20844,6 +20918,16 @@ export interface components {
             related_pages: components["schemas"]["GrammarArticleRef"][];
             /** Next Articles */
             next_articles: components["schemas"]["GrammarArticleRef"][];
+            /** Prerequisite Articles */
+            prerequisite_articles?: components["schemas"]["GrammarArticleRef"][];
+            /** Group Number */
+            group_number?: number | null;
+            /** Group Article Number */
+            group_article_number?: number | null;
+            /** Group Slug */
+            group_slug?: string | null;
+            /** Group Title */
+            group_title?: string | null;
             prev_article?: components["schemas"]["GrammarArticleSummary"] | null;
             next_article?: components["schemas"]["GrammarArticleSummary"] | null;
         };
@@ -21638,6 +21722,17 @@ export interface components {
              */
             generated_at: string;
         };
+        /** InstructorClassRepeatErrorsOut */
+        InstructorClassRepeatErrorsOut: {
+            /** Cohort Id */
+            cohort_id: string;
+            /** Window Days */
+            window_days: number;
+            /** Items */
+            items: components["schemas"]["RepeatErrorItemOut"][];
+            /** Cohort Name */
+            cohort_name: string;
+        };
         /** InstructorDeliverBody */
         InstructorDeliverBody: {
             /**
@@ -21721,6 +21816,11 @@ export interface components {
             regrade_new: components["schemas"]["QueueOut"];
             care_due_today: components["schemas"]["QueueOut"];
             entitlements_expiring: components["schemas"]["QueueOut"];
+        };
+        /** InstructorRepeatErrorsOut */
+        InstructorRepeatErrorsOut: {
+            /** Classes */
+            classes: components["schemas"]["InstructorClassRepeatErrorsOut"][];
         };
         /**
          * InstructorReview
@@ -23344,6 +23444,13 @@ export interface components {
              * @default 0
              */
             user_submitted_attempt_count: number;
+            /**
+             * User Has Resumable Attempt
+             * @default false
+             */
+            user_has_resumable_attempt: boolean;
+            /** User Latest Attempt Id */
+            user_latest_attempt_id?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -25265,6 +25372,34 @@ export interface components {
              */
             channel: string;
         };
+        /** RepeatErrorItemOut */
+        RepeatErrorItemOut: {
+            /** Slug */
+            slug: string;
+            /** Title */
+            title: string;
+            /** Category */
+            category: string;
+            /** Grammar Href */
+            grammar_href?: string | null;
+            /** Student Count */
+            student_count: number;
+            /** Students */
+            students: components["schemas"]["RepeatErrorStudentOut"][];
+        };
+        /** RepeatErrorStudentOut */
+        RepeatErrorStudentOut: {
+            /** Ref */
+            ref: string;
+            /** Student Id */
+            student_id: string;
+            /** Name */
+            name: string;
+            /** Count */
+            count: number;
+            /** Of */
+            of: number;
+        };
         /** RepeatedWritingError */
         RepeatedWritingError: {
             /** Mistake Type */
@@ -26137,6 +26272,8 @@ export interface components {
              * @default false
              */
             review_only: boolean;
+            /** Card Ids */
+            card_ids?: string[] | null;
         };
         /** SessionStatsResponse */
         SessionStatsResponse: {
@@ -27661,8 +27798,10 @@ export interface components {
         };
         /** TTSRequest */
         TTSRequest: {
+            /** Question Id */
+            question_id?: string | null;
             /** Text */
-            text: string;
+            text?: string | null;
             /**
              * Voice
              * @default nova
@@ -32640,6 +32779,70 @@ export interface operations {
             };
         };
     };
+    cohort_repeat_errors_admin_cohorts__cohort_id__repeat_errors_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                cohort_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CohortRepeatErrorsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    instructor_repeat_errors_instructor_repeat_errors_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstructorRepeatErrorsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_courses_admin_courses_get: {
         parameters: {
             query?: {
@@ -37181,9 +37384,44 @@ export interface operations {
             };
         };
     };
-    update_feedback_admin_writing_essays__essay_id__feedback_patch: {
+    mark_essay_review_start_admin_writing_essays__essay_id__review_start_post: {
         parameters: {
             query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                essay_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_feedback_admin_writing_essays__essay_id__feedback_patch: {
+        parameters: {
+            query?: {
+                review_active_seconds?: number | null;
+            };
             header?: {
                 authorization?: string | null;
             };

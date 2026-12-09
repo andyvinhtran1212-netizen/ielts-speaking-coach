@@ -2,7 +2,7 @@
 services/rate_limit.py — per-user, per-exercise-type daily rate limiter.
 
 Counts rows in `vocabulary_exercise_attempts` for the calling user since the
-start of today (UTC).  Backend enforcement only — never trust the frontend.
+start of today in Vietnam time (00:00 Asia/Ho_Chi_Minh).  Backend enforcement only — never trust the frontend.
 
 Two ways to use this module:
 
@@ -40,27 +40,27 @@ from fastapi import HTTPException
 
 from database import supabase_admin
 from services.ai_budget import AIBudgetRefused
+from services.study_day import vn_day_start_utc, vn_next_midnight
 
 logger = logging.getLogger(__name__)
 
 
-def _utc_today_start() -> datetime:
-    now = datetime.now(timezone.utc)
-    return now.replace(hour=0, minute=0, second=0, microsecond=0)
+def vn_today_start() -> datetime:
+    return vn_day_start_utc()
 
 
-def _utc_tomorrow_start() -> datetime:
-    return _utc_today_start() + timedelta(days=1)
+def vn_tomorrow_start() -> datetime:
+    return vn_next_midnight()
 
 
 def count_attempts_today(user_id: str, exercise_type: str) -> int:
     """
     Return the number of attempts this user has made for `exercise_type` since
-    UTC midnight.  On DB error returns 0 — log loudly but never block legitimate
+    Vietnam midnight (00:00 Asia/Ho_Chi_Minh).  On DB error returns 0 — log loudly but never block legitimate
     users on a transient lookup failure (the worst case is one extra attempt
     before the next request also goes through, which is acceptable).
     """
-    today_iso = _utc_today_start().isoformat()
+    today_iso = vn_today_start().isoformat()
     try:
         res = (
             supabase_admin.table("vocabulary_exercise_attempts")
@@ -86,7 +86,7 @@ def enforce_exercise_rate_limit(
 ) -> None:
     """
     Raise HTTPException(429) when the user has met or exceeded `daily_limit`
-    attempts of `exercise_type` since UTC midnight.  No-op otherwise.
+    attempts of `exercise_type` since Vietnam midnight (00:00 Asia/Ho_Chi_Minh).  No-op otherwise.
 
     Caller is responsible for inserting the attempt row AFTER its own work
     succeeds — that way a failed Whisper/Claude call doesn't burn a quota slot.
@@ -104,7 +104,7 @@ def enforce_exercise_rate_limit(
 
     used = count_attempts_today(user_id, exercise_type)
     if used >= daily_limit:
-        reset_at = _utc_tomorrow_start().isoformat()
+        reset_at = vn_tomorrow_start().isoformat()
         logger.info(
             "[rate_limit] BLOCK user=%s type=%s used=%d limit=%d reset_at=%s",
             user_id, exercise_type, used, daily_limit, reset_at,
@@ -147,7 +147,7 @@ def enforce_exercise_session_capacity(
     used = count_attempts_today(user_id, exercise_type)
     remaining = max(0, daily_limit - used)
     if requested > remaining:
-        reset_at = _utc_tomorrow_start().isoformat()
+        reset_at = vn_tomorrow_start().isoformat()
         logger.info(
             "[rate_limit] BLOCK session user=%s type=%s used=%d requested=%d "
             "limit=%d reset_at=%s",
@@ -169,7 +169,7 @@ def enforce_exercise_session_capacity(
 
 def count_flashcard_reviews_today(user_id: str) -> int:
     """
-    Number of flashcard reviews this user has logged since UTC midnight.
+    Number of flashcard reviews this user has logged since Vietnam midnight (00:00 Asia/Ho_Chi_Minh).
 
     Counts rows in flashcard_review_log (migration 027) — flashcards can't
     reuse vocabulary_exercise_attempts because that table CHECKs
@@ -179,7 +179,7 @@ def count_flashcard_reviews_today(user_id: str) -> int:
     Returns 0 on DB error (same fail-open posture as count_attempts_today)
     so a transient lookup blip doesn't block legitimate users.
     """
-    today_iso = _utc_today_start().isoformat()
+    today_iso = vn_today_start().isoformat()
     try:
         res = (
             supabase_admin.table("flashcard_review_log")
@@ -197,7 +197,7 @@ def count_flashcard_reviews_today(user_id: str) -> int:
 def enforce_flashcard_rate_limit(user_id: str, daily_limit: int) -> None:
     """
     Raise HTTPException(429) when the user has met or exceeded daily_limit
-    flashcard reviews since UTC midnight.  Mirrors enforce_exercise_rate_limit
+    flashcard reviews since Vietnam midnight (00:00 Asia/Ho_Chi_Minh).  Mirrors enforce_exercise_rate_limit
     in shape so the 429 detail is consistent across exercise types.
     """
     if daily_limit <= 0:
@@ -210,7 +210,7 @@ def enforce_flashcard_rate_limit(user_id: str, daily_limit: int) -> None:
         )
     used = count_flashcard_reviews_today(user_id)
     if used >= daily_limit:
-        reset_at = _utc_tomorrow_start().isoformat()
+        reset_at = vn_tomorrow_start().isoformat()
         logger.info(
             "[rate_limit] BLOCK user=%s type=FLASHCARD used=%d limit=%d reset_at=%s",
             user_id, used, daily_limit, reset_at,
@@ -252,7 +252,13 @@ class PaidAIQuotaRefused(HTTPException):
     ``error_code`` lets it through the 5xx sanitizer (services/errors.py).
     """
 
-    def __init__(self, refusal: AIBudgetRefused, *, feature: str) -> None:
+    def __init__(
+        self,
+        refusal: AIBudgetRefused,
+        *,
+        feature: str,
+        work_saved: bool = False,
+    ) -> None:
         self.refusal = refusal
         self.feature = feature
         super().__init__(
@@ -260,10 +266,30 @@ class PaidAIQuotaRefused(HTTPException):
             detail={
                 "error_code": "ai_budget_exhausted",
                 "reason": "paused",
-                "work_saved": False,
+                "work_saved": work_saved,
                 "resource": {},
                 "message": PAID_AI_PAUSED_MESSAGE,
             },
+        )
+
+
+def enforce_ai_kill_switch(feature: str, *, work_saved: bool = False) -> None:
+    """Block any paid AI call while ``AI_KILL_SWITCH`` is active (G4-3 / FR-007).
+
+    Reads ``os.environ`` on every call without touching the database or
+    triggering hard ``ai_budget.guard`` reservations (N14).
+    """
+    from services import ai_budget_config
+
+    if ai_budget_config.kill_switch_on():
+        logger.warning(
+            "[ai_budget] decision=refuse feature=%s reason=kill_switch",
+            feature,
+        )
+        raise PaidAIQuotaRefused(
+            AIBudgetRefused("kill_switch", detail="AI_KILL_SWITCH"),
+            feature=feature,
+            work_saved=work_saved,
         )
 
 
@@ -294,7 +320,7 @@ def counted_rows(res, *, quota: str, feature: str) -> int:
 
 # ── Grading pipeline (B5 / Mục 5) ─────────────────────────────────────────────
 # The speaking-grading endpoint runs Whisper + Claude on every submission.
-# Counts rows in `grading_attempts` (migration 114) since UTC midnight. The
+# Counts rows in `grading_attempts` (migration 114) since Vietnam midnight (00:00 Asia/Ho_Chi_Minh). The
 # count and the cap fail closed (FR-006, above); recording the attempt stays
 # best-effort, because the budget reservation (FR-002) bounds the cost.
 
@@ -303,7 +329,7 @@ _GRADING_FEATURE = "speaking_grading"
 
 
 def count_gradings_today(user_id: str) -> int:
-    today_iso = _utc_today_start().isoformat()
+    today_iso = vn_today_start().isoformat()
     try:
         res = (
             supabase_admin.table("grading_attempts")
@@ -323,11 +349,12 @@ def enforce_grading_rate_limit(user_id: str, daily_limit: int) -> None:
     """Raise HTTPException(429) when the user has met/exceeded the daily grading
     cap. A cap of zero or less, or a count lookup error, raises
     ``PaidAIQuotaRefused`` (503) before any provider call (FR-006)."""
+    enforce_ai_kill_switch(_GRADING_FEATURE)
     daily_limit = require_paid_ai_cap(daily_limit, quota=_GRADING_QUOTA,
                                       feature=_GRADING_FEATURE)
     used = count_gradings_today(user_id)
     if used >= daily_limit:
-        reset_at = _utc_tomorrow_start().isoformat()
+        reset_at = vn_tomorrow_start().isoformat()
         logger.info(
             "[rate_limit] BLOCK grading user=%s used=%d limit=%d reset_at=%s",
             user_id, used, daily_limit, reset_at,

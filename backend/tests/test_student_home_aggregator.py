@@ -461,47 +461,37 @@ def test_streak_counts_consecutive_days_back_from_today(fake_db, aggregator):
     assert payload["streak"]["longest_days"] >= 3
 
 
-def test_streak_cursor_uses_utc_date_not_local_today(fake_db, aggregator, monkeypatch):
-    """Regression: the walk-back cursor must be the UTC date, not the LOCAL
-    ``date.today()``. ``day_set`` is keyed by UTC date strings (``ts[:10]`` of
-    UTC-stored timestamps); using ``date.today()`` on a UTC+ machine just past
-    local midnight made the cursor one day AHEAD of the UTC date, so the streak
-    collapsed to 0 for ~7h/day (the entire UTC+7 user base, local 00:00–07:00).
+def test_streak_cursor_uses_vn_date_not_utc_or_local(fake_db, aggregator, monkeypatch):
+    """Regression: streak bucketing and walk-back cursor both use Vietnam time
+    (Asia/Ho_Chi_Minh, UTC+7) with 1-day yesterday grace.
 
-    This bug was invisible to CI because GitHub runners are UTC, where
-    ``date.today() == datetime.now(timezone.utc).date()``. Pin it with a frozen
-    clock that forces ``local != UTC`` so a revert to ``date.today()`` fails
-    here regardless of the runner's timezone."""
+    Studying at 06:30 ICT (23:30 UTC previous day) and 08:00 ICT (01:00 UTC)
+    belong to the SAME Vietnam calendar day (counts +1 once, not 2), and
+    consecutive prior Vietnam days extend the streak cleanly even on a UTC
+    CI runner."""
     user_id = str(uuid4())
 
-    # Frozen instant: UTC reads 2026-06-26 23:30; a UTC+7 wall clock reads
-    # 2026-06-27 06:30 — so date.today() (local) would be a day ahead of UTC.
-    fixed_utc = datetime(2026, 6, 26, 23, 30, tzinfo=timezone.utc)
+    # Frozen instant: 2026-06-27 08:00 ICT == 2026-06-27 01:00 UTC.
+    fixed_utc = datetime(2026, 6, 27, 1, 0, tzinfo=timezone.utc)
 
     class _FrozenDateTime(datetime):
         @classmethod
         def now(cls, tz=None):
             return fixed_utc if tz is not None else fixed_utc.replace(tzinfo=None)
 
-    class _AheadDate(date):
-        @classmethod
-        def today(cls):
-            return date(2026, 6, 27)  # simulate the local (UTC+7) date
-
     monkeypatch.setattr(aggregator, "datetime", _FrozenDateTime)
-    monkeypatch.setattr(aggregator, "date", _AheadDate)
 
-    # Activity on UTC days 26 → 25 → 24 (consecutive back from the UTC date).
-    _seed_session(fake_db, user_id, started_at="2026-06-26T20:00:00+00:00")
-    _seed_session(fake_db, user_id, started_at="2026-06-25T08:00:00+00:00")
-    _seed_article_view(fake_db, user_id, last_viewed_at="2026-06-24T08:00:00+00:00")
+    # 06:30 ICT + 08:00 ICT on 2026-06-27 VN (crosses UTC midnight, same VN day)
+    _seed_session(fake_db, user_id, started_at="2026-06-26T23:30:00+00:00")
+    _seed_session(fake_db, user_id, started_at="2026-06-27T01:00:00+00:00")
+    # Prior Vietnam days: 2026-06-26 VN (15:00 ICT) and 2026-06-25 VN (15:00 ICT)
+    _seed_session(fake_db, user_id, started_at="2026-06-26T08:00:00+00:00")
+    _seed_article_view(fake_db, user_id, last_viewed_at="2026-06-25T08:00:00+00:00")
 
     payload = aggregator.get_home_summary(
         fake_db, user_id, name="X", email="x@x.com",
     )
 
-    # UTC cursor (06-26) counts 26→25→24 = 3. The old date.today()=06-27 cursor
-    # is not in day_set → would yield 0.
     assert payload["streak"]["current_days"] == 3
 
 
@@ -572,6 +562,44 @@ def test_speaking_card_falls_back_to_completed_band_when_latest_ungraded(
     )
 
     assert payload["skills"]["speaking"]["last_band"] == 6.5
+
+
+def test_speaking_card_withholds_sealed_mock_band_and_surfaces_after_release(
+    fake_db, aggregator,
+):
+    """A sealed 4-skill mock sitting must not surface its band on the Home
+    Speaking card (even if overall_band is already graded); fall back to the
+    latest unsealed completed session (or None) and fail-closed if missing."""
+    user_id = str(uuid4())
+    _seed_session(
+        fake_db, user_id,
+        started_at=_days_ago_iso(3), overall_band=6.0, status="completed",
+    )
+    fake_db.tables["sessions"].append({
+        "id": str(uuid4()), "user_id": user_id,
+        "started_at": _days_ago_iso(1), "overall_band": 8.0, "status": "completed",
+        "sitting_id": "sit-sealed",
+    })
+    fake_db.tables["mock_exam_sittings"] = [{"id": "sit-sealed", "sealed": True}]
+
+    sealed_payload = aggregator.get_home_summary(
+        fake_db, user_id, name="X", email="x@x.com",
+    )
+    assert sealed_payload["skills"]["speaking"]["last_band"] == 6.0
+
+    # Fail-closed when sitting row is absent from mock_exam_sittings
+    fake_db.tables["mock_exam_sittings"] = []
+    missing_payload = aggregator.get_home_summary(
+        fake_db, user_id, name="X", email="x@x.com",
+    )
+    assert missing_payload["skills"]["speaking"]["last_band"] == 6.0
+
+    # Once sitting is released (sealed=False), the 8.0 band surfaces
+    fake_db.tables["mock_exam_sittings"] = [{"id": "sit-sealed", "sealed": False}]
+    open_payload = aggregator.get_home_summary(
+        fake_db, user_id, name="X", email="x@x.com",
+    )
+    assert open_payload["skills"]["speaking"]["last_band"] == 8.0
 
 
 def test_grammar_views_ignore_retired_slugs(fake_db, aggregator, monkeypatch):
@@ -919,3 +947,186 @@ def test_home_band_threshold_is_configurable(fake_db, aggregator, monkeypatch):
     monkeypatch.setattr(settings, "HOME_SKILL_BAND_MIN_FULL_TESTS", 0)  # floor of 1
     empty = aggregator.get_home_summary(fake_db, str(uuid4()), name="X", email="x@x.com")["skills"]["listening"]
     assert empty["band_ready"] is False
+
+
+def test_speaking_card_returns_last_session_id_and_url_by_state(fake_db, aggregator):
+    completed_user = str(uuid4())
+    completed_id = str(uuid4())
+    _seed_session(
+        fake_db, completed_user, id=completed_id,
+        started_at=_today_iso(), overall_band=7.0, status="completed", mode="practice",
+    )
+    completed_speaking = aggregator.get_home_summary(
+        fake_db, completed_user, name="C", email="c@x.com",
+    )["skills"]["speaking"]
+    assert completed_speaking["last_session_id"] == completed_id
+    assert completed_speaking["last_session_status"] == "completed"
+    assert completed_speaking["last_session_url"] == f"/result?id={completed_id}"
+
+    # Active in_progress session routes to /practice/session?session_id=...
+    resuming_user = str(uuid4())
+    older_id = str(uuid4())
+    in_progress_id = str(uuid4())
+    _seed_session(
+        fake_db, resuming_user, id=older_id,
+        started_at=_days_ago_iso(2), overall_band=6.5, status="completed", mode="practice",
+    )
+    _seed_session(
+        fake_db, resuming_user, id=in_progress_id,
+        started_at=_today_iso(), overall_band=None, status="in_progress", mode="practice",
+        resume_expires_at=(datetime.now(timezone.utc) + timedelta(hours=2)).isoformat(),
+    )
+    resuming_speaking = aggregator.get_home_summary(
+        fake_db, resuming_user, name="R", email="r@x.com",
+    )["skills"]["speaking"]
+    assert resuming_speaking["last_band"] == 6.5
+    assert resuming_speaking["last_session_id"] == in_progress_id
+    assert resuming_speaking["last_session_status"] == "in_progress"
+    assert resuming_speaking["last_session_url"] == f"/practice/session?session_id={in_progress_id}"
+
+    # Expired in_progress falls back to latest completed graded session instead of dead resume link
+    expired_user = str(uuid4())
+    graded_id = str(uuid4())
+    expired_id = str(uuid4())
+    _seed_session(
+        fake_db, expired_user, id=graded_id,
+        started_at=_days_ago_iso(3), overall_band=6.0, status="completed", mode="practice",
+    )
+    _seed_session(
+        fake_db, expired_user, id=expired_id,
+        started_at=_today_iso(), overall_band=None, status="in_progress", mode="practice",
+        resume_expires_at=_days_ago_iso(1),
+    )
+    expired_speaking = aggregator.get_home_summary(
+        fake_db, expired_user, name="E", email="e@x.com",
+    )["skills"]["speaking"]
+    assert expired_speaking["last_session_id"] == graded_id
+    assert expired_speaking["last_session_status"] == "completed"
+    assert expired_speaking["last_session_url"] == f"/result?id={graded_id}"
+
+    # Sealed 4-skill mock sitting session is never leaked via /result?id=, /practice/session, or last_band
+    sealed_user = str(uuid4())
+    sealed_sit = str(uuid4())
+    _seed_session(
+        fake_db, sealed_user, id=str(uuid4()),
+        started_at=_today_iso(), overall_band=7.5, status="completed",
+        mode="test_full", sitting_id=sealed_sit,
+    )
+    fake_db.tables["mock_exam_sittings"] = [{"id": sealed_sit, "sealed": True}]
+    sealed_speaking = aggregator.get_home_summary(
+        fake_db, sealed_user, name="S", email="s@x.com",
+    )["skills"]["speaking"]
+    assert sealed_speaking["last_band"] is None
+    assert sealed_speaking["last_session_id"] is None
+    assert sealed_speaking["last_session_url"] is None
+
+    # Newer sealed mock sitting + older completed self-practice: fallback filters mock BEFORE limit(1)
+    # and withholds sealed mock band (surfacing 6.5 self-practice band while sealed, 7.5 once released)
+    mixed_user = str(uuid4())
+    self_practice_id = str(uuid4())
+    mixed_sit = str(uuid4())
+    _seed_session(
+        fake_db, mixed_user, id=self_practice_id,
+        started_at=_days_ago_iso(2), overall_band=6.5, status="completed",
+        mode="practice", sitting_id=None,
+    )
+    _seed_session(
+        fake_db, mixed_user, id=str(uuid4()),
+        started_at=_today_iso(), overall_band=7.5, status="completed",
+        mode="test_full", sitting_id=mixed_sit,
+    )
+    fake_db.tables["mock_exam_sittings"] = [{"id": mixed_sit, "sealed": True}]
+    mixed_speaking = aggregator.get_home_summary(
+        fake_db, mixed_user, name="M", email="m@x.com",
+    )["skills"]["speaking"]
+    assert mixed_speaking["last_band"] == 6.5
+    assert mixed_speaking["last_session_id"] == self_practice_id
+    assert mixed_speaking["last_session_status"] == "completed"
+    assert mixed_speaking["last_session_url"] == f"/result?id={self_practice_id}"
+
+    # Complete 3-part test_full (with 9/1/5 questions and matching sitting_id=None) where Part 3 is latest
+    # -> routes to /speaking/full-test/result?session_id=<p1>
+    full_user = str(uuid4())
+    att_full = str(uuid4())
+    p1_id, p2_id, p3_id = str(uuid4()), str(uuid4()), str(uuid4())
+    fake_db.tables.setdefault("questions", [])
+    for part_num, sid, mins, q_count in ((1, p1_id, 10, 9), (2, p2_id, 5, 1), (3, p3_id, 1, 5)):
+        fake_db.tables["sessions"].append({
+            "id": sid, "user_id": full_user,
+            "started_at": (datetime.now(timezone.utc) - timedelta(minutes=mins)).isoformat(),
+            "overall_band": 7.0, "status": "completed",
+            "mode": "test_full", "part": part_num, "sitting_id": None, "full_test_attempt_id": att_full,
+        })
+        fake_db.tables["questions"].extend({"session_id": sid} for _ in range(q_count))
+    full_speaking = aggregator.get_home_summary(
+        fake_db, full_user, name="F", email="f@x.com",
+    )["skills"]["speaking"]
+    assert full_speaking["last_session_id"] == p1_id
+    assert full_speaking["last_session_url"] == f"/speaking/full-test/result?session_id={p1_id}"
+
+    # 3-part test_full with incomplete persisted questions (9/1/4) -> falls back to /result?id=<p3_id>
+    inc_q_user = str(uuid4())
+    att_inc_q = str(uuid4())
+    iq1, iq2, iq3 = str(uuid4()), str(uuid4()), str(uuid4())
+    for part_num, sid, mins, q_count in ((1, iq1, 10, 9), (2, iq2, 5, 1), (3, iq3, 1, 4)):
+        fake_db.tables["sessions"].append({
+            "id": sid, "user_id": inc_q_user,
+            "started_at": (datetime.now(timezone.utc) - timedelta(minutes=mins)).isoformat(),
+            "overall_band": 7.0, "status": "completed",
+            "mode": "test_full", "part": part_num, "sitting_id": None, "full_test_attempt_id": att_inc_q,
+        })
+        fake_db.tables["questions"].extend({"session_id": sid} for _ in range(q_count))
+    inc_q_speaking = aggregator.get_home_summary(
+        fake_db, inc_q_user, name="IQ", email="iq@x.com",
+    )["skills"]["speaking"]
+    assert inc_q_speaking["last_session_id"] == iq3
+    assert inc_q_speaking["last_session_url"] == f"/result?id={iq3}"
+
+    # 3-part test_full with mismatched sitting_id across siblings -> falls back to /result?id=<p3_id>
+    mismatch_user = str(uuid4())
+    att_mismatch = str(uuid4())
+    m1, m2, m3 = str(uuid4()), str(uuid4()), str(uuid4())
+    for part_num, sid, mins, q_count, sit in (
+        (1, m1, 10, 9, "sit-other"),
+        (2, m2, 5, 1, None),
+        (3, m3, 1, 5, None),
+    ):
+        fake_db.tables["sessions"].append({
+            "id": sid, "user_id": mismatch_user,
+            "started_at": (datetime.now(timezone.utc) - timedelta(minutes=mins)).isoformat(),
+            "overall_band": 7.0, "status": "completed",
+            "mode": "test_full", "part": part_num, "sitting_id": sit, "full_test_attempt_id": att_mismatch,
+        })
+        fake_db.tables["questions"].extend({"session_id": sid} for _ in range(q_count))
+    mismatch_speaking = aggregator.get_home_summary(
+        fake_db, mismatch_user, name="MS", email="ms@x.com",
+    )["skills"]["speaking"]
+    assert mismatch_speaking["last_session_id"] == m3
+    assert mismatch_speaking["last_session_url"] == f"/result?id={m3}"
+
+    # Legacy test_full Part 1 (no full_test_attempt_id) and partial backfill (<3 parts) -> /result?id=<id>
+    legacy_user = str(uuid4())
+    legacy_id = str(uuid4())
+    fake_db.tables["sessions"].append({
+        "id": legacy_id, "user_id": legacy_user,
+        "started_at": _today_iso(), "overall_band": 6.5, "status": "completed",
+        "mode": "test_full", "part": 1, "full_test_attempt_id": None,
+    })
+    legacy_speaking = aggregator.get_home_summary(
+        fake_db, legacy_user, name="L", email="l@x.com",
+    )["skills"]["speaking"]
+    assert legacy_speaking["last_session_id"] == legacy_id
+    assert legacy_speaking["last_session_url"] == f"/result?id={legacy_id}"
+
+    partial_user = str(uuid4())
+    partial_p1 = str(uuid4())
+    fake_db.tables["sessions"].append({
+        "id": partial_p1, "user_id": partial_user,
+        "started_at": _today_iso(), "overall_band": 6.5, "status": "completed",
+        "mode": "test_full", "part": 1, "full_test_attempt_id": str(uuid4()),
+    })
+    partial_speaking = aggregator.get_home_summary(
+        fake_db, partial_user, name="P", email="p@x.com",
+    )["skills"]["speaking"]
+    assert partial_speaking["last_session_id"] == partial_p1
+    assert partial_speaking["last_session_url"] == f"/result?id={partial_p1}"

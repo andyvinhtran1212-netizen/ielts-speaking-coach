@@ -2631,7 +2631,12 @@
     if (result.max_score != null) maxDisplay = result.max_score;
     else { var tq = _totalQuestions(); maxDisplay = tq > 0 ? tq : '—'; }
     $('results-score').textContent = (result.score != null ? result.score : '—') + '/' + maxDisplay;
-    $('results-band').textContent = result.band_estimate != null ? ('Band ' + result.band_estimate) : 'Band —';
+    var isGtRaw = (result.module || (SESSION && SESSION.test && SESSION.test.module)) === 'general_training' && result.band_estimate == null;
+    $('results-band').textContent = result.band_estimate != null
+      ? ('Band ' + result.band_estimate)
+      : isGtRaw
+        ? ((result.score != null ? result.score : '—') + '/' + maxDisplay + ' (Điểm thô)')
+        : 'Band —';
 
     // Reading mini test — iterate the parts that ACTUALLY exist in by_part
     // (sorted), not a hard-coded p1/p2/p3. A mini yields only {p1}; this also

@@ -793,6 +793,8 @@ async def grade_response_endpoint(
             stt_started = time.monotonic()
             stt = await transcribe_from_bytes(audio_bytes, filename=filename)
             stt_latency_ms = int((time.monotonic() - stt_started) * 1000)
+        except HTTPException:
+            raise
         except Exception as e:
             logger.error("[grading] Whisper thất bại: %s", e)
             _mark_session_error(session_id, "stt_failed", "whisper", str(e))

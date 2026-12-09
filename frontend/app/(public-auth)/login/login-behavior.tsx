@@ -20,6 +20,8 @@ import {
 import { loginNotice, takeDisplaced, type DisplacedMemo } from '@/lib/auth/session-claim.mjs';
 import { formatVnDateTime } from '@/lib/profile-v2-model.mjs';
 import { LOGIN_NEXT_STORAGE_KEY, resolveLoginNext, sanitizeLearnerNext } from '@/lib/safe-next.mjs';
+import { liveHref } from '@/components/ui/shell/learner-sections';
+import { coursesHref } from '@/lib/public-commerce.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 type Session = { access_token?: string };
@@ -289,7 +291,7 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
     setActivateError('');
     setActivateSuccess('');
     if (!code) {
-      setActivateError('Vui lòng nhập access code.');
+      setActivateError('Vui lòng nhập mã kích hoạt.');
       return;
     }
 
@@ -346,7 +348,7 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
 
       const destination = loginDestination(profile, readLoginNext());
       if (destination === 'activate') {
-        throw mutationError || new Error('Access code chưa được máy chủ chấp nhận. Vui lòng kiểm tra lại.');
+        throw mutationError || new Error('Mã kích hoạt chưa được máy chủ chấp nhận. Vui lòng kiểm tra lại.');
       }
 
       setActivateSuccess('Tài khoản đã được kích hoạt! Đang chuyển tiếp…');
@@ -397,6 +399,9 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
     setSigningOut(false);
   }
 
+  const contactHref = liveHref({ href: '/contact', today: null });
+  const coursesLink = coursesHref();
+
   return (
     <>
       {suspended && (
@@ -437,10 +442,17 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
 
       <div className="lx-access-hint">
         <svg className="lx-access-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
-        <span>Nhập <strong>access code</strong> từ lớp/trung tâm để mở các bài luyện được cấp quyền</span>
+        <span>Nhập <strong>mã kích hoạt</strong> từ lớp/trung tâm để mở các bài luyện được cấp quyền</span>
       </div>
 
-      <p className="lx-fine-print">Quyền học phụ thuộc vào mã kích hoạt được cấp cho tài khoản.<br />Chưa có mã kích hoạt? Liên hệ lớp học hoặc trung tâm của bạn.</p>
+      <p className="lx-fine-print">Quyền học phụ thuộc vào tài khoản hoặc mã kích hoạt từ lớp học.<br />Cần hỗ trợ kích hoạt? Liên hệ lớp học hoặc bộ phận hỗ trợ của Aver.</p>
+
+      {(contactHref || coursesLink) && (
+        <nav className="lx-aux-links" aria-label="Hỗ trợ và khoá học">
+          {coursesLink && <a className="lx-aux-link" href={coursesLink}>Xem các khoá học</a>}
+          {contactHref && <a className="lx-aux-link" href={contactHref}>Liên hệ</a>}
+        </nav>
+      )}
 
       {activationOpen && (
         <div className="lx-dialog-backdrop" role="presentation">
@@ -474,7 +486,7 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
                 <p className="lx-dialog-desc" id="activate-description">Nhập mã để bắt đầu luyện tập</p>
               </div>
             </div>
-            <label className="lx-code-label" htmlFor="access-code-input">Access Code</label>
+            <label className="lx-code-label" htmlFor="access-code-input">Mã kích hoạt</label>
             <input
               autoFocus
               id="access-code-input"
@@ -499,7 +511,7 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
             </button>
             {activateError && <p className="lx-activate-error" role="alert">{activateError}</p>}
             {activateSuccess && <p className="lx-activate-success" role="status">{activateSuccess}</p>}
-            <p className="lx-dialog-hint">Chưa có mã? <span>Liên hệ giáo viên để nhận access code</span></p>
+            <p className="lx-dialog-hint">Chưa có mã? <span>Liên hệ giáo viên để nhận mã kích hoạt</span></p>
             <button
               className="lx-dialog-signout"
               type="button"

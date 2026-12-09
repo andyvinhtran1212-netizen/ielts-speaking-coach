@@ -2,9 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 
+import { ClassRepeatErrorsBlock, fetchTimedApiGet } from '@/components/admin/class-repeat-errors-block';
 import { Dialog } from '@/components/admin-directory-ui';
 import { QuickSearchButton } from '@/components/staff-quick-search';
 import { ThemeToggleButton } from '@/components/theme-toggle-button';
+import type { RepeatErrorsPayload } from '@/app/(authed-admin)/(classes)/admin/classes/[cohortId]/admin-class-detail-types';
+import { normalizeScopedRepeatErrorsPayload } from '@/lib/admin-class-detail-model.mjs';
 import { getAuthorizationIdentity } from '@/lib/auth-api';
 import { postBrowserJsonAt } from '@/lib/browser-api';
 import { useAuth } from '@/lib/auth/auth-provider';
@@ -31,6 +34,8 @@ import {
   normalizeInstructorStudents,
   normalizeInstructorSummary,
   queueRowIdentity,
+  resolveInstructorTab,
+  syncInstructorTabSearch,
 } from '@/lib/instructor-dashboard-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { clearPersistedAuthSession, clearWritingLocalDrafts, rememberSignedOutSession } from '@/lib/auth/sign-out-state.mjs';
@@ -82,6 +87,7 @@ export function InstructorDashboard() {
   const [phase, setPhase] = useState<'loading' | 'ready' | 'denied' | 'error'>('loading');
   const [asInstructor, setAsInstructor] = useState<string | null>(null);
   const [data, setData] = useState<DataState>(EMPTY_DATA);
+  const [classRepeatErrors, setClassRepeatErrors] = useState<Array<RepeatErrorsPayload & { cohort_name: string }>>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [banner, setBanner] = useState<Banner>(null);
   const [pending, setPending] = useState<string | null>(null);
@@ -92,6 +98,8 @@ export function InstructorDashboard() {
   const [confirmMessage, setConfirmMessage] = useState<string | null>(null);
   const confirmResolve = useRef<((ok: boolean) => void) | null>(null);
   const sequence = useRef(0);
+  const repeatErrorsSequence = useRef(0);
+  const repeatErrorsAbort = useRef<AbortController | null>(null);
   const drawerSequence = useRef(0);
   // PC-J114: `pending` is state read from this render's closure, so two events
   // before the next render both pass it. This ref locks synchronously.
@@ -108,9 +116,47 @@ export function InstructorDashboard() {
   // FR-014: an inactive 403 after load replaces the workspace (typed text is kept).
   const { inactive, drafts, deny, reset: resetInactive } = useInstructorInactiveGuard(mainRef);
 
+  useEffect(() => {
+    const syncFromLocation = () => {
+      setTab(resolveInstructorTab(window.location.search));
+    };
+    syncFromLocation();
+    window.addEventListener('popstate', syncFromLocation);
+    return () => window.removeEventListener('popstate', syncFromLocation);
+  }, []);
+
+  const selectTab = useCallback((nextTab: Tab) => {
+    setTab(nextTab);
+    const nextSearch = syncInstructorTabSearch(window.location.search, nextTab);
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
+    if (currentUrl !== nextUrl) {
+      window.history.replaceState(window.history.state, '', nextUrl);
+    }
+  }, []);
+
   const requestPath = useCallback((path: string, target = asInstructor) => (
     instructorApiPath(path, target)
   ), [asInstructor]);
+
+  const loadClassRepeatErrors = useCallback(async (target: string | null, ownerId = accountRef.current) => {
+    repeatErrorsAbort.current?.abort();
+    const controller = new AbortController();
+    repeatErrorsAbort.current = controller;
+    const requestId = ++repeatErrorsSequence.current;
+    try {
+      const value = await fetchTimedApiGet(
+        instructorApiPath('/instructor/repeat-errors', target),
+        controller.signal,
+      );
+      if (requestId !== repeatErrorsSequence.current || ownerId !== accountRef.current || controller.signal.aborted) return;
+      setClassRepeatErrors(normalizeScopedRepeatErrorsPayload(value) as Array<RepeatErrorsPayload & { cohort_name: string }>);
+    } catch {
+      if (requestId === repeatErrorsSequence.current && ownerId === accountRef.current && !controller.signal.aborted) {
+        setClassRepeatErrors([]);
+      }
+    }
+  }, []);
 
   const loadAll = useCallback(async (
     target: string | null,
@@ -184,6 +230,7 @@ export function InstructorDashboard() {
     resetInactive();
     setPhase('loading');
     setData(EMPTY_DATA);
+    setClassRepeatErrors([]);
     setBanner(null);
     setPending(null);
     submittingRef.current = false;
@@ -204,7 +251,10 @@ export function InstructorDashboard() {
         const requested = readImpersonation();
         const effective = normalizedProfile.role === 'admin' ? requested : null;
         setAsInstructor(effective);
-        await loadAll(effective, requestId, user.id);
+        const loaded = await loadAll(effective, requestId, user.id);
+        if (loaded && requestId === sequence.current) {
+          void loadClassRepeatErrors(effective, user.id);
+        }
       } catch (caught) {
         if (requestId === sequence.current && !deny(caught)) {
           setLoadError(messageOf(caught));
@@ -212,8 +262,13 @@ export function InstructorDashboard() {
         }
       }
     })();
-    return () => { sequence.current += 1; drawerSequence.current += 1; };
-  }, [status, user?.id, loadAll, deny, resetInactive]);
+    return () => {
+      sequence.current += 1;
+      repeatErrorsSequence.current += 1;
+      repeatErrorsAbort.current?.abort();
+      drawerSequence.current += 1;
+    };
+  }, [status, user?.id, loadAll, loadClassRepeatErrors, deny, resetInactive]);
 
   const cohortNames = useMemo(() => new Map(data.cohorts.map((cohort) => [cohort.id, cohort.name])), [data.cohorts]);
   const matrix = useMemo(() => buildInstructorMatrix(data.students, data.prompts, data.assignments), [data]);
@@ -222,7 +277,10 @@ export function InstructorDashboard() {
     const ownerId = accountRef.current;
     setPending('refresh');
     await loadAll(asInstructor, undefined, ownerId);
-    if (ownerId === accountRef.current) setPending(null);
+    if (ownerId === accountRef.current) {
+      void loadClassRepeatErrors(asInstructor, ownerId);
+      setPending(null);
+    }
   };
 
   const mutate = async (key: string, action: () => Promise<unknown>, success: string | ((result: unknown) => NonNullable<Banner>)) => {
@@ -496,7 +554,7 @@ export function InstructorDashboard() {
 
       <nav className="ins-tabs" aria-label="Không gian giảng viên">
         {([['roster', 'Học viên'], ['classes', 'Lớp & Mã'], ['assign', 'Giao bài'], ['grade', 'Chấm bài']] as const).map(([key, label]) => (
-          <button type="button" key={key} className={tab === key ? 'is-active' : ''} onClick={() => setTab(key)}>{label}</button>
+          <button type="button" key={key} className={tab === key ? 'is-active' : ''} onClick={() => selectTab(key)}>{label}</button>
         ))}
       </nav>
 
@@ -523,6 +581,20 @@ export function InstructorDashboard() {
               <div className="ins-table-wrap"><table className="ins-table"><thead><tr><th>Mã</th><th>Trạng thái</th><th>Lớp</th></tr></thead><tbody>{data.codes.length ? data.codes.map((code) => <tr key={code.id}><td><code className="ins-code">{code.code}</code></td><td><StatusPill tone={code.isUsed ? 'success' : 'neutral'}>{code.isUsed ? 'Đã dùng' : 'Chưa dùng'}</StatusPill></td><td>{cohortLabel(code.cohortId, code.cohortHidden, cohortNames)}</td></tr>) : <EmptyRow columns={3}>Chưa có mã.</EmptyRow>}</tbody></table></div>
             </article>
           </div>
+          {classRepeatErrors.map((entry) => (
+            <ClassRepeatErrorsBlock
+              key={entry.cohort_id}
+              payload={entry}
+              classLabel={entry.cohort_name}
+              className="ins-card acx-repeat-errors"
+              idPrefix={`ins-repeat-${entry.cohort_id}`}
+              profileAction={{
+                kind: 'button',
+                canOpenStudent: (student) => data.students.some((row) => row.id === student.student_id),
+                onOpenStudent: (studentId) => void openStudent(studentId),
+              }}
+            />
+          ))}
         </section>}
 
         {tab === 'assign' && <section aria-labelledby="assign-title">

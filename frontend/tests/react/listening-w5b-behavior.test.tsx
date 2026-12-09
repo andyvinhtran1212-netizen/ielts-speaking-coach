@@ -65,6 +65,12 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
     // Weighted completion across mini (1*2) + drill (0.5*1) = 2.5/3 = 83% (full skipped: null)
     expect(screen.getByText('83%')).toBeTruthy();
     expect(screen.getByText(/trong 3 bài đã nộp/)).toBeTruthy();
+    expect(screen.getByText('Loại bài cần luyện thêm')).toBeTruthy();
+    expect(screen.getByText(/Đây là loại bài có điểm trung bình thấp nhất/)).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Theo loại bài' })).toBeTruthy();
+    expect(screen.getByText('Không cộng vào điểm trung bình hoặc loại bài yếu nhất')).toBeTruthy();
+    expect(within(container.querySelector('.mode-table') as HTMLElement).getByRole('columnheader', { name: 'Loại bài' })).toBeTruthy();
+    expect(container.textContent).not.toMatch(/Dạng cần luyện thêm|Theo dạng bài|đúng điểm yếu/);
     expect(screen.getByText('bỏ dở')).toBeTruthy();
     expect(screen.getByText('đang làm')).toBeTruthy();
     expect(screen.getByText('<b>Perfect Mini</b>')).toBeTruthy();
@@ -75,6 +81,20 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
     expect(await screen.findByText('Không tải được thống kê. Vui lòng thử lại.')).toBeTruthy();
     expect(screen.queryByText(/internal sql traceback/)).toBeNull();
     expect(screen.getByRole('button', { name: '7 ngày' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('ListeningAnalyticsBehavior empty state links "Bắt đầu luyện nghe" to /listening (K-D52-S050)', async () => {
+    window.api.getWith = vi.fn(async () => ({
+      total_attempts: 0,
+      weakest_mode: null,
+      by_mode: {},
+      by_day: [],
+      recent_attempts: [],
+    }));
+
+    render(<ListeningAnalyticsBehavior />);
+    const startLink = await screen.findByRole('link', { name: 'Bắt đầu luyện nghe' });
+    expect(startLink.getAttribute('href')).toBe('/listening');
   });
 
   it('ListeningTestsBehavior pages test_type=full, filters on submitted attempts, stamps from=full & dictation links', async () => {
@@ -245,6 +265,9 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
     const browseLink = await screen.findByRole('link', { name: /Kho bài nghe/ });
     expect(browseLink.textContent).toContain('Chép chính tả · Trắc nghiệm');
     expect(browseLink.textContent).not.toContain('mini_test');
+    const analyticsLink = screen.getByRole('link', { name: /Thống kê/ });
+    expect(analyticsLink.textContent).toContain('Điểm theo thời gian, kết quả theo loại bài và lượt làm gần đây.');
+    expect(analyticsLink.textContent).not.toMatch(/dạng câu hay sai|bẫy hay mắc/);
 
     cleanup();
     window.api.getWith = vi.fn(async () => ({
@@ -265,5 +288,58 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
     expect(links).not.toContain('/listening/gist?content_id=a%20b%26c');
     expect(screen.getByText('Chưa có dạng luyện nào cho bài này')).toBeTruthy();
     expect(screen.getAllByText('Chưa đồng bộ được dạng luyện')).toHaveLength(3);
+    const nextSkillLinks = screen.getAllByRole('link', { name: /Chọn bài khác/ });
+    expect(nextSkillLinks).toHaveLength(4);
+    expect(nextSkillLinks.every((link) => link.getAttribute('href') === '/listening/skills')).toBe(true);
+  });
+
+  it('ListeningBrowseBehavior maps raw accent_tag codes to readable labels and preserves accent_tag filtering (K-D52-S069)', async () => {
+    const requestedUrls: string[] = [];
+    window.api.getWith = vi.fn(async (url: string) => {
+      requestedUrls.push(url);
+      return {
+        items: [
+          { id: 'c-us', title: 'Item US', accent_tag: 'us_general', available_modes: ['mcq'] },
+          { id: 'c-uk', title: 'Item UK', accent_tag: 'uk_rp', available_modes: ['mcq'] },
+          { id: 'c-au', title: 'Item AU', accent_tag: 'au', available_modes: ['mcq'] },
+          { id: 'c-ca', title: 'Item CA', accent_tag: 'ca', available_modes: ['mcq'] },
+          { id: 'c-other', title: 'Item Other', accent_tag: 'other', available_modes: ['mcq'] },
+          { id: 'c-unknown', title: 'Item Unknown', accent_tag: 'nz_raw', available_modes: ['mcq'] },
+        ],
+        total: 6,
+      };
+    });
+
+    const { container } = render(<ListeningBrowseBehavior />);
+    await screen.findByText('Item US');
+
+    const cardMeta = (id: string) =>
+      container.querySelector(`[data-content-id="${id}"] .meta-row`)?.textContent ?? '';
+    expect(cardMeta('c-us')).toBe('US General');
+    expect(cardMeta('c-uk')).toBe('UK RP');
+    expect(cardMeta('c-au')).toBe('Australian');
+    expect(cardMeta('c-ca')).toBe('Canadian');
+    expect(cardMeta('c-other')).toBe('Khác');
+    expect(cardMeta('c-unknown')).toBe('Khác');
+
+    const pills = Array.from(container.querySelectorAll('.meta-pill')).map((el) => el.textContent);
+    expect(pills).not.toContain('us_general');
+    expect(pills).not.toContain('uk_rp');
+    expect(pills).not.toContain('other');
+    expect(pills).not.toContain('nz_raw');
+
+    const select = container.querySelector('#filter-accent') as HTMLSelectElement;
+    expect(Array.from(select.options).map((opt) => [opt.value, opt.textContent])).toEqual([
+      ['', 'Tất cả'],
+      ['us_general', 'US General'],
+      ['uk_rp', 'UK RP'],
+      ['au', 'Australian'],
+      ['ca', 'Canadian'],
+      ['other', 'Khác'],
+    ]);
+
+    fireEvent.change(select, { target: { value: 'uk_rp' } });
+    await screen.findByText('Item UK');
+    expect(requestedUrls).toContain('/api/listening/content?accent_tag=uk_rp&limit=24&offset=0');
   });
 });

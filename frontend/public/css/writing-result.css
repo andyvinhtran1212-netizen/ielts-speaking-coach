@@ -307,6 +307,19 @@ main.result-content {
 .top-fixes__count { color: var(--av-text-secondary); font-weight: var(--av-fw-regular); }
 .top-fixes__detail { color: var(--av-text-secondary); font-size: var(--av-fs-sm); }
 .top-fixes__example { color: var(--av-text-secondary); font-size: var(--av-fs-sm); font-style: italic; }
+.top-fixes__item .top-fixes__learn { margin-top: var(--av-space-1); font-size: var(--av-fs-sm); }
+.top-fixes__learn a {
+  display: inline-block;
+  color: var(--av-primary);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+.top-fixes__learn a:hover { color: var(--av-primary-hover); }
+.top-fixes__learn a:focus-visible {
+  outline: 2px solid var(--av-primary);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
 
 .review-workspace {
   display: grid;
@@ -499,6 +512,26 @@ main.result-content {
 }
 .state-block .btn-link i,
 .state-block .btn-link svg { width: 14px; height: 14px; }
+.state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--av-space-3);
+}
+.state-block button.btn-link {
+  cursor: pointer;
+  font-family: inherit;
+}
+.state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--av-space-3);
+}
+.state-block button.btn-link {
+  cursor: pointer;
+  font-family: inherit;
+}
 
 .not-delivered-meta {
   font-size: 12px;

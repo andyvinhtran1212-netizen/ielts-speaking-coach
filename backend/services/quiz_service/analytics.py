@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import re
+from urllib.parse import quote
 
 from fastapi import HTTPException
 
@@ -353,7 +354,12 @@ def course_answer_report(*, user_id: str, bank_id: str,
     # Từ LƯỢT ĐẦU của mỗi câu — cùng tập với `rows` và với bảng lớp. Đếm mọi
     # lượt thì một chặng làm lại được tính hai lần, và `active_sec`/`idle_sec`
     # lệch khỏi chính trung vị ngay bên cạnh nó (codex PR 952).
-    secs = [(a.get("response_time_ms") or 0) / 1000 for a in first.values()]
+    matched_qids = {r["qid"] for r in rows}
+    secs = [
+        (a.get("response_time_ms") or 0) / 1000
+        for qid, a in first.items()
+        if qid in matched_qids
+    ]
     if locked:
         # Giữ ĐÚNG những gì cần để gom trục, bỏ hết phần lộ đáp án. Danh sách
         # trường được viết THẲNG ra, không phải xoá bớt khoá: thêm một trường
@@ -1084,6 +1090,21 @@ def _display_prompt(prompt: str | None) -> str:
     return _AUDIO_TOKEN_RE.sub(" ", str(prompt or "")).strip()
 
 
+def _mistake_retry_href(bank: dict, bank_id: str) -> str | None:
+    """Return a play URL only when the bank itself can accept a fresh retry."""
+    if not isinstance(bank, dict) or not bank_id:
+        return None
+    if bank.get("skill_area") == COURSE_AREA:
+        return None
+    if bank.get("is_published") is not True:
+        return None
+    if bank.get("grammar_canonical_code") is not None:
+        if (bank.get("grammar_is_current") is not True
+                or bank.get("grammar_new_starts_enabled") is not True):
+            return None
+    return f"/quiz?bank={quote(str(bank_id), safe='')}"
+
+
 def student_mistakes(user_id: str, skill_area: str | None = None) -> dict:
     """The caller's own wrong answers, so they survive the session.
 
@@ -1126,8 +1147,9 @@ def student_mistakes(user_id: str, skill_area: str | None = None) -> dict:
         meta = {
             r["id"]: r for r in (
                 supabase_admin.table("quiz_banks")
-                .select("id, code, title, skill_area, grammar_canonical_code, "
-                        "grammar_revision, grammar_is_current")
+                .select("id, code, title, skill_area, is_published, "
+                        "grammar_canonical_code, grammar_revision, "
+                        "grammar_is_current, grammar_new_starts_enabled")
                 .in_("id", list({a.get("bank_id") for a in attempts
                                  if a.get("bank_id")})).execute()
             ).data or []
@@ -1222,6 +1244,7 @@ def student_mistakes(user_id: str, skill_area: str | None = None) -> dict:
             "code": b.get("code"),
             "title": b.get("title"),
             "skill_area": b.get("skill_area"),
+            "retry_href": _mistake_retry_href(b, bank_id),
             "status": st.get("status"),
             "is_difficult": bool(st.get("is_difficult")),
             "wrong_count": int(st.get("wrong_count") or 0),

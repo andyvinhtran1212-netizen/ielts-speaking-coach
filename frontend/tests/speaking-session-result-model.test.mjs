@@ -617,6 +617,10 @@ describe('partial grading notice (tính trên x/y câu)', () => {
       { q2Feedback: '{"band_fc": 6, "x": NaN}', q2Extra: { grading_status: 'failed', overall_band: null } },
       // JSON string "{}" is truthy in Python so final_band_p: 7 enters p_vals
       { q2Feedback: '{}', q2Extra: { grading_status: 'failed', overall_band: null, final_band_p: 7 } },
+      // R6 BOM parity: Python float() rejects \uFEFF (leading, trailing, or standalone) unlike JS trim()
+      { q2Feedback: { band_fc: '\ufeff6.5' }, q2Extra: { grading_status: 'failed', overall_band: null } },
+      { q2Feedback: { band_fc: '6.5\ufeff' }, q2Extra: { grading_status: 'failed', overall_band: null } },
+      { q2Feedback: { band_fc: '\ufeff' }, q2Extra: { grading_status: 'failed', overall_band: null } },
     ];
     for (const { q2Feedback, q2Extra } of casesExpectShortNotice) {
       const view = buildSessionResult({
@@ -633,6 +637,34 @@ describe('partial grading notice (tính trên x/y câu)', () => {
       assert.equal(view.partialGrading?.total, 3);
       assert.equal(view.partialGrading?.notice, 'Phiên này mới chấm 1/3 câu.');
     }
+
+    // R6 BOM contributor mismatch: completed q1 with "\ufeff6.5" band_fc is skipped by Python float(),
+    // so overall_band is computed on q2 only (1/3) and JS must NOT claim "tính trên 2/3 câu".
+    const bomCompletedMismatch = buildSessionResult({
+      id: 's-r6-bom-completed',
+      status: 'completed',
+      overall_band: 6,
+      questions: [question('q1'), question('q2'), question('q3')],
+      responses: [
+        response('q1', { band_fc: '\ufeff6.5' }, { overall_band: 6.5 }),
+        response('q2', { band_fc: 6 }, { overall_band: 6 }),
+      ],
+    });
+    assert.equal(bomCompletedMismatch.partialGrading?.graded, 2);
+    assert.equal(bomCompletedMismatch.partialGrading?.total, 3);
+    assert.equal(bomCompletedMismatch.partialGrading?.notice, 'Phiên này mới chấm 2/3 câu.');
+
+    // R6 Python float() whitespace parity: U+0085 NEL is accepted by Python float() (unlike JS trim())
+    const nelWhitespaceMatch = buildSessionResult({
+      id: 's-r6-nel',
+      status: 'completed',
+      overall_band: 6.5,
+      questions: [question('q1'), question('q2')],
+      responses: [
+        response('q1', { band_fc: '\u00856.5\u0085' }, { overall_band: 6.5 }),
+      ],
+    });
+    assert.match(nelWhitespaceMatch.partialGrading?.notice || '', /tính trên 1\/2 câu/);
 
     // feedback as array ['{"band_fc":9}'] is NOT a string/dict in Python or parseFeedback -> ignored safely
     assert.equal(parseFeedback(['{"band_fc":9}']), null);

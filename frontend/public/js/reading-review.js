@@ -116,8 +116,11 @@
     var score = (d.score != null ? d.score : '—') + '/' + (d.max_score || 40);
     var label = $('rr-test-label');
     if (label) label.textContent = (d.title || d.test_id || 'Chữa bài');
+    var bandBadge = (d.module === 'general_training' && d.band_estimate == null)
+      ? '<span class="rr-topbar-summary__band">Điểm thô ' + escapeHtml(score) + '</span>'
+      : '<span class="rr-topbar-summary__band">Band ' + escapeHtml(band) + '</span>';
     $('rr-summary').innerHTML =
-      '<span class="rr-topbar-summary__band">Band ' + escapeHtml(band) + '</span>' +
+      bandBadge +
       '<span class="rr-topbar-summary__score">Đúng ' + escapeHtml(score) + '</span>';
   }
   // reading-header-notefill A — skills shown INLINE in the top-right as

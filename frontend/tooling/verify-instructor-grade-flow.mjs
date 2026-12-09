@@ -150,6 +150,8 @@ check('compare link là route native và giữ impersonation', await page.locato
 const note = 'Ý tưởng rõ; đoạn hai cần thêm một ví dụ cụ thể.';
 await page.locator('#ig-comment').fill(note);
 await page.locator('#ig-deliver').click();
+check('trả bài dùng dialog accessible thay vì browser confirm', await page.getByRole('dialog', { name: 'Trả bài cho học viên?' }).count() === 1);
+await page.getByRole('dialog').getByRole('button', { name: 'Trả bài cho học viên', exact: true }).click();
 await page.getByText('Đã trả bài và xác nhận trạng thái học viên nhìn thấy từ dữ liệu canonical.', { exact: true }).waitFor({ state: 'visible' });
 const deliveryWrites = writes.filter((item) => item.path.includes('/instructor-note') || item.path.endsWith('/deliver'));
 check('lưu note đứng trước deliver và mỗi mutation đúng một lần', deliveryWrites.length === 2

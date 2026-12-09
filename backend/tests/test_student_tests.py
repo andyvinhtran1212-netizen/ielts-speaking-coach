@@ -184,6 +184,26 @@ def test_reading_full_band_needs_a_40_question_paper_and_mini_needs_a_total():
     assert (rows["r4"]["correct"], rows["r4"]["total"]) == (None, None)  # never "0 trên 0"
 
 
+def test_reading_general_training_full_exposes_raw_score_without_band():
+    db = _DB({
+        "reading_tests": [
+            {"id": "rt-gt", "title": "GT Full", "test_type": "full",
+             "module": "general_training", "total_questions": 40},
+            {"id": "rt-ac", "title": "Academic Low", "test_type": "full",
+             "module": "academic", "total_questions": 40},
+        ],
+        "reading_test_attempts": [
+            _attempt("r-gt", "rt-gt", 1, score=38, band=None),
+            _attempt("r-ac", "rt-ac", 2, score=3, band=None),
+        ],
+    })
+    rows = {r["id"]: r for r in _results(db)["results"]}
+    assert rows["r-gt"]["kind"] == "reading_full"
+    assert rows["r-gt"]["band"] is None
+    assert (rows["r-gt"]["correct"], rows["r-gt"]["total"]) == (38, 40)
+    assert (rows["r-ac"]["band"], rows["r-ac"]["correct"], rows["r-ac"]["total"]) == (None, None, None)
+
+
 # ── Speaking Full Test ────────────────────────────────────────────────────────
 
 

@@ -41,8 +41,10 @@ import asyncio
 import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import urlencode
 
 from config import settings
+from services import study_day
 
 logger = logging.getLogger(__name__)
 
@@ -175,10 +177,51 @@ def _empty_skill() -> Dict[str, Any]:
     }
 
 
+def _parse_iso_dt(value: Any) -> Optional[datetime]:
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _is_resumable_speaking_session(row: Dict[str, Any], now: datetime) -> bool:
+    if row.get("status") != "in_progress" or not row.get("id") or row.get("sitting_id"):
+        return False
+    expires_raw = row.get("resume_expires_at")
+    if expires_raw is not None:
+        expires_at = _parse_iso_dt(expires_raw)
+        return expires_at is not None and expires_at > now
+    started_at = _parse_iso_dt(row.get("started_at"))
+    return started_at is not None and started_at > now - timedelta(hours=24)
+
+
+def _is_viewable_completed_speaking_session(row: Dict[str, Any]) -> bool:
+    if row.get("status") != "completed" or not row.get("id") or row.get("sitting_id"):
+        return False
+    # `test_full` sessions without `overall_band` are still pending aggregation.
+    if row.get("mode") == "test_full" and row.get("overall_band") is None:
+        return False
+    return True
+
+
 def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
+    from services.mock_exam_service import sealed_sitting_ids
+    from services.speaking_session_links import (
+        resolve_complete_full_test_p1_map,
+        resolve_speaking_completed_target,
+    )
+
     sessions_res = (
         sb.table("sessions")
-        .select("id, started_at, overall_band, status", count="exact")
+        .select(
+            "id, started_at, overall_band, status, mode, part, sitting_id, full_test_attempt_id, resume_expires_at",
+            count="exact",
+        )
         .eq("user_id", user_id)
         .order("started_at", desc=True)
         .limit(1)
@@ -187,35 +230,111 @@ def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
     rows = sessions_res.data or []
     total = sessions_res.count if sessions_res.count is not None else len(rows)
 
+    latest = rows[0] if rows else None
     last_band: Optional[float] = None
     last_activity: Optional[str] = None
-    if rows:
-        last_activity = rows[0].get("started_at")
-        last_band = rows[0].get("overall_band")
+    latest_sitting_id = latest.get("sitting_id") if latest else None
+    if latest:
+        last_activity = latest.get("started_at")
+        last_band = latest.get("overall_band")
 
-    # Find the latest *completed* band if the most recent session hasn't been
-    # graded yet — otherwise the dashboard shows "Band: —" right after the
-    # student finishes recording but before grading completes.
-    if last_band is None:
+    now = datetime.now(timezone.utc)
+    latest_resumable = bool(latest and _is_resumable_speaking_session(latest, now))
+    latest_completed_viewable = bool(
+        latest and _is_viewable_completed_speaking_session(latest)
+    )
+
+    # Find recent graded sessions whenever latest has no band or belongs to a
+    # mock sitting so sealed 4-skill mock scores are redacted without blanking
+    # valid older self-practice bands.
+    completed_rows: List[Dict[str, Any]] = []
+    if last_band is None or latest_sitting_id:
         completed_res = (
             sb.table("sessions")
-            .select("overall_band")
+            .select("overall_band, sitting_id")
             .eq("user_id", user_id)
             .eq("status", "completed")
+            .not_.is_("overall_band", "null")
+            .order("started_at", desc=True)
+            .limit(10)
+            .execute()
+        )
+        completed_rows = completed_res.data or []
+
+    sitting_ids = sorted({
+        str(r["sitting_id"])
+        for r in [*rows, *completed_rows]
+        if r.get("sitting_id")
+    })
+    sealed = sealed_sitting_ids(sitting_ids, db=sb) if sitting_ids else set()
+
+    if latest_sitting_id and str(latest_sitting_id) in sealed:
+        last_band = None
+
+    if last_band is None:
+        for row in completed_rows:
+            sid = row.get("sitting_id")
+            if sid and str(sid) in sealed:
+                continue
+            if row.get("overall_band") is not None:
+                last_band = row.get("overall_band")
+                break
+
+    # For the quick CTA link, filter out mock sitting rows BEFORE limit(1) so
+    # an older completed self-practice session still surfaces even when the most
+    # recent graded session belongs to a sealed 4-skill mock sitting.
+    fallback_completed_row: Optional[Dict[str, Any]] = None
+    if not latest_resumable and not latest_completed_viewable:
+        fallback_res = (
+            sb.table("sessions")
+            .select("id, mode, part, full_test_attempt_id")
+            .eq("user_id", user_id)
+            .eq("status", "completed")
+            .is_("sitting_id", "null")
             .not_.is_("overall_band", "null")
             .order("started_at", desc=True)
             .limit(1)
             .execute()
         )
-        completed_rows = completed_res.data or []
-        if completed_rows:
-            last_band = completed_rows[0].get("overall_band")
+        fallback_rows = fallback_res.data or []
+        if fallback_rows:
+            fallback_completed_row = fallback_rows[0]
+
+    last_session_id: Optional[str] = None
+    last_session_status: Optional[str] = None
+    last_session_url: Optional[str] = None
+    if latest and latest_resumable:
+        last_session_id = str(latest["id"])
+        last_session_status = "in_progress"
+        last_session_url = f"/practice/session?{urlencode({'session_id': last_session_id})}"
+    else:
+        chosen_completed = (
+            latest if latest and latest_completed_viewable
+            else fallback_completed_row if fallback_completed_row and fallback_completed_row.get("id")
+            else None
+        )
+        if chosen_completed:
+            complete_p1_by_attempt: Dict[str, str] = {}
+            if chosen_completed.get("mode") == "test_full" and chosen_completed.get("full_test_attempt_id"):
+                try:
+                    complete_p1_by_attempt = resolve_complete_full_test_p1_map(
+                        sb, user_id, [chosen_completed],
+                    )
+                except Exception:
+                    complete_p1_by_attempt = {}
+            last_session_id, last_session_url = resolve_speaking_completed_target(
+                chosen_completed, complete_p1_by_attempt,
+            )
+            last_session_status = "completed"
 
     return {
         "status": "active",
         "last_activity_at": last_activity,
         "last_band": float(last_band) if last_band is not None else None,
         "sessions_count": int(total),
+        "last_session_id": last_session_id,
+        "last_session_status": last_session_status,
+        "last_session_url": last_session_url,
         "primary_cta": "Luyện tiếp" if total else "Bắt đầu luyện",
         # cutover /speaking 2026-08-05 — canonical là route Next. Backend CŨNG
         # sinh điều hướng: `home.js`/`home-behavior.tsx` đưa người dùng đi bằng
@@ -653,72 +772,13 @@ def _build_listening(sb, user_id: str) -> Dict[str, Any]:
 
 
 def _build_streak(sb, user_id: str) -> Dict[str, Any]:
-    """Cross-skill streak. Definition: consecutive days, walking back from
-    today, on which the student has at least one activity in *any* skill
-    (Speaking session, Grammar view, vocab capture, Reading test attempt,
-    or Listening attempt/test). Writing essays are admin-submitted on the
-    student's behalf, so they're excluded — counting them would credit the
-    student for the admin's actions.
-
-    Pulls 365 most-recent activity dates per skill (cheap given the
-    indexes), unions, walks. Longest-streak is computed in the same pass."""
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=400)).isoformat()
-    day_set: set[str] = set()
-
-    sources = [
-        ("sessions", "started_at"),
-        ("article_views", "last_viewed_at"),
-        ("user_vocabulary", "created_at"),
-        ("reading_test_attempts", "submitted_at"),
-        ("listening_attempts", "created_at"),
-        ("listening_test_attempts", "submitted_at"),
-    ]
-
-    for table, ts_col in sources:
-        try:
-            res = (
-                sb.table(table)
-                .select(ts_col)
-                .eq("user_id", user_id)
-                .gte(ts_col, cutoff)
-                .limit(2000)
-                .execute()
-            )
-            for row in res.data or []:
-                ts = row.get(ts_col)
-                if ts:
-                    day_set.add(ts[:10])
-        except Exception as e:
-            logger.debug("streak source %s failed: %s", table, _short_error(e))
-
-    current = 0
-    # UTC, not date.today(): day_set keys are UTC date strings (ts[:10] of
-    # UTC-stored timestamps), so the walk-back cursor must be UTC too. Local
-    # date.today() broke the streak for ~7h/day in UTC+ timezones — the UTC+7
-    # user base saw streak=0 between local midnight and 07:00, when the local
-    # date is one day ahead of the UTC date that keys day_set.
-    cursor = datetime.now(timezone.utc).date()
-    while cursor.isoformat() in day_set:
-        current += 1
-        cursor -= timedelta(days=1)
-
-    # Longest-streak: scan all days in set, find the longest consecutive run.
-    longest = 0
-    if day_set:
-        sorted_days = sorted(day_set)
-        run = 1
-        prev = date.fromisoformat(sorted_days[0])
-        longest = 1
-        for d_str in sorted_days[1:]:
-            d = date.fromisoformat(d_str)
-            if (d - prev).days == 1:
-                run += 1
-            else:
-                run = 1
-            longest = max(longest, run)
-            prev = d
-
-    return {"current_days": current, "longest_days": longest}
+    """Cross-skill Vietnam-day streak (00:00 Asia/Ho_Chi_Minh, 1-day yesterday grace)."""
+    return study_day.streak_for_user(
+        sb,
+        user_id,
+        now=datetime.now(timezone.utc),
+        include_student_assignments=True,
+    )
 
 
 # ── Util ─────────────────────────────────────────────────────────────

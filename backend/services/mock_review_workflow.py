@@ -191,6 +191,118 @@ def _unconvertible_skills(sitting_id: UUID | str) -> set:
     return out
 
 
+def _blind_trial_active() -> bool:
+    from services import essay_service as _es
+    return bool(_es.is_mock_blind_trial_active())
+
+
+def _reviewed_essay_statuses(essay_ids: Iterable[str]) -> Optional[dict[str, str]]:
+    """Fail-closed status lookup for blind-trial writing checks; None on DB error."""
+    ids = sorted({str(eid) for eid in essay_ids if eid})
+    if not ids:
+        return {}
+    try:
+        rows = (
+            supabase_admin.table("writing_essays")
+            .select("id, status")
+            .in_("id", ids)
+            .is_("deleted_at", "null")
+            .execute()
+        ).data or []
+        return {
+            str(r["id"]): str(r.get("status") or "")
+            for r in rows
+            if isinstance(r, dict) and r.get("id")
+        }
+    except Exception:  # noqa: BLE001 — fail closed so blind mode never exposes unreviewed AI bands
+        logger.warning("[mock-review] writing essay status lookup failed; withholding ai_draft.writing")
+        return None
+
+
+def _both_tasks_reviewed_from_map(
+    t1_id: Optional[str],
+    t2_id: Optional[str],
+    status_by_id: Optional[dict[str, str]],
+) -> bool:
+    if status_by_id is None or not t1_id or not t2_id:
+        return False
+    done = ("reviewed", "delivered")
+    return (
+        status_by_id.get(str(t1_id)) in done
+        and status_by_id.get(str(t2_id)) in done
+    )
+
+
+def _strip_unreviewed_writing_drafts(
+    reviews: list[dict],
+    sittings_by_id: Optional[dict[str, dict]] = None,
+) -> list[dict]:
+    """Hide unconfirmed ai_draft.writing while blind trial is active and tasks aren't both reviewed."""
+    if not reviews or not _blind_trial_active():
+        return reviews
+    targets = [
+        rv for rv in reviews
+        if isinstance(rv, dict)
+        and isinstance(rv.get("ai_draft"), dict)
+        and rv["ai_draft"].get("writing") is not None
+        and (rv.get("final_bands") or {}).get("writing") is None
+    ]
+    if not targets:
+        return reviews
+
+    sitting_map: dict[str, dict] = {str(k): v for k, v in (sittings_by_id or {}).items()}
+    missing_sids = sorted({
+        str(rv["sitting_id"])
+        for rv in targets
+        if rv.get("sitting_id")
+        and (
+            str(rv["sitting_id"]) not in sitting_map
+            or (
+                "essay_task1_id" not in sitting_map[str(rv["sitting_id"])]
+                and "essay_task2_id" not in sitting_map[str(rv["sitting_id"])]
+            )
+        )
+    })
+    if missing_sids:
+        try:
+            srows = (
+                supabase_admin.table("mock_exam_sittings")
+                .select("id, essay_task1_id, essay_task2_id")
+                .in_("id", missing_sids)
+                .execute()
+            ).data or []
+            for s in srows:
+                if isinstance(s, dict) and s.get("id"):
+                    sitting_map[str(s["id"])] = s
+        except Exception:  # noqa: BLE001 — fail closed when sitting tasks cannot be read
+            logger.warning("[mock-review] sitting lookup failed during blind ai_draft check")
+
+    essay_ids: list[str] = []
+    for rv in targets:
+        s = sitting_map.get(str(rv.get("sitting_id") or ""))
+        if isinstance(s, dict):
+            if s.get("essay_task1_id"):
+                essay_ids.append(str(s["essay_task1_id"]))
+            if s.get("essay_task2_id"):
+                essay_ids.append(str(s["essay_task2_id"]))
+    status_by_id = _reviewed_essay_statuses(essay_ids) if essay_ids else None
+
+    target_ids = {id(rv) for rv in targets}
+    out: list[dict] = []
+    for rv in reviews:
+        if id(rv) not in target_ids:
+            out.append(rv)
+            continue
+        s = sitting_map.get(str(rv.get("sitting_id") or "")) or {}
+        if _both_tasks_reviewed_from_map(s.get("essay_task1_id"), s.get("essay_task2_id"), status_by_id):
+            out.append(rv)
+            continue
+        cleaned = dict(rv)
+        cleaned["ai_draft"] = {k: v for k, v in rv["ai_draft"].items() if k != "writing"}
+        out.append(cleaned)
+    return out
+
+
 def _writing_band_derivable(sitting_id: UUID | str) -> bool:
     """True when a Writing band can be COMPUTED for this sitting.
 
@@ -209,6 +321,9 @@ def _writing_band_derivable(sitting_id: UUID | str) -> bool:
     t1, t2 = s.get("essay_task1_id"), s.get("essay_task2_id")
     if not t1 or not t2:
         return False
+    if _blind_trial_active():
+        if not _both_tasks_reviewed_from_map(t1, t2, _reviewed_essay_statuses([t1, t2])):
+            return False
     bands = _essay_bands([t1, t2])
     return bands.get(str(t1)) is not None and bands.get(str(t2)) is not None
 
@@ -1078,6 +1193,10 @@ def sync_writing_band_for_essay(essay_id: str) -> None:
         t1_id, t2_id = srow[0].get("essay_task1_id"), srow[0].get("essay_task2_id")
         if not t1_id or not t2_id:
             return  # need both tasks to weight the Writing band
+        if _blind_trial_active():
+            status_by_id = _reviewed_essay_statuses([str(t1_id), str(t2_id)])
+            if not _both_tasks_reviewed_from_map(str(t1_id), str(t2_id), status_by_id):
+                return  # fail-closed: hide AI-only suggestion unless both tasks are reviewed/delivered
         bands = _essay_bands([t1_id, t2_id])
         b1, b2 = bands.get(str(t1_id)), bands.get(str(t2_id))
         if b1 is None or b2 is None:
@@ -1092,6 +1211,54 @@ def sync_writing_band_for_essay(essay_id: str) -> None:
         )
     except Exception:  # noqa: BLE001 — suggestion only, never fatal
         logger.exception("[mock-review] sync writing band failed essay=%s", essay_id)
+
+
+def record_writing_review_timing(
+    essay_id: str,
+    *,
+    active_seconds: int,
+    admin_id: Optional[str] = None,
+) -> None:
+    """Best-effort record of active grading seconds/minutes for a mock Writing essay
+    inside mock_exam_reviews.per_skill_notes['writing_timing']."""
+    try:
+        sec = max(0, min(86400, int(active_seconds)))
+        er = supabase_admin.table("writing_essays").select("sitting_id").eq(
+            "id", str(essay_id),
+        ).limit(1).execute().data
+        if not er or not er[0].get("sitting_id"):
+            return
+        sitting_id = er[0]["sitting_id"]
+        srow = supabase_admin.table("mock_exam_sittings").select(
+            "essay_task1_id, essay_task2_id",
+        ).eq("id", str(sitting_id)).limit(1).execute().data
+        slot = "essay"
+        if srow:
+            if str(srow[0].get("essay_task1_id") or "") == str(essay_id):
+                slot = "task1"
+            elif str(srow[0].get("essay_task2_id") or "") == str(essay_id):
+                slot = "task2"
+        rv_rows = supabase_admin.table("mock_exam_reviews").select(
+            "id, per_skill_notes",
+        ).eq("sitting_id", str(sitting_id)).limit(1).execute().data
+        if not rv_rows:
+            return
+        rv = rv_rows[0]
+        notes = dict(rv.get("per_skill_notes") or {})
+        timing = dict(notes.get("writing_timing") or {})
+        timing[slot] = {
+            "essay_id": str(essay_id),
+            "active_seconds": sec,
+            "minutes": round(sec / 60.0, 2),
+            "recorded_by": str(admin_id) if admin_id else None,
+            "recorded_at": _now_iso(),
+        }
+        notes["writing_timing"] = timing
+        supabase_admin.table("mock_exam_reviews").update(
+            {"per_skill_notes": notes},
+        ).eq("id", rv["id"]).execute()
+    except Exception:  # noqa: BLE001 — telemetry only, never fail save
+        logger.warning("[mock-review] record writing timing skipped essay=%s", essay_id, exc_info=True)
 
 
 def blankable_skills_for_sitting(sitting_id: UUID | str) -> set:
@@ -1111,14 +1278,18 @@ def get_review(review_id: UUID) -> Optional[dict]:
     response = supabase_admin.table("mock_exam_reviews").select("*").eq(
         "id", str(review_id),
     ).limit(1).execute()
-    return response.data[0] if response.data else None
+    if not response.data:
+        return None
+    return _strip_unreviewed_writing_drafts([response.data[0]])[0]
 
 
 def get_review_for_sitting(sitting_id: UUID) -> Optional[dict]:
     response = supabase_admin.table("mock_exam_reviews").select("*").eq(
         "sitting_id", str(sitting_id),
     ).limit(1).execute()
-    return response.data[0] if response.data else None
+    if not response.data:
+        return None
+    return _strip_unreviewed_writing_drafts([response.data[0]])[0]
 
 
 def resolve_display_names(user_ids: Iterable[str]) -> dict:
@@ -1236,7 +1407,9 @@ def get_queue(
 
     sitting_by_id: dict = {}
     if mock_exam_id:
-        sittings = supabase_admin.table("mock_exam_sittings").select("id, user_id").eq(
+        sittings = supabase_admin.table("mock_exam_sittings").select(
+            "id, user_id, essay_task1_id, essay_task2_id",
+        ).eq(
             "mock_exam_id", str(mock_exam_id),
         ).execute().data or []
         sitting_by_id = {s["id"]: s for s in sittings}
@@ -1248,11 +1421,14 @@ def get_queue(
 
     missing_ids = [r["sitting_id"] for r in reviews if r["sitting_id"] not in sitting_by_id]
     if missing_ids:
-        extra = supabase_admin.table("mock_exam_sittings").select("id, user_id").in_(
+        extra = supabase_admin.table("mock_exam_sittings").select(
+            "id, user_id, essay_task1_id, essay_task2_id",
+        ).in_(
             "id", missing_ids,
         ).execute().data or []
         sitting_by_id.update({s["id"]: s for s in extra})
 
+    reviews = _strip_unreviewed_writing_drafts(reviews, sitting_by_id or None)
     names = resolve_display_names(s.get("user_id") for s in sitting_by_id.values())
     for r in reviews:
         sitting = sitting_by_id.get(r["sitting_id"]) or {}
@@ -1317,6 +1493,10 @@ def roster(mock_exam_id: str) -> list[dict]:
         "id, sitting_id, status, claimed_by, ai_draft, final_bands, retest_flags, "
         "per_skill_notes",
     ).in_("sitting_id", [s["id"] for s in sittings]).execute().data or []
+    reviews = _strip_unreviewed_writing_drafts(
+        reviews,
+        {str(s["id"]): s for s in sittings if isinstance(s, dict) and s.get("id")},
+    )
     review_by_sitting = {rv["sitting_id"]: rv for rv in reviews}
 
     names = resolve_display_names(s.get("user_id") for s in sittings)

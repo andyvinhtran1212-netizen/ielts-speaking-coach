@@ -249,6 +249,15 @@ it('a Writing assignment deep link keeps the editor with the flag on', async () 
   expect(screen.queryByText(/^hub /)).toBeNull();
 });
 
+it('a Writing ?tab=essays&filter=pending deep link keeps the classic dashboard when learner_v2 is on', async () => {
+  const { SkillHubSwitch } = await import('@/components/learner/skill-hub/skill-hub-switch');
+  profile.current = { id: 'learner-1', learner_v2_enabled: true };
+  window.history.replaceState(null, '', '/writing/dashboard?tab=essays&filter=pending');
+  render(<SkillHubSwitch skill="writing"><p>old writing</p></SkillHubSwitch>);
+  expect(screen.getByText('old writing')).toBeTruthy();
+  expect(screen.queryByText(/^hub /)).toBeNull();
+});
+
 it('/reading?hub=1 flag off: replaces to /reading/vocab keeping the query, without hub', async () => {
   const { ReadingHubEntry } = await import('@/components/learner/skill-hub/reading-hub-entry');
   profile.current = { id: 'learner-1', learner_v2_enabled: false };

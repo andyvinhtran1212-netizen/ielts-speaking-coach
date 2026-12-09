@@ -2,9 +2,7 @@
 title: Wrong Pronoun Reference — Lỗi đại từ tham chiếu sai hoặc mơ hồ
 slug: wrong-pronoun-reference
 category: error-clinic
-summary: 'Lỗi đại từ tham chiếu xảy ra khi "it", "they", "this", "that", "he", "she" không rõ đang chỉ đến ai hoặc cái gì. Lỗi này khiến câu văn mơ hồ, người đọc/nghe hiểu sai ý, và bị trừ điểm cohesion trong IELTS. Bài này dạy cách nhận biết và viết lại cho rõ ràng.
-
-  '
+summary: 'Lỗi đại từ tham chiếu xảy ra khi it, they, this, he, she không rõ đang chỉ ai hoặc cái gì, hoặc không khớp số ít, số nhiều với danh từ nó thay. Bài chỉ cách nhận ra năm lỗi hay gặp và ba cách viết lại cho rõ: this + danh từ, lặp danh từ, đổi cấu trúc câu.'
 level: intermediate
 tags:
 - error-clinic
@@ -27,7 +25,7 @@ compare_with:
 - double-subject-errors
 order: 17
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -49,221 +47,173 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: wrong-pronoun-reference.it-ambiguous
-    location: '## KIỂU 1: "IT" MƠ HỒ'
+    location: '### Lỗi 1: "It" có hai đích'
     type: pitfall
   - id: wrong-pronoun-reference.they-ambiguous
-    location: '## KIỂU 2: "THEY" MƠ HỒ'
+    location: '### Lỗi 2: "They" có hai nhóm'
     type: pitfall
   - id: wrong-pronoun-reference.this-that-ambiguous
-    location: '## KIỂU 3: "THIS" / "THAT" MƠ HỒ'
+    location: '### Lỗi 3: "This" gộp nhiều ý'
     type: pitfall
+learning_blocks:
+  - id: pronoun-reference-fig-pairs
+    type: figure
+    figure: error-pair
+    title: Ba cách làm rõ đại từ
+    alt_vi: Ba cặp câu chưa rõ và câu đã sửa. The company introduced a policy. It caused confusion sửa thành The policy caused confusion. Pollution is rising and traffic is increasing. This is worrying sửa thành These problems are worrying. Technology is developing fast, and they make life easier sửa thành it makes life easier.
+    lang: en
+    pairs:
+      - wrong:
+          before: "The company introduced a new policy."
+          error: "It"
+          after: "caused confusion."
+        right:
+          before: "The company introduced a new policy."
+          fix: "The policy"
+          after: "caused confusion."
+        reason_vi: It có thể chỉ company hoặc policy; lặp lại danh từ cho rõ.
+      - wrong:
+          before: "Pollution is rising and traffic is increasing."
+          error: "This"
+          after: "is worrying."
+        right:
+          before: "Pollution is rising and traffic is increasing."
+          fix: "These problems are"
+          after: "worrying."
+        reason_vi: This đứng một mình không rõ gộp ý nào; thêm danh từ tóm lại.
+      - wrong:
+          before: "Technology is developing fast, and"
+          error: "they make"
+          after: "our lives easier."
+        right:
+          before: "Technology is developing fast, and"
+          fix: "it makes"
+          after: "our lives easier."
+        reason_vi: Technology là danh từ không đếm được (chia số ít), đại từ thay nó là it.
+  - id: pronoun-reference-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: It chỉ cái gì
+    prompt: "The company introduced a new policy. ___ caused a lot of confusion. Chọn cách viết rõ nhất."
+    options:
+      - text: It
+        feedback: Chưa rõ. It có thể là company hoặc policy.
+      - text: The policy
+        feedback: Đúng. Lặp lại danh từ cho người đọc biết ngay cái gì gây ra rắc rối.
+      - text: They
+        feedback: Chưa đúng. They không thay được cho policy (số ít), và vẫn không nói rõ cái gì gây ra rắc rối.
+    correct_index: 1
+    kp_anchor: wrong-pronoun-reference.it-ambiguous
+  - id: pronoun-reference-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: They chỉ nhóm nào
+    prompt: "Parents and teachers both care about children. ___ are often stricter about homework. Chọn cách viết rõ nhất."
+    options:
+      - text: They
+        feedback: Chưa rõ. They có thể là parents, teachers hoặc cả hai.
+      - text: Them
+        feedback: Chưa đúng. Them là tân ngữ, không làm chủ ngữ được, và vẫn không rõ chỉ nhóm nào.
+      - text: Teachers
+        feedback: Đúng. Gọi tên nhóm cụ thể thì câu không còn mơ hồ.
+    correct_index: 2
+    kp_anchor: wrong-pronoun-reference.they-ambiguous
+  - id: pronoun-reference-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: This gộp ý nào
+    prompt: "Rents are rising and wages are not. ___ is pushing young people out of the city. Chọn cách viết rõ nhất."
+    options:
+      - text: This combination
+        feedback: Đúng. This + danh từ cho biết câu sau nói về cả hai xu hướng cùng lúc.
+      - text: This
+        feedback: Chưa rõ nhất. Người đọc phải tự đoán this là giá thuê, tiền lương hay cả hai.
+      - text: It
+        feedback: Chưa rõ. It thường chỉ một danh từ số ít, còn câu trước có hai ý.
+    correct_index: 0
+    kp_anchor: wrong-pronoun-reference.this-that-ambiguous
 ---
 
 <!-- anchor: wrong-pronoun-reference.overview -->
 ## Tóm tắt
 
-| Loại lỗi | Ví dụ | Vấn đề |
-|----------|-------|--------|
-| **"It" không rõ chỉ gì** | "Technology changed society. It is not always good." | "It" = technology hay sự thay đổi? |
-| **"They" mơ hồ** | "Parents and teachers disagree. They are often too strict." | "They" = parents hay teachers? |
-| **"This" / "That" không rõ** | "Pollution is rising. Traffic is increasing. This is worrying." | "This" = pollution, traffic, hay cả hai? |
-| **"He/She" sai đối tượng** | "The teacher told the student that he was wrong." | "He" = teacher hay student? |
+Đọc bài này khi bài viết bị nhận xét "đại từ không rõ" hoặc "unclear reference". Đại từ như it, they, this chỉ có ích khi người đọc biết ngay nó thay cho danh từ nào. Nếu có hai cách hiểu, hãy lặp danh từ hoặc viết lại câu.
 
----
+<!-- learning-block: pronoun-reference-fig-pairs -->
 
-## Pronoun reference là gì?
+## Khi nào đại từ bị mơ hồ
 
-**Pronoun** (đại từ) như *it, they, he, she, this, that, these, those* được dùng để thay thế cho danh từ đã đề cập trước đó — nhằm tránh lặp lại.
+Đại từ mơ hồ khi câu trước có từ hai danh từ trở lên cùng khớp với nó: hai danh từ số ít cho it, hai nhóm số nhiều cho they, hai người cùng giới cho he hoặc she, nhiều ý cho this.
 
-Đại từ **chỉ hoạt động tốt** khi người đọc/nghe biết ngay lập tức nó đang thay thế cho danh từ nào. Nếu có thể hiểu nhiều hơn một cách → **lỗi tham chiếu mơ hồ (ambiguous reference)**.
+Không phải đại từ nào cũng cần thay. Nếu chỉ có một đích hợp lý thì cứ dùng:
 
-> "The teacher praised the student because **he** worked so hard."
+- *Students who study abroad often struggle at first, but **they** usually adapt.* (they chỉ có thể là students)
+- *Many young people prefer working from home. **This** worries some employers.* (this là việc thích làm ở nhà)
 
-Câu trên mơ hồ vì "he" có thể là teacher hoặc student.
+## Ba cách viết lại cho rõ
 
----
+1. **This + danh từ:** *this trend*, *this problem*, *this approach*, *this finding*.
+2. **Lặp danh từ:** *The government introduced a policy. **The policy** was controversial.* Lặp có chủ đích không phải là lỗi.
+3. **Đổi cấu trúc:** dùng mệnh đề quan hệ hoặc đổi chủ ngữ để chỉ còn một cách hiểu: *The company introduced a new policy **that** caused confusion.*
+
+## Lỗi người Việt hay gặp
 
 <!-- anchor: wrong-pronoun-reference.it-ambiguous -->
-## KIỂU 1: "IT" MƠ HỒ
+### Lỗi 1: "It" có hai đích
 
-"It" là đại từ thay thế cho một danh từ số ít, không người. Lỗi xảy ra khi câu trước có nhiều danh từ và không rõ "it" chỉ cái nào.
-
-### Ví dụ và cách sửa:
-
-**Ví dụ 1:**
-
-- ❌ "The company introduced a new policy. **It** caused a lot of confusion."
-- ✅ "The company introduced a new policy. **The policy** caused a lot of confusion."
-- ✅ "The company introduced a new policy **that** caused a lot of confusion."
-
-**Ví dụ 2:**
-
-- ❌ "The report discussed the budget and the timeline. **It** was unclear."
-- → Không rõ "it" = report, budget hay timeline
-- ✅ "The report discussed the budget and the timeline. **The timeline** was unclear."
-- ✅ "The report discussed the budget and the timeline, but **neither** was clearly explained."
-
-**Ví dụ 3:**
-
-- ✅ “Technology has improved education. But **it** has also created problems.”
-- → Câu này thực ra ổn vì "it" = technology là rõ nhất
-- ✅ Nếu muốn rõ hơn: "Technology has improved education, but **technology** has also created problems." *(hoặc giữ "it" — tuỳ ngữ cảnh)*
-
-**Quy tắc:** "It" nên chỉ đến **danh từ gần nhất** hoặc **chủ đề rõ ràng nhất** trong câu trước. Nếu có thể hiểu nhiều hơn một cách → viết lại với danh từ cụ thể.
-
----
+- **Mơ hồ:** *The report discussed the budget and the timeline. It was unclear.*
+- **Rõ hơn:** *The report discussed the budget and the timeline. **The timeline** was unclear.*
+- **Vì sao:** Câu trước có ba danh từ số ít; it có thể chỉ bất kỳ cái nào.
 
 <!-- anchor: wrong-pronoun-reference.they-ambiguous -->
-## KIỂU 2: "THEY" MƠ HỒ
+### Lỗi 2: "They" có hai nhóm
 
-"They" thay thế cho danh từ số nhiều. Lỗi xảy ra khi câu trước có nhiều nhóm danh từ số nhiều.
-
-### Ví dụ và cách sửa:
-
-**Ví dụ 1:**
-
-- ❌ "Parents and teachers both care about children. **They** are often too strict."
-- → "They" = parents, teachers, hay cả hai?
-- ✅ "Parents and teachers both care about children. However, **parents** are often too strict about screen time."
-- ✅ "Parents and teachers both care about children, but **teachers** tend to be stricter in academic matters."
-
-**Ví dụ 2:**
-
-- ✅ “The government and businesses need to cooperate. **They** should invest more.” *(they có thể chỉ cả hai; chỉ cần đổi nếu muốn riêng một bên)*
-- → Ai đầu tư? Cả hai? Chỉ một bên?
-- ✅ "The government and businesses need to cooperate. **Both parties** should invest more in infrastructure."
-
-**Ví dụ 3:**
-
-- ❌ "Students who study abroad often struggle at first. **They** eventually adapt."
-- → Câu này ổn — "they" rõ ràng là "students who study abroad"
-- Không phải mọi "they" đều mơ hồ — chỉ khi có nhiều nhóm danh từ số nhiều.
-
----
+- **Mơ hồ:** *Scientists and politicians discussed climate change. They did not trust the data.*
+- **Rõ hơn:** ***The politicians** did not trust the scientists' data.*
+- **Vì sao:** They có thể là scientists, politicians hoặc cả hai. Chỉ dùng they khi nó rõ ràng chỉ một nhóm, hoặc bạn muốn nói cả hai: ***Both groups** agreed to meet again.*
 
 <!-- anchor: wrong-pronoun-reference.this-that-ambiguous -->
-## KIỂU 3: "THIS" / "THAT" MƠ HỒ
+### Lỗi 3: "This" gộp nhiều ý
 
-"This" và "that" thường dùng để chỉ đến một **ý/tình huống** vừa được đề cập. Lỗi xảy ra khi đoạn văn trước đó có nhiều ý và không rõ "this" đang gộp lại cái gì.
+- **Mơ hồ:** *Air pollution is rising. Traffic is increasing. Forests are shrinking. This is a serious concern.*
+- **Rõ hơn:** ***These environmental problems** are a serious concern.*
+- **Vì sao:** Sau nhiều ý, this đứng một mình buộc người đọc tự đoán. Thêm danh từ tóm lại các ý.
 
-### Ví dụ và cách sửa:
+### Lỗi 4: "He" hoặc "she" khi có hai người cùng giới
 
-**Ví dụ 1:**
+- **Mơ hồ:** *Maria called Anna because she was worried.*
+- **Rõ hơn:** ***Maria** was worried, so she called Anna.*
+- **Vì sao:** She có thể là Maria hoặc Anna. Đổi cấu trúc để chỉ còn một cách hiểu.
 
-- ❌ "Pollution is rising. Traffic is increasing. Deforestation is getting worse. **This** is a serious concern."
-- → "This" = pollution? traffic? deforestation? cả ba?
-- ✅ "Pollution is rising. Traffic is increasing. Deforestation is getting worse. **These environmental problems** are a serious concern."
-- ✅ "**All of these issues** represent a serious threat to the environment."
+### Lỗi 5: Đại từ không khớp số ít, số nhiều
 
-**Ví dụ 2:**
+- **Sai:** *Technology is developing fast, and they make our lives easier.*
+- **Đúng:** *Technology is developing fast, and **it** makes our lives easier.*
+- **Vì sao:** Technology ở đây là danh từ không đếm được, đi với it. Tiếng Việt dùng "nó" hay "chúng" khá thoải mái, nên ta dễ chọn sai.
 
-- ❌ "Many young people prefer working from home. **This** makes employers uncomfortable."
-- → Câu này ổn — "this" rõ ràng chỉ "the fact that young people prefer working from home"
-- ✅ Có thể viết rõ hơn: "**This preference for remote work** makes some employers uncomfortable."
+## Dùng trong IELTS
 
-**Mẹo hay:** Thay "this" bằng **"this + noun"** — "this trend", "this problem", "this approach", "this finding" — khi tham chiếu cần làm rõ. This đứng một mình vẫn hợp lệ nếu ý quy chiếu rõ; thêm danh từ không tự nâng band.
+### Writing Task 2
 
----
+Tiêu chí Coherence and Cohesion có xét cách bạn dùng từ quy chiếu như it, they, this. Khi đọc lại, gạch dưới mọi this, it, they ở đầu câu và hỏi: người đọc có biết ngay nó chỉ gì không? Nếu không, dùng *this trend*, *these measures*, *both groups*.
 
-## KIỂU 4: "HE / SHE" SAI ĐỐI TƯỢNG
+### Speaking Part 3
 
-Khi câu có hai người cùng giới tính, "he" hoặc "she" có thể gây nhầm lẫn.
+Khi nói, ta có ngữ điệu và ngữ cảnh giúp người nghe, nên lỗi nhẹ hơn. Nhưng khi so sánh hai nhóm, hãy gọi tên nhóm: *Older people tend to read the news, while **younger people** mostly watch short videos.*
 
-### Ví dụ và cách sửa:
+## Tự kiểm tra
 
-**Ví dụ 1:**
+<!-- learning-block: pronoun-reference-check-1 -->
 
-- ❌ "The teacher told the student that **he** was wrong."
-- → "He" = teacher hay student?
-- ✅ "The teacher told the student that **the student** was wrong."
-- ✅ "The teacher said to the student, '**You** were wrong.'"
+<!-- learning-block: pronoun-reference-check-2 -->
 
-**Ví dụ 2:**
+<!-- learning-block: pronoun-reference-check-3 -->
 
-- ❌ "After the manager spoke to the employee, **he** felt better."
-- → Ai cảm thấy tốt hơn — manager hay employee?
-- ✅ "After the manager spoke to the employee, **the employee** felt better."
-- ✅ "After their meeting, **the employee** felt more confident."
+**Câu 4. Viết lại câu sau cho rõ ai là người nên nộp đơn.**
 
-**Ví dụ 3:**
+*She told her sister that she should apply for the job.*
 
-- ❌ "Maria called Anna because **she** was worried."
-- → Ai lo lắng — Maria hay Anna?
-- ✅ "**Maria** called Anna because **Maria** was worried about the situation."
-- ✅ "Maria called Anna, worried about **her friend's** wellbeing."
-
----
-
-## Chiến lược viết rõ pronoun reference
-
-### 1. Dùng "this/that + noun" thay vì chỉ "this/that"
-
-| Mơ hồ | Rõ ràng |
-|-------|---------|
-| "This is a problem." | "**This situation** is a problem." |
-| "This has changed a lot." | "**This attitude** has changed a lot." |
-| "This shows that..." | "**This finding** shows that..." |
-
-### 2. Lặp danh từ khi cần thiết
-
-Không phải lúc nào lặp danh từ cũng xấu — đôi khi cần để tránh nhầm lẫn:
-
-- ✅ "The government introduced a policy. **The policy** was controversial." (rõ hơn "It was controversial")
-
-### 3. Dùng relative clause để gắn pronoun vào danh từ
-
-- Thay: "She gave the report to her manager. **It** was late."
-- Bằng: "She gave the report — **which was already late** — to her manager."
-
----
-
-## Ứng dụng trong IELTS
-
-IELTS Examiner chấm **Coherence & Cohesion** — pronoun reference mơ hồ là lỗi trực tiếp ảnh hưởng đến tiêu chí này.
-
-**Band 6:** "uses cohesive devices effectively but there may be some inaccuracies or over/underuse"
-**Band 7+:** "uses a range of cohesive devices appropriately"
-
-Một cách nhanh để nâng band là thay "this/that" bằng "this + specific noun":
-
-- "This **trend** / this **issue** / this **approach** / this **phenomenon**"
-
----
-
-## Bài tập luyện
-
-### Xác định lỗi và viết lại cho rõ:
-
-1. "The teacher spoke to the student about his performance. He seemed nervous."
-2. "Air pollution and water contamination are both serious. This needs to be addressed immediately."
-3. "Scientists and politicians discussed climate change. They couldn't agree on a solution."
-4. "She told her sister that she should apply for the job."
-5. "Many countries have introduced new laws. It has been effective in some places."
-
-### Đáp án gợi ý:
-
-1. "The teacher spoke to the student about **the student's** performance. **The student** seemed nervous." / "...performance. **He** seemed nervous" *(ổn nếu rõ "he" = student từ ngữ cảnh)*
-2. "Air pollution and water contamination are both serious. **Both problems** need to be addressed immediately." / "**These issues** need to be addressed..."
-3. “Scientists and politicians discussed climate change. **The two groups could not agree with each other** on a solution.” *(không đổi sang neither group, vốn có thể chỉ bất đồng nội bộ)*
-4. "She told her sister that **her sister** should apply for the job." / "She encouraged **her sister** to apply for the job."
-5. "Many countries have introduced new laws. **These laws** have been effective in some places."
-
----
-
-## Tóm tắt nhanh
-
-```
-PRONOUN REFERENCE RÕ RÀNG = người đọc biết ngay đại từ chỉ ai/cái gì
-
-4 KIỂU LỖI:
-1. "IT" mơ hồ → viết lại với danh từ cụ thể
-2. "THEY" mơ hồ → chỉ rõ nhóm nào
-3. "THIS/THAT" mơ hồ → dùng "this + noun"
-4. "HE/SHE" sai đối tượng → lặp danh từ hoặc đổi cấu trúc
-
-MẸO NÂNG BAND IELTS:
-→ "This" → "This trend / issue / approach / finding"
-→ "They" → "These people / both parties / neither group"
-→ "It" → lặp tên danh từ khi có thể nhầm lẫn
-→ Dùng relative clause để gắn ý vào danh từ rõ ràng
-```
+Đáp án gợi ý: *She encouraged **her sister** to apply for the job.* (her sister nộp đơn) hoặc *She told her sister, "**I** should apply for the job."* (chính cô ấy nộp đơn). Mỗi cách chỉ còn một nghĩa.

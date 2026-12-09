@@ -55,7 +55,7 @@ from typing import Any, Callable, Optional
 from urllib.parse import quote
 
 from database import supabase_admin
-from services import grammar_weak_areas, writing_history
+from services import grammar_weak_areas, kp_evidence, writing_history
 from services.admin_learner_directory import Person
 from services.listening_test_grader import score_fields
 
@@ -290,17 +290,24 @@ def _repeated_errors(person: Person) -> Optional[list[dict]]:
 
 
 def _weak_grammar(person: Person, now: datetime) -> Optional[list[dict]]:
-    from datetime import timedelta
-
     from services.grammar_content import grammar_service
 
     if not person.user:
         return None
     uid = str(person.user["id"])
-    since = (now - timedelta(days=grammar_weak_areas.WINDOW_DAYS)).isoformat()
-    rows = _paged(lambda: supabase_admin.table("grammar_recommendations")
-                  .select("id, recommended_slug, created_at").eq("user_id", uid).gte("created_at", since))
-    return grammar_weak_areas.weak_areas(rows, grammar_service.get_article_by_slug)
+    areas, _rows = grammar_weak_areas.load_weak_areas_for_user(
+        supabase_admin,
+        uid,
+        now=now,
+        fetch_rows=lambda since: _paged(
+            lambda: supabase_admin.table("grammar_recommendations")
+            .select("id, recommended_slug, created_at")
+            .eq("user_id", uid)
+            .gte("created_at", since)
+        ),
+        get_article=grammar_service.get_article_by_slug,
+    )
+    return areas
 
 
 def _encode(item: dict) -> str:

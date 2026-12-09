@@ -232,14 +232,14 @@ describe('D-022 return_to course lesson link on summary', () => {
     await screen.findByRole('heading', { name: /Xong phiên|Hoàn tất phiên/ });
   }
 
-  it('shows "Về bài giảng" before "Về Luyện tập" for safe internal return_to and binds valid course_lesson_id on start (not end)', async () => {
+  it('shows "Về bài giảng" before "Về Quick Check" for safe internal return_to and binds valid course_lesson_id on start (not end)', async () => {
     const lessonUuid = '22222222-0000-0000-0000-000000000002';
     scope.params = new URLSearchParams(`bank=${BANK_ID}&course_lesson_id=${lessonUuid}&return_to=/course/learn/C1/B02`);
     render(<QuizPlayer />);
     await finishRound();
     const lessonLink = screen.getByRole('link', { name: 'Về bài giảng' }) as HTMLAnchorElement;
     expect(lessonLink.getAttribute('href')).toBe('/course/learn/C1/B02');
-    const areaLink = screen.getByRole('link', { name: 'Về Luyện tập' }) as HTMLAnchorElement;
+    const areaLink = screen.getByRole('link', { name: 'Về Quick Check' }) as HTMLAnchorElement;
     expect(areaLink.getAttribute('href')).toBe('/vocabulary/practice');
     const postCalls = (window as any).api.postWith.mock.calls;
     const startCall = postCalls.find((call: any[]) => call[0] === '/api/quiz/sessions');
@@ -274,7 +274,7 @@ describe('D-022 return_to course lesson link on summary', () => {
     render(<QuizPlayer />);
     await finishRound();
     expect(screen.queryByRole('link', { name: 'Về bài giảng' })).toBeNull();
-    expect(screen.getByRole('link', { name: 'Về Luyện tập' }).getAttribute('href')).toBe('/vocabulary/practice');
+    expect(screen.getByRole('link', { name: 'Về Quick Check' }).getAttribute('href')).toBe('/vocabulary/practice');
   });
 
   it('omits course_lesson_id and zero-scores end payload when reviewing a mastered unmanaged bank', async () => {
@@ -401,5 +401,136 @@ describe('D-022 return_to course lesson link on summary', () => {
     view.rerender(<QuizPlayer />);
     await screen.findByRole('heading', { name: 'Bài Grammar trước khi sửa' });
     expect(screen.getByRole('link', { name: 'Mở bản đã sửa' }).getAttribute('href')).toBe(`/quiz?bank=${currentBankId}`);
+  });
+});
+
+describe('K-D52-S036: Vocab Bank save button in QuizRoom selectedCard Dialog', () => {
+  function vocabBankPayload() {
+    const base = bankPayload();
+    return {
+      ...base,
+      questions: base.questions.map((item) => ({ ...item, explain: 'Check meaning.' })),
+      word_cards: {
+        alpha: {
+          headword: 'alpha',
+          pronunciation: '/ˈæl.fə/',
+          part_of_speech: 'noun',
+          level: 'B2',
+          definition_vi: 'chữ cái đầu tiên',
+          definition_en: 'the first letter',
+          example: 'Alpha particles move fast.',
+          audio_headword: '',
+        },
+      },
+    };
+  }
+
+  it('saves selectedCard from quick-lookup Dialog into the vocab bank', async () => {
+    bankRead = vi.fn(async () => vocabBankPayload());
+    const bankPost = vi.fn(async () => ({
+      id: 'bank-alpha',
+      headword: 'alpha',
+      context_sentence: 'Alpha particles move fast.',
+      already_saved: false,
+    }));
+    const apiMock = (window as any).api;
+    apiMock.getWith = vi.fn(async (url: string) => {
+      if (url === '/api/vocabulary/bank/stats') return { total: 0 };
+      if (url === '/api/vocabulary/bank/') return [];
+      if (url.endsWith('/resume')) return resume;
+      return bankRead(url);
+    });
+    apiMock.post = bankPost;
+
+    render(<QuizPlayer />);
+    await answerShown();
+    fireEvent.click(screen.getByRole('button', { name: 'Xem nhanh thẻ từ' }));
+
+    const dialog = await screen.findByRole('dialog');
+    const saveBtn = await within(dialog).findByRole('button', { name: 'Lưu từ kèm câu gốc: alpha' });
+    fireEvent.click(saveBtn);
+
+    await within(dialog).findByRole('button', { name: 'Đã lưu vào sổ từ: alpha' });
+    expect(bankPost).toHaveBeenCalledWith('/api/vocabulary/bank/', {
+      headword: 'alpha',
+      definition_vi: 'chữ cái đầu tiên',
+      context_sentence: 'Alpha particles move fast.',
+      category: 'topic',
+    });
+  });
+
+  it('hides save button in selectedCard Dialog when vocab bank stats fail (403)', async () => {
+    bankRead = vi.fn(async () => vocabBankPayload());
+    const apiMock = (window as any).api;
+    apiMock.getWith = vi.fn(async (url: string) => {
+      if (url === '/api/vocabulary/bank/stats') throw Object.assign(new Error('Forbidden'), { status: 403 });
+      if (url.endsWith('/resume')) return resume;
+      return bankRead(url);
+    });
+
+    render(<QuizPlayer />);
+    await answerShown();
+    fireEvent.click(screen.getByRole('button', { name: 'Xem nhanh thẻ từ' }));
+
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('chữ cái đầu tiên');
+    await waitFor(() => expect(apiMock.getWith).toHaveBeenCalledWith(
+      '/api/vocabulary/bank/stats',
+      undefined,
+      expect.objectContaining({ noRedirect: true }),
+    ));
+    expect(within(dialog).queryByRole('button', { name: /Lưu từ|sổ từ/ })).toBeNull();
+  });
+
+  it('saves selectedCard from legacy QuizPlayer modal when drill flag is off and hides on 403', async () => {
+    setFlag(false);
+    bankRead = vi.fn(async () => vocabBankPayload());
+    const bankPost = vi.fn(async () => ({
+      id: 'bank-alpha',
+      headword: 'alpha',
+      context_sentence: 'Alpha particles move fast.',
+      already_saved: false,
+    }));
+    const apiMock = (window as any).api;
+    apiMock.getWith = vi.fn(async (url: string) => {
+      if (url === '/api/vocabulary/bank/stats') return { total: 0 };
+      if (url === '/api/vocabulary/bank/') return [];
+      if (url.endsWith('/resume')) return resume;
+      return bankRead(url);
+    });
+    apiMock.post = bankPost;
+
+    const view = render(<QuizPlayer />);
+    fireEvent.click(await screen.findByRole('button', { name: 'first' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xem nhanh thẻ từ/ }));
+
+    const dialog = await screen.findByRole('dialog');
+    const saveBtn = await within(dialog).findByRole('button', { name: 'Lưu từ kèm câu gốc: alpha' });
+    fireEvent.click(saveBtn);
+    await within(dialog).findByRole('button', { name: 'Đã lưu vào sổ từ: alpha' });
+    expect(bankPost).toHaveBeenCalledWith('/api/vocabulary/bank/', {
+      headword: 'alpha',
+      definition_vi: 'chữ cái đầu tiên',
+      context_sentence: 'Alpha particles move fast.',
+      category: 'topic',
+    });
+
+    view.unmount();
+    apiMock.getWith = vi.fn(async (url: string) => {
+      if (url === '/api/vocabulary/bank/stats') throw Object.assign(new Error('Forbidden'), { status: 403 });
+      if (url.endsWith('/resume')) return resume;
+      return bankRead(url);
+    });
+    render(<QuizPlayer />);
+    fireEvent.click(await screen.findByRole('button', { name: 'first' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xem nhanh thẻ từ/ }));
+    const deniedDialog = await screen.findByRole('dialog');
+    await within(deniedDialog).findByText('chữ cái đầu tiên');
+    await waitFor(() => expect(apiMock.getWith).toHaveBeenCalledWith(
+      '/api/vocabulary/bank/stats',
+      undefined,
+      expect.objectContaining({ noRedirect: true }),
+    ));
+    expect(within(deniedDialog).queryByRole('button', { name: /Lưu từ|sổ từ/ })).toBeNull();
   });
 });

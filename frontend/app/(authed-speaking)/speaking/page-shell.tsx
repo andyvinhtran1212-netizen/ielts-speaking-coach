@@ -154,12 +154,12 @@ export function SpeakingShell() {
                 <h3>Luyện từng Part</h3>
                 <p className="lede">Đúng cấu trúc Part 1 / 2 / 3. Đánh giá 4 tiêu chí cuối buổi.</p>
               </a>
-              <a href="#" className="mode-card" data-mode="fulltest" aria-label="Mở chế độ Full Test">
+              <a href="#" className="mode-card" data-mode="fulltest" aria-label="Mở chế độ Thi thử Speaking 3 Part (AI chấm)">
                 <div className="head">
                   <div className="icon"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="lucide lucide-trophy"><path d="M10 14.66v1.626a2 2 0 0 1-.976 1.696A5 5 0 0 0 7 21.978" /><path d="M14 14.66v1.626a2 2 0 0 0 .976 1.696A5 5 0 0 1 17 21.978" /><path d="M18 9h1.5a1 1 0 0 0 0-5H18" /><path d="M4 22h16" /><path d="M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z" /><path d="M6 9H4.5a1 1 0 0 1 0-5H6" /></svg></div>
                   <span className="arrow" aria-hidden="true">→</span>
                 </div>
-                <h3>Full Test</h3>
+                <h3>Thi thử Speaking 3 Part (AI chấm)</h3>
                 <p className="lede">Mô phỏng trọn vẹn IELTS Speaking Part 1 → 3 với band tổng thể.</p>
               </a>
             </div>
@@ -232,7 +232,7 @@ export function SpeakingShell() {
             renderVocabUpdates()/loadVocabUpdates() below are now dormant no-ops. */}
 
           {/* ── PART 3: Session history ──────────────────────────── */}
-          <section>
+          <section id="history">
             <div className="flex items-center justify-between mb-5">
               <h2 className="text-lg font-bold">Lịch sử buổi luyện</h2>
               <span id="history-count" className="ds-badge">0 buổi</span>
@@ -555,13 +555,13 @@ export function SpeakingShell() {
                 <span>Speaking</span>
               </button>
               <span className="subpage-header__sep">|</span>
-              <h1 className="subpage-header__title">Full Test</h1>
+              <h1 className="subpage-header__title">Thi thử Speaking 3 Part (AI chấm)</h1>
             </div>
           </header>
           <div className="speaking-setup-intro">
             <p className="speaking-setup-kicker">Mô phỏng phòng thi</p>
             <p className="speaking-setup-lede">Mô phỏng kỳ thi IELTS Speaking thật: Part 1 → Part 2 → Part 3 liên tiếp.</p>
-            <dl className="speaking-mode-facts" aria-label="Thông tin chế độ Full Test">
+            <dl className="speaking-mode-facts" aria-label="Thông tin chế độ Thi thử Speaking 3 Part (AI chấm)">
               <div><dt>Thời lượng</dt><dd>Khoảng 11–14 phút</dd></div>
               <div><dt>Lộ trình</dt><dd>3 Part liên tục</dd></div>
               <div><dt>Chấm điểm</dt><dd>Band tổng thể + 4 tiêu chí</dd></div>
@@ -641,7 +641,7 @@ export function SpeakingShell() {
             </ul>
             <p id="ft-error" className="tab-error mb-3"></p>
             <button id="ft-start" className="btn-fulltest w-full rounded-2xl py-4 font-bold text-base tracking-wide">
-              🏆 Bắt đầu Full Test
+              🏆 Bắt đầu Thi thử Speaking 3 Part (AI chấm)
             </button>
             <p className="fulltest-start-panel__fineprint">Kết quả tổng hợp xuất hiện sau khi hoàn thành đủ cả ba Part.</p>
           </aside>

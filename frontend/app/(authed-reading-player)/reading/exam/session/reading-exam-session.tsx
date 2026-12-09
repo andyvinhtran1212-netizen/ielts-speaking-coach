@@ -42,6 +42,7 @@ import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-no
 import type { ExamRoomQuestion, ExamRoomSaveStatus, ExamRoomSection, ExamRoomSession, ExamRoomSubmitOutcome } from '@/components/exam-room/types';
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import { useFullTestGate, useLiveMockSectionAuthorization } from '@/lib/use-full-test-gate';
+import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
 import type * as ReadingRoomModule from './reading-exam-room';
 import type { ReadingAskItem } from './reading-exam-room';
 
@@ -662,7 +663,7 @@ function QuestionRun({ run, part, answers, saveStates, flagged, flagReady, curre
   </section>;
 }
 
-function ResultView({ result, title, attemptId, anonId, from, sittingId, testId, testType, adminPreview, share, classItem, onRetry }: {
+export function ResultView({ result, title, attemptId, anonId, from, sittingId, testId, testType, module, adminPreview, share, classItem, onRetry }: {
   result: any;
   title: string;
   attemptId: string | null;
@@ -671,6 +672,7 @@ function ResultView({ result, title, attemptId, anonId, from, sittingId, testId,
   sittingId: string | null;
   testId?: string | null;
   testType?: string | null;
+  module?: string | null;
   adminPreview?: boolean;
   share?: string | null;
   classItem?: string | null;
@@ -705,6 +707,7 @@ function ResultView({ result, title, attemptId, anonId, from, sittingId, testId,
   const score = Number.isFinite(Number(result?.score)) ? Number(result.score) : rows.filter((row: any) => row.correct).length;
   const outcomes = examResultOutcomes(rows);
   const accuracy = maxScore ? Math.round((score / maxScore) * 100) : 0;
+  const isGeneralTrainingRaw = (result?.module || module) === 'general_training' && result?.band_estimate == null;
   return (
     <main className="exam-result-shell reading-next-state">
       <section className="exam-result-page" aria-labelledby="reading-result-title">
@@ -719,9 +722,9 @@ function ResultView({ result, title, attemptId, anonId, from, sittingId, testId,
 
         <section className="exam-result-hero" aria-label="Tổng quan kết quả">
           <div className="exam-result-band">
-            <span>Band ước lượng</span>
-            <strong>{result?.band_estimate == null ? '—' : Number(result.band_estimate).toFixed(1)}</strong>
-            <small>Kết quả luyện tập</small>
+            <span>{isGeneralTrainingRaw ? 'Điểm thô' : 'Band ước lượng'}</span>
+            <strong>{isGeneralTrainingRaw ? `${score}/${maxScore}` : (result?.band_estimate == null ? '—' : Number(result.band_estimate).toFixed(1))}</strong>
+            <small>{isGeneralTrainingRaw ? 'General Training · chưa quy đổi band' : 'Kết quả luyện tập'}</small>
           </div>
           <div className="exam-result-metrics">
             <div><span>Đúng</span><strong>{score}<small>/{maxScore}</small></strong></div>
@@ -786,6 +789,7 @@ export function ReadingExamSession() {
   const [submitOutcome, setSubmitOutcome] = useState<ExamRoomSubmitOutcome>('idle');
   const [passwordNeeded, setPasswordNeeded] = useState(false);
   const [passwordWrong, setPasswordWrong] = useState(false);
+  const [cambridgeBlocked, setCambridgeBlocked] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
   const [ask, setAsk] = useState<ReadingAskItem[]>([]);
   const passwordTriedRef = useRef(false);
@@ -969,6 +973,8 @@ export function ReadingExamSession() {
   const bootWithRecovery = useCallback(async () => {
     if (!params) return null;
     setError('');
+    setPasswordNeeded(false);
+    setCambridgeBlocked(false);
     setPhase('loading');
     let caught: any = null;
     try {
@@ -978,6 +984,13 @@ export function ReadingExamSession() {
     }
     if (!params.share && caught?.status === 409 && caught?.detail?.reason === 'admission_required') {
       setTest(null); setAttempt(null); setResumeAvailable(false); setAdmissionRequired(true); setPhase('prestart');
+      return null;
+    }
+    if (!params.share && isCambridgeCohortDeniedError(caught)) {
+      setTest(null); setAttempt(null); setResumeAvailable(false);
+      setPasswordNeeded(false); setPasswordWrong(false);
+      setCambridgeBlocked(true);
+      setPhase('error');
       return null;
     }
     if (!params.share && caught?.status === 403 && roomOn) {
@@ -1694,6 +1707,7 @@ export function ReadingExamSession() {
     sittingId={params?.sittingId || null}
     testId={test?.test_id || params?.testId || null}
     testType={(test as any)?.test_type || null}
+    module={(test as any)?.module || null}
     adminPreview={!!params?.adminPreview}
     share={params?.share || null}
     classItem={params?.classItem || null}
@@ -1713,6 +1727,9 @@ export function ReadingExamSession() {
   if (roomOn) {
     // EXAMREAD-0067 FR-001: one branch after every hook; the legacy markup below is untouched.
     if (phase === 'loading' || !params) return <ReadingRoomState kind="loading" backHref={backHref} />;
+    if (phase === 'error' && cambridgeBlocked) {
+      return <main className="exam-state-shell reading-next-state"><CambridgeCohortNotice skill="reading" backHref={backHref} /></main>;
+    }
     if (phase === 'error') return <ReadingRoomState kind="error" message={error} backHref={backHref} onRetry={() => void bootWithRecovery()} />;
     if (passwordNeeded) return <ReadingRoomPassword wrong={passwordWrong} backHref={backHref} onUnlock={(value) => {
       passwordTriedRef.current = true;
@@ -1911,10 +1928,14 @@ export function ReadingExamSession() {
       </aside> : null}
 
       {phase === 'loading' ? <main className="exam-state-shell reading-next-state"><p className="exam-state-msg">Đang tải bài thi…</p></main> : null}
-      {phase === 'error' ? <main className="exam-state-shell reading-next-state">
-        <p className="exam-state-msg exam-state-msg--error" role="alert">{error}</p>
-        <div className="reading-next-error-actions"><button className="exam-btn exam-btn--primary" type="button" onClick={() => void bootWithRecovery()}>Thử lại</button><a className="exam-btn" href={backHref}>← Về danh sách đề</a></div>
-      </main> : null}
+      {phase === 'error' ? (cambridgeBlocked ? (
+        <main className="exam-state-shell reading-next-state"><CambridgeCohortNotice skill="reading" backHref={backHref} /></main>
+      ) : (
+        <main className="exam-state-shell reading-next-state">
+          <p className="exam-state-msg exam-state-msg--error" role="alert">{error}</p>
+          <div className="reading-next-error-actions"><button className="exam-btn exam-btn--primary" type="button" onClick={() => void bootWithRecovery()}>Thử lại</button><a className="exam-btn" href={backHref}>← Về danh sách đề</a></div>
+        </main>
+      )) : null}
       {phase === 'prestart' && admissionRequired ? (
         <ExamEntryGate
           enabled={isFullReadingEntry && !mockSectionPermitted}

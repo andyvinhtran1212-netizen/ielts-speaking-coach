@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field
 
 from database import supabase_admin
 from routers.admin import require_admin
-from services import ops_thresholds
+from services import instructor_workflow, ops_thresholds
 from services.core_attempt_outcomes import observe_writing_batch
 from services.core_writing_observation import note_writing_mutation, observe_writing_partial_failure
 
@@ -272,6 +272,15 @@ def _action_regrade_request_sync(request_id: UUID, body: RegradeAction, admin: d
     # failed grading attempt and does not require a new essay-outcome snapshot.
     accepted = request.get("status") == "accepted"
     if accepted:
-        note_writing_mutation(str(request.get("essay_id")))
+        essay_id_raw = str(request.get("essay_id") or "")
+        note_writing_mutation(essay_id_raw)
+        if essay_id_raw:
+            try:
+                instructor_workflow.sync_revoke_review(UUID(essay_id_raw))
+            except Exception as exc:  # noqa: BLE001 — RPC already committed
+                logger.warning(
+                    "[regrade] post-RPC revoke-sync failed essay=%s: %s",
+                    essay_id_raw, exc,
+                )
     decorated = _decorate([request])[0]
     return decorated, accepted, request

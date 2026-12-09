@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
-import { grammarMode, grammarModeHref } from '@/lib/grammar-navigation-context.mjs';
+import { grammarLoginHref, grammarMode, grammarModeHref } from '@/lib/grammar-navigation-context.mjs';
 import { articleUrl } from './grammar-cards';
 import s from './grammar-learning.module.css';
 
@@ -146,13 +146,16 @@ export function GrammarLearningDashboard() {
   }, []);
 
   if (state === 'loading') return <div className={s.loading} role="status" aria-label="Đang tải lộ trình" />;
-  if (state === 'guest') return (
-    <div className={`gw-personal-empty ${s.callout}`}>
-      <span className={`gw-personal-orbit ${s.orbit}`} aria-hidden="true">◎</span>
-      <div><h3 className={s.calloutTitle}>Mở lộ trình cá nhân</h3><p className={s.calloutText}>Đăng nhập để tiếp tục bài vừa đọc, xem bài đã lưu và ưu tiên đúng điểm ngữ pháp còn yếu.</p></div>
-      <Link href="/login" className={s.calloutAction}>Đăng nhập →</Link>
-    </div>
-  );
+  if (state === 'guest') {
+    const loginHref = grammarLoginHref(grammarModeHref({ mode: 'learning' }));
+    return (
+      <div className={`gw-personal-empty ${s.callout}`}>
+        <span className={`gw-personal-orbit ${s.orbit}`} aria-hidden="true">◎</span>
+        <div><h3 className={s.calloutTitle}>Mở lộ trình cá nhân</h3><p className={s.calloutText}>Đăng nhập để tiếp tục bài vừa đọc, xem bài đã lưu và ưu tiên đúng điểm ngữ pháp còn yếu.</p></div>
+        <Link href={loginHref} className={s.calloutAction}>Đăng nhập →</Link>
+      </div>
+    );
+  }
   if (state === 'error') return <p className={`gw-state-card ${s.state}`} role="alert">Không tải được dữ liệu cá nhân. Nội dung Grammar Wiki vẫn có thể tra cứu bình thường.</p>;
 
   const nextNodes = roadmap.mode === 'personal' ? roadmap.nodes || [] : [];
@@ -160,7 +163,7 @@ export function GrammarLearningDashboard() {
     <div className="gw-learning-dashboard">
       <section className={`gw-next-step ${s.callout}`}>
         <div><span className={`gw-lab-eyebrow ${s.eyebrow}`}>Bước tiếp theo</span><h3 className={s.calloutTitle}>{nextNodes[0]?.title || 'Làm một bài kiểm tra để dựng lộ trình'}</h3>
-          <p className={s.calloutText}>{nextNodes[0] ? (nextNodes[0].is_weak ? 'Điểm yếu được phát hiện từ kết quả luyện tập.' : 'Nền tảng cần củng cố trước điểm yếu tiếp theo.') : 'Hệ thống chỉ cá nhân hóa khi có evidence thật từ bài luyện.'}</p></div>
+          <p className={s.calloutText}>{nextNodes[0] ? (nextNodes[0].is_weak ? 'Điểm yếu được phát hiện từ kết quả luyện tập.' : 'Nền tảng cần củng cố trước điểm yếu tiếp theo.') : 'Hệ thống chỉ cá nhân hóa khi có dữ liệu thực tế từ bài luyện.'}</p></div>
         <Link className={s.calloutAction} href={nextNodes[0] ? articleUrl(nextNodes[0].category, nextNodes[0].slug, 'learning') : '/grammar/exercises'}>{nextNodes[0] ? 'Học tiếp →' : 'Chọn bài luyện →'}</Link>
       </section>
       <div className={`gw-learning-grid ${s.grid}`}>

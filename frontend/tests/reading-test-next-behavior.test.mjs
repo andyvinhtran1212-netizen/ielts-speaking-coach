@@ -31,7 +31,6 @@ describe('/reading/test — native React behavior', () => {
     assert.match(BEHAVIOR, /status === 'signed-in' && user\?\.id \? user\.id : null/);
     assert.match(BEHAVIOR, /accountKey=\{accountKey\} key=\{accountKey \|\| status\}/);
     assert.match(BEHAVIOR, /if \(!accountKey\)/);
-    assert.match(BEHAVIOR, /\[accountKey, module\]/);
   });
 
   test('always requests only full tests and aborts stale work', () => {
@@ -48,9 +47,8 @@ describe('/reading/test — native React behavior', () => {
   test('normalizes canonical defaults and renders authored data declaratively', () => {
     assert.match(BEHAVIOR, /if \(!Array\.isArray\(items\)\) return \[\]/);
     assert.match(BEHAVIOR, /if \(!testId\) return \[\]/);
-    assert.match(BEHAVIOR, /positiveInteger\(raw\?\.passage_count, 3\)/);
-    assert.match(BEHAVIOR, /positiveInteger\(raw\?\.total_questions, 40\)/);
-    assert.match(BEHAVIOR, /positiveInteger\(raw\?\.time_limit_minutes, 60\)/);
+    // Per-test passage_count / total_questions / time_limit_minutes behavior
+    // tested in reading-test-meta.test.mjs & react/reading-test-meta-s072.test.tsx (TESTPOLICY-0057).
     assert.match(BEHAVIOR, /MODULE_LABEL\[module\] \|\| module/);
     assert.match(BEHAVIOR, /normalizeTotal\(payload, tests\.length\)/);
     assert.doesNotMatch(BEHAVIOR, /innerHTML|dangerouslySetInnerHTML|__html|eval\(/);
@@ -58,7 +56,8 @@ describe('/reading/test — native React behavior', () => {
 
   test('keeps module availability and all four render states truthful', () => {
     assert.match(BEHAVIOR, /value="academic">Academic/);
-    assert.match(BEHAVIOR, /value="general_training" disabled/);
+    // K-D52-S072 (TESTPOLICY-0057): retired .tsx disabled General Training option regex;
+    // #filter-module options (['', 'academic'], no disabled options) tested in tests/react/reading-test-meta-s072.test.tsx.
     assert.match(BEHAVIOR, /state\.status === 'loading'/);
     assert.match(BEHAVIOR, /Chưa có bài thi nào\./);
     assert.match(BEHAVIOR, /Không tải được danh sách bài thi\./);

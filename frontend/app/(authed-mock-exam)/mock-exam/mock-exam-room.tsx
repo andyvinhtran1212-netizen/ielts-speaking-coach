@@ -104,6 +104,7 @@ export const MOCK_ROOM_COPY = {
   upcoming: 'Not started',
   strip: 'Test sections',
   exitHref: '/home',
+  resultsHref: '/tests',
   /** FR-007: HH:MM only from the server's own marks, never this device's clock. */
   closed: (closedAt: string | null, savedUpTo: string | null) =>
     (closedAt ? `This section was closed by our server at ${closedAt}.` : 'This section was closed by our server.')
@@ -123,8 +124,8 @@ export const MOCK_ROOM_COPY = {
   retake: { en: 'Select a section to start. Each section has its own timer and is submitted automatically when time runs out.', vi: 'Chọn một phần để bắt đầu. Mỗi phần có đồng hồ riêng và tự nộp khi hết giờ.' },
   collected: { en: 'Test collected', vi: 'Bài thi đã được thu' },
   collectedBody: (days: number) => ({
-    en: `Your answers have been received. Results are expected in ${days} days and will appear on the home page.`,
-    vi: `Bài của bạn đã tới máy chủ. Kết quả dự kiến có sau ${days} ngày và sẽ hiện ở trang chủ.`,
+    en: `Your answers have been received. Results are expected in ${days} days and will appear on the Mock Tests page.`,
+    vi: `Bài của bạn đã tới máy chủ. Kết quả dự kiến có sau ${days} ngày và sẽ hiện ở trang Thi thử.`,
   }),
   speaking: { en: 'Complete the three-part Speaking section to finish the test.', vi: 'Hãy làm phần Speaking ba phần để hoàn thành bài thi.' },
   awaitingReview: { en: 'Your results are awaiting examiner review.', vi: 'Kết quả đang chờ giám khảo chấm.' },
@@ -409,7 +410,7 @@ export function MockExamRoom(props: MockExamRoomProps) {
               </Button>
             </div>
           ) : <p className="me-muted me-submitted-extra">{MOCK_ROOM_COPY.awaitingReview.en}<Vi>{MOCK_ROOM_COPY.awaitingReview.vi}</Vi></p>}
-          <Button variant="secondary" href={MOCK_ROOM_COPY.exitHref}>Back to home</Button>
+          <Button variant="secondary" href={MOCK_ROOM_COPY.resultsHref}>Back to Mock Tests</Button>
         </section>
       </Screen>
     );

@@ -60,6 +60,7 @@ import {
 } from '@/lib/writing-dashboard-bootstrap.mjs';
 import type { WritingBootstrapView } from '@/lib/writing-dashboard-bootstrap.mjs';
 import { writingGreetingParts, writingStudentCode } from '@/lib/writing-dashboard-student.mjs';
+import { buildAssignmentDeadlineHtml, formatWritingDeadline } from '@/lib/writing-assignment-deadline.mjs';
 import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
 import {
   clearForeignLocalDrafts,
@@ -123,6 +124,7 @@ type PageState = {
   tipsRequest: number;
   promptRequest: number;
   contentNavigation: ReturnType<typeof createWritingContentDialog> | null;
+  dismissedDeliveredIds: Set<string>;
 };
 
 type ListenerRegistrar = (el: Element | Document | null, ev: string, fn: any) => void;
@@ -137,7 +139,7 @@ function createPageState(): PageState {
     allEssays: [], currentFilter: 'all', allTips: [], tipsLoaded: false,
     tipFilter: 'all', tipTypeFilter: 'all', allPrompts: [], pbRendered: false,
     pbFilter: 'all', selfPractice: null, selfPracticeLoading: false, writingPermitted: true, dead: false, generation: 0,
-    tipsRequest: 0, promptRequest: 0, contentNavigation: null,
+    tipsRequest: 0, promptRequest: 0, contentNavigation: null, dismissedDeliveredIds: new Set<string>(),
   };
 }
 
@@ -152,16 +154,18 @@ function createModalState(page: PageState): ModalState {
 }
 
 /** Status mapping (Sprint 19.1A): 6 backend states → 4 UI states. */
-const STATUS_CONFIG: Record<string, { text: string; pill: string; clickable: boolean }> = {
-  pending:   { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
-  submitted: { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
-  grading:   { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
-  graded:    { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
-  reviewed:  { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
-  delivered: { text: '✓ Đã chấm',  pill: 'pill-green', clickable: true  },
-  failed:    { text: '⚠ Lỗi, liên hệ giáo viên', pill: 'pill-red', clickable: false },
-  flagged:   { text: '⚠ Bị đánh dấu', pill: 'pill-amber', clickable: false },
+const STATUS_CONFIG: Record<string, { text: string; pill: string; clickable: boolean; pendingList?: boolean }> = {
+  pending:   { text: '⏳ Chờ chấm',   pill: 'pill-wait',  clickable: true, pendingList: true },
+  submitted: { text: '⏳ Chờ chấm',   pill: 'pill-wait',  clickable: true, pendingList: true },
+  grading:   { text: '⏳ Chờ chấm',   pill: 'pill-wait',  clickable: true, pendingList: true },
+  graded:    { text: '⏳ Đang duyệt', pill: 'pill-wait',  clickable: true  },
+  reviewed:  { text: '⏳ Đang duyệt', pill: 'pill-wait',  clickable: true  },
+  delivered: { text: '✓ Đã chấm',    pill: 'pill-green', clickable: true  },
+  failed:    { text: 'Chưa chấm được', pill: 'pill-amber', clickable: false },
+  flagged:   { text: '⚠ Bị đánh dấu', pill: 'pill-amber', clickable: true  },
 };
+
+const PENDING_ESSAYS_LIST_HREF = '/writing/dashboard?tab=essays&filter=pending';
 
 const TASK_LABELS: Record<string, string> = {
   task1_academic: 'Task 1 (Academic)',
@@ -268,18 +272,184 @@ function showTimerToast(message: string) {
   setTimeout(() => { toast.remove(); }, 5000);
 }
 
+function isPromptBankAvailable(): boolean {
+  const tabBtn = $('tab-prompt-bank') as HTMLButtonElement | null;
+  return Boolean(tabBtn && !tabBtn.hidden);
+}
+
+function syncPromptBankEntrypoints(available: boolean) {
+  const tabBtn = $('tab-prompt-bank') as HTMLButtonElement | null;
+  if (tabBtn) tabBtn.hidden = !available;
+  const emptyBtn = $('assignments-empty-prompt-bank') as HTMLButtonElement | null;
+  if (emptyBtn) {
+    emptyBtn.hidden = !available;
+    emptyBtn.classList.toggle('hidden', !available);
+  }
+  const noticePbBtn = $('writing-submit-notice')?.querySelector?.<HTMLButtonElement>(
+    '[data-notice-action="prompt-bank"]',
+  );
+  if (noticePbBtn) {
+    noticePbBtn.hidden = !available;
+    noticePbBtn.classList.toggle('hidden', !available);
+  }
+}
+
 function showSubmissionNotice(kind: 'success' | 'warning' | 'error', message: string) {
   const notice = $('writing-submit-notice');
   if (!notice) return;
   notice.className = 'wd-submit-notice is-' + kind;
   notice.setAttribute('role', kind === 'error' ? 'alert' : 'status');
-  notice.textContent = message;
+  notice.textContent = '';
+
+  const textEl = document.createElement('p');
+  textEl.className = 'wd-submit-notice__text';
+  textEl.textContent = message;
+  notice.appendChild(textEl);
+
+  if (kind === 'success') {
+    const actions = document.createElement('div');
+    actions.className = 'wd-notice-actions';
+
+    const grammarLink = document.createElement('a');
+    grammarLink.className = 'wd-notice-action';
+    grammarLink.href = '/grammar';
+    grammarLink.textContent = 'Ôn Grammar Wiki';
+    actions.appendChild(grammarLink);
+
+    const pbBtn = document.createElement('button');
+    pbBtn.type = 'button';
+    pbBtn.className = 'wd-notice-action';
+    pbBtn.dataset.noticeAction = 'prompt-bank';
+    pbBtn.textContent = 'Chọn từ Kho đề';
+    const pbAvailable = isPromptBankAvailable();
+    pbBtn.hidden = !pbAvailable;
+    pbBtn.classList.toggle('hidden', !pbAvailable);
+    pbBtn.addEventListener('click', () => {
+      if (!isPromptBankAvailable()) return;
+      $('tab-prompt-bank')?.click();
+    });
+    actions.appendChild(pbBtn);
+
+    notice.appendChild(actions);
+  }
+
   notice.classList.remove('hidden');
 }
 
 function hideSubmissionNotice() {
   const notice = $('writing-submit-notice');
-  if (notice) notice.classList.add('hidden');
+  if (!notice) return;
+  notice.classList.add('hidden');
+  notice.textContent = '';
+}
+
+function hideDeliveredNotice() {
+  const notice = $('writing-delivered-notice');
+  if (!notice) return;
+  notice.classList.add('hidden');
+  notice.textContent = '';
+}
+
+function openDeliveredEssaysFilter(ps: PageState) {
+  $('tab-essays')?.click();
+  const deliveredBtn = document.querySelector<HTMLElement>('.essay-filter-btn[data-filter="delivered"]');
+  if (deliveredBtn) {
+    deliveredBtn.click();
+    return;
+  }
+  ps.currentFilter = 'delivered';
+  renderEssays(ps.allEssays, ps);
+}
+
+function syncDeliveredFeedbackNotice(essays: any[], ps: PageState) {
+  const notice = $('writing-delivered-notice');
+  if (!notice) return;
+  const unviewed = (essays || [])
+    .filter((e: any) => Boolean(e?.has_new_feedback) && !e?.is_flagged && (!e?.status || e.status === 'delivered'))
+    .slice()
+    .sort((a: any, b: any) => String(b?.delivered_at || b?.created_at || '').localeCompare(String(a?.delivered_at || a?.created_at || '')));
+  const undismissed = unviewed.filter((e: any) => {
+    const id = typeof e?.id === 'string' ? e.id.trim() : '';
+    return !id || !ps.dismissedDeliveredIds.has(id);
+  });
+  if (!undismissed.length) {
+    hideDeliveredNotice();
+    return;
+  }
+
+  const dismissCurrent = () => {
+    for (const item of undismissed) {
+      const id = typeof item?.id === 'string' ? item.id.trim() : '';
+      if (id) ps.dismissedDeliveredIds.add(id);
+    }
+    hideDeliveredNotice();
+  };
+
+  notice.className = 'wd-submit-notice wd-delivered-notice is-success';
+  notice.setAttribute('role', 'status');
+  notice.textContent = '';
+
+  const textEl = document.createElement('p');
+  textEl.className = 'wd-submit-notice__text';
+  if (undismissed.length === 1) {
+    const first = undismissed[0];
+    const hasBand = first?.overall_band_score != null
+      && Number.isFinite(Number(first.overall_band_score));
+    textEl.textContent = 'Bạn có 1 bài viết đã được chấm và trả kết quả'
+      + (hasBand ? ' (Band ' + String(first.overall_band_score) + ').' : '.');
+  } else {
+    textEl.textContent = 'Bạn có ' + undismissed.length + ' bài viết mới được chấm và trả kết quả.';
+  }
+  notice.appendChild(textEl);
+
+  const actions = document.createElement('div');
+  actions.className = 'wd-notice-actions';
+  const latestId = typeof undismissed[0]?.id === 'string' && undismissed[0].id.trim()
+    ? undismissed[0].id.trim()
+    : '';
+
+  const buildFilterButton = (label: string) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'wd-notice-action';
+    btn.textContent = label;
+    btn.addEventListener('click', () => {
+      dismissCurrent();
+      openDeliveredEssaysFilter(ps);
+    });
+    return btn;
+  };
+
+  if (undismissed.length === 1) {
+    if (latestId) {
+      const resultLink = document.createElement('a');
+      resultLink.className = 'wd-notice-action';
+      resultLink.href = '/writing/result?essay_id=' + encodeURIComponent(latestId);
+      resultLink.textContent = 'Xem kết quả ngay →';
+      actions.appendChild(resultLink);
+    }
+    actions.appendChild(buildFilterButton('Mở danh sách đã chấm'));
+  } else {
+    actions.appendChild(buildFilterButton('Xem ' + undismissed.length + ' bài đã chấm →'));
+    if (latestId) {
+      const latestLink = document.createElement('a');
+      latestLink.className = 'wd-notice-action';
+      latestLink.href = '/writing/result?essay_id=' + encodeURIComponent(latestId);
+      latestLink.textContent = 'Mở bài mới nhất';
+      actions.appendChild(latestLink);
+    }
+  }
+
+  const dismissBtn = document.createElement('button');
+  dismissBtn.type = 'button';
+  dismissBtn.className = 'wd-notice-action';
+  dismissBtn.textContent = 'Đóng';
+  dismissBtn.setAttribute('aria-label', 'Đóng thông báo');
+  dismissBtn.addEventListener('click', dismissCurrent);
+  actions.appendChild(dismissBtn);
+
+  notice.appendChild(actions);
+  notice.classList.remove('hidden');
 }
 
 // The submit modal is full-screen, so the page-level notice above sits behind
@@ -596,8 +766,11 @@ function renderEssays(essays: any[], ps: PageState) {
     const task = TASK_LABELS[e.task_type] || 'Bài viết';
     const date = formatDate(e.created_at);
     const clickable = status.clickable;
+    const cardHref = clickable
+      ? (status.pendingList ? PENDING_ESSAYS_LIST_HREF : '/writing/result?essay_id=' + encodeURIComponent(e.id))
+      : '';
     const cardClass = 'essay-card' + (clickable ? ' clickable' : '');
-    const openAttrs = clickable ? ' role="link" tabindex="0"' : '';
+    const openAttrs = clickable ? ' role="link" tabindex="0" data-card-href="' + escapeHtml(cardHref) + '"' : '';
     const arrow = clickable ? '<span class="essay-card__view">Xem →</span>' : '';
     const essayIdAttr = ' data-essay-id="' + escapeHtml(e.id) + '"';
 
@@ -619,6 +792,21 @@ function renderEssays(essays: any[], ps: PageState) {
       ? '<span class="essay-sp-badge" title="Bài tự luyện từ Kho đề">Tự luyện</span>'
       : '';
 
+    const isFailed = !e.is_flagged && e.status === 'failed';
+    const showFailedPromptBankAction = isFailed && Boolean(e.is_self_practice) && isPromptBankAvailable();
+    const failedNote = isFailed
+      ? '<p class="essay-card__failed-note">' +
+          (e.is_self_practice
+            ? 'Lần chấm này bị lỗi, không phải do bài của bạn. Nếu lượt chấm đã bị tính, hệ thống sẽ hoàn lại. Bạn có thể chọn đề khác trong Kho đề.'
+            : 'Lần chấm này bị lỗi, không phải do bài của bạn. Hãy nhắn giáo viên của bạn để được chấm lại.') +
+        '</p>' +
+        (showFailedPromptBankAction
+          ? '<div class="essay-card__failed-actions">' +
+              '<button type="button" class="essay-card__failed-action" data-failed-action="prompt-bank">Chọn từ Kho đề</button>' +
+            '</div>'
+          : '')
+      : '';
+
     const footerLeft = bandPill;
     const hasFooter = footerLeft || dlBtn || arrow;
 
@@ -633,6 +821,7 @@ function renderEssays(essays: any[], ps: PageState) {
           '</div>' +
         '</div>' +
         '<p class="text-sm text-gray-200 mb-2 line-clamp-2">' + escapeHtml(e.prompt_preview || '') + '</p>' +
+        failedNote +
         (hasFooter
           ? '<div class="flex items-center justify-between gap-2 mt-1">' +
               footerLeft +
@@ -645,12 +834,28 @@ function renderEssays(essays: any[], ps: PageState) {
 
   attachEssayCardClickListeners();
   attachEssayDownloadListeners();
+  attachEssayFailedPromptBankListeners();
+}
+
+function attachEssayFailedPromptBankListeners() {
+  const buttons = document.querySelectorAll<HTMLButtonElement>('#essays-list .essay-card__failed-action[data-failed-action="prompt-bank"]');
+  buttons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!isPromptBankAvailable()) return;
+      $('tab-prompt-bank')?.click();
+    });
+  });
 }
 
 function attachEssayCardClickListeners() {
   const cards = document.querySelectorAll<HTMLElement>('.essay-card.clickable');
   cards.forEach((card) => {
     const goToDetail = () => {
+      const targetHref = card.getAttribute('data-card-href');
+      if (targetHref && !targetHref.startsWith('/writing/result?')) {
+        window.location.href = targetHref;
+        return;
+      }
       const essayId = card.getAttribute('data-essay-id');
       if (!essayId) return;
       try {
@@ -661,7 +866,7 @@ function attachEssayCardClickListeners() {
           }).catch(() => {});
         }
       } catch {}
-      window.location.href = '/writing/result?essay_id=' + encodeURIComponent(essayId);
+      window.location.href = targetHref || ('/writing/result?essay_id=' + encodeURIComponent(essayId));
     };
     card.addEventListener('click', goToDetail);
     card.addEventListener('keydown', (ev: KeyboardEvent) => {
@@ -721,7 +926,7 @@ function attachEssayDownloadListeners() {
 }
 
 function wireEssayFilterTabs(ps: PageState, on: ListenerRegistrar) {
-  const btns = document.querySelectorAll<HTMLElement>('.essay-filter-btn');
+  const btns = document.querySelectorAll<HTMLElement>('.essay-filter-btn[data-filter]');
   btns.forEach((btn) => {
     on(btn, 'click', () => {
       const f = btn.getAttribute('data-filter');
@@ -910,8 +1115,10 @@ async function loadPromptBank(api: any, ps: PageState, ms?: ModalState) {
     if (ps.dead || ps.generation !== generation || request !== ps.promptRequest) return { items: [], enabled: false };
     ps.allPrompts = normalizeWritingContentList('prompt', data);
     const enabled = Boolean(data && typeof data === 'object' && 'enabled' in data && data.enabled === true);
-    const btn = $('tab-prompt-bank');
-    if (btn) btn.hidden = !enabled || ps.allPrompts.length === 0;
+    syncPromptBankEntrypoints(enabled && ps.allPrompts.length > 0);
+    if (ps.allEssays.some((essay: any) => !essay?.is_flagged && essay?.status === 'failed' && essay?.is_self_practice)) {
+      renderEssays(ps.allEssays, ps);
+    }
     renderPromptBank(ps, ms);
     if (enabled && ps.allPrompts.length > 0 && !ps.selfPractice && !ps.selfPracticeLoading) {
       void fetchSelfPracticeEligibility($, ps).then((elig) => {
@@ -926,6 +1133,10 @@ async function loadPromptBank(api: any, ps: PageState, ms?: ModalState) {
   } catch (err) {
     if (ps.dead || ps.generation !== generation || request !== ps.promptRequest) return { items: [], enabled: false };
     ps.allPrompts = []; ps.pbRendered = false;
+    syncPromptBankEntrypoints(false);
+    if (ps.allEssays.some((essay: any) => !essay?.is_flagged && essay?.status === 'failed' && essay?.is_self_practice)) {
+      renderEssays(ps.allEssays, ps);
+    }
     const list = $('pb-list');
     if (list) list.textContent = 'Không tải được kho đề. Vui lòng thử lại.';
     throw err;
@@ -1082,20 +1293,7 @@ function attachPromptModalSelfPracticeAction(p: any, ms: ModalState) {
 }
 
 function formatDeadline(iso: string | null | undefined): { urgency: string; label: string } | null {
-  if (!iso) return null;
-  const t = new Date(iso).getTime();
-  if (isNaN(t)) return null;
-  const diffHrs = (t - Date.now()) / 3600000;
-  if (diffHrs < 0) {
-    const od = Math.floor(-diffHrs / 24);
-    return { urgency: 'overdue', label: od >= 1 ? 'Quá hạn ' + od + ' ngày' : 'Quá hạn hôm nay' };
-  }
-  if (diffHrs < 24) {
-    const h = Math.max(1, Math.round(diffHrs));
-    return { urgency: 'urgent', label: 'Còn ' + h + ' giờ' };
-  }
-  const days = Math.ceil(diffHrs / 24);
-  return { urgency: diffHrs < 72 ? 'soon' : 'normal', label: 'Còn ' + days + ' ngày' };
+  return formatWritingDeadline(iso);
 }
 
 function renderDeadlines(assignments: any[]) {
@@ -1107,7 +1305,7 @@ function renderDeadlines(assignments: any[]) {
 
   const withDeadline = (assignments || [])
     // Khối này có tên “sắp đến hạn”. Bài đã quá hạn vẫn xuất hiện ở thẻ bài
-    // chính với trạng thái riêng; trộn nó vào đây khiến tiêu đề nói sai.
+    // chính với nhãn quá hạn ở dòng hạn; trộn nó vào đây khiến tiêu đề nói sai.
     .filter((a: any) => {
       if (!a.deadline) return false;
       const deadline = new Date(a.deadline).getTime();
@@ -1160,9 +1358,7 @@ function buildAssignmentCardHtml(a: any): string {
       (a.draft_word_count || 0) + ' từ' + escapeHtml(rel) + '</p>';
   }
 
-  const deadlineLine = a.deadline
-    ? '<span class="text-xs text-amber-300">Hạn: ' + formatDate(a.deadline) + '</span>'
-    : '';
+  const deadlineLine = buildAssignmentDeadlineHtml(a.deadline);
 
   const startLabel = a.has_draft ? 'Tiếp tục làm bài' : 'Làm bài';
 
@@ -2303,13 +2499,27 @@ async function loadEssays(api: any, ms: ModalState): Promise<boolean> {
     if (ps.dead || ps.generation !== generation) return true;
     if (!data) throw new Error('empty response');
     if (data.student) renderStudent(data.student);
-    renderEssays(data.essays || [], ps);
+    const essays = data.essays || [];
+    renderEssays(essays, ps);
     const countEl = $('essays-count');
-    const n = (data.essays || []).length;
+    const n = essays.length;
     if (countEl) countEl.textContent = n ? '(' + n + ')' : '';
+    const newBadgeEl = $('essays-new-badge');
+    if (newBadgeEl) {
+      const newCount = essays.filter((e: any) => Boolean(e?.has_new_feedback)).length;
+      newBadgeEl.textContent = newCount ? newCount + ' mới' : '';
+      newBadgeEl.classList.toggle('hidden', newCount === 0);
+    }
+    syncDeliveredFeedbackNotice(essays, ps);
     return true;
   } catch (err: any) {
     if (ps.dead || ps.generation !== generation) return true;
+    const newBadgeEl = $('essays-new-badge');
+    if (newBadgeEl) {
+      newBadgeEl.textContent = '';
+      newBadgeEl.classList.add('hidden');
+    }
+    hideDeliveredNotice();
     const list = $('essays-list');
     if (list) {
       list.innerHTML = isWritingUnassignedProfileError(err)
@@ -2428,6 +2638,7 @@ export function WritingBehavior() {
   // Bumped by "Thử lại" after a data-stage failure: re-runs the main effect
   // (fresh generation, listeners re-wired, lists back to "Đang tải…").
   const [retryNonce, setRetryNonce] = useState(0);
+  const dismissedAccountRef = useRef<string | null>(null);
   const statusRef = useRef(status);
   const errorStageRef = useRef<string | null>(null);
   const bootstrapViewRef = useRef<WritingBootstrapView | null>(null);
@@ -2487,6 +2698,7 @@ export function WritingBehavior() {
     lifecycle.page.dead = true;
     lifecycle.page.contentNavigation?.dispose();
     lifecycle.page.contentNavigation = null;
+    hideDeliveredNotice();
     document.getElementById(RETAINED_DRAFTS_ID)?.remove();
   }, [status, user?.id, lifecycle]);
 
@@ -2518,7 +2730,10 @@ export function WritingBehavior() {
     ps.tipsLoaded = false;
     ps.allPrompts = [];
     ps.pbRendered = false;
-    ps.tipFilter = 'all'; ps.tipTypeFilter = 'all'; ps.pbFilter = 'all';
+    ps.tipFilter = 'all'; ps.tipTypeFilter = 'all'; ps.pbFilter = 'all'; ps.currentFilter = 'all';
+    document.querySelectorAll('.essay-filter-btn[data-filter]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.getAttribute('data-filter') === 'all');
+    });
     ps.contentNavigation?.dispose(); ps.contentNavigation = null;
     ['tips-list', 'pb-list', 'tip-modal-body'].forEach(id => $(id)?.replaceChildren());
     hide('tip-modal');
@@ -2528,10 +2743,12 @@ export function WritingBehavior() {
     // momentary cross-account disclosure.
     $('content')?.classList.add('wd-permissions-pending');
     hide('writing-preview-banner');
-    ['assignments-count', 'essays-count'].forEach((id) => {
+    ['assignments-count', 'essays-count', 'essays-new-badge'].forEach((id) => {
       const el = $(id);
       if (el) el.textContent = '';
     });
+    $('essays-new-badge')?.classList.add('hidden');
+    hideDeliveredNotice();
     document.getElementById(RETAINED_DRAFTS_ID)?.remove();
     const assignmentsList = $('assignments-list');
     const essaysList = $('essays-list');
@@ -2551,10 +2768,15 @@ export function WritingBehavior() {
     if (essaysList) essaysList.innerHTML = '<p class="text-sm py-8 text-center" style="color:var(--av-text-muted)">Đang tải…</p>';
     hide('assignments-empty');
     hide('essays-empty');
+    syncPromptBankEntrypoints(false);
 
     // Every listener and async callback in this mount shares the same
     // component-owned lifecycle object.
     const ms = lifecycle;
+    if (dismissedAccountRef.current !== user.id) {
+      ps.dismissedDeliveredIds.clear();
+      dismissedAccountRef.current = user.id;
+    }
     ms.dead = false;
     ms.accountId = user.id;
     clearForeignLocalDrafts(draftStorage(), user.id);
@@ -2647,6 +2869,9 @@ export function WritingBehavior() {
       on(tabEssays, 'click', () => nav.tab('essays'));
       on(tabTips, 'click', () => nav.tab('tips'));
       on(tabPromptBank, 'click', () => nav.tab('prompt-bank'));
+      on($('assignments-empty-prompt-bank'), 'click', () => {
+        if (isPromptBankAvailable()) nav.tab('prompt-bank');
+      });
       on($('tips-retry'), 'click', () => { void loadTips(api, ps).catch(() => {}); });
 
       wireEssayFilterTabs(ps, on);
@@ -2726,13 +2951,25 @@ export function WritingBehavior() {
           if (!ok || !isCurrent()) return ok;
           api = (window as any).api;
           wire();
+          const initialParams = new URLSearchParams(window.location.search);
+          if (initialParams.get('tab') === 'essays') {
+            const requestedFilter = initialParams.get('filter');
+            if (requestedFilter && ['all', 'delivered', 'pending', 'flagged'].includes(requestedFilter)) {
+              ps.currentFilter = requestedFilter;
+              document.querySelectorAll('.essay-filter-btn[data-filter]').forEach((btn) => {
+                btn.classList.toggle('is-active', btn.getAttribute('data-filter') === requestedFilter);
+              });
+            }
+            setTabActive('essays', ps, api);
+          }
           return true;
         },
         load: async () => {
           // ASYNC LOADS (now that listeners are attached)
           void contentNavigation?.reconcile();
-          // Resolve banner layout before the content's first paint. Button
-          // gating stays after render, when the assignment buttons exist.
+          // Resolve banner layout before the content's first paint;
+          // delivered-feedback toast loads independently out of tab flow so a
+          // slow `my-essays` read never keeps `.wd-permissions-pending` hidden.
           permissionsPromise = getWithTimeout(api, '/api/student/permissions');
           void prepareWritingPreview(permissionsPromise, isCurrent);
           const [assignmentsOk, essaysOk] = await Promise.all([loadAssignments(api, ms), loadEssays(api, ms)]);

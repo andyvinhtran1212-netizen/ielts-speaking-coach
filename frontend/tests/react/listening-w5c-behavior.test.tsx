@@ -125,8 +125,8 @@ describe('LEGACYJS-0075 W5c behavioral parity', () => {
       review: [{ q_num: 1, correct: false, user_answer: '', expected: 'desk', solution: {} }],
     });
     const previewView = render(<ListeningReviewWorkspace />);
-    await screen.findByRole('status');
-    expect(previewView.container.textContent).toContain('XEM TRƯỚC');
+    const previewBanner = await screen.findByText(/XEM TRƯỚC/);
+    expect(previewBanner.getAttribute('role')).toBe('status');
     await waitFor(() => expect(document.body.classList.contains('is-exam-preview')).toBe(true));
     expect(previewView.container.querySelector('.lr-summary')).toBeNull();
     expect(previewView.container.textContent).not.toContain('✗ Sai');

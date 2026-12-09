@@ -203,6 +203,58 @@ export function latestSkillActivity(skills) {
   return parsed.sort((left, right) => right.time - left.time)[0]?.stamp || null;
 }
 
+function skillActivityMeta(skills) {
+  const skillMap = object(skills);
+  const known = Object.values(skillMap).some((skill) => skill != null);
+  const stamp = latestSkillActivity(skillMap);
+  const time = stamp ? Date.parse(stamp) : NaN;
+  return { known, time: Number.isFinite(time) ? time : null };
+}
+
+export function unsubmittedHomeworkCount(homework) {
+  if (!homework) return null;
+  return Math.max(0, homework.assigned - homework.submitted);
+}
+
+export function selectProgressRows(students, options = {}) {
+  const rows = Array.isArray(students) ? students : [];
+  const filter = text(options.filter) || 'all';
+  const sort = text(options.sort) || 'default';
+  const filtered = rows
+    .filter((row) => filter !== 'unsubmitted' || (unsubmittedHomeworkCount(row?.homework) ?? 0) > 0)
+    .map((row, index) => ({ row, index }));
+
+  if (sort === 'missing_desc') {
+    filtered.sort((left, right) => {
+      const aCount = unsubmittedHomeworkCount(left.row?.homework);
+      const bCount = unsubmittedHomeworkCount(right.row?.homework);
+      const aRank = aCount == null ? 2 : aCount > 0 ? 0 : 1;
+      const bRank = bCount == null ? 2 : bCount > 0 ? 0 : 1;
+      if (aRank !== bRank) return aRank - bRank;
+      if (aRank === 0 && aCount !== bCount) return bCount - aCount;
+      if (aRank === 0 && left.row.homework.missing !== right.row.homework.missing) {
+        return right.row.homework.missing - left.row.homework.missing;
+      }
+      return left.index - right.index;
+    });
+  } else if (sort === 'activity_desc' || sort === 'activity_asc') {
+    const asc = sort === 'activity_asc';
+    filtered.sort((left, right) => {
+      const a = skillActivityMeta(left.row?.skills);
+      const b = skillActivityMeta(right.row?.skills);
+      const aGroup = !a.known ? 2 : a.time == null ? (asc ? 0 : 1) : (asc ? 1 : 0);
+      const bGroup = !b.known ? 2 : b.time == null ? (asc ? 0 : 1) : (asc ? 1 : 0);
+      if (aGroup !== bGroup) return aGroup - bGroup;
+      if (a.time != null && b.time != null && a.time !== b.time) {
+        return asc ? a.time - b.time : b.time - a.time;
+      }
+      return left.index - right.index;
+    });
+  }
+
+  return filtered.map((item) => item.row);
+}
+
 export function normalizeStudentOptions(value) {
   if (!Array.isArray(value)) return null;
   return value.map((item) => {
@@ -224,5 +276,60 @@ export function normalizeStudentOptions(value) {
       membership_lookup_failed: Boolean(row.membership_lookup_failed),
       cohort_lookup_failed: Boolean(row.cohort_lookup_failed),
     } : null;
+  }).filter(Boolean);
+}
+
+export function normalizeRepeatErrorsPayload(value, cohortId) {
+  const payload = object(value);
+  const payloadCohort = text(payload.cohort_id).trim();
+  if (!payloadCohort || (text(cohortId) && payloadCohort !== text(cohortId))) return null;
+  if (!Array.isArray(payload.items)) return null;
+  const windowDays = nullableNumber(payload.window_days);
+  const items = payload.items.slice(0, 3).map((entry) => {
+    const row = object(entry);
+    const slug = text(row.slug).trim();
+    const title = text(row.title).trim();
+    if (!slug || !title || !Array.isArray(row.students)) return null;
+    const students = row.students.map((item) => {
+      const student = object(item);
+      const ref = text(student.ref).trim();
+      const studentId = text(student.student_id).trim();
+      const name = text(student.name).trim();
+      const count = nullableNumber(student.count);
+      const of = nullableNumber(student.of);
+      if (!ref || !studentId || !name || count == null || count < 1 || of == null || of < 1) return null;
+      return { ref, student_id: studentId, name, count: Math.trunc(count), of: Math.trunc(of) };
+    }).filter(Boolean);
+    if (!students.length) return null;
+    const rawHref = text(row.grammar_href).trim();
+    const grammarHref = rawHref.startsWith('/grammar/') ? rawHref : null;
+    const reportedCount = nullableNumber(row.student_count);
+    return {
+      slug,
+      title,
+      category: text(row.category).trim(),
+      grammar_href: grammarHref,
+      student_count: reportedCount != null && reportedCount >= students.length ? Math.trunc(reportedCount) : students.length,
+      students,
+    };
+  }).filter(Boolean);
+  return {
+    cohort_id: payloadCohort,
+    window_days: windowDays != null && windowDays >= 1 ? Math.trunc(windowDays) : 30,
+    items,
+  };
+}
+
+export function normalizeScopedRepeatErrorsPayload(value) {
+  const payload = object(value);
+  if (!Array.isArray(payload.classes)) return [];
+  return payload.classes.map((entry) => {
+    const row = object(entry);
+    const cohortId = text(row.cohort_id).trim();
+    const cohortName = text(row.cohort_name).trim() || 'Lớp';
+    if (!cohortId) return null;
+    const normalized = normalizeRepeatErrorsPayload(row, cohortId);
+    if (!normalized || !normalized.items.length) return null;
+    return { ...normalized, cohort_name: cohortName };
   }).filter(Boolean);
 }

@@ -2,13 +2,7 @@
 title: Grammar in Task 2 — Ngữ pháp cho IELTS Writing Task 2 (Essay)
 slug: grammar-in-task2
 category: grammar-for-writing
-summary: 'IELTS Writing Task 2 chấm rất nặng Grammatical Range and Accuracy: examiner
-  tìm "a variety of complex structures" dùng chính xác. Bài này tổng hợp ngữ pháp
-  đòn bẩy cho essay — câu phức và mệnh đề quan hệ, câu điều kiện, modal verbs để khuyến
-  nghị, bị động học thuật, hedging, và cấu trúc song song — kèm cách tránh ngữ pháp
-  quá thân mật. Tập trung vào đa dạng có kiểm soát, không phải câu dài bằng mọi giá.
-
-  '
+summary: 'Tiêu chí Grammatical Range and Accuracy của IELTS Writing Task 2 xét cả độ đa dạng lẫn độ chính xác. Bài tổng hợp các nhóm ngữ pháp hữu ích cho essay: câu phức và mệnh đề quan hệ, câu điều kiện, modal để khuyến nghị, bị động học thuật, hedging và cấu trúc song song, kèm cách giữ giọng bán trang trọng. Mục tiêu là đa dạng có kiểm soát, không phải câu dài bằng mọi giá.'
 level: intermediate
 tags:
 - grammar-for-writing
@@ -35,7 +29,7 @@ compare_with:
 - grammar-in-task1
 order: 2
 status: complete
-last_updated: 2026-06-27
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -57,31 +51,31 @@ anchors:
   location: '## Tóm tắt'
   type: overview
 - id: grammar-in-task2.complex-sentences
-  location: '## NHÓM 1: CÂU PHỨC & MỆNH ĐỀ QUAN HỆ'
+  location: '## Câu phức và mệnh đề quan hệ'
   type: concept
 - id: grammar-in-task2.conditionals
-  location: '## NHÓM 2: CÂU ĐIỀU KIỆN'
+  location: '## Câu điều kiện'
   type: concept
 - id: grammar-in-task2.modals
-  location: '## NHÓM 3: MODAL VERBS — khuyến nghị & khả năng'
+  location: '### Modal verbs: khuyến nghị và khả năng'
   type: concept
 - id: grammar-in-task2.passive-academic
-  location: '## NHÓM 4: BỊ ĐỘNG HỌC THUẬT (giọng khách quan)'
+  location: '### Bị động học thuật'
   type: concept
 - id: grammar-in-task2.hedging
-  location: '## NHÓM 5: HEDGING — lập luận có sắc thái'
+  location: '### Hedging: lập luận có chừng mực'
   type: concept
 - id: grammar-in-task2.parallelism
-  location: '## NHÓM 6: CẤU TRÚC SONG SONG & NHẤN MẠNH'
+  location: '## Cấu trúc song song và nhấn mạnh'
   type: structure
 - id: grammar-in-task2.register
-  location: '## TRÁNH NGỮ PHÁP QUÁ THÂN MẬT (register)'
+  location: '### Giữ giọng bán trang trọng'
   type: concept
 - id: grammar-in-task2.paragraph-structure
-  location: '## CẤU TRÚC MỘT ĐOẠN BODY (ngữ pháp kết hợp)'
+  location: '### Một đoạn thân bài kết hợp nhiều cấu trúc'
   type: structure
 - id: grammar-in-task2.common-mistakes
-  location: '## Lỗi thường gặp'
+  location: '## Lỗi người Việt hay gặp'
   type: pitfall
 learning_blocks:
   - id: task2-argument-stack
@@ -99,218 +93,245 @@ learning_blocks:
       - label: Qualification
         value: although · while · may
         note: cho thấy lập luận có sắc thái
+  - id: grammar-in-task2-fig-passive
+    type: figure
+    figure: sentence-anatomy
+    title: Khung bị động "It is + V3 + that"
+    caption_vi: chủ ngữ giả it, động từ bị động, rồi mệnh đề that mang nội dung chính
+    alt_vi: Câu It is widely believed that early education shapes later success được tách thành ba phần. It là chủ ngữ giả, is widely believed là động từ bị động, phần còn lại là mệnh đề that mang ý chính.
+    lang: en
+    rows:
+      - formula: It + is + V3 + that + mệnh đề
+        parts:
+          - text: It
+            role: S
+            label_vi: chủ ngữ giả
+          - text: is widely believed
+            role: V
+            label_vi: be + V3
+          - text: that early education shapes later success
+            role: that-clause
+            label_vi: nội dung chính
+  - id: grammar-in-task2-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba lỗi ngữ pháp essay hay gặp
+    caption_vi: thừa từ nối, will trong vế if, và thiếu be trong câu bị động
+    alt_vi: Ba cặp câu. Although the service is convenient, but it is expensive sửa thành bỏ but. If the government will reduce taxes sửa thành If the government reduces taxes. Stricter laws should introduce sửa thành should be introduced.
+    lang: en
+    pairs:
+      - wrong: {before: "Although the service is convenient,", error: "but it is", after: "expensive."}
+        right: {before: "Although the service is convenient,", fix: "it is", after: "expensive."}
+        reason_vi: Although đã báo nhượng bộ, không thêm but.
+      - wrong: {before: "If the government", error: "will reduce", after: "taxes, businesses will grow."}
+        right: {before: "If the government", fix: "reduces", after: "taxes, businesses will grow."}
+        reason_vi: Vế if nói về tương lai dùng hiện tại đơn.
+      - wrong: {before: "Stricter laws should", error: "introduce", after: "to improve road safety."}
+        right: {before: "Stricter laws should", fix: "be introduced", after: "to improve road safety."}
+        reason_vi: Luật được ban hành, nên cần bị động be + V3.
+  - id: grammar-in-task2-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Vế if nói về tương lai
+    prompt: If the government ___ taxes on small firms, more people will start their own businesses.
+    options:
+      - text: will reduce
+        feedback: Chưa đúng. Với điều kiện loại 1 thông thường, vế if không dùng will.
+      - text: reduces
+        feedback: Đúng. Vế if dùng hiện tại đơn, vế chính dùng will.
+      - text: reduce
+        feedback: Chưa đúng. The government là chủ ngữ số ít, cần reduces.
+    correct_index: 1
+    kp_anchor: grammar-in-task2.conditionals
+  - id: grammar-in-task2-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Bị động sau modal
+    prompt: Stricter laws should ___ to reduce road accidents.
+    options:
+      - text: introduce
+        feedback: Chưa đúng. Luật không tự ban hành; cần bị động be + V3.
+      - text: be introduced
+        feedback: Đúng. Modal + be + V3 là bị động sau should.
+      - text: been introduced
+        feedback: Chưa đúng. Sau should cần be, không dùng been.
+    correct_index: 1
+    kp_anchor: grammar-in-task2.passive-academic
+  - id: grammar-in-task2-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: However và dấu câu
+    prompt: Câu nào đúng dấu câu?
+    options:
+      - text: The scheme is expensive, however it is necessary.
+        feedback: Chưa đúng. However là trạng từ, không nối được hai mệnh đề bằng dấu phẩy.
+      - text: The scheme is expensive. However, it is necessary.
+        feedback: Đúng. Dấu chấm tách hai mệnh đề, rồi However mở câu sau kèm dấu phẩy.
+      - text: The scheme is expensive, however, it is necessary.
+        feedback: Chưa đúng. Hai dấu phẩy vẫn để hai mệnh đề độc lập dính nhau.
+    correct_index: 1
+    kp_anchor: grammar-in-task2.common-mistakes
 ---
-
-<!-- learning-block: task2-argument-stack -->
 
 <!-- anchor: grammar-in-task2.overview -->
 ## Tóm tắt
 
-Tiêu chí GRA của Task 2 nói rõ: Band 7 cần "**a variety of complex structures**" với "**frequent error-free sentences**". Nghĩa là: đa dạng cấu trúc + chính xác. Sáu đòn bẩy ngữ pháp cho essay:
+Đọc bài này khi bài Task 2 của bạn toàn câu đơn, hoặc dùng cấu trúc khó mà hay sai. Tiêu chí Grammatical Range and Accuracy xét hai việc: bạn dùng được những cấu trúc nào, và dùng chúng chính xác đến đâu. Một bài xen câu đơn với câu phức đúng có lợi hơn một bài toàn câu dài nhưng nhiều lỗi.
 
-| Đòn bẩy | Dùng để | Ví dụ |
-|---------|---------|-------|
-| **Câu phức + mệnh đề quan hệ** | range | ..., which suggests that... |
-| **Câu điều kiện** | giả định / hệ quả | If governments invested..., they would... |
-| **Modal verbs** | khuyến nghị / khả năng | should / must / may |
-| **Bị động học thuật** | giọng khách quan | It is widely believed that... |
-| **Hedging** | lập luận có sắc thái | tends to / it could be argued |
-| **Cấu trúc song song** | liệt kê cân đối | not only... but also... |
-
-> Mục tiêu là **đa dạng có kiểm soát**: một bài toàn câu phức dài nhưng sai be bét điểm thấp hơn bài xen câu đơn–phức chính xác.
-
----
-
-## Tại sao quan trọng
-
-Hai phần tư điểm Task 2 là **Grammatical Range and Accuracy** và **Coherence and Cohesion** — GRA xét ngữ pháp, CC xét tổ chức và liên kết ý. Thí sinh mắc kẹt ở Band 6 thường vì viết toàn câu đơn, hoặc nhồi câu phức nhưng sai liên từ/dấu câu. Sáu nhóm cấu trúc là công cụ diễn đạt; không tự bảo đảm band.
-
----
+<!-- learning-block: task2-argument-stack -->
 
 <!-- anchor: grammar-in-task2.complex-sentences -->
-## NHÓM 1: CÂU PHỨC & MỆNH ĐỀ QUAN HỆ
+## Câu phức và mệnh đề quan hệ
 
-Đây là cấu trúc "complex" cốt lõi examiner tìm. Dùng liên từ phụ thuộc (because, although, while, if, since) và mệnh đề quan hệ (which, who, that).
+Dùng liên từ phụ thuộc (*because, although, while, if, since*) và mệnh đề quan hệ (*which, who, that*):
 
-- **Although** technology has improved communication, it has also reduced face-to-face interaction.
-- Governments should subsidise public transport, **which** would reduce both congestion and pollution.
-- Policies **that** ignore long-term costs rarely succeed.
+- ***Although** technology has improved communication, it has also reduced face-to-face interaction.*
+- *Governments should subsidise public transport, **which** would reduce both congestion and pollution.*
+- *Policies **that** ignore long-term costs rarely succeed.*
 
-> "**, which**" (mệnh đề quan hệ không-xác-định) hữu ích để thêm hệ quả/bình luận vào cuối câu; kiểm tra *which* trỏ rõ về cái gì.
-
----
+*, which* ở cuối câu hữu ích để thêm hệ quả hoặc bình luận. Hãy kiểm tra *which* trỏ rõ về danh từ nào hay về cả sự việc.
 
 <!-- anchor: grammar-in-task2.conditionals -->
-## NHÓM 2: CÂU ĐIỀU KIỆN
-
-Câu điều kiện thể hiện giả định và hệ quả — rất hợp essay nêu giải pháp.
+## Câu điều kiện
 
 | Loại | Cấu trúc | Dùng cho |
 |------|----------|----------|
-| **Type 1** | If + present, will + V | hệ quả thực tế, khả thi |
-| **Type 2** | If + past, would + V | giả định, đề xuất |
-| **Mixed** | If + past perfect, would + V (now) | quá khứ → hiện tại |
-| **Unless** | Unless + điều kiện, ... | ngoại lệ, thường gần “nếu không...” |
+| Loại 1 | If + hiện tại đơn, will + V | hệ quả thực tế, khả thi |
+| Loại 2 | If + quá khứ đơn, would + V | giả định, đề xuất ít chắc chắn |
+| Hỗn hợp | If + quá khứ hoàn thành, would + V | việc quá khứ ảnh hưởng hiện tại |
+| Unless | Unless + điều kiện, … | gần nghĩa "nếu không" |
 
-- **If** governments **invest** in renewable energy, emissions **will** fall. *(Type 1)*
-- **If** education **were** free, more people **would** attend university. *(Type 2)*
-- **If** governments **had invested** in public transport earlier, cities **would be** less congested now. *(Mixed)*
-- **Unless** action **is taken**, the situation will worsen.
+- ***If** governments **invest** in renewable energy, emissions **will** fall.*
+- ***If** university education **were** free, more people **would** apply.*
+- ***If** the city **had invested** in public transport earlier, its roads **would be** less congested now.*
+- ***Unless** action **is taken**, the situation will worsen.*
 
----
+## Modal, bị động và hedging
 
 <!-- anchor: grammar-in-task2.modals -->
-## NHÓM 3: MODAL VERBS — khuyến nghị & khả năng
-
-Essay thường cần **đề xuất** (should/must) và **đánh giá khả năng** (may/might/could).
+### Modal verbs: khuyến nghị và khả năng
 
 | Modal | Chức năng | Ví dụ |
 |-------|-----------|-------|
-| **should / ought to** | khuyến nghị | Governments **should** invest in... |
-| **must / need to** | bắt buộc mạnh | Companies **must** reduce waste. |
-| **may / might / could** | khả năng (hedging) | This **could** lead to inequality. |
-| **would** | hệ quả giả định | This **would** benefit society. |
-
-- To tackle obesity, schools **should** provide healthier meals, and parents **ought to** set a good example.
-
----
+| should / ought to | khuyến nghị | *Governments **should** invest in…* |
+| must / need to | bắt buộc mạnh | *Companies **must** reduce waste.* |
+| may / might / could | khả năng | *This **could** lead to inequality.* |
+| would | hệ quả giả định | *This **would** benefit society.* |
 
 <!-- anchor: grammar-in-task2.passive-academic -->
-## NHÓM 4: BỊ ĐỘNG HỌC THUẬT (giọng khách quan)
+### Bị động học thuật
 
-Bị động giúp essay nghe khách quan, không "tôi tôi" quá nhiều.
+Bị động giúp bài viết khách quan, không lặp *I* quá nhiều.
 
 ```
-It is + V-ed + that + clause
-S + is widely believed/argued to + V
+It is + V3 + that + mệnh đề
+modal + be + V3
 ```
 
-- **It is widely believed that** early education shapes long-term outcomes.
-- This phenomenon **can be attributed to** several factors.
-- Stricter laws **should be introduced** to address the issue.
+- ***It is widely believed that** early education shapes later success.*
+- *This problem **can be attributed to** several factors.*
+- *Stricter laws **should be introduced** to address the issue.*
 
-> "It is often argued that... / It is sometimes claimed that..." là cách mở đoạn body trung lập, rồi bạn phản biện.
-
----
+<!-- learning-block: grammar-in-task2-fig-passive -->
 
 <!-- anchor: grammar-in-task2.hedging -->
-## NHÓM 5: HEDGING — lập luận có sắc thái
+### Hedging: lập luận có chừng mực
 
-Tránh khái quát tuyệt đối; dùng tends to, may, it could be argued (xem chi tiết bài **Academic Hedging** và **Hedging Language**).
+Tránh khẳng định tuyệt đối khi bạn không có bằng chứng chắc chắn. Xem thêm bài Academic Hedging và Hedging Language.
 
-- ❌ Social media destroys relationships.
-- ✅ Social media **can** weaken relationships **in some cases**.
-- ✅ It **could be argued that** social media **tends to** weaken deep relationships.
-
----
+- **Kém tự nhiên:** *Social media destroys relationships.* (đúng ngữ pháp nhưng quá tuyệt đối)
+- **Đúng:** *Social media **can** weaken relationships **in some cases**.*
+- **Đúng:** *It **could be argued that** social media **tends to** weaken close relationships.*
 
 <!-- anchor: grammar-in-task2.parallelism -->
-## NHÓM 6: CẤU TRÚC SONG SONG & NHẤN MẠNH
+## Cấu trúc song song và nhấn mạnh
 
-- The policy is **not only** costly **but also** difficult to enforce.
-- **Both** individuals **and** governments have a role to play.
-- **Such** rapid growth **has** created serious challenges. *(such + noun)*
-- **What** is needed **is** a long-term strategy. *(câu chẻ — nhấn mạnh)*
+- *The policy is **not only** costly **but also** difficult to enforce.*
+- ***Both** individuals **and** governments have a role to play.*
+- ***Such** rapid growth has created serious challenges.* (*such* + danh từ)
+- ***What** is needed **is** a long-term strategy.* (câu chẻ, để nhấn mạnh)
 
-⚠ Song song phải cân dạng từ: ❌ "not only costly but also it is hard" → ✅ "not only **costly** but also **hard to enforce**".
-
----
-
-<!-- anchor: grammar-in-task2.register -->
-## TRÁNH NGỮ PHÁP QUÁ THÂN MẬT (register)
-
-Task 2 là văn bán trang trọng — tránh:
-
-| Quá thân mật | Trang trọng hơn |
-|--------------|-----------------|
-| don't / can't / it's (viết tắt) | do not / cannot / it is |
-| kids / a lot of | children / a great deal of / many |
-| get worse | deteriorate / worsen |
-| So,... (đầu câu) | Therefore, / Consequently, |
-| And / But (đầu câu) | Moreover, / However, |
-
----
-
-<!-- anchor: grammar-in-task2.paragraph-structure -->
-## CẤU TRÚC MỘT ĐOẠN BODY (ngữ pháp kết hợp)
-
-*"**One major argument in favour of** remote work **is that** it improves work-life balance. **Because** employees save hours of commuting, they **can** devote more time to family and rest. **If** companies **embraced** this model more widely, overall productivity **might well** improve. **However, it could be argued that** remote work **also** weakens team cohesion — a concern **that** should not be dismissed."*
-
-**Phân tích:** mệnh đề that làm bổ ngữ (One argument... is that) + mệnh đề phụ (because) + điều kiện (if... might) + hedging (it could be argued) + mệnh đề quan hệ (that). Đa dạng nhưng vẫn chính xác.
-
----
+Hai vế phải cùng dạng: không viết *not only costly but also it is hard to enforce*.
 
 <!-- anchor: grammar-in-task2.common-mistakes -->
-## Lỗi thường gặp
-
-### Lỗi 1: Toàn câu đơn (thiếu complex structures)
-
-- ❌ Pollution is bad. It harms health. Governments must act.
-- ✅ **Because** pollution harms public health, governments must take decisive action.
-
-### Lỗi 2: Sai dấu câu với "however / therefore"
-
-- ❌ It is expensive, however it is necessary.
-- ✅ It is expensive**.** However, it is necessary. *(xem bài Run-On Sentences)*
-
-### Lỗi 3: Câu điều kiện lệch thì
-
-- ❌ If governments will invest, emissions fall.
-- ✅ If governments **invest**, emissions **will** fall. *(Type 1: if + present, will + V)*
-
-### Lỗi 4: Viết tắt / từ thân mật trong essay
-
-- ❌ Kids don't get enough exercise.
-- ✅ Children **do not** get enough exercise.
-
-### Lỗi 5: Nhồi câu quá dài đến mức sai
-
-- ❌ Một câu 70 từ, 4 mệnh đề, sai liên từ.
-- ✅ Xen câu phức vừa phải với câu ngắn rõ ràng.
-
----
-
 ## Lỗi người Việt hay gặp
 
-Người học dễ dịch nguyên cặp "mặc dù… nhưng…" thành *although…but* hoặc "vì… nên…" thành *because…so*. Với cùng một cặp mệnh đề, chọn một cách nối: *Although the room is small, it is comfortable* hoặc *The room is small, but it is comfortable*.
+### Lỗi 1: Giữ cả hai từ nối như tiếng Việt
 
-Khi nói về tương lai, cũng dễ thêm *will* vào cả hai vế điều kiện. Với điều kiện loại 1 thông thường, viết *If the shop opens early, we will visit it*: vế *if* dùng hiện tại đơn, vế chính có thể dùng *will*. Sau cùng, kiểm tra xem từ nối có đúng chức năng không: *however* cần dấu chấm hoặc chấm phẩy trước khi nối hai mệnh đề độc lập.
+- **Sai:** *Although the room is small, but it is comfortable.*
+- **Đúng:** *Although the room is small, it is comfortable.* / *The room is small, but it is comfortable.*
+- **Vì sao:** "Mặc dù… nhưng", "vì… nên" dùng hai từ; tiếng Anh chỉ cần một từ cho một quan hệ.
 
-## Bài tập luyện
+<!-- learning-block: grammar-in-task2-fig-errors -->
 
-### Sửa / nâng cấp câu cho Task 2
+### Lỗi 2: Dùng will trong vế if
 
-1. Pollution is a problem. Governments must act. *(gộp thành câu phức)*
-2. If the government will reduce taxes, businesses will grow.
-3. Social media destroys relationships. *(thêm hedging)*
-4. Kids spend a lot of time on phones and it's bad. *(làm trang trọng)*
-5. The service is convenient. It is expensive. *(gộp bằng although, không thêm but)*
+- **Sai:** *If governments will invest, emissions fall.*
+- **Đúng:** *If governments **invest**, emissions **will** fall.*
+- **Vì sao:** Với điều kiện loại 1 thông thường, vế *if* dùng hiện tại đơn; *will* nằm ở vế chính.
 
-### Đáp án (gợi ý)
+### Lỗi 3: However nối câu bằng dấu phẩy
 
-1. **Because** pollution is a problem, governments must act. *Because* biến nguyên nhân thành mệnh đề phụ, nối với hành động ở mệnh đề chính mà không thêm *so*.
-   Nâng cấp: *Because pollution **poses a serious threat to public health**, governments **must act decisively**.*
-2. If the government **reduces** taxes, businesses will grow. Điều kiện loại 1 dùng hiện tại đơn trong vế *if* để nói tương lai; bỏ **will** ở vế này.
-3. Social media **can weaken** relationships **in certain cases**. / It **could be argued that** social media **tends to** harm deep relationships. *Can / tends to / in certain cases* giảm mức khẳng định tuyệt đối của *destroys*; đây là cách giới hạn nhận định, không phải tự thêm bằng chứng.
-4. Children **spend a great deal of** time on their phones, **which can have** negative effects. *Children* trung tính hơn *kids*, *time* không đếm được nên đi với *a great deal of*. Mệnh đề *which* nhắc lại việc dùng điện thoại nhiều; câu không còn dạng rút gọn *it's*.
-5. **Although** the service is convenient, it is expensive. *Although* theo sau bởi một mệnh đề đầy đủ; dấu phẩy ngăn mệnh đề nhượng bộ mở đầu với mệnh đề chính. Không thêm **but** cho cùng quan hệ này.
+- **Sai:** *It is expensive, however it is necessary.*
+- **Đúng:** *It is expensive**. However,** it is necessary.* / *It is expensive**; however,** it is necessary.*
+- **Vì sao:** *However, therefore* là trạng từ, cần dấu chấm hoặc chấm phẩy trước khi nối hai mệnh đề.
 
----
+### Lỗi 4: Thiếu be trong câu bị động
+
+- **Sai:** *Stricter laws should introduce to improve road safety.*
+- **Đúng:** *Stricter laws should **be introduced** to improve road safety.*
+- **Vì sao:** Tiếng Việt "luật nên ban hành" không cần từ bị động, nên người học hay bỏ *be*.
+
+### Lỗi 5: Hai vế song song lệch dạng
+
+- **Sai:** *The policy is not only costly but also it is hard to enforce.*
+- **Đúng:** *The policy is not only **costly** but also **hard to enforce**.*
+- **Vì sao:** Sau *not only… but also*, hai vế phải cùng loại: ở đây cùng là tính từ.
+
+## Dùng trong IELTS
+
+<!-- anchor: grammar-in-task2.register -->
+### Giữ giọng bán trang trọng
+
+| Thân mật | Trang trọng hơn |
+|--------------|-----------------|
+| don't / can't / it's | do not / cannot / it is |
+| kids / a lot of | children / many, much, a great deal of |
+| get worse | deteriorate / worsen |
+| So, … / And … ở đầu câu | Therefore, … / Moreover, … |
+
+Mở câu bằng *And, But, So* không sai ngữ pháp, nhưng ít gặp trong bài luận trang trọng.
+
+Lưu ý: trong câu khẳng định, *much* làm chủ ngữ nghe trang trọng (*Much research has been done*), nhưng ở vị trí tân ngữ thường gượng (*spend much money*). Khi đó dùng *a great deal of*, *considerable* hoặc *many* tuỳ danh từ.
+
+<!-- anchor: grammar-in-task2.paragraph-structure -->
+### Một đoạn thân bài kết hợp nhiều cấu trúc
+
+*One major argument in favour of remote work **is that** it improves work-life balance. **Because** employees save hours of commuting, they **can** spend more time with their families. **If** more companies **adopted** this model, staff turnover **might** fall. **However, it could be argued that** remote work weakens team spirit, a concern **that** should not be dismissed.*
+
+Đoạn này có mệnh đề *that* làm bổ ngữ, mệnh đề *because*, câu điều kiện loại 2, hedging và mệnh đề quan hệ. Mỗi cấu trúc phục vụ một bước lập luận.
+
+## Tự kiểm tra
+
+<!-- learning-block: grammar-in-task2-check-1 -->
+
+<!-- learning-block: grammar-in-task2-check-2 -->
+
+<!-- learning-block: grammar-in-task2-check-3 -->
+
+**Câu 4. Viết lại cho hợp một đoạn Task 2, viết ra giấy trước rồi mới đọc đáp án.**
+
+*Kids spend a lot of time on phones and it's bad.*
+
+Đáp án gợi ý: *Children **spend a great deal of** time on their phones, **which can have** negative effects on their sleep.* *Children* trung tính hơn *kids*; *time* không đếm được nên đi với *a great deal of*; mệnh đề *which* thay cho *and it's bad* và không còn dạng rút gọn.
 
 ## Tóm tắt nhanh
 
-| Đòn bẩy | Ví dụ |
-|---------|-------|
-| Câu phức / quan hệ | Although..., ... / ..., which... |
-| Điều kiện | If governments invested..., they would... |
-| Modal | should / must / may / would |
-| Bị động học thuật | It is widely believed that... |
-| Hedging | tends to / it could be argued |
-| Song song / nhấn mạnh | not only... but also / What is needed is... |
-
-**Quy tắc vàng:**
-
-- Đa dạng CÓ KIỂM SOÁT: xen câu đơn và phức chính xác > câu dài sai
-- "however/therefore" = trạng từ → dấu chấm/chấm phẩy, không dấu phẩy nối câu
-- Type 1: *if + present, will + V*. Không dùng *will* trong vế *if* để nói tương lai (ngoại lệ: *if you will help…* = nếu bạn sẵn lòng)
-- Tránh viết tắt và từ thân mật (kids, a lot of, get worse)
+- Đa dạng có kiểm soát: xen câu đơn và câu phức chính xác.
+- Điều kiện loại 1: *if* + hiện tại đơn, *will* + V.
+- *However, therefore* mở mệnh đề thứ hai thì cần dấu chấm hoặc chấm phẩy đứng trước.
+- Bị động sau modal: *should be introduced*.
+- Tránh viết tắt và từ thân mật như *kids, a lot of, get worse*.

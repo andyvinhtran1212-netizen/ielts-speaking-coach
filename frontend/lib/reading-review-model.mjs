@@ -1,5 +1,11 @@
 import { numberedBlankPattern } from './numbered-blank.mjs';
+import { readingSkillContext, readingSkillHref } from './reading-skill-context.mjs';
 import { flaggedQNums } from './review-v2-model.mjs';
+
+const SAFE_VOCAB_UNIT_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const READING_SKILL_ALIASES = {
+  writer_view_YNNG: 'writer_view_TFNG',
+};
 
 const ORIGINS = new Set(['full', 'mini', 'mock', 'my-class', 'admin']);
 
@@ -150,6 +156,7 @@ export function normalizeReadingReview(payload) {
     selfPracticeEligible: payload.self_practice_eligible === true,
     testId: text(payload.test_id),
     title: text(payload.title) || text(payload.test_id) || 'Chữa bài Reading',
+    module: text(payload.module) || null,
     preview,
     contextSource: payload.context_source && typeof payload.context_source === 'object' ? payload.context_source : null,
     webExplanationAccess: payload.web_explanation_access && typeof payload.web_explanation_access === 'object' ? payload.web_explanation_access : null,
@@ -239,6 +246,86 @@ export function grammarKnowledgeHref(ref) {
   if (!ref || ref.type !== 'grammar' || !text(ref.category) || !text(ref.slug)) return null;
   const anchor = text(ref.anchor);
   return `/grammar/${encodeURIComponent(text(ref.category))}/${encodeURIComponent(text(ref.slug))}${anchor ? `#${encodeURIComponent(anchor)}` : ''}`;
+}
+
+export function normalizeVocabLookupTerm(value) {
+  const raw = text(value);
+  if (!raw) return '';
+  return raw.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+export function canonicalReadingSkillKey(rawKey) {
+  const key = text(rawKey);
+  if (!key) return '';
+  const mapped = READING_SKILL_ALIASES[key] || key;
+  return readingSkillContext({ skill: mapped }).skill || '';
+}
+
+export function readingSkillPracticeHref(skillKey) {
+  const canonical = canonicalReadingSkillKey(skillKey);
+  return canonical ? readingSkillHref({ skill: canonical }) : '/reading/skill';
+}
+
+function readVocabUnitSlug(vocabUnits, key) {
+  if (!vocabUnits || !key) return '';
+  const raw = vocabUnits instanceof Map ? vocabUnits.get(key) : vocabUnits[key];
+  const slug = text(raw);
+  return SAFE_VOCAB_UNIT_SLUG.test(slug) ? slug : '';
+}
+
+export function vocabKnowledgeHref(ref, vocabUnits = null) {
+  if (!ref || ref.type !== 'vocab') return null;
+  const direct = text(ref.unit_slug) || text(ref.unitSlug);
+  if (SAFE_VOCAB_UNIT_SLUG.test(direct)) {
+    return `/vocabulary/learn/${encodeURIComponent(direct)}`;
+  }
+  if (!vocabUnits) return null;
+  const candidates = [
+    normalizeVocabLookupTerm(ref.title),
+    normalizeVocabLookupTerm(ref.slug),
+    normalizeVocabLookupTerm(text(ref.slug).replace(/-/g, ' ')),
+  ];
+  for (const key of candidates) {
+    const unitSlug = readVocabUnitSlug(vocabUnits, key);
+    if (unitSlug) return `/vocabulary/learn/${encodeURIComponent(unitSlug)}`;
+  }
+  return null;
+}
+
+export function readingKnowledgeHref(ref, options = {}) {
+  if (!ref || typeof ref !== 'object') return null;
+  if (ref.type === 'grammar') return grammarKnowledgeHref(ref);
+  if (ref.type === 'skill') {
+    const canonical = canonicalReadingSkillKey(ref.slug);
+    return canonical ? readingSkillHref({ skill: canonical }) : null;
+  }
+  if (ref.type === 'vocab') return vocabKnowledgeHref(ref, options?.vocabUnits || null);
+  return null;
+}
+
+export function collectVocabLookupTerms(reviewItems, limit = 30) {
+  if (!Array.isArray(reviewItems) || limit <= 0) return [];
+  const terms = [];
+  const seen = new Set();
+  const pushRef = (ref) => {
+    if (terms.length >= limit || !ref || ref.type !== 'vocab') return;
+    const direct = text(ref.unit_slug) || text(ref.unitSlug);
+    if (SAFE_VOCAB_UNIT_SLUG.test(direct)) return;
+    const candidate = text(ref.title) || text(ref.slug).replace(/-/g, ' ');
+    const normalized = normalizeVocabLookupTerm(candidate);
+    if (!normalized || candidate.length > 160 || seen.has(normalized)) return;
+    seen.add(normalized);
+    terms.push(candidate);
+  };
+  for (const item of reviewItems) {
+    for (const step of item?.stepper?.steps || []) {
+      for (const ref of step?.kp_refs || []) pushRef(ref);
+    }
+    for (const distractor of item?.stepper?.distractors || item?.solution?.distractor_analysis || []) {
+      for (const ref of distractor?.kp_refs || []) pushRef(ref);
+    }
+  }
+  return terms;
 }
 
 /**

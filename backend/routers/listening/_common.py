@@ -66,11 +66,11 @@ from routers.admin import require_admin as _staff_admin_guard
 from routers.auth import get_supabase_user
 from services.listening_gist_grader import grade_gist_response
 from services.rate_limit import (
-    _utc_today_start,
-    _utc_tomorrow_start,
     counted_rows,
     refuse_paid_ai,
     require_paid_ai_cap,
+    vn_today_start,
+    vn_tomorrow_start,
 )
 from services.pg_search import ilike_or_filter
 from services.dictation_trends import classify_trends
@@ -821,7 +821,13 @@ def _rebase_audio_window(win: dict | None, is_mini: bool, section_offsets: dict)
             "end":   round(win["end"]   - off, 2)}
 
 
-def _assemble_listening_review(attempt: dict, attempt_id) -> dict:
+def _assemble_listening_review(
+    attempt: dict,
+    attempt_id,
+    *,
+    viewer_user_id: str | None = None,
+    enforce_cambridge_gate: bool = False,
+) -> dict:
     """Build the chữa-bài payload from an attempt + its test.
 
     Split out of the student endpoint so the ADMIN PREVIEW can reuse it byte for
@@ -1041,6 +1047,17 @@ def _assemble_listening_review(attempt: dict, attempt_id) -> dict:
         web_access = {"available": False, "reason": "report_only"}
     else:
         web_access = attach_review_web_explanations("listening", attempt, review, snapshot)
+        from services.cambridge_access_gate import apply_cambridge_review_gate
+        web_access = apply_cambridge_review_gate(
+            supabase_admin,
+            skill="listening",
+            paper_row=test_row,
+            attempt=attempt,
+            review=review,
+            web_access=web_access,
+            viewer_user_id=viewer_user_id if viewer_user_id is not None else attempt.get("user_id"),
+            enforce_gate=enforce_cambridge_gate,
+        )
 
     return {
         "attempt_id":      attempt_id,

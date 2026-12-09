@@ -4,17 +4,17 @@ import { LoginBehavior } from './login-behavior';
 
 export const metadata: Metadata = {
   title: 'Đăng nhập — Aver Learning',
-  description: 'Đăng nhập Aver Learning bằng Google và kích hoạt tài khoản bằng access code.',
+  description: 'Đăng nhập Aver Learning bằng Google và nhập mã kích hoạt tài khoản.',
   robots: { index: false, follow: false },
 };
 
 const skills = [
   ['speaking', 'Speaking', 'Ghi âm & chấm band'],
-  ['writing', 'Writing', 'Essay feedback'],
-  ['reading', 'Reading', 'Comprehension'],
-  ['listening', 'Listening', 'Audio drills'],
-  ['grammar', 'Grammar', 'Wiki & exercises'],
-  ['vocabulary', 'Vocabulary', 'Topic flashcards'],
+  ['writing', 'Writing', 'Phản hồi bài viết'],
+  ['reading', 'Reading', 'Đọc hiểu học thuật'],
+  ['listening', 'Listening', 'Luyện nghe theo đoạn'],
+  ['grammar', 'Grammar', 'Wiki & bài tập'],
+  ['vocabulary', 'Vocabulary', 'Thẻ từ theo chủ đề'],
 ] as const;
 
 function GoogleIcon() {
@@ -62,7 +62,7 @@ export default function LoginPage() {
         <main className="lx-form-main">
           <div className="lx-form-card">
             <h1 className="lx-form-heading">Bắt đầu luyện tập</h1>
-            <p className="lx-form-subheading">Đăng ký miễn phí — <strong>kích hoạt bằng access code</strong> để bắt đầu.</p>
+            <p className="lx-form-subheading">Đăng nhập bằng Google để vào học hoặc nhập <strong>mã kích hoạt</strong> từ lớp học của bạn.</p>
             <LoginBehavior googleIcon={<GoogleIcon />} />
           </div>
         </main>

@@ -61,6 +61,19 @@
 .ft-state p { margin: 4px 0 0; color: var(--av-text-muted); font-size: var(--av-fs-xs); }
 .ft-state button { min-height: 44px; flex: 0 0 auto; padding: 0 var(--av-space-4); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-card); color: var(--av-text-primary); font: var(--av-fw-semibold) var(--av-fs-sm) var(--av-font-sans); cursor: pointer; }
 .ft-state button:hover { border-color: var(--av-primary); color: var(--av-primary); }
+.ft-state__actions { display: flex; flex-wrap: wrap; flex: 0 0 auto; align-items: center; gap: var(--av-space-2); }
+.ft-state__actions .av-button { min-height: 44px; gap: var(--av-space-2); text-decoration: none; }
+.ft-published { margin-top: var(--av-space-12); }
+.ft-published__list { display: grid; gap: var(--av-space-3); }
+.ft-published__card { display: flex; align-items: center; justify-content: space-between; gap: var(--av-space-4); padding: var(--av-space-4) var(--av-space-6); }
+.ft-published__info { min-width: 0; flex: 1; }
+.ft-published__title { margin: var(--av-space-3) 0 0; color: var(--av-text-primary); font-size: var(--av-fs-lg); letter-spacing: var(--av-tracking-tight); }
+.ft-published__meta { margin: var(--av-space-1) 0 0; color: var(--av-text-secondary); font-size: var(--av-fs-sm); }
+.ft-published__action { flex: 0 0 auto; }
+.ft-published__action .av-button { min-height: 44px; gap: var(--av-space-2); text-decoration: none; }
+.ft-published__more { display: flex; justify-content: center; margin-top: var(--av-space-4); }
+.ft-published__more .av-button { min-height: 44px; }
+.ft-kind.is-released { background: var(--av-success-soft); color: var(--av-success); }
 .ft-wrap :is(a, button):focus-visible { outline: 3px solid var(--av-border-focus); outline-offset: 3px; }
 @media (max-width: 860px) {
   .ft-hero { align-items: flex-start; flex-direction: column; }
@@ -78,4 +91,8 @@
   .ft-action .av-button, .ft-phone-notice .av-button { width: 100%; }
   .ft-state { align-items: flex-start; flex-direction: column; }
   .ft-state button { width: 100%; }
+  .ft-state__actions { width: 100%; flex-direction: column; align-items: stretch; }
+  .ft-state__actions .av-button { width: 100%; }
+  .ft-published__card { align-items: stretch; flex-direction: column; }
+  .ft-published__action .av-button { width: 100%; }
 }

@@ -32,7 +32,8 @@ const DATA: Record<string, unknown> = {
     history: [{ submitted_at: '2026-11-28T10:00:00Z', title: 'Cam 19 Test 1', kind: 'full', source: 'auto', result: { band: 7.5, correct: 34, total: 40, pending: false }, href: '/reading/review?attempt_id=r1' }],
     degraded: [],
   },
-  '/api/quiz/progress': { banks: [], recent_sessions: [{ total_questions: 20, total_correct: 18 }], totals: { sessions: 9 } },
+  '/api/quiz/progress?skill_area=vocab': { banks: [], recent_sessions: [{ total_questions: 20, total_correct: 18 }], totals: { sessions: 9 } },
+  '/api/quiz/progress?skill_area=grammar': { banks: [], recent_sessions: [{ total_questions: 10, total_correct: 8 }], totals: { sessions: 4 } },
 };
 
 const PROFILE = (over: object = {}) => ({
@@ -52,8 +53,9 @@ const getWithImpl = async (path: string) => {
     if (state.courses === null) throw Object.assign(new Error('HTTP 404'), { status: 404 });
     return state.courses;
   }
-  if (state.expired.has(key)) throw Object.assign(new Error('HTTP 410'), { status: 410, detail: { error_code: 'content_expired' } });
-  if (state.failing.has(key)) throw Object.assign(new Error('HTTP 500'), { status: 500 });
+  if (state.expired.has(path) || state.expired.has(key)) throw Object.assign(new Error('HTTP 410'), { status: 410, detail: { error_code: 'content_expired' } });
+  if (state.failing.has(path) || state.failing.has(key)) throw Object.assign(new Error('HTTP 500'), { status: 500 });
+  if (path in DATA) return DATA[path];
   if (key in DATA) return DATA[key];
   throw new Error(`unexpected ${path}`);
 };
@@ -102,17 +104,51 @@ describe('/progress', () => {
     expect(screen.getByText('4 bài đã làm')).toBeTruthy();
     expect(screen.getByText('Gần nhất: Band 7.5')).toBeTruthy();
     expect(screen.getByText('9 lượt luyện')).toBeTruthy();
+    expect(screen.getByText('Gần nhất: Đúng 18 trên 20 câu')).toBeTruthy();
+    expect(screen.getByText('4 lượt luyện')).toBeTruthy();
+    expect(screen.getByText('Gần nhất: Đúng 8 trên 10 câu')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Reading' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Grammar' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Lịch sử buổi luyện' }).getAttribute('href')).toBe('/speaking#history');
+    expect(screen.getByRole('link', { name: 'Xem Grammar' }).getAttribute('href')).toBe('/quiz/progress?skill_area=grammar');
     expect(urls).toContain('/sessions?status=completed&page=1&page_size=5');
     expect(urls).toContain('/api/student/skill-hub?skill=reading');
     expect(urls).toContain('/api/quiz/progress?skill_area=vocab');
+    expect(urls).toContain('/api/quiz/progress?skill_area=grammar');
+    const bandSelect = screen.getByLabelText('Band muốn đạt') as HTMLSelectElement;
+    const hintId = bandSelect.getAttribute('aria-describedby');
+    expect(hintId).toBeTruthy();
+    expect(document.getElementById(hintId!)?.textContent).toBe(
+      'Band mục tiêu giúp cá nhân hoá nhận xét bài Speaking và gợi ý luyện tập hằng ngày; thang chấm điểm IELTS không thay đổi theo mục này.',
+    );
     expect(document.body.textContent).not.toMatch(/0\/0|—/);
   });
 
+  it('Grammar empty progress and 410 content_expired stay isolated on ProgressPage', async () => {
+    const saved = DATA['/api/quiz/progress?skill_area=grammar'];
+    DATA['/api/quiz/progress?skill_area=grammar'] = { banks: [], recent_sessions: [], totals: { sessions: 0 } };
+    try {
+      await mount();
+      expect(screen.getByText('Chưa luyện lượt nào')).toBeTruthy();
+      expect(screen.getByText('9 lượt luyện')).toBeTruthy();
+    } finally {
+      DATA['/api/quiz/progress?skill_area=grammar'] = saved;
+    }
+
+    cleanup();
+    state.expired = new Set(['/api/quiz/progress?skill_area=grammar']);
+    await mount();
+    expect(screen.getByText('Bài này đã hết thời hạn xem.')).toBeTruthy();
+    expect(screen.getByText('9 lượt luyện')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('content_expired');
+  });
+
   it('one failing source marks only its own row', async () => {
-    state.failing = new Set(['/api/writing/my-essays']);
+    state.failing = new Set(['/api/writing/my-essays', '/api/quiz/progress?skill_area=grammar']);
     await mount();
     expect(screen.getByText('Chưa tải được số liệu Writing. Tải lại trang để thử lại.')).toBeTruthy();
+    expect(screen.getByText('Chưa tải được số liệu Grammar. Tải lại trang để thử lại.')).toBeTruthy();
+    expect(screen.getByText('9 lượt luyện')).toBeTruthy();
     expect(screen.getByText('12 buổi đã chấm')).toBeTruthy();
     expect(screen.getByText('5 bài trong lộ trình nghe')).toBeTruthy();
   });
@@ -230,6 +266,10 @@ describe('/progress', () => {
     expect(screen.queryByRole('button', { name: 'Lưu mục tiêu' })).toBeNull();
     expect(screen.getByText('6.5')).toBeTruthy();
     expect(screen.getByText('20/03/2027')).toBeTruthy();
+    const hint = screen.getByText(
+      'Band mục tiêu giúp cá nhân hoá nhận xét bài Speaking và gợi ý luyện tập hằng ngày; thang chấm điểm IELTS không thay đổi theo mục này.',
+    );
+    expect(screen.getByText('6.5').getAttribute('aria-describedby')).toBe(hint.id);
   });
 
   it('another save failure keeps the form with a retry message', async () => {

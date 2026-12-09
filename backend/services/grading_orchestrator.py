@@ -122,6 +122,9 @@ class GradingOrchestrator:
         Raises :class:`AllProvidersFailedError` (carrying the events
         list) if every provider in `order` exhausts its retries.
         """
+        from services.rate_limit import enforce_ai_kill_switch
+
+        enforce_ai_kill_switch(self._feature or "speaking_grading")
         events: list[FallbackEvent] = []
         try:
             return await self._walk(events, system_prompt, user_message, **kwargs)

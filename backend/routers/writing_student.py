@@ -61,7 +61,13 @@ from services.access_code_permissions import (
     student_has_writing_assignment,
 )
 from services.student_service import account_display_name, fetch_linked_student
-from services.file_extract_service import FileExtractError, extract_text
+from services.file_extract_service import (
+    MAX_FILE_SIZE_BYTES,
+    FileExtractError,
+    FileZipBombError,
+    extract_text,
+)
+from services.storage_limits import aread_upload_capped
 from services.spam_detector import detect_flags, format_flag_explanation_vi
 
 logger = logging.getLogger(__name__)
@@ -2054,6 +2060,39 @@ async def submit_my_assignment(
     if replay is not None:
         return replay
 
+    # Read draft + paste audit before checking AI_KILL_SWITCH or doing any writes
+    # so we only report work_saved=True when the submitted text is already persisted.
+    explicit_essay_text = (body.essay_text or "").strip() if body.essay_text else ""
+    saved_draft_text = ""
+    paste_events: list = []
+    try:
+        d = (
+            supabase_admin.table("writing_drafts")
+            .select("draft_text, paste_events")
+            .eq("assignment_id", str(assignment_id))
+            .limit(1)
+            .execute()
+        )
+        if d.data:
+            saved_draft_text = (d.data[0].get("draft_text") or "").strip()
+            paste_events = d.data[0].get("paste_events") or []
+    except Exception as exc:
+        logger.warning(
+            "[writing-student] draft fallback fetch failed "
+            "assignment=%s: %s",
+            assignment_id, exc,
+        )
+
+    essay_text = explicit_essay_text or saved_draft_text
+    draft_persisted = (
+        (explicit_essay_text == saved_draft_text)
+        if explicit_essay_text
+        else bool(saved_draft_text)
+    )
+
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("writing_grading", work_saved=draft_persisted)
+
     # After the replay: a submission that committed before the archive keeps
     # returning its receipt. The auto-submit comes through here too (D3).
     await asyncio.to_thread(_require_class_accepts_work, assignment)
@@ -2084,29 +2123,6 @@ async def submit_my_assignment(
         raise HTTPException(
             500,
             "Đề bài của assignment không khả dụng. Vui lòng liên hệ giáo viên.",
-        )
-
-    # Read draft + paste audit before doing any writes — both branches
-    # below (flagged / clean) need this data on the essay row.
-    essay_text = (body.essay_text or "").strip() if body.essay_text else ""
-    paste_events: list = []
-    try:
-        d = (
-            supabase_admin.table("writing_drafts")
-            .select("draft_text, paste_events")
-            .eq("assignment_id", str(assignment_id))
-            .limit(1)
-            .execute()
-        )
-        if d.data:
-            if not essay_text:
-                essay_text = (d.data[0].get("draft_text") or "").strip()
-            paste_events = d.data[0].get("paste_events") or []
-    except Exception as exc:
-        logger.warning(
-            "[writing-student] draft fallback fetch failed "
-            "assignment=%s: %s",
-            assignment_id, exc,
         )
 
     # Sprint 2.6.1: an event with char_count >= 50 is the "log" tier
@@ -2917,12 +2933,20 @@ async def extract_essay_text(
     # + the linked-student check before we read the upload body.
     _ = student
 
-    file_bytes = await file.read()
+    file_bytes = await aread_upload_capped(
+        file,
+        MAX_FILE_SIZE_BYTES,
+        lambda _size: HTTPException(
+            status_code=400,
+            detail=f"File quá lớn. Tối đa {MAX_FILE_SIZE_BYTES // 1024 // 1024}MB.",
+        ),
+    )
 
     try:
-        text = extract_text(file.filename or "", file_bytes)
+        text = await asyncio.to_thread(extract_text, file.filename or "", file_bytes)
     except FileExtractError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        status_code = 413 if isinstance(exc, FileZipBombError) else 400
+        raise HTTPException(status_code=status_code, detail=str(exc))
     except Exception as exc:
         # Unexpected failure shape — log enough to debug but don't
         # leak the SDK error string to the user.

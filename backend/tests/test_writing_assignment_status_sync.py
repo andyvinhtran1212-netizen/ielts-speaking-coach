@@ -544,3 +544,311 @@ def test_mock_release_without_assignment_and_with_sync_outage(db, monkeypatch):
 
     assert essay_service.deliver_reviewed_essay(essay_id) is True
     assert db.tables["writing_essays"][0]["status"] == "delivered"
+
+
+# ── wiring: admin regrade accept (4.8) ───────────────────────────────
+
+
+def _regrade_rpc_db(request_row: dict) -> MagicMock:
+    fake = MagicMock()
+    fake.rpc.return_value.execute.return_value = MagicMock(
+        data={"ok": True, "request": request_row},
+    )
+    return fake
+
+
+def test_regrade_accept_syncs_assignment_and_instructor_review(db):
+    from routers import admin_writing_regrade
+
+    essay_id, instructor_id, req_id = uuid4(), uuid4(), uuid4()
+    review_id = _claimed_review(db, essay_id, instructor_id)
+    row = _seed_assignment(
+        db,
+        essay_id=essay_id,
+        status="graded",
+        graded_at="2026-10-26T09:00:00+00:00",
+    )
+    instructor_workflow.deliver(review_id, instructor_id, "OK", expected_essay_id=essay_id)
+    assert row["status"] == "delivered"
+
+    rpc_db = _regrade_rpc_db({
+        "id": str(req_id),
+        "essay_id": str(essay_id),
+        "status": "accepted",
+        "student_id": str(uuid4()),
+    })
+    with patch.object(admin_writing_regrade, "supabase_admin", rpc_db), \
+         patch.object(admin_writing_regrade, "note_writing_mutation"), \
+         patch.object(admin_writing_regrade, "_decorate", side_effect=lambda rs: rs):
+        decorated, accepted, _ = admin_writing_regrade._action_regrade_request_sync(
+            req_id,
+            admin_writing_regrade.RegradeAction(action="accept"),
+            {"id": _ADMIN_USER["id"]},
+        )
+
+    assert accepted is True
+    assert decorated["status"] == "accepted"
+    assert row["status"] == "graded"
+    assert row["delivered_at"] is None
+    assert row["graded_at"] == "2026-10-26T09:00:00+00:00"
+    review = db.tables["instructor_reviews"][0]
+    assert review["status"] == "claimed"
+    assert review["delivered_at"] is None
+
+
+def test_regrade_reject_leaves_assignment_delivered_and_accept_survives_sync_error(db):
+    from routers import admin_writing_regrade
+
+    essay_id, req_id = uuid4(), uuid4()
+    row = _seed_assignment(
+        db,
+        essay_id=essay_id,
+        status="delivered",
+        graded_at="2026-10-26T09:00:00+00:00",
+        delivered_at="2026-10-26T10:00:00+00:00",
+    )
+    reject_db = _regrade_rpc_db({"id": str(req_id), "essay_id": str(essay_id), "status": "rejected"})
+    with patch.object(admin_writing_regrade, "supabase_admin", reject_db), \
+         patch.object(admin_writing_regrade, "_decorate", side_effect=lambda rs: rs):
+        _, accepted, _ = admin_writing_regrade._action_regrade_request_sync(
+            req_id,
+            admin_writing_regrade.RegradeAction(action="reject", response="x" * 50),
+            {"id": _ADMIN_USER["id"]},
+        )
+    assert accepted is False
+    assert row["status"] == "delivered"
+
+    accept_db = _regrade_rpc_db({"id": str(req_id), "essay_id": str(essay_id), "status": "accepted"})
+    with patch.object(admin_writing_regrade, "supabase_admin", accept_db), \
+         patch.object(admin_writing_regrade, "note_writing_mutation"), \
+         patch.object(admin_writing_regrade, "_decorate", side_effect=lambda rs: rs), \
+         patch.object(instructor_workflow, "sync_revoke_review", side_effect=RuntimeError("boom")):
+        _, accepted2, _ = admin_writing_regrade._action_regrade_request_sync(
+            req_id,
+            admin_writing_regrade.RegradeAction(action="accept"),
+            {"id": _ADMIN_USER["id"]},
+        )
+    assert accepted2 is True
+
+
+# ── AI failure revert & reconciliation job (4.9) ─────────────────────
+
+
+def test_revert_to_submitted_and_mark_failed_wiring(db, monkeypatch):
+    e_graded, e_submitted, e_restored = uuid4(), uuid4(), uuid4()
+    r_graded = _seed_assignment(
+        db, essay_id=e_graded, status="graded",
+        graded_at="2026-10-26T09:00:00+00:00",
+    )
+    r_submitted = _seed_assignment(db, essay_id=e_submitted, status="submitted")
+    r_restored = _seed_assignment(
+        db, essay_id=e_restored, status="graded",
+        graded_at="2026-10-26T09:00:00+00:00",
+    )
+
+    r_delivered = _seed_assignment(
+        db, essay_id=uuid4(), status="delivered",
+        graded_at="2026-10-26T09:00:00+00:00",
+        delivered_at="2026-10-26T10:00:00+00:00",
+    )
+
+    sync.revert_assignment_to_submitted(e_graded)
+    assert r_graded["status"] == "submitted"
+    assert r_graded["graded_at"] is None and r_graded["delivered_at"] is None
+    sync.revert_assignment_to_submitted(e_submitted)
+    assert r_submitted["status"] == "submitted"
+    sync.revert_assignment_to_submitted(r_delivered["essay_id"])
+    assert r_delivered["status"] == "delivered"
+
+    r_graded_again = _seed_assignment(
+        db, essay_id=e_graded, status="graded",
+        graded_at="2026-10-26T09:00:00+00:00",
+    )
+    db.tables["writing_essays"] = [
+        {"id": str(e_graded), "status": "grading", "is_self_practice": False},
+        {"id": str(e_restored), "status": "grading", "is_self_practice": False},
+    ]
+    db.tables["writing_jobs"] = [
+        {"id": "j1", "status": "running"},
+        {"id": "j2", "status": "running"},
+    ]
+    monkeypatch.setattr(essay_service, "supabase_admin", db)
+    with patch.object(essay_service.credits, "release_for_resource"):
+        assert essay_service._mark_failed(str(e_graded), "j1", RuntimeError("err"), kind="llm") is True
+        assert essay_service._mark_failed(
+            str(e_restored), "j2", RuntimeError("err"), kind="llm", restore_status="graded",
+        ) is True
+
+    assert r_graded_again["status"] == "submitted"
+    assert r_graded_again["graded_at"] is None and r_graded_again["delivered_at"] is None
+    assert essay_service._mark_failed(
+        str(e_restored), "j2", RuntimeError("err"), kind="llm", restore_status="delivered",
+    ) is True
+    assert r_restored["status"] == "graded"  # restore_status!='failed' never reverts assignment
+
+
+class _ReconcileNotProxy:
+    def __init__(self, query):
+        self._q = query
+
+    def is_(self, field, value):
+        self._q.filters.append((field, "not_is", value))
+        return self._q
+
+
+class _ReconcileQuery:
+    def __init__(self, tables, table_name):
+        self.tables = tables
+        self.table_name = table_name
+        self.op = None
+        self.payload = None
+        self.filters = []
+        self.in_filters = []
+        self.order_col = None
+        self.range_bounds = None
+
+    def select(self, *_a, **_kw):
+        self.op = "select"
+        return self
+
+    def update(self, _payload):
+        raise AssertionError("reconcile_writing_assignments must be strictly read-only (0 DB writes)")
+
+    def eq(self, field, value):
+        self.filters.append((field, "eq", value))
+        return self
+
+    def in_(self, field, values):
+        self.in_filters.append((field, list(values)))
+        return self
+
+    @property
+    def not_(self):
+        return _ReconcileNotProxy(self)
+
+    def order(self, field, **_kw):
+        self.order_col = field
+        return self
+
+    def range(self, start, end):
+        self.range_bounds = (start, end)
+        return self
+
+    def execute(self):
+        rows = list(self.tables.setdefault(self.table_name, []))
+        matched = []
+        for row in rows:
+            ok = True
+            for field, op, value in self.filters:
+                if op == "eq" and row.get(field) != value:
+                    ok = False
+                elif op == "not_is" and value == "null" and row.get(field) is None:
+                    ok = False
+            for field, vals in self.in_filters:
+                if row.get(field) not in vals:
+                    ok = False
+            if ok:
+                matched.append(row)
+        if self.op == "update":
+            for row in matched:
+                row.update(self.payload)
+            return MagicMock(data=[dict(r) for r in matched])
+        if self.order_col:
+            matched.sort(key=lambda r: str(r.get(self.order_col) or ""))
+        if self.range_bounds is not None:
+            start, end = self.range_bounds
+            matched = matched[start:end + 1]
+        return MagicMock(data=[dict(r) for r in matched])
+
+
+class _ReconcileDb:
+    def __init__(self):
+        self.tables: dict[str, list[dict]] = {}
+
+    def table(self, name):
+        return _ReconcileQuery(self.tables, name)
+
+
+def test_reconcile_writing_assignments_dry_run_and_cli_readonly(capsys):
+    from scripts import reconcile_writing_assignments as cli
+
+    rdb = _ReconcileDb()
+    e_graded, e_rev, e_deliv, e_fail_ahead, e_fail_sub, e_deleted = (
+        str(uuid4()), str(uuid4()), str(uuid4()), str(uuid4()), str(uuid4()), str(uuid4()),
+    )
+    rdb.tables["writing_essays"] = [
+        {"id": e_graded, "status": "graded", "delivered_at": None, "deleted_at": None},
+        {"id": e_rev, "status": "reviewed", "delivered_at": None, "deleted_at": None},
+        {"id": e_deliv, "status": "delivered", "delivered_at": "2026-10-26T12:00:00+00:00", "deleted_at": None},
+        {"id": e_fail_ahead, "status": "failed", "delivered_at": None, "deleted_at": None},
+        {"id": e_fail_sub, "status": "failed", "delivered_at": None, "deleted_at": None},
+        {"id": e_deleted, "status": "delivered", "delivered_at": "2026-10-26T12:00:00+00:00", "deleted_at": "2026-10-27T00:00:00+00:00"},
+    ]
+    a_graded = {"id": "a1", "essay_id": e_graded, "status": "submitted", "submitted_at": "2026-10-26T08:00:00+00:00", "graded_at": None, "delivered_at": None}
+    a_rev = {"id": "a2", "essay_id": e_rev, "status": "delivered", "submitted_at": "2026-10-26T08:00:00+00:00", "graded_at": "2026-10-26T09:00:00+00:00", "delivered_at": "2026-10-26T10:00:00+00:00"}
+    a_deliv = {"id": "a3", "essay_id": e_deliv, "status": "graded", "submitted_at": "2026-10-26T08:00:00+00:00", "graded_at": "2026-10-26T09:00:00+00:00", "delivered_at": None}
+    a_fail_ahead = {"id": "a4", "essay_id": e_fail_ahead, "status": "graded", "submitted_at": "2026-10-26T08:00:00+00:00", "graded_at": "2026-10-26T09:00:00+00:00", "delivered_at": None}
+    a_fail_sub = {"id": "a5", "essay_id": e_fail_sub, "status": "submitted", "submitted_at": "2026-10-26T08:00:00+00:00", "graded_at": None, "delivered_at": None}
+    a_deleted = {"id": "a6", "essay_id": e_deleted, "status": "submitted", "submitted_at": "2026-10-26T08:00:00+00:00", "graded_at": None, "delivered_at": None}
+    a_pending = {"id": "a7", "essay_id": None, "status": "pending", "submitted_at": None, "graded_at": None, "delivered_at": None}
+    rdb.tables["writing_assignments"] = [a_graded, a_rev, a_deliv, a_fail_ahead, a_fail_sub, a_deleted, a_pending]
+
+    preview = sync.reconcile_writing_assignments(rdb)
+    assert preview["dry_run"] is True
+    assert preview["scanned"] == 6
+    assert preview["matched_changes"] == 4
+    assert preview["applied"] == 0
+    assert {(c["assignment_id"], c["before_status"], c["after_status"]) for c in preview["changes"]} == {
+        ("a1", "submitted", "graded"),
+        ("a2", "delivered", "graded"),
+        ("a3", "graded", "delivered"),
+        ("a4", "graded", "submitted"),
+    }
+    assert {f["assignment_id"] for f in preview["ai_failed"]} == {"a4", "a5"}
+    # Dry-run executes 0 writes and mutates nothing.
+    assert a_graded["status"] == "submitted"
+    assert a_rev["status"] == "delivered"
+    assert a_deliv["status"] == "graded"
+    assert a_fail_ahead["status"] == "graded"
+
+    # CLI prints dry-run diff + ai_failed, supports --limit & --json, and rejects --apply.
+    with patch.object(sync, "supabase_admin", rdb):
+        assert cli.main([]) == 0
+    dry_out = capsys.readouterr().out
+    assert "[DRY-RUN]" in dry_out and "[ai_failed] assignment=a5" in dry_out
+
+    with patch.object(sync, "supabase_admin", rdb):
+        assert cli.main(["--limit", "1", "--json"]) == 0
+    import json
+    limited_report = json.loads(capsys.readouterr().out)
+    assert limited_report["dry_run"] is True
+    assert limited_report["matched_changes"] == 1
+    assert limited_report["applied"] == 0
+
+    with pytest.raises(SystemExit):
+        cli.main(["--apply"])
+
+
+def test_reconcile_preserves_active_regrade_and_delivered_on_failed():
+    """M2 regression:
+      1) Active regrade (essay temporarily pending/grading) must NEVER plan
+         downgrading delivered/graded assignments back to submitted.
+      2) Delivered assignments are never planned for downgrade even on failed."""
+    rdb = _ReconcileDb()
+    e_regrade_deliv, e_regrade_graded, e_fail_deliv = str(uuid4()), str(uuid4()), str(uuid4())
+    rdb.tables["writing_essays"] = [
+        {"id": e_regrade_deliv, "status": "grading", "delivered_at": "2026-10-26T10:00:00+00:00", "deleted_at": None},
+        {"id": e_regrade_graded, "status": "pending", "delivered_at": None, "deleted_at": None},
+        {"id": e_fail_deliv, "status": "failed", "delivered_at": "2026-10-26T10:00:00+00:00", "deleted_at": None},
+    ]
+    rdb.tables["writing_assignments"] = [
+        {"id": "ar1", "essay_id": e_regrade_deliv, "status": "delivered", "submitted_at": "2026-10-26T08:00:00+00:00", "graded_at": "2026-10-26T09:00:00+00:00", "delivered_at": "2026-10-26T10:00:00+00:00"},
+        {"id": "ar2", "essay_id": e_regrade_graded, "status": "graded", "submitted_at": "2026-10-26T08:00:00+00:00", "graded_at": "2026-10-26T09:00:00+00:00", "delivered_at": None},
+        {"id": "ar3", "essay_id": e_fail_deliv, "status": "delivered", "submitted_at": "2026-10-26T08:00:00+00:00", "graded_at": "2026-10-26T09:00:00+00:00", "delivered_at": "2026-10-26T10:00:00+00:00"},
+    ]
+
+    preview = sync.reconcile_writing_assignments(rdb)
+    assert preview["dry_run"] is True
+    assert preview["matched_changes"] == 0
+    assert preview["changes"] == []
+    assert [f["assignment_id"] for f in preview["ai_failed"]] == ["ar3"]

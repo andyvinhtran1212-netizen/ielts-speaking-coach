@@ -52,6 +52,9 @@ try {
     if (p === '/auth/profile' || p === '/auth/v1/user') return json({ id: actor, role: 'admin', email: 'vocab-fixture@local.test' });
     if (p === '/api/student/home-summary') return json({ skills: { vocabulary: { wallet_words: 68, quiz_words_mastered: 0, quiz_sessions: 0 } } });
     if (p === '/api/vocabulary/categories') return json([{ slug: 'education', title: 'Education', article_count: 1, topic_id: course }]);
+    if (method === 'GET' && p === '/api/vocabulary/bank/stats') return json({ total: 0 });
+    if (method === 'GET' && p === '/api/vocabulary/bank/') return json([]);
+    if (method === 'POST' && p === '/api/vocabulary/bank/') return json({ id: 'bank-row-1', headword: body.headword || card.headword, context_sentence: body.context_sentence ?? null }, 201);
     if (/^\/api\/(analytics\/events|error-logs)$/.test(p)) return json({ ok: true });
     const catalog = () => ({ sets: [set], courses: [{ id: course, name: 'Khóa C2' }], cohorts: [], sessions: [...sessions.values()].map(s => ({ id:s.id,set_id:s.set_id,title:s.title,mode:s.mode,completed:s.completed,answered:s.answers.length,total:1,correct:s.correct,created_at:new Date().toISOString() })) });
     if (p === '/admin/vocabulary-sets' || p === '/api/vocabulary-sets') return json(catalog());
@@ -120,6 +123,7 @@ try {
   await page.goto(base+`/admin/vocab/sets/${set.id}`);
   await page.getByRole('textbox',{name:'Tên bộ',exact:true}).fill('Education · C2 revised');
   await page.getByRole('button',{name:'Lưu và xuất bản',exact:true}).click();
+  await page.getByRole('alertdialog').getByRole('button',{name:'Xuất bản',exact:true}).click();
   await page.getByText('Đã xuất bản.',{exact:false}).waitFor();
   await page.reload(); assert.equal(await page.getByRole('textbox',{name:'Tên bộ',exact:true}).inputValue(),'Education · C2 revised');
   guard.passed('admin publication survives reload');

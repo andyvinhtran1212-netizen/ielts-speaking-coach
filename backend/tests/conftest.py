@@ -198,6 +198,32 @@ def _mock_exam_audiences_learner_defaults_off(monkeypatch):
     )
 
 
+# AUDIODEPR-0051 FR-016: question_tts_ai defaults on when live (on_error=False).
+# Offline tests start cached as "no row" (= default True); tests driving the
+# flag clear_cache() or stub runtime_flags.is_enabled.
+@pytest.fixture(autouse=True)
+def _question_tts_ai_defaults_on(monkeypatch):
+    try:
+        from services import runtime_flags
+    except Exception:
+        return
+    monkeypatch.setitem(runtime_flags._cache, "question_tts_ai", (None, float("inf")))
+
+
+# SCOREPAIR-0102 FR-007: writing_score_pairs_record defaults off in prod and
+# in unrelated unit tests so mocked deliver/_deliver_essay tests do zero extra
+# unpatched Supabase queries; tests for score pairs clear_cache() or stub it.
+@pytest.fixture(autouse=True)
+def _writing_score_pairs_defaults_off(monkeypatch):
+    try:
+        from services import runtime_flags
+    except Exception:
+        return
+    monkeypatch.setitem(
+        runtime_flags._cache, "writing_score_pairs_record", (False, float("inf"))
+    )
+
+
 @pytest.fixture
 def live_activation_gate(monkeypatch):
     """Run the REAL activation gate (and is_active lookup) in this test."""

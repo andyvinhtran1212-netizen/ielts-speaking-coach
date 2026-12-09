@@ -394,3 +394,45 @@ def test_a_reliable_axis_ranks_before_a_one_student_perfect_rate():
     })
     assert [axis["axis"] for axis in out["axes"]] == ["Reliable", "Sparse"]
     assert [axis["sample_low"] for axis in out["axes"]] == [False, True]
+
+
+def test_effort_report_skips_retired_qids_and_keeps_mastery_totals():
+    """D5(b): completed attempts with retired qids (e.g. C1-B01 B01-* -> TM20-B01-*)
+    still keep done state, combined_pct, and session minutes while yielding axes=[]."""
+    out = _run_report_with_pages({
+        "class_assignment_items": [{
+            "id": "i1",
+            "student_id": "st1",
+            "passed_at": "2026-08-22T01:00:00+00:00",
+            "score": 85,
+            "mastery": {"attempts": [{
+                "phase": "run", "pct": 85, "next_action": "passed",
+                "sessions": ["s1"], "at": "2026-08-22T01:00:00+00:00",
+            }]},
+        }],
+        "students": [{"id": "st1", "user_id": "u1"}],
+        "quiz_sessions": [{
+            "id": "s1", "user_id": "u1", "kind": "run",
+            "class_assignment_item_id": "i1",
+            "started_at": "2026-08-22T00:50:00+00:00",
+            "ended_at": "2026-08-22T00:55:00+00:00",
+            "duration_sec": 300,
+        }],
+        "quiz_attempts": [{
+            "session_id": "s1", "qid": "B01-01", "answer_given": "0",
+            "is_correct": False, "response_time_ms": 12000,
+            "created_at": "2026-08-22T00:51:00+00:00",
+        }],
+        "quiz_questions": [
+            {"qid": "TM20-B01-01", "answer": 1, "type": "mcq", "item_key": "Articles"},
+        ],
+    }, required_sections=["quiz"])
+    assert out["stale"] is False
+    assert out["axes"] == []
+    learner = out["students"][0]
+    assert learner["state"] == "done"
+    assert learner["combined_pct"] == 85
+    assert learner["minutes"] == 5.0
+    assert learner["questions"] == 0
+    assert learner["correct"] == 0
+    assert learner["accuracy"] is None

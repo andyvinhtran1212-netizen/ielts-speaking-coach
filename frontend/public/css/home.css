@@ -50,6 +50,11 @@ a { color: inherit; text-decoration: none; }
 /* ── Error banner ───────────────────────────────────────────────── */
 
 .error-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av-space-3);
   background: var(--av-error-soft);
   color: var(--av-error);
   border: 1px solid var(--av-error);
@@ -59,6 +64,103 @@ a { color: inherit; text-decoration: none; }
   font-size: var(--av-fs-sm);
 }
 .error-banner.hidden { display: none; }
+.error-banner-msg {
+  flex: 1 1 220px;
+}
+.error-banner-retry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: var(--av-space-2) var(--av-space-4);
+  border-radius: var(--av-radius-sm, 4px);
+  border: 1px solid var(--av-error);
+  background: var(--av-surface-card);
+  color: var(--av-error);
+  font-family: var(--av-font-sans);
+  font-size: var(--av-fs-sm);
+  font-weight: var(--av-fw-semibold);
+  cursor: pointer;
+}
+.error-banner-retry:hover {
+  background: var(--av-surface-sunken);
+}
+.error-banner-retry:focus-visible {
+  outline: none;
+  box-shadow: var(--av-shadow-focus);
+}
+
+/* ── Onboarding first_topic suggestion banner ──────────────────── */
+
+.onboarding-topic-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av-space-4);
+  background: var(--av-surface-card);
+  border: 1px solid var(--av-primary-border);
+  border-radius: var(--av-radius-md);
+  box-shadow: var(--av-shadow-sm);
+  padding: var(--av-space-4) var(--av-space-6);
+  margin-bottom: var(--av-space-6);
+}
+.onboarding-topic-banner.hidden { display: none; }
+.onboarding-topic-banner__copy {
+  flex: 1 1 280px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--av-space-1);
+}
+.onboarding-topic-banner__eyebrow {
+  margin: 0;
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-semibold);
+  letter-spacing: var(--av-tracking-widest);
+  text-transform: uppercase;
+  color: var(--av-primary);
+}
+.onboarding-topic-banner__title {
+  font-size: var(--av-fs-base);
+  font-weight: var(--av-fw-semibold);
+  color: var(--av-text-primary);
+}
+.onboarding-topic-banner__desc {
+  margin: 0;
+  font-size: var(--av-fs-sm);
+  color: var(--av-text-secondary);
+  line-height: var(--av-lh-normal);
+}
+.onboarding-topic-banner__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av-space-2);
+}
+.onboarding-topic-banner__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: var(--av-space-2) var(--av-space-3);
+  border-radius: var(--av-radius-md);
+  border: 1px solid var(--av-border-subtle);
+  background: transparent;
+  color: var(--av-text-secondary);
+  font-family: var(--av-font-sans);
+  font-size: var(--av-fs-sm);
+  font-weight: var(--av-fw-medium);
+  cursor: pointer;
+}
+.onboarding-topic-banner__close:hover {
+  background: var(--av-surface-sunken);
+  color: var(--av-text-primary);
+}
+.onboarding-topic-banner__close:focus-visible,
+.onboarding-topic-banner__cta:focus-visible {
+  outline: none;
+  box-shadow: var(--av-shadow-focus);
+}
 
 
 /* ── Greeting / hero ───────────────────────────────────────────── */
@@ -95,13 +197,29 @@ a { color: inherit; text-decoration: none; }
   max-width: 56ch;
   margin: 0;
 }
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av-space-3);
+  margin-top: var(--av-space-4);
+}
+.hero-action-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: var(--av-space-2) var(--av-space-4);
+  border: 1px solid var(--av-primary-border);
+  border-radius: var(--av-radius-md);
+  background: var(--av-primary-soft);
+  font-size: var(--av-fs-sm);
+}
 
 
 /* ── Hero stats strip ──────────────────────────────────────────── */
 
 .hero-stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 0;
   border-top: 1px solid var(--av-border-default);
   border-bottom: 1px solid var(--av-border-default);
@@ -141,14 +259,6 @@ a { color: inherit; text-decoration: none; }
   color: var(--av-text-muted);
   letter-spacing: var(--av-tracking-normal);
 }
-.hero-stat.streak.alive .value-num { color: var(--av-accent); }
-.hero-stat.streak .flame {
-  display: inline-flex;
-  color: var(--av-accent);
-  margin-left: var(--av-space-1);
-}
-.hero-stat.streak .flame svg { width: 18px; height: 18px; }
-.hero-stat.streak:not(.alive) .flame { display: none; }
 
 
 /* ── Section head ──────────────────────────────────────────────── */
@@ -308,6 +418,17 @@ section { margin-bottom: var(--av-space-12); }
   color: var(--av-text-secondary);
   line-height: var(--av-lh-normal);
 }
+.skill-card .sub-metric .home-new-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--av-radius-pill);
+  background: var(--av-primary);
+  color: var(--av-text-on-primary);
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-bold);
+  line-height: 1.4;
+}
 .skill-card .sub-metric .pulse {
   display: inline-block;
   width: 8px;
@@ -317,6 +438,23 @@ section { margin-bottom: var(--av-space-12); }
   margin-right: var(--av-space-1);
   box-shadow: 0 0 10px color-mix(in srgb, var(--av-accent) 40%, transparent);
   animation: skill-pulse 1.6s ease-in-out infinite;
+}
+.skill-card .sub-metric .home-pending-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  color: inherit;
+  font-weight: var(--av-fw-semibold);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  border-radius: var(--av-radius-sm, 4px);
+}
+.skill-card .sub-metric .home-pending-link:hover {
+  color: var(--skill-accent, var(--av-primary));
+}
+.skill-card .sub-metric .home-pending-link:focus-visible {
+  outline: none;
+  box-shadow: var(--av-shadow-focus);
 }
 @keyframes skill-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
@@ -343,6 +481,14 @@ section { margin-bottom: var(--av-space-12); }
   font-weight: var(--av-fw-semibold);
   color: var(--skill-accent, var(--av-primary));
   letter-spacing: var(--av-tracking-normal);
+}
+.skill-card a.cta {
+  text-decoration: none;
+}
+.skill-card a.cta:focus-visible {
+  outline: none;
+  box-shadow: var(--av-shadow-focus);
+  border-radius: var(--av-radius-sm, 4px);
 }
 
 /* Coming-soon variant — dashed border, no hover lift, locked affordance. */
@@ -482,7 +628,7 @@ section { margin-bottom: var(--av-space-12); }
    three stats' min-content (721px overflowed the page by ~13px). Let each cell
    shrink to its share and wrap its value/unit instead of widening the grid. */
 @media (max-width: 1279.98px) {
-  .hero-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .hero-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hero-stat { min-width: 0; }
   .hero-stat .label { overflow-wrap: anywhere; }
   .hero-stat .value { flex-wrap: wrap; row-gap: 0; }
@@ -496,6 +642,8 @@ section { margin-bottom: var(--av-space-12); }
 
 @media (max-width: 720px) {
   .shell { padding: var(--av-space-4) var(--av-space-4) var(--av-space-16); }
+  .onboarding-topic-banner { padding: var(--av-space-3) var(--av-space-4); }
+  .onboarding-topic-banner__actions { width: 100%; }
   .greeting {
     grid-template-columns: 1fr;
     gap: var(--av-space-6);

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { curatedReadFailure } from '@/lib/admin-curated-read-state.mjs';
 import {
   formatPilotMetric,
@@ -68,6 +69,7 @@ export function AdminVocabPilotMetrics() {
   const [userId, setUserId] = useState('');
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
+  const [confirmCohort, setConfirmCohort] = useState<{ userId: string; enabled: boolean } | null>(null);
   const sequence = useRef(0);
 
   const load = useCallback(async (period: string) => {
@@ -93,7 +95,7 @@ export function AdminVocabPilotMetrics() {
   }, []);
 
   useEffect(() => {
-    setMetrics(null); setNotice(null);
+    setMetrics(null); setNotice(null); setConfirmCohort(null);
     void load(days);
     return () => { sequence.current += 1; };
   }, [days, load, profile.id]);
@@ -105,9 +107,20 @@ export function AdminVocabPilotMetrics() {
     window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
   };
 
-  const setCohort = async (enabled: boolean) => {
+  const requestCohortChange = (enabled: boolean) => {
     if (saving || loading || readPhase !== 'ready') return;
     const id = userId.trim();
+    if (!UUID.test(id)) {
+      setNotice({ kind: 'error', message: 'User ID phải là UUID hợp lệ.' });
+      return;
+    }
+    setNotice(null);
+    setConfirmCohort({ userId: id, enabled });
+  };
+
+  const setCohort = async (enabled: boolean, targetUserId = userId.trim()) => {
+    if (saving || loading || readPhase !== 'ready') return;
+    const id = targetUserId.trim();
     if (!UUID.test(id)) { setNotice({ kind: 'error', message: 'User ID phải là UUID hợp lệ.' }); return; }
     setSaving(true); setNotice(null);
     try {
@@ -140,6 +153,25 @@ export function AdminVocabPilotMetrics() {
       <section className="avv-metric-section"><div className="avv-section-head"><div><p className="avv-eyebrow">Content diagnosis</p><h2>Theo learning unit</h2></div><p>Không xếp hạng unit khi số mẫu còn nhỏ; bảng giúp phát hiện chỗ cần audit.</p></div><div className="avv-table-wrap"><table className="avv-table avv-pilot-table"><thead><tr><th>Unit</th><th>Started</th><th>Immediate</th><th>Day 7</th><th>Day 28</th></tr></thead><tbody>{metrics.units.length ? metrics.units.map((unit) => <tr key={unit.unit_slug}><td data-label="Unit"><strong>{unit.display_headword}</strong><small>{unit.unit_slug}</small></td><td data-label="Started">{unit.started}</td><td data-label="Immediate">{unit.immediate_completed}/{unit.immediate_eligible}</td><td data-label="Day 7">{unit.day7_assessed}/{unit.day7_eligible}<small>{formatPilotMetric(unit.day7_accuracy_percent, '%')} accuracy</small></td><td data-label="Day 28">{unit.day28_assessed}/{unit.day28_eligible}<small>{formatPilotMetric(unit.day28_accuracy_percent, '%')} accuracy</small></td></tr>) : <tr><td colSpan={5} data-label="Trạng thái">Chưa có unit-start trong khoảng đã chọn.</td></tr>}</tbody></table></div></section>
       <section className="avv-pilot-definitions"><h2>Cách đọc đúng</h2><dl><div><dt>Immediate</dt><dd>24 giờ đầu sau attempt đầu tiên; completion cần thử đủ task của đúng published version.</dd></div><div><dt>Day 7</dt><dd>Attempts từ ngày 6 đến trước ngày 10. Chỉ cohort đã đi hết 10 ngày mới vào mẫu số.</dd></div><div><dt>Day 28</dt><dd>Attempts từ ngày 25 đến trước ngày 35. Chỉ cohort đã đi hết 35 ngày mới vào mẫu số.</dd></div><div><dt>Chưa đủ dữ liệu</dt><dd>Giữ nguyên là null; tuyệt đối không hiển thị thành 0% hoặc kết luận thất bại.</dd></div></dl><small>Snapshot lúc {new Date(metrics.computed_at).toLocaleString('vi-VN')}.</small></section>
     </> : null}
-    <section className="avv-flag" aria-labelledby="pilot-cohort-title"><div><p className="avv-eyebrow">Nhóm thử nghiệm đã lưu</p><h2 id="pilot-cohort-title">vocab_curated_enabled</h2><p>Thay đổi quyền tham gia và ghi nhật ký được lưu cùng nhau. Sau đó số lượng học viên được đọc lại để đối chiếu.</p></div><div className="avv-flag__controls"><label htmlFor="pilot-user-id">User ID</label><input id="pilot-user-id" value={userId} onChange={(event) => setUserId(event.target.value)} placeholder="00000000-0000-4000-8000-000000000000" autoComplete="off" /><div><button className="btn-primary" disabled={saving || loading || readPhase !== 'ready'} type="button" onClick={() => void setCohort(true)}>Thêm vào pilot</button><button className="btn-danger" disabled={saving || loading || readPhase !== 'ready'} type="button" onClick={() => void setCohort(false)}>Rút khỏi pilot</button></div></div></section>
+    <section className="avv-flag" aria-labelledby="pilot-cohort-title"><div><p className="avv-eyebrow">Nhóm thử nghiệm đã lưu</p><h2 id="pilot-cohort-title">vocab_curated_enabled</h2><p>Thay đổi quyền tham gia và ghi nhật ký được lưu cùng nhau. Sau đó số lượng học viên được đọc lại để đối chiếu.</p></div><div className="avv-flag__controls"><label htmlFor="pilot-user-id">User ID</label><input id="pilot-user-id" value={userId} onChange={(event) => setUserId(event.target.value)} placeholder="00000000-0000-4000-8000-000000000000" autoComplete="off" /><div><button className="btn-primary" disabled={saving || loading || readPhase !== 'ready'} type="button" onClick={() => requestCohortChange(true)}>Thêm vào pilot</button><button className="btn-danger" disabled={saving || loading || readPhase !== 'ready'} type="button" onClick={() => requestCohortChange(false)}>Rút khỏi pilot</button></div></div></section>
+    <ConfirmDialog
+      open={confirmCohort !== null}
+      tone={confirmCohort?.enabled === false ? 'warning' : 'default'}
+      title={confirmCohort?.enabled ? 'Thêm tài khoản vào pilot Vocab?' : 'Rút tài khoản khỏi pilot Vocab?'}
+      body={confirmCohort ? (
+        <>
+          Thao tác: <strong>{confirmCohort.enabled ? 'Thêm vào cohort Vocab Curated' : 'Rút khỏi cohort Vocab Curated'}</strong> cho User ID <code>{confirmCohort.userId}</code>.
+        </>
+      ) : undefined}
+      confirmLabel={confirmCohort?.enabled ? 'Thêm vào pilot' : 'Rút khỏi pilot'}
+      busyLabel="Đang lưu…"
+      busy={saving}
+      onCancel={() => { if (!saving) setConfirmCohort(null); }}
+      onConfirm={() => {
+        const pending = confirmCohort;
+        setConfirmCohort(null);
+        if (pending) void setCohort(pending.enabled, pending.userId);
+      }}
+    />
   </main>;
 }

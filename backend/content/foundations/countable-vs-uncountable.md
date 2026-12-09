@@ -1,10 +1,8 @@
 ---
-title: Countable vs. Uncountable Nouns (Danh từ đếm được và không đếm được)
+title: Countable vs. Uncountable Nouns — Danh từ đếm được và không đếm được
 slug: countable-vs-uncountable
 category: foundations
-summary: 'Countable nouns có dạng số nhiều và dùng được với a/an. Uncountable nouns không có số nhiều và không dùng với a/an. Phân biệt đúng hai loại này giúp tránh lỗi mạo từ và số nhiều — hai trong những lỗi phổ biến nhất của người học IELTS.
-
-  '
+summary: 'Phân biệt danh từ đếm được (có số nhiều, đi với a/an) và không đếm được (không -s, không a/an, động từ số ít). Bài gồm nhóm từ không đếm được người Việt hay đếm nhầm như advice, information, equipment, cách đếm bằng a piece of, và các từ đổi nghĩa khi đổi loại.'
 level: beginner
 tags:
 - foundations
@@ -27,7 +25,7 @@ compare_with:
 - articles
 order: 4
 status: complete
-last_updated: 2026-04-13
+last_updated: 2026-12-06
 difficulty: beginner
 band_relevance:
 - '5.0'
@@ -47,391 +45,247 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: countable-vs-uncountable.decision-rule
-    location: "## Tóm tắt"
+    location: '## Cách nhận biết'
     type: concept
   - id: countable-vs-uncountable.uncountable.common-list
-    location: "### Nhóm Uncountable Nouns phổ biến"
+    location: '### Nhóm danh từ không đếm được hay gặp'
     type: section
   - id: countable-vs-uncountable.partitive-structures
-    location: "### 3. Đo lường uncountable nouns"
+    location: '## Muốn đếm thì thêm đơn vị'
     type: concept
   - id: countable-vs-uncountable.vietnamese-classifier-contrast
-    location: '## Đối chiếu với tiếng Việt — Loại từ vs inflection'
+    location: '### Lưu ý cho người Việt: "một thông tin" không phải an information'
     type: pitfall
   - id: countable-vs-uncountable.common-mistake.pluralising-uncountable
-    location: "### Lỗi 1: Thêm -s vào uncountable nouns"
+    location: '### Lỗi 1: Thêm -s vào danh từ không đếm được'
     type: pitfall
   - id: countable-vs-uncountable.both-countable-and-uncountable
-    location: "### 4. Danh từ vừa countable vừa uncountable"
+    location: '## Một từ, hai loại, hai nghĩa'
     type: concept
 learning_blocks:
   - id: countability-map
     type: visual
     variant: decision-tree
-    eyebrow: Meaning map
-    title: Đếm “đơn vị” hay nói về “chất/khái niệm”?
+    eyebrow: Chọn nhanh
+    title: Đếm từng cái hay nói về một khối?
+    intro: Khi gặp danh từ mới, hỏi lần lượt. Không chắc thì tra từ điển xem nhãn [C] hay [U].
     items:
-      - label: Có từng đơn vị riêng?
-        value: one idea · two ideas
-        note: dùng a/an và dạng số nhiều
-      - label: Là chất hoặc khái niệm?
-        value: advice · information · traffic
-        note: không thêm -s, không dùng a/an
+      - label: Có từng đơn vị riêng, đặt số đếm trước được?
+        value: one idea · two ideas → đếm được
+        note: dùng a/an với số ít, thêm -s ở số nhiều
+      - label: Là chất, khái niệm hoặc cả một nhóm đồ vật?
+        value: advice · information · furniture → không đếm được
+        note: không thêm -s, không dùng a/an, động từ số ít
       - label: Cần đếm cụ thể?
-        value: a piece of advice
-        note: thêm partitive để tạo đơn vị
+        value: a piece of advice · two pieces of furniture
+        note: thêm từ chỉ đơn vị, rồi đếm đơn vị đó
+  - id: countable-fig-pairs
+    type: figure
+    figure: error-pair
+    title: Ba lỗi đếm nhầm danh từ không đếm được
+    alt_vi: Ba cặp câu sai và đúng. She gave me some useful advices sửa thành some useful advice. I need an information about the course sửa thành a piece of information. We bought many furnitures sửa thành a lot of furniture.
+    lang: en
+    pairs:
+      - wrong:
+          before: "She gave me some useful"
+          error: "advices"
+        right:
+          before: "She gave me some useful"
+          fix: "advice"
+        reason_vi: Advice không đếm được nên không thêm -s.
+      - wrong:
+          before: "I need"
+          error: "an information"
+          after: "about the course"
+        right:
+          before: "I need"
+          fix: "a piece of information"
+          after: "about the course"
+        reason_vi: Information không đi với an; muốn đếm thì dùng a piece of.
+      - wrong:
+          before: "We bought"
+          error: "many furnitures"
+        right:
+          before: "We bought"
+          fix: "a lot of furniture"
+        reason_vi: Furniture không đếm được nên không đi với many và không thêm -s.
+  - id: countable-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Lời khuyên
+    prompt: Câu nào đúng?
+    options:
+      - text: My teacher gave me an advice about my essay.
+        feedback: Chưa đúng. Advice không đếm được nên không đi với an.
+      - text: My teacher gave me some advice about my essay.
+        feedback: Đúng. Advice không đếm được, dùng some hoặc a piece of.
+      - text: My teacher gave me some advices about my essay.
+        feedback: Chưa đúng. Advice không có dạng số nhiều.
+    correct_index: 1
+    kp_anchor: countable-vs-uncountable.common-mistake.pluralising-uncountable
+  - id: countable-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Đếm bằng đơn vị
+    prompt: I bought two ___ of bread for breakfast.
+    options:
+      - text: loaves
+        feedback: Đúng. Bread không đếm được, đếm bằng đơn vị loaf (ổ), số nhiều là loaves.
+      - text: breads
+        feedback: Chưa đúng. Bread không đếm được, không thêm -s theo nghĩa thông thường.
+      - text: piece
+        feedback: Chưa đúng. Sau two cần danh từ đơn vị ở số nhiều, ví dụ two pieces hoặc two loaves.
+    correct_index: 0
+    kp_anchor: countable-vs-uncountable.partitive-structures
+  - id: countable-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Kinh nghiệm hay trải nghiệm
+    prompt: Chọn câu đúng cho ý "Cô ấy có nhiều kinh nghiệm quản lý".
+    options:
+      - text: She has a lot of experience in management.
+        feedback: Đúng. Experience với nghĩa kinh nghiệm là không đếm được.
+      - text: She has many experiences in management.
+        feedback: Chưa đúng. Experiences (đếm được) là những trải nghiệm, sự việc đã qua, không phải kinh nghiệm làm việc.
+    correct_index: 0
+    kp_anchor: countable-vs-uncountable.both-countable-and-uncountable
 ---
+
+<!-- anchor: countable-vs-uncountable.overview -->
+## Tóm tắt
+
+Đọc bài này khi bạn hay viết *advices*, *an information* hay *many furnitures*. Danh từ đếm được có số nhiều và đi với a/an. Danh từ không đếm được không thêm -s, không đi với a/an và dùng động từ số ít. Biết một danh từ thuộc loại nào giúp bạn chọn đúng mạo từ, số nhiều và từ chỉ lượng.
+
+<!-- learning-block: countable-fig-pairs -->
+
+<!-- anchor: countable-vs-uncountable.decision-rule -->
+## Cách nhận biết
+
+| | Đếm được | Không đếm được |
+|--|----------|----------------|
+| Số nhiều | có: *one book, two books* | không: ~~two advices~~ |
+| a / an | có, với số ít: *a book, an idea* | không: ~~an information~~ |
+| Động từ | theo số: *The book **is** / The books **are*** | luôn số ít: *The information **is*** |
+| Ví dụ | *book, idea, student, problem* | *water, advice, furniture, news* |
+
+Mẹo nhanh: thử đặt *one* hoặc *two* trước danh từ. *Two ideas* nghe tự nhiên nên idea đếm được. *Two advices* không có trong tiếng Anh chuẩn nên advice không đếm được. Khi không chắc, tra từ điển: nhãn **[C]** là đếm được, **[U]** là không đếm được.
 
 <!-- learning-block: countability-map -->
 
-<!-- anchor: countable-vs-uncountable.overview -->
-<!-- anchor: countable-vs-uncountable.decision-rule -->
-## Tóm tắt
-> **4 câu hỏi để quyết định một danh từ mới có đếm được không:**
->
-> 1. Có thể đếm trực tiếp bằng số (one, two, three) trước danh từ không? → Countable
-> 2. Có dạng số nhiều "-s" hợp lý không? → Countable
-> 3. Có ranh giới tự nhiên giữa các đơn vị không? → Countable
-> 4. Hay là chất liệu / khái niệm trừu tượng không có ranh giới đếm? → Uncountable
->
-> Khi nào không chắc: tra từ điển có ghi `[U]` (uncountable) hay `[C]` (countable). Một số từ là cả hai tùy nghĩa: "a coffee" = một ly cà phê; "coffee" = cà phê (chất).
+## Danh từ không đếm được
 
-
-**Countable noun** = danh từ có thể đếm được, có dạng số nhiều (*book → books*). **Uncountable noun** = danh từ không đếm được, không có dạng số nhiều (*water, advice, information*).
-
-## Tại sao quan trọng
-
-Phân biệt countable và uncountable là nền tảng để dùng đúng:
-
-- **Mạo từ a/an:** Chỉ dùng với countable nouns số ít (*a book*, *an idea*)
-- **Số nhiều:** Chỉ countable nouns mới có hình thức số nhiều (*books*, không có *advices*)
-- **Quantifiers:** *many* dùng cho countable, *much* dùng cho uncountable
-
-Trong IELTS Writing/Speaking:
-
-- ❌ Sai: *"She gave me an advice."* / *"I need some informations."*
-- ✅ Đúng: *"She gave me some advice."* / *"I need some information."*
-
-Sửa lỗi đếm được/không đếm được giúp cải thiện độ chính xác trong tiêu chí Grammatical Range and Accuracy. Band phụ thuộc toàn bài và các tiêu chí khác; sửa một lỗi không bảo đảm tăng band ngay.
-
-## Định nghĩa
-
-### Countable Noun (Danh từ đếm được)
-Danh từ chỉ những thứ **có thể đếm thành từng đơn vị rời rạc**. Có hai dạng: số ít và số nhiều.
-
-- *one book, two books* → Đếm được từng quyển
-- *a city, three cities* → Đếm được từng thành phố
-- *an idea, several ideas* → Đếm được từng ý tưởng
-
-### Uncountable Noun (Danh từ không đếm được)
-Trong một nghĩa cụ thể, tiếng Anh dùng danh từ không đếm được để xem sự vật như một khối, hoạt động hoặc tập hợp. Đây là phân loại ngôn ngữ, không khẳng định vật ngoài đời không thể chia hay đếm; cần kiểm tra nghĩa và nhãn từ điển.
-
-- *water, milk, rice* → thường dùng như danh từ khối; có thể đếm servings, bottles hoặc grains khi cần đơn vị
-- *advice, information, knowledge* → Khái niệm trừu tượng, không đếm được
-- *furniture, luggage, equipment* → Tập hợp, dùng như một khối
-
-## Cấu trúc
-
-### Countable Nouns
-
-| Dạng | Cách dùng | Ví dụ |
-|------|----------|-------|
-| Số ít (singular) | Dùng với *a/an* hoặc *the* | *a book*, *an apple*, *the city* |
-| Số nhiều (plural) | Thêm *-s/-es* hoặc bất quy tắc | *books*, *cities*, *children*, *men* |
-
-### Uncountable Nouns
-
-| Đặc điểm | Giải thích | Ví dụ |
-|---------|-----------|-------|
-| Không có số nhiều | Không thêm *-s* | *water* (không phải *waters*\*) |
-| Không dùng *a/an* | Dùng *some/any/the/∅* | *some water*, *the information* |
-| Động từ số ít | Luôn chia động từ số ít | *The news **is** shocking.* |
-
-\*Ngoại lệ: *waters* có thể dùng trong nghĩa thơ ca hoặc địa lý (*the waters of the Pacific*).
+Tiếng Anh coi một số thứ là một khối, không chia thành từng cái. Đây là cách ngôn ngữ phân loại, không phải vật đó ngoài đời không đếm được. Ví dụ ta có thể đếm từng cái bàn, cái ghế, nhưng *furniture* vẫn không đếm được.
 
 <!-- anchor: countable-vs-uncountable.uncountable.common-list -->
-### Nhóm Uncountable Nouns phổ biến
+### Nhóm danh từ không đếm được hay gặp
 
 | Nhóm | Ví dụ |
 |------|-------|
-| **Chất liệu, vật chất** | water, air, rice, bread, gold, wood, plastic |
-| **Thức uống** | coffee, tea, milk, wine, juice |
-| **Khái niệm trừu tượng** | advice, information, knowledge, love, happiness, anger, freedom |
-| **Môn học, lĩnh vực** | mathematics, music, physics, homework, research |
-| **Tập hợp đồ vật** | furniture, luggage, equipment, clothing, traffic |
-| **Thời tiết, thiên nhiên** | weather, sunshine, rain, thunder |
-| **Tin tức, dữ liệu** | news, data\*, evidence, feedback, progress |
+| Chất lỏng, chất liệu | *water, milk, rice, sugar, air, wood, plastic* |
+| Khái niệm trừu tượng | *advice, information, knowledge, happiness, freedom, education* |
+| Nhóm đồ vật gọi chung | *furniture, luggage, equipment, clothing, money* |
+| Học tập, công việc | *homework, research, progress, evidence, feedback* |
+| Thời tiết, giao thông | *weather, traffic, sunshine, rain* |
+| Tin tức | *news* (có -s nhưng là số ít: *The news **is** good.*) |
 
-Data có cách dùng danh từ khối/số ít (*The data is...*) và số nhiều (*These data are...*), kể cả trong văn bản học thuật. Chọn theo nghĩa và hướng dẫn môn/ngành, rồi giữ hòa hợp phù hợp; không có một kiểu bắt buộc cho mọi bài học thuật.
+Hai từ cần biết thêm:
 
-## Cách dùng phổ biến
-
-### 1. Quantifiers — từ chỉ số lượng
-
-| Quantifier | Countable | Uncountable | Ví dụ |
-|-----------|-----------|-------------|-------|
-| **many** | ✅ | ❌ | *many books*, không phải *many water* |
-| **much** | ❌ | ✅ | *much time*, không phải *much cars* |
-| **a few** | ✅ | ❌ | *a few ideas* |
-| **a little** | ❌ | ✅ | *a little help* |
-| **few** (hầu như không có) | ✅ | ❌ | *few options* |
-| **little** (hầu như không có) | ❌ | ✅ | *little time* |
-| **some / any** | ✅ | ✅ | *some books / some water* |
-| **a lot of / lots of** | ✅ | ✅ | *a lot of problems / a lot of evidence* |
-| **plenty of** | ✅ | ✅ | *plenty of reasons / plenty of space* |
-| **no** | ✅ | ✅ | *no books / no water* |
-
-### 2. Mạo từ (Articles)
-
-**Với countable nouns:**
-
-- Số ít: bắt buộc phải có mạo từ hoặc từ hạn định (*a book*, *the book*, *this book*, *my book*)
-- Số nhiều: có thể không cần mạo từ khi nói chung chung (*Books are important* = sách nói chung)
-
-**Với uncountable nouns:**
-
-- Không dùng *a/an* bao giờ
-- Không cần mạo từ khi nói chung chung: *Water is essential.* / *Advice is valuable.*
-- Dùng *the* khi nói về thứ cụ thể: *The water in this bottle is cold.*
+- *Data* dùng được cả hai cách: *The data **is** clear* và *These data **are** clear*. Chọn một cách và giữ nhất quán trong bài.
+- *Research* thường không đếm được. Muốn nói "một nghiên cứu", dùng *a study* hoặc *a piece of research*.
 
 <!-- anchor: countable-vs-uncountable.partitive-structures -->
-### 3. Đo lường uncountable nouns
+## Muốn đếm thì thêm đơn vị
 
-Khi cần nói số lượng cụ thể, dùng **"a unit of + uncountable noun"**:
+Danh từ không đếm được không đếm trực tiếp. Ta đếm **đơn vị** đứng trước nó, và đơn vị mới là phần có số nhiều:
 
-| Uncountable | Cách đo | Ví dụ |
-|------------|---------|-------|
-| water | a glass of, a bottle of, a litre of | *two glasses of water* |
-| advice | a piece of | *a piece of advice* |
-| information | a piece of | *two pieces of information* |
-| furniture | a piece of | *a piece of furniture* |
-| bread | a loaf of, a slice of | *two slices of bread* |
-| news | a piece of | *an interesting piece of news* |
-| research | a piece of | *a piece of research* |
-| coffee | a cup of | *a cup of coffee* |
+| Danh từ | Đơn vị | Ví dụ |
+|---------|--------|-------|
+| *advice, information, furniture, news* | *a piece of* | *two pieces of advice* |
+| *water, juice* | *a glass of, a bottle of* | *three bottles of water* |
+| *coffee, tea* | *a cup of* | *a cup of tea* |
+| *bread* | *a loaf of, a slice of* | *two slices of bread* |
+| *rice* | *a bowl of, a kilo of* | *a bowl of rice* |
+| *luggage* | *a piece of, a bag of* | *two pieces of luggage* |
+
+Trong giao tiếp, khi gọi đồ uống người ta vẫn nói *two coffees, please*, nghĩa là hai ly cà phê. Cách này hợp khi gọi món, không dùng cho cà phê như một chất (*Coffee is expensive here*).
+
+Từ chỉ lượng cũng chia theo loại danh từ: *many, few, a few* đi với đếm được; *much, little, a little* đi với không đếm được; *some, any, a lot of* đi được với cả hai. Chi tiết ở [Many, Much, A lot of](/grammar/foundations/many-much-a-lot-of) và [Few, A few, Little, A little](/grammar/foundations/few-a-few-little-a-little).
 
 <!-- anchor: countable-vs-uncountable.both-countable-and-uncountable -->
-### 4. Danh từ vừa countable vừa uncountable
+## Một từ, hai loại, hai nghĩa
 
-Nhiều danh từ có thể là cả hai tùy ngữ cảnh, với **nghĩa khác nhau**:
+Nhiều danh từ đổi loại khi đổi nghĩa. Nhìn vào nghĩa trong câu để chọn:
 
-| Danh từ | Uncountable (chung) | Countable (cụ thể) |
-|--------|--------------------|--------------------|
-| **experience** | *She has experience in teaching.* (kinh nghiệm nói chung) | *It was a wonderful experience.* (một trải nghiệm cụ thể) |
-| **time** | *Do you have time?* (thời gian nói chung) | *I've been there three times.* (lần, lượt) |
-| **light** | *There's not enough light.* (ánh sáng) | *Turn off the lights.* (đèn/nguồn sáng cụ thể) |
-| **paper** | *This essay is printed on paper.* (chất liệu giấy) | *I need to read a paper.* (tờ báo/bài báo) |
-| **hair** | *She has long hair.* (tóc nói chung) | *There's a hair in my soup.* (một sợi tóc) |
-| **chicken** | *I like chicken.* (thịt gà) | *The farm has 20 chickens.* (con gà) |
-| **glass** | *The table is made of glass.* (chất liệu kính) | *Give me a glass of water.* (cái ly) |
+| Từ | Không đếm được | Đếm được |
+|----|----------------|----------|
+| *experience* | kinh nghiệm: *She has experience in sales.* | trải nghiệm: *The trip was an amazing experience.* |
+| *time* | thời gian: *I don't have time.* | lần: *I've been there three times.* |
+| *paper* | giấy: *a sheet of paper* | tờ báo, bài nghiên cứu: *a research paper* |
+| *hair* | tóc nói chung: *She has long hair.* | sợi tóc: *There's a hair in my soup.* |
+| *chicken* | thịt gà: *I'd like some chicken.* | con gà: *My grandma keeps ten chickens.* |
+| *work* | công việc: *I have a lot of work.* | tác phẩm: *the works of Nguyen Du* |
 
-## Dấu hiệu nhận biết
-
-### Nhận ra Countable Noun
-- Có thể đặt *a/an* phía trước: *a problem, an opportunity*
-- Có thể thêm *-s* hoặc số: *two problems, three opportunities*
-- Dùng được với *many* và *a few*
-
-### Nhận ra Uncountable Noun
-- **Không thể đặt *a/an*** phía trước
-- **Không thêm *-s*** để tạo số nhiều
-- Dùng được với *much* và *a little*
-- Hay đi với: *some, any, no, a lot of, a piece of, a bit of*
-
-**Danh sách từ "bẫy" thường gặp (uncountable nhưng người học hay dùng sai):**
-
-❌ *advices, informations, furnitures, luggages, equipments, homeworks, researches, evidences, feedbacks, knowledges, progresses, traffics, weathers*
-
-✅ Tất cả các từ trên đều là **uncountable** — không có dạng số nhiều.
-
-## Ví dụ
-
-### Phân tích câu thực tế
-
-**Câu 1:**
-> *"The government needs more information about the number of people affected."*
-
-- *information* → Uncountable → dùng *more* (không phải *more informations*)
-- *number* → Countable → dùng *the number of* (có thể đếm con số)
-- *people* → Countable plural (irregular: *person → people*)
-
-**Câu 2:**
-> *"She gave me some useful advice and a few helpful suggestions."*
-
-- *advice* → Uncountable → *some advice* ✅ (không phải *an advice* hay *advices*)
-- *suggestions* → Countable → *a few suggestions* ✅
-
-### Ví dụ IELTS
-
-**(Writing Task 2):** "Although the government has allocated **a large amount of money** and **significant resources** to the project, there has been **little progress** due to **a lack of evidence**-based planning."
-
-Phân tích:
-
-- *money* → Uncountable: *a large amount of money* (không phải *many moneys*)
-- *resources* → Countable: *significant resources* (có thể đếm)
-- *progress* → Uncountable: *little progress* (không phải *few progresses*)
-- *evidence* → Uncountable: *a lack of evidence* (không phải *evidences*)
-
-**(Speaking Part 3):** "I think young people today have **access to a lot of information**, but they sometimes lack the **knowledge** to evaluate it critically. It only takes **a few minutes** to find **research** on any topic online."
-
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
 <!-- anchor: countable-vs-uncountable.common-mistake.pluralising-uncountable -->
-### Lỗi 1: Thêm -s vào uncountable nouns
+### Lỗi 1: Thêm -s vào danh từ không đếm được
 
-- ❌ SAI: *I received some helpful advices.*
-- ✅ ĐÚNG: *I received some helpful advice.*
-- ❌ SAI: *He gave me three informations.*
-- ✅ ĐÚNG: *He gave me three pieces of information.*
-- **TẠI SAO:** Uncountable nouns không có dạng số nhiều trong tiếng Anh, dù trong tiếng Việt ta vẫn có thể nói "những thông tin" (dùng từ phân loại "những").
+- **Sai:** *We need more informations before we decide.* / *I have a lot of homeworks tonight.*
+- **Đúng:** *We need more **information** before we decide.* / *I have a lot of **homework** tonight.*
+- **Vì sao:** Danh từ không đếm được không có dạng số nhiều, dù lượng lớn đến đâu.
 
-### Lỗi 2: Dùng a/an với uncountable nouns
+### Lỗi 2: Dùng a/an với danh từ không đếm được
 
-- ❌ SAI: *Can you give me an advice?*
-- ✅ ĐÚNG: *Can you give me some advice?* / *Can you give me a piece of advice?*
-- ❌ SAI: *I need an equipment for the experiment.*
-- ✅ ĐÚNG: *I need some equipment for the experiment.*
-- **TẠI SAO:** *a/an* = "một", nghĩa là "đếm được". Uncountable nouns không đếm được đơn vị.
+- **Sai:** *The school bought a new equipment for the lab.*
+- **Đúng:** *The school bought some new **equipment** for the lab.* / *... **a** new **piece of equipment** ...*
+- **Vì sao:** A/an nghĩa là "một cái", nên chỉ đi với danh từ đếm được số ít.
 
-### Lỗi 3: Dùng many/few với uncountable, much/little với countable
+### Lỗi 3: Chia động từ số nhiều
 
-- ❌ SAI: *We don't have many time.* / *There is much students in the class.*
-- ✅ ĐÚNG: *We don't have much time.* / *There are many students in the class.*
-- **TẠI SAO:** *many/few* đi với countable; *much/little* đi với uncountable. Nhầm lẫn này rất phổ biến ở người học tiếng Việt vì tiếng Việt dùng "nhiều" cho cả hai.
-
-### Lỗi 4: Chia động từ số nhiều cho uncountable nouns
-
-- ❌ SAI: *The information are available online.*
-- ✅ ĐÚNG: *The information is available online.*
-- ❌ SAI: *The news are shocking.*
-- ✅ ĐÚNG: *The news is shocking.*
-- **TẠI SAO:** Uncountable nouns luôn dùng động từ số ít, kể cả khi chúng kết thúc bằng -s (*news, mathematics, physics*).
-
-### Lỗi 5: Nhầm nghĩa countable/uncountable cùng từ
-
-- ❌ SAI: *She has many experiences in management.* (nếu ý muốn nói về kinh nghiệm nói chung)
-- ✅ ĐÚNG: *She has a lot of experience in management.*
-- ✅ CŨNG ĐÚNG (nghĩa khác): *She had many interesting experiences during her trip.* (những trải nghiệm cụ thể)
-- **TẠI SAO:** *experience* (uncountable) = kinh nghiệm, kỹ năng; *an experience* (countable) = một trải nghiệm cụ thể.
-
-## So sánh với
-
-| | Countable Noun | Uncountable Noun |
-|--|----------------|-----------------|
-| **Số nhiều** | Có (*books, cities*) | Không (*information, water*) |
-| **a/an** | ✅ số ít | ❌ không bao giờ |
-| **many/few** | ✅ | ❌ |
-| **much/little** | ❌ | ✅ |
-| **some/any** | ✅ (số nhiều) | ✅ |
-| **Động từ** | Theo số (is/are) | Luôn số ít (is) |
-| **Ví dụ** | *book, idea, city* | *water, advice, furniture* |
-
-## Lưu ý cho người học Việt Nam
-
-Tiếng Việt **không phân biệt countable/uncountable** — "những thông tin", "nhiều thông tin", "một thông tin" đều tự nhiên. Tiếng Anh buộc phải phân loại ngay từ trong cấu trúc ngữ pháp.
-
-**Mẹo nhớ các uncountable nouns phổ biến:**
-
-1. **Khái niệm trừu tượng** thường uncountable: *love, hate, beauty, freedom, knowledge, information, advice, progress, evidence, research, education*
-2. **Tập hợp đồ vật** thường uncountable: *furniture, luggage, equipment, clothing, machinery*
-3. **Môn học kết thúc -ics** luôn uncountable: *mathematics, physics, economics, politics, athletics*
-4. **Tin tức, dữ liệu** uncountable: *news, data, feedback, evidence*
-5. **"Tiền" không đếm được:** *money* là uncountable (*some money*, không phải *a money*)
-
-**Câu hỏi tự kiểm tra:** Thử đặt *"one ___"* trước từ đó — nếu nghe tự nhiên (*one book, one idea*) → countable; nếu nghe kỳ (*one water, one advice*) → uncountable.
-
-## Ứng dụng trong IELTS
-
-### IELTS Speaking — Tránh lỗi cơ bản
-
-Khi nói về con số và số lượng:
-
-- "There are **many reasons** why..." (reasons = countable)
-- "There is **a lot of evidence** that..." (evidence = uncountable)
-- "She has **a great deal of knowledge** about..." (knowledge = uncountable)
-- "We need **a few more minutes** to..." (minutes = countable)
-
-### IELTS Writing — Dùng đúng trong câu Academic
-
-**Band 5 (lỗi điển hình):**
-> "The researches show that many furnitures in offices are poorly designed. This give workers less comforts."
-
-**Band 7+ (đúng):**
-> "Research shows that **much of the furniture** in modern offices is poorly designed. This gives workers **less comfort** and reduces productivity."
-
-Sự thay đổi: *researches → research*, *many furnitures → much of the furniture*, *comforts → comfort* — 3 lỗi countable/uncountable phổ biến được sửa.
-
-## Bài tập luyện
-
-### Phân loại: Countable (C) hay Uncountable (U)?
-
-1. advice
-2. problem
-3. furniture
-4. opportunity
-5. information
-6. suggestion
-7. luggage
-8. improvement
-9. knowledge
-10. achievement
-
-### Chọn từ đúng
-
-1. She has (many / much) experience in finance.
-2. We received (a few / a little) feedback from the survey.
-3. There are (many / much) challenges facing young people today.
-4. Do you have (any / some) informations about the event? *(có lỗi ẩn ở đây)*
-5. I need (a / some) advice about my career.
-6. The government has made (few / little) progress on this issue.
-
-### Đáp án
-
-**Phân loại:**
-
-1. *advice* → **U** (không có *advices*)
-2. *problem* → **C** (*problems*)
-3. *furniture* → **U** (không có *furnitures*)
-4. *opportunity* → **C hoặc U tùy nghĩa**: several opportunities / little opportunity
-5. *information* → **U** (không có *informations*)
-6. *suggestion* → **C** (*suggestions*)
-7. *luggage* → **U** (không có *luggages*)
-8. *improvement* → **C hoặc U tùy nghĩa**: three improvements / room for improvement
-9. *knowledge* → **U** (không có *knowledges*)
-10. *achievement* → **C hoặc U tùy nghĩa**: a remarkable achievement / a sense of achievement
-
-**Chọn từ đúng:**
-
-1. *much* experience (uncountable)
-2. *a little* feedback (uncountable)
-3. *many* challenges (countable)
-4. ❌ *informations* sai → đúng: "Do you have any **information** about the event?" (uncountable, không có -s)
-5. *some* advice (uncountable — không dùng *a advice*)
-6. *little* progress (uncountable)
-
-## Tóm tắt nhanh
-1. **Countable** = có thể đếm, có dạng số nhiều, dùng được với *a/an*
-2. **Uncountable** = không đếm được, không có số nhiều, không dùng *a/an*
-3. Uncountable phổ biến: *advice, information, knowledge, furniture, luggage, equipment, news, research, evidence, progress*
-4. Dùng *many/few* cho countable; *much/little* cho uncountable; *some/any/a lot of* cho cả hai
-5. Để nói số lượng cụ thể của uncountable: *a piece of advice, two glasses of water*
-6. Một số danh từ vừa countable vừa uncountable với nghĩa khác nhau: *experience, time, paper, glass*
-
-## Đối chiếu với tiếng Việt — Loại từ vs inflection
+- **Sai:** *The news are very surprising.* / *The traffic in Hanoi are terrible.*
+- **Đúng:** *The news **is** very surprising.* / *The traffic in Hanoi **is** terrible.*
+- **Vì sao:** Danh từ không đếm được dùng động từ số ít, kể cả *news* có đuôi -s.
 
 <!-- anchor: countable-vs-uncountable.vietnamese-classifier-contrast -->
+### Lưu ý cho người Việt: "một thông tin" không phải an information
 
-Tiếng Việt dùng **loại từ (classifier)** để đếm danh từ — "con bò", "cái bàn", "quyển sách". Loại từ là từ chỉ loại danh từ thuộc loại nào, đặt giữa số đếm và danh từ. Danh từ tự thân không đổi hình.
+Tiếng Việt đếm qua loại từ: "một **cái** bàn", "ba **quyển** sách", "một **lời** khuyên". Danh từ không đổi hình, và hầu như cái gì cũng đặt số đếm được. Tiếng Anh đánh dấu số ngay trên danh từ (*book, books*) và có hẳn một nhóm không đếm được. Vì vậy câu tiếng Việt tự nhiên vẫn có thể dịch thành lỗi:
 
-Tiếng Anh thường đánh dấu số trên danh từ: one cow, two cows. Cụm chỉ phần/nhóm/vật chứa dùng với cả danh từ khối (*a glass of water*) và danh từ đếm được số nhiều (*a group of students*, *a box of books*); không đồng nhất chúng với hệ thống loại từ tiếng Việt.
+| Tiếng Việt | Dịch sai | Tiếng Anh đúng |
+|------------|----------|----------------|
+| một thông tin | ~~an information~~ | *a piece of information* |
+| những lời khuyên | ~~advices~~ | *some advice* |
+| nhiều bài tập về nhà | ~~many homeworks~~ | *a lot of homework* |
+| một món đồ nội thất | ~~a furniture~~ | *a piece of furniture* |
 
-**Hệ quả cho người Việt:** Khi gặp danh từ mới trong English, **đừng tự động cho rằng có thể đếm**. Có rất nhiều khái niệm tiếng Việt đếm được (thông tin, lời khuyên, đồ đạc) nhưng tiếng Anh không đếm được:
+## Dùng trong IELTS
 
-| VN (đếm được) | EN (không đếm được) | Lỗi VN thường mắc |
-|---|---|---|
-| một thông tin | information [U] | ❌ "an information", "informations" |
-| một lời khuyên | advice [U] | ❌ "an advice", "advices" |
-| một thiết bị | equipment [U] | ❌ "an equipment", "equipments" |
-| một món đồ nội thất | furniture [U] | ❌ "a furniture", "furnitures" |
-| một nghiên cứu | research là danh từ thường [U]; a study / a research study dùng study [C]; to research là động từ | Dùng some research hoặc a study; researches có cách dùng chuyên biệt, không phải dạng mặc định |
-| một bài tập | homework [U] | ❌ "a homework", "homeworks" |
+### Writing Task 2
+
+Các danh từ hay gặp trong bài luận phần lớn không đếm được: *information, research, evidence, knowledge, progress, pollution, traffic*.
+
+- *There is little **evidence** that longer school days improve results.*
+- *Students today can find **information** on almost any topic online.*
+- *Governments have made some **progress** in reducing air **pollution**.*
+
+### Speaking Part 1
+
+- *I don't have much **free time**, but I always make **time** for exercise.*
+- *My grandparents gave me a lot of useful **advice** when I started university.*
+
+## Tự kiểm tra
+
+<!-- learning-block: countable-check-1 -->
+
+<!-- learning-block: countable-check-2 -->
+
+<!-- learning-block: countable-check-3 -->
+
+**Câu 4. Sửa các lỗi danh từ đếm được và không đếm được trong đoạn sau, viết ra giấy trước rồi mới đọc đáp án.**
+
+*The researches show that many furnitures in offices are badly designed. These informations are useful for companies.*
+
+Đáp án: *Research shows that much of the furniture in offices is badly designed. This information is useful for companies.* *Research*, *furniture*, *information* đều không đếm được: bỏ -s, đổi động từ sang số ít, đổi *many* thành *much of the* và *these* thành *this*.

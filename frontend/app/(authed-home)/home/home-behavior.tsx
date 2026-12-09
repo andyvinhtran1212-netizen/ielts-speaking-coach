@@ -19,14 +19,16 @@
 //      `getSession()` thô như legacy, giống hệt pilot 3/4.
 //   2. Chờ `window.api` bằng `whenGlobalReady` (có hạn giờ, có báo lỗi) thay vì
 //      `setTimeout(bootstrap, 30)` lặp vô hạn của legacy.
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
+import { getAuthMeProfile, subscribeAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
+import { learnerV2Enabled } from '@/lib/auth-wire-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 // Phần THUẦN nằm ở module riêng để `node --test` kiểm được hành vi thật —
 // `node --test` không nạp được `.tsx`. Cùng khuôn `when-global-ready.mjs`.
 import {
-  METRIC_FORMATTERS, SKILLS_ORDER, SKILL_META, formatRelativeTime, mockOverallReady,
+  METRIC_FORMATTERS, SKILLS_ORDER, SKILL_META, countOpenSkills, formatRelativeTime, hasSpeakingPermission, isSkillComingSoon, isWritingLocked, mockOverallReady, openSkillsLabel, readOnboardingTopic, withoutFirstTopicUrl,
 } from '@/lib/home-metrics.mjs';
 
 function $(id: string) { return document.getElementById(id); }
@@ -68,15 +70,6 @@ function renderHero(data: any) {
     greetName.removeAttribute('aria-hidden');
   }
 
-  const streakEl = $('hero-streak');
-  const streak = data.streak?.current_days || 0;
-  if (streakEl) {
-    setStat(streakEl.querySelector('.value-num'), streak);
-    const unit = streakEl.querySelector('.unit');
-    if (unit) unit.textContent = 'ngày';
-    if (streak > 0) streakEl.classList.add('alive');
-  }
-
   const sessionsEl = $('hero-sessions');
   if (sessionsEl) setStat(sessionsEl.querySelector('.value-num'), data.totals?.speaking_sessions || 0);
 
@@ -106,7 +99,7 @@ function renderSkillCard(
   // signature — ép kiểu ở ĐÚNG hai chỗ tra cứu thay vì làm loãng module.
   const meta = (SKILL_META as Record<string, any>)[skillId] || ({} as any);
 
-  if (skillId === 'writing' && permissions && permissions.writing === false) {
+  if (skillId === 'writing' && isWritingLocked(permissions)) {
     card.classList.remove('skeleton');
     card.classList.add('coming-soon');
     card.dataset.locked = 'true';
@@ -137,7 +130,7 @@ function renderSkillCard(
     return;
   }
 
-  if (data && data.status === 'coming_soon') {
+  if (isSkillComingSoon(data)) {
     card.classList.remove('skeleton');
     card.classList.add('coming-soon');
     card.innerHTML =
@@ -154,6 +147,12 @@ function renderSkillCard(
   if (!formatter) return;
   const m = formatter(data || {});
 
+  const speakingRestricted = skillId === 'speaking' && !hasSpeakingPermission(permissions);
+  if (speakingRestricted) card.dataset.practiceLocked = 'true';
+  else delete card.dataset.practiceLocked;
+  const subMetricHtml = speakingRestricted ? 'Chế độ luyện Speaking chưa kích hoạt' : m.sub;
+  const ctaLabel = speakingRestricted ? 'Xem lịch sử' : (data?.primary_cta || meta.name);
+
   const jsVal = card.querySelector('.js-val');
   if (jsVal) {
     // Chế độ VÁ: thẻ đã render sẵn — cập nhật các span dữ liệu tại chỗ. Bản
@@ -162,11 +161,11 @@ function renderSkillCard(
     const jsUnit = card.querySelector('.js-unit');
     if (jsUnit) jsUnit.textContent = m.primary.unit;
     const jsSub = card.querySelector('.js-sub');
-    if (jsSub) jsSub.innerHTML = m.sub;
+    if (jsSub) jsSub.innerHTML = subMetricHtml;
     const jsActivity = card.querySelector('.js-activity');
     if (jsActivity) jsActivity.textContent = formatRelativeTime(data?.last_activity_at);
     const jsCta = card.querySelector('.js-cta');
-    if (jsCta) jsCta.textContent = data?.primary_cta || meta.name;
+    if (jsCta) jsCta.textContent = ctaLabel;
   } else {
     // Chế độ legacy: thẻ skeleton do JS dựng — thay cả innerHTML. Giữ lại để
     // hai bản không rẽ nhánh khác nhau nếu vỏ đổi.
@@ -180,37 +179,259 @@ function renderSkillCard(
       + '<div class="metric-row">'
         + '<span class="metric">' + m.primary.value + '<span class="unit">' + m.primary.unit + '</span></span>'
       + '</div>'
-      + '<div class="sub-metric">' + m.sub + '</div>'
+      + '<div class="sub-metric">' + subMetricHtml + '</div>'
       + '<div class="footer">'
         + '<span class="last-activity">' + formatRelativeTime(data?.last_activity_at) + '</span>'
-        + '<span class="cta">' + (data?.primary_cta || meta.name) + '</span>'
+        + '<span class="cta">' + ctaLabel + '</span>'
       + '</div>';
   }
 
   if (data?.primary_cta_url) {
-    const go = () => { window.location.href = data.primary_cta_url; };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); }
-    };
-    card.tabIndex = 0;
-    card.setAttribute('role', 'link');
-    card.setAttribute('aria-label', meta.name + ' — ' + (data.primary_cta || ''));
-    card.addEventListener('click', go);
-    card.addEventListener('keydown', onKey);
-    cleanups.push(() => {
-      card.removeEventListener('click', go);
-      card.removeEventListener('keydown', onKey);
-    });
+    const pendingLink = card.querySelector<HTMLAnchorElement>('.home-pending-link');
+    const ctaText = ctaLabel;
+    const cardLabel = meta.name + ' — ' + ctaLabel;
+
+    if (pendingLink) {
+      // Avoid nested-interactive `<a>` inside `role="link"` on the outer <article>:
+      // promote `.js-cta` / `.cta` into a real sibling anchor and keep the card
+      // background clickable via mouse while exposing two clean tab stops.
+      card.removeAttribute('role');
+      card.removeAttribute('tabindex');
+      card.removeAttribute('aria-label');
+
+      const stop = (e: Event) => { e.stopPropagation(); };
+      pendingLink.addEventListener('click', stop);
+      pendingLink.addEventListener('keydown', stop);
+      cleanups.push(() => {
+        pendingLink.removeEventListener('click', stop);
+        pendingLink.removeEventListener('keydown', stop);
+      });
+
+      const ctaEl = card.querySelector<HTMLElement>('.js-cta') || card.querySelector<HTMLElement>('.cta');
+      if (ctaEl && ctaEl.tagName !== 'A') {
+        const ctaLink = document.createElement('a');
+        ctaLink.className = ctaEl.className;
+        ctaLink.href = data.primary_cta_url;
+        ctaLink.textContent = ctaText;
+        ctaLink.setAttribute('aria-label', cardLabel);
+        ctaLink.addEventListener('click', stop);
+        ctaLink.addEventListener('keydown', stop);
+        ctaEl.replaceWith(ctaLink);
+        cleanups.push(() => {
+          ctaLink.removeEventListener('click', stop);
+          ctaLink.removeEventListener('keydown', stop);
+        });
+      }
+
+      const goCard = (e: MouseEvent) => {
+        const target = e.target as HTMLElement | null;
+        if (target && typeof target.closest === 'function' && target.closest('a[href]')) return;
+        window.location.href = data.primary_cta_url;
+      };
+      card.addEventListener('click', goCard);
+      cleanups.push(() => {
+        card.removeEventListener('click', goCard);
+      });
+    } else {
+      const ctaEl = card.querySelector<HTMLElement>('.js-cta') || card.querySelector<HTMLElement>('.cta');
+      if (ctaEl && ctaEl.tagName === 'A') {
+        const span = document.createElement('span');
+        span.className = ctaEl.className;
+        span.textContent = ctaText;
+        ctaEl.replaceWith(span);
+      }
+      const go = (e?: Event) => {
+        const target = e?.target as HTMLElement | null;
+        if (target && typeof target.closest === 'function' && target.closest('a[href]')) return;
+        window.location.href = data.primary_cta_url;
+      };
+      const onKey = (e: KeyboardEvent) => {
+        const target = e?.target as HTMLElement | null;
+        if (target && typeof target.closest === 'function' && target.closest('a[href]')) return;
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); }
+      };
+      card.tabIndex = 0;
+      card.setAttribute('role', 'link');
+      card.setAttribute('aria-label', cardLabel);
+      card.addEventListener('click', go);
+      card.addEventListener('keydown', onKey);
+      cleanups.push(() => {
+        card.removeEventListener('click', go);
+        card.removeEventListener('keydown', onKey);
+      });
+    }
   }
 }
 
-function renderError(msg: string) {
+function hideError() {
   const banner = $('error-banner');
   if (banner) {
-    banner.textContent = msg;
-    banner.classList.remove('hidden');
-    banner.hidden = false;
+    banner.textContent = '';
+    banner.classList.add('hidden');
+    banner.hidden = true;
   }
+}
+
+function hideOnboardingTopicBanner() {
+  const banner = $('onboarding-topic-banner');
+  if (banner) {
+    banner.textContent = '';
+    banner.classList.add('hidden');
+    banner.hidden = true;
+  }
+}
+
+function ensureOnboardingTopicBannerHost(): HTMLElement | null {
+  let banner = $('onboarding-topic-banner');
+  if (banner) return banner;
+  const greeting = document.querySelector('.greeting');
+  if (!greeting || !greeting.parentNode) return null;
+  banner = document.createElement('section');
+  banner.id = 'onboarding-topic-banner';
+  banner.className = 'onboarding-topic-banner hidden';
+  banner.setAttribute('aria-label', 'Gợi ý chủ đề Speaking');
+  banner.hidden = true;
+  greeting.parentNode.insertBefore(banner, greeting);
+  return banner;
+}
+
+function renderOnboardingTopicBanner(
+  topic: NonNullable<ReturnType<typeof readOnboardingTopic>>,
+  onDismiss: () => void,
+) {
+  const banner = ensureOnboardingTopicBannerHost();
+  if (!banner) return;
+  banner.textContent = '';
+
+  const copy = document.createElement('div');
+  copy.className = 'onboarding-topic-banner__copy';
+
+  const eyebrow = document.createElement('p');
+  eyebrow.className = 'onboarding-topic-banner__eyebrow';
+  eyebrow.textContent = topic.title;
+
+  const title = document.createElement('strong');
+  title.className = 'onboarding-topic-banner__title';
+  title.textContent = topic.label;
+
+  const desc = document.createElement('p');
+  desc.className = 'onboarding-topic-banner__desc';
+  desc.textContent = topic.body;
+
+  copy.appendChild(eyebrow);
+  copy.appendChild(title);
+  copy.appendChild(desc);
+
+  const actions = document.createElement('div');
+  actions.className = 'onboarding-topic-banner__actions';
+
+  if (typeof topic.href === 'string' && topic.href.startsWith('/') && !topic.href.startsWith('//')) {
+    const cta = document.createElement('a');
+    cta.className = 'aver-link hero-action-link onboarding-topic-banner__cta';
+    cta.setAttribute('href', topic.href);
+    cta.textContent = topic.ctaLabel;
+    actions.appendChild(cta);
+  }
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'onboarding-topic-banner__close';
+  closeBtn.setAttribute('aria-label', 'Đóng gợi ý chủ đề');
+  closeBtn.textContent = 'Đóng';
+  closeBtn.addEventListener('click', onDismiss);
+  actions.appendChild(closeBtn);
+
+  banner.appendChild(copy);
+  banner.appendChild(actions);
+  banner.classList.remove('hidden');
+  banner.hidden = false;
+}
+
+function renderError(msg: string, onRetry?: () => void) {
+  const banner = $('error-banner');
+  if (!banner) return;
+  banner.textContent = '';
+  const textEl = document.createElement('span');
+  textEl.className = 'error-banner-msg';
+  textEl.textContent = msg;
+  banner.appendChild(textEl);
+  if (onRetry) {
+    const retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.className = 'error-banner-retry';
+    retryBtn.textContent = 'Thử lại';
+    retryBtn.addEventListener('click', () => {
+      retryBtn.disabled = true;
+      onRetry();
+    });
+    banner.appendChild(retryBtn);
+  }
+  banner.classList.remove('hidden');
+  banner.hidden = false;
+}
+
+function restoreStatLoading() {
+  document.querySelectorAll('.value-num, .js-val').forEach((el) => {
+    el.classList.add('is-loading');
+    el.textContent = '…';
+    el.setAttribute('aria-hidden', 'true');
+  });
+  const greet = $('greeting-name');
+  if (greet) {
+    greet.classList.add('is-loading');
+    greet.textContent = '…';
+    greet.setAttribute('aria-hidden', 'true');
+  }
+  const openCountEl = $('skills-open-count');
+  if (openCountEl) openCountEl.textContent = 'Đang kiểm tra…';
+}
+
+function setSkillsOpenMeta(text: string) {
+  const el = $('skills-open-count');
+  if (el) el.textContent = text;
+}
+
+function resetHomeDom() {
+  hideError();
+  hideOnboardingTopicBanner();
+  restoreStatLoading();
+  const strip = $('class-strip') as HTMLElement | null;
+  if (strip) strip.hidden = true;
+  const stripName = $('class-strip-name');
+  if (stripName) stripName.textContent = '—';
+  const stripMeta = $('class-strip-meta');
+  if (stripMeta) stripMeta.textContent = '';
+  const stripTodo = $('class-strip-todo');
+  if (stripTodo) stripTodo.textContent = '—';
+  const stripAlarm = $('class-strip-alarm');
+  if (stripAlarm) stripAlarm.textContent = '';
+  $('mock-hub-grid')?.querySelectorAll('.mock-result-tile').forEach((el) => el.remove());
+  SKILLS_ORDER.forEach((id) => {
+    const card = document.querySelector<HTMLElement>('[data-skill="' + id + '"]');
+    if (!card) return;
+    const meta = (SKILL_META as Record<string, any>)[id] || {};
+    card.removeAttribute('data-locked');
+    card.removeAttribute('data-practice-locked');
+    card.classList.remove('coming-soon', 'skeleton');
+    card.removeAttribute('role');
+    card.removeAttribute('tabindex');
+    card.removeAttribute('aria-label');
+    const sub = card.querySelector('.js-sub');
+    if (sub) sub.textContent = meta.desc || '';
+    const activity = card.querySelector('.js-activity');
+    if (activity) activity.textContent = '—';
+    const ctaEl = card.querySelector<HTMLElement>('.js-cta');
+    if (ctaEl) {
+      if (ctaEl.tagName === 'A') {
+        const span = document.createElement('span');
+        span.className = ctaEl.className;
+        span.textContent = meta.name || '';
+        ctaEl.replaceWith(span);
+      } else {
+        ctaEl.textContent = meta.name || '';
+      }
+    }
+  });
 }
 
 /**
@@ -302,6 +523,7 @@ async function renderMockTiles(api: any, cancelled: () => boolean) {
   if (cancelled()) return;
 
   const sittings = (res && res.sittings) || [];
+  hub.querySelectorAll('.mock-result-tile').forEach((el) => el.remove());
   // Mới công bố trước (endpoint đã xếp mới-nhất-trước).
   sittings.filter((s: any) => s.released).forEach((s: any) => {
     hub.insertAdjacentHTML('beforeend',
@@ -317,7 +539,12 @@ async function renderMockTiles(api: any, cancelled: () => boolean) {
   });
 }
 
-async function loadHome(api: any, cancelled: () => boolean, cleanups: Array<() => void>) {
+async function loadHome(
+  api: any,
+  cancelled: () => boolean,
+  cleanups: Array<() => void>,
+  onRetry: () => void,
+) {
   let data: any;
   let permissions: any = null;
   try {
@@ -341,14 +568,18 @@ async function loadHome(api: any, cancelled: () => boolean, cleanups: Array<() =
     else console.warn('permissions fetch failed:', results[1].reason);
   } catch (err) {
     console.error('home-summary fetch failed:', err);
-    renderError('Không tải được trang chủ. Vui lòng thử lại sau.');
+    renderError('Không tải được trang chủ. Vui lòng thử lại sau.', onRetry);
     clearStatLoading('—');   // dừng nhấp nháy; '—' = không có dữ liệu (không phải số 0 gây hiểu lầm)
+    setSkillsOpenMeta('—');
     return;
   }
   if (!data) return;   // 401 → api.js đã chuyển hướng về login
 
+  hideError();
   renderHero(data);
   SKILLS_ORDER.forEach((id) => renderSkillCard(id, data.skills?.[id], permissions, cleanups));
+  const hasPermissions = Boolean(permissions && typeof permissions === 'object');
+  setSkillsOpenMeta(openSkillsLabel(countOpenSkills(data.skills, permissions), hasPermissions));
   // Ô nào đường render không chạm tới (ví dụ kỹ năng không có formatter) thì
   // cũng không còn đang tải — hiện số 0 thật thay vì nhấp nháy mãi mãi.
   clearStatLoading('0');
@@ -363,10 +594,60 @@ async function loadHome(api: any, cancelled: () => boolean, cleanups: Array<() =
 }
 
 export function HomeBehavior() {
-  const { status } = useAuth();
-  // Đã chạy cho phiên nào. Đổi tài khoản A→B giữ nguyên status 'signed-in' (chỉ
-  // `user` đổi), nên không được dùng cờ "đã init" một lần (review #742).
-  const ranRef = useRef(false);
+  const { status, user } = useAuth();
+  const [retryCount, setRetryCount] = useState(0);
+  const dismissedTopicRef = useRef<string | null>(null);
+  const accountId = status === 'signed-in' ? user?.id || null : null;
+  const isLearnerV2 = useSyncExternalStore(
+    subscribeAuthMeProfile,
+    () => Boolean(accountId) && learnerV2Enabled(getAuthMeProfile(accountId)),
+    () => false,
+  );
+
+  // Synchronously wipe any previous learner's DOM state before paint on account/auth switch.
+  useLayoutEffect(() => () => {
+    resetHomeDom();
+  }, [status, user?.id]);
+
+  // Keep practice shortcut aligned with the caller's actual learner_v2 flag:
+  // v1 users (flag off or unknown) go straight to /speaking rather than
+  // bouncing through /practice's stand-in redirect.
+  useLayoutEffect(() => {
+    const link = $('home-practice-shortcut') as HTMLAnchorElement | null;
+    if (!link) return;
+    if (isLearnerV2) {
+      link.href = '/practice';
+      link.textContent = 'Trung tâm luyện tập →';
+    } else {
+      link.href = '/speaking';
+      link.textContent = 'Luyện Speaking →';
+    }
+  }, [isLearnerV2]);
+
+  // Đọc an toàn ?first_topic= từ /onboarding để hiện banner gợi ý /speaking.
+  useEffect(() => {
+    if (status !== 'signed-in') {
+      hideOnboardingTopicBanner();
+      return;
+    }
+    const topic = readOnboardingTopic(window.location.search);
+    const scopeKey = topic ? `${user?.id || ''}:${topic.key}` : null;
+    if (!topic || (scopeKey && dismissedTopicRef.current === scopeKey)) {
+      hideOnboardingTopicBanner();
+      return;
+    }
+    renderOnboardingTopicBanner(topic, () => {
+      dismissedTopicRef.current = scopeKey;
+      hideOnboardingTopicBanner();
+      if (typeof window.history?.replaceState === 'function') {
+        const nextUrl = withoutFirstTopicUrl(window.location.pathname, window.location.search, window.location.hash);
+        window.history.replaceState(window.history.state, '', nextUrl);
+      }
+    });
+    return () => {
+      hideOnboardingTopicBanner();
+    };
+  }, [status, user?.id]);
 
   // Cổng fail-closed (ADR-011): đăng xuất — kể cả refresh hỏng hay bfcache khôi
   // phục sau khi đã thoát — rời trang bằng replace() để nút Back không dựng lại
@@ -377,12 +658,17 @@ export function HomeBehavior() {
   }, [status]);
 
   useEffect(() => {
-    if (status !== 'signed-in' || ranRef.current) return;
-    ranRef.current = true;
+    if (status !== 'signed-in') return;
 
     let dead = false;
     const cancelled = () => dead;
     const cleanups: Array<() => void> = [];
+    const onRetry = () => {
+      if (dead) return;
+      hideError();
+      restoreStatLoading();
+      setRetryCount((n) => n + 1);
+    };
 
     (async () => {
       // `api.js` nạp bằng defer nên effect có thể chạy trước nó. Legacy lặp
@@ -394,8 +680,9 @@ export function HomeBehavior() {
       );
       if (dead) return;
       if (!ok) {
-        renderError('Không tải được trang chủ. Vui lòng thử lại sau.');
+        renderError('Không tải được trang chủ. Vui lòng thử lại sau.', onRetry);
         clearStatLoading('—');
+        setSkillsOpenMeta('—');
         return;
       }
       const api = (window as any).api;
@@ -404,14 +691,14 @@ export function HomeBehavior() {
       // một lỗi ở đó cướp mất đường duy nhất tới trang lớp của học viên.
       loadClassStrip(api, cancelled);
       renderMockTiles(api, cancelled);
-      await loadHome(api, cancelled, cleanups);
+      await loadHome(api, cancelled, cleanups, onRetry);
     })();
 
     return () => {
       dead = true;
       cleanups.forEach((fn) => fn());
     };
-  }, [status]);
+  }, [status, user?.id, retryCount]);
 
   return null;
 }

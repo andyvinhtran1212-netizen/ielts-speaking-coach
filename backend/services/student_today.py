@@ -23,9 +23,10 @@ import asyncio
 import logging
 import math
 import re
+import threading
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
@@ -392,8 +393,72 @@ def _trial_today_left_for(user_id: str) -> Optional[int]:   # TRIALCAP-0080
     return None
 
 
-def _repeat_error_for(user_id: str) -> Optional[Dict[str, Any]]:  # GOI-12 error book
-    return None
+_today_thread = threading.local()
+
+
+def _run_with_today_context(db: Any, now: datetime, fn: Callable[[], Any]) -> Any:
+    prev_db = getattr(_today_thread, "db", None)
+    prev_now = getattr(_today_thread, "now", None)
+    _today_thread.db = db
+    _today_thread.now = now
+    try:
+        return fn()
+    finally:
+        _today_thread.db = prev_db
+        _today_thread.now = prev_now
+
+
+def _repeat_error_for(user_id: str) -> Optional[Dict[str, Any]]:  # GOI-12 / G12-A1
+    from services import grammar_weak_areas
+    from services.grammar_content import grammar_service
+
+    db = getattr(_today_thread, "db", None)
+    if db is None:
+        from database import supabase_admin as db
+    now = getattr(_today_thread, "now", None) or datetime.now(timezone.utc)
+    areas, rec_rows = grammar_weak_areas.load_weak_areas_for_user(
+        db, user_id, now=now, get_article=grammar_service.get_article_by_slug, practice_db=db,
+    )
+    if not areas:
+        return None
+    top = areas[0]
+    slug = str(top.get("tag") or "").strip()
+    article = grammar_service.get_article_by_slug(slug) if slug else None
+    if not article:
+        return None
+    category = str(article.get("category") or top.get("category") or "").strip()
+    review_href = (
+        f"/grammar/{quote(category, safe='')}/{quote(slug, safe='')}"
+        if category and slug
+        else None
+    )
+    remaining = max(0, int(top["occurrence_count"]))
+    since = (now - timedelta(days=grammar_weak_areas.WINDOW_DAYS)).isoformat()
+    completed_sess_ids: set[str] = set()
+    try:
+        sess_rows = (
+            db.table("sessions")
+            .select("id")
+            .eq("user_id", user_id)
+            .eq("status", "completed")
+            .gte("completed_at", since)
+            .execute()
+        ).data or []
+        completed_sess_ids.update(r["id"] for r in sess_rows if r.get("id"))
+    except Exception:  # noqa: BLE001 — fall back to recommendation session count
+        pass
+    error_count, total_count = grammar_weak_areas.recent_session_ratio(
+        rec_rows, slug, remaining, completed_sess_ids,
+    )
+    if not error_count:
+        return None
+    return {
+        "label": str(article.get("title") or top.get("label_vi") or slug),
+        "count": error_count,
+        "of": total_count,
+        "review_href": review_href,
+        "total_errors": len(areas),
+    }
 
 
 def _format_next_lesson(found: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -541,6 +606,9 @@ async def get_today_concurrent(
             "resume": lambda: build_resume(make_sb(), user_id, now),
             "new_results": lambda: build_new_results(make_sb(), user_id, now),
             "course_state": lambda: _course_state_for(user_id),
+            "repeat_error": lambda: _run_with_today_context(
+                make_sb(), now, lambda: _safe_repeat_error(user_id),
+            ),
         })
     outcomes = await asyncio.gather(*(asyncio.to_thread(fn) for fn in parts.values()),
                                     return_exceptions=True)
@@ -620,7 +688,7 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
         "goal": take("goal", None),
         "new_results": new["new_results"],
         "new_results_cursor": new["new_results_cursor"],
-        "repeat_error": _safe_repeat_error(user_id),
+        "repeat_error": results.get("repeat_error") if isinstance(results.get("repeat_error"), dict) else None,
         "trial_today_left": _trial_today_left_for(user_id) if state == "no_course" else None,
         "open_surveys": _open_surveys_for(user_id),
         "mock_exams": _mock_exams_for(user_id),

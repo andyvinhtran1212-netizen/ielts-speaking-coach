@@ -97,3 +97,26 @@ export type StudentOption = {
 
 export type Banner = null | { kind: 'success' | 'error'; text: string };
 export type DetailTab = 'roster' | 'progress' | 'lessons' | 'homework';
+
+export type RepeatErrorStudent = {
+  ref: string;
+  student_id: string;
+  name: string;
+  count: number;
+  of: number;
+};
+
+export type RepeatErrorItem = {
+  slug: string;
+  title: string;
+  category: string;
+  grammar_href: string | null;
+  student_count: number;
+  students: RepeatErrorStudent[];
+};
+
+export type RepeatErrorsPayload = {
+  cohort_id: string;
+  window_days: number;
+  items: RepeatErrorItem[];
+};

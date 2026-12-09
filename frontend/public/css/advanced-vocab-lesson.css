@@ -125,6 +125,8 @@ body.fcs-page { background: var(--av-surface-page); color: var(--av-text-primary
 .avx-band strong { color: var(--av-primary); }
 .avx-band p { margin: 0; line-height: 1.65; }
 .avx-band span { grid-column: 2; color: var(--av-text-muted); font-size: 12px; font-style: italic; }
+.avx-stage-actions { display: flex; flex-wrap: wrap; gap: var(--av-space-3); margin-top: var(--av-space-6); }
+.avx-stage-actions .av-button { min-height: 44px; }
 
 @media (max-width: 900px) {
   .avx-stage-nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -153,6 +155,8 @@ body.fcs-page { background: var(--av-surface-page); color: var(--av-text-primary
   .avx-rewrite-item { grid-template-columns: 1fr; }
   .avx-rewrite-item > .av-input { grid-column: 1; }
   .avx-rewrite-feedback { grid-column: 1; }
+  .avx-stage-actions { flex-direction: column; }
+  .avx-stage-actions .av-button { width: 100%; justify-content: center; }
 }
 @media (prefers-reduced-motion: reduce) {
   .avx-state.is-loading > span { animation: none; }

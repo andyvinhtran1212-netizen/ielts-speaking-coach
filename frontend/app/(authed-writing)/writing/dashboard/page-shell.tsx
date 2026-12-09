@@ -104,6 +104,7 @@ export function WritingShell() {
               <button id="tab-essays" type="button" className="tab-btn">
                 📝 Bài đã nộp
                 <span id="essays-count" className="ml-1 text-xs text-gray-500"></span>
+                <span id="essays-new-badge" className="essay-new-badge ml-1 hidden"></span>
               </button>
               <button id="tab-tips" type="button" className="tab-btn">
                 💡 Mẹo viết
@@ -137,6 +138,12 @@ export function WritingShell() {
               <div className="wd-empty__icon" aria-hidden="true">📋</div>
               <p className="wd-empty__title">Bạn chưa có bài giao nào</p>
               <p className="wd-empty__hint">Khi giáo viên giao đề, bạn sẽ thấy ở đây.</p>
+              <div className="wd-empty__actions">
+                <button id="assignments-empty-prompt-bank" type="button" className="btn-primary hidden" hidden>
+                  Chọn từ Kho đề
+                </button>
+                <a className="btn-secondary" href="/grammar">Ôn Grammar Wiki</a>
+              </div>
             </div>
           </section>
 
@@ -242,6 +249,7 @@ export function WritingShell() {
             </nav>
             <div id="pb-list" className="space-y-3"></div>
           </section>
+          <div id="writing-delivered-notice" className="wd-submit-notice wd-delivered-notice is-success hidden" role="status"></div>
         </div>
       </main>
 

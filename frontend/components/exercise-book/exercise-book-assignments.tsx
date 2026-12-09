@@ -69,8 +69,8 @@ function AssignmentCard({ assignment, now, embedded }: { assignment: LearnerAssi
     <section className={embedded ? styles.assignmentCard : 'programme-result'} aria-label={assignment.title}>
       <h2 className={embedded ? styles.assignmentTitle : undefined}>{assignment.title}</h2>
       <p className={embedded ? styles.metaText : undefined}>Hạn nộp: {formatVnTime(assignment.due_at)}{pastDue ? ' · đã quá hạn' : ''}</p>
-      <p className={embedded ? styles.metaText : undefined}>Đã nộp {done}/{countable.length} activity</p>
-      <progress className={embedded ? styles.progress : undefined} value={done} max={Math.max(countable.length, 1)} aria-label={`Đã nộp ${done} trên ${countable.length} activity`} />
+      <p className={embedded ? styles.metaText : undefined}>Đã nộp {done}/{countable.length} bài tập</p>
+      <progress className={embedded ? styles.progress : undefined} value={done} max={Math.max(countable.length, 1)} aria-label={`Đã nộp ${done} trên ${countable.length} bài tập`} />
       <ol className={embedded ? styles.activityList : undefined} style={embedded ? undefined : { listStyle: 'none', padding: 0 }}>
         {[...assignment.activities].sort((left, right) => left.position - right.position).map((activity) => (
           <ActivityRow key={activity.activity_id} activity={activity} pastDue={pastDue} embedded={embedded} />

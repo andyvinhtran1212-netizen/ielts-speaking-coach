@@ -118,6 +118,7 @@ def test_whisper_transcribe_audio_blocks_retired_snapshot_without_calling_openai
 # ── tts_audio.py async + sync wiring ─────────────────────────────────────────
 
 def test_tts_audio_synthesize_mp3_warns_day_before_and_blocks_on_retirement(monkeypatch, caplog):
+    monkeypatch.setattr(tts_audio.settings, "QUESTION_TTS_ENGINE", "openai_tts1")
     monkeypatch.setattr(tts_audio.settings, "OPENAI_API_KEY", "sk-test")
     create = AsyncMock(return_value=SimpleNamespace(content=b"MP3DATA"))
     fake_openai = SimpleNamespace(AsyncOpenAI=lambda **_kw: SimpleNamespace(
@@ -154,6 +155,9 @@ def test_tts_audio_sync_blocks_on_retirement_without_calling_openai(monkeypatch)
 # ── POST /tts router (503 vs 502) ────────────────────────────────────────────
 
 def test_tts_route_returns_503_when_model_retired(monkeypatch):
+    monkeypatch.setattr(tts_router.settings, "QUESTION_TTS_ENGINE", "openai_tts1")
+    monkeypatch.setattr(tts_audio.settings, "QUESTION_TTS_ENGINE", "openai_tts1")
+
     async def _user(_a):
         return {"id": "u1"}
 
@@ -161,6 +165,7 @@ def test_tts_route_returns_503_when_model_retired(monkeypatch):
     monkeypatch.setattr(tts_router.activation_gate, "ensure_account_active", lambda _u: None)
     monkeypatch.setattr(tts_router, "require_speaking_entitlement", lambda _u, _s: None)
     monkeypatch.setattr(tts_router, "_count_tts_today", lambda _u: 0)
+    monkeypatch.setattr(tts_router, "_resolve_db_question_text", lambda _u, _q, _s: "Read aloud")
     monkeypatch.setattr(tts_router.settings, "OPENAI_API_KEY", "sk-test")
     monkeypatch.setattr(tts_audio.settings, "OPENAI_API_KEY", "sk-test")
     monkeypatch.setattr(tts_router, "synthesize_mp3", tts_audio.synthesize_mp3)
@@ -176,7 +181,14 @@ def test_tts_route_returns_503_when_model_retired(monkeypatch):
     _freeze_utc(monkeypatch, 2027, 1, 6, 0)
 
     with pytest.raises(HTTPException) as ei:
-        asyncio.run(tts_router.text_to_speech(tts_router.TTSRequest(text="Read aloud", voice="nova"), authorization="Bearer x"))
+        asyncio.run(tts_router.text_to_speech(
+            tts_router.TTSRequest(
+                question_id="55555555-5555-4555-8555-555555555555",
+                text="Read aloud",
+                voice="nova",
+            ),
+            authorization="Bearer x",
+        ))
     assert ei.value.status_code == 503
     create.assert_not_called()
 

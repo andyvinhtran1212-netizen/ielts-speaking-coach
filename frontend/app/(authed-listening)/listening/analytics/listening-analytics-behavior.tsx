@@ -50,6 +50,7 @@ interface RecentAttempt {
   scoreText: string;
   perfect: boolean;
   reportOnly: boolean;
+  reviewHref: string | null;
 }
 
 interface ReportOnlyMetric {
@@ -130,12 +131,13 @@ function normalizeAnalytics(payload: unknown): AnalyticsData {
   const rawRecent = Array.isArray(root.recent_attempts) ? root.recent_attempts : [];
   const recentAttempts = rawRecent.map((value, index) => {
     const raw = objectValue(value);
+    const attemptId = textValue(raw.id);
     const type = textValue(raw.type);
     const accuracy = finiteNumber(raw.accuracy);
     const status = textValue(raw.status);
     const reportOnly = textValue(raw.scoring_policy) === 'report_only' || type === 'programme';
     return {
-      key: `${textValue(raw.id) || textValue(raw.test_id) || 'attempt'}-${index}`,
+      key: `${attemptId || textValue(raw.test_id) || 'attempt'}-${index}`,
       title: textValue(raw.title) || (isModeKey(type) ? MODE_LABELS[type] : type),
       date: textValue(raw.created_at).slice(0, 10),
       scoreText: reportOnly
@@ -145,6 +147,9 @@ function normalizeAnalytics(payload: unknown): AnalyticsData {
         : `${Math.round(accuracy * 100)}%`,
       perfect: accuracy === 1,
       reportOnly,
+      reviewHref: !reportOnly && status === 'submitted' && attemptId
+        ? `/listening/review?attempt_id=${encodeURIComponent(attemptId)}`
+        : null,
     };
   });
 
@@ -220,9 +225,9 @@ function AnalyticsSurface({ data }: { data: AnalyticsData }) {
       {data.weakestMode && (
         <div className="weakest-banner" id="weakest-banner">
           <div>
-            <span>Dạng cần luyện thêm</span>
+            <span>Loại bài cần luyện thêm</span>
             <strong>{MODE_LABELS[data.weakestMode]}</strong>
-            <p>Đây là dạng có điểm thấp nhất trong khoảng đang xem. Bắt đầu với một phiên ngắn để cải thiện đúng điểm yếu.</p>
+            <p>Đây là loại bài có điểm trung bình thấp nhất trong khoảng đang xem. Luyện thêm ở mục này để cải thiện kết quả chung.</p>
           </div>
           <a href={MODE_ACTIONS[data.weakestMode].href}>{MODE_ACTIONS[data.weakestMode].label} <span aria-hidden="true">→</span></a>
         </div>
@@ -247,7 +252,7 @@ function AnalyticsSurface({ data }: { data: AnalyticsData }) {
       </section>
 
       <section className="section-card report-only-panel" aria-labelledby="report-only-heading">
-        <div className="analytics-section-head"><div><p>Luyện tập</p><h2 id="report-only-heading">Hoạt động luyện theo bài</h2></div><span>Không cộng vào điểm trung bình hoặc dạng yếu nhất</span></div>
+        <div className="analytics-section-head"><div><p>Luyện tập</p><h2 id="report-only-heading">Hoạt động luyện theo bài</h2></div><span>Không cộng vào điểm trung bình hoặc loại bài yếu nhất</span></div>
         <div className="report-only-grid">
           <div><strong>{data.reportOnly.attemptsCount}</strong><span>Lượt bắt đầu</span></div>
           <div><strong>{data.reportOnly.completedCount}</strong><span>Lượt hoàn thành (tất cả)</span></div>
@@ -258,11 +263,11 @@ function AnalyticsSurface({ data }: { data: AnalyticsData }) {
       </section>
 
       <section className="section-card">
-        <div className="analytics-section-head"><div><p>So sánh</p><h2>Theo dạng bài</h2></div></div>
+        <div className="analytics-section-head"><div><p>So sánh</p><h2>Theo loại bài</h2></div></div>
         <table className="mode-table">
           <thead>
             <tr>
-              <th>Dạng</th>
+              <th>Loại bài</th>
               <th className="num">Số bài</th>
               <th className="num">Đúng TB</th>
               <th className="num">Hoàn thành</th>
@@ -273,7 +278,7 @@ function AnalyticsSurface({ data }: { data: AnalyticsData }) {
               const metric = data.byMode[mode];
               return (
                 <tr data-mode={mode} key={mode}>
-                  <td data-label="Dạng">{MODE_LABELS[mode]}</td>
+                  <td data-label="Loại bài">{MODE_LABELS[mode]}</td>
                   <td className="num" data-label="Số bài">{metric.count}</td>
                   <td className="num" data-label="Đúng TB">{percent(metric.avgScore)}</td>
                   <td className="num" data-label="Hoàn thành">{percent(metric.completion)}</td>
@@ -315,7 +320,11 @@ function AnalyticsSurface({ data }: { data: AnalyticsData }) {
         <ul className="recent-list" id="recent-list">
           {data.recentAttempts.map((attempt) => (
             <li key={attempt.key}>
-              <span className="recent-mode">{attempt.title}</span>
+              {attempt.reviewHref ? (
+                <a className="recent-mode" href={attempt.reviewHref}>{attempt.title}</a>
+              ) : (
+                <span className="recent-mode">{attempt.title}</span>
+              )}
               <span className="recent-date">
                 {attempt.date}
               </span>
@@ -403,7 +412,7 @@ function ListeningAnalyticsDashboard({ accountKey }: { accountKey: string | null
         <div className="empty-state" id="state-empty" role="status">
           <p><strong>Chưa có dữ liệu luyện tập trong khoảng này.</strong></p>
           <p>Bắt đầu một bài nghe để thấy thống kê.</p>
-          <a href="/listening/ielts">Bắt đầu luyện nghe</a>
+          <a href="/listening">Bắt đầu luyện nghe</a>
         </div>
       )}
       {state.status === 'error' && (
