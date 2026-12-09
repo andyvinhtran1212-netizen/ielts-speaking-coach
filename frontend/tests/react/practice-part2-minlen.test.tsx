@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -140,21 +138,57 @@ describe('SPK-P2-MINLEN-1 — Part 2 UI rendering outside exam room', () => {
     ]);
   });
 
-  it('uses existing Aver surface, border, and overlay tokens on .practice-p2-dialog styles across light and dark themes', () => {
-    const cssRoot = path.resolve(process.cwd(), 'public/css');
-    const practiceCss = fs.readFileSync(path.join(cssRoot, 'practice.css'), 'utf8');
-    const tokensCss = fs.readFileSync(path.join(cssRoot, 'aver-design/tokens.css'), 'utf8');
+  it('renders accessible .practice-p2-dialog modal structure/classes and handles cancel, backdrop click, and close cleanly', () => {
+    const confirmP2EarlyStop = vi.fn();
+    (window as any).PracticeApp = { confirmP2EarlyStop };
 
-    const dialogStart = practiceCss.indexOf('.practice-p2-dialog');
-    expect(dialogStart).toBeGreaterThan(-1);
-    const dialogBlock = practiceCss.slice(dialogStart);
-    expect(dialogBlock).toContain('var(--av-surface-overlay)');
-    expect(dialogBlock).toContain('var(--av-surface-card)');
-    expect(dialogBlock).toContain('var(--av-border-default)');
+    const { controller } = renderShell('p2c');
+    act(() => {
+      controller.updateView('part2', {
+        earlyStopDialogVisible: true,
+        earlyStopSpokenText: '1 phút 08 giây',
+        earlyStopMinText: '1 phút 20 giây',
+      });
+    });
 
-    for (const token of ['--av-surface-overlay:', '--av-surface-card:', '--av-border-default:']) {
-      const occurrences = tokensCss.split(token).length - 1;
-      expect(occurrences).toBeGreaterThanOrEqual(2);
-    }
+    const dialog = screen.getByRole('alertdialog') as HTMLDialogElement;
+    expect(dialog.tagName).toBe('DIALOG');
+    expect(dialog.classList.contains('practice-p2-dialog')).toBe(true);
+    expect(dialog.hasAttribute('open')).toBe(true);
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+
+    const titleId = dialog.getAttribute('aria-labelledby');
+    const bodyId = dialog.getAttribute('aria-describedby');
+    expect(titleId).toBeTruthy();
+    expect(bodyId).toBeTruthy();
+    const titleEl = document.getElementById(titleId!);
+    const bodyEl = document.getElementById(bodyId!);
+    expect(titleEl?.classList.contains('practice-p2-dialog__title')).toBe(true);
+    expect(bodyEl?.classList.contains('practice-p2-dialog__body')).toBe(true);
+    expect(dialog.querySelector('.practice-p2-dialog__panel')).not.toBeNull();
+
+    const continueBtn = within(dialog).getByRole('button', { name: 'Nói tiếp' });
+    const stopBtn = within(dialog).getByRole('button', { name: 'Dừng và làm lại' });
+    expect(continueBtn.getAttribute('type')).toBe('button');
+    expect(continueBtn.classList.contains('btn-primary')).toBe(true);
+    expect(continueBtn.classList.contains('practice-p2-dialog__btn')).toBe(true);
+    expect(stopBtn.getAttribute('type')).toBe('button');
+    expect(stopBtn.classList.contains('btn-ghost')).toBe(true);
+    expect(stopBtn.classList.contains('practice-p2-dialog__btn')).toBe(true);
+
+    // Backdrop click on dialog element itself triggers safe continue; clicking inside panel does not.
+    fireEvent.click(dialog.querySelector('.practice-p2-dialog__panel')!);
+    expect(confirmP2EarlyStop).not.toHaveBeenCalled();
+
+    fireEvent.click(dialog);
+    const cancelEv = new Event('cancel', { cancelable: true });
+    dialog.dispatchEvent(cancelEv);
+    expect(cancelEv.defaultPrevented).toBe(true);
+    expect(confirmP2EarlyStop.mock.calls).toEqual([[false], [false]]);
+
+    act(() => {
+      controller.updateView('part2', { earlyStopDialogVisible: false });
+    });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 });
