@@ -86,6 +86,7 @@
 
 .body { min-width: 0; }
 .article { scroll-margin-top: var(--av2-space-9); }
+.anchor { display: block; scroll-margin-top: var(--av2-space-9); }
 .article + .article { margin-top: var(--av2-space-11); }
 .about {
   margin: var(--av2-space-4) 0 0;

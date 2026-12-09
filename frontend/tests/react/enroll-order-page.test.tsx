@@ -9,6 +9,7 @@ const auth = vi.hoisted(() => ({
 vi.mock('client-only', () => ({}));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth.value }));
 
+import * as learnerSections from '@/components/ui/shell/learner-sections';
 import { EnrollOrderPage, POLL_LIMIT_MS, POLL_MS } from '@/app/(authed-v2-enroll)/enroll/[orderCode]/enroll-order-page';
 
 const CODE = 'AVER-ABC234';
@@ -352,6 +353,35 @@ describe('/enroll/[orderCode] screen 5 (expired, cancelled)', () => {
     expect(screen.getByText(/Admin đã huỷ đơn này lúc 12:00, ngày 27\/11\/2026/)).toBeTruthy();
     expect(screen.getByText('Không thấy khoản chuyển sau hạn bổ sung.')).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/Bạn đã bấm/);
+  });
+});
+
+describe('/enroll/[orderCode] support CTA (S-057)', () => {
+  it.each([
+    'awaiting_transfer',
+    'transfer_reported',
+    'needs_info',
+    'confirmed',
+    'expired',
+    'cancelled',
+  ] as const)('renders "Hỏi về đơn này" pointing to /contact in status %s', async (status) => {
+    current = order({ status, transfer: status === 'confirmed' ? null : order().transfer });
+    await mount();
+    expect(screen.getByRole('link', { name: 'Hỏi về đơn này' }).getAttribute('href')).toBe('/contact');
+  });
+
+  it('hides "Hỏi về đơn này" when liveHref("/contact") returns null', async () => {
+    const originalLiveHref = learnerSections.liveHref;
+    const spy = vi.spyOn(learnerSections, 'liveHref').mockImplementation((link) => (
+      link.href === '/contact' ? null : originalLiveHref(link)
+    ));
+    try {
+      await mount();
+      expect(spy).toHaveBeenCalledWith({ href: '/contact', today: null });
+      expect(screen.queryByRole('link', { name: 'Hỏi về đơn này' })).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

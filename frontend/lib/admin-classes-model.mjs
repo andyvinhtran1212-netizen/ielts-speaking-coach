@@ -77,13 +77,55 @@ export function selectCohorts(cohorts, filters = {}) {
   const status = text(filters.status) || 'all';
   const courseId = text(filters.courseId);
   const search = foldVietnamese(text(filters.search).trim());
+  const metering = text(filters.metering);
+  const legacyIds = filters.legacyCohortIds instanceof Set
+    ? filters.legacyCohortIds
+    : Array.isArray(filters.legacyCohortIds)
+      ? new Set(filters.legacyCohortIds)
+      : null;
   return (Array.isArray(cohorts) ? cohorts : []).filter((cohort) => {
     if (status === 'active' && !cohort.is_active) return false;
     if (status === 'archived' && cohort.is_active) return false;
     if (courseId && cohort.course_id !== courseId) return false;
+    if (metering === 'legacy') {
+      if (!legacyIds || !legacyIds.has(cohort.id)) return false;
+    }
     if (!search) return true;
     return foldVietnamese(`${cohort.name || ''} ${cohort.code_prefix || ''}`).includes(search);
   });
+}
+
+export function parseClassesMeteringFilter(search = '') {
+  const raw = text(search).replace(/^\?/, '');
+  if (!raw) return 'all';
+  const value = new URLSearchParams(raw).get('metering');
+  return typeof value === 'string' && value.trim().toLowerCase() === 'legacy' ? 'legacy' : 'all';
+}
+
+export function normalizePendingLegacyPayload(value) {
+  const payload = object(value);
+  if (!Array.isArray(payload.items)) return null;
+  const items = [];
+  const ids = new Set();
+  /** @type {Record<string, number>} */
+  const pendingByCohortId = {};
+  for (const raw of payload.items) {
+    const item = object(raw);
+    const cohortId = text(item.cohort_id).trim();
+    if (!cohortId || ids.has(cohortId)) continue;
+    ids.add(cohortId);
+    const pendingMembers = nullableCount(item.pending_members);
+    const members = nullableCount(item.members);
+    items.push({
+      cohort_id: cohortId,
+      cohort_name: nullableText(item.cohort_name),
+      course_code: nullableText(item.course_code),
+      members,
+      pending_members: pendingMembers,
+    });
+    if (pendingMembers != null) pendingByCohortId[cohortId] = pendingMembers;
+  }
+  return { items, ids, pendingByCohortId };
 }
 
 export function cohortSummary(cohorts, rollupFailed = false) {

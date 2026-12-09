@@ -58,7 +58,7 @@ it('keeps navigation and the learning action before truthful metrics', async () 
 
 it('hides prior account data immediately while the next account read is pending', async () => {
   let resolveB: (value: unknown) => void = () => {};
-  api(url => url.includes('home-summary') ? Promise.resolve({}) : mocks.auth.user?.id === 'learner-a' ? Promise.resolve(catalog) : new Promise(resolve => { resolveB = resolve; }));
+  api(url => url.includes('vocabulary-sets') ? (mocks.auth.user?.id === 'learner-a' ? Promise.resolve(catalog) : new Promise(resolve => { resolveB = resolve; })) : Promise.resolve({}));
   const view = render(<VocabularyHubBehavior />);
   await screen.findByRole('link', { name: 'C2 · Education' });
   mocks.auth.user = { id: 'learner-b' }; view.rerender(<VocabularyHubBehavior />);
