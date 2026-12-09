@@ -3836,7 +3836,7 @@
   }
 
   function _handleP2RecordedBlob(blob, elapsed) {
-    if (_p2DiscardRequested) {
+    if (typeof _p2DiscardRequested !== 'undefined' && _p2DiscardRequested) {
       _p2DiscardRequested = false;
       return;
     }
