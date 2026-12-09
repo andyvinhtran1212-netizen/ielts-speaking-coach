@@ -65,7 +65,13 @@ function resolveCssValue(value, tokenMap, seen = new Set()) {
   const renderNode = (node) => {
     if (isFunctionNode(node)) {
       if (node.getName().toLowerCase() !== 'var') {
-        return `${node.getName()}(${node.value.map(renderNode).join('')})`;
+        const renderedArgs = [];
+        for (const child of node.value) {
+          const out = renderNode(child);
+          if (out === null) return null;
+          renderedArgs.push(out);
+        }
+        return `${node.getName()}(${renderedArgs.join('')})`;
       }
       const { name, hasFallback, fallback } = parseVarCall(node);
       const rawToken = tokenMap.get(name);
@@ -103,6 +109,7 @@ describe('K-D52-S081 button token fallbacks on v1/v2 routes', async () => {
   const buttonRoot = postcss.parse(buttonCssText, { from: BUTTON_CSS_PATH });
   const av1Tokens = collectThemeTokens(postcss.parse(av1Text, { from: AV1_TOKENS_PATH }));
   const av2Tokens = collectThemeTokens(postcss.parse(av2Text, { from: AV2_TOKENS_PATH }), ['.av2-root']);
+  const av2DefinedKeys = new Set(av2Tokens.light.keys());
   av2Tokens.light.set('--av2-ff-sans', "'Plus Jakarta Sans'");
   av2Tokens.dark.set('--av2-ff-sans', "'Plus Jakarta Sans'");
 
@@ -121,8 +128,9 @@ describe('K-D52-S081 button token fallbacks on v1/v2 routes', async () => {
     });
   });
 
-  test('every var(--av2-*) has a fallback and every --av-* fallback exists in aver-design/tokens.css', () => {
+  test('every var(--av2-*) has a fallback and exists in styles/av2/tokens.css, and every --av-* fallback exists in aver-design/tokens.css', () => {
     const usedAv1 = new Set();
+    const usedAv2 = new Set();
     buttonRoot.walkDecls((decl) => {
       const nodes = parseListOfComponentValues(tokenize({ css: decl.value }));
       walk(nodes, (entry) => {
@@ -131,11 +139,17 @@ describe('K-D52-S081 button token fallbacks on v1/v2 routes', async () => {
         const { name, hasFallback } = parseVarCall(node);
         if (name.startsWith('--av2-')) {
           assert.ok(hasFallback, `bare ${name} without fallback in ${decl.prop}`);
+          usedAv2.add(name);
         } else if (name.startsWith('--av-')) {
           usedAv1.add(name);
         }
       });
     });
+
+    assert.ok(usedAv2.size > 0, 'expected --av2-* tokens in button.module.css');
+    for (const token of usedAv2) {
+      assert.ok(av2DefinedKeys.has(token), `missing av2 token definition ${token} in styles/av2/tokens.css`);
+    }
 
     assert.ok(usedAv1.size > 0, 'expected --av-* fallbacks in button.module.css');
     for (const token of usedAv1) {
@@ -191,6 +205,24 @@ describe('K-D52-S081 button token fallbacks on v1/v2 routes', async () => {
         resolvedByCtx.v1Dark.get(key),
         `expected light/dark v1 fallback shift for ${key}`,
       );
+      assert.notEqual(
+        resolvedByCtx.v2Light.get(key),
+        resolvedByCtx.v2Dark.get(key),
+        `expected light/dark v2 token shift for ${key}`,
+      );
     }
+
+    assert.equal(resolvedByCtx.v2Light.get('.primary|background'), '#1A3561');
+    assert.equal(resolvedByCtx.v2Dark.get('.primary|background'), '#A3B8DF');
+    assert.equal(resolvedByCtx.v2Light.get('.primary|color'), '#FFFFFF');
+    assert.equal(resolvedByCtx.v2Dark.get('.primary|color'), '#1C1A16');
+    assert.equal(resolvedByCtx.v2Light.get('.secondary|background'), '#FFFFFF');
+    assert.equal(resolvedByCtx.v2Dark.get('.secondary|background'), '#24211C');
+    assert.equal(resolvedByCtx.v2Light.get('.secondary|color'), '#1B1A17');
+    assert.equal(resolvedByCtx.v2Dark.get('.secondary|color'), '#EDE6D6');
+    assert.equal(resolvedByCtx.v2Light.get('.danger|color'), '#9B1C1C');
+    assert.equal(resolvedByCtx.v2Dark.get('.danger|color'), '#F2958B');
+    assert.equal(resolvedByCtx.v2Light.get(".button[data-demo-state='focus']|outline"), '3px solid #1B1A17');
+    assert.equal(resolvedByCtx.v2Dark.get(".button[data-demo-state='focus']|outline"), '3px solid #EDE6D6');
   });
 });
