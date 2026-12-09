@@ -477,4 +477,22 @@ describe('bản rút gọn khi chưa đạt', () => {
     assert.match(lockedEmpty, /60%/);
     assert.doesNotMatch(lockedEmpty, /cr-review-list/);
   });
+
+  test('K-D52-S052: mặt học viên gắn link Grammar Wiki & quiz cho trục yếu, kể cả khi bị khoá đáp án', () => {
+    const html = renderReport(lockedData, {
+      learner: true,
+      verdict: { pct: 25, passed: false },
+    });
+    assert.match(html, /href="\/grammar\/search\?q=chia%20%C4%91%E1%BB%99ng%20t%E1%BB%AB"/);
+    assert.match(html, /href="\/grammar\/exercises"/);
+    assert.doesNotMatch(renderReport(lockedData), /cr-axis__actions/);
+
+    const passedWithMistake = renderReport(data([
+      Q({ is_correct: false }),
+      Q({ is_correct: true, picked: 0, picked_text: 'A' }),
+    ]), { learner: true, verdict: { passed: true, pct: 50 } });
+    assert.match(passedWithMistake, /cr-review-next/);
+    assert.match(passedWithMistake, /href="\/grammar"/);
+    assert.match(passedWithMistake, /href="\/grammar\/exercises"/);
+  });
 });

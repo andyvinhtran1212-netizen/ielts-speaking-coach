@@ -8,6 +8,7 @@ import type { ApiGetJson, ApiPostJson } from '@/lib/openapi-contract';
 import type { components } from '@/types/api';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { GrammarLessonFeedback, GrammarText, type GrammarLessonQuestion } from '@/components/grammar-lesson-feedback';
+import { grammarLessonLabel, grammarQuestionFormatLabel } from '@/lib/learning-labels.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
 type Lesson = ApiGetJson<'/api/grammar/lessons/items/{item_id}'>;
@@ -110,12 +111,20 @@ export function AssignedGrammarLesson() {
 
   const article = lesson.article;
   const articleHref = article ? `/grammar/${encodeURIComponent(article.category)}/${encodeURIComponent(article.slug)}` : null;
+  const wikiSearchQuery = (lesson.title || lesson.focus || '').trim();
+  const wikiReviewHref = articleHref || (wikiSearchQuery ? `/grammar/search?q=${encodeURIComponent(wikiSearchQuery)}` : '/grammar');
+  const wikiReviewLabel = articleHref
+    ? `Ôn lại bài ${article?.title || 'Grammar Wiki'}`
+    : wikiSearchQuery
+      ? 'Tìm bài trong Grammar Wiki'
+      : 'Mở Grammar Wiki';
+  const quizPracticeHref = '/grammar/exercises';
   const remaining = lesson.question_count - lesson.answered_count;
   const hasTeaching = Boolean(lesson.lesson_notes || articleHref);
   const objectiveCount = lesson.objective_count ?? lesson.question_count;
   return <main className="agl-shell">
     <a className="agl-back" href="/course/assigned">← Lớp của tôi</a>
-    <header className="agl-hero"><p>COURSE 5 · GRAMMAR LESSON</p><h1>{lesson.lesson_id} · {lesson.title}</h1><p>{lesson.focus}</p>
+    <header className="agl-hero"><p>BÀI NGỮ PHÁP ĐƯỢC GIAO</p><h1>{grammarLessonLabel(lesson.lesson_id)} · {lesson.title}</h1><p>{lesson.focus}</p>
       <div className="agl-meta"><span>{lesson.answered_count}/{lesson.question_count} câu đã làm</span>{lesson.due_at && <span>Hạn: {new Intl.DateTimeFormat('vi-VN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date(lesson.due_at))}</span>}</div>
       {Boolean(lesson.writing_count) && <p>{objectiveCount} câu trắc nghiệm · {lesson.writing_count} câu viết{Boolean(lesson.supplementary_count) && ` (gồm ${lesson.supplementary_count} câu viết bổ sung)`}.</p>}
     </header>
@@ -139,7 +148,7 @@ export function AssignedGrammarLesson() {
         const answered = writing ? question.answer_text != null : question.selected_index != null;
         return <article className="agl-question" key={question.id}>
           <h3>Câu {index + 1}{question.supplementary ? ' · Viết bổ sung' : ''}</h3>
-          {lesson.content_version === 'v3' && <p className="agl-source-id">{question.id} · {question.format_code}</p>}
+          {lesson.content_version === 'v3' && <p className="agl-source-id">{grammarQuestionFormatLabel(question.supplementary ? { ...question, supplementary: false } : question)}</p>}
           <GrammarText value={question.prompt} />
           {writing ? <>
             {question.output_requirements && <div id={`requirements-${question.id}`}><strong>Yêu cầu bài viết</strong><GrammarText value={question.output_requirements} /></div>}
@@ -148,9 +157,19 @@ export function AssignedGrammarLesson() {
             {question.options.map((option, optionIndex) => <label className="agl-option" key={optionIndex}><input type="radio" name={question.id} checked={(answered ? question.selected_index : choices[question.id]) === optionIndex} onChange={() => setChoices((prev) => ({ ...prev, [question.id]: optionIndex }))} /><span>{String.fromCharCode(65 + optionIndex)}. {option}</span></label>)}
           </fieldset>}
           {!answered && lesson.can_submit && <button className="av-button av-button-primary" type="button" disabled={busy || (writing ? !drafts[question.id]?.trim() : choices[question.id] == null)} onClick={() => void answer(question)}>{busy ? 'Đang lưu…' : writing ? 'Lưu và đối chiếu' : 'Kiểm tra câu này'}</button>}
-          {answered && <div id={`feedback-${question.id}`} tabIndex={-1}><GrammarLessonFeedback question={question} /></div>}
+          {answered && <div id={`feedback-${question.id}`} tabIndex={-1}><GrammarLessonFeedback question={question} wikiHref={wikiReviewHref} wikiLabel={wikiReviewLabel} quizHref={quizPracticeHref} /></div>}
         </article>;
       })}</div>
+      {lesson.status === 'completed' && (
+        <div className="agl-next" aria-label="Bước tiếp theo">
+          <h3>Làm gì tiếp?</h3>
+          <div className="agl-next__actions">
+            <a className="av-button av-button-primary" href={wikiReviewHref}>{wikiReviewLabel}</a>
+            <a className="av-button av-button-secondary" href={quizPracticeHref}>Luyện quiz ngữ pháp</a>
+            <a className="av-button av-button-secondary" href="/course/assigned">← Lớp của tôi</a>
+          </div>
+        </div>
+      )}
     </section>
   </main>;
 }

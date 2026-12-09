@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import {
   formatMetric,
   isUuid,
@@ -50,6 +51,7 @@ export function AdminVocabStats() {
   const [userId, setUserId] = useState('');
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
+  const [confirmFlag, setConfirmFlag] = useState<{ userId: string; enabled: boolean } | null>(null);
   const sequence = useRef(0);
 
   const load = useCallback(async (period: string) => {
@@ -73,7 +75,7 @@ export function AdminVocabStats() {
   }, []);
 
   useEffect(() => {
-    setVocab(null); setFlashcards(null); setNotice(null);
+    setVocab(null); setFlashcards(null); setNotice(null); setConfirmFlag(null);
     void load(days);
     return () => { sequence.current += 1; };
   }, [profile.id, days, load]);
@@ -85,8 +87,19 @@ export function AdminVocabStats() {
     window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
   };
 
-  const setFlag = async (enabled: boolean) => {
+  const requestFlagChange = (enabled: boolean) => {
+    if (saving) return;
     const canonicalId = userId.trim();
+    if (!isUuid(canonicalId)) {
+      setNotice({ kind: 'error', message: 'User ID phải là UUID hợp lệ.' });
+      return;
+    }
+    setNotice(null);
+    setConfirmFlag({ userId: canonicalId, enabled });
+  };
+
+  const setFlag = async (enabled: boolean, targetUserId = userId.trim()) => {
+    const canonicalId = targetUserId.trim();
     if (!isUuid(canonicalId)) {
       setNotice({ kind: 'error', message: 'User ID phải là UUID hợp lệ.' });
       return;
@@ -136,13 +149,32 @@ export function AdminVocabStats() {
 
       {vocab && <section className="avv-metric-section" aria-labelledby="vocab-bank-title"><div className="avv-section-head"><div><p className="avv-eyebrow">Vocab bank</p><h2 id="vocab-bank-title">Quy mô và chất lượng</h2></div></div><div className="avv-stats-grid"><Tile label="Thẻ từ của học viên" value={formatMetric(vocab.vocab_bank_total)} hint="Thẻ chưa lưu trữ; cùng một từ ở nhiều học viên được tính nhiều thẻ" /><Tile label="FP reports" value={formatMetric(vocab.fp_reports_total)} hint="Sự kiện vocab_fp_reported" /><Tile label="FP rate" value={formatMetric(vocab.fp_rate_percent, '%')} hint="Ngưỡng vận hành dưới 10%" warning={vocab.fp_rate_percent >= 10} /><Tile label="Users enabled" value={formatMetric(vocab.users_with_vocab_enabled)} hint="feature_flags.vocab_enabled" /></div></section>}
 
-      <section className="avv-flag" aria-labelledby="vocab-flag-title"><div><p className="avv-eyebrow">Feature flag theo tài khoản</p><h2 id="vocab-flag-title">vocab_enabled</h2><p>Mutation chỉ gửi sau khi User ID hợp lệ; sau khi lưu, số liệu Vocab được đọc lại từ backend.</p></div><div className="avv-flag__controls"><label htmlFor="flag-user-id">User ID</label><input id="flag-user-id" value={userId} onChange={(event) => setUserId(event.target.value)} placeholder="00000000-0000-4000-8000-000000000000" autoComplete="off" /><div><button className="btn-primary" disabled={saving} type="button" onClick={() => void setFlag(true)}>Bật Vocab</button><button className="btn-danger" disabled={saving} type="button" onClick={() => void setFlag(false)}>Tắt Vocab</button></div></div></section>
+      <section className="avv-flag" aria-labelledby="vocab-flag-title"><div><p className="avv-eyebrow">Feature flag theo tài khoản</p><h2 id="vocab-flag-title">vocab_enabled</h2><p>Mutation chỉ gửi sau khi User ID hợp lệ; sau khi lưu, số liệu Vocab được đọc lại từ backend.</p></div><div className="avv-flag__controls"><label htmlFor="flag-user-id">User ID</label><input id="flag-user-id" value={userId} onChange={(event) => setUserId(event.target.value)} placeholder="00000000-0000-4000-8000-000000000000" autoComplete="off" /><div><button className="btn-primary" disabled={saving} type="button" onClick={() => requestFlagChange(true)}>Bật Vocab</button><button className="btn-danger" disabled={saving} type="button" onClick={() => requestFlagChange(false)}>Tắt Vocab</button></div></div></section>
 
       {flashcards && <>
         <section className="avv-metric-section" aria-labelledby="flashcard-activity-title"><div className="avv-section-head"><div><p className="avv-eyebrow">Flashcards</p><h2 id="flashcard-activity-title">Activity</h2></div><p>Cập nhật {formatComputedAt(flashcards.computedAt)}</p></div><div className="avv-stats-grid"><Tile label="Manual stacks" value={formatMetric(flashcards.activity.total_manual_stacks)} /><Tile label="Cards in stacks" value={formatMetric(flashcards.activity.total_cards_in_manual_stacks)} /><Tile label="Active users" value={formatMetric(flashcards.activity.total_active_users)} /><Tile label="Lifetime reviews" value={formatMetric(flashcards.activity.total_reviews_all_time)} /></div></section>
         <section className="avv-metric-section" aria-labelledby="srs-health-title"><div className="avv-section-head"><div><p className="avv-eyebrow">Flashcards</p><h2 id="srs-health-title">SRS health · {flashcards.periodDays} ngày</h2></div></div><div className="avv-stats-grid"><Tile label="Ratings in period" value={formatMetric(flashcards.srsHealth.rating_total_count)} /><Tile label="Average ease" value={formatMetric(flashcards.srsHealth.avg_ease_factor)} /><Tile label="Mastered >30 days" value={formatMetric(flashcards.srsHealth.cards_mastered_30plus_days)} /><Tile label="Cards with lapses" value={formatMetric(flashcards.srsHealth.cards_with_lapses)} /></div><div className="avv-ratings" aria-label="Phân bổ rating">{Object.entries(flashcards.srsHealth.ratingDistributionPercent).map(([label, value]) => <div key={label}><span>{label}</span><strong>{formatMetric(value, '%')}</strong><i style={{ width: `${Math.min(100, value)}%` }} /></div>)}</div></section>
         <section className="avv-metric-section" aria-labelledby="engagement-title"><div className="avv-section-head"><div><p className="avv-eyebrow">Flashcards</p><h2 id="engagement-title">Engagement</h2></div></div><div className="avv-engagement"><div className="avv-stats-grid"><Tile label="Avg reviews / user · 7d" value={formatMetric(flashcards.engagement.avg_reviews_per_user_last_7_days)} /><Tile label="Average DAU" value={formatMetric(flashcards.engagement.avg_dau_last_30_days)} /></div><div className="avv-topwords"><h3>Từ được ôn nhiều nhất</h3>{flashcards.engagement.topReviewedWords.length ? <ol>{flashcards.engagement.topReviewedWords.map((word) => <li key={word.headword}><span>{word.headword}</span><strong>{formatMetric(word.review_count)}</strong></li>)}</ol> : <p>Chưa có lượt ôn trong khoảng thời gian này.</p>}</div></div></section>
       </>}
+      <ConfirmDialog
+        open={confirmFlag !== null}
+        tone={confirmFlag?.enabled === false ? 'warning' : 'default'}
+        title={confirmFlag?.enabled ? 'Bật Vocab cho tài khoản này?' : 'Tắt Vocab cho tài khoản này?'}
+        body={confirmFlag ? (
+          <>
+            Thao tác: <strong>{confirmFlag.enabled ? 'Bật feature flag vocab_enabled' : 'Tắt feature flag vocab_enabled'}</strong> cho User ID <code>{confirmFlag.userId}</code>.
+          </>
+        ) : undefined}
+        confirmLabel={confirmFlag?.enabled ? 'Bật Vocab' : 'Tắt Vocab'}
+        busyLabel="Đang cập nhật…"
+        busy={saving}
+        onCancel={() => { if (!saving) setConfirmFlag(null); }}
+        onConfirm={() => {
+          const pending = confirmFlag;
+          setConfirmFlag(null);
+          if (pending) void setFlag(pending.enabled, pending.userId);
+        }}
+      />
     </main>
   );
 }
