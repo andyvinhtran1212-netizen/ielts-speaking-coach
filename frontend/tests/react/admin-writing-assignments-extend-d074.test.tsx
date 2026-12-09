@@ -2,6 +2,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AdminWritingAssignments } from '@/app/(authed-admin-writing-assignments)/admin/writing/assignments/admin-writing-assignments';
+import * as browserApi from '@/lib/browser-api';
+import type { components } from '@/types/api';
+
+type AssignmentUpdate = components['schemas']['AssignmentUpdate'];
 
 const routerReplace = vi.fn();
 
@@ -147,6 +151,7 @@ describe('D-074 — AdminWritingAssignments Đổi hạn flow', () => {
     });
     Object.defineProperty(window, 'api', { configurable: true, value: { get, patch, delete: vi.fn(), post: vi.fn() } });
 
+    const patchAdapterSpy = vi.spyOn(browserApi, 'patchBrowserJsonAt');
     render(<AdminWritingAssignments />);
     await screen.findByText('Nguyễn Minh Anh');
 
@@ -168,20 +173,28 @@ describe('D-074 — AdminWritingAssignments Đổi hạn flow', () => {
     expect(dateInput.value).toBe('2026-10-27');
     expect(timeInput.value).toBe('23:00');
 
+    const expectedUpdate = { deadline: '2026-11-05T20:30:00+07:00' } satisfies AssignmentUpdate;
     fireEvent.change(dateInput, { target: { value: '2026-11-05' } });
     fireEvent.change(timeInput, { target: { value: '20:30' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu hạn mới' }));
 
     await waitFor(() => {
-      expect(patch).toHaveBeenCalledWith('/admin/writing/assignments/assign-pending-cohort', { deadline: '2026-11-05T20:30:00+07:00' });
+      expect(patchAdapterSpy).toHaveBeenCalledWith(
+        '/admin/writing/assignments/{assignment_id}',
+        '/admin/writing/assignments/assign-pending-cohort',
+        expectedUpdate,
+      );
+      expect(patch).toHaveBeenCalledWith('/admin/writing/assignments/assign-pending-cohort', expectedUpdate);
     });
     expect(await screen.findByText('Đã đổi hạn')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(within(rowContainerFor('Nguyễn Minh Anh')).getByText(/05\/11\/2026 20:30/)).toBeTruthy();
   });
 
-  it('sends { deadline: null } on Bỏ hạn and shows Đã đổi hạn', async () => {
+  it('sends { deadline: null } via patchBrowserJsonAt on Bỏ hạn and shows Đã đổi hạn', async () => {
     const { patch } = setupApi();
+    const patchAdapterSpy = vi.spyOn(browserApi, 'patchBrowserJsonAt');
+    const expectedClear = { deadline: null } satisfies AssignmentUpdate;
     render(<AdminWritingAssignments />);
     await screen.findByText('Nguyễn Minh Anh');
 
@@ -190,7 +203,12 @@ describe('D-074 — AdminWritingAssignments Đổi hạn flow', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Bỏ hạn' }));
 
     await waitFor(() => {
-      expect(patch).toHaveBeenCalledWith('/admin/writing/assignments/assign-pending-cohort', { deadline: null });
+      expect(patchAdapterSpy).toHaveBeenCalledWith(
+        '/admin/writing/assignments/{assignment_id}',
+        '/admin/writing/assignments/assign-pending-cohort',
+        expectedClear,
+      );
+      expect(patch).toHaveBeenCalledWith('/admin/writing/assignments/assign-pending-cohort', expectedClear);
     });
     expect(await screen.findByText('Đã đổi hạn')).toBeTruthy();
   });

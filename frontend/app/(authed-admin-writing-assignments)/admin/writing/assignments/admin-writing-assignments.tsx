@@ -13,7 +13,8 @@ import {
   validateAssignmentDraft, vietnamDateParts,
 } from '@/lib/admin-writing-assignments-model.mjs';
 
-import { postBrowserJsonAt } from '@/lib/browser-api';
+import { patchBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
+import type { components } from '@/types/api';
 import { WRITING_COURSES } from '@/lib/writing-prompt-courses.mjs';
 
 type Status = 'pending' | 'in_progress' | 'submitted' | 'graded' | 'delivered';
@@ -210,11 +211,16 @@ export function AdminWritingAssignments() {
   const closeExtend = () => { if (!extending) { setExtendTarget(null); setExtendError(null); } };
   const saveExtend = async (clear: boolean) => {
     const target = extendTarget; const account = profile.id; if (!target || mutationLock.current) return;
-    const patchResult = buildAssignmentDeadlinePatch({ clear, date: extendDate, time: extendTime }) as { ok: true; body: { deadline: string | null } } | { ok: false; error: string };
+    const patchResult = buildAssignmentDeadlinePatch({ clear, date: extendDate, time: extendTime }) as { ok: true; body: components['schemas']['AssignmentUpdate'] } | { ok: false; error: string };
     if (!patchResult.ok) { setExtendError(patchResult.error); return; }
+    const body: components['schemas']['AssignmentUpdate'] = patchResult.body;
     mutationLock.current = true; setExtending(true); setExtendError(null); setBanner(null);
     try {
-      await window.api.patch(`/admin/writing/assignments/${encodeURIComponent(target.id)}`, patchResult.body);
+      await patchBrowserJsonAt(
+        '/admin/writing/assignments/{assignment_id}',
+        `/admin/writing/assignments/${encodeURIComponent(target.id)}`,
+        body,
+      );
       const canonical = await loadList(true);
       if (profileRef.current !== account) return;
       setExtendTarget(null);
