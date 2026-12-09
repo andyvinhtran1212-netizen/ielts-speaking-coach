@@ -69,7 +69,6 @@ describe('/listening/mini-test — native React behavior', () => {
     assert.match(BEHAVIOR, /test\.bestScore[\s\S]*Điểm tốt nhất:[\s\S]*điểm/);
     assert.doesNotMatch(BEHAVIOR, /bestScore\}\/40/);
     assert.match(BEHAVIOR, /test\.submittedAttemptCount > 0/);
-    assert.match(BEHAVIOR, /test\.submittedAttemptCount > 0/);
     assert.match(BEHAVIOR, /user_submitted_attempt_count/);
     assert.doesNotMatch(BEHAVIOR, /const attempted = test\.attemptCount > 0/);
     assert.match(BEHAVIOR, /data-status=\{attempted \? 'done' : 'new'\}/);
