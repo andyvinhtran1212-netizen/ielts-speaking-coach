@@ -216,10 +216,34 @@ it('no course, no class: empty online state exposes live library and account lin
   expect(fireEvent.click(libLink)).toBe(true);
   expect(fireEvent.click(accLink)).toBe(true);
   expect(within(onlineGroup).queryByRole('link', { name: 'Xem các khoá' })).toBeNull();
-  expect(screen.getByText(/Bạn chưa vào lớp nào/)).toBeTruthy();
+  const classGroup = screen.getByRole('region', { name: 'Khoá của lớp' });
+  expect(within(classGroup).getByText(/Bạn chưa vào lớp nào/)).toBeTruthy();
+  expect(classGroup.textContent).not.toContain('nhập mã');
+  expect(within(classGroup).queryByRole('link', { name: 'Nhập mã kích hoạt' })).toBeNull();
+  expect(within(classGroup).getByRole('link', { name: 'Khoá học và lượt AI' }).getAttribute('href')).toBe('/account');
+  expect(within(classGroup).getByRole('link', { name: 'Đọc thư viện miễn phí' }).getAttribute('href')).toBe('/library');
+  expect(within(classGroup).getByRole('link', { name: 'Xem trợ giúp' }).getAttribute('href')).toBe('/help');
   expect(screen.queryByText('Khoá online khác · dự kiến')).toBeNull();
   expect(replace).not.toHaveBeenCalled();
   expect(docReplace).not.toHaveBeenCalled();
+});
+
+it('exposes live shortcuts to Grammar Wiki, Từ vựng, Luyện tập, and Tiến độ on /course (K-D52-S060)', async () => {
+  mount(payload({ online: [online('G1')], has_online: true, selected: 'G1' }));
+  const resources = await screen.findByRole('region', { name: 'Tài nguyên và luyện tập bổ trợ' });
+  const links = within(resources).getAllByRole('link');
+  expect(links.map((link) => link.querySelector('span')?.textContent)).toEqual([
+    'Grammar Wiki',
+    'Từ vựng',
+    'Luyện tập',
+    'Tiến độ',
+  ]);
+  expect(links.map((link) => link.getAttribute('href'))).toEqual([
+    '/grammar',
+    '/vocabulary',
+    '/practice',
+    '/progress',
+  ]);
 });
 
 it('no course with commerce enabled keeps "Xem các khoá" alongside live library and account links', async () => {
