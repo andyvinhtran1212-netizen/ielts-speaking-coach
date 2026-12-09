@@ -1,4 +1,4 @@
-// Grammar 404s render inside the public-content layout, which already links
-// the design tokens the shared error screen reads; reuse the 404 card without
-// the root not-found's own tokens <link> (PC-J239: it loaded tokens.css twice).
-export { default } from '../../not-found-card';
+// Grammar 404s render inside the LibraryFrame layout (which loads av2 tokens
+// only); reuse the root not-found wrapper so `/css/aver-design/tokens.css`
+// for the shared card is loaded once when 404 renders.
+export { default } from '../../not-found';

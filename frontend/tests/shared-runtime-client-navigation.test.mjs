@@ -78,15 +78,14 @@ describe('shared runtime survives App Router client navigation', () => {
   // beside the boundary and resumes pill population on the ready event.
   test('student chrome renders without waiting for the Supabase runtime', () => {
     const CHROME_SCRIPT = /<Script type="module" src="\/js\/components\/aver-chrome\.js"/;
-    for (const parts of [['components', 'authed-shell.tsx'], ['app', '(public-content)', 'layout.tsx']]) {
-      const source = read(...parts);
-      const boundary = source.slice(
-        source.indexOf('<SupabaseRuntimeBoundary'),
-        source.indexOf('</SupabaseRuntimeBoundary>'),
-      );
-      assert.match(source, CHROME_SCRIPT, parts.join('/'));
-      assert.doesNotMatch(boundary, CHROME_SCRIPT, `${parts.join('/')}: chrome must not wait for runtimeReady`);
-    }
+    const source = read('components', 'authed-shell.tsx');
+    const boundary = source.slice(
+      source.indexOf('<SupabaseRuntimeBoundary'),
+      source.indexOf('</SupabaseRuntimeBoundary>'),
+    );
+    assert.match(source, CHROME_SCRIPT, 'components/authed-shell.tsx');
+    assert.doesNotMatch(boundary, CHROME_SCRIPT, 'components/authed-shell.tsx: chrome must not wait for runtimeReady');
+    assert.ok(read('app', '(public-content)', 'layout.tsx').includes('<LibraryFrame>{children}</LibraryFrame>'));
     assert.match(
       RUNTIME_BOUNDARY,
       /setRuntimeReady\(true\);[\s\S]{0,240}window\.dispatchEvent\(new Event\('aver:supabase-runtime-ready'\)\)/,

@@ -57,7 +57,7 @@ async function CompareBody({ searchParams }: { searchParams: SearchParams }) {
   if (!data) notFound();
 
   return (
-    <main id="compare-container" tabIndex={-1} className={styles.main}>
+    <div id="compare-container" tabIndex={-1} className={styles.main}>
       <SubpageHeader
         eyebrow="Grammar Wiki · So sánh"
         titleId="compare-title"
@@ -68,7 +68,7 @@ async function CompareBody({ searchParams }: { searchParams: SearchParams }) {
         <CompareColumn article={data.right} id="compare-right" />
       </div>
       <GrammarCheckBehavior scopeId="compare-container" scopeKey={slug} />
-    </main>
+    </div>
   );
 }
 
