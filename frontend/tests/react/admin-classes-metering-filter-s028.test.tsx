@@ -4,6 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const scope = vi.hoisted(() => ({
   profile: { id: 'admin-1', email: 'admin@aver.test', role: 'admin' },
+  search: null as string | null,
+}));
+
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(scope.search ?? window.location.search),
 }));
 
 vi.mock('next/link', () => ({
@@ -58,6 +63,7 @@ function deferred<T>() {
 
 beforeEach(() => {
   scope.profile = { id: 'admin-1', email: 'admin@aver.test', role: 'admin' };
+  scope.search = null;
   window.history.replaceState(null, '', '/admin/classes');
 });
 
@@ -210,5 +216,61 @@ describe('K-D52-S028: /admin/classes ?metering=legacy filter', () => {
     expect(await screen.findByText('Lớp Đã Đo Lượt')).toBeTruthy();
     expect(screen.getByText('2 lớp')).toBeTruthy();
     expect(getWith.mock.calls.some(([p]) => String(p).includes('convert-class/pending'))).toBe(false);
+  });
+
+  it('synchronizes metering filter on query-only navigation without remounting or refetching cohorts', async () => {
+    scope.search = 'metering=legacy';
+    window.history.replaceState(null, '', '/admin/classes?metering=legacy');
+    let cohortsCalls = 0;
+    let pendingCalls = 0;
+    const getWith = vi.fn(async (path: string) => {
+      if (path === '/admin/cohorts?with_rollup=true') {
+        cohortsCalls += 1;
+        return { cohorts: COHORTS, rollup_failed: false, course_lookup_failed: false };
+      }
+      if (path === '/admin/courses') return { courses: COURSES };
+      if (path === '/admin/credits/convert-class/pending') {
+        pendingCalls += 1;
+        return {
+          items: [
+            { cohort_id: 'co-legacy', cohort_name: 'Lớp Mã Cũ', course_code: 'C1', members: 10, pending_members: 4 },
+          ],
+        };
+      }
+      throw new Error(`unexpected GET ${path}`);
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get: getWith, getWith } });
+
+    const view = render(<AdminClassesDirectory />);
+
+    expect(await screen.findByText('Lớp Mã Cũ')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText('Lớp Đã Đo Lượt')).toBeNull());
+    expect(screen.getByText('1 lớp')).toBeTruthy();
+    expect((screen.getByLabelText('Đo lượt') as HTMLSelectElement).value).toBe('legacy');
+    expect(cohortsCalls).toBe(1);
+    expect(pendingCalls).toBe(1);
+
+    // Query-only transition from /admin/classes?metering=legacy to /admin/classes
+    scope.search = '';
+    window.history.replaceState(null, '', '/admin/classes');
+    view.rerender(<AdminClassesDirectory />);
+
+    expect(await screen.findByText('Lớp Đã Đo Lượt')).toBeTruthy();
+    expect(screen.getByText('2 lớp')).toBeTruthy();
+    expect((screen.getByLabelText('Đo lượt') as HTMLSelectElement).value).toBe('all');
+    expect(screen.queryByRole('region', { name: 'Bộ lọc đang áp dụng' })).toBeNull();
+    expect(cohortsCalls).toBe(1);
+    expect(pendingCalls).toBe(1);
+
+    // Query-only transition back to /admin/classes?metering=legacy refetches pending conversions
+    scope.search = 'metering=legacy';
+    window.history.replaceState(null, '', '/admin/classes?metering=legacy');
+    view.rerender(<AdminClassesDirectory />);
+
+    await waitFor(() => expect(pendingCalls).toBe(2));
+    await waitFor(() => expect(screen.queryByText('Lớp Đã Đo Lượt')).toBeNull());
+    expect((screen.getByLabelText('Đo lượt') as HTMLSelectElement).value).toBe('legacy');
+    expect(screen.getByText('4 chưa chuyển đo lượt')).toBeTruthy();
+    expect(cohortsCalls).toBe(1);
   });
 });

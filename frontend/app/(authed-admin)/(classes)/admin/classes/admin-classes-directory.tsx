@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { getAdminCohorts, getPendingLegacyClassConversions } from '@/lib/admin-cohorts-api';
@@ -80,6 +81,11 @@ export function AdminClassesDirectory() {
   const sequence = useRef(0);
   const legacySequence = useRef(0);
   const meteringRef = useRef<MeteringFilter>('all');
+  const searchParams = useSearchParams();
+  const hasRouterSearch = searchParams !== null;
+  const searchQuery = searchParams?.toString() ?? '';
+  const searchQueryRef = useRef<string | null>(hasRouterSearch ? searchQuery : null);
+  searchQueryRef.current = hasRouterSearch ? searchQuery : null;
 
   const loadLegacyPending = useCallback(async () => {
     const requestId = ++legacySequence.current;
@@ -152,6 +158,17 @@ export function AdminClassesDirectory() {
     return canonical;
   }, [loadLegacyPending]);
 
+  const applyMetering = useCallback((next: MeteringFilter) => {
+    meteringRef.current = next;
+    setMetering(next);
+    if (next === 'legacy') {
+      void loadLegacyPending();
+    } else {
+      legacySequence.current += 1;
+      setLegacyState({ status: 'idle', ids: null, pendingByCohortId: {}, error: null });
+    }
+  }, [loadLegacyPending]);
+
   useEffect(() => {
     setPayload({ cohorts: [], rollup_failed: false, course_lookup_failed: false });
     setCourses([]);
@@ -160,7 +177,9 @@ export function AdminClassesDirectory() {
     setStatus('active');
     setCourseId('');
     setSearch('');
-    const initialMetering = parseClassesMeteringFilter(window.location.search) as MeteringFilter;
+    const initialMetering = parseClassesMeteringFilter(
+      searchQueryRef.current ?? window.location.search,
+    ) as MeteringFilter;
     meteringRef.current = initialMetering;
     setMetering(initialMetering);
     legacySequence.current += 1;
@@ -171,6 +190,13 @@ export function AdminClassesDirectory() {
       legacySequence.current += 1;
     };
   }, [profile.id, loadDirectory]);
+
+  useEffect(() => {
+    if (!hasRouterSearch) return;
+    const next = parseClassesMeteringFilter(searchQuery) as MeteringFilter;
+    if (next === meteringRef.current) return;
+    applyMetering(next);
+  }, [hasRouterSearch, searchQuery, applyMetering]);
 
   const rows = useMemo(
     () => selectCohorts(payload.cohorts, {
@@ -242,20 +268,13 @@ export function AdminClassesDirectory() {
   };
 
   const changeMetering = (next: MeteringFilter) => {
-    meteringRef.current = next;
-    setMetering(next);
     const url = new URL(window.location.href);
     if (next === 'legacy') url.searchParams.set('metering', 'legacy');
     else url.searchParams.delete('metering');
     const nextHref = `${url.pathname}${url.search}${url.hash}`;
     const currentHref = `${window.location.pathname}${window.location.search}${window.location.hash}`;
     if (nextHref !== currentHref) window.history.replaceState(null, '', nextHref);
-    if (next === 'legacy') {
-      void loadLegacyPending();
-    } else {
-      legacySequence.current += 1;
-      setLegacyState({ status: 'idle', ids: null, pendingByCohortId: {}, error: null });
-    }
+    applyMetering(next);
   };
 
   const clearFilters = () => {
