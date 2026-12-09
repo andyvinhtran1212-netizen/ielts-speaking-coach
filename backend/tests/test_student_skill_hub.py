@@ -58,6 +58,7 @@ class _Q:
         return self
 
     def is_(self, f, _v):
+        self.db.is_filters.append((self.table, f, _v))
         self.filters.append(lambda r: r.get(f) is None)
         return self
 
@@ -95,6 +96,7 @@ class _DB:
     def __init__(self, tables=None, fail=()):
         self.tables = {k: [dict(r) for r in v] for k, v in (tables or {}).items()}
         self.fail = set(fail)
+        self.is_filters = []
 
     def table(self, name):
         return _Q(self, name)
@@ -288,6 +290,43 @@ def test_resume_distinguishes_homework_and_standalone_attempts(wire, skill, tabl
     assert "class_item" not in practice
     for key, value in query.items():
         assert practice[key] == value
+
+
+@pytest.mark.parametrize("skill,table,practice_id", [
+    ("reading", "reading_test_attempts", "r-free"),
+    ("listening", "listening_test_attempts", "l-free"),
+    ("speaking", "sessions", "s-free"),
+])
+def test_resume_excludes_mock_sitting_attempts_by_skill(wire, skill, table, practice_id):
+    future = (NOW + timedelta(days=1)).isoformat()
+    tables = _base_tables()
+    base = {"user_id": UID, "status": "in_progress", "resume_expires_at": future}
+    if table == "sessions":
+        tables[table] = [
+            {**base, "id": "s-mock", "part": 1, "sitting_id": "sit-1", "started_at": _ts()},
+            {**base, "id": practice_id, "part": 2, "sitting_id": None, "started_at": _ts(hours=1)},
+        ]
+    else:
+        tid = "R1" if skill == "reading" else "L1"
+        tables[table] = [
+            {**base, "id": f"{skill}-mock", "test_id": tid, "sitting_id": "sit-1", "started_at": _ts()},
+            {**base, "id": practice_id, "test_id": tid, "sitting_id": None, "started_at": _ts(hours=1)},
+        ]
+    if skill == "listening":
+        tables["dictation_attempts"] = [
+            {**base, "id": "d-free", "test_id": "L1", "section_num": 2, "started_at": _ts(hours=2)},
+        ]
+    db = _DB(tables)
+    out = _run(db, skill)
+    if skill == "speaking":
+        assert [r["href"].split("session_id=")[1] for r in out["resume"]] == [practice_id]
+    elif skill == "reading":
+        assert len(out["resume"]) == 1
+        assert out["resume"][0]["title"] == "Cam 18 R1"
+    else:
+        assert [r["kind"] for r in out["resume"]] == ["listening", "dictation"]
+        assert ("dictation_attempts", "sitting_id", "null") not in db.is_filters
+    assert (table, "sitting_id", "null") in db.is_filters
 
 
 def test_writing_resume_is_the_newest_unsubmitted_draft(wire):
