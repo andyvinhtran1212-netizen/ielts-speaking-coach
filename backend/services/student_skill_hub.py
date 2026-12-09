@@ -324,8 +324,8 @@ def _catalog_groups(sb, skill: str, user_id: str | None = None) -> List[Dict[str
             keys = topics(p)
             groups.append({"group": f"part{p}", "label": f"Part {p}", "count": len(keys),
                            "href": SPEAKING_ALL, "keys": keys})
-        groups.append({"group": "full_test", "label": "Full test", "count": None, "href": "/full-test",
-                       "keys": None})
+        groups.append({"group": "full_test", "label": "Thi thử Speaking 3 Part (AI chấm)",
+                       "count": None, "href": "/full-test", "keys": None})
         return groups
     if skill == "writing":
         from config import settings
