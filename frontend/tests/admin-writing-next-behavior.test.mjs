@@ -42,7 +42,7 @@ describe('/admin/writing native operations hub', () => {
     assert.doesNotMatch(PAGE, /window\.api\.|\bfetch\(|onClick=|<form/);
   });
 
-  test('labels all ten operational destinations with their canonical links', () => {
+  test('labels all nine unique operational destinations with their canonical links', () => {
     for (const href of [
       '/admin/writing/new', '/admin/writing/prompts', '/admin/writing/tips',
       '/admin/writing/queue', '/admin/writing/regrade-requests',
@@ -50,9 +50,9 @@ describe('/admin/writing native operations hub', () => {
       '/admin/writing/assignments', '/admin/writing/cohorts', '/admin/students',
       '/writing/dashboard',
     ]) assert.ok(PAGE.includes(`href: '${href}'`) || PAGE.includes(`href="${href}"`), href);
-    assert.equal((PAGE.match(/href: '/g) || []).length, 10);
-    assert.match(PAGE, /title: 'Workspace chấm bài'[^\n]+href: '\/admin\/writing\/queue'/);
-    assert.equal((PAGE.match(/status: 'Quản lý'/g) || []).length, 10);
+    // K-D52-S101 (TESTPOLICY-0057): retired .tsx 10-card/duplicate "Workspace chấm bài" and chrome
+    // source-regex checks; replaced by rendered DOM verification in tests/react/admin-writing-hub-s101.test.tsx
+    // and tests/react/admin-chrome-navigation.test.tsx.
     assert.equal((PAGE.match(/status: 'MIGRATING'/g) || []).length, 0);
     assert.match(PAGE, /Chuẩn bị → Chấm → Giao & theo dõi/);
     assert.doesNotMatch(PAGE, /<span[^>]*>[^<]*(?:✍|📚|💡|📥|🔄|👤|📌|👥|🎓)/);
