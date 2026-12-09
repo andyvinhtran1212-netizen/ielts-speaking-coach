@@ -587,10 +587,14 @@ function classifyBandValue(value) {
   return 'uncertain';
 }
 
-function isScoredGradedResponse(response) {
+function isScoredGradedResponse(response, isContentPurged = false) {
   if (!response || response?.grading_status !== 'completed') return false;
   const feedback = parseFeedback(response?.feedback);
-  if (!feedback || feedback?._failed === true) return false;
+  if (isContentPurged) {
+    if (feedback?._failed === true) return false;
+  } else if (!feedback || feedback?._failed === true) {
+    return false;
+  }
   return numeric(response?.overall_band) != null || numeric(response?.final_overall_band) != null;
 }
 
@@ -604,10 +608,11 @@ function parsePyFeedbackForAggregate(raw) {
   if (raw.trim() === '') return { fb: null, uncertain: false };
   try {
     const parsed = JSON.parse(raw);
-    return {
-      fb: parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null,
-      uncertain: false,
-    };
+    const dict = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    // Python `if not raw: continue` treats non-empty string "{}" as truthy (sessions.py)
+    // whereas `_expected_session_bands` skips empty `{}` after parsing (pronunciation.py).
+    if (dict && Object.keys(dict).length === 0) return { fb: null, uncertain: true };
+    return { fb: dict, uncertain: false };
   } catch (_) {
     return { fb: null, uncertain: true };
   }
@@ -639,17 +644,25 @@ function inspectResponseContribution(response) {
   return { hasCrit, hasRowOverall, uncertain };
 }
 
-function partialGradingSummary(questions, responses, { isSealed, isCompleted, overall }) {
+function partialGradingSummary(questions, responses, { isSealed, isCompleted, overall, isContentPurged = false }) {
   if (isSealed || !Array.isArray(questions) || questions.length === 0) return null;
   const byQuestion = new Map(responses.map((response) => [String(response?.question_id || ''), response]));
   const countedRows = [];
   for (const question of questions) {
     const response = byQuestion.get(String(question?.id || '')) || null;
-    if (isScoredGradedResponse(response)) countedRows.push(response);
+    if (isScoredGradedResponse(response, isContentPurged)) countedRows.push(response);
   }
   const graded = countedRows.length;
   const total = questions.length;
   if (graded <= 0 || graded >= total) return null;
+
+  if (isContentPurged) {
+    return {
+      graded,
+      total,
+      notice: `Phiên này mới chấm ${graded}/${total} câu.`,
+    };
+  }
 
   const inspected = responses.map((response) => ({
     response,
@@ -795,7 +808,12 @@ export function buildSessionResult(session, categoriesPayload = null, audioItems
     cards: isSealed ? [] : responseCards(questions, responses, audioUrlMap),
     grammarResources: grammarResources(responses, categoriesPayload),
     topFixes: isCompleted && !isSealed ? topFixes(responses) : [],
-    partialGrading: partialGradingSummary(questions, responses, { isSealed, isCompleted, overall }),
+    partialGrading: partialGradingSummary(questions, responses, {
+      isSealed,
+      isCompleted,
+      overall,
+      isContentPurged: Boolean(session?.content_purged_at),
+    }),
     reliabilityNote: isSealed ? null : reliabilityNote(responses),
   };
 }

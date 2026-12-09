@@ -692,6 +692,38 @@ describe('partial grading notice (tính trên x/y câu)', () => {
       ],
     });
     assert.match(emptyObjView.partialGrading?.notice || '', /tính trên 1\/2 câu/);
+
+    // R7: JSON string "{}" + final_band_p diverges between sessions.py (reads final_band_p)
+    // and pronunciation.py (_expected_session_bands skips empty dict) -> suppress denominator suffix.
+    const emptyJsonStrView = buildSessionResult({
+      id: 's-r7-empty-json-str',
+      status: 'completed',
+      overall_band: 5,
+      questions: [question('q1'), question('q2')],
+      responses: [
+        response('q1', { overall_band: 5 }, { overall_band: 5 }),
+        response('q2', '{}', { grading_status: 'failed', overall_band: null, final_band_p: 9 }),
+      ],
+    });
+    assert.equal(emptyJsonStrView.partialGrading?.graded, 1);
+    assert.equal(emptyJsonStrView.partialGrading?.total, 2);
+    assert.equal(emptyJsonStrView.partialGrading?.notice, 'Phiên này mới chấm 1/2 câu.');
+
+    // R7: 60-day content retention nulls feedback + stamps content_purged_at while retaining overall_band
+    const purgedView = buildSessionResult({
+      id: 's-r7-content-purged',
+      status: 'completed',
+      overall_band: 6,
+      content_purged_at: '2026-10-01T00:00:00Z',
+      questions: [question('q1'), question('q2'), question('q3')],
+      responses: [
+        response('q1', null, { grading_status: 'completed', overall_band: 6 }),
+        response('q2', null, { grading_status: 'failed', overall_band: null }),
+      ],
+    });
+    assert.equal(purgedView.partialGrading?.graded, 1);
+    assert.equal(purgedView.partialGrading?.total, 3);
+    assert.equal(purgedView.partialGrading?.notice, 'Phiên này mới chấm 1/3 câu.');
   });
 
   test('legacy rows without grading_status=completed do not synthesize canonical criterion bands', () => {
