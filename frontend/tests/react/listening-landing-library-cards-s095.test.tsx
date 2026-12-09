@@ -77,7 +77,7 @@ it('hides #section-library when playable_content is 0 and hides Chép chính t�
   render(<ListeningLandingBehavior />);
   const library = (await screen.findByRole('link', { name: 'Kho bài nghe' })).closest('#section-library') as HTMLElement;
   expect(library).toBeTruthy();
-  expect(within(library).getByRole('link', { name: 'Luyện nhanh' })).toBeTruthy();
+  expect(within(library).getByRole('link', { name: 'Luyện nhanh' }).getAttribute('href')).toBe('/listening/practice');
   expect(within(library).queryByRole('link', { name: 'Chép chính tả' })).toBeNull();
 });
 

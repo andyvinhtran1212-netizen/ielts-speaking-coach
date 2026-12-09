@@ -57,7 +57,7 @@ describe('/listening — native React behavior', () => {
     assert.doesNotMatch(BEHAVIOR, /\['mini_test'/);
   });
 
-  test('keeps the hub programme-first while exposing free-practice library shortcuts', () => {
+  test('keeps the hub programme-first and moves exam shelves under IELTS', () => {
     for (const href of [
       '/listening/tests',
       '/listening/mini-test',
@@ -66,14 +66,15 @@ describe('/listening — native React behavior', () => {
       assert.doesNotMatch(BEHAVIOR, new RegExp(`href=["']${href.replaceAll('/', '\\/')}["']`));
       assert.match(PROGRAMME_LIBRARY, new RegExp(`href: ["']${href.replaceAll('/', '\\/')}["']`));
     }
+    // /listening/practice exclusion on BEHAVIOR retired under K-D52-S095;
+    // free-practice links (/listening/practice, /listening/browse?mode=dictation)
+    // are verified in rendered DOM tests (listening-landing-library-cards-s095.test.tsx).
     assert.match(PROGRAMME_LIBRARY, /href: ["']\/listening\/practice["']/);
     for (const href of [
       '/listening/browse',
-      '/listening/practice',
-      '/listening/browse?mode=dictation',
       '/listening/analytics',
     ]) {
-      assert.match(BEHAVIOR, new RegExp(`href=["']${href.replace(/[/?=]/g, '\\$&')}["']`));
+      assert.match(BEHAVIOR, new RegExp(`href=["']${href.replaceAll('/', '\\/')}["']`));
     }
     assert.match(BEHAVIOR, /typeof count === 'number'/);
     assert.match(BEHAVIOR, /\{count\} bài/);
