@@ -657,11 +657,11 @@ export function AdminOverview() {
         <div>
           <h2 className="ov-section-title">Truy cập + Hệ thống</h2>
           <div className="placeholder-row">
-            <Link href="/admin/students">Học viên · LIVE</Link>
-            <Link href="/admin/users">Tất cả người dùng · LIVE</Link>
-            <Link href="/admin/system">Hệ thống · LIVE</Link>
-            <Link href="/admin/dashboard/reading-attempts">Reading — Lượt làm bài · LIVE</Link>
-            <Link href="/admin/classes">Lớp &amp; Học viên · LIVE</Link>
+            <Link href="/admin/students">Học viên</Link>
+            <Link href="/admin/users">Tất cả người dùng</Link>
+            <Link href="/admin/system">Hệ thống</Link>
+            <Link href="/admin/dashboard/reading-attempts">Reading — Lượt làm bài</Link>
+            <Link href="/admin/classes">Lớp &amp; Học viên</Link>
             <Link href="/admin/usage">Hoạt động người dùng</Link>
             {/* ADMINIA-0074 FR-074: the model table lives on its own page now. */}
             <Link href="/admin/ai-models">AI và mô hình</Link>

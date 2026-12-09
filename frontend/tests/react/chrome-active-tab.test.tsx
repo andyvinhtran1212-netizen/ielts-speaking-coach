@@ -1,8 +1,15 @@
+import { render } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
-// G02-T09 (FR-02-008): every learner destination that a page names through
-// `active` must light its own tab. Reading pages pass `active="reading"`, and
-// `/advanced-vocabulary` belongs to the Lớp học tab (`class`).
+vi.mock('@/app/(authed-full-test)/tests/full-test-behavior', () => ({
+  FullTestBehavior: () => <div data-testid="full-test-behavior-stub" />,
+}));
+
+import FullTestPage from '@/app/(authed-full-test)/tests/page';
+
+// G02-T09 (FR-02-008) & K-D52-S008: every learner destination that a page names
+// through `active` must light its own tab. Reading pages pass `active="reading"`,
+// `/advanced-vocabulary` belongs to Lớp học (`class`), and `/tests` passes `active="mock"`.
 beforeAll(async () => {
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
@@ -28,18 +35,56 @@ function mount(active: string) {
   document.body.appendChild(chrome);
   const links = [...chrome.shadowRoot!.querySelectorAll<HTMLAnchorElement>('.nav-links a[data-tab]')];
   return {
+    chrome,
+    links,
     highlighted: links.filter((a) => a.classList.contains('active')).map((a) => a.dataset.tab),
     current: links.filter((a) => a.getAttribute('aria-current') === 'page').map((a) => a.dataset.tab),
   };
 }
 
-it.each(['reading', 'class', 'listening'])('active="%s" highlights only that tab', (tab) => {
+const PRIMARY_NAV = [
+  { tab: 'home', href: '/home', label: 'Trang chủ' },
+  { tab: 'writing', href: '/writing/dashboard', label: 'Writing' },
+  { tab: 'class', href: '/course/assigned', label: 'Lớp học' },
+  { tab: 'speaking', href: '/speaking', label: 'Speaking' },
+  { tab: 'listening', href: '/listening', label: 'Listening' },
+  { tab: 'grammar', href: '/grammar', label: 'Grammar' },
+  { tab: 'vocabulary', href: '/vocabulary', label: 'Vocabulary' },
+  { tab: 'reading', href: '/reading/vocab', label: 'Reading' },
+  { tab: 'mock', href: '/tests', label: 'Thi thử' },
+] as const;
+
+it('renders all 9 canonical primary nav links with exact hrefs and labels in Shadow DOM', () => {
+  const { links } = mount('home');
+  expect(links.map((a) => ({
+    tab: a.dataset.tab,
+    href: a.getAttribute('href'),
+    label: a.textContent,
+  }))).toEqual([...PRIMARY_NAV]);
+});
+
+it.each(PRIMARY_NAV.map((item) => item.tab))('active="%s" highlights only that tab with a single aria-current="page"', (tab) => {
   const { highlighted, current } = mount(tab);
   expect(highlighted).toEqual([tab]);
   expect(current).toEqual([tab]);
 });
 
-it('an unknown active value highlights no tab', () => {
-  const { highlighted } = mount('my-class');
+it('/tests renders <aver-chrome active="mock"> with active "Thi thử" link to /tests', () => {
+  const { container } = render(<FullTestPage />);
+  const chrome = container.querySelector('aver-chrome');
+  expect(chrome?.getAttribute('active')).toBe('mock');
+  const links = [...chrome!.shadowRoot!.querySelectorAll<HTMLAnchorElement>('.nav-links a[data-tab]')];
+  const mockLink = links.find((a) => a.dataset.tab === 'mock');
+  expect(mockLink?.textContent).toBe('Thi thử');
+  expect(mockLink?.getAttribute('href')).toBe('/tests');
+  expect(mockLink?.classList.contains('active')).toBe(true);
+  expect(mockLink?.getAttribute('aria-current')).toBe('page');
+  expect(links.filter((a) => a.classList.contains('active')).map((a) => a.dataset.tab)).toEqual(['mock']);
+  expect(links.filter((a) => a.getAttribute('aria-current') === 'page').map((a) => a.dataset.tab)).toEqual(['mock']);
+});
+
+it('an unknown active value highlights no tab and emits no aria-current', () => {
+  const { highlighted, current } = mount('my-class');
   expect(highlighted).toEqual([]);
+  expect(current).toEqual([]);
 });

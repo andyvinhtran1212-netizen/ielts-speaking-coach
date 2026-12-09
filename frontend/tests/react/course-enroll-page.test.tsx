@@ -147,7 +147,7 @@ it('still learning without renewal: no form, "Vào học"; renewable: "Đăng k�
   const view = render(<EnrollPage course={OPEN} />);
   expect(await screen.findByText('Bạn đang học khoá này')).toBeTruthy();
   expect(screen.queryByRole('checkbox')).toBeNull();
-  expect(screen.getByRole('link', { name: 'Vào học' }).getAttribute('href')).toBe('/home');
+  expect(screen.getByRole('link', { name: 'Vào học' }).getAttribute('href')).toBe('/course');
   view.unmount();
 
   viewerAnswer = viewer({ state: 'enrolled', days_left: 5, can_renew: true });

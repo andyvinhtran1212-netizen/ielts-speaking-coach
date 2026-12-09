@@ -34,6 +34,8 @@ import {
   normalizeInstructorStudents,
   normalizeInstructorSummary,
   queueRowIdentity,
+  resolveInstructorTab,
+  syncInstructorTabSearch,
 } from '@/lib/instructor-dashboard-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { clearPersistedAuthSession, clearWritingLocalDrafts, rememberSignedOutSession } from '@/lib/auth/sign-out-state.mjs';
@@ -113,6 +115,25 @@ export function InstructorDashboard() {
   const mainRef = useRef<HTMLElement>(null);
   // FR-014: an inactive 403 after load replaces the workspace (typed text is kept).
   const { inactive, drafts, deny, reset: resetInactive } = useInstructorInactiveGuard(mainRef);
+
+  useEffect(() => {
+    const syncFromLocation = () => {
+      setTab(resolveInstructorTab(window.location.search));
+    };
+    syncFromLocation();
+    window.addEventListener('popstate', syncFromLocation);
+    return () => window.removeEventListener('popstate', syncFromLocation);
+  }, []);
+
+  const selectTab = useCallback((nextTab: Tab) => {
+    setTab(nextTab);
+    const nextSearch = syncInstructorTabSearch(window.location.search, nextTab);
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
+    if (currentUrl !== nextUrl) {
+      window.history.replaceState(window.history.state, '', nextUrl);
+    }
+  }, []);
 
   const requestPath = useCallback((path: string, target = asInstructor) => (
     instructorApiPath(path, target)
@@ -533,7 +554,7 @@ export function InstructorDashboard() {
 
       <nav className="ins-tabs" aria-label="Không gian giảng viên">
         {([['roster', 'Học viên'], ['classes', 'Lớp & Mã'], ['assign', 'Giao bài'], ['grade', 'Chấm bài']] as const).map(([key, label]) => (
-          <button type="button" key={key} className={tab === key ? 'is-active' : ''} onClick={() => setTab(key)}>{label}</button>
+          <button type="button" key={key} className={tab === key ? 'is-active' : ''} onClick={() => selectTab(key)}>{label}</button>
         ))}
       </nav>
 

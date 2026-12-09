@@ -370,6 +370,164 @@
     }
   }
 
+  // ── Render: onboarding first_topic banner ──────────────────────────
+  const ONBOARDING_TOPICS = {
+    work: 'Công việc & Nghề nghiệp',
+    technology: 'Công nghệ & Xã hội số',
+    education: 'Giáo dục & Học tập',
+  };
+  let dismissedOnboardingTopic = false;
+
+  function readOnboardingTopic(search) {
+    if (typeof search !== 'string' || !search) return null;
+    const trimmed = search.charAt(0) === '?' ? search.slice(1) : search;
+    if (!trimmed) return null;
+    let raw = '';
+    const pairs = trimmed.split('&');
+    for (let i = 0; i < pairs.length; i += 1) {
+      const pair = pairs[i];
+      if (!pair) continue;
+      const eq = pair.indexOf('=');
+      const k = eq === -1 ? pair : pair.slice(0, eq);
+      const v = eq === -1 ? '' : pair.slice(eq + 1);
+      try {
+        if (decodeURIComponent(k.replace(/\+/g, ' ')) === 'first_topic') {
+          raw = decodeURIComponent(v.replace(/\+/g, ' '));
+          break;
+        }
+      } catch (e) {
+        return null;
+      }
+    }
+    const key = String(raw || '').trim().toLowerCase();
+    if (!Object.prototype.hasOwnProperty.call(ONBOARDING_TOPICS, key)) return null;
+    const label = ONBOARDING_TOPICS[key];
+    return {
+      key: key,
+      label: label,
+      title: 'Chủ đề mở đầu bạn đã chọn',
+      body: 'Chủ đề ' + label + ' đã sẵn sàng — bắt đầu buổi Speaking đầu tiên ngay.',
+      ctaLabel: 'Vào luyện Speaking →',
+      href: '/speaking',
+    };
+  }
+
+  function withoutFirstTopicUrl(pathname, search, hash) {
+    const base = typeof pathname === 'string' && pathname.indexOf('/') === 0 && pathname.indexOf('//') !== 0
+      ? pathname
+      : '/home';
+    const safeHash = typeof hash === 'string' && hash.indexOf('#') === 0 ? hash : '';
+    if (typeof search !== 'string' || !search) return base + safeHash;
+    const raw = search.charAt(0) === '?' ? search.slice(1) : search;
+    const kept = [];
+    const pairs = raw.split('&');
+    for (let i = 0; i < pairs.length; i += 1) {
+      const pair = pairs[i];
+      if (!pair) continue;
+      const eq = pair.indexOf('=');
+      const k = eq === -1 ? pair : pair.slice(0, eq);
+      let decodedKey = k;
+      try {
+        decodedKey = decodeURIComponent(k.replace(/\+/g, ' '));
+      } catch (e) {
+        // Keep unrelated parameter as-is.
+      }
+      if (decodedKey !== 'first_topic') kept.push(pair);
+    }
+    return base + (kept.length ? '?' + kept.join('&') : '') + safeHash;
+  }
+
+  function hideOnboardingTopicBanner() {
+    const banner = $('onboarding-topic-banner');
+    if (!banner) return;
+    banner.textContent = '';
+    banner.classList.add('hidden');
+    banner.hidden = true;
+  }
+
+  function ensureOnboardingTopicBannerHost() {
+    let banner = $('onboarding-topic-banner');
+    if (banner) return banner;
+    if (typeof document.createElement !== 'function') return null;
+    const greeting = typeof document.querySelector === 'function' ? document.querySelector('.greeting') : null;
+    if (!greeting || !greeting.parentNode || typeof greeting.parentNode.insertBefore !== 'function') return null;
+    banner = document.createElement('section');
+    banner.id = 'onboarding-topic-banner';
+    banner.className = 'onboarding-topic-banner hidden';
+    banner.setAttribute('aria-label', 'Gợi ý chủ đề Speaking');
+    banner.hidden = true;
+    greeting.parentNode.insertBefore(banner, greeting);
+    return banner;
+  }
+
+  function renderOnboardingTopicBanner() {
+    if (dismissedOnboardingTopic) {
+      hideOnboardingTopicBanner();
+      return;
+    }
+    const search = typeof window !== 'undefined' && window.location && typeof window.location.search === 'string'
+      ? window.location.search
+      : '';
+    const topic = readOnboardingTopic(search);
+    if (!topic) {
+      hideOnboardingTopicBanner();
+      return;
+    }
+    const banner = ensureOnboardingTopicBannerHost();
+    if (!banner || typeof document.createElement !== 'function') return;
+    banner.textContent = '';
+
+    const copy = document.createElement('div');
+    copy.className = 'onboarding-topic-banner__copy';
+
+    const eyebrow = document.createElement('p');
+    eyebrow.className = 'onboarding-topic-banner__eyebrow';
+    eyebrow.textContent = topic.title;
+
+    const title = document.createElement('strong');
+    title.className = 'onboarding-topic-banner__title';
+    title.textContent = topic.label;
+
+    const desc = document.createElement('p');
+    desc.className = 'onboarding-topic-banner__desc';
+    desc.textContent = topic.body;
+
+    copy.appendChild(eyebrow);
+    copy.appendChild(title);
+    copy.appendChild(desc);
+
+    const actions = document.createElement('div');
+    actions.className = 'onboarding-topic-banner__actions';
+
+    if (typeof topic.href === 'string' && topic.href.indexOf('/') === 0 && topic.href.indexOf('//') !== 0) {
+      const cta = document.createElement('a');
+      cta.className = 'aver-link hero-action-link onboarding-topic-banner__cta';
+      cta.setAttribute('href', topic.href);
+      cta.textContent = topic.ctaLabel;
+      actions.appendChild(cta);
+    }
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'onboarding-topic-banner__close';
+    closeBtn.setAttribute('aria-label', 'Đóng gợi ý chủ đề');
+    closeBtn.textContent = 'Đóng';
+    closeBtn.addEventListener('click', () => {
+      dismissedOnboardingTopic = true;
+      hideOnboardingTopicBanner();
+      if (typeof window !== 'undefined' && window.history && typeof window.history.replaceState === 'function' && window.location) {
+        const nextUrl = withoutFirstTopicUrl(window.location.pathname, window.location.search, window.location.hash);
+        window.history.replaceState(window.history.state, '', nextUrl);
+      }
+    });
+    actions.appendChild(closeBtn);
+
+    banner.appendChild(copy);
+    banner.appendChild(actions);
+    banner.classList.remove('hidden');
+    banner.hidden = false;
+  }
+
   // ── Render: error banner ────────────────────────────────────────────
   function renderError(msg) {
     const banner = $('error-banner');
@@ -480,12 +638,23 @@
     loadHome();
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', bootstrap);
-  } else {
+  function start() {
+    renderOnboardingTopicBanner();
     bootstrap();
   }
 
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start);
+  } else {
+    start();
+  }
+
   // Test surface — keep these names stable; tests reach in via window.
-  window.__home = { formatRelativeTime, renderSkillCard, METRIC_FORMATTERS };
+  window.__home = {
+    formatRelativeTime,
+    renderSkillCard,
+    METRIC_FORMATTERS,
+    readOnboardingTopic,
+    withoutFirstTopicUrl,
+  };
 })();
