@@ -460,6 +460,8 @@ def course_mastery_next_action(
     action = mastery_next_action(pct, pass_pct)
     if action != "retake":
         return action
+    if isinstance(sections, dict) and sections and "quiz" not in sections:
+        return "retry_full"
     maximum = _course_max_pct_after_quiz_retake(sections)
     if maximum is not None and maximum < float(pass_pct):
         return "retry_full"
@@ -491,6 +493,10 @@ def _recorded_next_action(attempt: dict | None, pass_pct: int) -> str | None:
         return None
     action = attempt.get("next_action")
     if action in {"passed", "retake", "retry_full", "timed_out", "completed"}:
+        sections = attempt.get("sections")
+        if (action == "retake" and isinstance(sections, dict) and sections
+                and "quiz" not in sections):
+            return "retry_full"
         return action
     return course_mastery_next_action(
         float(attempt.get("pct") or 0), pass_pct, attempt.get("sections"),
@@ -555,16 +561,23 @@ def course_assignment_action(
             "passed", "retake", "retry_full", "timed_out",
         } else "expired_pending")
     if not is_accepting_submissions(assignment, now=now):
-        # A hand-in (or a quiz receipt) can still be opened read-only. Work
-        # that was never submitted has no result to show — "review" made the
-        # class page offer "Xem kết quả" and then reject the open.
-        if item.get("submitted_at") or item.get("passed_at"):
+        # A hand-in (or a quiz receipt, or a completed attempt) can still be
+        # opened read-only. Work that was never submitted has no result to show
+        # — "review" made the class page offer "Xem kết quả" and then reject
+        # the open.
+        has_saved_attempt = any(
+            isinstance(a, dict) and (a.get("completed") or a.get("pct") is not None)
+            for a in attempts
+        )
+        if item.get("submitted_at") or item.get("passed_at") or has_saved_attempt:
             return "review"
         return "closed"
 
     if not latest:
         return "continue" if pending_legacy_writing else "start"
     if not latest.get("completed", latest.get("pct") is not None):
+        return "continue"
+    if mastery.get("section_attempt_pending") is True and not single_attempt:
         return "continue"
 
     action = latest_action
@@ -1090,11 +1103,18 @@ def _assignment_item_for(
         if not rows:
             return None
         owned_by_id = {a["id"]: a for a in owned}
+        def _has_saved_mastery_attempt(row: dict) -> bool:
+            attempts = ((row.get("mastery") or {}).get("attempts")) or []
+            return any(
+                isinstance(a, dict) and (a.get("completed") or a.get("pct") is not None)
+                for a in attempts
+            )
+
         def eligible_for_access(row: dict) -> bool:
             assignment = owned_by_id.get(row.get("assignment_id")) or {}
             if is_accepting_submissions(assignment):
                 return True
-            if allow_submitted_review and row.get("submitted_at"):
+            if allow_submitted_review and (row.get("submitted_at") or _has_saved_mastery_attempt(row)):
                 return True
             # Narrow timed lane: only an explicitly named item whose canonical
             # window was actually opened may cross a passed class deadline.
@@ -4059,6 +4079,19 @@ def course_writing_state(
         raise HTTPException(500, "Lỗi đọc phần tự luận. Vui lòng thử lại.") from None
 
     sub = rows[0] if rows else None
+    read_only_fallback = False
+    if item and (not sub or _writing_row_is_broken(sub)) and attempt_no > 1:
+        completed_rows = [r for r in all_rows if not _writing_row_is_broken(r)]
+        if completed_rows:
+            timer = assignment_timer_state(item, {
+                "content_config": item.get("content_config") or {},
+                "due_at": item.get("due_at"),
+            })
+            if not _lab_assignment_open(bank_id, user_id, item) or (
+                    timer.get("is_timed") and timer.get("is_expired")):
+                sub = max(completed_rows, key=lambda r: int(r.get("attempt_no") or 1))
+                attempt_no = int(sub.get("attempt_no") or 1)
+                read_only_fallback = True
     complete_sub = bool(sub) and not _writing_row_is_broken(sub)
     # Bản nháp đọc khi chưa có bản chấm HOÀN TẤT. Dòng partial từng làm client
     # xoá localStorage sau POST; không đọc bản dự phòng server ở đây thì mở lại
@@ -4081,8 +4114,10 @@ def course_writing_state(
     if lab:
         return _sentence_lab_state(
             revision_open=bool(item) and complete_sub
+            and not read_only_fallback
             and not _lab_revision_done(sub)
             and _lab_assignment_open(bank_id, user_id, item),
+            read_only_fallback=read_only_fallback,
             bank=bank, item=item, attempt_no=attempt_no, qs=qs, sub=sub,
             complete_sub=complete_sub, draft=draft,
         )
@@ -4176,9 +4211,11 @@ def _lab_assignment_open(bank_id: str, user_id: str, item: dict) -> bool:
 
 def _sentence_lab_state(*, bank: dict, item: dict | None, attempt_no: int,
                         qs: list, sub: dict | None, complete_sub: bool,
-                        draft: dict | None, revision_open: bool = False) -> dict:
+                        draft: dict | None, revision_open: bool = False,
+                        read_only_fallback: bool = False) -> dict:
     lab = (bank.get("meta") or {}).get("sentence_lab") or {}
     done = complete_sub and _lab_revision_done(sub)
+    reveal = done and not read_only_fallback
     show_guide = complete_sub or not lab.get("show_guidance_after_first_submission")
     return {
         "item_id": (item or {}).get("id"),
@@ -4191,14 +4228,14 @@ def _sentence_lab_state(*, bank: dict, item: dict | None, attempt_no: int,
             "item_key": q.get("item_key"),
             # Chỉ phần đề CÔNG KHAI; khóa chấm không bao giờ rời máy chủ.
             "sentence_lab_item": _lab_segments(q).get("item"),
-            **({"explain": q.get("explain")} if done else {}),
+            **({"explain": q.get("explain")} if reveal else {}),
         } for q in qs],
         "submitted": complete_sub,
         "grader_failed": _writing_row_is_broken(sub),
         "draft": ({"answers": draft.get("answers") or {},
                    "updated_at": draft.get("updated_at")} if draft else None),
         "submission": ({
-            "items":     _lab_public_items(sub.get("items") or [], reveal=done),
+            "items":     _lab_public_items(sub.get("items") or [], reveal=reveal),
             "total":     sub.get("total"),
             "clean":     sub.get("clean"),
             "graded_at": sub.get("graded_at"),
@@ -4213,13 +4250,17 @@ def _sentence_lab_state(*, bank: dict, item: dict | None, attempt_no: int,
             "guide_locked": not show_guide,
             "revision_done": done,
             "revision_open": bool(revision_open),
+            # Chỉ xem lại lượt 1 khi lượt 2 chưa nộp đã đóng: giữ nguyên khóa 409
+            # và không lộ đáp án mẫu nếu giáo viên gia hạn về sau.
+            "read_only_fallback": bool(read_only_fallback),
             "max_revision_items": sentence_lab_grader.MAX_REVISION_ITEMS,
         },
     }
 
 
 def _lab_revise_prepare(*, user_id: str, bank_id: str, answers: dict,
-                        assignment_item_id: str | None) -> tuple[dict, list, list]:
+                        assignment_item_id: str | None,
+                        expected_attempt_no: int | None = None) -> tuple[dict, list, list]:
     """Phần đọc + kiểm của lượt viết lại (đồng bộ; chạy trong thread)."""
     bank = _bank_meta_for_review_or_404(bank_id, user_id, assignment_item_id)
     if not sentence_lab_grader.is_sentence_lab_bank(bank):
@@ -4228,6 +4269,9 @@ def _lab_revise_prepare(*, user_id: str, bank_id: str, answers: dict,
     if not item:
         raise HTTPException(404, "Không tìm thấy bài đã nộp")
     attempt_no = course_section_attempt_no(item)
+    if ((expected_attempt_no is not None and expected_attempt_no != attempt_no)
+            or (expected_attempt_no is None and attempt_no > 1)):
+        raise HTTPException(409, "Bài đã chuyển sang lượt làm mới. Hãy tải lại trang.")
     try:
         rows = _course_rows_for_attempt((supabase_admin.table("course_writing_submissions")
                 .select("id, items, graded_at, attempt_no")
@@ -4316,7 +4360,8 @@ def _lab_revise_save(sub: dict, new_items: list) -> None:
 
 
 async def revise_course_writing(*, user_id: str, bank_id: str, answers: dict,
-                                assignment_item_id: str | None = None) -> dict:
+                                assignment_item_id: str | None = None,
+                                expected_attempt_no: int | None = None) -> dict:
     """Lượt TỰ VIẾT LẠI của kho viết câu Course 5 — một lần cho mỗi lượt nộp.
 
     `answers` rỗng là hợp lệ: học viên chốt mà không viết lại câu nào (vd. mọi
@@ -4324,7 +4369,8 @@ async def revise_course_writing(*, user_id: str, bank_id: str, answers: dict,
     """
     sub, items, entries = await asyncio.to_thread(
         _lab_revise_prepare, user_id=user_id, bank_id=bank_id, answers=answers,
-        assignment_item_id=assignment_item_id)
+        assignment_item_id=assignment_item_id,
+        expected_attempt_no=expected_attempt_no)
     graded, model_name = ([], None)
     if entries:
         sentence_lab_grader.ensure_enabled()
@@ -4360,7 +4406,8 @@ async def revise_course_writing(*, user_id: str, bank_id: str, answers: dict,
 
 def save_course_writing_draft(*, user_id: str, bank_id: str,
                               answers: dict,
-                              assignment_item_id: str | None = None) -> dict:
+                              assignment_item_id: str | None = None,
+                              expected_attempt_no: int | None = None) -> dict:
     """Ghi bản nháp phần tự luận. Ghi đè bản cũ của CÙNG mục bài giao.
 
     Không phải một lần nộp: không chấm gì, không chốt gì, và gọi bao nhiêu lần
@@ -4380,6 +4427,9 @@ def save_course_writing_draft(*, user_id: str, bank_id: str,
         # thay vì ghi vào hư không.
         raise HTTPException(403, "Bài này không còn nhận bài nữa.")
     attempt_no = course_section_attempt_no(item)
+    if ((expected_attempt_no is not None and expected_attempt_no != attempt_no)
+            or (expected_attempt_no is None and attempt_no > 1)):
+        raise HTTPException(409, "Bài đã chuyển sang lượt làm mới. Hãy tải lại trang.")
     try:
         all_done = (supabase_admin.table("course_writing_submissions")
                     .select("id, items, attempt_no")
@@ -4442,7 +4492,8 @@ def _writing_row_is_broken(sub) -> bool:
 
 async def submit_course_writing(*, user_id: str, bank_id: str,
                                 answers: dict, duration_sec: int = 0,
-                                assignment_item_id: str | None = None) -> dict:
+                                assignment_item_id: str | None = None,
+                                expected_attempt_no: int | None = None) -> dict:
     """Nộp CẢ CỤM tự luận, chấm một lượt, ghi một lần trong full attempt.
 
     MỘT LƯỢT DUY NHẤT TRONG MỖI FULL ATTEMPT. Ràng buộc thật nằm ở
@@ -4501,6 +4552,9 @@ async def submit_course_writing(*, user_id: str, bank_id: str,
     if not item:
         raise HTTPException(404, "Không tìm thấy bài giao còn hiệu lực")
     attempt_no = course_section_attempt_no(item)
+    if ((expected_attempt_no is not None and expected_attempt_no != attempt_no)
+            or (expected_attempt_no is None and attempt_no > 1)):
+        raise HTTPException(409, "Bài đã chuyển sang lượt làm mới. Hãy tải lại trang.")
 
     # Kiểm SỚM, trước khi tốn một lượt gọi model.
     try:
@@ -4877,6 +4931,12 @@ def begin_course_full_retry(
             raise cohort_archived_error(learner=True)
         if item.get("passed_at"):
             raise HTTPException(409, "Bài này đã đạt, không cần mở lượt làm lại.")
+        timer = assignment_timer_state(item, {
+            "content_config": item.get("content_config") or {},
+            "due_at": item.get("due_at"),
+        })
+        if timer.get("is_timed") and timer.get("is_expired"):
+            raise HTTPException(409, "Đã hết thời gian làm bài, không thể mở lượt làm lại.")
 
         mastery = dict(item.get("mastery") or {})
         cfg = mastery_config(item)
@@ -4932,7 +4992,7 @@ def _course_completion_evidence(
 
     try:
         all_writing_rows = (supabase_admin.table("course_writing_submissions")
-                            .select("id, total, clean, duration_sec, graded_at, attempt_no")
+                            .select("id, total, clean, duration_sec, graded_at, attempt_no, items")
                             .eq("class_assignment_item_id", item_id)
                             .execute().data) or []
         writing_rows = _course_rows_for_attempt(all_writing_rows, attempt_no)
@@ -4955,7 +5015,7 @@ def _course_completion_evidence(
         logger.error("[quiz] read course section results failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi đọc kết quả các phần. Vui lòng thử lại.") from None
 
-    if writing_rows:
+    if writing_rows and not _writing_row_is_broken(writing_rows[0]):
         row = writing_rows[0]
         total = int(row.get("total") or 0)
         clean = int(row.get("clean") or 0)
@@ -5358,8 +5418,66 @@ def course_verdict(
     cho phép trả lời "em ấy đạt trên bản đề nào" khi cần kiểm toán. Đổi đề ở
     mức thay ruột thì tạo bank mới, đừng ghi đè bank cũ.
     """
-    if not session_ids or len(session_ids) > 40:
+    if len(session_ids) > 40:
         raise HTTPException(422, "session_ids phải có 1–40 phiên")
+    if not session_ids:
+        item = (_assignment_item_for(
+            bank_id, user_id, assignment_item_id=assignment_item_id,
+            allow_expired_timed_finalize=True,
+            allow_reaper_finalize=_allow_reaper_finalize,
+        ) if assignment_item_id else _assignment_item_for(bank_id, user_id))
+        read_only_review = False
+        if not item:
+            item = _assignment_item_for_review(bank_id, user_id, assignment_item_id)
+            read_only_review = bool(item)
+        if not item:
+            raise HTTPException(422, "session_ids phải có 1–40 phiên")
+        try:
+            asg = (supabase_admin.table("class_assignments")
+                   .select("id, due_at, content_config")
+                   .eq("id", item["assignment_id"]).limit(1).execute().data) or []
+            assignment = asg[0] if asg else {}
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[quiz] read course verdict assignment failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi đọc dữ liệu xét đạt. Vui lòng thử lại.") from None
+        required = course_required_sections(assignment, bank_id)
+        if not required or "quiz" in required:
+            raise HTTPException(422, "session_ids phải có 1–40 phiên")
+        if read_only_review:
+            mastery = item.get("mastery") or {}
+            attempts = [a for a in (mastery.get("attempts") or []) if isinstance(a, dict)]
+            completed_attempts = [
+                a for a in attempts
+                if a.get("completed") or a.get("pct") is not None
+            ]
+            latest = completed_attempts[-1] if completed_attempts else None
+            if not latest or latest.get("pct") is None:
+                raise HTTPException(422, "session_ids phải có 1–40 phiên")
+            snap = latest.get("sections") or {}
+            weights = {k: float((v or {}).get("weight") or 0) for k, v in snap.items()}
+            payload = _course_completion_payload(
+                attempt=latest, attempts=attempts, cfg=mastery_config(assignment),
+                required=required, results=snap, weights=weights,
+                passed_before=bool(item.get("passed_at")),
+                completion_mode=course_completion_mode(assignment),
+            )
+            if not payload.get("passed") and not payload.get("result_only"):
+                payload["next_action"] = "review"
+                payload["retry_reason"] = None
+                payload["retry_closed"] = True
+            return payload
+        payload = refresh_course_completion(
+            user_id=user_id, bank_id=bank_id, item_id=item["id"],
+            assignment_id=item.get("assignment_id"),
+        )
+        timer = assignment_timer_state(item, assignment)
+        if (timer.get("is_timed") and timer.get("is_expired")
+                and not payload.get("passed")
+                and payload.get("next_action") in {"retake", "retry_full"}):
+            payload["next_action"] = "review"
+            payload["retry_reason"] = None
+            payload["retry_closed"] = True
+        return payload
 
     item = (_assignment_item_for(
         bank_id, user_id, assignment_item_id=assignment_item_id,
