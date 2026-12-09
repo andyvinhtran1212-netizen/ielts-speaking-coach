@@ -50,9 +50,9 @@ describe('/admin/writing native operations hub', () => {
       '/admin/writing/assignments', '/admin/writing/cohorts', '/admin/students',
       '/writing/dashboard',
     ]) assert.ok(PAGE.includes(`href: '${href}'`) || PAGE.includes(`href="${href}"`), href);
-    // K-D52-S101 (TESTPOLICY-0057): retired .tsx 10-card/duplicate "Workspace chấm bài" regexes;
-    // replaced by rendered DOM verification in tests/react/admin-writing-hub-s101.test.tsx.
-    assert.match(CHROME, /slug:\s*'instructor-queue',\s*label:\s*'Hàng chờ giáo viên'/);
+    // K-D52-S101 (TESTPOLICY-0057): retired .tsx 10-card/duplicate "Workspace chấm bài" and chrome
+    // source-regex checks; replaced by rendered DOM verification in tests/react/admin-writing-hub-s101.test.tsx
+    // and tests/react/admin-chrome-navigation.test.tsx.
     assert.equal((PAGE.match(/status: 'MIGRATING'/g) || []).length, 0);
     assert.match(PAGE, /Chuẩn bị → Chấm → Giao & theo dõi/);
     assert.doesNotMatch(PAGE, /<span[^>]*>[^<]*(?:✍|📚|💡|📥|🔄|👤|📌|👥|🎓)/);
