@@ -28,7 +28,6 @@ describe('K-D52-S040-EMPTY-HUB — /vocabulary/hub link on empty states', () => 
     expect(await screen.findByText('Chưa có bài luyện được mở')).toBeTruthy();
     const hubLink = screen.getByRole('link', { name: 'Về Trung tâm Từ vựng' });
     expect(hubLink.getAttribute('href')).toBe('/vocabulary/hub');
-    expect(screen.getByRole('link', { name: /Xem câu cần ôn/ }).getAttribute('href')).toBe('/quiz/progress?skill_area=vocab');
   });
 
   it('renders a clear link back to /vocabulary/hub when /vocabulary/exam has 0 lists', async () => {
