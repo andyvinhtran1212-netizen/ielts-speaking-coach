@@ -150,7 +150,7 @@ describe('home stats — loading placeholder (not a misleading 0)', () => {
 
   test('home.js safely renders and dismisses the ?first_topic= Speaking banner (K-D52-S017)', async () => {
     const dom = new JSDOM(
-      '<div class="shell"><div id="error-banner" hidden></div><header class="greeting"><span id="greeting-name">…</span></header></div>',
+      '<div class="shell"><div id="error-banner" hidden></div><header class="greeting"><span id="greeting-name">…</span><div id="hero-sessions"><span class="value-num is-loading">…</span></div><div id="hero-essays"><span class="value-num is-loading">…</span></div></header></div>',
       { url: 'https://staging.averlearning.com/home?keep=1&first_topic=education' },
     );
     try {
