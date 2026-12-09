@@ -837,6 +837,8 @@ function QuestionFeedback({ card }: { card: any }) {
       <GrammarCheck groups={card.grammarGroups} moreCount={card.grammarMoreCount} />
       {card.gradingFailed ? (
         <div className="text-sm result-acc-failed italic">{card.statusMessage}</div>
+      ) : card.contentPurged && !feedback ? (
+        <p className="text-sm italic" style={{ color: 'var(--av-text-secondary)' }}>{card.statusMessage}</p>
       ) : card.isPractice ? (
         <>
           <p className="text-xs italic mb-2" style={{ color: 'var(--av-text-secondary)' }}>
@@ -932,6 +934,8 @@ function QuestionAccordion({
               )}
               {card.isPractice && card.bandPills.length ? (
                 <span className="text-xs" style={{ color: 'var(--av-text-muted)' }}>Chế độ luyện tập</span>
+              ) : card.contentPurged && !card.feedback ? (
+                <span className="text-xs" style={{ color: 'var(--av-text-muted)' }}>Đã xoá nhận xét (sau 60 ngày)</span>
               ) : null}
             </span>
           </span>

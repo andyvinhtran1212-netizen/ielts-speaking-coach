@@ -229,6 +229,45 @@ it('falls back to the short notice when feedback contains Python NaN or ambiguou
   expect(screen.queryByText(/điểm đang tính trên/)).toBeNull();
 });
 
+it('renders 60-day purged 1/3 session banner and retained card band cleanly without false failure', async () => {
+  for (const sessionOverall of [6, null]) {
+    cleanup();
+    api.session = session(
+      [
+        { id: 'r-q1', question_id: 'q1', grading_status: 'completed', overall_band: 6, feedback: null },
+        { id: 'r-q2', question_id: 'q2', grading_status: 'failed', overall_band: null, feedback: null },
+      ],
+      {
+        status: 'completed',
+        overall_band: sessionOverall,
+        content_purged_at: '2026-10-01T00:00:00Z',
+        questions: ['q1', 'q2', 'q3'].map((id, idx) => ({
+          id,
+          question_text: `Q${idx + 1}`,
+        })),
+      },
+    );
+    render(<SessionResultBehavior />);
+
+    const notice = await screen.findByText('Phiên này mới chấm 1/3 câu.');
+    expect(notice.closest('[role="status"]')).not.toBeNull();
+    expect(screen.queryByText(/điểm đang tính trên/)).toBeNull();
+
+    const q1Card = screen.getByText('Q1').closest('.card') as HTMLElement;
+    expect(within(q1Card).getByText(/Band:\s*6\.0/)).toBeTruthy();
+    expect(within(q1Card).getByText('Đã xoá nhận xét (sau 60 ngày)')).toBeTruthy();
+    expect(within(q1Card).getByText(/xoá theo chính sách lưu trữ 60 ngày/)).toBeTruthy();
+    expect(within(q1Card).queryByText('Chấm điểm không thành công')).toBeNull();
+    expect(within(q1Card).queryByText('Chưa có câu trả lời')).toBeNull();
+
+    const q2Card = screen.getByText('Q2').closest('.card') as HTMLElement;
+    expect(within(q2Card).getByText('Chấm điểm không thành công')).toBeTruthy();
+
+    const q3Card = screen.getByText('Q3').closest('.card') as HTMLElement;
+    expect(within(q3Card).getByText('Chưa có câu trả lời')).toBeTruthy();
+  }
+});
+
 it('the teacher-graded Mock result page never labels its band as an AI estimate', () => {
   const source = readFileSync(resolve(
     process.cwd(),

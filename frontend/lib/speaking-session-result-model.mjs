@@ -393,8 +393,14 @@ function warnings(feedback) {
   return out;
 }
 
-function responseBandPills(response, feedback, isPractice) {
-  if (!feedback) return [];
+function responseBandPills(response, feedback, isPractice, isContentPurged = false) {
+  if (!feedback) {
+    if (!isContentPurged || response?.grading_status !== 'completed' || feedback?._failed === true) return [];
+    const retainedOverall = numeric(response?.final_overall_band) ?? numeric(response?.overall_band);
+    return retainedOverall == null
+      ? []
+      : [{ key: 'overall', label: 'Band', value: roundHalf(retainedOverall) }];
+  }
   if (isPractice) {
     const band = numeric(response?.final_overall_band) ?? numeric(feedback.overall_band);
     return band == null ? [] : [{ key: 'overall', label: 'Band', value: roundHalf(band) }];
@@ -407,12 +413,13 @@ function responseBandPills(response, feedback, isPractice) {
   });
 }
 
-function responseCards(questions, responses, audioUrlMap) {
+function responseCards(questions, responses, audioUrlMap, isContentPurged = false) {
   const byQuestion = new Map(responses.map((response) => [String(response?.question_id || ''), response]));
   return questions.map((question, index) => {
     const response = byQuestion.get(String(question?.id || '')) || null;
     const feedback = parseFeedback(response?.feedback);
-    const gradingFailed = Boolean(response) && (
+    const purgedScored = isScoredGradedResponse(response, isContentPurged) && !feedback;
+    const gradingFailed = Boolean(response) && !purgedScored && (
       response?.grading_status === 'failed' || !feedback || feedback?._failed === true
     );
     const isPractice = Boolean(feedback && Array.isArray(feedback.grammar_issues));
@@ -423,6 +430,8 @@ function responseCards(questions, responses, audioUrlMap) {
         : response?.stt_status === 'failed'
           ? 'Không nhận dạng được giọng nói (STT thất bại).'
           : 'Chấm điểm chưa hoàn thành. Vui lòng thử lại sau.';
+    } else if (purgedScored) {
+      statusMessage = 'Nội dung câu trả lời và nhận xét chi tiết đã được xoá theo chính sách lưu trữ 60 ngày; điểm số vẫn được giữ lại.';
     }
     const grammar = grammarGroups(feedback?.grammar_check);
     return {
@@ -435,9 +444,10 @@ function responseCards(questions, responses, audioUrlMap) {
       response,
       feedback,
       gradingFailed,
+      contentPurged: purgedScored,
       statusMessage,
       isPractice,
-      bandPills: responseBandPills(response, feedback, isPractice),
+      bandPills: responseBandPills(response, feedback, isPractice, isContentPurged),
       warnings: warnings(feedback),
       transcript: response?.transcript
         ? transcriptSegments(response.transcript, feedback?.grammar_check)
@@ -599,22 +609,22 @@ function isScoredGradedResponse(response, isContentPurged = false) {
 }
 
 function parsePyFeedbackForAggregate(raw) {
-  if (raw == null || raw === '') return { fb: null, uncertain: false };
+  if (raw == null || raw === '') return { fb: null, uncertain: false, emptyJsonString: false };
   if (typeof raw === 'object') {
-    if (Array.isArray(raw)) return { fb: null, uncertain: false };
-    return { fb: Object.keys(raw).length > 0 ? raw : null, uncertain: false };
+    if (Array.isArray(raw)) return { fb: null, uncertain: false, emptyJsonString: false };
+    return { fb: Object.keys(raw).length > 0 ? raw : null, uncertain: false, emptyJsonString: false };
   }
-  if (typeof raw !== 'string') return { fb: null, uncertain: false };
-  if (raw.trim() === '') return { fb: null, uncertain: false };
+  if (typeof raw !== 'string') return { fb: null, uncertain: false, emptyJsonString: false };
+  if (raw.trim() === '') return { fb: null, uncertain: false, emptyJsonString: false };
   try {
     const parsed = JSON.parse(raw);
     const dict = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
     // Python `if not raw: continue` treats non-empty string "{}" as truthy (sessions.py)
     // whereas `_expected_session_bands` skips empty `{}` after parsing (pronunciation.py).
-    if (dict && Object.keys(dict).length === 0) return { fb: null, uncertain: true };
-    return { fb: dict, uncertain: false };
+    if (dict && Object.keys(dict).length === 0) return { fb: null, uncertain: false, emptyJsonString: true };
+    return { fb: dict, uncertain: false, emptyJsonString: false };
   } catch (_) {
-    return { fb: null, uncertain: true };
+    return { fb: null, uncertain: true, emptyJsonString: false };
   }
 }
 
@@ -625,8 +635,8 @@ function inspectResponseContribution(response) {
   if (overallState === 'uncertain') uncertain = true;
   const hasRowOverall = overallState === 'valid';
 
-  const { fb, uncertain: fbUncertain } = parsePyFeedbackForAggregate(response?.feedback);
-  if (fbUncertain) uncertain = true;
+  const { fb, uncertain: fbUncertain, emptyJsonString } = parsePyFeedbackForAggregate(response?.feedback);
+  if (fbUncertain || (emptyJsonString && response?.final_band_p != null)) uncertain = true;
 
   let hasCrit = false;
   if (fb) {
@@ -784,6 +794,8 @@ export function buildSessionResult(session, categoriesPayload = null, audioItems
   const classTaskItemId = String(session?.class_task?.item_id || session?.class_assignment_item_id || '');
   const isClassTask = Boolean(classTaskItemId);
 
+  const isContentPurged = Boolean(session?.content_purged_at);
+
   return {
     sessionId: String(session?.id || session?.session_id || ''),
     part: session?.part == null ? '?' : String(session.part),
@@ -805,14 +817,14 @@ export function buildSessionResult(session, categoriesPayload = null, audioItems
     strengths: lists.strengths,
     improvements: isPractice ? lists.weaknesses : lists.improvements,
     takeaway: isCompleted && isPractice ? lists.takeaway : '',
-    cards: isSealed ? [] : responseCards(questions, responses, audioUrlMap),
+    cards: isSealed ? [] : responseCards(questions, responses, audioUrlMap, isContentPurged),
     grammarResources: grammarResources(responses, categoriesPayload),
     topFixes: isCompleted && !isSealed ? topFixes(responses) : [],
     partialGrading: partialGradingSummary(questions, responses, {
       isSealed,
       isCompleted,
       overall,
-      isContentPurged: Boolean(session?.content_purged_at),
+      isContentPurged,
     }),
     reliabilityNote: isSealed ? null : reliabilityNote(responses),
   };
