@@ -188,6 +188,7 @@ it('renders the Writing "Hàng chờ giáo viên" sidebar link pointing to /admi
 
   chrome.remove();
   const activeMount = mount('writing', 'instructor-queue');
+  expect(activeMount.root.querySelectorAll('a[aria-current="page"]')).toHaveLength(1);
   const current = activeMount.root.querySelector<HTMLAnchorElement>('a[aria-current="page"]');
   expect(current?.getAttribute('href')).toBe('/admin/writing/instructor-queue');
   expect(current?.getAttribute('data-subsection')).toBe('instructor-queue');

@@ -15,7 +15,7 @@ const PAGE = read('app', '(authed-admin-writing-instructor-queue)', 'admin', 'wr
 const COMPONENT = read('app', '(authed-admin-writing-instructor-queue)', 'admin', 'writing', 'instructor-queue', 'admin-writing-instructor-queue.tsx');
 const LAYOUT = read('app', '(authed-admin-writing-instructor-queue)', 'layout.tsx');
 const CSS = read('public', 'css', 'admin-writing-instructor-queue-next.css');
-const CONFIG = read('next.config.ts'); const CHROME = read('public', 'js', 'components', 'aver-admin-chrome.js');
+const CONFIG = read('next.config.ts');
 const LEDGER = read('..', 'docs', 'ROUTE_LEDGER.md');
 const WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
 
@@ -83,8 +83,8 @@ describe('/admin/writing/instructor-queue native ownership and safety', () => {
     assert.match(PAGE, /AdminWritingInstructorQueuePage/); assert.match(PAGE, /<AdminAccessGate>/);
     assert.doesNotMatch(CONFIG, /source:\s*['"]\/admin\/writing\/instructor-queue['"]/);
     assert.ok(existsSync(join(ROOT, 'public', 'pages', 'admin', 'writing', 'instructor-queue.html')));
-    assert.match(CHROME, /slug:\s*'instructor-queue',\s*label:\s*'Hàng chờ giáo viên',\s*href:\s*'\/admin\/writing\/instructor-queue'/);
-    // K-D52-S101 (TESTPOLICY-0057): retired .tsx hub card regex; covered by rendered DOM in tests/react/admin-writing-hub-s101.test.tsx.
+    // K-D52-S101 (TESTPOLICY-0057): retired CHROME and .tsx hub card regexes; covered by rendered DOM in
+    // tests/react/admin-chrome-navigation.test.tsx and tests/react/admin-writing-hub-s101.test.tsx.
     assert.match(LEDGER, /`\/admin\/writing\/instructor-queue`[^\n]+authed-admin-writing-instructor-queue[^\n]+native React ownership/);
   });
 
