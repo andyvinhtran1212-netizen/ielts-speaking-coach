@@ -627,7 +627,6 @@
 
   // Wait for Supabase + auth to be ready before fetching.
   function bootstrap() {
-    renderOnboardingTopicBanner();
     // GĐ 3 — fired here, NOT inside loadHome(): /api/student/home-summary is an
     // unrelated endpoint, and hanging the class strip off its success meant a
     // failure there took away the learner's only link to their class page.
@@ -639,10 +638,15 @@
     loadHome();
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', bootstrap);
-  } else {
+  function start() {
+    renderOnboardingTopicBanner();
     bootstrap();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start);
+  } else {
+    start();
   }
 
   // Test surface — keep these names stable; tests reach in via window.

@@ -78,6 +78,40 @@ describe('K-D52-S017: /home v1 reads ?first_topic= safely and renders Speaking s
     expect(window.location.search).toBe('?from=onboarding');
   });
 
+  it('keeps the banner dismissed across "Thử lại" error recovery', async () => {
+    let summaryCalls = 0;
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        get: vi.fn(async (path: string) => {
+          if (path === '/api/student/home-summary') {
+            summaryCalls += 1;
+            if (summaryCalls === 1) throw new Error('503 temporary');
+            return { student: { name: 'Lan' }, totals: { speaking_sessions: 1, writing_essays: 0 }, skills: {} };
+          }
+          if (path === '/api/student/permissions') return { writing: true };
+          return { has_class: false };
+        }),
+      },
+    });
+    window.history.replaceState(null, '', '/home?first_topic=education');
+    render(
+      <>
+        <HomeShell />
+        <HomeBehavior />
+      </>,
+    );
+
+    const banner = await screen.findByRole('region', { name: 'Gợi ý chủ đề Speaking' });
+    fireEvent.click(within(banner).getByRole('button', { name: 'Đóng gợi ý chủ đề' }));
+    expect(screen.queryByRole('region', { name: 'Gợi ý chủ đề Speaking' })).toBeNull();
+
+    const retryBtn = await screen.findByRole('button', { name: 'Thử lại' });
+    fireEvent.click(retryBtn);
+    await waitFor(() => expect(document.querySelector('#greeting-name')?.textContent).toBe('Lan'));
+    expect(screen.queryByRole('region', { name: 'Gợi ý chủ đề Speaking' })).toBeNull();
+  });
+
   it.each([
     '/home',
     '/home?first_topic=',

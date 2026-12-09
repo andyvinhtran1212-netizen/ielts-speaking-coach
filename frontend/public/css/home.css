@@ -102,7 +102,7 @@ a { color: inherit; text-decoration: none; }
   border: 1px solid var(--av-primary-border);
   border-radius: var(--av-radius-md);
   box-shadow: var(--av-shadow-sm);
-  padding: var(--av-space-4) var(--av-space-5);
+  padding: var(--av-space-4) var(--av-space-6);
   margin-bottom: var(--av-space-6);
 }
 .onboarding-topic-banner.hidden { display: none; }
