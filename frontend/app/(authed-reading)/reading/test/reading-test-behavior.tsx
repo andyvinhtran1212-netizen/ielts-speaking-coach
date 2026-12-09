@@ -45,6 +45,25 @@ interface RecentReadingAttempt {
   href: string;
 }
 
+interface ResumeReadingItem {
+  key: string;
+  title: string;
+  startedAtText: string | null;
+  href: string;
+}
+
+const MAX_RESUME_ITEMS = 3;
+
+const RESUME_STARTED_FORMAT = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
 type LoadState =
   | { status: 'loading' }
   | { status: 'ready'; tests: ReadingTest[]; total: number }
@@ -108,6 +127,38 @@ function formatAttemptResult(result: unknown): string {
   return 'Đã nộp';
 }
 
+function safeRelativeHref(value: unknown): string | null {
+  const href = textValue(value);
+  return href.startsWith('/') && !href.startsWith('//') ? href : null;
+}
+
+function formatResumeStartedAt(value: unknown): string | null {
+  const raw = textValue(value);
+  if (!raw) return null;
+  const timestamp = Date.parse(raw);
+  return Number.isFinite(timestamp) ? RESUME_STARTED_FORMAT.format(new Date(timestamp)) : null;
+}
+
+function normalizeResumeItems(payload: unknown): ResumeReadingItem[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const root = payload as { resume?: unknown; degraded?: unknown };
+  if (Array.isArray(root.degraded) && root.degraded.includes('resume')) return [];
+  if (!Array.isArray(root.resume)) return [];
+
+  return root.resume.flatMap((entry, index) => {
+    if (!entry || typeof entry !== 'object') return [];
+    const raw = entry as { title?: unknown; href?: unknown; updated_at?: unknown };
+    const href = safeRelativeHref(raw.href);
+    if (!href) return [];
+    return [{
+      key: `${href}-${index}`,
+      title: textValue(raw.title) || 'Bài Reading',
+      startedAtText: formatResumeStartedAt(raw.updated_at),
+      href,
+    }];
+  }).slice(0, MAX_RESUME_ITEMS);
+}
+
 function normalizeRecentAttempts(payload: unknown): RecentReadingAttempt[] {
   const history = payload && typeof payload === 'object'
     ? (payload as { history?: unknown }).history
@@ -151,6 +202,7 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
   const [module, setModule] = useState('');
   const [retryToken, setRetryToken] = useState(0);
   const [state, setState] = useState<LoadState>({ status: 'loading' });
+  const [resumeItems, setResumeItems] = useState<ResumeReadingItem[]>([]);
   const [recentAttempts, setRecentAttempts] = useState<RecentReadingAttempt[]>([]);
 
   useEffect(() => {
@@ -201,6 +253,7 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
 
   useEffect(() => {
     if (!accountKey) {
+      setResumeItems([]);
       setRecentAttempts([]);
       return undefined;
     }
@@ -221,9 +274,15 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
           undefined,
           { signal: controller.signal },
         );
-        if (!disposed) setRecentAttempts(normalizeRecentAttempts(payload));
+        if (!disposed) {
+          setResumeItems(normalizeResumeItems(payload));
+          setRecentAttempts(normalizeRecentAttempts(payload));
+        }
       } catch {
-        if (!disposed) setRecentAttempts([]);
+        if (!disposed) {
+          setResumeItems([]);
+          setRecentAttempts([]);
+        }
       }
     })();
 
@@ -252,6 +311,32 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
       structureCount={structureLabel}
       durationCount={durationLabel}
     >
+      {resumeItems.length ? (
+        <section className="rv-library rv-resume" id="reading-resume" aria-labelledby="rv-resume-title">
+          <header className="rv-library__toolbar">
+            <div>
+              <p className="rv-kicker">TIẾP TỤC BÀI ĐANG LÀM</p>
+              <h2 id="rv-resume-title">Bài đang làm dở</h2>
+            </div>
+          </header>
+          <div className="rv-resume__list" id="rv-resume-list">
+            {resumeItems.map((item) => (
+              <article className="rv-resume__item" key={item.key}>
+                <div className="rv-resume__copy">
+                  <h3 className="rv-resume__title">{item.title}</h3>
+                  <p className="rv-resume__meta">
+                    {item.startedAtText ? `Bắt đầu lúc ${item.startedAtText}` : 'Đang làm dở'}
+                  </p>
+                </div>
+                <a className="rv-resume__cta" href={item.href}>
+                  Làm tiếp <span aria-hidden="true">→</span>
+                </a>
+              </article>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
       <section className="rv-library" aria-labelledby="rv-library-title">
         <header className="rv-library__toolbar">
           <div>
