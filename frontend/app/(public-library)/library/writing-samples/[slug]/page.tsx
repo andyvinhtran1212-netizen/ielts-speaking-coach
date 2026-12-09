@@ -407,7 +407,7 @@ export default async function WritingSamplePage({ params, searchParams }: Params
         ) : null}
       </ReadingLayout>
 
-      <WritingSampleWriteCta />
+      <WritingSampleWriteCta sampleSlug={sample.slug} />
 
       {sample.prev || sample.next ? (
         <nav aria-label="Đề trước và đề sau" className={styles.prevNext}>

@@ -42,7 +42,7 @@ function isUnauthorized(error: unknown): boolean {
   return (error as { status?: number } | null)?.status === 401;
 }
 
-export function WritingSampleWriteCta() {
+export function WritingSampleWriteCta({ sampleSlug }: { sampleSlug: string }) {
   const { status, user } = useAuth();
   const accountId = status === 'signed-in' ? user?.id ?? null : null;
   const [resolved, setResolved] = useState<ResolvedState | null>(null);
@@ -106,9 +106,11 @@ export function WritingSampleWriteCta() {
   const coursesTarget = coursesHref(undefined);
 
   if (offer === 'write') {
+    const composeHref = `/writing/dashboard?compose=1&sample=${encodeURIComponent(sampleSlug)}`;
     return (
       <p className={styles.writeLine} data-testid="write-block">
-        Thử viết bài của bạn rồi so với bài 7.0 · <a href="/writing/dashboard">Viết đề này ›</a>
+        Thử viết bài của bạn rồi so với bài 7.0 (CHỜ G08: trình soạn mở trống, chưa tự điền đề này) ·{' '}
+        <a href={composeHref}>Mở trình soạn Writing ›</a>
       </p>
     );
   }

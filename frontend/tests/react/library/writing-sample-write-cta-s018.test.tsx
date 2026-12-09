@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const authState = vi.hoisted(() => ({
@@ -10,6 +10,8 @@ vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: authState.status, user: authState.user, signOut: vi.fn() }),
 }));
 
+import { WritingShell } from '@/app/(authed-writing)/writing/dashboard/page-shell';
+import { WritingBehavior } from '@/app/(authed-writing)/writing/dashboard/writing-behavior';
 import {
   WritingSampleWriteCta,
   writingSampleWriteOffer,
@@ -62,19 +64,28 @@ function activeCourses(totalCredits: number | null, overrides: Record<string, un
 }
 
 const savedCommerce = process.env.AVER_PUBLIC_COMMERCE;
+const savedResizeObserver = globalThis.ResizeObserver;
 
 beforeEach(() => {
   authState.status = 'signed-out';
   authState.user = null;
   delete process.env.AVER_PUBLIC_COMMERCE;
   delete (window as { api?: unknown }).api;
+  delete (window as { WritingSubmitReceipt?: unknown }).WritingSubmitReceipt;
+  window.sessionStorage.clear();
+  window.history.replaceState({}, '', '/');
 });
 
 afterEach(() => {
   cleanup();
   if (savedCommerce === undefined) delete process.env.AVER_PUBLIC_COMMERCE;
   else process.env.AVER_PUBLIC_COMMERCE = savedCommerce;
+  if (savedResizeObserver === undefined) delete (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+  else globalThis.ResizeObserver = savedResizeObserver;
   delete (window as { api?: unknown }).api;
+  delete (window as { WritingSubmitReceipt?: unknown }).WritingSubmitReceipt;
+  window.sessionStorage.clear();
+  window.history.replaceState({}, '', '/');
   vi.clearAllMocks();
 });
 
@@ -91,17 +102,17 @@ describe('writingSampleWriteOffer', () => {
 
 describe('WritingSampleWriteCta', () => {
   it('keeps guest markup when signed out (commerce off vs AVER_PUBLIC_COMMERCE=1)', () => {
-    const view = render(<WritingSampleWriteCta />);
+    const view = render(<WritingSampleWriteCta sampleSlug="remote-work" />);
     expect(screen.queryByRole('link', { name: 'Xem các khoá học' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Đã có khoá? Đăng nhập' }).getAttribute('href')).toBe('/login');
 
     process.env.AVER_PUBLIC_COMMERCE = '1';
-    view.rerender(<WritingSampleWriteCta />);
+    view.rerender(<WritingSampleWriteCta sampleSlug="remote-work" />);
     expect(screen.getByRole('link', { name: 'Xem các khoá học' }).getAttribute('href')).toBe('/courses');
     expect(screen.getByRole('link', { name: 'Đã có khoá? Đăng nhập' }).getAttribute('href')).toBe('/login');
   });
 
-  it('shows "Viết đề này ›" (/writing/dashboard) with noRedirect:true for legacy writing code holder even with items:[] and 0 credits', async () => {
+  it('shows non-promising CHỜ G08 composer link with sample slug for legacy writing code holder even with items:[] and 0 credits', async () => {
     authState.status = 'signed-in';
     authState.user = { id: 'learner-code', email: 'code@example.com' };
     const getWith = vi.fn(async (path: string) => {
@@ -111,12 +122,114 @@ describe('WritingSampleWriteCta', () => {
     });
     Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
 
-    render(<WritingSampleWriteCta />);
-    const writeLink = await screen.findByRole('link', { name: 'Viết đề này ›' });
-    expect(writeLink.getAttribute('href')).toBe('/writing/dashboard');
+    const view = render(<WritingSampleWriteCta sampleSlug="remote-work" />);
+    const writeLink = await screen.findByRole('link', { name: 'Mở trình soạn Writing ›' });
+    expect(writeLink.getAttribute('href')).toBe('/writing/dashboard?compose=1&sample=remote-work');
+    expect(screen.getByTestId('write-block').textContent).toContain('CHỜ G08');
+    expect(screen.queryByRole('link', { name: /Viết đề này/ })).toBeNull();
     expect(getWith).toHaveBeenCalledWith('/auth/me', undefined, expect.objectContaining({ noRedirect: true }));
     expect(getWith).toHaveBeenCalledWith('/api/me/courses', undefined, expect.objectContaining({ noRedirect: true }));
     expect(screen.queryByRole('link', { name: 'Đã có khoá? Đăng nhập' })).toBeNull();
+
+    view.rerender(<WritingSampleWriteCta sampleSlug="urban-parks" />);
+    expect(screen.getByRole('link', { name: 'Mở trình soạn Writing ›' }).getAttribute('href')).toBe(
+      '/writing/dashboard?compose=1&sample=urban-parks',
+    );
+  });
+
+  it('clicking CTA opens the /writing/dashboard composer in honest CHỜ G08 scratchpad mode when permitted', async () => {
+    authState.status = 'signed-in';
+    authState.user = { id: 'learner-compose', email: 'compose@example.com' };
+    const getWith = vi.fn(async (path: string) => {
+      if (path === '/auth/me') return baseMe({ id: 'learner-compose', permissions: ['writing'] });
+      if (path === '/api/me/courses') return activeCourses(3);
+      if (path.startsWith('/api/student/permissions')) return { writing: true };
+      if (path.startsWith('/api/writing/my-assignments')) return [];
+      if (path.startsWith('/api/writing/my-essays')) return [];
+      if (path.startsWith('/api/writing/prompt-bank')) return { items: [], enabled: false };
+      throw new Error(`Unexpected getWith path: ${path}`);
+    });
+    const get = vi.fn(async (path: string) => getWith(path));
+    const post = vi.fn(async () => ({}));
+    const patchWith = vi.fn(async () => ({}));
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith, post, patchWith } });
+    Object.defineProperty(window, 'WritingSubmitReceipt', {
+      configurable: true,
+      value: { begin: vi.fn(), list: vi.fn(() => []), read: vi.fn(() => null), normalizeAck: vi.fn(), remove: vi.fn() },
+    });
+    globalThis.ResizeObserver = class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    } as unknown as typeof ResizeObserver;
+
+    const ctaView = render(<WritingSampleWriteCta sampleSlug="remote-work" />);
+    const writeLink = await screen.findByRole('link', { name: 'Mở trình soạn Writing ›' });
+    const targetHref = writeLink.getAttribute('href')!;
+    expect(targetHref).toBe('/writing/dashboard?compose=1&sample=remote-work');
+    ctaView.unmount();
+
+    window.history.replaceState({}, '', targetHref);
+    render(
+      <>
+        <WritingShell />
+        <WritingBehavior />
+      </>,
+    );
+
+    const modal = document.getElementById('submit-modal')!;
+    await waitFor(() => expect(modal.classList.contains('hidden')).toBe(false));
+    expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('modal-title')!.textContent).toBe('Trình soạn bài viết');
+    expect(document.getElementById('modal-prompt-meta')!.textContent).toContain('CHỜ G08');
+    expect(document.getElementById('modal-prompt-title')!.textContent).toBe('Trình soạn mở trống (chưa điền sẵn đề)');
+    expect(document.getElementById('modal-notice')!.textContent).toContain('CHỜ G08');
+    expect(document.getElementById('modal-btn-submit')!.classList.contains('hidden')).toBe(true);
+
+    const textarea = document.getElementById('modal-essay-textarea') as HTMLTextAreaElement;
+    expect(textarea.readOnly).toBe(false);
+    fireEvent.input(textarea, { target: { value: 'Practice writing essay draft' } });
+    expect(document.getElementById('modal-word-counter')!.textContent).toBe('4');
+
+    fireEvent.click(document.getElementById('modal-btn-save')!);
+    expect(document.getElementById('modal-save-status')!.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('modal-save-status')!.textContent).toBe('Đã lưu bản nháp trên máy');
+    expect(patchWith).not.toHaveBeenCalled();
+  });
+
+  it('refuses to open the composer on ?compose=1 when writing permission is false', async () => {
+    authState.status = 'signed-in';
+    authState.user = { id: 'learner-no-write', email: 'nowrite@example.com' };
+    const getWith = vi.fn(async (path: string) => {
+      if (path.startsWith('/api/student/permissions')) return { writing: false };
+      if (path.startsWith('/api/writing/my-assignments')) return [];
+      if (path.startsWith('/api/writing/my-essays')) return [];
+      if (path.startsWith('/api/writing/prompt-bank')) return { items: [], enabled: false };
+      throw new Error(`Unexpected getWith path: ${path}`);
+    });
+    const get = vi.fn(async (path: string) => getWith(path));
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith } });
+    Object.defineProperty(window, 'WritingSubmitReceipt', {
+      configurable: true,
+      value: { begin: vi.fn(), list: vi.fn(() => []), read: vi.fn(() => null), normalizeAck: vi.fn(), remove: vi.fn() },
+    });
+    globalThis.ResizeObserver = class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    } as unknown as typeof ResizeObserver;
+
+    window.history.replaceState({}, '', '/writing/dashboard?compose=1&sample=remote-work');
+    render(
+      <>
+        <WritingShell />
+        <WritingBehavior />
+      </>,
+    );
+
+    const notice = await screen.findByText('Quyền Writing chưa được kích hoạt để mở trình soạn bài.');
+    expect(notice).toBeTruthy();
+    expect(document.getElementById('submit-modal')!.classList.contains('hidden')).toBe(true);
   });
 
   it('supports wildcard "all" permission even when /api/me/courses returns 500', async () => {
@@ -128,9 +241,9 @@ describe('WritingSampleWriteCta', () => {
     });
     Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
 
-    render(<WritingSampleWriteCta />);
-    const writeLink = await screen.findByRole('link', { name: 'Viết đề này ›' });
-    expect(writeLink.getAttribute('href')).toBe('/writing/dashboard');
+    render(<WritingSampleWriteCta sampleSlug="remote-work" />);
+    const writeLink = await screen.findByRole('link', { name: 'Mở trình soạn Writing ›' });
+    expect(writeLink.getAttribute('href')).toBe('/writing/dashboard?compose=1&sample=remote-work');
   });
 
   it('shows no-course state with coursesHref() + /account for course-only user without writing permission (including total: null)', async () => {
@@ -144,11 +257,11 @@ describe('WritingSampleWriteCta', () => {
     });
     Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
 
-    render(<WritingSampleWriteCta />);
+    render(<WritingSampleWriteCta sampleSlug="remote-work" />);
     await screen.findByText(/Việc nộp bài cần một khoá học có lượt chấm AI/);
     expect(screen.getByRole('link', { name: 'Xem các khoá học' }).getAttribute('href')).toBe('/courses');
     expect(screen.getByRole('link', { name: 'Xem tài khoản' }).getAttribute('href')).toBe('/account');
-    expect(screen.queryByRole('link', { name: 'Viết đề này ›' })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Mở trình soạn Writing/ })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Đã có khoá? Đăng nhập' })).toBeNull();
     expect(document.querySelector('a[href="/"]')).toBeNull();
   });
@@ -164,10 +277,10 @@ describe('WritingSampleWriteCta', () => {
       });
       Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
 
-      render(<WritingSampleWriteCta />);
+      render(<WritingSampleWriteCta sampleSlug="remote-work" />);
       await screen.findByText(/Việc nộp bài cần một khoá học có lượt chấm AI/);
       expect(screen.getByRole('link', { name: 'Xem tài khoản' }).getAttribute('href')).toBe('/account');
-      expect(screen.queryByRole('link', { name: 'Viết đề này ›' })).toBeNull();
+      expect(screen.queryByRole('link', { name: /Mở trình soạn Writing/ })).toBeNull();
       cleanup();
     }
   });
@@ -185,14 +298,14 @@ describe('WritingSampleWriteCta', () => {
     });
     Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
 
-    const view = render(<WritingSampleWriteCta />);
-    expect(await screen.findByRole('link', { name: 'Viết đề này ›' })).toBeTruthy();
+    const view = render(<WritingSampleWriteCta sampleSlug="remote-work" />);
+    expect(await screen.findByRole('link', { name: 'Mở trình soạn Writing ›' })).toBeTruthy();
 
     authState.user = { id: 'learner-expired', email: 'exp@example.com' };
-    view.rerender(<WritingSampleWriteCta />);
+    view.rerender(<WritingSampleWriteCta sampleSlug="remote-work" />);
     await waitFor(() => expect(screen.getByRole('link', { name: 'Đã có khoá? Đăng nhập' })).toBeTruthy());
     expect(screen.getByRole('link', { name: 'Xem các khoá học' }).getAttribute('href')).toBe('/courses');
-    expect(screen.queryByRole('link', { name: 'Viết đề này ›' })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Mở trình soạn Writing/ })).toBeNull();
   });
 
   it('shows neutral /account fallback on 500 error or mismatched me.id !== accountId', async () => {
@@ -205,11 +318,11 @@ describe('WritingSampleWriteCta', () => {
     });
     Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
 
-    render(<WritingSampleWriteCta />);
+    render(<WritingSampleWriteCta sampleSlug="remote-work" />);
     const account = await screen.findByRole('link', { name: 'Xem tài khoản' });
     expect(account.getAttribute('href')).toBe('/account');
     expect(screen.queryByText(/Việc nộp bài cần một khoá học/)).toBeNull();
-    expect(screen.queryByRole('link', { name: 'Viết đề này ›' })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Mở trình soạn Writing/ })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Đã có khoá? Đăng nhập' })).toBeNull();
   });
 
@@ -227,16 +340,16 @@ describe('WritingSampleWriteCta', () => {
     });
     Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
 
-    const view = render(<WritingSampleWriteCta />);
-    expect(await screen.findByRole('link', { name: 'Viết đề này ›' })).toBeTruthy();
+    const view = render(<WritingSampleWriteCta sampleSlug="remote-work" />);
+    expect(await screen.findByRole('link', { name: 'Mở trình soạn Writing ›' })).toBeTruthy();
 
     authState.user = { id: 'learner-b', email: 'b@example.com' };
-    view.rerender(<WritingSampleWriteCta />);
-    expect(screen.queryByRole('link', { name: 'Viết đề này ›' })).toBeNull();
+    view.rerender(<WritingSampleWriteCta sampleSlug="remote-work" />);
+    expect(screen.queryByRole('link', { name: /Mở trình soạn Writing/ })).toBeNull();
     await waitFor(() => expect(finishB).not.toBeNull());
     finishB!({ items: [], credits: { total: 0, by_kind: { online: 0, class: 0 } } });
     expect(await screen.findByRole('link', { name: 'Xem tài khoản' })).toBeTruthy();
-    expect(screen.queryByRole('link', { name: 'Viết đề này ›' })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Mở trình soạn Writing/ })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Đã có khoá? Đăng nhập' })).toBeNull();
   });
 });
