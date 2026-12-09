@@ -52,7 +52,7 @@ const RESOURCE_SHORTCUTS: ReadonlyArray<{ id: string; title: string; href: strin
     ? { id: 'grammar', title: 'Grammar Wiki', href: GRAMMAR_HREF, lead: 'Tra cứu ngữ pháp và lỗi hay gặp theo từng chủ điểm.' }
     : null,
   VOCABULARY_HREF
-    ? { id: 'vocabulary', title: 'Từ vựng', href: VOCABULARY_HREF, lead: 'Ôn từ vựng theo chủ đề và kho từ cá nhân.' }
+    ? { id: 'vocabulary', title: 'Từ vựng', href: VOCABULARY_HREF, lead: 'Tra cứu từ vựng IELTS theo chủ đề và ví dụ mẫu.' }
     : null,
   PRACTICE_HREF
     ? { id: 'practice', title: 'Luyện tập', href: PRACTICE_HREF, lead: 'Luyện 4 kỹ năng Speaking, Writing, Listening, Reading.' }
@@ -444,8 +444,9 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
       <header className={styles.header}>
         <h1 className={styles.heading}>Lộ trình</h1>
         <p className={styles.lead}>
-          Khoá online bạn đã đăng ký và khoá của lớp do giáo viên cấp mã, xếp thành hai nhóm. Bài giáo viên
-          giao cho lớp nằm ở thẻ bên cạnh.
+          {ACTIVATE_HREF
+            ? 'Khoá online bạn đã đăng ký và khoá của lớp do giáo viên cấp mã, xếp thành hai nhóm. Bài giáo viên giao cho lớp nằm ở thẻ bên cạnh.'
+            : 'Khoá online bạn đã đăng ký và khoá của lớp do giáo viên hoặc quản trị viên mở cho bạn, xếp thành hai nhóm. Bài giáo viên giao cho lớp nằm ở thẻ bên cạnh.'}
         </p>
       </header>
       {body}

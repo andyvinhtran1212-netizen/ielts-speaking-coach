@@ -223,6 +223,8 @@ it('no course, no class: empty online state exposes live library and account lin
   expect(within(classGroup).getByRole('link', { name: 'Khoá học và lượt AI' }).getAttribute('href')).toBe('/account');
   expect(within(classGroup).getByRole('link', { name: 'Đọc thư viện miễn phí' }).getAttribute('href')).toBe('/library');
   expect(within(classGroup).getByRole('link', { name: 'Xem trợ giúp' }).getAttribute('href')).toBe('/help');
+  expect(document.body.textContent).not.toContain('cấp mã');
+  expect(screen.getByText(/do giáo viên hoặc quản trị viên mở cho bạn/)).toBeTruthy();
   expect(screen.queryByText('Khoá online khác · dự kiến')).toBeNull();
   expect(replace).not.toHaveBeenCalled();
   expect(docReplace).not.toHaveBeenCalled();
@@ -244,6 +246,7 @@ it('exposes live shortcuts to Grammar Wiki, Từ vựng, Luyện tập, and Ti�
     '/practice',
     '/progress',
   ]);
+  expect(resources.textContent).not.toContain('kho từ cá nhân');
 });
 
 it('no course with commerce enabled keeps "Xem các khoá" alongside live library and account links', async () => {
@@ -277,6 +280,7 @@ it('a failed page load shows one notice with a retry', async () => {
   Object.defineProperty(window, 'api', { configurable: true, value: { getWith, post: vi.fn() } });
   render(<CourseHubPage accountId="learner-1" />);
   expect(await screen.findByText('Chưa tải được Lộ trình')).toBeTruthy();
+  expect(screen.queryByRole('region', { name: 'Tài nguyên và luyện tập bổ trợ' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
   expect(await screen.findByRole('region', { name: 'Khoá online của bạn' })).toBeTruthy();
 });
