@@ -18959,6 +18959,8 @@ export interface components {
              * @default 0
              */
             duration_sec: number;
+            /** Attempt No */
+            attempt_no?: number | null;
         };
         /** CreateEssayRequest */
         CreateEssayRequest: {
