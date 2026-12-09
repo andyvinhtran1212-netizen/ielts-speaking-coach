@@ -42,7 +42,28 @@ function mount(active: string) {
   };
 }
 
-it.each(['reading', 'class', 'listening', 'mock'])('active="%s" highlights only that tab', (tab) => {
+const PRIMARY_NAV = [
+  { tab: 'home', href: '/home', label: 'Trang chủ' },
+  { tab: 'writing', href: '/writing/dashboard', label: 'Writing' },
+  { tab: 'class', href: '/course/assigned', label: 'Lớp học' },
+  { tab: 'speaking', href: '/speaking', label: 'Speaking' },
+  { tab: 'listening', href: '/listening', label: 'Listening' },
+  { tab: 'grammar', href: '/grammar', label: 'Grammar' },
+  { tab: 'vocabulary', href: '/vocabulary', label: 'Vocabulary' },
+  { tab: 'reading', href: '/reading/vocab', label: 'Reading' },
+  { tab: 'mock', href: '/tests', label: 'Thi thử' },
+] as const;
+
+it('renders all 9 canonical primary nav links with exact hrefs and labels in Shadow DOM', () => {
+  const { links } = mount('home');
+  expect(links.map((a) => ({
+    tab: a.dataset.tab,
+    href: a.getAttribute('href'),
+    label: a.textContent,
+  }))).toEqual([...PRIMARY_NAV]);
+});
+
+it.each(PRIMARY_NAV.map((item) => item.tab))('active="%s" highlights only that tab with a single aria-current="page"', (tab) => {
   const { highlighted, current } = mount(tab);
   expect(highlighted).toEqual([tab]);
   expect(current).toEqual([tab]);
@@ -59,9 +80,11 @@ it('/tests renders <aver-chrome active="mock"> with active "Thi thử" link to /
   expect(mockLink?.classList.contains('active')).toBe(true);
   expect(mockLink?.getAttribute('aria-current')).toBe('page');
   expect(links.filter((a) => a.classList.contains('active')).map((a) => a.dataset.tab)).toEqual(['mock']);
+  expect(links.filter((a) => a.getAttribute('aria-current') === 'page').map((a) => a.dataset.tab)).toEqual(['mock']);
 });
 
-it('an unknown active value highlights no tab', () => {
-  const { highlighted } = mount('my-class');
+it('an unknown active value highlights no tab and emits no aria-current', () => {
+  const { highlighted, current } = mount('my-class');
   expect(highlighted).toEqual([]);
+  expect(current).toEqual([]);
 });
