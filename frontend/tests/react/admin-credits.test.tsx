@@ -77,6 +77,10 @@ describe('AdminCredits', () => {
     expect(within(table).queryAllByRole('button')).toHaveLength(0);
     expect(document.body.textContent).not.toMatch(/\d+\s*%/);
     expect(screen.getByRole('link', { name: 'Mở danh bạ đã lọc' }).getAttribute('href')).toBe('/admin/learners?attention=low_credits');
+    expect(screen.getByRole('link', { name: 'Tìm học viên để điều chỉnh lượt' }).getAttribute('href')).toBe('#cr-search');
+    expect(screen.getByRole('link', { name: 'Tạo mã kích hoạt có lượt AI' }).getAttribute('href')).toBe('/admin/users');
+    expect(screen.queryByRole('link', { name: /Cấp thêm lượt/ })).toBeNull();
+    expect(document.getElementById('cr-search')).toBe(screen.getByRole('search', { name: 'Tìm học viên' }));
   });
 
   it('finds a learner through the directory and opens the ledger by ref', async () => {
