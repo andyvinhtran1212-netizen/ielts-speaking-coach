@@ -255,10 +255,6 @@ export function VocabPracticeBehavior() {
           Danh sách bài vẫn dùng được, nhưng tiến độ từng bài chưa đồng bộ.
         </p>
       ) : null}
-
-      <a className="vp-progress-link" href="/quiz/progress?skill_area=vocab">
-        <span>Xem câu cần ôn và lịch sử luyện tập</span><span aria-hidden="true">→</span>
-      </a>
     </>
   );
 }
