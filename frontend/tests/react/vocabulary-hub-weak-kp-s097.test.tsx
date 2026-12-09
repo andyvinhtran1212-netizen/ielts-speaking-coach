@@ -88,7 +88,6 @@ describe('K-D52-S097: VocabularyHub fetches and renders weak vocab KP mastery fa
     const links = within(section).getAllByRole('link', { name: 'Tra cứu từ' });
     expect(links.map((a) => a.getAttribute('href'))).toEqual([
       '/vocabulary?cat=education&slug=acquire',
-      '/vocabulary?slug=mitigate',
     ]);
     expect(getWith).toHaveBeenCalledWith(
       '/api/me/kp-mastery?status=weak&kp_type=vocab',

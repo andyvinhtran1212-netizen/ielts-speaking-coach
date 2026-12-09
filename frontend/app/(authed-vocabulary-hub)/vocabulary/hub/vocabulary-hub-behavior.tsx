@@ -63,8 +63,10 @@ function normalizeWeakVocabItems(payload: unknown): WeakVocabKpItem[] | null {
   return out;
 }
 
-function weakVocabLookupHref(item: WeakVocabKpItem): string {
-  return `/vocabulary?${item.category ? `cat=${encodeURIComponent(item.category)}&` : ''}slug=${encodeURIComponent(item.refSlug)}`;
+function weakVocabLookupHref(item: WeakVocabKpItem): string | null {
+  return item.category
+    ? `/vocabulary?cat=${encodeURIComponent(item.category)}&slug=${encodeURIComponent(item.refSlug)}`
+    : null;
 }
 
 function Hub() {
@@ -150,13 +152,14 @@ function Hub() {
                 item.level ? `CEFR ${item.level}` : null,
                 item.evidenceCount ? `${item.evidenceCount} lần ghi nhận` : null,
               ].filter(Boolean).join(' · ');
+              const lookupHref = weakVocabLookupHref(item);
               return (
                 <li key={item.kpId}>
                   <div className="vs-word">
                     <strong>{item.title}</strong>
                     {meta ? <p className="vs-meta">{meta}</p> : null}
                   </div>
-                  <Link className="av-button" href={weakVocabLookupHref(item)}>Tra cứu từ</Link>
+                  {lookupHref ? <Link className="av-button" href={lookupHref}>Tra cứu từ</Link> : null}
                 </li>
               );
             })}
