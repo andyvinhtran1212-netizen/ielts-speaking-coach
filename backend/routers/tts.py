@@ -37,8 +37,10 @@ from config import settings
 from database import supabase_admin
 from routers.auth import get_supabase_user
 from routers.sessions import require_speaking_entitlement
-from services import activation_gate, ai_usage_logger
+from services import activation_gate, ai_usage_logger, runtime_flags, tts_audio
+from services.ai_budget import AIBudgetRefused
 from services.rate_limit import (
+    PaidAIQuotaRefused,
     counted_rows,
     enforce_ai_kill_switch,
     refuse_paid_ai,
@@ -47,7 +49,7 @@ from services.rate_limit import (
     vn_tomorrow_start,
 )
 from services.request_safety import request_client_ip
-from services.tts_audio import synthesize_mp3
+from services.tts_audio import RealtimeTTSError, TTSDisabledError, synthesize_mp3
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +119,7 @@ def _throttle_ip(request: Request | None) -> None:
 # lookup error (FR-006): the call is refused with `budget_unavailable` instead
 # of counting 0. Practice keeps its browser speech fallback (ui-states.md).
 # The ledger write is scheduled in the background, so concurrent requests can
-# overshoot by the number in flight; the budget reservation bounds the cost.
+# overshoot by the number in flight; daily row count limits total requests per user.
 
 def _count_tts_today(user_id: str) -> int:
     try:
@@ -127,6 +129,7 @@ def _count_tts_today(user_id: str) -> int:
             .eq("user_id", user_id)
             .eq("feature", "question_tts")
             .gte("created_at", vn_today_start().isoformat())
+            .or_("status.is.null,status.neq.error")
             .execute()
         )
     except Exception as e:
@@ -257,6 +260,33 @@ def _resolve_db_question_text(
     return canonical
 
 
+def _schedule_failed_tts_log(
+    user_id: str,
+    text_chars: int,
+    result: tts_audio.TTSResult,
+    error_code: str,
+) -> None:
+    """Record billable usage for a failed/prior TTS attempt without blocking the response."""
+    ai_usage_logger.schedule_usage_log(ai_usage_logger.log_tts_async(
+        user_id=user_id,
+        session_id=None,
+        model=result.model,
+        text_chars=text_chars,
+        input_tokens=result.input_tokens,
+        output_tokens=result.output_tokens,
+        cache_read_tokens=result.cache_read_tokens,
+        audio_input_tokens=result.audio_input_tokens,
+        audio_output_tokens=result.audio_output_tokens,
+        text_output_tokens=result.text_output_tokens,
+        has_usage=result.has_usage,
+        feature=_FEATURE,
+        operation="synthesize",
+        status="error",
+        error_code=error_code,
+        metadata={"voice": result.voice, "failed": True, "error": error_code},
+    ))
+
+
 @router.post("/tts")
 async def text_to_speech(
     body: TTSRequest,
@@ -294,27 +324,79 @@ async def text_to_speech(
                 detail={"error_code": "tts_text_mismatch", "message": "Chỉ hỗ trợ đọc đúng nội dung câu hỏi trong đề."},
             )
 
+    try:
+        engine = tts_audio.active_tts_engine()
+    except ValueError as e:
+        logger.error("[tts] invalid QUESTION_TTS_ENGINE: %s", e)
+        raise HTTPException(502, "Dịch vụ đọc mẫu đang lỗi. Vui lòng thử lại.") from None
+
+    if engine == "off":
+        logger.info("[tts] QUESTION_TTS_ENGINE=off — returning 503 for client speechSynthesis fallback")
+        raise HTTPException(
+            503,
+            detail={
+                "error_code": "tts_disabled",
+                "message": "Dịch vụ đọc mẫu đang tạm tắt. Trình duyệt sẽ dùng giọng đọc dự phòng.",
+            },
+        )
+
+    flag_enabled = await asyncio.to_thread(
+        runtime_flags.is_enabled, "question_tts_ai", True, on_error=False,
+    )
+    if not flag_enabled:
+        logger.info("[tts] question_tts_ai disabled/unavailable — returning 503 for client speechSynthesis fallback")
+        raise HTTPException(
+            503,
+            detail={
+                "error_code": "tts_disabled",
+                "message": "Dịch vụ đọc mẫu đang tạm tắt. Trình duyệt sẽ dùng giọng đọc dự phòng.",
+            },
+        )
+
     if not settings.OPENAI_API_KEY:
         raise HTTPException(503, "OpenAI API key not configured — TTS unavailable")
 
-    # Validate voice
-    _ALLOWED_VOICES = {"alloy", "echo", "fable", "onyx", "nova", "shimmer"}
-    voice = body.voice if body.voice in _ALLOWED_VOICES else "nova"
+    voice = tts_audio.resolve_tts_voice(body.voice, engine=engine)
 
     _enforce_daily_quota(user_id)
 
     try:
-        # Single synth path, shared with the vocab audio pregen (Slice-2).
-        audio_bytes = await synthesize_mp3(canonical_text, voice)
-        logger.info("[tts] generated %d bytes for %d chars (voice=%s)", len(audio_bytes), len(canonical_text), voice)
+        # Single synth path; preserve monkeypatch compatibility when tests patch
+        # routers.tts.synthesize_mp3 directly.
+        if synthesize_mp3 is tts_audio.synthesize_mp3:
+            tts_res = await tts_audio.synthesize_mp3_with_usage(canonical_text, voice)
+            for pf in tts_res.prior_failures:
+                _schedule_failed_tts_log(user_id, len(canonical_text), pf.result, pf.error)
+            audio_bytes = tts_res.audio_bytes
+            log_kwargs = {
+                "model": tts_res.model,
+                "input_tokens": tts_res.input_tokens,
+                "output_tokens": tts_res.output_tokens,
+                "cache_read_tokens": tts_res.cache_read_tokens,
+                "audio_input_tokens": tts_res.audio_input_tokens,
+                "audio_output_tokens": tts_res.audio_output_tokens,
+                "text_output_tokens": tts_res.text_output_tokens,
+                "has_usage": tts_res.has_usage,
+                "metadata": {"voice": tts_res.voice},
+            }
+        else:
+            audio_bytes = await synthesize_mp3(canonical_text, voice)
+            log_kwargs = {
+                "model": tts_audio.active_tts_model() or "tts-1",
+                "metadata": {"voice": voice},
+            }
+        logger.info(
+            "[tts] generated %d bytes for %d chars (model=%s voice=%s)",
+            len(audio_bytes), len(canonical_text), log_kwargs["model"], voice,
+        )
 
         ai_usage_logger.schedule_usage_log(ai_usage_logger.log_tts_async(
             user_id=user_id,
             session_id=None,
-            model="tts-1",
             text_chars=len(canonical_text),
             feature="question_tts",
             operation="synthesize",
+            **log_kwargs,
         ))
 
         return Response(
@@ -323,9 +405,33 @@ async def text_to_speech(
             headers={"Cache-Control": "no-store"},
         )
 
+    except TTSDisabledError:
+        logger.info("[tts] OpenAI TTS disabled — returning 503 for client speechSynthesis fallback")
+        raise HTTPException(
+            503,
+            detail={
+                "error_code": "tts_disabled",
+                "message": "Dịch vụ đọc mẫu đang tạm tắt. Trình duyệt sẽ dùng giọng đọc dự phòng.",
+            },
+        ) from None
     except ModelRetiredError:
         logger.warning("[tts] OpenAI TTS model retired — returning 503 for client speechSynthesis fallback")
         raise HTTPException(503, "Dịch vụ đọc mẫu đang tạm ngừng. Trình duyệt sẽ dùng giọng đọc dự phòng.") from None
+    except RealtimeTTSError as e:
+        for pf in e.prior_failures:
+            _schedule_failed_tts_log(user_id, len(canonical_text), pf.result, pf.error)
+        if e.result is not None:
+            _schedule_failed_tts_log(
+                user_id, len(canonical_text), e.result, type(e.__cause__ or e).__name__,
+            )
+        logger.error("[tts] OpenAI TTS failed: %s", e, exc_info=True)
+        raise HTTPException(502, "Dịch vụ đọc mẫu đang lỗi. Vui lòng thử lại.") from None
+    except (PaidAIQuotaRefused, AIBudgetRefused) as e:
+        for pf in getattr(e, "prior_failures", ()) or ():
+            _schedule_failed_tts_log(user_id, len(canonical_text), pf.result, pf.error)
+        if isinstance(e, PaidAIQuotaRefused):
+            raise
+        raise PaidAIQuotaRefused(e, feature=_FEATURE) from None
     except HTTPException:
         raise
     except Exception as e:

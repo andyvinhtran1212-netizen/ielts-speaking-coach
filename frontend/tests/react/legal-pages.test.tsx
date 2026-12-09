@@ -96,6 +96,27 @@ describe.each(PAGES)('/$name', ({ Page, meta, h1 }) => {
     expect(meta.robots).toMatchObject({ index: false });
     expect(String(meta.title)).toMatch(/ — Aver Learning$/);
   });
+
+  it('hides unresolved XXX placeholder markers while keeping real content', () => {
+    const { container } = render(<Page />);
+    expect(container.textContent).not.toContain('XXX');
+    expect(screen.getByRole('note').textContent).not.toContain('XXX');
+  });
+});
+
+it('omits unpopulated team and authoring-step placeholder lists on /about', () => {
+  const { container } = render(<AboutPage />);
+  expect(container.querySelector('dl')).toBeNull();
+  expect(container.textContent).not.toContain('Bước 1:');
+  expect(container.textContent).not.toContain('Khi cần ý kiến của giáo viên:');
+});
+
+it('omits unpopulated channel placeholders while keeping the transfer hint on /contact', () => {
+  const { container } = render(<ContactPage />);
+  expect(container.querySelector('dl')).toBeNull();
+  expect(screen.getByText(/Hỏi về thanh toán chuyển khoản/)).toBeTruthy();
+  const main = within(screen.getByRole('main'));
+  expect(main.getByRole('link', { name: 'Quyền riêng tư' }).getAttribute('href')).toBe('/privacy');
 });
 
 it.each([
@@ -108,6 +129,17 @@ it.each([
   const toc = screen.getByRole('navigation', { name: 'Mục lục' });
   expect(within(toc).getAllByRole('link').map((a) => a.getAttribute('href')))
     .toEqual(sections.map((s) => `#${s.id}`));
+});
+
+it('/terms exposes #hoan-tien on the Refund article while preserving #dieu-4 and LegalToc', () => {
+  const { container } = render(<TermsPage />);
+  const section = container.querySelector('#dieu-4');
+  expect(section).toBeTruthy();
+  expect(section?.querySelector('h2')?.textContent).toBe('4. Hoàn tiền');
+  const refundAnchor = container.querySelector('#hoan-tien');
+  expect(refundAnchor).toBeTruthy();
+  expect(section?.contains(refundAnchor!)).toBe(true);
+  expect(container.querySelectorAll('#hoan-tien')).toHaveLength(1);
 });
 
 it('the phone table of contents opens and closes, and picking an entry closes it', () => {

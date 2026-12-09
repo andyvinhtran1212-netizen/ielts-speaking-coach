@@ -512,6 +512,26 @@ main.result-content {
 }
 .state-block .btn-link i,
 .state-block .btn-link svg { width: 14px; height: 14px; }
+.state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--av-space-3);
+}
+.state-block button.btn-link {
+  cursor: pointer;
+  font-family: inherit;
+}
+.state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--av-space-3);
+}
+.state-block button.btn-link {
+  cursor: pointer;
+  font-family: inherit;
+}
 
 .not-delivered-meta {
   font-size: 12px;

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
+import { positiveReadingInt, summarizeReadingMeta } from '@/lib/reading-test-meta.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { ReadingTestShell } from './page-shell';
@@ -29,9 +30,9 @@ interface ReadingTest {
   testId: string;
   title: string;
   moduleLabel: string | null;
-  passageCount: number;
-  totalQuestions: number;
-  timeLimitMinutes: number;
+  passageCount: number | null;
+  totalQuestions: number | null;
+  timeLimitMinutes: number | null;
   bandTarget: string | null;
 }
 
@@ -51,11 +52,6 @@ type LoadState =
 
 function textValue(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
-}
-
-function positiveInteger(value: unknown, fallback: number): number {
-  const number = typeof value === 'number' ? value : Number(value);
-  return Number.isFinite(number) && number > 0 ? Math.trunc(number) : fallback;
 }
 
 function displayValue(value: unknown): string | null {
@@ -79,9 +75,9 @@ function normalizeTests(payload: unknown): ReadingTest[] {
       testId,
       title: textValue(raw?.title) || 'Full Test',
       moduleLabel: module ? (MODULE_LABEL[module] || module) : null,
-      passageCount: positiveInteger(raw?.passage_count, 3),
-      totalQuestions: positiveInteger(raw?.total_questions, 40),
-      timeLimitMinutes: positiveInteger(raw?.time_limit_minutes, 60),
+      passageCount: positiveReadingInt(raw?.passage_count),
+      totalQuestions: positiveReadingInt(raw?.total_questions),
+      timeLimitMinutes: positiveReadingInt(raw?.time_limit_minutes),
       bandTarget: displayValue(raw?.band_target),
     }];
   });
@@ -239,6 +235,9 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
 
   const shown = state.status === 'ready' ? state.tests.length : 0;
   const total = state.status === 'ready' ? state.total : null;
+  const { structureLabel, durationLabel } = state.status === 'ready'
+    ? summarizeReadingMeta(state.tests)
+    : { structureLabel: '—', durationLabel: '—' };
   const resultText = state.status === 'loading'
     ? 'Đang cập nhật danh sách…'
     : state.status === 'error'
@@ -248,12 +247,16 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
         : `${total} đề thi đầy đủ`;
 
   return (
-    <ReadingTestShell totalCount={total ?? '—'}>
+    <ReadingTestShell
+      totalCount={total ?? '—'}
+      structureCount={structureLabel}
+      durationCount={durationLabel}
+    >
       <section className="rv-library" aria-labelledby="rv-library-title">
         <header className="rv-library__toolbar">
           <div>
             <p className="rv-kicker">ĐỀ THI ĐẦY ĐỦ</p>
-            <h2 id="rv-library-title">Chọn đề và bắt đầu 60 phút</h2>
+            <h2 id="rv-library-title">Chọn đề và bắt đầu làm bài</h2>
             <p className="rv-result-count" id="rv-result-count" aria-live="polite">
               {resultText}
             </p>
@@ -264,7 +267,6 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
               <select id="filter-module" value={module} onChange={(event) => setModule(event.target.value)}>
                 <option value="">Tất cả</option>
                 <option value="academic">Academic</option>
-                <option value="general_training" disabled>General Training (sắp ra mắt)</option>
               </select>
             </label>
             <button
@@ -303,9 +305,9 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
               </div>
               <h3>{test.title}</h3>
               <div className="rv-card__facts" aria-label="Cấu trúc đề thi">
-                <span><strong>{test.passageCount}</strong> đoạn văn</span>
-                <span><strong>{test.totalQuestions}</strong> câu hỏi</span>
-                <span><strong>{test.timeLimitMinutes}</strong> phút</span>
+                <span><strong>{test.passageCount ?? '—'}</strong> đoạn văn</span>
+                <span><strong>{test.totalQuestions ?? '—'}</strong> câu hỏi</span>
+                <span><strong>{test.timeLimitMinutes ?? '—'}</strong> phút</span>
               </div>
               <div className="rv-card__footer">
                 <span className="rv-card__code">

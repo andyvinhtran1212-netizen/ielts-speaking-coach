@@ -231,3 +231,26 @@ export function extractReviewContextSentence(
   }
   return null;
 }
+
+/**
+ * Normalize a vocabulary card / `word_cards[key]` object into the props
+ * expected by `ReviewVocabSaveButton`.
+ */
+export function wordCardSavePayload(card, fallbackHeadword = '') {
+  const headword = typeof card?.headword === 'string' && card.headword.trim()
+    ? card.headword.trim()
+    : String(fallbackHeadword ?? '').trim();
+  const definitionVi = [card?.definition_vi, card?.gloss_vi, card?.definition_en]
+    .find((value) => typeof value === 'string' && value.trim().length > 0)?.trim() || null;
+  const contextSentence = typeof card?.example === 'string' && card.example.trim()
+    ? card.example.trim()
+    : null;
+  return {
+    entry: {
+      raw: headword,
+      headword,
+      definitionVi,
+    },
+    contextSentence,
+  };
+}

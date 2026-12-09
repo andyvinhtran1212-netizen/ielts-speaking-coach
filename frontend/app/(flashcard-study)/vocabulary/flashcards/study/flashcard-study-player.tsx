@@ -16,6 +16,7 @@ import {
 } from '@/lib/flashcard-study-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { SRS_RATINGS, SRS_RATING_LABELS } from '@/lib/learning-labels.mjs';
 
 // EXAMDRILL-0073: the room (and the "Bản in" tokens it needs) loads only when the
 // 'drill' flag is on, so the page with the flag off loads exactly what it did.
@@ -27,10 +28,8 @@ type Rating = 'again' | 'hard' | 'good' | 'easy';
 type PublicMark = 'review' | 'known';
 type PendingRating = { rating: Rating; clientId: string };
 
-const RATINGS: Rating[] = ['again', 'hard', 'good', 'easy'];
-const RATING_LABEL: Record<Rating, string> = {
-  again: 'Quên', hard: 'Khó', good: 'Tốt', easy: 'Dễ',
-};
+const RATINGS: Rating[] = SRS_RATINGS;
+const RATING_LABEL: Record<Rating, string> = SRS_RATING_LABELS;
 const SOURCE_LABEL: Record<string, string> = {
   used_well: 'Dùng tốt',
   needs_review: 'Cần ôn',
@@ -472,6 +471,7 @@ export function FlashcardStudyPlayer() {
   if (drill === null && phase !== 'error') {
     return <main className="fcs-width fcs-main"><StateCard role="status"><span className="fcs-spinner" /><p>Đang chuẩn bị bộ thẻ…</p></StateCard></main>;
   }
+  const returnHref = flashcardReturnHref(stack?.raw || '');
   if (drill) {
     const loading = phase === 'loading' || Boolean(stack && renderOwner !== accountKey);
     const sourceCard = cards[index] || null;
@@ -493,7 +493,7 @@ export function FlashcardStudyPlayer() {
         previousMark={publicMode && sourceCard ? readMarks(publicStorageKey)[sourceCard.slug] || null : null}
         breakdown={breakdown}
         publicBreakdown={publicBreakdown}
-        returnHref={flashcardReturnHref(stack?.raw || '')}
+        returnHref={returnHref}
         ownerKey={accountKey || 'guest'}
         attemptKey={`flashcard:${stack?.raw || ''}`}
         session={publicMode ? 'active' : session}
@@ -530,7 +530,7 @@ export function FlashcardStudyPlayer() {
     );
   }
   if (phase === 'empty') {
-    return <main className="fcs-width fcs-main"><StateCard><span className="fcs-state__icon">0</span><h2>Chưa có thẻ để học</h2><p>Bộ thẻ này đang trống hoặc chưa có thẻ đến hạn.</p><a href="/vocabulary/flashcards">Chọn stack khác</a></StateCard></main>;
+    return <main className="fcs-width fcs-main"><StateCard><span className="fcs-state__icon">0</span><h2>Chưa có thẻ để học</h2><p>Bộ thẻ này đang trống hoặc chưa có thẻ đến hạn.</p><a href={returnHref}>Chọn bộ khác</a></StateCard></main>;
   }
   if (phase === 'summary') {
     return (
@@ -554,7 +554,7 @@ export function FlashcardStudyPlayer() {
           )}
           <div className="fcs-summary__actions">
             <button type="button" className="av-button av-button-primary" onClick={restart}>Học lại</button>
-            <a className="av-button av-button-secondary" href={flashcardReturnHref(stack.raw)}>Chọn bộ khác</a>
+            <a className="av-button av-button-secondary" href={returnHref}>Chọn bộ khác</a>
           </div>
         </section>
       </main>
