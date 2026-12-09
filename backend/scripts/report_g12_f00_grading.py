@@ -20,7 +20,7 @@ import statistics
 import sys
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -29,16 +29,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scripts import _script_env  # noqa: E402
 
-_script_env.load_env()
-
-from database import supabase_admin  # noqa: E402
-from services.essay_service import _compute_review_timing  # noqa: E402
-from services.writing_score_pairs import parse_utc_datetime  # noqa: E402
+# Overridden in tests or lazily populated by _default_conn() so `--help` never
+# fails in worktrees without `.env` / SUPABASE_URL.
+supabase_admin: Any = None
 
 _PAGE_SIZE = 1000
 _IN_CHUNK_SIZE = 200
 _DAYS_RE = re.compile(r"^(\d+)d$", re.IGNORECASE)
+_DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
+_MISSING_RELATION_MARKERS = (
+    "42p01",
+    "42703",
+    "pgrst205",
+    "pgrst204",
+    "does not exist",
+    "could not find the table",
+)
 
 
 @dataclass
@@ -74,8 +81,25 @@ class GradingReportSummary:
     weeks: list[WeekStats] = field(default_factory=list)
 
 
+def _default_conn() -> Any:
+    global supabase_admin
+    if supabase_admin is None:
+        _script_env.load_env()
+        from database import supabase_admin as default_db
+
+        supabase_admin = default_db
+    return supabase_admin
+
+
+def _parse_iso_utc(raw: str) -> datetime:
+    dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=_VN_TZ)
+    return dt.astimezone(timezone.utc)
+
+
 def parse_since(value: str | None, *, now: datetime | None = None) -> datetime | None:
-    """Parse ``--since`` (``7d``, ``28d``, ``all``, or ISO date/datetime) into UTC."""
+    """Parse ``--since`` (``7d``, ``28d``, ``all``, or VN date/ISO datetime) into UTC."""
     if not value:
         return None
     raw = value.strip()
@@ -85,10 +109,34 @@ def parse_since(value: str | None, *, now: datetime | None = None) -> datetime |
     if m:
         ref = now or datetime.now(timezone.utc)
         return (ref - timedelta(days=int(m.group(1)))).astimezone(timezone.utc)
-    dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+    if _DATE_ONLY_RE.match(raw):
+        d = date.fromisoformat(raw)
+        return datetime(d.year, d.month, d.day, tzinfo=_VN_TZ).astimezone(timezone.utc)
+    return _parse_iso_utc(raw)
+
+
+def parse_until(
+    value: str | None,
+    *,
+    now: datetime | None = None,
+) -> tuple[datetime | None, bool]:
+    """Parse ``--until`` into ``(utc_bound, exclusive)``.
+
+    Date-only ``YYYY-MM-DD`` covers the entire Vietnam day (exclusive ``< next_day 00:00+07:00``).
+    """
+    if not value:
+        return None, False
+    raw = value.strip()
+    if not raw or raw.lower() == "all":
+        return None, False
+    m = _DAYS_RE.match(raw)
+    if m:
+        ref = now or datetime.now(timezone.utc)
+        return (ref - timedelta(days=int(m.group(1)))).astimezone(timezone.utc), False
+    if _DATE_ONLY_RE.match(raw):
+        d = date.fromisoformat(raw) + timedelta(days=1)
+        return datetime(d.year, d.month, d.day, tzinfo=_VN_TZ).astimezone(timezone.utc), True
+    return _parse_iso_utc(raw), False
 
 
 def _iso_week_vn(dt: datetime) -> str:
@@ -181,8 +229,11 @@ def _pair_review_seconds(conn: Any, essay_ids: list[str]) -> dict[str, int]:
             "essay_id",
             essay_ids,
         )
-    except Exception:  # noqa: BLE001 — score-pairs table optional on older schemas
-        return {}
+    except Exception as exc:  # noqa: BLE001 — score-pairs table optional on older schemas
+        msg = str(exc).lower()
+        if any(marker in msg for marker in _MISSING_RELATION_MARKERS):
+            return {}
+        raise
     by_essay: dict[str, tuple[str, int]] = {}
     for row in rows:
         eid = str(row.get("essay_id") or "")
@@ -202,12 +253,15 @@ def _aggregate_bucket(
     *,
     now_dt: datetime,
     sla_hours: float,
+    extra_waiting: list[dict[str, Any]] | None = None,
 ) -> WeekStats:
     submitted = [r for r in records if r.get("submitted_dt") is not None]
     delivered = [r for r in records if r.get("delivered_dt") is not None]
     waiting = [
-        r for r in submitted
-        if r.get("delivered_dt") is None and r.get("essay_status") != "failed"
+        r for r in [*submitted, *(extra_waiting or [])]
+        if r.get("submitted_dt") is not None
+        and r.get("delivered_dt") is None
+        and r.get("essay_status") != "failed"
     ]
 
     turnarounds: list[tuple[float, str]] = []
@@ -222,14 +276,15 @@ def _aggregate_bucket(
         if hrs <= sla_hours:
             sla_on_time += 1
 
+    # ``writing_assignments.deadline`` is the student's submission deadline.
     deadline_total = 0
     deadline_on_time = 0
-    for r in delivered:
+    for r in submitted:
         dl_dt = r.get("deadline_dt")
         if dl_dt is None:
             continue
         deadline_total += 1
-        if r["delivered_dt"] <= dl_dt:
+        if r["submitted_dt"] <= dl_dt:
             deadline_on_time += 1
 
     open_waits: list[tuple[float, str]] = []
@@ -278,6 +333,12 @@ def _aggregate_bucket(
     )
 
 
+def _after_until(dt: datetime, until_dt: datetime | None, exclusive: bool) -> bool:
+    if until_dt is None:
+        return False
+    return dt >= until_dt if exclusive else dt > until_dt
+
+
 def build_report(
     *,
     conn: Any = None,
@@ -289,10 +350,13 @@ def build_report(
     now: datetime | None = None,
 ) -> GradingReportSummary:
     """Compute a read-only, zero-PII weekly grading report."""
-    db = conn or supabase_admin
+    from services.essay_service import _compute_review_timing
+    from services.writing_score_pairs import parse_utc_datetime
+
+    db = conn if conn is not None else _default_conn()
     now_dt = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     since_dt = parse_since(since, now=now_dt)
-    until_dt = parse_since(until, now=now_dt)
+    until_dt, until_exclusive = parse_until(until, now=now_dt)
 
     resolved_cohorts, cohorts_matched, cohort_label = _resolve_cohort_ids(
         db,
@@ -320,17 +384,12 @@ def build_report(
             db, "writing_assignments", assign_cols, "cohort_id", resolved_cohorts,
         )
     else:
-        def _build_assign_q():
-            q = db.table("writing_assignments").select(assign_cols)
-            if since_dt is not None and hasattr(q, "gte"):
-                # Pre-filter safely only when created_at cannot miss later delivery;
-                # assignments can be created slightly before submission, so backdate 30d.
-                floor = (since_dt - timedelta(days=30)).isoformat()
-                q = q.gte("created_at", floor)
-            return q
-
+        # Fetch full cohort assignment rows (no created_at pre-filter) so assignments
+        # created >30d before `--since` but delivered inside `--since` match `--cohort-id`.
         assignments = [
-            row for row in _fetch_all(_build_assign_q) if row.get("cohort_id")
+            row
+            for row in _fetch_all(lambda: db.table("writing_assignments").select(assign_cols))
+            if row.get("cohort_id")
         ]
 
     essay_ids = sorted({str(a["essay_id"]) for a in assignments if a.get("essay_id")})
@@ -363,6 +422,7 @@ def build_report(
     pair_seconds = _pair_review_seconds(db, list(essays_by_id))
 
     normalized: list[dict[str, Any]] = []
+    pre_window_open: list[dict[str, Any]] = []
     for a in assignments:
         eid = str(a.get("essay_id") or "")
         essay = essays_by_id.get(eid)
@@ -384,9 +444,7 @@ def build_report(
         if anchor_dt is None:
             # Still pending/in_progress draft — not submitted yet.
             continue
-        if since_dt is not None and anchor_dt < since_dt:
-            continue
-        if until_dt is not None and anchor_dt > until_dt:
+        if _after_until(anchor_dt, until_dt, until_exclusive):
             continue
 
         rev_sec: int | None = None
@@ -397,7 +455,7 @@ def build_report(
             if rev_sec is None:
                 rev_sec = pair_seconds.get(eid)
 
-        normalized.append({
+        record = {
             "assignment_id": str(a.get("id") or ""),
             "essay_id": eid,
             "essay_status": str((essay or {}).get("status") or a.get("status") or ""),
@@ -406,7 +464,14 @@ def build_report(
             "deadline_dt": parse_utc_datetime(a.get("deadline")),
             "review_seconds": rev_sec,
             "week": _iso_week_vn(anchor_dt),
-        })
+        }
+        if since_dt is not None and anchor_dt < since_dt:
+            # Preserve pre-window undelivered open essays in total open-backlog stats
+            # so `--since 28d` never hides an essay waiting >28 days.
+            if deliv_dt is None and record["essay_status"] != "failed":
+                pre_window_open.append(record)
+            continue
+        normalized.append(record)
 
     by_week: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for rec in normalized:
@@ -416,7 +481,13 @@ def build_report(
         _aggregate_bucket(wk, by_week[wk], now_dt=now_dt, sla_hours=sla_hours)
         for wk in sorted(by_week)
     ]
-    total_stats = _aggregate_bucket("ALL", normalized, now_dt=now_dt, sla_hours=sla_hours)
+    total_stats = _aggregate_bucket(
+        "ALL",
+        normalized,
+        now_dt=now_dt,
+        sla_hours=sla_hours,
+        extra_waiting=pre_window_open,
+    )
 
     return GradingReportSummary(
         cohort_filter=cohort_label,
@@ -446,7 +517,7 @@ def format_report(summary: GradingReportSummary) -> str:
     lines = [
         f"G12-F00 Weekly Grading Report (filter={summary.cohort_filter}, "
         f"cohorts={summary.cohorts_matched}, since={summary.since or 'ALL'}, "
-        f"sla<={summary.sla_hours:g}h)",
+        f"until={summary.until or 'NOW'}, sla<={summary.sla_hours:g}h)",
         "Week     | Deliv/Subm/Wait | Median(h) | Longest Deliv      | "
         "Longest Open       | SLA OnTime | Grading Min (med/total)",
         "-" * 112,

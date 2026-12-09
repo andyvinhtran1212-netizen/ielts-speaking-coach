@@ -284,7 +284,7 @@ def test_weekly_aggregation_turnaround_waiting_sla_and_timing():
     assert (w50.delivered_count, w50.submitted_count, w50.pending_count) == (1, 2, 1)
     assert w50.median_turnaround_hours == 60.0
     assert w50.sla_on_time_count == 0 and w50.sla_on_time_rate == 0.0
-    assert w50.deadline_on_time_count == 0 and w50.deadline_total == 1
+    assert w50.deadline_on_time_count == 2 and w50.deadline_total == 2  # a3 & a4 submitted before deadline
     assert w50.longest_open_wait_hours == 20.0
     assert w50.longest_open_wait_essay_id == "e4444444-4444-4444-4444-444444444444"
     assert w50.total_grading_minutes == 15.0  # score-pairs fallback 900s
@@ -342,3 +342,111 @@ def test_score_pairs_table_missing_falls_back_cleanly():
     assert summary.total.delivered_count == 3
     assert summary.total.timed_essays == 2
     assert summary.total.total_grading_minutes == 40.0
+
+
+def test_score_pairs_real_db_error_is_raised():
+    import pytest
+
+    db = _sample_db()
+
+    def _auth_error(name: str):
+        if name == "writing_score_pairs":
+            raise RuntimeError("connection refused")
+        return _FakeQuery(db._tables.get(name, []), db.writes).for_table(name)
+
+    db.table = _auth_error  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError, match="connection refused"):
+        rg.build_report(
+            conn=db,
+            cohort_ids=["c-f00"],
+            since="all",
+            now=datetime(2026, 12, 9, 12, 0, 0, tzinfo=timezone.utc),
+        )
+
+
+def test_open_pre_window_backlog_all_cohorts_45d_and_vn_date_until():
+    db = _sample_db()
+    # Assignment created 45d before --since=7d and delivered inside the 7d window
+    db._tables["writing_assignments"].append({
+        "id": "a-old-created",
+        "cohort_id": "c-f00",
+        "essay_id": "e7777777-7777-7777-7777-777777777777",
+        "status": "delivered",
+        "deadline": "2026-12-08T12:00:00Z",
+        "created_at": "2026-10-15T00:00:00Z",
+        "submitted_at": "2026-12-08T00:00:00Z",  # submitted before deadline
+        "delivered_at": "2026-12-09T08:00:00Z",  # 2026-12-09 15:00 VN
+    })
+    # Open essay submitted 40d ago (outside --since 28d), still waiting
+    db._tables["writing_assignments"].append({
+        "id": "a-old-open",
+        "cohort_id": "c-f00",
+        "essay_id": "e8888888-8888-8888-8888-888888888888",
+        "status": "graded",
+        "deadline": None,
+        "created_at": "2026-10-30T00:00:00Z",
+        "submitted_at": "2026-10-30T12:00:00Z",
+        "delivered_at": None,
+    })
+    db._tables["writing_essays"].extend([
+        {
+            "id": "e7777777-7777-7777-7777-777777777777",
+            "status": "delivered",
+            "sitting_id": None,
+            "current_version": 1,
+            "created_at": "2026-12-08T00:00:00Z",
+            "delivered_at": "2026-12-09T08:00:00Z",
+            "deleted_at": None,
+        },
+        {
+            "id": "e8888888-8888-8888-8888-888888888888",
+            "status": "graded",
+            "sitting_id": None,
+            "current_version": 1,
+            "created_at": "2026-10-30T12:00:00Z",
+            "delivered_at": None,
+            "deleted_at": None,
+        },
+    ])
+
+    now = datetime(2026, 12, 9, 12, 0, 0, tzinfo=timezone.utc)
+    # 1) Pre-window open essay (40d = 960h) surfaces in total.pending_count & longest_open_wait_*
+    # and date-only `--until 2026-12-09` includes 2026-12-09T08:00:00Z (15:00 VN).
+    r_f00 = rg.build_report(
+        conn=db,
+        cohort_ids=["c-f00"],
+        since="28d",
+        until="2026-12-09",
+        now=now,
+    )
+    assert r_f00.total.pending_count == 2  # a4 (20h) + a-old-open (960h)
+    assert r_f00.total.longest_open_wait_hours == 960.0
+    assert r_f00.total.longest_open_wait_essay_id == "e8888888-8888-8888-8888-888888888888"
+    assert r_f00.total.delivered_count == 4  # includes a-old-created delivered 2026-12-09T08:00Z
+    # Student deadline_on_time checks submitted_dt <= deadline_dt (a1, a2, a3, a4, a-old-created)
+    assert r_f00.total.deadline_total == 5
+    assert r_f00.total.deadline_on_time_count == 5
+    assert "until=" in rg.format_report(r_f00)
+
+    # 2) All-cohorts query with --since 7d must still include a-old-created (created 45d before --since)
+    r_all_7d = rg.build_report(conn=db, since="7d", until="2026-12-09", now=now)
+    r_f00_7d = rg.build_report(conn=db, cohort_ids=["c-f00"], since="7d", until="2026-12-09", now=now)
+    assert r_all_7d.total.delivered_count == r_f00_7d.total.delivered_count
+    assert r_all_7d.total.longest_open_wait_hours == 960.0
+
+
+def test_cli_help_succeeds_without_supabase_url():
+    import os
+    import subprocess
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith("SUPABASE")}
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent)
+    proc = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve().parent.parent / "scripts" / "report_g12_f00_grading.py"), "--help"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "G12-F00" in proc.stdout
