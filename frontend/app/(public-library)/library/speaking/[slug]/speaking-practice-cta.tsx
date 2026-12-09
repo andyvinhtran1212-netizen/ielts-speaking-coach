@@ -8,6 +8,7 @@
 // public Library page as guests (LIBRARY-0061 FR-001).
 import { useEffect, useState } from 'react';
 
+import { Button, Notice } from '@/components/ui';
 import { normalizeMyCourses } from '@/lib/account-model.mjs';
 import { getCurrentUser } from '@/lib/auth-api';
 import { useAuth } from '@/lib/auth/auth-provider';
@@ -40,6 +41,7 @@ export function speakingPracticeOffer(access: SpeakingAccessInput): SpeakingOffe
 type ResolvedState = {
   accountId: string;
   offer: SpeakingOffer;
+  attempt: number;
 };
 
 function isUnauthorized(error: unknown): boolean {
@@ -50,6 +52,7 @@ export function SpeakingPracticeCta({ nextPath }: { nextPath: string }) {
   const { status, user } = useAuth();
   const accountId = status === 'signed-in' ? user?.id ?? null : null;
   const [resolved, setResolved] = useState<ResolvedState | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!accountId) return undefined;
@@ -61,7 +64,11 @@ export function SpeakingPracticeCta({ nextPath }: { nextPath: string }) {
         'window.api',
         { signal: abort.signal },
       );
-      if (!ready || abort.signal.aborted) return;
+      if (abort.signal.aborted) return;
+      if (!ready) {
+        setResolved({ accountId, offer: 'unknown', attempt });
+        return;
+      }
 
       const [meResult, coursesResult] = await Promise.allSettled([
         getCurrentUser(abort.signal, { noRedirect: true }),
@@ -73,7 +80,7 @@ export function SpeakingPracticeCta({ nextPath }: { nextPath: string }) {
         (meResult.status === 'rejected' && isUnauthorized(meResult.reason))
         || (coursesResult.status === 'rejected' && isUnauthorized(coursesResult.reason))
       ) {
-        setResolved({ accountId, offer: 'guest' });
+        setResolved({ accountId, offer: 'guest', attempt });
         return;
       }
 
@@ -94,6 +101,7 @@ export function SpeakingPracticeCta({ nextPath }: { nextPath: string }) {
 
       setResolved({
         accountId,
+        attempt,
         offer: speakingPracticeOffer({
           signedIn: true,
           hasLegacySpeakingPermission,
@@ -105,9 +113,10 @@ export function SpeakingPracticeCta({ nextPath }: { nextPath: string }) {
     })();
 
     return () => abort.abort();
-  }, [accountId]);
+  }, [accountId, attempt]);
 
   const own = accountId && resolved?.accountId === accountId ? resolved : null;
+  const retrying = Boolean(accountId && own && own.attempt !== attempt);
   const offer: SpeakingOffer = own ? own.offer : 'guest';
   const coursesUrl = coursesHref(undefined);
   const loginHref = `/login?next=${encodeURIComponent(nextPath)}`;
@@ -175,8 +184,20 @@ export function SpeakingPracticeCta({ nextPath }: { nextPath: string }) {
           Bạn ghi âm câu trả lời của mình theo nhịp thi và AI chấm theo bốn tiêu chí Speaking, trích đúng câu bạn nói để
           chỉ chỗ cần sửa. Video, lời thoại và ghi chú trên trang này luôn mở miễn phí.
         </p>
+        <Notice kind="warning">
+          Chưa kiểm tra được quyền luyện tập và lượt chấm của tài khoản. Bạn có thể thử lại hoặc xem tài khoản.
+        </Notice>
         <p className={styles.practiceActions}>
           <a href="/account" className={styles.primaryLink}>Xem tài khoản</a>
+          <Button
+            variant="secondary"
+            size="md"
+            loading={retrying}
+            loadingLabel="Đang thử lại…"
+            onClick={() => setAttempt((prev) => prev + 1)}
+          >
+            Thử lại
+          </Button>
         </p>
       </>
     );

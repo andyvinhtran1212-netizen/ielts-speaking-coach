@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const authState = vi.hoisted(() => ({
@@ -226,21 +226,50 @@ describe('SpeakingPracticeCta', () => {
     expect(screen.queryByRole('link', { name: 'Đã có khoá? Đăng nhập' })).toBeNull();
   });
 
-  it('shows neutral /account fallback without false "hết lượt" or "cần khoá" on 500 error', async () => {
+  it('shows failure notice, retry button, and neutral /account fallback on /api/me/courses error, then restores practice link on retry', async () => {
     authState.status = 'signed-in';
     authState.user = { id: 'learner-err', email: 'e@example.com' };
+    let coursesAttempt = 0;
     const getWith = vi.fn(async (path: string) => {
       if (path === '/auth/me') return baseMe({ id: 'learner-err', speaking_course_access: true });
-      throw Object.assign(new Error('Server error'), { status: 500 });
+      if (path === '/api/me/courses') {
+        coursesAttempt += 1;
+        if (coursesAttempt === 1) {
+          throw Object.assign(new Error('Server error'), { status: 500 });
+        }
+        if (coursesAttempt === 2) {
+          throw new TypeError('Failed to fetch');
+        }
+        return activeCourses(2);
+      }
+      throw new Error(`Unexpected path: ${path}`);
     });
     Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
 
     render(<SpeakingPracticeCta nextPath={NEXT_PATH} />);
     const account = await screen.findByRole('link', { name: 'Xem tài khoản' });
     expect(account.getAttribute('href')).toBe('/account');
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('Chưa kiểm tra được quyền luyện tập và lượt chấm của tài khoản');
+    expect(screen.queryByText(/Server error|Failed to fetch/)).toBeNull();
     expect(screen.queryByText(/hết lượt chấm AI/)).toBeNull();
     expect(screen.queryByText(/Việc này cần một khoá học/)).toBeNull();
     expect(screen.queryByRole('link', { name: 'Luyện đề này' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Đã có khoá? Đăng nhập' })).toBeNull();
+
+    // First retry hits a network error: failure stays visible and retry remains usable.
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+    await waitFor(() => expect(coursesAttempt).toBe(2));
+    const retryAfterNetworkError = await screen.findByRole('button', { name: 'Thử lại' });
+    expect(screen.getByRole('alert').textContent).toContain('Chưa kiểm tra được quyền luyện tập và lượt chấm của tài khoản');
+    expect(screen.getByRole('link', { name: 'Xem tài khoản' }).getAttribute('href')).toBe('/account');
+    expect(screen.queryByRole('link', { name: 'Luyện đề này' })).toBeNull();
+
+    // Second retry succeeds: primary practice CTA is restored and error clears.
+    fireEvent.click(retryAfterNetworkError);
+    const practiceLink = await screen.findByRole('link', { name: 'Luyện đề này' });
+    expect(practiceLink.getAttribute('href')).toBe('/speaking');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Thử lại' })).toBeNull();
   });
 });
