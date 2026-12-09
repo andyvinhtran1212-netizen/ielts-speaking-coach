@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth-api';
+import { getBrowserJson } from '@/lib/browser-api';
 import { VocabularyAccount, VocabularyNav, VocabError, SetTile, useVocabularyResource } from '@/components/vocabulary-workspace';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
@@ -94,26 +95,57 @@ function Hub() {
     (async () => {
       if (!await whenGlobalReady(() => !!window.api?.getWith, 'Vocabulary summary') || dead) return;
       const profileRead = getCurrentUser(controller.signal);
-      // The chrome waits on this role, so hand it over as soon as the profile
-      // lands, not after the summary (which may stall).
-      profileRead.then((me) => { if (!dead) shareRoleWithChrome(me.role ?? null, isCurrent); }, () => {});
-      const [summary, profile, kpMastery] = await Promise.allSettled([
-        window.api.getWith<{ skills?: { vocabulary?: { wallet_words?: number; quiz_words_mastered?: number; quiz_sessions?: number } } }>('/api/student/home-summary', undefined, { signal: controller.signal }),
-        profileRead,
-        window.api.getWith<unknown>('/api/me/kp-mastery?status=weak&kp_type=vocab', undefined, { signal: controller.signal }),
+      const summaryRead = window.api.getWith<{ skills?: { vocabulary?: { wallet_words?: number; quiz_words_mastered?: number; quiz_sessions?: number } } }>(
+        '/api/student/home-summary',
+        undefined,
+        { signal: controller.signal },
+      );
+
+      // Settle profile, home-summary, and /api/me/kp-mastery independently so a
+      // slow endpoint never blocks stats, chrome role, or flag-gated shortcuts.
+      void Promise.allSettled([
+        profileRead.then(
+          (me) => {
+            if (dead) return;
+            shareRoleWithChrome(me.role ?? null, isCurrent);
+            setFlags({
+              flashcards: me.flashcard_enabled === true,
+              d1: me.d1_enabled === true,
+              curated: me.vocab_curated_enabled === true,
+            });
+          },
+          () => {},
+        ),
+        summaryRead.then(
+          (value) => {
+            if (dead) return;
+            const v = value?.skills?.vocabulary;
+            if (v) {
+              setStats({ saved: v.wallet_words || 0, recalled: v.quiz_words_mastered || 0, quizzes: v.quiz_sessions || 0 });
+            } else {
+              setStatsError(true);
+            }
+          },
+          () => {
+            if (!dead) setStatsError(true);
+          },
+        ),
       ]);
-      if (dead) return;
-      if (summary.status === 'fulfilled' && summary.value.skills?.vocabulary) {
-        const v = summary.value.skills.vocabulary;
-        setStats({ saved: v.wallet_words || 0, recalled: v.quiz_words_mastered || 0, quizzes: v.quiz_sessions || 0 });
-      } else setStatsError(true);
-      if (profile.status === 'fulfilled') setFlags({ flashcards: profile.value.flashcard_enabled === true, d1: profile.value.d1_enabled === true, curated: profile.value.vocab_curated_enabled === true });
-      if (kpMastery.status === 'fulfilled') {
-        const parsed = normalizeWeakVocabItems(kpMastery.value);
-        setWeakVocab(parsed ? { status: 'ready', items: parsed } : { status: 'error' });
-      } else {
-        setWeakVocab({ status: 'error' });
-      }
+
+      void getBrowserJson(
+        '/api/me/kp-mastery',
+        new URLSearchParams({ status: 'weak', kp_type: 'vocab' }),
+        controller.signal,
+      ).then(
+        (value) => {
+          if (dead) return;
+          const parsed = normalizeWeakVocabItems(value);
+          setWeakVocab(parsed ? { status: 'ready', items: parsed } : { status: 'error' });
+        },
+        () => {
+          if (!dead) setWeakVocab({ status: 'error' });
+        },
+      );
     })();
     return () => { dead = true; controller.abort(); };
   }, []);
