@@ -575,7 +575,7 @@ function MatchingMatrixRun({ run, answers, saveStates, flagged, flagReady, curre
         <th scope="row"><div className="reading-next-matrix-statement"><span className="exam-q__num">{question.q_num}</span><span>{question.prompt || ''}</span></div></th>
         {options.map((option) => {
           const value = optionValue(option);
-          return <td key={value}><label aria-label={`Question ${question.q_num}: ${value}`} onFocus={(event) => event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })}>
+          return <td key={value}><label aria-label={`Question ${question.q_num}: ${value}`} onFocus={(event) => event.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })}>
             <input type="radio" name={`q-${question.q_num}`} value={value} checked={answers.get(question.q_num) === value} disabled={!writable} onChange={() => onAnswer(question.q_num, value)} />
             <span className="reading-next-matrix-letter" aria-hidden="true">{value}</span>
           </label></td>;
@@ -813,6 +813,14 @@ export function ReadingExamSession() {
   const submitDialogRef = useRef<HTMLDivElement>(null);
   const submitCancelRef = useRef<HTMLButtonElement>(null);
   const helpDialogRef = useRef<HTMLDivElement>(null);
+  const jumpFrameRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (jumpFrameRef.current != null) {
+      cancelAnimationFrame(jumpFrameRef.current);
+      jumpFrameRef.current = null;
+    }
+  }, []);
   const helpCloseRef = useRef<HTMLButtonElement>(null);
 
   useDialogFocus({ open: submitOpen, busy: phase === 'submitting', onClose: () => setSubmitOpen(false), dialogRef: submitDialogRef, initialFocusRef: submitCancelRef });
@@ -1640,7 +1648,11 @@ export function ReadingExamSession() {
     if (!target) return;
     setCurrentQuestion(qNum);
     setCurrentPart(Number(target.passage_order || 1));
-    requestAnimationFrame(() => document.getElementById(`q-${qNum}`)?.scrollIntoView({ block: 'center' }));
+    if (jumpFrameRef.current != null) cancelAnimationFrame(jumpFrameRef.current);
+    jumpFrameRef.current = requestAnimationFrame(() => {
+      jumpFrameRef.current = null;
+      document.getElementById(`q-${qNum}`)?.scrollIntoView?.({ block: 'center' });
+    });
   };
 
   const moveQuestion = (offset: number) => {
