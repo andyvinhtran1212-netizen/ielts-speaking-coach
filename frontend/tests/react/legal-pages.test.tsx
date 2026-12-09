@@ -131,6 +131,17 @@ it.each([
     .toEqual(sections.map((s) => `#${s.id}`));
 });
 
+it('/terms exposes #hoan-tien on the Refund article while preserving #dieu-4 and LegalToc', () => {
+  const { container } = render(<TermsPage />);
+  const section = container.querySelector('#dieu-4');
+  expect(section).toBeTruthy();
+  expect(section?.querySelector('h2')?.textContent).toBe('4. Hoàn tiền');
+  const refundAnchor = container.querySelector('#hoan-tien');
+  expect(refundAnchor).toBeTruthy();
+  expect(section?.contains(refundAnchor!)).toBe(true);
+  expect(container.querySelectorAll('#hoan-tien')).toHaveLength(1);
+});
+
 it('the phone table of contents opens and closes, and picking an entry closes it', () => {
   render(<TermsPage />);
   const toggle = screen.getByRole('button', { name: 'Mục lục' });

@@ -94,6 +94,7 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
     retryVisible: false,
     retryMessage: '',
     retryPlaybackUrl: '',
+    tooShortMessage: '',
     startVisible: true,
     prepQuestion: '',
     prepTimer: '1:00',
@@ -101,6 +102,10 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
     notesRevision: 0,
     speakTimer: '2:00',
     speakUrgent: false,
+    speakMinHint: '',
+    earlyStopDialogVisible: false,
+    earlyStopSpokenText: '',
+    earlyStopMinText: '',
     tooShort: null,
   }),
   sheet: Object.freeze({
