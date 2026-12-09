@@ -4,7 +4,7 @@
 // nội dung chính thức được ẩn tạm cho tới khi hoàn tất rà soát pháp lý trước khi bỏ `noindex`.
 
 export type LegalClause = { n: string; title: string; body?: string };
-export type LegalArticle = { title: string; about: string; clauses: LegalClause[] };
+export type LegalArticle = { title: string; about: string; clauses: LegalClause[]; anchor?: string };
 export type LegalDocument = { title: string; articles: LegalArticle[] };
 
 export const TERMS: LegalDocument = {
@@ -39,6 +39,7 @@ export const TERMS: LegalDocument = {
     },
     {
       title: 'Hoàn tiền',
+      anchor: 'hoan-tien',
       about: 'Mục này nói về các trường hợp và cách yêu cầu hoàn tiền. Chính sách chưa chốt.',
       clauses: [
         { n: '4.1', title: 'Điều kiện hoàn tiền' },

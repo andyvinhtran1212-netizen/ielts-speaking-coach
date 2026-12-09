@@ -179,7 +179,7 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
       if (body === lastPushed) return null;             // không có gì mới
       lastPushed = body;
       const path = '/api/quiz/course/writing/draft';
-      const payload = { bank_id: bankId, class_item: itemId, answers: { ...draft } };
+      const payload = { bank_id: bankId, class_item: itemId, answers: { ...draft }, attempt_no: attemptNo };
       // `keepalive` THẬT của fetch: rời trang thì request thường bị huỷ giữa
       // chừng. Không cứu được thì cũng chỉ mất BẢN DỰ PHÒNG — bài vẫn nằm trong
       // máy này.
@@ -398,12 +398,12 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
         ? `<div class="sl-rev"><p class="sl-label">Bài viết lại</p>
             <p class="cw-diff">${inlineDiff(g.answer, rev.answer)}</p>
             ${labFeedback(rev.feedback, rev.answer)}</div>`
-        : (!done && rewriteOpen()
+        : (!done && !lab.read_only_fallback && rewriteOpen()
           ? `<label class="sl-label" for="cw-rev-${esc(g.qid)}">Tự viết lại câu này (tuỳ chọn)</label>
              <textarea class="cw-write cw-revise" id="cw-rev-${esc(g.qid)}" data-qid="${esc(g.qid)}" rows="2"
                placeholder="Viết lại theo gợi ý…">${esc(revision[g.qid] || '')}</textarea>`
           : '');
-      const modelText = done ? (g.explain || q.explain || '') : '';
+      const modelText = (done && !lab.read_only_fallback) ? (g.explain || q.explain || '') : '';
       return `<article class="cw-item" data-ok="${String(g.ok)}">
           <span class="cw-item__no">Câu ${i + 1}${q.subtype ? ' · ' + esc(q.subtype) : ''}</span>
           ${labAsk(g.item ? { sentence_lab_item: g.item } : null, g.prompt)}
@@ -418,7 +418,7 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
       <p class="cw-unknown">Thang 0–10 là điểm luyện câu, không quy đổi sang band IELTS.</p>
       ${labGuide()}
       <div class="cw-list">${items}</div>
-      ${done ? '' : `<div class="cw-bar" id="cw-revise-bar">${reviseBar()}</div>`}`;
+      ${(done || lab.read_only_fallback) ? '' : `<div class="cw-bar" id="cw-revise-bar">${reviseBar()}</div>`}`;
   }
 
   return {
@@ -448,6 +448,8 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
 
     async load(id, assignmentItemId = null) {
       bankId = id;
+      armed = false;
+      revision = {};
       const r = await api.get('/api/quiz/course/writing?bank_id=' + encodeURIComponent(id)
         + (assignmentItemId ? '&class_item=' + encodeURIComponent(assignmentItemId) : ''));
       itemId = (r && r.item_id) || null;
@@ -540,6 +542,7 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
         class_item: itemId,
         answers,
         duration_sec: activeTimer.seconds(),
+        attempt_no: attemptNo,
       });
       submitted = true;
       submission = r;
@@ -558,7 +561,7 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
 
     /** Ghi một câu viết lại (sau khi chấm). Trả số câu đang viết lại. */
     writeRevision(qid, text) {
-      if (!lab || !submitted || lab.revision_done) return revisionCount();
+      if (!lab || !submitted || lab.revision_done || lab.read_only_fallback) return revisionCount();
       revision[qid] = text;
       return revisionCount();
     },
@@ -570,7 +573,7 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
      * đáp án tham khảo chỉ máy chủ mới quyết định được lúc nào hiện.
      */
     async submitRevision() {
-      if (!lab || !submitted || lab.revision_done) return { already: true };
+      if (!lab || !submitted || lab.revision_done || lab.read_only_fallback) return { already: true };
       if (revisionCount() > maxRevision()) return { tooMany: true };
       const answers = {};
       if (rewriteOpen()) {
@@ -579,7 +582,7 @@ export function createWriting({ api, storage, userId, now = () => Date.now() }) 
         });
       }
       const r = await api.post('/api/quiz/course/writing/revise', {
-        bank_id: bankId, class_item: itemId, answers,
+        bank_id: bankId, class_item: itemId, answers, attempt_no: attemptNo,
       });
       // POST thành công = lượt viết lại ĐÃ CHỐT ở máy chủ. Dựng trạng thái từ
       // chính phản hồi ấy trước; lượt đọc lại sau chỉ để lấy đáp án tham khảo
