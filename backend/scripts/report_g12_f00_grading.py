@@ -54,6 +54,7 @@ class WeekStats:
     submitted_count: int = 0
     delivered_count: int = 0
     pending_count: int = 0
+    turnaround_sample_count: int = 0
     median_turnaround_hours: float | None = None
     max_turnaround_hours: float | None = None
     longest_turnaround_essay_id: str | None = None
@@ -61,6 +62,10 @@ class WeekStats:
     longest_open_wait_essay_id: str | None = None
     sla_on_time_count: int = 0
     sla_on_time_rate: float | None = None
+    due_by_cutoff_count: int = 0
+    commitment_sla_rate: float | None = None
+    overdue_unreturned_count: int = 0
+    not_yet_due_count: int = 0
     deadline_on_time_count: int = 0
     deadline_total: int = 0
     timed_essays: int = 0
@@ -71,7 +76,9 @@ class WeekStats:
 
 _REPORT_NOTES = (
     "Date-only --until uses exclusive Asia/Ho_Chi_Minh next-day 00:00 (UTC-converted); "
-    "ALL pending/open-wait stats include pre-window open essays."
+    "ALL pending/open-wait stats include pre-window open essays; "
+    "48h SLA is the default tool threshold (not an approved G12-F00 commitment); "
+    "returned-only SLA denominator is turnaround_sample_count while commitment SLA denominator is due_by_cutoff."
 )
 
 
@@ -152,14 +159,14 @@ def _iso_week_vn(dt: datetime) -> str:
     return f"{iso_year}-W{iso_week:02d}"
 
 
-def _fetch_all(build_query) -> list[dict[str, Any]]:
-    """Read-only paginated fetch stably ordered by ``id``."""
+def _fetch_all(build_query, *, order_col: str = "id") -> list[dict[str, Any]]:
+    """Read-only paginated fetch stably ordered by ``order_col``."""
     rows: list[dict[str, Any]] = []
     start = 0
     while True:
         q = build_query()
         if hasattr(q, "order"):
-            q = q.order("id")
+            q = q.order(order_col)
         if hasattr(q, "range"):
             try:
                 page = q.range(start, start + _PAGE_SIZE - 1).execute().data or []
@@ -180,16 +187,22 @@ def _fetch_by_in(
     cols: str,
     col: str,
     values: list[str],
+    *,
+    order_col: str = "id",
 ) -> list[dict[str, Any]]:
-    """Read-only chunked ``IN`` lookup without triggering PostgREST URL limits."""
+    """Read-only chunked + paginated ``IN`` lookup without PostgREST URL or page limits."""
     if not values:
         return []
     unique_vals = sorted({str(v) for v in values if v})
     out: list[dict[str, Any]] = []
     for i in range(0, len(unique_vals), _IN_CHUNK_SIZE):
         chunk = unique_vals[i:i + _IN_CHUNK_SIZE]
-        res = conn.table(table).select(cols).in_(col, chunk).execute()
-        out.extend(res.data or [])
+        out.extend(
+            _fetch_all(
+                lambda c=chunk: conn.table(table).select(cols).in_(col, c),
+                order_col=order_col,
+            )
+        )
     return out
 
 
@@ -258,7 +271,7 @@ def _aggregate_bucket(
     week: str,
     records: list[dict[str, Any]],
     *,
-    now_dt: datetime,
+    cutoff_dt: datetime,
     sla_hours: float,
     extra_waiting: list[dict[str, Any]] | None = None,
 ) -> WeekStats:
@@ -295,10 +308,16 @@ def _aggregate_bucket(
             deadline_on_time += 1
 
     open_waits: list[tuple[float, str]] = []
+    overdue_unreturned = 0
+    not_yet_due = 0
     for r in waiting:
-        hrs = max(0.0, (now_dt - r["submitted_dt"]).total_seconds() / 3600.0)
+        hrs = max(0.0, (cutoff_dt - r["submitted_dt"]).total_seconds() / 3600.0)
         ref_id = str(r.get("essay_id") or r["assignment_id"])
         open_waits.append((hrs, ref_id))
+        if hrs > sla_hours:
+            overdue_unreturned += 1
+        else:
+            not_yet_due += 1
 
     timing_secs = [
         r["review_seconds"]
@@ -306,6 +325,8 @@ def _aggregate_bucket(
         if isinstance(r.get("review_seconds"), int)
     ]
 
+    turnaround_sample_count = len(turnarounds)
+    due_by_cutoff_count = turnaround_sample_count + overdue_unreturned
     median_hrs = (
         round(statistics.median(h for h, _ in turnarounds), 2)
         if turnarounds
@@ -313,7 +334,16 @@ def _aggregate_bucket(
     )
     max_turnaround = max(turnarounds, key=lambda item: (item[0], item[1])) if turnarounds else None
     max_open = max(open_waits, key=lambda item: (item[0], item[1])) if open_waits else None
-    sla_rate = round((sla_on_time / len(turnarounds)) * 100.0, 1) if turnarounds else None
+    sla_rate = (
+        round((sla_on_time / turnaround_sample_count) * 100.0, 1)
+        if turnaround_sample_count
+        else None
+    )
+    commitment_sla_rate = (
+        round((sla_on_time / due_by_cutoff_count) * 100.0, 1)
+        if due_by_cutoff_count
+        else None
+    )
 
     total_min = round(sum(timing_secs) / 60.0, 2) if timing_secs else None
     med_min = round(statistics.median(timing_secs) / 60.0, 2) if timing_secs else None
@@ -324,6 +354,7 @@ def _aggregate_bucket(
         submitted_count=len(submitted),
         delivered_count=len(delivered),
         pending_count=len(waiting),
+        turnaround_sample_count=turnaround_sample_count,
         median_turnaround_hours=median_hrs,
         max_turnaround_hours=round(max_turnaround[0], 2) if max_turnaround else None,
         longest_turnaround_essay_id=max_turnaround[1] if max_turnaround else None,
@@ -331,6 +362,10 @@ def _aggregate_bucket(
         longest_open_wait_essay_id=max_open[1] if max_open else None,
         sla_on_time_count=sla_on_time,
         sla_on_time_rate=sla_rate,
+        due_by_cutoff_count=due_by_cutoff_count,
+        commitment_sla_rate=commitment_sla_rate,
+        overdue_unreturned_count=overdue_unreturned,
+        not_yet_due_count=not_yet_due,
         deadline_on_time_count=deadline_on_time,
         deadline_total=deadline_total,
         timed_essays=len(timing_secs),
@@ -427,6 +462,8 @@ def build_report(
 
     pair_seconds = _pair_review_seconds(db, list(essays_by_id))
 
+    cutoff_dt = min(now_dt, until_dt) if until_dt is not None else now_dt
+
     normalized: list[dict[str, Any]] = []
     pre_window_open: list[dict[str, Any]] = []
     for a in assignments:
@@ -442,19 +479,28 @@ def build_report(
         sub_dt = parse_utc_datetime(a.get("submitted_at")) or (
             parse_utc_datetime(essay.get("created_at")) if essay else None
         )
-        deliv_dt = (
+        raw_deliv_dt = (
             parse_utc_datetime(essay.get("delivered_at")) if essay else None
         ) or parse_utc_datetime(a.get("delivered_at"))
 
-        anchor_dt = deliv_dt or sub_dt
-        if anchor_dt is None:
-            # Still pending/in_progress draft — not submitted yet.
-            continue
-        if _after_until(anchor_dt, until_dt, until_exclusive):
+        if sub_dt is None:
+            if raw_deliv_dt is None or _after_until(raw_deliv_dt, until_dt, until_exclusive):
+                # Still pending/in_progress draft (or delivered only after `--until`).
+                continue
+        elif _after_until(sub_dt, until_dt, until_exclusive):
             continue
 
+        # Split submission vs return events at `--until`: essays submitted <= `--until`
+        # and returned > `--until` remain open/waiting in the `--until` snapshot.
+        deliv_dt = (
+            None
+            if (raw_deliv_dt is not None and _after_until(raw_deliv_dt, until_dt, until_exclusive))
+            else raw_deliv_dt
+        )
+        anchor_dt = deliv_dt or sub_dt
+
         rev_sec: int | None = None
-        if essay is not None:
+        if deliv_dt is not None and essay is not None:
             cur_ver = essay.get("current_version")
             fb = feedback_by_essay_ver.get((eid, cur_ver)) if isinstance(cur_ver, int) else None
             rev_sec, _ = _compute_review_timing(essay, fb)
@@ -484,13 +530,13 @@ def build_report(
         by_week[rec["week"]].append(rec)
 
     week_stats = [
-        _aggregate_bucket(wk, by_week[wk], now_dt=now_dt, sla_hours=sla_hours)
+        _aggregate_bucket(wk, by_week[wk], cutoff_dt=cutoff_dt, sla_hours=sla_hours)
         for wk in sorted(by_week)
     ]
     total_stats = _aggregate_bucket(
         "ALL",
         normalized,
-        now_dt=now_dt,
+        cutoff_dt=cutoff_dt,
         sla_hours=sla_hours,
         extra_waiting=pre_window_open,
     )
@@ -523,30 +569,37 @@ def format_report(summary: GradingReportSummary) -> str:
     lines = [
         f"G12-F00 Weekly Grading Report (filter={summary.cohort_filter}, "
         f"cohorts={summary.cohorts_matched}, since={summary.since or 'ALL'}, "
-        f"until={summary.until or 'NOW'}, sla<={summary.sla_hours:g}h)",
+        f"until={summary.until or 'NOW'}, threshold<={summary.sla_hours:g}h default [not approved commitment])",
         f"Note: {summary.notes}",
-        "Week     | Deliv/Subm/Wait | Median(h) | Longest Deliv      | "
-        "Longest Open       | SLA OnTime | Grading Min (med/total)",
-        "-" * 112,
+        "Week     | Deliv/Subm/Wait | Median(h) (samp) | Longest Deliv      | "
+        "Longest Open       | Ret SLA         | Due SLA (ovd/nyd)             | Grading Min (med/total)",
+        "-" * 144,
     ]
     for w in [*summary.weeks, summary.total]:
         if w.week == "ALL" and summary.weeks:
-            lines.append("-" * 112)
+            lines.append("-" * 144)
         counts = f"{w.delivered_count}/{w.submitted_count}/{w.pending_count}"
-        sla = (
-            f"{w.sla_on_time_count}/{w.delivered_count} ({w.sla_on_time_rate}%)"
+        median_cell = f"{_fmt_num(w.median_turnaround_hours, 'h')} ({w.turnaround_sample_count}/{w.delivered_count})"
+        ret_sla = (
+            f"{w.sla_on_time_count}/{w.turnaround_sample_count} ({w.sla_on_time_rate}%)"
             if w.sla_on_time_rate is not None
             else "n/a"
         )
+        due_sla = (
+            f"{w.sla_on_time_count}/{w.due_by_cutoff_count} ({w.commitment_sla_rate}%)"
+            if w.commitment_sla_rate is not None
+            else "n/a"
+        )
+        due_cell = f"{due_sla} [ovd={w.overdue_unreturned_count},nyd={w.not_yet_due_count}]"
         grad = (
             f"{_fmt_num(w.median_grading_minutes)}/{_fmt_num(w.total_grading_minutes)} "
             f"(n={w.timed_essays})"
         )
         lines.append(
-            f"{w.week:<8} | {counts:<15} | {_fmt_num(w.median_turnaround_hours, 'h'):<9} | "
+            f"{w.week:<8} | {counts:<15} | {median_cell:<16} | "
             f"{_fmt_longest(w.max_turnaround_hours, w.longest_turnaround_essay_id):<18} | "
             f"{_fmt_longest(w.longest_open_wait_hours, w.longest_open_wait_essay_id):<18} | "
-            f"{sla:<10} | {grad}"
+            f"{ret_sla:<15} | {due_cell:<29} | {grad}"
         )
     return "\n".join(lines)
 
@@ -587,7 +640,10 @@ def main(argv: list[str] | None = None) -> int:
         "--sla-hours",
         type=float,
         default=48.0,
-        help="Delivery SLA threshold in hours for on-time rate (default: 48).",
+        help=(
+            "Default tool threshold in hours for turnaround/due-by-cutoff checks "
+            "(default: 48; not an approved G12-F00 commitment)."
+        ),
     )
     parser.add_argument(
         "--json",

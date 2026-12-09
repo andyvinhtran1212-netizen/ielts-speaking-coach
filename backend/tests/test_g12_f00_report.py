@@ -18,6 +18,7 @@ class _FakeQuery:
         self._rows = list(rows)
         self._writes = writes
         self._table = ""
+        self._ranged = False
 
     def for_table(self, name: str) -> "_FakeQuery":
         self._table = name
@@ -48,7 +49,9 @@ class _FakeQuery:
         return self
 
     def range(self, start: int, end: int) -> "_FakeQuery":
-        self._rows = self._rows[start:end + 1]
+        capped_end = min(end, start + 999)
+        self._rows = self._rows[start:capped_end + 1]
+        self._ranged = True
         return self
 
     def insert(self, *_a, **_kw):  # pragma: no cover - must never be called
@@ -68,7 +71,8 @@ class _FakeQuery:
         raise AssertionError("delete called in read-only script")
 
     def execute(self):
-        return SimpleNamespace(data=list(self._rows))
+        rows = self._rows if self._ranged else self._rows[:1000]
+        return SimpleNamespace(data=list(rows))
 
 
 class _FakeConn:
@@ -508,3 +512,229 @@ def test_build_report_loads_env_before_importing_database(monkeypatch):
     assert "Asia/Ho_Chi_Minh next-day 00:00" in summary.notes
     assert "pre-window open essays" in summary.notes
     assert "Note:" in rg.format_report(summary)
+
+
+def test_fetch_by_in_paginates_cohort_exceeding_1000_rows():
+    total_rows = 1205
+    assignments = []
+    essays = []
+    for idx in range(total_rows):
+        eid = f"e{idx:07d}-0000-0000-0000-000000000000"
+        assignments.append({
+            "id": f"a-{idx:04d}",
+            "cohort_id": "c-big",
+            "essay_id": eid,
+            "status": "delivered",
+            "deadline": None,
+            "created_at": "2026-12-01T00:00:00Z",
+            "submitted_at": "2026-12-01T00:00:00Z",
+            "delivered_at": "2026-12-01T06:00:00Z",
+        })
+        essays.append({
+            "id": eid,
+            "status": "delivered",
+            "sitting_id": None,
+            "current_version": 1,
+            "created_at": "2026-12-01T00:00:00Z",
+            "delivered_at": "2026-12-01T06:00:00Z",
+            "deleted_at": None,
+        })
+    db = _FakeConn({
+        "cohorts": [{"id": "c-big", "name": "G12-F00 Big"}],
+        "writing_assignments": assignments,
+        "writing_essays": essays,
+        "writing_feedback": [],
+        "writing_score_pairs": [],
+    })
+    summary = rg.build_report(
+        conn=db,
+        cohort_ids=["c-big"],
+        since="all",
+        now=datetime(2026, 12, 9, 12, 0, 0, tzinfo=timezone.utc),
+    )
+    assert summary.total.submitted_count == total_rows
+    assert summary.total.delivered_count == total_rows
+    assert summary.total.turnaround_sample_count == total_rows
+
+
+def test_until_snapshot_keeps_post_cutoff_returns_and_caps_open_wait():
+    now = datetime(2026, 12, 9, 12, 0, 0, tzinfo=timezone.utc)
+    # 1) Returned AFTER `--until 2026-12-05T12:00:00Z` -> open at cutoff, wait capped at 30h.
+    db_after_return = _FakeConn({
+        "cohorts": [{"id": "c-f00", "name": "G12-F00"}],
+        "writing_assignments": [{
+            "id": "a-post",
+            "cohort_id": "c-f00",
+            "essay_id": "e-post-1111-1111-1111-111111111111",
+            "status": "delivered",
+            "deadline": None,
+            "created_at": "2026-12-04T06:00:00Z",
+            "submitted_at": "2026-12-04T06:00:00Z",
+            "delivered_at": "2026-12-07T06:00:00Z",
+        }],
+        "writing_essays": [{
+            "id": "e-post-1111-1111-1111-111111111111",
+            "status": "delivered",
+            "sitting_id": None,
+            "current_version": 1,
+            "admin_review_started_at": "2026-12-07T05:00:00Z",
+            "admin_reviewed_at": "2026-12-07T05:30:00Z",
+            "created_at": "2026-12-04T06:00:00Z",
+            "delivered_at": "2026-12-07T06:00:00Z",
+            "deleted_at": None,
+        }],
+        "writing_feedback": [],
+        "writing_score_pairs": [],
+    })
+    snap_returned_after = rg.build_report(
+        conn=db_after_return,
+        cohort_ids=["c-f00"],
+        since="all",
+        until="2026-12-05T12:00:00Z",
+        now=now,
+    )
+    assert snap_returned_after.total.submitted_count == 1
+    assert snap_returned_after.total.delivered_count == 0
+    assert snap_returned_after.total.pending_count == 1
+    assert snap_returned_after.total.longest_open_wait_hours == 30.0
+    assert snap_returned_after.total.timed_essays == 0
+
+    # 2) Still unreturned at report time `now`, wait STILL capped at `--until` (30h, not 126h).
+    db_still_open = _FakeConn({
+        "cohorts": [{"id": "c-f00", "name": "G12-F00"}],
+        "writing_assignments": [{
+            "id": "a-open",
+            "cohort_id": "c-f00",
+            "essay_id": "e-open-2222-2222-2222-222222222222",
+            "status": "graded",
+            "deadline": None,
+            "created_at": "2026-12-04T06:00:00Z",
+            "submitted_at": "2026-12-04T06:00:00Z",
+            "delivered_at": None,
+        }],
+        "writing_essays": [{
+            "id": "e-open-2222-2222-2222-222222222222",
+            "status": "graded",
+            "sitting_id": None,
+            "current_version": 1,
+            "created_at": "2026-12-04T06:00:00Z",
+            "delivered_at": None,
+            "deleted_at": None,
+        }],
+        "writing_feedback": [],
+        "writing_score_pairs": [],
+    })
+    snap_still_open = rg.build_report(
+        conn=db_still_open,
+        cohort_ids=["c-f00"],
+        since="all",
+        until="2026-12-05T12:00:00Z",
+        now=now,
+    )
+    assert snap_still_open.total.submitted_count == 1
+    assert snap_still_open.total.delivered_count == 0
+    assert snap_still_open.total.pending_count == 1
+    assert snap_still_open.total.longest_open_wait_hours == 30.0
+
+
+def test_commitment_sla_2_of_2_vs_2_of_3_and_before_after_late_return():
+    now = datetime(2026, 12, 9, 12, 0, 0, tzinfo=timezone.utc)
+    # 2 returned <=48h (10h, 40h), 1 overdue unreturned (72h > 48h), 1 not yet due (12h <= 48h)
+    db = _FakeConn({
+        "cohorts": [{"id": "c-f00", "name": "G12-F00"}],
+        "writing_assignments": [
+            {
+                "id": "a-on1", "cohort_id": "c-f00",
+                "essay_id": "e-on1-0000-0000-0000-000000000001",
+                "status": "delivered", "deadline": None,
+                "created_at": "2026-12-07T00:00:00Z",
+                "submitted_at": "2026-12-07T00:00:00Z",
+                "delivered_at": "2026-12-07T10:00:00Z",  # 10h
+            },
+            {
+                "id": "a-on2", "cohort_id": "c-f00",
+                "essay_id": "e-on2-0000-0000-0000-000000000002",
+                "status": "delivered", "deadline": None,
+                "created_at": "2026-12-07T00:00:00Z",
+                "submitted_at": "2026-12-07T00:00:00Z",
+                "delivered_at": "2026-12-08T16:00:00Z",  # 40h
+            },
+            {
+                "id": "a-ovd", "cohort_id": "c-f00",
+                "essay_id": "e-ovd-0000-0000-0000-000000000003",
+                "status": "graded", "deadline": None,
+                "created_at": "2026-12-06T12:00:00Z",
+                "submitted_at": "2026-12-06T12:00:00Z",  # 72h open before now
+                "delivered_at": None,
+            },
+            {
+                "id": "a-nyd", "cohort_id": "c-f00",
+                "essay_id": "e-nyd-0000-0000-0000-000000000004",
+                "status": "graded", "deadline": None,
+                "created_at": "2026-12-09T00:00:00Z",
+                "submitted_at": "2026-12-09T00:00:00Z",  # 12h open before now
+                "delivered_at": None,
+            },
+        ],
+        "writing_essays": [
+            {
+                "id": "e-on1-0000-0000-0000-000000000001", "status": "delivered",
+                "sitting_id": None, "current_version": 1,
+                "created_at": "2026-12-07T00:00:00Z", "delivered_at": "2026-12-07T10:00:00Z", "deleted_at": None,
+            },
+            {
+                "id": "e-on2-0000-0000-0000-000000000002", "status": "delivered",
+                "sitting_id": None, "current_version": 1,
+                "created_at": "2026-12-07T00:00:00Z", "delivered_at": "2026-12-08T16:00:00Z", "deleted_at": None,
+            },
+            {
+                "id": "e-ovd-0000-0000-0000-000000000003", "status": "graded",
+                "sitting_id": None, "current_version": 1,
+                "created_at": "2026-12-06T12:00:00Z", "delivered_at": None, "deleted_at": None,
+            },
+            {
+                "id": "e-nyd-0000-0000-0000-000000000004", "status": "graded",
+                "sitting_id": None, "current_version": 1,
+                "created_at": "2026-12-09T00:00:00Z", "delivered_at": None, "deleted_at": None,
+            },
+        ],
+        "writing_feedback": [],
+        "writing_score_pairs": [],
+    })
+
+    before = rg.build_report(conn=db, cohort_ids=["c-f00"], since="all", sla_hours=48.0, now=now)
+    tot_b = before.total
+    assert tot_b.delivered_count == 2
+    assert tot_b.turnaround_sample_count == 2
+    assert tot_b.sla_on_time_count == 2
+    assert tot_b.sla_on_time_rate == 100.0        # returned-only 2/2
+    assert tot_b.due_by_cutoff_count == 3
+    assert tot_b.commitment_sla_rate == 66.7       # commitment 2/3
+    assert tot_b.overdue_unreturned_count == 1
+    assert tot_b.not_yet_due_count == 1
+
+    rendered_before = rg.format_report(before)
+    assert "not approved commitment" in rendered_before
+    assert "not an approved G12-F00 commitment" in rendered_before
+    assert "(2/2)" in rendered_before
+    assert "2/2 (100.0%)" in rendered_before
+    assert "2/3 (66.7%) [ovd=1,nyd=1]" in rendered_before
+
+    # Now return the overdue essay late (73h > 48h): returned-only rate drops to 2/3,
+    # while commitment denominator stays invariant at 3 (2/3 = 66.7%).
+    later = datetime(2026, 12, 9, 13, 0, 0, tzinfo=timezone.utc)
+    db._tables["writing_assignments"][2]["status"] = "delivered"
+    db._tables["writing_assignments"][2]["delivered_at"] = "2026-12-09T13:00:00Z"
+    db._tables["writing_essays"][2]["status"] = "delivered"
+    db._tables["writing_essays"][2]["delivered_at"] = "2026-12-09T13:00:00Z"
+
+    after = rg.build_report(conn=db, cohort_ids=["c-f00"], since="all", sla_hours=48.0, now=later)
+    tot_a = after.total
+    assert tot_a.delivered_count == 3
+    assert tot_a.turnaround_sample_count == 3
+    assert tot_a.sla_on_time_count == 2
+    assert tot_a.sla_on_time_rate == 66.7
+    assert tot_a.due_by_cutoff_count == 3
+    assert tot_a.commitment_sla_rate == 66.7
+    assert tot_a.overdue_unreturned_count == 0
+    assert tot_a.not_yet_due_count == 1
