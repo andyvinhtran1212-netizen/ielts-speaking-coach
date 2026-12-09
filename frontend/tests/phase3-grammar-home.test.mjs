@@ -62,22 +62,14 @@ describe('route /grammar (Phase 3)', () => {
     assert.ok(!/home\?\.featured[^_]/.test(PAGE), 'không được đọc key `featured` cụt');
   });
 
-  test('dựng <aver-chrome>, không chỉ nạp script', () => {
-    // Layout `(public-content)` chỉ NẠP module chrome; phần tử phải do từng
-    // trang render (route bài viết làm đúng vậy). Thiếu dòng này trang mất
-    // toàn bộ điều hướng + khối tài khoản mà build vẫn xanh.
+  test('gỡ bỏ <aver-chrome> khỏi cụm công khai (TESTPOLICY-0057)', () => {
+    // K-D52-S062 (TESTPOLICY-0057): retired <aver-chrome> / CORS preload checks
+    // and replacement JSX checks; LibraryFrame rendering + navigation + 1 <main>
+    // are covered in tests/react/public-content-library-frame-s062.test.tsx.
     const layout = readFileSync(path.join(FRONTEND, 'app', '(public-content)', 'layout.tsx'), 'utf8');
-    assert.ok(!layout.includes('<aver-chrome'), 'layout cố ý KHÔNG dựng — nên trang phải dựng');
-    assert.match(PAGE, /<aver-chrome active="grammar"/);
-  });
-
-  test('module chrome tải một lần: preload cùng chế độ CORS với module', () => {
-    // next/script preload `src` như script cổ điển; module fetch ở chế độ CORS
-    // nên thiếu crossOrigin thì Chrome không dùng lại preload và tải
-    // aver-chrome.js lần hai, ngay trên đường găng LCP mobile (q/30).
-    const layout = readFileSync(path.join(FRONTEND, 'app', '(public-content)', 'layout.tsx'), 'utf8');
-    assert.match(layout,
-      /<Script type="module" src="\/js\/components\/aver-chrome\.js" strategy="afterInteractive" crossOrigin="anonymous" \/>/);
+    assert.ok(!layout.includes('<aver-chrome'));
+    assert.ok(!layout.includes('aver-chrome.js'));
+    assert.ok(!PAGE.includes('<aver-chrome'));
   });
 
   test('?category= không tồn tại → 404 thật, không bịa tên thư mục', () => {

@@ -13,7 +13,7 @@ import type { LearnerUser } from '@/components/ui/shell/account-menu';
 import { getCurrentUser } from '@/lib/auth-api';
 import { AuthProvider, useAuth } from '@/lib/auth/auth-provider';
 
-type Profile = { accountId: string; displayName: string | null; isAdmin: boolean; expired?: boolean };
+type Profile = { accountId: string; displayName: string | null; isAdmin: boolean; isInstructor: boolean; expired?: boolean };
 
 function initials(name: string | null, email: string): string {
   const words = (name ?? '').trim().split(/\s+/).filter(Boolean);
@@ -30,19 +30,27 @@ function Frame({ children }: { children: ReactNode }) {
     if (!accountId) return undefined;
     const abort = new AbortController();
     getCurrentUser(abort.signal, { noRedirect: true }).then(
-      (me) => setProfile({ accountId, displayName: me.display_name, isAdmin: me.role === 'admin' }),
+      (me) => {
+        if (abort.signal.aborted || me.id !== accountId) return;
+        setProfile({
+          accountId,
+          displayName: me.display_name,
+          isAdmin: me.role === 'admin',
+          isInstructor: me.role === 'instructor' || me.role === 'admin',
+        });
+      },
       (error) => {
         if (abort.signal.aborted) return;
         // 401: the session is no longer valid, so this visitor is a guest here.
         if ((error as { status?: number } | null)?.status === 401) {
-          setProfile({ accountId, displayName: null, isAdmin: false, expired: true });
+          setProfile({ accountId, displayName: null, isAdmin: false, isInstructor: false, expired: true });
           return;
         }
         (window as any).aver?.reportError?.('courses frame: /auth/me failed', {
           type: 'courses_frame_profile_failed',
           detail: error instanceof Error ? error.message : String(error ?? ''),
         });
-        setProfile({ accountId, displayName: null, isAdmin: false });
+        setProfile({ accountId, displayName: null, isAdmin: false, isInstructor: false });
       },
     );
     return () => abort.abort();
@@ -53,7 +61,15 @@ function Frame({ children }: { children: ReactNode }) {
 
   const email = user.email ?? '';
   const learner: LearnerUser = { name: own?.displayName?.trim() || email, email, initials: initials(own?.displayName ?? null, email) };
-  return <LearnerShell user={learner} canSwitchToAdmin={own?.isAdmin ?? false}>{children}</LearnerShell>;
+  return (
+    <LearnerShell
+      user={learner}
+      canSwitchToAdmin={own?.isAdmin ?? false}
+      canSwitchToInstructor={own?.isInstructor ?? false}
+    >
+      {children}
+    </LearnerShell>
+  );
 }
 
 export function CommerceFrame({ children }: { children: ReactNode }) {
