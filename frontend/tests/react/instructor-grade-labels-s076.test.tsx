@@ -99,9 +99,9 @@ describe('InstructorGrade localization (K-D52-S076)', () => {
     let noteSaved = false;
     const patch = vi.fn(async () => {
       if (!noteSaved) throw new Error('patch failed');
-      return { ok: true, essay_id: 'essay-1', instructor_note: 'Nhận xét đã sửa' };
+      return { essay_id: 'essay-1', instructor_note: 'Nhận xét đã sửa', status: 'graded' };
     });
-    const post = vi.fn(async () => ({ ok: true, essay_id: 'essay-1', review_id: 'rev-1' }));
+    const post = vi.fn(async () => ({ id: 'rev-1', essay_id: 'essay-1', status: 'delivered' }));
     const get = vi.fn(async (url: string) => {
       if (url.startsWith('/instructor/essays/essay-1/versions')) return { versions: [], budget: { live_count: 0, max: 3, can_compose: true } };
       if (url.startsWith('/instructor/reviews/queue')) {
