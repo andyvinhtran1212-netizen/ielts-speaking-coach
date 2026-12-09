@@ -124,11 +124,14 @@ describe('flag off: practice.js sends nothing new', () => {
     assert.deepEqual(errors, ['screen:Bạn đã từ chối quyền microphone.']);
   });
 
-  test('Part 2 too short still uses the alert (old branch unchanged)', () => {
+  test('Part 2 too short outside exam room surfaces inline tooShortMessage without alert (SPK-P2-MINLEN-1)', () => {
     const { api, views, alerts } = sandbox({ on: false, extra: TOO_SHORT });
     api.tooShort({ part: 2, duration_seconds: 40.2, min_seconds: 80 });
-    assert.equal(alerts.length, 1);
-    assert.deepEqual(views, []);
+    assert.equal(alerts.length, 0);
+    assert.deepEqual(views, [[
+      'part2',
+      { tooShortMessage: 'Lần trước bạn nói 40 giây, chưa đủ 1 phút 20 giây nên chưa chấm. Thử lại: bạn có thể ghi ý chính trong 1 phút chuẩn bị.' },
+    ]]);
   });
 });
 
