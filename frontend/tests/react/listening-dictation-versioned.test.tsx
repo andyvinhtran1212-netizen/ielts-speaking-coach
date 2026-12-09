@@ -135,7 +135,7 @@ it('legacy in-progress keeps punctuation denominator and saved score without cap
   active = { ...current, grading_version: 'legacy-whitespace-v1', reference_sha256: null,
     units: [{ text: '— Hello there.' }], answers: [{ sentence_idx: 0, user_transcript: 'Hello there.', score: .6667,
       correct_words: 2, total_words: 3, diff: [{ op: 'miss', expected: '—' }] }] };
-  render(<ListeningDictationSession />); await screen.findByText('67% · 2/3 token theo cách chấm cũ');
+  render(<ListeningDictationSession />); await screen.findByText('67% · 2/3 từ đúng (cách chấm cũ)');
   expect(calls.some((call) => call.path.includes('capabilities'))).toBe(false);
   expect(screen.getByText('Điểm đã lưu được giữ nguyên')).toBeTruthy();
   expect(document.body.textContent).not.toMatch(/\bv1\b|\bv2\b/i);
