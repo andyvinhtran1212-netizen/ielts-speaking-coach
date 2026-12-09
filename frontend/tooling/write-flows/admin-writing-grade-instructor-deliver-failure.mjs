@@ -56,6 +56,7 @@ export default {
   steps: [
     { expectVisible: '#instructor-panel .instructor-panel-actions .btn-primary' },
     { click: '#instructor-panel .instructor-panel-actions .btn-primary' },
+    ...(process.env.WF_LEGACY ? [] : [{ click: '[role="alertdialog"] button:has-text("Deliver bài")' }]),
     { waitForWrites: [`/admin/instructor/reviews/${REVIEW}/deliver`, 1] },
     { expectVisible: '.av-toast' },
     { expectText: ['.av-toast', 'Lỗi deliver'] },

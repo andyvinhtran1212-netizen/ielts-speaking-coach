@@ -1,5 +1,8 @@
 /* Native /admin/students directory; inherits the /admin/classes visual system. */
 .asd-shell { padding-bottom: var(--av-space-12); }
+.asd-related-link { margin: 0; color: var(--av-text-secondary); font-size: var(--av-fs-sm); line-height: 1.5; }
+.asd-related-link a { color: var(--av-primary); font-weight: var(--av-fw-semibold); text-underline-offset: 3px; }
+.asd-related-link a:focus-visible { outline: 2px solid var(--av-primary); outline-offset: 2px; border-radius: 2px; }
 .asd-header-actions, .asd-bulk, .asd-toolbar, .acd-actions {
   display: flex;
   align-items: center;

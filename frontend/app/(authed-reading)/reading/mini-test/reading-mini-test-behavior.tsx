@@ -4,6 +4,7 @@ import { Fragment, useEffect, useState } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
+import { positiveReadingInt, summarizeReadingMeta } from '@/lib/reading-test-meta.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { ReadingMiniTestShell } from './page-shell';
@@ -45,11 +46,6 @@ function textValue(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-function positiveInteger(value: unknown): number | null {
-  const number = typeof value === 'number' ? value : Number(value);
-  return Number.isFinite(number) && number > 0 ? Math.trunc(number) : null;
-}
-
 function displayValue(value: unknown): string | null {
   if (typeof value === 'number' && Number.isFinite(value)) return String(value);
   return textValue(value) || null;
@@ -72,9 +68,9 @@ function normalizeTests(payload: unknown): ReadingMiniTest[] {
       title: (textValue(raw?.title).startsWith(`${testId} — `) ? textValue(raw?.title).slice(testId.length + 3) : textValue(raw?.title)) || 'Mini Test',
       lesson: /^ILR-RDG-LSN-L\d{2}$/.test(testId) ? Number(testId.slice(-2)) : null,
       moduleLabel: module ? (MODULE_LABEL[module] || module) : null,
-      passageCount: positiveInteger(raw?.passage_count) || 1,
-      totalQuestions: positiveInteger(raw?.total_questions),
-      timeLimitMinutes: positiveInteger(raw?.time_limit_minutes),
+      passageCount: positiveReadingInt(raw?.passage_count) || 1,
+      totalQuestions: positiveReadingInt(raw?.total_questions),
+      timeLimitMinutes: positiveReadingInt(raw?.time_limit_minutes),
       bandTarget: displayValue(raw?.band_target),
     }];
   });
@@ -152,16 +148,9 @@ function ReadingMiniTestLibrary({ accountKey }: { accountKey: string | null }) {
 
   const shown = state.status === 'ready' ? state.tests.length : 0;
   const total = state.status === 'ready' ? state.total : null;
-  const durationCounts = new Map<number, number>();
-  if (state.status === 'ready') {
-    state.tests.forEach((test) => {
-      if (test.timeLimitMinutes) {
-        durationCounts.set(test.timeLimitMinutes, (durationCounts.get(test.timeLimitMinutes) || 0) + 1);
-      }
-    });
-  }
-  const durations = [...durationCounts.keys()].sort((a, b) => a - b);
-  const durationLabel = durations.length > 1 ? `${durations[0]}–${durations[durations.length - 1]} phút` : durations.length ? `${durations[0]} phút` : '—';
+  const { durationLabel } = state.status === 'ready'
+    ? summarizeReadingMeta(state.tests)
+    : { durationLabel: '—' };
   const resultText = state.status === 'loading'
     ? 'Đang cập nhật danh sách…'
     : state.status === 'error'
@@ -188,7 +177,6 @@ function ReadingMiniTestLibrary({ accountKey }: { accountKey: string | null }) {
               <select id="filter-module" value={module} onChange={(event) => setModule(event.target.value)}>
                 <option value="">Tất cả</option>
                 <option value="academic">Academic</option>
-                <option value="general_training" disabled>General Training (sắp ra mắt)</option>
               </select>
             </label>
             <button

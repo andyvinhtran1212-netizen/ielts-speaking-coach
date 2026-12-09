@@ -6,7 +6,7 @@
   padding: 0 var(--av2-space-8);
   border: var(--av2-rule-w) solid transparent;
   border-radius: var(--av2-radius);
-  font: var(--av2-fw-strong) var(--av2-fs-16) / 1.2 var(--av2-font-sans);
+  font: var(--av2-fw-strong) var(--av2-fs-16) / 1.2 var(--av2-font-sans, system-ui, sans-serif);
   text-decoration: none;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;

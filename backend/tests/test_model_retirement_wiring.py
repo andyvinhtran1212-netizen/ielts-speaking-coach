@@ -118,6 +118,7 @@ def test_whisper_transcribe_audio_blocks_retired_snapshot_without_calling_openai
 # ── tts_audio.py async + sync wiring ─────────────────────────────────────────
 
 def test_tts_audio_synthesize_mp3_warns_day_before_and_blocks_on_retirement(monkeypatch, caplog):
+    monkeypatch.setattr(tts_audio.settings, "QUESTION_TTS_ENGINE", "openai_tts1")
     monkeypatch.setattr(tts_audio.settings, "OPENAI_API_KEY", "sk-test")
     create = AsyncMock(return_value=SimpleNamespace(content=b"MP3DATA"))
     fake_openai = SimpleNamespace(AsyncOpenAI=lambda **_kw: SimpleNamespace(
@@ -154,6 +155,9 @@ def test_tts_audio_sync_blocks_on_retirement_without_calling_openai(monkeypatch)
 # ── POST /tts router (503 vs 502) ────────────────────────────────────────────
 
 def test_tts_route_returns_503_when_model_retired(monkeypatch):
+    monkeypatch.setattr(tts_router.settings, "QUESTION_TTS_ENGINE", "openai_tts1")
+    monkeypatch.setattr(tts_audio.settings, "QUESTION_TTS_ENGINE", "openai_tts1")
+
     async def _user(_a):
         return {"id": "u1"}
 
