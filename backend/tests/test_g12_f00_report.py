@@ -458,11 +458,20 @@ def test_build_report_loads_env_before_importing_database(monkeypatch):
 
     events: list[str] = []
     fake_db = _FakeConn({})
+    _missing = object()
+    tracked_mods = ("database", "services.essay_service", "services.writing_score_pairs")
+    services_pkg_before = sys.modules.get("services")
+    prev_mods = {name: sys.modules.pop(name, _missing) for name in tracked_mods}
+    prev_service_attrs = {
+        attr: (
+            services_pkg_before.__dict__.pop(attr, _missing)
+            if services_pkg_before is not None
+            else _missing
+        )
+        for attr in ("essay_service", "writing_score_pairs")
+    }
 
     monkeypatch.setattr(rg, "supabase_admin", None)
-    for mod_name in ("database", "services.essay_service", "services.writing_score_pairs"):
-        monkeypatch.delitem(sys.modules, mod_name, raising=False)
-
     monkeypatch.setattr(rg._script_env, "load_env", lambda: events.append("load_env"))
 
     real_import = builtins.__import__
@@ -478,7 +487,21 @@ def test_build_report_loads_env_before_importing_database(monkeypatch):
 
     monkeypatch.setattr(builtins, "__import__", tracking_import)
 
-    summary = rg.build_report(cohort_ids=["c-empty"], now=datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc))
+    try:
+        summary = rg.build_report(cohort_ids=["c-empty"], now=datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc))
+    finally:
+        for name, mod in prev_mods.items():
+            if mod is _missing:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = mod
+        services_pkg_after = sys.modules.get("services")
+        if services_pkg_after is not None:
+            for attr, val in prev_service_attrs.items():
+                if val is _missing:
+                    services_pkg_after.__dict__.pop(attr, None)
+                else:
+                    setattr(services_pkg_after, attr, val)
     assert summary.cohorts_matched == 1
     assert summary.total.submitted_count == 0
     assert events.index("load_env") < events.index("database_import")
