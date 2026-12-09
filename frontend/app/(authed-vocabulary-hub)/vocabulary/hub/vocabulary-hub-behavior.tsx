@@ -25,6 +25,48 @@ function shareRoleWithChrome(role: string | null, isCurrent: () => boolean) {
   });
 }
 
+type WeakVocabKpItem = {
+  kpId: string;
+  refSlug: string;
+  title: string;
+  category: string | null;
+  level: string;
+  evidenceCount: number | null;
+};
+
+type WeakVocabState =
+  | { status: 'loading' }
+  | { status: 'ready'; items: WeakVocabKpItem[] }
+  | { status: 'error' };
+
+function normalizeWeakVocabItems(payload: unknown): WeakVocabKpItem[] | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const rawItems = (payload as { items?: unknown }).items;
+  if (!Array.isArray(rawItems)) return null;
+  const out: WeakVocabKpItem[] = [];
+  for (const entry of rawItems) {
+    if (!entry || typeof entry !== 'object') continue;
+    const row = entry as Record<string, unknown>;
+    const kpType = typeof row.kp_type === 'string' ? row.kp_type.trim() : 'vocab';
+    if (kpType && kpType !== 'vocab') continue;
+    const refSlug = typeof row.ref_slug === 'string' ? row.ref_slug.trim() : '';
+    if (!refSlug) continue;
+    const kpId = typeof row.kp_id === 'string' && row.kp_id.trim() ? row.kp_id.trim() : refSlug;
+    const title = typeof row.title === 'string' && row.title.trim() ? row.title.trim() : refSlug;
+    const category = typeof row.category === 'string' && row.category.trim() ? row.category.trim() : null;
+    const level = typeof row.level === 'string' ? row.level.trim() : '';
+    const count = typeof row.evidence_count === 'number' && Number.isFinite(row.evidence_count) && row.evidence_count > 0
+      ? Math.trunc(row.evidence_count)
+      : null;
+    out.push({ kpId, refSlug, title, category, level, evidenceCount: count });
+  }
+  return out;
+}
+
+function weakVocabLookupHref(item: WeakVocabKpItem): string {
+  return `/vocabulary?${item.category ? `cat=${encodeURIComponent(item.category)}&` : ''}slug=${encodeURIComponent(item.refSlug)}`;
+}
+
 function Hub() {
   const params = useSearchParams();
   const router = useRouter();
@@ -34,6 +76,7 @@ function Hub() {
   const [course, setCourse] = useState('');
   const [stats, setStats] = useState<{ saved: number; recalled: number; quizzes: number } | null>(null);
   const [statsError, setStatsError] = useState(false);
+  const [weakVocab, setWeakVocab] = useState<WeakVocabState>({ status: 'loading' });
   const [flags, setFlags] = useState({ flashcards: false, d1: false, curated: false });
   useEffect(() => {
     const legacy = window.location.hash;
@@ -52,9 +95,10 @@ function Hub() {
       // The chrome waits on this role, so hand it over as soon as the profile
       // lands, not after the summary (which may stall).
       profileRead.then((me) => { if (!dead) shareRoleWithChrome(me.role ?? null, isCurrent); }, () => {});
-      const [summary, profile] = await Promise.allSettled([
+      const [summary, profile, kpMastery] = await Promise.allSettled([
         window.api.getWith<{ skills?: { vocabulary?: { wallet_words?: number; quiz_words_mastered?: number; quiz_sessions?: number } } }>('/api/student/home-summary', undefined, { signal: controller.signal }),
         profileRead,
+        window.api.getWith<unknown>('/api/me/kp-mastery?status=weak&kp_type=vocab', undefined, { signal: controller.signal }),
       ]);
       if (dead) return;
       if (summary.status === 'fulfilled' && summary.value.skills?.vocabulary) {
@@ -62,6 +106,12 @@ function Hub() {
         setStats({ saved: v.wallet_words || 0, recalled: v.quiz_words_mastered || 0, quizzes: v.quiz_sessions || 0 });
       } else setStatsError(true);
       if (profile.status === 'fulfilled') setFlags({ flashcards: profile.value.flashcard_enabled === true, d1: profile.value.d1_enabled === true, curated: profile.value.vocab_curated_enabled === true });
+      if (kpMastery.status === 'fulfilled') {
+        const parsed = normalizeWeakVocabItems(kpMastery.value);
+        setWeakVocab(parsed ? { status: 'ready', items: parsed } : { status: 'error' });
+      } else {
+        setWeakVocab({ status: 'error' });
+      }
     })();
     return () => { dead = true; controller.abort(); };
   }, []);
@@ -85,6 +135,34 @@ function Hub() {
       {flags.curated && <Link className="av-button" href="/vocabulary/learn">Học có chủ đích</Link>}
       <section className="vs-stats" aria-label="Lịch sử từ vựng cá nhân"><div><strong>{stats?.saved ?? '—'}</strong>Từ đã lưu</div><div><strong>{stats?.recalled ?? '—'}</strong>Từ đạt Quick Check</div><div><strong>{stats?.quizzes ?? '—'}</strong>Phiên Quick Check</div></section>
       {statsError && <p className="vs-meta" role="status">Chưa tải được lịch sử từ vựng cá nhân.</p>}
+      <section className="vs-section" aria-labelledby="vs-weak-vocab">
+        <h2 id="vs-weak-vocab">Khái niệm từ vựng cần ôn</h2>
+        {weakVocab.status === 'error' && (
+          <p className="vs-meta" role="status">Chưa tải được danh sách khái niệm từ vựng cần ôn.</p>
+        )}
+        {weakVocab.status === 'ready' && !weakVocab.items.length && (
+          <p className="vs-empty">Chưa có khái niệm từ vựng cần ôn.</p>
+        )}
+        {weakVocab.status === 'ready' && weakVocab.items.length > 0 && (
+          <ul className="vs-card-list">
+            {weakVocab.items.slice(0, 6).map(item => {
+              const meta = [
+                item.level ? `CEFR ${item.level}` : null,
+                item.evidenceCount ? `${item.evidenceCount} lần ghi nhận` : null,
+              ].filter(Boolean).join(' · ');
+              return (
+                <li key={item.kpId}>
+                  <div className="vs-word">
+                    <strong>{item.title}</strong>
+                    {meta ? <p className="vs-meta">{meta}</p> : null}
+                  </div>
+                  <Link className="av-button" href={weakVocabLookupHref(item)}>Tra cứu từ</Link>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
     </>}
     {view === 'sets' && <section><h2>Bộ từ theo lớp</h2><p className="vs-meta">Khoá học và lớp học là phạm vi được phân; CEFR trên mỗi từ là độ khó ngôn ngữ.</p>
       <label>Lọc theo khoá học<select value={course} onChange={e => setCourse(e.target.value)}><option value="">Tất cả bộ được phân</option>{data?.courses.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
