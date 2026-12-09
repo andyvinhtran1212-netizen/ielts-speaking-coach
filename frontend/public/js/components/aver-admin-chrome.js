@@ -499,7 +499,7 @@ const NAV_GROUPS = [
           { slug: 'cohorts',          label: 'Lớp học',           href: '/admin/writing/cohorts' },
           { slug: 'queue',            label: 'Hàng chờ chấm',     href: '/admin/writing/queue' },
           { slug: 'regrade-requests', label: 'Yêu cầu chấm lại',   href: '/admin/writing/regrade-requests' },
-          { slug: 'instructor-queue', label: 'Hàng đợi Instructor', href: '/admin/writing/instructor-queue' },
+          { slug: 'instructor-queue', label: 'Hàng chờ giáo viên', href: '/admin/writing/instructor-queue' },
         ],
       },
       { section: 'mock-tests', label: 'Mock Test', href: '/admin/mock-tests', icon: 'clipboard',
