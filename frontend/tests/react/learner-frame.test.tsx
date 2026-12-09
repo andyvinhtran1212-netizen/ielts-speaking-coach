@@ -63,21 +63,32 @@ describe('LearnerFrame', () => {
     expect(screen.getByText('ready:Trần Quốc Bảo')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: Trần Quốc Bảo' }));
     expect(screen.queryByRole('link', { name: 'Đổi vai trò: sang Quản trị' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Đổi vai trò: sang Giáo viên' })).toBeNull();
   });
 
-  it('admin switch only from the server role', async () => {
+  it('admin switch and instructor switch come from the server role', async () => {
     reply = { status: 200, body: me({ role: 'admin' }) };
     await mount();
     fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: Trần Quốc Bảo' }));
     expect(screen.getByRole('link', { name: 'Đổi vai trò: sang Quản trị' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Đổi vai trò: sang Giáo viên' })).toBeTruthy();
   });
 
-  it('/auth/me fails: frame kept with the email, no admin switch, failure reported', async () => {
+  it('instructor role exposes only the instructor switch, never admin', async () => {
+    reply = { status: 200, body: me({ role: 'instructor' }) };
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: Trần Quốc Bảo' }));
+    expect(screen.getByRole('link', { name: 'Đổi vai trò: sang Giáo viên' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Đổi vai trò: sang Quản trị' })).toBeNull();
+  });
+
+  it('/auth/me fails: frame kept with the email, no role switches, failure reported', async () => {
     reply = { status: 500 };
     await mount();
     expect(screen.getByText('error:-')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: bao@example.com' }));
     expect(screen.queryByRole('link', { name: 'Đổi vai trò: sang Quản trị' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Đổi vai trò: sang Giáo viên' })).toBeNull();
     expect(reportError).toHaveBeenCalledWith('learner frame: /auth/me failed', expect.objectContaining({ type: 'learner_frame_profile_failed' }));
   });
 

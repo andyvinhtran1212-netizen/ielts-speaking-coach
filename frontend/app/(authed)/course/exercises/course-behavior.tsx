@@ -16,6 +16,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
+import { fixLink } from '@/lib/fix-link-model.mjs';
 
 import { COURSE_TITLE, COURSE_TITLE_META, SAVE_NOTE_IDLE } from './course-copy';
 
@@ -104,7 +105,7 @@ export function CourseBehavior() {
     let pauseSectionTimers: () => void = () => {};
 
     (async () => {
-      const [{ createRunner, splitStem, md, esc, formatCourseExplanation, KEYS, DANG }, CW, RD, LD, PD, CR, apiReady] = await Promise.all([
+      const [{ createRunner, splitStem, md, esc, formatCourseExplanation, KEYS, DANG }, CW, RD, LD, PD, rawCR, apiReady] = await Promise.all([
         import(/* webpackIgnore: true */ '/js/course-runner.js' as any),
         import(/* webpackIgnore: true */ '/js/course-writing.js' as any),
         import(/* webpackIgnore: true */ '/js/course-reading.js' as any),
@@ -118,6 +119,13 @@ export function CourseBehavior() {
         ),
       ]);
       if (disposed) return;
+      const CR = {
+        ...rawCR,
+        renderReport: (data: any, opts: Record<string, any> = {}) => rawCR.renderReport(data, {
+          resolveAxisLink: (axis: string) => fixLink({ title: axis, code: axis }),
+          ...opts,
+        }),
+      };
       const api = apiReady ? window.api : null;
 
       const $ = (id: string) => document.getElementById(id);
@@ -775,10 +783,13 @@ export function CourseBehavior() {
         // Chưa đạt: máy chủ cắt phần lộ đáp án và chỉ trả trục. Em chưa đạt
         // mới là em cần biết mình yếu chỗ nào nhất; khoá cả hai mức là sai
         // chiều (bản #964 khoá cả hai).
-        const seeReport = '<button class="av-button av-button-secondary" id="cx-see-report" type="button">'
-          + (v.passed || v.result_only ? 'Tự review từng câu' : 'Xem mình yếu trục nào')
-          + '</button>';
+        const seeReport = runner.total
+          ? '<button class="av-button av-button-secondary" id="cx-see-report" type="button">'
+            + (v.passed || v.result_only ? 'Tự review từng câu' : 'Xem mình yếu trục nào')
+            + '</button>'
+          : '';
         const history = CR.renderAttemptHistory(v.history || []);
+        const writingOnly = !runner.total && runner.hasWriting;
         const sectionCeiling = v.retry_reason === 'section_ceiling';
         if (v.timed_out) {
           const timedTotal = timedVerdictTotal(v);
@@ -851,28 +862,37 @@ export function CourseBehavior() {
         } else if (v.next_action === 'retry_full') {
           box.innerHTML = '<div class="cx-verdict" data-v="fail-full">'
             + '<div class="cx-verdict__hero"><div>'
-            + '<p class="cx-verdict__eyebrow">Chưa đạt · cần làm lại full session</p>'
-            + `<p class="cx-verdict__title">${sectionCeiling
-              ? 'Revision Quiz không thể đưa tổng điểm tới ngưỡng'
-              : 'Điểm hiện tại chưa vào vùng gần đạt'}</p>`
-            + `<p class="cx-verdict__sub">${sectionCeiling
-              ? `Quiz revision chỉ thay điểm Quiz; các phần còn lại giữ nguyên. Điểm hiện tại ${v.pct}% · cần ${v.threshold}%.`
-              : `Gần đạt bắt đầu từ ${v.near_threshold}% · ngưỡng đạt ${v.threshold}%.`}</p>`
+            + `<p class="cx-verdict__eyebrow">${writingOnly ? 'Chưa đạt · cần làm lại lượt mới' : 'Chưa đạt · cần làm lại full session'}</p>`
+            + `<p class="cx-verdict__title">${writingOnly
+              ? 'Chưa đạt ngưỡng — cần làm lại lượt mới'
+              : sectionCeiling
+                ? 'Revision Quiz không thể đưa tổng điểm tới ngưỡng'
+                : 'Điểm hiện tại chưa vào vùng gần đạt'}</p>`
+            + `<p class="cx-verdict__sub">${writingOnly
+              ? `Điểm hiện tại ${v.pct}% · cần ${v.threshold}% để đạt.`
+              : sectionCeiling
+                ? `Quiz revision chỉ thay điểm Quiz; các phần còn lại giữ nguyên. Điểm hiện tại ${v.pct}% · cần ${v.threshold}%.`
+                : `Gần đạt bắt đầu từ ${v.near_threshold}% · ngưỡng đạt ${v.threshold}%.`}</p>`
             + `</div><div class="cx-verdict__score">${v.pct}%</div></div>`
             + '<div class="cx-verdict__body"><h3>Bạn cần làm gì?</h3>'
             + '<ul class="cx-verdict__steps">'
-            + (sectionCeiling
-              ? '<li data-step="1">Xem điểm từng phần để biết phần ngoài Quiz nào đang giới hạn điểm tổng.</li>'
-                + `<li data-step="2">Bắt đầu lại toàn bộ ${runner.stageCount} chặng và nộp lại các phần của lượt mới.</li>`
-              : `<li data-step="1">Xem bảng trục yếu để biết phần nào cần ôn trước.</li>`
-                + `<li data-step="2">Bắt đầu lại toàn bộ ${runner.stageCount} chặng; revision ${v.retake_size} câu chưa mở ở mức điểm này.</li>`)
+            + (writingOnly
+              ? '<li data-step="1">Đọc kỹ phản hồi và câu mẫu từ lượt cũ trước khi viết lại.</li>'
+                + '<li data-step="2">Bắt đầu lượt mới để viết và nộp lại toàn bộ các câu.</li>'
+              : sectionCeiling
+                ? '<li data-step="1">Xem điểm từng phần để biết phần ngoài Quiz nào đang giới hạn điểm tổng.</li>'
+                  + `<li data-step="2">Bắt đầu lại toàn bộ ${runner.stageCount} chặng và nộp lại các phần của lượt mới.</li>`
+                : `<li data-step="1">Xem bảng trục yếu để biết phần nào cần ôn trước.</li>`
+                  + `<li data-step="2">Bắt đầu lại toàn bộ ${runner.stageCount} chặng; revision ${v.retake_size} câu chưa mở ở mức điểm này.</li>`)
             + '</ul>'
             + '<p class="cx-retry-warning"><strong>Lưu ý khi làm lại:</strong> '
             + 'lượt mới không cộng dồn đáp án từ lượt cũ. Tiến độ cũ vẫn nằm trong lịch sử, '
-            + 'nhưng bạn cần hoàn thành lại toàn bộ câu của full session.</p>'
-            + '<div class="cx-verdict__actions">'
+            + (writingOnly
+              ? 'và bạn sẽ làm lại toàn bộ các câu của bài tập.'
+              : 'nhưng bạn cần hoàn thành lại toàn bộ câu của full session.')
+            + '</p><div class="cx-verdict__actions">'
             + '<button class="av-button av-button-primary" id="cx-retry-full" type="button">'
-            + 'Bắt đầu full session mới</button>' + seeReport + more + readMore + listenMore + pronunciationMore + '</div>'
+            + `${writingOnly ? 'Bắt đầu lượt mới' : 'Bắt đầu full session mới'}</button>` + seeReport + more + readMore + listenMore + pronunciationMore + '</div>'
             + history + '</div></div>';
         } else {
           box.innerHTML = '<div class="cx-verdict" data-v="fail">'
@@ -960,11 +980,21 @@ export function CourseBehavior() {
         // ngồi trước màn hình vừa xong; quay lại sau khi đi xem chỗ khác mà vẫn
         // thấy nút "Nộp luôn" chờ sẵn là dựng lại đúng cú bấm-một-nhát.
         writing.disarm();
+        const writingAction = writing.course?.next_action ?? runner.mastery?.course_action;
+        const canRetryWritingOnly = !runner.total && runner.hasWriting
+          && writing.submitted && !runner.reviewOnly && writingAction === 'retry_full';
+        const retryPrimary = !writing.lab || writing.lab.revision_done === true;
+        const retryBtn = canRetryWritingOnly
+          ? `<button class="av-button ${retryPrimary ? 'av-button-primary' : 'av-button-secondary'}" id="cx-retry-full" type="button">Bắt đầu lượt làm lại mới</button>`
+          : '';
+        const retryNote = canRetryWritingOnly && retryPrimary
+          ? '<p class="cw-unknown">Chưa đạt ngưỡng — bạn có thể bắt đầu lượt làm lại mới để nộp lại từ đầu.</p>'
+          : '';
         done.innerHTML = (writing.submitted ? writing.renderResult() : writing.renderForm())
           + (writing.submitted
             ? runner.reviewOnly
               ? '<div class="cx-next cx-next--inline"><button class="av-button av-button-secondary" id="cx-review-home" type="button">Quay lại tổng kết</button></div>'
-              : '<div class="cx-next cx-next--inline"><button class="av-button av-button-secondary" id="cx-section-home" type="button">Quay lại tổng kết</button></div>'
+              : `${retryNote}<div class="cx-next cx-next--inline">${retryBtn}<button class="av-button av-button-secondary" id="cx-section-home" type="button">Quay lại tổng kết</button></div>`
             : '');
         if (!writing.submitted) syncWritingNote();
         const st = $('cx-stage'); if (st) st.hidden = true;
@@ -987,7 +1017,9 @@ export function CourseBehavior() {
           + '<p class="cx-verdict__title">Kết quả của bạn đã được lưu</p>'
           + '<p class="cx-verdict__sub">Bạn đang ở chế độ chỉ xem; hệ thống sẽ không tạo lượt làm mới.</p>'
           + '</div></div><div class="cx-verdict__body"><div class="cx-verdict__actions">'
-          + '<button class="av-button av-button-secondary" id="cx-see-report" type="button">Xem lại bài trắc nghiệm</button>'
+          + (runner.total
+            ? '<button class="av-button av-button-secondary" id="cx-see-report" type="button">Xem lại bài trắc nghiệm</button>'
+            : '')
           + (reviewSectionCompleted('reading')
             ? '<button class="av-button av-button-secondary" id="cx-reading-open" type="button">Xem lại bài đọc đã nộp</button>'
             : '')
@@ -1266,6 +1298,10 @@ export function CourseBehavior() {
           return;
         }
         if (disposed) return;
+        const nextAction = writing.course?.next_action;
+        if (nextAction && runner.mastery) {
+          runner.mastery.course_action = nextAction === 'passed' ? 'review' : nextAction;
+        }
         renderWriting();
       }
 
@@ -1290,6 +1326,10 @@ export function CourseBehavior() {
           return;
         }
         if (disposed) return;
+        const nextAction = writing.course?.next_action;
+        if (nextAction && runner.mastery) {
+          runner.mastery.course_action = nextAction === 'passed' ? 'review' : nextAction;
+        }
         renderWriting();
       }
 
@@ -1393,12 +1433,23 @@ export function CourseBehavior() {
             pronunciationReady = true;
           } catch (err: any) {
             if (disposed) return;
-            setSaveState('error');
+            setSaveState('error', 'Chưa mở được lượt làm lại: ' + (err?.message || err));
             const box = $('cx-verdict');
             if (box) box.innerHTML = '<div class="cx-verdict" data-v="wait">'
               + `<p class="cx-verdict__sub">Chưa mở được lượt làm lại: ${esc(
                 err?.message || err)}</p>`
               + '<button class="av-button av-button-primary" id="cx-retry-full" type="button">Thử mở lại</button></div>';
+            else if (button) {
+              button.disabled = false;
+              button.removeAttribute('aria-busy');
+              button.textContent = 'Bắt đầu lượt làm lại mới';
+            }
+            return;
+          }
+          if (!runner.total && runner.hasWriting) {
+            if (runner.mastery) runner.mastery.course_action = 'continue';
+            setSaveState('idle');
+            renderWriting();
             return;
           }
           await runner.restartFull();
@@ -1511,6 +1562,10 @@ export function CourseBehavior() {
       } else if (!runner.total && runner.hasWriting) {
         await writingLoaded;
         if (disposed) return;
+        const nextAction = writing.course?.next_action;
+        if (nextAction && runner.mastery) {
+          runner.mastery.course_action = nextAction === 'passed' ? 'review' : nextAction;
+        }
         renderWriting();
       } else if (runner.isStageDone()) renderDone(); else renderQuestion();
       updateTimer();

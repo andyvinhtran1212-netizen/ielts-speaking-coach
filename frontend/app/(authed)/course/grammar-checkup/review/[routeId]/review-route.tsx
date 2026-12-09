@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { resolveReviewRouteDestinations } from '@/lib/grammar-checkup-review-links.mjs';
+import { grammarLessonLabel } from '@/lib/learning-labels.mjs';
 import type { ApiGetJson } from '@/lib/openapi-contract';
 
 type Report = ApiGetJson<'/api/grammar/diagnostics/sessions/{session_id}/report'>;
@@ -38,6 +40,6 @@ export function ReviewRoute() {
   if (status !== 'signed-in') return <main className="gd-shell"><div className="gd-empty">Đang mở tuyến ôn…</div></main>;
   if (error) return <main className="gd-shell"><div className="gd-empty gd-error" role="alert">{error}</div></main>;
   if (!priority) return <main className="gd-shell"><div className="gd-empty">Đang mở tuyến ôn…</div></main>;
-  const lessons = priority.lesson_sources.split(',').map((value) => value.trim()).filter(Boolean);
-  return <main className="gd-shell"><a className="gd-back" href={`/course/grammar-checkup?session=${encodeURIComponent(session)}&view=report`}>← Quay lại báo cáo</a><header className="gd-report-hero"><p className="gd-eyebrow">{routeId} · {priority.attribute_id}</p><h1>{priority.title}</h1><p>{priority.observed_pattern}</p></header><section className="gd-report-grid"><div><p className="gd-kicker">Vì sao cần ôn</p><h2>Rủi ro quan sát được</h2><p>{priority.risk}</p>{priority.contrast_example && <code>{priority.contrast_example}</code>}</div><div><p className="gd-kicker">Bước tiếp theo</p><h2>Cách thực hiện</h2><p>{priority.next_action}</p></div></section><section className="gd-setup"><p className="gd-kicker">Nội dung đề xuất</p><h2>Ôn theo tuyến, không học lại cả khoá</h2><div className="gd-tags">{lessons.map((lesson) => <span key={lesson}>MASTER30 · {lesson}</span>)}</div><div className="gd-note"><strong>Điều kiện rời tuyến:</strong> {priority.exit_condition}</div><a className="av-button av-button-primary" href="/grammar">Mở Grammar Wiki để ôn</a></section></main>;
+  const { lessons, primaryWiki, quiz } = resolveReviewRouteDestinations(priority);
+  return <main className="gd-shell"><a className="gd-back" href={`/course/grammar-checkup?session=${encodeURIComponent(session)}&view=report`}>← Quay lại báo cáo</a><header className="gd-report-hero"><p className="gd-eyebrow">Tuyến ôn ngữ pháp</p><h1>{priority.title}</h1><p>{priority.observed_pattern}</p></header><section className="gd-report-grid"><div><p className="gd-kicker">Vì sao cần ôn</p><h2>Rủi ro quan sát được</h2><p>{priority.risk}</p>{priority.contrast_example && <code>{priority.contrast_example}</code>}</div><div><p className="gd-kicker">Bước tiếp theo</p><h2>Cách thực hiện</h2><p>{priority.next_action}</p></div></section><section className="gd-setup"><p className="gd-kicker">Nội dung đề xuất</p><h2>Ôn theo tuyến, không học lại cả khoá</h2><div className="gd-tags">{lessons.map((lesson) => lesson.article ? <a key={lesson.raw} href={lesson.article.href}><span>{grammarLessonLabel(lesson.raw)}</span> · {lesson.article.title}</a> : <span key={lesson.raw}>{grammarLessonLabel(lesson.raw)}</span>)}</div><div className="gd-note"><strong>Điều kiện rời tuyến:</strong> {priority.exit_condition}</div><div className="gd-report-actions"><a className="av-button av-button-secondary" href={quiz.href}>{quiz.label}</a><a className="av-button av-button-primary" href={primaryWiki.href}>{primaryWiki.label}</a></div></section></main>;
 }

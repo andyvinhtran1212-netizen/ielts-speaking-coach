@@ -16,20 +16,29 @@ export const metadata: Metadata = {
 // PhapLy.dc.html §2: the shared channels, and beside them the form that posts to
 // POST /api/contact (ENROLL-0060 FR-043, G05-T07).
 export default function ContactPage() {
+  const visibleChannels = CONTACT_CHANNELS.filter((channel) => {
+    const value = channel.value.trim();
+    return value.length > 0 && !value.includes('XXX');
+  });
+
   return (
     <LegalPage title="Liên hệ" lead="Hỏi về đăng ký khoá, thanh toán hoặc lỗi kỹ thuật. Chúng tôi trả lời qua email.">
-      <section className={styles.channels} aria-labelledby="kenh-lien-he">
-        <h2 id="kenh-lien-he">Kênh liên hệ</h2>
-        <dl className={styles.channelList}>
-          {CONTACT_CHANNELS.map((channel) => (
-            <div key={channel.label}>
-              <dt>{channel.label}</dt>
-              <dd>{channel.value}</dd>
-            </div>
-          ))}
-        </dl>
+      {visibleChannels.length > 0 ? (
+        <section className={styles.channels} aria-labelledby="kenh-lien-he">
+          <h2 id="kenh-lien-he">Kênh liên hệ</h2>
+          <dl className={styles.channelList}>
+            {visibleChannels.map((channel) => (
+              <div key={channel.label}>
+                <dt>{channel.label}</dt>
+                <dd>{channel.value}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className={styles.hint}>Hỏi về thanh toán chuyển khoản: ghi rõ khoá và nội dung chuyển khoản trong tin nhắn.</p>
+        </section>
+      ) : (
         <p className={styles.hint}>Hỏi về thanh toán chuyển khoản: ghi rõ khoá và nội dung chuyển khoản trong tin nhắn.</p>
-      </section>
+      )}
       <ContactForm />
       <p className={styles.hint}>
         Xem <a href="/privacy">Quyền riêng tư</a> về cách chúng tôi dùng thông tin bạn gửi.
