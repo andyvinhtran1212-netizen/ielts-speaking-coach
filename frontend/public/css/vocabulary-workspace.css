@@ -26,6 +26,7 @@
 .vs-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:20px; }
 .vs-grid .vs-tile { margin:0; display:flex; flex-direction:column; }
 .vs-tile .av-button { align-self:flex-start; margin-top:auto; }
+.vs-tile h3 a, .vs-card-list .vs-word a { display:inline-flex; align-items:center; min-height:44px; }
 .vs-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:16px 0; }
 .vs-section { margin:32px 0; }
 .vs-error { border-color:var(--av-error); background:var(--av-error-soft); }
