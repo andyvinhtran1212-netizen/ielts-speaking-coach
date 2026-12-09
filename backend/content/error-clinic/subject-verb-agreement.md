@@ -73,6 +73,56 @@ learning_blocks:
       - label: Verb
         value: has increased
         note: khớp với number, không khớp với students
+  - id: agreement-arc-fig
+    type: figure
+    figure: agreement
+    title: Bỏ qua cụm giới từ xen giữa để chia đúng động từ
+    alt_vi: Sơ đồ nối chủ ngữ quality số ít với động từ has, bỏ qua cụm xen giữa of the products.
+    lang: en
+    tokens: ["The", "quality", "of", "the", "products", "has", "improved."]
+    interrupter:
+      from: 2
+      to: 4
+    pairs:
+      - n: 1
+        subject: 1
+        verb: 5
+        main: true
+        note_vi: "Danh từ chính quality (số ít) quyết định động từ has"
+  - id: agreement-errors-fig
+    type: figure
+    figure: error-pair
+    title: Sửa các bẫy chia động từ số ít thường gặp
+    alt_vi: Đối chiếu lỗi chia số nhiều sai với chủ ngữ The list, The number of students, và đại từ bất định Everyone.
+    lang: en
+    pairs:
+      - wrong:
+          before: The list of requirements
+          error: are
+          after: long.
+        right:
+          before: The list of requirements
+          fix: is
+          after: long.
+        reason_vi: "Chủ ngữ thực là list (số ít), không phải requirements."
+      - wrong:
+          before: The number of students
+          error: are
+          after: increasing.
+        right:
+          before: The number of students
+          fix: is
+          after: increasing.
+        reason_vi: "The number of + danh từ số nhiều luôn đi với động từ số ít."
+      - wrong:
+          before: Everyone
+          error: are
+          after: welcome.
+        right:
+          before: Everyone
+          fix: is
+          after: welcome.
+        reason_vi: "Đại từ bất định everyone luôn chia động từ số ít."
 ---
 
 <!-- learning-block: agreement-head-map -->
@@ -124,6 +174,10 @@ Khi có cụm giới từ (prepositional phrase) nằm giữa chủ ngữ và đ
 - The quality **of the products** **has** improved.
 - Problems **with the new system** **were** reported.
 
+Xem đường nối chủ ngữ – động từ xuyên qua cụm xen giữa ở [Hình 1](#fig-1).
+
+<!-- learning-block: agreement-arc-fig -->
+
 > **Lưu ý "the number of" vs "a number of":**
 >
 > - **The number of** + plural noun → động từ **số ít** (the number IS)
@@ -163,6 +217,10 @@ Các ví dụ nhìn nhóm như đơn vị dùng **số ít** (không phải danh
 - **Each student has** their own locker. ✅
 - **Either option is** acceptable. ✅
 - **Neither answer is** correct. ✅
+
+Xem bảng đối chiếu các bẫy chia động từ số ít ở [Hình 2](#fig-2).
+
+<!-- learning-block: agreement-errors-fig -->
 
 **Số ít hoặc số nhiều (tuỳ danh từ):**
 
