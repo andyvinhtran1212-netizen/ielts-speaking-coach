@@ -1,22 +1,22 @@
-/* UIBASE-0056 IconButton (ThanhPhan §1). Only var(--av2-*), no hex. */
+/* UIBASE-0056 IconButton (ThanhPhan §1). var(--av2-*) with --av-* / system fallbacks, no hex. */
 .button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
-  border: var(--av2-rule-w) solid transparent;
-  border-radius: var(--av2-radius);
+  border: var(--av2-rule-w, 1px) solid transparent;
+  border-radius: var(--av2-radius, 2px);
   background: transparent;
-  color: var(--av2-ink);
+  color: var(--av2-ink, var(--av-text-primary, CanvasText));
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-.lg { width: var(--av2-control-lg); height: var(--av2-control-lg); }
-.md { width: var(--av2-control-md); height: var(--av2-control-md); }
-.sm { width: var(--av2-control-sm); height: var(--av2-control-sm); }
-.outline { border-color: var(--av2-ink); background: var(--av2-surface); }
+.lg { width: var(--av2-control-lg, 48px); height: var(--av2-control-lg, 48px); }
+.md { width: var(--av2-control-md, var(--av-control-min-height, 44px)); height: var(--av2-control-md, var(--av-control-min-height, 44px)); }
+.sm { width: var(--av2-control-sm, 36px); height: var(--av2-control-sm, 36px); }
+.outline { border-color: var(--av2-ink, var(--av-text-primary, CanvasText)); background: var(--av2-surface, var(--av-surface-card, Canvas)); }
 .button:hover:not(:disabled),
-.button[data-demo-state='hover'] { background: var(--av2-tint); }
-.button[data-demo-state='focus'] { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
-.button:disabled { color: var(--av2-muted); cursor: not-allowed; }
-.outline:disabled { border-color: var(--av2-rule); }
+.button[data-demo-state='hover'] { background: var(--av2-tint, var(--av-surface-sunken, ButtonFace)); }
+.button[data-demo-state='focus'] { outline: var(--av2-focus, 3px solid var(--av-border-focus, CanvasText)); outline-offset: var(--av2-focus-offset, 2px); }
+.button:disabled { color: var(--av2-muted, var(--av-text-muted, GrayText)); cursor: not-allowed; }
+.outline:disabled { border-color: var(--av2-rule, var(--av-border-default, GrayText)); }

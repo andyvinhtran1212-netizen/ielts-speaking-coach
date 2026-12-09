@@ -251,3 +251,24 @@ test('K-D52-S067: countOpenSkills & openSkillsLabel map API permissions (Writing
   assert.equal(next.openSkillsLabel(6, true), '6 kỹ năng đang mở');
   assert.equal(next.openSkillsLabel(5, false), '5 kỹ năng');
 });
+
+for (const [label, impl] of IMPLS) {
+  test(`${label} — readOnboardingTopic & withoutFirstTopicUrl (K-D52-S017)`, () => {
+    assert.deepEqual(plain(impl.readOnboardingTopic('?first_topic=work')), {
+      key: 'work',
+      label: 'Công việc & Nghề nghiệp',
+      title: 'Chủ đề mở đầu bạn đã chọn',
+      body: 'Chủ đề Công việc & Nghề nghiệp đã sẵn sàng — bắt đầu buổi Speaking đầu tiên ngay.',
+      ctaLabel: 'Vào luyện Speaking →',
+      href: '/speaking',
+    });
+    assert.equal(impl.readOnboardingTopic('?utm=1&first_topic=%20Technology%20').key, 'technology');
+    assert.equal(impl.readOnboardingTopic('?first_topic=education').label, 'Giáo dục & Học tập');
+    for (const bad of ['', '?foo=bar', '?first_topic=', '?first_topic=other', '?first_topic=%E0%A4%A', '?first_topic=<script>']) {
+      assert.equal(impl.readOnboardingTopic(bad), null, `reject ${bad}`);
+    }
+    assert.equal(impl.withoutFirstTopicUrl('/home', '?first_topic=work', ''), '/home');
+    assert.equal(impl.withoutFirstTopicUrl('/home', '?foo=1&first_topic=work&bar=2', '#sec'), '/home?foo=1&bar=2#sec');
+    assert.equal(impl.withoutFirstTopicUrl('//evil.example', '?first_topic=work', 'javascript:alert(1)'), '/home');
+  });
+}

@@ -106,6 +106,58 @@ learning_blocks:
         value: Second · if + past, would
       - label: Quá khứ không đổi được
         value: Third · if + had V3, would have V3
+  - id: conditionals-clause-fig
+    type: figure
+    figure: clause-levels
+    title: Hai tầng mệnh đề trong câu điều kiện loại 1
+    alt_vi: Sơ đồ tách mệnh đề chính nêu kết quả you will pass the exam ở tầng 1 và mệnh đề điều kiện If you study hard ở tầng 2.
+    lang: en
+    sentence: "If you study hard, you will pass the exam."
+    levels:
+      - level: 1
+        parts:
+          - text: you
+            role: S
+          - text: will pass
+            role: V
+          - text: the exam
+            role: O
+        note_vi: "mệnh đề chính nêu kết quả"
+      - level: 2
+        parts:
+          - text: "If"
+          - text: you
+            role: S
+          - text: study
+            role: V
+          - text: hard
+            role: A
+        note_vi: "mệnh đề điều kiện loại 1 dùng Present Simple"
+  - id: conditionals-will-after-if-fig
+    type: figure
+    figure: error-pair
+    title: "Không dùng will trong mệnh đề if loại 1"
+    alt_vi: Đối chiếu câu sai dùng will rain hoặc will come sau if và câu đúng chia thì hiện tại đơn rains, comes.
+    lang: en
+    pairs:
+      - wrong:
+          before: "If it"
+          error: will rain
+          after: "tomorrow, I'll stay home."
+        right:
+          before: "If it"
+          fix: rains
+          after: "tomorrow, I'll stay home."
+        reason_vi: "Mệnh đề if loại 1 dùng Present Simple, không thêm will sau if."
+      - wrong:
+          before: "If she"
+          error: "will come,"
+          after: "I'll let you know."
+        right:
+          before: "If she"
+          fix: "comes,"
+          after: "I'll let you know."
+        reason_vi: "If đã mang nghĩa điều kiện tương lai nên động từ chia hiện tại đơn."
 ---
 <!-- learning-block: conditional-distance-map -->
 
@@ -155,6 +207,10 @@ If + Present Simple, will + V-bare
 - **If** it rains tomorrow, we **will** cancel the trip.
 - She **will** be upset **if** you forget her birthday.
 
+Xem cấu trúc hai tầng mệnh đề trong câu điều kiện loại 1 ở [Hình 1](#fig-1).
+
+<!-- learning-block: conditionals-clause-fig -->
+
 **Các biến thể:**
 
 - If + Present Simple + **can / may / might / should** + V
@@ -183,6 +239,10 @@ If + Present Simple, will + V-bare
 
 - ❌ If it **will rain** tomorrow, we'll cancel.
 - ✅ If it **rains** tomorrow, we'll cancel.
+
+Xem đối chiếu lỗi thêm `will` sau `if` ở [Hình 2](#fig-2).
+
+<!-- learning-block: conditionals-will-after-if-fig -->
 
 <!-- anchor: conditionals.type2.second-conditional -->
 <!-- anchor: conditionals.type2.structure -->
