@@ -87,8 +87,24 @@ describe('K-D52-S077 unified Vietnamese terminology', () => {
 
     const text = container.textContent ?? '';
     expect(text).toContain('mã kích hoạt');
+    expect(text).not.toContain('Đăng ký miễn phí');
+    expect(screen.getByRole('link', { name: 'Liên hệ' }).getAttribute('href')).toBe('/contact');
+    expect(screen.queryByRole('link', { name: 'Xem các khoá học' })).toBeNull();
     for (const banned of ['Access Code', 'Access code', 'access code', 'Essay feedback', 'Comprehension', 'Audio drills', 'Wiki & exercises', 'Topic flashcards']) {
       expect(text).not.toContain(banned);
+    }
+  });
+
+  it('K-D52-S059 shows "Xem các khoá học" on /login only when AVER_PUBLIC_COMMERCE is enabled', () => {
+    const previousFlag = process.env.AVER_PUBLIC_COMMERCE;
+    process.env.AVER_PUBLIC_COMMERCE = '1';
+    try {
+      render(<LoginPage />);
+      expect(screen.getByRole('link', { name: 'Xem các khoá học' }).getAttribute('href')).toBe('/courses');
+      expect(screen.getByRole('link', { name: 'Liên hệ' }).getAttribute('href')).toBe('/contact');
+    } finally {
+      if (previousFlag === undefined) delete process.env.AVER_PUBLIC_COMMERCE;
+      else process.env.AVER_PUBLIC_COMMERCE = previousFlag;
     }
   });
 
