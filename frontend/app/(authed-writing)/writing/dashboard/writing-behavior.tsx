@@ -1420,6 +1420,7 @@ function renderRetainedDrafts(ms: ModalState, assignments: any[]) {
   const helper = (window as any).WritingSubmitReceipt;
   const byId = new Map<string, any>((assignments || []).map((a: any) => [String(a.id), a]));
   const items = listLocalDrafts(draftStorage(), accountId).filter((copy) => {
+    if (copy.assignmentId === SCRATCHPAD_DRAFT_ID) return false;
     const listed = byId.get(copy.assignmentId);
     if (listed && ACTIVE_ASSIGNMENT_STATES.includes(listed.status)) return false;
     return !helper?.read(accountId, copy.assignmentId);
@@ -1977,23 +1978,36 @@ function closeModal(ms: ModalState) {
   if (modal) modal.classList.add('hidden');
   hideModalNotice();
   hideDraftSaveError();
+  const wasScratchpad = ms.composeScratchpad;
   ms.assignmentId = null;
   ms.selfPractice = null;
   ms.composeScratchpad = false;
-  const submitBtn = $('modal-btn-submit') as HTMLButtonElement | null;
-  if (submitBtn) {
-    submitBtn.classList.remove('hidden');
-    submitBtn.disabled = false;
-  }
-  const saveBtn = $('modal-btn-save') as HTMLButtonElement | null;
-  if (saveBtn) {
-    saveBtn.classList.remove('hidden');
-    saveBtn.disabled = false;
-  }
-  const saveStatus = $('modal-save-status');
-  if (saveStatus) {
-    saveStatus.textContent = 'Đã lưu bản nháp';
-    saveStatus.classList.add('hidden');
+  if (wasScratchpad) {
+    const submitBtn = $('modal-btn-submit') as HTMLButtonElement | null;
+    if (submitBtn) {
+      submitBtn.classList.remove('hidden');
+      submitBtn.disabled = !ms.page.writingPermitted;
+    }
+    const saveBtn = $('modal-btn-save') as HTMLButtonElement | null;
+    if (saveBtn) {
+      saveBtn.classList.remove('hidden');
+      saveBtn.disabled = false;
+    }
+    const saveStatus = $('modal-save-status');
+    if (saveStatus) {
+      saveStatus.textContent = 'Đã lưu bản nháp';
+      saveStatus.classList.add('hidden');
+    }
+    if (typeof window !== 'undefined' && window.location?.search) {
+      const nextParams = new URLSearchParams(window.location.search);
+      if (nextParams.has('compose') || nextParams.has('sample')) {
+        nextParams.delete('compose');
+        nextParams.delete('sample');
+        const query = nextParams.toString();
+        const nextUrl = window.location.pathname + (query ? `?${query}` : '') + (window.location.hash || '');
+        try { window.history.replaceState({}, '', nextUrl); } catch { /* ignore history guard */ }
+      }
+    }
   }
   const returnFocus = ms.returnFocus;
   ms.returnFocus = null;
@@ -3101,6 +3115,7 @@ export function WritingBehavior() {
       if (!isCurrent()) return;
       const hasWritingPerm = await applyWritingPermissionGating(permissionsPromise, isCurrent);
       if (!isCurrent()) return;
+      ps.writingPermitted = hasWritingPerm;
       const requestedAssignment = new URLSearchParams(window.location.search).get('assignment_id');
       const wantsCompose = urlParams.get('compose') === '1';
       if (requestedAssignment) {

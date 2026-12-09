@@ -170,7 +170,7 @@ describe('WritingSampleWriteCta', () => {
     ctaView.unmount();
 
     window.history.replaceState({}, '', targetHref);
-    render(
+    const dashView = render(
       <>
         <WritingShell />
         <WritingBehavior />
@@ -195,6 +195,39 @@ describe('WritingSampleWriteCta', () => {
     expect(document.getElementById('modal-save-status')!.classList.contains('hidden')).toBe(false);
     expect(document.getElementById('modal-save-status')!.textContent).toBe('Đã lưu bản nháp trên máy');
     expect(patchWith).not.toHaveBeenCalled();
+
+    // Closing cleans ?compose & ?sample from URL and never leaks scratchpad into #retained-drafts.
+    fireEvent.click(document.getElementById('modal-close')!);
+    expect(modal.classList.contains('hidden')).toBe(true);
+    expect(window.location.pathname).toBe('/writing/dashboard');
+    expect(window.location.search).toBe('');
+    expect(document.getElementById('retained-drafts')).toBeNull();
+    dashView.unmount();
+
+    // Reloading /writing/dashboard after closing keeps modal closed and #retained-drafts absent.
+    const reloadView = render(
+      <>
+        <WritingShell />
+        <WritingBehavior />
+      </>,
+    );
+    await waitFor(() => expect(document.getElementById('assignments-empty')!.classList.contains('hidden')).toBe(false));
+    expect(document.getElementById('submit-modal')!.classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('retained-drafts')).toBeNull();
+    reloadView.unmount();
+
+    // Re-opening via ?compose=1 restores the local scratchpad draft cleanly.
+    window.history.replaceState({}, '', targetHref);
+    render(
+      <>
+        <WritingShell />
+        <WritingBehavior />
+      </>,
+    );
+    await waitFor(() => expect(document.getElementById('submit-modal')!.classList.contains('hidden')).toBe(false));
+    expect((document.getElementById('modal-essay-textarea') as HTMLTextAreaElement).value).toBe(
+      'Practice writing essay draft',
+    );
   });
 
   it('refuses to open the composer on ?compose=1 when writing permission is false', async () => {
@@ -230,6 +263,7 @@ describe('WritingSampleWriteCta', () => {
     const notice = await screen.findByText('Quyền Writing chưa được kích hoạt để mở trình soạn bài.');
     expect(notice).toBeTruthy();
     expect(document.getElementById('submit-modal')!.classList.contains('hidden')).toBe(true);
+    expect((document.getElementById('modal-btn-submit') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('supports wildcard "all" permission even when /api/me/courses returns 500', async () => {
