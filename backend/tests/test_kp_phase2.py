@@ -75,6 +75,19 @@ def test_label_for_grammar_carries_category_and_title():
     assert kp_registry.label_for("grammar", "definitely-not-a-slug") == {}
 
 
+def test_label_for_vocab_carries_category_and_title(monkeypatch):
+    monkeypatch.setattr(
+        kp_registry.vocab_service,
+        "articles_by_slug",
+        {"acquire": {"headword": "Acquire", "category": "education"}},
+    )
+    assert kp_registry.label_for("vocab", "acquire") == {
+        "category": "education",
+        "title": "Acquire",
+    }
+    assert kp_registry.label_for("vocab", "missing-word") == {"title": "missing-word"}
+
+
 def test_topo_order_puts_prerequisites_first():
     # c requires b requires a → a, b, c.
     deps = {"c": {"b"}, "b": {"a"}}
