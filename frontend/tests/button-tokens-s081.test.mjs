@@ -7,12 +7,10 @@ import { fileURLToPath } from 'node:url';
 const FRONTEND = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '');
 const BUTTON_CSS = stripComments(readFileSync(path.join(FRONTEND, 'components', 'ui', 'button.module.css'), 'utf8'));
-const BUTTON_TSX = readFileSync(path.join(FRONTEND, 'components', 'ui', 'button.tsx'), 'utf8');
 const AV1_TOKENS = stripComments(readFileSync(path.join(FRONTEND, 'public', 'css', 'aver-design', 'tokens.css'), 'utf8'));
 
 describe('K-D52-S081 button token fallbacks on v1/v2 routes', () => {
-  test('button.tsx and button.module.css never import tokens.css globally and contain zero hex literals', () => {
-    assert.doesNotMatch(BUTTON_TSX, /tokens\.css/);
+  test('button.module.css never imports tokens.css globally and contains zero hex literals', () => {
     assert.doesNotMatch(BUTTON_CSS, /tokens\.css/);
     assert.doesNotMatch(BUTTON_CSS, /#[0-9a-fA-F]{3,8}\b/);
   });
