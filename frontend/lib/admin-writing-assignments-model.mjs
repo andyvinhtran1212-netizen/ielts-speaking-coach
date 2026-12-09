@@ -181,7 +181,7 @@ export function validateAssignmentDraft(draft, promptCount, studentCount, cohort
     if (studentCount > 100) return { ok: false, error: 'Mỗi lần chỉ được giao tối đa 100 học viên.' };
   }
   const minutes = draft.isTimed ? Number(draft.timeLimitMinutes) : null;
-  if (draft.isTimed && (!Number.isInteger(minutes) || minutes < 1 || minutes > 180)) return { ok: false, error: 'Thời gian IELTS-mode phải từ 1 đến 180 phút.' };
+  if (draft.isTimed && (!Number.isInteger(minutes) || minutes < 1 || minutes > 180)) return { ok: false, error: 'Thời gian bấm giờ thi thử phải từ 1 đến 180 phút.' };
   const deadline = textOf(draft.deadline);
   // datetime-local is Vietnam wall time, including when the admin is abroad.
   const deadlineIso = deadline ? `${deadline}:00+07:00` : null;
