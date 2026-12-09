@@ -79,7 +79,7 @@ export function GrammarSearchBody({
   articles: GrammarSearchWire;
 }) {
   return (
-    <main id="search-container" tabIndex={-1} className={`${styles.main} ${styles.narrow}`}>
+    <div id="search-container" tabIndex={-1} className={`${styles.main} ${styles.narrow}`}>
       <SubpageHeader title={title} titleId="search-heading" />
 
       <form method="get" action="/grammar/search" role="search" className={styles.filters} aria-label="Tìm và lọc bài Grammar">
@@ -107,6 +107,6 @@ export function GrammarSearchBody({
           ? <ResultList articles={articles} query={query} />
           : <p className={styles.empty}>Nhập từ khoá để tìm kiếm.</p>}
       </div>
-    </main>
+    </div>
   );
 }

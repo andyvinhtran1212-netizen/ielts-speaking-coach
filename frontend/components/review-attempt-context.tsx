@@ -13,8 +13,7 @@ export function ReviewContextNotice({ value }: { value: unknown }) {
   const message = source.provenance === 'current_content_fallback' || source.possibly_changed === true
     ? 'Ngữ cảnh đang lấy từ đề hiện tại và có thể khác đề khi bạn làm bài.'
     : source.provenance === 'unavailable' ? 'Chưa khôi phục được ngữ cảnh của lượt làm này.'
-      : source.provenance === 'submission_snapshot' ? 'Ngữ cảnh của lượt làm này đã được lưu.'
-        : source.provenance === 'verified_original_revision' ? 'Đối chiếu theo phiên bản gốc của lượt làm này.' : null;
+      : null;
   return message ? <p className="review-context-notice" role="status">{message}</p> : null;
 }
 

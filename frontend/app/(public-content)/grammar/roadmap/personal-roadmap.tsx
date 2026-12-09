@@ -92,7 +92,7 @@ function PersonalRoadmapBody() {
   const data = current?.status === 'ready' ? current.data : null;
   return (
     <SubpageFrame crumbs={[{ label: 'Lộ trình' }]}>
-      <main id="roadmap-container" tabIndex={-1} className={`${styles.main} ${styles.narrow}`}>
+      <div id="roadmap-container" tabIndex={-1} className={`${styles.main} ${styles.narrow}`}>
         <SubpageHeader
           eyebrow="Grammar Wiki · Lộ trình"
           title="Lộ trình của bạn"
@@ -133,7 +133,7 @@ function PersonalRoadmapBody() {
         <p className={styles.footer}>
           <Link id="roadmap-cat-link" href="/grammar">Xem toàn bộ Grammar Wiki ›</Link>
         </p>
-      </main>
+      </div>
     </SubpageFrame>
   );
 }
