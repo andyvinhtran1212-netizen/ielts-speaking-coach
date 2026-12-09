@@ -1,12 +1,20 @@
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const pathState = vi.hoisted(() => ({ value: '/grammar' }));
+const navState = vi.hoisted(() => ({
+  pathname: '/grammar',
+  search: '',
+  redirectedTo: [] as string[],
+}));
 vi.mock('next/navigation', () => ({
-  usePathname: () => pathState.value,
+  usePathname: () => navState.pathname,
+  useSearchParams: () => new URLSearchParams(navState.search),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(),
+  redirect: (url: string) => {
+    navState.redirectedTo.push(url);
+    throw Object.assign(new Error(`NEXT_REDIRECT:${url}`), { url });
+  },
 }));
 vi.mock('@/lib/grammar-api', () => ({
   getHome: async () => ({ featured_articles: [] }),
@@ -24,6 +32,8 @@ vi.mock('next/server', () => ({ connection: async () => undefined }));
 
 import PublicContentLayout from '@/app/(public-content)/layout';
 import GrammarHomePage from '@/app/(public-content)/grammar/page';
+import GrammarComparePage from '@/app/(public-content)/grammar/compare/page';
+import ArticleLoading from '@/app/(public-content)/grammar/[category]/[slug]/loading';
 import { ArticleShell, type GrammarArticle } from '@/app/(public-content)/grammar/[category]/[slug]/page-shell';
 import GrammarNotFound from '@/app/(public-content)/grammar/not-found';
 import { SubpageFrame } from '@/app/(public-content)/grammar/subpage-frame';
@@ -81,7 +91,10 @@ const SAMPLE_ARTICLE: GrammarArticle = {
 
 describe('K-D52-S062: (public-content) uses LibraryFrame instead of <aver-chrome>', () => {
   beforeEach(() => {
-    pathState.value = '/grammar';
+    navState.pathname = '/grammar';
+    navState.search = '';
+    navState.redirectedTo = [];
+    window.history.replaceState(null, '', '/grammar');
     session = null;
     getWith.mockReset();
     getWith.mockResolvedValue(meBody());
@@ -100,6 +113,7 @@ describe('K-D52-S062: (public-content) uses LibraryFrame instead of <aver-chrome
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    window.history.replaceState(null, '', '/');
     delete (window as any).api;
     delete (window as any).aver;
     delete (window as any).getSupabase;
@@ -127,7 +141,8 @@ describe('K-D52-S062: (public-content) uses LibraryFrame instead of <aver-chrome
   });
 
   it('PublicContentLayout switches signed-in visitor on /vocabulary to LearnerShell with Thư viện active and renders ArticleShell with 1 <main>', async () => {
-    pathState.value = '/vocabulary';
+    navState.pathname = '/vocabulary';
+    window.history.replaceState(null, '', '/vocabulary');
     session = { user: { id: 'u1', email: 'hocvien@example.test' } };
     const view = render(
       <PublicContentLayout>
@@ -179,5 +194,110 @@ describe('K-D52-S062: (public-content) uses LibraryFrame instead of <aver-chrome
 
     expect(screen.getAllByRole('main')).toHaveLength(1);
     expect(screen.getByRole('heading', { level: 1, name: 'Trang này không còn ở đây' }).id).toBe('not-found-title');
+  });
+
+  it('ArticleLoading streams cleanly inside PublicContentLayout with 1 <main> and 0 <aver-chrome>', async () => {
+    const view = render(
+      <PublicContentLayout>
+        <ArticleLoading />
+      </PublicContentLayout>,
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(view.container.querySelector('aver-chrome')).toBeNull();
+    expect(screen.getAllByRole('main')).toHaveLength(1);
+    expect(screen.getByRole('status').textContent).toContain('Đang tải bài Grammar');
+  });
+
+  it('preserves RedirectNotice across missing-slug compare redirect -> Grammar Wiki once, clears ?notice=, and keeps 1 <main>', async () => {
+    // 1) Missing slug on /grammar/compare redirects to /grammar?notice=lien-ket-thieu.
+    await expect(async () => {
+      const compareElement = GrammarComparePage({ searchParams: Promise.resolve({}) });
+      const suspenseEl = (compareElement.props as { children: any }).children;
+      const bodyEl = (suspenseEl.props as { children: any }).children;
+      await bodyEl.type(bodyEl.props);
+    }).rejects.toThrow('NEXT_REDIRECT:/grammar?notice=lien-ket-thieu');
+    expect(navState.redirectedTo).toEqual(['/grammar?notice=lien-ket-thieu']);
+
+    // 2) Signed-in visitor lands on /grammar?notice=lien-ket-thieu inside PublicContentLayout:
+    // Notice renders once, `?notice=` is stripped, 1 <main> is kept even after LibraryFrame switches to LearnerShell.
+    session = { user: { id: 'u1', email: 'hocvien@example.test' } };
+    navState.pathname = '/grammar';
+    navState.search = 'notice=lien-ket-thieu';
+    window.history.replaceState(null, '', '/grammar?notice=lien-ket-thieu');
+
+    const view = render(
+      <PublicContentLayout>
+        <SubpageFrame crumbs={[{ label: 'Grammar Wiki' }]}>
+          <div id="grammar-wiki-landing">Grammar Wiki</div>
+        </SubpageFrame>
+      </PublicContentLayout>,
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(screen.getAllByRole('main')).toHaveLength(1);
+    expect(view.container.querySelector('aver-chrome')).toBeNull();
+    expect(screen.getByRole('navigation', { name: 'Mục chính' })).toBeTruthy();
+    const notices = screen.getAllByText(
+      /Liên kết bạn vừa mở chưa đủ thông tin nên bạn được đưa về Grammar Wiki\./,
+    );
+    expect(notices).toHaveLength(1);
+    expect(window.location.pathname + window.location.search).toBe('/grammar');
+
+    // 3) Navigating away hides the notice and returning to /grammar does not repeat it.
+    navState.pathname = '/grammar/exercises';
+    navState.search = '';
+    window.history.replaceState(null, '', '/grammar/exercises');
+    view.rerender(
+      <PublicContentLayout>
+        <div>Exercises page</div>
+      </PublicContentLayout>,
+    );
+    expect(screen.queryByText(/Grammar Wiki\./)).toBeNull();
+
+    navState.pathname = '/grammar';
+    window.history.replaceState(null, '', '/grammar');
+    view.rerender(
+      <PublicContentLayout>
+        <SubpageFrame crumbs={[{ label: 'Grammar Wiki' }]}>
+          <div id="grammar-wiki-landing">Grammar Wiki</div>
+        </SubpageFrame>
+      </PublicContentLayout>,
+    );
+    expect(
+      screen.queryByText(/Liên kết bạn vừa mở chưa đủ thông tin nên bạn được đưa về Grammar Wiki\./),
+    ).toBeNull();
+  });
+
+  it('shows RedirectNotice on /grammar/exercises?notice=lien-ket-thieu, cleans URL, and closes on Đóng', async () => {
+    navState.pathname = '/grammar/exercises';
+    navState.search = 'topic=tenses&notice=lien-ket-thieu';
+    window.history.replaceState(null, '', '/grammar/exercises?topic=tenses&notice=lien-ket-thieu');
+
+    render(
+      <PublicContentLayout>
+        <SubpageFrame crumbs={[{ label: 'Bài luyện' }]}>
+          <div>Exercises content</div>
+        </SubpageFrame>
+      </PublicContentLayout>,
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(screen.getAllByRole('main')).toHaveLength(1);
+    expect(
+      screen.getByText(/Liên kết bạn vừa mở chưa đủ thông tin nên bạn được đưa về trang bài tập ngữ pháp\./),
+    ).toBeTruthy();
+    expect(`${window.location.pathname}${window.location.search}`).toBe('/grammar/exercises?topic=tenses');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Đóng' }));
+    expect(
+      screen.queryByText(/Liên kết bạn vừa mở chưa đủ thông tin nên bạn được đưa về trang bài tập ngữ pháp\./),
+    ).toBeNull();
   });
 });

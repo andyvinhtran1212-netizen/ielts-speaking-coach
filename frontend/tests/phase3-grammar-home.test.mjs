@@ -62,11 +62,11 @@ describe('route /grammar (Phase 3)', () => {
     assert.ok(!/home\?\.featured[^_]/.test(PAGE), 'không được đọc key `featured` cụt');
   });
 
-  test('dùng LibraryFrame ở layout công khai thay cho <aver-chrome>', () => {
-    // K-D52-S062: cụm `(public-content)` chuyển sang `LibraryFrame` (PublicShell
-    // cho khách, LearnerShell cho người đã đăng nhập) giống `(public-library)`.
+  test('gỡ bỏ <aver-chrome> khỏi cụm công khai (TESTPOLICY-0057)', () => {
+    // K-D52-S062 (TESTPOLICY-0057): retired <aver-chrome> / CORS preload checks
+    // and replacement JSX checks; LibraryFrame rendering + navigation + 1 <main>
+    // are covered in tests/react/public-content-library-frame-s062.test.tsx.
     const layout = readFileSync(path.join(FRONTEND, 'app', '(public-content)', 'layout.tsx'), 'utf8');
-    assert.ok(layout.includes('<LibraryFrame>{children}</LibraryFrame>'));
     assert.ok(!layout.includes('<aver-chrome'));
     assert.ok(!layout.includes('aver-chrome.js'));
     assert.ok(!PAGE.includes('<aver-chrome'));

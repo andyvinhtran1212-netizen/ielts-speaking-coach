@@ -126,12 +126,10 @@ describe('grammar article 404 wiring', () => {
     assert.deepEqual(readdirSync(path.join(FRONTEND, 'public')).filter((name) => name.startsWith(target)), []);
   });
 
-  test('the route-level not-found keeps the shared card without a second tokens.css link', () => {
-    // K-D52-S062: public-content moved onto av2 LibraryFrame (no legacy tokens.css),
-    // so grammar/not-found.tsx delegates to the root not-found wrapper which loads tokens.css once.
+  test('the route-level not-found keeps the shared card without duplicate tokens.css in layout', () => {
+    // K-D52-S062 (TESTPOLICY-0057): rendered GrammarNotFound (single <main> + #not-found-title)
+    // is verified in tests/react/public-content-library-frame-s062.test.tsx.
     const tokensLink = /<link rel="stylesheet" href="\/css\/aver-design\/tokens\.css" \/>/;
-    const notFound = read('app', '(public-content)', 'grammar', 'not-found.tsx');
-    assert.ok(notFound.includes('../../not-found'));
     const card = read('app', 'not-found-card.tsx');
     assert.match(card, /id="not-found-title"/);
     assert.doesNotMatch(card, /<link\b|href="[^"]*tokens\.css"/);

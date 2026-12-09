@@ -11,6 +11,7 @@ import { AV2_VIEWPORT } from '@/components/ui/theme-color';
 import { ThemeScript } from '@/components/ui/theme-script';
 
 import { LibraryFrame } from '../(public-library)/library-frame';
+import { PublicRedirectNotice } from './public-redirect-notice';
 
 export const metadata: Metadata = {
   title: 'Grammar Wiki — IELTS Grammar | Aver Learning',
@@ -38,7 +39,10 @@ export default function PublicContentLayout({ children }: { children: ReactNode 
         <NextPageViewBeacon />
       </SupabaseRuntimeBoundary>
       <div className={`av2-root ${av2FontClass}`}>
-        <LibraryFrame>{children}</LibraryFrame>
+        <LibraryFrame>
+          <PublicRedirectNotice />
+          {children}
+        </LibraryFrame>
       </div>
     </>
   );

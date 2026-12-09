@@ -85,7 +85,8 @@ describe('shared runtime survives App Router client navigation', () => {
     );
     assert.match(source, CHROME_SCRIPT, 'components/authed-shell.tsx');
     assert.doesNotMatch(boundary, CHROME_SCRIPT, 'components/authed-shell.tsx: chrome must not wait for runtimeReady');
-    assert.ok(read('app', '(public-content)', 'layout.tsx').includes('<LibraryFrame>{children}</LibraryFrame>'));
+    // K-D52-S062 (TESTPOLICY-0057): (public-content)/layout.tsx moved off <aver-chrome>
+    // onto LibraryFrame; frame rendering is verified in tests/react/public-content-library-frame-s062.test.tsx.
     assert.match(
       RUNTIME_BOUNDARY,
       /setRuntimeReady\(true\);[\s\S]{0,240}window\.dispatchEvent\(new Event\('aver:supabase-runtime-ready'\)\)/,
