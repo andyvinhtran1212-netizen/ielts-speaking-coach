@@ -102,7 +102,7 @@ it('learning: "Bạn đang học · còn N ngày", "Vào học", and "Đăng ký
   detail['learner-a'] = viewer(OPEN, { state: 'enrolled', days_left: 12, can_renew: true });
   render(<CoursePage course={OPEN} />);
   expect(await panel().findByText('Bạn đang học · còn 12 ngày')).toBeTruthy();
-  expect(panel().getByRole('link', { name: 'Vào học' }).getAttribute('href')).toBe('/home');
+  expect(panel().getByRole('link', { name: 'Vào học' }).getAttribute('href')).toBe('/course');
   expect(panel().getByRole('link', { name: 'Đăng ký lại' }).getAttribute('href')).toBe('/courses/khoa-a/enroll');
   expect(panel().getByText(/toàn bộ lượt chưa dùng/)).toBeTruthy();
 });

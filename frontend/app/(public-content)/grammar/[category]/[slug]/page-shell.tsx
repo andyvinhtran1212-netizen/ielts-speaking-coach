@@ -20,6 +20,7 @@ import type { GrammarArticleWire } from '@/lib/grammar-api';
 import { grammarArticleHref, grammarReturnHref } from '@/lib/grammar-navigation-context.mjs';
 import { CourseLinkLine } from '@/components/library/course-link-line';
 import { ReadingBlock, ReadingLayout, type ReadingTocItem } from '@/components/library/reading-layout';
+import { coursesHref } from '@/lib/public-commerce.mjs';
 import { BackLink, Breadcrumb, Notice } from '@/components/ui';
 import { av2FontClass } from '@/styles/av2/fonts';
 
@@ -165,30 +166,25 @@ export function ArticleShell({ article, source = '' }: { article: GrammarArticle
   );
 
   return (
-    <>
-      {/* The legacy layout's top bar stays until T014 PR (c). */}
-      {/* @ts-ignore custom element registered by the public-content layout */}
-      <aver-chrome active="grammar" />
+    <div className={`av2-root ${av2FontClass} ${styles.page}`} data-grammar-article="">
+      <div className={styles.inner}>
+        <div id="breadcrumb">
+          <Breadcrumb
+            items={[
+              { label: 'Thư viện', href: '/library' },
+              { label: 'Grammar Wiki', href: '/grammar' },
+              { label: category, href: categoryHref },
+              { label: main },
+            ]}
+          />
+        </div>
+        {returnHref ? (
+          <p className={styles.back}>
+            <BackLink parentLabel="Học & luyện" href={returnHref} />
+          </p>
+        ) : null}
 
-      <div className={`av2-root ${av2FontClass} ${styles.page}`} data-grammar-article="">
-        <div className={styles.inner}>
-          <div id="breadcrumb">
-            <Breadcrumb
-              items={[
-                { label: 'Thư viện', href: '/library' },
-                { label: 'Grammar Wiki', href: '/grammar' },
-                { label: category, href: categoryHref },
-                { label: main },
-              ]}
-            />
-          </div>
-          {returnHref ? (
-            <p className={styles.back}>
-              <BackLink parentLabel="Học & luyện" href={returnHref} />
-            </p>
-          ) : null}
-
-          <main id="article-container" tabIndex={-1} className={styles.main}>
+        <div id="article-container" tabIndex={-1} className={styles.main}>
             <ReadingLayout
               toc={toc}
               header={header}
@@ -265,7 +261,7 @@ export function ArticleShell({ article, source = '' }: { article: GrammarArticle
               ) : null}
 
               <ReadingBlock>
-                <CourseLinkLine href="/" linkLabel="Xem các khoá học">
+                <CourseLinkLine href={coursesHref()} linkLabel="Xem các khoá học">
                   Đọc Grammar Wiki luôn miễn phí. Muốn có bài tập theo thứ tự và bài viết được chấm, cần một khoá học:
                 </CourseLinkLine>
               </ReadingBlock>
@@ -289,9 +285,8 @@ export function ArticleShell({ article, source = '' }: { article: GrammarArticle
                 </ReadingBlock>
               ) : null}
             </ReadingLayout>
-          </main>
+          </div>
         </div>
       </div>
-    </>
   );
 }
