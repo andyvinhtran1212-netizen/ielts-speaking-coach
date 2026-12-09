@@ -51,7 +51,7 @@ describe('RD-RESUME-BLOCK-1 /reading/test in-progress resume block', () => {
               kind: 'reading',
               title: 'Cambridge 19 Test 1',
               state: 'in_progress',
-              href: '/practice/session?surface=reading_exam&test_id=AVR-READ-001',
+              href: '/core-player/launch?surface=reading_exam&test_id=AVR-READ-001',
               updated_at: '2026-12-09T03:30:00+00:00',
             },
             {
@@ -103,7 +103,7 @@ describe('RD-RESUME-BLOCK-1 /reading/test in-progress resume block', () => {
     expect(resumeLinks).toHaveLength(3);
     expect(resumeLinks[0].textContent).toContain('Làm tiếp →');
     expect(resumeLinks[0].getAttribute('href')).toBe(
-      '/practice/session?surface=reading_exam&test_id=AVR-READ-001',
+      '/core-player/launch?surface=reading_exam&test_id=AVR-READ-001',
     );
     expect(resumeLinks[1].getAttribute('href')).toBe('/reading/exam-room?test_id=AVR-READ-002');
     expect(resumeLinks[2].getAttribute('href')).toBe('/reading/exam-room?test_id=AVR-READ-003');
@@ -128,6 +128,7 @@ describe('RD-RESUME-BLOCK-1 /reading/test in-progress resume block', () => {
             { kind: 'reading', title: 'Missing Href', state: 'in_progress', href: '' },
             { kind: 'reading', title: 'External Href', state: 'in_progress', href: 'https://evil.example/test' },
             { kind: 'reading', title: 'Protocol Relative', state: 'in_progress', href: '//evil.example/test' },
+            { kind: 'reading', title: 'Backslash Relative', state: 'in_progress', href: '/\\evil.example/test' },
           ],
           history: [],
         };

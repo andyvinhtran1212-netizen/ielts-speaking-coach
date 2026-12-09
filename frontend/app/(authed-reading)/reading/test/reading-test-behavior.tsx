@@ -129,7 +129,7 @@ function formatAttemptResult(result: unknown): string {
 
 function safeRelativeHref(value: unknown): string | null {
   const href = textValue(value);
-  return href.startsWith('/') && !href.startsWith('//') ? href : null;
+  return /^\/(?![/\\])/.test(href) ? href : null;
 }
 
 function formatResumeStartedAt(value: unknown): string | null {
