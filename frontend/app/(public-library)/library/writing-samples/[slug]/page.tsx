@@ -23,17 +23,15 @@
 // - Sections with no data leave the contents and the rest are renumbered
 //   (FR-016). "Ma trận ý" is not served by the public API yet, so a Task 2 set
 //   currently has six sections.
-// - "Viết đề này" (FR-018): the course/credit state has no read API yet (G04)
-//   and the editor has no prefill parameter yet (G08), so every reader sees
-//   the "Tự viết đề này" block for now; `writeOffer` in `sample-model.mjs`
-//   already decides the three states.
+// - "Viết đề này" (FR-018 / K-D52-S018-WRITING): the public SSR page stays
+//   cookie-free and renders the guest block; once hydrated with a signed-in
+//   session, `WritingSampleWriteCta` reads `/auth/me` and `/api/me/courses`.
 import type { Metadata } from 'next';
 import { notFound, permanentRedirect } from 'next/navigation';
 import { cache } from 'react';
 
 import { ReadingBlock, ReadingLayout } from '@/components/library/reading-layout';
 import { Breadcrumb } from '@/components/ui/breadcrumb';
-import { coursesHref } from '@/lib/public-commerce.mjs';
 import { API_BASE, ABORT_MS, getPublicJson } from '@/lib/backend';
 import { buildComparison, splitParagraphs } from '@/lib/delta-highlight.mjs';
 import { routeFor } from '@/lib/route-registry.mjs';
@@ -53,9 +51,9 @@ import {
   taskLabel,
   vocabEntryHref,
   vocabRows,
-  writeOffer,
 } from './sample-model.mjs';
 import { SampleViews, type ComparisonView, type EssayView } from './sample-views';
+import { WritingSampleWriteCta } from './writing-sample-write-cta';
 import styles from './sample-page.module.css';
 
 // The page may block on the set read (no Suspense shell inside the page); see the header comment.
@@ -209,36 +207,6 @@ function essayView(band: Band, essay: Essay | undefined, task: Sample['task']): 
   };
 }
 
-function WriteBlock({ offer }: { offer: 'guest' | 'write' | 'buy' }) {
-  if (offer === 'write') {
-    return (
-      <p className={styles.writeLine}>
-        Thử viết bài của bạn rồi so với bài 7.0 · <a href="/writing/dashboard">Viết đề này ›</a>
-      </p>
-    );
-  }
-  const coursesTarget = coursesHref();
-  return (
-    <section aria-labelledby="tu-viet" className={styles.writeBlock} data-testid="write-block">
-      <h2 id="tu-viet" className={styles.writeTitle}>Tự viết đề này và để AI chấm</h2>
-      <p>
-        Viết bài của bạn cho đúng đề này; AI chấm theo bốn tiêu chí và chú thích từng câu như phần so sánh ở trên. Việc nộp
-        bài cần một khoá học có lượt chấm AI. Bài mẫu vẫn đọc miễn phí.
-      </p>
-      <p className={styles.writeActions}>
-        {offer === 'buy' ? (
-          <a href="/" className={styles.secondary}>Đăng ký thêm lượt chấm</a>
-        ) : (
-          <>
-            {coursesTarget ? <a href={coursesTarget} className={styles.secondary}>Xem các khoá học</a> : null}
-            <a href="/login">Đã có khoá? Đăng nhập</a>
-          </>
-        )}
-      </p>
-    </section>
-  );
-}
-
 export default async function WritingSamplePage({ params, searchParams }: Params) {
   const [{ slug }, query] = await Promise.all([params, searchParams]);
   const sample = await resolveSample(slug);
@@ -286,7 +254,6 @@ export default async function WritingSamplePage({ params, searchParams }: Params
   });
   const num = (id: string) => toc.find((s) => s.id === id)?.n ?? '';
   const listHref = '/library/writing-samples';
-  const offer = writeOffer(null);
   const updated = updatedLabel(sample.updated_at);
 
   const header = (
@@ -440,7 +407,7 @@ export default async function WritingSamplePage({ params, searchParams }: Params
         ) : null}
       </ReadingLayout>
 
-      <WriteBlock offer={offer} />
+      <WritingSampleWriteCta sampleSlug={sample.slug} />
 
       {sample.prev || sample.next ? (
         <nav aria-label="Đề trước và đề sau" className={styles.prevNext}>
