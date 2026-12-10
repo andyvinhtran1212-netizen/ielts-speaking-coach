@@ -293,14 +293,14 @@ try {
     check('flag-off active v2 finishes and retries without capabilities/new admission', !state.calls.some((c) => c.path.includes('capabilities') || c.path.endsWith('/dictation/attempts')) && state.calls.filter((c) => c.path.includes('/sentences/')).every((c) => c.body.grading_version === 'lexical-v2' && c.body.reference_sha256 === g.reference_sha256));
   });
   await scenario('legacy-resume', { resume: true, legacy: true, saved: true }, async (page, state) => {
-    await page.goto(learner); await page.getByText('67% · 2/3 token theo cách chấm cũ').waitFor();
+    await page.goto(learner); await page.getByText('67% · 2/3 từ đúng (cách chấm cũ)').waitFor();
     check('legacy score/denominator preserved, no upgrade negotiation', await page.locator('[data-dictation-policy="legacy-whitespace-v1"]').count() === 1 && !state.calls.some((c) => c.path.includes('capabilities')));
   });
   await scenario('legacy-explicit-parent-digest', { resume: true, legacy: true, saved: true, legacyDigest: true }, async (page, state) => {
-    await page.goto(learner); await page.getByText('67% · 2/3 token theo cách chấm cũ').waitFor();
+    await page.goto(learner); await page.getByText('67% · 2/3 từ đúng (cách chấm cũ)').waitFor();
     check('explicit v1 parent hash inherits legacy nullable answer header without changing saved score', !state.calls.some((c) => c.path.includes('capabilities')));
     await page.getByRole('button', { name: 'Thử lại', exact: true }).click(); await grade(page, 'Hello there.');
-    await page.getByText('67% · 2/3 token theo cách chấm cũ').waitFor();
+    await page.getByText('67% · 2/3 từ đúng (cách chấm cũ)').waitFor();
     await confirmedOwnedReport(page, () => page.getByRole('button', { name: 'Xem tổng kết' }).click());
     check('explicit v1 retry/complete acknowledge actual frozen hash; old denominator remains 3', state.calls.filter((c) => c.path.includes('/sentences/') || (c.path.endsWith('/dictation/session') && c.method === 'POST')).every((c) => c.body.grading_version === 'legacy-whitespace-v1' && c.body.reference_sha256 === legacyHash));
   });

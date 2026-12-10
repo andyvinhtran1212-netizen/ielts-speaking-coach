@@ -2,6 +2,7 @@
 // tests can render it with fixed data.
 import { CourseLinkLine } from '@/components/library/course-link-line';
 import { ReadingBlock, ReadingLayout } from '@/components/library/reading-layout';
+import { coursesHref } from '@/lib/public-commerce.mjs';
 import { formatGuideDate, groupAnchor, guideGroup, guideHref, withSampleLinks } from '@/lib/writing-guides-model.mjs';
 
 import type { GuideDetail } from '../guides-data';
@@ -55,7 +56,7 @@ export function GuideArticle({ guide, sampleLive }: { guide: GuideDetail; sample
           />
         </ReadingBlock>
         <ReadingBlock>
-          <CourseLinkLine href="/" linkLabel="Xem các khoá học">
+          <CourseLinkLine href={coursesHref()} linkLabel="Xem các khoá học">
             Đọc ở đây là miễn phí. Muốn nộp bài để được chấm theo bốn tiêu chí, có trích đúng câu trong bài, cần một
             khoá học.
           </CourseLinkLine>

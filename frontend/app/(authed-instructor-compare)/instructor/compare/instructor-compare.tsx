@@ -266,7 +266,7 @@ export function InstructorCompare() {
       const canonical = await readCanonical(essayId, asInstructor);
       if (ownerId !== accountRef.current || readScope !== sequence.current) return;
       applySnapshot(canonical);
-      setBanner({ tone: 'success', message: 'Đã đọc lại và xác nhận trạng thái canonical.' });
+      setBanner({ tone: 'success', message: 'Đã đọc lại và xác nhận trạng thái mới nhất.' });
     } catch (caught) {
       if (ownerId !== accountRef.current || readScope !== sequence.current) return;
       setBanner({ tone: 'warning', message: `${messageOf(caught)} Vẫn chưa xác nhận được trạng thái canonical; không mutation nào được gửi.` });
@@ -302,7 +302,7 @@ export function InstructorCompare() {
       <main className="ic-main">
         {asInstructor ? (
           <div className="ic-banner is-warning" role="status">
-            Đang xem như giảng viên <strong>{asInstructor}</strong>. Mọi hành động được backend ghi audit.
+            Đang xem như giảng viên <strong>{asInstructor}</strong>. Mọi hành động được hệ thống ghi nhận kiểm tra.
           </div>
         ) : null}
         {banner ? <div className={`ic-banner is-${banner.tone}`} role={banner.tone === 'success' ? 'status' : 'alert'}>{banner.message}</div> : null}

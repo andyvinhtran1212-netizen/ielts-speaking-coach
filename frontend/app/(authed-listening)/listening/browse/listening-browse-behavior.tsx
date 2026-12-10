@@ -9,6 +9,21 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 const PAGE_LIMIT = 24;
 
+const ACCENT_LABELS: Record<string, string> = {
+  us_general: 'US General',
+  uk_rp: 'UK RP',
+  au: 'Australian',
+  ca: 'Canadian',
+  other: 'Khác',
+};
+
+export function listeningAccentLabel(accent: string | null | undefined): string | null {
+  if (!accent) return null;
+  const key = accent.trim().toLowerCase();
+  if (!key) return null;
+  return Object.hasOwn(ACCENT_LABELS, key) ? ACCENT_LABELS[key] : 'Khác';
+}
+
 const MODE_LINKS = [
   ['dictation', 'Chép chính tả', '/listening/dictation'],
   ['gist', 'Ý chính', '/listening/gist'],
@@ -20,6 +35,13 @@ interface Filters {
   accent: string;
   cefr: string;
   section: string;
+}
+
+type ModeFilter = '' | 'dictation' | 'gist' | 'true_false' | 'mcq';
+
+function normalizeModeFilter(value: string | null | undefined): ModeFilter {
+  const mode = String(value || '').trim();
+  return mode === 'dictation' || mode === 'gist' || mode === 'true_false' || mode === 'mcq' ? mode : '';
 }
 
 interface RawContent {
@@ -118,30 +140,39 @@ async function fetchContentPage(filters: Filters, offset: number, signal: AbortS
   };
 }
 
-function FiltersBar({ filters, onChange }: {
+function FiltersBar({ filters, modeFilter, onChange, onModeChange }: {
   filters: Filters;
+  modeFilter: ModeFilter;
   onChange: (key: keyof Filters, value: string) => void;
+  onModeChange: (value: ModeFilter) => void;
 }) {
+  const activeCount = Object.values(filters).filter(Boolean).length + (modeFilter ? 1 : 0);
   return (
     <details className="browse-filter-panel" open>
       <summary>
         <span>Bộ lọc bài nghe</span>
         <span className="browse-filter-count">
-          {Object.values(filters).filter(Boolean).length
-            ? `${Object.values(filters).filter(Boolean).length} đang dùng`
-            : 'Tất cả'}
+          {activeCount ? `${activeCount} đang dùng` : 'Tất cả'}
         </span>
       </summary>
       <div className="browse-filters">
       <label>
+        Dạng luyện
+        <select id="filter-mode" value={modeFilter} onChange={(event) => onModeChange(normalizeModeFilter(event.target.value))}>
+          <option value="">Tất cả</option>
+          <option value="dictation">Chép chính tả</option>
+          <option value="gist">Ý chính</option>
+          <option value="true_false">Đúng/Sai</option>
+          <option value="mcq">Trắc nghiệm</option>
+        </select>
+      </label>
+      <label>
         Giọng đọc
         <select id="filter-accent" value={filters.accent} onChange={(event) => onChange('accent', event.target.value)}>
           <option value="">Tất cả</option>
-          <option value="us_general">US</option>
-          <option value="uk_rp">UK</option>
-          <option value="au">AU</option>
-          <option value="ca">CA</option>
-          <option value="other">Khác</option>
+          {Object.entries(ACCENT_LABELS).map(([value, label]) => (
+            <option key={value} value={value}>{label}</option>
+          ))}
         </select>
       </label>
       <label>
@@ -202,13 +233,14 @@ function ModeLinks({ item }: { item: ListeningContent }) {
 }
 
 function ContentCard({ item }: { item: ListeningContent }) {
+  const accentText = listeningAccentLabel(item.accent);
   return (
     <article className="content-card" data-content-id={item.id}>
       <div className="content-card__head"><span>Bài nghe</span>{item.minutes > 0 ? <small>{item.minutes} phút</small> : null}</div>
       <h3>{item.title}</h3>
       <div className="desc">{item.description}</div>
       <div className="meta-row">
-        {item.accent && <span className="meta-pill">{item.accent}</span>}
+        {accentText && <span className="meta-pill">{accentText}</span>}
         {item.cefr && <span className="meta-pill is-brand">{item.cefr}</span>}
         {item.section && <span className="meta-pill">Section {item.section}</span>}
       </div>
@@ -230,11 +262,17 @@ export function ListeningBrowseBehavior() {
 
 function ListeningBrowseLibrary({ accountKey }: { accountKey: string | null }) {
   const [filters, setFilters] = useState<Filters>({ accent: '', cefr: '', section: '' });
+  const [modeFilter, setModeFilter] = useState<ModeFilter>('');
   const [offset, setOffset] = useState(0);
   const [retryKey, setRetryKey] = useState(0);
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState(false);
+
+  useEffect(() => {
+    const initialMode = normalizeModeFilter(new URLSearchParams(window.location.search).get('mode'));
+    if (initialMode) setModeFilter(initialMode);
+  }, []);
 
   useEffect(() => {
     if (!accountKey) {
@@ -300,13 +338,16 @@ function ListeningBrowseLibrary({ accountKey }: { accountKey: string | null }) {
   };
 
   const shown = state.status === 'ready' ? state.items.length : 0;
+  const visibleItems = state.status === 'ready'
+    ? (modeFilter ? state.items.filter((item) => item.availableModes?.includes(modeFilter)) : state.items)
+    : [];
   const hasMore = state.status === 'ready' && shown < state.total;
 
   return (
     <>
-      <FiltersBar filters={filters} onChange={changeFilter} />
+      <FiltersBar filters={filters} modeFilter={modeFilter} onChange={changeFilter} onModeChange={setModeFilter} />
       {state.status === 'loading' && <div className="empty-state" id="state-loading" role="status">Đang tải…</div>}
-      {state.status === 'ready' && state.items.length === 0 && (
+      {state.status === 'ready' && visibleItems.length === 0 && !hasMore && (
         <div className="empty-state" id="state-empty" role="status">Chưa có bài nghe nào khớp bộ lọc.</div>
       )}
       {state.status === 'error' && (
@@ -315,15 +356,26 @@ function ListeningBrowseLibrary({ accountKey }: { accountKey: string | null }) {
           <button type="button" onClick={() => setRetryKey((current) => current + 1)}>Thử lại</button>
         </div>
       )}
-      {state.status === 'ready' && state.items.length > 0 && (
+      {state.status === 'ready' && (visibleItems.length > 0 || hasMore) && (
         <>
-          <div className="browse-results-head">
-            <div><p className="browse-eyebrow">Kết quả</p><h2>{state.total} bài nghe phù hợp</h2></div>
-            <span>Đang hiển thị {shown}</span>
-          </div>
-          <div className="content-grid" id="content-grid">
-            {state.items.map((item) => <ContentCard item={item} key={item.key} />)}
-          </div>
+          {visibleItems.length > 0 ? (
+            <>
+              <div className="browse-results-head">
+                <div>
+                  <p className="browse-eyebrow">Kết quả</p>
+                  <h2>{modeFilter ? `${visibleItems.length} bài nghe khớp dạng luyện` : `${state.total} bài nghe phù hợp`}</h2>
+                </div>
+                <span>{modeFilter ? `Đã tải ${shown}/${state.total} bài từ kho` : `Đang hiển thị ${visibleItems.length}`}</span>
+              </div>
+              <div className="content-grid" id="content-grid">
+                {visibleItems.map((item) => <ContentCard item={item} key={item.key} />)}
+              </div>
+            </>
+          ) : (
+            <div className="empty-state" role="status">
+              Chưa có bài nghe khớp dạng luyện trong {shown} bài đã tải. Bấm Xem thêm bên dưới để tải tiếp.
+            </div>
+          )}
           {hasMore ? (
             <div className="browse-pagination">
               {loadMoreError ? (

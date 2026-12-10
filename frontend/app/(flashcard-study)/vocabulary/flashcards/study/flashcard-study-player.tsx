@@ -16,6 +16,7 @@ import {
 } from '@/lib/flashcard-study-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { SRS_RATINGS, SRS_RATING_LABELS } from '@/lib/learning-labels.mjs';
 
 // EXAMDRILL-0073: the room (and the "Bản in" tokens it needs) loads only when the
 // 'drill' flag is on, so the page with the flag off loads exactly what it did.
@@ -27,10 +28,8 @@ type Rating = 'again' | 'hard' | 'good' | 'easy';
 type PublicMark = 'review' | 'known';
 type PendingRating = { rating: Rating; clientId: string };
 
-const RATINGS: Rating[] = ['again', 'hard', 'good', 'easy'];
-const RATING_LABEL: Record<Rating, string> = {
-  again: 'Quên', hard: 'Khó', good: 'Tốt', easy: 'Dễ',
-};
+const RATINGS: Rating[] = SRS_RATINGS;
+const RATING_LABEL: Record<Rating, string> = SRS_RATING_LABELS;
 const SOURCE_LABEL: Record<string, string> = {
   used_well: 'Dùng tốt',
   needs_review: 'Cần ôn',

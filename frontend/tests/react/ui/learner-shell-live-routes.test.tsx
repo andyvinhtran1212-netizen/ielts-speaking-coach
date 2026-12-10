@@ -121,4 +121,22 @@ describe('real pages with LearnerShell link only to live routes (registry Q53)',
     expect(hrefs.length).toBeGreaterThan(10);
     expect(hrefs.filter((href) => routeFor(href.split(/[?#]/)[0])?.status !== 'live')).toEqual([]);
   });
+
+  it('CommerceFrame exposes the instructor switch for instructors and admins, and hides admin for instructors', async () => {
+    nav.pathname = '/courses';
+    (window.api as { getWith: ReturnType<typeof vi.fn> }).getWith.mockResolvedValue({ ...me, role: 'instructor' });
+    render(<CommerceFrame><p>Danh sách khoá</p></CommerceFrame>);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: Trần Quốc Bảo' }));
+    expect(screen.getByRole('link', { name: 'Đổi vai trò: sang Giáo viên' }).getAttribute('href')).toBe('/instructor');
+    expect(screen.queryByRole('link', { name: 'Đổi vai trò: sang Quản trị' })).toBeNull();
+    cleanup();
+
+    (window.api as { getWith: ReturnType<typeof vi.fn> }).getWith.mockResolvedValue(me);
+    render(<CommerceFrame><p>Danh sách khoá</p></CommerceFrame>);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: Trần Quốc Bảo' }));
+    expect(screen.getByRole('link', { name: 'Đổi vai trò: sang Giáo viên' }).getAttribute('href')).toBe('/instructor');
+    expect(screen.getByRole('link', { name: 'Đổi vai trò: sang Quản trị' }).getAttribute('href')).toBe('/admin');
+  });
 });

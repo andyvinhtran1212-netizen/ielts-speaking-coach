@@ -15,13 +15,13 @@ import styles from './course-link-line.module.css';
 export type CourseLinkLineProps = {
   /** Sentence before the link, e.g. "Đọc ở đây là miễn phí. Muốn nộp bài để AI chấm…". */
   children: ReactNode;
-  href: string;
+  href?: string | null;
   linkLabel: string;
   hasCourse?: boolean | null;
 };
 
 export function CourseLinkLine({ children, href, linkLabel, hasCourse }: CourseLinkLineProps) {
-  if (hasCourse === true) return null;
+  if (!href || hasCourse === true) return null;
   return (
     <p className={styles.line} data-course-link="">
       {children} <a href={href} className={styles.link}>{linkLabel}</a>

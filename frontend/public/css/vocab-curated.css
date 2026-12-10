@@ -73,12 +73,15 @@ body { background: var(--vc-paper); color: var(--vc-ink); }
 .vc-task-result p { margin: 7px 0; }
 .vc-memory { padding: 26px; border-radius: 18px; background: var(--vc-warm); }
 .vc-memory p { margin: 10px 0 0; color: var(--vc-navy); font-size: 1.2rem; font-weight: 750; }
+.vc-next { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 18px; padding: 24px 26px; border: 1px solid var(--vc-line); border-radius: 18px; background: var(--av-surface-card); }
+.vc-next h2 { margin: 6px 0 0; color: var(--vc-navy); font-size: 1.2rem; }
+.vc-next-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .vc-sources { display: flex; flex-wrap: wrap; gap: 12px 20px; padding-top: 24px; border-top: 1px solid var(--vc-line); font-size: .86rem; }
 .vc-sources a { color: var(--vc-teal); }
 
 @media (max-width: 800px) {
   .vc-grid, .vc-examples, .vc-concept-grid, .vc-paths { grid-template-columns: 1fr; }
-  .vc-section-head, .vc-lesson-hero { align-items: flex-start; flex-direction: column; }
+  .vc-section-head, .vc-lesson-hero, .vc-next { align-items: flex-start; flex-direction: column; }
   .vc-lesson-hero > span { display: none; }
 }
 
