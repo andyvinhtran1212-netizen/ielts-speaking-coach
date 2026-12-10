@@ -141,7 +141,7 @@ def test_failed_reload_keeps_the_complete_old_state_and_raises(svc, monkeypatch)
         assert after[name] is value, f"{name} was replaced by a failed reload"
     assert sorted(svc.articles_by_slug) == sorted(SLUGS)
     assert len(svc.get_all_articles()) == len(CENSUS)
-    assert kp_registry.label_for("vocab", "gridlock") == {"title": "Gridlock"}
+    assert kp_registry.label_for("vocab", "gridlock") == {"category": "technology", "title": "Gridlock"}
 
 
 class _RecordingLock:
