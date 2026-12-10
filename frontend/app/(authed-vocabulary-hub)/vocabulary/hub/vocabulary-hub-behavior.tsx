@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth-api';
+import { getBrowserJson } from '@/lib/browser-api';
 import { VocabularyAccount, VocabularyNav, VocabError, SetTile, useVocabularyResource } from '@/components/vocabulary-workspace';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
@@ -25,6 +26,50 @@ function shareRoleWithChrome(role: string | null, isCurrent: () => boolean) {
   });
 }
 
+type WeakVocabKpItem = {
+  kpId: string;
+  refSlug: string;
+  title: string;
+  category: string | null;
+  level: string;
+  evidenceCount: number | null;
+};
+
+type WeakVocabState =
+  | { status: 'loading' }
+  | { status: 'ready'; items: WeakVocabKpItem[] }
+  | { status: 'error' };
+
+function normalizeWeakVocabItems(payload: unknown): WeakVocabKpItem[] | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const rawItems = (payload as { items?: unknown }).items;
+  if (!Array.isArray(rawItems)) return null;
+  const out: WeakVocabKpItem[] = [];
+  for (const entry of rawItems) {
+    if (!entry || typeof entry !== 'object') continue;
+    const row = entry as Record<string, unknown>;
+    const kpType = typeof row.kp_type === 'string' ? row.kp_type.trim() : 'vocab';
+    if (kpType && kpType !== 'vocab') continue;
+    const refSlug = typeof row.ref_slug === 'string' ? row.ref_slug.trim() : '';
+    if (!refSlug) continue;
+    const kpId = typeof row.kp_id === 'string' && row.kp_id.trim() ? row.kp_id.trim() : refSlug;
+    const title = typeof row.title === 'string' && row.title.trim() ? row.title.trim() : refSlug;
+    const category = typeof row.category === 'string' && row.category.trim() ? row.category.trim() : null;
+    const level = typeof row.level === 'string' ? row.level.trim() : '';
+    const count = typeof row.evidence_count === 'number' && Number.isFinite(row.evidence_count) && row.evidence_count > 0
+      ? Math.trunc(row.evidence_count)
+      : null;
+    out.push({ kpId, refSlug, title, category, level, evidenceCount: count });
+  }
+  return out;
+}
+
+function weakVocabLookupHref(item: WeakVocabKpItem): string | null {
+  return item.category
+    ? `/vocabulary?cat=${encodeURIComponent(item.category)}&slug=${encodeURIComponent(item.refSlug)}`
+    : null;
+}
+
 function Hub() {
   const params = useSearchParams();
   const router = useRouter();
@@ -34,6 +79,7 @@ function Hub() {
   const [course, setCourse] = useState('');
   const [stats, setStats] = useState<{ saved: number; recalled: number; quizzes: number } | null>(null);
   const [statsError, setStatsError] = useState(false);
+  const [weakVocab, setWeakVocab] = useState<WeakVocabState>({ status: 'loading' });
   const [flags, setFlags] = useState({ flashcards: false, d1: false, curated: false });
   useEffect(() => {
     const legacy = window.location.hash;
@@ -49,19 +95,57 @@ function Hub() {
     (async () => {
       if (!await whenGlobalReady(() => !!window.api?.getWith, 'Vocabulary summary') || dead) return;
       const profileRead = getCurrentUser(controller.signal);
-      // The chrome waits on this role, so hand it over as soon as the profile
-      // lands, not after the summary (which may stall).
-      profileRead.then((me) => { if (!dead) shareRoleWithChrome(me.role ?? null, isCurrent); }, () => {});
-      const [summary, profile] = await Promise.allSettled([
-        window.api.getWith<{ skills?: { vocabulary?: { wallet_words?: number; quiz_words_mastered?: number; quiz_sessions?: number } } }>('/api/student/home-summary', undefined, { signal: controller.signal }),
-        profileRead,
+      const summaryRead = window.api.getWith<{ skills?: { vocabulary?: { wallet_words?: number; quiz_words_mastered?: number; quiz_sessions?: number } } }>(
+        '/api/student/home-summary',
+        undefined,
+        { signal: controller.signal },
+      );
+
+      // Settle profile, home-summary, and /api/me/kp-mastery independently so a
+      // slow endpoint never blocks stats, chrome role, or flag-gated shortcuts.
+      void Promise.allSettled([
+        profileRead.then((me) => { if (!dead) shareRoleWithChrome(me.role ?? null, isCurrent); }),
+        profileRead.then(
+          (me) => {
+            if (dead) return;
+            setFlags({
+              flashcards: me.flashcard_enabled === true,
+              d1: me.d1_enabled === true,
+              curated: me.vocab_curated_enabled === true,
+            });
+          },
+          () => {},
+        ),
+        summaryRead.then(
+          (value) => {
+            if (dead) return;
+            const v = value?.skills?.vocabulary;
+            if (v) {
+              setStats({ saved: v.wallet_words || 0, recalled: v.quiz_words_mastered || 0, quizzes: v.quiz_sessions || 0 });
+            } else {
+              setStatsError(true);
+            }
+          },
+          () => {
+            if (!dead) setStatsError(true);
+          },
+        ),
       ]);
-      if (dead) return;
-      if (summary.status === 'fulfilled' && summary.value.skills?.vocabulary) {
-        const v = summary.value.skills.vocabulary;
-        setStats({ saved: v.wallet_words || 0, recalled: v.quiz_words_mastered || 0, quizzes: v.quiz_sessions || 0 });
-      } else setStatsError(true);
-      if (profile.status === 'fulfilled') setFlags({ flashcards: profile.value.flashcard_enabled === true, d1: profile.value.d1_enabled === true, curated: profile.value.vocab_curated_enabled === true });
+
+      void getBrowserJson(
+        '/api/me/kp-mastery',
+        new URLSearchParams({ status: 'weak', kp_type: 'vocab' }),
+        controller.signal,
+      ).then(
+        (value) => {
+          if (dead) return;
+          const parsed = normalizeWeakVocabItems(value);
+          setWeakVocab(parsed ? { status: 'ready', items: parsed } : { status: 'error' });
+        },
+        () => {
+          if (!dead) setWeakVocab({ status: 'error' });
+        },
+      );
     })();
     return () => { dead = true; controller.abort(); };
   }, []);
@@ -85,6 +169,35 @@ function Hub() {
       {flags.curated && <Link className="av-button" href="/vocabulary/learn">Học có chủ đích</Link>}
       <section className="vs-stats" aria-label="Lịch sử từ vựng cá nhân"><div><strong>{stats?.saved ?? '—'}</strong>Từ đã lưu</div><div><strong>{stats?.recalled ?? '—'}</strong>Từ đạt Quick Check</div><div><strong>{stats?.quizzes ?? '—'}</strong>Phiên Quick Check</div></section>
       {statsError && <p className="vs-meta" role="status">Chưa tải được lịch sử từ vựng cá nhân.</p>}
+      <section className="vs-section" aria-labelledby="vs-weak-vocab">
+        <h2 id="vs-weak-vocab">Khái niệm từ vựng cần ôn</h2>
+        {weakVocab.status === 'error' && (
+          <p className="vs-meta" role="status">Chưa tải được danh sách khái niệm từ vựng cần ôn.</p>
+        )}
+        {weakVocab.status === 'ready' && !weakVocab.items.length && (
+          <p className="vs-empty">Chưa có khái niệm từ vựng cần ôn.</p>
+        )}
+        {weakVocab.status === 'ready' && weakVocab.items.length > 0 && (
+          <ul className="vs-card-list">
+            {weakVocab.items.slice(0, 6).map(item => {
+              const meta = [
+                item.level ? `CEFR ${item.level}` : null,
+                item.evidenceCount ? `${item.evidenceCount} lần ghi nhận` : null,
+              ].filter(Boolean).join(' · ');
+              const lookupHref = weakVocabLookupHref(item);
+              return (
+                <li key={item.kpId}>
+                  <div className="vs-word">
+                    <strong>{item.title}</strong>
+                    {meta ? <p className="vs-meta">{meta}</p> : null}
+                  </div>
+                  {lookupHref ? <Link className="av-button" href={lookupHref}>Tra cứu từ</Link> : null}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
     </>}
     {view === 'sets' && <section><h2>Bộ từ theo lớp</h2><p className="vs-meta">Khoá học và lớp học là phạm vi được phân; CEFR trên mỗi từ là độ khó ngôn ngữ.</p>
       <label>Lọc theo khoá học<select value={course} onChange={e => setCourse(e.target.value)}><option value="">Tất cả bộ được phân</option>{data?.courses.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
@@ -93,12 +206,11 @@ function Hub() {
     {view === 'review' && <>
       <section><h2>Đến hạn ôn</h2><p className="vs-meta">Lịch ôn từ bộ lớp lưu theo tài khoản sau mỗi lần học.</p>{catalog.error ? <VocabError message={catalog.error} retry={catalog.retry} /> : !data ? <p role="status">Đang tải lịch ôn…</p> : dueSets.length ? <div className="vs-grid">{dueSets.map(s => <SetTile key={s.id} set={s} courseNames={names(s.course_ids, s.cohort_ids)} />)}</div> : <p className="vs-empty">Chưa có từ trong bộ lớp đến hạn ôn.</p>}</section>
       <section className="vs-panel vs-section"><h2>Từ cá nhân và bài luyện tập</h2><p>Từ đã lưu, Quick Check và bài điền từ giữ nguyên lịch sử của bạn.</p><div className="vs-actions">{flags.flashcards && <Link className="av-button" href="/vocabulary/flashcards">Ôn từ đã lưu</Link>}<Link className="av-button" href="/vocabulary/practice">Quick Check theo chủ đề</Link>{flags.d1 && <Link className="av-button" href="/vocabulary/fill-in">Điền từ cá nhân</Link>}<Link className="av-button" href="/quiz/progress?skill_area=vocab">Lịch sử Quick Check</Link></div></section>
-      <section className="vs-section"><h2>Phiên bộ từ gần đây</h2>{data?.sessions?.length ? <ul className="vs-card-list">{data.sessions?.map(s => <li key={s.id}><div className="vs-word"><Link href={`/vocabulary/study/${s.id}`}>{s.title}</Link><p className="vs-meta">{s.completed ? 'Hoàn tất' : 'Đang học'} · {s.answered}/{s.total} · {s.mode === 'flashcards' ? 'Tự đánh giá thẻ' : s.correct == null ? 'Chưa tổng kết' : `${s.correct} câu đúng`}</p></div><Link className="av-button" href={`/vocabulary/study/${s.id}`}>Mở phiên</Link></li>)}</ul> : <p className="vs-empty">Chưa có phiên học bộ từ.</p>}</section>
+      <section className="vs-section"><h2>Phiên bộ từ gần đây</h2>{data?.sessions?.length ? <ul className="vs-card-list">{data.sessions?.map(s => <li key={s.id}><div className="vs-word"><Link href={`/vocabulary/study/${s.id}`}>{s.title}</Link><p className="vs-meta">{s.completed ? 'Hoàn tất' : 'Đang học'} · {s.answered}/{s.total} · {s.mode === 'flashcards' ? 'Tự đánh giá thẻ' : s.correct == null ? 'Chưa tổng kết' : `${s.correct} câu đúng`}</p></div></li>)}</ul> : <p className="vs-empty">Chưa có phiên học bộ từ.</p>}</section>
     </>}
     {view === 'lookup' && <section><h2>Tra cứu và thư viện mở</h2><p>Đọc nghĩa, phát âm và ví dụ trước khi luyện tập.</p><div className="vs-grid">
       <article className="vs-tile"><p className="vs-eyebrow">Theo chủ đề</p><h3>Wiki từ vựng</h3><p>Tìm từ, nghĩa, ví dụ và cách dùng trong IELTS.</p><Link className="av-button" href="/vocabulary">Tra cứu từ vựng</Link></article>
       <article className="vs-tile"><p className="vs-eyebrow">Theo kỳ thi</p><h3>AWL · TOEIC · THPT</h3><p>Khám phá bộ sưu tập từ vựng và học thẻ theo danh sách.</p><Link className="av-button" href="/vocabulary/exam">Mở thư viện kỳ thi</Link></article>
-      <article className="vs-tile"><p className="vs-eyebrow">Luyện tập theo chủ đề</p><h3>Quick Check</h3><p>Ngân hàng câu hỏi theo chủ đề và kết quả đã lưu.</p><Link className="av-button" href="/vocabulary/practice">Chọn chủ đề luyện</Link></article>
     </div><TopicLibrary /></section>}
   </main>;
 }
