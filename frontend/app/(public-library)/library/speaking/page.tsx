@@ -14,6 +14,7 @@ import { CourseLinkLine } from '@/components/library/course-link-line';
 import { Breadcrumb } from '@/components/ui/breadcrumb';
 import { PageState } from '@/components/ui/page-state';
 import { answerStatus } from '@/lib/library-cues.mjs';
+import { coursesHref } from '@/lib/public-commerce.mjs';
 
 import { getLibrary, speakingHref, SPEAKING_PATH, type SpeakingList } from './speaking-data';
 import { SpeakingFilters, type Filters } from './speaking-filters';
@@ -209,7 +210,7 @@ export default function SpeakingShelfPage({ searchParams }: { searchParams: Sear
       <Suspense fallback={<PageState kind="loading" title="Đang tải danh sách đề" />}>
         <SpeakingShelf searchParams={searchParams} />
       </Suspense>
-      <CourseLinkLine href="/" linkLabel="Xem các khoá">
+      <CourseLinkLine href={coursesHref()} linkLabel="Xem các khoá">
         Muốn tự nói theo đề và được chấm theo bốn tiêu chí Speaking? Việc đó cần một khoá học.
       </CourseLinkLine>
     </div>

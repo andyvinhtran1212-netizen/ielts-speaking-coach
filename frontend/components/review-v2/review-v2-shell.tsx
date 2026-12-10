@@ -79,5 +79,14 @@ export function ReviewV2Shell({ children }: { children: ReactNode }) {
     initials: initials(wire.display_name ?? null, email),
   };
   // Keyed by account: another account never inherits this one's tree state.
-  return <ReviewV2Frame key={user.id} learner={learner} isAdmin={wire.role === 'admin'}>{children}</ReviewV2Frame>;
+  return (
+    <ReviewV2Frame
+      key={user.id}
+      learner={learner}
+      isAdmin={wire.role === 'admin'}
+      isInstructor={wire.role === 'instructor' || wire.role === 'admin'}
+    >
+      {children}
+    </ReviewV2Frame>
+  );
 }

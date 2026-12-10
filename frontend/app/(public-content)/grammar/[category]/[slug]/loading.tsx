@@ -9,11 +9,8 @@ import styles from './article.module.css';
 
 export default function Loading() {
   return (
-    <>
-      {/* @ts-ignore custom element is registered by the public-content layout */}
-      <aver-chrome active="grammar" />
-      <div className={`av2-root ${av2FontClass} ${styles.page}`}>
-        <div className={styles.inner} aria-busy="true">
+    <div className={`av2-root ${av2FontClass} ${styles.page}`}>
+      <div className={styles.inner} aria-busy="true">
           <p className={styles.loadingNote} role="status">Đang tải bài Grammar…</p>
           <div className={styles.skeleton} aria-hidden="true">
             <span className={styles.skelToc} />
@@ -26,8 +23,7 @@ export default function Loading() {
               <span className={styles.skelLine} data-w="short" />
             </span>
           </div>
-        </div>
       </div>
-    </>
+    </div>
   );
 }

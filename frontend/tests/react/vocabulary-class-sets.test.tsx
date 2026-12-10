@@ -24,11 +24,18 @@ function api(get: (url: string) => unknown, post: (url: string, body: any) => un
   Object.defineProperty(window, 'api', { configurable: true, value: transport }); return transport;
 }
 
-it('offers word and example playback in a class flashcard without writing study progress', async () => {
+it('offers word and example playback and unified 4-level SRS rating labels in class flashcards', async () => {
   const transport = api(async () => session('flashcards'));
   render(<VocabularyStudy sessionId="session-1" />);
   expect(await screen.findByRole('button', { name: 'Nghe phát âm từ' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Nghe câu ví dụ' })).toBeTruthy();
+  for (const label of ['Chưa nhớ', 'Khó nhớ', 'Nhớ', 'Rất dễ']) {
+    expect((screen.getByRole('button', { name: label }) as HTMLButtonElement).disabled).toBe(true);
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Lật thẻ xem nghĩa' }));
+  for (const label of ['Chưa nhớ', 'Khó nhớ', 'Nhớ', 'Rất dễ']) {
+    expect((screen.getByRole('button', { name: label }) as HTMLButtonElement).disabled).toBe(false);
+  }
   expect(transport.post).not.toHaveBeenCalled();
 });
 beforeAll(() => {
@@ -51,7 +58,7 @@ it('keeps navigation and the learning action before truthful metrics', async () 
 
 it('hides prior account data immediately while the next account read is pending', async () => {
   let resolveB: (value: unknown) => void = () => {};
-  api(url => url.includes('home-summary') ? Promise.resolve({}) : mocks.auth.user?.id === 'learner-a' ? Promise.resolve(catalog) : new Promise(resolve => { resolveB = resolve; }));
+  api(url => url.includes('vocabulary-sets') ? (mocks.auth.user?.id === 'learner-a' ? Promise.resolve(catalog) : new Promise(resolve => { resolveB = resolve; })) : Promise.resolve({}));
   const view = render(<VocabularyHubBehavior />);
   await screen.findByRole('link', { name: 'C2 · Education' });
   mocks.auth.user = { id: 'learner-b' }; view.rerender(<VocabularyHubBehavior />);
@@ -383,9 +390,54 @@ it('supports reviewing forgotten flashcards rated again (Chưa nhớ)', async ()
   );
   render(<VocabularyStudy sessionId="session-1" />);
   await screen.findByRole('heading', { name: 'Phiên học đã hoàn tất' });
+  expect(screen.getByText('Tự đánh giá: Chưa nhớ')).toBeTruthy();
   expect(screen.getByRole('heading', { name: 'Thẻ cần ôn lại (1)' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Ôn lại từ sai' }));
   await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/vocabulary/study/fc-retry'));
   const sessionPosts = transport.post.mock.calls.filter(([u]) => u === '/api/vocabulary-sets/set-1/sessions');
   expect(sessionPosts[0][1]).toMatchObject({ mode: 'flashcards', review_only: false, card_ids: ['card-1'] });
+});
+
+it('saves words from set detail card list to the vocab bank and hides button when bank is unavailable (K-D52-S036)', async () => {
+  const secondCard = { ...card, id: 'card-2', headword: 'sustain', slug: 'sustain', gloss_vi: 'duy trì', example: null };
+  const twoCardSet = { ...set, card_ids: [card.id, secondCard.id], cards: [card, secondCard] };
+  const transport = api(
+    async (url) => {
+      if (url === '/api/vocabulary/bank/stats') return { total: 1 };
+      if (url === '/api/vocabulary/bank/') return [{ id: 'bank-2', headword: 'sustain', context_sentence: null }];
+      return twoCardSet;
+    },
+    async (url) => {
+      if (url === '/api/vocabulary/bank/') {
+        return { id: 'bank-1', headword: 'acquire', context_sentence: 'We acquire skills.', already_saved: false };
+      }
+      return {};
+    },
+  );
+  const view = render(<VocabularySetDetail setId="set-1" />);
+  const saveBtn = await screen.findByRole('button', { name: 'Lưu từ kèm câu gốc: acquire' });
+  expect(screen.getByRole('button', { name: 'Đã có trong sổ từ: sustain' })).toBeTruthy();
+
+  fireEvent.click(saveBtn);
+  await screen.findByRole('button', { name: 'Đã lưu vào sổ từ: acquire' });
+  expect(transport.post).toHaveBeenCalledWith('/api/vocabulary/bank/', {
+    headword: 'acquire',
+    definition_vi: 'tiếp thu',
+    context_sentence: 'We acquire skills.',
+    category: 'topic',
+  });
+
+  view.unmount();
+  const denyTransport = api(async (url) => {
+    if (url === '/api/vocabulary/bank/stats') throw Object.assign(new Error('Forbidden'), { status: 403 });
+    return twoCardSet;
+  });
+  render(<VocabularySetDetail setId="set-1" />);
+  await screen.findByText('Các từ trong bộ');
+  await waitFor(() => expect(denyTransport.getWith).toHaveBeenCalledWith(
+    '/api/vocabulary/bank/stats',
+    undefined,
+    expect.objectContaining({ noRedirect: true }),
+  ));
+  expect(screen.queryByRole('button', { name: /Lưu từ|sổ từ/ })).toBeNull();
 });
